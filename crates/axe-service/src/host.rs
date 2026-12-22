@@ -75,13 +75,7 @@ pub trait Host: Send + Sync + 'static {
     /// Tunnel settings for services (`None` when tunnels are off).
     fn service_tunnels(&self) -> Option<axe_core::service::Tunnels>;
     /// Relays a `service_log` request to the service's node.
-    fn service_log(
-        &self,
-        dispatcher: Option<String>,
-        home: &str,
-        service: &str,
-        lines: u64,
-    ) -> Value;
+    fn service_log(&self, dispatcher: Option<String>, service: &str, lines: u64) -> Value;
     /// Whether tunnels are enabled on this server (wildcard domain + config).
     fn tunnels_enabled(&self) -> bool;
     /// A tunnel's full URL (`https://t-<id>.<domain>/`), when tunnels are on.

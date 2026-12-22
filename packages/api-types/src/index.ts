@@ -673,7 +673,6 @@ export type RunFile = {
   text?: string;
   truncated?: boolean;
   bytes?: number;
-  source?: "run" | "current";
   unavailable?: string;
 };
 export type RunModelUsage = {

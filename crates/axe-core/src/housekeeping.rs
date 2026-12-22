@@ -1,9 +1,7 @@
 //! Housekeeping: remove what the node's tasks leave behind once a task
 //! has been `done` long enough.
 //!
-//! Candidates are task worktrees older dispatchers (and agents) left under
-//! `<workspace_root>/.worktrees/<folder>/` (`task-<id>--<purpose>`, and
-//! `<repo>/task-<id>--<purpose>` for dependency worktrees), task run folders `<run_root>/task-<id>` (`run_workspace.rs`;
+//! Candidates are task run folders `<run_root>/task-<id>` (`run_workspace.rs`;
 //! each `repos/<name>` is a worktree, `bot-<name>` folders are never touched)
 //! and the configured `[housekeeping] task_paths` (`.../task-{id}-target` and
 //! the like, rebuildable output only). A worktree is removed only when nothing
@@ -72,8 +70,6 @@ const HOURLY: Duration = Duration::from_secs(3600);
 /// `[housekeeping]`, validated and resolved.
 #[derive(Debug, Clone)]
 pub struct Rules {
-    /// `<workspace_root>/.worktrees`: one root per legacy folder (a pre-v35 project name).
-    worktrees: PathBuf,
     /// `[worktrees] run_root`: task run folders.
     runs: PathBuf,
     retention: u64,
@@ -140,7 +136,7 @@ struct TaskPath {
 }
 
 impl TaskPath {
-    fn parse(template: &str, worktrees: &Path) -> Result<TaskPath> {
+    fn parse(template: &str, runs: &Path) -> Result<TaskPath> {
         let path = expand_tilde(template);
         let name = path
             .file_name()
@@ -160,9 +156,9 @@ impl TaskPath {
         );
         ensure!(dir.is_absolute(), "task_paths {template:?} is not absolute");
         ensure!(
-            !dir.starts_with(worktrees),
-            "task_paths {template:?} is inside {}, which holds worktrees",
-            worktrees.display()
+            !dir.starts_with(runs),
+            "task_paths {template:?} is inside {}, which holds run folders",
+            runs.display()
         );
         Ok(TaskPath {
             template: name.to_string(),
@@ -190,12 +186,12 @@ fn seconds(field: &str, value: &str) -> Result<u64> {
 impl Rules {
     pub fn new(cfg: &Config) -> Result<Rules> {
         let h = &cfg.housekeeping;
-        let worktrees = cfg.workspace_root().join(".worktrees");
+        let runs = cfg.run_root();
         let retention = seconds("retention", &h.retention)?;
         let task_paths = h
             .task_paths
             .iter()
-            .map(|t| TaskPath::parse(t, &worktrees))
+            .map(|t| TaskPath::parse(t, &runs))
             .collect::<Result<Vec<_>>>()?;
         let pressure = match &h.pressure {
             None => None,
@@ -257,10 +253,10 @@ impl Rules {
                 let dir = expand_tilde(&t.dir);
                 ensure!(dir.is_absolute(), "tmp.dir is not absolute");
                 ensure!(
-                    !worktrees.starts_with(&dir) && !dir.starts_with(&worktrees),
-                    "tmp.dir {} overlaps {}, which holds worktrees",
+                    !runs.starts_with(&dir) && !dir.starts_with(&runs),
+                    "tmp.dir {} overlaps {}, which holds run folders",
                     dir.display(),
-                    worktrees.display()
+                    runs.display()
                 );
                 Some(Tmp {
                     dir,
@@ -282,10 +278,10 @@ impl Rules {
                         root.display()
                     );
                     ensure!(
-                        !worktrees.starts_with(root) && !root.starts_with(&worktrees),
-                        "orphan_caches root {} overlaps {}, which holds worktrees",
+                        !runs.starts_with(root) && !root.starts_with(&runs),
+                        "orphan_caches root {} overlaps {}, which holds run folders",
                         root.display(),
-                        worktrees.display()
+                        runs.display()
                     );
                 }
                 Some(Orphans {
@@ -302,8 +298,7 @@ impl Rules {
         });
         Ok(Rules {
             logs,
-            worktrees,
-            runs: cfg.run_root(),
+            runs,
             retention,
             task_paths,
             pressure,
@@ -399,70 +394,10 @@ fn parse_id(id: &str) -> Option<u64> {
     id.parse().ok()
 }
 
-/// `task-<id>--<purpose>` with a positive id without leading zeros.
-fn task_id(name: &str) -> Option<u64> {
-    let (id, purpose) = name.strip_prefix("task-")?.split_once("--")?;
-    if purpose.is_empty() {
-        return None;
-    }
-    parse_id(id)
-}
-
 fn sorted_entries(dir: &Path) -> std::io::Result<Vec<fs::DirEntry>> {
     let mut entries = fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
     entries.sort_by_key(|e| e.file_name());
     Ok(entries)
-}
-
-/// Legacy roots: real directories directly under `.worktrees`, each named
-/// after a project of a server before v35. A worktree under one is matched
-/// to its task by id alone.
-fn roots(worktrees: &Path) -> Result<Vec<(PathBuf, String)>> {
-    let entries = match sorted_entries(worktrees) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e).with_context(|| format!("read {}", worktrees.display())),
-    };
-    let mut out = Vec::new();
-    for entry in entries {
-        if entry.file_type()?.is_dir() {
-            if let Some(folder) = entry.file_name().to_str() {
-                out.push((entry.path(), folder.to_string()));
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// Task-named children of `root`, plus task-named grandchildren under real
-/// (non-symlink, non-task) child directories: dependency worktrees.
-fn candidates(root: &Path) -> Result<Vec<Candidate>> {
-    let mut out = Vec::new();
-    let entries = match sorted_entries(root) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
-        Err(e) => return Err(e).with_context(|| format!("read {}", root.display())),
-    };
-    for entry in entries {
-        let name = entry.file_name();
-        if let Some(task) = name.to_str().and_then(task_id) {
-            out.push(Candidate {
-                path: entry.path(),
-                task,
-            });
-        } else if entry.file_type()?.is_dir() {
-            // Unreadable non-task directories are not ours to report on.
-            for child in sorted_entries(&entry.path()).unwrap_or_default() {
-                if let Some(task) = child.file_name().to_str().and_then(task_id) {
-                    out.push(Candidate {
-                        path: child.path(),
-                        task,
-                    });
-                }
-            }
-        }
-    }
-    Ok(out)
 }
 
 /// Entries of a run folder that axe generates (`run_workspace.rs`, its
@@ -1130,27 +1065,6 @@ impl OpenPaths {
     }
 }
 
-/// Err when removing the candidate could lose work or disturb a live run;
-/// Ok with the notes of `check_checkout`.
-fn safety_check(path: &Path, events: &[Event]) -> Result<Vec<String>, String> {
-    if run_is_live(events) {
-        return Err("task has a live run".into());
-    }
-    if let Some(pid) = process_inside(path) {
-        return Err(format!("process {pid} is running inside"));
-    }
-    if common_dir(path).is_none() {
-        return Err("not a registered git worktree".into());
-    }
-    let mut notes = check_checkout(path, "worktree")?;
-    for nested in nested_checkouts(path)? {
-        let name = nested.file_name().unwrap_or_default().to_string_lossy();
-        notes.extend(check_checkout(&nested, &format!("_repo/{name}"))?);
-    }
-    owned(path)?;
-    Ok(notes)
-}
-
 /// `reason` followed by each note.
 fn with_notes(reason: String, notes: Vec<String>) -> String {
     std::iter::once(reason)
@@ -1745,17 +1659,7 @@ impl Keeper {
         Ok((events, age))
     }
 
-    /// `Ok(reason)` when the worktree may be deleted, `Err(reason)` to retain it.
-    /// Task ids are global, so the folder it sits under is not checked.
-    fn evaluate(&self, c: &Candidate, retention: u64) -> Result<String, String> {
-        contained_dir(&c.path, &self.rules.worktrees)?;
-        let task = self.task(c.task)?;
-        let (events, age) = self.done_for(&task, retention)?;
-        let notes = safety_check(&c.path, &events)?;
-        Ok(with_notes(format!("done {age}s ago"), notes))
-    }
-
-    /// Like `evaluate` for a task path: no git checks, since it holds only
+    /// Like `evaluate_run` for a task path: no git checks, since it holds only
     /// rebuildable output.
     fn evaluate_path(&self, c: &Candidate, retention: u64) -> Result<String, String> {
         let meta = fs::symlink_metadata(&c.path).map_err(|e| format!("stat failed: {e}"))?;
@@ -1883,21 +1787,6 @@ impl Keeper {
             .filter(|n| *n != "repos")
             .collect();
         self.sweep_build_output(bo, c, &skip, quiet, stop, out)
-    }
-
-    fn decide(&self, c: &Candidate, retention: u64) -> (&'static str, String) {
-        match self.evaluate(c, retention) {
-            Err(reason) => ("retain", reason),
-            Ok(reason) if !self.apply => ("would_delete", reason),
-            // Re-check right before deleting.
-            Ok(_) => match self.evaluate(c, retention) {
-                Err(reason) => ("retain", format!("re-check: {reason}")),
-                Ok(reason) => match remove(&c.path, &self.rules.worktrees) {
-                    Ok(done) => ("deleted", format!("{reason}; {done}")),
-                    Err(e) => ("error", format!("{e:#}")),
-                },
-            },
-        }
     }
 
     fn decide_path(&self, c: &Candidate, retention: u64) -> (&'static str, String) {
@@ -2176,53 +2065,6 @@ impl Keeper {
         if rules.pressure.is_some() {
             self.last_sweep = Some(Instant::now());
         }
-        match roots(&rules.worktrees) {
-            Err(e) => {
-                out.ok = false;
-                out.lines
-                    .push(line(&rules.worktrees, "", None, "error", &format!("{e:#}")));
-            }
-            Ok(roots) => {
-                for (root, folder) in roots {
-                    match candidates(&root) {
-                        Err(e) => {
-                            out.ok = false;
-                            out.lines
-                                .push(line(&root, &folder, None, "error", &format!("{e:#}")));
-                        }
-                        Ok(found) => {
-                            for c in found {
-                                if stop.load(Ordering::SeqCst) {
-                                    return out;
-                                }
-                                let (decision, reason) = self.decide(&c, retention);
-                                out.ok &= decision != "error";
-                                out.lines.push(line(
-                                    &c.path,
-                                    &folder,
-                                    Some(c.task),
-                                    decision,
-                                    &reason,
-                                ));
-                                if let (Some(bo), "retain") = (&rules.build_output, decision) {
-                                    out.ok &= self.sweep_build_output(
-                                        bo,
-                                        &c,
-                                        &[],
-                                        false,
-                                        stop,
-                                        &mut out.lines,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if stop.load(Ordering::SeqCst) {
-            return out;
-        }
         out.ok &= self.sweep_runs(
             &rules.runs,
             retention,
@@ -2369,11 +2211,6 @@ fn rule_line(kind: &str, path: &Path, task: Option<u64>, decision: &str, reason:
     json!({"kind": kind, "path": path, "task": task, "decision": decision, "reason": reason})
 }
 
-/// A legacy worktree's line; `root` names the `.worktrees` folder it is under.
-fn line(path: &Path, root: &str, task: Option<u64>, decision: &str, reason: &str) -> Value {
-    json!({"path": path, "root": root, "task": task, "decision": decision, "reason": reason})
-}
-
 fn path_line(path: &Path, task: Option<u64>, decision: &str, reason: &str) -> Value {
     json!({"kind": "cache", "path": path, "task": task, "decision": decision, "reason": reason})
 }
@@ -2438,10 +2275,10 @@ pub fn start(
         )
     });
     crate::info!(
-        "axe node: housekeeping every {}s, retention {}s, roots under {}; {}",
+        "axe node: housekeeping every {}s, retention {}s, run folders under {}; {}",
         TICK.as_secs(),
         rules.retention,
-        rules.worktrees.display(),
+        rules.runs.display(),
         logs.as_deref().unwrap_or("[housekeeping.logs] off")
     );
     let mut keeper = Keeper::new(rules, client, true);
@@ -2467,9 +2304,9 @@ mod tests {
     #[test]
     fn the_node_log_leaves_out_lines_that_report_no_change() {
         let p = Path::new("/w/task-1--work");
-        assert!(is_quiet(&line(p, "/w", Some(1), "retain", "busy")));
-        assert!(!is_quiet(&line(p, "/w", Some(1), "deleted", "done")));
-        assert!(!is_quiet(&line(p, "/w", Some(1), "error", "EPERM")));
+        assert!(is_quiet(&path_line(p, Some(1), "retain", "busy")));
+        assert!(!is_quiet(&path_line(p, Some(1), "deleted", "done")));
+        assert!(!is_quiet(&path_line(p, Some(1), "error", "EPERM")));
         let pressure =
             |under| json!({"event": "pressure", "free_bytes": 1, "under_pressure": under});
         assert!(is_quiet(&pressure(false)));
@@ -2486,26 +2323,8 @@ mod tests {
     }
 
     #[test]
-    fn task_names() {
-        assert_eq!(task_id("task-7--work"), Some(7));
-        assert_eq!(task_id("task-123--dep-repo"), Some(123));
-        for name in [
-            "task-7",
-            "task-7--",
-            "task-07--work",
-            "task-0--w",
-            "task--work",
-            "task-x--w",
-            "tasks-7--w",
-            "legacy",
-        ] {
-            assert_eq!(task_id(name), None, "{name}");
-        }
-    }
-
-    #[test]
     fn task_path_names() {
-        let p = TaskPath::parse("/c/task-{id}-target", Path::new("/w/.worktrees")).unwrap();
+        let p = TaskPath::parse("/c/task-{id}-target", Path::new("/w/.runs")).unwrap();
         assert_eq!(p.task("task-508-target"), Some(508));
         for name in [
             "task-target",
@@ -2519,7 +2338,7 @@ mod tests {
         ] {
             assert_eq!(p.task(name), None, "{name}");
         }
-        let scratch = TaskPath::parse("/tmp/axe-task-{id}", Path::new("/w/.worktrees")).unwrap();
+        let scratch = TaskPath::parse("/tmp/axe-task-{id}", Path::new("/w/.runs")).unwrap();
         assert_eq!(scratch.task("axe-task-12"), Some(12));
         assert_eq!(scratch.task("axe-task-12.x"), None);
     }
@@ -2666,14 +2485,14 @@ mod tests {
 
     #[test]
     fn task_path_templates_are_checked() {
-        let w = Path::new("/w/.worktrees");
+        let w = Path::new("/w/.runs");
         for bad in [
             "/c/task-target",
             "/c/{id}-target",
             "/c/{id}/target",
             "/c/task-{id}-{id}",
             "relative/task-{id}",
-            "/w/.worktrees/proj/task-{id}--work",
+            "/w/.runs/task-{id}",
         ] {
             assert!(TaskPath::parse(bad, w).is_err(), "{bad}");
         }
@@ -2849,7 +2668,7 @@ mod tests {
         )
         .unwrap();
         let r = Rules::new(&cfg).unwrap();
-        assert_eq!(r.worktrees, PathBuf::from("/w/.worktrees"));
+        assert_eq!(r.runs, PathBuf::from("/w/.runs"));
         assert_eq!(r.retention, 21600);
         let p = r.pressure.unwrap();
         assert_eq!((p.path, p.retention), (PathBuf::from("/w"), 3600));
@@ -2884,7 +2703,7 @@ mod tests {
             "[housekeeping.tmp]\ndir = \"tmp\"\n",
             "workspace_root = \"/w\"\n[housekeeping.tmp]\ndir = \"/w\"\n",
             "[housekeeping.tmp]\nstale = \"soon\"\n",
-            "workspace_root = \"/w\"\n[housekeeping.orphan_caches]\nroots = [\"/w/.worktrees/p\"]\n",
+            "workspace_root = \"/w\"\n[housekeeping.orphan_caches]\nroots = [\"/w/.runs/p\"]\n",
             "[housekeeping.orphan_caches]\nroots = [\"cache\"]\n",
             "[housekeeping.orphan_caches]\n",
         ] {

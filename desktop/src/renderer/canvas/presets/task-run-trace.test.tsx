@@ -228,8 +228,8 @@ describe("TaskPreset Runs & Detailed Traces", () => {
       files: {
         first_line: lines[0].text,
         times: true,
-        prompt: { text: "Work axe task 4036", bytes: 18, source: "run" },
-        system_prompt: { text: "# Instructions\nBe concise.", bytes: 26, source: "run" },
+        prompt: { text: "Work axe task 4036", bytes: 18 },
+        system_prompt: { text: "# Instructions\nBe concise.", bytes: 26 },
       },
     };
     api.runMetas.set(103, meta103);

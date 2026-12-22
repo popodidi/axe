@@ -195,20 +195,15 @@ fn keeper(cfg: &Config, url: &str, apply: bool, dir: &Path) -> Keeper {
     Keeper::new(Rules::new(cfg).unwrap(), client, apply).with_episode(dir.join("disk-pause"))
 }
 
-/// Worktree decisions: path -> (decision, reason), checking the project field.
-fn worktree_lines(lines: &[Value]) -> HashMap<PathBuf, (String, String)> {
-    lines
-        .iter()
-        .filter(|v| v.get("path").is_some() && v.get("kind").is_none())
-        .map(|v| {
-            assert_eq!(v["root"], "proj", "{v}");
-            let s = |k: &str| v[k].as_str().unwrap().to_string();
-            (PathBuf::from(s("path")), (s("decision"), s("reason")))
-        })
+/// Run folder decisions: path -> (decision, reason).
+fn folder_lines(lines: &[Value]) -> HashMap<PathBuf, (String, String)> {
+    kind_lines(lines, "run_folder")
+        .into_iter()
+        .map(|(path, (_, decision, reason))| (path, (decision, reason)))
         .collect()
 }
 
-/// One tick of a fresh keeper: `(ok, worktree decisions)`.
+/// One tick of a fresh keeper: `(ok, run folder decisions)`.
 fn run(
     tmp: &Path,
     cfg: &Config,
@@ -216,16 +211,16 @@ fn run(
     apply: bool,
 ) -> (bool, HashMap<PathBuf, (String, String)>) {
     let tick = keeper(cfg, url, apply, tmp).tick(None, &AtomicBool::new(false));
-    (tick.ok, worktree_lines(&tick.lines))
+    (tick.ok, folder_lines(&tick.lines))
 }
 
 #[test]
-fn removes_only_old_done_task_worktrees() {
+fn removes_only_old_done_task_run_folders() {
     removes_only_old_done(|_| String::new(), RETENTION);
 }
 
 #[test]
-fn removes_only_old_done_task_worktrees_under_pressure() {
+fn removes_only_old_done_task_run_folders_under_pressure() {
     removes_only_old_done(always_pressure, "retention 3600s");
 }
 
@@ -235,45 +230,32 @@ fn removes_only_old_done(pressure: fn(&Path) -> String, retention_reason: &str) 
     let workspace = tmp.join("workspace");
     let main = workspace.join("proj");
     let dep = workspace.join("dep");
-    let dep2 = workspace.join("dep2");
-    let root = workspace.join(".worktrees/proj");
+    let root = workspace.join(".runs");
     repo(&main);
     repo(&dep);
-    repo(&dep2);
-    fs::create_dir_all(&root).unwrap();
 
     // task-7: clean worktree with ignored nested repos, worktrees and build output.
-    let wt7 = root.join("task-7--work");
-    add_worktree(&main, &wt7, "task-7");
+    let folder7 = root.join("task-7");
+    run_folder(&folder7, &[(&main, "proj")]);
+    let wt7 = folder7.join("repos/proj");
     repo(&wt7.join("nested"));
     git(
         &wt7.join("nested"),
         &["worktree", "add", "-q", "-b", "inner", "../inner-wt"],
     );
-    // A dependency worktree nested at <task worktree>/_repo/<name>.
-    let nested_dep = wt7.join("_repo/dep2");
-    add_worktree(&dep2, &nested_dep, "task-7");
+    // A dependency worktree nested at <repo worktree>/_repo/<name>.
+    add_worktree(&dep, &wt7.join("_repo/dep"), "task-7");
     fs::create_dir_all(wt7.join("node_modules/pkg")).unwrap();
     fs::write(wt7.join("node_modules/pkg/index.js"), "x").unwrap();
-    // task-8: dependency worktree under <root>/<repo>/.
-    let wt8 = root.join("dep/task-8--work");
-    add_worktree(&dep, &wt8, "task-8");
-    // Retained: not done, too recent, not a git worktree (matched by task id
-    // whatever folder it is under), unknown task, symlink, other name.
-    for name in [
-        "task-9--work",
-        "task-10--work",
-        "task-11--work",
-        "task-13--work",
-        "legacy-context",
-    ] {
-        fs::create_dir(root.join(name)).unwrap();
+    // Retained: not done, too recent, not a git worktree, unknown task,
+    // symlink, other name.
+    for name in ["task-9", "task-10", "task-11", "task-13", "other"] {
+        fs::create_dir_all(root.join(name).join("repos/proj")).unwrap();
     }
-    std::os::unix::fs::symlink(&main, root.join("task-12--work")).unwrap();
+    std::os::unix::fs::symlink(&main, root.join("task-12")).unwrap();
 
     let mut routes = HashMap::new();
     task(&mut routes, 7, "done", OLD);
-    task(&mut routes, 8, "done", OLD);
     task(&mut routes, 9, "pending", OLD);
     task(&mut routes, 10, "done", &ago(Duration::minutes(5)));
     task(&mut routes, 11, "done", OLD);
@@ -282,18 +264,18 @@ fn removes_only_old_done(pressure: fn(&Path) -> String, retention_reason: &str) 
 
     let retained = |lines: &HashMap<PathBuf, (String, String)>| {
         for (name, reason) in [
-            ("task-9--work", "task state is \"pending\""),
-            ("task-10--work", retention_reason),
-            ("task-11--work", "not a registered git worktree"),
-            ("task-12--work", "not a real directory"),
-            ("task-13--work", "lookup failed"),
+            ("task-9", "task state is \"pending\""),
+            ("task-10", retention_reason),
+            ("task-11", "not a registered git worktree"),
+            ("task-12", "not a real directory"),
+            ("task-13", "lookup failed"),
         ] {
             let (decision, why) = &lines[&root.join(name)];
             assert_eq!(decision, "retain", "{name}");
             assert!(why.contains(reason), "{name}: {why}");
         }
-        assert!(!lines.contains_key(&root.join("legacy-context")));
-        assert_eq!(lines.len(), 7);
+        assert!(!lines.contains_key(&root.join("other")));
+        assert_eq!(lines.len(), 6);
     };
 
     let cfg = config(&workspace, &pressure(&tmp));
@@ -305,38 +287,29 @@ fn removes_only_old_done(pressure: fn(&Path) -> String, retention_reason: &str) 
     let (ok, lines) = run(&tmp, &cfg, &format!("http://{dead}"), true);
     assert!(ok);
     assert!(lines.values().all(|(d, _)| d == "retain"));
-    assert!(lines[&wt7].1.contains("lookup failed"));
-    assert!(wt7.exists() && wt8.exists());
+    assert!(lines[&folder7].1.contains("lookup failed"));
+    assert!(wt7.exists());
 
     let (ok, lines) = run(&tmp, &cfg, &url, false);
     assert!(ok);
-    assert_eq!(lines[&wt7].0, "would_delete");
-    assert_eq!(lines[&wt8].0, "would_delete");
+    assert_eq!(lines[&folder7].0, "would_delete");
     retained(&lines);
-    assert!(wt7.join("nested/.git").exists() && wt8.exists());
+    assert!(wt7.join("nested/.git").exists());
 
     let (ok, lines) = run(&tmp, &cfg, &url, true);
     assert!(ok);
-    assert_eq!(lines[&wt7].0, "deleted", "{:?}", lines[&wt7]);
-    assert_eq!(lines[&wt8].0, "deleted", "{:?}", lines[&wt8]);
+    assert_eq!(lines[&folder7].0, "deleted", "{:?}", lines[&folder7]);
     retained(&lines);
-    assert!(!wt7.exists() && !wt8.exists());
-    assert!(!git(&main, &["worktree", "list"]).contains("task-7--work"));
-    assert!(!git(&dep, &["worktree", "list"]).contains("task-8--work"));
-    assert!(!git(&dep2, &["worktree", "list"]).contains("task-7--work"));
+    assert!(!folder7.exists());
+    assert!(!git(&main, &["worktree", "list"]).contains("task-7"));
+    assert!(!git(&dep, &["worktree", "list"]).contains("task-7"));
     // Branches are never deleted.
-    assert!(git(&main, &["branch", "--list", "task-7"]).contains("task-7"));
-    assert!(git(&dep, &["branch", "--list", "task-8"]).contains("task-8"));
-    for name in [
-        "task-9--work",
-        "task-10--work",
-        "task-11--work",
-        "task-13--work",
-        "legacy-context",
-    ] {
+    assert!(git(&main, &["branch", "--list", "task-7--work"]).contains("task-7"));
+    assert!(git(&dep, &["branch", "--list", "task-7"]).contains("task-7"));
+    for name in ["task-9", "task-10", "task-11", "task-13", "other"] {
         assert!(root.join(name).is_dir(), "{name}");
     }
-    assert!(fs::symlink_metadata(root.join("task-12--work"))
+    assert!(fs::symlink_metadata(root.join("task-12"))
         .unwrap()
         .file_type()
         .is_symlink());
@@ -359,15 +332,15 @@ fn safety_conditions_block(pressure: fn(&Path) -> String) {
     let workspace = tmp.join("workspace");
     let main = workspace.join("proj");
     let dep = workspace.join("dep");
-    let root = workspace.join(".worktrees/proj");
+    let root = workspace.join(".runs");
     repo(&main);
     repo(&dep);
     let mut routes = HashMap::new();
     let mut worktree = |id: u64| {
-        let wt = root.join(format!("task-{id}--work"));
-        add_worktree(&main, &wt, &format!("task-{id}"));
+        let folder = root.join(format!("task-{id}"));
+        run_folder(&folder, &[(&main, "proj")]);
         task(&mut routes, id, "done", OLD);
-        wt
+        folder.join("repos/proj")
     };
 
     let clean = worktree(1);
@@ -401,7 +374,7 @@ fn safety_conditions_block(pressure: fn(&Path) -> String) {
         &pushed,
         &["update-ref", "refs/remotes/origin/task-11", "HEAD"],
     );
-    let not_git = root.join("task-12--work");
+    let not_git = root.join("task-12/repos/proj");
     fs::create_dir_all(&not_git).unwrap();
     task(&mut routes, 12, "done", OLD);
 
@@ -420,9 +393,9 @@ fn safety_conditions_block(pressure: fn(&Path) -> String) {
         .unwrap();
 
     let kept = [
-        (&dirty, "worktree has 1 modified"),
-        (&untracked, "worktree has 1 modified or untracked"),
-        (&unpushed, "worktree has 1 commits on no remote"),
+        (&dirty, "repos/proj has 1 modified"),
+        (&untracked, "repos/proj has 1 modified or untracked"),
+        (&unpushed, "repos/proj has 1 commits on no remote"),
         (&nested_dirty, "_repo/dep has 1 modified"),
         (&nested_unpushed, "_repo/dep has 1 commits"),
         (&live_run, "live run"),
@@ -430,11 +403,17 @@ fn safety_conditions_block(pressure: fn(&Path) -> String) {
         (&not_git, "not a registered git worktree"),
     ];
 
+    let folder = |wt: &Path| wt.ancestors().nth(2).unwrap().to_path_buf();
     let cfg = config(&workspace, &pressure(&tmp));
     let (ok, lines) = run(&tmp, &cfg, &url, false);
     assert!(ok);
     for wt in [&clean, &clean_dep, &locked, &pushed] {
-        assert_eq!(lines[wt].0, "would_delete", "{:?}", lines[wt]);
+        assert_eq!(
+            lines[&folder(wt)].0,
+            "would_delete",
+            "{:?}",
+            lines[&folder(wt)]
+        );
     }
 
     let (ok, lines) = run(&tmp, &cfg, &url, true);
@@ -442,19 +421,24 @@ fn safety_conditions_block(pressure: fn(&Path) -> String) {
     sleeper.wait().unwrap();
     assert!(!ok, "a failed removal is reported");
     for (wt, reason) in kept {
-        let (decision, why) = &lines[wt];
+        let (decision, why) = &lines[&folder(wt)];
         assert_eq!(decision, "retain", "{wt:?}: {why}");
         assert!(why.contains(reason), "{wt:?}: {why}");
         assert!(wt.exists(), "{wt:?}");
     }
     // A failed removal is reported and does not stop later candidates.
-    assert_eq!(lines[&locked].0, "error", "{:?}", lines[&locked]);
+    assert_eq!(
+        lines[&folder(&locked)].0,
+        "error",
+        "{:?}",
+        lines[&folder(&locked)]
+    );
     assert!(locked.exists());
     for wt in [&clean, &clean_dep, &pushed] {
-        assert_eq!(lines[wt].0, "deleted", "{:?}", lines[wt]);
-        assert!(!wt.exists(), "{wt:?}");
+        assert_eq!(lines[&folder(wt)].0, "deleted", "{:?}", lines[&folder(wt)]);
+        assert!(!folder(wt).exists(), "{wt:?}");
     }
-    assert!(!git(&dep, &["worktree", "list"]).contains("task-2--work"));
+    assert!(!git(&dep, &["worktree", "list"]).contains("/task-2/"));
     assert!(git(&dep, &["branch", "--list", "task-2"]).contains("task-2"));
 }
 
@@ -464,10 +448,10 @@ fn retention_is_short_only_under_pressure() {
     let tmp = tmp.path().canonicalize().unwrap();
     let workspace = tmp.join("workspace");
     let main = workspace.join("proj");
-    let root = workspace.join(".worktrees/proj");
+    let root = workspace.join(".runs");
     repo(&main);
-    let wt = root.join("task-1--work");
-    add_worktree(&main, &wt, "task-1");
+    let wt = root.join("task-1");
+    run_folder(&wt, &[(&main, "proj")]);
     let mut routes = HashMap::new();
     task(&mut routes, 1, "done", &ago(Duration::hours(2)));
     let url = serve(routes, 200).url;
@@ -494,10 +478,10 @@ fn unpressured_ticks_sweep_hourly() {
     let tmp = tempfile::tempdir().unwrap();
     let tmp = tmp.path().canonicalize().unwrap();
     let workspace = tmp.join("workspace");
-    fs::create_dir_all(workspace.join(".worktrees/proj/task-1--work")).unwrap();
+    fs::create_dir_all(workspace.join(".runs/task-1")).unwrap();
     let url = serve(HashMap::new(), 200).url;
     let stop = AtomicBool::new(false);
-    let sweep = |k: &mut Keeper| worktree_lines(&k.tick(None, &stop).lines).len();
+    let sweep = |k: &mut Keeper| folder_lines(&k.tick(None, &stop).lines).len();
 
     for apply in [true, false] {
         let mut k = keeper(&config(&workspace, &calm(&tmp)), &url, apply, &tmp);
@@ -811,8 +795,8 @@ fn dispatcher_thread_applies_and_stops() {
     let workspace = tmp.join("workspace");
     let main = workspace.join("proj");
     repo(&main);
-    let wt = workspace.join(".worktrees/proj/task-1--work");
-    add_worktree(&main, &wt, "task-1");
+    let wt = workspace.join(".runs/task-1");
+    run_folder(&wt, &[(&main, "proj")]);
     let mut routes = HashMap::new();
     task(&mut routes, 1, "done", OLD);
     let url = serve(routes, 200).url;
@@ -849,10 +833,10 @@ fn cli_dry_run_prints_decisions() {
     let workspace = tmp.join("workspace");
     let main = workspace.join("proj");
     repo(&main);
-    let wt = workspace.join(".worktrees/proj/task-1--work");
-    add_worktree(&main, &wt, "task-1");
-    let recent = workspace.join(".worktrees/proj/task-2--work");
-    add_worktree(&main, &recent, "task-2");
+    let wt = workspace.join(".runs/task-1");
+    run_folder(&wt, &[(&main, "proj")]);
+    let recent = workspace.join(".runs/task-2");
+    run_folder(&recent, &[(&main, "proj")]);
     let mut routes = HashMap::new();
     task(&mut routes, 1, "done", OLD);
     task(&mut routes, 2, "done", &ago(Duration::minutes(1)));
@@ -884,7 +868,7 @@ fn cli_dry_run_prints_decisions() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    let lines = worktree_lines(&lines);
+    let lines = folder_lines(&lines);
     assert_eq!(lines[&wt].0, "would_delete", "{lines:?}");
     assert_eq!(lines[&recent].0, "retain");
     assert!(lines[&recent].1.contains("retention 21600s"), "{lines:?}");
@@ -1220,11 +1204,12 @@ fn idle_worktrees_lose_ignored_build_output_only() {
     let tmp = tmp.path().canonicalize().unwrap();
     let workspace = tmp.join("workspace");
     let main = workspace.join("proj");
-    let root = workspace.join(".worktrees/proj");
+    let root = workspace.join(".runs");
     repo(&main);
-    let wt = |id: u64| root.join(format!("task-{id}--work"));
+    let folder = |id: u64| root.join(format!("task-{id}"));
+    let wt = |id: u64| folder(id).join("repos/proj");
     for id in [1, 2, 3, 4] {
-        add_worktree(&main, &wt(id), &format!("task-{id}"));
+        run_folder(&folder(id), &[(&main, "proj")]);
         // Ignored build output at depth, one not ignored, one tracked.
         write_mib(&wt(id).join("web/node_modules/pkg/index.js"), 1);
         fs::create_dir_all(wt(id).join("target/debug")).unwrap();
@@ -1307,7 +1292,7 @@ fn idle_worktrees_lose_ignored_build_output_only() {
     assert!(wt(1).join("_repo/dep/tracked.txt").exists());
     assert!(wt(1).join("target/debug/bin").exists());
     // The worktree itself stays: the task is not done.
-    assert!(worktree_lines(&tick.lines)[&wt(1)].0 == "retain");
+    assert!(folder_lines(&tick.lines)[&folder(1)].0 == "retain");
     // Not idle long enough, or in progress: silent and untouched.
     for id in [2, 3] {
         assert!(
@@ -2334,17 +2319,11 @@ fn submodule_worktrees_reclaimed_safely_and_idempotently() {
     let main = workspace.join("app");
     repo_with_submodules(&tmp.join("remotes"), &main);
     let runs = workspace.join(".runs");
-    let legacy_root = workspace.join(".worktrees/proj");
     let folder = |id: u64| runs.join(format!("task-{id}"));
 
     // 101: eligible done run folder with initialized nested submodules.
     run_folder(&folder(101), &[(&main, "app")]);
     init_submodules(&folder(101).join("repos/app"));
-
-    // 102: eligible done legacy worktree with initialized submodules.
-    let legacy = legacy_root.join("task-102--work");
-    add_worktree(&main, &legacy, "task-102--work");
-    init_submodules(&legacy);
 
     // 103..106: active / ineligible tasks with initialized submodules.
     for id in 103..=111 {
@@ -2386,7 +2365,7 @@ fn submodule_worktrees_reclaimed_safely_and_idempotently() {
     );
 
     let mut routes = HashMap::new();
-    for id in [101, 102, 107, 108, 109, 110, 111] {
+    for id in [101, 107, 108, 109, 110, 111] {
         task(&mut routes, id, "done", OLD);
     }
     task(&mut routes, 103, "in_progress", OLD);
@@ -2410,7 +2389,6 @@ fn submodule_worktrees_reclaimed_safely_and_idempotently() {
     let dry_runs = kind_lines(&dry.lines, "run_folder");
     assert_eq!(dry_runs[&folder(101)].1, "would_delete");
     assert_eq!(dry_runs[&folder(111)].1, "would_delete");
-    assert_eq!(worktree_lines(&dry.lines)[&legacy].0, "would_delete");
     for (id, expected) in [
         (103, "task state is \"in_progress\""),
         (104, RETENTION),
@@ -2426,7 +2404,7 @@ fn submodule_worktrees_reclaimed_safely_and_idempotently() {
         assert!(why.contains(expected), "task-{id}: {why}");
     }
 
-    // Apply tick 1: 101 and 102 deleted and deregistered; 111 fails cleanly because locked.
+    // Apply tick 1: 101 deleted and deregistered; 111 fails cleanly because locked.
     let tick1 = keeper(&cfg, &url, true, &tmp).tick(None, &AtomicBool::new(false));
     assert!(!tick1.ok, "locked worktree should fail tick");
     let runs1 = kind_lines(&tick1.lines, "run_folder");
@@ -2436,7 +2414,6 @@ fn submodule_worktrees_reclaimed_safely_and_idempotently() {
         "{:?}",
         runs1[&folder(101)]
     );
-    assert_eq!(worktree_lines(&tick1.lines)[&legacy].0, "deleted");
     assert_eq!(runs1[&folder(111)].1, "error", "{:?}", runs1[&folder(111)]);
     assert!(
         runs1[&folder(111)].2.contains("locked"),
@@ -2445,11 +2422,9 @@ fn submodule_worktrees_reclaimed_safely_and_idempotently() {
     );
 
     assert!(!folder(101).exists());
-    assert!(!legacy.exists());
     assert!(folder(111).join("repos/app/.git").exists());
     let wt_list = git(&main, &["worktree", "list"]);
     assert!(!wt_list.contains("task-101"), "{wt_list}");
-    assert!(!wt_list.contains("task-102"), "{wt_list}");
     assert!(wt_list.contains("task-111"), "{wt_list}");
     // Branches stay in the canonical repo, and dirty/unpushed submodule work stays intact.
     assert!(git(&main, &["branch", "--list", "task-101--work"]).contains("task-101--work"));

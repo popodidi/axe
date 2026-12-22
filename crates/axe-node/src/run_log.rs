@@ -176,12 +176,11 @@ fn seen_at(times: &[(u64, i64)], end: u64) -> Option<i64> {
 pub const MAX_RUN_FILE: u64 = 192 * 1024;
 
 /// The files recorded beside a run's log, for the run page: the user prompt,
-/// the system prompt (or, for an older run, `fallback_system` marked as
-/// current rather than per run) and the log's first line (the harness's
-/// init record, which names its model and version). Each is
-/// `{"text","truncated","source"}`, or `{"unavailable": why}`.
-pub fn run_files(log: &Path, fallback_system: Option<&Path>) -> Value {
-    let file = |path: &Path, source: &str| -> Value {
+/// the system prompt and the log's first line (the harness's init record,
+/// which names its model and version). Each is `{"text","truncated"}`, or
+/// `{"unavailable": why}`.
+pub fn run_files(log: &Path) -> Value {
+    let file = |path: &Path| -> Value {
         let Ok(f) = File::open(path) else {
             return json!({"unavailable":"not recorded for this run"});
         };
@@ -191,12 +190,7 @@ pub fn run_files(log: &Path, fallback_system: Option<&Path>) -> Value {
             return json!({"unavailable":"unreadable"});
         }
         json!({"text":String::from_utf8_lossy(&bytes),"truncated":size > MAX_RUN_FILE,
-            "bytes":size,"source":source})
-    };
-    let system_path = log.with_extension("system.md");
-    let system = match fallback_system {
-        Some(current) if !system_path.exists() && current.exists() => file(current, "current"),
-        _ => file(&system_path, "run"),
+            "bytes":size})
     };
     let first_line = File::open(log).ok().and_then(|f| {
         let mut bytes = Vec::new();
@@ -205,8 +199,8 @@ pub fn run_files(log: &Path, fallback_system: Option<&Path>) -> Value {
         Some(String::from_utf8_lossy(&bytes[..end]).into_owned())
     });
     json!({
-        "prompt": file(&log.with_extension("prompt.md"), "run"),
-        "system_prompt": system,
+        "prompt": file(&log.with_extension("prompt.md")),
+        "system_prompt": file(&log.with_extension("system.md")),
         "first_line": first_line,
         "times": times_path(log).exists(),
     })

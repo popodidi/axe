@@ -2109,15 +2109,8 @@ impl Dispatcher {
     /// The folder a run of `task` works in, `$AXE_WORKTREE` and its cwd: its
     /// run workspace (with the pick's routine skill profile), with a worktree
     /// of each of its repos, none when it has none. Also the repos cloned
-    /// first. A task created before run workspaces, with no repos and a
-    /// directory left at the old [`legacy_task_dir`], resumes there unchanged
-    /// so its session and work are not stranded; nothing creates one any more.
+    /// first.
     fn run_dir(&self, task: &Task, pick: &Pick) -> Result<(PathBuf, Vec<String>)> {
-        if task.repos.is_none() {
-            if let Some(dir) = legacy_task_dir(&self.cfg, task) {
-                return Ok((dir, Vec::new()));
-            }
-        }
         let skills = pick.profile.as_ref().and_then(|p| p.skills.as_deref());
         let server = self.store.server.lock().unwrap().clone();
         crate::run_workspace::build(
@@ -2177,10 +2170,9 @@ impl Dispatcher {
         let session_mode = agent.session_mode()?;
         let (cwd, repos_cloned) = self.run_dir(task, pick)?;
         // Changes by others reach the session after its next tool call
-        // (`task_inbox`); only in a generated run folder, never a legacy
-        // worktree's checkout.
+        // (`task_inbox`).
         let hook = crate::harness::get(&rt.harness).is_some_and(|h| h.inbox_hook);
-        if hook && cwd.starts_with(self.cfg.run_root()) {
+        if hook {
             // After an atomic binary replacement Linux reports
             // "<path> (deleted)"; the hook must call the installed path.
             let exe = std::env::current_exe().context("locate the axe binary")?;
@@ -3205,24 +3197,6 @@ impl Drop for Dispatcher {
     }
 }
 
-/// Where a task without repos ran before run workspaces:
-/// `<workspace_root>/.worktrees/<folder>/task-<id>--work`, when a directory
-/// is still there, under a folder named after its project of the time (an
-/// agent session resumes by its directory). Task ids are unique, so any
-/// folder holding the task's is it.
-fn legacy_task_dir(cfg: &Config, task: &Task) -> Option<PathBuf> {
-    let root = cfg.workspace_root().join(".worktrees");
-    let name = format!("task-{}--work", task.id);
-    let mut found: Vec<PathBuf> = std::fs::read_dir(&root)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path().join(&name))
-        .filter(|d| d.is_dir())
-        .collect();
-    found.sort();
-    found.into_iter().next()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3350,29 +3324,6 @@ session = "jsonl:thread_id"
             );
             assert_eq!(hlab.agents[agent].session, cfg.agents[agent].session);
         }
-    }
-
-    #[test]
-    fn legacy_task_dir_is_found_under_a_former_project_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let cfg = Config {
-            workspace_root: dir.path().to_str().unwrap().into(),
-            ..Config::default()
-        };
-        let task: Task = serde_json::from_value(serde_json::json!({
-            "id": 7, "title": "t", "detail": "", "state": "pending",
-            "claimed_by": null, "runs": 1, "created_at": "", "updated_at": "",
-            "not_before": null, "status": "pending"
-        }))
-        .unwrap();
-        assert_eq!(legacy_task_dir(&cfg, &task), None);
-        let old = dir.path().join(".worktrees/old/task-7--work");
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::create_dir_all(dir.path().join(".worktrees/old/task-70--work")).unwrap();
-        assert_eq!(legacy_task_dir(&cfg, &task), Some(old));
-        let cur = dir.path().join(".worktrees/new/task-7--work");
-        std::fs::create_dir_all(&cur).unwrap();
-        assert_eq!(legacy_task_dir(&cfg, &task), Some(cur));
     }
 
     #[test]

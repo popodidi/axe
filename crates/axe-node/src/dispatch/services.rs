@@ -66,46 +66,11 @@ pub fn log_path(log_root: &Path, name: &str) -> PathBuf {
     log_root.join("services").join(format!("{name}.log"))
 }
 
-/// Where a bot's service logged before service names were unique on the
-/// server: `services/<home>/<name>.log`.
-fn legacy_log_path(log_root: &Path, home: &str, name: &str) -> PathBuf {
-    log_root
-        .join("services")
-        .join(home)
-        .join(format!("{name}.log"))
-}
-
-/// Moves a bot's service log (and its rotated file) from its older place
-/// ([`legacy_log_path`]) to [`log_path`], unless that already exists.
-fn move_legacy_log(log_root: &Path, svc: &Service) {
-    if svc.home.is_empty() || crate::db::validate_name("bot", &svc.home).is_err() {
-        return;
-    }
-    let (old, new) = (
-        legacy_log_path(log_root, &svc.home, &svc.name),
-        log_path(log_root, &svc.name),
-    );
-    if !old.exists() || new.exists() {
-        return;
-    }
-    if let Some(dir) = new.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::rename(&old, &new);
-    let _ = std::fs::rename(old.with_extension("log.1"), new.with_extension("log.1"));
-}
-
 /// The last `lines` lines of a service log (and of its rotated file when the
-/// current one is shorter), for `axe service log`. `home`, the owning bot's
-/// folder key (empty for none), finds a log not yet moved from its older
-/// place.
-pub fn tail(log_root: &Path, home: &str, name: &str, lines: usize) -> Result<String> {
+/// current one is shorter), for `axe service log`.
+pub fn tail(log_root: &Path, name: &str, lines: usize) -> Result<String> {
     crate::db::validate_name("service", name)?;
-    let mut path = log_path(log_root, name);
-    if !path.exists() && !home.is_empty() {
-        crate::db::validate_name("bot", home)?;
-        path = legacy_log_path(log_root, home, name);
-    }
+    let path = log_path(log_root, name);
     let read = |p: &Path| -> Result<String> {
         let mut f = File::open(p)?;
         let len = f.metadata()?.len();
@@ -1001,7 +966,6 @@ fn spawn(
     if !cwd.is_dir() {
         bail!("cwd {} is not a directory", cwd.display());
     }
-    move_legacy_log(log_root, svc);
     let log = log_path(log_root, &svc.name);
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
@@ -1234,34 +1198,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(!r.dir.path().join("runs").join("bot-b").exists());
-        r.sup.kill_all();
-    }
-
-    #[test]
-    fn a_bot_service_log_moves_from_its_older_place_at_the_next_start() {
-        let mut r = Rig::new(cfg());
-        let logs = r.dir.path().join("logs");
-        let old = logs.join("services").join("b").join("s.log");
-        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-        std::fs::write(&old, "before\n").unwrap();
-        std::fs::write(old.with_extension("log.1"), "older\n").unwrap();
-        // Not moved yet: the tail reads the older place.
-        assert_eq!(tail(&logs, "b", "s", 5).unwrap(), "older\nbefore");
-        r.sup
-            .apply(&[svc("s", "echo after; sleep 30", "always")], r.at(0.0));
-        r.until(0.0, |s| s.state == "running");
-        assert!(!old.exists());
-        assert_eq!(
-            std::fs::read_to_string(log_path(&logs, "s").with_extension("log.1")).unwrap(),
-            "older\n"
-        );
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !r.log().contains("after") {
-            assert!(Instant::now() < deadline, "{}", r.log());
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(r.log().starts_with("before\n"));
-        assert!(tail(&logs, "", "s", 50).unwrap().contains("after"));
         r.sup.kill_all();
     }
 
@@ -1784,11 +1720,11 @@ mod tests {
         r.sup.tick(r.at(1.0));
         assert!(path.with_extension("log.1").exists());
         assert!(std::fs::metadata(&path).unwrap().len() <= 4096);
-        let t = tail(&logs, "b", "s", 5).unwrap();
+        let t = tail(&logs, "s", 5).unwrap();
         assert_eq!(t.lines().count(), 5, "{t}");
         assert!(t.ends_with("line-999"), "{t}");
-        assert!(tail(&logs, "b", "../x", 5).is_err());
-        assert!(tail(&logs, "b", "none", 5).is_err());
+        assert!(tail(&logs, "../x", 5).is_err());
+        assert!(tail(&logs, "none", 5).is_err());
         r.sup.kill_all();
     }
 }

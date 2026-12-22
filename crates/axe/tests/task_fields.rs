@@ -348,11 +348,6 @@ fn two_repo_task_gets_both_worktrees_on_its_branch() {
             canonical.join(".git").display().to_string()
         );
     }
-    // The project checkout is not used.
-    assert!(!f
-        .base()
-        .join(format!("ws/.worktrees/proj/task-{id}--work"))
-        .exists());
     let agents = std::fs::read_to_string(run.join("AGENTS.md")).unwrap();
     for want in [
         &format!("# Task {id}: t\n"),
@@ -604,7 +599,6 @@ fn task_without_repos_runs_in_a_run_workspace_with_or_without_a_project_clone() 
     assert!(!f.run_dir(&ids[0]).join("repos").exists());
     assert!(f.run_dir(&ids[1]).join("repos/one").is_dir());
     assert!(!f.run_dir(&ids[2]).join("repos").exists());
-    assert!(!f.base().join("ws/.worktrees").exists());
 }
 
 #[test]

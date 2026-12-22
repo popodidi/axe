@@ -123,7 +123,7 @@ impl Host for Db {
                 node: None,
             })
     }
-    fn service_log(&self, _: Option<String>, _: &str, _: &str, _: u64) -> Value {
+    fn service_log(&self, _: Option<String>, _: &str, _: u64) -> Value {
         json!({"unavailable": "not in this test"})
     }
     fn tunnels_enabled(&self) -> bool {

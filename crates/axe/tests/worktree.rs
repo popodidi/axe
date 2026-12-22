@@ -1,7 +1,5 @@
 //! Where a task without repos runs: its run workspace, with no project
-//! checkout needed; a directory an older node left in the project's
-//! worktree root is resumed in place. Also the clone URL of a run
-//! workspace's repos.
+//! checkout needed. Also the clone URL of a run workspace's repos.
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -150,7 +148,6 @@ fn task_without_repos_runs_in_its_run_workspace_with_no_project_checkout() {
     let id = f.add();
     f.runs_twice_in(id, &f.ws.join(format!(".runs/task-{id}")));
     assert!(!f.ws.join(PROJECT).exists());
-    assert!(!f.ws.join(".worktrees").exists());
     assert!(!f.events(id).iter().any(|e| e
         .body
         .as_deref()
@@ -167,27 +164,7 @@ fn a_project_checkout_without_origin_head_is_not_needed() {
     git(&canonical, &["init", "-q", "-b", "main"]);
     let id = f.add();
     f.runs_twice_in(id, &f.ws.join(format!(".runs/task-{id}")));
-    assert!(!f.ws.join(".worktrees").exists());
     assert!(!canonical.join("local").exists());
-}
-
-#[test]
-fn a_task_left_in_an_old_project_worktree_resumes_there() {
-    // An older node ran this repo-less task in the project's worktree
-    // root; its work there is not stranded. Nothing is created or reset.
-    let f = Fixture::new();
-    let id = f.add();
-    let old = f.ws.join(format!(".worktrees/{PROJECT}/task-{id}--work"));
-    std::fs::create_dir_all(&old).unwrap();
-    std::fs::write(old.join("earlier"), "keep").unwrap();
-    f.runs_twice_in(id, &old);
-    assert_eq!(
-        std::fs::read_to_string(old.join("earlier")).unwrap(),
-        "keep"
-    );
-    assert!(!f.ws.join(format!(".runs/task-{id}")).exists());
-    // Its temp folder is beside its work.
-    assert!(old.join(".tmp").is_dir());
 }
 
 #[test]

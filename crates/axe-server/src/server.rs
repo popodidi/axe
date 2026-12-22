@@ -1296,11 +1296,10 @@ impl axe_service::Host for State {
     fn service_log(
         &self,
         dispatcher: Option<String>,
-        home: &str,
         service: &str,
         lines: u64,
     ) -> serde_json::Value {
-        let query = json!({"kind":"service_log","home":home,"service":service,"lines":lines});
+        let query = json!({"kind":"service_log","service":service,"lines":lines});
         relay(self, dispatcher, query)
     }
 

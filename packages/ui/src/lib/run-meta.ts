@@ -7,8 +7,6 @@ export type RunFile = {
   text?: string;
   truncated?: boolean;
   bytes?: number;
-  /** `run`: this run's own copy; `current`: the bot's latest (older runs). */
-  source?: "run" | "current";
   unavailable?: string;
 };
 export type ModelUsage = {

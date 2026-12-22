@@ -744,13 +744,7 @@ impl Store {
                             };
                             match path {
                                 Some((p, true)) if !p.exists() => pruned(),
-                                // A bot's `system.md` is its latest system prompt.
-                                Some((p, _)) => crate::run_log::run_files(
-                                    &p,
-                                    (kind == "bot_log_meta")
-                                        .then(|| p.with_file_name("system.md"))
-                                        .as_deref(),
-                                ),
+                                Some((p, _)) => crate::run_log::run_files(&p),
                                 None => {
                                     json!({"unavailable":"Log not registered on this node"})
                                 }
@@ -798,7 +792,6 @@ impl Store {
                             let lines = q["lines"].as_u64().unwrap_or(100).clamp(1, 2000) as usize;
                             match crate::dispatch::services::tail(
                                 &log_root,
-                                q["home"].as_str().unwrap_or_default(),
                                 q["service"].as_str().unwrap_or_default(),
                                 lines,
                             ) {

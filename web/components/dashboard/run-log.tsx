@@ -770,7 +770,6 @@ function Prompt({
         <span className={styles.promptTitle}>{title}</span>
         <span className={styles.promptSize}>
           {size(file.bytes ?? file.text.length)}
-          {file.source === "current" && " · current, not this run's"}
         </span>
       </summary>
       <div
@@ -789,12 +788,6 @@ function Prompt({
           </button>
         ))}
       </div>
-      {file.source === "current" && (
-        <p className={styles.missing}>
-          This run predates per-run copies; this is the bot&apos;s latest system
-          prompt.
-        </p>
-      )}
       {view === "raw" ? (
         <CodeBlock className={styles.promptText}>{file.text}</CodeBlock>
       ) : (

@@ -311,7 +311,7 @@ fn log(call: &Call) -> Result<Reply, ServiceError> {
         .host
         .node_for_work(&node)
         .or_else(|| s.status.dispatcher.clone());
-    let mut response = call.host.service_log(on, &s.home, &s.name, lines);
+    let mut response = call.host.service_log(on, &s.name, lines);
     response["service"] =
         serde_json::to_value(&s).map_err(|e| ServiceError::new(500, format!("{e:#}")))?;
     Reply::ok(response)

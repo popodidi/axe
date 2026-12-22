@@ -323,7 +323,6 @@ function PromptBox({
         <span className={styles.promptTitle}>{title}</span>
         <span className={styles.promptSize}>
           {size(file.bytes ?? file.text.length)}
-          {file.source === "current" && " · current, not this run's"}
         </span>
       </summary>
       <div className={styles.promptView} role="group" aria-label={`${title} view`}>
@@ -334,11 +333,6 @@ function PromptBox({
           Raw
         </Button>
       </div>
-      {file.source === "current" && (
-        <p className={styles.missing}>
-          This run predates per-run copies; this is the latest system prompt.
-        </p>
-      )}
       {view === "raw" ? (
         <pre className={styles.codeBlock}>{file.text}</pre>
       ) : (

@@ -27,11 +27,7 @@ machine's config sets one, else the server's repo registry
 `-` is refused, as in config). `path` stays local. A missing clone with no URL
 stops the run with that reason, pointing at `axe repo set`; when the registry
 cannot be read, the reason says so.
-Worktrees are never reset. A task an older node started in
-`<workspace_root>/.worktrees/<folder>/task-<id>--work` (no repos; the
-folder named after its project of the time) resumes there while that folder
-exists, and housekeeping removes it by task id once the task is done;
-nothing creates one any more. A bot runs in
+Worktrees are never reset. A bot runs in
 `<run_root>/bot-<name>` the same way, with its repo list
 (`axe bot set <name> --repo <r>`, `--no-repos` clears it), on branch
 `<branch_prefix>bot-<name>--work` (`<name>` is its first name, so a rename

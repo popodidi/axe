@@ -775,7 +775,7 @@ impl LogRelay {
                         .get(&q["run"].as_i64().unwrap())
                         .cloned();
                     match entry {
-                        Some((path, _)) => axe::run_log::run_files(&path, None),
+                        Some((path, _)) => axe::run_log::run_files(&path),
                         None => serde_json::json!({"unavailable":"unknown run"}),
                     }
                 } else if q["kind"] == "runtime_retry" {

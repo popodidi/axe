@@ -465,8 +465,8 @@ if (state === "canvas") {
     files: {
       first_line: traceInit,
       times: true,
-      prompt: { text: "Verify the synthetic release checklist.", bytes: 39, source: "run" },
-      system_prompt: { text: "# Synthetic Run Instructions\nVerify carefully.", bytes: 46, source: "run" },
+      prompt: { text: "Verify the synthetic release checklist.", bytes: 39 },
+      system_prompt: { text: "# Synthetic Run Instructions\nVerify carefully.", bytes: 46 },
     },
   });
   api.runLogs.set(501, {
