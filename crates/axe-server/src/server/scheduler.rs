@@ -9,8 +9,8 @@
 //! replies `accepted`, or refuses it (`busy`, `draining`,
 //! `runtime_unhealthy`, `admission_blocked`, `stale_fence`) with its fresh
 //! telemetry, and the lease goes. Refused work waits before that node gets
-//! it again (`refusals.rs`); another node is offered it at once. Stops, pauses, aborts and fenced runs go
-//! out as `cancel_run`.
+//! it again (`refusals.rs`); another node is offered it at once. Stops,
+//! pauses, aborts and fenced runs go out as `cancel_run`.
 //!
 //! Routing is flat (store doc, "Flat tuple rules"): the work's rule list
 //! resolves to ordered (node, runtime) tuples (`axe_core::placement`: the
