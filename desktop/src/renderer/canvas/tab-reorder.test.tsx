@@ -13,7 +13,7 @@ import { CanvasTabRail, TAB_DRAG_THRESHOLD_PX, dropIndexFor } from "./canvas-tab
 function storeWithTabs(n: number) {
   const store = createWorkspaceStore();
   for (let i = 0; i < n; i++) {
-    const r = store.getState().openPaneInNewTab({ componentId: "axe.doc", bindings: { path: `notes/${i}.md` } });
+    const r = store.getState().openPaneInNewTab({ widgetId: "axe.doc", bindings: { path: `notes/${i}.md` } });
     if (!r.ok) throw new Error("open failed");
   }
   return store;
@@ -132,7 +132,7 @@ function renderRail(n = 4) {
 }
 
 const tabEl = (id: string) => screen.getByTestId(`canvas-tab-${id}`);
-const pointer = (x: number, y: number) => ({ pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: y });
+const pointer = (x: number, y: number) => ({ pointerId: 1, isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y });
 
 describe("CanvasTabRail reorder", () => {
   let layout: ReturnType<typeof mockLayout>;
@@ -177,6 +177,17 @@ describe("CanvasTabRail reorder", () => {
     expect(onSelectTab).not.toHaveBeenCalled();
     expect(screen.queryByTestId("canvas-tab-drop-line")).toBeNull();
     expect(tabEl(t1).hasAttribute("data-dragging")).toBe(false);
+  });
+
+  it("a press released outside the rail never turns a later hover into a drag", () => {
+    const { store } = renderRail();
+    const before = ids(store.getState().tabs);
+    fireEvent.pointerDown(tabEl(before[0]), pointer(20, 10));
+    // The release happened elsewhere; the mouse comes back with no button held.
+    fireEvent.pointerMove(tabEl(before[2]), { ...pointer(20, 80), buttons: 0 });
+    fireEvent.pointerMove(tabEl(before[3]), { ...pointer(20, 100), buttons: 0 });
+    expect(screen.getByTestId("canvas-tab-rail").hasAttribute("data-dragging")).toBe(false);
+    expect(ids(store.getState().tabs)).toEqual(before);
   });
 
   it("dropping back in place or pressing Escape leaves the order unchanged", () => {

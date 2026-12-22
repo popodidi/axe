@@ -502,7 +502,7 @@ export function CanvasTabRail({
 
   const handleTabPointerDown = (e: ReactPointerEvent<HTMLDivElement>, idx: number, tab: WorkspaceTab) => {
     suppressClickRef.current = false;
-    if (e.button !== 0 || !e.isPrimary || editingTabId === tab.id || dragRef.current) return;
+    if (e.button !== 0 || !e.isPrimary || editingTabId === tab.id || dragRef.current?.active) return;
     if ((e.target as HTMLElement).closest("button, input")) return;
     dragRef.current = {
       tabId: tab.id,
@@ -518,6 +518,11 @@ export function CanvasTabRail({
   const handleTabPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const session = dragRef.current;
     if (!session || session.pointerId !== e.pointerId) return;
+    // Released outside the rail before the drag (and its capture) began.
+    if (!(e.buttons & 1)) {
+      endDrag(false);
+      return;
+    }
     const el = tabRefs.current.get(session.tabId);
     const list = listRef.current;
     if (!el || !list) return;

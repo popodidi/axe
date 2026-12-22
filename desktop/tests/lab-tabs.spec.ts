@@ -13,7 +13,7 @@ type LabWorkspace = {
     tabs: { id: string; root: unknown }[];
     activeTabId: string;
     panes: Record<string, unknown>;
-    openPaneInNewTab: (input: { componentId: string; bindings: Record<string, unknown> }) => { ok: boolean };
+    openPaneInNewTab: (input: { widgetId: string; bindings: Record<string, unknown> }) => { ok: boolean };
     setTabRailPlacement: (p: "top" | "left" | "right" | "bottom") => void;
   };
 };
@@ -35,10 +35,10 @@ async function openWithTabs(page: Page, theme: "light" | "dark", placement: "lef
     ({ theme, placement }) => {
       document.documentElement.dataset.theme = theme;
       const w = (window as unknown as { lab: { workspace: LabWorkspace } }).lab.workspace.getState();
-      w.openPaneInNewTab({ componentId: "axe.doc", bindings: { path: "guides/release-checklist.md" } });
-      w.openPaneInNewTab({ componentId: "axe.task", bindings: { taskId: 4101 } });
-      w.openPaneInNewTab({ componentId: "axe.doc", bindings: { path: "guides/architecture.md" } });
-      w.openPaneInNewTab({ componentId: "axe.task", bindings: { taskId: 4102 } });
+      w.openPaneInNewTab({ widgetId: "axe.doc", bindings: { path: "guides/release-checklist.md" } });
+      w.openPaneInNewTab({ widgetId: "axe.task", bindings: { taskId: 4101 } });
+      w.openPaneInNewTab({ widgetId: "axe.doc", bindings: { path: "guides/architecture.md" } });
+      w.openPaneInNewTab({ widgetId: "axe.task", bindings: { taskId: 4102 } });
       w.setTabRailPlacement(placement);
     },
     { theme, placement },
