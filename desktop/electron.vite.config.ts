@@ -24,7 +24,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(import.meta.dirname, "src/preload/index.ts"),
-          "component-sandbox": resolve(import.meta.dirname, "src/preload/component-sandbox.ts"),
+          "widget-sandbox": resolve(import.meta.dirname, "src/preload/widget-sandbox.ts"),
           "browser-pane": resolve(import.meta.dirname, "src/preload/browser-pane.ts"),
         },
         output: { format: "cjs", entryFileNames: "[name].cjs" },

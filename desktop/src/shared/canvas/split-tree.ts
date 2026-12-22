@@ -2,7 +2,7 @@
  * Pure recursive binary split-tree model for the Desktop canvas workspace.
  * Zero React or Electron dependencies.
  */
-import type { ComponentRegistry, PaneInstance } from "./contract";
+import type { WidgetRegistry, PaneInstance } from "./contract";
 
 export type SplitDirection = "horizontal" | "vertical";
 export type SplitPosition = "right" | "bottom" | "left" | "top";
@@ -234,13 +234,13 @@ export function findEnclosingSplit(
 export function computeMinCanvasSize(
   root: LayoutNode | null,
   panes: Record<string, PaneInstance>,
-  registry: ComponentRegistry,
+  registry: WidgetRegistry,
   gutterPx = 6,
 ): { minWidth: number; minHeight: number } {
   if (!root) return { minWidth: 0, minHeight: 0 };
   if (root.type === "leaf") {
     const inst = panes[root.paneId];
-    const sizing = inst ? registry.get(inst.componentId)?.manifest.sizing : undefined;
+    const sizing = inst ? registry.get(inst.widgetId)?.manifest.sizing : undefined;
     return { minWidth: sizing?.minWidth ?? 280, minHeight: sizing?.minHeight ?? 200 };
   }
   const a = computeMinCanvasSize(root.first, panes, registry, gutterPx);

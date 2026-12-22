@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HubAction } from "@axe-os/data-hub";
 import { flagsOf, isReadOnly, isVoice, refsOf } from "./api-types";
 import { parseFrame } from "./frames";
-import { authorizeTier2Capabilities, isTouchScopeAuthorized, TIER2_ALLOWED_VIEW_KINDS, validateTier2ViewSpec } from "./component-sandbox";
+import { authorizeTier2Capabilities, isTouchScopeAuthorized, TIER2_ALLOWED_VIEW_KINDS, validateTier2ViewSpec } from "./widget-sandbox";
 import { HUB_ACTION_TYPES, InvalidPayload, validate } from "./ipc";
 import { chatWake, ruleText, rulesOf, workWake } from "./notify-rules";
 import { nodeSkew } from "../main/node/node-controller";

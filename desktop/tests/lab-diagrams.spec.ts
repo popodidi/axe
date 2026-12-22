@@ -91,7 +91,7 @@ test("an axe.doc pane draws Mermaid, math and callouts like the portal", async (
       updated_at: "2026-12-20T00:00:00Z",
     });
     return lab.workspace.getState().splitPaneManual({
-      componentId: "axe.doc",
+      widgetId: "axe.doc",
       bindings: { path: "guides/diagrams.md" },
       position: "replace",
       focus: true,

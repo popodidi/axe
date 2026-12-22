@@ -1,5 +1,5 @@
 /**
- * Bundled `axe.blob` preset (`canvas.component.v1`, Tier 1, read-only per D5).
+ * Bundled `axe.blob` preset (`canvas.widget.v1`, Tier 1, read-only per D5).
  *
  * Directly reuses shared store-viewer primitives from `@axe-os/ui`
  * (`StoreFacts`, `previewKind`, `formatBytes`, `TEXT_PREVIEW_BYTES`, `Alert`,

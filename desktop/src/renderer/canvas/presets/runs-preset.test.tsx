@@ -77,7 +77,7 @@ function setup({ error }: { error?: string } = {}) {
   const api = new MockApi();
   const hud = createHud({ form: "side", chatId: 1 });
   const store = createWorkspaceStore();
-  const opened = store.getState().openAutoSplitPane({ componentId: "axe.runs", bindings: {} });
+  const opened = store.getState().openAutoSplitPane({ widgetId: "axe.runs", bindings: {} });
   if (!opened.ok) throw new Error(opened.error.message);
   const paneId = opened.value.pane.paneId;
   const specs: ViewSpec[] = [];
@@ -206,7 +206,7 @@ describe("axe.runs preset", () => {
     const { store, paneId } = setup();
     fireEvent.click(screen.getByTestId("runs-row-task-7694"));
     await act(async () => {});
-    const taskPanes = () => Object.values(store.getState().panes).filter((p) => p.componentId === "axe.task");
+    const taskPanes = () => Object.values(store.getState().panes).filter((p) => p.widgetId === "axe.task");
     expect(taskPanes()).toHaveLength(1);
     expect(taskPanes()[0]!.bindings).toEqual({ taskId: 4262 });
     expect(taskPanes()[0]!.config).toMatchObject({ tab: "runs" });
@@ -229,7 +229,7 @@ describe("axe.runs preset", () => {
     await act(async () => {});
     expect(store.getState().tabs).toHaveLength(before + 1);
     const pane = Object.values(store.getState().panes)[0]!;
-    expect([pane.componentId, pane.bindings, pane.config.tab]).toEqual(["axe.task", { taskId: 4100 }, "runs"]);
+    expect([pane.widgetId, pane.bindings, pane.config.tab]).toEqual(["axe.task", { taskId: 4100 }, "runs"]);
   });
 
   it("opens a bot run in the chat with that bot", async () => {
@@ -238,7 +238,7 @@ describe("axe.runs preset", () => {
     fireEvent.click(screen.getByTestId("runs-row-bot-9554"));
     await act(async () => {});
     expect(hubAction).toHaveBeenCalledWith({ type: "pairChat", bot: "cos" });
-    expect(Object.values(store.getState().panes).some((p) => p.componentId === "axe.chat")).toBe(true);
+    expect(Object.values(store.getState().panes).some((p) => p.widgetId === "axe.chat")).toBe(true);
   });
 
   it("shows an error with a retry", () => {

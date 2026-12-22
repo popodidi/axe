@@ -7,11 +7,11 @@ import { createHud } from "../../renderer/hud-store";
 import { dispatchAppLink, parseAppLink } from "../../renderer/link-router";
 import { createWorkspaceStore } from "../../renderer/workspace-store";
 import { MockApi } from "../../test/mock-api";
-import { CANVAS_COMPONENT_SCHEMA_VERSION, isStoreManifestUpdate, storeManifestDocPath, validateManifest } from "./contract";
+import { CANVAS_WIDGET_SCHEMA_VERSION, isStoreManifestUpdate, storeManifestDocPath, validateManifest } from "./contract";
 import { AXE_BROWSER_MANIFEST, AXE_DOC_MANIFEST, createDefaultRegistry, OPS_PULSE_CONTRACT_FIXTURE } from "./presets";
 import { collectPaneIds, computeMinCanvasSize, findDirectionalNeighbor } from "./split-tree";
 
-describe("canvas.component.v1 unified contract", () => {
+describe("canvas.widget.v1 unified contract", () => {
   it("validates bundled axe.doc preset and store ops-pulse fixture under one schema", () => {
     const registry = createDefaultRegistry();
     expect(registry.get("axe.doc")?.manifest).toEqual(AXE_DOC_MANIFEST);
@@ -136,7 +136,7 @@ describe("Tier-2 live dev: bundle SHA remount and store update detection", () =>
   it("stamps the pane's entryRef and remounts on a new bundle at the same semver", () => {
     const registry = createDefaultRegistry();
     expect(registry.registerStore(OPS_PULSE_CONTRACT_FIXTURE).ok).toBe(true);
-    const created = registry.createInstance("p1", "ops-pulse", {}, {}, "doc:components/ops-pulse/manifest.json");
+    const created = registry.createInstance("p1", "ops-pulse", {}, {}, "doc:widgets/ops-pulse/manifest.json");
     expect(created.ok).toBe(true);
     if (!created.ok) return;
     const pane = created.value;
@@ -162,7 +162,7 @@ describe("Tier-2 live dev: bundle SHA remount and store update detection", () =>
   });
 
   it("parses doc manifest refs", () => {
-    expect(storeManifestDocPath("doc:components/x/manifest.json")).toBe("components/x/manifest.json");
+    expect(storeManifestDocPath("doc:widgets/x/manifest.json")).toBe("widgets/x/manifest.json");
     expect(storeManifestDocPath(" doc: a.json ")).toBe("a.json");
     expect(storeManifestDocPath("doc:")).toBeNull();
     expect(storeManifestDocPath("blob:abc")).toBeNull();
@@ -175,7 +175,7 @@ describe("Tier-2 live dev: bundle SHA remount and store update detection", () =>
     expect(isStoreManifestUpdate(m, JSON.stringify(m))).toBe(false);
     expect(isStoreManifestUpdate(m, doc({ entry: { kind: "blob", ref: NEXT_REF } }))).toBe(true);
     expect(isStoreManifestUpdate(m, doc({ version: "2.0.1" }))).toBe(true);
-    // A different component, a bundled claim, broken JSON or no doc: no pill.
+    // A different widget, a bundled claim, broken JSON or no doc: no pill.
     expect(isStoreManifestUpdate(m, doc({ id: "other", entry: { kind: "blob", ref: NEXT_REF } }))).toBe(false);
     expect(isStoreManifestUpdate(m, doc({ source: "bundled", entry: { kind: "blob", ref: NEXT_REF } }))).toBe(false);
     expect(isStoreManifestUpdate(m, "{not json")).toBe(false);
@@ -228,7 +228,7 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
     const manualBottom = workspace.getState().splitPaneManual({
       targetPaneId: r2.paneId,
       position: "bottom",
-      componentId: "axe.task",
+      widgetId: "axe.task",
       bindings: { taskId: 999 },
     });
     expect(manualBottom.ok).toBe(true);
@@ -238,7 +238,7 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
     const manualLeft = workspace.getState().splitPaneManual({
       targetPaneId: r1.paneId,
       position: "left",
-      componentId: "axe.task",
+      widgetId: "axe.task",
       bindings: { taskId: 998 },
     });
     expect(manualLeft.ok).toBe(true);
@@ -248,7 +248,7 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
     const manualTop = workspace.getState().splitPaneManual({
       targetPaneId: r3.paneId,
       position: "top",
-      componentId: "axe.task",
+      widgetId: "axe.task",
       bindings: { taskId: 997 },
     });
     expect(manualTop.ok).toBe(true);
@@ -301,7 +301,7 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
     const browserPane = await dispatchAppLink("https://example.com/docs", ctx);
     expect(browserPane).toMatchObject({ ok: true, action: "pane", position: "bottom" });
     if (browserPane.ok && browserPane.action === "pane") {
-      expect(workspace.getState().panes[browserPane.paneId]?.componentId).toBe("axe.browser");
+      expect(workspace.getState().panes[browserPane.paneId]?.widgetId).toBe("axe.browser");
       expect(workspace.getState().panes[browserPane.paneId]?.bindings).toEqual({ url: "https://example.com/docs" });
     }
 
@@ -309,7 +309,7 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
     const tunnelPane = await dispatchAppLink("tunnel:7a2", ctx);
     expect(tunnelPane).toMatchObject({ ok: true, action: "pane", position: "right" });
     if (tunnelPane.ok && tunnelPane.action === "pane") {
-      expect(workspace.getState().panes[tunnelPane.paneId]?.componentId).toBe("axe.browser");
+      expect(workspace.getState().panes[tunnelPane.paneId]?.widgetId).toBe("axe.browser");
       expect(workspace.getState().panes[tunnelPane.paneId]?.bindings).toEqual({ tunnelId: "7a2" });
     }
 
@@ -333,8 +333,8 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
       const file = join(dir, "workspaces.json");
       const disk = new ProfileStateStore(file);
       const ws = createWorkspaceStore();
-      const p1 = ws.getState().openAutoSplitPane({ componentId: "axe.doc", bindings: { path: "a.md" } });
-      const p2 = ws.getState().openAutoSplitPane({ componentId: "axe.task", bindings: { taskId: 7 } });
+      const p1 = ws.getState().openAutoSplitPane({ widgetId: "axe.doc", bindings: { path: "a.md" } });
+      const p2 = ws.getState().openAutoSplitPane({ widgetId: "axe.task", bindings: { taskId: 7 } });
       expect(p1.ok && p2.ok).toBe(true);
       if (!p1.ok || !p2.ok) return;
 
@@ -376,8 +376,8 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
             second: { type: "leaf", paneId: "pane_bottom" },
           },
           panes: {
-            pane_top: { paneId: "pane_top", componentId: "axe.doc", version: "1.0.0", configRev: 1, bindings: { path: "a.md" }, config: {} },
-            pane_bottom: { paneId: "pane_bottom", componentId: "axe.task", version: "1.0.0", configRev: 1, bindings: { taskId: 12 }, config: {} },
+            pane_top: { paneId: "pane_top", widgetId: "axe.doc", version: "1.0.0", configRev: 1, bindings: { path: "a.md" }, config: {} },
+            pane_bottom: { paneId: "pane_bottom", widgetId: "axe.task", version: "1.0.0", configRev: 1, bindings: { taskId: 12 }, config: {} },
           },
           focusedPaneId: "pane_bottom",
           lastActivePaneId: "pane_bottom",
@@ -395,7 +395,7 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
     // Serialized output drops obsolete autoSplitCount cleanly.
     expect("autoSplitCount" in ws.getState().serialize().tabs[0]).toBe(false);
     // Subsequent default open splits right of focused pane_bottom (not bottom).
-    const next = ws.getState().openAutoSplitPane({ componentId: "axe.doc", bindings: { path: "b.md" } });
+    const next = ws.getState().openAutoSplitPane({ widgetId: "axe.doc", bindings: { path: "b.md" } });
     expect(next.ok).toBe(true);
     if (!next.ok) return;
     expect(next.value.position).toBe("right");
@@ -407,7 +407,7 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
     expect(parseAppLink("javascript:void(0)")).toEqual({ kind: "denied", reason: "unsafe_protocol" });
     expect(parseAppLink("data:text/html,<script>alert(1)</script>")).toEqual({ kind: "denied", reason: "unsafe_protocol" });
     expect(parseAppLink("file:///etc/passwd")).toEqual({ kind: "denied", reason: "unsafe_protocol" });
-    expect(CANVAS_COMPONENT_SCHEMA_VERSION).toBe("canvas.component.v1");
+    expect(CANVAS_WIDGET_SCHEMA_VERSION).toBe("canvas.widget.v1");
   });
 
   it("routes active-server blob-host /b/<sha> links to axe.blob while leaving lookalikes external", () => {
@@ -420,7 +420,7 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
       ),
     ).toEqual({
       kind: "preset",
-      componentId: "axe.blob",
+      widgetId: "axe.blob",
       bindings: { sha256: sha, name: "shot.png" },
     });
     expect(
@@ -431,7 +431,7 @@ describe("central link dispatch & BSP alternating split-tree UX", () => {
       ),
     ).toEqual({
       kind: "preset",
-      componentId: "axe.blob",
+      widgetId: "axe.blob",
       bindings: { sha256: sha, name: "shot.png" },
     });
     // Non-blob paths on the blob host and lookalike/scheme-mismatched hosts stay external.

@@ -79,7 +79,7 @@ function mountCanvasApp(opts: {
 
 async function openPane(
   workspace: ReturnType<typeof createWorkspaceStore>,
-  componentId: "axe.doc" | "axe.task",
+  widgetId: "axe.doc" | "axe.task",
   bindings: Record<string, unknown>,
   config?: Record<string, unknown>,
 ): Promise<string> {
@@ -90,7 +90,7 @@ async function openPane(
   let paneId = "";
   act(() => {
     const res = workspace.getState().splitPaneManual({
-      componentId,
+      widgetId,
       bindings,
       ...(config ? { config } : {}),
       position: "replace",
@@ -375,7 +375,7 @@ describe("canvas Markdown canonical blob rendering", () => {
     fireEvent.click(canonicalImg);
     await waitFor(() => {
       const blobPane = Object.values(workspace.getState().panes).find(
-        (p) => p.componentId === "axe.blob" && p.bindings.sha256 === SHA_A,
+        (p) => p.widgetId === "axe.blob" && p.bindings.sha256 === SHA_A,
       );
       expect(blobPane).toBeTruthy();
     });
@@ -550,7 +550,7 @@ describe("canvas Markdown canonical blob rendering", () => {
     fireEvent.click(blobHostImg);
     await waitFor(() => {
       const blobPane = Object.values(workspace.getState().panes).find(
-        (p) => p.componentId === "axe.blob" && p.bindings.sha256 === SHA_A,
+        (p) => p.widgetId === "axe.blob" && p.bindings.sha256 === SHA_A,
       );
       expect(blobPane).toBeTruthy();
     });

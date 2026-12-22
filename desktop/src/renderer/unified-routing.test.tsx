@@ -215,7 +215,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     const rBrowser = await dispatchAppLink("https://example.com/docs", ctx);
     expect(rBrowser).toMatchObject({ ok: true, action: "pane" });
     if (rBrowser.ok && rBrowser.action === "pane") {
-      expect(workspace.getState().panes[rBrowser.paneId]?.componentId).toBe("axe.browser");
+      expect(workspace.getState().panes[rBrowser.paneId]?.widgetId).toBe("axe.browser");
     }
   });
 
@@ -294,7 +294,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     await app.user.click(screen.getByTestId("preview-open-pane"));
     await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
     await eventually(() =>
-      expect(Object.values(app.workspace.getState().panes).filter((p) => p.componentId === "axe.browser")).toHaveLength(1),
+      expect(Object.values(app.workspace.getState().panes).filter((p) => p.widgetId === "axe.browser")).toHaveLength(1),
     );
     expect(app.hud.getState().form).toBe("side");
 
@@ -356,7 +356,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     await eventually(() => expect(api.calls.some((c) => c.method === "pairChat" && c.args[0] === "nova")).toBe(true));
     await eventually(() => expect(app.workspace.getState().activeTabId).not.toBe(emptyTabId));
     expect(app.workspace.getState().tabs).toHaveLength(1);
-    expect(Object.values(app.workspace.getState().panes).some((p) => p.componentId === "axe.chat")).toBe(true);
+    expect(Object.values(app.workspace.getState().panes).some((p) => p.widgetId === "axe.chat")).toBe(true);
     expect(app.hud.getState().form).toBe("side");
     expect(app.hud.getState().chatId).toBe(1);
 
@@ -404,7 +404,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
     await eventually(() => expect(app.workspace.getState().activeTabId).not.toBe(emptyTabId));
     expect(app.workspace.getState().tabs).toHaveLength(1);
-    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]);
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.blob"]);
 
     // Show in text field still restores the pasted text cleanly.
     const restoreBtn = screen.getByRole("button", { name: /Show in text field/ });
@@ -443,7 +443,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
       fireEvent.click(comp.querySelector<HTMLElement>(`[data-mention-ref="${ref}"]`)!, { metaKey: true });
     }
     await eventually(() => {
-      const ids = Object.values(app.workspace.getState().panes).map((p) => p.componentId);
+      const ids = Object.values(app.workspace.getState().panes).map((p) => p.widgetId);
       expect(ids).toEqual(["axe.task", "axe.doc", "axe.blob", "axe.chat"]);
     });
   });
@@ -475,7 +475,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
 
     // 1. Cmd+Click on inline message ref -> opens in canvas pane (stays on tab 1).
     fireEvent.click(screen.getByRole("button", { name: /^task:412 / }), { metaKey: true });
-    await eventually(() => expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.task"]));
+    await eventually(() => expect(Object.values(app.workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.task"]));
     expect(app.workspace.getState().tabs).toHaveLength(1);
     expect(screen.queryByTestId("preview-modal")).toBeNull();
 
@@ -483,23 +483,23 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     fireEvent.click(screen.getByRole("button", { name: /^task:412 / }), { metaKey: true, shiftKey: true });
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(2));
     expect(screen.getByTestId("canvas-tab-rail")).toBeTruthy();
-    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.task"]);
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.task"]);
 
     // 3. Ctrl+Shift+Click on markdown link -> opens in a new canvas tab, never falls through to openExternal.
     fireEvent.click(screen.getByRole("link", { name: "external docs" }), { ctrlKey: true, shiftKey: true });
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(3));
-    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.browser"]);
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.browser"]);
     expect(openExternalSpy).not.toHaveBeenCalled();
 
     // 4. Cmd+Shift+Click on message image attachment -> opens in a new canvas tab.
     fireEvent.click(screen.getByRole("button", { name: "Open image capture.png" }), { metaKey: true, shiftKey: true });
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(4));
-    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]);
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.blob"]);
 
     // 5. Ctrl+Shift+Click on message file attachment -> opens in a new canvas tab.
     fireEvent.click(screen.getByRole("button", { name: "Open file audit.log" }), { ctrlKey: true, shiftKey: true });
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(5));
-    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]);
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.blob"]);
 
     // 6. Cmd+Shift+Click on composer mention pill -> opens in a new canvas tab.
     const comp = document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
@@ -515,7 +515,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     await eventually(() => expect(comp.querySelector(`[data-mention-ref="${d}"]`)).toBeTruthy());
     fireEvent.click(comp.querySelector<HTMLElement>(`[data-mention-ref="${d}"]`)!, { metaKey: true, shiftKey: true });
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(6));
-    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.doc"]);
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.doc"]);
 
     // 7. Cmd+Shift+Click on composer pasted-text attachment pill -> opens in a new canvas tab.
     const longText = "Long synthetic log line\n".repeat(250);
@@ -526,7 +526,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     const openBtn = await screen.findByRole("button", { name: /^Open pasted-/ });
     fireEvent.click(openBtn, { metaKey: true, shiftKey: true });
     await eventually(() => expect(app.workspace.getState().tabs).toHaveLength(7));
-    expect(Object.values(app.workspace.getState().panes).map((p) => p.componentId)).toEqual(["axe.blob"]);
+    expect(Object.values(app.workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.blob"]);
     expect(openExternalSpy).not.toHaveBeenCalled();
   });
 });

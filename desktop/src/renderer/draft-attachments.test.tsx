@@ -343,7 +343,7 @@ describe("draft attachment preservation (task 3998)", () => {
     let canvasPaneId = "";
     act(() => {
       const res = workspace.getState().openAutoSplitPane({
-        componentId: "axe.chat",
+        widgetId: "axe.chat",
         bindings: { chatId: 1 },
       });
       if (res.ok) canvasPaneId = res.value.pane.paneId;

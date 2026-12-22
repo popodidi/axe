@@ -178,7 +178,7 @@ describe("Hideable side chat, top-bar controls, and app-scoped shortcuts (task 4
 
     // Open an independent canvas axe.chat pane while main chat is hidden -> main chat stays hidden!
     act(() => {
-      app.workspace.getState().openAutoSplitPane({ componentId: "axe.chat", bindings: { chatId: 2 } });
+      app.workspace.getState().openAutoSplitPane({ widgetId: "axe.chat", bindings: { chatId: 2 } });
     });
     await settle();
     expect(app.hud.getState().form).toBe("hidden");

@@ -306,7 +306,7 @@ if (state === "canvas") {
       "Single normalized store with view deduplication.",
       "",
       "## Canvas Contract",
-      "Unified `canvas.component.v1` schema for all bundled presets.",
+      "Unified `canvas.widget.v1` schema for all bundled presets.",
       "",
       "## Link Routing",
       "See [Task #4101](/tasks/4101) or [Release Checklist](/d/guides/release-checklist.md).",
@@ -801,7 +801,7 @@ if (state === "canvas") {
       ...over,
     }) as unknown as (typeof api.goals)[number];
   api.goals = [
-    goal(1, "canvas-components", "active", "Ship the seven read-only canvas overviews and the Tier-2 live dev loop so the owner rarely opens the web Control Plane.", {
+    goal(1, "canvas-widgets", "active", "Ship the seven read-only canvas overviews and the Tier-2 live dev loop so the owner rarely opens the web Control Plane.", {
       budget: budget(18.4, 60),
       budget_cost_week: 60,
       deadline: ahead(60 * 24 * 10),

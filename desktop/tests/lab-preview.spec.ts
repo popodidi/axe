@@ -99,7 +99,7 @@ async function seedLabFixtures(page: Page) {
       id: 4120,
       title: "Desktop: Chat preview modal on click, Cmd+click pane, Cmd+Shift+click tab",
       detail:
-        "## Goal\nUpdate Desktop chat click interactions so clicking any clickable item in chat opens a lightweight preview modal instead of a heavy canvas pane.\n\n## Verification\n- Unit, component, and MBT tests\n- Rendered light & dark screenshots",
+        "## Goal\nUpdate Desktop chat click interactions so clicking any clickable item in chat opens a lightweight preview modal instead of a heavy canvas pane.\n\n## Verification\n- Unit, widget, and MBT tests\n- Rendered light & dark screenshots",
       state: "in_progress",
       agent: "antigravity-1",
       claimed_by: "node-1",
@@ -223,16 +223,16 @@ test("chat preview modal on click, Cmd+click pane, Cmd+Shift+click new tab in da
   // 6. Promote from Preview Modal -> Open in pane (closes modal, opens pane, switches full -> side)
   await page.getByTestId("preview-open-pane").click();
   await expect(modal).toHaveCount(0);
-  await expect(page.locator('[data-component-id="axe.task"]')).toHaveCount(1);
+  await expect(page.locator('[data-widget-id="axe.task"]')).toHaveCount(1);
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
 
   // 7. Cmd+click on doc ref opens canvas pane (BSP split on same tab)
   await page.getByRole("button", { name: /^doc:guides\/chat-preview\.md / }).click({ modifiers: ["Meta"] });
-  await expect(page.locator('[data-component-id="axe.doc"]')).toHaveCount(1);
+  await expect(page.locator('[data-widget-id="axe.doc"]')).toHaveCount(1);
   await expect(page.getByTestId("canvas-tab-rail")).toHaveCount(0);
 
   // 8. Cmd+Shift+click on URL opens a new canvas workspace tab
   await page.getByRole("link", { name: "Axe OS Overview" }).click({ modifiers: ["Meta", "Shift"] });
   await expect(page.getByTestId("canvas-tab-rail")).toBeVisible();
-  await expect(page.locator('[data-component-id="axe.browser"]')).toHaveCount(1);
+  await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(1);
 });

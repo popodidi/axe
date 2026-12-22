@@ -1,5 +1,5 @@
 /**
- * Native `WebContentsView`s (browser and store-component panes) paint above
+ * Native `WebContentsView`s (browser and store-widget panes) paint above
  * the DOM, so they detach while a DOM dialog or menu covers the canvas.
  * Only an overlay that is actually rendered (laid out, not `visibility:
  * hidden`) and overlaps the canvas counts: a popup kept mounted while

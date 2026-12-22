@@ -8,8 +8,8 @@
  * - Primary suggestions: Bots (`bot:`/`bots:`), Threads (`thread:`/`threads:`),
  *   Tasks (`task:`/`tasks:`).
  * - Additional searchable kinds in keyboard-accessible More: Docs
- *   (`doc:`/`docs:`), Blobs (`blob:`/`blobs:`), and store Components
- *   (`component:`/`components:`, the `components/<id>/manifest.json` docs;
+ *   (`doc:`/`docs:`), Blobs (`blob:`/`blobs:`), and store Widgets
+ *   (`widget:`/`widgets:`, the `widgets/<id>/manifest.json` docs;
  *   picking one mounts it in a canvas pane).
  * - Selecting a suggestion or typing a recognized prefix at filter position
  *   commits an atomic filter pill plus an independent free-text query.
@@ -32,9 +32,9 @@ import {
   type SearchItem,
 } from "../../shared/api-types";
 import { normalizeCmdkBrowserUrl } from "../../shared/browser";
-import { matchesStoreComponent, type StoreComponentSummary } from "../../shared/canvas/store-components";
-import { useStoreComponents } from "../canvas/store-components";
-import type { OverviewComponentId } from "../link-router";
+import { matchesStoreWidget, type StoreWidgetSummary } from "../../shared/canvas/store-widgets";
+import { useStoreWidgets } from "../canvas/store-widgets";
+import type { OverviewWidgetId } from "../link-router";
 import { useHubChatSearch, useHubResourceSearch } from "../hub-client";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
@@ -106,7 +106,7 @@ export type CmdkItemKind =
   | "task"
   | "doc"
   | "blob"
-  | "component"
+  | "widget"
   | "browser"
   | "action"
   | "board"
@@ -118,7 +118,7 @@ export type CmdkItemKind =
   | "goals";
 
 /** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
- * a global resource (`task`, `doc`, `blob`), a store component (`component`,
+ * a global resource (`task`, `doc`, `blob`), a store widget (`widget`,
  * its manifest doc as `resource`), a validated browser URL (`browser`),
  * or a shell command (`action`). */
 export type CmdkItem = {
@@ -144,7 +144,7 @@ export type CmdkItem = {
   /** True for the built-in Control Plane entry (`axe.browser` authenticated session). */
   controlPlane?: boolean;
   /** A bundled overview pane to open (`board`: "Tasks", `cost`: "Cost & Usage", `runs`: "Runs", `attention`: "Attention", `services`, `fleet`, `goals`). */
-  overview?: OverviewComponentId;
+  overview?: OverviewWidgetId;
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
   /** Optional shell action (e.g. "take_over" for ⌘. in global search). */
@@ -234,18 +234,18 @@ export function cmdkResourceItems(items: SearchItem[], query = "", exactPrefix: 
   return out;
 }
 
-/** Store components matching `query` as ⌘K rows; picking one opens its
- * `doc:components/<id>/manifest.json` ref, which mounts the component. */
-export function cmdkComponentItems(components: StoreComponentSummary[], query = ""): CmdkItem[] {
+/** Store widgets matching `query` as ⌘K rows; picking one opens its
+ * `doc:widgets/<id>/manifest.json` ref, which mounts the widget. */
+export function cmdkWidgetItems(widgets: StoreWidgetSummary[], query = ""): CmdkItem[] {
   const qNorm = query.trim().toLowerCase();
-  return components
-    .filter((c) => matchesStoreComponent(c, query))
+  return widgets
+    .filter((c) => matchesStoreWidget(c, query))
     .map((c) => ({
-      id: `component-${c.id}`,
-      kind: "component" as const,
+      id: `widget-${c.id}`,
+      kind: "widget" as const,
       label: c.title || c.id,
-      hint: `Component · ${c.id} · v${c.version}`,
-      meta: `Component · ${c.id}`,
+      hint: `Widget · ${c.id} · v${c.version}`,
+      meta: `Widget · ${c.id}`,
       chat: 0,
       thread: null,
       bot: null,
@@ -408,7 +408,7 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
           <path d="M10.75 4.75 6.5 9a1.5 1.5 0 0 0 2.12 2.12l4.25-4.25a3 3 0 1 0-4.24-4.24L4.25 7a4.5 4.5 0 0 0 6.36 6.36l3.14-3.14" />
         </svg>
       );
-    case "component":
+    case "widget":
       return (
         <svg className={styles.glyph} viewBox="0 0 16 16">
           <rect x="2.75" y="2.75" width="4.5" height="4.5" rx="1.25" />
@@ -487,7 +487,7 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
 /** Bundled overview panes reachable from ⌘K by name (shown when the query matches one of `words`). */
 export const CMDK_OVERVIEWS: readonly {
   id: string;
-  overview: OverviewComponentId;
+  overview: OverviewWidgetId;
   kind: "board" | "cost" | "runs" | "attention" | "services" | "fleet" | "goals";
   label: string;
   hint: string;
@@ -615,8 +615,8 @@ export function Cmdk({
 
   const activeFilterDef = activeFilter ? CMDK_FILTER_MAP[activeFilter] : null;
   const isResourceFilter = activeFilterDef?.source === "resource";
-  const isComponentFilter = activeFilterDef?.source === "component";
-  const chatEnabled = !isResourceFilter && !isComponentFilter;
+  const isWidgetFilter = activeFilterDef?.source === "widget";
+  const chatEnabled = !isResourceFilter && !isWidgetFilter;
   const pages = useChatPages(q, activeFilterDef?.chatKind, chatEnabled);
   const resQuery = useMemo(
     () => parseResourceSearchQuery(q, activeFilterDef?.resourceKind ?? null),
@@ -632,9 +632,9 @@ export function Cmdk({
     allowEmpty: isResourceFilter || resQuery.exactPrefix !== null,
   });
 
-  // Store components: the whole (small) `components/` listing, matched here.
-  const componentsEnabled = isComponentFilter || (activeFilter === null && q.trim().length > 0);
-  const store = useStoreComponents(componentsEnabled);
+  // Store widgets: the whole (small) `widgets/` listing, matched here.
+  const widgetsEnabled = isWidgetFilter || (activeFilter === null && q.trim().length > 0);
+  const store = useStoreWidgets(widgetsEnabled);
 
   const settledChatFilter = chatEnabled ? filterFromChatKind(pages.chatKind) : null;
   const chatDone = chatEnabled && pages.loaded && pages.next === null && pages.error === null;
@@ -654,8 +654,8 @@ export function Cmdk({
       if (!resourceQueryMatches) return [];
       return cmdkResourceItems(resources.items, resQuery.q, resQuery.exactPrefix).filter((item) => item.kind === activeFilter);
     }
-    if (isComponentFilter) {
-      return store.loaded ? cmdkComponentItems(store.components, q) : [];
+    if (isWidgetFilter) {
+      return store.loaded ? cmdkWidgetItems(store.widgets, q) : [];
     }
     // Bots with no chat come after the last page, matched as the server
     // matches a bot member (excluded when filtering to threads).
@@ -666,8 +666,8 @@ export function Cmdk({
       items.push(...cmdkResourceItems(resources.items, resQuery.q, resQuery.exactPrefix));
       items.sort((a, b) => a.rank - b.rank);
     }
-    if (activeFilter === null && settledChatFilter === null && componentsEnabled && store.components.length > 0) {
-      items.push(...cmdkComponentItems(store.components, q));
+    if (activeFilter === null && settledChatFilter === null && widgetsEnabled && store.widgets.length > 0) {
+      items.push(...cmdkWidgetItems(store.widgets, q));
       items.sort((a, b) => a.rank - b.rank);
     }
     if (activeFilter === null && settledChatFilter === null && !browserTarget) {
@@ -752,10 +752,10 @@ export function Cmdk({
     return items;
   }, [
     isResourceFilter,
-    isComponentFilter,
-    componentsEnabled,
+    isWidgetFilter,
+    widgetsEnabled,
     store.loaded,
-    store.components,
+    store.widgets,
     activeFilter,
     browserTarget,
     q,
@@ -907,12 +907,12 @@ export function Cmdk({
   const allLoaded =
     (!chatEnabled || pages.loaded) &&
     (!resourceEnabled || (resources.loaded && resourceKindsMatch)) &&
-    (!isComponentFilter || store.loaded);
+    (!isWidgetFilter || store.loaded);
   const anyLoading =
     (chatEnabled && (!pages.loaded || pages.loading)) ||
     (resourceEnabled && (!resources.loaded || resources.loading || !resourceKindsMatch)) ||
-    (isComponentFilter && !store.loaded);
-  const componentError = isComponentFilter ? store.error : null;
+    (isWidgetFilter && !store.loaded);
+  const widgetError = isWidgetFilter ? store.error : null;
 
   const emptyMessage = useMemo(() => {
     if (resourceEnabled && resources.unsupported) {
@@ -922,11 +922,11 @@ export function Cmdk({
       return "No accessible matches";
     }
     if (activeFilterDef) {
-      const settledQ = isComponentFilter ? q.trim() : isResourceFilter ? resources.q.trim() : pages.q.trim();
+      const settledQ = isWidgetFilter ? q.trim() : isResourceFilter ? resources.q.trim() : pages.q.trim();
       return activeFilterDef.emptyMessage(settledQ);
     }
     return "No matches";
-  }, [activeFilterDef, isComponentFilter, isResourceFilter, q, pages.q, resources.q, resourceEnabled, resources.unsupported, allResourcesDenied]);
+  }, [activeFilterDef, isWidgetFilter, isResourceFilter, q, pages.q, resources.q, resourceEnabled, resources.unsupported, allResourcesDenied]);
 
   const dialogLabel = splitIntent
     ? splitIntent.position === "right"
@@ -1070,7 +1070,7 @@ export function Cmdk({
               aria-controls="cmdk-more-menu"
               data-active={moreFilterActive ? "true" : undefined}
               data-testid="cmdk-filter-more"
-              title="More search filters (doc:, blob:, component:)"
+              title="More search filters (doc:, blob:, widget:)"
               onClick={() => {
                 if (moreOpen) {
                   setMoreOpen(false);
@@ -1094,12 +1094,12 @@ export function Cmdk({
             </button>
           </div>
           <ul id="cmdk-list" ref={list} role="listbox" className={styles.list} aria-label="Results" aria-busy={anyLoading} onScroll={nearEnd}>
-            {!allLoaded && (!chatEnabled || pages.error === null) && (!resourceEnabled || resources.error === null) && componentError === null && shown.length === 0 && (
+            {!allLoaded && (!chatEnabled || pages.error === null) && (!resourceEnabled || resources.error === null) && widgetError === null && shown.length === 0 && (
               <li className={styles.empty} role="status">
                 <span>Loading…</span>
               </li>
             )}
-            {allLoaded && (!chatEnabled || pages.error === null) && (!resourceEnabled || resources.error === null) && componentError === null && shown.length === 0 && (
+            {allLoaded && (!chatEnabled || pages.error === null) && (!resourceEnabled || resources.error === null) && widgetError === null && shown.length === 0 && (
               <li className={styles.empty} data-testid="cmdk-empty">
                 <span>{emptyMessage}</span>
                 {activeFilter && (
@@ -1170,9 +1170,9 @@ export function Cmdk({
                 Could not search resources: {resources.error}
               </li>
             )}
-            {componentError !== null && (
-              <li className={styles.empty} data-testid="cmdk-component-error">
-                Could not list components: {componentError}
+            {widgetError !== null && (
+              <li className={styles.empty} data-testid="cmdk-widget-error">
+                Could not list widgets: {widgetError}
               </li>
             )}
           </ul>
