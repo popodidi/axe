@@ -247,6 +247,78 @@ describe("WidgetViewManager", () => {
     hub.dispose();
   });
 
+  it("shows a Preview Modal (overlay) view over modal occlusion, hides canvas views under it, and maps Esc to escape", async () => {
+    const hub = makeHub();
+    const code = "export default function mount(root, host) { host.setReadiness('ready'); }";
+    const sha = sha256Hex(code);
+    const views = new Map<string, FakeView>();
+    let creating = "";
+    const events: WidgetEvent[] = [];
+    const mgr = new WidgetViewManager({
+      hub,
+      fetchDoc: async () => ({ ok: false, status: 404, error: "unused" }),
+      fetchBlobBytes: async (s) => (s === sha ? { ok: true, value: Buffer.from(code, "utf8") } : { ok: false, status: 404, error: "missing" }),
+      preloadPath: "/fake/widget-sandbox.cjs",
+      emit: (e) => events.push(e),
+      onCloseActivePane: () => events.push({ type: "focus", paneId: "closed-pane" }),
+      createView: () => {
+        const v = new FakeView();
+        views.set(creating, v);
+        return v;
+      },
+      configurePartition: () => {},
+      createChannel: () => ({ port1: new FakePort(), port2: {} }),
+    });
+    const attached = new Set<unknown>();
+    mgr.attachWindow({ addChildView: (v: unknown) => void attached.add(v), removeChildView: (v: unknown) => void attached.delete(v) });
+    const mount = (paneId: string, overlay: boolean) => {
+      creating = paneId;
+      return mgr.mount(paneId, {
+        manifest: makeManifest(code),
+        configRev: 1,
+        config: { since: "7d" },
+        bindings: {},
+        theme: "dark",
+        reducedMotion: false,
+        focused: true,
+        visible: true,
+        bounds: { x: 0, y: 0, width: 400, height: 300 },
+        ...(overlay ? { overlay: true } : {}),
+      });
+    };
+    expect((await mount("pane_1", false)).ok).toBe(true);
+    expect(attached.has(views.get("pane_1"))).toBe(true);
+
+    // The modal opens: the canvas view is occluded, the preview's view shows above.
+    mgr.setOccluded(true);
+    expect((await mount("preview_widget_1", true)).ok).toBe(true);
+    expect(attached.has(views.get("pane_1"))).toBe(false);
+    expect(attached.has(views.get("preview_widget_1"))).toBe(true);
+    // Workspace reconcile and inactive-tab hiding never touch it.
+    mgr.reconcilePanes(new Set(["pane_1"]));
+    mgr.hideInactivePanes(new Set(["pane_1"]));
+    expect(attached.has(views.get("preview_widget_1"))).toBe(true);
+
+    // Esc and ⌘W inside it close the modal, not a canvas pane.
+    const mod = process.platform === "darwin" ? { meta: true, control: false } : { meta: false, control: true };
+    const p = vi.fn();
+    const overlayView = views.get("preview_widget_1")!;
+    overlayView.emit("before-input-event", { preventDefault: p }, { type: "keyDown", key: "Escape", meta: false, control: false, shift: false, alt: false });
+    overlayView.emit("before-input-event", { preventDefault: p }, { type: "keyDown", key: "w", code: "KeyW", ...mod, shift: false, alt: false });
+    expect(p).toHaveBeenCalledTimes(2);
+    expect(events.filter((e) => e.type === "escape")).toEqual([
+      { type: "escape", paneId: "preview_widget_1" },
+      { type: "escape", paneId: "preview_widget_1" },
+    ]);
+    expect(events.some((e) => e.type === "focus" && e.paneId === "closed-pane")).toBe(false);
+
+    // The modal closes: its view goes, the canvas view comes back.
+    mgr.destroy("preview_widget_1");
+    mgr.setOccluded(false);
+    expect(attached.has(views.get("pane_1"))).toBe(true);
+    hub.dispose();
+  });
+
   it("forwards app chords (Cmd/Ctrl+K, pane focus) from a focused generated widget view and leaves Cmd/Ctrl+L to it (task 4282)", async () => {
     const hub = makeHub();
     const code = "export default function mount(root, host) { host.setReadiness('ready'); }";

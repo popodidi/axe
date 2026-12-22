@@ -42,7 +42,7 @@ import {
   type HostToSandboxMessage,
   type SandboxToHostMessage,
 } from "../shared/widget-sandbox";
-import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
+import { CANVAS_NATIVE_VIEW_RADIUS, OVERLAY_NATIVE_VIEW_RADIUS } from "../shared/browser";
 import { SANDBOX_TOKENS_CSS } from "./widget-sandbox-tokens";
 import type { Result } from "../shared/ipc";
 import { isChildViewAppKey, isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
@@ -129,6 +129,8 @@ type ManagedWidgetView = {
   bounds: WidgetBounds;
   visible: boolean;
   attached: boolean;
+  /** A Preview Modal view: ignores modal occlusion and hides the canvas's views. */
+  overlay: boolean;
   configRev: number;
   config: Record<string, unknown>;
   bindings: Record<string, unknown>;
@@ -615,7 +617,7 @@ export class WidgetViewManager {
     const create = this.deps.createView ?? defaultCreateView;
     const view = create(partition, this.deps.preloadPath);
     // Native views draw over the DOM, so round the view itself to sit inside the pane rim.
-    view.setBorderRadius?.(CANVAS_NATIVE_VIEW_RADIUS);
+    view.setBorderRadius?.(opts.overlay ? OVERLAY_NATIVE_VIEW_RADIUS : CANVAS_NATIVE_VIEW_RADIUS);
 
     const managed: ManagedWidgetView = {
       paneId,
@@ -628,6 +630,7 @@ export class WidgetViewManager {
       bounds: opts.bounds ?? EMPTY_BOUNDS,
       visible: opts.visible,
       attached: false,
+      overlay: !!opts.overlay,
       configRev: opts.configRev,
       config: opts.config,
       bindings: opts.bindings,
@@ -657,7 +660,8 @@ export class WidgetViewManager {
 
     this.views.set(paneId, managed);
     this.wireWebContents(managed);
-    this.syncViewVisibility(managed);
+    if (managed.overlay) this.syncAllVisibility();
+    else this.syncViewVisibility(managed);
 
     try {
       await view.webContents.loadURL("axe-widget://sandbox/index.html");
@@ -730,7 +734,8 @@ export class WidgetViewManager {
     if (!managed) return;
     managed.bounds = bounds;
     managed.visible = visible;
-    this.syncViewVisibility(managed);
+    if (managed.overlay) this.syncAllVisibility();
+    else this.syncViewVisibility(managed);
   }
 
   /** `evicted`: Main tears the view down on its own (client reconnect), not
@@ -762,6 +767,7 @@ export class WidgetViewManager {
     if (wasFocused) {
       this.deps.onFocusedViewDestroyed?.();
     }
+    if (managed.overlay) this.syncAllVisibility();
     this.deps.emit(evicted ? { type: "destroyed", paneId, evicted } : { type: "destroyed", paneId });
   }
 
@@ -783,7 +789,8 @@ export class WidgetViewManager {
   }
 
   reconcilePanes(activePaneIds: ReadonlySet<string>): void {
-    for (const paneId of [...this.views.keys()]) {
+    for (const [paneId, managed] of [...this.views.entries()]) {
+      if (managed.overlay) continue;
       if (!activePaneIds.has(paneId)) {
         this.destroy(paneId);
       }
@@ -793,6 +800,7 @@ export class WidgetViewManager {
   /** Defense-in-depth: hide & detach any view that does not belong to the active tab. */
   hideInactivePanes(activeTabPaneIds: ReadonlySet<string>): void {
     for (const [paneId, managed] of this.views.entries()) {
+      if (managed.overlay) continue;
       if (!activeTabPaneIds.has(paneId) && (managed.visible || managed.attached)) {
         managed.visible = false;
         this.syncViewVisibility(managed);
@@ -893,6 +901,12 @@ export class WidgetViewManager {
     wc.on("before-input-event", (e: unknown, input: unknown) => {
       if (!input || typeof input !== "object") return;
       const inp = input as BeforeInputLike;
+      const escape = inp.type === "keyDown" && inp.key === "Escape" && !inp.meta && !inp.control && !inp.alt && !inp.shift;
+      if (managed.overlay && (escape || isClosePaneShortcut(inp))) {
+        (e as { preventDefault(): void }).preventDefault();
+        if (!inp.isAutoRepeat) this.deps.emit({ type: "escape", paneId });
+        return;
+      }
       if (isClosePaneShortcut(inp)) {
         (e as { preventDefault(): void }).preventDefault();
         if (!inp.isAutoRepeat) {
@@ -1121,15 +1135,27 @@ export class WidgetViewManager {
     managed.initSent = false;
   }
 
-  private syncAllVisibility(): void {
+  private hasVisibleOverlay(): boolean {
+    if (this.host === null) return false;
     for (const m of this.views.values()) {
-      this.syncViewVisibility(m);
+      if (m.overlay && m.visible && m.bounds.width > 0 && m.bounds.height > 0) return true;
+    }
+    return false;
+  }
+
+  private syncAllVisibility(): void {
+    // Canvas views first, so they detach before an overlay attaches on top.
+    for (const m of this.views.values()) {
+      if (!m.overlay) this.syncViewVisibility(m);
+    }
+    for (const m of this.views.values()) {
+      if (m.overlay) this.syncViewVisibility(m);
     }
   }
 
   private syncViewVisibility(managed: ManagedWidgetView): void {
     const shouldShow =
-      !this.occluded &&
+      (managed.overlay || (!this.occluded && !this.hasVisibleOverlay())) &&
       managed.visible &&
       managed.bounds.width > 0 &&
       managed.bounds.height > 0 &&

@@ -148,13 +148,16 @@ test("a widget ref is a pill that previews, opens in a pane and in a new tab", a
       await pill.click();
       const modal = page.getByTestId("preview-modal");
       await expect(modal).toHaveAttribute("data-kind", "widget");
-      await expect.poll(() => sandboxTitles(app), { timeout: 20_000 }).toEqual(["Ops Pulse"]);
+      // One more sandbox view than the canvas holds (none in dark; the pane and tab after).
+      const before = theme === "dark" ? [] : ["Ops Pulse", "Ops Pulse"];
+      await expect.poll(() => sandboxTitles(app), { timeout: 20_000 }).toEqual([...before, "Ops Pulse"]);
       await expect(modal.getByTestId("preview-open-pane")).toHaveAttribute("title", "Open this widget in a canvas pane");
+      await expect(modal.getByRole("heading")).toHaveText("Ops Pulse", { timeout: 20_000 });
       await page.waitForTimeout(700);
       shot(`${theme}-2-preview-modal`);
       await page.keyboard.press("Escape");
       await expect(modal).toBeHidden();
-      await expect.poll(() => sandboxTitles(app), { timeout: 10_000 }).toEqual([]);
+      await expect.poll(() => sandboxTitles(app), { timeout: 10_000 }).toEqual(before);
 
       if (theme === "dark") {
         // ⌘-click: a canvas pane.

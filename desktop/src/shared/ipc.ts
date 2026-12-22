@@ -1319,6 +1319,7 @@ export const validate = {
         reducedMotion: !!r.reducedMotion,
         focused: !!r.focused,
         visible: r.visible !== false,
+        ...(r.overlay === true ? { overlay: true } : {}),
         bounds: {
           x: Math.round(b.x),
           y: Math.round(b.y),

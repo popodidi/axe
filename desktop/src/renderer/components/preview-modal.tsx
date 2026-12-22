@@ -496,7 +496,7 @@ function PreviewPresetBody({
       content =
         widgetLoad.status === "ready" ? (
           <div className={styles.browserFrame}>
-            <GeneratedWidgetPane pane={pane} host={host} />
+            <GeneratedWidgetPane pane={pane} host={host} overlay />
           </div>
         ) : (
           <div className={styles.fallback} role={widgetLoad.status === "error" ? "alert" : "status"} data-testid="preview-widget-status">
@@ -584,6 +584,17 @@ export function PreviewModal({
     onCloseRef.current = onClose;
     onReplaceRef.current = onReplace;
   });
+
+  // Esc / ⌘W inside the widget's own view close the modal too.
+  useEffect(() => {
+    if (item.kind !== "widget" || !api.onWidgetEvent) return;
+    return api.onWidgetEvent((ev) => {
+      if (ev.type === "escape" && ev.paneId === paneId) {
+        api.focusHost?.();
+        onCloseRef.current();
+      }
+    });
+  }, [api, item.kind, paneId]);
 
   useEffect(() => {
     if (item.kind !== "browser" || !api.onBrowserEvent) return;

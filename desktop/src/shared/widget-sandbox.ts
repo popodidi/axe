@@ -116,6 +116,9 @@ export type WidgetMountOptions = {
   focused: boolean;
   visible: boolean;
   bounds: WidgetBounds;
+  /** Shown in the Preview Modal: drawn above it while the canvas's widget
+   * views are hidden (modal occlusion), Esc / ⌘W there close the modal. */
+  overlay?: boolean;
 };
 
 export type WidgetEvent =
@@ -123,6 +126,8 @@ export type WidgetEvent =
   | { type: "open_resource"; paneId: string; ref: ResourceOpenRef }
   | { type: "ui_state"; paneId: string; uiState: Record<string, unknown> }
   | { type: "focus"; paneId: string }
+  /** Esc or ⌘W pressed inside an overlay (Preview Modal) widget view. */
+  | { type: "escape"; paneId: string }
   /** `evicted`: Main dropped the view itself (`destroyAll` on a client
    * reconnect); the pane, if still mounted, mounts a new one. */
   | { type: "destroyed"; paneId: string; evicted?: boolean };

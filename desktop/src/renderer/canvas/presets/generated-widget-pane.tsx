@@ -39,7 +39,8 @@ function boundsEqual(a: WidgetBounds | null, b: WidgetBounds): boolean {
   return !!a && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 
-export function GeneratedWidgetPane({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
+/** `overlay`: mounted in the Preview Modal, above the (hidden) canvas views. */
+export function GeneratedWidgetPane({ pane, host, overlay = false }: { pane: PaneInstance; host: CanvasBoxHost; overlay?: boolean }) {
   const api = useAxe();
   const workspace = useWorkspaceStore();
   const registered = workspace.getState().registry.get(pane.widgetId);
@@ -207,6 +208,7 @@ export function GeneratedWidgetPane({ pane, host }: { pane: PaneInstance; host: 
 
     void api
       .widgetMount(pane.paneId, {
+        ...(overlay ? { overlay: true } : {}),
         manifest,
         configRev: cfg.configRev,
         config: cfg.config,
