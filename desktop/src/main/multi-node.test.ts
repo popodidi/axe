@@ -242,13 +242,13 @@ describe("turning the node off (decision D)", () => {
 
 describe("426 and the update service", () => {
   it("the client learns the server's min_protocol from a 426 and from /api/version", async () => {
-    let min = 2;
+    let levels: { min_protocol: number; min_node_protocol?: number } = { min_protocol: 2 };
     let refuse = false;
     const fetch: BridgeDeps["fetch"] = async (url) => {
       const path = new URL(String(url)).pathname;
       if (path === "/healthz") return new Response("ok");
       if (refuse) return Response.json({ code: "upgrade_required", error: "server needs protocol >= 6, this client is 2: run axe upgrade", min_protocol: 6 }, { status: 426 });
-      if (path === "/api/version") return Response.json({ version: "0.19.4", protocol: 6, min_protocol: min, capabilities: [CAP.chatWs] });
+      if (path === "/api/version") return Response.json({ version: "0.19.4", protocol: 6, ...levels, capabilities: [CAP.chatWs] });
       return Response.json([]);
     };
     const b = new ClientBridge(
@@ -257,7 +257,10 @@ describe("426 and the update service", () => {
     );
     await b.configure({ serverUrl: "https://me.axe-os.app" });
     expect(b.state.minProtocol).toBe(2);
-    min = 3;
+    // The local node is held to the nodes' own minimum.
+    levels = { min_protocol: 0, min_node_protocol: 5 };
+    await b.configure({ serverUrl: "https://me.axe-os.app" });
+    expect(b.state.minProtocol).toBe(5);
     refuse = true;
     const r = await b.listChats();
     expect(r).toMatchObject({ ok: false, status: 426 });

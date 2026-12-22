@@ -1267,7 +1267,7 @@ fn thinking_line_says_the_node_is_restarting_while_it_drains() {
     let g = post(
         &rig,
         "/api/dispatcher/register",
-        json!({"id":"d1","generation":""}),
+        json!({"protocol":axe::version::PROTOCOL,"id":"d1","generation":""}),
     );
     let g = g["generation"].as_str().unwrap().to_string();
     let report = |draining: bool| {
@@ -5091,7 +5091,7 @@ fn node_command_shows_the_reported_sample() {
     let g = post(
         &rig,
         "/api/dispatcher/register",
-        json!({"id":"d1","generation":""}),
+        json!({"protocol":axe::version::PROTOCOL,"id":"d1","generation":""}),
     );
     let g = g["generation"].as_str().unwrap();
     let gib: u64 = 1 << 30;
@@ -5160,7 +5160,7 @@ fn runtimes_command_shows_the_bots_own_nodes_runtimes() {
         let g = post(
             &rig,
             "/api/dispatcher/register",
-            json!({"id": id, "generation": ""}),
+            json!({"protocol":axe::version::PROTOCOL,"id": id, "generation": ""}),
         );
         let g = g["generation"].as_str().unwrap().to_string();
         post(
@@ -5225,7 +5225,7 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
     let g = post(
         &rig,
         "/api/dispatcher/register",
-        json!({"id":"d1","generation":""}),
+        json!({"protocol":axe::version::PROTOCOL,"id":"d1","generation":""}),
     );
     let g = g["generation"].as_str().unwrap();
     let runtimes = json!({"managed": true, "list": [
@@ -5440,7 +5440,7 @@ fn runtime_cards_close_once_the_runtime_is_ok() {
     let g = post(
         &rig,
         "/api/dispatcher/register",
-        json!({"id":"d1","generation":""}),
+        json!({"protocol":axe::version::PROTOCOL,"id":"d1","generation":""}),
     );
     let g = g["generation"].as_str().unwrap().to_string();
     report_runtimes(
@@ -5542,7 +5542,7 @@ fn an_out_of_credit_card_has_check_and_closes_on_a_passing_check() {
     let g = post(
         &rig,
         "/api/dispatcher/register",
-        json!({"id":"d1","generation":""}),
+        json!({"protocol":axe::version::PROTOCOL,"id":"d1","generation":""}),
     );
     let g = g["generation"].as_str().unwrap().to_string();
     let report = |broke: bool| {
@@ -5734,7 +5734,7 @@ fn runtime_cards_close_when_the_runtime_is_removed() {
     let g = post(
         &rig,
         "/api/dispatcher/register",
-        json!({"id":"d1","generation":""}),
+        json!({"protocol":axe::version::PROTOCOL,"id":"d1","generation":""}),
     );
     let g = g["generation"].as_str().unwrap().to_string();
     report_runtimes(
@@ -8605,13 +8605,14 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
     };
     let reg = post(
         "/api/dispatcher/register",
-        json!({"id": "fixture", "generation": ""}),
+        json!({"protocol":axe::version::PROTOCOL,"id": "fixture", "generation": ""}),
     );
     let op = |name: &str, body: Value| -> Value {
         post(
             "/api/dispatcher/operation",
             json!({"dispatcher": "fixture", "generation": reg["generation"],
-                "operation_id": uuid::Uuid::new_v4().to_string(), "op": name, "body": body}),
+                "operation_id": uuid::Uuid::new_v4().to_string(), "op": name,
+                "body": common::dispatched_at(&rig.srv().db, "fixture", name, body)}),
         )
     };
     op("claim", json!({"claim": "dispatch:t", "task": 1}));

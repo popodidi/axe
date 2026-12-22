@@ -162,7 +162,7 @@ fn tunnel_hosts_and_the_node_link_share_connections() {
     );
     let reg: Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"id":"n1","generation":""}))
+        .send_json(json!({"protocol":axe::version::PROTOCOL,"id":"n1","generation":""}))
         .unwrap()
         .into_json()
         .unwrap();

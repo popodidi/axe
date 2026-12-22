@@ -22,8 +22,7 @@ const PASS_SILENT: Duration = Duration::from_secs(60);
 
 impl Dispatcher {
     /// One pass: takes what the server has ready for this node until no more
-    /// fits or nothing more is ready. Work is offered with only the free
-    /// slots known: the resource gate takes a fresh reading for each offer.
+    /// fits or nothing more is ready.
     pub(super) fn take_pass(&mut self) -> Result<()> {
         let server = self.store.server.lock().unwrap().clone();
         if let Some(why) = crate::node_link::too_old(&server) {
@@ -34,8 +33,16 @@ impl Dispatcher {
         while !self.store.stop.load(Ordering::SeqCst) {
             // A new link knows of no pass: ask again on it.
             if asked != Some(self.store.push.link()) {
+                // A paused gate gets a fresh reading; one that admits takes
+                // one for each offer.
+                if let Some(g) = &mut self.gate {
+                    let _ = (
+                        g.admitting() || g.check(),
+                        g.bots_admitting() || g.check_bots(),
+                    );
+                }
                 // Deferred fallbacks the gate still holds go before new tasks.
-                let mut room = self.room(true, true);
+                let mut room = self.telemetry();
                 if !self.deferred.is_empty() {
                     room["tasks"] = json!(false);
                 }
@@ -89,17 +96,11 @@ impl Dispatcher {
 
     /// The node's room for the server's scheduler.
     pub(super) fn telemetry(&mut self) -> Value {
-        let gate = self.gate.as_ref().is_none_or(|g| g.admitting());
-        let gate_bots = self.gate.as_ref().is_none_or(|g| g.bots_admitting());
-        self.room(gate, gate_bots)
-    }
-
-    /// [`Dispatcher::telemetry`] with the resource gate admitting tasks
-    /// (`gate`) and bot runs (`gate_bots`).
-    fn room(&mut self, gate: bool, gate_bots: bool) -> Value {
         self.log_runtime_hold();
         let paused = matches!(self.skew, crate::self_upgrade::Step::Pause(_));
         let held = self.hold().reason().is_some();
+        let gate = self.gate.as_ref().is_none_or(|g| g.admitting());
+        let gate_bots = self.gate.as_ref().is_none_or(|g| g.bots_admitting());
         let healthy = self.runtimes.any_healthy(now_unix());
         let tasks_free =
             self.cfg.pool_total() as i64 - (self.live_tasks() + self.deferred.len()) as i64;

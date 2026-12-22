@@ -27,7 +27,8 @@ impl Node {
     fn call(&mut self, c: &Connection, op: &str, body: Value) -> Value {
         self.ops += 1;
         let v = json!({"dispatcher":"one","generation":self.generation,
-            "operation_id":format!("{op}{}", self.ops),"op":op,"body":body});
+            "operation_id":format!("{op}{}", self.ops),"op":op,
+            "body":common::dispatched(c, "one", op, body)});
         remote::operation(c, &v).unwrap()
     }
 

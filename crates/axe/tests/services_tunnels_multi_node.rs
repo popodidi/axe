@@ -78,7 +78,7 @@ impl Node {
             "POST",
             "/api/dispatcher/register",
             &key,
-            Some(json!({"id": id, "generation": ""})),
+            Some(json!({"protocol":axe::version::PROTOCOL,"id": id, "generation": ""})),
         );
         assert_eq!(s, 200, "{reg}");
         Node {
@@ -88,26 +88,41 @@ impl Node {
         }
     }
 
-    /// Reports `statuses` at `fences` and returns its declarations by name.
+    /// The server takes the node's report of `statuses` at `fences`
+    /// (`service::sync`, as for a `service_status` on its link: the link
+    /// itself is `push_services.rs`'s); its declarations by name.
     fn report(
         &self,
         srv: &Server,
         statuses: Value,
         fences: Value,
     ) -> std::collections::BTreeMap<String, Value> {
-        let (s, v) = call(
-            srv,
-            "POST",
-            "/api/dispatcher/services",
-            &self.key,
-            Some(json!({"id": self.id, "generation": self.generation,
-                "statuses": statuses, "fences": fences, "leases": true})),
-        );
-        assert_eq!(s, 200, "{v}");
-        v.as_array()
-            .unwrap()
-            .iter()
-            .map(|s| (s["name"].as_str().unwrap().to_string(), s.clone()))
+        let mut c = axe::db::open(&srv.db).unwrap();
+        let synced = axe::service::sync(
+            &mut c,
+            self.id,
+            &self.generation,
+            &serde_json::from_value(statuses).unwrap(),
+            &axe::service::Leases {
+                fences: serde_json::from_value(fences).unwrap(),
+                ..Default::default()
+            },
+            &axe::node_bind::Scope {
+                enforce: true,
+                ..axe::node_bind::Scope::unbound(self.id)
+            },
+            Some(&axe::service::Tunnels {
+                ttl: 3600,
+                caps: Default::default(),
+                node: None,
+            }),
+            axe::remote::epoch(),
+        )
+        .unwrap();
+        synced
+            .services
+            .into_iter()
+            .map(|s| (s.name.clone(), json!(s)))
             .collect()
     }
 
@@ -539,6 +554,14 @@ fn a_lapsed_service_lease_revokes_its_token() {
     let (s, v) = a.mint(&srv, "ys", None);
     assert_eq!(s, 200, "{v}");
     let ty = v["token"].as_str().unwrap().to_string();
+    // Neither node says anything more: both leases run out.
+    axe::db::open(&srv.db)
+        .unwrap()
+        .execute(
+            "UPDATE work_leases SET expires_at=?1",
+            [axe::remote::epoch() + 1],
+        )
+        .unwrap();
     wait("the lease lapses and its token goes", 30, || {
         call(&srv, "GET", "/api/bots/x", &t, None).0 == 401
     });

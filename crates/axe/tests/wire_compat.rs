@@ -1,8 +1,9 @@
 //! Wire compatibility of node- and CLI-facing responses (design 2.2).
 //!
 //! `fixtures/wire_compat.json` holds the server's responses, as of the
-//! oldest protocol level it serves (`version::MIN_PROTOCOL`), to the
-//! requests a node or CLI at that level sends. Two checks:
+//! oldest protocol level it serves (`version::MIN_PROTOCOL`, for a node's
+//! requests `version::MIN_NODE_PROTOCOL`), to the requests a node or CLI at
+//! that level sends. Two checks:
 //! - the current server still answers each request with every field, of the
 //!   same JSON type, that the golden has: a node or CLI at `min_protocol`
 //!   decodes it. Renaming or dropping a field (task 3108: `RunRecord.project`)
@@ -11,7 +12,7 @@
 //!   needs `#[serde(default)]`.
 //!
 //! Regenerate with `AXE_BLESS=1 cargo test -p axe-os --test wire_compat`. A
-//! bless that drops a golden field is refused unless `MIN_PROTOCOL` was
+//! bless that drops a golden field is refused unless its minimum was
 //! raised past the golden's level (a contract release,
 //! `docs/user/guides/development.md`).
 mod common;
@@ -58,7 +59,7 @@ fn responses() -> Map<String, Value> {
         &srv,
         "POST",
         "/api/dispatcher/register",
-        Some(json!({"id":"n1","generation":""})),
+        Some(json!({"protocol":axe::version::PROTOCOL,"id":"n1","generation":""})),
     );
     let generation = reg["generation"].clone();
     out.insert("register".into(), reg);
@@ -72,13 +73,17 @@ fn responses() -> Map<String, Value> {
         );
         v
     };
-    out.insert("op ready".into(), op("ready", "ready", json!({})));
     out.insert(
         "op claim".into(),
         op(
             "claim",
             "claim",
-            json!({"task":1,"claim":"dispatch:w","max_runs":3}),
+            common::dispatched_at(
+                &srv.db,
+                "n1",
+                "claim",
+                json!({"task":1,"claim":"dispatch:w","max_runs":3}),
+            ),
         ),
     );
     out.insert(
@@ -137,6 +142,11 @@ fn responses() -> Map<String, Value> {
         call(&srv, "GET", "/api/version", None),
     );
     out
+}
+
+/// Whether only a node asks for the response `name`.
+fn of_node(name: &str) -> bool {
+    name == "register" || name == "log-catalog" || name.starts_with("op ")
 }
 
 /// Where `now` stops answering what a client decoded from `golden`: a
@@ -199,7 +209,6 @@ fn decode(name: &str, v: &Value) -> Result<(), String> {
             as_::<String>(&v["generation"])?;
             as_::<bot::ServerInfo>(&v["server"])
         }
-        "op ready" => as_::<Vec<db::Ready>>(v),
         "op claim" => as_::<db::Claim>(v),
         "op session" => as_::<Option<db::Session>>(v),
         "op events" | "GET /api/tasks/1/events" => as_::<Vec<db::Event>>(v),
@@ -221,6 +230,11 @@ fn responses_keep_what_clients_at_min_protocol_decode() {
     let golden: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_default())
         .unwrap_or(json!({"min_protocol": version::MIN_PROTOCOL, "responses": {}}));
     let level = golden["min_protocol"].as_u64().unwrap() as u32;
+    let node_level = golden["min_node_protocol"].as_u64().unwrap_or(level.into()) as u32;
+    let min_of = |name: &str| match of_node(name) {
+        true => (node_level, version::MIN_NODE_PROTOCOL),
+        false => (level, version::MIN_PROTOCOL),
+    };
     let empty = Map::new();
     let old = golden["responses"].as_object().unwrap_or(&empty);
     let mut problems = Vec::new();
@@ -231,23 +245,33 @@ fn responses_keep_what_clients_at_min_protocol_decode() {
         }
     }
     if std::env::var_os("AXE_BLESS").is_some() {
+        // A problem starts with its response's name.
+        let kept: Vec<&String> = problems
+            .iter()
+            .filter(|p| {
+                let name = old.keys().filter(|k| p.starts_with(k.as_str())).max();
+                let (was, min) = min_of(name.expect("a golden's name"));
+                min <= was
+            })
+            .collect();
         assert!(
-            // Not constant-folded: the check is for a future MIN_PROTOCOL.
-            problems.is_empty() || std::hint::black_box(version::MIN_PROTOCOL) > level,
-            "refusing to bless: these break clients at protocol {level}, which the server \
-             still serves (MIN_PROTOCOL = {}); keep the old fields, or raise MIN_PROTOCOL \
-             in a contract release:\n{}",
+            kept.is_empty(),
+            "refusing to bless: these break clients the server still serves (MIN_PROTOCOL = {}, \
+             MIN_NODE_PROTOCOL = {}); keep the old fields, or raise the minimum in a contract \
+             release:\n{kept:#?}",
             version::MIN_PROTOCOL,
-            problems.join("\n")
+            version::MIN_NODE_PROTOCOL,
         );
-        let bless = json!({"min_protocol": version::MIN_PROTOCOL, "responses": now});
+        let bless = json!({"min_protocol": version::MIN_PROTOCOL,
+            "min_node_protocol": version::MIN_NODE_PROTOCOL, "responses": now});
         std::fs::write(&path, serde_json::to_string_pretty(&bless).unwrap() + "\n").unwrap();
         return;
     }
     assert_eq!(
-        level,
-        version::MIN_PROTOCOL,
-        "the golden is for protocol {level}; MIN_PROTOCOL changed: bless it (AXE_BLESS=1)"
+        (level, node_level),
+        (version::MIN_PROTOCOL, version::MIN_NODE_PROTOCOL),
+        "the golden is for protocols {level} and {node_level} (nodes); a minimum changed: \
+         bless it (AXE_BLESS=1)"
     );
     assert!(
         problems.is_empty(),

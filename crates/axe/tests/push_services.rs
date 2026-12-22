@@ -98,20 +98,23 @@ impl Proxy {
         self.wire.lock().unwrap().sent.len()
     }
 
-    fn said(&self, what: &str) -> bool {
-        String::from_utf8_lossy(&self.wire.lock().unwrap().sent).contains(what)
-    }
-
     /// The node never asked for what the server pushes.
     fn never_polled(&self) {
         let r = self.requests(0);
-        for route in ["/api/dispatcher/services", "/api/bots", "/api/ready"] {
-            let asked = r.iter().any(|l| l.ends_with(&format!(" {route}")));
-            assert!(!asked, "{route}: {r:#?}");
-        }
-        for op in ["bot_queued_voices", "bot_control", "\"ready\"", "bot_ready"] {
-            assert!(!self.said(op), "{op}: {r:#?}");
-        }
+        // What it reads as it starts and as it checks the server's build.
+        let known = |path: &str| {
+            [
+                "/api/node/identity",
+                "/api/sessions",
+                "/api/docs/attachments",
+                "/api/version",
+            ]
+            .contains(&path)
+                || path.starts_with("/api/dispatcher/connect?")
+        };
+        let get = |l: &&String| l.strip_prefix("GET ").is_some_and(|p| !known(p));
+        let asked: Vec<&String> = r.iter().filter(get).collect();
+        assert!(asked.is_empty(), "{asked:#?} of {r:#?}");
     }
 }
 

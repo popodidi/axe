@@ -812,7 +812,7 @@ fn chat_is_always_on_and_the_old_flag_only_warns() {
     // Nodes one release older still read the flag on register.
     let reg: Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"id": "n1", "generation": "g1"}))
+        .send_json(json!({"protocol":axe::version::PROTOCOL,"id": "n1", "generation": "g1"}))
         .unwrap()
         .into_json()
         .unwrap();

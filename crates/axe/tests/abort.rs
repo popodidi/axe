@@ -210,12 +210,12 @@ fn missing_nonrunning_and_stale_targets_are_rejected() {
     let reg: Value = post(
         &s,
         "/api/dispatcher/register",
-        json!({"id":"fixture","generation":""}),
+        json!({"protocol":axe::version::PROTOCOL,"id":"fixture","generation":""}),
     )
     .into_json()
     .unwrap();
     let op = |name: &str, body: Value| -> Value {
-        post(&s,"/api/dispatcher/operation",json!({"dispatcher":"fixture","generation":reg["generation"],"operation_id":uuid::Uuid::new_v4().to_string(),"op":name,"body":body})).into_json().unwrap()
+        post(&s,"/api/dispatcher/operation",json!({"dispatcher":"fixture","generation":reg["generation"],"operation_id":uuid::Uuid::new_v4().to_string(),"op":name,"body":common::dispatched_at(&s.db, "fixture", name, body)})).into_json().unwrap()
     };
     op("claim", json!({"claim":"dispatch:test"}));
     let run = op(
@@ -264,7 +264,7 @@ fn stale_generation_abort_is_not_delivered() {
     let op = |name: &str, body: Value| {
         remote::operation(
             &conn,
-            &json!({"dispatcher":"d","generation":reg["generation"],"operation_id":uuid::Uuid::new_v4().to_string(),"op":name,"body":body}),
+            &json!({"dispatcher":"d","generation":reg["generation"],"operation_id":uuid::Uuid::new_v4().to_string(),"op":name,"body":common::dispatched(&conn, "d", name, body)}),
         )
     };
     op("claim", json!({"claim":"dispatch:test"})).unwrap();

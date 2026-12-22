@@ -44,7 +44,7 @@ export type UpdateRelease = {
   schema: number | null;
 };
 
-/** The local node is below its server's `min_protocol` (HTTP 426): it is
+/** The local node is below its server's `min_node_protocol` (HTTP 426): it is
  * paused until Desktop updates (the node never replaces the bundled
  * `axe`). `version`: the bundled `axe` it runs. */
 export type NodeSkew = { host: string; need: number; have: number; version: string };

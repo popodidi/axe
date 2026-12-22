@@ -77,6 +77,102 @@ pub fn ensure_bot(c: &mut rusqlite::Connection, name: &str) -> String {
     format!("bot:{name}")
 }
 
+/// The fence of an offer of `work` to node `node`, made now as the
+/// scheduler makes it, or the one the node already holds; 0 (no lease's
+/// fence) when another node holds the work.
+pub fn offer(c: &rusqlite::Connection, node: &str, kind: &str, work: i64) -> i64 {
+    use axe_core::lease;
+    let work = work.to_string();
+    if let Some(l) = lease::get(c, kind, &work).unwrap() {
+        return if l.node == node { l.fence } else { 0 };
+    }
+    let generation: String = c
+        .query_row(
+            "SELECT generation FROM dispatcher WHERE id=?1",
+            [node],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let now = axe_core::remote::epoch();
+    lease::offer(c, kind, &work, node, &generation, now, lease::DISPATCH_TTL)
+        .unwrap()
+        .unwrap()
+}
+
+/// The work the scheduler could offer node `node` now, by placement: task
+/// ids and bot names.
+pub fn offerable(c: &rusqlite::Connection, node: &str) -> (Vec<i64>, Vec<String>) {
+    use axe_core::lease;
+    let me = axe_core::node_bind::of_dispatcher(node);
+    let (mut tasks, mut bots) = (Vec::new(), Vec::new());
+    for r in lease::ready(c, axe_core::remote::epoch() * 1000).unwrap() {
+        if !r
+            .plan
+            .nodes
+            .iter()
+            .any(|n| axe_core::node_bind::runs_on(n, &me))
+        {
+            continue;
+        }
+        match r.kind == lease::TASK {
+            true => tasks.push(r.subject.parse().unwrap()),
+            false => bots.push(r.subject),
+        }
+    }
+    (tasks, bots)
+}
+
+/// The body of operation `op` as a stand-in node sends it: a `claim` or
+/// `bot_claim` naming no fence gets that of an offer ([`offer`]) of its
+/// task or context, by default the first one ready for `node`.
+pub fn dispatched(
+    c: &rusqlite::Connection,
+    node: &str,
+    op: &str,
+    mut body: serde_json::Value,
+) -> serde_json::Value {
+    use axe_core::{bot, lease};
+    use serde_json::json;
+    if body.get("fence").is_some() {
+        return body;
+    }
+    match op {
+        "claim" => {
+            let task = body["task"]
+                .as_i64()
+                .or_else(|| offerable(c, node).0.first().copied());
+            body["task"] = json!(task.unwrap_or(0));
+            body["fence"] = json!(task.map_or(0, |t| offer(c, node, lease::TASK, t)));
+        }
+        "bot_claim" => {
+            let name = body["bot"].as_str().unwrap().to_string();
+            let now = axe_core::remote::epoch_ms();
+            let key = bot::ready_contexts_ms(c, &name, now)
+                .unwrap()
+                .into_iter()
+                .next()
+                .unwrap_or("background".into());
+            let ctx = lease::context_id(c, &name, &key).unwrap();
+            body["context"] = json!(key);
+            body["fence"] = json!(ctx.map_or(0, |x| offer(c, node, lease::BOT, x)));
+        }
+        _ => {}
+    }
+    body
+}
+
+/// [`dispatched`] on the database at `db` (a running server's).
+pub fn dispatched_at(
+    db: &Path,
+    node: &str,
+    op: &str,
+    body: serde_json::Value,
+) -> serde_json::Value {
+    let c = rusqlite::Connection::open(db).unwrap();
+    c.busy_timeout(std::time::Duration::from_secs(10)).unwrap();
+    dispatched(&c, node, op, body)
+}
+
 /// The owner a test's task gets when it names none: the caller's own bot
 /// (created if missing), else [`OWNER`] (created if missing).
 fn owner_for(c: &mut rusqlite::Connection, actor: &axe_core::db::Actor) -> Option<String> {
@@ -720,7 +816,9 @@ impl LogRelay {
         let id = "fixture".to_string();
         let r: serde_json::Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
             .set("Authorization", &format!("Bearer {TOKEN}"))
-            .send_json(serde_json::json!({"id":id,"generation":""}))
+            .send_json(
+                serde_json::json!({"protocol":axe::version::PROTOCOL,"id":id,"generation":""}),
+            )
             .unwrap()
             .into_json()
             .unwrap();

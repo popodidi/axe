@@ -20,7 +20,7 @@
 //! `AXE_MBT_CASES` sets the number of sequences (default 500).
 use axe_core::db::{self, Actor, Changes, NewTask};
 use axe_core::node_bind::{self, Scope};
-use axe_core::{bot, iam, remote};
+use axe_core::{bot, iam, lease, remote};
 use proptest::prelude::*;
 use serde_json::{json, Value};
 
@@ -130,11 +130,26 @@ impl Rig {
                 actor: "dispatcher".into(),
             },
         };
+        // The claim checks the placement itself, whatever the server offered.
+        let task = self.tasks[t].id;
+        let (now, gen) = (remote::epoch(), self.generation(n));
+        let work = task.to_string();
+        let fence = lease::offer(
+            &self.conn,
+            lease::TASK,
+            &work,
+            NODES[n],
+            gen,
+            now,
+            lease::DISPATCH_TTL,
+        )
+        .unwrap()
+        .unwrap_or(0);
         remote::operation_as(
             &self.conn,
-            &json!({"dispatcher": NODES[n], "generation": self.generation(n),
+            &json!({"dispatcher": NODES[n], "generation": gen,
                 "operation_id": format!("op-{}", self.seq), "op": "claim",
-                "body": {"task": self.tasks[t].id, "claim": format!("c{}", self.seq)}}),
+                "body": {"task": task, "claim": format!("c{}", self.seq), "fence": fence}}),
             &scope,
         )
         .unwrap_or_else(|e| panic!("claim failed: {e:#}"))
@@ -180,6 +195,7 @@ impl Rig {
                         ..Default::default()
                     };
                     self.change(*t, &c).unwrap();
+                    lease::settle_task(&self.conn, self.tasks[*t].id).unwrap();
                     self.tasks[*t].running = false;
                 }
             }

@@ -37,7 +37,7 @@
  *
  * The bundled `axe` never replaces itself (`auto_upgrade = "off"`, and the
  * node refuses a swap inside the app bundle): when the server's
- * `min_protocol` passes the node's level ([`nodeSkew`]) the node pauses
+ * `min_node_protocol` passes the node's level ([`nodeSkew`]) the node pauses
  * and Desktop's update banner asks for a Desktop update.
  */
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
@@ -116,7 +116,7 @@ child.on("exit", (code, sig) => process.exit(code ?? 128 + (constants.signals[si
 `;
 
 /** Whether the active profile's local node is below its server's
- * `min_protocol` (the server answers its work with HTTP 426 and it
+ * `min_node_protocol` (the server answers its work with HTTP 426 and it
  * pauses): only Desktop's update brings a newer node. */
 export function nodeSkew(node: PartStatus, conn: Pick<ConnState, "host" | "minProtocol">, version: string): NodeSkew | null {
   if (node !== "running" && node !== "failed") return null;

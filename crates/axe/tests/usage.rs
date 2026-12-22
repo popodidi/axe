@@ -689,7 +689,7 @@ fn finish_records_usage_and_a_bad_payload_never_fails_the_run() {
     }
     let reg = remote::register(&c, &json!({"id":"one","generation":""})).unwrap();
     let generation = reg["generation"].clone();
-    let request = |id: &str, op: &str, body: Value| json!({"dispatcher":"one","generation":generation,"operation_id":id,"op":op,"body":body});
+    let request = |id: &str, op: &str, body: Value| json!({"dispatcher":"one","generation":generation,"operation_id":id,"op":op,"body":common::dispatched(&c, "one", op, body)});
     let finish = |task: i64, claim: &str, usage: Value| {
         let claimed = request(
             &format!("claim{task}"),

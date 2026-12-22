@@ -20,7 +20,7 @@ fn report(s: &Server, list: Value) {
     };
     let reg = post(
         "/api/dispatcher/register",
-        json!({"id":"d1","generation":""}),
+        json!({"protocol":axe::version::PROTOCOL,"id":"d1","generation":""}),
     );
     post(
         "/api/dispatcher/admission",
@@ -837,7 +837,7 @@ fn multi_hop_bot_rules_delegated_runtime_scope_explain_and_migrate() {
     // `axe node migrate` flags missing fallback runtimes from `bot=worker` rule on target node.
     let reg2: Value = ureq::post(&format!("{}/api/dispatcher/register", s.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"id":"d2","generation":""}))
+        .send_json(json!({"protocol":axe::version::PROTOCOL,"id":"d2","generation":""}))
         .unwrap()
         .into_json()
         .unwrap();

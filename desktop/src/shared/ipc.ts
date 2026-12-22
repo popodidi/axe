@@ -45,8 +45,8 @@ export type ConnState = {
   capabilities: string[];
   serverVersion: string;
   serverProtocol: number;
-  /** The oldest protocol the server serves (`min_protocol`; a 426's own
-   * when the server refused this client): a bundled local node below it is
+  /** The oldest node protocol the server serves (`min_node_protocol`, else
+   * `min_protocol`; a 426's own when the server refused this client): a bundled local node below it is
    * paused until Desktop updates. 0 when unknown. */
   minProtocol: number;
   maxBlobBytes: number | null;

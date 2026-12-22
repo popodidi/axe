@@ -26,6 +26,8 @@ export type NodeView = {
   /** `version::build()` from its register: `{version, commit, artifact}`. */
   build?: { version?: string; commit?: string | null } | string | null;
   protocol?: number | null;
+  /** The oldest protocol the server serves this node at; absent from older servers. */
+  min_protocol?: number | null;
   os?: string | null;
   arch?: string | null;
   labels?: string[];
@@ -43,7 +45,7 @@ export type NodeView = {
 };
 
 /** The server's own build and protocol levels (`GET /api/version`). */
-export type ServerLevels = { version?: string; protocol?: number; min_protocol?: number };
+export type ServerLevels = { version?: string; protocol?: number; min_protocol?: number; min_node_protocol?: number };
 
 /** A node's state as the list shows it: a word and its tone. */
 export type NodeStatus = { word: "Active" | "Draining" | "Offline" | "Removed"; tone: "ok" | "warn" | "bad" | "neutral" };
@@ -110,9 +112,14 @@ export function byOwnFirst<T extends Pick<NodeView, "name" | "host">>(nodes: T[]
 /** The release part of a version string: `0.19.4` of `0.19.4 (1a2b3c4d5e6f)`. */
 export const release = (v: string | null | undefined) => (v ? v.split(" ")[0] : null);
 
-/** Below the server's oldest protocol: the server refuses it (426) until it upgrades. */
+/** The oldest protocol the server serves this node at: what it says of the node, else of any node. */
+export const minProtocol = (n: NodeView, s: ServerLevels | null | undefined): number | undefined =>
+  n.min_protocol ?? s?.min_node_protocol ?? s?.min_protocol;
+
+/** Below the server's oldest protocol: it finishes its runs and gets no new work (426) until it upgrades. */
 export function skewed(n: NodeView, s: ServerLevels | null | undefined): boolean {
-  return typeof n.protocol === "number" && typeof s?.min_protocol === "number" && n.protocol < s.min_protocol;
+  const min = minProtocol(n, s);
+  return typeof n.protocol === "number" && typeof min === "number" && n.protocol < min;
 }
 
 /** Another release than the server's (it still connects while its protocol is served). */
@@ -156,7 +163,7 @@ export function fleetAlerts(nodes: NodeView[], s: ServerLevels | null | undefine
     if (n.connected && !skew) return [];
     const parts: string[] = [];
     if (!n.connected) parts.push(n.last_seen_at ? `disconnected ${lastSeen(n, now)}` : "has not connected yet");
-    if (skew) parts.push(`protocol v${n.protocol} < min v${s?.min_protocol}`);
+    if (skew) parts.push(`protocol v${n.protocol} < min v${minProtocol(n, s)}`);
     const runs = liveRuns(n);
     const held = runs ? ` with ${runs} unresolved run${runs === 1 ? "" : "s"}` : "";
     return [{ node: n.name, text: `${parts.join(", ")}${held}` }];

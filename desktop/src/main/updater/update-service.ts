@@ -29,7 +29,7 @@
  * A downloaded update stays ready across a profile switch: it was inside
  * the active range when it downloaded.
  *
- * A local node paused by its server's `min_protocol` (HTTP 426,
+ * A local node paused by its server's `min_node_protocol` (HTTP 426,
  * `setNodeSkew`) makes the update required: the banner says so and checks
  * at once, and keeps saying so until the skew is gone.
  *

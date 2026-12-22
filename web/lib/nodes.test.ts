@@ -53,6 +53,10 @@ describe("nodes", () => {
     expect(skewed(old, server)).toBe(true);
     expect(skewed(node({ name: "a", protocol: 5 }), server)).toBe(false);
     expect(skewed(node({ name: "a" }), server)).toBe(false);
+    // Nodes have their own minimum, and a node may be held to another one.
+    const own = { ...server, min_protocol: 0, min_node_protocol: 5 };
+    expect(skewed(old, own)).toBe(true);
+    expect(skewed({ ...old, min_protocol: 0 }, own)).toBe(false);
     expect(drifted(old, server)).toBe(true);
     expect(drifted(node({ name: "a", build: { version: "0.19.4 (xyz)" } }), server)).toBe(false);
     expect(buildVersion(node({ name: "a", build: "0.1.0" }))).toBe("0.1.0");

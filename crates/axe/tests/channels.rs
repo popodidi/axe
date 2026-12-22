@@ -1714,7 +1714,9 @@ fn a_joined_node_fences_stale_copies_other_machines_and_second_links() {
         "POST",
         "/api/dispatcher/register",
         &stale,
-        Some(json!({"id": "mac", "generation": generation, "machine_id": "machine-1"})),
+        Some(
+            json!({"protocol":axe::version::PROTOCOL,"id": "mac", "generation": generation, "machine_id": "machine-1"}),
+        ),
     );
     assert_eq!(s, 401);
     // Another machine with the key: refused, told once.
@@ -1723,7 +1725,9 @@ fn a_joined_node_fences_stale_copies_other_machines_and_second_links() {
         "POST",
         "/api/dispatcher/register",
         &id,
-        Some(json!({"id": "mac", "generation": generation, "machine_id": "machine-2"})),
+        Some(
+            json!({"protocol":axe::version::PROTOCOL,"id": "mac", "generation": generation, "machine_id": "machine-2"}),
+        ),
     );
     assert_eq!(s, 409, "{v}");
     wait_for("machine alert", 15, || {

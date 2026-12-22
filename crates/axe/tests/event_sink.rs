@@ -100,7 +100,7 @@ fn node_operations_wake_a_subscriber() {
     let reg = remote::register(&c, &json!({"id":"one","generation":""})).unwrap();
     let op = |op_id: &str, op: &str, body: Value| {
         let v = json!({"dispatcher":"one","generation":reg["generation"],
-            "operation_id":op_id,"op":op,"body":body});
+            "operation_id":op_id,"op":op,"body":common::dispatched(&c, "one", op, body)});
         remote::operation(&c, &v).unwrap()
     };
     op("claim", "claim", json!({"claim":"dispatch:c","max_runs":3}));

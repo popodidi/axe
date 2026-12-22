@@ -655,8 +655,8 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "backup"] => "backup",
         // Internal node / dispatcher protocol adapters.
         ["api", "dispatcher"] if read => "stats.read",
-        ["api", "dispatcher", "admission" | "log-catalog" | "upgrade" | "runtime-alert"
-        | "service-notice" | "adopt-logs"] => "dispatcher.report",
+        ["api", "dispatcher", "admission" | "log-catalog" | "upgrade" | "runtime-alert" | "service-notice"
+        | "adopt-logs"] => "dispatcher.report",
         ["api", "dispatcher", ..] => "dispatcher.claim",
         ["api", "claim"] => "task.rw",
         _ => return None,

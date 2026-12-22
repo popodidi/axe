@@ -60,6 +60,8 @@ export type ServerFacts = {
   version: string;
   protocol?: number;
   min_protocol?: number;
+  /** The same for a node; absent from a server before it has its own. */
+  min_node_protocol?: number;
   build?: { artifact?: string } | null;
   desktop_compat?: unknown;
 };

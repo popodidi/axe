@@ -78,8 +78,8 @@ fn the_server_publishes_its_build_and_serves_level_zero() {
     // A header that is not a level is refused, not read as 0.
     let (status, body) = send(&srv, "GET", "/api/tasks", Some("one"), Value::Null);
     assert_eq!(status, 400, "{body}");
-    // Projects are gone: a node that lists them is told to upgrade, typed,
-    // not with the old 400 ("older than the server").
+    // A node that asks for work the server no longer lists (here: by
+    // project) is told to upgrade, typed.
     let (_, reg) = send(
         &srv,
         "POST",
@@ -95,7 +95,7 @@ fn the_server_publishes_its_build_and_serves_level_zero() {
         json!({"dispatcher":"old","generation":reg["generation"],"operation_id":"p",
             "op":"pending","body":{}}),
     );
-    assert_upgrade(status, &body, 0, 1);
+    assert_upgrade(status, &body, 0, version::MIN_NODE_PROTOCOL);
 }
 
 /// The node sends its level and build on `register`; the server keeps them
@@ -171,7 +171,7 @@ fn below_min_protocol_work_gets_426_and_liveness_answers() {
         "POST",
         "/api/dispatcher/register",
         None,
-        json!({"id":"n1","generation":""}),
+        json!({"protocol":axe::version::PROTOCOL,"id":"n1","generation":""}),
     );
     assert_eq!(status, 200, "{reg}");
     assert_eq!(reg["server"]["min_protocol"], min);
@@ -201,7 +201,7 @@ fn below_min_protocol_work_gets_426_and_liveness_answers() {
         )
     };
     // Work operations: 426.
-    for name in ["ready", "claim", "prepare", "bot_claim", "bot_ready"] {
+    for name in ["claim", "prepare", "bot_claim"] {
         let (status, body) = op(name, json!({"claim":"dispatch:x"}));
         assert_upgrade(status, &body, 0, min);
     }
@@ -246,7 +246,7 @@ fn an_expired_resend_gets_409() {
         "/api/dispatcher/operation",
         None,
         json!({"dispatcher":"n","generation":reg["generation"],"operation_id":"o",
-            "op":"claim","body":{"claim":"dispatch:c"},"sent_at":sent}),
+            "op":"claim","body":{"task":1,"fence":1,"claim":"dispatch:c"},"sent_at":sent}),
     );
     assert_eq!(status, 409, "{body}");
     assert!(body.to_string().contains("reconcile"), "{body}");

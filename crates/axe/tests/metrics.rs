@@ -279,10 +279,6 @@ fn api_collections_and_node_calls_have_their_own_labels() {
         r(&["api", "dispatcher", "runtime-alert"]),
         "/api/dispatcher/action"
     );
-    assert_eq!(
-        r(&["api", "dispatcher", "services"]),
-        "/api/dispatcher/services"
-    );
     assert_eq!(r(&["api", "nodes"]), "/api/nodes");
     assert_eq!(r(&["api", "nodes", "n1", "drain"]), "/api/nodes/:name");
     assert_eq!(r(&["api", "stats", "cost"]), "/api/stats/cost");
@@ -313,7 +309,7 @@ fn api_collections_and_node_calls_have_their_own_labels() {
 #[test]
 fn node_operations_and_cpu_families_are_bounded() {
     let m = Metrics::default();
-    m.observe_op("bot_ready", Instant::now(), 0.002);
+    m.observe_op("bot_claim", Instant::now(), 0.002);
     for i in 0..100 {
         m.observe_op(&format!("secret-op-{i}"), Instant::now(), 0.0);
     }
@@ -321,11 +317,11 @@ fn node_operations_and_cpu_families_are_bounded() {
     m.observe("GET", "/api/tasks/:id", 200, Instant::now(), 0.0);
     let body = m.render(0, 0);
     assert!(
-        body.contains("axe_dispatcher_operation_duration_seconds_count{op=\"bot_ready\"} 1\n"),
+        body.contains("axe_dispatcher_operation_duration_seconds_count{op=\"bot_claim\"} 1\n"),
         "{body}"
     );
     assert!(
-        body.contains("axe_dispatcher_operation_cpu_seconds_total{op=\"bot_ready\"} 0.002\n"),
+        body.contains("axe_dispatcher_operation_cpu_seconds_total{op=\"bot_claim\"} 0.002\n"),
         "{body}"
     );
     assert!(

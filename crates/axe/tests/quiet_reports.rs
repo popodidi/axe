@@ -22,6 +22,20 @@ fn post(srv: &Server, path: &str, body: Value) -> Value {
         .unwrap()
 }
 
+type Link = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+
+/// Node `id`'s link.
+fn connect(srv: &Server, id: &str, generation: &str) -> Link {
+    use tungstenite::client::IntoClientRequest;
+    let host = srv.url.trim_start_matches("http://");
+    let url = format!("ws://{host}/api/dispatcher/connect?id={id}&generation={generation}");
+    let mut request = url.into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("Authorization", format!("Bearer {TOKEN}").parse().unwrap());
+    tungstenite::connect(request).unwrap().0
+}
+
 /// `GET /api/stream`, and a write that closes each look at it.
 struct Changes {
     sse: BufReader<std::net::TcpStream>,
@@ -120,7 +134,7 @@ fn an_unchanged_node_report_is_silent_and_a_change_announces_at_once() {
     let reg = post(
         &srv,
         "/api/dispatcher/register",
-        json!({"id": "n1", "generation": "", "protocol": axe::version::PROTOCOL}),
+        json!({"id": "n1", "generation": "", "protocol": axe::version::PROTOCOL, "relay_ids": true}),
     );
     let generation = reg["generation"].as_str().unwrap().to_string();
     let mut c = db::open(&srv.db).unwrap();
@@ -135,13 +149,27 @@ fn an_unchanged_node_report_is_silent_and_a_change_announces_at_once() {
     let new: service::NewService = serde_json::from_value(json!({"command":"sleep 30"})).unwrap();
     service::put(&mut c, &db::Actor::new("bot:b"), "b", "web", &new, None).unwrap();
 
-    let services = |pid: u32| {
-        post(
-            &srv,
-            "/api/dispatcher/services",
-            json!({"id": "n1", "generation": generation, "leases": true, "statuses":
-                {"web": {"state": "running", "pid": pid, "started_at": "2026-12-01T00:00:00Z"}}}),
-        )
+    let mut link = connect(&srv, "n1", &generation);
+    // Naming no push it follows (`seq` 0), each report is answered by one
+    // of the declarations, once the server took it.
+    let mut services = |pid: u32| -> Value {
+        let status = json!({"kind": "service_status", "seq": 0, "fences": {}, "statuses":
+            {"web": {"state": "running", "pid": pid, "started_at": "2026-12-01T00:00:00Z"}}});
+        link.send(tungstenite::Message::text(status.to_string()))
+            .unwrap();
+        loop {
+            let m = link.read().unwrap();
+            if !m.is_text() {
+                continue;
+            }
+            let q: Value = serde_json::from_str(m.to_text().unwrap()).unwrap();
+            let reply = json!({"ok": true, "rid": q["rid"]});
+            link.send(tungstenite::Message::text(reply.to_string()))
+                .unwrap();
+            if q["kind"] == "services" {
+                return q["services"].clone();
+            }
+        }
     };
     let report = |cpu: f64, bots: i64, sample: bool| {
         let mut b =

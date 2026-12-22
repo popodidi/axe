@@ -5,7 +5,7 @@
  *   the `.dmg` in the browser; the user drags the new app over the old);
  * - signed build: "Update ready (vX) — Restart to install".
  *
- * When the server paused the local node below its `min_protocol` (HTTP
+ * When the server paused the local node below its `min_node_protocol` (HTTP
  * 426, `nodeSkew`), the update is required: "Update Axe Desktop required
  * (426)" with "Update Axe Desktop", which installs a ready update,
  * downloads an offered one, or checks first. The bundled node never

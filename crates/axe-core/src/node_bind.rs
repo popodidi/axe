@@ -257,12 +257,6 @@ impl Scope {
         Ok(!self.enforce)
     }
 
-    /// Whether the caller sees work bound to `work` in a list (`ready`):
-    /// a list records nothing, the claim that follows does.
-    pub fn lists(&self, work: &[String]) -> bool {
-        !self.enforce || runs_on_any(work, &self.node)
-    }
-
     /// Whether the caller's node takes new tasks: not while it drains or
     /// after it was removed (`axe node drain`, `axe node rm`).
     pub fn claims(&self, conn: &Connection) -> Result<bool> {
@@ -635,18 +629,16 @@ pub fn bind_token(tx: &Transaction, run: i64, task: bool, node: &str) -> Result<
 /// What a `claim` by `scope`'s node may take: with `enforce`, a named task
 /// only when bound to the node (else `None`, recorded), the oldest ready
 /// task only among those bound to it. In audit mode the pick is unchanged
-/// (the claim records a mismatch).
+/// (a named task's mismatch is recorded here, the oldest's by [`claim`]).
 pub fn pick(tx: &Transaction, scope: &Scope, pick: Pick) -> Result<Option<Pick>> {
     if !scope.claims(tx)? {
         return Ok(None);
-    }
-    if !scope.enforce {
-        return Ok(Some(pick));
     }
     match pick {
         Pick::Task(t) => Ok(scope
             .allows(tx, &task_nodes(tx, t)?, &format!("task:{t}"), "claim")?
             .then_some(pick)),
+        _ if !scope.enforce => Ok(Some(pick)),
         // The oldest ready task of an eligible owner is that owner's head.
         Pick::Oldest => {
             let mut oldest = None;

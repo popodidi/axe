@@ -30,6 +30,7 @@ import {
   release,
   shortVersion,
   skewed,
+  minProtocol,
   type NodeView,
   type ServerLevels,
 } from "../../lib/nodes";
@@ -210,7 +211,7 @@ function VersionCell({ node, server }: { node: NodeView; server: ServerLevels | 
       className={cx(styles.mono, skew && styles.bad, drift && styles.warn)}
       title={
         skew
-          ? `Protocol v${node.protocol} is below the server's oldest (v${server?.min_protocol}): upgrade it`
+          ? `Protocol v${node.protocol} is below the server's oldest (v${minProtocol(node, server)}): it finishes its runs and gets no new work until it is upgraded`
           : drift
             ? `Server runs ${release(server?.version)}`
             : (v ?? undefined)

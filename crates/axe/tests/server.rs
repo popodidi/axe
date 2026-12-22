@@ -716,7 +716,7 @@ fn read_api_overview_sessions_cors_and_stream() {
     let noted = next_seq();
     assert!(noted > first);
 
-    // A node's read operations (polled every tick) change nothing, so they
+    // A node's read operations change nothing, so they
     // send no change event: only the durable claim after them does (task 2301).
     let post = |path: &str, body: Value| -> Value {
         ureq::post(&format!("{}{path}", srv.url))
@@ -728,19 +728,19 @@ fn read_api_overview_sessions_cors_and_stream() {
     };
     let reg = post(
         "/api/dispatcher/register",
-        serde_json::json!({"id":"fixture","generation":""}),
+        serde_json::json!({"protocol":axe::version::PROTOCOL,"id":"fixture","generation":""}),
     );
     let registered = next_seq();
     let op = |name: &str, body: Value| -> Value {
         post(
             "/api/dispatcher/operation",
             serde_json::json!({"dispatcher":"fixture","generation":reg["generation"],
-                "operation_id":uuid::Uuid::new_v4().to_string(),"op":name,"body":body}),
+                "operation_id":uuid::Uuid::new_v4().to_string(),"op":name,
+                "body":common::dispatched_at(&srv.db, "fixture", name, body)}),
         )
     };
     for _ in 0..3 {
-        op("ready", serde_json::json!({}));
-        op("bot_ready", serde_json::json!({}));
+        op("events", serde_json::json!({"task":1}));
         op("task", serde_json::json!({"task":1}));
     }
     op("claim", serde_json::json!({"claim":"c"}));
@@ -1813,7 +1813,7 @@ fn a_wake_held_by_a_limited_runtime_is_shown_held() {
     };
     let reg = post(
         "/api/dispatcher/register",
-        serde_json::json!({"id":"d1","generation":""}),
+        serde_json::json!({"protocol":axe::version::PROTOCOL,"id":"d1","generation":""}),
     );
     let until = axe::remote::epoch() + 2 * 86_400;
     let report = |state: &str, until: Option<i64>| {

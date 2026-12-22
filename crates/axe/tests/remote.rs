@@ -62,27 +62,7 @@ fn operations_are_atomic_replayable_and_fenced() {
         remote::register(&c, &json!({"id":"one","generation":""})).unwrap(),
         reg
     );
-    let request = |id: &str, op: &str, body: Value| json!({"dispatcher":"one","generation":generation,"operation_id":id,"op":op,"body":body});
-    // A node from before owner admission (it lists projects, then claims
-    // by one) is told to upgrade, typed (HTTP 426): projects are gone.
-    for (id, op, body) in [
-        ("pending", "pending", json!({})),
-        (
-            "old-claim",
-            "claim",
-            json!({"project":"p","claim":"dispatch:c"}),
-        ),
-    ] {
-        let e = remote::operation(&c, &request(id, op, body)).unwrap_err();
-        assert_eq!(
-            e.downcast_ref::<axe::version::UpgradeRequired>(),
-            Some(&axe::version::UpgradeRequired {
-                client: 0,
-                min_protocol: 1
-            }),
-            "{e:#}"
-        );
-    }
+    let request = |id: &str, op: &str, body: Value| json!({"dispatcher":"one","generation":generation,"operation_id":id,"op":op,"body":common::dispatched(&c, "one", op, body)});
     let q = request("claim", "claim", json!({"claim":"dispatch:c","max_runs":3}));
     let a = remote::operation(&c, &q).unwrap();
     assert_eq!(a, remote::operation(&c, &q).unwrap());
@@ -158,7 +138,7 @@ fn prepare_without_a_session_clears_the_stored_one() {
     )
     .unwrap();
     let r = remote::register(&c, &json!({"id":"one","generation":""})).unwrap();
-    let request = |id: &str, op: &str, body: Value| json!({"dispatcher":"one","generation":r["generation"],"operation_id":id,"op":op,"body":body});
+    let request = |id: &str, op: &str, body: Value| json!({"dispatcher":"one","generation":r["generation"],"operation_id":id,"op":op,"body":common::dispatched(&c, "one", op, body)});
     remote::operation(
         &c,
         &request("claim", "claim", json!({"claim":"dispatch:c"})),
@@ -193,13 +173,13 @@ fn expired_lease_does_not_requeue_or_allow_replacement_of_live_work() {
     )
     .unwrap();
     let r = remote::register(&c, &json!({"id":"a","generation":""})).unwrap();
-    remote::operation(&c,&json!({"dispatcher":"a","generation":r["generation"],"operation_id":"q","op":"claim","body":{"claim":"dispatch:c"}})).unwrap();
+    remote::operation(&c,&json!({"dispatcher":"a","generation":r["generation"],"operation_id":"q","op":"claim","body":common::dispatched(&c, "a", "claim", json!({"claim":"dispatch:c"}))})).unwrap();
     c.execute("UPDATE dispatcher SET expires=0", []).unwrap();
     // Its expired lease is not replaced while its claim is unresolved; another
     // node registers beside it but never takes the claimed task.
     assert!(remote::register(&c, &json!({"id":"a","generation":"new"})).is_err());
     let b = remote::register(&c, &json!({"id":"b","generation":""})).unwrap();
-    let claim = remote::operation(&c,&json!({"dispatcher":"b","generation":b["generation"],"operation_id":"qb","op":"claim","body":{"claim":"dispatch:b"}})).unwrap();
+    let claim = remote::operation(&c,&json!({"dispatcher":"b","generation":b["generation"],"operation_id":"qb","op":"claim","body":{"task":1,"claim":"dispatch:b","fence":0}})).unwrap();
     assert_eq!(claim, json!("None"));
     assert_eq!(db::get_task(&c, 1).unwrap().state, "in_progress");
     remote::reconcile(
@@ -364,7 +344,7 @@ fn replay_cache_expires_and_guards_old_resends() {
     let reg = remote::register(&c, &json!({"id":"one","generation":""})).unwrap();
     let generation = reg["generation"].clone();
     let now = remote::epoch();
-    let request = |id: &str, op: &str, body: Value, sent: i64| json!({"dispatcher":"one","generation":generation,"operation_id":id,"op":op,"body":body,"sent_at":sent});
+    let request = |id: &str, op: &str, body: Value, sent: i64| json!({"dispatcher":"one","generation":generation,"operation_id":id,"op":op,"body":common::dispatched(&c, "one", op, body),"sent_at":sent});
     let rows = |c: &rusqlite::Connection| -> i64 {
         c.query_row("SELECT count(*) FROM dispatch_ops", [], |r| r.get(0))
             .unwrap()
@@ -430,7 +410,7 @@ fn replay_cache_expires_and_guards_old_resends() {
     remote::operation(&c, &act).unwrap();
     assert_eq!(rows(&c), before);
     assert!(!remote::journaled("activity") && !remote::journaled("bot_activity"));
-    assert!(remote::journaled("finish") && !remote::journaled("ready"));
+    assert!(remote::journaled("finish") && !remote::journaled("task"));
     // Expiry: rows past the hour and rows with no time go; fresh rows stay.
     c.execute(
         "INSERT INTO dispatch_ops(id,dispatcher,request,response) VALUES

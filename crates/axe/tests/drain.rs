@@ -249,13 +249,14 @@ fn protect_needs_a_live_run_and_is_refused_while_aborting() {
     };
     let reg = post(
         "/api/dispatcher/register",
-        serde_json::json!({"id":"fixture","generation":""}),
+        serde_json::json!({"protocol":axe::version::PROTOCOL,"id":"fixture","generation":""}),
     );
     let op = |name: &str, body: Value| -> Value {
         post(
             "/api/dispatcher/operation",
             serde_json::json!({"dispatcher":"fixture","generation":reg["generation"],
-                "operation_id":uuid::Uuid::new_v4().to_string(),"op":name,"body":body}),
+                "operation_id":uuid::Uuid::new_v4().to_string(),"op":name,
+                "body":common::dispatched_at(&s.db, "fixture", name, body)}),
         )
     };
     op("claim", serde_json::json!({"claim":"c"}));

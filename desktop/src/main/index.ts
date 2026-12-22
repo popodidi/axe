@@ -10,7 +10,7 @@
  * channel in `settings.json`).
  *
  * A remote profile's local node enrolls with its own key
- * (`NodeEnroller`); a server whose `min_protocol` passes the bundled
+ * (`NodeEnroller`); a server whose `min_node_protocol` passes the bundled
  * node's level makes the update banner ask for a Desktop update.
  * `axe-desktop://connect?server=…&pair=…` links (`axe token pair`, the
  * Portal; older ones `&code=…`) open the pairing dialog.
@@ -626,7 +626,7 @@ app.whenReady().then(async () => {
     updateTray();
     updateAppMenu();
   });
-  // The local node below its server's min_protocol (426): only a Desktop
+  // The local node below its server's min_node_protocol (426): only a Desktop
   // update brings a newer node.
   const checkSkew = () =>
     void coreOf().then((version) => updates.setNodeSkew(activator.state.phase === "ready" ? nodeSkew(activator.state.node, bridge.state, version) : null));

@@ -1613,6 +1613,7 @@ fn claim_replay_returns_the_same_payload() {
         )
     };
     let body = json!({"bot":"b","claim":"bot:x"});
+    let body = common::dispatched(&conn, "d1", "bot_claim", body);
     let first = op("op-1", "bot_claim", body.clone()).unwrap();
     let again = op("op-1", "bot_claim", body.clone()).unwrap();
     assert_eq!(first, again);
@@ -1685,7 +1686,7 @@ fn large_sessions_are_retired_after_a_clean_run_unless_a_message_is_unanswered()
         remote::operation(
             conn,
             &json!({"dispatcher":"d1","generation":generation,"operation_id":format!("op-{n}"),
-                "op":op,"body":body}),
+                "op":op,"body":common::dispatched(conn, "d1", op, body)}),
         )
         .unwrap()
     };
@@ -1863,7 +1864,7 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
         remote::operation(
             conn,
             &json!({"dispatcher":"d1","generation":generation,"operation_id":format!("op-{n}"),
-                "op":op,"body":body}),
+                "op":op,"body":common::dispatched(conn, "d1", op, body)}),
         )
         .unwrap()
     };

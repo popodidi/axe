@@ -9,7 +9,8 @@ use anyhow::Result;
 use serde_json::json;
 
 use super::{
-    first_conflict, node_gate, node_link, ok, owner_alert, relay_job, HttpError, Request, Response, State,
+    first_conflict, node_gate, node_link, ok, owner_alert, relay_job, HttpError, Request, Response,
+    State,
 };
 use crate::{iam, node_bind, node_identity, node_metrics, remote};
 

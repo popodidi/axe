@@ -1341,6 +1341,17 @@ fn op(id: &str, generation: &str, name: &str, body: Value) -> Value {
         "sent_at": axe::remote::epoch()})
 }
 
+/// [`op`] of a claim at an offer's fence ([`common::dispatched_at`]).
+fn claim_op(srv: &Server, id: &str, generation: &str, name: &str, body: Value) -> Value {
+    let body = common::dispatched_at(&srv.db, id, name, body);
+    op(id, generation, name, body)
+}
+
+/// What the scheduler could offer node `id` now: task ids and bot names.
+fn offerable(srv: &Server, id: &str) -> (Vec<i64>, Vec<String>) {
+    common::offerable(&axe::db::open(&srv.db).unwrap(), id)
+}
+
 /// Bots x (on node a) and y (on node b), set by the owner's CLI; a task of
 /// each, a human task, a routine task of x (its `pre_check` would run on
 /// claim), a queued wake for each bot and a service of each, x's opted in
@@ -1440,7 +1451,7 @@ fn iam_rows(srv: &Server, kind: &str) -> Vec<(String, String)> {
 
 /// Test 1: node b's key cannot claim or start x's task (by id or as the
 /// oldest), its routine task (whose `pre_check` runs on claim), its wake
-/// or its service, through `ready` or a direct claim; y's and the human's
+/// or its service, by an offer or a direct claim; y's and the human's
 /// work it does run. Refusals leave `deny` rows.
 #[test]
 fn a_node_runs_only_work_bound_to_it() {
@@ -1453,7 +1464,7 @@ fn a_node_runs_only_work_bound_to_it() {
         "POST",
         "/api/dispatcher/register",
         &b,
-        Some(json!({"id": "b", "generation": ""})),
+        Some(json!({"protocol":axe::version::PROTOCOL,"id": "b", "generation": ""})),
     );
     assert_eq!(s, 200, "{reg}");
     let g = reg["generation"].as_str().unwrap().to_string();
@@ -1463,20 +1474,14 @@ fn a_node_runs_only_work_bound_to_it() {
             "POST",
             "/api/dispatcher/operation",
             &b,
-            Some(op("b", &g, name, body)),
+            Some(claim_op(&srv, "b", &g, name, body)),
         )
     };
-    // `ready` lists y's and the human's heads, never x's.
-    let (s, ready) = send("ready", json!({}));
-    assert_eq!(s, 200, "{ready}");
-    let ids: Vec<i64> = ready
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["id"].as_i64().unwrap())
-        .collect();
-    assert!(ids.contains(&yt) && ids.contains(&ht), "{ready}");
-    assert!(!ids.contains(&xt) && !ids.contains(&rt), "{ready}");
+    // y's and the human's heads may be offered to b, never x's.
+    let (ids, bots) = offerable(&srv, "b");
+    assert!(ids.contains(&yt) && ids.contains(&ht), "{ids:?}");
+    assert!(!ids.contains(&xt) && !ids.contains(&rt), "{ids:?}");
+    assert_eq!(bots, ["y"]);
     // A direct claim of x's task or its routine task takes nothing.
     for t in [xt, rt] {
         let (s, v) = send(
@@ -1503,9 +1508,7 @@ fn a_node_runs_only_work_bound_to_it() {
     });
     assert_eq!(srv.get(&format!("/api/tasks/{xt}"))["state"], "pending");
     assert_eq!(srv.get(&format!("/api/tasks/{rt}"))["state"], "pending");
-    // Wakes: y is ready for b, x is not, and a direct bot claim of x fails.
-    let (_, ready) = send("bot_ready", json!({}));
-    assert_eq!(ready, json!(["y"]), "{ready}");
+    // Wakes: a direct bot claim of x fails.
     let (s, v) = send("bot_claim", json!({"bot": "x", "claim": "bot:x1"}));
     assert_eq!((s, &v), (200, &Value::Null), "{v}");
     assert_eq!(srv.get("/api/bots/x")["queued"], 1);
@@ -1524,21 +1527,22 @@ fn a_node_runs_only_work_bound_to_it() {
         .expect("y's run token");
     assert_eq!(tok["node"], "node:b", "{tok}");
     // Services: b is handed y's, not x's, and cannot mint x's token.
-    let (s, v) = call(
-        &srv,
-        "POST",
-        "/api/dispatcher/services",
-        &b,
-        Some(json!({"id": "b", "generation": g, "statuses": {}})),
-    );
-    assert_eq!(s, 200, "{v}");
-    let names: Vec<&str> = v
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| s["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, ["ys"], "{v}");
+    let synced = axe::service::sync(
+        &mut axe::db::open(&srv.db).unwrap(),
+        "b",
+        &g,
+        &Default::default(),
+        &Default::default(),
+        &axe::node_bind::Scope {
+            enforce: true,
+            ..axe::node_bind::Scope::unbound("b")
+        },
+        None,
+        axe::remote::epoch(),
+    )
+    .unwrap();
+    let names: Vec<&str> = synced.services.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["ys"]);
     let (s, v) = call(
         &srv,
         "POST",
@@ -1604,7 +1608,7 @@ fn a_node_key_speaks_only_for_its_node() {
         "POST",
         "/api/dispatcher/register",
         &b,
-        Some(json!({"id": "b", "generation": ""})),
+        Some(json!({"protocol":axe::version::PROTOCOL,"id": "b", "generation": ""})),
     );
     assert_eq!(s, 200, "{reg}");
     let g = reg["generation"].as_str().unwrap().to_string();
@@ -1617,7 +1621,6 @@ fn a_node_key_speaks_only_for_its_node() {
         "log-catalog",
         "admission",
         "adopt-logs",
-        "services",
         "service-token",
     ];
     for route in routes {
@@ -1642,7 +1645,7 @@ fn a_node_key_speaks_only_for_its_node() {
         "POST",
         "/api/dispatcher/operation",
         &a,
-        Some(op("b", &g, "ready", json!({}))),
+        Some(op("b", &g, "events", json!({"task": 1}))),
     );
     assert_eq!(s, 403, "{v}");
     let (s, v) = call(
@@ -1659,7 +1662,7 @@ fn a_node_key_speaks_only_for_its_node() {
         "POST",
         "/api/dispatcher/operation",
         &y,
-        Some(op("b", &g, "ready", json!({}))),
+        Some(op("b", &g, "events", json!({"task": 1}))),
     );
     assert_eq!(s, 403, "{v}");
     // Node b cannot mint a token for a bot run it does not hold.
@@ -1689,7 +1692,7 @@ fn a_node_key_speaks_only_for_its_node() {
         "POST",
         "/api/dispatcher/operation",
         &unbound,
-        Some(op("b", &g, "ready", json!({}))),
+        Some(op("b", &g, "events", json!({"task": 1}))),
     );
     assert_eq!(s, 403, "unbound: {v}");
     assert!(
@@ -1702,7 +1705,7 @@ fn a_node_key_speaks_only_for_its_node() {
         "POST",
         "/api/dispatcher/operation",
         &b,
-        Some(op("b", &g, "ready", json!({}))),
+        Some(op("b", &g, "events", json!({"task": 1}))),
     );
     assert_eq!(s, 200, "{v}");
     // Only the human binds a bot to a node.
@@ -1749,27 +1752,17 @@ fn node_binding_audit_records_would_deny_and_refuses_nothing() {
         "POST",
         "/api/dispatcher/register",
         &b,
-        Some(json!({"id": "b", "generation": ""})),
+        Some(json!({"protocol":axe::version::PROTOCOL,"id": "b", "generation": ""})),
     );
     assert_eq!(s, 200, "{reg}");
     let g = reg["generation"].as_str().unwrap().to_string();
-    let (_, ready) = call(
-        &srv,
-        "POST",
-        "/api/dispatcher/operation",
-        &b,
-        Some(op("b", &g, "ready", json!({}))),
-    );
-    assert!(
-        ready.as_array().unwrap().iter().any(|r| r["id"] == xt),
-        "{ready}"
-    );
     let (s, v) = call(
         &srv,
         "POST",
         "/api/dispatcher/operation",
         &b,
-        Some(op(
+        Some(claim_op(
+            &srv,
             "b",
             &g,
             "claim",
@@ -1783,7 +1776,7 @@ fn node_binding_audit_records_would_deny_and_refuses_nothing() {
         "POST",
         "/api/dispatcher/operation",
         &a,
-        Some(op("b", &g, "bot_ready", json!({}))),
+        Some(op("b", &g, "task", json!({"task": xt}))),
     );
     assert_eq!(s, 200, "{v}");
     assert!(iam_rows(&srv, "deny").is_empty());
@@ -2035,7 +2028,7 @@ fn two_real_nodes_run_only_their_bots_work() {
         "POST",
         "/api/dispatcher/register",
         &kb,
-        Some(json!({"id": "a", "generation": ""})),
+        Some(json!({"protocol":axe::version::PROTOCOL,"id": "a", "generation": ""})),
     );
     assert_eq!(s, 403, "{v}");
     let (s, v) = call(
@@ -2223,7 +2216,7 @@ fn node_lifecycle_is_the_humans_and_keeps_bots_put() {
         "POST",
         "/api/dispatcher/register",
         &ka,
-        Some(json!({"id": "a", "generation": ""})),
+        Some(json!({"protocol":axe::version::PROTOCOL,"id": "a", "generation": ""})),
     );
     assert_eq!(s, 200, "{reg}");
     let g = reg["generation"].as_str().unwrap().to_string();
@@ -2233,7 +2226,7 @@ fn node_lifecycle_is_the_humans_and_keeps_bots_put() {
             "POST",
             "/api/dispatcher/operation",
             &ka,
-            Some(op("a", &g, name, body)),
+            Some(claim_op(&srv, "a", &g, name, body)),
         )
     };
     srv.ok(&["bot", "wake", "x", "--now", "--note", "go"]);
@@ -2369,7 +2362,7 @@ fn node_lifecycle_is_the_humans_and_keeps_bots_put() {
         "POST",
         "/api/dispatcher/register",
         TOKEN,
-        Some(json!({"id": "a", "generation": ""})),
+        Some(json!({"protocol":axe::version::PROTOCOL,"id": "a", "generation": ""})),
     );
     assert_ne!(s, 200, "{v}");
     // --force: b's bots are paused, unbound and lose their sessions.
@@ -2391,18 +2384,10 @@ fn node_lifecycle_is_the_humans_and_keeps_bots_put() {
         "POST",
         "/api/dispatcher/register",
         &kc,
-        Some(json!({"id": "c", "generation": ""})),
+        Some(json!({"protocol":axe::version::PROTOCOL,"id": "c", "generation": ""})),
     );
     assert_eq!(s, 200, "{reg}");
-    let gc = reg["generation"].as_str().unwrap().to_string();
-    let (_, ready) = call(
-        &srv,
-        "POST",
-        "/api/dispatcher/operation",
-        &kc,
-        Some(op("c", &gc, "bot_ready", json!({}))),
-    );
-    assert_eq!(ready, json!(["x"]), "{ready}");
+    assert_eq!(offerable(&srv, "c").1, ["x"]);
     let rows: Vec<String> = iam_rows(&srv, "node_rm")
         .into_iter()
         .map(|(t, _)| t)
@@ -2617,7 +2602,7 @@ fn model_case(seed: u64) {
             "POST",
             "/api/dispatcher/register",
             k,
-            Some(json!({"id": n, "generation": ""})),
+            Some(json!({"protocol":axe::version::PROTOCOL,"id": n, "generation": ""})),
         );
         assert_eq!(s, 200, "{reg}");
         gens.push(reg["generation"].as_str().unwrap().to_string());
@@ -2647,7 +2632,7 @@ fn model_case(seed: u64) {
                 "POST",
                 "/api/dispatcher/operation",
                 &keys[n],
-                Some(op(NODES[n], &gens[n], name, body)),
+                Some(claim_op(&srv, NODES[n], &gens[n], name, body)),
             )
         };
         match rng.below(12) {
@@ -2743,16 +2728,13 @@ fn model_case(seed: u64) {
                 }
             }
             7 => {
-                let (s, ready) = send("ready", json!({}));
-                assert_eq!(s, 200, "{}", log(step, &ready.to_string()));
-                for r in ready.as_array().unwrap() {
-                    assert!(!draining[n], "{}", log(step, "a draining node listed work"));
-                    let owner = r["owner"].as_str().unwrap_or("human");
+                for id in offerable(&srv, NODES[n]).0 {
+                    let owner = &owners.iter().find(|(t, _)| *t == id).unwrap().1;
                     let work = node_of_owner(owner, &bot_node);
                     assert!(
                         runs_on(&work, n),
                         "{}",
-                        log(step, &format!("{} listed {r}", NODES[n]))
+                        log(step, &format!("{} offered task {id} ({work})", NODES[n]))
                     );
                 }
             }
@@ -2783,14 +2765,12 @@ fn model_case(seed: u64) {
                 }
             }
             10 => {
-                let (_, ready) = send("bot_ready", json!({}));
-                for name in ready.as_array().unwrap() {
-                    let b = BOTS.iter().position(|x| name == x).unwrap();
-                    // A draining node's bots keep answering (soft drain).
+                for name in offerable(&srv, NODES[n]).1 {
+                    let b = BOTS.iter().position(|x| name == *x).unwrap();
                     assert!(
                         runs_on(&bot_node[b], n),
                         "{}",
-                        log(step, &format!("{} listed bot {name}", NODES[n]))
+                        log(step, &format!("{} offered bot {name}", NODES[n]))
                     );
                 }
                 let b = rng.below(2);
@@ -2985,38 +2965,29 @@ fn allowed_nodes_are_the_ceiling_and_a_first_claim_pins_the_task() {
             "POST",
             "/api/dispatcher/register",
             &key,
-            Some(json!({"id": name, "generation": ""})),
+            Some(json!({"protocol":axe::version::PROTOCOL,"id": name, "generation": ""})),
         );
         assert_eq!(s, 200, "{reg}");
         (key, reg["generation"].as_str().unwrap().to_string())
     };
     let (ck, cg) = register("c");
-    let (bk, bg) = register("b");
-    let (ak, ag) = register("a");
+    register("b");
+    register("a");
     let send = |key: &str, id: &str, g: &str, name: &str, body: Value| {
         call(
             &srv,
             "POST",
             "/api/dispatcher/operation",
             key,
-            Some(op(id, g, name, body)),
+            Some(claim_op(&srv, id, g, name, body)),
         )
     };
-    let ready = |key: &str, id: &str, g: &str| -> Vec<i64> {
-        let (s, v) = send(key, id, g, "ready", json!({}));
-        assert_eq!(s, 200, "{v}");
-        v.as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["id"].as_i64().unwrap())
-            .collect()
-    };
-    assert!(ready(&ck, "c", &cg).contains(&xt));
-    assert!(!ready(&bk, "b", &bg).contains(&xt));
-    let (_, bots) = send(&ck, "c", &cg, "bot_ready", json!({}));
-    assert!(bots.as_array().unwrap().contains(&json!("x")), "{bots}");
-    let (_, bots) = send(&bk, "b", &bg, "bot_ready", json!({}));
-    assert!(!bots.as_array().unwrap().contains(&json!("x")), "{bots}");
+    let tasks = |id: &str| offerable(&srv, id).0;
+    let bots = |id: &str| offerable(&srv, id).1;
+    assert!(tasks("c").contains(&xt));
+    assert!(!tasks("b").contains(&xt));
+    assert!(bots("c").contains(&"x".to_string()));
+    assert!(!bots("b").contains(&"x".to_string()));
     // c claims x's task: pinned to c, so a stops seeing it.
     let (s, v) = send(
         &ck,
@@ -3040,8 +3011,9 @@ fn allowed_nodes_are_the_ceiling_and_a_first_claim_pins_the_task() {
         "--note",
         "again",
     ]);
-    assert!(ready(&ck, "c", &cg).contains(&xt));
-    assert!(!ready(&ak, "a", &ag).contains(&xt), "pinned to c");
+    axe::lease::settle_task(&axe::db::open(&srv.db).unwrap(), xt).unwrap();
+    assert!(tasks("c").contains(&xt));
+    assert!(!tasks("a").contains(&xt), "pinned to c");
     // A started task's node is not changed by --node.
     let out = fails(&srv, &["task", "set", &xt.to_string(), "--node", "a"]);
     assert!(out.contains("pinned"), "{out}");
@@ -3058,7 +3030,7 @@ fn allowed_nodes_are_the_ceiling_and_a_first_claim_pins_the_task() {
         .get(&format!("/api/tasks/{xt}"))
         .get("pinned_node")
         .is_none());
-    assert!(ready(&ak, "a", &ag).contains(&xt));
+    assert!(tasks("a").contains(&xt));
     // A requested node narrows a fresh task to it (`ready` lists each
     // owner's head, so x's first task steps aside meanwhile).
     let park = |state: &str| {
@@ -3074,8 +3046,8 @@ fn allowed_nodes_are_the_ceiling_and_a_first_claim_pins_the_task() {
     };
     park("blocked");
     srv.ok(&["task", "set", &rt.to_string(), "--node", "c"]);
-    assert!(!ready(&ak, "a", &ag).contains(&rt));
-    assert!(ready(&ck, "c", &cg).contains(&rt));
+    assert!(!tasks("a").contains(&rt));
+    assert!(tasks("c").contains(&rt));
     // One node must stay; disallowing c takes x's work off it.
     srv.ok(&["bot", "set", "x", "--disallow-node", "c", "--why", "test"]);
     let out = fails(
@@ -3083,13 +3055,9 @@ fn allowed_nodes_are_the_ceiling_and_a_first_claim_pins_the_task() {
         &["bot", "set", "x", "--disallow-node", "a", "--why", "test"],
     );
     assert!(out.contains("at least one allowed node"), "{out}");
-    assert!(
-        !ready(&ck, "c", &cg).contains(&rt),
-        "its requested node is gone"
-    );
+    assert!(!tasks("c").contains(&rt), "its requested node is gone");
     park("pending");
-    assert!(!ready(&ck, "c", &cg).contains(&xt));
-    assert!(ready(&ak, "a", &ag).contains(&xt));
-    let (_, bots) = send(&ck, "c", &cg, "bot_ready", json!({}));
-    assert!(!bots.as_array().unwrap().contains(&json!("x")), "{bots}");
+    assert!(!tasks("c").contains(&xt));
+    assert!(tasks("a").contains(&xt));
+    assert!(!bots("c").contains(&"x".to_string()));
 }

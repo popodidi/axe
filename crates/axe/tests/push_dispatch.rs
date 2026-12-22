@@ -90,10 +90,9 @@ impl Node {
         let reg = post(
             srv,
             "/api/dispatcher/register",
-            json!({"id":id,"generation":"","relay_ids":true,"push_dispatch":true}),
+            json!({"protocol":axe::version::PROTOCOL,"id":id,"generation":"","relay_ids":true}),
         )
         .unwrap();
-        assert_eq!(reg["push_dispatch"], true, "{reg}");
         let generation = reg["generation"].as_str().unwrap().to_string();
         Node::link_as(srv, id, generation)
     }
@@ -331,8 +330,6 @@ fn a_nack_reoffers_under_a_new_fence_and_old_fences_are_refused() {
     let f2 = second["fence_token"].as_i64().unwrap();
     assert!(f2 > f1, "{f1} then {f2}");
     n.answer(&second, "accepted");
-    // A pull (no fence) leaves leased work alone.
-    assert_eq!(n.op(&srv, "ready", json!({})).unwrap(), json!([]));
     let old = n
         .op(&srv, "claim", json!({"task":1,"claim":"c1","fence":f1}))
         .unwrap();
@@ -1152,11 +1149,6 @@ fn channel_rules_place_each_context_of_a_bot() {
     wake_in(&srv, "axe_chat:7");
     n2.telemetry(0, 1);
     let offer = offered(&mut n2, "axe_chat:7", 10).expect("axe_chat goes to n2");
-    // A node that names no context (an older one) is told of the offered
-    // one's rule, without the match key it cannot parse.
-    let old = n2.op(&srv, "runtime_layers", json!({"bot":"b1"})).unwrap();
-    assert_eq!(old["rule"]["match"], json!({"bot":"b1"}), "{old}");
-    assert_eq!(old["rule"]["use"].as_array().unwrap().len(), 1, "{old}");
     let new = n2
         .op(
             &srv,

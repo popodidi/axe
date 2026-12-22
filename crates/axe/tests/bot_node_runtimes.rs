@@ -22,7 +22,7 @@ fn report(s: &Server, id: &str, list: Value) {
     };
     let reg = post(
         "/api/dispatcher/register",
-        json!({"id": id, "generation": ""}),
+        json!({"protocol":axe::version::PROTOCOL,"id": id, "generation": ""}),
     );
     post(
         "/api/dispatcher/admission",

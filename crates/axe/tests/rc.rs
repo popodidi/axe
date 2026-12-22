@@ -647,7 +647,7 @@ fn rc_end_spoofed_actor_rejection_old_client_fail_closed_and_structured_errors()
     // Register a test node and claim a real bot run via the server, verifying rc_clients injection!
     let reg: Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"id": "test-node", "generation": ""}))
+        .send_json(json!({"protocol":axe::version::PROTOCOL,"id": "test-node", "generation": ""}))
         .unwrap()
         .into_json()
         .unwrap();
@@ -668,7 +668,7 @@ fn rc_end_spoofed_actor_rejection_old_client_fail_closed_and_structured_errors()
             "operation_id": "claim-p3-1",
             "dispatcher": "test-node",
             "generation": gen,
-            "body": {"bot": "cos", "claim": "c-1"},
+            "body": common::dispatched_at(&srv.db, "test-node", "bot_claim", json!({"bot": "cos", "claim": "c-1"})),
         }))
         .unwrap()
         .into_json()
@@ -811,7 +811,9 @@ fn rc_consent_continuation_cancel_run_ended_and_at_most_once() {
     // Register node and claim a real bot run.
     let reg: Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"id": "consent-node", "generation": ""}))
+        .send_json(
+            json!({"protocol":axe::version::PROTOCOL,"id": "consent-node", "generation": ""}),
+        )
         .unwrap()
         .into_json()
         .unwrap();
@@ -832,7 +834,7 @@ fn rc_consent_continuation_cancel_run_ended_and_at_most_once() {
             "operation_id": "claim-consent-1",
             "dispatcher": "consent-node",
             "generation": gen,
-            "body": {"bot": "cos", "claim": "cc-1"},
+            "body": common::dispatched_at(&srv.db, "consent-node", "bot_claim", json!({"bot": "cos", "claim": "cc-1"})),
         }))
         .unwrap()
         .into_json()

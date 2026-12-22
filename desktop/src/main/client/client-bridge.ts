@@ -467,7 +467,7 @@ export class ClientBridge {
     this.set({
       serverVersion: ver.version,
       serverProtocol: ver.protocol ?? 0,
-      minProtocol: ver.min_protocol ?? 0,
+      minProtocol: ver.min_node_protocol ?? ver.min_protocol ?? 0,
       capabilities: Array.isArray(ver.capabilities) ? ver.capabilities.filter((c) => typeof c === "string") : [],
       maxBlobBytes: maxBlobBytes(ver),
       desktopCompat: rangeOf(ver.desktop_compat),

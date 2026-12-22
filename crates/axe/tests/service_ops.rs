@@ -432,7 +432,6 @@ const UNMIGRATED: &[&str] = &[
     "POST /api/dispatcher/runtime-alert",
     "POST /api/dispatcher/service-notice",
     "POST /api/dispatcher/service-token",
-    "POST /api/dispatcher/services",
     "POST /api/dispatcher/upgrade",
 ];
 
