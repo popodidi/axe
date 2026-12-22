@@ -2196,7 +2196,7 @@ export class AxeDataHub {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
-      const loadedAt = this.settle(slice, controller);
+      const loadedAt = this.settle(slice, controller, () => this.fetchBotsList(false));
 
       if (!res.ok) {
         // Keep cached list on background refresh failure; next trigger retries.
@@ -2274,7 +2274,7 @@ export class AxeDataHub {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
-      const loadedAt = this.settle(slice, controller);
+      const loadedAt = this.settle(slice, controller, () => this.fetchNodesList(false));
 
       if (!res.ok) {
         if (slice.updatedAt === 0) {
@@ -2338,7 +2338,7 @@ export class AxeDataHub {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
-      const loadedAt = this.settle(slice, controller);
+      const loadedAt = this.settle(slice, controller, () => this.fetchRuntimes(false));
 
       if (!res.ok) {
         if (slice.updatedAt === 0) {
@@ -2389,7 +2389,7 @@ export class AxeDataHub {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
-      const loadedAt = this.settle(rec, controller);
+      const loadedAt = this.settle(rec, controller, () => this.fetchForm(formId, false));
 
       if (!res.ok) {
         if (rec.updatedAt === 0) {
@@ -2443,7 +2443,7 @@ export class AxeDataHub {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
       if (this.disposed || reqEpoch !== this.epoch) return;
-      const loadedAt = this.settle(slice, controller);
+      const loadedAt = this.settle(slice, controller, () => this.fetchNodeStt(node, false));
 
       if (!res.ok) {
         slice.status = "error";
@@ -4260,12 +4260,18 @@ export class AxeDataHub {
     if (slice.inFlight) slice.inFlight.missed = true;
   }
 
-  /** Clears `slice`'s request if it is `controller`'s, and returns the `updatedAt` its answer gets. */
-  private settle(slice: { inFlight: InFlight | null }, controller: AbortController): number {
+  /**
+   * Clears `slice`'s request if it is `controller`'s, and returns the
+   * `updatedAt` its answer gets. An answer that may predate a missed change is
+   * stale, and read again at once if the slice is observed by now.
+   */
+  private settle(slice: { inFlight: InFlight | null; refCount: number }, controller: AbortController, reload: () => Promise<void>): number {
     const flight = slice.inFlight;
     if (flight?.controller !== controller) return this.clock.now();
     slice.inFlight = null;
-    return flight.missed ? STALE : this.clock.now();
+    if (!flight.missed) return this.clock.now();
+    void flight.promise.then(() => (slice.refCount > 0 ? reload() : undefined));
+    return STALE;
   }
 
   /** Events were lost (`resync`): nothing unobserved counts as fresh. */
@@ -4462,7 +4468,7 @@ export class AxeDataHub {
     const promise = (async () => {
       const res = await call;
       if (this.disposed || epoch !== this.epoch || slice.inFlight?.controller !== controller) return;
-      const loadedAt = this.settle(slice, controller);
+      const loadedAt = this.settle(slice, controller, () => this.fetchCanvasView(spec, false));
       if (res.ok) {
         slice.data = res.value;
         slice.status = "ready";

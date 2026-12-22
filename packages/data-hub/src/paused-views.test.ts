@@ -34,6 +34,7 @@ const flush = async () => {
 };
 
 const LIST: ViewSpec = { kind: "nodes.list" };
+const TASKS: ViewSpec = { kind: "tasks.list", state: "active" };
 const CHART: ViewSpec = { kind: "node.metrics", node: "a", range: "1h" };
 
 function setup(over: Partial<AxeTransport> = {}, connected = true) {
@@ -61,7 +62,7 @@ function setup(over: Partial<AxeTransport> = {}, connected = true) {
 describe("paused views", () => {
   it("issue no request on topic frames, refocus or reconnect, and catch up exactly once when shown", async () => {
     const { hub, clock, calls, topic, total } = setup();
-    const specs: ViewSpec[] = [LIST, CHART, { kind: "bots.list" }, { kind: "tasks.list", state: "active" }, { kind: "chat.messages", chatId: 1, limit: 100 }];
+    const specs: ViewSpec[] = [LIST, CHART, { kind: "bots.list" }, TASKS, { kind: "chat.messages", chatId: 1, limit: 100 }];
     const subs = specs.map((s) => hub.subscribe(s, () => {}));
     await flush();
     expect(total()).toBe(5);
@@ -102,17 +103,27 @@ describe("paused views", () => {
     expect(calls.listNodes).toHaveBeenCalledTimes(2);
   });
 
-  it("reload after a change that arrived while an earlier answer was still on its way", async () => {
+  it.each([
+    ["before", LIST],
+    ["after", LIST],
+    ["before", TASKS],
+    ["after", TASKS],
+  ] as const)("read again once when a change overtook an answer that arrives %s they are shown (%o)", async (order, spec) => {
     const answers: (() => void)[] = [];
-    const listNodes = vi.fn(() => new Promise<never>((res) => answers.push(() => res({ ok: true, value: [{ name: "a" }] } as never))));
-    const { hub, topic } = setup({ listNodes });
-    const sub = hub.subscribe(LIST, () => {});
+    const read = vi.fn(() => new Promise<never>((res) => answers.push(() => res({ ok: true, value: [] } as never))));
+    const { hub, topic } = setup({ listNodes: read, listTasks: read });
+    const sub = hub.subscribe(spec, () => {});
     sub.setPaused(true);
-    await topic("node");
-    answers[0]();
+    await topic("node", "tasks");
+    if (order === "before") answers[0]();
     await flush();
     sub.setPaused(false);
-    expect(listNodes).toHaveBeenCalledTimes(2);
+    if (order === "after") answers[0]();
+    await flush();
+    expect(read).toHaveBeenCalledTimes(2);
+    answers[1]();
+    await flush();
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it("keep their data past eviction: shown again they never go back to loading", async () => {
