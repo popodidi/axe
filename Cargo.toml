@@ -36,7 +36,6 @@ similar = "3.2.1"
 # Sealed forms (`sealed.rs`): P-256 ECDH and ECDSA, HKDF-SHA256, AES-256-GCM.
 p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
 aes-gcm = "0.10"
-hkdf = "0.12"
 # Sealed messages: PBKDF2-HMAC-SHA256 of the reply key (`sealed.rs`).
 hmac = "0.12"
 sha2_10 = { package = "sha2", version = "0.10" }
