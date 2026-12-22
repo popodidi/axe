@@ -266,6 +266,56 @@ describe("HubIpcBridge", () => {
     expect(listChats).toHaveBeenCalledTimes(2);
   });
 
+  it("loads nothing for a paused subscription or a hidden window, then catches each up once", async () => {
+    const clock = new FakeClock();
+    const listNodes = vi.fn(async () => ({ ok: true as const, value: [] }));
+    const listBots = vi.fn(async () => ({ ok: true as const, value: [] }));
+    const onSuspended = vi.fn();
+    const hub = new AxeDataHub({ transport: makeTransport({ listNodes, listBots }), clock, coalesceMs: 0 });
+    const bridge = new HubIpcBridge({ hub, clock, onSuspended });
+    const wc = new FakeWebContents(1);
+    const win = new FakeWindow();
+    bridge.attachWindow(wc.id, win);
+    const nodes = bridge.subscribe(wc, { kind: "nodes.list" });
+    const bots = bridge.subscribe(wc, { kind: "bots.list" });
+    if (!nodes.ok || !bots.ok) throw new Error("subscribe failed");
+    const flush = async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    };
+    let seq = 0;
+    const change = async () => {
+      hub.applyEvent({ type: "topics_changed", seq: ++seq, topics: ["node", "bots"] });
+      await flush();
+    };
+    const counts = () => [listNodes.mock.calls.length, listBots.mock.calls.length];
+    await flush();
+    expect(counts()).toEqual([1, 1]);
+
+    // A pane out of sight: only the visible view reloads.
+    bridge.setPaused(wc.id, nodes.value.subId, true);
+    await change();
+    expect(counts()).toEqual([1, 2]);
+
+    // The window hides: nothing does, and showing it leaves the hidden pane paused.
+    win.hide();
+    await change();
+    await change();
+    expect(counts()).toEqual([1, 2]);
+    win.show();
+    await flush();
+    expect(counts()).toEqual([1, 3]);
+    expect(onSuspended.mock.calls).toEqual([[1, true], [1, false]]);
+
+    // The pane is shown while the window is hidden: it waits for the window.
+    win.hide();
+    bridge.setPaused(wc.id, nodes.value.subId, false);
+    await flush();
+    expect(counts()).toEqual([1, 3]);
+    win.show();
+    await flush();
+    expect(counts()).toEqual([2, 3]);
+  });
+
   it("validates sender frame and payloads through registerIpc", async () => {
     const rendererFile = "/app/out/renderer/index.html";
     const APP = { url: `file://${rendererFile}` };

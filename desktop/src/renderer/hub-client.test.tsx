@@ -11,7 +11,7 @@ import type { ViewPatch, ViewSpec } from "@axe-os/data-hub";
 import { MockApi, chatOf } from "../test/mock-api";
 import { eventually } from "../test/render";
 import { AxeContext } from "./api";
-import { hubClientFor, useHubChats, useHubMessages } from "./hub-client";
+import { HubActiveContext, hubClientFor, useHubChats, useHubMessages } from "./hub-client";
 
 afterEach(cleanup);
 
@@ -56,6 +56,40 @@ describe("HubClient (renderer)", () => {
     unmount();
     expect(unsubSpy).toHaveBeenCalledTimes(1);
     expect(hubClientFor(api).activeViewCount).toBe(0);
+  });
+
+  it("pauses a view while every component reading it is out of sight, keeping its data", async () => {
+    const api = new MockApi();
+    const paused = vi.spyOn(api, "hubSetPaused");
+    const tree = (a: boolean, b: boolean | null) => (
+      <AxeContext.Provider value={api}>
+        <HubActiveContext.Provider value={a}>
+          <ChatCount label="a" />
+        </HubActiveContext.Provider>
+        {b !== null && (
+          <HubActiveContext.Provider value={b}>
+            <ChatCount label="b" />
+          </HubActiveContext.Provider>
+        )}
+      </AxeContext.Provider>
+    );
+    const last = () => paused.mock.calls.map((c) => c[1]);
+    const { rerender } = render(tree(true, null));
+    await eventually(() => expect(screen.getByTestId("a").textContent).toContain("cos"));
+    expect(last()).toEqual([]);
+    rerender(tree(false, null));
+    expect(last()).toEqual([true]);
+    expect(screen.getByTestId("a").textContent).toContain("cos");
+    // Another reader out of sight changes nothing; one on screen resumes the shared view.
+    rerender(tree(false, false));
+    expect(last()).toEqual([true]);
+    rerender(tree(false, true));
+    expect(last()).toEqual([true, false]);
+    rerender(tree(false, null));
+    expect(last()).toEqual([true, false, true]);
+    // A reader that mounts on screen resumes it too.
+    rerender(tree(false, true));
+    expect(last()).toEqual([true, false, true, false]);
   });
 
   it("detects a sequence gap (prevRev !== localRev) and recovers via hubResync", async () => {

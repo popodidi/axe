@@ -7,9 +7,10 @@
  *   `did-start-navigation` (reload/crash safety, no lease polling).
  * - Per-`subId` 32 ms coalescing (`FLUSH_MS`): flushes immediately when idle
  *   and coalesces bursts at 32 ms; bounded by view size, never event rate.
- * - Hidden-window suspension & recovery: suppresses `hub:patch` while the
- *   window is hidden/minimized; on `show`/`restore`/`focus`, sends one fresh
- *   `snapshot` for every view with `rev > sentRev` and calls `hub.touch("subscribed")`.
+ * - Paused subscriptions (a pane out of sight) and every subscription of a
+ *   hidden or minimized window: no `hub:patch`, and the hub makes no request for
+ *   them (`setPaused`). When shown again each gets the last data the hub holds
+ *   as one fresh `snapshot`, then at most one catch-up load.
  */
 import {
   computePatch,
@@ -57,6 +58,7 @@ type SubEntry = {
   sender: WebContentsLike;
   spec: ViewSpec;
   hubUnsub: () => void;
+  hubSetPaused: (paused: boolean) => void;
   lastSentRev: number;
   lastSentSnapshot: ViewSnapshot;
   latestRev: number;
@@ -73,6 +75,8 @@ export type HubIpcBridgeOptions = {
   clock?: HubClock;
   flushMs?: number;
   trace?: (channel: string, payload: unknown) => void;
+  /** The window of `ownerId` was hidden or minimized (`true`), or shown again. */
+  onSuspended?: (ownerId: number, suspended: boolean) => void;
 };
 
 export class HubIpcBridge {
@@ -80,6 +84,7 @@ export class HubIpcBridge {
   private readonly clock: HubClock;
   private readonly flushMs: number;
   private readonly trace?: (channel: string, payload: unknown) => void;
+  private readonly onSuspended?: (ownerId: number, suspended: boolean) => void;
 
   private nextSubSeq = 1;
   private subs = new Map<string, SubEntry>();
@@ -92,6 +97,7 @@ export class HubIpcBridge {
     this.clock = opts.clock ?? realClock;
     this.flushMs = opts.flushMs ?? FLUSH_MS;
     this.trace = opts.trace;
+    this.onSuspended = opts.onSuspended;
   }
 
   get activeSubscriptionCount(): number {
@@ -106,9 +112,13 @@ export class HubIpcBridge {
   attachWindow(ownerId: number, win: WindowLike): void {
     if (!win.isVisible() || win.isMinimized()) {
       this.suspended.add(ownerId);
+      this.onSuspended?.(ownerId, true);
     }
     const suspend = () => {
-      this.suspended.add(ownerId);
+      if (!this.suspended.has(ownerId)) {
+        this.suspended.add(ownerId);
+        this.onSuspended?.(ownerId, true);
+      }
       const ids = this.byOwner.get(ownerId);
       if (!ids) return;
       for (const subId of ids) {
@@ -117,6 +127,7 @@ export class HubIpcBridge {
           this.clock.clearTimeout(sub.flushTimer);
           sub.flushTimer = null;
         }
+        sub?.hubSetPaused(true);
       }
     };
     const resume = (alwaysTouch: boolean) => {
@@ -133,8 +144,10 @@ export class HubIpcBridge {
               sub.forceSnapshot = true;
               this.flushSub(sub);
             }
+            sub.hubSetPaused(sub.paused);
           }
         }
+        this.onSuspended?.(ownerId, false);
       }
       if (wasSuspended || alwaysTouch) {
         this.hub.touch("subscribed");
@@ -161,7 +174,7 @@ export class HubIpcBridge {
     this.ensureOwnerLifecycle(sender);
 
     let entry: SubEntry | null = null;
-    const { snapshot, rev, unsubscribe } = this.hub.subscribe(spec, (nextSnapshot, nextRev) => {
+    const { snapshot, rev, unsubscribe, setPaused } = this.hub.subscribe(spec, (nextSnapshot, nextRev) => {
       if (entry) this.onHubUpdate(entry, nextSnapshot, nextRev);
     });
 
@@ -171,6 +184,7 @@ export class HubIpcBridge {
       sender,
       spec,
       hubUnsub: unsubscribe,
+      hubSetPaused: setPaused,
       lastSentRev: rev,
       lastSentSnapshot: snapshot,
       latestRev: rev,
@@ -189,6 +203,8 @@ export class HubIpcBridge {
       this.byOwner.set(ownerId, owned);
     }
     owned.add(subId);
+    // Its first load is already on its way: a window still opening has data when shown.
+    if (this.suspended.has(ownerId)) setPaused(true);
 
     return { ok: true, value: { subId, rev, snapshot } };
   }
@@ -201,7 +217,7 @@ export class HubIpcBridge {
     return true;
   }
 
-  /** Pauses or resumes patch delivery for one subscription (e.g. occluded pane). */
+  /** Pauses or resumes one subscription (a pane out of sight): its patches and its requests. */
   setPaused(ownerId: number, subId: string, paused: boolean): boolean {
     const sub = this.subs.get(subId);
     if (!sub || sub.ownerId !== ownerId) return false;
@@ -212,12 +228,15 @@ export class HubIpcBridge {
         this.clock.clearTimeout(sub.flushTimer);
         sub.flushTimer = null;
       }
+      sub.hubSetPaused(true);
       return true;
     }
-    if (sub.dirty && !this.suspended.has(sub.ownerId)) {
+    if (this.suspended.has(sub.ownerId)) return true;
+    if (sub.dirty) {
       sub.forceSnapshot = true;
       this.flushSub(sub);
     }
+    sub.hubSetPaused(false);
     return true;
   }
 

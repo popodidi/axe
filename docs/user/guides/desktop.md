@@ -314,6 +314,12 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`,
   `axe.fleet` and `axe.goals`) backed by the shared Main-hosted data hub
   (`@axe-os/data-hub`):
+  - **Out of sight, no traffic:** a pane in a background tab (or behind a
+    zoomed one), and every view of a hidden or minimized window, loads nothing
+    while hidden and keeps its last data, drafts, scroll and selection. When
+    shown it catches up with at most one load per view. Generated widgets
+    follow the same rule. Unread counts and notifications stay live. A window
+    merely covered by another app still counts as shown.
   - **One visual system:** every preset and the preview modal use the Quiet
     tokens: rounded, padded, borderless surfaces (task metadata, run rows, run
     details, blob previews, version history), status as a tinted pill, a dot or

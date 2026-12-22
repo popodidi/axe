@@ -378,6 +378,13 @@ describe("ClientBridge topic frames opt-in", () => {
     expect(events).toEqual([{ type: "topics_changed", seq: 7, topics: ["bots", "node"] }]);
     b.stop();
   });
+
+  it("asks for samples on their own topic only from a server that offers it", async () => {
+    const { b, urls } = connectWithCaps(["chat_ws_user", "chat_ws_topics", "node_samples_topic"]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(urls).toEqual(["wss://axe.example.com/api/chat/ws?topics=1&node_samples=1"]);
+    b.stop();
+  });
 });
 
 describe("ClientBridge.listTasks", () => {
