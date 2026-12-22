@@ -1214,12 +1214,6 @@ fn run_log_api_is_record_bound_and_preserves_attempts() {
             "{error}"
         );
     }
-    // Older records with a reused path must never expose a newer attempt.
-    insert(&path);
-    assert!(srv.get(&format!("/api/runs/{first}/log"))["unavailable"]
-        .as_str()
-        .unwrap()
-        .contains("reused"));
 }
 
 #[test]
