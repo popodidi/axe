@@ -320,6 +320,10 @@ pub fn view(h: &Handle) -> Value {
 /// of one the server pushes to holds while its link answers.
 pub const REPORT_STALE: Duration = Duration::from_secs(60);
 
+/// Set on the report of a node that sends one when what it shows changes, not
+/// after each gate reading.
+pub const ON_CHANGE: &str = "on_change";
+
 /// Whether two node reports read the same but for their measurements: the
 /// signal values, when they were taken, and the figures inside a pause
 /// reason. Those reach readers with the node's samples
@@ -346,7 +350,8 @@ pub fn same_view(old: &Value, new: &Value) -> bool {
 /// The server's view of the last dispatcher report, `(view, received)`. A missing
 /// or expired report is unknown (`admitting` null), never healthy; an enabled
 /// gate's reading ages by the time since the report and goes stale under the
-/// node's own `stale_seconds` rule.
+/// node's own `stale_seconds` rule, unless the node reports on a change
+/// ([`ON_CHANGE`]): it applies that rule itself and says so.
 pub fn reported(report: Option<&(Value, Instant)>) -> Value {
     let Some((v, at)) = report else {
         return json!({
@@ -376,7 +381,7 @@ pub fn reported(report: Option<&(Value, Instant)>) -> Value {
             v["bots_admitting"] = Value::Null;
             v["bots_reason"] = why;
         }
-    } else if v["enabled"] == true {
+    } else if v["enabled"] == true && v[ON_CHANGE] != true {
         let stale = v["thresholds"]["stale_seconds"].as_u64();
         if let (Some(stale), Some(age)) = (stale, age) {
             if age > stale {

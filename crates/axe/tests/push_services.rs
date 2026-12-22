@@ -338,7 +338,9 @@ fn a_voice_message_for_a_live_run_is_transcribed_without_a_poll() {
     let key = r.enroll("a");
     r.bot("y", "a");
     let wire = Proxy::new(&r.srv);
-    let _node = r.node("a", &key, &wire, &[]);
+    // No place for a speech model: nothing is downloaded.
+    let env = [("XDG_CACHE_HOME", "/dev/null/none")];
+    let _node = r.node("a", &key, &wire, &env);
     wait("the first run starts", 60, || r.open_runs() == 1);
     let made = r.srv.ok(&["chat", "new", "--with", "y", "--json"]);
     let chat = serde_json::from_str::<Value>(&made).unwrap()["id"].clone();
@@ -385,7 +387,7 @@ fn changes_made_while_the_link_is_down_arrive_on_reconnect() {
     wire.cut();
     r.srv.ok(&["service", "stop", "stops"]);
     r.service("new", "y", "a", "one");
-    r.srv.ok(&["bot", "stop", "z", "--why", "test"]);
+    r.srv.ok(&["bot", "stop", "z"]);
     std::thread::sleep(Duration::from_secs(2));
     assert!(r.runs_on("stops", "a", "one"), "it cannot know yet");
     wire.connect(&r.srv);

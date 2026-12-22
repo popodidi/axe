@@ -5827,6 +5827,13 @@ fn housekeeping_loop(st: &State) {
             Err(e) => axe_core::warn!("bot schedule tick: {e:#}"),
             _ => {}
         }
+        // A pushed node reports a pause once, when it starts: the clock
+        // says when it has lasted.
+        for node in node_link::connected(st) {
+            if let Err(e) = watch_pause(st, &node) {
+                axe_core::warn!("axe server: pause watch: {e:#}");
+            }
+        }
         if last_idle.is_none_or(|t| t.elapsed() >= GOAL_IDLE_EVERY) {
             match goal::idle_tick(&mut st.conn(), routine::now()) {
                 Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Goals])),
