@@ -3361,15 +3361,6 @@ pub fn get_run(conn: &Connection, id: i64) -> Result<RunRecord> {
     .with_context(|| format!("run {id} not found"))
 }
 
-/// Older dispatchers could reuse a path after resetting a task's run budget.
-pub fn run_log_reused(conn: &Connection, run: &RunRecord) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runs WHERE log_path = ?1 AND id > ?2)",
-        params![run.log_path, run.id],
-        |r| r.get(0),
-    )?)
-}
-
 /// The node that owns run `run` (`dispatch_runs`), if any.
 pub fn run_owner(conn: &Connection, run: i64) -> Result<Option<String>> {
     Ok(conn

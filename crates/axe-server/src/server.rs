@@ -506,9 +506,6 @@ fn node_admission_job(st: &State, job: serde_json::Value) -> Result<serde_json::
     if let Some(e) = v["error"].as_str() {
         bail!("{e}");
     }
-    if v.get("ok").is_some() {
-        bail!("the node is too old to take an admission hold from the server");
-    }
     Ok(v)
 }
 
@@ -519,9 +516,6 @@ fn runtime_job(st: &State, job: serde_json::Value) -> Result<serde_json::Value> 
     let v = relay_job(st, job, node.as_deref(), FORM_RELAY_TIMEOUT).map_err(anyhow::Error::msg)?;
     if let Some(e) = v["error"].as_str() {
         bail!("{e}");
-    }
-    if v.get("ok").is_some() {
-        bail!("the node is too old to change its runtimes");
     }
     Ok(v)
 }

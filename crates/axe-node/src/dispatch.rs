@@ -306,8 +306,6 @@ pub struct Dispatcher {
     /// Routine pre-checks running before a task's first agent run; each holds
     /// its claim and a task slot (`dispatch/pre_check.rs`).
     pre_checks: Vec<pre_check::PreCheck>,
-    /// The server refused `routine_profile` (an older server); logged once.
-    profiles_unsupported: bool,
     /// Gate sample count, (task, bot) slot use, hold and time of the last
     /// admission report to the server.
     reported: Option<(u64, (usize, usize), Value, Instant)>,
@@ -600,7 +598,6 @@ impl Dispatcher {
             admission,
             deferred: Vec::new(),
             pre_checks: Vec::new(),
-            profiles_unsupported: false,
             prices: crate::provider::ModelPrices::new(
                 std::env::var(crate::runtime::KEY_CHECK_BASE_ENV)
                     .ok()
@@ -2133,7 +2130,7 @@ impl Dispatcher {
     }
 
     /// The profile of the routine that created `task`; none for other
-    /// tasks, or when the server is older than routine profiles.
+    /// tasks, or when the server does not answer.
     fn profile(&mut self, task: i64) -> Option<crate::routine::Profile> {
         match self
             .store
@@ -2141,12 +2138,9 @@ impl Dispatcher {
         {
             Ok(p) => p,
             Err(e) => {
-                if !self.profiles_unsupported {
-                    axe_core::warn!(
-                        "axe node: routine profiles unavailable ({e:#}); tasks run without them"
-                    );
-                    self.profiles_unsupported = true;
-                }
+                axe_core::warn!(
+                    "axe node: no routine profile for task {task} ({e:#}); it runs without one"
+                );
                 None
             }
         }

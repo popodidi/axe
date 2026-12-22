@@ -910,7 +910,7 @@ fn migrates_v19_bot_retro_and_keeps_it_after_downgrade() {
     assert_eq!(stored, None);
     assert_eq!(
         axe::bot::get(&c, "b").unwrap().retro,
-        Some(axe::ask::RetroConfig::default())
+        axe::ask::RetroConfig::default()
     );
     let edit = axe::bot::Edit {
         retro: Some(axe::bot::RetroEdit {
@@ -927,7 +927,7 @@ fn migrates_v19_bot_retro_and_keeps_it_after_downgrade() {
     drop(c);
     let c = db::open(&path).unwrap();
     assert_eq!(user_version(&c), 64);
-    assert_eq!(axe::bot::get(&c, "b").unwrap().retro.unwrap().every, "14d");
+    assert_eq!(axe::bot::get(&c, "b").unwrap().retro.every, "14d");
 }
 
 #[test]

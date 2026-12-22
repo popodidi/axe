@@ -17,10 +17,10 @@ fn bot_with_retro(on: bool) -> Bot {
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
         "created_at":"x","updated_at":"x"}))
     .unwrap();
-    b.retro = Some(axe::ask::RetroConfig {
+    b.retro = axe::ask::RetroConfig {
         on,
         ..Default::default()
-    });
+    };
     b
 }
 

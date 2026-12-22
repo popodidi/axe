@@ -364,17 +364,13 @@ pub fn reported(report: Option<&(Value, Instant)>) -> Value {
     v["report_age_seconds"] = json!(since);
     let age = v["age_seconds"].as_u64().map(|a| a + since);
     v["age_seconds"] = json!(age);
-    // Older dispatchers report no bot decision; their fields stay absent.
-    let bots = v.get("bots_admitting").is_some();
     if at.elapsed() > REPORT_STALE {
         let why = json!(format!("unknown: dispatcher last reported {since}s ago"));
         v["admitting"] = Value::Null;
         v["reason"] = why.clone();
         v["restarting"] = json!(false);
-        if bots {
-            v["bots_admitting"] = Value::Null;
-            v["bots_reason"] = why;
-        }
+        v["bots_admitting"] = Value::Null;
+        v["bots_reason"] = why;
     } else if v["enabled"] == true {
         let stale = v["thresholds"]["stale_seconds"].as_u64();
         if let (Some(stale), Some(age)) = (stale, age) {
@@ -383,10 +379,8 @@ pub fn reported(report: Option<&(Value, Instant)>) -> Value {
                 v["admitting"] = json!(false);
                 v["reason"] = why.clone();
                 v["restarting"] = json!(false);
-                if bots {
-                    v["bots_admitting"] = json!(false);
-                    v["bots_reason"] = why;
-                }
+                v["bots_admitting"] = json!(false);
+                v["bots_reason"] = why;
             }
         }
     }

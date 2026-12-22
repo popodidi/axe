@@ -8359,7 +8359,7 @@ fn format_bot(b: &crate::bot::Bot) -> String {
         b.state.clone()
     };
     format!(
-        "name: {}\nlabels: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\n{}{}notes_archive: {}\nnotes_rev: {}\nsession: {}\nlive_run: {}\nlive_runs: {} (max {})\nhome_context: {}\nnode: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}",
+        "name: {}\nlabels: {}\nrepos: {}\nagent: {}\nstate: {state}\nfailures: {}\nnudge_after: {}s\nretro: {}\nrotation: {}\nnotes_archive: {}\nnotes_rev: {}\nsession: {}\nlive_run: {}\nlive_runs: {} (max {})\nhome_context: {}\nnode: {}\nnext_wake: {}\nqueued: {}\nlast_run_end: {}\ncreated_at: {}\nupdated_at: {}\n\n# Identity\n\n{}\n\n# Conduct\n\n{}",
         b.name,
         if b.labels.is_empty() {
             "-".into()
@@ -8373,13 +8373,8 @@ fn format_bot(b: &crate::bot::Bot) -> String {
         b.agent,
         b.failures,
         b.nudge_after_seconds,
-        b.retro.as_ref().map_or(String::new(), |r| format!(
-            "retro: {}\n",
-            r.line(crate::remote::epoch())
-        )),
-        b.rotation
-            .as_ref()
-            .map_or(String::new(), |r| format!("rotation: {}\n", r.line())),
+        b.retro.line(crate::remote::epoch()),
+        b.rotation.line(),
         crate::bot::notes_archive_path(b),
         b.notes_rev,
         b.session_id.as_deref().unwrap_or("-"),
@@ -8834,18 +8829,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                     }
                     (None, None) => println!("bot {name}: no backup runtime"),
                 }
-            }
-            // A server from before per-bot rotation ignores the field.
-            if rotation_edit.is_some() && b.rotation.is_none() {
-                anyhow::bail!(
-                    "the server did not apply the rotation change; it predates per-bot rotation"
-                );
-            }
-            // A server from before per-bot retros ignores the field.
-            if retro_edit.is_some() && b.retro.is_none() {
-                anyhow::bail!(
-                    "the server did not apply the retro change; it predates per-bot retros"
-                );
             }
             // A server from before bot labels ignores the fields.
             if label.iter().any(|l| !b.labels.contains(l))

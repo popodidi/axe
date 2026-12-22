@@ -352,15 +352,12 @@ pub struct Bot {
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub labels: Vec<String>,
     /// The bot's retro card settings (`bots.retro`): the stored ones, else
-    /// the defaults. `None` from servers that predate per-bot retros.
+    /// the defaults.
     #[serde(default)]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub retro: Option<crate::ask::RetroConfig>,
-    /// The bot's session rotation settings ([`Rotation`]). `None` from
-    /// servers that predate per-bot rotation.
+    pub retro: crate::ask::RetroConfig,
+    /// The bot's session rotation settings ([`Rotation`]).
     #[serde(default)]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub rotation: Option<Rotation>,
+    pub rotation: Rotation,
     /// Derived: the next different target in the rule naming it after
     /// [`Bot::agent`] ([`crate::rule::first_targets`]). `None`: none.
     #[serde(default)]
@@ -475,16 +472,14 @@ impl Bot {
                 .get::<_, Option<String>>("repos")?
                 .and_then(|s| serde_json::from_str(&s).ok()),
             labels: serde_json::from_str(&r.get::<_, String>("labels")?).unwrap_or_default(),
-            retro: Some(
-                r.get::<_, Option<String>>("retro")?
-                    .and_then(|s| serde_json::from_str(&s).ok())
-                    .unwrap_or_default(),
-            ),
-            rotation: Some(
-                r.get::<_, Option<String>>("rotation")?
-                    .and_then(|s| serde_json::from_str(&s).ok())
-                    .unwrap_or_default(),
-            ),
+            retro: r
+                .get::<_, Option<String>>("retro")?
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default(),
+            rotation: r
+                .get::<_, Option<String>>("rotation")?
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default(),
             backup: next,
             live_run: r.get("live_run")?,
             next_wake: r.get("next_wake")?,
@@ -1330,7 +1325,7 @@ pub fn edit(
         changed = true;
     }
     if let Some(r) = retro_edit {
-        let old = b.retro.clone().unwrap_or_default();
+        let old = b.retro.clone();
         let new = crate::ask::RetroConfig {
             on: r.on.unwrap_or(old.on),
             every: r.every.clone().unwrap_or_else(|| old.every.clone()),
@@ -1356,7 +1351,7 @@ pub fn edit(
         }
     }
     if let Some(r) = e.rotation.as_ref() {
-        let old = b.rotation.clone().unwrap_or_default();
+        let old = b.rotation.clone();
         let shrink_at = match r.shrink_at.as_deref().map(str::trim) {
             None => old.shrink_at,
             Some("default") => None,
@@ -4205,7 +4200,7 @@ pub fn render_prompt(c: &Claimed, resumed: bool) -> String {
         s.push('\n');
         s.push_str(line);
     }
-    let rotation = c.bot.rotation.clone().unwrap_or_default();
+    let rotation = &c.bot.rotation;
     // The history of the run's own chat; Telegram's only when the bot has it.
     let in_chat = c.context.as_deref().and_then(crate::messaging::chat_of_key);
     let tg = if in_chat.is_some() {
@@ -4344,8 +4339,7 @@ impl Facts {
         Facts {
             server: server.clone(),
             telegram,
-            // Bots from servers that predate per-bot retro: on, its default.
-            retro: telegram && b.retro.as_ref().is_none_or(|r| r.on),
+            retro: telegram && b.retro.on,
             context: None,
             chat_title: None,
             chat_bots: Vec::new(),

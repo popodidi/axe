@@ -1344,8 +1344,7 @@ impl RetroScope<'_> {
 /// store gets the defaults.
 pub fn bot_retro(conn: &Connection, now: i64, bot: &str, limit: Option<usize>) -> Result<Retro> {
     let cfg = crate::bot::get(conn, bot)
-        .ok()
-        .and_then(|b| b.retro)
+        .map(|b| b.retro)
         .unwrap_or_default();
     retro(
         conn,

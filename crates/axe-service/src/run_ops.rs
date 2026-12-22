@@ -89,23 +89,10 @@ pub static RUN_LOG: Op = Op {
     handler: |call| {
         check_log_cursor(call.req)?;
         let id = parse_id(call.req.param("id"))?;
-        let (run, reused, owner) = {
+        let (run, owner) = {
             let conn = call.host.conn(true);
-            let run = db::get_run(&conn, id)?;
-            let reused = db::run_log_reused(&conn, &run)?;
-            let owner = if reused {
-                None
-            } else {
-                db::run_owner(&conn, run.id)?
-            };
-            (run, reused, owner)
+            (db::get_run(&conn, id)?, db::run_owner(&conn, id)?)
         };
-        if reused {
-            return Reply::ok(json!({
-                "run": run,
-                "unavailable": "Historical log path was reused by another attempt",
-            }));
-        }
         let run_val = serde_json::to_value(run)
             .map_err(|e| ServiceError::new(500, format!("encoding run: {e:#}")))?;
         Reply::ok(call.host.run_log(run_val, owner, &call.req.query)?)
@@ -129,19 +116,12 @@ pub static RUN_META: Op = Op {
     security_check: None,
     handler: |call| {
         let id = parse_id(call.req.param("id"))?;
-        let (mut meta, owner, reused) = {
+        let (mut meta, owner) = {
             let conn = call.host.conn(true);
-            let run = db::get_run(&conn, id)?;
-            let reused = db::run_log_reused(&conn, &run)?;
-            let owner = db::run_owner(&conn, id)?;
-            (run_meta::task_run(&conn, id)?, owner, reused)
+            (run_meta::task_run(&conn, id)?, db::run_owner(&conn, id)?)
         };
-        meta["files"] = if reused {
-            json!({"unavailable": "Historical log path was reused by another attempt"})
-        } else {
-            let run_id = meta["run"]["id"].as_i64().unwrap_or(id);
-            call.host.run_meta_files(run_id, owner)
-        };
+        let run_id = meta["run"]["id"].as_i64().unwrap_or(id);
+        meta["files"] = call.host.run_meta_files(run_id, owner);
         Reply::ok(meta)
     },
 };

@@ -675,9 +675,6 @@ pub fn operation_to(
             }
             json!(result)
         }
-        // Older dispatchers held a project with no checkout before claiming;
-        // every run now has a run workspace, so nothing is held.
-        "hold" => json!(db::Claim::None),
         "rule_import" => {
             let rules: Vec<crate::rule::NewRule> = serde_json::from_value(b["rules"].clone())?;
             crate::rule::import(&tx, &actor, &rules, field(b, "source")?)?

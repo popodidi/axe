@@ -1833,7 +1833,7 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
         bot::edit(conn, &human, "trial", &e, "trial", &|_, _| Ok(()))
     };
     // Defaults: 120k, warned at 90k, notes inlined.
-    let r = bot::get(&conn, "trial").unwrap().rotation.unwrap();
+    let r = bot::get(&conn, "trial").unwrap().rotation;
     assert_eq!(
         (r.shrink_at(), r.warn_at(), r.inline_notes),
         (120_000, 90_000, true)
@@ -1842,7 +1842,7 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
     assert!(edit(&mut conn, Some("lots"), None).is_err());
     // A per-bot override: 200k, notes not inlined.
     let b = edit(&mut conn, Some("200k"), Some(false)).unwrap();
-    let r = b.rotation.unwrap();
+    let r = b.rotation;
     assert_eq!(
         (r.shrink_at, r.warn_at(), r.inline_notes),
         (Some(200_000), 150_000, false)
@@ -1852,7 +1852,7 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
     edit(&mut conn, Some("200000"), None).unwrap();
     assert_eq!(bot_events(&conn, "rotation").len(), 1);
     assert_eq!(bot_events(&conn, "rotation")[0]["to"]["shrink_at"], 200_000);
-    let c = bot::get(&conn, "control").unwrap().rotation.unwrap();
+    let c = bot::get(&conn, "control").unwrap().rotation;
     assert_eq!(c, bot::Rotation::default());
 
     let reg = remote::register(&conn, &json!({"id":"d1","generation":""})).unwrap();
@@ -1929,8 +1929,7 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
     // `default` goes back to 120k.
     let r = edit(&mut conn, Some("default"), Some(true))
         .unwrap()
-        .rotation
-        .unwrap();
+        .rotation;
     assert_eq!(r, bot::Rotation::default());
     assert_eq!(
         r.line(),

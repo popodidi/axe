@@ -208,7 +208,7 @@ pub fn spawn_named(name: &str, f: impl FnOnce() + Send + 'static) {
 /// `remote::operation`): the op name when it is one of these, else `other`.
 pub fn op_label(op: &str) -> &'static str {
     // Every op `remote::operation` answers.
-    const OPS: [&str; 27] = [
+    const OPS: [&str; 26] = [
         "bot_ready",
         "bot_control",
         "bot_queued_voices",
@@ -223,7 +223,6 @@ pub fn op_label(op: &str) -> &'static str {
         "task",
         "session",
         "claim",
-        "hold",
         "rule_import",
         "runtime_layers",
         "routine_profile",
