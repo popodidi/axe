@@ -67,6 +67,15 @@ set on it (Telegram's `getUpdates` 409: axe stops instead of fighting over
 updates; stop the other one, then `--enable`). The owner gets a message about
 a channel that stops through another channel, when one runs.
 
+Messages sent while a channel is `disabled` or in `error` wait on Telegram
+(up to 24 hours) and arrive when it runs again. A channel in `pairing`
+answers only `/start` and drops the rest, so prefer `--enable` over `rm`
+and reconnecting. Disconnecting keeps the message history and the bot's
+conversation (its context is per chat, not per channel). A reply to a
+message axe never stored is still delivered with the text Telegram quotes
+(`flags.reply_quote`): the wake shows `(replying to: "...")` and
+`axe bot tg log` shows `re "..."`.
+
 ## Scripted installs
 
 `connect` takes the IDs directly instead of pairing:

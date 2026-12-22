@@ -2595,7 +2595,8 @@ pub struct Message {
     pub kind: String,
     pub text: String,
     pub reply_to: Option<i64>,
-    /// Text of the stored message `reply_to` points at, when there is one.
+    /// Text of the stored message `reply_to` points at, else the text
+    /// Telegram quoted for the reply (`flags.reply_quote`), when there is one.
     #[serde(default)]
     pub reply_text: Option<String>,
     pub edit_of: Option<i64>,
@@ -2678,7 +2679,8 @@ fn wakes_where(conn: &Connection, clause: &str, p: impl rusqlite::Params) -> Res
     let mut stmt = conn.prepare(&format!(
         "SELECT w.id, w.kind, w.body, w.due_at, w.created_at, w.actor, w.run_id, w.delivered_via,
            w.redelivered, m.id, m.kind, m.text, m.reply_to, m.edit_of, m.attachments, m.flags, m.at,
-           t.text, w.uses, c.context_key,
+           COALESCE(NULLIF(t.text, ''), json_extract(m.flags, '$.reply_quote')), w.uses,
+           c.context_key,
            cm.id, cm.kind, cm.text,
            CASE WHEN cm.id=ch.root_message_id THEN cm.reply_to
                 ELSE COALESCE(cm.reply_to, ch.root_message_id) END,
@@ -3916,8 +3918,8 @@ pub enum MessageWake {
     Prompt,
 }
 
-/// ` (replying to: "…")` for a stored reply target: its first 60 chars on one
-/// line; empty when the target is not stored or has no text.
+/// ` (replying to: "…")` for a reply target's text (stored, or Telegram's
+/// quote of it): its first 60 chars on one line; empty without text.
 fn reply_snippet(text: Option<&str>) -> String {
     let flat = text
         .unwrap_or_default()
@@ -4018,7 +4020,13 @@ pub fn wake_line(w: &Wake) -> String {
                 m.id,
                 reply_snippet(m.reply_text.as_deref())
             ),
-            None => format!("[message #{} {at_msg}] {text}", m.id),
+            // A reply to a message that is not stored (sent while the
+            // channel was down or pairing): Telegram's quote of it.
+            None => format!(
+                "[message #{} {at_msg}]{} {text}",
+                m.id,
+                reply_snippet(m.reply_text.as_deref())
+            ),
         },
     };
     if let Some(list) = m.attachments.as_array().filter(|a| !a.is_empty()) {

@@ -8182,6 +8182,12 @@ fn run_tg(c: &Client, bot: &str, command: &TgCmd) -> Result<()> {
                 let mut line = format!("#{} {} {:<3} {}", m.id, m.at, m.direction, m.kind);
                 if let Some(r) = m.reply_to {
                     line.push_str(&format!(" re #{r}"));
+                } else if let Some(q) = m.flags["reply_quote"].as_str() {
+                    // A reply to a message that is not stored: Telegram's quote.
+                    let q: String = q.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let cut: String = q.chars().take(60).collect();
+                    let more = if cut.len() < q.len() { "…" } else { "" };
+                    line.push_str(&format!(" re \"{cut}{more}\""));
                 }
                 if let Some(e) = m.edit_of {
                     line.push_str(&format!(" of #{e}"));

@@ -1468,6 +1468,24 @@ fn actor_body(actor: &Actor, mut body: Value) -> Value {
     body
 }
 
+/// Longest [`reply_quote`] kept, in chars.
+const REPLY_QUOTE_CHARS: usize = 500;
+
+/// The text Telegram quotes for a reply in `m` (the part the sender
+/// selected, else the replied-to message's text or caption), at most
+/// [`REPLY_QUOTE_CHARS`] chars: what a wake shows when the replied-to
+/// message is not stored (sent while the channel was down or pairing, or
+/// before it was connected).
+fn reply_quote(m: &Value) -> Option<String> {
+    let r = &m["reply_to_message"];
+    let text = m["quote"]["text"]
+        .as_str()
+        .or(r["text"].as_str())
+        .or(r["caption"].as_str())?
+        .trim();
+    (!text.is_empty()).then(|| text.chars().take(REPLY_QUOTE_CHARS).collect())
+}
+
 /// Bounds a `getUpdates` outage: one log line, plus a `poll_recovered` bot
 /// event when it outlasted two long-poll windows (`min_secs`), long enough for
 /// the owner to notice. Updates sent meanwhile arrive now: the offset never
@@ -2381,6 +2399,9 @@ impl Gateway {
         }
         if m["is_automatic_forward"] == true {
             flags["automatic_forward"] = json!(true);
+        }
+        if let Some(q) = reply_quote(m) {
+            flags["reply_quote"] = json!(q);
         }
         let message_id = if edit { uid } else { tg_id };
         let kind = if edit {

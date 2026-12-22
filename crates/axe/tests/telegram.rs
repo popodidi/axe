@@ -2755,6 +2755,88 @@ fn file_limits_on_download_and_upload() {
     );
 }
 
+/// A reply links its stored target; a reply to a message axe never stored
+/// (sent while the channel was down, or before a reconnect's pairing) keeps
+/// the text Telegram quotes, so the wake and `tg log` still say what it
+/// answers.
+#[test]
+fn replies_to_unstored_messages_keep_telegrams_quote() {
+    let rig = Rig::new();
+    let reply = |update: i64, message: i64, text: &str, to: Value| {
+        let mut u = text_msg(update, message, OWNER, OWNER, text);
+        u["message"]["reply_to_message"] = to;
+        u
+    };
+    let mut quoted = reply(
+        93,
+        93,
+        "only this part",
+        json!({"message_id": 51, "date": 0, "from": user(OWNER),
+            "chat": {"id": OWNER, "type": "private"}, "text": "a long message; quote me"}),
+    );
+    quoted["message"]["quote"] = json!({"text": "quote me", "position": 16});
+    for u in [
+        text_msg(90, 90, OWNER, OWNER, "check task 231"),
+        reply(
+            91,
+            91,
+            "and the CI",
+            json!({"message_id": 90, "date": 0, "from": user(OWNER),
+                "chat": {"id": OWNER, "type": "private"}, "text": "check task 231"}),
+        ),
+        reply(
+            92,
+            92,
+            "Do this?",
+            json!({"message_id": 50, "date": 0, "from": user(OWNER),
+                "chat": {"id": OWNER, "type": "private"},
+                "text": "Can you make a prettier tunnel dashboard?\nLike real time"}),
+        ),
+        quoted,
+    ] {
+        rig.stub.push(u);
+    }
+    rig.stub.wait_confirmed(93);
+    let conn = rig.db();
+    let all = bot::wakes(&conn, "cos", true, 50).unwrap();
+    let line = |text: &str| {
+        all.iter()
+            .find(|w| w.message.as_ref().is_some_and(|m| m.text == text))
+            .map(bot::wake_line)
+            .unwrap_or_else(|| panic!("no wake for {text:?}"))
+    };
+    let first = all
+        .iter()
+        .find_map(|w| w.message.as_ref().filter(|m| m.text == "check task 231"))
+        .unwrap()
+        .id;
+    let linked = line("and the CI");
+    assert!(
+        linked.contains(&format!(" re #{first} "))
+            && linked.ends_with("(replying to: \"check task 231\") and the CI"),
+        "{linked}"
+    );
+    let orphan = line("Do this?");
+    assert!(!orphan.contains(" re #"), "{orphan}");
+    assert!(
+        orphan.ends_with(
+            "(replying to: \"Can you make a prettier tunnel dashboard? Like real time\") Do this?"
+        ),
+        "{orphan}"
+    );
+    assert!(
+        line("only this part").ends_with("(replying to: \"quote me\") only this part"),
+        "{all:?}"
+    );
+    let log = rig.tg_ok(&["log", "--limit", "5"]);
+    assert!(
+        log.lines().any(|l| l
+            .contains(" re \"Can you make a prettier tunnel dashboard? Like real time\"")
+            && l.ends_with("Do this?")),
+        "{log}"
+    );
+}
+
 #[test]
 fn bursts_media_groups_and_quick_edits_share_one_due_time() {
     let rig = Rig::new();
