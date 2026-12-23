@@ -648,13 +648,11 @@ pub(crate) fn migrate_client_version(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
-/// The chat tables. v52: threads (`chats.parent_chat_id`, `chats.root_message_id`, kind
-/// `thread`: `chats` is rebuilt for its CHECK) and two-member chats: a
-/// bot-to-bot chat that had the owner added to read it becomes a `direct`
-/// chat of the two bots (the owner leaves it, and reads it as before). A
-/// v52 database lowered to 51 still opens with that binary (it never names
-/// the new columns, and makes only kinds the new CHECK allows).
-/// Idempotent.
+/// The chat tables. v52: threads (`chats.parent_chat_id`,
+/// `chats.root_message_id`, kind `thread`: `chats` is rebuilt for its CHECK)
+/// and two-member chats: a bot-to-bot chat that had the owner added to read it
+/// becomes a `direct` chat of the two bots (the owner leaves it, and reads it
+/// as before). Idempotent.
 pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
     tx.execute_batch(SCHEMA)?;
     if !has_column(tx, "chats", "root_message_id")? {

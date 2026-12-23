@@ -148,7 +148,6 @@ pub fn redact_wakes(mut wakes: Vec<bot::Wake>) -> Vec<bot::Wake> {
 fn edit_has_fields(e: &bot::Edit) -> bool {
     e.identity.is_some()
         || e.conduct.is_some()
-        || e.heartbeat.is_some()
         || e.nudge_after.is_some()
         || e.repos.is_some()
         || !e.add_labels.is_empty()

@@ -785,7 +785,7 @@ fn the_protocol_and_the_shipped_bundle_build_the_golden_system_prompt() {
     let b: bot::Bot = serde_json::from_value(json!({
         "id":1,"name":"golden","labels":["proj","ops"],"agent":"claude",
         "identity":"You are the golden bot.\n","conduct":"## Owner preferences\n- Be brief.\n",
-        "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
+        "notes":"","nudge_after_seconds":600,"state":"active",
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
         "created_at":"x","updated_at":"x"}))
     .unwrap();
@@ -811,7 +811,7 @@ fn a_bot_with_no_bundles_gets_the_whole_protocol() {
     let b: bot::Bot = serde_json::from_value(json!({
         "id":1,"name":"bare","agent":"claude",
         "identity":"I.\n","conduct":"C.\n",
-        "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
+        "notes":"","nudge_after_seconds":600,"state":"active",
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
         "created_at":"x","updated_at":"x"}))
     .unwrap();
@@ -1396,9 +1396,6 @@ fn elapsed_time_alone_never_starts_a_run() {
     bot::create(&mut conn, &human, &new_bot("b"), T0).unwrap();
     let first = claim(&mut conn, "b", T0).expect("the created wake runs");
     finish(&conn, first.run, 0, T0 + 1);
-    // A low stored interval is what an old bot may still carry.
-    conn.execute("UPDATE bots SET heartbeat_seconds=60", [])
-        .unwrap();
     let year_later = T0 + 366 * 86400;
     assert!(bot::ready(&conn, year_later).unwrap().is_empty());
     assert!(claim(&mut conn, "b", year_later).is_none());
@@ -1416,58 +1413,33 @@ fn elapsed_time_alone_never_starts_a_run() {
     assert!(!text.contains("heartbeat"), "{text}");
 }
 
+/// A v0.16 CLI sends `heartbeat: null` with every new bot and edit, and
+/// needs `heartbeat_seconds` in the bot it reads back.
 #[test]
-fn a_heartbeat_value_is_refused_clearly_and_null_is_accepted() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
-    let human = Actor::new("human");
-    let mut with = new_bot("hb");
-    with.heartbeat = Some("4h".into());
-    let err = bot::create(&mut conn, &human, &with, T0).unwrap_err();
-    assert!(err.to_string().contains("heartbeat was removed"), "{err}");
-    bot::create(&mut conn, &human, &new_bot("b"), T0).unwrap();
-    let edit = bot::Edit {
-        heartbeat: Some("4h".into()),
-        ..Default::default()
-    };
-    let err = bot::edit(&mut conn, &human, "b", &edit, "w", &|_, _| Ok(())).unwrap_err();
-    assert!(err.to_string().contains("heartbeat was removed"), "{err}");
-
-    // Through the server, as an older CLI sends it.
+fn a_v0_16_cli_adds_and_edits_a_bot() {
     let rig = Rig::new(1);
-    rig.create(json!({}));
-    let patch = |body: Value| {
-        ureq::patch(&format!("{}/api/bots/b", rig.srv.url))
+    let send = |method: &str, path: &str, body: Value| -> Value {
+        ureq::request(method, &format!("{}{path}", rig.srv.url))
             .set("Authorization", &format!("Bearer {TOKEN}"))
             .send_json(body)
-            .map_err(Box::new)
+            .unwrap()
+            .into_json()
+            .unwrap()
     };
-    patch(json!({"heartbeat":null,"nudge_after":"5m","why":"w"})).expect("null is accepted");
-    let refused = patch(json!({"heartbeat":"4h","why":"w"})).unwrap_err();
-    let ureq::Error::Status(400, resp) = *refused else {
-        panic!("{refused:?}");
-    };
-    let text = resp.into_string().unwrap();
-    assert!(text.contains("heartbeat was removed"), "{text}");
-    let spec = rig.out.join("hb.json");
-    std::fs::write(
-        &spec,
-        json!({"name":"hb","labels":["a"],"agent":"fake","identity":"I","conduct":"C",
-            "heartbeat":"4h"})
-        .to_string(),
-    )
-    .unwrap();
-    let out = rig
-        .srv
-        .run(&["bot", "add", "--file", spec.to_str().unwrap()]);
-    assert!(!out.status.success(), "{out:?}");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("heartbeat was removed"), "{stderr}");
-    let out = rig
-        .srv
-        .run(&["bot", "set", "b", "--heartbeat", "4h", "--why", "w"]);
-    assert!(!out.status.success(), "the flag is gone: {out:?}");
-    assert_eq!(rig.bot()["nudge_after_seconds"], 300);
+    send(
+        "POST",
+        "/api/bots",
+        json!({"bot": {"name":"b","agent":"fake","identity":"I","conduct":"C","notes":"",
+            "heartbeat":null,"nudge_after":null,"labels":["a"]}}),
+    );
+    send(
+        "PATCH",
+        "/api/bots/b",
+        json!({"heartbeat":null,"nudge_after":"5m","why":"w"}),
+    );
+    let b = rig.srv.get("/api/bots/b");
+    assert_eq!(b["heartbeat_seconds"], 0);
+    assert_eq!(b["nudge_after_seconds"], 300);
 }
 
 #[test]

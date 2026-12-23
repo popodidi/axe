@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 64;
+const SCHEMA_VERSION: i64 = 65;
 /// The oldest schema this build opens ([`open`]).
 const SCHEMA_FLOOR: i64 = 50;
 
@@ -189,6 +189,16 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     // each bot's primary and backup become tuples; their columns go (same
     // store doc, "Flat tuple rules"; destructive).
     crate::rule_migrate::migrate(tx)?;
+    // v65: columns nothing reads (one-way).
+    for (table, col) in [
+        ("bots", "heartbeat_seconds"),
+        ("bots", "glossary"),
+        ("board_views", "keyboard"),
+    ] {
+        if has_column(tx, table, col)? {
+            tx.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {col}"))?;
+        }
+    }
     Ok(())
 }
 
@@ -727,9 +737,9 @@ const NOT_A_PERSON: [&str; 10] = [
     "delivery",
 ];
 
-/// The owner a routine saved without one reads as, from whoever created it: their bot, the creating task's
-/// owner, the person, else `human`. History only: every new work item is
-/// owned by an active bot ([`work_owner`]).
+/// The owner a routine saved without one reads as, from whoever created it:
+/// their bot, the creating task's owner, the person, else `human`. History
+/// only: every new work item is owned by an active bot ([`work_owner`]).
 pub(crate) fn legacy_owner(conn: &Connection, actor: &Actor) -> Result<String> {
     if let Some(b) = caller_bot(conn, actor)? {
         return Ok(b);

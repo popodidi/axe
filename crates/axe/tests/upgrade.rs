@@ -1,5 +1,6 @@
-//! Upgrades: real databases of the oldest schema this build opens (v50) and
-//! of v0.15 (v58), written by those releases (`fixtures/upgrade-v*.sql`), reach the current schema when `axe server`
+//! Upgrades: real databases of the oldest schema this build opens (v50), of
+//! v0.15 (v58) and of v0.16 (v64), written by those releases
+//! (`fixtures/upgrade-v*.sql`), reach the current schema when `axe server`
 //! starts on them. No row or value is lost, and tasks, bots, goals, routines,
 //! services, subscriptions, the board and the cost view work through the CLI
 //! and the API. An older schema is refused and its file left as it was.
@@ -13,9 +14,10 @@ use rusqlite::types::Value as Sql;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-const DUMPS: [(i64, &str); 2] = [
+const DUMPS: [(i64, &str); 3] = [
     (50, include_str!("fixtures/upgrade-v50.sql")),
     (58, include_str!("fixtures/upgrade-v58.sql")),
+    (64, include_str!("fixtures/upgrade-v64.sql")),
 ];
 
 /// Writes `dump` to `path` and returns the open database.
@@ -100,7 +102,7 @@ fn every_supported_schema_reaches_the_current_one_with_its_data() {
         drop(old);
 
         let c = axe::db::open(&path).unwrap();
-        assert_eq!(user_version(&c), 64);
+        assert_eq!(user_version(&c), 65);
         assert_eq!(shape(&c), shape(&fresh), "v{from}");
         let bad: i64 = c
             .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
@@ -147,7 +149,21 @@ fn every_supported_schema_reaches_the_current_one_with_its_data() {
             }
             assert_eq!(got, want, "v{from} {to}");
         }
-        assert_eq!(dropped, ["bots.agent", "bots.backup"], "v{from}");
+        let mut gone = vec![
+            "board_views.keyboard",
+            "bots.heartbeat_seconds",
+            "bots.glossary",
+        ];
+        if from < 63 {
+            gone = vec![
+                "board_views.keyboard",
+                "bots.agent",
+                "bots.heartbeat_seconds",
+                "bots.backup",
+                "bots.glossary",
+            ];
+        }
+        assert_eq!(dropped, gone, "v{from}");
     }
 }
 

@@ -234,8 +234,7 @@ wake). The prompt line (`transcribe::prompt_text`) is the same for every
 channel; only the display differs: the Telegram ack edit, and the stored
 chat row for `axe_chat`.
 
-The node does not correct transcripts; `bots.glossary` (schema v43) is an
-unused leftover of the removed voice correction.
+The node does not correct transcripts.
 
 ## Telegram and security
 

@@ -60,8 +60,9 @@ use serde::{Deserialize, Serialize};
 use crate::admission::{self, CpuTimes, HostProbe, Memory, Probe};
 use crate::config::NodeMetrics as Cfg;
 
-/// The metrics tables. v53 keys every table by node ([`migrate_per_node`]): `node_samples` by `(node, at)`,
-/// the rollups by `(node, bucket)`, so two nodes' samples never collide.
+/// The metrics tables. v53 keys every table by node ([`migrate_per_node`]):
+/// `node_samples` by `(node, at)`, the rollups by `(node, bucket)`, so two
+/// nodes' samples never collide.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS node_samples (
  at INTEGER NOT NULL, node TEXT NOT NULL,

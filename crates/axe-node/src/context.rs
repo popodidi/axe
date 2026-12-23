@@ -706,7 +706,7 @@ mod tests {
     fn bot(name: &str, repos: Option<&[&str]>, labels: &[&str]) -> crate::bot::Bot {
         serde_json::from_value(serde_json::json!({
             "id":1,"name":name,"agent":"claude","identity":"","conduct":"",
-            "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
+            "notes":"","nudge_after_seconds":600,"state":"active",
             "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
             "created_at":"x","updated_at":"x","repos":repos,"labels":labels}))
         .unwrap()

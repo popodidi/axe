@@ -45,6 +45,8 @@ one process, so step 2 is all it needs.
    axe backup ./axe-backup
    ```
 
+   The backup is the only way back: v0.17 upgrades the database to schema 65
+   and v0.16 does not open the result.
 2. Upgrade the server ([Install](install.md)) and check it answers:
    `axe --version` on the server host, and `GET /api/version` reports
    `"min_node_protocol": 4`.
@@ -170,3 +172,5 @@ These links answer 404 or open the task list instead of the page they named:
 | Task directories in `<workspace_root>/.worktrees` | Run folders in `<workspace_root>/.runs`; `axe housekeeping` no longer removes the old directories, so delete the ones you do not need |
 | Service logs in `services/<bot>/<name>.log` | `services/<name>.log`; an older log stays where it is, unread |
 | Remote control value `companion.form=pill` | `companion.form=hidden` |
+| Database columns `bots.heartbeat_seconds`, `bots.glossary` and `board_views.keyboard` | None: nothing read them. `heartbeat_seconds` is gone from `GET /api/bots`; `GET /api/bots/{name}` still has it, always 0, for v0.16 clients |
+| `heartbeat` when adding or editing a bot | `axe bot schedule add` |

@@ -20,14 +20,13 @@ pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS bots (
  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, agent TEXT NOT NULL,
  identity TEXT NOT NULL DEFAULT '', conduct TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
- heartbeat_seconds INTEGER NOT NULL DEFAULT 14400, nudge_after_seconds INTEGER NOT NULL DEFAULT 600,
+ nudge_after_seconds INTEGER NOT NULL DEFAULT 600,
  state TEXT NOT NULL CHECK (state IN ('active','paused')),
  session_agent TEXT, session_id TEXT, resume_count INTEGER NOT NULL DEFAULT 0,
  failures INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  repos TEXT, retro TEXT, backup TEXT, labels TEXT NOT NULL DEFAULT '[]',
  max_concurrent_runs INTEGER NOT NULL DEFAULT 3, notes_rev INTEGER NOT NULL DEFAULT 0,
- home_context TEXT, glossary TEXT NOT NULL DEFAULT '',
- node TEXT NOT NULL
+ home_context TEXT, node TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS bot_messages (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -287,8 +286,8 @@ pub struct Bot {
     pub identity: String,
     pub conduct: String,
     pub notes: String,
-    /// Retired and unused. Still served because older CLIs and dispatchers
-    /// require the field when they parse a bot.
+    /// Always 0: a v0.16 CLI or node requires the field when it parses a bot.
+    #[serde(default)]
     pub heartbeat_seconds: i64,
     pub nudge_after_seconds: i64,
     pub state: String,
@@ -431,7 +430,7 @@ impl Bot {
             conduct: r.get("conduct")?,
             notes: r.get("notes")?,
             node: Some(r.get("node")?),
-            heartbeat_seconds: r.get("heartbeat_seconds")?,
+            heartbeat_seconds: 0,
             nudge_after_seconds: r.get("nudge_after_seconds")?,
             attention: state == "paused" && failures >= FAILURES_PAUSE,
             state,
@@ -587,7 +586,7 @@ pub fn summary(b: &Bot) -> Value {
         "name": b.name, "agent": b.agent, "state": b.state,
         "attention": b.attention, "failures": b.failures, "live_run": b.live_run,
         "next_wake": b.next_wake, "queued": b.queued, "last_run_end": b.last_run_end,
-        "heartbeat_seconds": b.heartbeat_seconds, "archived": b.archived,
+        "archived": b.archived,
         "archived_at": b.archived_at, "labels": b.labels, "repos": b.repos,
         "node": b.node, "allowed_nodes": b.allowed_nodes,
     })
@@ -698,24 +697,15 @@ pub struct NewBot {
     pub conduct: String,
     #[serde(default)]
     pub notes: String,
-    /// Retired: see [`refuse_heartbeat`].
-    #[serde(default)]
-    pub heartbeat: Option<String>,
+    /// Only null: a v0.16 CLI always sends the key.
+    #[serde(default, skip_serializing)]
+    pub heartbeat: Option<()>,
     /// Duration after which the PostToolUse hook nudges a long run; default 10m.
     #[serde(default)]
     pub nudge_after: Option<String>,
     /// What the bot works on ([`Bot::labels`]), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
-}
-
-/// The heartbeat was removed. Older CLIs always send the key, as null when
-/// unset, so only an actual value is refused.
-fn refuse_heartbeat(heartbeat: Option<&String>) -> Result<()> {
-    if heartbeat.is_some() {
-        bail!("the bot heartbeat was removed; use `axe bot schedule add` for recurring wakes");
-    }
-    Ok(())
 }
 
 /// Creates an active bot with a `wake` due now ("bot created"), on the
@@ -735,7 +725,6 @@ pub fn create_on(
     now: i64,
 ) -> Result<Bot> {
     let node = crate::node_bind::place(conn, node)?;
-    refuse_heartbeat(b.heartbeat.as_ref())?;
     check_name(&b.name)?;
     check_cap("identity", &b.identity, IDENTITY_CAP)?;
     check_cap("conduct", &b.conduct, CONDUCT_CAP)?;
@@ -972,8 +961,6 @@ pub fn rename(
 pub struct Edit {
     pub identity: Option<String>,
     pub conduct: Option<String>,
-    /// Retired: see [`refuse_heartbeat`].
-    pub heartbeat: Option<String>,
     pub nudge_after: Option<String>,
     /// Replaces the repo list; an empty list clears it (no repos).
     #[serde(default)]
@@ -1189,7 +1176,6 @@ pub fn edit(
         bail!("--why must not be empty");
     }
     check_runtimes(conn, name, e, runtime_ok)?;
-    refuse_heartbeat(e.heartbeat.as_ref())?;
     let owner_ref = e
         .owner_ref
         .as_deref()

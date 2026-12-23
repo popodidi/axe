@@ -38,8 +38,7 @@ use crate::channel::{bot_id, get_message};
 use crate::db::Actor;
 use crate::goal_board::{self, GoalLine};
 
-/// The board tables (schema v26, `db::open`). `board_views.keyboard` is
-/// unused: the pin's buttons were removed (kept to avoid a schema change).
+/// The board tables.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS board_items (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -52,7 +51,7 @@ CREATE INDEX IF NOT EXISTS board_items_bot ON board_items (bot_id, state);
 CREATE TABLE IF NOT EXISTS board_views (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id), channel TEXT NOT NULL,
  chat_id INTEGER NOT NULL, thread_id INTEGER NOT NULL DEFAULT 0,
- pin INTEGER NOT NULL DEFAULT 1, keyboard INTEGER NOT NULL DEFAULT 1, repost TEXT,
+ pin INTEGER NOT NULL DEFAULT 1, repost TEXT,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  UNIQUE (bot_id, channel, chat_id, thread_id)
 );
