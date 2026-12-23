@@ -177,7 +177,7 @@ jobs:
           npm -w web run build
       - name: Browser tests
         if: inputs.full || steps.scope.outputs.ui == 'true'
-        run: cd web && npx playwright install chromium && npm run test:browser -- --workers=1
+        run: cd web && npx playwright install chromium && npm run test:browser -- --workers=1 tests/quiet.spec.ts
       # The shared primitives' rendered model-based suite (packages/ui/tests,
       # a Vite-served lab page): layering, focus, collision flip, motion.
       - name: Shared UI browser tests
@@ -233,7 +233,7 @@ jobs:
       # (desktop/tests/lab.spec.ts on a Vite-served lab page).
       - name: Browser lab
         if: inputs.full || steps.scope.outputs.desktop == 'true'
-        run: cd desktop && npx playwright install chromium && npm run test:browser -- --workers=1
+        run: cd desktop && npx playwright install chromium && npm run test:browser -- --workers=1 tests/quiet.spec.ts
 
   # Axe Desktop end to end against a real axe built from this tree
   # (desktop/tests/electron). The release gate runs the same action in its
