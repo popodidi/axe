@@ -1143,9 +1143,9 @@ impl Prompts {
 }
 
 /// Every run works in a run workspace, `<run_root>/task-<id>` or
-/// `<run_root>/bot-<name>` (`run_workspace.rs`). Unknown keys from older
-/// configs are ignored.
+/// `<run_root>/bot-<name>` (`run_workspace.rs`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Worktrees {
     /// Prefix of the branch each repo worktree of a run workspace checks out
     /// (`<prefix>task-<id>--work`, `<prefix>bot-<name>--work`).
@@ -1616,15 +1616,6 @@ pub fn expand_tilde(p: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
-/// Why a config with `[telegram]` does not load: Telegram channels live in
-/// the database, managed with `axe bot channel telegram` (store doc
-/// `harvis/docs/decisions/axe-channels-and-cloud-login.md`, section 3.4.7).
-pub const TELEGRAM_REMOVED: &str =
-    "[telegram] is no longer read from config.toml: Telegram channels \
-live in the database. To import it, run `axe server import-channels` (or start the server once) \
-with the previous axe release, or connect each bot with `axe bot channel telegram connect`; \
-then remove [telegram] and its token files.";
-
 impl Config {
     pub fn load(path: &Path) -> Result<Config> {
         match std::fs::read_to_string(path) {
@@ -1635,11 +1626,6 @@ impl Config {
     }
 
     pub fn parse(s: &str) -> Result<Config> {
-        if let Ok(raw) = s.parse::<toml::Table>() {
-            if raw.contains_key("telegram") {
-                bail!("{TELEGRAM_REMOVED}");
-            }
-        }
         let (mut cfg, deprecated) = match deprecated::strip(s)? {
             None => (toml::from_str::<Config>(s)?, vec![]),
             Some((rest, lines)) => (rest.try_into::<Config>()?, lines),

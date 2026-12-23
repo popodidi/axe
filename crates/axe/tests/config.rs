@@ -317,11 +317,14 @@ fn metrics_owners_and_labels_are_validated() {
 }
 
 #[test]
-fn worktrees_table_is_optional_and_ignores_retired_keys() {
+fn worktrees_table_is_optional_and_refuses_unknown_keys() {
     assert!(Config::parse("").unwrap().worktrees.is_none());
     assert!(Config::parse("[worktrees]\n").unwrap().worktrees.is_some());
-    let old = "[worktrees]\nkeeper_config = \"k\"\nobserver_config = \"o\"\n";
-    assert!(Config::parse(old).unwrap().worktrees.is_some());
+    let err = Config::parse("[worktrees]\nkeeper_config = \"k\"\n").unwrap_err();
+    assert!(
+        format!("{err:#}").contains("unknown field `keeper_config`"),
+        "{err:#}"
+    );
 }
 
 fn args(c: &[String]) -> Vec<&str> {

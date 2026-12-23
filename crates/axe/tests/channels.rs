@@ -2,7 +2,7 @@
 //! harvis/docs/decisions/axe-channels-and-cloud-login.md, section 3.4):
 //! connect, owner pairing, disable/enable, token rotation and removal with
 //! no restart; wrong, expired and foreign pairings; `getUpdates` 409 and
-//! webhooks; `[telegram]` in the config refused; a lost server key; the
+//! webhooks; a lost server key; the
 //! server's own node alerts (silent, below `min_protocol`, failed
 //! self-upgrade, back) and `axe_node_state`. No
 //! token may show in an API response, the CLI, the audit events or the server log.
@@ -904,17 +904,8 @@ fn lost_key_file_turns_channels_error_and_server_still_starts() {
     rig.stop();
 }
 
-/// The `[telegram]` section of an earlier release.
-fn telegram_config(dir: &Path) -> String {
-    format!(
-        "{}\n[telegram]\nowner_user_id = {OWNER}\n\n[[telegram.bot]]\nname = \"cos\"\ntoken_file = \"{}\"\nchats = [{OWNER}]\n",
-        base_config(dir),
-        dir.join("cos-token").display(),
-    )
-}
-
 #[test]
-fn telegram_config_is_a_startup_error_and_channels_start_from_the_database() {
+fn channels_start_from_the_database() {
     let mut rig = Rig::new();
     rig.add_bot("cos");
     rig.ch_ok(&[
@@ -932,40 +923,7 @@ fn telegram_config_is_a_startup_error_and_channels_start_from_the_database() {
     rig.wait_state("cos", "active");
     rig.stop();
 
-    // `[telegram]` left in config.toml: the server refuses to start and
-    // points to the import and to `axe bot channel`.
-    std::fs::write(&rig.cfg, telegram_config(rig.dir.path())).unwrap();
-    let out = common::server_cmd(
-        &rig.dir.path().join("t.db"),
-        &rig.cfg,
-        &rig.dir.path().join("token"),
-        &["--listen", "127.0.0.1:0"],
-    )
-    .env("AXE_TELEGRAM_API_BASE", &rig.stub.url)
-    .output()
-    .unwrap();
-    assert!(!out.status.success(), "{out:?}");
-    let err = String::from_utf8_lossy(&out.stderr);
-    for want in [
-        "[telegram] is no longer read from config.toml",
-        "axe server import-channels",
-        "previous axe release",
-        "axe bot channel telegram connect",
-    ] {
-        assert!(err.contains(want), "{want:?} in {err}");
-    }
-    assert!(String::from_utf8_lossy(&out.stdout).is_empty(), "{out:?}");
-    // The import verb is gone with the section.
-    let out = std::process::Command::new(common::BIN)
-        .args(["server", "import-channels", "--dry-run"])
-        .env("AXE_CONFIG", &rig.cfg)
-        .output()
-        .unwrap();
-    assert!(!out.status.success(), "{out:?}");
-
-    // Without it, the channel starts from the database: same chats, and
-    // the bot answers.
-    std::fs::write(&rig.cfg, base_config(rig.dir.path())).unwrap();
+    // The channel starts from the database: same chats, and the bot answers.
     rig.start();
     let cos = rig.wait_state("cos", "active");
     assert_eq!(cos["chats"], json!([OWNER, GROUP]));

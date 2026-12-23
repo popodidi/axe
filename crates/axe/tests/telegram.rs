@@ -3213,23 +3213,14 @@ fn routes_say_when_a_bot_has_no_channel() {
     }
 }
 
-/// `[telegram]` left in a config from before API-managed channels, in any
-/// shape (even its retired tables), does not load: the error says where
-/// channels live now and how to import it.
+/// `[telegram]` in config.toml is an unknown section.
 #[test]
 fn telegram_config_is_refused() {
-    use axe::config::{Config, TELEGRAM_REMOVED};
-    for old in [
-        "[telegram]\nowner_user_id = 1\n",
-        "[telegram]\nowner_user_id = 1\n[[telegram.bot]]\nname = \"a\"\ntoken_file = \"t\"\nchats = [1]\n",
-        "[telegram.retro]\nat = \"fri 17:30\"\n",
-        "[telegram]\n",
-    ] {
+    use axe::config::Config;
+    for old in ["[telegram]\nowner_user_id = 1\n", "[telegram]\n"] {
         let e = format!("{:#}", Config::parse(old).unwrap_err());
-        assert_eq!(e, TELEGRAM_REMOVED, "{old}");
+        assert!(e.contains("unknown field `telegram`"), "{e}");
     }
-    assert!(TELEGRAM_REMOVED.contains("axe server import-channels"));
-    assert!(TELEGRAM_REMOVED.contains("axe bot channel telegram connect"));
     assert!(Config::parse("[blobs]\npublic_url = \"http://x/\"\n").is_ok());
 }
 
