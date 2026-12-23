@@ -193,7 +193,7 @@ function showWindow() {
 
 const send = (channel: string, v: unknown) => {
   trace?.(channel, v);
-  win?.webContents.send(channel, v);
+  if (win && !win.isDestroyed()) win.webContents.send(channel, v);
 };
 
 /** The `axe-desktop://connect` link waiting for the user (one at a time:
@@ -285,12 +285,14 @@ function createWindow() {
     }
   });
   win.on("closed", () => {
+    // First: tearing the views down emits events, and the window is already
+    // destroyed (Restart to install closes it before the app quits).
+    win = null;
+    windowChrome = null;
     browserViews?.attachWindow(null);
     browserViews?.destroyAll();
     widgetViews?.attachWindow(null);
     widgetViews?.destroyAll();
-    windowChrome = null;
-    win = null;
   });
   // Back at the window: a chat socket that died meanwhile is found now.
   win.on("focus", () => bridge.wake());
