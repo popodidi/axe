@@ -128,6 +128,8 @@ test("a background tab's widgets load nothing until it is shown", async () => {
     expect.soft(counts["/api/tasks"]).toBeGreaterThan(0);
     await expect(page.getByText("change 0").first()).toBeVisible();
 
+    // The notifications offer covers the second tab.
+    await page.getByTestId("notify-offer").getByRole("button", { name: "Not now" }).click();
     await page.locator('[role="tab"][data-tab-id]').nth(1).click();
     await expect(pulse.getByText("change 0").first()).toBeVisible();
   } finally {
