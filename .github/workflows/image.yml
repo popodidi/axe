@@ -202,6 +202,8 @@ jobs:
       channel: edge
       version: ${{ needs.edge-version.outputs.version }}
       tag: edge
+      # What main publishes is signed; a dry run is not.
+      signed: ${{ github.ref == 'refs/heads/main' }}
       build-axe: true
     secrets: inherit
 

@@ -12,12 +12,12 @@
 # signature alone, the app has no sealed resources and no bound Info.plist,
 # which macOS privacy checks such as Local Network do not track reliably.
 # The release workflows
-# (.github/workflows/build-desktop.yml) sign when the Developer ID secrets
-# exist: CSC_LINK / CSC_KEY_PASSWORD (from MAC_CSC_LINK /
+# (.github/workflows/build-desktop.yml) sign every build they publish, with
+# the Developer ID secrets: CSC_LINK / CSC_KEY_PASSWORD (from MAC_CSC_LINK /
 # MAC_CSC_KEY_PASSWORD) with discovery on, Hardened Runtime (electron-builder's
 # default entitlements: JIT, unsigned executable memory, library
 # validation off, for Electron), then `notarytool` notarization from
-# APPLE_API_KEY (the .p8 file), APPLE_API_KEY_ID and APPLE_API_ISSUER.
+# APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID.
 #
 # The app's own `axe` (one binary: CLI, `axe server`, `axe node`) ships at
 # Contents/Resources/bin/axe. Build it first: `cargo build --release` at

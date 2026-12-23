@@ -14,7 +14,7 @@
  * switch (`serverChanged`) decides again from the list already fetched.
  * Axe Edge ignores ranges (it follows `main`; `desktop-compat.ts`).
  *
- * - Unsigned (the default until Apple Developer secrets exist): the offer
+ * - Unsigned (a dry run or a local build, and releases before v0.17): the offer
  *   is "Update available — Download DMG ↗" (`download()` opens the `.dmg`
  *   in the browser). It never touches the signed updater, so never
  *   `quitAndInstall()`.

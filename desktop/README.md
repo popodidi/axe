@@ -263,7 +263,7 @@ Both build with `.github/workflows/build-desktop.yml`: the `.dmg`, the
 `.zip` (+ `.blockmap`) and `<channel>-mac.yml`, which also carries
 `axeSchemaVersion` (axe-core `SCHEMA_VERSION` of the bundled `axe`). A
 `release-dry-run/<name>` branch builds and checks both channels (release.yml
-and image.yml) without publishing.
+and image.yml) without publishing; its builds are unsigned.
 
 The app is the channel: Axe follows `beta`, Axe Edge `edge`; there is no
 setting (`AXE_DESKTOP_CHANNEL=beta|edge` picks one for a development run).
@@ -291,15 +291,15 @@ server's `axe.db`, WAL included, and the build's own schema). A failed check (of
 feed) keeps an offer already made and retries (at the rate-limit reset, or
 in 30 minutes).
 
-- Unsigned build (the default): "Update available (vX) — Download DMG ↗"
+- Unsigned build (a dry run or a local build): "Update available (vX) — Download DMG ↗"
   at the top of the workspace, in Settings and in the menu bar (with a `•` badge); Main
   opens the `.dmg` in the browser. It never calls `quitAndInstall()`.
 - Signed build: electron-updater (`signed-updater.ts`) downloads the
   `.zip` in the background, then "Update ready — Restart to install"
-  (`quitAndInstall()`, or on quit). A build is signed once the repository
-  has the Developer ID secrets `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD`,
-  `APPLE_API_KEY` (the `.p8` text), `APPLE_API_KEY_ID` and
-  `APPLE_API_ISSUER`: Hardened Runtime, `notarytool` notarization, stapled;
+  (`quitAndInstall()`, or on quit). Every published build is signed, and
+  fails without the repository secrets `MAC_CSC_LINK`,
+  `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
+  `APPLE_TEAM_ID`: Hardened Runtime, `notarytool` notarization, stapled;
   the build stamps `axeBuild.signed` into its `package.json`
   (`build-info.ts`).
 

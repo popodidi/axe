@@ -126,7 +126,7 @@ describe("smoke_packaged_app", () => {
         LANG: "en_US.UTF-8",
         GITHUB_TOKEN: "gho_secretsecretsecret",
         MAC_CSC_LINK: "base64cert",
-        APPLE_API_KEY: "privatekey",
+        APPLE_APP_SPECIFIC_PASSWORD: "apppassword",
         AXE_TOKEN: "axe_secretsecretsecret",
         AXE_SERVER: "https://prod.example.com",
       },
@@ -137,7 +137,7 @@ describe("smoke_packaged_app", () => {
     expect(env.AXE_DESKTOP_IMPORT_FROM).toBe("/tmp/h/no-axe");
     expect("GITHUB_TOKEN" in env).toBe(false);
     expect("MAC_CSC_LINK" in env).toBe(false);
-    expect("APPLE_API_KEY" in env).toBe(false);
+    expect("APPLE_APP_SPECIFIC_PASSWORD" in env).toBe(false);
     expect("AXE_TOKEN" in env).toBe(false);
     expect("AXE_SERVER" in env).toBe(false);
   });

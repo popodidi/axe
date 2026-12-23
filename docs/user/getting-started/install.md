@@ -93,10 +93,11 @@ Releases as two apps that install side by side: **Axe** (`Axe.app`, from
 prerelease, the build of `main`). Each keeps its own profiles, settings,
 Keychain item, `launchd` agents, local port (`8790`, `8791`) and pairing
 scheme (`axe-desktop://`, `axe-desktop-edge://`). Open the `.dmg` and drag
-the app into Applications. Until builds are signed, macOS blocks the first
-launch: right-click → Open, or open System Settings → Privacy & Security and
-choose Open Anyway. Each app then checks for updates by itself and offers
-its new `.dmg`: Axe follows releases, Axe Edge every build of `main`; the
+the app into Applications. Builds from v0.17 on are signed and notarized;
+macOS blocks the first launch of an earlier one: open System Settings →
+Privacy & Security and choose Open Anyway. Each app then checks for updates by
+itself, downloads a new build and installs it when you choose Restart to
+install (a build before v0.17 offers the new `.dmg` instead): Axe follows releases, Axe Edge every build of `main`; the
 app is the channel, there is no channel setting. Axe offers only a release
 the active profile's server works with (the `desktop_compat` range of
 [`GET /api/version`](../reference/api.md#versions-and-protocol-levels):

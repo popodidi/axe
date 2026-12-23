@@ -110,8 +110,8 @@ test("the real GitHub feed: a check completes", async () => {
     return u.check();
   });
   console.log(`real feed: ${JSON.stringify(state)}`);
-  expect(state.mode).toBe("unsigned");
+  expect(["unsigned", "signed"]).toContain(state.mode);
   if (state.phase === "error") expect(state.error).toMatch(/rate limit/);
-  else expect(["up_to_date", "available", "held"]).toContain(state.phase);
+  else expect(["up_to_date", "available", "ready", "held"]).toContain(state.phase);
   await app.close();
 });

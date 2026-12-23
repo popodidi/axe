@@ -52,10 +52,13 @@ Settings to paste one), or open a pairing link from `axe token pair` (see
 [Connect from a link](#5b-a-local-node-on-a-remote-server); the
 `axe-desktop-edge://` scheme opens it in Axe Edge).
 
-## 2. First open (unsigned builds)
+## 2. First open
 
-Until builds are signed with a Developer ID and notarized, macOS Gatekeeper
-blocks a double-click on first launch:
+Axe from v0.17 and current Axe Edge builds are signed with a Developer ID and
+notarized by Apple: double-click the app and, if macOS asks whether to open an
+app downloaded from the internet, choose **Open**.
+
+An earlier build is unsigned, and macOS Gatekeeper blocks its first launch:
 
 1. In Finder, right-click (or Control-click) **Axe** in `/Applications`
    and choose **Open**, then confirm **Open** in the dialog.
@@ -1226,11 +1229,13 @@ from the release list already fetched. Axe Edge ignores ranges.
     with no badge or banner) opens its `.dmg`. Install it beside Axe; its first
     launch offers to import your profiles. It shows until Axe Edge has run.
   - **v… is available: download the DMG and drag Axe into Applications**
-    on an unsigned build, with a **Download DMG ↗** button in Settings, an
+    on an unsigned build (before v0.17: install the newer `.dmg` once by
+    hand, and later updates install themselves), with a **Download DMG ↗** button in Settings, an
     **Update available (v…)** — **Download DMG ↗** banner at the top of the workspace, a `•`
     badge beside the menu bar icon, and **Update Available (v…) — Download DMG ↗**
     in the menu bar. Clicking it opens the `.dmg` download in your browser.
-  - **v… is ready: restart to install** on a signed build, with
+  - **v… is ready: restart to install** on a signed build, which downloads
+    the update in the background, with
     **Restart to install** in Settings and the banner, and
     **Update Ready (v…) — Restart to Install** in the menu bar.
   - **Up to date for <host> (<version>). Axe <newer> is available once

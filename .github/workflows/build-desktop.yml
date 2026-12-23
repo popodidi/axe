@@ -20,15 +20,17 @@ name: build-desktop
 # publish. Called by release.yml (beta: v* tags and dry runs) and image.yml
 # (edge: the rolling `edge` prerelease and dry runs).
 #
-# Unsigned (the default): ad-hoc signed, the whole bundle sealed
+# Signed (`signed: true`, what the callers publish): signed with the
+# Developer ID and Hardened Runtime, notarized with notarytool and stapled,
+# and the app updates itself (electron-updater, quitAndInstall). It needs
+# every one of these repository secrets and fails without: MAC_CSC_LINK (the
+# Developer ID Application .p12, base64), MAC_CSC_KEY_PASSWORD, APPLE_ID,
+# APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID. The .p12 needs no
+# intermediate certificate: GitHub's macOS images have Apple's (Developer ID
+# G2).
+# Unsigned (dry runs): ad-hoc signed, the whole bundle sealed
 # (desktop/scripts/dist_mac.mjs), and the app only prompts ("Update
-# available — Download DMG"). Signed, automatically, once the
-# repository has every Developer ID secret (axe-desktop-app.md §3.7 owner
-# checklist): MAC_CSC_LINK (the Developer ID Application .p12, base64),
-# MAC_CSC_KEY_PASSWORD, APPLE_API_KEY (the App Store Connect .p8 key's
-# text), APPLE_API_KEY_ID and APPLE_API_ISSUER. Then the app is signed with
-# Hardened Runtime, notarized with notarytool and stapled, and it updates
-# itself (electron-updater, quitAndInstall).
+# available — Download DMG"). It reads none of the secrets.
 on:
   workflow_call:
     inputs:
@@ -44,6 +46,10 @@ on:
         description: The GitHub release the files are published under (the update feed's URL)
         type: string
         required: true
+      signed:
+        description: Developer ID signed and notarized (a build to publish), or ad-hoc signed (a dry run)
+        type: boolean
+        required: true
       build-axe:
         description: >-
           Build and upload `axe-macos-aarch64` in this job first
@@ -56,11 +62,11 @@ on:
         required: false
       MAC_CSC_KEY_PASSWORD:
         required: false
-      APPLE_API_KEY:
+      APPLE_ID:
         required: false
-      APPLE_API_KEY_ID:
+      APPLE_APP_SPECIFIC_PASSWORD:
         required: false
-      APPLE_API_ISSUER:
+      APPLE_TEAM_ID:
         required: false
 
 permissions:
@@ -74,7 +80,26 @@ jobs:
       CHANNEL: ${{ inputs.channel }}
       VERSION: ${{ inputs.version }}
       TAG: ${{ inputs.tag }}
+      SIGNED: ${{ inputs.signed }}
     steps:
+      - name: The signing secrets are set
+        if: inputs.signed
+        env:
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          missing=
+          for name in MAC_CSC_LINK MAC_CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::A published build must be signed; missing repository secrets:$missing"
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -92,12 +117,6 @@ jobs:
           name: axe-macos-aarch64
           path: target/release
       - name: What to build
-        env:
-          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
           # The channel's app: what it is called, its files, bundle id, URL
@@ -120,34 +139,26 @@ jobs:
           target/release/axe --version
           schema=$(sed -n 's/^const SCHEMA_VERSION: i64 = \([0-9][0-9]*\);$/\1/p' crates/axe-core/src/db.rs)
           test -n "$schema" || { echo "::error::no SCHEMA_VERSION in crates/axe-core/src/db.rs"; exit 1; }
-          signed=false
-          if [ -n "$MAC_CSC_LINK" ] && [ -n "$MAC_CSC_KEY_PASSWORD" ] && [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_KEY_ID" ] && [ -n "$APPLE_API_ISSUER" ]; then
-            signed=true
-          fi
           echo "SCHEMA=$schema" >> "$GITHUB_ENV"
-          echo "SIGNED=$signed" >> "$GITHUB_ENV"
-          echo "$app $VERSION ($CHANNEL, schema $schema, signed $signed) for release $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "$app $VERSION ($CHANNEL, schema $schema, signed $SIGNED) for release $TAG" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package
         env:
-          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_API_KEY_TEXT: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          CSC_LINK: ${{ inputs.signed && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ inputs.signed && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ inputs.signed && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ inputs.signed && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ inputs.signed && secrets.APPLE_TEAM_ID || '' }}
         run: |
           set -euo pipefail
           force=
           if [ "$SIGNED" = true ]; then
             # electron-builder: CSC_* sign (a temporary keychain), the
-            # APPLE_API_* trio notarizes; forceCodeSigning fails the build
+            # APPLE_* trio notarizes; forceCodeSigning fails the build
             # rather than ship an unsigned "signed" release.
-            key="$RUNNER_TEMP/AuthKey.p8"
-            printf '%s\n' "$APPLE_API_KEY_TEXT" > "$key"
-            export CSC_LINK="$MAC_CSC_LINK" CSC_KEY_PASSWORD="$MAC_CSC_KEY_PASSWORD" CSC_IDENTITY_AUTO_DISCOVERY=true
-            export APPLE_API_KEY="$key"
+            export CSC_IDENTITY_AUTO_DISCOVERY=true
             force=-c.forceCodeSigning=true
           else
-            unset APPLE_API_KEY_ID APPLE_API_ISSUER
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
           fi
           npm -w desktop run dist:mac -- $APP_FLAG --publish never $force \
             -c.extraMetadata.version="$VERSION" \
@@ -157,7 +168,6 @@ jobs:
             -c.publish.provider=generic \
             -c.publish.url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG" \
             -c.publish.channel="$CHANNEL"
-          rm -f "$RUNNER_TEMP/AuthKey.p8"
       - name: Check the release files
         run: |
           set -euo pipefail
