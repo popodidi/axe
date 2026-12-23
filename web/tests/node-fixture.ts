@@ -96,8 +96,9 @@ export function nodeSeries(range: string, now: number) {
  * a subscription its five-hour window holds, Codex's five hours,
  * Antigravity's Gemini week, and a runtime with no meter.
  */
-// Quota windows reset 2 days 4 hours (and a few seconds) after the test starts.
-const reset = Math.floor(Date.now() / 1000) + 2 * 86400 + 4 * 3600 + 30;
+// Quota windows reset 2 days 4 hours after the test starts; the half hour more
+// keeps "2d 4h" true through a slow run of every test that shares this module.
+const reset = Math.floor(Date.now() / 1000) + 2 * 86400 + 4 * 3600 + 1800;
 export const runtimesView = {
   managed: true,
   stale: false,
