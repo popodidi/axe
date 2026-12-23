@@ -1,7 +1,7 @@
 /**
  * Electron check that canvas tabs out of sight load nothing: the app talks to
- * a real `axe mono` through a counting proxy, with node charts, runs and a task
- * list in a background tab. The node's own reports and new tasks announce
+ * a real `axe mono` through a counting proxy, with node charts, runs, a task
+ * list and Pulse in a background tab. The node's own reports and new tasks announce
  * changes; the hidden tab asks for nothing, and catches up when shown, its
  * last data still there.
  *
@@ -93,7 +93,7 @@ test("a background tab's widgets load nothing until it is shown", async () => {
       const r = await rc("do", ...args, "--json");
       expect(r.ok, r.err).toBe(true);
     };
-    for (const w of ["axe.fleet", "axe.runs", "axe.tasks"]) await run("workspace.pane.open", `widget=${w}`);
+    for (const w of ["axe.fleet", "axe.runs", "axe.tasks", "axe.pulse"]) await run("workspace.pane.open", `widget=${w}`);
     const charts = page.locator('[data-widget-id="axe.fleet"]');
     await expect.poll(() => counts["/api/node/metrics"] ?? 0, { timeout: 15_000 }).toBeGreaterThan(0);
     await expect(charts).toBeVisible();
@@ -109,7 +109,7 @@ test("a background tab's widgets load nothing until it is shown", async () => {
     }
     const hidden = counts;
     console.log(`hidden ${SECS}s ${JSON.stringify(hidden)}`);
-    const widgetReads = ["/api/nodes", "/api/runtimes", "/api/node/metrics", "/api/tasks", "/api/runs", "/api/bot-runs"];
+    const widgetReads = ["/api/nodes", "/api/runtimes", "/api/node/metrics", "/api/tasks", "/api/runs", "/api/bot-runs", "/api/services", "/api/routines", "/api/stats/cost", "/api/stats/history", "/api/stats/attention"];
     expect.soft(Object.keys(hidden).filter((p) => widgetReads.includes(p))).toEqual([]);
 
     counts = {};

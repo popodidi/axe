@@ -468,7 +468,7 @@ export function findExistingControlPlanePane(workspace: WorkspaceStoreApi, serve
 }
 
 /** Bundled read-only overviews with no bindings: one per tab is enough. */
-export type OverviewWidgetId = "axe.tasks" | "axe.cost" | "axe.runs" | "axe.attention" | "axe.services" | "axe.fleet" | "axe.goals";
+export type OverviewWidgetId = "axe.tasks" | "axe.cost" | "axe.runs" | "axe.attention" | "axe.services" | "axe.fleet" | "axe.goals" | "axe.pulse";
 
 export type OpenOverviewOptions = {
   originPaneId?: string | null;
@@ -478,8 +478,8 @@ export type OpenOverviewOptions = {
 
 /**
  * Opens an overview pane (`axe.tasks`, `axe.cost`, `axe.runs`,
- * `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals`): focuses the one already
- * in the active tab, else splits beside the origin (or fills an empty tab);
+ * `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals`, `axe.pulse`):
+ * focuses the one already in the active tab, else splits beside the origin (or fills an empty tab);
  * a split placement or `newTab` always opens a new pane.
  */
 export function openOverview(

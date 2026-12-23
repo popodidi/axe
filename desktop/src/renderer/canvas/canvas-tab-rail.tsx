@@ -56,12 +56,14 @@ function defaultPaneTitle(pane: PaneInstance): string {
       return "Fleet";
     case "axe.goals":
       return "Goals";
+    case "axe.pulse":
+      return "Pulse";
     default:
       return pane.widgetId;
   }
 }
 
-const OVERVIEWS = new Set(["axe.tasks", "axe.cost", "axe.runs", "axe.attention", "axe.services", "axe.fleet", "axe.goals"]);
+const OVERVIEWS = new Set(["axe.tasks", "axe.cost", "axe.runs", "axe.attention", "axe.services", "axe.fleet", "axe.goals", "axe.pulse"]);
 
 export function deriveTabLabel(tab: WorkspaceTab, titles: Record<string, PaneTitle>): string {
   if (tab.title) return tab.title;
@@ -172,6 +174,15 @@ function TabKindIcon({ kind }: { kind: string | null }) {
         <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
           <circle cx="8" cy="8" r="5.5" />
           <circle cx="8" cy="8" r="2.5" />
+        </svg>
+      );
+    case "axe.pulse":
+      return (
+        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+          <circle cx="3.5" cy="4" r="1.5" />
+          <circle cx="3.5" cy="12" r="1.5" />
+          <circle cx="12.5" cy="8" r="1.75" />
+          <path d="M5 4c3 0 2.5 4 5.75 4M5 12c3 0 2.5-4 5.75-4" />
         </svg>
       );
     default:

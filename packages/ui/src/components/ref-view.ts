@@ -71,6 +71,9 @@ const TASK_TONE: Record<string, RefTone> = {
   pending: "muted",
 };
 
+/** The tone of a task's state, the one its dot has everywhere. */
+export const taskTone = (state: string): RefTone => TASK_TONE[state] ?? "muted";
+
 /** A few common schedules in words; any other cron stays as written. */
 export function schedule(cron: string): string {
   const c = cron.trim().split(/\s+/).join(" ");
@@ -128,7 +131,7 @@ export function refView(ref: string, r: ResolvedRef | undefined, now: number = D
         title: str(r.title) || ref,
         idText: `#${id}`,
         note: state === "escalated" || state === "blocked" ? state : "",
-        tone: TASK_TONE[state] ?? "muted",
+        tone: taskTone(state),
         meta: [ref, owner].filter(Boolean),
         description: state.replace(/_/g, " "),
         tags: labels,

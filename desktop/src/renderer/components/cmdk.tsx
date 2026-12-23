@@ -116,7 +116,8 @@ export type CmdkItemKind =
   | "attention"
   | "services"
   | "fleet"
-  | "goals";
+  | "goals"
+  | "pulse";
 
 /** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
  * a global resource (`task`, `doc`, `blob`), a store widget (`widget`,
@@ -482,6 +483,15 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
           <circle cx="8" cy="8" r="2.5" />
         </svg>
       );
+    case "pulse":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <circle cx="3.5" cy="4" r="1.5" />
+          <circle cx="3.5" cy="12" r="1.5" />
+          <circle cx="12.5" cy="8" r="1.75" />
+          <path d="M5 4c3 0 2.5 4 5.75 4M5 12c3 0 2.5-4 5.75-4" />
+        </svg>
+      );
   }
 }
 
@@ -489,7 +499,7 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
 export const CMDK_OVERVIEWS: readonly {
   id: string;
   overview: OverviewWidgetId;
-  kind: "board" | "cost" | "runs" | "attention" | "services" | "fleet" | "goals";
+  kind: "board" | "cost" | "runs" | "attention" | "services" | "fleet" | "goals" | "pulse";
   label: string;
   hint: string;
   words: string;
@@ -522,6 +532,14 @@ export const CMDK_OVERVIEWS: readonly {
     words: "fleet nodes node machines runtimes logins load metrics",
   },
   { id: "open-goals-view", overview: "axe.goals", kind: "goals", label: "Goals", hint: "Goals and routines", words: "goals goal routines routine okr" },
+  {
+    id: "open-pulse-view",
+    overview: "axe.pulse",
+    kind: "pulse",
+    label: "Pulse",
+    hint: "Live work across bots and nodes",
+    words: "pulse live overview graph health status dashboard",
+  },
 ];
 
 /** Whether every token of `raw` is a word of `words` or a prefix of one of at least 4 characters

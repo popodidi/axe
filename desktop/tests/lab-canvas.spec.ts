@@ -1123,3 +1123,44 @@ test("the Services, Fleet and Goals overviews draw no colored left edges and kee
     expect(found.rowRadius.every((r) => r > 0)).toBe(true);
   }
 });
+
+test("Pulse fits its pane at every width, moves while shown and draws nothing in a background tab", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { pulseFrames: number };
+    w.pulseFrames = 0;
+    const clear = CanvasRenderingContext2D.prototype.clearRect;
+    CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+      if (this.canvas.closest('[data-testid="pulse-graph"]')) w.pulseFrames++;
+      return clear.apply(this, args);
+    };
+  });
+  const frames = () => page.evaluate(() => (window as unknown as { pulseFrames: number }).pulseFrames);
+  await openCanvasLab(page);
+  await page.evaluate(() => {
+    const { workspace } = (window as unknown as { lab: LabHandle }).lab;
+    workspace.getState().openAutoSplitPane({ widgetId: "axe.pulse", bindings: {} });
+  });
+  const pulse = page.getByTestId(/^pulse-preset-/);
+  await expect(pulse).toContainText("runs live on");
+  await expect(page.getByTestId("pulse-node-vm")).toContainText("71%");
+
+  for (const width of [820, 1100, 1440, 1800]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect
+      .poll(() =>
+        pulse.evaluate((root) => {
+          const edge = root.getBoundingClientRect().right + 1;
+          return [...root.querySelectorAll("*")].filter((el) => el.getClientRects().length > 0 && el.getBoundingClientRect().right > edge).length;
+        }),
+      )
+      .toBe(0);
+  }
+
+  const before = await frames();
+  await expect.poll(async () => (await frames()) - before).toBeGreaterThan(5);
+  await page.evaluate(() => (window as unknown as { lab: { workspace: { getState(): { createTab(): void } } } }).lab.workspace.getState().createTab());
+  await expect(pulse).toBeHidden();
+  const hidden = await frames();
+  await page.waitForTimeout(500);
+  expect(await frames()).toBe(hidden);
+});

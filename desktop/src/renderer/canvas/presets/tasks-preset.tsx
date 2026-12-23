@@ -8,13 +8,13 @@
  * opened before; ⌘-click (Ctrl-click) opens it in a new canvas tab. No
  * actions and no CLI hints: chat stays the mutation surface.
  */
-import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, formatTaskStateLabel, relTime, Search, Select, Skeleton, StatusIcon, type Option } from "@axe-os/ui";
 import type { TaskSummary } from "@axe-os/api-types";
 import type { TasksListSnapshot, TasksListSort } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
-import { useWorkspace, useWorkspaceStore } from "../../workspace-store";
-import { useLinkDispatch } from "../link-context";
+import { useWorkspaceStore } from "../../workspace-store";
+import { useTaskPane } from "./overview-parts";
 import styles from "./tasks-preset.module.css";
 
 export type TasksFilter = "active" | "escalated" | "done" | "all";
@@ -82,7 +82,6 @@ type TasksUiState = { linkedPaneId?: string; q?: string };
 
 export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const workspace = useWorkspaceStore();
-  const links = useLinkDispatch();
   const filter = filterOf(pane.config.filter);
   const sort = sortOf(pane.config.sort);
   const owner = str(pane.config.owner);
@@ -168,32 +167,7 @@ export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
   };
 
   // The `axe.task` pane this board opened, while it is still in the active tab, and the task it shows.
-  const linkedPaneId = useWorkspace((s) => {
-    const id = (s.panes[pane.paneId]?.uiState as TasksUiState | undefined)?.linkedPaneId;
-    return id && s.panes[id]?.widgetId === "axe.task" ? id : null;
-  });
-  const shownTaskId = useWorkspace((s) => {
-    const n = linkedPaneId ? Number(s.panes[linkedPaneId]?.bindings.taskId) : NaN;
-    return Number.isSafeInteger(n) && n > 0 ? n : null;
-  });
-
-  const openTask = useCallback(
-    (task: TaskSummary, e: MouseEvent) => {
-      const newTab = e.metaKey || e.ctrlKey;
-      const ws = workspace.getState();
-      if (!newTab && linkedPaneId) {
-        ws.configurePane(linkedPaneId, { mode: "patch", bindings: { taskId: task.id } });
-        return;
-      }
-      if (!links) return;
-      void links.openLink(`task:${task.id}`, newTab ? { newTab: true } : { originPaneId: pane.paneId }).then((res) => {
-        if (!newTab && res.ok && res.action === "pane") {
-          host.setState<TasksUiState>({ ...(host.getState<TasksUiState>() ?? {}), linkedPaneId: res.paneId });
-        }
-      });
-    },
-    [workspace, links, linkedPaneId, pane.paneId, host],
-  );
+  const { openTask, shownTaskId } = useTaskPane(pane, host);
 
   const retry = () => host.hub.touch("tasks", { force: true });
   const clearFilters = () => {
@@ -276,7 +250,7 @@ export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
                   data-selected={shownTaskId === t.id || undefined}
                   aria-current={shownTaskId === t.id ? "true" : undefined}
                   data-testid={`tasks-row-${t.id}`}
-                  onClick={(e) => openTask(t, e)}
+                  onClick={(e) => openTask(t.id, e)}
                   title={`#${t.id} · ${formatTaskStateLabel(t.state)}`}
                 >
                   <span className={styles.icon} data-state={t.state} aria-hidden="true">

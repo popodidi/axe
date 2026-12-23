@@ -10,14 +10,12 @@
  * one opens the task its latest firing created beside the view (reusing that
  * pane; ⌘-click opens a new canvas tab). No actions and no CLI hints.
  */
-import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Goal, RoutineSummary } from "@axe-os/api-types";
 import { Alert, Button, relTime, Skeleton } from "@axe-os/ui";
 import type { GoalsListSnapshot, RoutinesListSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
-import { useWorkspace, useWorkspaceStore } from "../../workspace-store";
-import { useLinkDispatch } from "../link-context";
-import { Chevron, Pills, Stat, useConfigure, useNow, type Tone } from "./overview-parts";
+import { Chevron, Pills, Stat, useConfigure, useNow, useTaskPane, type Tone } from "./overview-parts";
 import styles from "./overview-preset.module.css";
 
 export type GoalsTab = "goals" | "routines";
@@ -136,32 +134,7 @@ export function GoalsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
   };
 
   // The `axe.task` pane this view opened (a routine's latest task), while it is still in the active tab.
-  const workspace = useWorkspaceStore();
-  const links = useLinkDispatch();
-  const linkedPaneId = useWorkspace((s) => {
-    const id = (s.panes[pane.paneId]?.uiState as GoalsUiState | undefined)?.linkedPaneId;
-    return id && s.panes[id]?.widgetId === "axe.task" ? id : null;
-  });
-  const shownTaskId = useWorkspace((s) => {
-    const n = linkedPaneId ? Number(s.panes[linkedPaneId]?.bindings.taskId) : NaN;
-    return Number.isSafeInteger(n) && n > 0 ? n : null;
-  });
-  const openTask = useCallback(
-    (taskId: number, e: MouseEvent) => {
-      const newTab = e.metaKey || e.ctrlKey;
-      if (!newTab && linkedPaneId) {
-        workspace.getState().configurePane(linkedPaneId, { mode: "patch", bindings: { taskId } });
-        return;
-      }
-      if (!links) return;
-      void links.openLink(`task:${taskId}`, newTab ? { newTab: true } : { originPaneId: pane.paneId }).then((res) => {
-        if (!newTab && res.ok && res.action === "pane") {
-          host.setState<GoalsUiState>({ ...(host.getState<GoalsUiState>() ?? {}), linkedPaneId: res.paneId });
-        }
-      });
-    },
-    [workspace, links, linkedPaneId, pane.paneId, host],
-  );
+  const { openTask, shownTaskId } = useTaskPane(pane, host);
 
   const loading = !snap || snap.status === "idle" || (snap.status === "loading" && !count);
   const nextIn = rCounts?.next ? relTime(rCounts.next, now) : rCounts ? "–" : undefined;

@@ -69,6 +69,19 @@ describe("⌘K overview entries (axe.tasks, axe.cost, axe.runs, axe.attention)",
     );
   });
 
+  it("opens Pulse from ⌘K, once per tab", async () => {
+    expect(matchesOverviewQuery("live", CMDK_OVERVIEWS.find((v) => v.overview === "axe.pulse")!.words)).toBe(true);
+    const workspace = createWorkspaceStore();
+    render(<App api={new MockApi()} workspace={workspace} hud={createHud()} recorder={new FakeMic()} />);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const widgets = () => Object.values(workspace.getState().panes).map((p) => p.widgetId);
+    await pickFromCmdk("pulse", /^Pulse/);
+    await eventually(() => expect(widgets()).toEqual(["axe.pulse"]));
+    expect(await screen.findByTestId(/^pulse-preset-/)).toBeTruthy();
+    await pickFromCmdk("pulse", /^Pulse/);
+    expect(widgets()).toEqual(["axe.pulse"]);
+  });
+
   it("opens Runs and Attention panes from ⌘K", async () => {
     const api = new MockApi();
     const workspace = createWorkspaceStore();

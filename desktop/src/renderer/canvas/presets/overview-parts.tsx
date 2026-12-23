@@ -4,9 +4,10 @@
  * ticking clock and pane config patching. Styles live in
  * `overview-preset.module.css` with the other overviews.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
-import { useWorkspaceStore } from "../../workspace-store";
+import { useWorkspace, useWorkspaceStore } from "../../workspace-store";
+import { useLinkDispatch } from "../link-context";
 import styles from "./overview-preset.module.css";
 
 /** A dot's or text's tone: `ok` running, `warn` waiting or degraded, `failed`, `idle` stopped or done. */
@@ -33,6 +34,43 @@ export function useConfigure(pane: PaneInstance, host: CanvasBoxHost) {
     },
     [host, workspace, pane.paneId],
   );
+}
+
+type LinkedUiState = { linkedPaneId?: string };
+
+/**
+ * Opens tasks beside an overview: in the `axe.task` pane it opened before,
+ * while that is still in the active tab, else in a new sibling; ⌘-click opens
+ * a new canvas tab. `shownTaskId` is the task that pane shows.
+ */
+export function useTaskPane(pane: PaneInstance, host: CanvasBoxHost) {
+  const workspace = useWorkspaceStore();
+  const links = useLinkDispatch();
+  const linkedPaneId = useWorkspace((s) => {
+    const id = (s.panes[pane.paneId]?.uiState as LinkedUiState | undefined)?.linkedPaneId;
+    return id && s.panes[id]?.widgetId === "axe.task" ? id : null;
+  });
+  const shownTaskId = useWorkspace((s) => {
+    const n = linkedPaneId ? Number(s.panes[linkedPaneId]?.bindings.taskId) : NaN;
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  });
+  const openTask = useCallback(
+    (taskId: number, e: Pick<ReactMouseEvent, "metaKey" | "ctrlKey">) => {
+      const newTab = e.metaKey || e.ctrlKey;
+      if (!newTab && linkedPaneId) {
+        workspace.getState().configurePane(linkedPaneId, { mode: "patch", bindings: { taskId } });
+        return;
+      }
+      if (!links) return;
+      void links.openLink(`task:${taskId}`, newTab ? { newTab: true } : { originPaneId: pane.paneId }).then((res) => {
+        if (!newTab && res.ok && res.action === "pane") {
+          host.setState<LinkedUiState>({ ...(host.getState<LinkedUiState>() ?? {}), linkedPaneId: res.paneId });
+        }
+      });
+    },
+    [workspace, links, linkedPaneId, pane.paneId, host],
+  );
+  return { openTask, shownTaskId };
 }
 
 /** One summary number with its label; zero reads quiet, `failed` reads in the escalated tone. */

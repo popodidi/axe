@@ -450,6 +450,41 @@
   }
 }
 
+/* The Pulse overview (canvas/presets/pulse-preset.tsx). The agent label
+   widths match its graph's layout (pulse-model.ts `zones`). */
+:root {
+  --pulse-page-width: 1100px;
+  --pulse-headline-size: 30px;
+  --pulse-kpi-size: 22px;
+  --pulse-tracking: -0.02em;
+  --pulse-ring-duration: 2400ms;
+  --pulse-ring: inset 0 0 0 1.5px;
+  --pulse-wait-dot: 7px;
+  --pulse-picker-width: 180px;
+  --pulse-flow-height: 120px;
+  --pulse-row-pad: 5px;
+  --pulse-agent-label: 152px;
+  --pulse-agent-label-narrow: 112px;
+  --pulse-tip-width: 320px;
+  --pulse-ops-width: 300px;
+  --pulse-kpi-width: 150px;
+  --pulse-meter-label: 52px;
+  --pulse-meter-value: 44px;
+  --pulse-meter-gap: 9px;
+  --pulse-spark-height: 40px;
+  --pulse-stack-height: 148px;
+  --pulse-heat-day: 44px;
+  --pulse-heat-total: 84px;
+  --pulse-heat-total-narrow: 56px;
+  --pulse-heat-gap: 3px;
+  --pulse-heat-cell: 15px;
+  --pulse-row-height: 34px;
+  --pulse-who-width: 66px;
+  --pulse-owner-width: 76px;
+  --pulse-when-width: 92px;
+  --pulse-age-width: 34px;
+}
+
 /* Voice input (components/voice.tsx): the live meter and the menu. */
 :root {
   --voice-meter-height: 16px;

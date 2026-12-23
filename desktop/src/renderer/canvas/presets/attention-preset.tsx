@@ -15,8 +15,9 @@ import { Alert, Button, relTime, Skeleton, StatusIcon } from "@axe-os/ui";
 import type { Ask, TaskSummary } from "@axe-os/api-types";
 import type { AsksListSnapshot, TasksListSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
-import { useWorkspace, useWorkspaceStore } from "../../workspace-store";
+import { useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
+import { useTaskPane } from "./overview-parts";
 import styles from "./overview-preset.module.css";
 
 export type AttentionRange = "24h" | "7d" | "30d";
@@ -102,8 +103,6 @@ function useNow(intervalMs = 60_000): number {
   return now;
 }
 
-type AttentionUiState = { linkedPaneId?: string };
-
 export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const workspace = useWorkspaceStore();
   const links = useLinkDispatch();
@@ -146,31 +145,7 @@ export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: Canv
     [host, workspace, pane.paneId],
   );
 
-  const linkedPaneId = useWorkspace((s) => {
-    const id = (s.panes[pane.paneId]?.uiState as AttentionUiState | undefined)?.linkedPaneId;
-    return id && s.panes[id]?.widgetId === "axe.task" ? id : null;
-  });
-  const shownTaskId = useWorkspace((s) => {
-    const n = linkedPaneId ? Number(s.panes[linkedPaneId]?.bindings.taskId) : NaN;
-    return Number.isSafeInteger(n) && n > 0 ? n : null;
-  });
-
-  const openTask = useCallback(
-    (taskId: number, e: MouseEvent) => {
-      const newTab = e.metaKey || e.ctrlKey;
-      if (!newTab && linkedPaneId) {
-        workspace.getState().configurePane(linkedPaneId, { mode: "patch", bindings: { taskId } });
-        return;
-      }
-      if (!links) return;
-      void links.openLink(`task:${taskId}`, newTab ? { newTab: true } : { originPaneId: pane.paneId }).then((res) => {
-        if (!newTab && res.ok && res.action === "pane") {
-          host.setState<AttentionUiState>({ ...(host.getState<AttentionUiState>() ?? {}), linkedPaneId: res.paneId });
-        }
-      });
-    },
-    [workspace, links, linkedPaneId, pane.paneId, host],
-  );
+  const { openTask, shownTaskId } = useTaskPane(pane, host);
 
   const openCard = (card: Ask, e: MouseEvent) => {
     if (card.task !== null) return openTask(card.task, e);

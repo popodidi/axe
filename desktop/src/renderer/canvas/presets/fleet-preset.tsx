@@ -84,7 +84,7 @@ export function nodeLoad(s: NodeSample) {
   return out;
 }
 
-const pctText = (n: number | null) => (n === null ? "–" : `${n.toFixed(n < 10 ? 1 : 0)}%`);
+export const pctText = (n: number | null) => (n === null ? "–" : `${n.toFixed(n < 10 ? 1 : 0)}%`);
 
 export function FleetPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const [nodes, setNodes] = useState<NodesListSnapshot | null>(null);

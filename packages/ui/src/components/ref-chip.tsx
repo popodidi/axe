@@ -22,7 +22,7 @@ import { useContext, useState, type ReactNode } from "react";
 import { cx } from "./cx";
 import { LayerHost } from "./dialog";
 import styles from "./ref-chip.module.css";
-import type { RefView } from "./ref-view";
+import { taskTone, type RefView } from "./ref-view";
 
 /** 16px stroke glyphs per kind. */
 const GLYPHS: Record<string, ReactNode> = {
@@ -112,6 +112,11 @@ export function RefGlyph({ view, className }: { view: RefView; className?: strin
       {g}
     </svg>
   );
+}
+
+/** A task's state dot, as its chip shows it (decorative). */
+export function TaskDot({ state, className }: { state: string; className?: string }) {
+  return <span className={cx(styles.dot, className)} data-tone={taskTone(state)} aria-hidden="true" />;
 }
 
 /** What a chip or card says to a screen reader: `task:42 Ship refs, escalated`. */

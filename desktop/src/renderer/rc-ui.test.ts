@@ -125,6 +125,20 @@ describe("applyRc", () => {
     expect((await open("axe.goals", { tab: "okrs" })).ok).toBe(false);
   });
 
+  it("workspace.pane.open accepts axe.pulse with its config, and the pane comes back after a restart", async () => {
+    const store = createHud({ form: "side" });
+    const ws = createWorkspaceStore();
+    const api = { updateProfile: vi.fn(async () => ({ ok: true as const, value: {} as never })) };
+    const open = (config: Record<string, unknown>) =>
+      applyRc({ op: "act", name: "workspace.pane.open", args: { widget: "axe.pulse", config } }, store, api, "p1", undefined, ws);
+    expect((await open({ bot: "cos", lens: "runs" })).ok).toBe(true);
+    expect((await open({ lens: "nobody" })).ok).toBe(false);
+    expect((await open({ range: "7d" })).ok).toBe(false);
+    const restored = createWorkspaceStore();
+    restored.getState().hydrate(JSON.parse(JSON.stringify(ws.getState().serialize())));
+    expect(Object.values(restored.getState().panes).map((p) => [p.widgetId, p.config])).toEqual([["axe.pulse", { bot: "cos", lens: "runs" }]]);
+  });
+
   it("saves the side and width with the active profile", async () => {
     const { store, api, saved } = setup();
     const r = await applyRc({ op: "apply", patch: { "companion.side": "left", "companion.width": 500 } }, store, api, "p1");

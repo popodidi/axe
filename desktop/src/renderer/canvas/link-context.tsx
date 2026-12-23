@@ -23,7 +23,7 @@ import { useWorkspaceStore } from "../workspace-store";
 export type LinkDispatcher = {
   openLink(target: string, opts?: AppLinkOptions): Promise<DispatchOutcome>;
   openControlPlane(opts?: OpenControlPlaneOptions): Promise<DispatchOutcome>;
-  /** Focuses or opens a bundled overview pane (`axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals`). */
+  /** Focuses or opens a bundled overview pane (`axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals`, `axe.pulse`). */
   openOverview(widgetId: OverviewWidgetId, opts?: OpenOverviewOptions): DispatchOutcome;
   originPaneId: string | null;
 };

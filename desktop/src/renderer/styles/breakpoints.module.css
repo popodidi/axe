@@ -13,3 +13,8 @@
 @value titleBarNarrow: (max-width: 680px);
 /* The doc pane shows left Contents + right Info/Comments rails at or above this width. */
 @value docPaneWide: (min-width: 780px);
+/* The Pulse overview: charts stack, its graph's labels tighten, then its lists drop columns. */
+@value pulseMedium: (max-width: 760px);
+@value pulseNarrow: (max-width: 640px);
+@value pulseSlim: (max-width: 620px);
+@value pulseTiny: (max-width: 480px);

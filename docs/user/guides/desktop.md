@@ -324,7 +324,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   binary split-tree of bundled `canvas.widget.v1` presets (`axe.doc`,
   `axe.blob`, `axe.task`, `axe.chat`, `axe.browser`, and the overviews
   `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`,
-  `axe.fleet` and `axe.goals`) backed by the shared Main-hosted data hub
+  `axe.fleet`, `axe.goals` and `axe.pulse`) backed by the shared Main-hosted data hub
   (`@axe-os/data-hub`):
   - **Out of sight, no traffic:** a pane in a background tab (or behind a
     zoomed one), and every view of a hidden or minimized window, loads nothing
@@ -392,7 +392,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     page as it does to a text field.
   - **Read-only overviews** (`desktop/src/renderer/canvas/presets/`), opened
     from **⌘K** (**Tasks**, **Cost & Usage**, **Runs**, **Attention**,
-    **Services**, **Fleet**, **Goals**) or
+    **Services**, **Fleet**, **Goals**, **Pulse**) or
     with `workspace.pane.open`,
     with no action buttons (chat stays where you change things):
     - `axe.tasks` is the task board: counts of in-progress, escalated,
@@ -459,12 +459,24 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       the task its latest firing created beside the view (reusing that pane;
       **⌘-click** opens a new canvas tab). The view never carries a
       routine's task spec or pre-check command.
+    - `axe.pulse` is the whole instance on one page. **Live work** draws a
+      moving dot for every live run between its bot and its node, with one
+      dot per task around them in the same state colors as in chat: queued
+      and blocked work beside its bot, escalated work and what was done in
+      the last three hours beside its node. Hover a dot for its name and what
+      it waits on; click it, or a row in the task list, to open the task
+      beside the view (reusing that pane; **⌘-click** opens a new canvas
+      tab). Below are the nodes and runtimes with their load and quota, 14
+      days of spend, completed tasks and your attention (or runs started) by
+      hour, then tasks, services and routines. The bot menu narrows the page
+      to one bot. The dots hold still under reduced motion.
     - Filters, range and breakdown are pane config, so they persist with the
       workspace and an RC `workspace.pane.open` can set them
       (`config: {"filter": "escalated"}`, `config: {"range": "30d"}`,
       `config: {"filter": "failed", "source": "task"}`,
       `config: {"since": "30d"}`, `config: {"filter": "failing", "node": "vm"}`,
-      `config: {"tab": "routines", "filter": "all"}`).
+      `config: {"tab": "routines", "filter": "all"}`,
+      `config: {"bot": "cos", "lens": "runs"}`).
   - **Pane interactions & persistence:** drag split gutters to resize (double-click
     for 50/50), drag pane headers to swap, **⌘D** / **⌘⇧D** (or the pane header
     split buttons) to open global **⌘K** search and place the chosen resource to
@@ -586,7 +598,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   `axe.chat` panes stay independent), and blocking app dialogs stay above it.
   - Type any text to search bots, threads, chats, tasks, docs, blobs, store
     widgets, **Control Plane**, and the **Tasks**, **Cost & Usage**,
-    **Runs**, **Attention**, **Services**, **Fleet** and **Goals** overviews
+    **Runs**, **Attention**, **Services**, **Fleet**, **Goals** and **Pulse** overviews
     (typing `tasks`, `board`, `cost`, `usage`, `runs`, `activity`,
     `attention`, `escalations`, `asks`, `services`, `cron`, `fleet`, `nodes`,
     `runtimes`, `goals` or `routines` offers them; choosing one focuses the one already open in the tab, else opens it
@@ -1024,7 +1036,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.tab.select` (action) | `tabId` | switches to an existing canvas workspace tab (`view`) |
 | `workspace.tab.rename` (action) | `tabId`, `title` (string or `null`) | renames a tab or resets to its auto-derived title (`view`) |
 | `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |
-| `workspace.pane.open` (action) | `widget`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including the overviews `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet` and `axe.goals`, which take no bindings) or store-hosted `canvas.widget.v1` generated widget in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
+| `workspace.pane.open` (action) | `widget`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including the overviews `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals` and `axe.pulse`, which take no bindings) or store-hosted `canvas.widget.v1` generated widget in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
 | `workspace.pane.split` (action) | `position`, `widget`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in the active tab in a chosen direction (`view`) |
 | `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
 | `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |

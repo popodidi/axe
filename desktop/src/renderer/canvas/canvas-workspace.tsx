@@ -95,6 +95,7 @@ const KIND_LABEL: Record<string, string> = {
   "axe.services": "Services",
   "axe.fleet": "Fleet",
   "axe.goals": "Goals",
+  "axe.pulse": "Pulse",
 };
 
 function defaultTitle(pane: PaneInstance): string {
@@ -128,6 +129,8 @@ function defaultTitle(pane: PaneInstance): string {
       return "Nodes and runtimes";
     case "axe.goals":
       return "Goals";
+    case "axe.pulse":
+      return "All bots";
     default:
       return pane.widgetId;
   }

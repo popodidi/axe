@@ -1,7 +1,7 @@
 /**
  * Bundled Axe widget presets (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`,
  * `axe.browser`, and the read-only overviews `axe.tasks`, `axe.cost`, `axe.runs`,
- * `axe.attention`, `axe.services`, `axe.fleet` and `axe.goals`) registered under the unified `canvas.widget.v1` contract,
+ * `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals` and `axe.pulse`) registered under the unified `canvas.widget.v1` contract,
  * plus the `ops-pulse` generated-widget contract fixture proving shared
  * schema validation without shipping generated execution before Phase 3.
  */
@@ -325,6 +325,40 @@ export const AXE_GOALS_MANIFEST: WidgetManifest = {
   defaults: { tab: "goals", filter: "open" },
 };
 
+/** Pulse (read-only): the live work across bots and nodes, with the instance's health, stats, tasks and automation. */
+export const AXE_PULSE_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
+  id: "axe.pulse",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Pulse",
+  entry: { kind: "bundled", preset: "axe.pulse" },
+  sizing: { minWidth: 320, minHeight: 240, preferredRatio: 0.5 },
+  requestedCapabilities: [
+    { view: "tasks.list", access: "read" },
+    { view: "task.detail", access: "read" },
+    { view: "bots.list", access: "read" },
+    { view: "nodes.list", access: "read" },
+    { view: "node.metrics", access: "read" },
+    { view: "runtimes.list", access: "read" },
+    { view: "stats.cost", access: "read" },
+    { view: "stats.history", access: "read" },
+    { view: "stats.attention", access: "read" },
+    { view: "services.list", access: "read" },
+    { view: "routines.list", access: "read" },
+  ],
+  bindingsSchema: { type: "object", additionalProperties: false, properties: {} },
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      bot: { type: "string", maxLength: 128 },
+      lens: { type: "string", enum: ["you", "runs"] },
+    },
+  },
+  defaults: { lens: "you" },
+};
+
 export const BUNDLED_PRESETS: readonly WidgetManifest[] = [
   AXE_DOC_MANIFEST,
   AXE_BLOB_MANIFEST,
@@ -338,6 +372,7 @@ export const BUNDLED_PRESETS: readonly WidgetManifest[] = [
   AXE_SERVICES_MANIFEST,
   AXE_FLEET_MANIFEST,
   AXE_GOALS_MANIFEST,
+  AXE_PULSE_MANIFEST,
 ];
 
 /**
