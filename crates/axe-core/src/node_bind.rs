@@ -1076,7 +1076,13 @@ pub fn registered(tx: &Transaction, id: &str) -> Result<()> {
         params![id, crate::db::now()],
     )?;
     if placed(tx)? == [id] {
-        place_unplaced(tx, &of_dispatcher(id))?;
+        let node = of_dispatcher(id);
+        place_unplaced(tx, &node)?;
+        // Their services were stamped with the same placeholder (v62).
+        tx.execute(
+            "UPDATE services SET node=?2 WHERE node=?1",
+            params![DEFAULT, node],
+        )?;
     }
     Ok(())
 }
@@ -1104,11 +1110,6 @@ fn place_unplaced(tx: &Transaction, node: &str) -> Result<Vec<String>> {
     let names = unplaced(tx)?;
     tx.execute(
         "UPDATE bots SET node=?2 WHERE node=?1",
-        params![DEFAULT, node],
-    )?;
-    // Their services were stamped with the same placeholder (v62).
-    tx.execute(
-        "UPDATE services SET node=?2 WHERE node=?1",
         params![DEFAULT, node],
     )?;
     for n in &names {
