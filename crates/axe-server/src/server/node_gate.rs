@@ -144,8 +144,9 @@ pub(super) fn unknown(st: &State, req: &Request) -> Option<Response> {
 
 /// The minimum `GET /api/version` answers an outdated node with: its paused
 /// process asks there whether it may go on. It is known by its key's node,
-/// else by its level (a CLI of that level does not read the minimum, and Axe
-/// Desktop's chat is of a lower one).
+/// else by its level and `axe`'s HTTP client: a CLI of that level does not
+/// read the minimum, but Axe Desktop, whose chat is of a level old nodes
+/// have too, refuses a server whose minimum is above its own.
 pub(super) fn version_min(st: &State, req: &Request) -> Option<u32> {
     let level = u64::from(level(req));
     if level == 0 || level >= min_level(st).into() {
@@ -157,6 +158,10 @@ pub(super) fn version_min(st: &State, req: &Request) -> Option<u32> {
             outdated(st, &id).is_some()
         }
         None => {
+            let agent = req.headers.get("user-agent");
+            if !agent.is_some_and(|a| a.starts_with("ureq/")) {
+                return None;
+            }
             let said = st.node.lock().unwrap_or_else(|e| e.into_inner());
             said.values()
                 .any(|n| !n["outdated"].is_null() && n["protocol"].as_u64() == Some(level))

@@ -9,6 +9,7 @@
 import { useEffect, useState } from "react";
 import type { ConnStatus } from "../../shared/ipc";
 import { useAxe } from "../api";
+import { watchConnection } from "../use-connection";
 import styles from "./activation-banner.module.css";
 
 export function NotifyOffer({ profile }: { profile: string | null }) {
@@ -21,15 +22,7 @@ export function NotifyOffer({ profile }: { profile: string | null }) {
   const setOffer = (v: boolean) => setAnswer({ key, offer: v });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    void api.getState().then((s) => live && setStatus(s.status));
-    const off = api.onState((s) => setStatus(s.status));
-    return () => {
-      live = false;
-      off();
-    };
-  }, [api]);
+  useEffect(() => watchConnection(api, (s) => setStatus(s.status)), [api]);
   useEffect(() => {
     let live = true;
     const k = `${profile}|${status}`;

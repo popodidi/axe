@@ -413,6 +413,46 @@ fn role_scoped_links_and_revocable_sessions() {
     );
 }
 
+/// A GET records its token's last use, also when the use falls due only
+/// inside the handler: a session is looked up by the gate and again by the
+/// handler, which runs on a read-only connection. A trigger ages the gate's
+/// record by `TOUCH_SECS`, as if that time passed between the two.
+#[test]
+fn a_read_records_its_tokens_last_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let (s, link) = call(&srv, "POST", "/api/login-links", TOKEN, Some(json!({})));
+    assert_eq!(s, 201, "{link}");
+    let cookie = sign_in(&srv, link["path"].as_str().unwrap());
+    let (_, session) = cookie.split_once('=').unwrap();
+    let c = rusqlite::Connection::open(&srv.db).unwrap();
+    c.busy_timeout(Duration::from_secs(10)).unwrap();
+    c.execute_batch(&format!(
+        "CREATE TRIGGER aged AFTER UPDATE OF last_used_at ON tokens WHEN OLD.last_used_at=1
+         BEGIN UPDATE tokens SET last_used_at=NEW.last_used_at-{} WHERE id=NEW.id; END;",
+        axe::iam::TOUCH_SECS
+    ))
+    .unwrap();
+    let last_use = |secret: &str| {
+        let now = axe::remote::epoch();
+        let t = axe::iam::resolve(&c, secret, now).unwrap().unwrap();
+        (t.id, t.last_used_at)
+    };
+    let (id, _) = last_use(session);
+    c.execute("UPDATE tokens SET last_used_at=1 WHERE id=?1", [id])
+        .unwrap();
+    let before = axe::remote::epoch();
+    let r = ureq::get(&format!("{}/api/tasks", srv.url))
+        .set("Cookie", &cookie)
+        .call()
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let used = last_use(session).1;
+    let log = srv.wait_stop();
+    assert!(used.is_some_and(|at| at >= before), "{used:?} < {before}");
+    assert!(!log.contains("last use:"), "{log}");
+}
+
 /// §5 test 8 of store doc harvis/docs/decisions/axe-principal-isolation.md
 /// (step 9, task 3322): the legacy instance token and an open server are
 /// refused. A server given a token file (`AXE_TOKEN_FILE`, as the old

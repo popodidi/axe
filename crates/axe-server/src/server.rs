@@ -2247,8 +2247,8 @@ fn reading<T>(f: impl FnOnce() -> T) -> T {
 }
 
 /// Runs `f` with [`State::conn`] on the writer, also inside [`reading`]:
-/// for what the server itself records about a request it refuses, never
-/// for a GET's handler. The caller holds no connection.
+/// for what the server itself records about a request (a refusal, a token's
+/// last use), never for a GET's handler. The caller holds no connection.
 fn writing<T>(f: impl FnOnce() -> T) -> T {
     conn_scope(false, f)
 }

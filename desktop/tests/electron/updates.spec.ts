@@ -22,6 +22,7 @@ import { createServer, type Server } from "node:http";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { NODE_PROTOCOL } from "../../src/shared/protocol";
 import { FakeGithub } from "../../src/test/fake-github";
 
 let server: Server;
@@ -235,11 +236,11 @@ test("outside the server's range: Update Axe, or Update the server", async () =>
 
 test("Axe Edge on a stable server: another protocol says use Axe; its own protocol connects", async () => {
   gh = new FakeGithub(base, `${base}/popodidi/axe/releases/download`);
-  version = release("0.16.2", { min: "0.15.0", max: "0.17.0" }, 2);
+  version = release("0.16.2", { min: "0.15.0", max: "0.17.0" }, NODE_PROTOCOL - 1);
   let { app, page } = await launch({ AXE_SERVER: axeUrl, AXE_DESKTOP_EDGE: "1" });
   const alert = page.locator('[data-state="use_stable"]');
   await expect(alert.getByText(`Use Axe (stable) for ${host()}`)).toBeVisible({ timeout: 30_000 });
-  await expect(alert.getByText(`${host()} runs stable 0.16.2 (protocol 2); Axe Edge speaks protocol 3. Open this server in Axe, or upgrade ${host()} to edge.`)).toBeVisible();
+  await expect(alert.getByText(`${host()} runs stable 0.16.2 (protocol ${NODE_PROTOCOL - 1}); Axe Edge speaks protocol ${NODE_PROTOCOL}. Open this server in Axe, or upgrade ${host()} to edge.`)).toBeVisible();
   await expect(alert.getByRole("button", { name: "Download Axe ↗" })).toBeVisible();
   if (shots) await page.screenshot({ path: join(shots, "edge-use-stable.png") });
   await alert.getByRole("button", { name: "Open in Axe" }).click();
@@ -247,7 +248,7 @@ test("Axe Edge on a stable server: another protocol says use Axe; its own protoc
   await app.close();
 
   // The same protocol (and an Edge build past the server's range): it connects.
-  version = release("0.16.2", { min: "0.15.0", max: "0.1.0" }, 3);
+  version = release("0.16.2", { min: "0.15.0", max: "0.1.0" }, NODE_PROTOCOL);
   ({ app, page } = await launch({ AXE_SERVER: axeUrl, AXE_DESKTOP_EDGE: "1" }));
   // Past the handshake (the server's version known), the socket is tried: no refusal.
   const conn = () => page.evaluate(() => (window as unknown as { axe: { getState(): Promise<{ status: string; serverVersion: string }> } }).axe.getState());

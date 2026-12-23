@@ -1273,6 +1273,20 @@ fn version_min(srv: &Server, level: u32) -> i64 {
     v["min_protocol"].as_i64().unwrap()
 }
 
+/// The same as Axe Desktop reads it: the owner's key and a level that old
+/// nodes spoke too, but not `axe`'s HTTP client.
+fn desktop_version_min(srv: &Server, level: u32) -> i64 {
+    let v: Value = ureq::get(&format!("{}/api/version", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .set("User-Agent", "Mozilla/5.0 Chrome/140.0.0.0 Electron/38.0.0")
+        .set(axe::version::PROTOCOL_HEADER, &level.to_string())
+        .call()
+        .unwrap()
+        .into_json()
+        .unwrap();
+    v["min_protocol"].as_i64().unwrap()
+}
+
 fn upgrade_required(r: Result<Value, (u16, String)>) {
     match r {
         Err((426, text)) => {
@@ -1388,6 +1402,21 @@ fn a_node_that_polls_is_paused_until_it_is_upgraded() {
     let offer = n.gets("dispatch_task", 15).expect("resumes once upgraded");
     assert!(offer["fence_token"].as_i64().is_some(), "{offer}");
     assert_eq!(version_min(&srv, old), 0);
+}
+
+/// Axe Desktop speaks level 2 to its server, as the nodes of v0.12 to v0.15
+/// do: such a node waiting for its upgrade is told the nodes' minimum, and
+/// Desktop is not (it would refuse the server as too new for it).
+#[test]
+fn an_outdated_node_does_not_lock_out_desktop_of_the_same_level() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let body = json!({"id":"n1","generation":"","protocol":2});
+    let reg = post(&srv, "/api/dispatcher/register", body).unwrap();
+    let min = i64::from(axe::version::MIN_NODE_PROTOCOL);
+    assert_eq!(reg["server"]["min_protocol"], min, "{reg}");
+    assert_eq!(version_min(&srv, 2), min);
+    assert_eq!(desktop_version_min(&srv, 2), 0);
 }
 
 /// Work with a second allowed node goes there while the first is paused:
