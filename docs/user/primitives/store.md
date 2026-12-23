@@ -43,9 +43,8 @@ The store is what the server keeps besides work items. It has two parts:
 Over HTTP each doc command and blob metadata command is one operation
 (`doc.<verb>`, `blob.<verb>`, listed in the [API
 reference](../reference/api.md#service-operations)): `axe doc rm` is `DELETE
-/api/docs/{path}` (the older `POST /api/docs/rm` still works), and
-`axe doc comment rm` is `DELETE /api/docs/comments/{id}` (alongside
-`POST /api/docs/comments/{id}/rm`). Binary blob upload (`POST /api/blobs`)
+/api/docs/{path}`, and
+`axe doc comment rm` is `DELETE /api/docs/comments/{id}`. Binary blob upload (`POST /api/blobs`)
 and download (`GET /api/blobs/{sha}`) stay streamed over HTTP.
 
 ## Example

@@ -805,7 +805,6 @@ fn the_cli_and_api_drive_the_verbs_and_a_card_adds_no_line() {
     for (path, origin) in [
         ("/api/bots/cos/board/items/1/done", Some("http://evil.test")),
         ("/api/bots/cos/board/items/1/done", None),
-        ("/api/bots/cos/board/items/1/drop", Some(own.as_str())),
         ("/api/bots/cos/board/items", Some(own.as_str())),
     ] {
         assert_eq!(

@@ -29,14 +29,7 @@ pub struct Set {
 }
 
 fn service_work(req: &Request) -> Work {
-    let bot = match req.param("bot") {
-        "" => None,
-        b => Some(b.to_string()),
-    };
-    Work::Service {
-        bot,
-        name: req.param("name").to_string(),
-    }
+    Work::Service(req.param("name").to_string())
 }
 
 pub static LIST: Op = Op {
@@ -68,10 +61,7 @@ pub static SHOW: Op = Op {
         method: "GET",
         path: "/api/services/{name}",
     },
-    legacy: &[Route {
-        method: "GET",
-        path: "/api/bots/{bot}/services/{name}",
-    }],
+    legacy: &[],
     cli: Some(["service", "show"]),
     perm: PERM,
     resource_of: None,
@@ -89,10 +79,7 @@ pub static SET: Op = Op {
         method: "PUT",
         path: "/api/services/{name}",
     },
-    legacy: &[Route {
-        method: "PUT",
-        path: "/api/bots/{bot}/services/{name}",
-    }],
+    legacy: &[],
     cli: Some(["service", "set"]),
     perm: PERM,
     resource_of: None,
@@ -110,10 +97,7 @@ pub static START: Op = Op {
         method: "POST",
         path: "/api/services/{name}/start",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/bots/{bot}/services/{name}/start",
-    }],
+    legacy: &[],
     cli: Some(["service", "start"]),
     perm: PERM,
     resource_of: None,
@@ -131,10 +115,7 @@ pub static STOP: Op = Op {
         method: "POST",
         path: "/api/services/{name}/stop",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/bots/{bot}/services/{name}/stop",
-    }],
+    legacy: &[],
     cli: Some(["service", "stop"]),
     perm: PERM,
     resource_of: None,
@@ -152,10 +133,7 @@ pub static RM: Op = Op {
         method: "DELETE",
         path: "/api/services/{name}",
     },
-    legacy: &[Route {
-        method: "DELETE",
-        path: "/api/bots/{bot}/services/{name}",
-    }],
+    legacy: &[],
     cli: Some(["service", "rm"]),
     perm: PERM,
     resource_of: None,
@@ -173,10 +151,7 @@ pub static LOG: Op = Op {
         method: "GET",
         path: "/api/services/{name}/logs",
     },
-    legacy: &[Route {
-        method: "GET",
-        path: "/api/bots/{bot}/services/{name}/logs",
-    }],
+    legacy: &[],
     cli: Some(["service", "log"]),
     perm: PERM,
     resource_of: None,
@@ -185,13 +160,6 @@ pub static LOG: Op = Op {
     security_check: None,
     handler: log,
 };
-
-fn bot_param<'a>(call: &'a Call) -> Option<&'a str> {
-    match call.req.param("bot") {
-        "" => None,
-        b => Some(b),
-    }
-}
 
 fn view(call: &Call, mut s: service::Service) -> service::Service {
     s.tunnel_url = match &s.tunnel_id {
@@ -202,19 +170,13 @@ fn view(call: &Call, mut s: service::Service) -> service::Service {
 }
 
 fn named(call: &Call) -> Result<service::Service, ServiceError> {
-    let name = call.req.param("name");
-    let conn = call.host.conn(true);
-    let s = match bot_param(call) {
-        Some(b) => service::get_owned(&conn, b, name)?,
-        None => service::get(&conn, name)?,
-    };
-    Ok(s)
+    Ok(service::get(&call.host.conn(true), call.req.param("name"))?)
 }
 
 fn list(call: &Call) -> Result<Reply, ServiceError> {
-    let owner = match bot_param(call) {
-        Some(b) => Some(format!("bot:{b}")),
-        None => call.req.query("owner").map(String::from),
+    let owner = match call.req.param("bot") {
+        "" => call.req.query("owner").map(String::from),
+        b => Some(format!("bot:{b}")),
     };
     let f = service::Filter {
         owner,
@@ -233,17 +195,11 @@ fn show(call: &Call) -> Result<Reply, ServiceError> {
 fn set(call: &Call) -> Result<Reply, ServiceError> {
     let b: Set = call.req.json()?;
     let actor = call.actor()?;
-    let bot = bot_param(call);
     let name = call.req.param("name");
     let tunnels = call.host.service_tunnels();
-    let caller_bot = match bot {
-        Some(b) => Some(format!("bot:{b}")),
-        None => call.caller.acts_as(&call.host.conn(true))?,
-    };
-    // A bot's legacy route declares the bot's own: never another's.
     let d = service::Declare {
-        owner: if bot.is_some() { None } else { b.owner },
-        caller_bot,
+        owner: b.owner,
+        caller_bot: call.caller.acts_as(&call.host.conn(true))?,
         label: b.label,
         unlabel: b.unlabel,
         node: b.node,

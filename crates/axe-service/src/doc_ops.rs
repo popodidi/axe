@@ -32,13 +32,9 @@ pub struct Attach {
     pub scope: String,
 }
 
-/// Request body of `doc.rm` (`DELETE /api/docs/{path}`, legacy `POST /api/docs/rm`).
+/// Request body of `doc.rm` (`DELETE /api/docs/{path}`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Rm {
-    /// Required on legacy `POST /api/docs/rm`; on `DELETE /api/docs/{path}`
-    /// the path segment wins.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
     /// Also detach it (and paths under it) from every scope.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub detach: bool,
@@ -66,7 +62,7 @@ pub struct CommentNote {
     pub note: Option<String>,
 }
 
-/// Request body of `doc.comment_rm` (`DELETE /api/docs/comments/{id}`, legacy `POST /api/docs/comments/{id}/rm`).
+/// Request body of `doc.comment_rm` (`DELETE /api/docs/comments/{id}`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CommentRm {
     /// Remove only this reply of the thread.
@@ -198,10 +194,7 @@ pub static RM: Op = Op {
         method: "DELETE",
         path: "/api/docs/{path}",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/docs/rm",
-    }],
+    legacy: &[],
     cli: Some(["doc", "rm"]),
     perm: PERM,
     resource_of: None,
@@ -267,10 +260,7 @@ pub static COMMENT_RM: Op = Op {
         method: "DELETE",
         path: "/api/docs/comments/{id}",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/docs/comments/{id}/rm",
-    }],
+    legacy: &[],
     cli: None,
     perm: PERM,
     resource_of: None,
@@ -366,13 +356,7 @@ fn attach_op(call: &Call, on: bool) -> Result<Reply, ServiceError> {
 
 fn rm(call: &Call) -> Result<Reply, ServiceError> {
     let b: Rm = call.req.json()?;
-    let path = match call.req.param("path") {
-        "" => b
-            .path
-            .as_deref()
-            .ok_or_else(|| ServiceError::bad_request("path is required"))?,
-        p => p,
-    };
+    let path = call.req.param("path");
     let detach = b.detach || call.req.flag("detach");
     let actor = call.actor()?.name;
     Reply::ok(call.host.docs().remove(path, detach, &actor)?)

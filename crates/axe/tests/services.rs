@@ -75,7 +75,7 @@ bot_args = []
     }
 
     fn service(&self) -> Value {
-        self.srv.get("/api/bots/b/services/s")
+        self.srv.get("/api/services/s")
     }
 
     fn state(&self) -> String {
@@ -630,7 +630,7 @@ fn a_node_restart_does_not_rerun_a_service_that_exited_unless_its_policy_is_alwa
             restart,
         ]);
     }
-    let state = |name: &str| r.srv.get(&format!("/api/bots/b/services/{name}"))["status"].clone();
+    let state = |name: &str| r.srv.get(&format!("/api/services/{name}"))["status"].clone();
     let settled = |name: &str| {
         if name == "always0" {
             "backoff"

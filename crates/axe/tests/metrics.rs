@@ -288,7 +288,7 @@ fn api_collections_and_node_calls_have_their_own_labels() {
     );
     assert_eq!(r(&["api", "bots", "b", "tg", "send"]), "/api/bots/:name/tg");
     assert_eq!(
-        r(&["api", "bots", "b", "services", "s", "logs"]),
+        r(&["api", "bots", "b", "services"]),
         "/api/bots/:name/services"
     );
     assert_eq!(

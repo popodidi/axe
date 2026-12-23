@@ -351,13 +351,9 @@ fn read_session_cookie_reads_but_never_writes() {
         .unwrap()
         .starts_with(&format!("/b/{sha}/page.html?exp=")));
     // A service's recent log, for the Services page (the server answers,
-    // here that the bot does not exist, instead of refusing the session).
+    // here that the service does not exist, instead of refusing the session).
     assert_ne!(
-        fetch_with(
-            &format!("{}/api/bots/nobot/services/s/logs", srv.url),
-            Some(&cookie)
-        )
-        .0,
+        fetch_with(&format!("{}/api/services/s/logs", srv.url), Some(&cookie)).0,
         401
     );
     // Other reads too (the portal), but not message content.

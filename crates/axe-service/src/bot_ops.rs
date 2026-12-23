@@ -176,7 +176,7 @@ pub struct Add {
     pub node: Option<String>,
 }
 
-/// `PATCH /api/bots/{name}` (and legacy `PUT /api/bots/{name}/notes`) body.
+/// `PATCH /api/bots/{name}` body.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Set {
     #[serde(flatten)]
@@ -266,7 +266,7 @@ pub struct Subscribe {
     pub why: String,
 }
 
-/// `DELETE /api/bots/{name}/subscriptions` (and legacy `POST .../remove`) body.
+/// `DELETE /api/bots/{name}/subscriptions` body.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Unsubscribe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -282,7 +282,7 @@ pub struct Unsubscribe {
     pub why: String,
 }
 
-/// `POST /api/bots/{name}/board/items/{id}/{done,reopen,drop}` and `DELETE` body.
+/// `POST /api/bots/{name}/board/items/{id}/{done,reopen}` and `DELETE` body.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BoardState {
     #[serde(default)]
@@ -354,10 +354,7 @@ pub static SET: Op = Op {
         method: "PATCH",
         path: "/api/bots/{name}",
     },
-    legacy: &[Route {
-        method: "PUT",
-        path: "/api/bots/{name}/notes",
-    }],
+    legacy: &[],
     cli: Some(["bot", "set"]),
     perm: "bot.self",
     resource_of: Some(bot_resource),
@@ -849,10 +846,7 @@ pub static SCHEDULE_RM: Op = Op {
         method: "DELETE",
         path: "/api/bots/{name}/schedules/{sched}",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/bots/{name}/schedules/{sched}/remove",
-    }],
+    legacy: &[],
     cli: None,
     perm: "bot.self",
     resource_of: Some(bot_resource),
@@ -909,10 +903,7 @@ pub static UNSUBSCRIBE: Op = Op {
         method: "DELETE",
         path: "/api/bots/{name}/subscriptions",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/bots/{name}/subscriptions/remove",
-    }],
+    legacy: &[],
     cli: Some(["bot", "unsubscribe"]),
     perm: "bot.self",
     resource_of: Some(bot_resource),
@@ -1041,10 +1032,7 @@ pub static BOARD_DROP: Op = Op {
         method: "DELETE",
         path: "/api/bots/{name}/board/items/{id}",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/bots/{name}/board/items/{id}/drop",
-    }],
+    legacy: &[],
     cli: None,
     perm: "bot.self",
     resource_of: Some(bot_resource),

@@ -12,7 +12,6 @@ const fn read(
     id: &'static str,
     summary: &'static str,
     path: &'static str,
-    legacy: &'static [Route],
     handler: fn(&Call) -> Result<Reply, ServiceError>,
     cli: [&'static str; 2],
 ) -> Op {
@@ -24,7 +23,7 @@ const fn read(
             method: "GET",
             path,
         },
-        legacy,
+        legacy: &[],
         cli: Some(cli),
         perm: PERM,
         resource_of: None,
@@ -66,7 +65,6 @@ pub static LIST: Op = read(
     "routine.list",
     "Every routine (`?owner=`, `?label=`, `?repo=`)",
     "/api/routines",
-    &[],
     list,
     ["routine", "list"],
 );
@@ -75,7 +73,6 @@ pub static SHOW: Op = read(
     "routine.show",
     "One routine: its template, schedule and state",
     "/api/routines/{id}",
-    &[],
     show,
     ["routine", "show"],
 );
@@ -84,10 +81,6 @@ pub static TASKS: Op = read(
     "routine.tasks",
     "The tasks a routine created, newest first (`?before=<task id>`)",
     "/api/routines/{id}/tasks",
-    &[Route {
-        method: "GET",
-        path: "/api/routines/{id}/history",
-    }],
     tasks,
     ["routine", "tasks"],
 );
@@ -96,7 +89,6 @@ pub static LOG: Op = read(
     "routine.log",
     "A routine's events, newest first (`?before=<event id>`)",
     "/api/routines/{id}/events",
-    &[],
     log,
     ["routine", "log"],
 );
@@ -169,10 +161,7 @@ pub static RM: Op = Op {
         method: "DELETE",
         path: "/api/routines/{id}",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/routines/{id}/archive",
-    }],
+    legacy: &[],
     cli: Some(["routine", "rm"]),
     perm: PERM,
     resource_of: None,

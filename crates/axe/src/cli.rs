@@ -1548,10 +1548,7 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
             let v: Value = c.send(
                 op::RM.method(),
                 &op::RM.url(&[path]),
-                serde_json::to_value(op::Rm {
-                    path: None,
-                    detach: *detach,
-                })?,
+                serde_json::to_value(op::Rm { detach: *detach })?,
             )?;
             if *json {
                 return print_json(&v);
@@ -8646,9 +8643,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 .filter(|e| crate::schedule::CHANGE_KINDS.contains(&e.kind.as_str()))
                 .collect();
             let changes = &changes[changes.len().saturating_sub(10)..];
-            // A server from before services has no such route: none.
             let services: Vec<crate::service::Service> = c
-                .get(&format!("/api/bots/{name}/services"), &[])
+                .get("/api/services", &[("owner", &format!("bot:{}", b.name))])
                 .unwrap_or_default();
             if *json {
                 let mut v = serde_json::to_value(&b)?;

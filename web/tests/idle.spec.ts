@@ -43,7 +43,7 @@ async function mockAll(page: Page, unlocked: boolean) {
   await page.route(api("tunnels"), json(tunnels));
   await page.route(api("tunnels/[^/]+"), json({ ...tunnels[0], requests: [] }));
   await page.route(api("routines"), json([routine]));
-  await page.route(api("routines/9/history"), json([]));
+  await page.route(api("routines/9/tasks"), json([]));
   await page.route(api("services"), json([service]));
   await page.route(api("services/feed/logs"), json({ text: "tick", service }));
   await page.route(api("session"), json({ read: unlocked, expires_at: unlocked ? "2099-01-01T00:00:00Z" : null }));

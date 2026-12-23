@@ -11,13 +11,21 @@ fn json(out: &str) -> Value {
 
 /// (status, body) of an authorized API write.
 fn post(srv: &Server, path: &str, body: Value) -> (u16, Value) {
-    match ureq::post(&format!("{}{path}", srv.url))
+    send(srv, "POST", path, body)
+}
+
+fn delete(srv: &Server, path: &str, body: Value) -> (u16, Value) {
+    send(srv, "DELETE", path, body)
+}
+
+fn send(srv: &Server, method: &str, path: &str, body: Value) -> (u16, Value) {
+    match ureq::request(method, &format!("{}{path}", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
         .send_json(body)
     {
         Ok(r) => (r.status(), r.into_json().unwrap()),
         Err(ureq::Error::Status(c, r)) => (c, r.into_json().unwrap()),
-        Err(e) => panic!("POST {path}: {e}"),
+        Err(e) => panic!("{method} {path}: {e}"),
     }
 }
 
@@ -290,7 +298,7 @@ fn rm_tombstones_a_doc_or_folder_and_refuses_attached_paths() {
         srv.ok(&["doc", "show", "smoke/a.md", "--version", v]),
         "a\n"
     );
-    let (status, _) = post(&srv, "/api/docs/rm", json!({"path": "smoke/a.md"}));
+    let (status, _) = delete(&srv, "/api/docs/smoke%2Fa.md", json!({}));
     assert_eq!(status, 404);
 
     // A folder by its prefix.
@@ -299,7 +307,7 @@ fn rm_tombstones_a_doc_or_folder_and_refuses_attached_paths() {
     assert_eq!(get(&srv, "/api/docs?prefix=smoke"), json!([]));
 
     // Attached: 409 and nothing removed, until --detach.
-    let (status, e) = post(&srv, "/api/docs/rm", json!({"path": "bundles"}));
+    let (status, e) = delete(&srv, "/api/docs/bundles", json!({}));
     assert_eq!(status, 409, "{e}");
     assert!(e["error"].as_str().unwrap().contains("owner:bot:x"), "{e}");
     let out = srv.run(&["doc", "rm", "bundles/x/prompt.md"]);

@@ -35,8 +35,8 @@ pub enum Work {
     Routine(String),
     /// A new routine: its body's `template.owner`.
     NewRoutine,
-    /// A service by name, or under a bot's legacy route.
-    Service { bot: Option<String>, name: String },
+    /// A service by name.
+    Service(String),
     /// A tunnel by id.
     Tunnel(String),
     /// A new tunnel: its body's `owner`.

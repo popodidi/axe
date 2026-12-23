@@ -719,10 +719,10 @@ fn a_service_tunnel_needs_a_long_running_service_and_tunnels_on() {
         String::from_utf8_lossy(&out.stderr).contains("--tunnel"),
         "{out:?}"
     );
-    let r = ureq::put(&format!("{}/api/bots/ops/services/job", srv.url))
+    let r = ureq::put(&format!("{}/api/services/job", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
         .send_json(json!({"service":{"command":"true","tunnel":3000,
-            "schedule":{"cron":"*/5 * * * *"}}}));
+            "schedule":{"cron":"*/5 * * * *"}},"owner":"bot:ops"}));
     let ureq::Error::Status(400, r) = r.unwrap_err() else {
         panic!("want 400")
     };

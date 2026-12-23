@@ -250,7 +250,7 @@ export function RoutinePane({
   const [before, setBefore] = useState<number | null>(null);
   const { value: history, error } = useLive<Occurrence[]>(
     (signal) =>
-      get<Occurrence[]>(`${base}/api/routines/${id}/history${before ? `?before=${before}` : ""}`, signal),
+      get<Occurrence[]>(`${base}/api/routines/${id}/tasks${before ? `?before=${before}` : ""}`, signal),
     `${base} ${id} ${before}`,
     ["tasks"],
   );

@@ -42,8 +42,7 @@ itself. Another bot that wants it changed asks the owner bot in chat (see
 
 Over HTTP each command is one operation (`goal.<verb>`, listed in the [API
 reference](../reference/api.md#service-operations)): `axe goal rm` is
-`DELETE /api/goals/{name}`, and the older `POST /api/goals/{name}/drop`
-still works.
+`DELETE /api/goals/{name}`.
 
 ## Example
 

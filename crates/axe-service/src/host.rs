@@ -930,7 +930,7 @@ fn item_denial(
                 )?
             }
         }
-        Work::Service { bot, name } => match axe_core::service::get(conn, name) {
+        Work::Service(name) => match axe_core::service::get(conn, name) {
             Ok(s) => {
                 let owner = s.owner().unwrap_or_else(|| "human".into());
                 (!may(&owner)?).then(|| {
@@ -942,11 +942,7 @@ fn item_denial(
                 })
             }
             Err(_) => {
-                let owner = match bot {
-                    Some(b) => Some(format!("bot:{b}")),
-                    None => field(body, "owner"),
-                }
-                .or_else(|| me.clone());
+                let owner = field(body, "owner").or_else(|| me.clone());
                 give(owner, &format!("create service {name}"))?
             }
         },

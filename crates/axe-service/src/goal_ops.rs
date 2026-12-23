@@ -165,10 +165,7 @@ pub static RM: Op = Op {
         method: "DELETE",
         path: "/api/goals/{name}",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/goals/{name}/drop",
-    }],
+    legacy: &[],
     cli: Some(["goal", "rm"]),
     perm: PERM,
     resource_of: None,

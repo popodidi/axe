@@ -151,7 +151,7 @@ single-bot grant, run `axe iam revoke bot:ops --perm bot.runtime --on bot:worker
 No default bot role includes this permission. A bot or its task run may
 send `PATCH /api/bots/<name>` with `agent`, `backup` and a reason (`why`)
 on a granted target without `bot.control`, and may add or remove
-`bot=<target>` rules (`POST /api/rules`, `POST /api/rules/<id>/remove`;
+`bot=<target>` rules (`POST /api/rules`, `DELETE /api/rules/<id>`;
 `bot` alone or with `channel`) for that target. The target's node must report
 each selected runtime (and every `--use` entry in the rule) as enabled. Use
 `none` to clear the backup. The target's [bot log](../primitives/bot.md#runtime-settings)
@@ -177,7 +177,7 @@ on `bot:<name>`. Selection rules are owned work too: a rule's `owner` is
 work (match `owner=bot:<itself>` plus `label`, `workload` or `repo`) or its
 own runs (match `bot=<itself>`, alone or with `channel`; both on
 runtimes the node reports enabled) and removes only its own. Creating work for another owner (a task, goal or routine
-`owner`, a service under `/api/bots/<other>/services`, a tunnel for
+`owner`, a service with `owner` `bot:<other>`, a tunnel for
 `bot:<other>` or `task:<N>`), moving one's own to it, and every write on
 another's (task notes, artifacts, edits, waits, escalations, aborts;
 goal edits and state; routine template or `pre_check`, trigger, pause;
@@ -202,8 +202,7 @@ The owner manages security config. A bot or task run can read it. `roles/bot.def
 `admission.manage`, `repo.rw` or `setup.rw`, so `axe runtimes
 add|login|install|upgrade|rm`, `axe admission hold|release`, `axe repo
 set|rm` and the setup dismissals are refused. It holds `rule.rw` for its
-own rules only: `POST /api/rules` and `DELETE /api/rules/<id>` (and its
-legacy alias `POST /api/rules/<id>/remove`) are [owned work](#owned-work), and `axe rule add|rm` of any other rule is refused; their
+own rules only: `POST /api/rules` and `DELETE /api/rules/<id>` are [owned work](#owned-work), and `axe rule add|rm` of any other rule is refused; their
 reads (`GET /api/runtimes`, `/api/admission`, `/api/rules`, `/api/routing`,
 `/api/runtime-config`, `/api/repos`, `/api/setup`) need only `stats.read`.
 On top of the route table (`check_bot_exec_fields` in
@@ -557,7 +556,7 @@ CLI and the registry against each other.
 |---|---|---|---|---|---|---|
 | `rule.list` | Read | `GET /api/rules` | | `axe rule list` | `stats.read` | |
 | `rule.add` | Write | `POST /api/rules` | | `axe rule add` | `rule.rw` | Work |
-| `rule.rm` | Destructive | `DELETE /api/rules/{id}` | `POST /api/rules/{id}/remove` | `axe rule rm` | `rule.rw` | Work |
+| `rule.rm` | Destructive | `DELETE /api/rules/{id}` | | `axe rule rm` | `rule.rw` | Work |
 | `rule.log` | Read | `GET /api/rules/events` | | `axe rule log` | `stats.read` | |
 | `rule.explain` | Read | `GET /api/runtime-config` | | `axe rule explain` | `stats.read` | |
 | `repo.list` | Read | `GET /api/repos` | | `axe repo list` | `stats.read` | |
@@ -593,21 +592,21 @@ CLI and the registry against each other.
 | `goal.pause` | Write | `POST /api/goals/{name}/pause` | | `axe goal pause` | `goal.rw` | Work |
 | `goal.resume` | Write | `POST /api/goals/{name}/resume` | | `axe goal resume` | `goal.rw` | Work |
 | `goal.done` | Write | `POST /api/goals/{name}/done` | | `axe goal done` | `goal.rw` | Work |
-| `goal.rm` | Destructive | `DELETE /api/goals/{name}` | `POST /api/goals/{name}/drop` | `axe goal rm` | `goal.rw` | Work |
+| `goal.rm` | Destructive | `DELETE /api/goals/{name}` | | `axe goal rm` | `goal.rw` | Work |
 | `goal.join` | Write | `POST /api/goals/{name}/join` | | `axe goal join` | `goal.rw` | Work |
 | `goal.leave` | Write | `POST /api/goals/{name}/leave` | | `axe goal leave` | `goal.rw` | Work |
 | `goal.rename` | Write | `POST /api/goals/{name}/rename` | | `axe goal rename` | `goal.rw` | Work |
 | `goal.record` | Write | `POST /api/goals/{name}/events` | | `axe goal record` | `goal.rw` | Work |
 | `routine.list` | Read | `GET /api/routines` | | `axe routine list` | `routine.rw` | |
 | `routine.show` | Read | `GET /api/routines/{id}` | | `axe routine show` | `routine.rw` | |
-| `routine.tasks` | Read | `GET /api/routines/{id}/tasks` | `GET /api/routines/{id}/history` | `axe routine tasks` | `routine.rw` | |
+| `routine.tasks` | Read | `GET /api/routines/{id}/tasks` | | `axe routine tasks` | `routine.rw` | |
 | `routine.log` | Read | `GET /api/routines/{id}/events` | | `axe routine log` | `routine.rw` | |
 | `routine.add` | Write | `POST /api/routines` | | `axe routine add` | `routine.rw` | Work |
 | `routine.set` | Write | `PUT /api/routines/{id}` | | `axe routine set` | `routine.rw` | Work |
 | `routine.pause` | Write | `POST /api/routines/{id}/pause` | | `axe routine pause` | `routine.rw` | Work |
 | `routine.resume` | Write | `POST /api/routines/{id}/resume` | | `axe routine resume` | `routine.rw` | Work |
 | `routine.trigger` | Write | `POST /api/routines/{id}/trigger` | | `axe routine trigger` | `routine.rw` | Work |
-| `routine.rm` | Destructive | `DELETE /api/routines/{id}` | `POST /api/routines/{id}/archive` | `axe routine rm` | `routine.rw` | Work |
+| `routine.rm` | Destructive | `DELETE /api/routines/{id}` | | `axe routine rm` | `routine.rw` | Work |
 | `chat.empty` | Read | `GET /api/chats/empty-threads` | | `axe chat prune` | `iam.admin` | |
 | `chat.prune` | Destructive | `DELETE /api/chats/empty-threads` | | `axe chat prune --apply` | `iam.admin` | Security |
 | `rc.list` | Read | `GET /api/rc/clients` | | `axe rc list` | `rc.read` | |
@@ -623,24 +622,24 @@ CLI and the registry against each other.
 | `doc.set` | Write | `POST /api/docs` | | `axe doc set` | `doc.rw` | Collaboration |
 | `doc.attach` | Write | `POST /api/docs/attach` | | `axe doc attach` | `doc.rw` | Collaboration |
 | `doc.detach` | Write | `POST /api/docs/detach` | | `axe doc detach` | `doc.rw` | Collaboration |
-| `doc.rm` | Destructive | `DELETE /api/docs/{path}` | `POST /api/docs/rm` | `axe doc rm` | `doc.rw` | Collaboration |
+| `doc.rm` | Destructive | `DELETE /api/docs/{path}` | | `axe doc rm` | `doc.rw` | Collaboration |
 | `doc.comments` | Read | `GET /api/docs/comments` | | | `doc.rw` | |
 | `doc.comment_show` | Read | `GET /api/docs/comments/{id}` | | | `doc.rw` | |
 | `doc.comment_add` | Write | `POST /api/docs/comments` | | | `doc.rw` | Collaboration |
 | `doc.comment_reply` | Write | `POST /api/docs/comments/{id}/reply` | | | `doc.rw` | Collaboration |
 | `doc.comment_resolve` | Write | `POST /api/docs/comments/{id}/resolve` | | | `doc.rw` | Collaboration |
 | `doc.comment_reopen` | Write | `POST /api/docs/comments/{id}/reopen` | | | `doc.rw` | Collaboration |
-| `doc.comment_rm` | Destructive | `DELETE /api/docs/comments/{id}` | `POST /api/docs/comments/{id}/rm` | | `doc.rw` | Collaboration |
+| `doc.comment_rm` | Destructive | `DELETE /api/docs/comments/{id}` | | | `doc.rw` | Collaboration |
 | `blob.list` | Read | `GET /api/blobs` | | `axe blob list` | `blob.rw` | |
 | `blob.resolve` | Read | `GET /api/blobs/resolve` | | | `blob.rw` | |
 | `blob.link` | Write | `POST /api/blobs/{sha}/link` | | `axe blob link` | `blob.rw` | Collaboration |
 | `service.list` | Read | `GET /api/services` | `GET /api/bots/{bot}/services` | `axe service list` | `service.manage` | |
-| `service.show` | Read | `GET /api/services/{name}` | `GET /api/bots/{bot}/services/{name}` | `axe service show` | `service.manage` | |
-| `service.set` | Write | `PUT /api/services/{name}` | `PUT /api/bots/{bot}/services/{name}` | `axe service set` | `service.manage` | Work |
-| `service.start` | Write | `POST /api/services/{name}/start` | `POST /api/bots/{bot}/services/{name}/start` | `axe service start` | `service.manage` | Work |
-| `service.stop` | Write | `POST /api/services/{name}/stop` | `POST /api/bots/{bot}/services/{name}/stop` | `axe service stop` | `service.manage` | Work |
-| `service.rm` | Destructive | `DELETE /api/services/{name}` | `DELETE /api/bots/{bot}/services/{name}` | `axe service rm` | `service.manage` | Work |
-| `service.log` | Read | `GET /api/services/{name}/logs` | `GET /api/bots/{bot}/services/{name}/logs` | `axe service log` | `service.manage` | |
+| `service.show` | Read | `GET /api/services/{name}` | | `axe service show` | `service.manage` | |
+| `service.set` | Write | `PUT /api/services/{name}` | | `axe service set` | `service.manage` | Work |
+| `service.start` | Write | `POST /api/services/{name}/start` | | `axe service start` | `service.manage` | Work |
+| `service.stop` | Write | `POST /api/services/{name}/stop` | | `axe service stop` | `service.manage` | Work |
+| `service.rm` | Destructive | `DELETE /api/services/{name}` | | `axe service rm` | `service.manage` | Work |
+| `service.log` | Read | `GET /api/services/{name}/logs` | | `axe service log` | `service.manage` | |
 | `tunnel.list` | Read | `GET /api/tunnels` | | `axe tunnel list` | `tunnel.rw` | |
 | `tunnel.show` | Read | `GET /api/tunnels/{id}` | | `axe tunnel show` | `tunnel.rw` | |
 | `tunnel.add` | Write | `POST /api/tunnels` | | `axe tunnel add` | `tunnel.rw` | Work |
@@ -693,7 +692,7 @@ CLI and the registry against each other.
 | `bot.list` | Read | `GET /api/bots` | | `axe bot list` | `bot.read` | |
 | `bot.add` | Write | `POST /api/bots` | | `axe bot add` | `iam.admin` | Security |
 | `bot.show` | Read | `GET /api/bots/{name}` | | `axe bot show` | `bot.read` | |
-| `bot.set` | Write | `PATCH /api/bots/{name}` | `PUT /api/bots/{name}/notes` | `axe bot set` | `bot.self` | Work |
+| `bot.set` | Write | `PATCH /api/bots/{name}` | | `axe bot set` | `bot.self` | Work |
 | `bot.notes_append` | Write | `POST /api/bots/{name}/notes/append` | | | `bot.self` | Work |
 | `bot.notes_archive` | Write | `POST /api/bots/{name}/notes/archive` | | | `bot.self` | Work |
 | `bot.contexts` | Read | `GET /api/bots/{name}/contexts` | | `axe bot contexts` | `bot.read` | |
@@ -720,17 +719,17 @@ CLI and the registry against each other.
 | `bot.schedule_set` | Write | `PATCH /api/bots/{name}/schedules/{sched}` | | | `bot.self` | Work |
 | `bot.schedule_pause` | Write | `POST /api/bots/{name}/schedules/{sched}/pause` | | | `bot.self` | Work |
 | `bot.schedule_resume` | Write | `POST /api/bots/{name}/schedules/{sched}/resume` | | | `bot.self` | Work |
-| `bot.schedule_rm` | Destructive | `DELETE /api/bots/{name}/schedules/{sched}` | `POST /api/bots/{name}/schedules/{sched}/remove` | | `bot.self` | Work |
+| `bot.schedule_rm` | Destructive | `DELETE /api/bots/{name}/schedules/{sched}` | | | `bot.self` | Work |
 | `bot.subscriptions` | Read | `GET /api/bots/{name}/subscriptions` | | | `bot.read` | |
 | `bot.subscribe` | Write | `POST /api/bots/{name}/subscriptions` | | `axe bot subscribe` | `bot.self` | Work |
-| `bot.unsubscribe` | Destructive | `DELETE /api/bots/{name}/subscriptions` | `POST /api/bots/{name}/subscriptions/remove` | `axe bot unsubscribe` | `bot.self` | Work |
+| `bot.unsubscribe` | Destructive | `DELETE /api/bots/{name}/subscriptions` | | `axe bot unsubscribe` | `bot.self` | Work |
 | `bot.board` | Read | `GET /api/bots/{name}/board` | | | `bot.read` | |
 | `bot.board_items` | Read | `GET /api/bots/{name}/board/items` | | | `bot.read` | |
 | `bot.board_add` | Write | `POST /api/bots/{name}/board/items` | | | `bot.self` | Work |
 | `bot.board_set` | Write | `PATCH /api/bots/{name}/board/items/{id}` | | | `bot.self` | Work |
 | `bot.board_done` | Write | `POST /api/bots/{name}/board/items/{id}/done` | | | `bot.self` | Work |
 | `bot.board_reopen` | Write | `POST /api/bots/{name}/board/items/{id}/reopen` | | | `bot.self` | Work |
-| `bot.board_drop` | Destructive | `DELETE /api/bots/{name}/board/items/{id}` | `POST /api/bots/{name}/board/items/{id}/drop` | | `bot.self` | Work |
+| `bot.board_drop` | Destructive | `DELETE /api/bots/{name}/board/items/{id}` | | | `bot.self` | Work |
 | `bot.board_park` | Write | `POST /api/bots/{name}/board/park` | | | `bot.self` | Work |
 | `bot.board_views` | Read | `GET /api/bots/{name}/board/views` | | | `bot.read` | |
 | `bot.board_view_set` | Write | `PUT /api/bots/{name}/board/views/{channel}/{chat}` | | | `bot.self` | Work |
@@ -840,14 +839,13 @@ The doc, blob, service and tunnel bodies are the typed requests in
 `axe_service::ops::{doc,blob,service,tunnel}`
 (`crates/axe-service/src/{doc,blob,service,tunnel}_ops.rs`). `doc.rm` is
 `DELETE /api/docs/{path}` (with percent-encoded `/` in nested paths, and
-`?detach=1` or `{"detach": true}`); the legacy `POST /api/docs/rm` takes
-`{"path", "detach"}`. `doc.comment_rm` is `DELETE /api/docs/comments/{id}`
-(`?reply=` or `{"reply"}`) alongside legacy `POST /api/docs/comments/{id}/rm`;
+`?detach=1` or `{"detach": true}`). `doc.comment_rm` is `DELETE /api/docs/comments/{id}`
+(`?reply=` or `{"reply"}`);
 only the comment's author or the owner may remove it. Binary blob upload
 (`POST /api/blobs`) and download (`GET /api/blobs/{sha}`) stay streamed over
 HTTP, while `blob.list`, `blob.resolve` and `blob.link` (201) run through the
-service layer. Every `service.*` op also keeps its legacy
-`/api/bots/{bot}/services...` alias; `tunnel.*` ops answer 404 when tunnels
+service layer. `service.list` also keeps its legacy
+`GET /api/bots/{bot}/services` alias; `tunnel.*` ops answer 404 when tunnels
 are off on the server.
 
 The node, runtime, subscription, notification, setup, owner-identity, label,

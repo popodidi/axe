@@ -655,7 +655,7 @@ fn ys_attempts(xt: i64, rx: i64, yt: i64) -> Vec<(&'static str, String, Value)> 
             "/api/goals/gx".into(),
             json!({"intent": "mine now", "why": "w", "owner_ref": "msg #873"}),
         ),
-        ("POST", "/api/goals/gx/drop".into(), json!({"why": "w"})),
+        ("DELETE", "/api/goals/gx".into(), json!({"why": "w"})),
         (
             "POST",
             "/api/goals/gx/events".into(),
@@ -689,8 +689,8 @@ fn ys_attempts(xt: i64, rx: i64, yt: i64) -> Vec<(&'static str, String, Value)> 
         ("DELETE", "/api/services/xs".into(), json!({})),
         (
             "PUT",
-            "/api/bots/x/services/planted".into(),
-            json!({"service": {"command": "sleep 30"}}),
+            "/api/services/planted".into(),
+            json!({"service": {"command": "sleep 30"}, "owner": "bot:x"}),
         ),
         // Tunnels: opened for x, extended, closed.
         (
@@ -802,7 +802,7 @@ fn a_bot_changes_only_its_own_work() {
         ),
         ("POST", format!("/api/routines/{rx}/pause"), json!({})),
         ("POST", "/api/services/xs/stop".into(), json!({})),
-        ("POST", "/api/goals/gx/drop".into(), json!({"why": "w"})),
+        ("DELETE", "/api/goals/gx".into(), json!({"why": "w"})),
     ] {
         let (s, v) = call(&srv, method, &path, &x, Some(body));
         assert!((200..300).contains(&s), "bot:x {method} {path}: {s} {v}");

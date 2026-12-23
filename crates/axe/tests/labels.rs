@@ -305,7 +305,7 @@ fn label_rename_moves_the_label_in_bot_goal_and_service_labels() {
     );
     assert_eq!(srv.get("/api/goals/g")["labels"], serde_json::json!(["n"]));
     assert_eq!(
-        srv.get("/api/bots/alpha/services/s")["labels"],
+        srv.get("/api/services/s")["labels"],
         serde_json::json!(["n"])
     );
 }

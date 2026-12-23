@@ -202,10 +202,7 @@ pub fn run(client: &dyn Fn() -> Client, cmd: &WidgetCmd) -> Result<()> {
             let v: Value = c.send(
                 op::RM.method(),
                 &op::RM.url(&[&path]),
-                serde_json::to_value(op::Rm {
-                    path: None,
-                    detach: false,
-                })?,
+                serde_json::to_value(op::Rm { detach: false })?,
             )?;
             if *json {
                 return print_json(&v);

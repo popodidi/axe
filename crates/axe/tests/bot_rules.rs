@@ -58,6 +58,18 @@ fn post_as(s: &Server, who: &str, path: &str, body: Value) -> (u16, Value) {
     }
 }
 
+/// `axe rule rm` as `who` through the API: (status, body).
+fn rm_as(s: &Server, who: &str, id: i64) -> (u16, Value) {
+    let r = ureq::delete(&format!("{}/api/rules/{id}", s.url))
+        .set("Authorization", &format!("Bearer {}", key_for(&s.db, who)))
+        .call();
+    match r {
+        Ok(r) => (r.status(), r.into_json().unwrap_or(Value::Null)),
+        Err(ureq::Error::Status(c, r)) => (c, r.into_json().unwrap_or(Value::Null)),
+        Err(e) => panic!("rm rule {id}: {e}"),
+    }
+}
+
 /// `axe rule add` as `who` through the API: (status, body).
 fn add_as(s: &Server, who: &str, matcher: Value, uses: &[&str]) -> (u16, Value) {
     let uses: Vec<Value> = uses
@@ -167,7 +179,7 @@ fn bots_add_and_remove_only_their_own_rules() {
         "#{theirs} priority 0 match label=writing use codex owner owner"
     )));
     for (who, id) in [("bot:x", theirs), ("bot:y", mine)] {
-        let (st, v) = post_as(&s, who, &format!("/api/rules/{id}/remove"), json!({}));
+        let (st, v) = rm_as(&s, who, id);
         assert_eq!(st, 403, "{who} rm {id}: {v}");
     }
     assert_eq!(s.get("/api/rules").as_array().unwrap().len(), 2);
@@ -370,16 +382,11 @@ fn bots_manage_own_model_effort_and_owner_created_own_area_rules() {
 
     // bot:x still cannot remove shared or other-bot rules.
     for id in [shared_rule, other_bot_rule] {
-        let (st, v) = post_as(&s, "bot:x", &format!("/api/rules/{id}/remove"), json!({}));
+        let (st, v) = rm_as(&s, "bot:x", id);
         assert_eq!(st, 403, "bot:x rm {id}: {v}");
     }
     // bot:y cannot remove bot:x's self rule.
-    let (st, v) = post_as(
-        &s,
-        "bot:y",
-        &format!("/api/rules/{self_rule}/remove"),
-        json!({}),
-    );
+    let (st, v) = rm_as(&s, "bot:y", self_rule);
     assert_eq!(st, 403, "bot:y rm {self_rule}: {v}");
 
     // Owner can still remove bot:x's self rule.
@@ -748,12 +755,7 @@ fn multi_hop_bot_rules_delegated_runtime_scope_explain_and_migrate() {
     );
     assert_eq!(st, 200, "self multi-hop: {added}");
     let self_id = added["id"].as_i64().unwrap();
-    let (st, _) = post_as(
-        &s,
-        "bot:worker",
-        &format!("/api/rules/{self_id}/remove"),
-        json!({}),
-    );
+    let (st, _) = rm_as(&s, "bot:worker", self_id);
     assert_eq!(st, 200);
 
     // Disabled or unknown runtime in hop #3 -> 403.
@@ -866,12 +868,7 @@ fn multi_hop_bot_rules_delegated_runtime_scope_explain_and_migrate() {
     );
 
     // Delegated ops can remove the bare `bot=worker` rule.
-    let (st, removed) = post_as(
-        &s,
-        "bot:ops",
-        &format!("/api/rules/{del_id}/remove"),
-        json!({}),
-    );
+    let (st, removed) = rm_as(&s, "bot:ops", del_id);
     assert_eq!(st, 200, "delegated rm: {removed}");
 }
 
