@@ -356,4 +356,6 @@ picker over HTTPS with a test CA trusted only in its scratch HOME
 (`profiles.spec.ts`, which also checks no key reaches the renderer or the
 IPC trace), and a bot's sealed form card filled in, sealed in the app and
 delivered to the task's secrets folder with no plaintext anywhere else
-(`forms.spec.ts`). `npm run dev` starts the app: saved profiles, or `AXE_SERVER`.
+(`forms.spec.ts`). CI runs it on pull requests that change Desktop or the Rust
+crates, and in the release gate (`.github/actions/electron-e2e`).
+`npm run dev` starts the app: saved profiles, or `AXE_SERVER`.

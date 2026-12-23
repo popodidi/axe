@@ -1,0 +1,38 @@
+name: Desktop Electron end-to-end suite
+description: >-
+  Builds the dashboard and a debug axe from the checked-out tree, then runs
+  desktop's test:electron against them under xvfb. One definition for pull
+  requests (ci.yml) and the release gate (release-gate.yml). Linux only.
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+    # Reads the dependency cache ci.yml's `rust` job saves (the same key);
+    # saving a second copy would only push others out.
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: rust
+        save-if: false
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+        cache: npm
+        cache-dependency-path: package-lock.json
+    - name: Verify xvfb availability
+      shell: bash
+      run: |
+        set -euo pipefail
+        command -v xvfb-run >/dev/null || { echo "::error::xvfb-run unavailable"; exit 1; }
+    - name: Build embedded dashboard and axe binary
+      shell: bash
+      run: |
+        set -euo pipefail
+        npm ci
+        node scripts/install_electron.mjs
+        npm -w web run build
+        cargo build --locked -p axe-os
+    - name: Run real Electron E2E suite under xvfb
+      shell: bash
+      run: |
+        set -euo pipefail
+        xvfb-run -a npm -w desktop run test:electron

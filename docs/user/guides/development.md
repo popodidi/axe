@@ -10,9 +10,10 @@ npm install --prefix /tmp/vite --no-save vite@8.4.1 &&   # tunnels through a rea
   AXE_E2E_VITE=/tmp/vite/node_modules/vite/bin/vite.js cargo test --locked --test tunnel_e2e -- --ignored
 ```
 
-CI (`.github/workflows/ci.yml`) runs these on pull requests, plus the `web`
-and `desktop` jobs when `scripts/ci_scope.py` says the dashboard or Axe
-Desktop is affected; the release gate first builds the dashboard (`web/out`),
+CI (`.github/workflows/ci.yml`) runs these on pull requests, plus the `web`,
+`desktop` and `electron-e2e` jobs when `scripts/ci_scope.py` says the dashboard
+or Axe Desktop is affected (`electron-e2e`, Desktop against a real `axe`, also
+runs when the crates change); the release gate first builds the dashboard (`web/out`),
 so the same checks run on the embedded dashboard. Dashboard checks:
 [web/README.md](../../../web/README.md); Desktop checks:
 [desktop/README.md](../../../desktop/README.md).

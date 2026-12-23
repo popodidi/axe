@@ -6,11 +6,13 @@ name: ci
 # check, the form page's unit tests, the web job when the dashboard or
 # the shared UI package (packages/ui) changed, and the desktop job when Axe
 # Desktop (desktop/), the shared UI package or the API types it reads
-# changed (scripts/ci_scope.py).
+# changed, and the electron-e2e job when those or the crates `axe` is built
+# from changed (scripts/ci_scope.py).
 # release.yml calls this workflow with `full: true` on a v* tag (and on a
 # release-dry-run/* branch push): that builds the dashboard (web/out) before
 # the Rust checks, so they run on the embedded dashboard as releases ship it,
-# and always runs the web and desktop jobs.
+# and always runs the web and desktop jobs. It leaves out electron-e2e:
+# release-gate.yml has its own job for that suite.
 # Pushes to main run nothing: the pull request's run covers the merged code.
 # A pull request into a release branch (release/vX.Y, the weekly release
 # train's patch line) also runs backport-safety: it keeps the branch's vX.Y.0
@@ -186,8 +188,7 @@ jobs:
     timeout-minutes: 30
     env:
       # The browser lab renders the real renderer in Chromium; the Electron
-      # end-to-end check (npm -w desktop run test:electron) needs a built axe
-      # server and runs locally (desktop/README.md).
+      # end-to-end suite needs a built axe and has its own job below.
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
@@ -221,3 +222,22 @@ jobs:
       - name: Browser lab
         if: inputs.full || steps.scope.outputs.desktop == 'true'
         run: cd desktop && npx playwright install chromium && npm run test:browser -- --workers=1
+
+  # Axe Desktop end to end against a real axe built from this tree
+  # (desktop/tests/electron). The release gate runs the same action in its
+  # own electron-e2e job, so its call of this workflow skips this one.
+  electron-e2e:
+    if: ${{ !inputs.full }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # The pull_request merge commit and its base parent, for ci_scope.py.
+          fetch-depth: 2
+      - name: Select checks
+        id: scope
+        run: python3 scripts/ci_scope.py scope
+      - uses: ./.github/actions/electron-e2e
+        if: steps.scope.outputs.electron == 'true'
