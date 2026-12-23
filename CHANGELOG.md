@@ -59,6 +59,8 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 - **A run no longer downloads its attached docs again.** A node keeps the attached docs, skills and bundles it read (at most 64 MiB, under `<log_dir>/.docs`) and downloads one again only when its content changed; every run still asks the server what is attached now. A scheduled bot with 63 attached docs and skills cost the server about 5 MB per run, and now about 10 KB. `GET /api/docs/attachments` and `GET /api/docs/file` name the content's id as `object`; the server and the node both need v0.17. See [Run context](https://github.com/popodidi/axe/blob/main/docs/user/concepts/docs-store.md).
 
+- **A Telegram bot behind an HTTP proxy no longer stops reading messages.** A proxy connection that went silent during the TLS handshake blocked the bot's poller until the server restarted, with nothing in the log, and one the proxy reset at the wrong moment ended it. Every outbound HTTPS call now ends in an error and is retried or reported as usual. `/metrics` has `axe_telegram_poll_age_seconds{bot="..."}`, and the server logs `poller stalled` when a bot has read nothing for 135 s. See [Configuration](https://github.com/popodidi/axe/blob/main/docs/user/reference/config.md).
+
 ## v0.15.0
 
 Upgrading from v0.14.0: the server moves the database from schema v57 to v58 in place on first open (v58 adds the shared metadata-only substring search index); back up first (`axe backup`). (#611)

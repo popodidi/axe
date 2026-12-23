@@ -116,6 +116,9 @@ node_silent_seconds`, if shorter), `upgrading` while it reports a
 self-upgrade, `upgrade_required` when it registered below the server's
 `min_node_protocol` or its self-upgrade failed. Owner alerts name the node
 (`axe node <id> silent: ...`).
+`axe_telegram_poll_age_seconds{bot="<name>"}` is the time since each running
+Telegram channel's last successful `getUpdates`: under about 30 s when
+healthy. The server logs `poller stalled` once it passes 135 s.
 `axe_replay_rows` counts the replay cache (node operation replies and CLI
 request ids, each kept 1 h and then deleted by the server; no setting), and
 `axe_db_size_bytes` / `axe_db_free_bytes` give the database file's size and
@@ -352,7 +355,9 @@ or lower case). Hosts in `NO_PROXY` connect directly: a comma- or
 space-separated list of host names (`example.com` and `.example.com` also
 match subdomains), IP addresses and `*`, any port ignored. List a blob store's
 `bearer_token_url` host (such as `169.254.169.254`) there. Calls to the axe
-server itself never use a proxy. Unset, everything connects directly.
+server itself never use a proxy. Unset, everything connects directly. A
+connection that goes silent, through a proxy or not, ends in an error: a TLS
+handshake after 15 s, a stalled read or write after 120 s at most.
 
 The database uses WAL: back it up with `axe backup PATH`, a consistent
 snapshot from the running server, never by copying the file. Schema upgrades

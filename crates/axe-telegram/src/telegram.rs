@@ -971,7 +971,7 @@ impl Api {
             base: base.trim_end_matches('/').to_string(),
             token: token.to_string(),
             agent: agent(120),
-            poll_agent: agent(poll_timeout + 15),
+            poll_agent: agent(poll_deadline(poll_timeout)),
             sent: Mutex::new(HashMap::new()),
         }
     }
@@ -1167,6 +1167,15 @@ impl TgBot {
         self.pairing.load(Ordering::SeqCst)
     }
 
+    /// Time since its last successful `getUpdates` (since its start before
+    /// the first).
+    fn poll_age(&self) -> Duration {
+        self.polled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed()
+    }
+
     /// The supervisor stopped it: its threads end.
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
@@ -1218,6 +1227,10 @@ pub struct TgBot {
     ops: bool,
     /// Set when the supervisor stops it.
     stop: AtomicBool,
+    /// When its last `getUpdates` succeeded (its start before the first).
+    polled: Mutex<Instant>,
+    /// Its poller was logged as stalled ([`Gateway::log_stalled`]).
+    stalled: AtomicBool,
     api: Api,
     /// Per-chat outbound pacing: the earliest next send.
     queues: Mutex<HashMap<i64, Arc<Mutex<Instant>>>>,
@@ -1273,6 +1286,11 @@ pub struct Gateway {
     /// method), by runtime. That login's result card goes there instead of
     /// through the ops bot ([`Gateway::runtime_alert`]).
     logins: Mutex<HashMap<String, Login>>,
+}
+
+/// The deadline of one `getUpdates`, in seconds: the long poll and slack.
+fn poll_deadline(poll_timeout: u64) -> u64 {
+    poll_timeout + 15
 }
 
 /// `getUpdates` 409s in a row before a channel turns `error`.
@@ -1522,6 +1540,42 @@ impl Gateway {
             .collect()
     }
 
+    /// `axe_telegram_poll_age_seconds` for `/metrics`: a healthy poller's
+    /// stays under the long-poll timeout and a round trip.
+    pub fn render_poll_age(&self) -> String {
+        let mut out = "# HELP axe_telegram_poll_age_seconds Time since each running Telegram channel's last successful getUpdates.\n\
+                       # TYPE axe_telegram_poll_age_seconds gauge\n"
+            .to_string();
+        for b in self.running() {
+            let bot = b.name().replace('\\', "\\\\").replace('"', "\\\"");
+            let age = b.poll_age().as_secs_f64();
+            out += &format!("axe_telegram_poll_age_seconds{{bot=\"{bot}\"}} {age:.1}\n");
+        }
+        out
+    }
+
+    /// Logs each poller once when it had no successful `getUpdates` for
+    /// three poll deadlines, whatever stopped it, and once when it is back.
+    fn log_stalled(&self) {
+        let limit = Duration::from_secs(3 * poll_deadline(self.poll_timeout));
+        for b in self.running() {
+            let age = b.poll_age();
+            let stalled = age > limit;
+            if b.stalled.swap(stalled, Ordering::SeqCst) == stalled {
+                continue;
+            }
+            if stalled {
+                axe_core::warn!(
+                    "telegram: bot {}: poller stalled: no successful getUpdates for {}s",
+                    b.name(),
+                    age.as_secs()
+                );
+            } else {
+                axe_core::warn!("telegram: bot {}: poller no longer stalled", b.name());
+            }
+        }
+    }
+
     /// Whether channel `id` runs.
     pub fn is_running(&self, id: i64) -> bool {
         self.bots
@@ -1551,6 +1605,8 @@ impl Gateway {
             pairing: AtomicBool::new(spec.pairing),
             ops: spec.ops,
             stop: AtomicBool::new(false),
+            polled: Mutex::new(Instant::now()),
+            stalled: AtomicBool::new(false),
             api: Api::new(&self.api_base, &spec.token, self.poll_timeout),
             queues: Mutex::new(HashMap::new()),
             alerts: Mutex::new(Alerts::default()),
@@ -1743,6 +1799,7 @@ impl Gateway {
     /// subscriber names. Read on another surface first, it never goes.
     fn notify_loop(&self, store: &dyn Axe) {
         while !store.stopping() {
+            self.log_stalled();
             if let Err(e) = self.notify_tick(store) {
                 axe_core::warn!("telegram: notifications: {e:#}");
             }
@@ -1927,6 +1984,7 @@ impl Gateway {
             let updates = match b.api.call("getUpdates", &params) {
                 Ok(u) => {
                     conflicts = 0;
+                    *b.polled.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
                     if let Some((since, polls)) = outage.take() {
                         poll_recovered(b, store, since, polls, 2 * self.poll_timeout);
                     }

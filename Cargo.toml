@@ -46,6 +46,8 @@ base64 = "0.22"
 time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
 toml = "0.9"
 ureq = { version = "2", default-features = false, features = ["json", "tls"] }
+# The CA roots ureq uses, for its TLS connector in `proxy.rs`.
+webpki-roots = "1"
 uuid = { version = "1", features = ["v4"] }
 tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 fs2 = "0.4"
@@ -64,6 +66,7 @@ tar = { version = "0.4", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 unicode-normalization = "0.1"
 tempfile = "3"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 # axe-server only (tests/crates.rs keeps tokio out of the other crates): the
 # async runtime, HTTP/1.1 ingress and routing (store doc

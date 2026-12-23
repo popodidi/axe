@@ -370,6 +370,9 @@ async fn metrics(ctx: Shared<Ctx>, req: axum::extract::Request) -> axum::respons
     );
     body.push_str(&crate::metrics::Metrics::render_threads());
     body.push_str(&st.changes.hub.render());
+    if let Some(g) = &st.telegram {
+        body.push_str(&g.render_poll_age());
+    }
     let used = (crate::metrics::thread_cpu_seconds() - cpu).max(0.0);
     st.metrics.observe("GET", "/metrics", 200, start, used);
     buffered(|w| {

@@ -3319,6 +3319,56 @@ fn polling_recovers_after_502s_and_timeouts_without_loss_or_duplicates() {
 }
 
 #[test]
+fn polling_continues_behind_a_proxy_that_goes_silent() {
+    // Task 4465: a proxy answered CONNECT, then nothing: the poller blocked
+    // in the TLS handshake for good.
+    let mut rig = Rig::new();
+    let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", proxy.local_addr().unwrap());
+    let tunnels = Arc::new(Mutex::new(vec![]));
+    let open = Arc::clone(&tunnels);
+    std::thread::spawn(move || {
+        for mut s in proxy.incoming().flatten() {
+            let mut head = vec![];
+            let mut byte = [0];
+            while !head.ends_with(b"\r\n\r\n") && s.read(&mut byte).is_ok_and(|n| n == 1) {
+                head.push(byte[0]);
+            }
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\n");
+            open.lock().unwrap().push(s); // Kept open, never read again.
+        }
+    });
+    rig.srv = None;
+    rig.srv = Some(Server::start_with(
+        rig.dir.path(),
+        &rig.cfg,
+        Some(TOKEN),
+        &[],
+        &[
+            ("AXE_TELEGRAM_API_BASE", "https://telegram.example"),
+            ("AXE_TELEGRAM_POLL_TIMEOUT", "1"),
+            ("HTTPS_PROXY", &url),
+            ("NO_PROXY", ""),
+            ("no_proxy", ""),
+        ],
+    ));
+    // getMe, then getUpdates again and again, each up to 15 s.
+    wait_for("a second getUpdates", 60, || {
+        tunnels.lock().unwrap().len() >= 3
+    });
+    let body = ureq::get(&format!("{}/metrics", rig.srv().url))
+        .call()
+        .unwrap()
+        .into_string()
+        .unwrap();
+    let age = body
+        .lines()
+        .find_map(|l| l.strip_prefix("axe_telegram_poll_age_seconds{bot=\"cos\"} "))
+        .expect("the poll age");
+    assert!(age.parse::<f64>().unwrap() >= 15.0, "{age}");
+}
+
+#[test]
 fn pausing_after_repeated_failures_alerts_the_owner() {
     let rig = Rig::new();
     wait_for("poller", 20, || !rig.stub.calls("getUpdates").is_empty());

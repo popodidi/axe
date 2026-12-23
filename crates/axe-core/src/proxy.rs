@@ -13,17 +13,37 @@
 //!   `.example.com` both match it and its subdomains) and IP literals, case
 //!   insensitive, any `:port` ignored.
 //!
+//! ureq 2 also loses its timeouts behind a proxy: reading the CONNECT reply
+//! clears them on the socket, so a peer that goes silent in the TLS handshake
+//! that follows would block the thread forever, whatever `.timeout()` says.
+//! These agents do TLS over [`Bounded`], which never reads or writes the
+//! socket without a timeout. A panic in ureq is an error ([`no_panic`]).
+//!
 //! With none of these set, agents connect directly as before. The CLI and
 //! node clients of the axe server (`client.rs`, `node_link.rs`) never use a
 //! proxy.
 
-use std::net::IpAddr;
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, TcpStream};
+use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::{Duration, Instant};
+
+use ureq::{rustls, ReadWrite, TlsConnector};
+
+/// The longest a whole TLS handshake may take.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+/// The longest one read or write may wait where ureq set no timeout.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// A `ureq::AgentBuilder` for requests to `url`, with the proxy the
 /// environment chooses for it (module docs). An agent is bound to one
 /// proxy, so build one per target origin.
 pub fn agent_builder(url: &str) -> ureq::AgentBuilder {
-    let b = ureq::AgentBuilder::new();
+    static TLS: LazyLock<Arc<BoundedTls>> = LazyLock::new(|| {
+        let roots = webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect();
+        Arc::new(BoundedTls::new(roots, HANDSHAKE_TIMEOUT, IDLE_TIMEOUT))
+    });
+    let b = no_panic(ureq::AgentBuilder::new()).tls_connector(Arc::clone(&TLS));
     let Some((var, value)) = proxy_for(url, |k| std::env::var(k).ok()) else {
         return b;
     };
@@ -37,6 +57,146 @@ pub fn agent_builder(url: &str) -> ureq::AgentBuilder {
             });
             b
         }
+    }
+}
+
+/// Turns a panic inside ureq into an error: it unwraps the write of CONNECT,
+/// so a proxy that resets a new connection would end the calling thread.
+fn no_panic(b: ureq::AgentBuilder) -> ureq::AgentBuilder {
+    b.middleware(|req: ureq::Request, next: ureq::MiddlewareNext| {
+        let call = std::panic::AssertUnwindSafe(|| next.handle(req));
+        std::panic::catch_unwind(call).unwrap_or_else(|_| {
+            Err(io::Error::new(
+                io::ErrorKind::ConnectionReset,
+                "the HTTP client panicked (a proxy that resets connections?)",
+            )
+            .into())
+        })
+    })
+}
+
+/// ureq's rustls connector, over a [`Bounded`] socket.
+struct BoundedTls {
+    config: Arc<rustls::ClientConfig>,
+    handshake: Duration,
+    idle: Duration,
+}
+
+impl BoundedTls {
+    fn new(roots: rustls::RootCertStore, handshake: Duration, idle: Duration) -> BoundedTls {
+        // As ureq's default: ring, TLS 1.2 and 1.3.
+        let config = rustls::ClientConfig::builder_with_provider(
+            rustls::crypto::ring::default_provider().into(),
+        )
+        .with_protocol_versions(&[&rustls::version::TLS12, &rustls::version::TLS13])
+        .expect("ring supports TLS 1.2 and 1.3")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        BoundedTls {
+            config: Arc::new(config),
+            handshake,
+            idle,
+        }
+    }
+}
+
+impl TlsConnector for BoundedTls {
+    fn connect(
+        &self,
+        dns_name: &str,
+        io: Box<dyn ReadWrite>,
+    ) -> Result<Box<dyn ReadWrite>, ureq::Error> {
+        // A direct connection still has what is left of the request's
+        // deadline as its timeout: keep to it, and put it back afterwards.
+        let (read, write) = match io.socket() {
+            Some(s) => (s.read_timeout()?, s.write_timeout()?),
+            None => (None, None),
+        };
+        let limit = read.map_or(self.handshake, |t| t.min(self.handshake));
+        let connected = Arc::new(OnceLock::new());
+        let bounded = Bounded {
+            io,
+            handshake: Instant::now() + limit,
+            connected: Arc::clone(&connected),
+            idle: self.idle,
+        };
+        let tls = self.config.connect(dns_name, Box::new(bounded))?;
+        let _ = connected.set(());
+        if let Some(s) = tls.socket() {
+            s.set_read_timeout(read)?;
+            s.set_write_timeout(write)?;
+        }
+        Ok(tls)
+    }
+}
+
+/// A connection that never waits on its socket without a timeout: up to the
+/// `handshake` deadline until `connected`, then ureq's own timeout, or `idle`
+/// where ureq has none (it clears them on a proxied or reused connection).
+#[derive(Debug)]
+struct Bounded {
+    io: Box<dyn ReadWrite>,
+    handshake: Instant,
+    connected: Arc<OnceLock<()>>,
+    idle: Duration,
+}
+
+impl Bounded {
+    /// The timeout to set before an operation whose current one is `now`;
+    /// `None` leaves it.
+    fn timeout(&self, now: Option<Duration>) -> io::Result<Option<Duration>> {
+        if self.connected.get().is_some() {
+            return Ok(now.is_none().then_some(self.idle));
+        }
+        let left = self.handshake.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(timed_out());
+        }
+        Ok(Some(left))
+    }
+}
+
+fn timed_out() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, "timed out waiting for the peer")
+}
+
+/// A socket timeout is `WouldBlock` on Unix.
+fn or_timed_out<T>(r: io::Result<T>) -> io::Result<T> {
+    r.map_err(|e| match e.kind() {
+        io::ErrorKind::WouldBlock => timed_out(),
+        _ => e,
+    })
+}
+
+impl Read for Bounded {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(s) = self.io.socket() {
+            if let Some(t) = self.timeout(s.read_timeout()?)? {
+                s.set_read_timeout(Some(t))?;
+            }
+        }
+        or_timed_out(self.io.read(buf))
+    }
+}
+
+impl Write for Bounded {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(s) = self.io.socket() {
+            if let Some(t) = self.timeout(s.write_timeout()?)? {
+                s.set_write_timeout(Some(t))?;
+            }
+        }
+        or_timed_out(self.io.write(buf))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.io.flush()
+    }
+}
+
+impl ReadWrite for Bounded {
+    fn socket(&self) -> Option<&TcpStream> {
+        self.io.socket()
     }
 }
 
@@ -239,5 +399,160 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// Where the test proxy stops answering.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Silent {
+        /// Before the CONNECT reply.
+        Connect,
+        /// After the CONNECT reply: no TLS byte.
+        Tunnel,
+        /// Inside the first TLS record.
+        Tls,
+        /// After reading the request.
+        Request,
+        /// Connected to directly, after answering one request (ureq reuses
+        /// no connection through a proxy).
+        Reused,
+    }
+
+    /// A CONNECT proxy that also plays the target, TLS included, and goes
+    /// silent at `at`, the socket open. Returns its address and the roots to
+    /// trust.
+    fn silent_proxy(at: Silent) -> (std::net::SocketAddr, rustls::RootCertStore) {
+        let cert = rcgen::generate_simple_self_signed(vec!["target.test".into()]).unwrap();
+        let der = cert.cert.der().clone();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(der.clone()).unwrap();
+        let key = rustls::pki_types::PrivateKeyDer::try_from(cert.signing_key.serialize_der());
+        let config = rustls::ServerConfig::builder_with_provider(
+            rustls::crypto::ring::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![der], key.unwrap())
+        .unwrap();
+        let config = Arc::new(config);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut open = vec![];
+            for mut s in listener.incoming().flatten() {
+                open.push(s.try_clone().unwrap());
+                if at != Silent::Reused {
+                    read_head(&mut s);
+                    if at == Silent::Connect {
+                        continue;
+                    }
+                    s.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+                }
+                match at {
+                    Silent::Connect | Silent::Tunnel => continue,
+                    Silent::Tls => {
+                        // A handshake record header, then nothing.
+                        s.write_all(&[22, 3, 3, 0, 80, 2]).unwrap();
+                        continue;
+                    }
+                    Silent::Request | Silent::Reused => {}
+                }
+                let conn = rustls::ServerConnection::new(Arc::clone(&config)).unwrap();
+                let mut tls = rustls::StreamOwned::new(conn, s);
+                read_head(&mut tls);
+                if at == Silent::Reused {
+                    tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                        .unwrap();
+                }
+            }
+        });
+        (addr, roots)
+    }
+
+    fn read_head(s: &mut impl Read) {
+        let (mut head, mut byte) = (vec![], [0]);
+        while !head.ends_with(b"\r\n\r\n") && s.read(&mut byte).is_ok_and(|n| n == 1) {
+            head.push(byte[0]);
+        }
+    }
+
+    /// GETs through `agent` on a thread; panics when it is still blocked
+    /// after 10 s.
+    fn get(agent: &ureq::Agent) -> Result<String, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let agent = agent.clone();
+        std::thread::spawn(move || {
+            let r = agent.get("https://target.test/").call();
+            let _ = tx.send(
+                r.map(|r| r.into_string().unwrap())
+                    .map_err(|e| e.to_string()),
+            );
+        });
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("the request hangs")
+    }
+
+    /// Requests through a silent proxy with 1 s for the handshake and for an
+    /// idle socket, and `timeout` for the whole request.
+    fn agent(at: Silent, timeout: Option<Duration>) -> ureq::Agent {
+        let (addr, roots) = silent_proxy(at);
+        let second = Duration::from_secs(1);
+        let b = ureq::AgentBuilder::new()
+            .tls_connector(Arc::new(BoundedTls::new(roots, second, second)));
+        let b = match at {
+            Silent::Reused => b.resolver(move |_: &str| Ok(vec![addr])),
+            _ => b.proxy(ureq::Proxy::new(format!("http://{addr}")).unwrap()),
+        };
+        match timeout {
+            Some(t) => b.timeout(t),
+            None => b.timeout_read(second),
+        }
+        .build()
+    }
+
+    #[test]
+    fn a_silent_proxy_or_target_ends_in_an_error() {
+        std::thread::scope(|s| {
+            for at in [
+                Silent::Connect,
+                Silent::Tunnel,
+                Silent::Tls,
+                Silent::Request,
+            ] {
+                for timeout in [Some(Duration::from_secs(2)), None] {
+                    s.spawn(move || {
+                        let e = get(&agent(at, timeout)).expect_err("an answer");
+                        assert!(e.contains("timed out"), "{at:?} {timeout:?}: {e}");
+                    });
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_reused_connection_gone_silent_ends_in_an_error() {
+        let agent = agent(Silent::Reused, None);
+        assert_eq!(get(&agent).as_deref(), Ok("ok"));
+        let e = get(&agent).expect_err("an answer");
+        assert!(e.contains("timed out"), "{e}");
+    }
+
+    #[test]
+    fn a_proxy_that_resets_the_connection_is_an_error() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for s in listener.incoming().flatten() {
+                // Close with a reset.
+                let _ = socket2::SockRef::from(&s).set_linger(Some(Duration::ZERO));
+            }
+        });
+        let agent = no_panic(ureq::AgentBuilder::new())
+            .proxy(ureq::Proxy::new(format!("http://{addr}")).unwrap())
+            .build();
+        // About one in a hundred meets the reset before it writes CONNECT.
+        for _ in 0..2000 {
+            assert!(agent.get("https://target.test/").call().is_err());
+        }
     }
 }
