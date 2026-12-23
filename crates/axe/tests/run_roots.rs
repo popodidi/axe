@@ -22,11 +22,11 @@ if [ "$AXE_BOT_CONTEXT" = background ]; then while [ -e "$OUT/hold" ]; do sleep 
 [ "$(cat "$OUT/session")" = "$PWD" ]
 "#;
 
-/// A task that waits until `go` exists, then is done.
+/// A task that is blocked until `go` exists, then is done.
 const TASK: &str = r#"
 pwd >> "$OUT/task-$AXE_TASK"
 if [ -e "$OUT/go" ]; then "$AXE_BIN" task done "$AXE_TASK" --note ok
-else "$AXE_BIN" task wait "$AXE_TASK" --for 1h --note later; fi
+else "$AXE_BIN" task set "$AXE_TASK" --state blocked --note later; fi
 "#;
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -101,7 +101,9 @@ session = "preset"
 bot_args = []
 
 [agents.job]
-cmd = ["sh", "-c", {task}, "{{prompt}}"]
+cmd = ["sh", "-c", {task}, "job", "{{session_id}}", "{{prompt}}"]
+resume_cmd = ["sh", "-c", {task}, "job", "{{session_id}}", "{{prompt}}"]
+session = "preset"
 "#,
                 ws = q(ws.to_str().unwrap()),
                 logs = q(base.join("logs").to_str().unwrap()),
@@ -214,8 +216,7 @@ fn a_bot_folder_follows_the_run_root_between_runs_and_back() {
     let first = r.task("unfinished");
     let task = |id: i64| r.read(&format!("task-{id}"));
     wait_for("the task's first run", || {
-        r.srv.get(&format!("/api/tasks/{first}"))["state"] == "waiting"
-            || r.srv.get(&format!("/api/tasks/{first}"))["status"] == "blocked"
+        r.srv.get(&format!("/api/tasks/{first}"))["state"] == "blocked"
     });
     r.srv.ok(&[
         "service",
@@ -301,9 +302,12 @@ fn a_bot_folder_follows_the_run_root_between_runs_and_back() {
     ]);
     let second = r.task("new");
     for id in [first, second] {
-        wait_for("the tasks", || {
-            r.srv.get(&format!("/api/tasks/{id}"))["state"] == "done"
-        });
+        let log = || r.srv.ok(&["task", "log", &id.to_string(), "--full"]);
+        let end = Instant::now() + Duration::from_secs(60);
+        while r.srv.get(&format!("/api/tasks/{id}"))["state"] != "done" {
+            assert!(Instant::now() < end, "task {id} is not done: {}", log());
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
     let at = |root: &Path, id: i64| format!("{}/task-{id}\n", root.display());
     assert_eq!(task(first), at(&r.old(), first).repeat(2));
