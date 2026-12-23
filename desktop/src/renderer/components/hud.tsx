@@ -39,7 +39,7 @@ import { isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../s
 import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
-import type { AppLinkOptions } from "../link-router";
+import { opensInDefaultBrowser, type AppLinkOptions } from "../link-router";
 import { useHubBots, useHubChats, useHubFallback, useHubRuntimes, useHubTouch } from "../hub-client";
 import { runtimeReady } from "../../shared/api-types";
 import { RAIL_WIDTH, SIDE_WIDTH } from "../../shared/profiles";
@@ -912,7 +912,7 @@ export function Hud({
             }
 
             if (links) {
-              const opts: AppLinkOptions = {};
+              const opts: AppLinkOptions = pickOpts?.altKey ? { altKey: true } : {};
               if (intent) {
                 opts.splitPlacement = {
                   anchorPaneId: intent.anchorPaneId,
@@ -936,7 +936,7 @@ export function Hud({
                 if (i.thread !== null) opts.threadId = i.thread;
               }
               void links.openLink(target, opts).then((res) => {
-                if (!res.ok && res.message) {
+                if (!res.ok && res.reason !== "external_refused" && res.message) {
                   toast.error("Could not open item", res.message);
                 }
               });
@@ -965,18 +965,18 @@ export function Hud({
           onClose={() => store.getState().setPreview(null)}
           onReplace={(next) => store.getState().setPreview(next)}
           onPromotePane={(target, opts) => {
-            store.getState().setPreview(null);
+            if (!opts?.altKey || !opensInDefaultBrowser(target)) store.getState().setPreview(null);
             if (links) {
-              void links.openLink(target, { ...(opts?.name ? { name: opts.name } : {}) }).then((res) => {
-                if (!res.ok && res.message) toast.error("Could not open in pane", res.message);
+              void links.openLink(target, opts).then((res) => {
+                if (!res.ok && res.reason !== "external_refused" && res.message) toast.error("Could not open in pane", res.message);
               });
             }
           }}
           onPromoteNewTab={(target, opts) => {
-            store.getState().setPreview(null);
+            if (!opts?.altKey || !opensInDefaultBrowser(target)) store.getState().setPreview(null);
             if (links) {
-              void links.openLink(target, { newTab: true, ...(opts?.name ? { name: opts.name } : {}) }).then((res) => {
-                if (!res.ok && res.message) toast.error("Could not open in new tab", res.message);
+              void links.openLink(target, { newTab: true, ...opts }).then((res) => {
+                if (!res.ok && res.reason !== "external_refused" && res.message) toast.error("Could not open in new tab", res.message);
               });
             }
           }}

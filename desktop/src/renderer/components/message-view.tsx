@@ -26,7 +26,7 @@
  */
 import { ActionMenu, AlertDialog, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
 import { useLinkDispatch } from "../canvas/link-context";
-import { chatClickModeFromModifiers, type ChatClickMode } from "../link-router";
+import { chatClickModeFromModifiers, chatLinkOptions, type ChatClickMode, type LinkModifiers } from "../link-router";
 import {
   memo,
   useCallback,
@@ -245,8 +245,8 @@ const refAction = (v: RefView) => (PREVIEW_REF_KINDS.has(v.kind) || CHAT_REF_KIN
 const refHint = (v: RefView) =>
   CHAT_REF_KINDS.has(v.kind)
     ? "Click to open chat · ⌘-click pane"
-    : PREVIEW_REF_KINDS.has(v.kind)
-      ? "Click to preview · ⌘-click pane"
+    : v.kind === "tunnel"
+      ? "Click to preview · ⌘-click pane · ⌥-click browser"
       : "Click to preview · ⌘-click pane";
 
 /** A message's refs as views, and how to open one. */
@@ -261,14 +261,10 @@ function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
     // A failed request shows the plain ref, clickable, never "loading" forever.
     views.set(r, e === null ? { ...refView(r, undefined), status: "found" } : refView(r, e));
   }
-  const open = (ref: string, opts?: { newTab?: boolean; metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean }) => {
-    const mode: ChatClickMode = opts
-      ? chatClickModeFromModifiers(opts)
-      : "preview";
+  const open = (ref: string, modifiers: LinkModifiers = {}) => {
     if (links) {
-      void links.openLink(ref, {
-        ...(mode === "preview" ? { preview: true, onChat } : mode === "new_tab" ? { newTab: true } : {}),
-      });
+      const opts = chatLinkOptions(modifiers);
+      void links.openLink(ref, { ...opts, ...(opts.preview ? { onChat } : {}) });
     } else {
       const p = parseRef(ref);
       if (p?.kind === "chat") onChat(Number(p.id));

@@ -16,7 +16,7 @@ import { REF_KINDS, refWords } from "../../shared/refs";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { isSafeAxeRefUrl } from "../canvas/markdown-media";
-import { chatClickModeFromModifiers, type ChatClickMode } from "../link-router";
+import { chatLinkOptions, type LinkModifiers } from "../link-router";
 import styles from "./markdown.module.css";
 
 function textOf(node: ReactNode): string {
@@ -97,7 +97,7 @@ function remarkRefs(known: ReadonlySet<string>) {
 // word marks remarkRefs leaves for `renderRef`.
 const CHAT_ALLOW: MarkdownAllow = { hrefProtocols: REF_KINDS, attributes: { span: ["dataAxeRef"] } };
 
-type Activate = (href: string | undefined, download: boolean, mode: ChatClickMode) => void;
+type Activate = (href: string | undefined, download: boolean, modifiers: LinkModifiers) => void;
 type Handlers = { activate: Activate; renderRef?: (ref: string) => ReactNode };
 
 // The current render's callbacks, read by the module-level components below:
@@ -112,7 +112,7 @@ const components: Omit<Components, "pre" | "code" | "blockquote"> = {
         href={href}
         onClick={(e) => {
           e.preventDefault();
-          h?.activate(href, Boolean(download), chatClickModeFromModifiers(e));
+          h?.activate(href, Boolean(download), e);
         }}
       >
         {children}
@@ -127,7 +127,7 @@ const components: Omit<Components, "pre" | "code" | "blockquote"> = {
         href={url}
         onClick={(e) => {
           e.preventDefault();
-          h?.activate(url, false, chatClickModeFromModifiers(e));
+          h?.activate(url, false, e);
         }}
       >
         {alt || "image"}
@@ -158,13 +158,11 @@ export function Markdown({
 }) {
   const api = useAxe();
   const links = useLinkDispatch();
-  const activate: Activate = (href, download, mode) => {
+  const activate: Activate = (href, download, modifiers) => {
     if (!href) return;
     if (links) {
-      void links.openLink(href, {
-        download,
-        ...(mode === "preview" ? { preview: true, onChat } : mode === "new_tab" ? { newTab: true } : {}),
-      });
+      const opts = chatLinkOptions(modifiers);
+      void links.openLink(href, { download, ...opts, ...(opts.preview ? { onChat } : {}) });
     } else {
       void api.openExternal(href);
     }

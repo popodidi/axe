@@ -205,6 +205,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
               void links.openLink(href, {
                 originPaneId: pane.paneId,
                 download: Boolean(download),
+                altKey: e.altKey,
                 onAnchor: jumpToHeading,
               });
             } else {

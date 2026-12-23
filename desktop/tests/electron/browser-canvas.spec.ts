@@ -830,3 +830,51 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     await app.close();
   }
 });
+
+test("Option-click on a chat link opens the default browser, with no download, pane or preview; a plain click still previews", async () => {
+  const userData = mkdtempSync(join(tmpdir(), "axe-desktop-option-e2e-"));
+  const { app, page } = await launchElectron(userData);
+  try {
+    // Recorded, not opened; any download in any session is recorded too.
+    await app.evaluate(({ app: electronApp, session, shell }) => {
+      const g = globalThis as { __opened?: string[]; __downloads?: string[] };
+      g.__opened = [];
+      g.__downloads = [];
+      shell.openExternal = async (url: string) => void g.__opened!.push(url);
+      const watch = (s: Electron.Session) => s.on("will-download", (_e, item) => void g.__downloads!.push(item.getURL()));
+      watch(session.defaultSession);
+      electronApp.on("session-created", watch);
+    });
+    const seen = () =>
+      app.evaluate(() => {
+        const g = globalThis as { __opened?: string[]; __downloads?: string[] };
+        return { opened: g.__opened, downloads: g.__downloads };
+      });
+    const web = "https://example.com/option-click";
+    const portal = `${axe.url}/healthz`;
+    await axe.api("POST", `/api/chats/${chatId}/messages`, {
+      text: `Try [Option Web](${web}), [Option Portal](${portal}) and [Option Plain](${fixtureUrl}/session-check)`,
+      client: "test",
+      actor: "bot:cos",
+    });
+
+    const mod = process.platform === "darwin" ? "Meta" : "Control";
+    await page.getByRole("link", { name: "Option Web" }).click({ modifiers: ["Alt"] });
+    await expect.poll(seen).toEqual({ opened: [web], downloads: [] });
+    await page.getByRole("link", { name: "Option Portal" }).click({ modifiers: ["Alt", mod] });
+    await expect.poll(seen).toEqual({ opened: [web, portal], downloads: [] });
+    await page.getByRole("link", { name: "Option Web" }).click({ modifiers: ["Alt", "Shift"] });
+    await expect.poll(seen).toEqual({ opened: [web, portal, web], downloads: [] });
+    // Long enough for a download to have started.
+    await page.waitForTimeout(500);
+    expect((await seen()).downloads).toEqual([]);
+    await expect(page.getByTestId("preview-modal")).toHaveCount(0);
+    await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(0);
+
+    await page.getByRole("link", { name: "Option Plain" }).click();
+    await expect(page.getByTestId("preview-modal")).toBeVisible();
+    expect((await seen()).opened).toHaveLength(3);
+  } finally {
+    await app.close();
+  }
+});

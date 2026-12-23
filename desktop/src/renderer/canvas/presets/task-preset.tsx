@@ -136,9 +136,9 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   };
 
   const openHref = useCallback(
-    (href: string | undefined) => {
+    (href: string | undefined, altKey: boolean) => {
       if (!href) return;
-      if (links) void links.openLink(href, { originPaneId: pane.paneId });
+      if (links) void links.openLink(href, { originPaneId: pane.paneId, altKey });
       else void api.openExternal(href);
     },
     [api, links, pane.paneId],
@@ -151,7 +151,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
           href={href}
           onClick={(e) => {
             e.preventDefault();
-            openHref(href);
+            openHref(href, e.altKey);
           }}
         >
           {children}
@@ -317,7 +317,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
             <ol className={styles.list}>
               {artifacts.map((ev) => (
                 <li key={ev.id} className={styles.artifactRow}>
-                  <button type="button" className={styles.linkBtn} onClick={() => openHref(ev.body ?? undefined)}>
+                  <button type="button" className={styles.linkBtn} onClick={(e) => openHref(ev.body ?? undefined, e.altKey)}>
                     {ev.body}
                   </button>
                   <span className={styles.metaText}>{fullDate(ev.at)}</span>

@@ -525,8 +525,8 @@ export function PreviewModal({
   /** True when a higher-priority overlay (Settings, Pairing, ⌘K, RC consent) sits above the preview modal. */
   occluded?: boolean;
   onClose: () => void;
-  onPromotePane: (target: string, opts?: { name?: string }) => void;
-  onPromoteNewTab: (target: string, opts?: { name?: string }) => void;
+  onPromotePane: (target: string, opts?: { name?: string; altKey?: boolean }) => void;
+  onPromoteNewTab: (target: string, opts?: { name?: string; altKey?: boolean }) => void;
   onReplace?: (next: PreviewModalItem) => void;
 }) {
   const api = useAxe();
@@ -624,6 +624,8 @@ export function PreviewModal({
         ? (liveBrowserUrl?.paneId === paneId ? liveBrowserUrl.url : item.target)
         : item.target;
   const promoteName = item.kind === "blob" ? item.name : undefined;
+  const promoteOptions = (altKey: boolean) =>
+    promoteName || altKey ? { ...(promoteName ? { name: promoteName } : {}), ...(altKey ? { altKey } : {}) } : undefined;
   // A store widget manifest promotes to the mounted widget, not its JSON.
   const promotesWidget =
     item.kind === "widget" || (item.kind === "doc" && !item.version && storeWidgetIdFromPath(item.path) !== null);
@@ -702,7 +704,7 @@ export function PreviewModal({
                     aria-label="Open in pane"
                     title={promotesWidget ? "Open this widget in a canvas pane" : "Open in canvas pane"}
                     data-widget={promotesWidget || undefined}
-                    onClick={() => onPromotePane(promoteTarget, promoteName ? { name: promoteName } : undefined)}
+                    onClick={(e) => onPromotePane(promoteTarget, promoteOptions(e.altKey))}
                   >
                     <SplitRightIcon className={styles.actionIcon} />
                     <span>Open in pane</span>
@@ -713,7 +715,7 @@ export function PreviewModal({
                     data-testid="preview-open-tab"
                     aria-label="Open in new tab"
                     title={promotesWidget ? "Open this widget in a new canvas tab" : "Open in new canvas tab"}
-                    onClick={() => onPromoteNewTab(promoteTarget, promoteName ? { name: promoteName } : undefined)}
+                    onClick={(e) => onPromoteNewTab(promoteTarget, promoteOptions(e.altKey))}
                   >
                     <OpenInTabIcon className={styles.actionIcon} />
                     <span>New tab</span>

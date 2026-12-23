@@ -3,6 +3,7 @@
  * Every chat markdown link, ref chip, and canvas pane calls `useLinkDispatch()`.
  */
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
+import { useToast } from "@axe-os/ui";
 import { useAxe } from "../api";
 import { useHudStore } from "../hud-store";
 import {
@@ -45,20 +46,23 @@ export function LinkDispatchProvider({
   const hud = useHudStore();
   const workspace = useWorkspaceStore();
   const conn = useConnection();
+  const toast = useToast();
 
   const openLink = useCallback(
-    (target: string, opts: AppLinkOptions = {}) => {
+    async (target: string, opts: AppLinkOptions = {}) => {
       const shouldPreview =
         opts.preview !== undefined
           ? opts.preview
           : defaultPreview && !opts.newTab && !opts.splitPlacement && !opts.explicitExternal && !opts.download;
-      return dispatchAppLink(
+      const res = await dispatchAppLink(
         target,
         { api, workspace, hud, serverHost: conn.host, serverUrl: conn.serverUrl, browserResolver },
         { originPaneId: opts.originPaneId ?? originPaneId, ...opts, ...(shouldPreview ? { preview: true } : {}) },
       );
+      if (!res.ok && res.reason === "external_refused") toast.error("Could not open in your browser", res.message);
+      return res;
     },
-    [api, workspace, hud, conn.host, conn.serverUrl, browserResolver, originPaneId, defaultPreview],
+    [api, workspace, hud, conn.host, conn.serverUrl, browserResolver, originPaneId, defaultPreview, toast],
   );
 
   const openControlPlane = useCallback(

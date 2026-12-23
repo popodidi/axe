@@ -7,6 +7,7 @@
  * pane"), and the calm removed state with its `pruneLayout` cleanup.
  */
 import type { ReactNode } from "react";
+import { ToastProvider } from "@axe-os/ui";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DocBody } from "../shared/api-types";
@@ -281,14 +282,16 @@ describe("mounting a store widget from its manifest ref", () => {
     render(
       <AxeContext.Provider value={api}>
         <WorkspaceContext.Provider value={createWorkspaceStore()}>
-          <PreviewModalHost hud={hud}>
-            <PreviewModal
-              item={{ kind: "doc", path: "widgets/ops-pulse/manifest.json", target: ref }}
-              onClose={() => {}}
-              onPromotePane={promote}
-              onPromoteNewTab={() => {}}
-            />
-          </PreviewModalHost>
+          <ToastProvider>
+            <PreviewModalHost hud={hud}>
+              <PreviewModal
+                item={{ kind: "doc", path: "widgets/ops-pulse/manifest.json", target: ref }}
+                onClose={() => {}}
+                onPromotePane={promote}
+                onPromoteNewTab={() => {}}
+              />
+            </PreviewModalHost>
+          </ToastProvider>
         </WorkspaceContext.Provider>
       </AxeContext.Provider>,
     );

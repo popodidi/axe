@@ -16,6 +16,8 @@
  *   `axe.browser` preset (Phase 2) through the same right-hand canvas split
  *   policy (unless an explicit `browserResolver` override handles them).
  *   `mailto:` and explicit external/download actions still use `openExternal`.
+ * - Option (Alt) held on a web URL or `tunnel:<id>` ref opens it in the default
+ *   browser instead, whatever else is held; other refs ignore it.
  * - A store widget manifest (`doc:widgets/<id>/manifest.json`, no
  *   version) opened as a pane or tab mounts the widget itself (⌘K pick,
  *   ⌘-click, Preview Modal "Open in pane"); a normal click still previews the
@@ -84,19 +86,33 @@ export type SplitPlacementOverride = {
 
 export type ChatClickMode = "preview" | "pane" | "new_tab";
 
+/** Modifier keys of the click or key press that opens a link. */
+export type LinkModifiers = {
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+};
+
 /** Maps click modifier keys inside chat surfaces to the unified interaction model:
  *  - Normal click -> `"preview"` (shared Preview Modal)
  *  - Cmd+click (macOS) / Ctrl+click (non-macOS) -> `"pane"` (canvas BSP pane)
  *  - Cmd+Shift+click / Ctrl+Shift+click -> `"new_tab"` (new canvas workspace tab)
  */
-export function chatClickModeFromModifiers(e: {
-  metaKey?: boolean;
-  ctrlKey?: boolean;
-  shiftKey?: boolean;
-}): ChatClickMode {
+export function chatClickModeFromModifiers(e: LinkModifiers): ChatClickMode {
   const primaryMod = Boolean(e.metaKey || e.ctrlKey);
   if (!primaryMod) return "preview";
   return e.shiftKey ? "new_tab" : "pane";
+}
+
+/** `openLink` options for a click on a link or ref in chat. Option (Alt) is
+ *  only passed on: `dispatchAppLink` decides whether the target heeds it. */
+export function chatLinkOptions(e: LinkModifiers): Pick<AppLinkOptions, "preview" | "newTab" | "altKey"> {
+  const mode = chatClickModeFromModifiers(e);
+  return {
+    ...(mode === "preview" ? { preview: true } : mode === "new_tab" ? { newTab: true } : {}),
+    ...(e.altKey ? { altKey: true } : {}),
+  };
 }
 
 export type AppLinkOptions = {
@@ -111,6 +127,9 @@ export type AppLinkOptions = {
   /** When true, creates and activates a new canvas workspace tab containing the opened resource
    *  (preserving prior tabs and main-chat selection). Ignored when `splitPlacement` is set. */
   newTab?: boolean;
+  /** Option (Alt) was held: a web target (`opensInDefaultBrowser`) opens in the default browser,
+   *  over every other placement; any other target ignores it. */
+  altKey?: boolean;
   explicitExternal?: boolean;
   download?: boolean;
   /** Optional display filename forwarded when opening a `blob:` in `axe.blob` or Preview Modal. */
@@ -131,7 +150,33 @@ export type DispatchOutcome =
   | { ok: true; action: "external"; url: string }
   | { ok: true; action: "portal"; ref: string }
   | { ok: true; action: "browser_hook"; url: string }
-  | { ok: false; reason: "unsafe_protocol" | "invalid_target" | "open_failed"; message?: string };
+  | { ok: false; reason: "unsafe_protocol" | "invalid_target" | "open_failed"; message?: string }
+  /** Option-open refused by Main's external-link guard (or it failed); `LinkDispatchProvider` tells the user. */
+  | { ok: false; reason: "external_refused"; message: string };
+
+/** Whether Option (Alt) sends `target` to the default browser: a full `http(s)` URL
+ *  (portal URLs too) or a `tunnel:<id>` ref. Other axe refs open in the app. */
+export function opensInDefaultBrowser(target: string): boolean {
+  const t = target.trim();
+  return /^https?:\/\//i.test(t) || parseRef(t)?.kind === "tunnel";
+}
+
+/** Opens a validated web target in the default browser, leaving canvas and preview alone. */
+async function openInDefaultBrowser(rawTarget: string, parsed: ParsedAppLink, api: AxeApi): Promise<DispatchOutcome> {
+  // A tunnel opens at its Portal page; a blob only through the signed link Main asks for.
+  const ref =
+    parsed.kind !== "preset"
+      ? null
+      : typeof parsed.bindings.tunnelId === "string"
+        ? `tunnel:${parsed.bindings.tunnelId}`
+        : parsed.widgetId === "axe.blob"
+          ? `blob:${String(parsed.bindings.sha256)}`
+          : null;
+  const url = ref ? null : new URL(rawTarget.trim()).toString();
+  const res = ref ? await api.openPortal(ref) : await api.openExternal(url!);
+  if (!res.ok) return { ok: false, reason: "external_refused", message: res.error };
+  return ref ? { ok: true, action: "portal", ref } : { ok: true, action: "external", url: url! };
+}
 
 /** Parses a ref string or URL into a canonical app link target. */
 export function parseAppLink(rawTarget: string, serverHost?: string, serverUrl?: string): ParsedAppLink {
@@ -559,6 +604,10 @@ export async function dispatchAppLink(
   if (parsed.kind === "anchor") {
     opts.onAnchor?.(parsed.hash);
     return { ok: true, action: "anchor", hash: parsed.hash };
+  }
+
+  if (opts.altKey && opensInDefaultBrowser(rawTarget)) {
+    return openInDefaultBrowser(rawTarget, parsed, ctx.api);
   }
 
   // Explicit external-open or download retains its external/download meaning.

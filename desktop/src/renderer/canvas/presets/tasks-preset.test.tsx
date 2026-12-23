@@ -8,6 +8,7 @@ import { MockApi } from "../../../test/mock-api";
 import { AxeContext } from "../../api";
 import { HudContext, createHud } from "../../hud-store";
 import { WorkspaceContext, createWorkspaceStore, useWorkspace } from "../../workspace-store";
+import { ToastProvider } from "@axe-os/ui";
 import { LinkDispatchProvider } from "../link-context";
 import { stateCounts, TasksPreset } from "./tasks-preset";
 
@@ -103,9 +104,11 @@ function setup({ error }: { error?: string } = {}) {
     <AxeContext.Provider value={api}>
       <HudContext.Provider value={hud}>
         <WorkspaceContext.Provider value={store}>
-          <LinkDispatchProvider originPaneId={paneId}>
-            <Live />
-          </LinkDispatchProvider>
+          <ToastProvider>
+            <LinkDispatchProvider originPaneId={paneId}>
+              <Live />
+            </LinkDispatchProvider>
+          </ToastProvider>
         </WorkspaceContext.Provider>
       </HudContext.Provider>
     </AxeContext.Provider>,

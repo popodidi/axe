@@ -235,7 +235,16 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   chat; `chat:` and `bot:` refs navigate in the chat surface on normal click.
   Hold **⌘** (**Ctrl** on Linux/Windows) while clicking in chat to open the
   item in a **canvas pane**, or **⌘⇧** (**Ctrl+Shift**) to open it in a **new
-  canvas workspace tab**. Links clicked inside canvas panes or opened from the
+  canvas workspace tab**. Hold **⌥** (**Alt**) while opening a web URL to open
+  it in your **default browser** instead: `http:`/`https:` links (portal URLs
+  too) and `tunnel:` refs, in chat, doc and task panes, the Preview Modal
+  (also on its **Open in pane** and **New tab** buttons) and **⌘K**. ⌥ wins over
+  **⌘** and **⇧**, and leaves the canvas and preview as they are; `doc:`,
+  `task:`, `blob:`, `chat:`, `bot:` and `widget:` refs ignore it. Desktop hands
+  over any `https:` URL, but `http:` only for the connected server (a toast
+  says so when it refuses), and links inside a web page shown in a browser
+  pane or preview keep the page's own behaviour. Links clicked inside canvas
+  panes or opened from the
   Preview Modal's **Open in pane** action route through the central link router
   (`desktop/src/renderer/link-router.ts`): the first open fills an empty
   canvas, and subsequent default/automatic opens alternate split axes in a
@@ -607,7 +616,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     domain (such as `example.com/docs` or `localhost:3000/app`) in unfiltered
     **⌘K** to get an **Open in browser** result instead of *No matches*: press
     **Enter** or click to open it in a canvas browser pane (or **⌘Enter** /
-    **⌘-click** for a new workspace tab) without navigating on keystrokes.
+    **⌘-click** for a new workspace tab, or **⌥Enter** / **⌥-click** for your
+    default browser) without navigating on keystrokes.
     Unsupported or dangerous schemes (`javascript:`, `file:`, `data:`, etc.)
     are rejected and never navigate.
   - Filters and global resources paginate through the server

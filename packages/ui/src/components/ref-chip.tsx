@@ -170,7 +170,7 @@ export function RefPreview({ view, openHint }: { view: RefView; openHint?: strin
 
 type OpenProps = {
   /** Opens the ref; absent (or a missing ref) renders a non-clickable chip. */
-  onOpen?: (ref: string, opts?: { newTab?: boolean; metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean }) => void;
+  onOpen?: (ref: string, opts?: { newTab?: boolean; metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean }) => void;
   /** The preview's footer hint (`Open in Portal ↗`). */
   openHint?: (view: RefView) => string;
 };
@@ -193,12 +193,13 @@ export function RefChip({ view, onOpen, openHint, preview = true, className }: O
         e.stopPropagation();
         if (clickable) {
           e.preventDefault();
-          if (e.metaKey || e.ctrlKey) {
+          if (e.metaKey || e.ctrlKey || e.altKey) {
             onOpen(view.ref, {
-              newTab: e.shiftKey,
+              newTab: (e.metaKey || e.ctrlKey) && e.shiftKey,
               metaKey: e.metaKey,
               ctrlKey: e.ctrlKey,
               shiftKey: e.shiftKey,
+              altKey: e.altKey,
             });
           } else {
             onOpen(view.ref);
@@ -260,12 +261,13 @@ export function RefCard({ view, onOpen, action }: Omit<OpenProps, "openHint"> & 
         e.stopPropagation();
         if (clickable) {
           e.preventDefault();
-          if (e.metaKey || e.ctrlKey) {
+          if (e.metaKey || e.ctrlKey || e.altKey) {
             onOpen(view.ref, {
-              newTab: e.shiftKey,
+              newTab: (e.metaKey || e.ctrlKey) && e.shiftKey,
               metaKey: e.metaKey,
               ctrlKey: e.ctrlKey,
               shiftKey: e.shiftKey,
+              altKey: e.altKey,
             });
           } else {
             onOpen(view.ref);

@@ -470,6 +470,15 @@ describe("⌘K URL entry and Open in browser action", () => {
     expect(picks[2]).toMatchObject({ item: { kind: "browser", url: testUrl }, opts: { newTab: false } });
     expect(picks[3]).toMatchObject({ item: { kind: "browser", url: testUrl }, opts: { newTab: true } });
 
+    // Option-Enter and Option-click forward Option for the default browser; the footer says so.
+    fireEvent.keyDown(box, { key: "Enter", altKey: true });
+    fireEvent.click(browserOpt, { altKey: true, metaKey: true });
+    expect(picks.slice(4).map((p) => p.opts)).toEqual([
+      { newTab: false, altKey: true },
+      { newTab: true, altKey: true },
+    ]);
+    expect(screen.getByTestId("cmdk-footer").textContent).toContain("⌥↵ Default browser");
+
     // Switching to a kind filter suppresses the URL action.
     fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
     await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
@@ -483,7 +492,7 @@ describe("⌘K URL entry and Open in browser action", () => {
     await flush();
     expect(screen.getByTestId("cmdk-empty")).toBeTruthy();
     fireEvent.keyDown(box, { key: "Enter" });
-    expect(picks).toHaveLength(4);
+    expect(picks).toHaveLength(6);
   });
 
   it("opens a canvas axe.browser pane through the shared link router when activating a ⌘K URL result", async () => {

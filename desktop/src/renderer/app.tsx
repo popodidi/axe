@@ -81,11 +81,11 @@ export function Providers({
       <HudContext.Provider value={store}>
         <DraftContext.Provider value={draftStore}>
           <WorkspaceContext.Provider value={ws}>
-            <LinkDispatchProvider>
-              <RecorderContext.Provider value={recorder}>
-                <ToastProvider>{children}</ToastProvider>
-              </RecorderContext.Provider>
-            </LinkDispatchProvider>
+            <ToastProvider>
+              <LinkDispatchProvider>
+                <RecorderContext.Provider value={recorder}>{children}</RecorderContext.Provider>
+              </LinkDispatchProvider>
+            </ToastProvider>
           </WorkspaceContext.Provider>
         </DraftContext.Provider>
       </HudContext.Provider>

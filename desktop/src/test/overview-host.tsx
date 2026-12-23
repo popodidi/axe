@@ -11,6 +11,7 @@ import type { CanvasBoxHost, PaneBadge, PaneInstance } from "../shared/canvas/co
 import { AxeContext } from "../renderer/api";
 import { HudContext, createHud } from "../renderer/hud-store";
 import { WorkspaceContext, createWorkspaceStore, useWorkspace } from "../renderer/workspace-store";
+import { ToastProvider } from "@axe-os/ui";
 import { LinkDispatchProvider } from "../renderer/canvas/link-context";
 import { MockApi } from "./mock-api";
 
@@ -75,9 +76,11 @@ export function mountOverview(
     <AxeContext.Provider value={api}>
       <HudContext.Provider value={hud}>
         <WorkspaceContext.Provider value={store}>
-          <LinkDispatchProvider originPaneId={paneId}>
-            <Live />
-          </LinkDispatchProvider>
+          <ToastProvider>
+            <LinkDispatchProvider originPaneId={paneId}>
+              <Live />
+            </LinkDispatchProvider>
+          </ToastProvider>
         </WorkspaceContext.Provider>
       </HudContext.Provider>
     </AxeContext.Provider>,

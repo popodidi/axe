@@ -68,9 +68,10 @@ export {
   type ParsedCmdkQuery,
 };
 
-/** Options forwarded when picking a ⌘K result (e.g. Cmd-click / Cmd-Enter). */
+/** Options forwarded when picking a ⌘K result (e.g. Cmd-click / Cmd-Enter, Option-click / Option-Enter). */
 export type CmdkPickOptions = {
   newTab?: boolean;
+  altKey?: boolean;
 };
 
 /** Strips inline/prefix markdown syntax from display titles without mutating
@@ -860,7 +861,7 @@ export function Cmdk({
       onClose();
       return;
     }
-    onPick(i, { newTab: !splitIntent && Boolean(opts?.newTab) });
+    onPick(i, { newTab: !splitIntent && Boolean(opts?.newTab), ...(opts?.altKey ? { altKey: true } : {}) });
   };
 
   /** Commits a leading registered prefix (e.g. `bot:`, `tasks:`) into a filter
@@ -1031,7 +1032,7 @@ export function Cmdk({
                 } else if (e.key === "Enter") {
                   if (e.nativeEvent.isComposing || composingRef.current) return;
                   e.preventDefault();
-                  pick(active, { newTab: e.metaKey || e.ctrlKey });
+                  pick(active, { newTab: e.metaKey || e.ctrlKey, altKey: e.altKey });
                 }
               }}
             />
@@ -1118,7 +1119,7 @@ export function Cmdk({
                 className={styles.item}
                 title={`${i.label} · ${i.hint}`}
                 onMouseEnter={() => setSel(n)}
-                onClick={(e) => pick(i, { newTab: e.metaKey || e.ctrlKey })}
+                onClick={(e) => pick(i, { newTab: e.metaKey || e.ctrlKey, altKey: e.altKey })}
               >
                 <span className={styles.main}>
                   {i.kind === "bot" ? (
@@ -1194,6 +1195,11 @@ export function Cmdk({
                   <span>
                     <kbd className={styles.kbd}>⌘↵</kbd> New canvas tab
                   </span>
+                  {active.url && (
+                    <span>
+                      <kbd className={styles.kbd}>⌥↵</kbd> Default browser
+                    </span>
+                  )}
                 </>
               )}
             </div>
