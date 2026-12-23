@@ -75,11 +75,13 @@ export {
   nodeIdOf,
   taskNodeOf,
   waitingFor,
+  escalatesOn,
   type NodeLink,
   type PlacementView,
   type TaskNodeHow,
   type TupleItem,
   type TupleStatus,
+  type Unplaced,
 } from "./lib/placement";
 export {
   codeLanguage,

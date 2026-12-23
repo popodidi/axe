@@ -892,6 +892,37 @@ pub(super) fn resolve(
     })
 }
 
+/// The nodes (`node:<id>`) that hold work of `kind` no tuple of `res` can
+/// run now, in order: its tuples' nodes, or its plan's with none (no entry
+/// fits them). The first one live with room is offered it.
+pub(super) fn fallback(
+    st: &State,
+    push: &[String],
+    plan: &Plan,
+    res: &Resolved,
+    kind: &str,
+) -> Result<Vec<(String, Seen)>> {
+    let mut order: Vec<&String> = Vec::new();
+    for t in res.tuples.iter().filter(|t| t.filtered.is_none()) {
+        if !order.contains(&&t.node) {
+            order.push(&t.node);
+        }
+    }
+    if order.is_empty() {
+        order = plan.nodes.iter().collect();
+    }
+    order
+        .into_iter()
+        .map(|n| {
+            let s = match res.seen.get(n) {
+                Some(s) => s.clone(),
+                None => seen(st, push, n, kind)?,
+            };
+            Ok((n.clone(), s))
+        })
+        .collect()
+}
+
 /// Where one pass may offer work. What it finds is kept until an offer goes
 /// out (a node then has less room), so work that cannot be placed costs the
 /// pass little however much of it there is.
@@ -950,20 +981,7 @@ impl<'a> Places<'a> {
             {
                 res.seen.get(&t.node).into_iter().for_each(&mut add);
             }
-            let mut order: Vec<&String> = res
-                .tuples
-                .iter()
-                .filter(|t| t.filtered.is_none())
-                .map(|t| &t.node)
-                .collect();
-            if order.is_empty() {
-                order = plan.nodes.iter().collect();
-            }
-            for n in order {
-                let s = match res.seen.get(n) {
-                    Some(s) => s.clone(),
-                    None => seen(self.st, self.nodes, n, kind)?,
-                };
+            for (_, s) in fallback(self.st, self.nodes, plan, &res, kind)? {
                 if s.view.live && s.view.room {
                     add(&s);
                 }

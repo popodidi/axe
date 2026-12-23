@@ -4049,7 +4049,7 @@ fn run_rule(c: &Client, command: RuleCmd) -> Result<()> {
             } else {
                 let cfg = &v["config"];
                 println!("{} {}", q.0, q.1);
-                print_explain(&v);
+                print_explain(&v, task);
                 println!("  max_runs: {}", cfg["max_runs"]);
                 if let Some(m) = cfg["max_resumes"].as_u64() {
                     println!("  max_resumes: {m}");
@@ -4095,7 +4095,7 @@ fn bare_node(n: &str) -> &str {
 
 /// `axe rule explain`'s flat list: the plan, then each (node, runtime)
 /// tuple with its status, the chosen one marked.
-fn print_explain(v: &Value) {
+fn print_explain(v: &Value, task: Option<i64>) {
     let p = &v["plan"];
     let list = |v: &Value| -> String {
         v.as_array()
@@ -4194,11 +4194,7 @@ fn print_explain(v: &Value) {
     }
     match v["chosen"].as_str() {
         Some(c) => println!("  chosen: {c}"),
-        None if p["held"] == true => println!(
-            "  chosen: none: waiting for pinned node {}",
-            bare_node(p["pinned"].as_str().unwrap_or("?"))
-        ),
-        None => println!("  chosen: none: it waits (the first live node with room holds it)"),
+        None => print_unplaced(&v["unplaced"], task),
     }
     for m in v["on_node"]["missing"].as_array().into_iter().flatten() {
         println!(
@@ -4206,6 +4202,53 @@ fn print_explain(v: &Value) {
             m.as_str().unwrap_or_default()
         );
     }
+}
+
+/// What becomes of work with no usable tuple, as the server says
+/// (`unplaced`), and for task `task` how to give it one.
+fn print_unplaced(u: &Value, task: Option<i64>) {
+    let node = bare_node(u["node"].as_str().unwrap_or("?"));
+    let nodes: Vec<String> = u["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|n| {
+            let id = bare_node(n["node"].as_str().unwrap_or("?"));
+            match n["state"].as_str().unwrap_or("?") {
+                "not_allowed" => "its node is not one its owner allows".to_string(),
+                "full" => format!("{id} is full or takes no work now"),
+                "outdated" => format!("{id} needs an upgrade"),
+                "unhealthy" => format!("no runtime of {id} is ready"),
+                "no_runtime" => format!("{id} has no runtime for any use entry"),
+                state => format!("{id} is {state}"),
+            }
+        })
+        .collect();
+    match u["then"].as_str() {
+        Some("resume") => println!(
+            "  chosen: none: node {node} resumes its session on {}",
+            u["runtime"].as_str().unwrap_or("?")
+        ),
+        Some("escalate") => println!(
+            "  chosen: none: it will be escalated: node {node} is offered it and has no runtime for any use entry"
+        ),
+        Some(_) if !nodes.is_empty() => {
+            println!("  chosen: none: it waits: {}", nodes.join(", "));
+        }
+        _ => println!("  chosen: none"),
+    }
+    let Some(id) = task.filter(|_| u["fits"] == false && u["then"] != "resume") else {
+        return;
+    };
+    if nodes.is_empty() || u["nodes"][0]["state"] == "not_allowed" {
+        return;
+    }
+    if u["then"] == "wait" {
+        println!("  no use entry fits there: once a node takes it, it will be escalated");
+    }
+    println!(
+        "  to run it: give it an entry that fits (`axe task set {id} --use <harness or runtime>`), or add the node to a rule (`axe rule add`)"
+    );
 }
 
 /// `#<id> priority <p> match <match> use <a>, <b> owner <owner|bot:x>`.

@@ -46,7 +46,7 @@ const tuple = (node: string, runtime: string, status: string, chosen = false) =>
   status,
   chosen,
 });
-type Placement = { plan: Record<string, unknown>; tuples: ReturnType<typeof tuple>[]; chosen: string | null };
+type Placement = { plan: Record<string, unknown>; tuples: ReturnType<typeof tuple>[]; chosen: string | null; unplaced?: Record<string, unknown> };
 const botPlacement: Placement = {
   plan: { allowed: ["node:mac", `node:${VM}`], held: false, source: "rule:5 (bot=ops-bot)" },
   tuples: [tuple("node:mac", "claude-1", "offline"), tuple(`node:${VM}`, "codex-1", "live", true)],
@@ -184,6 +184,23 @@ for (const theme of ["light", "dark"])
     await page.locator("#task-detail").screenshot({ path: info.outputPath(`task-auto-${theme}.png`) });
     expect(configs).toContain("?task=5");
   });
+
+test("a pending task its live node has no runtime for says it will be escalated", async ({ page }) => {
+  await mockPlacement(page);
+  const at = `node:${VM}`;
+  await page.route(/^http:\/\/axe\.test\/api\/runtime-config(\?.*)?$/, (route) =>
+    reply(route, {
+      plan: { allowed: ["node:mac", at], pinned: at, held: true },
+      tuples: [],
+      chosen: null,
+      unplaced: { then: "escalate", node: at, fits: false, nodes: [{ node: at, state: "no_runtime" }] },
+    }),
+  );
+  await page.goto(`/tasks?${server}&state=all&task=4`);
+  const fact = page.locator("#task-detail [data-placement]");
+  await expect(fact).toContainText("will be escalated: vm has no runtime for it");
+  await expect(fact).not.toContainText("waiting for");
+});
 
 for (const theme of ["light", "dark"])
   test(`rules show their tuple entries in order ${theme}`, async ({ page }, info) => {

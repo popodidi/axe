@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chosenNode, nodeIdOf, placementFrom, taskNodeOf, waitingFor } from "./placement";
+import { chosenNode, escalatesOn, nodeIdOf, placementFrom, taskNodeOf, waitingFor } from "./placement";
 
 // The reply `GET /api/runtime-config` returns
 // (crates/axe-server/src/server.rs `runtime_config_view`).
@@ -66,6 +66,7 @@ describe("placementFrom", () => {
         },
       ],
       chosen: "vm/claude-1",
+      unplaced: null,
     });
     expect(chosenNode(s)).toBe("node:vm");
   });
@@ -108,5 +109,22 @@ describe("waitingFor", () => {
     expect(waitingFor(placementFrom(reply({ pinned: "node:mac", held: true }, [tuple("node:mac", "claude-1", "out")])))).toBeNull();
     expect(waitingFor(placementFrom(reply({}, [tuple("node:mac", "claude-1", "offline"), tuple("node:vm", "claude-1", "live")])))).toBeNull();
     expect(waitingFor(null)).toBeNull();
+  });
+});
+
+describe("escalatesOn", () => {
+  const held = (unplaced: unknown) => placementFrom({ ...reply({ pinned: "node:mac", held: true }, []), unplaced });
+  it("names the live node no entry fits, which the task does not wait for", () => {
+    const s = held({ then: "escalate", node: "node:mac", fits: false, nodes: [{ node: "node:mac", state: "no_runtime" }] });
+    expect(escalatesOn(s)).toBe("mac");
+    expect(waitingFor(s)).toBeNull();
+  });
+  it("is null while it waits or resumes, and from servers that do not say", () => {
+    const waits = held({ then: "wait", fits: false, nodes: [{ node: "node:mac", state: "offline" }] });
+    expect([escalatesOn(waits), waitingFor(waits)]).toEqual([null, "mac"]);
+    const resumes = held({ then: "resume", node: "node:mac", runtime: "claude-1" });
+    expect([escalatesOn(resumes), waitingFor(resumes)]).toEqual([null, null]);
+    expect(escalatesOn(held(undefined))).toBeNull();
+    expect(escalatesOn(null)).toBeNull();
   });
 });
