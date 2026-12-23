@@ -57,7 +57,7 @@ one process, so step 2 is all it needs.
    | `axe node` under systemd, launchd or by hand | `axe upgrade` on its host, then restart the node |
    | `[node] auto_upgrade = "match"` or `"breaking"` | Nothing: it replaces itself with the server's build within a few minutes |
    | In a container | The v0.17 image |
-   | Axe Desktop's local node | Update Axe: the node is part of the app |
+   | Axe Desktop's local node | Update Axe: the node is part of the app. An Axe from before v0.17 is [installed by hand once](#axe-on-a-mac-install-it-by-hand-once) |
 
 4. Check: `axe node list` shows every node live on the new version, and a
    small task runs (`axe task add --node ID` picks the node).
@@ -83,6 +83,20 @@ work that waited starts within seconds; nothing has to be queued again.
 
 The setting `[node] push_dispatch` (older: `[dispatcher] push_dispatch`) is
 gone. A config that still has it works, with a warning: delete the line.
+
+## Axe on a Mac: install it by hand once
+
+Axe is signed and notarized from v0.17.0 on. An Axe from before that is
+unsigned and cannot replace itself, so this one update is by hand:
+
+1. Download `Axe-Desktop-0.17.0-arm64.dmg` from the
+   [release](https://github.com/popodidi/axe/releases/tag/v0.17.0), or choose
+   **Download DMG** in **Settings** → **Updates**.
+2. Quit Axe, open the `.dmg` and drag Axe into Applications, replacing the old
+   app. Profiles, chats and settings stay. macOS may ask again for permissions
+   such as the microphone.
+3. Open Axe. It starts without the **Open Anyway** step, and later updates
+   download in the background: **Restart to install** applies them.
 
 ## Removed names
 
