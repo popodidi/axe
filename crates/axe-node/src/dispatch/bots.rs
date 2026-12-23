@@ -580,6 +580,11 @@ impl Dispatcher {
             self.runtimes.resolve(&s.agent).map(|r| &r.name) == Some(&rt.name)
                 && agent.resume_cmd.is_some()
         });
+        // Whether another context's run is live in the bot's folder.
+        let busy = self.bots.iter().any(|r| r.name == b.name);
+        // Its folder moves to the run root the node uses now only here, with
+        // no run in it.
+        let placed = (!busy).then(|| self.place_bot(b.home()));
         // Docs attached to the bot (its repos, owner `bot:<name>`, its labels
         // and global, `context::bot_scopes`):
         // bundles with a prompt part (the bot protocol, a channel) are inlined,
@@ -593,10 +598,6 @@ impl Dispatcher {
         // Another context of the bot running here already built the folder
         // and works in it: it is not rebuilt under that run (skills and docs
         // stay as that run's build left them).
-        let busy = self.bots.iter().any(|r| r.name == b.name);
-        // Its folder moves to the run root the node uses now only here, with
-        // no run in it.
-        let placed = (!busy).then(|| self.place_bot(b.home()));
         let (cwd, repos_cloned) = if busy {
             (
                 crate::run_workspace::bot_dir(&self.cfg, b.home()),
