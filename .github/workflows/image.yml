@@ -13,14 +13,14 @@ run-name: image ${{ github.ref_name }}${{ github.ref != 'refs/heads/main' && ' (
 #   v* release (release.yml) it holds both products:
 #   - Axe Core: a binary tarball for every platform a v* release has,
 #     axe-edge-linux-x86_64.tar.gz (the image's `axe` binary) and
-#     axe-edge-macos-aarch64.tar.gz (job macos, build-macos.yml, as
-#     release.yml builds it), each with its .sha256. Never marked latest:
+#     axe-edge-macos-aarch64.tar.gz (job mac, built as release.yml
+#     builds it), each with its .sha256. Never marked latest:
 #     install.sh and a default `axe upgrade` keep to v* releases; `axe
 #     upgrade --channel edge` (or `[upgrade] channel = "edge"`) installs it
 #     (crates/axe/src/upgrade.rs).
 #   - Axe Edge (`Axe Edge.app`, installed beside Axe) on the edge update
-#     channel (job desktop, build-desktop.yml, around the macos job's
-#     binary): Axe-Edge-<version>-arm64.dmg, the .zip and its .blockmap,
+#     channel (job mac, build-desktop.yml, around that same binary):
+#     Axe-Edge-<version>-arm64.dmg, the .zip and its .blockmap,
 #     edge-mac.yml (desktop/src/main/updater/).
 #   Its one version, `<next minor>-edge.<run>.<sha>` (job edge-version), opens
 #   the notes and is Axe Desktop's version. Axe Core's binaries keep the crate
@@ -143,11 +143,6 @@ jobs:
                 gh api --method DELETE "$versions/$id" --silent
               done
 
-  # The macOS arm64 binary of this commit, for the edge prerelease.
-  macos:
-    if: github.repository == 'popodidi/axe'
-    uses: ./.github/workflows/build-macos.yml
-
   # The edge release's version, `<next minor>-edge.<run>.<sha>`, also Axe
   # Desktop's:
   # - <next minor>: the axe-os crate's version with the minor bumped (crate
@@ -184,24 +179,124 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Axe edge $version" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # Axe Edge, around the macos job's binary; its feed is the `edge`
-  # prerelease.
-  desktop:
-    needs: [edge-version, macos]
+  # Both macOS products of this commit, on one runner: the arm64 `axe` binary
+  # (artifact axe-macos-aarch64), then Axe Edge around it (axe-desktop-edge),
+  # whose feed is the `edge` prerelease.
+  #
+  # GitHub gives up on a macOS job that no hosted runner has picked up about
+  # 15 minutes after it was queued ("The job was not acquired by Runner of
+  # type hosted even after multiple attempts"). The job shows as cancelled,
+  # with no steps, and its `needs.<job>.result` is `abandoned` (observed, not
+  # in GitHub's docs). mac-2 to mac-6 are the retries, each only when the
+  # attempt before it was abandoned and this commit is still the branch's
+  # head (the still-head-<n> job before it): a newer push has its own run,
+  # and edge would not publish this one. Any other result ends the chain: a
+  # `failure` (build or test) or `cancelled` (by hand, or a job timeout) is
+  # never retried. An abandoned attempt still marks the whole run as failed
+  # or cancelled, even when a retry built and edge published: the edge job
+  # says whether it did.
+  mac:
+    needs: edge-version
     uses: ./.github/workflows/build-desktop.yml
-    with:
+    with: &mac-inputs
       channel: edge
       version: ${{ needs.edge-version.outputs.version }}
       tag: edge
+      build-axe: true
+    secrets: inherit
+
+  still-head-2:
+    needs: mac
+    if: ${{ !cancelled() && needs.mac.result == 'abandoned' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs: &still-head-outputs
+      yes: ${{ steps.head.outputs.yes }}
+    steps: &still-head-steps
+      - id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # An API error counts as still the head: the edge job checks again.
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha) || head=$GITHUB_SHA
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+            echo "No macOS runner picked up the last attempt; $GITHUB_SHA is still the head of $GITHUB_REF_NAME: trying again" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+            echo "No macOS runner picked up the last attempt; $GITHUB_REF_NAME is at $head now, not $GITHUB_SHA: not trying again" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+  mac-2:
+    needs: [edge-version, still-head-2]
+    if: ${{ !cancelled() && needs.still-head-2.outputs.yes == 'true' }}
+    uses: ./.github/workflows/build-desktop.yml
+    with: *mac-inputs
+    secrets: inherit
+
+  still-head-3:
+    needs: mac-2
+    if: ${{ !cancelled() && needs.mac-2.result == 'abandoned' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs: *still-head-outputs
+    steps: *still-head-steps
+  mac-3:
+    needs: [edge-version, still-head-3]
+    if: ${{ !cancelled() && needs.still-head-3.outputs.yes == 'true' }}
+    uses: ./.github/workflows/build-desktop.yml
+    with: *mac-inputs
+    secrets: inherit
+
+  still-head-4:
+    needs: mac-3
+    if: ${{ !cancelled() && needs.mac-3.result == 'abandoned' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs: *still-head-outputs
+    steps: *still-head-steps
+  mac-4:
+    needs: [edge-version, still-head-4]
+    if: ${{ !cancelled() && needs.still-head-4.outputs.yes == 'true' }}
+    uses: ./.github/workflows/build-desktop.yml
+    with: *mac-inputs
+    secrets: inherit
+
+  still-head-5:
+    needs: mac-4
+    if: ${{ !cancelled() && needs.mac-4.result == 'abandoned' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs: *still-head-outputs
+    steps: *still-head-steps
+  mac-5:
+    needs: [edge-version, still-head-5]
+    if: ${{ !cancelled() && needs.still-head-5.outputs.yes == 'true' }}
+    uses: ./.github/workflows/build-desktop.yml
+    with: *mac-inputs
+    secrets: inherit
+
+  still-head-6:
+    needs: mac-5
+    if: ${{ !cancelled() && needs.mac-5.result == 'abandoned' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs: *still-head-outputs
+    steps: *still-head-steps
+  mac-6:
+    needs: [edge-version, still-head-6]
+    if: ${{ !cancelled() && needs.still-head-6.outputs.yes == 'true' }}
+    uses: ./.github/workflows/build-desktop.yml
+    with: *mac-inputs
     secrets: inherit
 
   edge:
     # One edge update at a time; a newer push replaces a waiting older one.
-    # Edge always holds both products: when the Desktop build did not succeed
-    # (failed, or cancelled because no macOS arm64 runner picked it up), this
-    # job fails and leaves the previous edge as it is; rerun the failed jobs.
-    needs: [image, macos, edge-version, desktop]
-    if: ${{ !cancelled() && needs.image.result == 'success' && needs.macos.result == 'success' && needs.edge-version.result == 'success' }}
+    # Edge always holds both products: when no mac attempt succeeded (a build
+    # failed, or no macOS runner picked up any attempt), this job fails and
+    # leaves the previous edge as it is, unless main has moved on (then the
+    # newer commit's run publishes).
+    needs: [image, edge-version, mac, mac-2, mac-3, mac-4, mac-5, mac-6]
+    if: ${{ !cancelled() && needs.image.result == 'success' && needs.edge-version.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -212,8 +307,9 @@ jobs:
     env:
       DIGEST: ${{ needs.image.outputs.digest }}
       EDGE_VERSION: ${{ needs.edge-version.outputs.version }}
-      DESKTOP: ${{ needs.desktop.result == 'success' }}
-      DESKTOP_RESULT: ${{ needs.desktop.result }}
+      # At most one attempt succeeds: a retry runs only after an abandoned one.
+      MAC: ${{ needs.mac.result == 'success' || needs.mac-2.result == 'success' || needs.mac-3.result == 'success' || needs.mac-4.result == 'success' || needs.mac-5.result == 'success' || needs.mac-6.result == 'success' }}
+      MAC_RESULTS: ${{ format('{0} {1} {2} {3} {4} {5}', needs.mac.result, needs.mac-2.result, needs.mac-3.result, needs.mac-4.result, needs.mac-5.result, needs.mac-6.result) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -223,11 +319,12 @@ jobs:
           name: axe-linux-x86_64
           path: ${{ runner.temp }}/linux
       - uses: actions/download-artifact@v4
+        if: env.MAC == 'true'
         with:
           name: axe-macos-aarch64
           path: ${{ runner.temp }}/macos
       - uses: actions/download-artifact@v4
-        if: env.DESKTOP == 'true'
+        if: env.MAC == 'true'
         with:
           name: axe-desktop-edge
           path: ${{ runner.temp }}/desktop
@@ -243,15 +340,15 @@ jobs:
               exit 0
             fi
           fi
-          if [ "$DESKTOP" != true ]; then
-            echo "::error::Axe Desktop build $DESKTOP_RESULT, not success: edge is left as it is (both products), not replaced by Axe Core alone. Rerun the failed jobs."
-            echo "Axe Desktop build $DESKTOP_RESULT: edge not replaced" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$MAC" != true ]; then
+            echo "::error::No macOS build (attempts: $MAC_RESULTS): edge is left as it is (both products), not replaced by Axe Core for Linux alone. When the last attempt that ran is 'abandoned', GitHub had no macOS runner: rerun the failed jobs. Otherwise see that attempt's log."
+            echo "No macOS build ($MAC_RESULTS): edge not replaced" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/axe/Cargo.toml", "rb"))["package"]["version"])')
           dist="$RUNNER_TEMP/dist" stage="$RUNNER_TEMP/stage"
           mkdir -p "$dist" "$stage/linux" "$stage/macos"
-          # The image job's and the macos job's binaries, checked there (an
+          # The image job's and the mac job's binaries, checked there (an
           # artifact loses the mode bits).
           install -m 755 "$RUNNER_TEMP/linux/axe" "$stage/linux/axe"
           install -m 755 "$RUNNER_TEMP/macos/axe" "$stage/macos/axe"
@@ -265,7 +362,7 @@ jobs:
             (cd "$dist" && sha256sum "$bin" > "$bin.sha256")
             assets+=("$dist/$bin" "$dist/$bin.sha256")
           done
-          # Axe Edge (job desktop), built for this commit.
+          # Axe Edge (job mac), built for this commit.
           desktop=(Axe-Edge-"$EDGE_VERSION"-arm64.dmg Axe-Edge-"$EDGE_VERSION"-arm64-mac.zip Axe-Edge-"$EDGE_VERSION"-arm64-mac.zip.blockmap edge-mac.yml)
           for f in "${desktop[@]}"; do
             cp "$RUNNER_TEMP/desktop/$f" "$dist/$f"

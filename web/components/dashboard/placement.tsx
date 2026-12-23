@@ -4,7 +4,7 @@
 // node, and its rule's (node, runtime) tuples in order with the one chosen
 // now, from `GET /api/runtime-config?task=|?bot=` (`plan`, `tuples`;
 // crates/axe-core/src/placement.rs).
-import { chosenNode, nodeIdOf, placementFrom, taskNodeOf, waitingFor, type PlacementView } from "@axe-os/ui";
+import { chosenNode, escalatesOn, nodeIdOf, placementFrom, taskNodeOf, waitingFor, type PlacementView } from "@axe-os/ui";
 import { useLive } from "../../lib/live-load";
 import { getJson } from "../../lib/store";
 import type { BotContext } from "../../lib/bots";
@@ -64,7 +64,8 @@ function NextNode({ s, nodes }: { s: PlacementView; nodes: NodeView[] | null | u
 
 /**
  * The task pane's Node fact: `pinned_node ?? requested_node ?? auto`, a
- * `waiting for <node>` badge while its node is not live, and (for work not
+ * `waiting for <node>` badge while its node is not live (`will be escalated`
+ * when a live one has no runtime for any entry), and (for work not
  * done) its tuples in order with the one chosen now.
  */
 export function TaskPlacement({
@@ -81,6 +82,7 @@ export function TaskPlacement({
   const live = usePlacement(base, `task=${task.id}`, open);
   const s = open ? live.value : null;
   const wait = waitingFor(s);
+  const refuses = task.state === "pending" ? escalatesOn(s) : null;
   return (
     <div className={styles.task} data-placement={own.how}>
       <span className={styles.line}>
@@ -89,6 +91,7 @@ export function TaskPlacement({
           {own.how === "pinned" ? "pinned" : own.how === "requested" ? "requested" : "picked at dispatch"}
         </span>
         {wait && <StateBadge tone="warn">waiting for {titleOf(wait, nodes)}</StateBadge>}
+        {refuses && <StateBadge tone="warn">will be escalated: {titleOf(refuses, nodes)} has no runtime for it</StateBadge>}
       </span>
       {s && s.tuples.length > 0 && !own.node && (
         <span className={styles.line}>

@@ -113,7 +113,12 @@ runtime health once more (`Dispatcher::pick`). When no tuple is usable, the
 first live node with room holds the work until one is.
 `axe rule explain --task N | --bot
 NAME` prints the one list: each tuple with its status (`live`, `offline`,
-`full`, `out`, `filtered`, and why) and the chosen one. A bot on one node
+`full`, `out`, `filtered`, and why) and the chosen one. With none chosen it
+says what becomes of the work: it waits, and for which node (offline, full,
+draining, or in need of an upgrade); a started task resumes its session; or,
+when a live node has no runtime for any entry, that node is offered the task
+and escalates it. Waiting would hide a rule that can never fit, so give the
+task its own `--use` or add the node to a rule. A bot on one node
 behaves as before. Schema v63 replaced the earlier two-stage selector
 (`--on` rules, `node=`/`node-label=` match keys, a bot's separate primary
 and backup) with this list, migrating every rule to the tuples it chose

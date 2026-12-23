@@ -326,7 +326,11 @@ resolved, `axe rule explain --bot NAME` (or `--task ID`; `GET
 each entry it cannot serve (including missing `bot=<name>` rule fallbacks).
 `GET /api/runtime-config` also gives `plan` (allowed, pinned or requested
 node, source) and `tuples` (each `tuple`, `node`, `runtime`, `entry`,
-`status`, `why`, `chosen`) with `chosen` (`placement::walk`). For unpinned
+`status`, `why`, `chosen`) with `chosen` (`placement::walk`). With none
+chosen, `unplaced` says what becomes of the work: `then` (`wait`, `resume` on
+`runtime` of `node`, or `escalate` by `node`), `fits` (whether any entry has a
+runtime there) and `nodes` (each `node` and its `state`: `offline`, `full`,
+`draining`, `outdated`, `unhealthy`, `no_runtime`, `not_allowed`). For unpinned
 selection and bot failover, `on_node.pick` gives
 the runtime and reason from the last report, `skipped` lists earlier misses
 and `stale` flags an old report. A node that cannot run a pick says so with

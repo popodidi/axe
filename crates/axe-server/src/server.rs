@@ -1008,7 +1008,7 @@ fn runtimes_on_node(
 /// tuple in order with its status (`live`, `offline`, `full`, `out`,
 /// `filtered`, each with why) and the chosen one, and the resolved config
 /// on the chosen node (the node config's limits as this server reads
-/// them). `on`: a bot's runs on one channel or in one context; without it,
+/// them), and with none chosen, `unplaced` ([`unplaced`]). `on`: a bot's runs on one channel or in one context; without it,
 /// `channel_rules` names the `channel=` rules left out.
 fn runtime_config_view(
     st: &State,
@@ -1130,6 +1130,18 @@ fn runtime_config_view(
     };
     let config = RuntimeConfig::resolve(&layers, limits);
     let on_node = runtimes_on_node(st, &node, &config);
+    let unplaced = match chosen {
+        Some(_) => None,
+        None => Some(unplaced(
+            st,
+            &push,
+            &plan,
+            &res,
+            task,
+            config.max_resumes,
+            now,
+        )?),
+    };
     let mut v = json!({
         "plan": plan,
         "tuples": tuples,
@@ -1139,6 +1151,9 @@ fn runtime_config_view(
         "node": node,
         "on_node": on_node,
     });
+    if let Some(u) = unplaced {
+        v["unplaced"] = u;
+    }
     if let Some(c) = channel {
         v["channel"] = json!(c);
     }
@@ -1147,6 +1162,66 @@ fn runtime_config_view(
     }
     if !channel_rules.is_empty() {
         v["channel_rules"] = json!(channel_rules);
+    }
+    Ok(v)
+}
+
+/// What becomes of work no tuple can run now (`axe rule explain`):
+/// `then` is `resume` (a task's session goes on, on `runtime` of `node`,
+/// whatever its entries), `escalate` (`node` is offered the task, has no
+/// runtime for any entry and escalates it, `Dispatcher::missing`) or `wait`;
+/// `nodes`, each node it may go to with its `state`; and `fits`, whether any
+/// entry has a runtime on them by their last reports.
+fn unplaced(
+    st: &State,
+    push: &[String],
+    plan: &axe_core::placement::Plan,
+    res: &scheduler::Resolved,
+    task: Option<i64>,
+    max_resumes: Option<u64>,
+    now: i64,
+) -> Result<serde_json::Value> {
+    let fits = res.tuples.iter().any(|t| t.filtered.is_none());
+    let nodes = scheduler::fallback(st, push, plan, res, lease_kind(task.is_some()))?;
+    let state = |n: &str, s: &scheduler::Seen| match () {
+        _ if n == node_bind::UNBOUND => "not_allowed",
+        _ if s.outdated => "outdated",
+        _ if s.view.live && !s.view.room => "full",
+        _ if s.view.live && fits => "unhealthy",
+        _ if s.view.live => "no_runtime",
+        _ if s.draining => "draining",
+        _ => "offline",
+    };
+    let mut v = json!({
+        "then": "wait",
+        "fits": fits,
+        "nodes": nodes
+            .iter()
+            .map(|(n, s)| json!({"node": n, "state": state(n, s)}))
+            .collect::<Vec<_>>(),
+    });
+    // The node it is offered to, which escalates only tasks (a bot's wakes
+    // wait there).
+    let offered = nodes.iter().find(|(_, s)| s.view.live && s.view.room);
+    let (Some(id), Some((node, seen))) = (task, offered) else {
+        return Ok(v);
+    };
+    // As the node resumes it (`Dispatcher::admit_claimed`).
+    let session =
+        db::session(&st.conn(), id)?.filter(|s| max_resumes.is_none_or(|max| s.resume_count < max));
+    let runtime = session.and_then(|s| {
+        let list = seen.view.runtimes.as_deref().unwrap_or_default();
+        crate::runtime::resolve_listed(list, &s.agent)
+            .filter(|r| crate::runtime::listed_runs(r, None, now))
+            .and_then(|r| r["name"].as_str().map(String::from))
+    });
+    if let Some(r) = runtime {
+        v["then"] = json!("resume");
+        v["runtime"] = json!(r);
+        v["node"] = json!(node);
+    } else if !fits {
+        v["then"] = json!("escalate");
+        v["node"] = json!(node);
     }
     Ok(v)
 }

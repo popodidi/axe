@@ -1570,6 +1570,90 @@ fn a_task_whose_rule_fits_nothing_now_does_not_block_its_owners_queue() {
     takes_in_order(&mut n2, &[free]);
 }
 
+/// `axe rule explain` of task `id`: its text and its `unplaced`.
+fn explained(srv: &Server, id: i64) -> (String, Value) {
+    let text = srv.ok(&["rule", "explain", "--task", &id.to_string()]);
+    let v = srv.get(&format!("/api/runtime-config?task={id}"));
+    (text, v["unplaced"].clone())
+}
+
+/// A task no entry of its rule fits on its node: a live node is offered it
+/// and escalates it, so explain says that and what to do, not that it waits.
+#[test]
+fn explain_says_a_task_no_entry_fits_will_be_escalated() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let (mut n1, n2) = two_nodes(&srv, t.path());
+    for n in [&n1, &n2] {
+        n.report_runtimes(&srv, &[("ok", true)]);
+    }
+    srv.ok(&["rule", "add", "--match", "label=there", "--use", "n2/ok"]);
+    let requested = add_owned(&srv, &["--label", "there", "--node", "n1"]);
+    let pinned = add_owned(&srv, &["--label", "there"]);
+    let c = axe::db::open(&srv.db).unwrap();
+    c.execute(
+        "UPDATE tasks SET pinned_node='node:n1' WHERE id=?1",
+        [pinned],
+    )
+    .unwrap();
+    n1.telemetry(5, 0);
+    // The node is offered it, whatever the rule.
+    let offer = n1.gets("dispatch_task", 10).expect("offered to its node");
+    assert_eq!(offer["work"]["id"], requested, "{offer}");
+    n1.answer(&offer, "busy");
+    for id in [requested, pinned] {
+        let (text, u) = explained(&srv, id);
+        assert!(text.contains("it will be escalated: node n1"), "{text}");
+        assert!(text.contains(&format!("axe task set {id} --use")), "{text}");
+        assert!(!text.contains("wait"), "{text}");
+        assert_eq!(u["then"], "escalate", "{u}");
+        assert_eq!(u["node"], "node:n1", "{u}");
+    }
+    // A stored session resumes on its own runtime: the rule is not asked.
+    let session = axe::db::Session {
+        agent: "ok".into(),
+        session_id: "s1".into(),
+        resume_count: 0,
+    };
+    axe::db::save_session(&c, pinned, &session).unwrap();
+    let (text, u) = explained(&srv, pinned);
+    assert!(text.contains("resumes its session on ok"), "{text}");
+    assert_eq!(u["then"], "resume", "{u}");
+}
+
+/// A task whose node is full, draining or offline really waits, whether an
+/// entry fits it (`fits`) or not.
+#[test]
+fn explain_says_a_task_waits_for_a_node_that_takes_none() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let (mut n1, n2) = two_nodes(&srv, t.path());
+    for n in [&n1, &n2] {
+        n.report_runtimes(&srv, &[("ok", true)]);
+    }
+    srv.ok(&["rule", "add", "--match", "label=there", "--use", "n2/ok"]);
+    let fits = add_owned(&srv, &["--node", "n1"]);
+    let misfit = add_owned(&srv, &["--label", "there", "--node", "n1"]);
+    let waits = |state: &str, says: &str| {
+        for (id, fit) in [(fits, true), (misfit, false)] {
+            wait(&format!("{state} (fits: {fit})"), 10, || {
+                explained(&srv, id).1["nodes"][0]["state"] == state
+            });
+            let (text, u) = explained(&srv, id);
+            assert_eq!(u["then"], "wait", "{u}");
+            assert_eq!(u["fits"], fit, "{u}");
+            assert!(text.contains(&format!("it waits: {says}")), "{text}");
+            assert_eq!(text.contains("will be escalated"), !fit, "{text}");
+        }
+    };
+    n1.telemetry(0, 0);
+    waits("full", "n1 is full");
+    srv.ok(&["node", "drain", "n1"]);
+    waits("draining", "n1 is draining");
+    drop(n1);
+    waits("offline", "n1 is offline");
+}
+
 /// A config that still names the removed `push_dispatch` settings starts
 /// the node, which says so, and `axe node --once` runs what is ready.
 #[test]

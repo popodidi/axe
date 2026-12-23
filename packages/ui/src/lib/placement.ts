@@ -43,12 +43,25 @@ export type PlacementView = {
   tuples: TupleItem[];
   /** The tuple chosen now (`node/runtime`); null when none can run it. */
   chosen: string | null;
+  /**
+   * What becomes of it when none can run it (`unplaced` in server.rs):
+   * null with one chosen, and from servers that do not say.
+   */
+  unplaced: Unplaced | null;
 };
+
+/** Work with no usable tuple: it waits, or `node` resumes or escalates it. */
+export type Unplaced = { then: "wait" | "resume" | "escalate"; node: string | null };
 
 const STATUSES: TupleStatus[] = ["live", "offline", "full", "out", "filtered"];
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+
+function unplacedFrom(v: unknown): Unplaced | null {
+  const { then, node } = obj(v);
+  return then === "wait" || then === "resume" || then === "escalate" ? { then, node: str(node) } : null;
+}
 
 /** The placement of a `GET /api/runtime-config` reply; null when the server sent no tuple list. */
 export function placementFrom(reply: unknown): PlacementView | null {
@@ -80,6 +93,7 @@ export function placementFrom(reply: unknown): PlacementView | null {
     source: str(plan.source),
     tuples,
     chosen: str(r.chosen),
+    unplaced: unplacedFrom(r.unplaced),
   };
 }
 
@@ -113,12 +127,17 @@ export function taskNodeOf(t: { pinned_node?: string | null; requested_node?: st
 /**
  * The node a held task waits for: its pinned (or requested) node while no
  * tuple there sees it live (connected and not draining). Null when it can
- * run, or moves.
+ * run, moves, or a live node there resumes or escalates it.
  */
 export function waitingFor(s: PlacementView | null | undefined): string | null {
-  if (!s) return null;
+  if (!s || (s.unplaced && s.unplaced.then !== "wait")) return null;
   const only = s.pinned ?? s.requested;
   if (!only) return null;
   const up = s.tuples.some((t) => t.node === only && !t.draining && (t.status === "live" || t.status === "full" || t.status === "out"));
   return up ? null : nodeIdOf(only);
+}
+
+/** The live node that will escalate the task: it has no runtime for any entry. Null otherwise. */
+export function escalatesOn(s: PlacementView | null | undefined): string | null {
+  return s?.unplaced?.then === "escalate" ? nodeIdOf(s.unplaced.node) : null;
 }
