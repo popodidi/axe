@@ -1142,7 +1142,7 @@ test("Pulse fits its pane at every width, moves while shown and draws nothing in
   });
   const pulse = page.getByTestId(/^pulse-preset-/);
   await expect(pulse).toContainText("runs live on");
-  await expect(page.getByTestId("pulse-node-vm")).toContainText("71%");
+  await expect(page.getByTestId("pulse-node-mac")).toContainText("23%");
 
   for (const width of [820, 1100, 1440, 1800]) {
     await page.setViewportSize({ width, height: 900 });
