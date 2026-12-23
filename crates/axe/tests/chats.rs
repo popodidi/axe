@@ -755,24 +755,13 @@ fn add_bot_with(srv: &Server, dir: &Path, name: &str, extra: &[&str]) -> Value {
 }
 
 /// Chat is always on (store doc harvis/docs/decisions/axe-chat-model.md
-/// §4.2, step 5): a config still setting the removed `[experimental]
-/// axe_chat` key loads with a warning (either value), every chat route is
-/// served, a new bot gets no chat, setup keeps the Telegram step, the node
-/// is told `axe_chat` is on, and `axe tg` and its `axe bot tg` alias both
+/// §4.2, step 5): every chat route is served, a new bot gets no chat, setup
+/// keeps the Telegram step, the node is told `axe_chat` is on, and `axe tg` and its `axe bot tg` alias both
 /// work.
 #[test]
-fn chat_is_always_on_and_the_old_flag_only_warns() {
-    for v in ["false", "true"] {
-        let cfg = axe::config::Config::parse(&format!("[experimental]\naxe_chat = {v}\n")).unwrap();
-        assert_eq!(cfg.deprecated.len(), 1, "{:?}", cfg.deprecated);
-        assert!(
-            cfg.deprecated[0].starts_with("[experimental] axe_chat is ignored"),
-            "{:?}",
-            cfg.deprecated
-        );
-    }
+fn chat_is_always_on() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = start(dir.path(), "[experimental]\naxe_chat = false\n");
+    let srv = start(dir.path(), "");
     assert_eq!(status(&srv, "GET", "/api/chats"), 200);
     assert_eq!(srv.ok(&["chat", "list"]).trim(), "");
     let b = add_bot(&srv, dir.path(), "b");

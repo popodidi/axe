@@ -2074,14 +2074,12 @@ fn a_voice_message_during_a_run_is_transcribed_and_taken_by_a_hook() {
     assert_eq!(via, "hook");
 }
 
-/// Voice correction is removed: a node whose config still sets
-/// `[experimental] voice_fix = true` starts with a one-line warning, runs
-/// no correction on the bot's runtime (here a fake Claude Code CLI), and the
-/// bot's prompt and the Telegram ack carry the plain transcript. The
+/// A node runs no voice correction on the bot's runtime (here a fake Claude
+/// Code CLI), and the bot's prompt and the Telegram ack carry the plain transcript. The
 /// channel-independent audio route serves a voice wake's audio.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_config_with_voice_fix_starts_and_runs_no_correction() {
+fn a_voice_wake_runs_no_correction() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
@@ -2104,7 +2102,7 @@ printf '%s' "$p" > "$VOICE_OUT/prompt-$AXE_BOT_RUN"
     .unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let extra = format!(
-        "\n[agents.fakeclaude]\ncmd = [{:?}, \"{{prompt}}\"]\nsession = \"preset\"\nbot_args = []\n\n[experimental]\nvoice_fix = true\n",
+        "\n[agents.fakeclaude]\ncmd = [{:?}, \"{{prompt}}\"]\nsession = \"preset\"\nbot_args = []\n",
         claude.display().to_string()
     );
     let rig = Rig::with(&extra);
@@ -2158,10 +2156,6 @@ printf '%s' "$p" > "$VOICE_OUT/prompt-$AXE_BOT_RUN"
         .wait();
     assert!(o.status.success(), "{o:?}");
     let log = String::from_utf8_lossy(&o.stderr);
-    assert!(
-        log.contains("axe node: config: [experimental] voice_fix is ignored"),
-        "{log}"
-    );
     assert!(
         !log.contains("correcting") && !log.contains("corrected by"),
         "{log}"

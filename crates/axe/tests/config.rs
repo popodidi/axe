@@ -432,23 +432,6 @@ session = "jsonl:thread_id"
     assert!(Config::parse("[agents.x]\ncmd = [\"sh\"]\nharness = \"claude\"").is_err());
 }
 
-/// `[dispatcher] housekeep` (or `[node]`) is removed: for one release it
-/// loads with a warning (hlab's `housekeep = "apply"`), the server and the
-/// node print it, and nothing else may sit in the section.
-#[test]
-fn removed_housekeep_key_warns() {
-    for section in ["dispatcher", "node"] {
-        let cfg = Config::parse(&format!("[{section}]\nhousekeep = \"apply\"\n")).unwrap();
-        assert_eq!(cfg.deprecated.len(), 1, "{section}");
-        assert!(
-            cfg.deprecated[0].contains("housekeep"),
-            "{:?}",
-            cfg.deprecated
-        );
-        assert!(Config::parse(&format!("[{section}]\nhousekeep = \"off\"\nx = 1\n")).is_err());
-    }
-}
-
 /// `[blobs.s3]` authenticates with the key files or `bearer_token_url`,
 /// never both or neither.
 #[test]

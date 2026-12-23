@@ -226,24 +226,10 @@ pub struct Config {
     /// check follow (`crates/axe/src/upgrade.rs`).
     #[serde(default, skip_serializing_if = "Upgrade::is_default")]
     pub upgrade: Upgrade,
-    /// `[experimental]`: features off by default until they settle.
-    #[serde(default, skip_serializing_if = "Experimental::is_off")]
-    pub experimental: Experimental,
     /// One line per removed key the file still sets ([`deprecated`]); the
     /// server and the node print them at start.
     #[serde(skip)]
     pub deprecated: Vec<String>,
-}
-
-/// `[experimental]`: features a server serves only when asked.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct Experimental {}
-
-impl Experimental {
-    fn is_off(&self) -> bool {
-        true
-    }
 }
 
 /// `[log]`: the process log of `axe server`, `axe node` and `axe mono`
@@ -2042,80 +2028,37 @@ fn check_vars(arg: &str, extra: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Keys removed for good (store doc `harvis/docs/decisions/axe-feature-flags.md`,
-/// PR 3): the behaviour each switched is always on. For one release a file
-/// that still sets one loads, with a warning, instead of failing on an
-/// unknown field. The next release deletes this module, and such a file
-/// fails to load.
+/// A key removed in this release: the behaviour it switched is always on.
+/// For one release a file that still sets it loads, with a warning, so a
+/// node that upgrades itself starts. The next release deletes this module,
+/// and such a file fails to load as with any unknown key.
 pub mod deprecated {
     use anyhow::Result;
 
-    /// `(section, key, why)`; key `*` is the whole section. `[node]` is
-    /// the `[dispatcher]` alias.
-    const REMOVED: [(&str, &str, &str); 9] = [
-        (
-            "defaults",
-            "transcribe_voice",
-            "voice transcription is always on",
-        ),
-        ("services", "enabled", "the node always supervises services"),
-        (
-            "dispatcher",
-            "housekeep",
-            "the node always applies housekeeping (`axe housekeeping --dry-run` reports)",
-        ),
-        (
-            "node",
-            "housekeep",
-            "the node always applies housekeeping (`axe housekeeping --dry-run` reports)",
-        ),
-        (
-            "cli",
-            "*",
-            "the skill refresh is always on; AXE_UPDATE_CHECK=0 turns the release check off",
-        ),
-        (
-            "dispatcher",
-            "push_dispatch",
-            "the server always pushes work to its nodes",
-        ),
-        (
-            "node",
-            "push_dispatch",
-            "the server always pushes work to its nodes",
-        ),
-        ("experimental", "axe_chat", "axe_chat is always on"),
-        (
-            "experimental",
-            "voice_fix",
-            "voice correction was removed; voice notes get the plain transcript",
-        ),
-    ];
+    /// The sections `push_dispatch` was read from: `[node]`, before that
+    /// `[dispatcher]`.
+    const SECTIONS: [&str; 2] = ["dispatcher", "node"];
 
-    /// `None` when `text` sets no removed key (or is not TOML: the normal
-    /// parse reports that); else the table without them and one warning
-    /// line per key. `[dispatcher]`/`[node]` left empty goes too.
+    /// `None` when `text` does not set the removed key (or is not TOML: the
+    /// normal parse reports that); else the table without it and one warning
+    /// line per use. A section left empty goes too.
     pub fn strip(text: &str) -> Result<Option<(toml::Table, Vec<String>)>> {
         let Ok(mut table) = text.parse::<toml::Table>() else {
             return Ok(None);
         };
         let mut lines = Vec::new();
-        for (section, key, why) in REMOVED {
+        for section in SECTIONS {
             let Some(toml::Value::Table(t)) = table.get_mut(section) else {
                 continue;
             };
-            if key == "*" {
-                table.remove(section);
-                lines.push(format!("[{section}] is ignored and will be refused in the next release: {why}; remove it"));
-                continue;
-            }
-            if t.remove(key).is_none() {
+            if t.remove("push_dispatch").is_none() {
                 continue;
             }
             lines.push(format!(
-                "[{section}] {key} is ignored and will be refused in the next release: {why}; remove it"
+                "[{section}] push_dispatch is ignored and will be refused in the next release: \
+                 the server always pushes work to its nodes; remove it"
             ));
-            if matches!(section, "dispatcher" | "node") && t.is_empty() {
+            if t.is_empty() {
                 table.remove(section);
             }
         }
@@ -2134,44 +2077,30 @@ pub mod deprecated {
         use super::super::Config;
 
         #[test]
-        fn removed_keys_load_with_one_warning_each() {
-            let cfg = Config::parse(
-                "[defaults]\ntranscribe_voice = false\nmax_runs = 4\n\
-                 [services]\nenabled = false\nlog_bytes = 8192\n\
-                 [dispatcher]\nhousekeep = \"apply\"\n\
-                 [cli]\nskill_refresh = false\nupdate_check = false\n",
-            )
-            .unwrap();
-            // The keys around them still apply.
-            assert_eq!(cfg.defaults.max_runs, 4);
-            assert_eq!(cfg.services.log_bytes, 8192);
-            assert_eq!(cfg.deprecated.len(), 4, "{:?}", cfg.deprecated);
-            for (w, key) in cfg.deprecated.iter().zip([
-                "[defaults] transcribe_voice",
-                "[services] enabled",
-                "[dispatcher] housekeep",
-                "[cli]",
-            ]) {
-                assert!(w.starts_with(key), "{w}");
-                assert!(w.contains("next release"), "{w}");
-            }
-            // hlab's line, under the `[node]` alias too.
+        fn the_removed_key_loads_with_a_warning() {
             for section in ["dispatcher", "node"] {
-                let cfg = Config::parse(&format!("[{section}]\nhousekeep = \"apply\"\n")).unwrap();
-                assert_eq!(cfg.deprecated.len(), 1);
-                assert!(cfg.deprecated[0].starts_with(&format!("[{section}] housekeep")));
+                let cfg =
+                    Config::parse(&format!("[{section}]\npush_dispatch = false\n")).unwrap();
+                assert_eq!(cfg.deprecated.len(), 1, "{:?}", cfg.deprecated);
+                assert!(cfg.deprecated[0].starts_with(&format!("[{section}] push_dispatch")));
             }
         }
 
+        /// Keys an earlier release dropped fail like any unknown key, and
+        /// the error names them.
         #[test]
-        fn a_config_that_still_turns_voice_correction_on_starts_with_a_warning() {
-            let cfg = Config::parse("[experimental]\nvoice_fix = true\n").unwrap();
-            assert_eq!(cfg.deprecated.len(), 1, "{:?}", cfg.deprecated);
-            assert!(
-                cfg.deprecated[0].starts_with("[experimental] voice_fix is ignored"),
-                "{}",
-                cfg.deprecated[0]
-            );
+        fn long_removed_keys_are_refused_by_name() {
+            for (text, key) in [
+                ("[defaults]\ntranscribe_voice = false\n", "transcribe_voice"),
+                ("[services]\nenabled = false\n", "enabled"),
+                ("[node]\nhousekeep = \"apply\"\n", "housekeep"),
+                ("[dispatcher]\nhousekeep = \"apply\"\n", "dispatcher"),
+                ("[cli]\nskill_refresh = false\n", "cli"),
+                ("[experimental]\naxe_chat = true\n", "experimental"),
+            ] {
+                let err = format!("{:#}", Config::parse(text).unwrap_err());
+                assert!(err.contains(&format!("unknown field `{key}`")), "{err}");
+            }
         }
 
         #[test]
@@ -2182,8 +2111,8 @@ pub mod deprecated {
                 .deprecated
                 .is_empty());
             for bad in [
-                "[services]\nenabled = true\nbogus = 1\n",
-                "[dispatcher]\nhousekeep = \"apply\"\nbogus = 1\n",
+                "[services]\nbogus = 1\n",
+                "[node]\npush_dispatch = false\nbogus = 1\n",
                 "[defaults]\nbogus = 1\n",
                 "[node_metrics]\nsample_seconds = 0\n",
             ] {

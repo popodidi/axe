@@ -250,8 +250,6 @@ max_body_bytes = 67108864
 # node: allow = ["devbox.lan:3000", "10.0.0.0/24"]
 ```
 
-`[experimental]`: features off until you turn them on; none at the moment.
-
 `[node]` (node): whether the node replaces itself with its server's build
 ([Install](../getting-started/install.md#node-self-upgrade)).
 `auto_upgrade` is `"off"` (default: never; below the server's

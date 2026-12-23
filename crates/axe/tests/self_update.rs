@@ -264,18 +264,12 @@ fn auto_refresh_leaves_edited_and_unstamped_copies_alone_with_a_hint() {
     );
 }
 
-/// The skill refresh has no switch: neither the removed
-/// `AXE_SKILL_REFRESH` nor the removed `[cli]` section stops it, and a
-/// config that still has `[cli]` loads for one release.
+/// The skill refresh has no switch: the removed `AXE_SKILL_REFRESH` does
+/// not stop it.
 #[test]
 fn auto_refresh_is_always_on() {
     let h = Home::new();
     assert!(h.axe(&["skill", "install"], &[]).status.success());
-    std::fs::write(
-        h.path().join("config.toml"),
-        "[cli]\nskill_refresh = false\nupdate_check = false\n",
-    )
-    .unwrap();
     make_stale(&h);
     let o = h.axe(ANY, &[("AXE_SKILL_REFRESH", "0")]);
     assert!(o.status.success(), "{o:?}");

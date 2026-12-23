@@ -215,10 +215,6 @@ enum Cmd {
         /// `[server] no_auth`); warns loudly on a non-loopback address
         #[arg(long)]
         no_auth: bool,
-        /// Ignored: axe_chat is always on. Accepted for one release, then
-        /// removed (store doc harvis/docs/decisions/axe-chat-model.md §4.2)
-        #[arg(long, env = "AXE_EXPERIMENTAL_CHAT", hide = true)]
-        experimental_chat: bool,
     },
     /// Run the server and a node together: one command for one machine
     ///
@@ -235,14 +231,6 @@ enum Cmd {
         /// token file when there is none)
         #[arg(long)]
         auth: bool,
-        /// Ignored: axe_chat is always on. Accepted for one release, then
-        /// removed (store doc harvis/docs/decisions/axe-chat-model.md §4.2)
-        #[arg(long, env = "AXE_EXPERIMENTAL_CHAT", hide = true)]
-        experimental_chat: bool,
-        /// Ignored: voice correction was removed. Accepted for one release,
-        /// then refused
-        #[arg(long, env = "AXE_EXPERIMENTAL_VOICE_FIX", hide = true)]
-        experimental_voice_fix: bool,
     },
     /// Run this machine's axe node: claim work, supervise agents and services
     ///
@@ -260,10 +248,6 @@ enum Cmd {
         /// audit note and exit without claiming work
         #[arg(long)]
         reconcile_note: Option<String>,
-        /// Ignored: voice correction was removed. Accepted for one release,
-        /// then refused
-        #[arg(long, env = "AXE_EXPERIMENTAL_VOICE_FIX", hide = true)]
-        experimental_voice_fix: bool,
         /// Print the run hand-off level this build reads and exit: a node
         /// self-upgrading to it hands its live task runs over only when set
         #[arg(long, hide = true)]
@@ -9799,16 +9783,12 @@ fn run_mono(
     listen: &str,
     no_auth: bool,
     auth: bool,
-    experimental_chat: bool,
-    experimental_voice_fix: bool,
 ) -> Result<()> {
     use std::net::ToSocketAddrs;
     use std::sync::atomic::Ordering;
     let config_path = config::default_path()?;
     let mut cfg = Config::load(&config_path)?;
     axe_core::log::init(&cfg.log, "mono")?;
-    chat_flag_ignored(experimental_chat, "axe mono");
-    voice_fix_flag_ignored(experimental_voice_fix, "axe mono");
     if !config_path.exists() {
         println!(
             "axe mono: no config at {}; using the built-in defaults (`axe init` writes a starter)",
@@ -10240,13 +10220,11 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Server {
             listen,
             no_auth,
-            experimental_chat,
         } => {
             let config_path = config::default_path()?;
             let cfg = Config::load(&config_path)?;
             axe_core::log::init(&cfg.log, "server")?;
             config::deprecated::warn(&cfg, "axe server");
-            chat_flag_ignored(*experimental_chat, "axe server");
             if std::env::var_os("AXE_TOKEN_FILE").is_some_and(|p| !p.is_empty())
                 && !*no_auth
                 && !cfg.server.no_auth
@@ -10277,14 +10255,10 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             listen,
             no_auth,
             auth,
-            experimental_chat,
-            experimental_voice_fix,
         } => run_mono(
             listen,
             *no_auth,
             *auth,
-            *experimental_chat,
-            *experimental_voice_fix,
         )?,
         Cmd::Housekeeping { dry_run: _ } => {
             let cfg = Config::load(&config::default_path()?)?;
@@ -10302,7 +10276,6 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             command: None,
             once,
             reconcile_note,
-            experimental_voice_fix,
             ..
         } => {
             // Read before any thread starts: it clears the variable.
@@ -10327,7 +10300,6 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 loaded,
             )?;
             axe_core::log::init(&cfg.log, "node")?;
-            voice_fix_flag_ignored(*experimental_voice_fix, "axe node");
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -11201,28 +11173,6 @@ fn msg_id(s: &str) -> Result<i64> {
     s.trim_start_matches('#')
         .parse()
         .with_context(|| format!("invalid message id {s:?}"))
-}
-
-/// Warns that `--experimental-chat` / `AXE_EXPERIMENTAL_CHAT` (set) no
-/// longer does anything: axe_chat is always on.
-fn chat_flag_ignored(set: bool, who: &str) {
-    if set {
-        axe_core::warn!(
-            "{who}: --experimental-chat (AXE_EXPERIMENTAL_CHAT) is ignored and will be refused \
-             in the next release: axe_chat is always on; remove it"
-        );
-    }
-}
-
-/// Warns that `--experimental-voice-fix` / `AXE_EXPERIMENTAL_VOICE_FIX`
-/// (set) no longer does anything: voice correction was removed.
-fn voice_fix_flag_ignored(set: bool, who: &str) {
-    if set {
-        axe_core::warn!(
-            "{who}: --experimental-voice-fix (AXE_EXPERIMENTAL_VOICE_FIX) is ignored and will be \
-             refused in the next release: voice correction was removed; remove it"
-        );
-    }
 }
 
 fn chat_line(c: &Value) -> String {
