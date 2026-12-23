@@ -286,7 +286,7 @@ impl fmt::Display for Match {
 /// its provider, `provider/model` (`deepseek/deepseek-flash`, a
 /// [`crate::provider`] row): the entry then runs only on a runtime holding
 /// a working login for that provider ([`Use::fits`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Use {
     /// The node of a tuple entry (its id, as `axe node list` shows it);

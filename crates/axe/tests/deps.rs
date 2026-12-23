@@ -294,12 +294,12 @@ fn waiting_tasks_use_no_run_budget_and_do_not_starve_ready_work() {
     let w1 = add_as(&mut conn, "p", "pending", &[a]);
     let w2 = add_as(&mut conn, "q", "pending", &[a]);
     let ready = add_as(&mut conn, "q", "pending", &[]);
-    let heads: Vec<i64> = db::ready_heads(&conn)
+    let queue: Vec<i64> = db::ready_tasks(&conn)
         .unwrap()
         .iter()
         .map(|r| r.id)
         .collect();
-    assert_eq!(heads, [ready]);
+    assert_eq!(queue, [ready]);
     // max_runs 0 would block any claimed task; waiting ones are never touched.
     let r = db::claim(&mut conn, &Actor::new("d"), "c", Some(0)).unwrap();
     assert!(matches!(r, Claim::Blocked(id) if id == ready), "{r:?}");
@@ -311,7 +311,7 @@ fn waiting_tasks_use_no_run_budget_and_do_not_starve_ready_work() {
             .iter()
             .all(|e| e.kind != "claimed" && e.kind != "state"));
     }
-    assert!(db::ready_heads(&conn).unwrap().is_empty());
+    assert!(db::ready_tasks(&conn).unwrap().is_empty());
     assert_eq!(claim(&mut conn), None);
 }
 

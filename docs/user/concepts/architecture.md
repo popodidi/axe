@@ -145,7 +145,7 @@ with the use layer's source. Stored rules can [prefer an exact runtime](runtimes
 by giving its name in place of a harness in `--use`. The use layer on a task,
 routine, wake or schedule still names harnesses.
 A rule matches workload, repo, goal, label, bot, owner and channel; a bot sees only rules that name it (`bot=`) or a channel.
-`channel=axe_chat|telegram|background` matches a bot run by the channel of its context, with `bot=<name>` for one bot's runs there or alone for every bot's; tasks have no channel, so it goes with none of the task-only keys. Each ready context is placed by its own channel's rule (`lease::ready_of`), so one bot's contexts may run on different nodes at once. A `use` entry's model may be
+`channel=axe_chat|telegram|background` matches a bot run by the channel of its context, with `bot=<name>` for one bot's runs there or alone for every bot's; tasks have no channel, so it goes with none of the task-only keys. Each ready context is placed by its own channel's rule (`lease::ready_bots`), so one bot's contexts may run on different nodes at once. A `use` entry's model may be
 `provider/model`, which runs only on a runtime with that provider's login
 (see [Runtimes](runtimes.md)). The node imports the config's
 deprecated `[defaults]`/`[[rule]]` agent lists once
@@ -220,12 +220,15 @@ no final event, so its runs are never stopped this way
 optional resource gate is open, and no admission hold is set
 (`admission.rs`). Bots have their own pool and are held only at the resource
 gate's hard floor, so a full task queue never delays a bot's reply. Waiting
-tasks stay `pending` and spend nothing. Each claim takes one owner's oldest
-ready task: the owner with the fewest tasks in progress goes first, ties to
-the oldest ready task, so one owner's backlog never holds back another's
-(`db::ready_heads`). A task still leased to a node (pushed to it, or its
-last run not yet ended) is skipped, so the owner's next ready task goes
-instead of the whole queue waiting on it.
+tasks stay `pending` and spend nothing. Each scheduler pass offers one
+ready task per owner: the owner with the fewest tasks in progress goes first,
+ties to the oldest ready task, so one owner's backlog never holds back
+another's (`db::ready_tasks`). An owner's turn goes to its oldest ready task
+that a node can take now (`scheduler.rs` `Places`). One that has to wait does
+not hold back the owner's others: a task still leased to a node (pushed to
+it, or its last run not yet ended), one whose node is offline, outdated,
+draining or full, one a node just refused, or one whose rule fits only such a
+node. It keeps its place, and a pinned task still waits for its own node.
 Its run limits come from the node's `[[rule]]` matching the task's labels
 and owner. `axe admission show`, `axe task show` and
 `axe task list` show why; a pause or hold lasting past `[server]

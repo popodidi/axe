@@ -1063,7 +1063,7 @@ fn runtime_config_view(
         }
     };
     let push = scheduler::push_nodes(st);
-    let res = scheduler::resolve(st, &push, &plan, kind, now, &|_| false)?;
+    let res = scheduler::resolve(st, &push, &plan, kind, now)?;
     let tuples: Vec<serde_json::Value> = res
         .tuples
         .iter()

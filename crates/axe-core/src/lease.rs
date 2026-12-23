@@ -427,7 +427,7 @@ pub fn context_id(conn: &Connection, bot: &str, key: &str) -> Result<Option<i64>
         .optional()?)
 }
 
-/// Work ready for a push: a task head or a ready bot context, with its
+/// Work ready for a push: a ready task or a ready bot context, with its
 /// placement plan (`placement.rs`: its allowed nodes and walk list) and
 /// the frame body the node gets.
 #[derive(Debug, Clone, PartialEq)]
@@ -441,23 +441,35 @@ pub struct Ready {
     pub body: Value,
 }
 
-/// What is ready to push at `now_ms` and not leased: bot contexts first
-/// (interactive), each bot only up to its free `max_concurrent_runs`
-/// (live runs and its outstanding leases count), then one ready task per
-/// owner (`db::ready_heads`).
-pub fn ready(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
-    ready_of(conn, now_ms, true, true)
+impl Ready {
+    /// Ready task `r`, to run by `plan`.
+    pub fn task(r: &crate::db::Ready, plan: crate::placement::Plan) -> Ready {
+        Ready {
+            kind: TASK,
+            work: r.id.to_string(),
+            plan,
+            subject: r.id.to_string(),
+            body: json!(r),
+        }
+    }
 }
 
-/// [`ready`], of tasks only with `tasks` and bot contexts only with `bots`:
-/// the scheduler skips a kind no node has room for (task 4276).
-pub fn ready_of(conn: &Connection, now_ms: i64, tasks: bool, bots: bool) -> Result<Vec<Ready>> {
+/// What is ready to push at `now_ms` and not leased: the bot contexts
+/// ([`ready_bots`]), then the tasks in admission order (`db::ready_tasks`).
+pub fn ready(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
+    let mut out = ready_bots(conn, now_ms)?;
+    for r in crate::db::ready_tasks(conn)? {
+        out.push(Ready::task(&r, crate::placement::for_task(conn, r.id)?));
+    }
+    Ok(out)
+}
+
+/// The bot contexts ready to push at `now_ms` and not leased, each bot only
+/// up to its free `max_concurrent_runs` (live runs and its outstanding
+/// leases count).
+pub fn ready_bots(conn: &Connection, now_ms: i64) -> Result<Vec<Ready>> {
     let mut out = Vec::new();
-    let ready_bots = match bots {
-        true => crate::bot::ready_ms(conn, now_ms)?,
-        false => Vec::new(),
-    };
-    for name in ready_bots {
+    for name in crate::bot::ready_ms(conn, now_ms)? {
         let (max, busy): (i64, i64) = conn.query_row(
             &format!(
                 "SELECT b.max_concurrent_runs,
@@ -507,20 +519,6 @@ pub fn ready_of(conn: &Connection, now_ms: i64, tasks: bool, bots: bool) -> Resu
                 body: json!({"bot": name, "context": key}),
             });
         }
-    }
-    let heads = match tasks {
-        true => crate::db::ready_heads(conn)?,
-        false => Vec::new(),
-    };
-    // `ready_heads` skips leased tasks.
-    for r in heads {
-        out.push(Ready {
-            kind: TASK,
-            work: r.id.to_string(),
-            plan: crate::placement::for_task(conn, r.id)?,
-            subject: r.id.to_string(),
-            body: json!(r),
-        });
     }
     Ok(out)
 }

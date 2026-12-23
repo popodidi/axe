@@ -1390,11 +1390,10 @@ fn migrates_v31_to_v32_labels_with_project_backfill_in_place() {
 }
 
 /// A task still leased (its run ending after a hand-back, or pushed to a
-/// node) is not its owner's head: the owner's next ready task is, so one
-/// task cannot hold back the rest of its owner's queue. It is the head
-/// again once its lease is gone.
+/// node) is not ready: the rest of its owner's queue goes on without it. It
+/// is first again once its lease is gone.
 #[test]
-fn a_leased_task_does_not_head_its_owners_queue() {
+fn a_leased_task_is_not_in_its_owners_queue() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let a = Actor::new("human");
@@ -1410,33 +1409,33 @@ fn a_leased_task_does_not_head_its_owners_queue() {
     let a1 = add(&mut conn, "bot:a");
     let a2 = add(&mut conn, "bot:a");
     let b1 = add(&mut conn, "bot:b");
-    let heads = |conn: &rusqlite::Connection| -> Vec<i64> {
-        db::ready_heads(conn)
+    let queue = |conn: &rusqlite::Connection| -> Vec<i64> {
+        db::ready_tasks(conn)
             .unwrap()
             .iter()
             .map(|r| r.id)
             .collect()
     };
-    assert_eq!(heads(&conn), [a1, b1]);
+    assert_eq!(queue(&conn), [a1, a2, b1]);
     let work = a1.to_string();
     let fence = axe::lease::offer(&conn, axe::lease::TASK, &work, "n1", "g1", 0, 60)
         .unwrap()
         .unwrap();
-    assert_eq!(heads(&conn), [a2, b1], "the owner's next ready task heads");
+    assert_eq!(queue(&conn), [a2, b1], "the owner's others go on");
     conn.execute(
         "DELETE FROM work_leases WHERE work_kind='task' AND work_id=?1 AND fence_token=?2",
         rusqlite::params![work, fence],
     )
     .unwrap();
-    assert_eq!(heads(&conn), [a1, b1]);
+    assert_eq!(queue(&conn), [a1, a2, b1]);
 }
 
-/// Admission is fair by owner: one ready task per owner, the owner with the
-/// fewest tasks in progress first, ties to the oldest; unowned tasks share
-/// one first-in-first-out queue. A claim by task takes that task only while
+/// Admission is fair by owner: the ready tasks owner by owner, the one with
+/// the fewest tasks in progress first, ties to the oldest, each owner's
+/// oldest first; unowned tasks share one queue. A claim by task takes that task only while
 /// it is still ready.
 #[test]
-fn ready_heads_are_fair_by_owner_and_claims_take_that_task() {
+fn ready_tasks_are_fair_by_owner_and_claims_take_that_task() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let a = Actor::new("human");
@@ -1454,16 +1453,16 @@ fn ready_heads_are_fair_by_owner_and_claims_take_that_task() {
     let b1 = add(&mut conn, "q", Some("bot:b"));
     let u1 = add(&mut conn, "p", None);
     let u2 = add(&mut conn, "p", None);
-    let heads = |conn: &rusqlite::Connection| -> Vec<i64> {
-        db::ready_heads(conn)
+    let queue = |conn: &rusqlite::Connection| -> Vec<i64> {
+        db::ready_tasks(conn)
             .unwrap()
             .iter()
             .map(|r| r.id)
             .collect()
     };
-    // Nothing runs: oldest first, one per owner.
-    assert_eq!(heads(&conn), [a1, b1, u1]);
-    let first = &db::ready_heads(&conn).unwrap()[0];
+    // Nothing runs: by each owner's oldest.
+    assert_eq!(queue(&conn), [a1, a2, b1, u1, u2]);
+    let first = &db::ready_tasks(&conn).unwrap()[0];
     assert_eq!(first.owner.as_deref(), Some("bot:a"));
     assert_eq!(first.labels, ["x", "p"], "the task's labels, in order");
     // bot:a has one in progress: the others go first.
@@ -1471,7 +1470,7 @@ fn ready_heads_are_fair_by_owner_and_claims_take_that_task() {
     let claimed = db::claim_in(&tx, &a, db::Pick::Task(a1), "n", None).unwrap();
     tx.commit().unwrap();
     assert!(matches!(claimed, Claim::Claimed(t) if t.id == a1));
-    assert_eq!(heads(&conn), [b1, u1, a2]);
+    assert_eq!(queue(&conn), [b1, u1, u2, a2]);
     // A task no longer ready is not claimed by id.
     let tx = conn.transaction().unwrap();
     let again = db::claim_in(&tx, &a, db::Pick::Task(a1), "n", None).unwrap();
@@ -1481,7 +1480,7 @@ fn ready_heads_are_fair_by_owner_and_claims_take_that_task() {
     let tx = conn.transaction().unwrap();
     db::claim_in(&tx, &a, db::Pick::Task(u1), "n", None).unwrap();
     tx.commit().unwrap();
-    assert_eq!(heads(&conn), [b1, a2, u2]);
+    assert_eq!(queue(&conn), [b1, a2, u2]);
 }
 
 /// v37 only adds two indexes (`events(kind, task_id)`, `bot_events(bot_id,

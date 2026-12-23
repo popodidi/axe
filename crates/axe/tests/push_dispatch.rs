@@ -1422,6 +1422,154 @@ fn work_goes_to_the_other_allowed_node_while_one_is_paused() {
     );
 }
 
+/// Two allowed nodes for bot `b1`, `n1` (named first) and `n2`, neither
+/// with room yet. The bot is paused, so only its tasks are offered.
+fn two_nodes(srv: &Server, dir: &Path) -> (Node, Node) {
+    let n1 = Node::connect_as(srv, "n1");
+    add_bot(srv, dir);
+    let n2 = Node::connect_as(srv, "n2");
+    srv.ok(&["bot", "set", "b1", "--allow-node", "n2", "--why", "two"]);
+    srv.ok(&["bot", "pause", "b1"]);
+    (n1, n2)
+}
+
+/// Adds a task of bot `b1` with `args`; returns its id.
+fn add_owned(srv: &Server, args: &[&str]) -> i64 {
+    let mut all = vec!["task", "add", "--owner", "bot:b1", "--title", "owned"];
+    all.extend(args);
+    srv.ok(&all);
+    let c = rusqlite::Connection::open(&srv.db).unwrap();
+    c.busy_timeout(Duration::from_secs(10)).unwrap();
+    c.query_row("SELECT MAX(id) FROM tasks", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// Takes the task offers `n` gets, one per id of `want`, in that order, then
+/// none.
+fn takes_in_order(n: &mut Node, want: &[i64]) {
+    for id in want {
+        let offer = n
+            .gets("dispatch_task", 10)
+            .unwrap_or_else(|| panic!("task {id} was not offered"));
+        assert_eq!(offer["work"]["id"], *id, "{offer}");
+        n.answer(&offer, "accepted");
+    }
+    let more = n.gets("dispatch_task", 2);
+    assert!(more.is_none(), "{more:?}");
+}
+
+/// A task whose node is offline does not hold back its owner's later tasks:
+/// those go out oldest first, and it stays for its node.
+#[test]
+fn a_task_for_an_offline_node_does_not_block_its_owners_queue() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let (n1, mut n2) = two_nodes(&srv, t.path());
+    let generation = n1.generation.clone();
+    drop(n1);
+    let requested = add_owned(&srv, &["--node", "n1"]);
+    let pinned = add_owned(&srv, &[]);
+    axe::db::open(&srv.db)
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET pinned_node='node:n1' WHERE id=?1",
+            [pinned],
+        )
+        .unwrap();
+    let free = [add_owned(&srv, &[]), add_owned(&srv, &[])];
+    n2.telemetry(5, 0);
+    takes_in_order(&mut n2, &free);
+    // Its node is back: it goes there.
+    let mut n1 = Node::link_as(&srv, "n1", generation);
+    n1.telemetry(5, 0);
+    takes_in_order(&mut n1, &[requested, pinned]);
+}
+
+/// Bot `b1` has an older task for `n1` and a later one for any node: with
+/// `n1` made to take none by `close`, `n2` gets the later one only.
+fn later_task_goes_to_the_open_node(close: impl FnOnce(&Server, Node) -> Node) {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let (n1, mut n2) = two_nodes(&srv, t.path());
+    let mut n1 = close(&srv, n1);
+    add_owned(&srv, &["--node", "n1"]);
+    let free = add_owned(&srv, &[]);
+    n2.telemetry(5, 0);
+    takes_in_order(&mut n2, &[free]);
+    assert!(n1.gets("dispatch_task", 1).is_none());
+}
+
+/// Nor does one whose node is full.
+#[test]
+fn a_task_for_a_full_node_does_not_block_its_owners_queue() {
+    later_task_goes_to_the_open_node(|_, mut n1| {
+        n1.telemetry(0, 0);
+        n1
+    });
+}
+
+/// Nor does one whose node is draining.
+#[test]
+fn a_task_for_a_draining_node_does_not_block_its_owners_queue() {
+    later_task_goes_to_the_open_node(|srv, mut n1| {
+        srv.ok(&["node", "drain", "n1"]);
+        n1.telemetry(5, 0);
+        n1
+    });
+}
+
+/// Nor does one whose node is connected and needs an upgrade.
+#[test]
+fn a_task_for_an_outdated_node_does_not_block_its_owners_queue() {
+    later_task_goes_to_the_open_node(|srv, n1| {
+        let generation = n1.generation;
+        register_before(srv, "n1", &generation);
+        let poll = json!({"id":"n1","generation":generation,"statuses":{},"leases":true});
+        upgrade_required(post(srv, "/api/dispatcher/services", poll));
+        let mut n1 = Node::link_as(srv, "n1", generation);
+        n1.telemetry(5, 0);
+        n1
+    });
+}
+
+/// Nor does one its node refused, while it waits to be offered again.
+#[test]
+fn a_refused_task_does_not_block_its_owners_queue_while_it_waits() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let (_n1, mut n2) = two_nodes(&srv, t.path());
+    let refused = add_owned(&srv, &[]);
+    let free = add_owned(&srv, &[]);
+    // Room for one, so nothing else goes out while the first offer is.
+    n2.telemetry(1, 0);
+    let offer = n2.gets("dispatch_task", 10).expect("the oldest first");
+    assert_eq!(offer["work"]["id"], refused, "{offer}");
+    n2.answer(&offer, "stale_fence");
+    let offer = n2.gets("dispatch_task", 10).expect("the later one next");
+    assert_eq!(offer["work"]["id"], free, "{offer}");
+    n2.answer(&offer, "stale_fence");
+    let offer = n2.gets("dispatch_task", 10).expect("its wait is over");
+    assert_eq!(offer["work"]["id"], refused, "{offer}");
+}
+
+/// Nor does one whose rule only fits a node that is offline.
+#[test]
+fn a_task_whose_rule_fits_nothing_now_does_not_block_its_owners_queue() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let (n1, mut n2) = two_nodes(&srv, t.path());
+    for n in [&n1, &n2] {
+        n.report_runtimes(&srv, &[("ok", true)]);
+    }
+    drop(n1);
+    let rule = ["rule", "add", "--match", "label=there", "--use", "n1/ok"];
+    srv.ok(&rule);
+    add_owned(&srv, &["--label", "there"]);
+    let free = add_owned(&srv, &[]);
+    n2.telemetry(5, 0);
+    takes_in_order(&mut n2, &[free]);
+}
+
 /// A config that still names the removed `push_dispatch` settings starts
 /// the node, which says so, and `axe node --once` runs what is ready.
 #[test]

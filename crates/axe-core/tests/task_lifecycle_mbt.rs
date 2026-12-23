@@ -5,7 +5,7 @@
 //! Independent reference model verifies after every transition:
 //! - Dependency DAG remains acyclic; cycle-creating or self edges are rejected
 //!   atomically without mutating existing dependencies.
-//! - `ready_heads` contains a task iff `state == "pending"`, every `blocked_by`
+//! - `ready_tasks` contains a task iff `state == "pending"`, every `blocked_by`
 //!   prerequisite is `"done"`, and `not_before` is absent or elapsed.
 //! - Completing a prerequisite unblocks `pending` dependents once all deps are
 //!   done, and never lifts an `escalated` or `blocked` task.
@@ -539,15 +539,15 @@ impl Rig {
             sut_all_ready, model_ready,
             "ready_bot_owned mismatch between SUT and model"
         );
-        let sut_heads: Vec<i64> = db::ready_heads(&self.conn)
+        // Every task here has one owner: its queue, oldest first.
+        let sut_queue: Vec<i64> = db::ready_tasks(&self.conn)
             .unwrap()
             .into_iter()
             .map(|r| r.id)
             .collect();
-        let expected_heads: Vec<i64> = model_ready.iter().copied().take(1).collect();
         assert_eq!(
-            sut_heads, expected_heads,
-            "ready_heads mismatch between SUT and model"
+            sut_queue, model_ready,
+            "ready_tasks mismatch between SUT and model"
         );
 
         for (&id, mt) in &self.model.tasks {
@@ -627,7 +627,7 @@ proptest! {
 
 /// Fault-detection proof: verifies the independent oracle catches seeded
 /// invariant violations (cycle acceptance, escalated task leaked into
-/// ready_heads, and stale approval surviving a spec edit).
+/// ready_tasks, and stale approval surviving a spec edit).
 #[test]
 fn task_lifecycle_oracle_catches_seeded_faults() {
     let mut rig = Rig::new();
@@ -650,7 +650,7 @@ fn task_lifecycle_oracle_catches_seeded_faults() {
     }));
     assert!(
         caught_escalated_leak.is_err(),
-        "oracle must catch escalated task appearing in ready_heads"
+        "oracle must catch escalated task appearing in ready_tasks"
     );
     rig.model.tasks.insert(2, orig);
     rig.check();

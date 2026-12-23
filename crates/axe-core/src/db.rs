@@ -3033,7 +3033,7 @@ pub fn claim(
 pub enum Pick {
     /// The oldest ready task.
     Oldest,
-    /// This task, if it is still ready (a [`ready_heads`] entry).
+    /// This task, if it is still ready (a [`ready_tasks`] entry).
     Task(i64),
 }
 
@@ -3098,44 +3098,75 @@ fn oldest_ready(tx: &Transaction, pick: Pick) -> Result<Option<(i64, i64)>> {
         .optional()?)
 }
 
-/// The next ready task of one owner, as [`ready_heads`] lists it: what the
-/// node needs to resolve its run limits before claiming it.
+/// A ready task, as [`ready_tasks`] lists it: what the node needs to resolve
+/// its run limits before claiming it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ready {
     pub id: i64,
     pub owner: Option<String>,
     /// The task's labels.
     pub labels: Vec<String>,
+    /// The one node (`node:<id>`) it may run on, if it is pinned to one or
+    /// asks for one. The scheduler's; nodes are not sent it.
+    #[serde(skip)]
+    pub only_node: Option<String>,
 }
 
-/// One ready task (pending, prerequisites done, awake, no work lease) per
-/// owner, the oldest, in admission order: owners with the fewest tasks in
+/// Every ready task (pending, prerequisites done, awake, no work lease) in
+/// admission order: owner by owner, the one with the fewest tasks in
 /// progress first, ties by the oldest ready task, so one owner's backlog
-/// cannot hold back another's work. Unowned tasks share one queue, first in
-/// first out. A leased task (its run still ending, or pushed to a node) is
-/// not its owner's head: the owner's next ready task is, so one task cannot
-/// hold back the rest of its owner's queue.
-pub fn ready_heads(conn: &Connection) -> Result<Vec<Ready>> {
-    let mut stmt = conn.prepare(&format!(
-        "WITH heads AS (
-           SELECT COALESCE(owner, '') AS who, MIN(id) AS id FROM tasks
-           WHERE state = 'pending' AND {NO_UNMET} AND {AWAKE}
-             AND NOT EXISTS (SELECT 1 FROM work_leases l
-               WHERE l.work_kind = 'task' AND l.work_id = CAST(tasks.id AS TEXT))
-           GROUP BY who)
-         SELECT t.id, t.owner, t.labels FROM heads h JOIN tasks t ON t.id = h.id
-         ORDER BY (SELECT COUNT(*) FROM tasks r
-                   WHERE r.state = 'in_progress' AND COALESCE(r.owner, '') = h.who), h.id"
-    ))?;
-    let rows = stmt.query_map([], |r| {
-        let labels: String = r.get(2)?;
-        Ok(Ready {
-            id: r.get(0)?,
-            owner: r.get(1)?,
-            labels: serde_json::from_str(&labels).unwrap_or_default(),
-        })
-    })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+/// cannot hold back another's work; each owner's oldest first. Unowned tasks
+/// share one queue. The scheduler offers one task per owner at a time: the
+/// first it can place, so a task that is leased (its run still ending, or
+/// pushed to a node) or that no node can take now does not hold back the
+/// rest of its owner's queue.
+pub fn ready_tasks(conn: &Connection) -> Result<Vec<Ready>> {
+    use std::collections::HashMap;
+    let mut ready: Vec<Ready> = conn
+        .prepare(&format!(
+            "SELECT id, owner, labels, COALESCE(pinned_node, requested_node) FROM tasks
+             WHERE state = 'pending' AND {NO_UNMET} AND {AWAKE}
+               AND NOT EXISTS (SELECT 1 FROM work_leases l
+                 WHERE l.work_kind = 'task' AND l.work_id = CAST(tasks.id AS TEXT))
+             ORDER BY id"
+        ))?
+        .query_map([], |r| {
+            let labels: String = r.get(2)?;
+            Ok(Ready {
+                id: r.get(0)?,
+                owner: r.get(1)?,
+                labels: serde_json::from_str(&labels).unwrap_or_default(),
+                only_node: r.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    if ready.is_empty() {
+        return Ok(ready);
+    }
+    let busy: HashMap<String, i64> = conn
+        .prepare(
+            "SELECT COALESCE(owner, ''), COUNT(*) FROM tasks
+             WHERE state = 'in_progress' GROUP BY 1",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut rank: HashMap<String, (i64, i64)> = HashMap::new();
+    for r in &ready {
+        let who = r.queue();
+        if !rank.contains_key(who) {
+            let running = busy.get(who).copied().unwrap_or(0);
+            rank.insert(who.to_string(), (running, r.id));
+        }
+    }
+    ready.sort_by_key(|r| (rank[r.queue()], r.id));
+    Ok(ready)
+}
+
+impl Ready {
+    /// Whose queue it waits in: its owner's (empty: the unowned tasks').
+    pub fn queue(&self) -> &str {
+        self.owner.as_deref().unwrap_or_default()
+    }
 }
 
 /// Ready pending tasks (no unmet prerequisite, awake) owned by a bot:

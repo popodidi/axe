@@ -197,6 +197,13 @@ fn repeated_reads_stay_within_their_step_budgets() {
             EVERY_TASK,
             Box::new(|c| list(c, false, None)),
         ),
+        // The scheduler's, several times a second while a node has room.
+        (
+            "ready tasks",
+            60_000,
+            EVERY_TASK,
+            Box::new(|c| assert!(db::ready_tasks(c).unwrap().len() > 50)),
+        ),
         (
             "tasks, changed since",
             20_000,

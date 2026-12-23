@@ -639,17 +639,15 @@ pub fn pick(tx: &Transaction, scope: &Scope, pick: Pick) -> Result<Option<Pick>>
             .allows(tx, &task_nodes(tx, t)?, &format!("task:{t}"), "claim")?
             .then_some(pick)),
         _ if !scope.enforce => Ok(Some(pick)),
-        // The oldest ready task of an eligible owner is that owner's head.
         Pick::Oldest => {
-            let mut oldest = None;
-            for r in crate::db::ready_heads(tx)? {
-                if runs_on_any(&task_nodes(tx, r.id)?, &scope.node)
-                    && oldest.is_none_or(|o| r.id < o)
-                {
-                    oldest = Some(r.id);
+            let mut ready = crate::db::ready_tasks(tx)?;
+            ready.sort_by_key(|r| r.id);
+            for r in ready {
+                if runs_on_any(&task_nodes(tx, r.id)?, &scope.node) {
+                    return Ok(Some(Pick::Task(r.id)));
                 }
             }
-            Ok(oldest.map(Pick::Task))
+            Ok(None)
         }
     }
 }

@@ -27,6 +27,10 @@
 //! its tuples, which holds or releases it on its own runtimes (single-node
 //! parity). A connected node that needs an upgrade counts as offline.
 //!
+//! Each pass offers one task per owner: the oldest that a node can take now
+//! ([`Places`]), so one waiting for its node or after a refusal does not
+//! hold back its owner's others.
+//!
 //! It also pushes what a node runs besides ([`push_work`]): the services
 //! declared to it (`services`, whole and numbered) and the voice messages
 //! queued for its live bot runs (`voices`). A node says what its services
@@ -47,6 +51,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use axe_core::db;
 use axe_core::lease::{self, Attached};
 use axe_core::node_bind::{self, Scope};
 use axe_core::placement::Plan;
@@ -157,6 +162,34 @@ pub(super) struct Push {
     /// node's last one).
     ended: Mutex<Vec<(String, Entry)>>,
     looked: Mutex<Looked>,
+    plans: Mutex<Plans>,
+}
+
+/// The plans of ready tasks no node could take, kept between passes: reading
+/// one takes several queries, and a pass runs every [`TICK`] while they wait.
+#[derive(Default)]
+struct Plans {
+    /// The change counter and the time they are read since.
+    at: Option<(u64, Instant)>,
+    by_task: HashMap<i64, Plan>,
+}
+
+/// A waiting task's plan is read again at most this often.
+const REPLAN: Duration = Duration::from_secs(1);
+
+impl Plans {
+    /// Forgets them once the database changed (its counter is `seq` now),
+    /// at most every [`REPLAN`], and at least every [`LOOK`].
+    fn refresh(&mut self, seq: u64) {
+        let keep = self.at.is_some_and(|(s, t)| {
+            let age = t.elapsed();
+            age < REPLAN || (s == seq && age < LOOK)
+        });
+        if !keep {
+            self.at = Some((seq, Instant::now()));
+            self.by_task.clear();
+        }
+    }
 }
 
 /// What [`push_work`] last looked at.
@@ -178,6 +211,7 @@ impl Push {
             stranded_at: Mutex::new(None),
             ended: Mutex::default(),
             looked: Mutex::default(),
+            plans: Mutex::default(),
         }
     }
 
@@ -212,6 +246,10 @@ impl Push {
         };
         self.entries().insert(node.to_string(), entry);
         self.look();
+    }
+
+    fn plans(&self) -> std::sync::MutexGuard<'_, Plans> {
+        self.plans.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// `f` on what the server knows of node `node`'s link `connection`;
@@ -826,23 +864,19 @@ pub(super) struct Resolved {
 }
 
 /// [`Resolved`] for `plan` of work `kind` at `now`, `push`: the nodes given
-/// work ([`push_nodes`]); `held`: whether a node (its id) is offered nothing
-/// for this work now, as if it had no room.
+/// work ([`push_nodes`]).
 pub(super) fn resolve(
     st: &State,
     push: &[String],
     plan: &axe_core::placement::Plan,
     kind: &str,
     now: i64,
-    held: &dyn Fn(&str) -> bool,
 ) -> Result<Resolved> {
     let tuples = axe_core::placement::tuples(plan, &|n| report(st, n));
     let mut seen: HashMap<String, Seen> = HashMap::new();
     for t in tuples.iter().filter(|t| t.filtered.is_none()) {
         if !seen.contains_key(&t.node) {
-            let mut s = self::seen(st, push, &t.node, kind)?;
-            s.view.room &= !s.id.as_deref().is_some_and(held);
-            seen.insert(t.node.clone(), s);
+            seen.insert(t.node.clone(), self::seen(st, push, &t.node, kind)?);
         }
     }
     let (status, chosen) = axe_core::placement::walk(
@@ -858,52 +892,164 @@ pub(super) fn resolve(
     })
 }
 
-/// The walk for work `r`: the node of its first usable tuple (a
-/// connected node with room, taking work, its runtime healthy by its last
-/// report); else the first live node with room among its tuples (or
-/// its nodes, with none), which holds or releases it on its own runtimes.
-/// A node that refused it a moment ago has no room for it
-/// ([`Entry::holds_off`]). `None`: it waits (nothing fits).
-fn place(st: &Arc<State>, nodes: &[String], r: &lease::Ready, now: i64) -> Result<Option<String>> {
-    let work = (r.kind.to_string(), r.work.clone());
-    let at = Instant::now();
-    let held = |id: &str| {
-        let mut entries = st.push.entries();
-        entries
-            .get_mut(id)
-            .is_some_and(|e| e.holds_off(&work, &r.plan, at))
-    };
-    let res = resolve(st, nodes, &r.plan, r.kind, now, &held)?;
-    if let Some(i) = res.chosen {
-        return Ok(res.seen.get(&res.tuples[i].node).and_then(|s| s.id.clone()));
-    }
-    let open = |n: &str| -> Result<Option<Seen>> {
-        let s = match res.seen.get(n) {
-            Some(s) => s.clone(),
-            None => seen(st, nodes, n, r.kind)?,
-        };
-        let room = s.view.room && !s.id.as_deref().is_some_and(held);
-        Ok((s.view.live && room).then_some(s))
-    };
-    let mut order: Vec<&str> = res
-        .tuples
-        .iter()
-        .filter(|t| t.filtered.is_none())
-        .map(|t| t.node.as_str())
-        .collect();
-    if order.is_empty() {
-        order = r.plan.nodes.iter().map(String::as_str).collect();
-    }
-    for n in order {
-        if let Some(s) = open(n)? {
-            return Ok(s.id);
-        }
-    }
-    Ok(None)
+/// Where one pass may offer work. What it finds is kept until an offer goes
+/// out (a node then has less room), so work that cannot be placed costs the
+/// pass little however much of it there is.
+struct Places<'a> {
+    st: &'a Arc<State>,
+    /// The nodes given work ([`push_nodes`]).
+    nodes: &'a [String],
+    now: i64,
+    /// Whether a node (`node:<id>`) takes one more task.
+    open: HashMap<String, bool>,
+    /// The nodes work of a kind and plan may be offered to ([`Places::of`]).
+    found: HashMap<(&'static str, Plan), Vec<String>>,
+    /// The allowed nodes of each task owner.
+    allowed: HashMap<String, Vec<String>>,
 }
 
-/// Offers each ready unit of work to the first of its candidate nodes that
-/// fits ([`place`]).
+impl<'a> Places<'a> {
+    fn new(st: &'a Arc<State>, nodes: &'a [String], now: i64) -> Places<'a> {
+        Places {
+            st,
+            nodes,
+            now,
+            open: HashMap::new(),
+            found: HashMap::new(),
+            allowed: HashMap::new(),
+        }
+    }
+
+    /// An offer went out.
+    fn offered(&mut self) {
+        self.open.clear();
+        self.found.clear();
+    }
+
+    /// The nodes (their ids) work of `kind` that runs by `plan` may be
+    /// offered to now, best first: those of its usable tuples in order (a
+    /// connected node with room, taking work, its runtime healthy by its
+    /// last report), then each live node with room among its tuples (or its
+    /// nodes, with none), which holds or releases it on its own runtimes.
+    fn of(&mut self, kind: &'static str, plan: &Plan) -> Result<&[String]> {
+        use axe_core::placement::Status;
+        let key = (kind, plan.clone());
+        if !self.found.contains_key(&key) {
+            let res = resolve(self.st, self.nodes, plan, kind, self.now)?;
+            let mut out: Vec<String> = Vec::new();
+            let mut add = |s: &Seen| {
+                if let Some(id) = s.id.as_ref().filter(|id| !out.contains(id)) {
+                    out.push(id.clone());
+                }
+            };
+            for (t, _) in res
+                .tuples
+                .iter()
+                .zip(&res.status)
+                .filter(|(_, s)| **s == Status::Live)
+            {
+                res.seen.get(&t.node).into_iter().for_each(&mut add);
+            }
+            let mut order: Vec<&String> = res
+                .tuples
+                .iter()
+                .filter(|t| t.filtered.is_none())
+                .map(|t| &t.node)
+                .collect();
+            if order.is_empty() {
+                order = plan.nodes.iter().collect();
+            }
+            for n in order {
+                let s = match res.seen.get(n) {
+                    Some(s) => s.clone(),
+                    None => seen(self.st, self.nodes, n, kind)?,
+                };
+                if s.view.live && s.view.room {
+                    add(&s);
+                }
+            }
+            self.found.insert(key.clone(), out);
+        }
+        Ok(&self.found[&key])
+    }
+
+    /// The node work `(kind, work)` that runs by `plan` is offered to: the
+    /// first of [`Places::of`] that did not refuse it a moment ago
+    /// ([`Entry::holds_off`]). `None`: it waits.
+    fn place(&mut self, kind: &'static str, work: &str, plan: &Plan) -> Result<Option<String>> {
+        let st = self.st;
+        let key = (kind.to_string(), work.to_string());
+        let at = Instant::now();
+        let held = |id: &str| {
+            let mut entries = st.push.entries();
+            entries
+                .get_mut(id)
+                .is_some_and(|e| e.holds_off(&key, plan, at))
+        };
+        Ok(self.of(kind, plan)?.iter().find(|id| !held(id)).cloned())
+    }
+
+    /// Whether any node task `r` may run on takes one more task, whatever
+    /// its runtimes: when none does, its plan need not be read.
+    fn any_open(&mut self, r: &db::Ready) -> Result<bool> {
+        let st = self.st;
+        if !self.allowed.contains_key(r.queue()) {
+            let nodes = reading(|| node_bind::owner_nodes(&st.conn(), r.owner.as_deref()))?;
+            self.allowed.insert(r.queue().to_string(), nodes);
+        }
+        for n in node_bind::narrow(&self.allowed[r.queue()], r.only_node.clone()) {
+            // It stands for any node a rule names ([`Plan::takes_node`]).
+            if n == node_bind::DEFAULT {
+                return Ok(true);
+            }
+            let open = match self.open.get(&n) {
+                Some(open) => *open,
+                None => {
+                    let view = seen(st, self.nodes, &n, lease::TASK)?.view;
+                    self.open.insert(n, view.live && view.room);
+                    view.live && view.room
+                }
+            };
+            if open {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Where ready task `r` is offered, with its plan; `None`: no node can
+    /// take it now. The plan is read afresh before the task goes out: a kept
+    /// one ([`Plans`]) only says that it still waits.
+    fn task(&mut self, r: &db::Ready) -> Result<Option<(String, lease::Ready)>> {
+        if !self.any_open(r)? {
+            return Ok(None);
+        }
+        let (st, work) = (self.st, r.id.to_string());
+        let kept = st.push.plans().by_task.get(&r.id).cloned();
+        if let Some(plan) = kept {
+            if self.place(lease::TASK, &work, &plan)?.is_none() {
+                return Ok(None);
+            }
+        }
+        let plan = reading(|| axe_core::placement::for_task(&st.conn(), r.id))?;
+        let node = self.place(lease::TASK, &work, &plan)?;
+        let mut plans = st.push.plans();
+        match node {
+            Some(node) => {
+                plans.by_task.remove(&r.id);
+                Ok(Some((node, lease::Ready::task(r, plan))))
+            }
+            None => {
+                plans.by_task.insert(r.id, plan);
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Offers what is ready to the nodes with room for it ([`Places`]): each
+/// ready bot context, then one task per owner in admission order
+/// (`db::ready_tasks`), the oldest a node can take now.
 fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
     for n in nodes {
         let waits = |e: &Entry| !e.refusals.is_empty();
@@ -914,83 +1060,98 @@ fn offer_ready(st: &Arc<State>, nodes: &[String], now: i64) -> Result<()> {
             }
         }
     }
-    // A kind no node has room for would not be offered ([`place`]),
-    // so it is not looked up: a full node otherwise costs every tick the
-    // ready tasks' lookup (task 4276).
-    let tasks = nodes.iter().any(|n| has_room(st, n, true, lease::TASK));
-    let bots = nodes.iter().any(|n| has_room(st, n, false, lease::BOT));
-    if !tasks && !bots {
+    // A kind no node has room for would not be offered, so it is not looked
+    // up: a full node otherwise costs every tick the ready tasks' lookup
+    // (task 4276).
+    let room = |task: bool, kind: &str| nodes.iter().any(|n| has_room(st, n, task, kind));
+    let mut places = Places::new(st, nodes, now);
+    if room(false, lease::BOT) {
+        for r in reading(|| lease::ready_bots(&st.conn(), remote::epoch_ms()))? {
+            if let Some(node) = places.place(r.kind, &r.work, &r.plan)? {
+                if offer(st, &node, &r, now)? {
+                    places.offered();
+                }
+            }
+        }
+    }
+    if !room(true, lease::TASK) {
         return Ok(());
     }
-    let ready = reading(|| lease::ready_of(&st.conn(), remote::epoch_ms(), tasks, bots))?;
-    for r in ready {
-        let Some(node) = place(st, nodes, &r, now)? else {
-            continue;
-        };
-        let task = r.kind == lease::TASK;
-        let conn = st.conn();
-        let Some(generation) = remote::generation(&conn, &node)? else {
-            continue;
-        };
-        let Some(fence) = lease::offer(
-            &conn,
-            r.kind,
-            &r.work,
-            &node,
-            &generation,
-            now,
-            lease::dispatch_ttl(),
-        )?
-        else {
-            continue;
-        };
-        drop(conn);
-        let condition = condition(st, &node, now);
-        let key = (r.kind.to_string(), r.work.clone());
-        let connection = {
-            let mut entries = st.push.entries();
-            let e = entries.entry(node.clone()).or_default();
-            e.offers.insert(key);
-            e.connection.clone()
-        };
-        let frame = if task {
-            "dispatch_task"
-        } else {
-            "dispatch_bot"
-        };
-        let query = json!({
-            "kind": frame,
-            "dispatch_id": uuid::Uuid::new_v4().to_string(),
-            "fence_token": fence,
-            "work": r.body,
-        });
-        axe_core::info!(
-            "axe server: {frame} {} {} to node {node} (fence {fence})",
-            r.kind,
-            r.work
-        );
-        let gate = Arc::clone(st);
-        let pending = Answer {
-            kind: r.kind.to_string(),
-            work: r.work.clone(),
-            fence,
-            node: node.clone(),
-            status: "unavailable".into(),
-            connection,
-            plan: r.plan.clone(),
-            condition,
-        };
-        let unsent = pending.clone();
-        let sent = node_link::submit(st, Some(&node), query, move |v| {
-            let status = v["status"].as_str().unwrap_or("timeout").to_string();
-            gate.push
-                .answered(Answer { status, ..pending }, v.get("telemetry"));
-        });
-        if sent.is_err() {
-            st.push.answered(unsent, None);
+    st.push.plans().refresh(st.changes.current());
+    let ready = reading(|| db::ready_tasks(&st.conn()))?;
+    for queue in ready.chunk_by(|a, b| a.queue() == b.queue()) {
+        if !room(true, lease::TASK) {
+            break;
+        }
+        for r in queue {
+            let Some((node, r)) = places.task(r)? else {
+                continue;
+            };
+            if offer(st, &node, &r, now)? {
+                places.offered();
+                break;
+            }
         }
     }
     Ok(())
+}
+
+/// Offers `r` to node `node` under a new fence. False: it was not offered
+/// (the node is not registered, or the work has a lease by now).
+fn offer(st: &Arc<State>, node: &str, r: &lease::Ready, now: i64) -> Result<bool> {
+    let conn = st.conn();
+    let Some(generation) = remote::generation(&conn, node)? else {
+        return Ok(false);
+    };
+    let ttl = lease::dispatch_ttl();
+    let Some(fence) = lease::offer(&conn, r.kind, &r.work, node, &generation, now, ttl)? else {
+        return Ok(false);
+    };
+    drop(conn);
+    let condition = condition(st, node, now);
+    let key = (r.kind.to_string(), r.work.clone());
+    let connection = {
+        let mut entries = st.push.entries();
+        let e = entries.entry(node.to_string()).or_default();
+        e.offers.insert(key);
+        e.connection.clone()
+    };
+    let frame = match r.kind == lease::TASK {
+        true => "dispatch_task",
+        false => "dispatch_bot",
+    };
+    let query = json!({
+        "kind": frame,
+        "dispatch_id": uuid::Uuid::new_v4().to_string(),
+        "fence_token": fence,
+        "work": r.body,
+    });
+    axe_core::info!(
+        "axe server: {frame} {} {} to node {node} (fence {fence})",
+        r.kind,
+        r.work
+    );
+    let gate = Arc::clone(st);
+    let pending = Answer {
+        kind: r.kind.to_string(),
+        work: r.work.clone(),
+        fence,
+        node: node.to_string(),
+        status: "unavailable".into(),
+        connection,
+        plan: r.plan.clone(),
+        condition,
+    };
+    let unsent = pending.clone();
+    let sent = node_link::submit(st, Some(node), query, move |v| {
+        let status = v["status"].as_str().unwrap_or("timeout").to_string();
+        gate.push
+            .answered(Answer { status, ..pending }, v.get("telemetry"));
+    });
+    if sent.is_err() {
+        st.push.answered(unsent, None);
+    }
+    Ok(true)
 }
 
 /// Pushes each node's bot stops and pauses and its task aborts as

@@ -30,7 +30,7 @@ use crate::node_bind;
 use crate::rule::Use;
 
 /// What a subject may run on, before any node's report.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct Plan {
     /// The owner bot's allowed nodes, in order.
     pub allowed: Vec<String>,

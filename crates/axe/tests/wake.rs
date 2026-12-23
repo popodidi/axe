@@ -55,7 +55,7 @@ fn sleeping_task_is_not_claimable_until_its_wake_time() {
     let t = db::get_task(&conn, id).unwrap();
     assert!(t.sleeping() && !t.ready());
     assert_eq!(t.status, "blocked");
-    assert!(db::ready_heads(&conn).unwrap().is_empty());
+    assert!(db::ready_tasks(&conn).unwrap().is_empty());
     assert_eq!(claim(&mut conn), None);
 
     set(
