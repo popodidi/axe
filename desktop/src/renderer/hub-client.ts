@@ -41,9 +41,10 @@ import {
 import { poll } from "@axe-os/ui";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BotSummary, Chat, ChatEditBody, ChatMessage, ChatSearchKind, FormState, NodeSummary, ResolvedRef, RuntimesView, SearchFacet, SearchItem, SearchKind, SttView } from "../shared/api-types";
-import type { AxeApi, ConnState } from "../shared/ipc";
+import type { AxeApi } from "../shared/ipc";
 import { CAP } from "../shared/protocol";
 import { unwrap, useAxe } from "./api";
+import { watchConnection } from "./use-connection";
 
 /** A bot list read within this long is not read again (task 3729). */
 export const BOTS_FRESH_MS = DEFAULT_FRESH_MS.bots;
@@ -735,16 +736,7 @@ export function useHubTouch() {
 function useFeedUp(): boolean {
   const api = useAxe();
   const [up, setUp] = useState(false);
-  useEffect(() => {
-    let active = true;
-    const set = (s: ConnState) => active && setUp(s.status === "connected" && s.capabilities.includes(CAP.topics));
-    void api.getState().then(set);
-    const off = api.onState(set);
-    return () => {
-      active = false;
-      off();
-    };
-  }, [api]);
+  useEffect(() => watchConnection(api, (s) => setUp(s.status === "connected" && s.capabilities.includes(CAP.topics))), [api]);
   return up;
 }
 
