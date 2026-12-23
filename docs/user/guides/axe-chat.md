@@ -14,9 +14,7 @@ channels share the bot's one brain (notes, board, goals).
 
 ## Chats and wakes
 
-It is always on (the `[experimental] axe_chat` key and `axe server
---experimental-chat` / `AXE_EXPERIMENTAL_CHAT` are ignored with a warning
-for one release, then refused). Chats are how bots talk to each other
+It is always on. Chats are how bots talk to each other
 (store doc harvis/docs/decisions/axe-chat-model.md). Telegram stays your channel: a
 new bot gets no chat of its own, its home context stays Telegram, and the
 setup checklist's channel step still needs Telegram. A bot cannot wake

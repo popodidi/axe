@@ -203,10 +203,8 @@ fn separate_dispatcher_serves_logs_and_server_never_spawns() {
             r#"workspace_root={ws:?}
 log_dir={logs:?}
 poll_seconds=1
-[defaults]
-agents=["fixture"]
 [agents.fixture]
-harness = "codex"
+harness = "claude-code"
 cmd=["sh","-c","echo first; sleep 2; echo second"]
 "#,
             ws = worker.to_str().unwrap(),
@@ -220,7 +218,7 @@ cmd=["sh","-c","echo first; sleep 2; echo second"]
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "test",
@@ -260,10 +258,8 @@ fn crashed_dispatcher_requires_reconciliation_then_restarts() {
             r#"workspace_root={ws:?}
 log_dir={logs:?}
 poll_seconds=1
-[defaults]
-agents=["fixture"]
 [agents.fixture]
-harness = "codex"
+harness = "claude-code"
 cmd=["sh","-c","sleep 30"]
 "#,
             ws = worker.to_str().unwrap(),
@@ -277,7 +273,7 @@ cmd=["sh","-c","sleep 30"]
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "test",

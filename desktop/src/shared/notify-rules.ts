@@ -12,7 +12,7 @@ import type { NotificationSink, Subscription } from "./api-types";
 /** How a chat rule notifies: every bot message, only mentions, or never. */
 export type ChatLevel = "all" | "mentions" | "mute";
 
-/** The target of one rule, as `POST /api/subscriptions[/remove]` takes it. */
+/** The target of one rule, as `POST` and `DELETE /api/subscriptions` take it. */
 export type RuleTarget = { all: true } | { chat: string } | { bot: string } | { service: "*" } | { routine: "*" };
 export type RuleBody = RuleTarget & { wake: string[] };
 

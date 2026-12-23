@@ -257,7 +257,7 @@ bot_args = ["--system", "{{system_prompt_file}}", "--settings", "{{settings_file
         let f = dir.path().join(format!("{name}.json"));
         std::fs::write(
             &f,
-            format!(r#"{{"name":"{name}","project":"a","agent":"fake"}}"#),
+            format!(r#"{{"name":"{name}","labels":["a"],"agent":"fake"}}"#),
         )
         .unwrap();
         srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);

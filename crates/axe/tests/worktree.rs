@@ -60,10 +60,8 @@ fi
 workspace_root = "{ws}"
 log_dir = "{logs}"
 poll_seconds = 1
-[defaults]
-agents = ["rec"]
 [agents.rec]
-harness = "codex"
+harness = "claude-code"
 cmd = ["sh", "{script}"]
 session = "none"
 [worktrees]

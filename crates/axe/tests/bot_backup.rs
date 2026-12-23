@@ -32,7 +32,7 @@ fn rig(dir: &Path) -> Server {
     let f = dir.join("bot.json");
     std::fs::write(
         &f,
-        json!({"name":"b","project":"a","agent":"codex-1","notes":"KEEP"}).to_string(),
+        json!({"name":"b","labels":["a"],"agent":"codex-1","notes":"KEEP"}).to_string(),
     )
     .unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
@@ -149,7 +149,7 @@ fn bot_runtimes_are_checked_against_the_node_report() {
     let f = dir.join("bot.json");
     std::fs::write(
         &f,
-        json!({"name":"b","project":"a","agent":"codex-1"}).to_string(),
+        json!({"name":"b","labels":["a"],"agent":"codex-1"}).to_string(),
     )
     .unwrap();
     let o = srv.run(&["bot", "add", "--file", f.to_str().unwrap()]);
@@ -163,7 +163,7 @@ fn bot_runtimes_are_checked_against_the_node_report() {
     // An [agents.*] entry needs no report.
     std::fs::write(
         &f,
-        json!({"name":"c","project":"a","agent":"claude"}).to_string(),
+        json!({"name":"c","labels":["a"],"agent":"claude"}).to_string(),
     )
     .unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
@@ -171,7 +171,7 @@ fn bot_runtimes_are_checked_against_the_node_report() {
     dispatch_once(&srv, dir);
     std::fs::write(
         &f,
-        json!({"name":"b","project":"a","agent":"codex-1"}).to_string(),
+        json!({"name":"b","labels":["a"],"agent":"codex-1"}).to_string(),
     )
     .unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
@@ -208,7 +208,7 @@ fn a_bot_fails_over_to_its_backup_and_returns_to_its_primary() {
     assert_eq!(r.len(), 1, "{r:?}");
     assert_eq!(r[0]["agent"], "codex-1");
     // Its primary and backup are its rule's first two entries.
-    assert_eq!(start(&srv, 1)["rule"], "rule:2 (bot=b)");
+    assert_eq!(start(&srv, 1)["rule"], "rule:1 (bot=b)");
     assert_eq!(srv.get("/api/bots/b")["session_agent"], "codex-1");
 
     // Primary limited: the next wake runs on the backup, in a fresh session.
@@ -221,7 +221,7 @@ fn a_bot_fails_over_to_its_backup_and_returns_to_its_primary() {
     let s = start(&srv, 2);
     assert_eq!(s["mode"], "fresh", "{s}");
     assert!(
-        s["rule"].as_str().unwrap().starts_with("rule:2 (bot=b)"),
+        s["rule"].as_str().unwrap().starts_with("rule:1 (bot=b)"),
         "{s}"
     );
     let b = srv.get("/api/bots/b");
@@ -248,7 +248,7 @@ fn a_bot_fails_over_to_its_backup_and_returns_to_its_primary() {
         (&json!("codex-1"), &json!("fresh")),
         "{s}"
     );
-    assert_eq!(s["rule"], "rule:2 (bot=b)");
+    assert_eq!(s["rule"], "rule:1 (bot=b)");
     assert_eq!(srv.get("/api/bots/b")["session_agent"], "codex-1");
     let log = srv.ok(&["bot", "log", "b", "--full"]);
     assert!(

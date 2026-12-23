@@ -251,7 +251,7 @@ fn a_slow_core_call_does_not_stall_other_clients() {
     let dir = tempfile::tempdir().unwrap();
     let srv = start(
         dir.path(),
-        "[server]\nworkers = 1\n[defaults]\nagents = [\"run\"]\n[agents.run]\nharness = \"codex\"\ncmd = [\"true\"]\n",
+        "[server]\nworkers = 1\n[agents.run]\nharness = \"claude-code\"\ncmd = [\"true\"]\n",
     );
     let _node = srv.dispatcher(&[], &[]);
     srv.ok(&[

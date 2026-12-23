@@ -562,13 +562,13 @@ pub fn format_event(e: &db::Event, body_max: Option<usize>) -> String {
 
 /// Built-in prompt for a task's first run, or a fresh session after a
 /// fallback (`[prompts] fresh`).
-pub fn fresh_prompt(id: i64, label: &str) -> String {
-    Prompts::render(&Prompts::default().fresh, id, label)
+pub fn fresh_prompt(id: i64) -> String {
+    Prompts::render(&Prompts::default().fresh, id)
 }
 
 /// Built-in prompt for resuming a task's stored session (`[prompts] resume`).
 pub fn resume_prompt(id: i64) -> String {
-    Prompts::render(&Prompts::default().resume, id, "")
+    Prompts::render(&Prompts::default().resume, id)
 }
 
 impl Dispatcher {
@@ -655,44 +655,6 @@ impl Dispatcher {
             handing: Vec::new(),
             cfg,
         }
-    }
-
-    /// Imports the config's `[defaults]`/`[[rule]]` agent lists as stored
-    /// rules the first time (`rule::import`), once at start; stored rules
-    /// pick every agent. A config that sets agent lists stored rules cannot
-    /// express ([`Config::rules_to_import_with`], against the registry's
-    /// runtimes) refuses to start, naming the fix.
-    pub fn init_rules(&mut self) -> Result<()> {
-        let rules = self
-            .cfg
-            .rules_to_import_with(&|a| self.runtimes.sole_harness(a));
-        let rules = match rules {
-            Ok(r) => r,
-            Err(reason) if self.cfg.sets_legacy_selection() => anyhow::bail!(
-                "axe node: refusing to start: the [defaults]/[[rule]] agent lists cannot be \
-                 imported as stored rules ({reason}); fix: remove `agents` and `strategy` from \
-                 [defaults] and [[rule]] in the node config and pick with `axe rule add`, or \
-                 give each listed agent a harness no other runtime shares"
-            ),
-            // The built-in list: no stored rule, so the default harness picks.
-            Err(_) => return Ok(()),
-        };
-        let body = json!({"rules":rules,"source":"dispatcher config [defaults]/[[rule]]"});
-        let v = self
-            .store
-            .request::<Value>("rule_import", body)
-            .context("axe node: import the config's agent lists as stored rules")?;
-        if v["already"] != true {
-            axe_core::info!("axe node: imported config rules once: {v}");
-        }
-        axe_core::info!("axe node: agents picked by stored rules (axe rule list)");
-        if self.cfg.sets_legacy_selection() {
-            axe_core::info!(
-                "axe node: [defaults] and [[rule]] agents/strategy are deprecated \
-                 and no longer pick agents; edit selection with axe rule"
-            );
-        }
-        Ok(())
     }
 
     /// Live task and bot runs of runtime `name`.
@@ -1648,16 +1610,6 @@ impl Dispatcher {
     }
 
     fn run_loop(&mut self, once: bool, stop: Arc<AtomicBool>) -> Result<()> {
-        // Below the server's `min_protocol` the import waits for the pause
-        // to end (the node never exits on skew).
-        let mut rules_pending = false;
-        match self.init_rules() {
-            Err(e) if !once && crate::version::UpgradeRequired::of(&e).is_some() => {
-                rules_pending = true;
-                self.tolerate_skew(Err(e))?;
-            }
-            r => r?,
-        }
         let bots = self
             .cfg
             .pool_bots()
@@ -1771,13 +1723,7 @@ impl Dispatcher {
                 continue;
             }
             // Paused on skew: no claim and no new bot run; what runs goes on.
-            let mut paused = matches!(self.skew, crate::self_upgrade::Step::Pause(_));
-            if rules_pending && !paused {
-                let r = self.init_rules();
-                rules_pending = r.is_err();
-                self.tolerate_skew(r)?;
-                paused = matches!(self.skew, crate::self_upgrade::Step::Pause(_));
-            }
+            let paused = matches!(self.skew, crate::self_upgrade::Step::Pause(_));
             // The server pushes ready work (`dispatch/pushed.rs`): the node
             // tells its room, takes what came and retries its deferred
             // fallbacks.
@@ -2137,16 +2083,14 @@ impl Dispatcher {
             (session_mode == SessionMode::Preset).then(|| uuid::Uuid::new_v4().to_string())
         });
         let prompts = &self.cfg.prompts;
-        // `{project}` in an older template: the task's first label.
-        let first_label = task.labels.first().cloned().unwrap_or_default();
         let mut prompt = match resume {
-            Some(_) => Prompts::render(&prompts.resume, task.id, &first_label),
-            None => Prompts::render(&prompts.fresh, task.id, &first_label),
+            Some(_) => Prompts::render(&prompts.resume, task.id),
+            None => Prompts::render(&prompts.fresh, task.id),
         };
         if interrupted {
             prompt = format!(
                 "{prompt} {}",
-                Prompts::render(&prompts.interrupted, task.id, &first_label)
+                Prompts::render(&prompts.interrupted, task.id)
             );
         }
         // Follows the log name: a refunded run number must not overwrite a prompt.
@@ -2161,8 +2105,6 @@ impl Dispatcher {
             ("prompt", prompt),
             ("cwd", cwd.display().to_string()),
             ("task_id", task.id.to_string()),
-            // Deprecated: the task's first label.
-            ("project", first_label.clone()),
         ]);
         let template = if resume.is_some() {
             agent.resume_cmd.as_ref().expect("resume template checked")
@@ -3190,7 +3132,6 @@ mod tests {
             ("prompt", "PROMPT".to_string()),
             ("cwd", "/run/cwd".to_string()),
             ("task_id", "7".to_string()),
-            ("project", "p".to_string()),
             ("system_prompt_file", "/b/system.md".to_string()),
             ("settings_file", "/b/settings.json".to_string()),
             ("system_prompt_toml", "\"SYS\"".to_string()),

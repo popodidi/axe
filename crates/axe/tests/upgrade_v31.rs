@@ -190,7 +190,7 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
     assert_eq!(runs[0]["agent"], "codex");
     assert!(runs[0].get("project").is_none());
 
-    // New tasks: labels only; `--project` is an alias of `--label`.
+    // New tasks: labels only.
     let id = srv.ok(&[
         "task",
         "add",
@@ -201,18 +201,6 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
         "--label",
         "truenorth",
     ]);
-    let legacy = srv.ok(&[
-        "task",
-        "add",
-        "--owner",
-        common::OWNER,
-        "--project",
-        "trading",
-        "--title",
-        "old habit",
-    ]);
-    let t = srv.get(&format!("/api/tasks/{}", legacy.trim()));
-    assert_eq!(labels(&t), ["trading"]);
     srv.ok(&["task", "set", id.trim(), "--label", "infra"]);
 
     // Bots: their project is their label; subscriptions are typed.
@@ -262,13 +250,12 @@ fn a_v31_database_upgrades_in_one_hop_on_server_start_with_no_data_loss() {
     let ops = json_of(&srv.ok(&["bot", "show", "ops", "--json"]));
     let ops_subs = ops["subscriptions"].to_string();
     assert!(ops_subs.contains("\"service\":\"ops-feed\""), "{ops_subs}");
-    // A bot subscribes to its first label by default; `--project` still
-    // names a label.
+    // A bot subscribes to its first label by default.
     srv.ok(&[
         "bot",
         "subscribe",
         "ops",
-        "--project",
+        "--label",
         "web",
         "--why",
         "follow web",

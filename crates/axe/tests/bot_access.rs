@@ -101,11 +101,7 @@ fn bots_are_owner_only_until_the_owner_allows_more() {
         ("POST", "/api/bots/a/tg/send", json!({"text": "hi"})),
         ("POST", "/api/bots/a/stop", json!({})),
         ("PATCH", "/api/bots/a", json!({"identity": "x", "why": "y"})),
-        (
-            "PUT",
-            "/api/bots/a/notes",
-            json!({"notes": "x", "why": "y"}),
-        ),
+        ("PATCH", "/api/bots/a", json!({"notes": "x", "why": "y"})),
         ("POST", "/api/bots/a/subscriptions", json!({"why": "y"})),
         ("POST", "/api/bots/a/board/items", json!({"text": "x"})),
         ("POST", "/api/bots/a/inbox", json!({"take": true})),

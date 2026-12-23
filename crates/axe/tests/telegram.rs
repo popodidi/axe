@@ -520,7 +520,7 @@ impl Rig {
         };
         rig.start();
         let f = rig.dir.path().join("bot.json");
-        std::fs::write(&f, json!({"name":"cos","project":"p"}).to_string()).unwrap();
+        std::fs::write(&f, json!({"name":"cos","labels":["p"]}).to_string()).unwrap();
         rig.srv().ok(&["bot", "add", "--file", f.to_str().unwrap()]);
         let mut flags = flags.to_vec();
         flags.push("--ops");
@@ -607,7 +607,7 @@ impl Rig {
     /// Telegram channel, paused so that no session runs.
     fn add_bot(&self, name: &str) {
         let f = self.dir.path().join(format!("bot-{name}.json"));
-        std::fs::write(&f, json!({"name": name, "project": "p"}).to_string()).unwrap();
+        std::fs::write(&f, json!({"name": name, "labels": ["p"]}).to_string()).unwrap();
         self.srv()
             .ok(&["bot", "add", "--file", f.to_str().unwrap()]);
         self.connect(name, &[]);
@@ -643,7 +643,7 @@ impl Rig {
     }
 
     fn tg(&self, args: &[&str]) -> std::process::Output {
-        let mut a = vec!["bot", "tg", "--bot", "cos"];
+        let mut a = vec!["tg", "--bot", "cos"];
         a.extend_from_slice(args);
         self.srv().run(&a)
     }
@@ -2074,14 +2074,12 @@ fn a_voice_message_during_a_run_is_transcribed_and_taken_by_a_hook() {
     assert_eq!(via, "hook");
 }
 
-/// Voice correction is removed: a node whose config still sets
-/// `[experimental] voice_fix = true` starts with a one-line warning, runs
-/// no correction on the bot's runtime (here a fake Claude Code CLI), and the
-/// bot's prompt and the Telegram ack carry the plain transcript. The
+/// A node runs no voice correction on the bot's runtime (here a fake Claude
+/// Code CLI), and the bot's prompt and the Telegram ack carry the plain transcript. The
 /// channel-independent audio route serves a voice wake's audio.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_config_with_voice_fix_starts_and_runs_no_correction() {
+fn a_voice_wake_runs_no_correction() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
@@ -2104,7 +2102,7 @@ printf '%s' "$p" > "$VOICE_OUT/prompt-$AXE_BOT_RUN"
     .unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let extra = format!(
-        "\n[agents.fakeclaude]\ncmd = [{:?}, \"{{prompt}}\"]\nsession = \"preset\"\nbot_args = []\n\n[experimental]\nvoice_fix = true\n",
+        "\n[agents.fakeclaude]\ncmd = [{:?}, \"{{prompt}}\"]\nsession = \"preset\"\nbot_args = []\n",
         claude.display().to_string()
     );
     let rig = Rig::with(&extra);
@@ -2158,10 +2156,6 @@ printf '%s' "$p" > "$VOICE_OUT/prompt-$AXE_BOT_RUN"
         .wait();
     assert!(o.status.success(), "{o:?}");
     let log = String::from_utf8_lossy(&o.stderr);
-    assert!(
-        log.contains("axe node: config: [experimental] voice_fix is ignored"),
-        "{log}"
-    );
     assert!(
         !log.contains("correcting") && !log.contains("corrected by"),
         "{log}"
@@ -2424,17 +2418,14 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
         "{ok}"
     );
     // The original audio stays available, as for any attachment.
-    assert!(
-        ok.ends_with(&format!("→ axe bot tg file {})", ids[0])),
-        "{ok}"
-    );
+    assert!(ok.ends_with(&format!("→ axe tg file {})", ids[0])), "{ok}");
     let failed = line(ids[1]);
     assert!(
         failed.contains("] [voice message, transcription failed: could not fetch the voice file"),
         "{failed}"
     );
     assert!(
-        failed.ends_with(&format!("→ axe bot tg file {})", ids[1])),
+        failed.ends_with(&format!("→ axe tg file {})", ids[1])),
         "{failed}"
     );
 
@@ -3205,10 +3196,10 @@ fn routes_say_when_a_bot_has_no_channel() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     let f = dir.path().join("bot.json");
-    std::fs::write(&f, json!({"name":"cos","project":"p"}).to_string()).unwrap();
+    std::fs::write(&f, json!({"name":"cos","labels":["p"]}).to_string()).unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
     for args in [&["send", "hi"][..], &["typing"]] {
-        let mut a = vec!["bot", "tg", "--bot", "cos"];
+        let mut a = vec!["tg", "--bot", "cos"];
         a.extend_from_slice(args);
         let out = srv.run(&a);
         assert!(!out.status.success());
@@ -3219,23 +3210,14 @@ fn routes_say_when_a_bot_has_no_channel() {
     }
 }
 
-/// `[telegram]` left in a config from before API-managed channels, in any
-/// shape (even its retired tables), does not load: the error says where
-/// channels live now and how to import it.
+/// `[telegram]` in config.toml is an unknown section.
 #[test]
 fn telegram_config_is_refused() {
-    use axe::config::{Config, TELEGRAM_REMOVED};
-    for old in [
-        "[telegram]\nowner_user_id = 1\n",
-        "[telegram]\nowner_user_id = 1\n[[telegram.bot]]\nname = \"a\"\ntoken_file = \"t\"\nchats = [1]\n",
-        "[telegram.retro]\nat = \"fri 17:30\"\n",
-        "[telegram]\n",
-    ] {
+    use axe::config::Config;
+    for old in ["[telegram]\nowner_user_id = 1\n", "[telegram]\n"] {
         let e = format!("{:#}", Config::parse(old).unwrap_err());
-        assert_eq!(e, TELEGRAM_REMOVED, "{old}");
+        assert!(e.contains("unknown field `telegram`"), "{e}");
     }
-    assert!(TELEGRAM_REMOVED.contains("axe server import-channels"));
-    assert!(TELEGRAM_REMOVED.contains("axe bot channel telegram connect"));
     assert!(Config::parse("[blobs]\npublic_url = \"http://x/\"\n").is_ok());
 }
 
@@ -3696,7 +3678,7 @@ fn pin_and_edit_refuse_messages_that_are_not_the_bots_own() {
     rig.stub.wait_confirmed(70);
     // Another bot's message: its local id is not this bot's.
     let f = rig.dir.path().join("other.json");
-    std::fs::write(&f, json!({"name":"other","project":"p"}).to_string()).unwrap();
+    std::fs::write(&f, json!({"name":"other","labels":["p"]}).to_string()).unwrap();
     rig.srv().ok(&["bot", "add", "--file", f.to_str().unwrap()]);
     let (foreign, _) = bot::record_message(
         &mut rig.db(),
@@ -4028,7 +4010,7 @@ fn a_changed_board_is_reposted_at_its_cadence() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "other",
         "--title",
         "Nudge",
@@ -4082,7 +4064,7 @@ fn active_goals_are_lines_on_the_board() {
     let rig = Rig::with_domain();
     make_board(&rig);
     let f = rig.dir.path().join("grow.json");
-    std::fs::write(&f, json!({"name":"grow","project":"p","bots":["cos"],"intent":"Reach ten users.","budget_cost_week":10}).to_string()).unwrap();
+    std::fs::write(&f, json!({"name":"grow","labels":["p"],"bots":["cos"],"intent":"Reach ten users.","budget_cost_week":10}).to_string()).unwrap();
     rig.srv().ok(&[
         "goal",
         "add",
@@ -4181,14 +4163,7 @@ fn a_watched_escalation_wakes_only_the_watch_context() {
     make_board(&rig);
     for title in ["Watched", "Unwatched"] {
         rig.srv().ok(&[
-            "task",
-            "add",
-            "--owner",
-            "bot:cos",
-            "--project",
-            "p",
-            "--title",
-            title,
+            "task", "add", "--owner", "bot:cos", "--label", "p", "--title", title,
         ]);
     }
     let chat = OWNER.to_string();
@@ -4251,7 +4226,7 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
         "add",
         "--owner",
         "bot:cos",
-        "--project",
+        "--label",
         "p",
         "--title",
         "Pick a colour",
@@ -4273,7 +4248,7 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
     assert!(key.starts_with("wake:card-task-1-"), "{key}");
     assert!(
         note.contains("Task #1 (Pick a colour) is escalated and has no card")
-            && note.contains("axe bot tg send --task 1 --buttons"),
+            && note.contains("axe tg send --task 1 --buttons"),
         "{note}"
     );
     let sends = rig.stub.calls("sendMessage").len();
@@ -4341,7 +4316,7 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
         "add",
         "--owner",
         "bot:cos",
-        "--project",
+        "--label",
         "p",
         "--title",
         "Rotate the key",
@@ -4362,14 +4337,7 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
         .unwrap();
     // A change through the API runs a pass now (else the 60 s resync does).
     rig.srv().ok(&[
-        "task",
-        "add",
-        "--owner",
-        "bot:cos",
-        "--project",
-        "other",
-        "--title",
-        "Nudge",
+        "task", "add", "--owner", "bot:cos", "--label", "other", "--title", "Nudge",
     ]);
     std::thread::sleep(Duration::from_secs(2));
     rig.restart();
@@ -4394,10 +4362,10 @@ fn an_escalated_task_gets_its_card_only_from_its_owner_bot() {
     rig.add_bot("aux");
     // cos watches every project; aux, the owner, watches none.
     rig.srv()
-        .ok(&["bot", "subscribe", "cos", "--all-projects", "--why", "test"]);
+        .ok(&["bot", "subscribe", "cos", "--all", "--why", "test"]);
     make_board(&rig);
     let aux = |args: &[&str]| -> String {
-        let mut a = vec!["bot", "tg", "--bot", "aux"];
+        let mut a = vec!["tg", "--bot", "aux"];
         a.extend_from_slice(args);
         rig.srv().ok(&a)
     };
@@ -4434,7 +4402,7 @@ fn an_escalated_task_gets_its_card_only_from_its_owner_bot() {
     rig.srv().ok(&[
         "task",
         "add",
-        "--project",
+        "--label",
         "p",
         "--title",
         "Owned by aux",
@@ -4451,14 +4419,7 @@ fn an_escalated_task_gets_its_card_only_from_its_owner_bot() {
         )
         .unwrap();
     rig.srv().ok(&[
-        "task",
-        "add",
-        "--owner",
-        "bot:cos",
-        "--project",
-        "other",
-        "--title",
-        "Nudge",
+        "task", "add", "--owner", "bot:cos", "--label", "other", "--title", "Nudge",
     ]);
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(fallbacks(AUX_TOKEN, 1), 0, "no card in aux's chat");
@@ -4468,14 +4429,7 @@ fn an_escalated_task_gets_its_card_only_from_its_owner_bot() {
 
     // No bot owner: the project's bot (cos, active; aux is paused) alone.
     rig.srv().ok(&[
-        "task",
-        "add",
-        "--owner",
-        "bot:cos",
-        "--project",
-        "p",
-        "--title",
-        "Nobody's",
+        "task", "add", "--owner", "bot:cos", "--label", "p", "--title", "Nobody's",
     ]);
     escalate(&rig, "3");
     wait_for("project bot card wake", 20, || card_wakes("cos").len() == 1);
@@ -4510,14 +4464,7 @@ fn the_retro_card_rates_each_ask_in_place_without_waking_the_bot() {
     // Two decisions (escalations) and two yes/no cards.
     for title in ["pick a region", "pick a name"] {
         rig.srv().ok(&[
-            "task",
-            "add",
-            "--project",
-            "p",
-            "--title",
-            title,
-            "--owner",
-            "bot:cos",
+            "task", "add", "--label", "p", "--title", title, "--owner", "bot:cos",
         ]);
     }
     escalate(&rig, "1");
@@ -4669,14 +4616,7 @@ fn the_retro_card_accepts_a_pages_recs_in_one_tap() {
     let rig = Rig::new();
     for title in ["pick a region", "pick a name", "pick a host"] {
         rig.srv().ok(&[
-            "task",
-            "add",
-            "--project",
-            "p",
-            "--title",
-            title,
-            "--owner",
-            "bot:cos",
+            "task", "add", "--label", "p", "--title", title, "--owner", "bot:cos",
         ]);
     }
     for id in ["1", "2", "3"] {
@@ -4825,7 +4765,7 @@ fn each_bot_retro_holds_only_its_own_asks_paged() {
         rig.srv().ok(&[
             "task",
             "add",
-            "--project",
+            "--label",
             "p",
             "--title",
             &format!("aux {i}"),
@@ -4834,21 +4774,14 @@ fn each_bot_retro_holds_only_its_own_asks_paged() {
         ]);
     }
     rig.srv().ok(&[
-        "task",
-        "add",
-        "--project",
-        "p",
-        "--title",
-        "cos 13",
-        "--owner",
-        "bot:cos",
+        "task", "add", "--label", "p", "--title", "cos 13", "--owner", "bot:cos",
     ]);
     rig.srv().ok(&[
         "task",
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "nobody 14",
@@ -4977,14 +4910,7 @@ fn each_bot_retro_goes_out_at_its_own_slot_once_with_its_size_and_only_when_on()
         ("ask grp", "bot:grp"),
     ] {
         rig.srv().ok(&[
-            "task",
-            "add",
-            "--project",
-            "p",
-            "--title",
-            title,
-            "--owner",
-            owner,
+            "task", "add", "--label", "p", "--title", title, "--owner", owner,
         ]);
     }
     for i in 1..=4 {
@@ -5045,14 +4971,7 @@ fn a_closed_retro_card_wakes_its_bot_once_and_an_open_one_at_the_next_slot() {
     let mut rig = Rig::new();
     for title in ["one", "two", "three"] {
         rig.srv().ok(&[
-            "task",
-            "add",
-            "--project",
-            "p",
-            "--title",
-            title,
-            "--owner",
-            "bot:cos",
+            "task", "add", "--label", "p", "--title", title, "--owner", "bot:cos",
         ]);
     }
     for i in 1..=3 {
@@ -7289,7 +7208,6 @@ fn a_renamed_bot_keeps_its_telegram_bot_across_a_restart() {
     assert!(out.contains("bot cos renamed to chief"), "{out}");
     let check = |rig: &Rig, update: i64, text: &str| {
         let sent = rig.srv().ok(&[
-            "bot",
             "tg",
             "--bot",
             "chief",
@@ -7312,7 +7230,7 @@ fn a_renamed_bot_keeps_its_telegram_bot_across_a_restart() {
         });
         let history = rig
             .srv()
-            .ok(&["bot", "tg", "--bot", "chief", "log", "--limit", "10"]);
+            .ok(&["tg", "--bot", "chief", "log", "--limit", "10"]);
         assert!(history.contains(&format!("in {text}")), "{history}");
     };
     check(&rig, 70, "after rename");
@@ -7390,7 +7308,8 @@ fn no_portal_links_without_a_domain() {
     let f = rig.dir.path().join("grow.json");
     std::fs::write(
         &f,
-        json!({"name":"grow","project":"p","bots":["cos"],"intent":"Reach ten users."}).to_string(),
+        json!({"name":"grow","labels":["p"],"bots":["cos"],"intent":"Reach ten users."})
+            .to_string(),
     )
     .unwrap();
     rig.srv().ok(&[
@@ -7407,7 +7326,7 @@ fn no_portal_links_without_a_domain() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "Deploy",
@@ -8625,21 +8544,14 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
     // A board pin gives cos a home chat, so it asks for escalation cards.
     make_board(&rig);
     rig.srv().ok(&[
-        "task",
-        "add",
-        "--owner",
-        "bot:cos",
-        "--project",
-        "p",
-        "--title",
-        "Running",
+        "task", "add", "--owner", "bot:cos", "--label", "p", "--title", "Running",
     ]);
     rig.srv().ok(&[
         "task",
         "add",
         "--owner",
         "bot:cos",
-        "--project",
+        "--label",
         "p",
         "--title",
         "Pick a colour",
@@ -8690,7 +8602,6 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
         );
     }
     rig.srv().ok(&[
-        "bot",
         "tg",
         "--bot",
         "aux",
@@ -9389,7 +9300,7 @@ fn telegram_recovery_unauthorized_non_screen_stale_and_removed_denied() {
 
     // Callback on a non-`/runtimes` message (a normal bot message without runtimes_list flag) is ignored.
     tg.srv()
-        .ok(&["bot", "tg", "send", "--bot", "cos", "plain chat message"]);
+        .ok(&["tg", "send", "--bot", "cos", "plain chat message"]);
     wait_for("plain message recorded", 20, || {
         tg.messages().iter().any(|m| m.2 == "plain chat message")
     });
@@ -9980,7 +9891,6 @@ fn tg_file_access_owner_own_bot_cross_bot_and_wrong_chat() {
     let out_dir = rig.dir.path().join("own-bot-out");
     let cli_out = std::process::Command::new(common::BIN)
         .args([
-            "bot",
             "tg",
             "file",
             "--bot",

@@ -680,7 +680,7 @@ fn the_protocol_is_synthesized_per_context() {
     // No Telegram on the bot: no Telegram at all.
     let s = system(&facts(false).in_context(Some("axe_chat:7"), None));
     assert!(s.contains(CHAT) && !s.contains(TO_TG) && !s.contains(TG));
-    assert!(!s.contains("axe bot tg") && !s.contains("axe tg"), "{s}");
+    assert!(!s.contains("axe tg"), "{s}");
     // A Telegram context: Telegram's block, a pointer to axe_chat.
     let s = system(&facts(true).in_context(Some("telegram:42"), None));
     assert!(
@@ -688,8 +688,8 @@ fn the_protocol_is_synthesized_per_context() {
         "{s}"
     );
     assert!(
-        s.contains("Reply with `axe bot tg send 'text'` (`--reply-to <id>` when answering a")
-            && !s.contains("axe bot tg send --reply-to")
+        s.contains("Reply with `axe tg send 'text'` (`--reply-to <id>` when answering a")
+            && !s.contains("axe tg send --reply-to")
             && !s.contains("use them with `--reply-to`"),
         "{s}"
     );
@@ -755,24 +755,13 @@ fn add_bot_with(srv: &Server, dir: &Path, name: &str, extra: &[&str]) -> Value {
 }
 
 /// Chat is always on (store doc harvis/docs/decisions/axe-chat-model.md
-/// §4.2, step 5): a config still setting the removed `[experimental]
-/// axe_chat` key loads with a warning (either value), every chat route is
-/// served, a new bot gets no chat, setup keeps the Telegram step, the node
-/// is told `axe_chat` is on, and `axe tg` and its `axe bot tg` alias both
-/// work.
+/// §4.2, step 5): every chat route is served, a new bot gets no chat, setup
+/// keeps the Telegram step, the node is told `axe_chat` is on, and Telegram has one spelling,
+/// `axe tg`.
 #[test]
-fn chat_is_always_on_and_the_old_flag_only_warns() {
-    for v in ["false", "true"] {
-        let cfg = axe::config::Config::parse(&format!("[experimental]\naxe_chat = {v}\n")).unwrap();
-        assert_eq!(cfg.deprecated.len(), 1, "{:?}", cfg.deprecated);
-        assert!(
-            cfg.deprecated[0].starts_with("[experimental] axe_chat is ignored"),
-            "{:?}",
-            cfg.deprecated
-        );
-    }
+fn chat_is_always_on() {
     let dir = tempfile::tempdir().unwrap();
-    let srv = start(dir.path(), "[experimental]\naxe_chat = false\n");
+    let srv = start(dir.path(), "");
     assert_eq!(status(&srv, "GET", "/api/chats"), 200);
     assert_eq!(srv.ok(&["chat", "list"]).trim(), "");
     let b = add_bot(&srv, dir.path(), "b");
@@ -795,20 +784,12 @@ fn chat_is_always_on_and_the_old_flag_only_warns() {
         channel["detail"], "connect Telegram to a bot (optional)",
         "{channel}"
     );
-    // Both Telegram spellings parse and reach the same route.
-    for cmd in [&["tg"][..], &["bot", "tg"][..]] {
-        let mut args = cmd.to_vec();
-        args.extend(["--bot", "b", "log"]);
-        let o = srv.run(&args);
-        let err = String::from_utf8_lossy(&o.stderr);
-        assert!(!err.contains("unrecognized subcommand"), "{args:?}: {err}");
-    }
+    // Telegram has one spelling, `axe tg`.
     let help = srv.ok(&["tg", "--help"]);
     assert!(help.contains("send-file") && help.contains("pin"), "{help}");
-    let help = srv.ok(&["bot", "tg", "--help"]);
-    assert!(help.contains("send-file"), "{help}");
-    let help = srv.ok(&["bot", "--help"]);
-    assert!(!help.contains("\n  tg "), "the alias is hidden: {help}");
+    let o = srv.run(&["bot", "tg", "--bot", "b", "log"]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("unrecognized subcommand 'tg'"), "{err}");
     // Nodes one release older still read the flag on register.
     let reg: Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))

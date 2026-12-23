@@ -18,12 +18,10 @@ cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
 resume_cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
 session = "preset"
 [agents.other]
-harness = "codex"
+harness = "claude-code"
 cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
 resume_cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
 session = "preset"
-[defaults]
-agents = ["other"]
 "#,
             root = dir.display().to_string(),
             logs = dir.join("logs").display().to_string()
@@ -43,7 +41,7 @@ fn cli_pin_overrides_the_rule_and_resume_keeps_stored_agent() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "project",
         "--title",
         "pin",
@@ -84,7 +82,7 @@ fn cli_pin_overrides_the_rule_and_resume_keeps_stored_agent() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "project",
         "--title",
         "normal",
@@ -106,7 +104,7 @@ fn unknown_pin_is_rejected_and_removed_agent_escalates_without_fallback() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "project",
         "--title",
         "bad",
@@ -121,7 +119,7 @@ fn unknown_pin_is_rejected_and_removed_agent_escalates_without_fallback() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "project",
         "--title",
         "removed",
@@ -148,7 +146,7 @@ fn routine_pin_is_validated_saved_and_copied_for_scheduled_and_manual_tasks() {
     let cfg = config(d.path());
     let s = Server::start_with(d.path(), &cfg, Some(TOKEN), &[], &[]);
     let file = d.path().join("routine.json");
-    let mut t = json!({"name":"pin", "project":"project", "title":"pin", "detail":"test", "cron":"0 0 1 1 *", "agent":"absent"});
+    let mut t = json!({"name":"pin", "labels":["project"], "title":"pin", "detail":"test", "cron":"0 0 1 1 *", "agent":"absent"});
     std::fs::write(&file, t.to_string()).unwrap();
     assert!(!s
         .run(&[
@@ -206,7 +204,7 @@ fn agent_added_to_the_config_after_server_start_is_accepted_without_restart() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "project",
             "--title",
             "t",

@@ -664,7 +664,7 @@ export class ClientBridge {
   }
 
   removeSubscription(body: Record<string, unknown>) {
-    return this.request<{ removed: boolean }>("POST", "/api/subscriptions/remove", body);
+    return this.request<{ removed: boolean }>("DELETE", "/api/subscriptions", body);
   }
 
   async listSinks(): Promise<Result<NotificationSink[]>> {

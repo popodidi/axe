@@ -130,7 +130,7 @@ enum Cmd {
     /// Talk on Telegram through the server (bots never hold the token)
     ///
     /// Inside a bot run --bot defaults to $AXE_BOT and the chat to the run's
-    /// Telegram chat ($AXE_BOT_CONTEXT). `axe bot tg` is a deprecated alias
+    /// Telegram chat ($AXE_BOT_CONTEXT)
     Tg {
         /// Bot name (default $AXE_BOT)
         #[arg(long, env = "AXE_BOT", global = true)]
@@ -192,7 +192,7 @@ enum Cmd {
     ///
     /// Interventions per verified shipped task, escalations by class, throughput, reopens, effort and backlog aging
     Stats {
-        #[arg(long, alias = "project")]
+        #[arg(long)]
         label: String,
         /// RFC3339 or an age such as 14d, 12h
         #[arg(long, default_value = "14d")]
@@ -215,10 +215,6 @@ enum Cmd {
         /// `[server] no_auth`); warns loudly on a non-loopback address
         #[arg(long)]
         no_auth: bool,
-        /// Ignored: axe_chat is always on. Accepted for one release, then
-        /// removed (store doc harvis/docs/decisions/axe-chat-model.md §4.2)
-        #[arg(long, env = "AXE_EXPERIMENTAL_CHAT", hide = true)]
-        experimental_chat: bool,
     },
     /// Run the server and a node together: one command for one machine
     ///
@@ -235,22 +231,14 @@ enum Cmd {
         /// token file when there is none)
         #[arg(long)]
         auth: bool,
-        /// Ignored: axe_chat is always on. Accepted for one release, then
-        /// removed (store doc harvis/docs/decisions/axe-chat-model.md §4.2)
-        #[arg(long, env = "AXE_EXPERIMENTAL_CHAT", hide = true)]
-        experimental_chat: bool,
-        /// Ignored: voice correction was removed. Accepted for one release,
-        /// then refused
-        #[arg(long, env = "AXE_EXPERIMENTAL_VOICE_FIX", hide = true)]
-        experimental_voice_fix: bool,
     },
     /// Run this machine's axe node: claim work, supervise agents and services
     ///
     /// The node (formerly the dispatcher) is the server's worker on one
-    /// machine. `axe dispatch` is a working alias. With a verb, manage the
+    /// machine. With a verb, manage the
     /// enrolled nodes instead (the owner's): `axe node add|list|show|drain|
     /// undrain|rotate-key|reconcile|rm`
-    #[command(visible_alias = "dispatch", args_conflicts_with_subcommands = true)]
+    #[command(args_conflicts_with_subcommands = true)]
     Node {
         #[command(subcommand)]
         command: Option<NodeCmd>,
@@ -260,10 +248,6 @@ enum Cmd {
         /// audit note and exit without claiming work
         #[arg(long)]
         reconcile_note: Option<String>,
-        /// Ignored: voice correction was removed. Accepted for one release,
-        /// then refused
-        #[arg(long, env = "AXE_EXPERIMENTAL_VOICE_FIX", hide = true)]
-        experimental_voice_fix: bool,
         /// Print the run hand-off level this build reads and exit: a node
         /// self-upgrading to it hands its live task runs over only when set
         #[arg(long, hide = true)]
@@ -596,8 +580,7 @@ pub(crate) enum TaskCmd {
         no_repos: bool,
         /// What the task is about (repeat or comma-separate): docs attached
         /// to `label:<l>`, selection rules and subscriptions match them
-        /// (`--project`: an old name, kept as an alias)
-        #[arg(long, value_delimiter = ',', alias = "project")]
+        #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
         /// The node it runs on (one of its owner's allowed nodes; `axe bot
         /// show`). Omitted: the first allowed node that is live and has room
@@ -612,7 +595,7 @@ pub(crate) enum TaskCmd {
         state: Option<String>,
         /// Tasks with this label; repeat or comma-separate for tasks with
         /// every one
-        #[arg(long, value_delimiter = ',', alias = "project")]
+        #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
         #[arg(long)]
         owner: Option<String>,
@@ -1565,10 +1548,7 @@ fn run_doc(c: &Client, command: &DocCmd) -> Result<()> {
             let v: Value = c.send(
                 op::RM.method(),
                 &op::RM.url(&[path]),
-                serde_json::to_value(op::Rm {
-                    path: None,
-                    detach: *detach,
-                })?,
+                serde_json::to_value(op::Rm { detach: *detach })?,
             )?;
             if *json {
                 return print_json(&v);
@@ -1742,6 +1722,11 @@ const HOLD_CONFIRM: std::time::Duration = std::time::Duration::from_secs(20);
 const LOG_LINE_MAX: usize = 300;
 
 /// Reads a `--*-file` argument; `-` reads stdin.
+/// A JSON file for `axe bot add` or `axe goal add`.
+fn json_file<T: serde::de::DeserializeOwned>(file: &PathBuf) -> Result<T> {
+    serde_json::from_str(&read_file(file)?).with_context(|| format!("parse {}", file.display()))
+}
+
 fn read_file(p: &PathBuf) -> Result<String> {
     if p.as_os_str() == "-" {
         let mut s = String::new();
@@ -5720,9 +5705,6 @@ enum BotCmd {
         /// (e.g. 150k; `default` for 120k)
         #[arg(long)]
         shrink_at: Option<String>,
-        /// Put the notes in a fresh session's first prompt
-        #[arg(long, value_parser = PossibleValuesParser::new(["on", "off"]))]
-        inline_notes: Option<String>,
         /// With --notes-file: the notes revision you read (`axe bot show`);
         /// refused if another run wrote the notes since
         #[arg(long, requires = "notes_file")]
@@ -5904,13 +5886,12 @@ enum BotCmd {
         #[arg(env = "AXE_BOT")]
         name: String,
         /// Label to follow: tasks, routines and services carrying it
-        /// (default: the bot's first label; `--project`: its old name)
-        #[arg(long, alias = "project", conflicts_with_all = ["all", "service", "all_services", "routine", "all_routines"])]
+        /// (default: the bot's first label)
+        #[arg(long, conflicts_with_all = ["all", "service", "all_services", "routine", "all_routines"])]
         label: Option<String>,
         /// Follow everything: every task, and every routine and service for
-        /// the routine and service events in --wake (`--all-projects`: its
-        /// old name)
-        #[arg(long, alias = "all-projects", conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
+        /// the routine and service events in --wake
+        #[arg(long, conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
         all: bool,
         /// A service's events instead: its NAME (BOT/NAME also names a bot's own).
         /// Events: started, stopped, failed, crash_loop, run_finished
@@ -5953,13 +5934,11 @@ enum BotCmd {
     Unsubscribe {
         #[arg(env = "AXE_BOT")]
         name: String,
-        /// Label to stop following (default: the bot's first label;
-        /// `--project`: its old name)
-        #[arg(long, alias = "project", conflicts_with_all = ["all", "service", "all_services", "routine", "all_routines"])]
+        /// Label to stop following (default: the bot's first label)
+        #[arg(long, conflicts_with_all = ["all", "service", "all_services", "routine", "all_routines"])]
         label: Option<String>,
-        /// Remove the subscription to everything (--all; `--all-projects`:
-        /// its old name)
-        #[arg(long, alias = "all-projects", conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
+        /// Remove the subscription to everything (--all)
+        #[arg(long, conflicts_with_all = ["service", "all_services", "routine", "all_routines"])]
         all: bool,
         /// Remove a service subscription: NAME (or BOT/NAME)
         #[arg(long, conflicts_with_all = ["all_services", "routine", "all_routines"])]
@@ -6044,15 +6023,6 @@ enum BotCmd {
     Access {
         #[command(subcommand)]
         command: AccessCmd,
-    },
-    /// Deprecated alias of `axe tg` (kept for one release)
-    #[command(hide = true)]
-    Tg {
-        /// Bot name (default $AXE_BOT)
-        #[arg(long, env = "AXE_BOT", global = true)]
-        bot: Option<String>,
-        #[command(subcommand)]
-        command: TgCmd,
     },
     /// Connect a bot to a chat channel and manage it (stored on the server,
     /// no config edit or restart)
@@ -6558,8 +6528,8 @@ enum AskCmd {
         #[arg(long)]
         until: Option<String>,
         /// Only asks about this label: a task carrying it, a card from a bot
-        /// carrying it (`--project`: its old name)
-        #[arg(long, alias = "project")]
+        /// carrying it
+        #[arg(long)]
         label: Option<String>,
         #[arg(long)]
         bot: Option<String>,
@@ -6617,8 +6587,8 @@ enum AskCmd {
         /// RFC3339 or an age; default now
         #[arg(long)]
         until: Option<String>,
-        /// Only asks about this label (`--project`: its old name)
-        #[arg(long, alias = "project")]
+        /// Only asks about this label
+        #[arg(long)]
         label: Option<String>,
         /// Only the overall series and this breakdown
         #[arg(long, value_parser = PossibleValuesParser::new(["kind", "bot"]))]
@@ -7072,7 +7042,7 @@ fn run_goal(c: &Client, command: &GoalCmd) -> Result<()> {
             owner_ref,
             label,
         } => {
-            let mut goal: crate::goal::NewGoal = folded_file(file)?;
+            let mut goal: crate::goal::NewGoal = json_file(file)?;
             goal.labels.extend(label.iter().cloned());
             if let Some(o) = owner {
                 goal.owner = Some(o.clone());
@@ -8383,15 +8353,6 @@ fn run_schedule(c: &Client, bot: &str, command: &ScheduleCmd) -> Result<()> {
     Ok(())
 }
 
-/// A JSON file written for `axe bot add` or `axe goal add`: a `project` key
-/// (files written before v35) joins its labels ([`crate::db::fold_project`]).
-fn folded_file<T: serde::de::DeserializeOwned>(file: &PathBuf) -> Result<T> {
-    let mut v: Value = serde_json::from_str(&read_file(file)?)
-        .with_context(|| format!("parse {}", file.display()))?;
-    crate::db::fold_project(&mut v);
-    serde_json::from_value(v).with_context(|| format!("parse {}", file.display()))
-}
-
 fn format_bot(b: &crate::bot::Bot) -> String {
     let state = if b.attention {
         format!(
@@ -8614,7 +8575,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
         } => {
             let mut b: crate::bot::NewBot = match (name, file) {
                 (Some(n), _) => serde_json::from_value(json!({ "name": n }))?,
-                (None, Some(f)) => folded_file(f)?,
+                (None, Some(f)) => json_file(f)?,
                 (None, None) => anyhow::bail!("give a NAME or --file"),
             };
             b.labels.extend(label.iter().cloned());
@@ -8725,9 +8686,8 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 .filter(|e| crate::schedule::CHANGE_KINDS.contains(&e.kind.as_str()))
                 .collect();
             let changes = &changes[changes.len().saturating_sub(10)..];
-            // A server from before services has no such route: none.
             let services: Vec<crate::service::Service> = c
-                .get(&format!("/api/bots/{name}/services"), &[])
+                .get("/api/services", &[("owner", &format!("bot:{}", b.name))])
                 .unwrap_or_default();
             if *json {
                 let mut v = serde_json::to_value(&b)?;
@@ -8785,7 +8745,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             retro_size,
             owner_ref,
             shrink_at,
-            inline_notes,
             notes_rev,
             max_concurrent_runs,
             home_context,
@@ -8808,10 +8767,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 json!({"on": retro.as_deref().map(|r| r == "on"), "every": retro_every,
                     "at": retro_at, "size": retro_size})
             });
-            let rotation_edit = (shrink_at.is_some() || inline_notes.is_some()).then(|| {
-                json!({"shrink_at": shrink_at,
-                    "inline_notes": inline_notes.as_deref().map(|r| r == "on")})
-            });
+            let rotation_edit = shrink_at.as_ref().map(|t| json!({"shrink_at": t}));
             let notes = read(notes_file)?;
             let op = &axe_service::ops::bot::SET;
             let mut body = json!({"identity":read(identity_file)?,"conduct":read(conduct_file)?,
@@ -9185,13 +9141,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             }
         }
         BotCmd::Access { command } => run_access(c, command.clone())?,
-        BotCmd::Tg { bot, command } => {
-            let bot = bot
-                .as_deref()
-                .filter(|b| !b.is_empty())
-                .context("give --bot NAME or set $AXE_BOT")?;
-            run_tg(c, bot, command)?;
-        }
         BotCmd::Channel {
             command: ChannelCmd::Telegram { command },
         } => run_telegram_channel(c, command)?,
@@ -9838,20 +9787,12 @@ fn mono_no_auth(loopback: bool, no_auth: bool, auth: bool, cfg_no_auth: bool) ->
 /// `axe mono`: the server on a thread and the node on this one. Ctrl-C
 /// stops the node first and the server after it, so the node's last calls
 /// still reach it; the server stopping on its own stops the node.
-fn run_mono(
-    listen: &str,
-    no_auth: bool,
-    auth: bool,
-    experimental_chat: bool,
-    experimental_voice_fix: bool,
-) -> Result<()> {
+fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
     use std::net::ToSocketAddrs;
     use std::sync::atomic::Ordering;
     let config_path = config::default_path()?;
     let mut cfg = Config::load(&config_path)?;
     axe_core::log::init(&cfg.log, "mono")?;
-    chat_flag_ignored(experimental_chat, "axe mono");
-    voice_fix_flag_ignored(experimental_voice_fix, "axe mono");
     if !config_path.exists() {
         println!(
             "axe mono: no config at {}; using the built-in defaults (`axe init` writes a starter)",
@@ -10233,9 +10174,8 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 | RoutineCmd::Set {
                     file, uses, owner, ..
                 } => {
-                    let mut template = crate::routine::parse_template(serde_json::from_slice(
-                        &std::fs::read(file)?,
-                    )?)?;
+                    let mut template: crate::routine::Template =
+                        serde_json::from_slice(&std::fs::read(file)?)?;
                     if let Some(u) = use_arg(uses, false)? {
                         template.uses = Some(u);
                     }
@@ -10280,16 +10220,11 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             };
             println!("{}", serde_json::to_string_pretty(&value)?);
         }
-        Cmd::Server {
-            listen,
-            no_auth,
-            experimental_chat,
-        } => {
+        Cmd::Server { listen, no_auth } => {
             let config_path = config::default_path()?;
             let cfg = Config::load(&config_path)?;
             axe_core::log::init(&cfg.log, "server")?;
             config::deprecated::warn(&cfg, "axe server");
-            chat_flag_ignored(*experimental_chat, "axe server");
             if std::env::var_os("AXE_TOKEN_FILE").is_some_and(|p| !p.is_empty())
                 && !*no_auth
                 && !cfg.server.no_auth
@@ -10320,15 +10255,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             listen,
             no_auth,
             auth,
-            experimental_chat,
-            experimental_voice_fix,
-        } => run_mono(
-            listen,
-            *no_auth,
-            *auth,
-            *experimental_chat,
-            *experimental_voice_fix,
-        )?,
+        } => run_mono(listen, *no_auth, *auth)?,
         Cmd::Housekeeping { dry_run: _ } => {
             let cfg = Config::load(&config::default_path()?)?;
             let client = crate::client::Client::from_env("housekeeper".into());
@@ -10345,7 +10272,6 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             command: None,
             once,
             reconcile_note,
-            experimental_voice_fix,
             ..
         } => {
             // Read before any thread starts: it clears the variable.
@@ -10370,7 +10296,6 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 loaded,
             )?;
             axe_core::log::init(&cfg.log, "node")?;
-            voice_fix_flag_ignored(*experimental_voice_fix, "axe node");
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -11246,28 +11171,6 @@ fn msg_id(s: &str) -> Result<i64> {
         .with_context(|| format!("invalid message id {s:?}"))
 }
 
-/// Warns that `--experimental-chat` / `AXE_EXPERIMENTAL_CHAT` (set) no
-/// longer does anything: axe_chat is always on.
-fn chat_flag_ignored(set: bool, who: &str) {
-    if set {
-        axe_core::warn!(
-            "{who}: --experimental-chat (AXE_EXPERIMENTAL_CHAT) is ignored and will be refused \
-             in the next release: axe_chat is always on; remove it"
-        );
-    }
-}
-
-/// Warns that `--experimental-voice-fix` / `AXE_EXPERIMENTAL_VOICE_FIX`
-/// (set) no longer does anything: voice correction was removed.
-fn voice_fix_flag_ignored(set: bool, who: &str) {
-    if set {
-        axe_core::warn!(
-            "{who}: --experimental-voice-fix (AXE_EXPERIMENTAL_VOICE_FIX) is ignored and will be \
-             refused in the next release: voice correction was removed; remove it"
-        );
-    }
-}
-
 fn chat_line(c: &Value) -> String {
     let members: Vec<&str> = c["members"]
         .as_array()
@@ -11842,16 +11745,11 @@ mod tests {
     }
 
     #[test]
-    fn node_runs_as_node_and_as_the_dispatch_alias() {
-        for name in ["node", "dispatch"] {
-            let cli = Cli::from_arg_matches(
-                &command()
-                    .try_get_matches_from(["axe", name, "--once"])
-                    .unwrap(),
-            )
-            .unwrap();
-            assert!(matches!(cli.cmd, Cmd::Node { once: true, .. }), "{name}");
-        }
+    fn node_has_no_dispatch_alias() {
+        let parse = |name| command().try_get_matches_from(["axe", name, "--once"]);
+        assert!(parse("node").is_ok());
+        let err = parse("dispatch").unwrap_err().to_string();
+        assert!(err.contains("unrecognized subcommand 'dispatch'"), "{err}");
     }
 
     #[test]

@@ -102,9 +102,8 @@ CREATE INDEX IF NOT EXISTS bot_messages_bot ON bot_messages(bot_id, id);
 
 pub const IDENTITY_CAP: usize = 16 * 1024;
 pub const CONDUCT_CAP: usize = 16 * 1024;
-/// Notes are working memory a fresh session reads first (inline in its
-/// prompt by default, [`Rotation::inline_notes`]): open threads and
-/// judgment. Done history goes to the archive ([`notes_archive_path`]).
+/// Notes are working memory, inline in a fresh session's first prompt: open
+/// threads and judgment. Done history goes to the archive ([`notes_archive_path`]).
 pub const NOTES_CAP: usize = 12 * 1024;
 /// A message wake is due after this long (milliseconds) without a newer
 /// message in its chat...
@@ -125,32 +124,15 @@ pub const SHRINK_WARN_TOKENS: i64 = SHRINK_CONTEXT_TOKENS / 4 * 3;
 pub const SHRINK_RANGE: (i64, i64) = (20_000, 1_000_000);
 
 /// A bot's session rotation settings: the latest `rotation` event's `to`
-/// (no event: [`Default`]: the default threshold, notes inline). Kept as
-/// events so the setting needs no column.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// (no event: [`Default`]: the default threshold). Kept as events so the
+/// setting needs no column.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Rotation {
     /// Context tokens at which a cleanly exited run retires its session;
     /// `None`: [`SHRINK_CONTEXT_TOKENS`].
     #[serde(default)]
     pub shrink_at: Option<i64>,
-    /// A fresh session's first prompt carries the bot's notes, so it need
-    /// not read them first. On by default.
-    #[serde(default = "yes")]
-    pub inline_notes: bool,
-}
-
-fn yes() -> bool {
-    true
-}
-
-impl Default for Rotation {
-    fn default() -> Self {
-        Rotation {
-            shrink_at: None,
-            inline_notes: true,
-        }
-    }
 }
 
 /// The store doc a bot's done notes are moved to (`axe bot notes
@@ -179,18 +161,17 @@ impl Rotation {
         }
     }
 
-    /// `shrink at 120k (warn 90k), inline notes on` for `axe bot show`.
+    /// `shrink at 120k (warn 90k)` for `axe bot show`.
     pub fn line(&self) -> String {
         format!(
-            "shrink at {}k{} (warn {}k), inline notes {}",
+            "shrink at {}k{} (warn {}k)",
             self.shrink_at() / 1000,
             if self.shrink_at.is_none() {
                 " default"
             } else {
                 ""
             },
-            self.warn_at() / 1000,
-            if self.inline_notes { "on" } else { "off" }
+            self.warn_at() / 1000
         )
     }
 }
@@ -1179,8 +1160,6 @@ pub struct RotationEdit {
     /// A threshold (`120k`), or `default` for [`SHRINK_CONTEXT_TOKENS`].
     #[serde(default)]
     pub shrink_at: Option<String>,
-    #[serde(default)]
-    pub inline_notes: Option<bool>,
 }
 
 /// A change to a bot's retro settings (`ask::RetroConfig`); `None` keeps
@@ -1359,7 +1338,6 @@ pub fn edit(
         };
         let new = Rotation {
             shrink_at: shrink_at.filter(|t| *t != SHRINK_CONTEXT_TOKENS),
-            inline_notes: r.inline_notes.unwrap_or(old.inline_notes),
         };
         if new != old {
             event(
@@ -2833,7 +2811,7 @@ pub struct Claimed {
     pub open_cards: Vec<OpenCard>,
     /// The bot has an active Telegram channel. Servers that predate it send
     /// none: assume it has (the full prompt, as before).
-    #[serde(default = "yes")]
+    #[serde(default = "crate::service::yes")]
     pub telegram: bool,
     /// The run's context (`telegram:<chat_id>`, `background`;
     /// `$AXE_BOT_CONTEXT`). `None` from servers before contexts.
@@ -2887,7 +2865,7 @@ fn has_telegram(conn: &Connection, bot_id: i64) -> Result<bool> {
 /// owner-message wakes so the bot can close the ones the owner answered.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpenCard {
-    /// Local message id (`axe bot tg set <id>`).
+    /// Local message id (`axe tg set <id>`).
     pub id: i64,
     /// First line, shortened.
     pub text: String,
@@ -2912,7 +2890,7 @@ fn open_cards_text(cards: &[OpenCard]) -> String {
     }
     s.push_str(
         "\nYour open cards (close each one an owner message answered or superseded: \
-         `axe bot tg set <id> --clear-buttons \"Decided: X\"`):",
+         `axe tg set <id> --clear-buttons \"Decided: X\"`):",
     );
     for c in cards {
         let day = c.at.get(..10).unwrap_or("");
@@ -4062,7 +4040,7 @@ pub fn wake_line(w: &Wake) -> String {
                 };
                 let get = match m.chat {
                     Some(c) => format!("axe chat file {c} {target}"),
-                    None => format!("axe bot tg file {target}"),
+                    None => format!("axe tg file {target}"),
                 };
                 format!(
                     "{} {}{size} → {get}",
@@ -4208,21 +4186,17 @@ pub fn render_prompt(c: &Claimed, resumed: bool) -> String {
     let tg = if in_chat.is_some() {
         ", `axe chat log --limit 20` and "
     } else if c.telegram {
-        ", `axe bot tg log --limit 20` and "
+        ", `axe tg log --limit 20` and "
     } else {
         " and "
     };
-    if !resumed && rotation.inline_notes {
+    if !resumed {
         let notes = c.bot.notes.trim();
         s.push_str(&format!(
             "\nFresh session. Your notes (`axe bot show --notes`, revision {}) as of this run:\n<notes>\n{}\n</notes>\n\
              Read `axe bot log --limit 50`{tg}`axe goal list --bot $AXE_BOT` first.",
             c.bot.notes_rev,
             if notes.is_empty() { "(empty)" } else { notes }
-        ));
-    } else if !resumed {
-        s.push_str(&format!(
-            "\nFresh session: read `axe bot show --notes`, `axe bot log --limit 50`{tg}`axe goal list --bot $AXE_BOT` first."
         ));
     } else if let Some(t) = c.context_tokens.filter(|t| *t >= rotation.warn_at()) {
         s.push_str(&format!(
@@ -4306,7 +4280,7 @@ impl ServerInfo {
             (Some(url), true) => format!("Portal links: on ({url})"),
             (None, true) => "Portal links: on".into(),
             _ if telegram => {
-                "Portal links: off (no domain); send files with `axe bot tg send-file PATH`".into()
+                "Portal links: off (no domain); send files with `axe tg send-file PATH`".into()
             }
             _ => "Portal links: off (no domain)".into(),
         }
@@ -4793,7 +4767,7 @@ pub fn hook_text(hook: &str, inbox: &Inbox) -> Option<String> {
     if text.is_empty() || !HOOKS.contains(&hook) {
         return None;
     }
-    const MORE: &str = "\n… truncated; run `axe bot tg log` for the full messages.";
+    const MORE: &str = "\n… truncated; run `axe tg log` for the full messages.";
     if text.chars().count() > HOOK_CONTEXT_CAP {
         let keep = HOOK_CONTEXT_CAP - MORE.chars().count();
         let end = text.char_indices().nth(keep).map_or(text.len(), |(i, _)| i);

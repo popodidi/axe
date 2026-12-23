@@ -6,8 +6,7 @@ description: "Connect a bot to Telegram with a BotFather token and a one-tap pai
 Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
 
 A bot talks on Telegram with `axe tg` (`send`, `send-file`, `set`,
-`react`, `pin`, `file`, `log`, ...; `axe bot tg` is a deprecated alias kept
-for one release) through a **channel**: its BotFather token and the
+`react`, `pin`, `file`, `log`, ...) through a **channel**: its BotFather token and the
 chats it may use, stored by the server in its database
 (`channels.rs`). Channels are managed with `axe bot channel telegram`, the
 web portal (a bot's Settings tab, [Bots and Telegram from the
@@ -74,7 +73,7 @@ and reconnecting. Disconnecting keeps the message history and the bot's
 conversation (its context is per chat, not per channel). A reply to a
 message axe never stored is still delivered with the text Telegram quotes
 (`flags.reply_quote`): the wake shows `(replying to: "...")` and
-`axe bot tg log` shows `re "..."`.
+`axe tg log` shows `re "..."`.
 
 ## Scripted installs
 

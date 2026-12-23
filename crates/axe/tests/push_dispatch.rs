@@ -25,7 +25,7 @@ fn config(dir: &Path) -> std::path::PathBuf {
     )
     .unwrap();
     let extra = format!(
-        "[agents.fixture]\nharness = \"codex\"\nsession = \"preset\"\n\
+        "[agents.fixture]\nharness = \"claude-code\"\nsession = \"preset\"\n\
          cmd = [\"sh\", {w:?}, \"--session-id\", \"{{session_id}}\", \"{{prompt}}\"]\n\
          resume_cmd = [\"sh\", {w:?}, \"--resume\", \"{{session_id}}\", \"{{prompt}}\"]\n",
         w = worker.to_str().unwrap()
@@ -47,7 +47,7 @@ fn config(dir: &Path) -> std::path::PathBuf {
         &cfg,
         format!(
             "workspace_root = {ws:?}\nlog_dir = {logs:?}\npoll_seconds = 1\n\
-             [pool]\ntotal = 2\n[defaults]\nagents = [\"fixture\"]\n\
+             [pool]\ntotal = 2\n\
              [agents.botrun]\ncmd = [\"sh\", {bot:?}, \"{{prompt}}\"]\nbot_args = [\"--bot\"]\n{extra}",
             ws = ws.to_str().unwrap(),
             logs = dir.join("logs").to_str().unwrap(),
@@ -269,7 +269,7 @@ fn add_task(srv: &Server) {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "pushed",
@@ -280,7 +280,7 @@ fn add_bot(srv: &Server, dir: &Path) {
     let spec = dir.join("bot.json");
     std::fs::write(
         &spec,
-        json!({"name":"b1","project":"p","agent":"botrun","identity":"I",
+        json!({"name":"b1","labels":["p"],"agent":"botrun","identity":"I",
             "conduct":"C","notes":"","heartbeat":null,"nudge_after":null})
         .to_string(),
     )

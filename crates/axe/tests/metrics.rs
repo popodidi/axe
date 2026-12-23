@@ -83,10 +83,9 @@ fn aggregate_snapshot_is_read_only_bounded_and_survives_reset() {
 fn real_http_metrics_auth_errors_cache_and_restart() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");
-    // `projects` is the deprecated name of `labels`.
     std::fs::write(
         &config,
-        "[metrics]\nowners = [\"bot:ops\"]\nprojects = [\"orchid\"]\n",
+        "[metrics]\nowners = [\"bot:ops\"]\nlabels = [\"orchid\"]\n",
     )
     .unwrap();
     let start = || Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
@@ -110,7 +109,7 @@ fn real_http_metrics_auth_errors_cache_and_restart() {
     srv.ok(&[
         "task",
         "add",
-        "--project",
+        "--label",
         "orchid",
         "--title",
         "private-title",
@@ -289,7 +288,7 @@ fn api_collections_and_node_calls_have_their_own_labels() {
     );
     assert_eq!(r(&["api", "bots", "b", "tg", "send"]), "/api/bots/:name/tg");
     assert_eq!(
-        r(&["api", "bots", "b", "services", "s", "logs"]),
+        r(&["api", "bots", "b", "services"]),
         "/api/bots/:name/services"
     );
     assert_eq!(

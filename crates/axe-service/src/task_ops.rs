@@ -389,9 +389,7 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
     if let Some(s) = state {
         db::validate_state(s)?;
     }
-    let mut labels = db::label_filter(q("label"))?;
-    // `project` is the deprecated name of `label`.
-    labels.extend(db::label_filter(q("project"))?);
+    let labels = db::label_filter(q("label"))?;
     // `node`: an id or `node:<id>`, matched against the pinned, else
     // requested, node.
     let node = q("node")
@@ -470,10 +468,7 @@ fn routine_of(c: &Call) -> Result<Reply, ServiceError> {
 }
 
 fn add(c: &Call) -> Result<Reply, ServiceError> {
-    // A client before v35 may send `project`: it joins the labels.
-    let mut v = c.req.body.clone();
-    db::fold_project(&mut v);
-    let b: Add = serde_json::from_value(v)
+    let b: Add = serde_json::from_value(c.req.body.clone())
         .map_err(|e| ServiceError::bad_request(format!("invalid JSON body: {e}")))?;
     let actor = c.actor()?;
     if let Some(agent) = &b.agent {

@@ -756,7 +756,6 @@ fn reads_answer_the_same_over_http_and_dispatch() {
         "/api/routines".into(),
         "/api/routines/1".into(),
         "/api/routines/1/tasks".into(),
-        "/api/routines/1/history".into(),
         "/api/routines/1/events".into(),
         "/api/tasks?state=nope".into(),
         "/api/tasks/x".into(),
@@ -765,10 +764,8 @@ fn reads_answer_the_same_over_http_and_dispatch() {
         let (over_http, direct) = owner_read_pair(&srv, &host, &owner, &target);
         assert_eq!(over_http, direct, "GET {target}");
     }
-    // The canonical routine.tasks and its legacy alias are one answer, and
-    // `axe routine tasks` prints it.
+    // `axe routine tasks` prints the same answer.
     let tasks = srv.get("/api/routines/1/tasks");
-    assert_eq!(tasks, srv.get("/api/routines/1/history"));
     assert_eq!(tasks.as_array().unwrap().len(), 1);
     let printed: Value = serde_json::from_str(&srv.ok(&["routine", "tasks", "1"])).unwrap();
     assert_eq!(printed, tasks);
@@ -882,11 +879,6 @@ fn another_bots_work_is_refused_the_same_way() {
             json!({"title": "t", "owner": common::OWNER}),
         ),
         ("DELETE", "/api/goals/theirs".into(), json!({"why": "no"})),
-        (
-            "POST",
-            "/api/goals/theirs/drop".into(),
-            json!({"why": "no"}),
-        ),
     ] {
         let over_http = http(&srv, &key, method, &target, body.clone());
         let direct = dispatch(&host, &other, method, &target, body);
@@ -913,11 +905,10 @@ fn doc_blob_service_and_tunnel_parity() {
     let host = Db::open_with(&srv, Some("axe.example"));
     let owner = owner();
 
-    // Doc write, read, comment, canonical DELETE and legacy POST /rm.
+    // Doc write, read, comment and DELETE.
     let f = dir.path().join("note.md");
     std::fs::write(&f, "# Hello\n\nworld\n").unwrap();
     srv.ok(&["doc", "set", "notes/a.md", f.to_str().unwrap(), "-m", "v1"]);
-    srv.ok(&["doc", "set", "notes/b.md", f.to_str().unwrap(), "-m", "v1"]);
     srv.ok(&["doc", "attach", "notes/a.md", "global"]);
 
     // Blob add (binary HTTP) + metadata list & link parity.
@@ -960,10 +951,6 @@ fn doc_blob_service_and_tunnel_parity() {
         "/api/blobs".into(),
         "/api/services".into(),
         "/api/services/demo".into(),
-        format!(
-            "/api/bots/{}/services/demo",
-            common::OWNER.strip_prefix("bot:").unwrap()
-        ),
         "/api/tunnels".into(),
         format!("/api/tunnels/{tid}"),
     ] {
@@ -971,7 +958,7 @@ fn doc_blob_service_and_tunnel_parity() {
         assert_eq!(over_http, direct, "GET {target}");
     }
 
-    // Canonical DELETE /api/docs/{path} (percent-encoded nested path) vs legacy POST /api/docs/rm.
+    // DELETE /api/docs/{path} (percent-encoded nested path).
     let (s_del, v_del) = http(
         &srv,
         common::TOKEN,
@@ -979,17 +966,8 @@ fn doc_blob_service_and_tunnel_parity() {
         "/api/docs/notes%2Fa.md",
         json!({"detach": true}),
     );
-    let (s_leg, v_leg) = http(
-        &srv,
-        common::TOKEN,
-        "POST",
-        "/api/docs/rm",
-        json!({"path": "notes/b.md"}),
-    );
     assert_eq!(s_del, 200, "{v_del}");
-    assert_eq!(s_leg, 200, "{v_leg}");
     assert_eq!(v_del["path"], "notes/a.md");
-    assert_eq!(v_leg["path"], "notes/b.md");
 
     // Blob link parity (status 201 and path/url shape).
     let (s1, v1) = http(
@@ -1072,8 +1050,7 @@ fn s4_bot_chat_ask_form_iam_admission_parity() {
         assert_eq!(over_http, direct, "GET {target}");
     }
 
-    // Unified bot.set (`PATCH /api/bots/{name}`) with notes + notes_rev conflict
-    // and legacy `PUT /api/bots/{name}/notes` alias parity.
+    // Unified bot.set (`PATCH /api/bots/{name}`) with notes + notes_rev conflict.
     let (s1, v1) = http(
         &srv,
         common::TOKEN,
@@ -1102,17 +1079,6 @@ fn s4_bot_chat_ask_form_iam_admission_parity() {
     );
     assert_eq!(over_http.0, 409);
     assert_eq!(over_http, direct);
-    // Legacy PUT /notes alias writes the same way.
-    let (s2, v2) = http(
-        &srv,
-        common::TOKEN,
-        "PUT",
-        &format!("/api/bots/{bot_name}/notes"),
-        json!({"notes": "v2 notes", "notes_rev": rev1, "why": "legacy alias"}),
-    );
-    assert_eq!(s2, 200, "{v2}");
-    assert_eq!(v2["notes"], "v2 notes");
-    assert_eq!(v2["notes_rev"].as_i64().unwrap(), rev1 + 1);
     // CLI `axe bot set --notes-file` uses unified bot.set.
     let nf = dir.path().join("notes.md");
     std::fs::write(&nf, "v3 cli notes").unwrap();
@@ -1130,17 +1096,15 @@ fn s4_bot_chat_ask_form_iam_admission_parity() {
         "v3 cli notes"
     );
 
-    // Canonical DELETE vs legacy POST aliases for schedule, subscription, board item.
-    for sched in ["s-canon", "s-legacy"] {
-        let (sc, _) = http(
-            &srv,
-            common::TOKEN,
-            "POST",
-            &format!("/api/bots/{bot_name}/schedules"),
-            json!({"name": sched, "cron": "0 9 * * *", "objective": "ping", "why": "test"}),
-        );
-        assert_eq!(sc, 201);
-    }
+    // DELETE a schedule and a board item.
+    let (sc, _) = http(
+        &srv,
+        common::TOKEN,
+        "POST",
+        &format!("/api/bots/{bot_name}/schedules"),
+        json!({"name": "s-canon", "cron": "0 9 * * *", "objective": "ping", "why": "test"}),
+    );
+    assert_eq!(sc, 201);
     let del_sched = http(
         &srv,
         common::TOKEN,
@@ -1148,17 +1112,8 @@ fn s4_bot_chat_ask_form_iam_admission_parity() {
         &format!("/api/bots/{bot_name}/schedules/s-canon"),
         json!({"why": "rm"}),
     );
-    let leg_sched = http(
-        &srv,
-        common::TOKEN,
-        "POST",
-        &format!("/api/bots/{bot_name}/schedules/s-legacy/remove"),
-        json!({"why": "rm"}),
-    );
     assert_eq!(del_sched.0, 200);
-    assert_eq!(leg_sched.0, 200);
     assert_eq!(del_sched.1["action"], "remove");
-    assert_eq!(leg_sched.1["action"], "remove");
 
     let (bi1_s, bi1) = http(
         &srv,
@@ -1167,16 +1122,8 @@ fn s4_bot_chat_ask_form_iam_admission_parity() {
         &format!("/api/bots/{bot_name}/board/items"),
         json!({"text": "item 1"}),
     );
-    let (bi2_s, bi2) = http(
-        &srv,
-        common::TOKEN,
-        "POST",
-        &format!("/api/bots/{bot_name}/board/items"),
-        json!({"text": "item 2"}),
-    );
-    assert_eq!((bi1_s, bi2_s), (201, 201));
+    assert_eq!(bi1_s, 201);
     let id1 = bi1["id"].as_i64().unwrap();
-    let id2 = bi2["id"].as_i64().unwrap();
     let drop_canon = http(
         &srv,
         common::TOKEN,
@@ -1184,16 +1131,8 @@ fn s4_bot_chat_ask_form_iam_admission_parity() {
         &format!("/api/bots/{bot_name}/board/items/{id1}"),
         json!({"why": "done"}),
     );
-    let drop_leg = http(
-        &srv,
-        common::TOKEN,
-        "POST",
-        &format!("/api/bots/{bot_name}/board/items/{id2}/drop"),
-        json!({"why": "done"}),
-    );
-    assert_eq!((drop_canon.0, drop_leg.0), (200, 200));
+    assert_eq!(drop_canon.0, 200);
     assert_eq!(drop_canon.1["state"], "dropped");
-    assert_eq!(drop_leg.1["state"], "dropped");
 
     // Chat create, send, log, members parity.
     let (cs, chat) = http(

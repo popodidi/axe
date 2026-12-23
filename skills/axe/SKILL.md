@@ -95,7 +95,7 @@ axe task wait 42 --for 15m --note "run 123 still queued; recheck, green -> merge
 Grammar: `axe <noun> <verb>`. Every noun takes the same verbs where they
 apply: `add`, `list`, `show`, `set` (change, or write a named doc, repo or
 service), `rm`, `log`; any other verb is the noun's own action (`task done`,
-`task wait`, `goal activate`, `bot tg send`). Task verbs need `axe task`.
+`task wait`, `goal activate`, `tg send`). Task verbs need `axe task`.
 `axe <noun> --help` lists the verbs, `axe <noun> <verb> --help` the flags; a
 usage error lists what the command takes.
 
@@ -139,8 +139,8 @@ a task it may change (the owned-work gate), with `--approval-ref` naming the
 owner's press or message; the ref is recorded, not verified.
 
 Bots are a separate primitive with their own commands under `axe bot`
-(and `axe bot tg` for the Telegram gateway); see `axe bot --help` and
-`axe bot tg --help`. A bot follows a task with `axe bot watch <task>`, or all
+(and `axe tg` for the Telegram gateway); see `axe bot --help` and
+`axe tg --help`. A bot follows a task with `axe bot watch <task>`, or all
 tasks it owns with `axe bot subscribe --owned-wake done,escalated`; `axe bot
 subscribe --label L` follows the tasks, routines and services carrying label
 `L` (`--all` everything). Service and

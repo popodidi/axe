@@ -1779,40 +1779,6 @@ impl Registry {
         })
     }
 
-    /// The harness of the runtime agent `name` resolves to (as a task pin
-    /// does: a runtime name, else a runtime of that template), when every
-    /// runtime of that harness runs the same agent template (its logins are
-    /// interchangeable), for the one-time rule import
-    /// ([`Config::rules_to_import_with`]). An agent template no runtime
-    /// runs yet stands for its own harness: rules pick harnesses, and a
-    /// runtime added later serves them.
-    pub fn sole_harness(&self, name: &str) -> std::result::Result<String, String> {
-        let Some(rt) = self.resolve(name).or_else(|| self.of_agent(name).next()) else {
-            return match self.programs.get(name) {
-                Some((Some(h), _)) => Ok(h.clone()),
-                Some((None, _)) => Err(format!("agent {name:?} has no harness")),
-                None => Err(format!("no runtime for agent {name:?}")),
-            };
-        };
-        if rt.harness.is_empty() {
-            return Err(format!("runtime {:?} has no harness", rt.name));
-        }
-        let other: Vec<String> = self
-            .of(&rt.harness)
-            .filter(|r| r.agent != rt.agent)
-            .map(|r| format!("{:?}", r.name))
-            .collect();
-        if !other.is_empty() {
-            return Err(format!(
-                "runtimes {:?}, {} share harness {} with other agent templates",
-                rt.name,
-                other.join(", "),
-                rt.harness
-            ));
-        }
-        Ok(rt.harness.clone())
-    }
-
     /// Runtimes that run agent template `agent`, by name.
     pub fn of_agent<'a>(&'a self, agent: &'a str) -> impl Iterator<Item = &'a Runtime> + 'a {
         self.runtimes.iter().filter(move |r| r.agent == agent)

@@ -26,13 +26,12 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
     let f = file.to_str().unwrap();
     let write = |s: &str| std::fs::write(&file, s).unwrap();
 
-    // Bots: a file's legacy `project` is its first label, `--label` adds
-    // after the file's.
-    write(r#"{"name":"alpha","project":"p","labels":["x"]}"#);
+    // Bots: `--label` adds after the file's.
+    write(r#"{"name":"alpha","labels":["p","x"]}"#);
     srv.ok(&["bot", "add", "--file", f, "--label", "y"]);
-    write(r#"{"name":"beta","project":"p"}"#);
+    write(r#"{"name":"beta","labels":["p"]}"#);
     srv.ok(&["bot", "add", "--file", f, "--label", "x"]);
-    write(r#"{"name":"gamma","project":"q"}"#);
+    write(r#"{"name":"gamma","labels":["q"]}"#);
     srv.ok(&["bot", "add", "--file", f]);
     srv.ok(&["bot", "set", "alpha", "--repo", "axe", "--why", "code"]);
     let bots = |args: &[&str]| {
@@ -82,7 +81,7 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
     assert!(!out.status.success(), "{out:?}");
 
     // Goals.
-    write(r#"{"name":"g1","project":"p","labels":["x"]}"#);
+    write(r#"{"name":"g1","labels":["p","x"]}"#);
     srv.ok(&[
         "goal",
         "add",
@@ -93,7 +92,7 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
         "--label",
         "y",
     ]);
-    write(r#"{"name":"g2","project":"p","bots":["gamma"]}"#);
+    write(r#"{"name":"g2","labels":["p"],"bots":["gamma"]}"#);
     srv.ok(&["goal", "add", "--owner", common::OWNER, "--file", f]);
     let goals = |args: &[&str]| {
         let mut a = vec!["goal", "list", "--json"];
@@ -114,9 +113,9 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
         .ok(&["goal", "list"])
         .contains("g2  proposed  labels=p,y"));
 
-    // Tasks: repeated --label is AND; `--project` is an alias of `--label`.
+    // Tasks: repeated --label is AND.
     let add = |title: &str, extra: &[&str]| {
-        let mut a = vec!["task", "add", "--project", "p", "--title", title];
+        let mut a = vec!["task", "add", "--label", "p", "--title", title];
         if !extra.contains(&"--owner") {
             a.extend(["--owner", common::OWNER]);
         }
@@ -160,20 +159,19 @@ fn every_list_filters_by_labels_with_and_owner_and_repo() {
         Vec::<String>::new()
     );
 
-    // Routines: the template's owner, labels (a legacy `project` is the
-    // first) and repos.
+    // Routines: the template's owner, labels and repos.
     let routine = |name: &str, extra: &str| {
         write(&format!(
-            r#"{{"name":"{name}","project":"p","cron":"0 0 1 1 *","title":"t","detail":"d"{extra}}}"#
+            r#"{{"name":"{name}","cron":"0 0 1 1 *","title":"t","detail":"d"{extra}}}"#
         ));
         srv.ok(&["routine", "add", "--file", f]);
     };
     routine(
         "r1",
-        r#","owner":"bot:alpha","labels":["a","b"],"repos":["axe"]"#,
+        r#","owner":"bot:alpha","labels":["p","a","b"],"repos":["axe"]"#,
     );
-    routine("r2", r#","owner":"bot:fixture","labels":["a"]"#);
-    routine("r3", r#","owner":"bot:alpha""#);
+    routine("r2", r#","owner":"bot:fixture","labels":["p","a"]"#);
+    routine("r3", r#","owner":"bot:alpha","labels":["p"]"#);
     let routines = |args: &[&str]| {
         let mut a = vec!["routine", "list", "--json"];
         a.extend_from_slice(args);
@@ -285,9 +283,9 @@ fn label_rename_moves_the_label_in_bot_goal_and_service_labels() {
     let srv = common::Server::start(dir.path());
     let file = dir.path().join("in.json");
     let f = file.to_str().unwrap();
-    std::fs::write(&file, r#"{"name":"alpha","project":"p","labels":["x"]}"#).unwrap();
+    std::fs::write(&file, r#"{"name":"alpha","labels":["p","x"]}"#).unwrap();
     srv.ok(&["bot", "add", "--file", f]);
-    std::fs::write(&file, r#"{"name":"g","project":"p"}"#).unwrap();
+    std::fs::write(&file, r#"{"name":"g","labels":["p"]}"#).unwrap();
     srv.ok(&["goal", "add", "--owner", common::OWNER, "--file", f]);
     srv.ok(&[
         "service",
@@ -307,7 +305,7 @@ fn label_rename_moves_the_label_in_bot_goal_and_service_labels() {
     );
     assert_eq!(srv.get("/api/goals/g")["labels"], serde_json::json!(["n"]));
     assert_eq!(
-        srv.get("/api/bots/alpha/services/s")["labels"],
+        srv.get("/api/services/s")["labels"],
         serde_json::json!(["n"])
     );
 }

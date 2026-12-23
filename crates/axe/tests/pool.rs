@@ -37,8 +37,6 @@ fn env(total: usize, agents: &str, rules: &str) -> (Env, Config) {
 workspace_root = "{ws}"
 log_dir = "{logs}"
 poll_seconds = 1
-[defaults]
-agents = ["run"]
 [pool]
 total = {total}
 {agents}
@@ -88,7 +86,7 @@ fn admissions(conn: &rusqlite::Connection) -> Vec<i64> {
 fn dispatcher_admits_oldest_ready_tasks_up_to_pool_total() {
     let (env, cfg) = env(
         3,
-        "[agents.run]\nharness = \"codex\"\ncmd = [\"sh\", \"-c\", \"sleep 1\"]",
+        "[agents.claude]\nharness = \"claude-code\"\ncmd = [\"sh\", \"-c\", \"sleep 1\"]",
         "",
     );
     let mut conn = db::open(&env.db).unwrap();
@@ -148,9 +146,6 @@ harness = "claude-code"
 cmd = ["sh", "-c", "while [ ! -e ../../go ]; do sleep 0.1; done"]
 "#,
         r#"
-[[rule]]
-match = { project = "quick" }
-agents = ["claude"]
 "#,
     );
     let mut conn = db::open(&env.db).unwrap();
@@ -165,6 +160,15 @@ agents = ["claude"]
     let config = env.dir.path().join("config.toml");
     std::fs::write(&config, toml::to_string(&cfg).unwrap()).unwrap();
     let srv = Server::start_with(env.dir.path(), &config, Some(TOKEN), &[], &[]);
+    srv.ok(&["rule", "add", "--default", "--use", "codex"]);
+    srv.ok(&[
+        "rule",
+        "add",
+        "--match",
+        "label=quick",
+        "--use",
+        "claude-code",
+    ]);
     let mut worker = srv.dispatcher(&[], &[]);
     let wait_for = |what: &str, f: &dyn Fn() -> bool| {
         let deadline = Instant::now() + Duration::from_secs(20);

@@ -194,9 +194,7 @@ pub fn query_params_of(op: &Op) -> &'static [&'static str] {
         "rc.set" | "rc.do" => &["timeout_ms", "reason"],
         // GET operations with well-known query parameters.
         "meta.ops" => &["outlet"],
-        "task.list" => &[
-            "state", "owner", "label", "project", "goal", "routine", "all", "limit",
-        ],
+        "task.list" => &["state", "owner", "label", "goal", "routine", "all", "limit"],
         "task.log" => &["limit", "before"],
         "rule.list" => &["owner", "label", "repo", "goal", "bot", "workload"],
         "rule.log" => &["limit", "before"],

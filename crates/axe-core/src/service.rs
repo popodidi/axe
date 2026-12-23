@@ -241,7 +241,7 @@ fn utc() -> String {
 fn timeout_default() -> u64 {
     TIMEOUT_DEFAULT
 }
-fn yes() -> bool {
+pub(crate) fn yes() -> bool {
     true
 }
 
@@ -815,7 +815,7 @@ pub struct Declare {
     /// declared too. Not set: a declared service keeps its owner.
     pub owner: Option<String>,
     /// The caller's own bot when the server knows it from the credential
-    /// (a bot's route or token); else the actor's ([`db::caller_bot`]). A
+    /// (a bot's token); else the actor's ([`db::caller_bot`]). A
     /// new service's owner when `owner` is not set; a declared service of
     /// another owner is refused (a bot does not change another's service by
     /// accident).

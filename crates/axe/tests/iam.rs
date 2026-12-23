@@ -98,10 +98,8 @@ fn a_task_run_token_is_its_own_and_dies_with_the_run() {
             r#"workspace_root={ws:?}
 log_dir={logs:?}
 poll_seconds=1
-[defaults]
-agents=["fixture"]
 [agents.fixture]
-harness = "codex"
+harness = "claude-code"
 cmd=["sh",{script:?}]
 "#,
             ws = dir.path().join("ws").to_str().unwrap(),

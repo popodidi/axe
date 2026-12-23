@@ -31,7 +31,7 @@ test("a routine pane slides like the task pane", async ({ page }) => {
   await mockDesk(page);
   const routine = { id: 9, name: "Acceptance routine", labels: [], cron: "0 9 * * 1-5", timezone: "UTC", title: "Record acceptance", detail: "", enabled: true, archived: false, next_at: 1793696400, latest_task: null };
   await page.route("http://axe.test/api/routines**", (route) =>
-    route.fulfill({ json: route.request().url().includes("history") ? [] : [routine] }),
+    route.fulfill({ json: route.request().url().includes("/tasks") ? [] : [routine] }),
   );
   await page.goto("/routines" + server);
   await expectSlide(

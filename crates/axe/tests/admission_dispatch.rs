@@ -16,8 +16,8 @@ use common::gate::{defaults, Rig, GIB};
 use common::{Server, TOKEN};
 
 /// Runs (in `ws/.runs/<run>`) until `ws/go` exists, so tests control when sessions end.
-const WAIT_AGENT: &str = r#"[agents.run]
-harness = "codex"
+const WAIT_AGENT: &str = r#"[agents.claude]
+harness = "claude-code"
 cmd = ["sh", "-c", "while [ ! -e ../../go ]; do sleep 0.1; done"]"#;
 
 struct Env {
@@ -46,7 +46,6 @@ workspace_root = "{ws}"
 log_dir = "{logs}"
 poll_seconds = 1
 [defaults]
-agents = ["run"]
 max_runs = 2
 [pool]
 total = {total}
@@ -165,10 +164,9 @@ fn connect_draining(
     let store = Store::open_with(&cfg, client, Arc::clone(&stop), None).unwrap();
     store.start_control(&cfg).unwrap();
     let draining = Arc::clone(&store.draining);
-    let mut d = Dispatcher::new(cfg, store)
+    let d = Dispatcher::new(cfg, store)
         .with_gate(gate)
         .with_hold_path(hold_file(env));
-    d.init_rules().unwrap();
     (srv, stop, draining, d)
 }
 
@@ -348,7 +346,7 @@ fn pressure_between_slots_stops_further_claims_and_running_sessions_continue() {
 fn live_dispatcher_samples_on_interval_quietly_and_admits_promptly_on_recovery() {
     let (env, cfg) = env(
         3,
-        "[agents.run]\nharness = \"codex\"\ncmd = [\"sh\", \"-c\", \"sleep 30\"]",
+        "[agents.claude]\nharness = \"claude-code\"\ncmd = [\"sh\", \"-c\", \"sleep 30\"]",
     );
     let cfg = Config {
         poll_seconds: 3600, // only a reopened gate can trigger the pass below
@@ -425,10 +423,8 @@ workspace_root = "{ws}"
 log_dir = "{logs}"
 poll_seconds = 1
 [agents.done]
-harness = "codex"
+harness = "claude-code"
 cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done --note admitted"]
-[defaults]
-agents = ["done"]
 [resources]
 sample_seconds = 1
 cpu_window_seconds = 1
@@ -473,7 +469,7 @@ fn server_reports_live_readings_and_show_explains_resource_wait() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "a",
             "--title",
             "waits",
@@ -521,7 +517,7 @@ fn server_reports_live_readings_and_show_explains_resource_wait() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "a",
             "--title",
             "dep",
@@ -552,7 +548,7 @@ fn admission_is_unknown_until_a_dispatcher_reports_and_ungated_without_resources
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "a",
             "--title",
             "t",
@@ -643,8 +639,8 @@ fn once_pass_waits_for_a_full_window_then_obeys_the_gate() {
 fn resume_env() -> (Env, Config, i64) {
     let (env, cfg) = env(
         1,
-        r#"[agents.run]
-harness = "codex"
+        r#"[agents.claude]
+harness = "claude-code"
 cmd = ["sh", "-c", "while [ ! -e ../../go ]; do sleep 0.1; done"]
 resume_cmd = ["sh", "-c", "while [ ! -e ../../fail ]; do sleep 0.1; done; exit 9"]
 session = "preset"
@@ -656,7 +652,7 @@ session = "preset"
         &conn,
         id,
         &db::Session {
-            agent: "run".into(),
+            agent: "claude".into(),
             session_id: "saved-session".into(),
             resume_count: 0,
         },
@@ -734,7 +730,7 @@ fn failed_resume_under_pressure_defers_its_fresh_fallback_until_recovery() {
         .collect();
     assert_eq!(starts.len(), 2);
     assert_eq!(starts[1]["mode"], "fresh");
-    assert_eq!(starts[1]["rule"], "rule:1 (default)");
+    assert_eq!(starts[1]["rule"], "no rule");
     assert!(starts[1].get("slot").is_none());
     let t = task(&env, id);
     assert_eq!(
@@ -850,8 +846,8 @@ fn deferred_fallback_slot_is_held_and_released_on_resolution_or_shutdown() {
 }
 
 /// A task agent and a bot agent that both run until `ws/go` exists.
-const BOT_AGENTS: &str = r#"[agents.run]
-harness = "codex"
+const BOT_AGENTS: &str = r#"[agents.claude]
+harness = "claude-code"
 cmd = ["sh", "-c", "while [ ! -e ../../go ]; do sleep 0.1; done"]
 [agents.botrun]
 cmd = ["sh", "-c", "while [ ! -e ../../go ]; do sleep 0.1; done"]
@@ -1188,7 +1184,7 @@ fn admission_hold_and_release_cli_round_trip() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "a",
             "--title",
             "held",

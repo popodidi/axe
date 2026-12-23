@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 fn bot_with_retro(on: bool) -> Bot {
     let mut b: Bot = serde_json::from_value(json!({
-        "id":1,"name":"p","project":"proj","agent":"claude",
+        "id":1,"name":"p","agent":"claude",
         "identity":"I.\n","conduct":"C.\n",
         "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
@@ -64,8 +64,7 @@ fn profiles() -> Vec<Profile> {
             server: server(None, false),
             telegram: true,
             retro_on: true,
-            portal_line:
-                "Portal links: off (no domain); send files with `axe bot tg send-file PATH`",
+            portal_line: "Portal links: off (no domain); send files with `axe tg send-file PATH`",
         },
         Profile {
             name: "(c) axe mono, paired",
@@ -131,7 +130,7 @@ fn each_profile_mentions_exactly_the_features_it_has() {
                 system.contains("axe tunnel"),
                 p.server.tunnels,
             ),
-            ("axe bot tg", system.contains("axe bot tg"), p.telegram),
+            ("axe tg", system.contains("axe tg"), p.telegram),
             ("/runtimes", system.contains("/runtimes"), p.telegram),
             ("Retro feedback", system.contains("Retro feedback"), retro),
         ];
@@ -274,7 +273,7 @@ fn a_claim_without_telegram_from_an_older_server_assumes_telegram() {
     axe::channels::set_state(&conn, ch, axe::channels::ACTIVE, None).unwrap();
     let c = claim(&mut conn, now + 200);
     assert!(c.telegram);
-    assert!(bot::render_prompt(&c, false).contains("`axe bot tg log --limit 20`"));
+    assert!(bot::render_prompt(&c, false).contains("`axe tg log --limit 20`"));
 
     // The claim as an older server sent it: no `telegram`.
     let mut v = serde_json::to_value(&c).unwrap();

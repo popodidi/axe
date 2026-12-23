@@ -39,8 +39,7 @@ Template fields are in `axe routine add --help`.
 Over HTTP each command is one operation (`routine.<verb>`, listed in the
 [API reference](../reference/api.md#service-operations)): `axe routine rm`
 is `DELETE /api/routines/{id}` and `axe routine tasks` is `GET
-/api/routines/{id}/tasks`; the older `POST /api/routines/{id}/archive` and
-`GET /api/routines/{id}/history` still work.
+/api/routines/{id}/tasks`.
 
 ## Example
 

@@ -63,8 +63,8 @@ async function mock(page: Page, path: string, content: string, latestAuthor = "b
       comments.push(c);
       return json(c, 201);
     }
-    const rm = p.match(/^\/api\/docs\/comments\/(\d+)\/rm$/);
-    if (rm && req.method() === "POST") {
+    const rm = p.match(/^\/api\/docs\/comments\/(\d+)$/);
+    if (rm && req.method() === "DELETE") {
       const i = comments.findIndex((x) => x.id === Number(rm[1]));
       const reply = body().reply as number | undefined;
       const c = comments[i];

@@ -453,7 +453,7 @@ fn cli_shows_spend_and_reports_the_gate() {
     let goal_file = dir.path().join("goal.json");
     std::fs::write(
         &goal_file,
-        r#"{"name":"g","project":"p","budget_cost_week":1}"#,
+        r#"{"name":"g","labels":["p"],"budget_cost_week":1}"#,
     )
     .unwrap();
     srv.ok(&[
@@ -470,7 +470,7 @@ fn cli_shows_spend_and_reports_the_gate() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "t",
@@ -500,7 +500,7 @@ fn cli_shows_spend_and_reports_the_gate() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "t2",
@@ -524,7 +524,7 @@ fn cli_shows_spend_and_reports_the_gate() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "t2",
@@ -550,7 +550,7 @@ fn stats_origin_splits_routine_tasks_from_normal_tasks() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "n",
@@ -560,7 +560,7 @@ fn stats_origin_splits_routine_tasks_from_normal_tasks() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "r",
@@ -582,7 +582,7 @@ fn stats_origin_splits_routine_tasks_from_normal_tasks() {
     }
     let _ = normal;
     let stats = |extra: &[&str]| -> Value {
-        let mut args = vec!["stats", "--project", "p"];
+        let mut args = vec!["stats", "--label", "p"];
         args.extend_from_slice(extra);
         serde_json::from_str(&srv.ok(&args)).unwrap()
     };
@@ -598,7 +598,7 @@ fn stats_origin_splits_routine_tasks_from_normal_tasks() {
     assert_eq!(task["overall"]["backlog"]["runnable"], 1);
     let routine = stats(&["--origin", "routine"]);
     assert_eq!(routine["overall"]["tasks"], 1);
-    let out = srv.run(&["stats", "--project", "p", "--origin", "bogus"]);
+    let out = srv.run(&["stats", "--label", "p", "--origin", "bogus"]);
     assert!(!out.status.success());
     let r = srv.request("/api/stats/flow?label=p&origin=bogus").call();
     assert!(matches!(r, Err(ureq::Error::Status(400, _))), "{r:?}");

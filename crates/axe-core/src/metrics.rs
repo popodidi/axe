@@ -290,7 +290,7 @@ pub fn route(path: &[String]) -> &'static str {
         | "classify" | "done" | "escalate" | "wait"] => "/api/tasks/:id/action",
         ["api", "routines"] => "/api/routines",
         ["api", "routines", _] => "/api/routines/:id",
-        ["api", "routines", _, "history" | "tasks" | "events" | "pause" | "resume" | "archive" | "trigger"] => {
+        ["api", "routines", _, "tasks" | "events" | "pause" | "resume" | "trigger"] => {
             "/api/routines/:id/action"
         }
         ["api", "bots"] => "/api/bots",
@@ -301,15 +301,16 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "bots", _, "wakes", _, "voice"] => "/api/bots/:name/voice",
         ["api", "bots", _, "notes" | "schedules" | "subscriptions", ..] => "/api/bots/:name/action",
         ["api", "bots", _, "board", ..] => "/api/bots/:name/board",
-        ["api", "bots", _, "services", ..] => "/api/bots/:name/services",
+        ["api", "bots", _, "services"] => "/api/bots/:name/services",
         // `telegram`: the channels route's old name.
         ["api", "bots", _, "channels" | "telegram", ..] => "/api/bots/:name/channels",
         ["api", "bots", _, "tg", ..] => "/api/bots/:name/tg",
         ["api", "bot-wakes", _] => "/api/bot-wakes/:id",
         ["api", "goals"] => "/api/goals",
         ["api", "goals", _] => "/api/goals/:name",
-        ["api", "goals", _, "events" | "activate" | "pause" | "resume" | "done" | "drop" | "join" | "leave"
-        | "rename"] => "/api/goals/:name/action",
+        ["api", "goals", _, "events" | "activate" | "pause" | "resume" | "done" | "join" | "leave" | "rename"] => {
+            "/api/goals/:name/action"
+        }
         ["api", "bot-runs"] => "/api/bot-runs",
         ["api", "bot-runs", _] => "/api/bot-runs/:id",
         ["api", "bot-runs", _, "log"] => "/api/bot-runs/:id/log",
@@ -349,7 +350,7 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "blobs", _, "link"] => "/api/blobs/:sha/link",
         ["api", "docs"] => "/api/docs",
         ["api", "store", "stats"] => "/api/store/stats",
-        ["api", "docs", "file" | "log" | "diff" | "attachments" | "attach" | "detach" | "rm"] => {
+        ["api", "docs", "file" | "log" | "diff" | "attachments" | "attach" | "detach"] => {
             "/api/docs/action"
         }
         ["api", "docs", "comments", ..] => "/api/docs/comments",

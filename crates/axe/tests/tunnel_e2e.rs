@@ -91,7 +91,7 @@ impl Rig {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "p",
             "--title",
             "owns tunnels",

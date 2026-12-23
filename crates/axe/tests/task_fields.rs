@@ -56,14 +56,13 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         "{text}"
     );
 
-    // A task without repos: a run workspace with no repos. `--project` is
-    // an alias of `--label`.
+    // A task without repos: a run workspace with no repos.
     let b = srv.ok(&[
         "task",
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "b",
@@ -124,13 +123,13 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
         (Some("one,two"), Some(""))
     );
 
-    // The API takes the same fields; a legacy `project` is the first label.
+    // The API takes the same fields.
     for b in ["bot:bob", "bot:carol"] {
         common::seed_owner_bot(&srv.db, b);
     }
     let v: Value = ureq::post(&format!("{}/api/tasks", srv.url))
         .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"project":"q","title":"c","owner":"bot:bob","repos":[],"labels":["p"]}))
+        .send_json(json!({"title":"c","owner":"bot:bob","repos":[],"labels":["q","p"]}))
         .unwrap()
         .into_json()
         .unwrap();
@@ -166,9 +165,9 @@ fn owner_repos_and_labels_round_trip_through_cli_and_api() {
 
     // Bad names are refused and nothing is written.
     for args in [
-        ["add", "--project", "p", "--title", "d", "--label", "a b"],
-        ["add", "--project", "p", "--title", "d", "--repo", "../x"],
-        ["add", "--project", "p", "--title", "d", "--owner", "none"],
+        ["add", "--label", "p", "--title", "d", "--label", "a b"],
+        ["add", "--label", "p", "--title", "d", "--repo", "../x"],
+        ["add", "--label", "p", "--title", "d", "--owner", "none"],
     ] {
         assert!(!srv.run(&args).status.success(), "{args:?}");
     }
@@ -254,10 +253,8 @@ impl Fixture {
 workspace_root = "{ws}"
 log_dir = "{logs}"
 poll_seconds = 1
-[defaults]
-agents = ["rec"]
 [agents.rec]
-harness = "codex"
+harness = "claude-code"
 cmd = ["sh", "{script}"]
 session = "none"
 [worktrees]
@@ -318,7 +315,7 @@ path = "{two}"
 #[test]
 fn two_repo_task_gets_both_worktrees_on_its_branch() {
     let f = Fixture::new(&["proj", "one", "two"]);
-    let (srv, ids) = f.run(&[&["--project", "proj", "--repo", "one,two", "--owner", "bot:b"]]);
+    let (srv, ids) = f.run(&[&["--label", "proj", "--repo", "one,two", "--owner", "bot:b"]]);
     let id = &ids[0];
     assert_eq!(
         show(&srv, id)["state"],
@@ -455,14 +452,7 @@ fn run_workspace_indexes_attached_docs_by_precedence() {
             );
         },
         &[&[
-            "--project",
-            "proj",
-            "--repo",
-            "one",
-            "--owner",
-            "bot:b",
-            "--label",
-            "z",
+            "--label", "proj", "--repo", "one", "--owner", "bot:b", "--label", "z",
         ]],
     );
     let id = &ids[0];
@@ -553,7 +543,7 @@ fn run_workspace_indexes_attached_docs_by_precedence() {
 #[test]
 fn zero_repo_task_gets_a_bare_run_dir() {
     let f = Fixture::new(&["proj"]);
-    let (srv, ids) = f.run(&[&["--project", "proj", "--no-repos"]]);
+    let (srv, ids) = f.run(&[&["--label", "proj", "--no-repos"]]);
     let id = &ids[0];
     assert_eq!(
         show(&srv, id)["state"],
@@ -577,9 +567,9 @@ fn task_without_repos_runs_in_a_run_workspace_with_or_without_a_project_clone() 
     // runs in its own run workspace; one without --repo gets no repos.
     let f = Fixture::new(&["proj", "one"]);
     let (srv, ids) = f.run(&[
-        &["--project", "proj"],
-        &["--project", "bare", "--repo", "one"],
-        &["--project", "bare"],
+        &["--label", "proj"],
+        &["--label", "bare", "--repo", "one"],
+        &["--label", "bare"],
     ]);
     for id in &ids {
         assert_eq!(
@@ -604,7 +594,7 @@ fn task_without_repos_runs_in_a_run_workspace_with_or_without_a_project_clone() 
 #[test]
 fn missing_repo_escalates_the_claimed_task() {
     let f = Fixture::new(&["proj"]);
-    let (srv, ids) = f.run(&[&["--project", "proj", "--repo", "ghost"]]);
+    let (srv, ids) = f.run(&[&["--label", "proj", "--repo", "ghost"]]);
     let t = show(&srv, &ids[0]);
     assert_eq!(t["state"], "escalated", "{t}");
     let log = srv.ok(&["task", "log", &ids[0], "--full"]);
@@ -623,7 +613,7 @@ fn missing_clone_registered_on_the_server_is_cloned_by_the_dispatcher() {
         |srv| {
             srv.ok(&["repo", "set", "six", origin.to_str().unwrap()]);
         },
-        &[&["--project", "proj", "--repo", "six"]],
+        &[&["--label", "proj", "--repo", "six"]],
     );
     assert_eq!(show(&srv, &ids[0])["state"], "done");
     let canonical = f.base().join("ws/six");
@@ -647,7 +637,7 @@ fn local_url_wins_over_the_server_registry() {
         |srv| {
             srv.ok(&["repo", "set", "seven", nowhere.to_str().unwrap()]);
         },
-        &[&["--project", "proj", "--repo", "seven"]],
+        &[&["--label", "proj", "--repo", "seven"]],
     );
     assert_eq!(show(&srv, &ids[0])["state"], "done");
     assert_eq!(
@@ -697,7 +687,7 @@ fn missing_clone_with_url_is_cloned_then_worktree_built() {
     f.append_config(&format!("[repos.three]\nurl = \"{}\"\n", origin.display()));
     let canonical = f.base().join("ws/three");
     assert!(!canonical.exists());
-    let (srv, ids) = f.run(&[&["--project", "proj", "--repo", "three"]]);
+    let (srv, ids) = f.run(&[&["--label", "proj", "--repo", "three"]]);
     assert_eq!(show(&srv, &ids[0])["state"], "done");
     // A canonical clone with its default branch, like a hand-made one.
     assert_eq!(
@@ -736,7 +726,7 @@ fn existing_clone_with_url_is_left_untouched() {
     let marker = canonical.join("local-only.txt");
     std::fs::write(&marker, "keep\n").unwrap();
     let head = git(&canonical, &["rev-parse", "HEAD"]);
-    let (srv, ids) = f.run(&[&["--project", "proj", "--repo", "one"]]);
+    let (srv, ids) = f.run(&[&["--label", "proj", "--repo", "one"]]);
     assert_eq!(show(&srv, &ids[0])["state"], "done");
     assert_eq!(git(&canonical, &["rev-parse", "HEAD"]), head);
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "keep\n");
@@ -751,7 +741,7 @@ fn failed_clone_escalates_and_leaves_no_partial_clone() {
         "[repos.four]\nurl = \"{}\"\n",
         f.base().join("nowhere.git").display()
     ));
-    let (srv, ids) = f.run(&[&["--project", "proj", "--repo", "four"]]);
+    let (srv, ids) = f.run(&[&["--label", "proj", "--repo", "four"]]);
     assert_eq!(show(&srv, &ids[0])["state"], "escalated");
     let log = srv.ok(&["task", "log", &ids[0], "--full"]);
     assert!(log.contains("clone repo four from"), "{log}");
@@ -859,7 +849,7 @@ fn dispatcher_run_folder_is_pinned() {
                 &["repo:two"],
             );
         },
-        &[&["--project", "proj", "--repo", "one,two", "--owner", "bot:b"]],
+        &[&["--label", "proj", "--repo", "one,two", "--owner", "bot:b"]],
     );
     let id = &ids[0];
     assert_eq!(
@@ -869,13 +859,31 @@ fn dispatcher_run_folder_is_pinned() {
         srv.ok(&["task", "log", id])
     );
     let got = tree(&f.run_dir(id));
-    let want = PINNED_RUN_FOLDER.replace("{id}", id);
+    let want = PINNED_RUN_FOLDER
+        .replace("{id}", id)
+        .replace("{axe}", env!("CARGO_BIN_EXE_axe"));
     assert_eq!(got, want, "\n--- got ---\n{got}\n--- want ---\n{want}");
 }
 
 const PINNED_RUN_FOLDER: &str = r#".agents/
 .agents/skills -> ../skills
 .claude/
+.claude/settings.json:
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "'{axe}' task inbox --hook post-tool",
+            "type": "command"
+          }
+        ],
+        "matcher": "*"
+      }
+    ]
+  }
+}
 .claude/skills -> ../skills
 .tmp/
 AGENTS.md:

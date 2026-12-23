@@ -297,17 +297,17 @@ synthesized per run after this file (`bot::messaging_section`). -->
 
 <!-- if tg_here -->
 ## Talking to the owner (Telegram)
-- Reply with `axe bot tg send 'text'` (`--reply-to <id>` when answering a
-  specific earlier message); files with `axe bot tg send-file PATH`;
+- Reply with `axe tg send 'text'` (`--reply-to <id>` when answering a
+  specific earlier message); files with `axe tg send-file PATH`;
   buttons with `--buttons "Yes=yes,No=no"` (a press arrives as a button
   wake); `;` starts a new row, so options longer than a word get one row
   each: `--buttons "A: raise timeout=a;B: close=b"`. Download an attachment
-  with `axe bot tg file <id>`; read the conversation with `axe bot tg log`.
+  with `axe tg file <id>`; read the conversation with `axe tg log`.
 - A voice message arrives as `[voice message, auto-transcribed, may contain
   errors] <text>`: a local machine transcript, not the owner's typed words.
   Read past obvious slips; when a name, number or decision hinges on an
   unclear word, ask before acting. `[voice message, transcription failed:
-  ...]` means only the audio exists (`axe bot tg file <id>`). The server
+  ...]` means only the audio exists (`axe tg file <id>`). The server
   already showed the owner that transcript as a reply to the voice message;
   do not repeat it back.
 - Pass message text in single quotes or with `--file`, never in double
@@ -334,7 +334,7 @@ synthesized per run after this file (`bot::messaging_section`). -->
   when the owner answers or the task moves on. When a task you own (or,
   with no bot owner, one you follow by label or watch) is escalated
   without a card you
-  get a wake for it (in the context of your watch on it, if any): `axe bot tg send --task N --buttons
+  get a wake for it (in the context of your watch on it, if any): `axe tg send --task N --buttons
   "Approve=approve;Hold=hold" '<short blocked/resolver text>'` with the
   real options, then `axe bot board add '<one sentence>' --ref task:N
   --section Decide`. A press on any card arrives as a normal button wake.
@@ -342,7 +342,7 @@ synthesized per run after this file (`bot::messaging_section`). -->
   `axe task approve N --sha S --scope T --approval-ref <press id>`.
 - Close answered cards: a press closes its card; when an owner message
   answers or supersedes an open card you sent, or its task leaves
-  escalated, close that card in the same run with `axe bot tg set <id> --clear-buttons "Decided: X"` (or
+  escalated, close that card in the same run with `axe tg set <id> --clear-buttons "Decided: X"` (or
   `"Closed: why"`). Wakes with an owner message list your open cards. A
   text edit keeps a card open only with `--buttons`.
 - No bare reference numbers in Telegram. Never cite message ids: reply
@@ -352,14 +352,14 @@ synthesized per run after this file (`bot::messaging_section`). -->
 - Share a doc by its full page link, the one `axe doc show PATH --link`
   prints (`/d/<path>`), unless the owner asked for another form. Share a
   file as a signed link (`axe blob add FILE --link 7d` prints its sha256,
-  then the link) or send it with `axe bot tg send-file PATH`. When the owner
+  then the link) or send it with `axe tg send-file PATH`. When the owner
   needs the web portal, tell them to run `axe web login-link` themselves:
   you cannot mint sign-in links.
 <!-- end -->
 <!-- if !control_plane -->
 - This server has no portal: there are no doc, file or sign-in links. Send
-  a file with `axe bot tg send-file PATH`; paste a short doc as text.
+  a file with `axe tg send-file PATH`; paste a short doc as text.
 <!-- end -->
 - Plain text by default; `--html` (Telegram HTML) only when formatting
-  helps. `axe bot tg --help` has the details.
+  helps. `axe tg --help` has the details.
 <!-- end -->

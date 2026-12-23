@@ -487,7 +487,7 @@ impl Ask {
 
 /// Whether a card was settled by its bot, not the owner: its buttons are
 /// gone, the owner never pressed one, and its text now starts `Decided:` or
-/// `Closed:` (`axe bot tg set <id> --clear-buttons "Decided: X"`). Such a
+/// `Closed:` (`axe tg set <id> --clear-buttons "Decided: X"`). Such a
 /// card is not an ask. A card the owner pressed stays one, and so does a
 /// card with live buttons whatever its text.
 fn settled(text: &str, flags: &Value) -> bool {

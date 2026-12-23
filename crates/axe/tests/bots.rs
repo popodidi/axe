@@ -71,12 +71,8 @@ bot_args = ["--system", "{{system_prompt_file}}", "--settings", "{{settings_file
 cmd = ["true"]
 
 [agents.good]
-harness = "codex"
+harness = "claude-code"
 cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done --note \"built in $PWD\"", "{{prompt}}"]
-
-[[rule]]
-match = {{ project = "a" }}
-agents = ["good"]
 "#,
         ws = ws.display(),
         logs = dir.join("logs").display(),
@@ -128,7 +124,7 @@ impl Rig {
     }
 
     fn create(&self, extra: Value) {
-        let mut b = json!({"name":"b","project":"a","agent":"fake",
+        let mut b = json!({"name":"b","labels":["a"],"agent":"fake",
             "identity":"IDENTITY-TEXT","conduct":"CONDUCT-TEXT","notes":"NOTES-TEXT"});
         for (k, v) in extra.as_object().unwrap() {
             b[k] = v.clone();
@@ -276,7 +272,7 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
             bot::messaging_section(&off).trim_end()
         )
     );
-    for absent in ["axe bot tg", "/d/", "axe tunnel", "## Retro feedback"] {
+    for absent in ["axe tg", "/d/", "axe tunnel", "## Retro feedback"] {
         assert!(!system.contains(absent), "{absent}: {system}");
     }
     assert!(
@@ -657,7 +653,7 @@ fn edits_render_as_edit_of_the_original_message() {
         "{prompt}"
     );
     assert!(
-        prompt.contains("(attachments: document ci.log 1.2MB → axe bot tg file 3)"),
+        prompt.contains("(attachments: document ci.log 1.2MB → axe tg file 3)"),
         "{prompt}"
     );
     assert!(prompt.starts_with(&format!("Run {} (resumed). Wakes:", c.run)));
@@ -787,7 +783,7 @@ fn the_protocol_and_the_shipped_bundle_build_the_golden_system_prompt() {
         store.attach(&path, &scope, true, "t").unwrap();
     }
     let b: bot::Bot = serde_json::from_value(json!({
-        "id":1,"name":"golden","project":"proj","labels":["proj","ops"],"agent":"claude",
+        "id":1,"name":"golden","labels":["proj","ops"],"agent":"claude",
         "identity":"You are the golden bot.\n","conduct":"## Owner preferences\n- Be brief.\n",
         "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
@@ -813,7 +809,7 @@ fn the_protocol_and_the_shipped_bundle_build_the_golden_system_prompt() {
 #[test]
 fn a_bot_with_no_bundles_gets_the_whole_protocol() {
     let b: bot::Bot = serde_json::from_value(json!({
-        "id":1,"name":"bare","project":"proj","agent":"claude",
+        "id":1,"name":"bare","agent":"claude",
         "identity":"I.\n","conduct":"C.\n",
         "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
@@ -1456,7 +1452,7 @@ fn a_heartbeat_value_is_refused_clearly_and_null_is_accepted() {
     let spec = rig.out.join("hb.json");
     std::fs::write(
         &spec,
-        json!({"name":"hb","project":"a","agent":"fake","identity":"I","conduct":"C",
+        json!({"name":"hb","labels":["a"],"agent":"fake","identity":"I","conduct":"C",
             "heartbeat":"4h"})
         .to_string(),
     )
@@ -1518,7 +1514,7 @@ fn bot_args_validation() {
     let f = rig.out.join("plain.json");
     std::fs::write(
         &f,
-        json!({"name":"p","project":"a","agent":"plain"}).to_string(),
+        json!({"name":"p","labels":["a"],"agent":"plain"}).to_string(),
     )
     .unwrap();
     let out = rig.srv.run(&["bot", "add", "--file", f.to_str().unwrap()]);
@@ -1787,16 +1783,16 @@ fn large_sessions_are_retired_after_a_clean_run_unless_a_message_is_unanswered()
     assert!(!c.telegram);
     let prompt = bot::render_prompt(&c, false);
     assert!(
-        !prompt.contains("axe bot tg")
+        !prompt.contains("axe tg")
             && prompt.contains("`axe bot log --limit 50` and `axe goal list"),
         "{prompt}"
     );
     c.telegram = true;
-    assert!(bot::render_prompt(&c, false).contains("`axe bot tg log --limit 20`"));
+    assert!(bot::render_prompt(&c, false).contains("`axe tg log --limit 20`"));
 }
 
 #[test]
-fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
+fn a_bot_rotation_threshold_applies_to_that_bot_only() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let now = remote::epoch();
@@ -1806,34 +1802,27 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
         b.notes = format!("NOTES-OF-{name}");
         bot::create(&mut conn, &human, &b, now).unwrap();
     }
-    let edit = |conn: &mut rusqlite::Connection, shrink: Option<&str>, inline: Option<bool>| {
+    let edit = |conn: &mut rusqlite::Connection, shrink: &str| {
         let e = bot::Edit {
             rotation: Some(bot::RotationEdit {
-                shrink_at: shrink.map(Into::into),
-                inline_notes: inline,
+                shrink_at: Some(shrink.into()),
             }),
             ..Default::default()
         };
         bot::edit(conn, &human, "trial", &e, "trial", &|_, _| Ok(()))
     };
-    // Defaults: 120k, warned at 90k, notes inlined.
+    // Defaults: 120k, warned at 90k.
     let r = bot::get(&conn, "trial").unwrap().rotation;
-    assert_eq!(
-        (r.shrink_at(), r.warn_at(), r.inline_notes),
-        (120_000, 90_000, true)
-    );
-    assert!(edit(&mut conn, Some("5k"), None).is_err());
-    assert!(edit(&mut conn, Some("lots"), None).is_err());
-    // A per-bot override: 200k, notes not inlined.
-    let b = edit(&mut conn, Some("200k"), Some(false)).unwrap();
+    assert_eq!((r.shrink_at(), r.warn_at()), (120_000, 90_000));
+    assert!(edit(&mut conn, "5k").is_err());
+    assert!(edit(&mut conn, "lots").is_err());
+    // A per-bot override: 200k.
+    let b = edit(&mut conn, "200k").unwrap();
     let r = b.rotation;
-    assert_eq!(
-        (r.shrink_at, r.warn_at(), r.inline_notes),
-        (Some(200_000), 150_000, false)
-    );
-    assert_eq!(r.line(), "shrink at 200k (warn 150k), inline notes off");
+    assert_eq!((r.shrink_at, r.warn_at()), (Some(200_000), 150_000));
+    assert_eq!(r.line(), "shrink at 200k (warn 150k)");
     // A repeated edit records nothing.
-    edit(&mut conn, Some("200000"), None).unwrap();
+    edit(&mut conn, "200000").unwrap();
     assert_eq!(bot_events(&conn, "rotation").len(), 1);
     assert_eq!(bot_events(&conn, "rotation")[0]["to"]["shrink_at"], 200_000);
     let c = bot::get(&conn, "control").unwrap().rotation;
@@ -1863,7 +1852,7 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
         );
         serde_json::from_value::<bot::Claimed>(v).unwrap()
     };
-    // The control's fresh prompt carries its notes; the trial bot's does not.
+    // A fresh prompt carries the bot's notes.
     let c = claim(&mut op, &mut conn, "control");
     let prompt = bot::render_prompt(&c, false);
     assert!(
@@ -1874,7 +1863,7 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
     let t = claim(&mut op, &mut conn, "trial");
     let prompt = bot::render_prompt(&t, false);
     assert!(
-        !prompt.contains("NOTES-OF") && prompt.contains("read `axe bot show --notes`"),
+        prompt.contains("<notes>\nNOTES-OF-trial\n</notes>"),
         "{prompt}"
     );
     // 130k retires the control's session (default 120k) but not the trial's.
@@ -1911,14 +1900,9 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
         "{prompt}"
     );
     // `default` goes back to 120k.
-    let r = edit(&mut conn, Some("default"), Some(true))
-        .unwrap()
-        .rotation;
+    let r = edit(&mut conn, "default").unwrap().rotation;
     assert_eq!(r, bot::Rotation::default());
-    assert_eq!(
-        r.line(),
-        "shrink at 120k default (warn 90k), inline notes on"
-    );
+    assert_eq!(r.line(), "shrink at 120k default (warn 90k)");
 }
 
 #[test]
@@ -2276,7 +2260,7 @@ fn hook_context_is_capped() {
         serde_json::from_str(&bot::hook_output("stop", "Stop", &inbox).unwrap()).unwrap();
     let reason = out["reason"].as_str().unwrap();
     assert_eq!(reason.chars().count(), bot::HOOK_CONTEXT_CAP);
-    assert!(reason.ends_with("run `axe bot tg log` for the full messages."));
+    assert!(reason.ends_with("run `axe tg log` for the full messages."));
 }
 
 #[test]
@@ -2337,24 +2321,15 @@ fn bot_cli_round_trip() {
     // Older CLIs must still parse a bot, which requires this field.
     assert!(rig.bot()["heartbeat_seconds"].is_i64());
     assert!(
-        show.contains("rotation: shrink at 120k default (warn 90k), inline notes on")
+        show.contains("rotation: shrink at 120k default (warn 90k)")
             && show.contains("notes_archive: bots/b/notes-archive.md"),
         "{show}"
     );
-    rig.srv.ok(&[
-        "bot",
-        "set",
-        "b",
-        "--shrink-at",
-        "200k",
-        "--inline-notes",
-        "off",
-        "--why",
-        "trial",
-    ]);
+    rig.srv
+        .ok(&["bot", "set", "b", "--shrink-at", "200k", "--why", "trial"]);
     let show = rig.srv.ok(&["bot", "show", "b"]);
     assert!(
-        show.contains("rotation: shrink at 200k (warn 150k), inline notes off"),
+        show.contains("rotation: shrink at 200k (warn 150k)"),
         "{show}"
     );
     assert!(!rig
@@ -2535,7 +2510,7 @@ fn subscription_cli_round_trip_and_end_to_end_listing() {
         "bot",
         "subscribe",
         "b",
-        "--all-projects",
+        "--all",
         "--wake",
         "blocked",
         "--ride",
@@ -2564,14 +2539,8 @@ fn subscription_cli_round_trip_and_end_to_end_listing() {
     assert!(err.contains("unknown wake event"), "{err}");
     let err = stderr(&["bot", "subscribe", "b", "--batch", "10s", "--why", "x"]);
     assert!(err.contains("batch must be"), "{err}");
-    rig.srv.ok(&[
-        "bot",
-        "unsubscribe",
-        "b",
-        "--all-projects",
-        "--why",
-        "narrow",
-    ]);
+    rig.srv
+        .ok(&["bot", "unsubscribe", "b", "--all", "--why", "narrow"]);
     assert_eq!(
         rig.srv.ok(&["bot", "subscriptions", "b"]).lines().count(),
         1
@@ -2600,7 +2569,7 @@ fn follow_cli_owned_wake_watch_and_unwatch() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "z",
         "--title",
         "theirs",
@@ -3188,7 +3157,7 @@ fn bot_and_task_without_repos_run_in_run_folders_with_no_project_checkout() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "a",
         "--title",
         "t",
@@ -3368,7 +3337,6 @@ fn bot_runs_fetch_nothing_and_repo_sync_fast_forwards_unless_dirty_or_ahead() {
 #[test]
 fn edit_relabels_a_bot_and_keeps_its_subscriptions() {
     let rig = Rig::new(1);
-    // A bot file's legacy `project` becomes its first label.
     rig.create(json!({}));
     assert_eq!(rig.bot()["labels"], json!(["a"]));
     assert!(rig.bot().get("project").is_none());
@@ -3440,7 +3408,7 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
             "add",
             "--owner",
             owner.unwrap_or(common::OWNER),
-            "--project",
+            "--label",
             "a",
             "--title",
             title,
@@ -3473,7 +3441,7 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
     let goal = rig.out.join("goal.json");
     std::fs::write(
         &goal,
-        r#"{"name":"g","project":"a","intent":"i","bots":["b"]}"#,
+        r#"{"name":"g","labels":["a"],"intent":"i","bots":["b"]}"#,
     )
     .unwrap();
     srv.ok(&[
@@ -3501,7 +3469,7 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
     let err = fail(&["bot", "rename", "b", "b2", "--why", "w"], Some("bot:b"));
     assert!(err.contains("--owner-ref"), "{err}");
     let other = rig.out.join("other.json");
-    std::fs::write(&other, r#"{"name":"c","project":"a","agent":"fake"}"#).unwrap();
+    std::fs::write(&other, r#"{"name":"c","labels":["a"],"agent":"fake"}"#).unwrap();
     srv.ok(&["bot", "add", "--file", other.to_str().unwrap()]);
     let err = fail(&["bot", "rename", "b", "c", "--why", "w"], None);
     assert!(err.contains("bot c already exists"), "{err}");
@@ -3585,7 +3553,7 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
 
     // The old name stays reserved.
     let again = rig.out.join("again.json");
-    std::fs::write(&again, r#"{"name":"b","project":"a","agent":"fake"}"#).unwrap();
+    std::fs::write(&again, r#"{"name":"b","labels":["a"],"agent":"fake"}"#).unwrap();
     let err = fail(&["bot", "add", "--file", again.to_str().unwrap()], None);
     assert!(err.contains("was once called b"), "{err}");
     let err = fail(&["bot", "rename", "c", "b", "--why", "w"], None);

@@ -13,18 +13,15 @@ names aligned when they run on different machines. The CLI reads only
 otherwise load still upgrades). Unknown keys fail validation.
 Telegram is not configured here: each bot's channel (token, chats, ops bot,
 `thinking_activity`) is stored by the server and managed with
-`axe bot channel telegram` ([Telegram](../guides/telegram.md)). A
-`[telegram]` section is an error.
-Removed keys (`REMOVED` in `crates/axe-core/src/config.rs`) still load
-for one release: `axe server` and `axe node` print a warning per key to
-remove and the key does nothing; the release after refuses them as unknown
-keys. `[node_metrics] sample_seconds = 0` is refused.
+`axe bot channel telegram` ([Telegram](../guides/telegram.md)).
+A key removed in this release (`deprecated` in `crates/axe-core/src/config.rs`)
+still loads: `axe server` and `axe node` print a warning to remove it and it
+does nothing; the next release refuses it as an unknown
+key. `[node_metrics] sample_seconds = 0` is refused.
 A `[[rule]]`'s run limits (`max_runs`, `max_resumes`) match a task by
-`match = { label = "...", owner = "..." }` (either or both; `project` is the
-old name of `label` and still loads): catch-all rules apply first, then
+`match = { label = "...", owner = "..." }` (either or both): catch-all rules apply first, then
 rules by how many keys they match, each in file order, so the last most
-specific one wins. `[prompts]` templates replace `{id}`; `{project}` still
-works in older templates and gives the task's first label.
+specific one wins. `[prompts]` templates replace `{id}`.
 `crates/axe-core/src/config.rs` defines every table, default and check;
 `axe config` validates and prints the resolved file, including the built-in
 agents.
@@ -76,8 +73,7 @@ answers on unknown hosts. The portal's Stats views read the API and do not
 need it. Task and run gauges (`axe_tasks`, `axe_pending_oldest_age_seconds`,
 `axe_active_runs`, `axe_completed_runs`) carry an `owner` label: `owners`
 lists the task owners reported by name, every other owner is `other`, a
-task with no owner `unowned`, and `all` sums them. `labels` (optional; its
-old name `projects` still loads) adds the same gauges as `axe_label_*`
+task with no owner `unowned`, and `all` sums them. `labels` (optional) adds the same gauges as `axe_label_*`
 with a `label` label, one series per listed label a task carries, so they
 overlap and do not sum. The server holds at most `[server]
 max_connections` connections at once (default 4096), each portal event
@@ -249,8 +245,6 @@ websocket_idle_seconds = 600
 max_body_bytes = 67108864
 # node: allow = ["devbox.lan:3000", "10.0.0.0/24"]
 ```
-
-`[experimental]`: features off until you turn them on; none at the moment.
 
 `[node]` (node): whether the node replaces itself with its server's build
 ([Install](../getting-started/install.md#node-self-upgrade)).

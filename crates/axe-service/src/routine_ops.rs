@@ -12,7 +12,6 @@ const fn read(
     id: &'static str,
     summary: &'static str,
     path: &'static str,
-    legacy: &'static [Route],
     handler: fn(&Call) -> Result<Reply, ServiceError>,
     cli: [&'static str; 2],
 ) -> Op {
@@ -24,7 +23,7 @@ const fn read(
             method: "GET",
             path,
         },
-        legacy,
+        legacy: &[],
         cli: Some(cli),
         perm: PERM,
         resource_of: None,
@@ -66,7 +65,6 @@ pub static LIST: Op = read(
     "routine.list",
     "Every routine (`?owner=`, `?label=`, `?repo=`)",
     "/api/routines",
-    &[],
     list,
     ["routine", "list"],
 );
@@ -75,7 +73,6 @@ pub static SHOW: Op = read(
     "routine.show",
     "One routine: its template, schedule and state",
     "/api/routines/{id}",
-    &[],
     show,
     ["routine", "show"],
 );
@@ -84,10 +81,6 @@ pub static TASKS: Op = read(
     "routine.tasks",
     "The tasks a routine created, newest first (`?before=<task id>`)",
     "/api/routines/{id}/tasks",
-    &[Route {
-        method: "GET",
-        path: "/api/routines/{id}/history",
-    }],
     tasks,
     ["routine", "tasks"],
 );
@@ -96,7 +89,6 @@ pub static LOG: Op = read(
     "routine.log",
     "A routine's events, newest first (`?before=<event id>`)",
     "/api/routines/{id}/events",
-    &[],
     log,
     ["routine", "log"],
 );
@@ -169,10 +161,7 @@ pub static RM: Op = Op {
         method: "DELETE",
         path: "/api/routines/{id}",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/routines/{id}/archive",
-    }],
+    legacy: &[],
     cli: Some(["routine", "rm"]),
     perm: PERM,
     resource_of: None,
@@ -187,7 +176,7 @@ fn routine_work(req: &Request) -> Work {
 }
 
 /// `axe routine add` and `set`'s body: a complete template
-/// (`routine::parse_template`).
+/// (`routine::Template`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Save {
     pub template: Value,
@@ -243,7 +232,8 @@ fn log(c: &Call) -> Result<Reply, ServiceError> {
 /// `routine.add` (no `{id}`) and `routine.set`.
 fn save(c: &Call) -> Result<Reply, ServiceError> {
     let b: Save = c.req.json()?;
-    let template = routine::parse_template(b.template)?;
+    let template: routine::Template =
+        serde_json::from_value(b.template).map_err(anyhow::Error::from)?;
     c.host.check_agent(template.agent.as_deref(), None)?;
     let id = match c.req.params.is_empty() {
         true => None,

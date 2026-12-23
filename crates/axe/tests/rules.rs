@@ -1,11 +1,11 @@
-//! Selection rules end to end: the one-time import of `[defaults]`/`[[rule]]`,
-//! specificity and priority at claim, fallback down a rule's `use` list, the
-//! model and effort arguments, the runtime label, and the edit log.
+//! Selection rules end to end: a v0.16 node's one-time import, specificity
+//! and priority at claim, fallback down a rule's `use` list, the model and
+//! effort arguments, the runtime label, and the edit log.
 mod common;
 
 use axe::db;
 use common::{Server, TOKEN};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 /// Agents that finish their task, standing in for the two harnesses.
@@ -69,161 +69,39 @@ fn log(s: &Server) -> Vec<Value> {
     serde_json::from_str(&s.ok(&["rule", "log", "--json"])).unwrap()
 }
 
+/// A v0.16 node still sends its config's agent lists once at every start
+/// (`rule_import`): the server stores them the first time only.
 #[test]
-fn import_keeps_selection_and_runs_once() {
+fn a_v016_nodes_rule_import_is_taken_once() {
     let d = tempfile::tempdir().unwrap();
-    let toml = format!(
-        r#"{AGENTS}
-[defaults]
-agents = ["claude"]
-strategy = "fixed"
-max_runs = 20
-
-[[rule]]
-match = {{ project = "b" }}
-agents = ["codex"]
-
-[[rule]]
-match = {{ project = "c" }}
-agents = ["codex"]
-
-[[rule]]
-match = {{ project = "c" }}
-agents = ["claude", "codex"]
-
-[[rule]]
-match = {{ project = "a" }}
-max_runs = 3
-"#
-    );
-    let cfg_path = config(d.path(), &["a", "b", "c", "d"], &toml);
-    let s = Server::start_with(d.path(), &cfg_path, Some(TOKEN), &[], &[]);
-    let tasks: Vec<(&str, i64)> = ["a", "b", "c", "d"]
-        .into_iter()
-        .map(|p| (p, add(&s, &["--project", p])))
-        .collect();
-    let stderr = dispatch_once(&s);
-    assert!(stderr.contains("imported config rules once"), "{stderr}");
-    assert!(stderr.contains("agents picked by stored rules"), "{stderr}");
-
-    // Every task runs on the agent the config would have picked.
-    for (project, id) in &tasks {
-        let want = match *project {
-            "b" => "codex",
-            _ => "claude",
-        };
-        let start = &starts(&s, *id)[0];
-        assert_eq!(start["agent"], want, "project {project}: {start}");
-        assert!(
-            start["rule"].as_str().unwrap().starts_with("rule:"),
-            "{start}"
-        );
-        let t = db::get_task(&db::open(&s.db).unwrap(), *id).unwrap();
-        assert_eq!(t.state, "done");
-        assert_eq!(t.labels, [project.to_string(), format!("runtime:{want}")]);
-    }
-
-    // The imported rows: the default, then each [[rule]] with agents, in
-    // file order as priority (the max_runs-only rule is not selection).
-    let got: Vec<(String, Vec<String>, i64)> = rules(&s)
-        .iter()
-        .map(|r| {
-            (
-                r["match"]["label"]
-                    .as_str()
-                    .unwrap_or("default")
-                    .to_string(),
-                r["use"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|u| u["harness"].as_str().unwrap().to_string())
-                    .collect(),
-                r["priority"].as_i64().unwrap(),
-            )
-        })
-        .collect();
-    let v = |h: &[&str]| h.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(
-        got,
-        [
-            ("c".to_string(), v(&["claude-code", "codex"]), 3),
-            ("c".to_string(), v(&["codex"]), 2),
-            ("b".to_string(), v(&["codex"]), 1),
-            ("default".to_string(), v(&["claude-code"]), 0),
-        ]
-    );
-
-    // A second start imports nothing again.
-    let stderr = dispatch_once(&s);
-    assert!(!stderr.contains("imported config rules once"), "{stderr}");
-    assert_eq!(rules(&s).len(), 4);
-    let kinds: Vec<String> = log(&s)
-        .iter()
-        .map(|e| e["kind"].as_str().unwrap().to_string())
-        .collect();
-    assert_eq!(
-        kinds,
-        ["import", "imported", "imported", "imported", "imported"]
-    );
-
-    // Bots keep their own agent: no imported rule names a bot.
-    let c = db::open(&s.db).unwrap();
-    let stored = axe::rule::list(&c).unwrap();
-    let bot = axe::rule::Subject {
-        bot: Some("any".into()),
-        ..Default::default()
+    let cfg = config(d.path(), &[], AGENTS);
+    let s = Server::start_with(d.path(), &cfg, Some(TOKEN), &[], &[]);
+    let post = |path: &str, body: Value| -> Value {
+        ureq::post(&format!("{}{path}", s.url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .send_json(body)
+            .unwrap()
+            .into_json()
+            .unwrap()
     };
-    assert_eq!(axe::rule::select(&stored, &bot), None);
-}
-
-/// The legacy config path is gone (P9): a node whose `[defaults]`/`[[rule]]`
-/// agent lists stored rules cannot express refuses to start, names the fix
-/// and claims nothing.
-#[test]
-fn config_that_rules_cannot_express_refuses_to_start() {
-    // Two agents share one harness: a harness-only rule cannot tell them
-    // apart; a round-robin list has no stored-rule equivalent.
-    let shared = format!(
-        r#"{AGENTS}
-[agents.other]
-cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
-harness = "claude-code"
-
-[[rule]]
-match = {{ project = "a" }}
-agents = ["other"]
-"#
+    let reg = post(
+        "/api/dispatcher/register",
+        json!({"protocol": axe::version::PROTOCOL, "id": "n1", "generation": ""}),
     );
-    let round_robin = format!(
-        r#"{AGENTS}
-[defaults]
-agents = ["claude", "codex"]
-strategy = "round_robin"
-"#
-    );
-    for (toml, reason) in [
-        (shared, "share harness claude-code"),
-        (round_robin, "[defaults] uses strategy round_robin"),
-    ] {
-        let d = tempfile::tempdir().unwrap();
-        let cfg = config(d.path(), &["a"], &toml);
-        let s = Server::start_with(d.path(), &cfg, Some(TOKEN), &[], &[]);
-        let id = add(&s, &["--project", "a"]);
-        let out = s.dispatcher(&["--once"], &[]).wait();
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "{stderr}");
-        assert!(stderr.contains("refusing to start"), "{stderr}");
-        assert!(stderr.contains(reason), "{stderr}");
-        assert!(
-            stderr.contains("remove `agents` and `strategy` from [defaults] and [[rule]]"),
-            "{stderr}"
-        );
-        assert!(starts(&s, id).is_empty());
-        assert!(rules(&s).is_empty());
-        let t = db::get_task(&db::open(&s.db).unwrap(), id).unwrap();
-        assert_eq!((t.state.as_str(), t.runs), ("pending", 0));
-    }
+    let import = |id: &str| {
+        post(
+            "/api/dispatcher/operation",
+            json!({"dispatcher": "n1", "generation": reg["generation"], "operation_id": id,
+                "op": "rule_import", "body": {"source": "config", "rules": [
+                    {"match": {}, "use": [{"harness": "claude-code"}], "priority": 0},
+                    {"match": {"label": "b"}, "use": [{"harness": "codex"}], "priority": 1}]}}),
+        )
+    };
+    import("first");
+    assert_eq!(rules(&s).len(), 2);
+    import("second");
+    let kinds: Vec<Value> = log(&s).iter().map(|e| e["kind"].clone()).collect();
+    assert_eq!(kinds, ["import", "imported", "imported"]);
 }
 
 #[test]
@@ -277,13 +155,12 @@ harness = "claude-code"
         "harness names are claude-code and codex"
     );
 
-    let fallback = add(&s, &["--project", "x"]);
-    let specific = add(&s, &["--project", "x", "--workload", "prod-bug"]);
-    let priority = add(&s, &["--project", "w", "--label", "y"]);
-    let nothing = add(&s, &["--project", "z"]);
-    let default = add(&s, &["--project", "w"]);
-    let stderr = dispatch_once(&s);
-    assert!(stderr.contains("agents picked by stored rules"), "{stderr}");
+    let fallback = add(&s, &["--label", "x"]);
+    let specific = add(&s, &["--label", "x", "--workload", "prod-bug"]);
+    let priority = add(&s, &["--label", "w", "--label", "y"]);
+    let nothing = add(&s, &["--label", "z"]);
+    let default = add(&s, &["--label", "w"]);
+    dispatch_once(&s);
 
     let args = |id: i64| -> (String, Vec<String>) {
         let st = &starts(&s, id)[0];
@@ -333,11 +210,6 @@ harness = "claude-code"
     for id in [fallback, specific, priority, default] {
         assert_eq!(db::get_task(&c, id).unwrap().state, "done");
     }
-
-    // Rules added first: the node's import skips its own rows.
-    let import = log(&s).into_iter().find(|e| e["kind"] == "import").unwrap();
-    assert_eq!(import["body"]["skipped"], "rules already stored");
-    assert_eq!(rules(&s).len(), 6);
 }
 
 #[test]
@@ -408,7 +280,7 @@ harness = "claude-code"
     let own = add(
         &s,
         &[
-            "--project",
+            "--label",
             "x",
             "--use",
             "codex:gpt-5",
@@ -416,8 +288,8 @@ harness = "claude-code"
             "claude-code:sonnet:low",
         ],
     );
-    let out_of_use = add(&s, &["--project", "x", "--use", "codex:gpt-5:high"]);
-    let cleared = add(&s, &["--project", "x", "--use", "claude-code::max"]);
+    let out_of_use = add(&s, &["--label", "x", "--use", "codex:gpt-5:high"]);
+    let cleared = add(&s, &["--label", "x", "--use", "claude-code::max"]);
     s.ok(&["task", "set", &cleared.to_string(), "--no-use"]);
     assert!(!s
         .run(&[
@@ -427,7 +299,7 @@ harness = "claude-code"
             common::OWNER,
             "--title",
             "t",
-            "--project",
+            "--label",
             "x",
             "--use",
             "claude"
@@ -449,7 +321,7 @@ harness = "claude-code"
     let tpl = d.path().join("routine.json");
     std::fs::write(
         &tpl,
-        r#"{"name":"r","project":"x","cron":"0 9 * * *","title":"rt","detail":"d"}"#,
+        r#"{"name":"r","labels":["x"],"cron":"0 9 * * *","title":"rt","detail":"d"}"#,
     )
     .unwrap();
     let r: Value = serde_json::from_str(&s.ok(&[

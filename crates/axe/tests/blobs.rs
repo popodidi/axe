@@ -351,13 +351,9 @@ fn read_session_cookie_reads_but_never_writes() {
         .unwrap()
         .starts_with(&format!("/b/{sha}/page.html?exp=")));
     // A service's recent log, for the Services page (the server answers,
-    // here that the bot does not exist, instead of refusing the session).
+    // here that the service does not exist, instead of refusing the session).
     assert_ne!(
-        fetch_with(
-            &format!("{}/api/bots/nobot/services/s/logs", srv.url),
-            Some(&cookie)
-        )
-        .0,
+        fetch_with(&format!("{}/api/services/s/logs", srv.url), Some(&cookie)).0,
         401
     );
     // Other reads too (the portal), but not message content.
@@ -376,7 +372,7 @@ fn read_session_cookie_reads_but_never_writes() {
     );
     let add = ureq::post(&format!("{}/api/tasks", srv.url))
         .set("Cookie", &cookie)
-        .send_json(serde_json::json!({"project": "p", "title": "t"}));
+        .send_json(serde_json::json!({"labels": ["p"], "title": "t"}));
     assert!(matches!(add, Err(ureq::Error::Status(401, _))));
     // A forged or ended session reads nothing.
     let last = cookie.chars().last().unwrap();
@@ -695,7 +691,7 @@ fn refs_and_resolve_use_links_and_link_maps() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "p",
             "--title",
             "a",
@@ -708,7 +704,7 @@ fn refs_and_resolve_use_links_and_link_maps() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "p",
             "--title",
             "b",
@@ -797,7 +793,7 @@ fn refs_and_resolve_use_links_and_link_maps() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "p",
             "--title",
             "c",

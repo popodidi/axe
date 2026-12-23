@@ -156,7 +156,7 @@ from it.
 old_axe bot channel telegram set <bot> --disable
 ```
 
-2. **Stop the old node only** (`axe node` or `axe dispatch` under `systemd`,
+2. **Stop the old node only** (`axe node` under `systemd`,
    `launchd` or a terminal; with `axe mono`, stop it and start `axe server`
    alone with the same environment). From now on the old server reports every
    service as stopped: take service states from the Step 1 inventory only. Do not delete `~/.local/share/axe`,

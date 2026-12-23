@@ -2,8 +2,7 @@
 //! `harvis/docs/decisions/axe-channels-and-cloud-login.md`, section 3.4):
 //! each bot's Telegram connection, its allowlisted chats, its token sealed
 //! at rest, owner pairing codes, the instance owner identity and an audit
-//! log. The retired `[telegram]` server config is refused
-//! (`config::TELEGRAM_REMOVED`).
+//! log.
 //!
 //! Telegram is the only kind today; the tables are named for channels so a
 //! later kind adds rows, not tables. Messages stay in `bot_messages`

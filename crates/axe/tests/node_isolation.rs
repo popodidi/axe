@@ -385,10 +385,8 @@ fn node_config(dir: &Path, script: &Path) -> std::path::PathBuf {
             r#"workspace_root={ws:?}
 log_dir={logs:?}
 poll_seconds=1
-[defaults]
-agents=["fixture"]
 [agents.fixture]
-harness = "codex"
+harness = "claude-code"
 cmd=["sh",{script:?}]
 "#,
             ws = dir.join("ws").to_str().unwrap(),
@@ -506,7 +504,7 @@ fn services_and_pre_checks_get_no_node_token() {
     let routine = base.join("routine.json");
     std::fs::write(
         &routine,
-        json!({"name": "r", "project": "proj", "title": "t", "detail": "Outcome: x",
+        json!({"name": "r", "labels": ["proj"], "title": "t", "detail": "Outcome: x",
             "cron": "0 0 1 1 *", "pre_check": format!("{}; exit 0", dump("pre_check"))})
         .to_string(),
     )
@@ -657,7 +655,7 @@ fn ys_attempts(xt: i64, rx: i64, yt: i64) -> Vec<(&'static str, String, Value)> 
             "/api/goals/gx".into(),
             json!({"intent": "mine now", "why": "w", "owner_ref": "msg #873"}),
         ),
-        ("POST", "/api/goals/gx/drop".into(), json!({"why": "w"})),
+        ("DELETE", "/api/goals/gx".into(), json!({"why": "w"})),
         (
             "POST",
             "/api/goals/gx/events".into(),
@@ -691,8 +689,8 @@ fn ys_attempts(xt: i64, rx: i64, yt: i64) -> Vec<(&'static str, String, Value)> 
         ("DELETE", "/api/services/xs".into(), json!({})),
         (
             "PUT",
-            "/api/bots/x/services/planted".into(),
-            json!({"service": {"command": "sleep 30"}}),
+            "/api/services/planted".into(),
+            json!({"service": {"command": "sleep 30"}, "owner": "bot:x"}),
         ),
         // Tunnels: opened for x, extended, closed.
         (
@@ -804,7 +802,7 @@ fn a_bot_changes_only_its_own_work() {
         ),
         ("POST", format!("/api/routines/{rx}/pause"), json!({})),
         ("POST", "/api/services/xs/stop".into(), json!({})),
-        ("POST", "/api/goals/gx/drop".into(), json!({"why": "w"})),
+        ("DELETE", "/api/goals/gx".into(), json!({"why": "w"})),
     ] {
         let (s, v) = call(&srv, method, &path, &x, Some(body));
         assert!((200..300).contains(&s), "bot:x {method} {path}: {s} {v}");
@@ -1898,10 +1896,8 @@ fn two_node_config(base: &Path, name: &str) -> std::path::PathBuf {
             r#"workspace_root={ws:?}
 log_dir={logs:?}
 poll_seconds=1
-[defaults]
-agents=["fixture"]
 [agents.fixture]
-harness = "codex"
+harness = "claude-code"
 cmd=["sh",{task:?}]
 [agents.botrun]
 cmd=["sh",{bot:?},"{{prompt}}"]
@@ -2155,14 +2151,7 @@ fn a_bot_runs_only_on_its_own_nodes_runtimes() {
 
     // An owner rule routing y's work to a harness b lacks: b claims y's
     // task, cannot run it and says which node it is and what it has.
-    srv.ok(&[
-        "rule",
-        "add",
-        "--match",
-        "owner=bot:y",
-        "--use",
-        "claude-code",
-    ]);
+    srv.ok(&["rule", "add", "--match", "owner=bot:y", "--use", "codex"]);
     let explained = srv.ok(&["rule", "explain", "--bot", "y"]);
     assert!(explained.contains("node: b (runtimes: "), "{explained}");
     srv.ok(&["task", "add", "--title", "routed", "--owner", "bot:y"]);
@@ -2173,11 +2162,11 @@ fn a_bot_runs_only_on_its_own_nodes_runtimes() {
     });
     let log = srv.ok(&["task", "log", "1"]);
     assert!(
-        log.contains("no configured agent for any use entry (claude-code): node b has"),
+        log.contains("no configured agent for any use entry (codex): node b has"),
         "{log}"
     );
     assert!(
-        log.contains("fixture (codex)") && !log.contains("only-a"),
+        log.contains("fixture (claude-code)") && !log.contains("only-a"),
         "{log}"
     );
     assert!(

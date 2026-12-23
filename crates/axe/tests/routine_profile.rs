@@ -108,7 +108,7 @@ harness = "claude-code"
 
     /// Saves a routine with `extra` fields and triggers one task of it.
     fn trigger(&self, extra: Value) -> (String, String) {
-        let mut t = json!({"name":"r", "project":"proj", "title":"t", "detail":"Outcome: x",
+        let mut t = json!({"name":"r", "labels":["proj"], "title":"t", "detail":"Outcome: x",
             "cron":"0 0 1 1 *", "repos":["one"]});
         for (k, v) in extra.as_object().unwrap() {
             t[k] = v.clone();

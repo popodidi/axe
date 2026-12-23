@@ -292,7 +292,7 @@ test("the item pane widens past 720px up to the list's minimum and persists", as
   await page.setViewportSize({ width: 1600, height: 1000 });
   await mockDesk(page);
   await page.route("http://axe.test/api/routines**", (route) =>
-    route.fulfill({ json: route.request().url().includes("history") ? [] : [routine] }),
+    route.fulfill({ json: route.request().url().includes("/tasks") ? [] : [routine] }),
   );
   await page.goto("/routines?server=http://axe.test&routine=9");
   const pane = '[aria-label="Routine detail"]';

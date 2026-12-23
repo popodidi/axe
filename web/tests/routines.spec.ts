@@ -20,7 +20,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 761, 760, 390,
       await page.addInitScript(theme => localStorage.setItem("axe-theme", theme), theme);
       if (width === 320) await page.emulateMedia({ reducedMotion: "reduce" });
       await mockDesk(page);
-      await page.route("http://axe.test/api/routines**", route => route.fulfill({ json: route.request().url().includes("history") ? Array.from({ length: 30 }, (_, i) => ({ id: i + 1, task_id: i === 0 ? 3 : 4, identity: `scheduled:${1793696400 - i}`, title: "Record acceptance", state: "in_progress", created_at: "2026-11-03T09:00:00Z" })) : [routine] }));
+      await page.route("http://axe.test/api/routines**", route => route.fulfill({ json: route.request().url().includes("/tasks") ? Array.from({ length: 30 }, (_, i) => ({ id: i + 1, task_id: i === 0 ? 3 : 4, identity: `scheduled:${1793696400 - i}`, title: "Record acceptance", state: "in_progress", created_at: "2026-11-03T09:00:00Z" })) : [routine] }));
       await page.route("http://axe.test/api/tasks/3/routine", route => route.fulfill({ json: { routine_id: 9, identity: "scheduled:1793696400" } }));
       // Switching views starts clean (lib/route.ts), so the filters are the routine list's own.
       await page.goto("/?server=http://axe.test&label=atlas&q=Acceptance");
@@ -117,7 +117,7 @@ test("routine history loading empty and error", async ({ page }) => {
   await mockDesk(page);
   await page.route("http://axe.test/api/routines", route => route.fulfill({ json: [routine] }));
   let broken = false;
-  await page.route("http://axe.test/api/routines/9/history", async route => {
+  await page.route("http://axe.test/api/routines/9/tasks", async route => {
     await new Promise(r => setTimeout(r, 400));
     await route.fulfill(broken ? { status: 503, body: "unavailable" } : { json: [] });
   });

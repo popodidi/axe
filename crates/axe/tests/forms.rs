@@ -34,10 +34,9 @@ fn setup_with(extra: &str) -> (tempfile::TempDir, Server) {
 log_dir = "{logs}"
 poll_seconds = 1
 [defaults]
-agents = ["run"]
 max_runs = 3
 [agents.run]
-harness = "codex"
+harness = "claude-code"
 cmd = ["sh", "-c", "printf '%s|%s' \"$AXE_SECRETS_DIR\" \"$DEPLOY_TOKEN\" > {out}"]
 {extra}
 "#,
@@ -121,7 +120,7 @@ fn a_sealed_reply_reaches_only_the_requesting_task() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "a",
             "--title",
             "needs a token",
@@ -139,7 +138,7 @@ fn a_sealed_reply_reaches_only_the_requesting_task() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "a",
         "--title",
         "bystander",
@@ -305,7 +304,7 @@ fn the_instance_serves_the_form_page() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "a",
         "--title",
         "t",
@@ -370,7 +369,7 @@ fn an_open_form_survives_a_server_restart() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "a",
             "--title",
             "t",
@@ -454,7 +453,7 @@ fn a_chat_form_is_one_card_that_follows_its_form() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "a",
         "--title",
         "t",

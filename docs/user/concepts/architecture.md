@@ -13,8 +13,7 @@ description: "The server, CLI, node and dashboard, and how the node selects, run
 
 Paths in `crates/axe-core/src/`, `crates/axe-service/src/`, `crates/axe-telegram/src/`, `crates/axe-node/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
 
-**Node.** `axe node` (formerly the dispatcher; `axe dispatch` still works)
-is the server's
+**Node.** `axe node` (formerly the dispatcher) is the server's
 worker on one machine. Wire names keep `dispatcher` (the event actor,
 `/api/dispatcher/*`, `dispatch:` claims, `dispatcher.key`) so an older
 server or node keeps working with a newer one. Each node holds its own
@@ -152,11 +151,8 @@ routine, wake or schedule still names harnesses.
 A rule matches workload, repo, goal, label, bot, owner and channel; a bot sees only rules that name it (`bot=`) or a channel.
 `channel=axe_chat|telegram|background` matches a bot run by the channel of its context, with `bot=<name>` for one bot's runs there or alone for every bot's; tasks have no channel, so it goes with none of the task-only keys. Each ready context is placed by its own channel's rule (`lease::ready_bots`), so one bot's contexts may run on different nodes at once. A `use` entry's model may be
 `provider/model`, which runs only on a runtime with that provider's login
-(see [Runtimes](runtimes.md)). The node imports the config's
-deprecated `[defaults]`/`[[rule]]` agent lists once
-(`Config::rules_to_import_with`, against the registry's runtimes). A node whose agent lists stored rules cannot express (two agent
-templates on one harness, `strategy = "round_robin"`) refuses to start and
-names the fix: drop `agents`/`strategy` and pick with `axe rule add`.
+(see [Runtimes](runtimes.md)). With no matching rule, the default harness
+(`claude-code`) picks.
 
 **Rule owners.** Every rule has an owner (`rules.owner`, `rule.rs`): the
 human owner's (every rule from before schema v49, and any the owner adds)

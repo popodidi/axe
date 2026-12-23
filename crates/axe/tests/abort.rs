@@ -46,10 +46,8 @@ log_dir={logs:?}
 poll_seconds=1
 [pool]
 total=2
-[defaults]
-agents=["fixture"]
 [agents.fixture]
-harness = "codex"
+harness = "claude-code"
 cmd=["python3",{script:?}]
 "#,
             dir = dir.to_str().unwrap(),
@@ -76,7 +74,7 @@ fn remote_abort_kills_only_selected_tree_and_is_retry_safe() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "target",
@@ -86,7 +84,7 @@ fn remote_abort_kills_only_selected_tree_and_is_retry_safe() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "unrelated",
@@ -151,7 +149,7 @@ fn disconnected_request_is_durable_and_never_claims_confirmation() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "target",
@@ -195,7 +193,7 @@ fn missing_nonrunning_and_stale_targets_are_rejected() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "not running",

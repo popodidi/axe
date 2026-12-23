@@ -734,7 +734,7 @@ fn cli_lists_rates_and_reports_asks() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "decide this",
@@ -804,7 +804,7 @@ fn cli_lists_rates_and_reports_asks() {
     );
     let flow: Value = serde_json::from_str(&srv.ok(&[
         "stats",
-        "--project",
+        "--label",
         "p",
         "--until",
         "2099-01-01T00:00:00Z",
@@ -1028,7 +1028,7 @@ fn cli_recommends_one_or_many() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "p",
             "--title",
             t,

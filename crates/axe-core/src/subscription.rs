@@ -121,14 +121,13 @@ pub struct Subscription {
 /// `None` keeps the stored value, or takes the default on a new subscription.
 /// A `label` (or `*`, or `all`) subscribes to tasks, routines and services
 /// carrying it; with none of `label`, `all`, `task`, `service` or
-/// `routine`, to the bot's first label. `project` is the deprecated name of
-/// `label`. A `task` makes it a watch on that task instead (no `owned` or
+/// `routine`, to the bot's first label. A `task` makes it a watch on that task instead (no `owned` or
 /// `ride`). A `service` (a service name, `<bot>/<name>` for a bot's own, or
 /// `*`) or a `routine` (an id or `*`) subscribes to its events instead (wake
 /// events and a batch).
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 pub struct Change {
-    #[serde(default, alias = "project")]
+    #[serde(default)]
     pub label: Option<String>,
     #[serde(default)]
     pub all: bool,

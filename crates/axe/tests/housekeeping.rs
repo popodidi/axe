@@ -881,7 +881,7 @@ fn cli_dry_run_prints_decisions() {
     let bad = format!("{good}[housekeeping.logs]\nmax_size = \"lots\"\n");
     assert!(!cli(&["housekeeping", "--dry-run"], &bad).status.success());
     // `--housekeep` is gone: the node always applies.
-    let out = cli(&["dispatch", "--housekeep=apply"], &good);
+    let out = cli(&["node", "--housekeep=apply"], &good);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
 

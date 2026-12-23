@@ -123,8 +123,8 @@ reuses the fresh-session path instead of a headless compaction run. A session
 is kept while the owner's latest message is unanswered. The threshold is
 120k tokens and a fresh session's first prompt carries the notes, both by
 default since an A/B (tasks 1945 and 2645: cost per run -33% against 200k
-with notes read by a tool call); a bot may override them (`axe bot set
---shrink-at 200k --inline-notes off`). The override is the latest `rotation`
+with notes read by a tool call); a bot may override the threshold (`axe bot
+set --shrink-at 200k`). The override is the latest `rotation`
 bot event (`bot::Rotation`), so it needs no column. Because the notes ride
 in every fresh prompt, they are capped at 12 KiB (`bot::NOTES_CAP`), and done
 history moves to a per-bot store doc, `bots/<home>/notes-archive.md`

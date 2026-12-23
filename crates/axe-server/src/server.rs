@@ -57,7 +57,7 @@ pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
-/// `bot tg send-file` bodies carry the raw file (Telegram's 50 MB upload cap).
+/// `axe tg send-file` bodies carry the raw file (Telegram's 50 MB upload cap).
 const MAX_UPLOAD_BYTES: usize = channel::UPLOAD_LIMIT as usize + 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const KEEPALIVE: Duration = Duration::from_secs(15);
@@ -2759,11 +2759,6 @@ fn private_read(path: &[String]) -> bool {
     (path.len() >= 4 && path[0] == "api" && path[1] == "bots" && path[3] == "tg")
         || is_wake_voice(path)
         // A service's log is its program's own output.
-        || (path.len() == 6
-            && path[0] == "api"
-            && path[1] == "bots"
-            && path[3] == "services"
-            && path[5] == "logs")
         || (path.len() == 4 && path[0] == "api" && path[1] == "services" && path[3] == "logs")
         || (path.len() >= 2
             && path[0] == "api"
@@ -2850,7 +2845,7 @@ fn portal_write(req: &Request) -> bool {
                     "docs",
                     "comments",
                     _,
-                    "reply" | "resolve" | "reopen" | "rm"
+                    "reply" | "resolve" | "reopen"
                 ]
                 | ["api", "bots", _, "wakes"]
         ) | ("PATCH" | "PUT", ["api", "bots", _, "channels", _])
@@ -6553,7 +6548,7 @@ mod tests {
             ("POST", "/api/docs/comments/7/resolve"),
             ("POST", "/api/docs/comments/7/reopen"),
             // Remove a comment or a reply (task 3500, owner msg #9771).
-            ("POST", "/api/docs/comments/7/rm"),
+            ("DELETE", "/api/docs/comments/7"),
             ("POST", "/api/bots/cos/wakes"),
             // The Nodes view and runtime upgrades (task 3644).
             ("POST", "/api/runtimes/upgrade"),
@@ -6572,7 +6567,7 @@ mod tests {
             assert!(portal_write(&req(m, p)), "{m} {p}");
         }
         for (m, p) in [
-            ("POST", "/api/bots/cos/board/items/3/drop"),
+            ("DELETE", "/api/bots/cos/board/items/3"),
             ("POST", "/api/bots/cos/board/items"),
             ("GET", "/api/runtimes/claude-1/login"),
             // Enrolling a node by key and joining stay off the portal.
@@ -6592,7 +6587,6 @@ mod tests {
             ("POST", "/api/bots/cos/rename"),
             ("POST", "/api/bots/cos/pause"),
             ("PATCH", "/api/bot-wakes/3"),
-            ("PUT", "/api/bots/cos/notes"),
             ("POST", "/api/bots/cos/tg/send"),
             ("POST", "/api/bots/cos/channels/telegram"),
             ("GET", "/api/bots/cos/channels/telegram/events"),
@@ -6603,7 +6597,7 @@ mod tests {
             ("PATCH", "/api/tokens/7"),
             // A doc page comments; it never writes the doc.
             ("POST", "/api/docs"),
-            ("POST", "/api/docs/rm"),
+            ("DELETE", "/api/docs/a.md"),
             ("POST", "/api/docs/attach"),
             ("POST", "/api/docs/comments/7/delete"),
         ] {

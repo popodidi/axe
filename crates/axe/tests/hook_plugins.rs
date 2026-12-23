@@ -49,7 +49,7 @@ session = "preset"
     let f = dir.join("bot.json");
     std::fs::write(
         &f,
-        json!({"name":"b","project":"a","agent":agent}).to_string(),
+        json!({"name":"b","labels":["a"],"agent":agent}).to_string(),
     )
     .unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);

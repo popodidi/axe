@@ -20,17 +20,7 @@ use clap::CommandFactory;
 
 /// Legacy routes kept as aliases whose method does not match their
 /// operation's kind: `"<op id> <METHOD> <path>"`.
-const LEGACY_ALIASES: &[&str] = &[
-    "rule.rm POST /api/rules/{id}/remove",
-    "goal.rm POST /api/goals/{name}/drop",
-    "routine.rm POST /api/routines/{id}/archive",
-    "doc.rm POST /api/docs/rm",
-    "doc.comment_rm POST /api/docs/comments/{id}/rm",
-    "bot.schedule_rm POST /api/bots/{name}/schedules/{sched}/remove",
-    "bot.unsubscribe POST /api/bots/{name}/subscriptions/remove",
-    "bot.board_drop POST /api/bots/{name}/board/items/{id}/drop",
-    "subscription.rm POST /api/subscriptions/remove",
-];
+const LEGACY_ALIASES: &[&str] = &["subscription.rm POST /api/subscriptions/remove"];
 
 fn workspace() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))

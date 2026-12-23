@@ -11,25 +11,29 @@ use common::{Server, TOKEN};
 use serde_json::{json, Value};
 
 /// (status, body) of an API write with `key`.
-fn post_with(srv: &Server, key: &str, path: &str, body: Value) -> (u16, Value) {
-    match ureq::post(&format!("{}{path}", srv.url))
+fn send_with(srv: &Server, key: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
+    match ureq::request(method, &format!("{}{path}", srv.url))
         .set("Authorization", &format!("Bearer {key}"))
         .send_json(body)
     {
         Ok(r) => (r.status(), r.into_json().unwrap()),
         Err(ureq::Error::Status(c, r)) => (c, r.into_json().unwrap_or(Value::Null)),
-        Err(e) => panic!("POST {path}: {e}"),
+        Err(e) => panic!("{method} {path}: {e}"),
     }
 }
 
 /// (status, body) of an API write: the owner's key, or the key of the
 /// principal the body's `actor` names.
 fn post(srv: &Server, path: &str, body: Value) -> (u16, Value) {
+    send(srv, "POST", path, body)
+}
+
+fn send(srv: &Server, method: &str, path: &str, body: Value) -> (u16, Value) {
     let key = match body["actor"].as_str() {
         Some(p) if p.starts_with("bot:") || p == "agent" => common::key_for(&srv.db, p),
         _ => TOKEN.to_string(),
     };
-    post_with(srv, &key, path, body)
+    send_with(srv, &key, method, path, body)
 }
 
 /// Writes `content` at `path` as `actor`; returns the new version.
@@ -560,9 +564,10 @@ fn only_the_author_or_the_owner_removes_a_comment() {
         c["id"].as_i64().unwrap()
     };
     let rm = |actor: &str, id: i64, reply: Option<i64>| {
-        post(
+        send(
             &srv,
-            &format!("/api/docs/comments/{id}/rm"),
+            "DELETE",
+            &format!("/api/docs/comments/{id}"),
             json!({"actor": actor, "reply": reply}),
         )
     };

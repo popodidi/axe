@@ -4,25 +4,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Strategy {
-    Fixed,
-    RoundRobin,
-}
-
-/// `[defaults]`. `agents` and `strategy` are deprecated: stored rules pick
-/// agents (`rule.rs`); the node imports these once at start
-/// ([`Config::rules_to_import_with`]) and refuses to start when it cannot.
+/// `[defaults]`: run limits of every task; a `[[rule]]` overrides them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Defaults {
     /// Resumes of one task session before the next run starts fresh; omitted means unlimited.
     pub max_resumes: Option<u64>,
-    #[serde(default = "default_agents")]
-    pub agents: Vec<String>,
-    #[serde(default = "default_strategy")]
-    pub strategy: Strategy,
     #[serde(default = "default_max_runs")]
     pub max_runs: i64,
 }
@@ -31,8 +18,6 @@ impl Default for Defaults {
     fn default() -> Self {
         Defaults {
             max_resumes: None,
-            agents: default_agents(),
-            strategy: default_strategy(),
             max_runs: default_max_runs(),
         }
     }
@@ -94,11 +79,11 @@ impl Agent {
 }
 
 /// A `[[rule]]`'s `match`: a task label and/or owner; neither matches every
-/// task. `project` is the deprecated name of `label`.
+/// task.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Match {
-    #[serde(default, alias = "project", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
@@ -131,16 +116,14 @@ impl Match {
     }
 }
 
-/// `[[rule]]`, matched on a task's labels and owner. `agents` and `strategy` are deprecated
-/// like those of [`Defaults`]; `max_runs` and `max_resumes` still apply.
+/// `[[rule]]`: run limits, matched on a task's labels and owner. Stored
+/// rules (`rule.rs`), not these, pick agents.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
     pub max_resumes: Option<u64>,
     #[serde(rename = "match", default)]
     pub matcher: Match,
-    pub agents: Option<Vec<String>>,
-    pub strategy: Option<Strategy>,
     pub max_runs: Option<i64>,
 }
 
@@ -226,24 +209,10 @@ pub struct Config {
     /// check follow (`crates/axe/src/upgrade.rs`).
     #[serde(default, skip_serializing_if = "Upgrade::is_default")]
     pub upgrade: Upgrade,
-    /// `[experimental]`: features off by default until they settle.
-    #[serde(default, skip_serializing_if = "Experimental::is_off")]
-    pub experimental: Experimental,
     /// One line per removed key the file still sets ([`deprecated`]); the
     /// server and the node print them at start.
     #[serde(skip)]
     pub deprecated: Vec<String>,
-}
-
-/// `[experimental]`: features a server serves only when asked.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct Experimental {}
-
-impl Experimental {
-    fn is_off(&self) -> bool {
-        true
-    }
 }
 
 /// `[log]`: the process log of `axe server`, `axe node` and `axe mono`
@@ -1050,9 +1019,8 @@ pub struct MetricsConfig {
     pub owners: Vec<String>,
     /// Task labels reported in the `axe_label_*` series, which count a task
     /// under each listed label it carries, so they do not sum. None: no
-    /// label series. `projects` is its deprecated
-    /// name.
-    #[serde(default, alias = "projects")]
+    /// label series.
+    #[serde(default)]
     pub labels: Vec<String>,
 }
 
@@ -1109,9 +1077,8 @@ impl NodeMetrics {
     }
 }
 
-/// `[prompts]`: the node's task prompts. `{id}` is replaced, and so is
-/// `{project}` (deprecated: the task's first label) for older templates;
-/// omitted keys use the built-in text.
+/// `[prompts]`: the node's task prompts. `{id}` is replaced; omitted keys
+/// use the built-in text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prompts {
@@ -1147,19 +1114,16 @@ fn default_interrupted_prompt() -> String {
 }
 
 impl Prompts {
-    /// `template` with `{id}` and `{project}` (deprecated: the task's first
-    /// label) replaced.
-    pub fn render(template: &str, id: i64, label: &str) -> String {
-        template
-            .replace("{id}", &id.to_string())
-            .replace("{project}", label)
+    /// `template` with `{id}` replaced.
+    pub fn render(template: &str, id: i64) -> String {
+        template.replace("{id}", &id.to_string())
     }
 }
 
 /// Every run works in a run workspace, `<run_root>/task-<id>` or
-/// `<run_root>/bot-<name>` (`run_workspace.rs`). Unknown keys from older
-/// configs are ignored.
+/// `<run_root>/bot-<name>` (`run_workspace.rs`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Worktrees {
     /// Prefix of the branch each repo worktree of a run workspace checks out
     /// (`<prefix>task-<id>--work`, `<prefix>bot-<name>--work`).
@@ -1524,12 +1488,6 @@ fn default_poll_seconds() -> u64 {
 fn default_drain_abort_seconds() -> u64 {
     900
 }
-fn default_agents() -> Vec<String> {
-    vec![crate::harness::DEFAULT_AGENT.into()]
-}
-fn default_strategy() -> Strategy {
-    Strategy::Fixed
-}
 fn default_max_runs() -> i64 {
     6
 }
@@ -1630,15 +1588,6 @@ pub fn expand_tilde(p: &str) -> PathBuf {
     PathBuf::from(p)
 }
 
-/// Why a config with `[telegram]` does not load: Telegram channels live in
-/// the database, managed with `axe bot channel telegram` (store doc
-/// `harvis/docs/decisions/axe-channels-and-cloud-login.md`, section 3.4.7).
-pub const TELEGRAM_REMOVED: &str =
-    "[telegram] is no longer read from config.toml: Telegram channels \
-live in the database. To import it, run `axe server import-channels` (or start the server once) \
-with the previous axe release, or connect each bot with `axe bot channel telegram connect`; \
-then remove [telegram] and its token files.";
-
 impl Config {
     pub fn load(path: &Path) -> Result<Config> {
         match std::fs::read_to_string(path) {
@@ -1649,11 +1598,6 @@ impl Config {
     }
 
     pub fn parse(s: &str) -> Result<Config> {
-        if let Ok(raw) = s.parse::<toml::Table>() {
-            if raw.contains_key("telegram") {
-                bail!("{TELEGRAM_REMOVED}");
-            }
-        }
         let (mut cfg, deprecated) = match deprecated::strip(s)? {
             None => (toml::from_str::<Config>(s)?, vec![]),
             Some((rest, lines)) => (rest.try_into::<Config>()?, lines),
@@ -1774,23 +1718,6 @@ impl Config {
                 check_vars(arg, &BOT_VARS).with_context(|| format!("agents.{name}.bot_args"))?;
             }
         }
-        let check_agents = |list: &[String], at: &str| -> Result<()> {
-            if list.is_empty() {
-                bail!("{at}: agents list is empty");
-            }
-            for a in list {
-                if !self.agents.contains_key(a) {
-                    bail!("{at}: unknown agent {a:?}");
-                }
-            }
-            Ok(())
-        };
-        check_agents(&self.defaults.agents, "defaults")?;
-        for (i, r) in self.rules.iter().enumerate() {
-            if let Some(a) = &r.agents {
-                check_agents(a, &format!("rule[{i}] ({})", r.matcher.key()))?;
-            }
-        }
         for (key, names, extra) in [
             ("metrics.owners", &self.metrics.owners, "-_.:@"),
             ("metrics.labels", &self.metrics.labels, "-_."),
@@ -1872,72 +1799,6 @@ impl Config {
         }
     }
 
-    /// True when `[defaults]` or a `[[rule]]` sets `agents` or `strategy`:
-    /// deprecated selection settings, replaced by stored rules (`rule.rs`).
-    pub fn sets_legacy_selection(&self) -> bool {
-        let d = Defaults::default();
-        self.defaults.agents != d.agents
-            || self.defaults.strategy != d.strategy
-            || self
-                .rules
-                .iter()
-                .any(|r| r.agents.is_some() || r.strategy.is_some())
-    }
-
-    /// `[defaults]` and `[[rule]]` agent lists as stored rules, for the one-time
-    /// import: the default rule, then one rule per `[[rule]]` with `agents`
-    /// (`match.label`, or its old name `match.project`, and `match.owner`
-    /// carry over; its file position is its
-    /// priority, so the last applicable rule still wins). Each agent becomes
-    /// its harness. Refused, with the reason, when that could change
-    /// selection: an agent with no harness, an agent that is not the only
-    /// agent of its harness, or a round-robin strategy.
-    /// `harness` names each agent's harness, or why it has none it alone
-    /// runs: the registry's runtimes back the agents
-    /// (`runtime::Registry::sole_harness`).
-    pub fn rules_to_import_with(
-        &self,
-        harness: &dyn Fn(&str) -> std::result::Result<String, String>,
-    ) -> std::result::Result<Vec<crate::rule::NewRule>, String> {
-        let uses = |agents: &[String]| -> std::result::Result<Vec<crate::rule::Use>, String> {
-            agents
-                .iter()
-                .map(|a| {
-                    Ok(crate::rule::Use {
-                        node: None,
-                        harness: harness(a)?,
-                        model: None,
-                        effort: None,
-                    })
-                })
-                .collect()
-        };
-        let round_robin = |s: Option<Strategy>, at: &str| match s {
-            Some(Strategy::RoundRobin) => Err(format!("{at} uses strategy round_robin")),
-            _ => Ok(()),
-        };
-        round_robin(Some(self.defaults.strategy), "[defaults]")?;
-        let mut out = vec![crate::rule::NewRule {
-            matcher: crate::rule::Match::default(),
-            uses: uses(&self.defaults.agents)?,
-            priority: 0,
-        }];
-        for (i, r) in self.rules.iter().enumerate() {
-            round_robin(r.strategy, &format!("rule[{i}] ({})", r.matcher.key()))?;
-            let Some(agents) = &r.agents else { continue };
-            out.push(crate::rule::NewRule {
-                matcher: crate::rule::Match {
-                    label: r.matcher.label.clone(),
-                    owner: r.matcher.owner.clone(),
-                    ..Default::default()
-                },
-                uses: uses(agents)?,
-                priority: i as i64 + 1,
-            });
-        }
-        Ok(out)
-    }
-
     /// The run limits of a task with `labels` and
     /// `owner`.
     pub fn resolve(&self, labels: &[String], owner: Option<&str>) -> Resolved {
@@ -1968,7 +1829,7 @@ impl Config {
 }
 
 /// Placeholders an agent command template may use.
-pub const TEMPLATE_VARS: [&str; 5] = ["session_id", "prompt", "cwd", "task_id", "project"];
+pub const TEMPLATE_VARS: [&str; 4] = ["session_id", "prompt", "cwd", "task_id"];
 
 /// The config `axe init` writes: a `stub` agent for a first run without a
 /// model, with [`STARTER_RUNTIME`] as its runtime. It must parse
@@ -2042,80 +1903,37 @@ fn check_vars(arg: &str, extra: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Keys removed for good (store doc `harvis/docs/decisions/axe-feature-flags.md`,
-/// PR 3): the behaviour each switched is always on. For one release a file
-/// that still sets one loads, with a warning, instead of failing on an
-/// unknown field. The next release deletes this module, and such a file
-/// fails to load.
+/// A key removed in this release: the behaviour it switched is always on.
+/// For one release a file that still sets it loads, with a warning, so a
+/// node that upgrades itself starts. The next release deletes this module,
+/// and such a file fails to load as with any unknown key.
 pub mod deprecated {
     use anyhow::Result;
 
-    /// `(section, key, why)`; key `*` is the whole section. `[node]` is
-    /// the `[dispatcher]` alias.
-    const REMOVED: [(&str, &str, &str); 9] = [
-        (
-            "defaults",
-            "transcribe_voice",
-            "voice transcription is always on",
-        ),
-        ("services", "enabled", "the node always supervises services"),
-        (
-            "dispatcher",
-            "housekeep",
-            "the node always applies housekeeping (`axe housekeeping --dry-run` reports)",
-        ),
-        (
-            "node",
-            "housekeep",
-            "the node always applies housekeeping (`axe housekeeping --dry-run` reports)",
-        ),
-        (
-            "cli",
-            "*",
-            "the skill refresh is always on; AXE_UPDATE_CHECK=0 turns the release check off",
-        ),
-        (
-            "dispatcher",
-            "push_dispatch",
-            "the server always pushes work to its nodes",
-        ),
-        (
-            "node",
-            "push_dispatch",
-            "the server always pushes work to its nodes",
-        ),
-        ("experimental", "axe_chat", "axe_chat is always on"),
-        (
-            "experimental",
-            "voice_fix",
-            "voice correction was removed; voice notes get the plain transcript",
-        ),
-    ];
+    /// The sections `push_dispatch` was read from: `[node]`, before that
+    /// `[dispatcher]`.
+    const SECTIONS: [&str; 2] = ["dispatcher", "node"];
 
-    /// `None` when `text` sets no removed key (or is not TOML: the normal
-    /// parse reports that); else the table without them and one warning
-    /// line per key. `[dispatcher]`/`[node]` left empty goes too.
+    /// `None` when `text` does not set the removed key (or is not TOML: the
+    /// normal parse reports that); else the table without it and one warning
+    /// line per use. A section left empty goes too.
     pub fn strip(text: &str) -> Result<Option<(toml::Table, Vec<String>)>> {
         let Ok(mut table) = text.parse::<toml::Table>() else {
             return Ok(None);
         };
         let mut lines = Vec::new();
-        for (section, key, why) in REMOVED {
+        for section in SECTIONS {
             let Some(toml::Value::Table(t)) = table.get_mut(section) else {
                 continue;
             };
-            if key == "*" {
-                table.remove(section);
-                lines.push(format!("[{section}] is ignored and will be refused in the next release: {why}; remove it"));
-                continue;
-            }
-            if t.remove(key).is_none() {
+            if t.remove("push_dispatch").is_none() {
                 continue;
             }
             lines.push(format!(
-                "[{section}] {key} is ignored and will be refused in the next release: {why}; remove it"
+                "[{section}] push_dispatch is ignored and will be refused in the next release: \
+                 the server always pushes work to its nodes; remove it"
             ));
-            if matches!(section, "dispatcher" | "node") && t.is_empty() {
+            if t.is_empty() {
                 table.remove(section);
             }
         }
@@ -2134,44 +1952,29 @@ pub mod deprecated {
         use super::super::Config;
 
         #[test]
-        fn removed_keys_load_with_one_warning_each() {
-            let cfg = Config::parse(
-                "[defaults]\ntranscribe_voice = false\nmax_runs = 4\n\
-                 [services]\nenabled = false\nlog_bytes = 8192\n\
-                 [dispatcher]\nhousekeep = \"apply\"\n\
-                 [cli]\nskill_refresh = false\nupdate_check = false\n",
-            )
-            .unwrap();
-            // The keys around them still apply.
-            assert_eq!(cfg.defaults.max_runs, 4);
-            assert_eq!(cfg.services.log_bytes, 8192);
-            assert_eq!(cfg.deprecated.len(), 4, "{:?}", cfg.deprecated);
-            for (w, key) in cfg.deprecated.iter().zip([
-                "[defaults] transcribe_voice",
-                "[services] enabled",
-                "[dispatcher] housekeep",
-                "[cli]",
-            ]) {
-                assert!(w.starts_with(key), "{w}");
-                assert!(w.contains("next release"), "{w}");
-            }
-            // hlab's line, under the `[node]` alias too.
+        fn the_removed_key_loads_with_a_warning() {
             for section in ["dispatcher", "node"] {
-                let cfg = Config::parse(&format!("[{section}]\nhousekeep = \"apply\"\n")).unwrap();
-                assert_eq!(cfg.deprecated.len(), 1);
-                assert!(cfg.deprecated[0].starts_with(&format!("[{section}] housekeep")));
+                let cfg = Config::parse(&format!("[{section}]\npush_dispatch = false\n")).unwrap();
+                assert_eq!(cfg.deprecated.len(), 1, "{:?}", cfg.deprecated);
+                assert!(cfg.deprecated[0].starts_with(&format!("[{section}] push_dispatch")));
             }
         }
 
+        /// Keys an earlier release dropped fail like any unknown key, and
+        /// the error names them.
         #[test]
-        fn a_config_that_still_turns_voice_correction_on_starts_with_a_warning() {
-            let cfg = Config::parse("[experimental]\nvoice_fix = true\n").unwrap();
-            assert_eq!(cfg.deprecated.len(), 1, "{:?}", cfg.deprecated);
-            assert!(
-                cfg.deprecated[0].starts_with("[experimental] voice_fix is ignored"),
-                "{}",
-                cfg.deprecated[0]
-            );
+        fn long_removed_keys_are_refused_by_name() {
+            for (text, key) in [
+                ("[defaults]\ntranscribe_voice = false\n", "transcribe_voice"),
+                ("[services]\nenabled = false\n", "enabled"),
+                ("[node]\nhousekeep = \"apply\"\n", "housekeep"),
+                ("[dispatcher]\nhousekeep = \"apply\"\n", "dispatcher"),
+                ("[cli]\nskill_refresh = false\n", "cli"),
+                ("[experimental]\naxe_chat = true\n", "experimental"),
+            ] {
+                let err = format!("{:#}", Config::parse(text).unwrap_err());
+                assert!(err.contains(&format!("unknown field `{key}`")), "{err}");
+            }
         }
 
         #[test]
@@ -2182,8 +1985,8 @@ pub mod deprecated {
                 .deprecated
                 .is_empty());
             for bad in [
-                "[services]\nenabled = true\nbogus = 1\n",
-                "[dispatcher]\nhousekeep = \"apply\"\nbogus = 1\n",
+                "[services]\nbogus = 1\n",
+                "[node]\npush_dispatch = false\nbogus = 1\n",
                 "[defaults]\nbogus = 1\n",
                 "[node_metrics]\nsample_seconds = 0\n",
             ] {

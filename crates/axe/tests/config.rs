@@ -1,8 +1,7 @@
-use axe::config::{Config, Prompts, SessionMode, Strategy};
+use axe::config::{Config, Prompts, SessionMode};
 
 const CFG: &str = r#"
 [defaults]
-agents = ["claude"]
 max_runs = 6
 
 [agents.codex]
@@ -10,19 +9,16 @@ cmd = ["codex", "exec", "{prompt}"]
 session = "jsonl:thread_id"
 
 [[rule]]
-match = { project = "ivy-ops" }
-agents = ["codex"]
+match = { label = "ivy-ops" }
 
 [[rule]]
-agents = ["claude", "codex"]
-strategy = "round_robin"
 
 [[rule]]
-match = { project = "ivy-ops" }
+match = { label = "ivy-ops" }
 max_runs = 3
 
 [[rule]]
-match = { project = "ivy-ops" }
+match = { label = "ivy-ops" }
 max_runs = 4
 "#;
 
@@ -120,7 +116,7 @@ fn max_resumes_resolves_fieldwise() {
 [defaults]
 max_resumes = 8
 [[rule]]
-match = { project = "a" }
+match = { label = "a" }
 max_resumes = 2
 "#,
     )
@@ -171,8 +167,14 @@ fn retired_keys_are_rejected() {
         "[pool]\ntotal = 3\npriority = [\"builder\"]",
         "[defaults]\ncontinuity = \"resume\"",
         "[defaults]\nconcurrency = 1",
+        "[defaults]\nagents = [\"claude\"]",
+        "[defaults]\nstrategy = \"fixed\"",
+        "[[rule]]\nagents = [\"claude\"]",
+        "[[rule]]\nstrategy = \"fixed\"",
         "[[rule]]\nmatch = { persona = \"builder\" }\nmax_runs = 1",
         "[[rule]]\ncontinuity = \"resume\"",
+        "[[rule]]\nmatch = { project = \"a\" }",
+        "[metrics]\nprojects = [\"a\"]",
     ] {
         assert!(Config::parse(old).is_err(), "{old}");
     }
@@ -180,7 +182,13 @@ fn retired_keys_are_rejected() {
 
 #[test]
 fn unknown_template_variables_are_rejected() {
-    for var in ["persona_file", "prompt_with_persona", "persona", "bogus"] {
+    for var in [
+        "project",
+        "persona_file",
+        "prompt_with_persona",
+        "persona",
+        "bogus",
+    ] {
         let cfg = format!("[agents.x]\ncmd = [\"x\", \"--f={{{var}}}\"]");
         let err = Config::parse(&cfg).unwrap_err();
         assert!(
@@ -193,16 +201,13 @@ fn unknown_template_variables_are_rejected() {
     // Known variables and non-identifier braces (inline JSON) are accepted.
     Config::parse(
         r#"[agents.x]
-cmd = ["x", "{session_id}", "{prompt}", "{cwd}", "{task_id}", "{project}", "{\"a\":1}"]"#,
+cmd = ["x", "{session_id}", "{prompt}", "{cwd}", "{task_id}", "{\"a\":1}"]"#,
     )
     .unwrap();
 }
 
 #[test]
 fn validation_errors() {
-    assert!(Config::parse("[defaults]\nagents = [\"nope\"]").is_err());
-    assert!(Config::parse("[defaults]\nagents = []").is_err());
-    assert!(Config::parse("[[rule]]\nmatch = { project = \"a\" }\nagents = [\"ghost\"]").is_err());
     assert!(Config::parse("[agents.x]\ncmd = [\"x\"]\nsession = \"bogus\"").is_err());
     assert!(Config::parse("[agents.x]\ncmd = ['x']\nresume_cmd = []").is_err());
     assert!(Config::parse("poll_seconds = 0").is_err());
@@ -217,7 +222,6 @@ workspace_root = "~/workspace"
 log_dir = "~/.local/state/axe/logs"
 
 [defaults]
-agents = ["claude"]
 max_runs = 20
 
 [agents.codex]
@@ -237,10 +241,10 @@ prefix = "acme"
 resource = { "service.namespace" = "acme", "deployment.environment" = "lab" }
 
 [metrics]
-projects = ["alpha", "beta"]
+labels = ["alpha", "beta"]
 
 [prompts]
-fresh = "Do task {id} of {project}."
+fresh = "Do task {id}."
 "#,
     )
     .unwrap();
@@ -248,8 +252,6 @@ fresh = "Do task {id} of {project}."
     assert_eq!(cfg.pool_bots(), Some(2));
     assert!(cfg.rules.is_empty());
     assert_eq!(cfg.worktrees.as_ref().unwrap().branch_prefix, "agent/");
-    assert_eq!(cfg.defaults.agents, ["claude"]);
-    assert_eq!(cfg.defaults.strategy, Strategy::Fixed);
     assert_eq!(cfg.defaults.max_runs, 20);
     assert_eq!(
         cfg.agents["codex"].session_mode().unwrap(),
@@ -267,10 +269,7 @@ fresh = "Do task {id} of {project}."
             ("acme.task_id".into(), "7".into()),
         ]
     );
-    assert_eq!(
-        Prompts::render(&cfg.prompts.fresh, 7, "alpha"),
-        "Do task 7 of alpha."
-    );
+    assert_eq!(Prompts::render(&cfg.prompts.fresh, 7), "Do task 7.");
     assert_eq!(cfg.prompts.resume, Prompts::default().resume);
 }
 
@@ -293,7 +292,7 @@ fn neutral_defaults() {
         "axe/"
     );
     assert_eq!(
-        Prompts::render(&cfg.prompts.fresh, 3, "alpha"),
+        Prompts::render(&cfg.prompts.fresh, 3),
         "Work axe task 3: run axe task show 3 and axe task log 3, then carry it to done. Around a merge or deploy: axe task protect 3, then --clear."
     );
     assert_eq!(axe::client::DEFAULT_SERVER, "http://127.0.0.1:8790");
@@ -306,22 +305,24 @@ fn metrics_owners_and_labels_are_validated() {
     assert!(Config::parse("[metrics]\nowners = [\"a\\\"b\"]").is_err());
     assert!(Config::parse("[metrics]\nlabels = [\"a:b\"]").is_err());
     assert!(Config::parse("[metrics]\nlabels = [\"all\"]").is_err());
-    // `projects` is the deprecated name of `labels`.
-    assert!(Config::parse("[metrics]\nprojects = [\"other\"]").is_err());
-    assert!(Config::parse("[metrics]\nprojects = [\"all\"]").is_err());
-    assert!(Config::parse("[metrics]\nprojects = [\"a\\\"b\"]").is_err());
-    assert!(Config::parse("[metrics]\nprojects = [\"\"]").is_err());
-    assert!(Config::parse("[metrics]\nprojects = [\"a-b_c.d\"]").is_ok());
+    assert!(Config::parse("[metrics]\nlabels = [\"other\"]").is_err());
+    assert!(Config::parse("[metrics]\nlabels = [\"all\"]").is_err());
+    assert!(Config::parse("[metrics]\nlabels = [\"a\\\"b\"]").is_err());
+    assert!(Config::parse("[metrics]\nlabels = [\"\"]").is_err());
+    assert!(Config::parse("[metrics]\nlabels = [\"a-b_c.d\"]").is_ok());
     assert!(Config::parse("[otel]\nbogus = 1").is_err());
     assert!(Config::parse("[prompts]\nbogus = \"x\"").is_err());
 }
 
 #[test]
-fn worktrees_table_is_optional_and_ignores_retired_keys() {
+fn worktrees_table_is_optional_and_refuses_unknown_keys() {
     assert!(Config::parse("").unwrap().worktrees.is_none());
     assert!(Config::parse("[worktrees]\n").unwrap().worktrees.is_some());
-    let old = "[worktrees]\nkeeper_config = \"k\"\nobserver_config = \"o\"\n";
-    assert!(Config::parse(old).unwrap().worktrees.is_some());
+    let err = Config::parse("[worktrees]\nkeeper_config = \"k\"\n").unwrap_err();
+    assert!(
+        format!("{err:#}").contains("unknown field `keeper_config`"),
+        "{err:#}"
+    );
 }
 
 fn args(c: &[String]) -> Vec<&str> {
@@ -352,101 +353,22 @@ fn repo_url_is_optional_and_never_embeds_credentials() {
     Config::parse("[repos.a]\nurl = \"ssh://git@github.com/o/a.git\"").unwrap();
 }
 
-/// The one-time rule import, each agent standing for its own harness.
-fn import(cfg: &Config) -> Result<Vec<axe::rule::NewRule>, String> {
-    cfg.rules_to_import_with(&|a| {
-        cfg.agents
-            .get(a)
-            .and_then(|x| x.harness())
-            .map(String::from)
-            .ok_or(format!("agent {a:?} has no harness"))
-    })
-}
-
 #[test]
-fn agents_infer_their_harness_and_configs_import_as_rules() {
-    // A claude agent and a codex agent, claude by default: one default rule.
-    let cfg = Config::parse(
-        r#"
-[defaults]
-agents = ["claude"]
-strategy = "fixed"
-max_runs = 20
-
-[agents.codex]
-cmd = ["codex", "exec", "--json", "{prompt}"]
-session = "jsonl:thread_id"
-"#,
-    )
-    .unwrap();
+fn agents_infer_their_harness() {
+    let cfg = Config::parse("[agents.codex]\ncmd = [\"codex\", \"exec\", \"{prompt}\"]\n").unwrap();
     assert_eq!(cfg.agents["claude"].harness(), Some("claude-code"));
     assert_eq!(cfg.agents["codex"].harness(), Some("codex"));
-    let rules = import(&cfg).unwrap();
-    assert_eq!(rules.len(), 1);
-    assert_eq!(rules[0].matcher, axe::rule::Match::default());
-    assert_eq!(rules[0].uses, ["claude-code".parse().unwrap()]);
-    assert!(!cfg.sets_legacy_selection(), "the built-in default");
-
-    // CFG: a project rule becomes a label rule; round-robin cannot import.
-    let cfg = Config::parse(CFG).unwrap();
-    let err = import(&cfg).unwrap_err();
-    assert!(err.contains("round_robin"), "{err}");
-    assert!(cfg.sets_legacy_selection());
-    let cfg = Config::parse(&CFG.replace("strategy = \"round_robin\"", "")).unwrap();
-    let rules = import(&cfg).unwrap();
-    let got: Vec<(Option<&str>, Vec<String>, i64)> = rules
-        .iter()
-        .map(|r| {
-            (
-                r.matcher.label.as_deref(),
-                r.uses.iter().map(|u| u.to_string()).collect(),
-                r.priority,
-            )
-        })
-        .collect();
-    assert_eq!(
-        got,
-        [
-            (None, vec!["claude-code".to_string()], 0),
-            (Some("ivy-ops"), vec!["codex".to_string()], 1),
-            (
-                None,
-                vec!["claude-code".to_string(), "codex".to_string()],
-                2
-            ),
-        ]
-    );
-
     // A custom command has no harness unless it says so.
-    let cfg = Config::parse("[agents.x]\ncmd = [\"sh\"]\n[defaults]\nagents = [\"x\"]").unwrap();
+    let cfg = Config::parse("[agents.x]\ncmd = [\"sh\"]\n").unwrap();
     assert_eq!(cfg.agents["x"].harness(), None);
-    assert!(import(&cfg).unwrap_err().contains("no harness"));
     let cfg = Config::parse("[agents.x]\ncmd = [\"/opt/bin/codex\"]\n").unwrap();
     assert_eq!(cfg.agents["x"].harness(), Some("codex"));
-    // `x` drives codex, so the built-in `codex` agent stays out and the
-    // import still sees one agent per harness.
+    // `x` drives codex, so the built-in `codex` agent stays out.
     assert_eq!(
         cfg.agents.keys().collect::<Vec<_>>(),
         ["antigravity", "claude", "opencode", "pi", "x"]
     );
     assert!(Config::parse("[agents.x]\ncmd = [\"sh\"]\nharness = \"claude\"").is_err());
-}
-
-/// `[dispatcher] housekeep` (or `[node]`) is removed: for one release it
-/// loads with a warning (hlab's `housekeep = "apply"`), the server and the
-/// node print it, and nothing else may sit in the section.
-#[test]
-fn removed_housekeep_key_warns() {
-    for section in ["dispatcher", "node"] {
-        let cfg = Config::parse(&format!("[{section}]\nhousekeep = \"apply\"\n")).unwrap();
-        assert_eq!(cfg.deprecated.len(), 1, "{section}");
-        assert!(
-            cfg.deprecated[0].contains("housekeep"),
-            "{:?}",
-            cfg.deprecated
-        );
-        assert!(Config::parse(&format!("[{section}]\nhousekeep = \"off\"\nx = 1\n")).is_err());
-    }
 }
 
 /// `[blobs.s3]` authenticates with the key files or `bearer_token_url`,
@@ -564,7 +486,7 @@ fn tunnels_enabled_without_a_domain_fails_to_load() {
 fn metrics_enabled_defaults_on() {
     assert!(Config::parse("").unwrap().metrics.enabled);
     assert!(
-        Config::parse("[metrics]\nprojects = [\"a\"]\n")
+        Config::parse("[metrics]\nlabels = [\"a\"]\n")
             .unwrap()
             .metrics
             .enabled

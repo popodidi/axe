@@ -546,10 +546,7 @@ fn card_wake_asks_for_the_card_and_the_decide_line() {
     assert_eq!(needs.len(), 1);
     assert!(board::card_needs(&c, "other").unwrap().is_empty());
     let note = board::card_wake_note(&needs[0]);
-    assert!(
-        note.contains(&format!("axe bot tg send --task {t}")),
-        "{note}"
-    );
+    assert!(note.contains(&format!("axe tg send --task {t}")), "{note}");
     assert!(
         note.contains(&format!("--ref task:{t} --section Decide")),
         "{note}"
@@ -681,7 +678,7 @@ fn the_cli_and_api_drive_the_verbs_and_a_card_adds_no_line() {
     let dir = tempfile::tempdir().unwrap();
     let srv = common::Server::start(dir.path());
     let f = dir.path().join("bot.json");
-    std::fs::write(&f, json!({"name": "cos", "project": "p"}).to_string()).unwrap();
+    std::fs::write(&f, json!({"name": "cos", "labels": ["p"]}).to_string()).unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
     srv.ok(&["bot", "subscribe", "cos", "--why", "test"]);
     let b = |args: &[&str]| {
@@ -808,7 +805,6 @@ fn the_cli_and_api_drive_the_verbs_and_a_card_adds_no_line() {
     for (path, origin) in [
         ("/api/bots/cos/board/items/1/done", Some("http://evil.test")),
         ("/api/bots/cos/board/items/1/done", None),
-        ("/api/bots/cos/board/items/1/drop", Some(own.as_str())),
         ("/api/bots/cos/board/items", Some(own.as_str())),
     ] {
         assert_eq!(

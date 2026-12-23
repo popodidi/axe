@@ -727,7 +727,7 @@ pub fn audit_wakes(conn: &Connection, days: i64, now: i64) -> Result<Vec<WakeLin
     Ok(out)
 }
 
-/// The message ids (`#N`, a `bot_messages` id as `axe bot tg log` shows
+/// The message ids (`#N`, a `bot_messages` id as `axe tg log` shows
 /// them) that `text` cites.
 pub fn cited_ids(text: &str) -> Vec<i64> {
     let mut out = Vec::new();
@@ -752,7 +752,7 @@ pub fn verify_owner_cite(conn: &Connection, text: &str) -> Result<Vec<i64>> {
     let ids = cited_ids(text);
     if ids.is_empty() {
         bail!(
-            "an owner decision cites the owner's message: name its id, e.g. \"msg #873\" (axe bot tg log)"
+            "an owner decision cites the owner's message: name its id, e.g. \"msg #873\" (axe tg log)"
         );
     }
     let owner: Option<String> = conn

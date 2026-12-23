@@ -135,7 +135,7 @@ fn add_task(url: &str, token: Option<&str>) -> Result<u16, u16> {
     }
     post(
         "/api/tasks",
-        serde_json::json!({"project": "demo", "title": "from mono test", "owner": "bot:cos"}),
+        serde_json::json!({"labels": ["demo"], "title": "from mono test", "owner": "bot:cos"}),
     )
 }
 

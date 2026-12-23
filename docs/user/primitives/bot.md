@@ -25,7 +25,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot add cos` / `axe bot add --file bot.json` (`--owner-only`) | Create a bot (the owner only; a bot gets 403); the first one, suggested `cos` (chief of staff), owns the work you make from a shell (`--owner bot:cos`). The JSON takes `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label). Other local bots may wake and message it (a `local_bots` binding on it) unless `--owner-only` |
 | `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later; `--context KEY` or `--tg [CHAT_ID]` for a context, default `background`, or the calling run's own context inside a run of the bot). A bot wakes only itself and a task run only its task's owner bot: a bot asks another with `axe chat send NAME 'text'` |
 | `axe bot contexts NAME` | Its contexts: session, live run, queued wakes and last run of each |
-| `axe tg send 'text'` / `axe chat send 'text'` | Talk on Telegram (`--reply-to ID` to quote an earlier message; `axe bot tg` is a deprecated alias for one release) or in [axe_chat](../guides/axe-chat.md); inside a run both default to the run's own chat; `--ref task:3089` adds a [typed ref](../guides/axe-chat.md#refs) (a link line on Telegram); in `axe tg send` and `axe tg set` text given as an argument, `\n` is a line break (`\\n` a literal `\n`), and `--file` text is sent as is |
+| `axe tg send 'text'` / `axe chat send 'text'` | Talk on Telegram (`--reply-to ID` to quote an earlier message) or in [axe_chat](../guides/axe-chat.md); inside a run both default to the run's own chat; `--ref task:3089` adds a [typed ref](../guides/axe-chat.md#refs) (a link line on Telegram); in `axe tg send` and `axe tg set` text given as an argument, `\n` is a line break (`\\n` a literal `\n`), and `--file` text is sent as is |
 | `axe bot inbox NAME` / `axe bot wake rm ID` / `axe bot wake set ID --in 4h` | List its queued wakes, cancel one, change one's time or `--note` |
 | `axe bot inbox --take --hook pre-tool --format codex` | Run by a live run's hooks, never by hand: `--hook pre-tool`, `post-tool` or `stop`, `--format claude` (default), `codex`, `agy` (Antigravity) or `text` (the message alone, for the OpenCode plugin and the Pi extension); delivers new owner messages mid-run (see below) |
 | `axe bot schedule add SCHEDULE --bot NAME --cron … --objective … --why …` | A recurring wake |
@@ -34,7 +34,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe subscription list --principal bot:NAME` (and `set`, `rm`) | The same subscriptions through the principal-keyed API the owner's notifications use ([Subscriptions and notifications](../concepts/notifications.md)) |
 | `axe bot show NAME` / `axe bot log NAME` / `axe bot show NAME --notes` | State, history, notebook |
 | `axe bot board show` | What the owner should see (`--bot NAME`) |
-| `axe bot set NAME --notes-file F --notes-rev N --why …` | Replace its notebook via unified `bot.set` (`PATCH /api/bots/{name}`; 12 KiB cap; over it is refused; `--notes-file -` reads stdin; legacy `PUT /api/bots/{name}/notes` kept as an alias); with `--notes-rev`, refused when another run wrote it since revision N (`axe bot show` prints the revision) |
+| `axe bot set NAME --notes-file F --notes-rev N --why …` | Replace its notebook via unified `bot.set` (`PATCH /api/bots/{name}`; 12 KiB cap; over it is refused; `--notes-file -` reads stdin); with `--notes-rev`, refused when another run wrote it since revision N (`axe bot show` prints the revision) |
 | `axe bot notes append --bot NAME --text T` | Add lines to the end of its notebook without a revision (`--file F`) |
 | `axe bot notes archive --bot NAME --file F` | Append done history to its notes archive, the store doc `bots/NAME/notes-archive.md` |
 | `axe bot set NAME …` | Change identity, conduct, repos, labels (`--label`, `--unlabel`), runtime or session rotation (with `--why`). Only the owner changes repos, labels and node. See [Runtime settings](#runtime-settings) for `--agent` and `--backup`. |
@@ -189,8 +189,8 @@ its Runs and Wakes tabs this way
 A bot's notes are its working memory: open threads and judgment, capped at
 12 KiB. A run that ends with 120k tokens of context or more retires the
 session, and the next wake starts fresh with the notes in its first prompt.
-Both are defaults; `axe bot set NAME --shrink-at 200k --inline-notes off`
-overrides them per bot, and `axe bot show NAME` prints the `rotation` in
+`axe bot set NAME --shrink-at 200k`
+overrides that threshold per bot, and `axe bot show NAME` prints the `rotation` in
 effect. Done history goes to the bot's notes archive with
 `axe bot notes archive`: one dated entry per call in the store doc
 `bots/NAME/notes-archive.md` (`NAME` is the bot's first name after a rename),

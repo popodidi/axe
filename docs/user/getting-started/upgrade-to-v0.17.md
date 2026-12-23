@@ -8,8 +8,8 @@ v0.17 nodes: a v0.16 node connects, finishes the runs it has and then waits
 until it is upgraded ([steps](#upgrade-the-server-and-its-nodes)). The CLI of
 v0.16 and Axe Desktop's chat keep working.
 
-v0.17.0 also removes commands, API routes and portal links that had no known use,
-and the handling of data older releases left behind. Before you upgrade, look
+v0.17.0 also removes commands, flags, config keys, API routes and portal links
+that had no known use, and the handling of data older releases left behind. Before you upgrade, look
 for the old names in your scripts, services, bookmarks and agent
 instructions, and replace them.
 
@@ -73,6 +73,61 @@ gone. A config that still has it works, with a warning: delete the line.
 | `[node] push_dispatch` | None: the server always pushes work |
 | `POST /api/dispatcher/services` and the node operations `ready`, `bot_ready`, `bot_control`, `bot_queued_voices` (between node and server) | None: the server pushes them over the node's link |
 | `GET /api/overview` (operation `meta.overview`, MCP tool `meta_overview`) | `GET /api/tasks?state=blocked` and `?state=escalated`, `GET /api/runs?live=1`, `GET /api/bots`, `GET /api/admission` |
+
+### Commands and flags
+
+A removed command or flag fails as an unknown one, and the message names it.
+
+| Old | New |
+|---|---|
+| CLI command `dispatch` | `axe node`. **Change the unit or script that starts a node before you upgrade it**, or the node does not start |
+| CLI command `bot tg` | `axe tg` |
+| `--project NAME`, `--all-projects` | `--label NAME`, `--all` |
+| `bot add` and `bot set` flag `--inline-notes` | None: a fresh session's first prompt always carries the bot's notes |
+| Server flags `--experimental-chat` and `--experimental-voice-fix`, and their environment variables | None: axe chat is always on, voice correction is gone |
+
+### Config keys and files
+
+The server, the node and the CLI refuse a config with a removed key and name
+the key. Before you upgrade, run `axe config` with the new binary against each
+host's config file.
+
+| Old | New |
+|---|---|
+| `[defaults] agents`, `strategy` | `axe rule add --default --use HARNESS`. With no rule the default harness (`claude-code`) picks |
+| `[[rule]] agents`, `strategy` | `axe rule add --match label=NAME --use HARNESS`; a `[[rule]]` keeps its run limits |
+| `[[rule]] match = { project = "NAME" }` | `match = { label = "NAME" }` |
+| `[metrics] projects` | `labels` |
+| `{project}` in an agent's command | None: write the value. In `[prompts]` it is no longer replaced and reaches the agent as written |
+| `[telegram]` | Connect each bot with `axe bot channel telegram connect` (v0.16 already refused it) |
+| Unknown keys in `[worktrees]` | None: only `branch_prefix` and `run_root` exist |
+| `[defaults] transcribe_voice`, `[services] enabled`, `[node] housekeep` and `[dispatcher] housekeep`, `[cli]`, `[experimental]` | None: they already did nothing |
+| `project` or `projects` in a bot, goal or routine file | `labels = ["NAME"]` |
+
+Nodes copy the agent lists of `[defaults]` and `[[rule]]` into the server's
+rules when they start, so a v0.16 install that has run has them there:
+`axe rule list` shows them. Delete the keys from the config.
+
+### API routes
+
+| Old | New |
+|---|---|
+| `POST /api/rules/{id}/remove` | `DELETE /api/rules/{id}` |
+| `POST /api/goals/{name}/drop` | `DELETE /api/goals/{name}` |
+| `POST /api/routines/{id}/archive` | `DELETE /api/routines/{id}` |
+| `GET /api/routines/{id}/history` | `GET /api/routines/{id}/tasks` |
+| `POST /api/docs/rm` | `DELETE /api/docs/{path}` |
+| `POST /api/docs/comments/{id}/rm` | `DELETE /api/docs/comments/{id}` |
+| `PUT /api/bots/{name}/notes` | `PATCH /api/bots/{name}` with `notes` |
+| `POST /api/bots/{name}/schedules/{sched}/remove` | `DELETE /api/bots/{name}/schedules/{sched}` |
+| `POST /api/bots/{name}/subscriptions/remove` | `DELETE /api/bots/{name}/subscriptions` |
+| `POST /api/bots/{name}/board/items/{id}/drop` | `DELETE /api/bots/{name}/board/items/{id}` |
+| `/api/bots/{bot}/services/{name}` and its `start`, `stop` and `logs` | `/api/services/{name}`, same methods; to declare one, name the bot in `owner` |
+| `project` in a request's query or body | `label`; the old name is ignored |
+
+`POST /api/subscriptions/remove` and `GET /api/bots/{bot}/services` stay for
+v0.16 clients. New code uses `DELETE /api/subscriptions` and
+`GET /api/services?owner=bot:NAME`.
 
 `POST /api/claim` stays, so the `task claim` command of a v0.16 CLI still
 works against a v0.17 server.

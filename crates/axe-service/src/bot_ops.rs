@@ -176,7 +176,7 @@ pub struct Add {
     pub node: Option<String>,
 }
 
-/// `PATCH /api/bots/{name}` (and legacy `PUT /api/bots/{name}/notes`) body.
+/// `PATCH /api/bots/{name}` body.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Set {
     #[serde(flatten)]
@@ -266,10 +266,10 @@ pub struct Subscribe {
     pub why: String,
 }
 
-/// `DELETE /api/bots/{name}/subscriptions` (and legacy `POST .../remove`) body.
+/// `DELETE /api/bots/{name}/subscriptions` body.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Unsubscribe {
-    #[serde(alias = "project", default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(default)]
     pub all: bool,
@@ -282,7 +282,7 @@ pub struct Unsubscribe {
     pub why: String,
 }
 
-/// `POST /api/bots/{name}/board/items/{id}/{done,reopen,drop}` and `DELETE` body.
+/// `POST /api/bots/{name}/board/items/{id}/{done,reopen}` and `DELETE` body.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BoardState {
     #[serde(default)]
@@ -354,10 +354,7 @@ pub static SET: Op = Op {
         method: "PATCH",
         path: "/api/bots/{name}",
     },
-    legacy: &[Route {
-        method: "PUT",
-        path: "/api/bots/{name}/notes",
-    }],
+    legacy: &[],
     cli: Some(["bot", "set"]),
     perm: "bot.self",
     resource_of: Some(bot_resource),
@@ -849,10 +846,7 @@ pub static SCHEDULE_RM: Op = Op {
         method: "DELETE",
         path: "/api/bots/{name}/schedules/{sched}",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/bots/{name}/schedules/{sched}/remove",
-    }],
+    legacy: &[],
     cli: None,
     perm: "bot.self",
     resource_of: Some(bot_resource),
@@ -909,10 +903,7 @@ pub static UNSUBSCRIBE: Op = Op {
         method: "DELETE",
         path: "/api/bots/{name}/subscriptions",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/bots/{name}/subscriptions/remove",
-    }],
+    legacy: &[],
     cli: Some(["bot", "unsubscribe"]),
     perm: "bot.self",
     resource_of: Some(bot_resource),
@@ -1041,10 +1032,7 @@ pub static BOARD_DROP: Op = Op {
         method: "DELETE",
         path: "/api/bots/{name}/board/items/{id}",
     },
-    legacy: &[Route {
-        method: "POST",
-        path: "/api/bots/{name}/board/items/{id}/drop",
-    }],
+    legacy: &[],
     cli: None,
     perm: "bot.self",
     resource_of: Some(bot_resource),
@@ -1460,16 +1448,8 @@ fn add(c: &Call) -> Result<Reply, ServiceError> {
         who: Who,
     }
     let now = remote::epoch();
-    let mut body = c.req.body.clone();
-    if let Some(o) = body.as_object_mut() {
-        if let Some(b) = o.get_mut("bot").and_then(Value::as_object_mut) {
-            if let Some(p) = b.remove("projects").or_else(|| b.remove("project")) {
-                b.entry("labels").or_insert(p);
-            }
-        }
-    }
-    let b: Body =
-        serde_json::from_value(body).map_err(|e| ServiceError::bad_request(format!("{e}")))?;
+    let b: Body = serde_json::from_value(c.req.body.clone())
+        .map_err(|e| ServiceError::bad_request(format!("{e}")))?;
     let node = node_bind::place(&c.host.conn(true), b.node.as_deref())?;
     let agent = b.bot.agent.as_deref().unwrap_or(harness::DEFAULT_AGENT);
     c.host
@@ -2008,7 +1988,6 @@ fn subscribe(c: &Call) -> Result<Reply, ServiceError> {
 fn unsubscribe(c: &Call) -> Result<Reply, ServiceError> {
     #[derive(Deserialize)]
     struct Body {
-        #[serde(alias = "project")]
         label: Option<String>,
         #[serde(default)]
         all: bool,

@@ -4,6 +4,7 @@
 // selection into a quote with context and find a quote again in the
 // rendered Markdown, the API calls, and Ask a bot's prefilled note. The
 // matching helpers are ported from CliffLin's popodidi/axe#466.
+import { portalWrite } from "./portal-write";
 import { getJson } from "./store";
 import { portalVersion } from "./version";
 
@@ -261,9 +262,7 @@ export function commentAction(
 // Removes comment `id` with its whole thread, or only its reply `reply`
 // (its author or the owner; the portal session is the owner).
 export function removeComment(base: string, id: number, reply?: number) {
-  return post<DocComment | { removed: number }>(`${base}/api/docs/comments/${id}/rm`, {
-    reply,
-  });
+  return portalWrite<DocComment | { removed: number }>(base, "DELETE", `/api/docs/comments/${id}`, { reply });
 }
 
 // Ask a bot: one background wake from the portal (`via axe_control_plane
