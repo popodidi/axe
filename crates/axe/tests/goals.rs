@@ -438,56 +438,6 @@ fn schedule_wakes_carry_the_goal_label() {
 }
 
 #[test]
-fn v15_database_migrates_to_v16_additively() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("v15.db");
-    {
-        let c = Connection::open(&path).unwrap();
-        c.execute_batch(include_str!("fixtures/schema-v15.sql"))
-            .unwrap();
-        c.execute_batch(
-            "INSERT INTO tasks (project, title, detail, state, created_at, updated_at)
-               VALUES ('p', 't', '', 'pending', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z');
-             INSERT INTO bots (name, project, agent, state, created_at, updated_at)
-               VALUES ('a', 'p', 'claude', 'active', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z');
-             INSERT INTO bot_schedules (bot_id, name, cron, timezone, objective, enabled, next_at,
-               created_at, updated_at)
-               VALUES (1, 's', '0 9 * * *', 'UTC', 'o', 1, '2026-11-02T09:00:00Z',
-               '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z');
-             PRAGMA user_version = 15;",
-        )
-        .unwrap();
-    }
-    let mut c = db::open(&path).unwrap();
-    let version: i64 = c
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(version, 64);
-    assert_eq!(db::get_task(&c, 1).unwrap().title, "t");
-    let s = &schedule::list(&c, "a").unwrap()[0];
-    assert_eq!((s.name.as_str(), s.goal.as_deref()), ("s", None));
-    common::propose_goal(&mut c, &human(), &new_goal("g"), None, T0).unwrap();
-    schedule::set_goal(&mut c, &human(), "a", "s", "g", "w", T0).unwrap();
-    let fk: i64 = c
-        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(fk, 0);
-
-    // A compatibility downgrade (user_version lowered to 15) keeps every goal
-    // row and the column, and upgrades again in place.
-    c.pragma_update(None, "user_version", 15).unwrap();
-    drop(c);
-    let c = db::open(&path).unwrap();
-    assert_eq!(goal::list(&c, None, None).unwrap().len(), 1);
-    assert_eq!(
-        schedule::list(&c, "a").unwrap()[0].goal.as_deref(),
-        Some("g")
-    );
-}
-
-#[test]
 fn cli_drives_goals_through_the_api() {
     let dir = tempfile::tempdir().unwrap();
     let srv = common::Server::start(dir.path());

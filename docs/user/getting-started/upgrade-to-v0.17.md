@@ -13,6 +13,23 @@ that had no known use, and the handling of data older releases left behind. Befo
 for the old names in your scripts, services, bookmarks and agent
 instructions, and replace them.
 
+## From a release before v0.16
+
+**Run v0.16 once first.** It converts what v0.17 no longer does: databases
+below schema 50 (v0.11 and older) and the bot boards of releases before v0.6.
+
+1. Back up: `axe backup ./axe-backup`.
+2. Install v0.16 on the server host (`axe upgrade --version v0.16.0`) and start
+   the server. `GET /healthz` answers once the database is upgraded.
+3. Stop it and go on with v0.17 below.
+
+A v0.17 server that finds an older database does not start and leaves the
+database as it was:
+
+```text
+database schema 31 is too old: this release upgrades schema 50 and newer. Start axe v0.16 on it once, then this release. The database is unchanged.
+```
+
 ## Upgrade the server and its nodes
 
 Nodes used to ask the server for work every few seconds. The server now
@@ -153,7 +170,3 @@ These links answer 404 or open the task list instead of the page they named:
 | Task directories in `<workspace_root>/.worktrees` | Run folders in `<workspace_root>/.runs`; `axe housekeeping` no longer removes the old directories, so delete the ones you do not need |
 | Service logs in `services/<bot>/<name>.log` | `services/<name>.log`; an older log stays where it is, unread |
 | Remote control value `companion.form=pill` | `companion.form=hidden` |
-
-The server used to convert each bot's board once, from the format before
-v0.6. If you upgrade from a release that old, start a v0.16 server on the
-database first.

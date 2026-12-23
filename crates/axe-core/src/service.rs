@@ -31,9 +31,8 @@ use serde_json::{json, Value};
 use crate::bot;
 use crate::db::{self, Actor};
 
-/// v22 (v23 adds `schedule`, [`migrate`]): additive, so a database lowered to `user_version` 21 still opens with
-/// that binary and upgrades again in place. `status` is the JSON object the
-/// dispatcher last reported ([`Status`]).
+/// The services table. `status` is the JSON object the dispatcher last
+/// reported ([`Status`]).
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS services (
  id INTEGER PRIMARY KEY, owner TEXT, name TEXT NOT NULL UNIQUE,
@@ -42,167 +41,8 @@ CREATE TABLE IF NOT EXISTS services (
  enabled INTEGER NOT NULL, status TEXT NOT NULL DEFAULT '{}',
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, schedule TEXT, tunnel INTEGER, tunnel_id TEXT,
  labels TEXT NOT NULL DEFAULT '[]', api_token INTEGER NOT NULL DEFAULT 0,
- tunnel_public INTEGER NOT NULL DEFAULT 0
+ tunnel_public INTEGER NOT NULL DEFAULT 0, node TEXT NOT NULL
 );";
-
-/// v23: `services.schedule`, the [`Schedule`] as JSON, NULL for a
-/// long-running service. Additive and idempotent, so a database lowered to
-/// `user_version` 22 still opens with that binary (which runs no schedule:
-/// a scheduled service is stored `restart never`, so it would run once).
-/// v30: `services.tunnel`, the port of the service's tunnel
-/// ([`NewService::tunnel`]), and `services.tunnel_id`, its id, kept across
-/// restarts; additive as well (that binary ignores both columns).
-pub fn migrate(tx: &rusqlite::Transaction) -> Result<()> {
-    for (col, ty) in [
-        ("schedule", "TEXT"),
-        ("tunnel", "INTEGER"),
-        ("tunnel_id", "TEXT"),
-    ] {
-        let has: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('services') WHERE name=?1)",
-            [col],
-            |r| r.get(0),
-        )?;
-        if !has {
-            tx.execute_batch(&format!("ALTER TABLE services ADD COLUMN {col} {ty}"))?;
-        }
-    }
-    Ok(())
-}
-
-/// v44: `services.api_token`, whether the service takes an API token scoped
-/// to its owner bot ([`NewService::api_token`]). Additive (default off), so a
-/// database lowered to 43 still opens with that binary (which gives no
-/// service a token). After [`migrate_owner`], whose v33 rebuild copies the
-/// columns it names.
-pub fn migrate_api_token(tx: &rusqlite::Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('services') WHERE name='api_token')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch("ALTER TABLE services ADD COLUMN api_token INTEGER NOT NULL DEFAULT 0")?;
-    }
-    Ok(())
-}
-
-/// v46: `services.tunnel_public`, whether the service's tunnel is public
-/// ([`NewService::tunnel_public`]). Additive (default off: private), so a
-/// database lowered to 45 still opens with that binary (which keeps every
-/// service tunnel private). After [`migrate_owner`], as
-/// [`migrate_api_token`].
-pub fn migrate_tunnel_public(tx: &rusqlite::Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('services') WHERE name='tunnel_public')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch(
-            "ALTER TABLE services ADD COLUMN tunnel_public INTEGER NOT NULL DEFAULT 0",
-        )?;
-    }
-    Ok(())
-}
-
-/// v33: services have an `owner` (as tasks and routines) and a name unique on
-/// the server. Rebuilds `services` with `bot_id` nullable (NULL: no bot owns
-/// it), `owner` (`bot:<name>` for a bot's, else `human`, another person or
-/// NULL) and `UNIQUE(name)`, keeping every row and id (service subscriptions
-/// name services by id). Names two bots shared are made unique first: the
-/// oldest keeps its name, each other becomes `<bot>-<name>` (with `-<id>`
-/// when that is taken or too long), recorded as a `service` `rename` event of
-/// its bot. `UNIQUE(bot_id, name)` stays, so a database lowered to
-/// `user_version` 32 still opens with that binary (which sees only the
-/// bot-owned services); on the next upgrade only the rows it wrote without an
-/// owner are backfilled. Idempotent.
-pub fn migrate_owner(tx: &rusqlite::Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('services') WHERE name='owner')",
-        [],
-        |r| r.get(0),
-    )?;
-    if has {
-        // v35 drops `bot_id` (a fresh database never has it).
-        let bot_id: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('services') WHERE name='bot_id')",
-            [],
-            |r| r.get(0),
-        )?;
-        if bot_id {
-            tx.execute_batch(
-                "UPDATE services SET owner = 'bot:' || (SELECT name FROM bots WHERE bots.id=services.bot_id)
-                 WHERE owner IS NULL AND bot_id IS NOT NULL",
-            )?;
-        }
-        return Ok(());
-    }
-    // Oldest first: the first service with a name keeps it.
-    let rows: Vec<(i64, i64, String, String)> = tx
-        .prepare(
-            "SELECT s.id, s.bot_id, COALESCE(b.name, ''), s.name FROM services s
-             LEFT JOIN bots b ON b.id=s.bot_id ORDER BY s.id",
-        )?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut taken: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut renames = Vec::new();
-    for (id, _, _, name) in &rows {
-        if !seen.insert(name.clone()) {
-            renames.push(*id);
-        }
-    }
-    for (id, _, _, name) in &rows {
-        if !renames.contains(id) {
-            taken.insert(name.clone());
-        }
-    }
-    let actor = Actor::new("migration");
-    for (id, bot_id, bot_name, name) in rows.iter().filter(|r| renames.contains(&r.0)) {
-        let ok = |n: &str| db::validate_name("service", n).is_ok() && !taken.contains(n);
-        let mut new = format!("{bot_name}-{name}");
-        if !ok(&new) {
-            new = format!("{name}-{id}");
-        }
-        let mut n = 2;
-        while !ok(&new) {
-            new = format!("s{id}-{n}");
-            n += 1;
-        }
-        taken.insert(new.clone());
-        tx.execute("UPDATE services SET name=?2 WHERE id=?1", params![id, new])?;
-        bot::event(
-            tx,
-            *bot_id,
-            &actor,
-            "service",
-            &json!({"service":new,"action":"rename","from":name,
-                "why":"service names are unique on a server: another bot's service had this name"})
-            .to_string(),
-        )?;
-    }
-    tx.execute_batch(
-        "CREATE TABLE services_new (
- id INTEGER PRIMARY KEY, bot_id INTEGER REFERENCES bots(id), owner TEXT, name TEXT NOT NULL UNIQUE,
- command TEXT NOT NULL, cwd TEXT, env TEXT NOT NULL DEFAULT '{}',
- restart TEXT NOT NULL CHECK (restart IN ('always','on-failure','never')),
- enabled INTEGER NOT NULL, status TEXT NOT NULL DEFAULT '{}',
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL, schedule TEXT, tunnel INTEGER, tunnel_id TEXT,
- labels TEXT NOT NULL DEFAULT '[]',
- UNIQUE (bot_id, name)
-);
-INSERT INTO services_new (id, bot_id, owner, name, command, cwd, env, restart, enabled, status,
-  created_at, updated_at, schedule, tunnel, tunnel_id, labels)
- SELECT s.id, s.bot_id, 'bot:' || b.name, s.name, s.command, s.cwd, s.env, s.restart, s.enabled,
-  s.status, s.created_at, s.updated_at, s.schedule, s.tunnel, s.tunnel_id, s.labels
- FROM services s LEFT JOIN bots b ON b.id=s.bot_id;
-DROP TABLE services;
-ALTER TABLE services_new RENAME TO services;",
-    )?;
-    Ok(())
-}
 
 /// Restart policies: after any exit, after a failure (non-zero exit or a
 /// signal), or never.
@@ -1408,22 +1248,8 @@ pub fn migrate_node_not_null(tx: &Transaction) -> Result<()> {
             .unwrap_or_else(|| crate::node_bind::UNBOUND.to_string());
         tx.execute("UPDATE services SET node=?2 WHERE id=?1", params![id, node])?;
     }
-    crate::db::rebuild_table(tx, SCHEMA_V62, "services")
+    crate::db::rebuild_table(tx, SCHEMA, "services")
 }
-
-/// `services` as v62 declares it: [`SCHEMA`] with `node TEXT NOT NULL`
-/// ([`migrate_node_not_null`]). [`SCHEMA`] stays the v35 table, which the
-/// v35 rebuild copies.
-const SCHEMA_V62: &str = "
-CREATE TABLE IF NOT EXISTS services (
- id INTEGER PRIMARY KEY, owner TEXT, name TEXT NOT NULL UNIQUE,
- command TEXT NOT NULL, cwd TEXT, env TEXT NOT NULL DEFAULT '{}',
- restart TEXT NOT NULL CHECK (restart IN ('always','on-failure','never')),
- enabled INTEGER NOT NULL, status TEXT NOT NULL DEFAULT '{}',
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL, schedule TEXT, tunnel INTEGER, tunnel_id TEXT,
- labels TEXT NOT NULL DEFAULT '[]', api_token INTEGER NOT NULL DEFAULT 0,
- tunnel_public INTEGER NOT NULL DEFAULT 0, node TEXT NOT NULL
-);";
 
 /// What a node's services report says beyond its statuses (store doc
 /// harvis/docs/decisions/axe-multi-node-affinity-dispatch.md, ST-2 B).

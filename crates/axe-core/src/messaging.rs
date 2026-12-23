@@ -28,7 +28,7 @@ use crate::bot_context;
 use crate::db::{has_column, Actor, Forbidden};
 use crate::iam;
 
-/// The tables (v41; `chats` as of v52) and their indexes ([`INDEXES`]).
+/// The tables (`chats` as of v52) and their indexes ([`INDEXES`]).
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS chats (
  id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
  text TEXT NOT NULL DEFAULT '', refs TEXT NOT NULL DEFAULT '[]',
  attachments TEXT NOT NULL DEFAULT '[]', reply_to INTEGER, edit_of INTEGER,
  cause INTEGER, hops INTEGER NOT NULL DEFAULT 0, flags TEXT NOT NULL DEFAULT '{}',
- at TEXT NOT NULL
+ at TEXT NOT NULL, client TEXT NOT NULL DEFAULT ''
 );
 ";
 
@@ -648,11 +648,7 @@ pub(crate) fn migrate_client_version(tx: &Transaction) -> Result<()> {
     Ok(())
 }
 
-/// v41: the chat tables and `bot_wakes.chat_message_ref`. Additive: a v41
-/// database lowered to 40 still opens with that binary (it never reads
-/// them). v48: `chat_messages.client` (default empty, store doc
-/// harvis/docs/decisions/axe-bot-owned-primitives.md §3), also additive.
-/// v52: threads (`chats.parent_chat_id`, `chats.root_message_id`, kind
+/// The chat tables. v52: threads (`chats.parent_chat_id`, `chats.root_message_id`, kind
 /// `thread`: `chats` is rebuilt for its CHECK) and two-member chats: a
 /// bot-to-bot chat that had the owner added to read it becomes a `direct`
 /// chat of the two bots (the owner leaves it, and reads it as before). A
@@ -683,17 +679,6 @@ pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
         )?;
     }
     tx.execute_batch(INDEXES)?;
-    if !has_column(tx, "chat_messages", "client")? {
-        tx.execute_batch("ALTER TABLE chat_messages ADD COLUMN client TEXT NOT NULL DEFAULT ''")?;
-    }
-    if !has_column(tx, "bot_wakes", "chat_message_ref")? {
-        tx.execute_batch(
-            "ALTER TABLE bot_wakes ADD COLUMN chat_message_ref INTEGER REFERENCES chat_messages(id)",
-        )?;
-    }
-    tx.execute_batch(
-        "CREATE INDEX IF NOT EXISTS bot_wakes_chat_message ON bot_wakes(chat_message_ref)",
-    )?;
     Ok(())
 }
 

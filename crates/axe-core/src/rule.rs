@@ -37,21 +37,6 @@ CREATE TABLE IF NOT EXISTS rule_events (
  session TEXT, kind TEXT NOT NULL, body TEXT NOT NULL
 );";
 
-/// v49: `rules.owner` (nullable: every existing rule stays the human
-/// owner's), so a v49 database lowered to 48 still opens with that binary
-/// (which inserts no owner: its rules are the owner's).
-pub(crate) fn migrate_owner(tx: &Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('rules') WHERE name='owner')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch("ALTER TABLE rules ADD COLUMN owner TEXT")?;
-    }
-    Ok(())
-}
-
 /// The values of match key `channel`: where a bot run's context lives
 /// (`bot_contexts.channel`, [`crate::bot_context::parse_key`]).
 pub const CHANNELS: [&str; 3] = [

@@ -58,22 +58,6 @@ CREATE TABLE IF NOT EXISTS board_views (
 );
 ";
 
-/// v26: the board tables, and a Telegram view (pin on) for each bot's old
-/// inbox chat (the chat of its message with `flags.board`). Idempotent.
-pub(crate) fn migrate(tx: &rusqlite::Transaction) -> Result<()> {
-    tx.execute_batch(SCHEMA)?;
-    let now = bot::ts(crate::remote::epoch());
-    tx.execute(
-        "INSERT OR IGNORE INTO board_views (bot_id, channel, chat_id, thread_id, repost, created_at, updated_at)
-         SELECT m.bot_id, 'telegram', m.chat_id, COALESCE(m.thread_id, 0), ?1, ?2, ?2
-         FROM bot_messages m WHERE json_extract(m.flags,'$.board')=1
-           AND m.id = (SELECT MAX(id) FROM bot_messages x WHERE x.bot_id=m.bot_id
-                       AND json_extract(x.flags,'$.board')=1)",
-        params![DEFAULT_REPOST, now],
-    )?;
-    Ok(())
-}
-
 /// Telegram's text limit (UTF-16 units).
 pub const TEXT_LIMIT: usize = 4096;
 /// Room kept for the "+N more" line and the footer.

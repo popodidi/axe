@@ -609,66 +609,6 @@ fn views_are_per_chat_with_pin_and_repost() {
     assert_eq!(board::day_start("Asia/Taipei", T0), T0 - 16 * 3600);
 }
 
-/// v26 only adds the board tables and one Telegram view per old inbox
-/// chat (the latest message with `flags.board`); a database lowered to v25
-/// keeps its views and gets no duplicates.
-#[test]
-fn migrates_v25_inbox_chats_into_views() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("v25.db");
-    let (_d, c0) = setup();
-    drop(c0);
-    let mut c = db::open(&path).unwrap();
-    let b = NewBot {
-        name: "cos".into(),
-        agent: Some("fake".into()),
-        identity: String::new(),
-        conduct: String::new(),
-        notes: String::new(),
-        heartbeat: None,
-        nudge_after: None,
-        labels: vec!["p".into()],
-    };
-    bot::create(&mut c, &human(), &b, T0).unwrap();
-    for (msg, chat, thread, flags) in [
-        (1, 111, None, json!({"board": true, "board_retired": true})),
-        (2, -500, Some(9), json!({"board": true})),
-        (
-            3,
-            111,
-            None,
-            json!({"card_pin": true, "pinned": true, "buttons": [["A", "a"]]}),
-        ),
-    ] {
-        let m = NewMessage {
-            direction: "out".into(),
-            chat_id: chat,
-            thread_id: thread,
-            message_id: msg,
-            kind: "text".into(),
-            text: "x".into(),
-            flags,
-            ..Default::default()
-        };
-        bot::record_message(&mut c, &Actor::new("owner"), "cos", &m, T0).unwrap();
-    }
-    c.execute_batch("DROP TABLE board_items; DROP TABLE board_views; PRAGMA user_version=25;")
-        .unwrap();
-    drop(c);
-    let c = db::open(&path).unwrap();
-    let version: i64 = c
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(version, 64);
-    let v = board::views(&c, "cos").unwrap();
-    assert_eq!(v.len(), 1, "the latest board message's chat: {v:?}");
-    assert_eq!((v[0].chat_id, v[0].thread_id, v[0].pin), (-500, 9, true));
-    c.pragma_update(None, "user_version", 25).unwrap();
-    drop(c);
-    let c = db::open(&path).unwrap();
-    assert_eq!(board::views(&c, "cos").unwrap().len(), 1);
-}
-
 mod common;
 
 /// The API and CLI are thin: `axe bot board` writes through the core verbs,

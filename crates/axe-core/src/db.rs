@@ -14,6 +14,8 @@ pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordinati
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
 const SCHEMA_VERSION: i64 = 64;
+/// The oldest schema this build opens ([`open`]).
+const SCHEMA_FLOOR: i64 = 50;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS dispatcher (
@@ -72,230 +74,12 @@ CREATE TABLE IF NOT EXISTS deps (
 CREATE INDEX IF NOT EXISTS deps_prereq ON deps(prereq_id);
 ";
 
-/// The v9 `tasks`, `sessions` and `runs` tables the v8 migration rebuilds
-/// into ([`MIGRATE_V8`]): tasks and runs still carry `project`, which v35
-/// merges into the task labels and drops ([`migrate_drop_project`]).
-const V9_TABLES: &str = "
-CREATE TABLE IF NOT EXISTS tasks (
-  id INTEGER PRIMARY KEY,
-  project TEXT NOT NULL,
-  title TEXT NOT NULL,
-  detail TEXT NOT NULL DEFAULT '',
-  state TEXT NOT NULL CHECK (state IN ('pending','in_progress','blocked','escalated','done')),
-  claimed_by TEXT, runs INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-  not_before TEXT,
-  agent TEXT
-);
-CREATE TABLE IF NOT EXISTS sessions (
-  task_id INTEGER PRIMARY KEY REFERENCES tasks(id),
-  agent TEXT NOT NULL, session_id TEXT NOT NULL, resume_count INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS runs (
-  id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES tasks(id),
-  project TEXT NOT NULL, agent TEXT NOT NULL, mode TEXT NOT NULL,
-  session_id TEXT, claim TEXT NOT NULL,
-  started_at TEXT NOT NULL, ended_at TEXT, exit_code INTEGER, log_path TEXT NOT NULL,
-  current_activity TEXT, last_activity_at TEXT
-);
-";
-
-/// v8 to v9: one agent per task. Drops `tasks.owner`, `runs.persona` and the retired
-/// `dream_attempts` table, and keeps
-/// one session per task: the builder's (the implementation session) when present,
-/// else the most recently prompted one. v8 sessions carry no timestamp;
-/// `last_event_id` is the event watermark of their latest prompt, so it orders them.
-const MIGRATE_V8: &str = "
-DROP INDEX IF EXISTS tasks_owner_state;
-DROP TABLE IF EXISTS dream_attempts;
-INSERT INTO tasks_new (id, project, title, detail, state, claimed_by, runs, created_at,
-  updated_at, not_before)
-SELECT id, project, title, detail, state, claimed_by, runs, created_at, updated_at, not_before
-FROM tasks;
-DROP TABLE tasks; ALTER TABLE tasks_new RENAME TO tasks;
-INSERT INTO sessions_new (task_id, agent, session_id, resume_count)
-SELECT task_id, agent, session_id, resume_count FROM (
-  SELECT s.*, ROW_NUMBER() OVER (PARTITION BY task_id
-    ORDER BY persona = 'builder' DESC, last_event_id DESC, rowid DESC) AS n
-  FROM sessions s)
-WHERE n = 1;
-DROP TABLE sessions; ALTER TABLE sessions_new RENAME TO sessions;
-INSERT INTO runs_new (id, task_id, project, agent, mode, session_id, claim, started_at,
-  ended_at, exit_code, log_path, current_activity, last_activity_at)
-SELECT id, task_id, project, agent, mode, session_id, claim, started_at, ended_at, exit_code,
-  log_path, current_activity, last_activity_at
-FROM runs;
-DROP TABLE runs; ALTER TABLE runs_new RENAME TO runs;
-";
-
-/// v18: a bot's repo list, `bots.repos` (a JSON array; NULL means no repos). Additive and idempotent like
-/// [`migrate_task_fields`].
-fn migrate_bot_repos(tx: &Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bots') WHERE name='repos')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch("ALTER TABLE bots ADD COLUMN repos TEXT")?;
-    }
-    Ok(())
-}
-
-/// v20: a bot's retro card settings, `bots.retro` (a JSON object; NULL means
-/// the defaults, `ask::RetroConfig::default`). Additive and idempotent like
-/// [`migrate_bot_repos`].
-/// v25: `bots.backup`, the bot's backup runtime (the bot layer of
-/// `runtime_config`), backfilled from each bot's latest `backup` event's `to`
-/// (the events stay). Additive and idempotent, so a lowered `user_version`
-/// upgrades again.
-fn migrate_bot_backup(tx: &Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bots') WHERE name='backup')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch(
-            "ALTER TABLE bots ADD COLUMN backup TEXT;
-             UPDATE bots SET backup = (SELECT json_extract(e.body,'$.to') FROM bot_events e
-               WHERE e.bot_id=bots.id AND e.kind='backup' ORDER BY e.id DESC LIMIT 1);",
-        )?;
-    }
-    Ok(())
-}
-
-/// v27: `bot_schedules.uses` and `bot_wakes.uses`, the `use` list
-/// (a JSON array of `HARNESS[:MODEL[:EFFORT]]` strings; NULL means none) a
-/// schedule copies to its wakes and a wake gives its run (the use layer of
-/// `runtime_config`). Additive and idempotent like [`migrate_bot_repos`].
-fn migrate_uses(tx: &Transaction) -> Result<()> {
-    for table in ["bot_schedules", "bot_wakes"] {
-        let has: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name='uses')",
-            [table],
-            |r| r.get(0),
-        )?;
-        if !has {
-            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN uses TEXT"))?;
-        }
-    }
-    Ok(())
-}
-
-fn migrate_bot_retro(tx: &Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bots') WHERE name='retro')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch("ALTER TABLE bots ADD COLUMN retro TEXT")?;
-    }
-    Ok(())
-}
-
-/// v17: the task fields `owner` (who follows the task up; its creator stays the
-/// first event), `repos` (a JSON array of repo names; NULL means the project's
-/// own checkout, as before v17) and `labels` (a JSON array). Additive and
-/// idempotent, so a lowered `user_version` upgrades again.
-fn migrate_task_fields(tx: &Transaction) -> Result<()> {
-    for (col, ddl) in [
-        ("owner", "ALTER TABLE tasks ADD COLUMN owner TEXT"),
-        ("repos", "ALTER TABLE tasks ADD COLUMN repos TEXT"),
-        (
-            "labels",
-            "ALTER TABLE tasks ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'",
-        ),
-    ] {
-        let has: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name=?1)",
-            [col],
-            |r| r.get(0),
-        )?;
-        if !has {
-            tx.execute_batch(ddl)?;
-        }
-    }
-    Ok(())
-}
-
-/// v32: `labels` (a JSON array, `'[]'` when none) on `bots`, `goals` and
-/// `services`, the "what" a bot, goal or service is about (labels replace
-/// the single `project`). Each bot and goal with no labels gets its project
-/// as its one label, so a bot's runs keep the docs attached to
-/// `label:<project>` (`context::bot_scopes`). Additive and idempotent: a
-/// database lowered to `user_version` 31 still opens with that binary, and on
-/// the next upgrade only rows still without labels are backfilled.
-fn migrate_labels(tx: &Transaction) -> Result<()> {
-    for table in ["bots", "goals", "services"] {
-        let has: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name='labels')",
-            [table],
-            |r| r.get(0),
-        )?;
-        if !has {
-            tx.execute_batch(&format!(
-                "ALTER TABLE {table} ADD COLUMN labels TEXT NOT NULL DEFAULT '[]'"
-            ))?;
-        }
-    }
-    for table in ["bots", "goals"] {
-        // From v35 the column is gone, its value merged into the labels.
-        if has_column(tx, table, "project")? {
-            tx.execute_batch(&format!(
-                "UPDATE {table} SET labels = json_array(project) WHERE labels = '[]' AND project != ''"
-            ))?;
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn has_column(tx: &Transaction, table: &str, col: &str) -> Result<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name=?2)",
         params![table, col],
         |r| r.get(0),
     )?)
-}
-
-/// `labels` (a JSON array text, or NULL) with `first` in front unless it
-/// is already there or empty; every other label once, in order.
-fn merge_label(first: &str, labels: Option<&str>) -> String {
-    let mut out: Vec<String> = Vec::new();
-    if !first.trim().is_empty() {
-        out.push(first.to_string());
-    }
-    for l in labels
-        .and_then(|l| serde_json::from_str::<Vec<String>>(l).ok())
-        .unwrap_or_default()
-    {
-        if !out.contains(&l) {
-            out.push(l);
-        }
-    }
-    serde_json::to_string(&out).expect("string list")
-}
-
-/// A routine template or occurrence snapshot with its `project` merged into
-/// its `labels` (first) and removed; `None` when it has no `project`.
-fn merge_template(text: &str) -> Option<String> {
-    let mut v: serde_json::Value = serde_json::from_str(text).ok()?;
-    let project = v.as_object_mut()?.remove("project")?;
-    let project = project.as_str().unwrap_or_default();
-    let labels = v.get("labels").map(|l| l.to_string());
-    let merged: serde_json::Value =
-        serde_json::from_str(&merge_label(project, labels.as_deref())).expect("list");
-    v["labels"] = merged;
-    Some(v.to_string())
-}
-
-/// Rebuilds `table` as `ddl` declares it (a `CREATE TABLE IF NOT EXISTS
-/// <table> (...)` in a schema constant), copying every column the new table
-/// has and keeping its indexes. The caller has foreign keys off and checks
-/// them before committing.
-fn rebuild(tx: &Transaction, schema: &str, table: &str) -> Result<()> {
-    rebuild_table(tx, schema, table)
 }
 
 /// Rebuilds `table` as `schema` declares it, keeping its rows, ids and
@@ -325,66 +109,6 @@ pub(crate) fn rebuild_table(tx: &Transaction, schema: &str, table: &str) -> Resu
     Ok(())
 }
 
-/// v35: the project noun is retired. Every task's, bot's and goal's project
-/// joins its labels (first, unless it is already there), as does each
-/// routine template's and occurrence snapshot's `project` (then removed from
-/// the JSON); then `tasks`, `runs`, `bots` and `goals` are rebuilt without
-/// `project`, and `services` without the legacy `bot_id` (and its
-/// `UNIQUE(bot_id, name)`: the owner says which bot a service is). Rows,
-/// ids and indexes stay. Idempotent: a table already without the column is
-/// left alone. One-way: a binary before v35 cannot open the result, so going
-/// back means restoring a backup taken before the upgrade (`axe backup`).
-/// The caller turns foreign keys off around the transaction.
-fn migrate_drop_project(tx: &Transaction) -> Result<()> {
-    for table in ["tasks", "bots", "goals"] {
-        if !has_column(tx, table, "project")? {
-            continue;
-        }
-        let rows: Vec<(i64, String, Option<String>)> = tx
-            .prepare(&format!("SELECT id, project, labels FROM {table}"))?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        for (id, project, labels) in rows {
-            let merged = merge_label(&project, labels.as_deref());
-            if labels.as_deref() != Some(merged.as_str()) {
-                tx.execute(
-                    &format!("UPDATE {table} SET labels=?2 WHERE id=?1"),
-                    params![id, merged],
-                )?;
-            }
-        }
-    }
-    for (table, col) in [("routines", "config"), ("routine_occurrences", "snapshot")] {
-        let rows: Vec<(i64, String)> = tx
-            .prepare(&format!(
-                "SELECT id, {col} FROM {table} WHERE json_valid({col})
-                   AND json_type({col}, '$.project') IS NOT NULL"
-            ))?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        for (id, text) in rows {
-            if let Some(new) = merge_template(&text) {
-                tx.execute(
-                    &format!("UPDATE {table} SET {col}=?2 WHERE id=?1"),
-                    params![id, new],
-                )?;
-            }
-        }
-    }
-    for (schema, table, col) in [
-        (SCHEMA, "tasks", "project"),
-        (SCHEMA, "runs", "project"),
-        (crate::bot::SCHEMA, "bots", "project"),
-        (crate::goal::SCHEMA, "goals", "project"),
-        (crate::service::SCHEMA, "services", "bot_id"),
-    ] {
-        if has_column(tx, table, col)? {
-            rebuild(tx, schema, table)?;
-        }
-    }
-    Ok(())
-}
-
 /// The `CREATE TABLE` statement for `name` in `schema`, renamed to `<name>_new`.
 fn new_table(schema: &str, name: &str) -> String {
     let head = format!("CREATE TABLE IF NOT EXISTS {name} (");
@@ -402,50 +126,11 @@ pub fn default_path() -> Result<PathBuf> {
         .context("cannot determine home directory")
 }
 
-/// Every table and migration after the base schema, in order. Each step is
-/// additive and idempotent (it checks before it adds) except the rebuilds,
-/// which run only while the old shape is there, so every version from v9
-/// on runs the same chain: v12, v13 and v15 only add bot tables
-/// (`bot::SCHEMA`), v14 usage tables (`usage::SCHEMA`), v16 goal tables and
-/// a nullable column (`goal::migrate`), v17 the task field columns
-/// ([`migrate_task_fields`]), v18 `bots.repos` ([`migrate_bot_repos`]), v19
-/// the rule tables (`rule::SCHEMA`), v20 `bots.retro`
-/// ([`migrate_bot_retro`]), v21 the repo registry (`repo::SCHEMA`), v22 the
-/// services table (`service::SCHEMA`), v23 `services.schedule`
-/// (`service::migrate`), v24 the node metrics tables
-/// (`node_metrics::SCHEMA`), v25 `bots.backup` ([`migrate_bot_backup`]),
-/// v26 the board tables (`board::migrate`), v27 `bot_schedules.uses` and
-/// `bot_wakes.uses` ([`migrate_uses`]), v28 and v29 the tunnel tables
-/// (`tunnel::SCHEMA`, `tunnel::migrate`), v30 `services.tunnel` and
-/// `services.tunnel_id`, v31 the channel tables (`channels::SCHEMA`), v32
-/// bot, goal and service labels ([`migrate_labels`]); v33 rebuilds
-/// `services` with an owner and globally unique names
-/// (`service::migrate_owner`), v34 `bot_subscriptions` and `bot_feed` with
-/// typed targets (`bot::migrate_targets`), v35 retires `project`
-/// ([`migrate_drop_project`]), v36 backfills task owners
-/// ([`migrate_task_owners`], data only) and v37 adds the
-/// `events(kind, task_id)` and `bot_events(bot_id, kind)` indexes
-/// (`SCHEMA`, `bot::SCHEMA`); v38 the node network columns and
-/// `node_net_rollups` (`node_metrics::migrate`, `node_metrics::SCHEMA`);
-/// v39 the IAM tables, with the `owner` and `ops` principals (`iam::SCHEMA`,
-/// `iam::seed`); v40 the bot contexts, their columns on bots, wakes, runs,
-/// schedules and subscriptions, and each bot's stored session moved into a
-/// context (`bot_context::migrate`); v41 the `axe_chat` tables
-/// (`messaging::migrate`); v42 `goals.owner`, backfilled
-/// (`goal::migrate_owner`); v43 `bots.glossary` ([`migrate_bot_glossary`]);
-/// v44 `services.api_token` (`service::migrate_api_token`); v45
-/// `bots.node` and `tokens.node` (`node_bind`); v46
-/// `tunnels.visibility` and `services.tunnel_public` (`tunnel::migrate`,
-/// `service::migrate_tunnel_public`); v47 the `nodes` table
-/// (`node_bind::migrate_nodes`) and `dispatcher` keyed by node id, one lease
-/// per node (a one-way rebuild: a v46 binary takes one lease row only, so
-/// going back means restoring the backup); v51 binds the bots on no node
-/// and drops the `bots.node` default (`node_bind::migrate_place_bots`); v52
-/// chat threads and two-member chats (`messaging::migrate`, rebuilds
-/// `chats`); v54 the notification tables (`notification::SCHEMA`) and
-/// the bot table of subscriptions keyed by principal
-/// (`bot::migrate_principals`, a one-way rebuild). The base schemas declare the v35 tables, the v37 indexes and the v38
-/// columns, so a fresh database skips every rebuild.
+/// Every table after the base schema, then every migration above
+/// [`SCHEMA_FLOOR`], in order. Each step is idempotent (it checks before it
+/// adds or rebuilds), so a fresh database and every version from the floor
+/// on run the same chain. The base schemas declare at least the floor's
+/// columns.
 fn migrate_chain(tx: &Transaction) -> Result<()> {
     tx.execute_batch(crate::routine::SCHEMA)?;
     tx.execute_batch(crate::rule::SCHEMA)?;
@@ -453,51 +138,20 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     // v60's table, early: every bot read names it (`bot::BOT_COLS`).
     tx.execute_batch(crate::node_bind::BOT_NODES)?;
     tx.execute_batch(crate::usage::SCHEMA)?;
-    crate::goal::migrate(tx)?;
-    migrate_task_fields(tx)?;
-    migrate_bot_repos(tx)?;
-    migrate_bot_retro(tx)?;
-    migrate_bot_backup(tx)?;
+    tx.execute_batch(crate::goal::SCHEMA)?;
     tx.execute_batch(crate::repo::SCHEMA)?;
     tx.execute_batch(crate::service::SCHEMA)?;
-    crate::service::migrate(tx)?;
     tx.execute_batch(crate::node_metrics::SCHEMA)?;
-    crate::node_metrics::migrate(tx)?;
-    crate::board::migrate(tx)?;
-    migrate_uses(tx)?;
+    tx.execute_batch(crate::board::SCHEMA)?;
     tx.execute_batch(crate::tunnel::SCHEMA)?;
-    crate::tunnel::migrate(tx)?;
     tx.execute_batch(crate::channels::SCHEMA)?;
-    migrate_labels(tx)?;
-    crate::service::migrate_owner(tx)?;
-    crate::service::migrate_api_token(tx)?;
-    crate::service::migrate_tunnel_public(tx)?;
-    crate::bot::migrate_targets(tx)?;
-    crate::bot_context::add_columns(tx)?;
-    // Before the v35 rebuild, which copies the current `goals` columns.
-    crate::goal::migrate_owner(tx)?;
-    // v43, also before the v35 rebuild: `bot::SCHEMA` declares the column.
-    migrate_bot_glossary(tx)?;
-    // v45, also before the v35 rebuild.
-    crate::node_bind::migrate_bots(tx)?;
-    migrate_drop_project(tx)?;
-    migrate_task_owners(tx)?;
     tx.execute_batch(crate::iam::SCHEMA)?;
-    crate::node_bind::migrate_tokens(tx)?;
     crate::iam::seed(tx)?;
-    crate::bot_context::migrate(tx)?;
+    tx.execute_batch(crate::bot_context::SCHEMA)?;
+    tx.execute_batch(crate::doc_comment::SCHEMA)?;
+    tx.execute_batch(crate::node_bind::SCHEMA)?;
+    // v52: threads and two-member chats.
     crate::messaging::migrate(tx)?;
-    // v47: multi-node (store doc harvis/docs/decisions/axe-principal-isolation.md §3.3).
-    if has_column(tx, "dispatcher", "singleton")? {
-        rebuild(tx, SCHEMA, "dispatcher")?;
-    }
-    crate::node_bind::migrate_nodes(tx)?;
-    // v49: rule owners (additive).
-    crate::rule::migrate_owner(tx)?;
-    // v50: doc comments and the wake client (additive; store doc
-    // harvis/docs/decisions/axe-doc-comments.md).
-    crate::doc_comment::migrate(tx)?;
-    crate::bot::migrate_wake_client(tx)?;
     // v51: every bot lives on a node (task 3574).
     crate::node_bind::migrate_place_bots(tx)?;
     // v53: node metadata and identity, per-node metrics (store doc
@@ -505,12 +159,10 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     crate::node_bind::migrate_meta(tx)?;
     crate::node_metrics::migrate_per_node(tx)?;
     // v54: principal-owned subscriptions and the notification log (store
-    // doc harvis/docs/decisions/axe-desktop-notifications-design.md). Last:
-    // every earlier step still names the old bot table.
+    // doc harvis/docs/decisions/axe-desktop-notifications-design.md).
     tx.execute_batch(crate::notification::SCHEMA)?;
     crate::bot::migrate_principals(tx)?;
-    // v55: why each task run ended (task 3764). Added here, not in
-    // `SCHEMA`, so the v35 `runs` rebuild above still copies by name.
+    // v55: why each task run ended (task 3764).
     if !has_column(tx, "runs", "end_reason")? {
         tx.execute_batch("ALTER TABLE runs ADD COLUMN end_reason TEXT")?;
     }
@@ -537,20 +189,6 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     // each bot's primary and backup become tuples; their columns go (same
     // store doc, "Flat tuple rules"; destructive).
     crate::rule_migrate::migrate(tx)?;
-    Ok(())
-}
-
-/// v43: `bots.glossary`, the voice glossary of the removed voice correction.
-/// Additive; no longer read or written, kept to avoid a schema change.
-fn migrate_bot_glossary(tx: &Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bots') WHERE name='glossary')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch("ALTER TABLE bots ADD COLUMN glossary TEXT NOT NULL DEFAULT ''")?;
-    }
     Ok(())
 }
 
@@ -606,135 +244,15 @@ impl<T> Default for Shared<T> {
     }
 }
 
-/// v36: every task has an owner (task 3143). A task stored with none gets
-/// the owner it would get today from its `created` event: its routine's
-/// (`routine=N` in the event body, `routine::owner`), else
-/// [`legacy_owner`] of the event's actor and session; a task with no
-/// `created` event gets `human`. In id order, so a task created by another
-/// task's session takes that task's backfilled owner. Each change is an
-/// `owner` event by `migrate`, written without the event fan-out (no bot
-/// wakes). Data only and idempotent: a database lowered to 35 still opens
-/// with a v35 binary and upgrades again in place.
-fn migrate_task_owners(tx: &Transaction) -> Result<usize> {
-    let ids: Vec<i64> = tx
-        .prepare("SELECT id FROM tasks WHERE owner IS NULL OR owner = '' ORDER BY id")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    for &id in &ids {
-        let created: Option<(String, Option<String>, Option<String>)> = tx
-            .query_row(
-                "SELECT actor, session, body FROM events WHERE task_id=?1 AND kind='created'
-                 ORDER BY id LIMIT 1",
-                [id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        let owner = match created {
-            None => "human".to_string(),
-            Some((name, session, body)) => {
-                let routine = body
-                    .as_deref()
-                    .and_then(|b| {
-                        b.split_whitespace()
-                            .find_map(|w| w.strip_prefix("routine="))
-                    })
-                    .and_then(|n| n.parse::<i64>().ok())
-                    .and_then(|n| crate::routine::get(tx, n).ok());
-                match routine {
-                    Some(r) => crate::routine::owner(tx, &r)?,
-                    None => legacy_owner(tx, &Actor { name, session })?,
-                }
-            }
-        };
-        tx.execute("UPDATE tasks SET owner=?2 WHERE id=?1", params![id, owner])?;
-        tx.execute(
-            "INSERT INTO events (task_id, at, actor, kind, from_value, to_value, body)
-             VALUES (?1, ?2, 'migrate', 'owner', NULL, ?3, 'backfill: every task has an owner')",
-            params![id, now(), owner],
-        )?;
-    }
-    Ok(ids.len())
-}
-
 /// Page cache of every connection [`open`] makes, in KiB (as negative
 /// `cache_size`). The server sizes its own with [`open_cached`].
 const PAGE_CACHE_KIB: i64 = -64 * 1024;
 
-/// Opens the database: creates a fresh v37 schema, or migrates v8-v36 to
-/// v37 in one transaction ([`migrate_chain`]). Older schemas are refused;
-/// migrate them to v8 with an earlier axe release first. Up to v33 each
-/// version only added tables and columns (v33's `services` rebuild kept
-/// `UNIQUE(bot_id, name)`), so a database lowered to an earlier
-/// `user_version` still opened with that binary. v34 (typed subscriptions)
-/// and v35 (no `project` columns, no `services.bot_id`) rebuild tables an
-/// older binary cannot use: going back below v35 means restoring a backup
-/// taken before the upgrade (`axe backup`). A database lowered to 36, 35, 34
-/// or 33 upgrades again in place. v36 changes data only and v37 only adds
-/// indexes (`events_kind`, `bot::SCHEMA`'s `bot_events_kind`), so a v37
-/// database lowered to 36 or 35 still opens with that binary. v38 only
-/// adds nullable `node_samples` columns (named in every insert) and the
-/// `node_net_rollups` table, so a v38 database lowered to 37 does too. v39
-/// only adds the IAM tables (`iam::SCHEMA`), so a v39 database lowered to 38
-/// does too. v40 only adds `bot_contexts` and nullable or defaulted columns
-/// (`bot_context::migrate`) and keeps `bots.session_*`, so a v40 database
-/// lowered to 39 still opens with that binary (resuming the session each
-/// bot had at the upgrade); upgraded again, its new wakes and runs join
-/// contexts in place. v41 only adds the `axe_chat` tables and the nullable
-/// `bot_wakes.chat_message_ref` (`messaging::migrate`), so a v41 database
-/// lowered to 40 still opens with that binary. v42 only adds
-/// `goals.owner` (default `human`, backfilled once: `goal::migrate_owner`),
-/// so a v42 database lowered to 41 still opens with that binary. v43 only
-/// adds `bots.glossary` (default empty), so a v43 database lowered to 42
-/// still opens with that binary. v44 only adds `services.api_token`
-/// (default off), so a v44 database lowered to 43 still opens with that
-/// binary. v46 only adds `tunnels.visibility` (default `private`) and
-/// `services.tunnel_public` (default off), so a v46 database lowered to 45
-/// still opens with that binary (which treats every tunnel as private).
-/// v48 only adds `chat_messages.client` (default empty,
-/// `messaging::migrate`), so a v48 database lowered to 47 still opens with
-/// that binary. v49 only adds the nullable `rules.owner`
-/// (`rule::migrate_owner`), so a v49 database lowered to 48 does too. v50
-/// only adds the doc comment tables (`doc_comment::migrate`) and
-/// `bot_wakes.client` (default empty), so a v50 database lowered to 49 does
-/// too. v51 binds bots to a node (data) and rebuilds `bots` without the
-/// `node` default; a v50 binary still opens it (it names `node` on every
-/// insert), so a v51 database lowered to 50 does too. v52 rebuilds `chats`
-/// with the nullable thread columns and kind `thread` (`messaging::migrate`);
-/// a v51 binary never names them, so a v52 database lowered to 51 still
-/// opens with it. v53 adds node metadata and identity columns and
-/// `node_join_codes` (additive) and rebuilds the node metrics tables keyed
-/// by node (`node_metrics::migrate_per_node`): a v52 binary still opens a
-/// v53 database lowered to 52, but its rollup writes fail (logged, node
-/// samples are best effort), so going back means restoring a backup. v54
-/// moves the bot table of subscriptions to one keyed by principal and adds
-/// the notification tables: a v53 binary would find no bot subscriptions,
-/// so going back means restoring the backup taken before the upgrade. v55
-/// only adds the nullable `runs.end_reason`, so a v55 database lowered to
-/// 54 still opens with that binary. v56 only adds the nullable
-/// `nodes.stt_model`; a v56 database lowered to 55 still opens with that
-/// binary (nodes fall back to the default model). v57 only adds
-/// `chat_messages.client_version` and `bot_wakes.client_version` (default
-/// empty, `messaging::migrate_client_version`), so a v57 database lowered
-/// to 56 still opens with that binary. v59 only adds `work_leases` and
-/// `work_fence` (`lease.rs`), so a v59 database lowered to 58 still opens
-/// with that binary (which neither reads nor writes them: its nodes pull).
-/// v60 only adds `bot_nodes`, the nullable `tasks.requested_node`,
-/// `tasks.pinned_node`, `services.node` and (in its release)
-/// `rules.on_nodes` (`node_bind::migrate_allowed`), so a v60 database
-/// lowered to 59 still opens with that binary (which runs every bot on
-/// `bots.node`, kept synced to the first allowed node).
-/// v61 only adds the nullable `bot_contexts.session_node` and
-/// `bot_wakes.node` (`bot_context::migrate_session_node`), so a v61
-/// database lowered to 60 still opens with that binary (which rotates
-/// sessions by `bot_runs.dispatcher` and ignores a wake's node). v62 stamps
-/// every service's node and rebuilds `services` with `node` NOT NULL
-/// (`service::migrate_node_not_null`): a v61 binary declares services
-/// without a node, so going back below v62 means restoring the backup
-/// taken before the upgrade. v63 rewrites rules as (node, runtime) tuples
-/// and drops `rules.on_nodes`, `bots.agent` and `bots.backup`
-/// (`rule_migrate`): going back below v63 also means restoring that backup.
-/// v64 only adds the `bot_runs_end` and `bot_events_archive` indexes in
-/// `bot::SCHEMA`; a database lowered to v63 still opens with that binary.
+/// Opens the database: creates a fresh one at [`SCHEMA_VERSION`], or migrates
+/// one from [`SCHEMA_FLOOR`] on in one transaction ([`migrate_chain`]). An
+/// older one is refused before anything is written: v0.16 upgrades it first.
+/// Going back to an older binary means restoring a backup taken before the
+/// upgrade (`axe backup`).
 pub fn open(path: &Path) -> Result<Connection> {
     open_cached(path, PAGE_CACHE_KIB)
 }
@@ -747,6 +265,23 @@ pub fn open_cached(path: &Path, cache_kib: i64) -> Result<Connection> {
     }
     let conn = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    // Before the first write (the WAL switch), so a refused database stays
+    // as it was.
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let empty: bool = conn.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks')",
+        [],
+        |r| r.get(0),
+    )?;
+    if version > SCHEMA_VERSION {
+        bail!("database schema {version} is newer than supported {SCHEMA_VERSION}");
+    }
+    if !empty && version < SCHEMA_FLOOR {
+        bail!(
+            "database schema {version} is too old: this release upgrades schema {SCHEMA_FLOOR} \
+             and newer. Start axe v0.16 on it once, then this release. The database is unchanged."
+        );
+    }
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     // SQLite's default page cache is 2 MB: on a large database every scan
@@ -754,18 +289,9 @@ pub fn open_cached(path: &Path, cache_kib: i64) -> Result<Connection> {
     // of MB (events, bot_events, tasks), so a bigger cache halves their CPU
     // (task 3138). Pages are allocated as used: small databases pay nothing.
     conn.pragma_update(None, "cache_size", cache_kib)?;
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version == SCHEMA_VERSION {
         return Ok(conn);
     }
-    if version > SCHEMA_VERSION {
-        bail!("database schema {version} is newer than supported {SCHEMA_VERSION}");
-    }
-    let empty: bool = conn.query_row(
-        "SELECT NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks')",
-        [],
-        |r| r.get(0),
-    )?;
     if empty {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(SCHEMA)?;
@@ -773,11 +299,6 @@ pub fn open_cached(path: &Path, cache_kib: i64) -> Result<Connection> {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         return Ok(conn);
-    }
-    if version < 8 {
-        bail!(
-            "database schema {version} is too old; migrate it to schema 8 with an earlier axe release first"
-        );
     }
     // SQLite drops columns by rebuilding tables. Disable FK enforcement outside the
     // transaction; retain child tables and validate before commit.
@@ -793,18 +314,6 @@ pub fn open_cached(path: &Path, cache_kib: i64) -> Result<Connection> {
     // Only violations the migration adds fail it: a row an older binary
     // left dangling is not the upgrade's to judge.
     let before = violations(&tx)?;
-    if version == 8 {
-        for t in ["tasks", "sessions", "runs"] {
-            tx.execute_batch(&new_table(V9_TABLES, t))?;
-        }
-        tx.execute_batch(MIGRATE_V8)?;
-    }
-    if version <= 10 {
-        // A compatibility rollback can retain this additive column at v10.
-        if !has_column(&tx, "tasks", "agent")? {
-            tx.execute_batch("ALTER TABLE tasks ADD COLUMN agent TEXT")?;
-        }
-    }
     tx.execute_batch(SCHEMA)?;
     migrate_chain(&tx)?;
     let after = violations(&tx)?;
@@ -1201,8 +710,8 @@ pub fn validate_name(kind: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Actors that are not a person and own nothing by themselves (the v36
-/// owner backfill, [`legacy_owner`]): the node's task sessions (`agent`,
+/// Actors that are not a person and own nothing by themselves
+/// ([`legacy_owner`]): the node's task sessions (`agent`,
 /// resolved through their session), its scheduler, pre-checks, forms and
 /// migrations, and the v8-era agent personas.
 const NOT_A_PERSON: [&str; 10] = [
@@ -1218,8 +727,7 @@ const NOT_A_PERSON: [&str; 10] = [
     "delivery",
 ];
 
-/// The owner a task stored before v36 (or a routine saved without one)
-/// reads as, from whoever created it: their bot, the creating task's
+/// The owner a routine saved without one reads as, from whoever created it: their bot, the creating task's
 /// owner, the person, else `human`. History only: every new work item is
 /// owned by an active bot ([`work_owner`]).
 pub(crate) fn legacy_owner(conn: &Connection, actor: &Actor) -> Result<String> {

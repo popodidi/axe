@@ -15,9 +15,7 @@ use serde_json::json;
 use crate::bot::{self, ts};
 use crate::db::{Actor, Forbidden};
 
-/// Goal tables, added by schema v16 (additive only), plus the nullable
-/// `bot_schedules.goal_id` column added by [`migrate`] and `goals.owner`
-/// (v42, [`migrate_owner`]).
+/// Goal tables (`bot_schedules.goal_id` links a schedule to one).
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS goals (
  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
@@ -49,47 +47,6 @@ pub const RECORD_CAP: usize = 16 * 1024;
 pub const SHOW_TRAJECTORY: i64 = 10;
 /// The value that clears an optional field or a task's goal.
 pub const NONE: &str = "none";
-
-/// Creates the goal tables and adds `bot_schedules.goal_id` when missing, so
-/// every migration path (and a database lowered to v15) ends at v16.
-pub fn migrate(tx: &Transaction) -> Result<()> {
-    tx.execute_batch(SCHEMA)?;
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bot_schedules') WHERE name='goal_id')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch(
-            "ALTER TABLE bot_schedules ADD COLUMN goal_id INTEGER REFERENCES goals(id)",
-        )?;
-    }
-    Ok(())
-}
-
-/// v42: every goal has an owner (store doc
-/// harvis/docs/decisions/axe-principal-isolation.md §3.2, decision 5): the
-/// first bot linked to it (`goal_bots`, earliest join), else `human`.
-/// Adds `goals.owner` with default `human` and backfills it only when the
-/// column is new, so a database lowered to 41 still opens with that binary
-/// (its new goals get `human`) and upgrading again keeps every owner.
-pub fn migrate_owner(tx: &Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('goals') WHERE name='owner')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch(
-            "ALTER TABLE goals ADD COLUMN owner TEXT NOT NULL DEFAULT 'human';
-             UPDATE goals SET owner = COALESCE(
-               (SELECT 'bot:' || b.name FROM goal_bots gb JOIN bots b ON b.id = gb.bot_id
-                WHERE gb.goal_id = goals.id ORDER BY gb.joined_at, gb.rowid LIMIT 1),
-               'human');",
-        )?;
-    }
-    Ok(())
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

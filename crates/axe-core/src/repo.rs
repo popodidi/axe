@@ -13,8 +13,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::db;
 
-/// v21: additive, so a database lowered to `user_version` 20 still opens with
-/// that binary and upgrades again in place.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS repos (
  name TEXT PRIMARY KEY, url TEXT NOT NULL, default_branch TEXT,
