@@ -6,6 +6,8 @@ export default defineConfig({
   testDir: "./tests",
   use: {
     baseURL: `http://127.0.0.1:${port}`,
+    // A failure keeps its trace (DOM snapshots included); CI uploads it.
+    trace: "retain-on-failure",
     viewport: { width: 1440, height: 900 },
   },
   webServer: {

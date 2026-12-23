@@ -109,6 +109,51 @@ test("a queued opening frame cannot reopen a closing pane", async ({ page }) => 
   await expect(pane).toHaveCount(0);
 });
 
+test("the exit timer starts with the closing phase, not a task later", async ({ page }) => {
+  // Hold React's scheduler from the moment the pane shows "closing", as when
+  // the browser runs other tasks before React's passive effects.
+  await page.addInitScript(() => {
+    const now = performance.now.bind(performance);
+    const set = Element.prototype.setAttribute;
+    const post = MessagePort.prototype.postMessage;
+    const held: (() => void)[] = [];
+    let hold = false;
+    Element.prototype.setAttribute = function (name, value) {
+      set.call(this, name, value);
+      if (name !== "data-phase" || value !== "closing") return;
+      hold = true;
+      // Use up the scheduler's 5ms slice, so it yields after this commit.
+      for (const start = now(); now() - start < 10; );
+    };
+    MessagePort.prototype.postMessage = function (this: MessagePort, message: unknown) {
+      const send = () => post.call(this, message);
+      if (hold) held.push(send);
+      else send();
+    };
+    Object.assign(window, {
+      releaseScheduler: () => {
+        hold = false;
+        held.splice(0).forEach((send) => send());
+      },
+    });
+  });
+  await mockDesk(page);
+  await page.goto(base);
+  await rowButton(page, 3).click();
+  const pane = page.locator(detail);
+  await expect(page.locator(`${detail} h2[tabindex="-1"]`)).toBeVisible();
+  await expect(pane).not.toHaveAttribute("data-phase", /.+/);
+  await page.clock.install();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await page.keyboard.press("Escape");
+  await expect(pane).toHaveAttribute("data-phase", "closing");
+  await page.clock.runFor(300);
+  await page.evaluate(() => {
+    (window as unknown as { releaseScheduler: () => void }).releaseScheduler();
+  });
+  await expect(pane).toHaveCount(0);
+});
+
 test("rapid open, close and reselect: the newest action wins", async ({
   page,
 }) => {

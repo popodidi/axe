@@ -183,6 +183,17 @@ jobs:
       - name: Shared UI browser tests
         if: inputs.full || steps.scope.outputs.ui == 'true'
         run: npm -w @axe-os/ui run test:browser -- --workers=1
+      # Traces and page snapshots of failed browser tests (mock data only).
+      - name: Keep browser test failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-test-results-${{ github.run_attempt }}
+          path: |
+            web/test-results/
+            packages/ui/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
 
   desktop:
     runs-on: ubuntu-latest
