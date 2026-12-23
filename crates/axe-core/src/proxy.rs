@@ -62,6 +62,7 @@ pub fn agent_builder(url: &str) -> ureq::AgentBuilder {
 
 /// Turns a panic inside ureq into an error: it unwraps the write of CONNECT,
 /// so a proxy that resets a new connection would end the calling thread.
+#[allow(clippy::result_large_err)]
 fn no_panic(b: ureq::AgentBuilder) -> ureq::AgentBuilder {
     b.middleware(|req: ureq::Request, next: ureq::MiddlewareNext| {
         let call = std::panic::AssertUnwindSafe(|| next.handle(req));
