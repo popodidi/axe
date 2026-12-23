@@ -9,8 +9,10 @@ name: build-desktop
 # feed: version, the zip's sha512, and
 # axeSchemaVersion, the axe database schema the bundled `axe` ships, which
 # the app's UpdateService checks before offering it). The app bundles the
-# calling run's `axe-macos-aarch64` binary (build-macos.yml), and its feed
-# points at the GitHub release `tag` of this repository. The files are
+# calling run's `axe-macos-aarch64` binary (build-macos.yml's, or with
+# `build-axe` built and uploaded first by this same job, so that both products
+# need one macOS runner, not two in a row), and its feed points at the GitHub
+# release `tag` of this repository. The files are
 # checked (version, sha512, the mounted .dmg's app and its `axe`, the
 # signature when signed), smoke-launched from the packaged .dmg with a clean
 # temporary profile to verify window.axe and the first screen render cleanly,
@@ -42,6 +44,13 @@ on:
         description: The GitHub release the files are published under (the update feed's URL)
         type: string
         required: true
+      build-axe:
+        description: >-
+          Build and upload `axe-macos-aarch64` in this job first
+          (.github/actions/build-macos), instead of downloading the calling
+          run's
+        type: boolean
+        default: false
     secrets:
       MAC_CSC_LINK:
         required: false
@@ -69,6 +78,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: ./.github/actions/build-macos
+        if: inputs.build-axe
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -76,6 +87,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci --no-audit --no-fund
       - uses: actions/download-artifact@v4
+        if: ${{ !inputs.build-axe }}
         with:
           name: axe-macos-aarch64
           path: target/release
