@@ -242,7 +242,7 @@ their `sha256`, `name`, `mime` and `size`. Routes are in
 
 `GET /api/chat/ws?after=<msg_id>` (yours, or a bot's credential; protocol
 2) is one stream of every chat the caller sees: all of them for you, its
-own for a bot. It sends `{"type":"hello","protocol":2,"capabilities":[...],
+own for a bot. It sends `{"type":"hello","protocol":N,"capabilities":[...],
 "server_version":"...","principal":"owner","last":N}` first, then each
 visible message after `<msg_id>` as
 `{"type":"message","chat_id":C,"message":{...}}`, then

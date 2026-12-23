@@ -135,7 +135,9 @@ curl -s -H "Authorization: Bearer $(cat "$NEW_TOKEN_FILE")" "$NEW_SERVER/api/ver
 ```
 
 Compare the cloud server's `version` with `axe --version` on your node. The
-cloud server can be older than your install; a newer CLI and node work with it.
+cloud server can be older than your install: a newer CLI works with it, but a
+v0.17 node gets no work from a server whose `protocol` is below 4, so wait
+for the cloud server's upgrade before Step 3.
 If your node's `config.toml` has `[node] auto_upgrade = "match"`, set it to
 `"off"` before Step 3, or the node follows the server's build, down as well
 as up.

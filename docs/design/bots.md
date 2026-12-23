@@ -105,10 +105,10 @@ degradation: a Codex run log has no Claude `result` usage, so
 context-size rotation (below) does not retire Codex sessions; Codex
 compacts natively. Agents of no known harness without `bot_args` cannot run bots.
 
-A bot runs on the first healthy runtime of its `bot=<name>` rule, its
-session's runtime first (`Dispatcher::bot_pick`); a run on another runtime
+A bot runs on the first healthy runtime of the rule that matches the run
+(its `bot=<name>` rule, unless a `channel=` one wins), its session's runtime first (`Dispatcher::bot_pick`); a run on another runtime
 starts a fresh session, and notes carry over. Its primary and backup are
-that rule's first runtimes (`rule::first_targets`), so
+the `bot=<name>` rule's first runtimes (`rule::first_targets`), so
 `axe bot set <name> --agent <agent|runtime> --why W` (refused during a live
 run; the session ends, notes, wakes and history stay) and `--backup
 <runtime|none>` edit the rule (`rule::put_bot_target`); Telegram `/runtimes`
@@ -136,9 +136,10 @@ history moves to a per-bot store doc, `bots/<home>/notes-archive.md`
   a cap, so consecutive messages, a media group or a quick edit land in one
   run: 0.5 s (`bot::QUIET_MS`, a millisecond `due_at` compared through
   `julianday()`) capped at 15 s after the burst's first message (task 3059,
-  owner msg #8527). An idle node asks for ready bots every 250 ms
-  (`BOT_TICK` in `crates/axe-node/src/dispatch.rs`), which bounds the delay
-  past the window.
+  owner msg #8527). The server's scheduler passes every 250 ms
+  while a node is connected (`TICK` in
+  `crates/axe-server/src/server/scheduler.rs`), which bounds the delay past
+  the window.
 - **Mid-run messages.** For Claude Code and Codex, the run's hook settings
   call `axe bot inbox --take --hook pre-tool|post-tool|stop` (task 2710, store
   doc `harvis/research/20261204-tg-user-status-and-steering.md`, owner msg
@@ -153,28 +154,15 @@ history moves to a per-bot store doc, `bots/<home>/notes-archive.md`
   batch; Codex has no batch event, so per-tool `PostToolUse`) and carries the
   long-run nudge. `stop` blocks exit only when it took new wakes, so the loop
   ends. The hook output echoes the input's `hook_event_name`
-  (`bot::hook_event`); both CLIs read the same JSON. OpenCode runs its hooks
-  in its own process: the node writes a plugin for each run
-  (`bot::hook_plugin`, `hook_plugins/opencode.js`, task 2711), loaded from
-  inline config `plugins`, that calls the same CLI with `--format text` (the
-  message alone) and maps it to OpenCode's own actions: `execute.before`
-  throws (the model gets the message as the tool error), a `steer` prompt
-  after each tool (delivered before the next model call), and a synthetic
-  message from `experimental.idle` of the run's own session. Pi gets the same
-  adapter as an extension loaded with `-e` (`hook_plugins/pi.js`): a
-  `tool_call` block, a `steer` user message after each tool (drained before
-  the next request), and a message plus `continue` from
-  `agent_before_settle`. Antigravity reads Claude-like hooks from
-  `.agents/hooks.json` in the workspace (written into the bot's run folder,
-  so task runs on the same runtime home get none; `bot::agy_hooks_json`) and
-  fires them under `-p` (verified on agy 1.5.22): `PreToolUse` deny with the
-  reason, `PreInvocation` `injectSteps` user message before each model call,
-  `Stop` `continue` (its `continuationActive` is passed as
-  `stop_hook_active`), via `--format agy`. Hooks skip a voice
-  message until it has a transcript; the node transcribes the voice messages
-  queued for its live runs on arrival (`bot::queued_voices`,
-  `Dispatcher::poll_queued_voices`, one worker at a time, still on the node:
-  owner press #7581), so they reach the run mid-run too ([Voice
+  (`bot::hook_event`); both CLIs read the same JSON. OpenCode, Pi and Antigravity get the same
+  delivery through an adapter each (`bot::hook_plugin`, `hook_plugins/`,
+  `bot::agy_hooks_json`; [what each one does](../user/primitives/bot.md));
+  Antigravity's hooks go into the bot's run folder, so task runs on the same
+  runtime home get none. Hooks skip a voice
+  message until it has a transcript; the server pushes those queued for a live run
+  (`bot::queued_voices`) and its node transcribes them on arrival
+  (`Dispatcher::poll_queued_voices`, one worker at a time; on the node: owner
+  press #7581), so they reach the run mid-run too ([Voice
   input](#voice-input)).
 - **Fallback for any agent.** Wakes still undelivered when a run exits make
   the bot ready again at once, and the next run resumes the same session.
@@ -286,36 +274,15 @@ and schedules stay in that bot's `/status`, so the two never repeat.
 A status line next to `typing` is the only waking/working UX (task 2528,
 store doc `harvis/research/20261203-telegram-rich-entities.md`; always on
 since task 2587, owner msg #7108: the `thinking_status` flag and the 👀 ack
-reaction are gone). In a private chat it is one silent bot message (owner
-msgs #6913-#6931: one word, no phases; the word changes at random every
-8 s, Claude CLI style; `THINKING_WORDS`), sent when the run woken there
-starts (owner msg #8325) and edited in place. With the channel option
-`thinking_activity` the live run's `current_activity` (the portal's line)
-follows as a second `<i>ACTIVITY</i>` line, cut to 60 characters
-(`thinking_line`), and a braille spinner leads the word (`⠋ WORD`,
-`SPINNER`; owner msg #6961): one frame per second at most
-(`SPIN_INTERVAL`; 0.5 s drew live 429s around the bot's replies, owner msg
-#7006), holding its frame for the rest of the line after a 429. It changes
-at most once a second; a 429 pauses it (`thinking_pass`). It is deleted
-once the bot sends to that chat (`TgBot::awaits_reply`; the line's own
-sends do not count, `Api::call_unnoted`), and a new owner message moves it
-below that message. It was a `sendRichMessageDraft` `<tg-thinking>` block
-until task 2974: while any bot draft is live in the chat, Telegram holds
-the owner's own outgoing messages (clock icon) until the bot sends a
-message or about 20 s after the last draft frame, so messages written
-during a run reached axe only after it ended and woke another run (live
-repro 20261208: a message sent at 08:24Z arrived 08:29:17Z, 20 s after the
-draft stopped; without a draft, at once).
-The line also reads the owner message's wake (`bot::message_wake`):
-stored while a run is live but not yet taken, its word is `QUEUED_WORD`;
-once a hook takes it, `Read: "<first 40 chars>"` for one word cycle
-(`read_word`), then the usual words; taken into a new run's prompt, nothing
-changes (the run start is the read). A run that ends without sending that
-chat a message (editing a card or reacting does not count) shows the last
-frame `READ_DONE` ("Read, no reply needed") for `READ_DONE_HOLD` (10 s),
-then deletes the line, leaving nothing in the chat history (task 2710, owner msg #7218; it replaced task
-2537's silent "Noted" reply). After a button press it leaves nothing: the
-card edit is the acknowledgement (owner msg #7509). The Bot API has no read
+reaction are gone). What it shows is in
+[Bots](../user/primitives/bot.md); the code is `thinking_pass` in
+`crates/axe-telegram/src/telegram.rs`. It is a silent message edited in place,
+one spinner frame per second at most (`SPIN_INTERVAL`; 0.5 s drew live 429s
+around the bot's replies, owner msg #7006). It was a `sendRichMessageDraft`
+`<tg-thinking>` block until task 2974: while any bot draft is live in the
+chat, Telegram holds the owner's own outgoing messages until the bot sends a
+message or about 20 s after the last draft frame, so messages written during a
+run reached axe only after it ended and woke another run. The Bot API has no read
 receipt for bots. The server adds it, so the
 model writes no markup. The server sets no ack reaction in any chat (task
 2535): the status line is the ack, and emoji reactions are left for the

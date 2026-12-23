@@ -30,8 +30,7 @@ access checks), `axe-telegram` (the gateway), `axe-node` (the node) and `axe-ser
 HTTP server); `axe-os` itself is the CLI. `axe server` serves the dashboard
 built from `web/` at `/` when `web/out` exists at build time (build `web/`
 first, see [web/README.md](../../../web/README.md); without it `/` says the
-portal is not built), each view at its own path (`web/lib/route.ts`, which
-also moves older links). The Cargo feature `ts`
+portal is not built), each view at its own path (`web/lib/route.ts`). The Cargo feature `ts`
 (`crates/axe/Cargo.toml`) generates the dashboard's TypeScript API types.
 
 Axe Core and Axe Desktop share one release cycle: each GitHub release holds

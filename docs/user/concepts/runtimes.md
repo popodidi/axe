@@ -12,8 +12,8 @@ runtimes in its registry, `[runtimes] dir` (default `runtimes` next to the
 config file, `~/.config/axe/runtimes`): with none, its queued tasks and bot
 wakes wait (the node logs "claims held: no runtime", and `axe setup` shows
 the runtime step to do); a CLI or login on the node host is never picked up
-by itself. Runtimes are each node's own: a bot uses only those of the
-node it lives on ([Node binding](../reference/api.md#node-binding)). Each `<dir>/<name>/runtime.toml`
+by itself. Runtimes are each node's own: a bot uses only those of its
+allowed nodes ([Node binding](../reference/api.md#node-binding)). Each `<dir>/<name>/runtime.toml`
 names its `harness`, the `agent` template that drives it, or both
 (default agent: the harness's built-in agent, `claude` or `codex`; default
 harness: the agent's; see [Configuration](../reference/config.md)). An agent
@@ -37,7 +37,7 @@ axe rule add --match label=code-fix --use codex-2:gpt-6.3-astra:high --use codex
 
 Check names with `axe runtimes list`. The server checks a runtime against
 the last node report and validates its model and effort for that harness.
-A bot or owner match uses that bot's node. A shared rule may name a runtime
+A bot or owner match uses that bot's allowed nodes. A shared rule may name a runtime
 reported on any node. If a name also names a harness, the harness wins.
 A missing, unhealthy, quota-limited or provider-ineligible runtime skips to
 the next entry. `axe rule explain --task 42` shows the selected entry and
@@ -361,13 +361,8 @@ bot for a rule (`axe rule add --use opencode:openrouter/openai/gpt-6.2-sol`),
 or for one task, routine, wake or schedule with the same `--use` there
 (`axe task add --use`; see [Architecture](architecture.md)).
 
-**Multi-hop failover for bots.** A bot walks its `bot=<name>` rule's ordered
-`--use` entries (each a tuple, a runtime or a harness plus optional model and
-effort); its primary (`--agent`) and backup (`--backup`) are that rule's
-first two runtimes. For a harness entry with multiple healthy sibling
-runtimes, the node prefers the bot's last `session_agent` so consecutive
-fallback wakes resume the same fallback session instead of bouncing between
-siblings. Bots stay strictly within their rule's entries and never spill over
-to unlisted runtimes. When a higher-priority runtime recovers, the next wake
-returns to it automatically. `axe runtimes list` labels rule-targeted fallback
+**Multi-hop failover for bots.** A bot walks its rule's `--use` entries in order
+and never spills over to a runtime they do not name
+([Architecture](architecture.md)). When a higher-priority runtime recovers,
+the next wake returns to it. `axe runtimes list` labels rule-targeted fallback
 runtimes as `fallback of <bots>`.
