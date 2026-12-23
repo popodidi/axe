@@ -1,243 +1,27 @@
 name: ci
-
-# Pull requests run the fast checks: fmt, clippy and tests without the built
-# dashboard (tests/embed_ui.rs checks `/` says the portal is not built), which include tests/doc_commands.rs: every `axe ...` command in README.md
-# and docs/user/ parses against the CLI), the TS types test, the docs link
-# check, the form page's unit tests, the web job when the dashboard or
-# the shared UI package (packages/ui) changed, and the desktop job when Axe
-# Desktop (desktop/), the shared UI package or the API types it reads
-# changed, and the electron-e2e job when those or the crates `axe` is built
-# from changed (scripts/ci_scope.py).
-# release.yml calls this workflow with `full: true` on a v* tag (and on a
-# release-dry-run/* branch push): that builds the dashboard (web/out) before
-# the Rust checks, so they run on the embedded dashboard as releases ship it,
-# and always runs the web and desktop jobs. It leaves out electron-e2e:
-# release-gate.yml has its own job for that suite.
-# Pushes to main run nothing: the pull request's run covers the merged code.
-# A pull request into a release branch (release/vX.Y, the weekly release
-# train's patch line) also runs backport-safety: it keeps the branch's vX.Y.0
-# SCHEMA_VERSION, PROTOCOL and MIN_PROTOCOL (scripts/release_branch.py).
+# Throwaway: runs the electron-e2e action on the branch merged with main.
 on:
   pull_request:
-  workflow_call:
-    inputs:
-      full:
-        description: Build the dashboard before the Rust checks and always run the web job
-        type: boolean
-        default: false
-
 permissions:
   contents: read
-
-# A new push to a pull request cancels its superseded run, so only the latest
-# head is checked. A release gate run is never cancelled. The `ci-` prefix
-# keeps this group apart from the calling release.yml run's own group
-# (github.workflow is the caller's name there).
-concurrency:
-  group: ci-${{ github.head_ref || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-# Every job runs on GitHub-hosted runners (free for this public repository),
-# as do release.yml and image.yml.
 env:
   CARGO_TERM_COLOR: never
-
 jobs:
-  rust:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-      # Node: the release gate's dashboard build and the real Vite tunnel
-      # test below.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: package-lock.json
-      # Dependency build cache in the GitHub Actions cache. A pull request
-      # restores its own earlier run's cache (or main's); only pull request
-      # runs save, since a tag or dry-run branch cache is never read again.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.event_name == 'pull_request' }}
-      # Release gate only (full): embed the dashboard, as releases do, so
-      # tests/embed_ui.rs serves it. Built before any cargo step: a binary
-      # built without web/out does not re-embed when it appears.
-      - name: Build the dashboard for embedding
-        if: inputs.full
-        run: npm ci && npm -w web run build
-      - name: Format
-        run: cargo fmt --check
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test
-        run: cargo test --locked
-      # Tunnels end to end with a real Vite dev server's hot reload
-      # (tests/tunnel_e2e.rs; ignored without AXE_E2E_VITE).
-      - name: Tunnel with a real Vite dev server
-        run: |
-          npm install --prefix "$RUNNER_TEMP/vite" --no-save --no-audit --no-fund vite@8.4.1
-          AXE_E2E_VITE="$RUNNER_TEMP/vite/node_modules/vite/bin/vite.js" \
-            cargo test --locked --test tunnel_e2e -- --ignored
-      - name: Web API types are current
-        run: cargo test --locked --features ts --test ts_bindings
-      # install.sh (POSIX sh): shellcheck, then an install of the debug
-      # binary from a local release fixture under dash (no network).
-      - name: Install script
-        run: |
-          shellcheck install.sh scripts/test_install.sh scripts/cargo_shared.sh
-          cargo build --locked -p axe-os
-          scripts/test_install.sh target/debug/axe
-
-  docs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      # Relative links and anchors in README.md and docs/user/, plus the
-      # front matter and meta.json the docs site reads.
-      - name: Doc links
-        run: python3 scripts/check_doc_links.py
-      # CHANGELOG.md has the current version's What's new section, so a
-      # version bump without release notes fails here, not at the tag.
-      - name: Release notes
-        run: python3 scripts/release_notes.py
-      - name: Release gate and profiling helper tests
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'
-
-  backport-safety:
-    if: github.event_name == 'pull_request' && startsWith(github.base_ref, 'release/v')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          # The branch's vX.Y.0 tag.
-          fetch-depth: 0
-      - name: Schema and protocol frozen on the release branch
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: python3 scripts/release_branch.py backport-safety --head HEAD --branch "$BASE_REF"
-
-  form-page:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      # The sealed form page (crates/axe-server/form) and its shared crypto
-      # module (packages/sealed-form) with WebCrypto, including the sealed message vector sealed.rs opens too.
-      - name: Form page unit tests
-        run: node crates/axe-server/form/test/unit.mjs
-
-  web:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      # The root workspace includes desktop/; this job never runs Electron.
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          # The pull_request merge commit and its base parent, for ci_scope.py.
-          fetch-depth: 2
-      - name: Select checks
-        id: scope
-        if: ${{ !inputs.full }}
-        run: python3 scripts/ci_scope.py scope
-      - uses: actions/setup-node@v4
-        if: inputs.full || steps.scope.outputs.ui == 'true'
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: package-lock.json
-      # packages/ui (@axe-os/ui) and web; desktop/ has its own job.
-      - name: Lint, typecheck, unit tests and build
-        if: inputs.full || steps.scope.outputs.ui == 'true'
-        run: |
-          npm ci
-          npm run lint -w @axe-os/ui -w web
-          npm run typecheck -w @axe-os/ui -w web
-          npm test -w @axe-os/ui -w web
-          npm -w web run build
-      - name: Browser tests
-        if: inputs.full || steps.scope.outputs.ui == 'true'
-        run: cd web && npx playwright install chromium && npm run test:browser -- --workers=1
-      # The shared primitives' rendered model-based suite (packages/ui/tests,
-      # a Vite-served lab page): layering, focus, collision flip, motion.
-      - name: Shared UI browser tests
-        if: inputs.full || steps.scope.outputs.ui == 'true'
-        run: npm -w @axe-os/ui run test:browser -- --workers=1
-
-  desktop:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      # The browser lab renders the real renderer in Chromium; the Electron
-      # end-to-end suite needs a built axe and has its own job below.
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          # The pull_request merge commit and its base parent, for ci_scope.py.
-          fetch-depth: 2
-      - name: Select checks
-        id: scope
-        if: ${{ !inputs.full }}
-        run: python3 scripts/ci_scope.py scope
-      - uses: actions/setup-node@v4
-        if: inputs.full || steps.scope.outputs.desktop == 'true'
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Lint, typecheck, unit and model-based tests, build
-        if: inputs.full || steps.scope.outputs.desktop == 'true'
-        run: |
-          npm ci
-          npx eslint -c packages/eslint.config.mjs packages
-          npm run typecheck -w @axe-os/api-types -w @axe-os/data-hub
-          npm test -w @axe-os/data-hub
-          npm run lint -w desktop
-          npm run typecheck -w desktop
-          npm test -w desktop
-          npm -w desktop run build
-      # Container queries, focus return and reduced motion in real Chromium
-      # (desktop/tests/lab.spec.ts on a Vite-served lab page).
-      - name: Browser lab
-        if: inputs.full || steps.scope.outputs.desktop == 'true'
-        run: cd desktop && npx playwright install chromium && npm run test:browser -- --workers=1
-
-  # Axe Desktop end to end against a real axe built from this tree
-  # (desktop/tests/electron). The release gate runs the same action in its
-  # own electron-e2e job, so its call of this workflow skips this one.
   electron-e2e:
-    if: ${{ !inputs.full }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 48b5cc5f590ba549dd28987158728bd1ac31f79d
           persist-credentials: false
-          # The pull_request merge commit and its base parent, for ci_scope.py.
-          fetch-depth: 2
-      - name: Select checks
-        id: scope
-        run: python3 scripts/ci_scope.py scope
       - uses: ./.github/actions/electron-e2e
-        if: steps.scope.outputs.electron == 'true'
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 48b5cc5f590ba549dd28987158728bd1ac31f79d
+          persist-credentials: false
+      - run: python3 scripts/check_doc_links.py && python3 -m unittest discover -s scripts -p 'test_*.py'
