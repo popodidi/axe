@@ -104,8 +104,8 @@ host's config file.
 | `[defaults] transcribe_voice`, `[services] enabled`, `[node] housekeep` and `[dispatcher] housekeep`, `[cli]`, `[experimental]` | None: they already did nothing |
 | `project` or `projects` in a bot, goal or routine file | `labels = ["NAME"]` |
 
-Nodes copy the agent lists of `[defaults]` and `[[rule]]` into the server's
-rules when they start, so a v0.16 install that has run has them there:
+A v0.16 node copies the agent lists of `[defaults]` and `[[rule]]` into the
+server's rules when it starts, so an install that has run v0.16 has them there:
 `axe rule list` shows them. Delete the keys from the config.
 
 ### API routes

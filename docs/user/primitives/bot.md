@@ -24,7 +24,6 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 |---|---|
 | `axe bot add cos` / `axe bot add --file bot.json` (`--owner-only`) | Create a bot (the owner only; a bot gets 403); the first one, suggested `cos` (chief of staff), owns the work you make from a shell (`--owner bot:cos`). The JSON takes `name`, `agent`, `identity`, `conduct`, `labels` (`--label L` adds more; its runs get the docs attached to each label). Other local bots may wake and message it (a `local_bots` binding on it) unless `--owner-only` |
 | `axe bot wake NAME --now --note TEXT` | Wake it with a message (`--in`, `--at` for later; `--context KEY` or `--tg [CHAT_ID]` for a context, default `background`, or the calling run's own context inside a run of the bot). A bot wakes only itself and a task run only its task's owner bot: a bot asks another with `axe chat send NAME 'text'` |
-| `axe bot contexts NAME` | Its contexts: session, live run, queued wakes and last run of each |
 | `axe tg send 'text'` / `axe chat send 'text'` | Talk on Telegram (`--reply-to ID` to quote an earlier message) or in [axe_chat](../guides/axe-chat.md); inside a run both default to the run's own chat; `--ref task:3089` adds a [typed ref](../guides/axe-chat.md#refs) (a link line on Telegram); in `axe tg send` and `axe tg set` text given as an argument, `\n` is a line break (`\\n` a literal `\n`), and `--file` text is sent as is |
 | `axe bot inbox NAME` / `axe bot wake rm ID` / `axe bot wake set ID --in 4h` | List its queued wakes, cancel one, change one's time or `--note` |
 | `axe bot inbox --take --hook pre-tool --format codex` | Run by a live run's hooks, never by hand: `--hook pre-tool`, `post-tool` or `stop`, `--format claude` (default), `codex`, `agy` (Antigravity) or `text` (the message alone, for the OpenCode plugin and the Pi extension); delivers new owner messages mid-run (see below) |
@@ -56,21 +55,22 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 
 ## Runtime settings
 
-A bot walks its `bot=<name>` rule's ordered `--use` entries ((node, runtime)
-tuples, runtimes or harnesses; multi-hop failover and per-runtime
-model/effort from a single rule). Its primary runtime (`--agent`) is the
-rule's first entry and its backup (`--backup`) the next runtime after it:
+A bot walks the ordered `--use` entries of the rule that matches the run (its
+`bot=<name>` rule, unless a `channel=` one wins:
+[Runtimes](../concepts/runtimes.md)): (node, runtime) tuples, runtimes or
+harnesses. Its primary runtime (`--agent`) is its `bot=<name>` rule's first entry and its backup (`--backup`) the next runtime after it:
 setting either (`--agent`, `--backup` on `axe bot set NAME`) edits the rule. `/status`
 and the portal's `wake_hold` reflect the earliest recovery across all candidate
 runtimes of its rule, and `api_error` retries step
 immediately through all candidate hops before backing off.
 
 A bot can choose its own backup from enabled runtimes its node reports,
-or clear it with `--backup none`, and manage its own bare `bot=<self>` rule.
+or clear it with `--backup none`, and manage its own `bot=<self>`
+rules (alone or with `channel=`).
 Only the owner can delegate changes to the primary runtime, another bot's
-backup, or another bot's bare `bot=<target>` rule. For example, the owner runs
+backup, or another bot's `bot=<target>` rules. For example, the owner runs
 `axe iam grant bot:ops --perm bot.runtime --on bot:worker` to let `ops`
-change runtime settings and bare `bot=worker` rules on `worker`. Then `ops` can run
+change runtime settings and `bot=worker` rules on `worker`. Then `ops` can run
 
 ```sh
 axe bot set worker --agent codex-1 --backup claude-1 --why "Switch the primary to Codex"

@@ -6,11 +6,13 @@ description: "One TOML file read at startup by the server and the node."
 One TOML file, `$AXE_CONFIG` (default `~/.config/axe/config.toml`; built-in
 defaults when missing), read once at startup by both `axe server` and
 `axe node`. The server uses `[server]`, `[tunnels]`, `[metrics]`,
-`[blobs]`, `[docs]`, `[forms] page`/`page_url` and the agent names; both use `[log]`;
+`[blobs]`, `[docs]`, `[forms] page`/`page_url`, `[node_metrics]` (all but
+`sample_seconds`) and the agent names; both use `[log]`;
 the node uses the rest, so keep agent
-names aligned when they run on different machines. The CLI reads only
+names aligned when they run on different machines. Most CLI commands read only
 `[upgrade]` (at each command, on its own: a file this binary cannot
-otherwise load still upgrades). Unknown keys fail validation.
+otherwise load still upgrades); those that work on the node host's files, such as
+`axe form send` and `axe housekeeping`, load the whole file. Unknown keys fail validation.
 Telegram is not configured here: each bot's channel (token, chats, ops bot,
 `thinking_activity`) is stored by the server and managed with
 `axe bot channel telegram` ([Telegram](../guides/telegram.md)).
@@ -219,9 +221,8 @@ without it fails config load. `default_ttl_seconds`
 The server's limits: `max_per_owner` (5) and `max_open` (50) open tunnels per
 owner (a bot or a task) and in all; `max_connections_per_tunnel` (16) and
 `max_connections` (64) requests or WebSockets in flight per tunnel and in
-all (more get `503`). Raise both for busy sites: a node of this release
-opens its tunnels' connections concurrently (each costs that node two
-threads while it lasts), while an older node opens them one at a time;
+all (more get `503`). Raise both for busy sites: each connection costs
+the node two threads while it lasts;
 `http_idle_seconds` (60) and `websocket_idle_seconds`
 (600), how long a tunnelled request or WebSocket may move no byte before it
 is closed (separate from the API's 30 s socket timeout); `max_body_bytes`
