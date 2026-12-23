@@ -432,12 +432,13 @@ def _gh_api_request(url: str, token: str, *, accept: str = "application/vnd.gith
     req = urllib.request.Request(
         url,
         headers={
-            "Authorization": f"Bearer {token}",
             "Accept": accept,
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "axe-release-gate-evidence",
         },
     )
+    # Artifact downloads redirect to blob storage, which rejects the token (HTTP 401): never forward it.
+    req.add_unredirected_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(req, timeout=30) as resp:
         return resp.read()
 

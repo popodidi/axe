@@ -8,8 +8,11 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
 import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -338,6 +341,61 @@ class ReleaseGateEvidenceTests(unittest.TestCase):
         )
         self.assertFalse(bad["reusable"])
         self.assertTrue(any("electron-e2e" in r for r in bad["rejections"]))
+
+
+class ArtifactDownloadRedirectTests(unittest.TestCase):
+    """GitHub answers an artifact download with a redirect to a pre-signed blob-storage URL."""
+
+    def _serve(self, handler: type[BaseHTTPRequestHandler]) -> str:
+        server = HTTPServer(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    def test_token_is_not_forwarded_to_redirect_target(self) -> None:
+        api_auth: list[str | None] = []
+        blob_auth: list[str | None] = []
+
+        class Blob(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                auth = self.headers.get("Authorization")
+                blob_auth.append(auth)
+                body = b"zip-bytes" if auth is None else b""
+                self.send_response(200 if auth is None else 401)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        blob_base = self._serve(Blob)
+
+        class Api(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                api_auth.append(self.headers.get("Authorization"))
+                self.send_response(302)
+                self.send_header("Location", f"{blob_base}/artifact.zip?sig=x")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        api_base = self._serve(Api)
+
+        try:
+            body = rge._gh_api_request(f"{api_base}/artifacts/1/zip", "test-token")
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            self.fail(f"redirected download failed: HTTP {exc.code}")
+
+        self.assertEqual(body, b"zip-bytes")
+        self.assertEqual(api_auth, ["Bearer test-token"])
+        self.assertEqual(blob_auth, [None])
 
 
 if __name__ == "__main__":
