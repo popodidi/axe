@@ -12,6 +12,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import WebSocket from "ws";
+import { NODE_PROTOCOL } from "../../src/shared/protocol";
 import { axeBinary, LocalAxe } from "./axe-server";
 
 const axe = new LocalAxe();
@@ -256,10 +258,30 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
       return { child, done };
     };
 
-    // Register a dedicated test node so the local mono node never claims our fixture bot's wakes.
-    const reg = await apiCall("POST", "/api/dispatcher/register", ownerToken, { id: "e2e-node", generation: "" });
+    // A node of an old release (its level is also Axe Desktop's) waits for its upgrade: Desktop connects all the same.
+    const old = await apiCall("POST", "/api/dispatcher/register", ownerToken, { id: "old-node", generation: "", protocol: 2 });
+    expect(old.json.server).toMatchObject({ min_protocol: NODE_PROTOCOL });
+
+    // Register a dedicated test node so the local mono node never runs our fixture bot's wakes.
+    const reg = await apiCall("POST", "/api/dispatcher/register", ownerToken, { id: "e2e-node", generation: "", protocol: NODE_PROTOCOL, relay_ids: true });
     expect(reg.status).toBe(200);
     const gen = reg.json.generation as string;
+    // Its link: the server pushes work there. It has no room until a test run is minted.
+    const link = new WebSocket(`${url.replace("http", "ws")}/api/dispatcher/connect?id=e2e-node&generation=${gen}`, { headers: { authorization: `Bearer ${ownerToken}` } });
+    let onOffer: ((fence: number) => void) | null = null;
+    link.on("message", (data) => {
+      const q = JSON.parse(String(data)) as { kind?: string; rid?: unknown; fence_token?: number; work?: { bot?: string; context?: string } };
+      const take = q.kind === "dispatch_bot" && q.work?.bot === "cos" && q.work.context === "background" ? onOffer : null;
+      const answer = take ? { status: "accepted" } : q.kind?.startsWith("dispatch_") ? { status: "busy" } : { ok: true };
+      link.send(JSON.stringify({ ...answer, ...(q.rid === undefined ? {} : { rid: q.rid }) }));
+      if (take) {
+        onOffer = null;
+        take(q.fence_token as number);
+      }
+    });
+    await new Promise<void>((ok, fail) => link.once("open", ok).once("error", fail));
+    const room = (bots: number) => link.send(JSON.stringify({ kind: "node_telemetry", telemetry: { tasks_free: 0, bots_free: bots, tasks: false, bots: bots > 0 } }));
+    room(0);
     const addBot = cliWith(ownerToken, null, "bot", "add", "cos", "--node", "e2e-node");
     expect(addBot.ok, addBot.err).toBe(true);
 
@@ -268,12 +290,16 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
       wakeSeq += 1;
       const at = `2020-01-01T00:00:${String(wakeSeq).padStart(2, "0")}Z`;
       expect(cliWith(ownerToken, null, "bot", "wake", "cos", "--at", at, "--note", opId).ok).toBe(true);
+      const offered = new Promise<number>((ok) => (onOffer = ok));
+      room(1);
+      const fence = await offered;
+      room(0);
       const claim = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
         op: "bot_claim",
         operation_id: opId,
         dispatcher: "e2e-node",
         generation: gen,
-        body: { bot: "cos", context: "background", claim: opId },
+        body: { bot: "cos", context: "background", claim: opId, fence },
       });
       expect(claim.status).toBe(200);
       const run = claim.json.run as number;
@@ -282,10 +308,10 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
         operation_id: `${opId}-tok`,
         dispatcher: "e2e-node",
         generation: gen,
-        body: { run },
+        body: { run, fence },
       });
       expect(tok.status).toBe(200);
-      return { run, token: tok.json.token as string, rcClients: claim.json.rc_clients };
+      return { run, fence, token: tok.json.token as string, rcClients: claim.json.rc_clients };
     };
 
     const galleryDir = process.env.AXE_RC_GALLERY_DIR;
@@ -410,7 +436,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
       operation_id: "rc-e2e-1-fin",
       dispatcher: "e2e-node",
       generation: gen,
-      body: { run: run1.run, code: 0, reason: "exit" },
+      body: { run: run1.run, code: 0, reason: "exit", fence: run1.fence },
     });
     expect(fin.status).toBe(200);
 
@@ -433,7 +459,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
       operation_id: "rc-e2e-2-fin",
       dispatcher: "e2e-node",
       generation: gen,
-      body: { run: run2.run, code: 0, reason: "exit" },
+      body: { run: run2.run, code: 0, reason: "exit", fence: run2.fence },
     });
     expect(fin2.status).toBe(200);
     await expect(page.getByTestId("rc-drive-pill")).toBeHidden({ timeout: 5_000 });
@@ -449,7 +475,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
       operation_id: "rc-e2e-3-fin",
       dispatcher: "e2e-node",
       generation: gen,
-      body: { run: run3.run, code: 0, reason: "exit" },
+      body: { run: run3.run, code: 0, reason: "exit", fence: run3.fence },
     });
     expect(fin3.status).toBe(200);
     await expect(page.getByTestId("rc-consent-dialog")).toBeHidden({ timeout: 5_000 });
@@ -476,7 +502,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
       operation_id: "rc-e2e-4-fin",
       dispatcher: "e2e-node",
       generation: gen,
-      body: { run: run4.run, code: 0, reason: "exit" },
+      body: { run: run4.run, code: 0, reason: "exit", fence: run4.fence },
     });
     expect(fin4.status).toBe(200);
     const run5 = await mintBotRun("rc-e2e-5");
