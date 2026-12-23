@@ -46,10 +46,8 @@ log_dir={logs:?}
 poll_seconds=1
 [pool]
 total=2
-[defaults]
-agents=["fixture"]
 [agents.fixture]
-harness = "codex"
+harness = "claude-code"
 cmd=["python3",{script:?}]
 "#,
             dir = dir.to_str().unwrap(),

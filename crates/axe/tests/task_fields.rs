@@ -254,10 +254,8 @@ impl Fixture {
 workspace_root = "{ws}"
 log_dir = "{logs}"
 poll_seconds = 1
-[defaults]
-agents = ["rec"]
 [agents.rec]
-harness = "codex"
+harness = "claude-code"
 cmd = ["sh", "{script}"]
 session = "none"
 [worktrees]
@@ -869,13 +867,31 @@ fn dispatcher_run_folder_is_pinned() {
         srv.ok(&["task", "log", id])
     );
     let got = tree(&f.run_dir(id));
-    let want = PINNED_RUN_FOLDER.replace("{id}", id);
+    let want = PINNED_RUN_FOLDER
+        .replace("{id}", id)
+        .replace("{axe}", env!("CARGO_BIN_EXE_axe"));
     assert_eq!(got, want, "\n--- got ---\n{got}\n--- want ---\n{want}");
 }
 
 const PINNED_RUN_FOLDER: &str = r#".agents/
 .agents/skills -> ../skills
 .claude/
+.claude/settings.json:
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "'{axe}' task inbox --hook post-tool",
+            "type": "command"
+          }
+        ],
+        "matcher": "*"
+      }
+    ]
+  }
+}
 .claude/skills -> ../skills
 .tmp/
 AGENTS.md:

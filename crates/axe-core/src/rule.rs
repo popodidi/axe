@@ -1184,7 +1184,8 @@ pub fn events(conn: &Connection, before: i64) -> Result<Vec<Value>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// The one-time import of a node's config rules. The first call writes
+/// The one-time import of a v0.16 node's config rules (`rule_import`; a
+/// newer node has none). The first call writes
 /// the `import` event and, when no rule but bots' own is stored yet, the rules (each with an
 /// `imported` event); every later call changes nothing. Returns the import
 /// event's body.

@@ -235,10 +235,10 @@ enum Cmd {
     /// Run this machine's axe node: claim work, supervise agents and services
     ///
     /// The node (formerly the dispatcher) is the server's worker on one
-    /// machine. `axe dispatch` is a working alias. With a verb, manage the
+    /// machine. With a verb, manage the
     /// enrolled nodes instead (the owner's): `axe node add|list|show|drain|
     /// undrain|rotate-key|reconcile|rm`
-    #[command(visible_alias = "dispatch", args_conflicts_with_subcommands = true)]
+    #[command(args_conflicts_with_subcommands = true)]
     Node {
         #[command(subcommand)]
         command: Option<NodeCmd>,
@@ -9779,11 +9779,7 @@ fn mono_no_auth(loopback: bool, no_auth: bool, auth: bool, cfg_no_auth: bool) ->
 /// `axe mono`: the server on a thread and the node on this one. Ctrl-C
 /// stops the node first and the server after it, so the node's last calls
 /// still reach it; the server stopping on its own stops the node.
-fn run_mono(
-    listen: &str,
-    no_auth: bool,
-    auth: bool,
-) -> Result<()> {
+fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
     use std::net::ToSocketAddrs;
     use std::sync::atomic::Ordering;
     let config_path = config::default_path()?;
@@ -10217,10 +10213,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             };
             println!("{}", serde_json::to_string_pretty(&value)?);
         }
-        Cmd::Server {
-            listen,
-            no_auth,
-        } => {
+        Cmd::Server { listen, no_auth } => {
             let config_path = config::default_path()?;
             let cfg = Config::load(&config_path)?;
             axe_core::log::init(&cfg.log, "server")?;
@@ -10255,11 +10248,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             listen,
             no_auth,
             auth,
-        } => run_mono(
-            listen,
-            *no_auth,
-            *auth,
-        )?,
+        } => run_mono(listen, *no_auth, *auth)?,
         Cmd::Housekeeping { dry_run: _ } => {
             let cfg = Config::load(&config::default_path()?)?;
             let client = crate::client::Client::from_env("housekeeper".into());
@@ -11749,16 +11738,11 @@ mod tests {
     }
 
     #[test]
-    fn node_runs_as_node_and_as_the_dispatch_alias() {
-        for name in ["node", "dispatch"] {
-            let cli = Cli::from_arg_matches(
-                &command()
-                    .try_get_matches_from(["axe", name, "--once"])
-                    .unwrap(),
-            )
-            .unwrap();
-            assert!(matches!(cli.cmd, Cmd::Node { once: true, .. }), "{name}");
-        }
+    fn node_has_no_dispatch_alias() {
+        let parse = |name| command().try_get_matches_from(["axe", name, "--once"]);
+        assert!(parse("node").is_ok());
+        let err = parse("dispatch").unwrap_err().to_string();
+        assert!(err.contains("unrecognized subcommand 'dispatch'"), "{err}");
     }
 
     #[test]

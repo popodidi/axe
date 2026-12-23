@@ -47,10 +47,8 @@ poll_seconds=1
 drain_abort_seconds={drain_seconds}
 [pool]
 total=3
-[defaults]
-agents=["fixture"]
 [agents.fixture]
-harness = "codex"
+harness = "claude-code"
 session="preset"
 cmd=["sh",{script:?},"--session-id","{{session_id}}","{{prompt}}"]
 resume_cmd=["sh",{script:?},"--resume","{{session_id}}","{{prompt}}"]

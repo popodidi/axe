@@ -1,8 +1,7 @@
-use axe::config::{Config, Prompts, SessionMode, Strategy};
+use axe::config::{Config, Prompts, SessionMode};
 
 const CFG: &str = r#"
 [defaults]
-agents = ["claude"]
 max_runs = 6
 
 [agents.codex]
@@ -11,11 +10,8 @@ session = "jsonl:thread_id"
 
 [[rule]]
 match = { project = "ivy-ops" }
-agents = ["codex"]
 
 [[rule]]
-agents = ["claude", "codex"]
-strategy = "round_robin"
 
 [[rule]]
 match = { project = "ivy-ops" }
@@ -171,6 +167,10 @@ fn retired_keys_are_rejected() {
         "[pool]\ntotal = 3\npriority = [\"builder\"]",
         "[defaults]\ncontinuity = \"resume\"",
         "[defaults]\nconcurrency = 1",
+        "[defaults]\nagents = [\"claude\"]",
+        "[defaults]\nstrategy = \"fixed\"",
+        "[[rule]]\nagents = [\"claude\"]",
+        "[[rule]]\nstrategy = \"fixed\"",
         "[[rule]]\nmatch = { persona = \"builder\" }\nmax_runs = 1",
         "[[rule]]\ncontinuity = \"resume\"",
     ] {
@@ -200,9 +200,6 @@ cmd = ["x", "{session_id}", "{prompt}", "{cwd}", "{task_id}", "{project}", "{\"a
 
 #[test]
 fn validation_errors() {
-    assert!(Config::parse("[defaults]\nagents = [\"nope\"]").is_err());
-    assert!(Config::parse("[defaults]\nagents = []").is_err());
-    assert!(Config::parse("[[rule]]\nmatch = { project = \"a\" }\nagents = [\"ghost\"]").is_err());
     assert!(Config::parse("[agents.x]\ncmd = [\"x\"]\nsession = \"bogus\"").is_err());
     assert!(Config::parse("[agents.x]\ncmd = ['x']\nresume_cmd = []").is_err());
     assert!(Config::parse("poll_seconds = 0").is_err());
@@ -217,7 +214,6 @@ workspace_root = "~/workspace"
 log_dir = "~/.local/state/axe/logs"
 
 [defaults]
-agents = ["claude"]
 max_runs = 20
 
 [agents.codex]
@@ -248,8 +244,6 @@ fresh = "Do task {id} of {project}."
     assert_eq!(cfg.pool_bots(), Some(2));
     assert!(cfg.rules.is_empty());
     assert_eq!(cfg.worktrees.as_ref().unwrap().branch_prefix, "agent/");
-    assert_eq!(cfg.defaults.agents, ["claude"]);
-    assert_eq!(cfg.defaults.strategy, Strategy::Fixed);
     assert_eq!(cfg.defaults.max_runs, 20);
     assert_eq!(
         cfg.agents["codex"].session_mode().unwrap(),
@@ -355,79 +349,17 @@ fn repo_url_is_optional_and_never_embeds_credentials() {
     Config::parse("[repos.a]\nurl = \"ssh://git@github.com/o/a.git\"").unwrap();
 }
 
-/// The one-time rule import, each agent standing for its own harness.
-fn import(cfg: &Config) -> Result<Vec<axe::rule::NewRule>, String> {
-    cfg.rules_to_import_with(&|a| {
-        cfg.agents
-            .get(a)
-            .and_then(|x| x.harness())
-            .map(String::from)
-            .ok_or(format!("agent {a:?} has no harness"))
-    })
-}
-
 #[test]
-fn agents_infer_their_harness_and_configs_import_as_rules() {
-    // A claude agent and a codex agent, claude by default: one default rule.
-    let cfg = Config::parse(
-        r#"
-[defaults]
-agents = ["claude"]
-strategy = "fixed"
-max_runs = 20
-
-[agents.codex]
-cmd = ["codex", "exec", "--json", "{prompt}"]
-session = "jsonl:thread_id"
-"#,
-    )
-    .unwrap();
+fn agents_infer_their_harness() {
+    let cfg = Config::parse("[agents.codex]\ncmd = [\"codex\", \"exec\", \"{prompt}\"]\n").unwrap();
     assert_eq!(cfg.agents["claude"].harness(), Some("claude-code"));
     assert_eq!(cfg.agents["codex"].harness(), Some("codex"));
-    let rules = import(&cfg).unwrap();
-    assert_eq!(rules.len(), 1);
-    assert_eq!(rules[0].matcher, axe::rule::Match::default());
-    assert_eq!(rules[0].uses, ["claude-code".parse().unwrap()]);
-    assert!(!cfg.sets_legacy_selection(), "the built-in default");
-
-    // CFG: a project rule becomes a label rule; round-robin cannot import.
-    let cfg = Config::parse(CFG).unwrap();
-    let err = import(&cfg).unwrap_err();
-    assert!(err.contains("round_robin"), "{err}");
-    assert!(cfg.sets_legacy_selection());
-    let cfg = Config::parse(&CFG.replace("strategy = \"round_robin\"", "")).unwrap();
-    let rules = import(&cfg).unwrap();
-    let got: Vec<(Option<&str>, Vec<String>, i64)> = rules
-        .iter()
-        .map(|r| {
-            (
-                r.matcher.label.as_deref(),
-                r.uses.iter().map(|u| u.to_string()).collect(),
-                r.priority,
-            )
-        })
-        .collect();
-    assert_eq!(
-        got,
-        [
-            (None, vec!["claude-code".to_string()], 0),
-            (Some("ivy-ops"), vec!["codex".to_string()], 1),
-            (
-                None,
-                vec!["claude-code".to_string(), "codex".to_string()],
-                2
-            ),
-        ]
-    );
-
     // A custom command has no harness unless it says so.
-    let cfg = Config::parse("[agents.x]\ncmd = [\"sh\"]\n[defaults]\nagents = [\"x\"]").unwrap();
+    let cfg = Config::parse("[agents.x]\ncmd = [\"sh\"]\n").unwrap();
     assert_eq!(cfg.agents["x"].harness(), None);
-    assert!(import(&cfg).unwrap_err().contains("no harness"));
     let cfg = Config::parse("[agents.x]\ncmd = [\"/opt/bin/codex\"]\n").unwrap();
     assert_eq!(cfg.agents["x"].harness(), Some("codex"));
-    // `x` drives codex, so the built-in `codex` agent stays out and the
-    // import still sees one agent per harness.
+    // `x` drives codex, so the built-in `codex` agent stays out.
     assert_eq!(
         cfg.agents.keys().collect::<Vec<_>>(),
         ["antigravity", "claude", "opencode", "pi", "x"]

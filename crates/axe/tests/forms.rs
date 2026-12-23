@@ -34,10 +34,9 @@ fn setup_with(extra: &str) -> (tempfile::TempDir, Server) {
 log_dir = "{logs}"
 poll_seconds = 1
 [defaults]
-agents = ["run"]
 max_runs = 3
 [agents.run]
-harness = "codex"
+harness = "claude-code"
 cmd = ["sh", "-c", "printf '%s|%s' \"$AXE_SECRETS_DIR\" \"$DEPLOY_TOKEN\" > {out}"]
 {extra}
 "#,

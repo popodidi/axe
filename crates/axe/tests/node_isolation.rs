@@ -385,10 +385,8 @@ fn node_config(dir: &Path, script: &Path) -> std::path::PathBuf {
             r#"workspace_root={ws:?}
 log_dir={logs:?}
 poll_seconds=1
-[defaults]
-agents=["fixture"]
 [agents.fixture]
-harness = "codex"
+harness = "claude-code"
 cmd=["sh",{script:?}]
 "#,
             ws = dir.join("ws").to_str().unwrap(),
@@ -1898,10 +1896,8 @@ fn two_node_config(base: &Path, name: &str) -> std::path::PathBuf {
             r#"workspace_root={ws:?}
 log_dir={logs:?}
 poll_seconds=1
-[defaults]
-agents=["fixture"]
 [agents.fixture]
-harness = "codex"
+harness = "claude-code"
 cmd=["sh",{task:?}]
 [agents.botrun]
 cmd=["sh",{bot:?},"{{prompt}}"]
@@ -2155,14 +2151,7 @@ fn a_bot_runs_only_on_its_own_nodes_runtimes() {
 
     // An owner rule routing y's work to a harness b lacks: b claims y's
     // task, cannot run it and says which node it is and what it has.
-    srv.ok(&[
-        "rule",
-        "add",
-        "--match",
-        "owner=bot:y",
-        "--use",
-        "claude-code",
-    ]);
+    srv.ok(&["rule", "add", "--match", "owner=bot:y", "--use", "codex"]);
     let explained = srv.ok(&["rule", "explain", "--bot", "y"]);
     assert!(explained.contains("node: b (runtimes: "), "{explained}");
     srv.ok(&["task", "add", "--title", "routed", "--owner", "bot:y"]);
@@ -2173,11 +2162,11 @@ fn a_bot_runs_only_on_its_own_nodes_runtimes() {
     });
     let log = srv.ok(&["task", "log", "1"]);
     assert!(
-        log.contains("no configured agent for any use entry (claude-code): node b has"),
+        log.contains("no configured agent for any use entry (codex): node b has"),
         "{log}"
     );
     assert!(
-        log.contains("fixture (codex)") && !log.contains("only-a"),
+        log.contains("fixture (claude-code)") && !log.contains("only-a"),
         "{log}"
     );
     assert!(

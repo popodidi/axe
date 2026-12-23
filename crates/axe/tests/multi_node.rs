@@ -63,10 +63,8 @@ fn node_config(base: &Path, name: &str) -> PathBuf {
             r#"workspace_root={ws:?}
 log_dir={logs:?}
 poll_seconds=1
-[defaults]
-agents=["fixture"]
 [agents.fixture]
-harness = "codex"
+harness = "claude-code"
 cmd=["sh",{task:?}]
 [agents.botrun]
 cmd=["sh","-c","exit 0","{{prompt}}"]

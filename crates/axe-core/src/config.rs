@@ -4,25 +4,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Strategy {
-    Fixed,
-    RoundRobin,
-}
-
-/// `[defaults]`. `agents` and `strategy` are deprecated: stored rules pick
-/// agents (`rule.rs`); the node imports these once at start
-/// ([`Config::rules_to_import_with`]) and refuses to start when it cannot.
+/// `[defaults]`: run limits of every task; a `[[rule]]` overrides them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Defaults {
     /// Resumes of one task session before the next run starts fresh; omitted means unlimited.
     pub max_resumes: Option<u64>,
-    #[serde(default = "default_agents")]
-    pub agents: Vec<String>,
-    #[serde(default = "default_strategy")]
-    pub strategy: Strategy,
     #[serde(default = "default_max_runs")]
     pub max_runs: i64,
 }
@@ -31,8 +18,6 @@ impl Default for Defaults {
     fn default() -> Self {
         Defaults {
             max_resumes: None,
-            agents: default_agents(),
-            strategy: default_strategy(),
             max_runs: default_max_runs(),
         }
     }
@@ -131,16 +116,14 @@ impl Match {
     }
 }
 
-/// `[[rule]]`, matched on a task's labels and owner. `agents` and `strategy` are deprecated
-/// like those of [`Defaults`]; `max_runs` and `max_resumes` still apply.
+/// `[[rule]]`: run limits, matched on a task's labels and owner. Stored
+/// rules (`rule.rs`), not these, pick agents.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
     pub max_resumes: Option<u64>,
     #[serde(rename = "match", default)]
     pub matcher: Match,
-    pub agents: Option<Vec<String>>,
-    pub strategy: Option<Strategy>,
     pub max_runs: Option<i64>,
 }
 
@@ -1510,12 +1493,6 @@ fn default_poll_seconds() -> u64 {
 fn default_drain_abort_seconds() -> u64 {
     900
 }
-fn default_agents() -> Vec<String> {
-    vec![crate::harness::DEFAULT_AGENT.into()]
-}
-fn default_strategy() -> Strategy {
-    Strategy::Fixed
-}
 fn default_max_runs() -> i64 {
     6
 }
@@ -1746,23 +1723,6 @@ impl Config {
                 check_vars(arg, &BOT_VARS).with_context(|| format!("agents.{name}.bot_args"))?;
             }
         }
-        let check_agents = |list: &[String], at: &str| -> Result<()> {
-            if list.is_empty() {
-                bail!("{at}: agents list is empty");
-            }
-            for a in list {
-                if !self.agents.contains_key(a) {
-                    bail!("{at}: unknown agent {a:?}");
-                }
-            }
-            Ok(())
-        };
-        check_agents(&self.defaults.agents, "defaults")?;
-        for (i, r) in self.rules.iter().enumerate() {
-            if let Some(a) = &r.agents {
-                check_agents(a, &format!("rule[{i}] ({})", r.matcher.key()))?;
-            }
-        }
         for (key, names, extra) in [
             ("metrics.owners", &self.metrics.owners, "-_.:@"),
             ("metrics.labels", &self.metrics.labels, "-_."),
@@ -1842,72 +1802,6 @@ impl Config {
             Some(p) => expand_tilde(p),
             None => self.workspace_root(),
         }
-    }
-
-    /// True when `[defaults]` or a `[[rule]]` sets `agents` or `strategy`:
-    /// deprecated selection settings, replaced by stored rules (`rule.rs`).
-    pub fn sets_legacy_selection(&self) -> bool {
-        let d = Defaults::default();
-        self.defaults.agents != d.agents
-            || self.defaults.strategy != d.strategy
-            || self
-                .rules
-                .iter()
-                .any(|r| r.agents.is_some() || r.strategy.is_some())
-    }
-
-    /// `[defaults]` and `[[rule]]` agent lists as stored rules, for the one-time
-    /// import: the default rule, then one rule per `[[rule]]` with `agents`
-    /// (`match.label`, or its old name `match.project`, and `match.owner`
-    /// carry over; its file position is its
-    /// priority, so the last applicable rule still wins). Each agent becomes
-    /// its harness. Refused, with the reason, when that could change
-    /// selection: an agent with no harness, an agent that is not the only
-    /// agent of its harness, or a round-robin strategy.
-    /// `harness` names each agent's harness, or why it has none it alone
-    /// runs: the registry's runtimes back the agents
-    /// (`runtime::Registry::sole_harness`).
-    pub fn rules_to_import_with(
-        &self,
-        harness: &dyn Fn(&str) -> std::result::Result<String, String>,
-    ) -> std::result::Result<Vec<crate::rule::NewRule>, String> {
-        let uses = |agents: &[String]| -> std::result::Result<Vec<crate::rule::Use>, String> {
-            agents
-                .iter()
-                .map(|a| {
-                    Ok(crate::rule::Use {
-                        node: None,
-                        harness: harness(a)?,
-                        model: None,
-                        effort: None,
-                    })
-                })
-                .collect()
-        };
-        let round_robin = |s: Option<Strategy>, at: &str| match s {
-            Some(Strategy::RoundRobin) => Err(format!("{at} uses strategy round_robin")),
-            _ => Ok(()),
-        };
-        round_robin(Some(self.defaults.strategy), "[defaults]")?;
-        let mut out = vec![crate::rule::NewRule {
-            matcher: crate::rule::Match::default(),
-            uses: uses(&self.defaults.agents)?,
-            priority: 0,
-        }];
-        for (i, r) in self.rules.iter().enumerate() {
-            round_robin(r.strategy, &format!("rule[{i}] ({})", r.matcher.key()))?;
-            let Some(agents) = &r.agents else { continue };
-            out.push(crate::rule::NewRule {
-                matcher: crate::rule::Match {
-                    label: r.matcher.label.clone(),
-                    owner: r.matcher.owner.clone(),
-                    ..Default::default()
-                },
-                uses: uses(agents)?,
-                priority: i as i64 + 1,
-            });
-        }
-        Ok(out)
     }
 
     /// The run limits of a task with `labels` and
@@ -2065,8 +1959,7 @@ pub mod deprecated {
         #[test]
         fn the_removed_key_loads_with_a_warning() {
             for section in ["dispatcher", "node"] {
-                let cfg =
-                    Config::parse(&format!("[{section}]\npush_dispatch = false\n")).unwrap();
+                let cfg = Config::parse(&format!("[{section}]\npush_dispatch = false\n")).unwrap();
                 assert_eq!(cfg.deprecated.len(), 1, "{:?}", cfg.deprecated);
                 assert!(cfg.deprecated[0].starts_with(&format!("[{section}] push_dispatch")));
             }

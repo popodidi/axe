@@ -557,7 +557,7 @@ impl Server {
     pub fn node_cmd(&self, bin: &Path, args: &[&str], env: &[(&str, &str)]) -> Command {
         test_runtimes(&self.config);
         self.node_key();
-        let mut c = self.cli(&["dispatch"]);
+        let mut c = self.cli(&["node"]);
         c = {
             let mut n = Command::new(bin);
             n.args(c.get_args());

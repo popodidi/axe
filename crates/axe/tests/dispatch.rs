@@ -27,11 +27,8 @@ poll_seconds = 1
 [pool]
 total = 4
 
-[defaults]
-agents = ["good"]
-
 [agents.good]
-harness = "codex"
+harness = "claude-code"
 cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done --note \"built in $PWD\"", "{{prompt}}"]
 
 [agents.bad]
@@ -124,7 +121,7 @@ fn dispatch_once_runs_agents_and_blocks_silent_exits() {
     assert!(note.ends_with(&format!("/ws/.runs/task-{good}")), "{note}");
     let start: serde_json::Value = serde_json::from_str(ev[4].body.as_deref().unwrap()).unwrap();
     assert_eq!(start["agent"], "good");
-    assert_eq!(start["rule"], "rule:1 (default)");
+    assert_eq!(start["rule"], "no rule");
     let prompt_file = start["prompt_file"].as_str().unwrap();
     assert!(Path::new(prompt_file).ends_with(format!("logs/{good}-1.prompt.md")));
     let prompt = std::fs::read_to_string(prompt_file).unwrap();
@@ -357,11 +354,10 @@ fn session_config(dir: &Path, extra: &str, fail: bool) -> std::path::PathBuf {
 workspace_root = "{}/ws"
 log_dir = "{}/logs"
 [defaults]
-agents = ["first"]
 max_runs = 20
 {extra}
 [agents.first]
-harness = "codex"
+harness = "claude-code"
 cmd = {fresh}
 resume_cmd = {resume}
 session = "preset"
@@ -633,7 +629,7 @@ fn removed_agent_and_missing_resume_template_fall_back() {
                 text[..start].replace("[\"first\"]", "[\"second\"]"),
                 text[end..].replace(
                     "[agents.second]\n",
-                    "[agents.second]\nharness = \"codex\"\n"
+                    "[agents.second]\nharness = \"claude-code\"\n"
                 )
             )
         } else {
@@ -644,7 +640,7 @@ fn removed_agent_and_missing_resume_template_fall_back() {
         };
         std::fs::write(&cfg, text).unwrap();
         if removed {
-            // The registry follows: `first` goes, `second` now runs Codex.
+            // The registry follows: `first` goes, `second` now runs Claude Code.
             std::fs::remove_dir_all(dir.path().join("runtimes")).unwrap();
         }
         run_dispatch_once(dir.path(), &path, &cfg);
@@ -957,10 +953,8 @@ workspace_root = "{ws}"
 log_dir = "{logs}"
 [pool]
 total = 4
-[defaults]
-agents = ["hang"]
 [agents.hang]
-harness = "codex"
+harness = "claude-code"
 cmd = ["sh", "-c", "sleep 30"]
 [agents.bad]
 cmd = ["sh", "-c", "exit 4"]
@@ -1074,8 +1068,6 @@ workspace_root = "{ws}"
 log_dir = "{logs}"
 [pool]
 total = 4
-[defaults]
-agents = ["linger"]
 [agents.linger]
 harness = "codex"
 cmd = ["sh", "-c", "\"$AXE_BIN\" task wait \"$AXE_TASK\" --for 1h --note later; echo '{{\"type\":\"turn.completed\"}}'; sleep 300 & wait"]
@@ -1089,7 +1081,7 @@ cmd = ["sh", "-c", "echo '{{\"type\":\"turn.completed\"}}'; sleep 300 & wait"]
     .unwrap();
     let path = dir.path().join("t.db");
     let mut conn = db::open(&path).unwrap();
-    let handed = add_pinned(&mut conn, "l", None);
+    let handed = add_pinned(&mut conn, "l", Some("linger"));
     let open = add_pinned(&mut conn, "o", Some("open"));
     let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
     let mut worker = srv.dispatcher(&[], &[("AXE_SETTLE_GRACE_SECONDS", "1")]);

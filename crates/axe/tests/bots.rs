@@ -71,12 +71,8 @@ bot_args = ["--system", "{{system_prompt_file}}", "--settings", "{{settings_file
 cmd = ["true"]
 
 [agents.good]
-harness = "codex"
+harness = "claude-code"
 cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done --note \"built in $PWD\"", "{{prompt}}"]
-
-[[rule]]
-match = {{ project = "a" }}
-agents = ["good"]
 "#,
         ws = ws.display(),
         logs = dir.join("logs").display(),

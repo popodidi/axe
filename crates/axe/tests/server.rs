@@ -770,7 +770,7 @@ fn dispatcher_requires_a_server_without_creating_a_database() {
     std::fs::write(&cfg, format!("log_dir={:?}", dir.path().join("logs"))).unwrap();
     let db = dir.path().join("must-not-exist.db");
     let out = std::process::Command::new(BIN)
-        .args(["dispatch", "--once"])
+        .args(["node", "--once"])
         .env("AXE_CONFIG", cfg)
         .env("AXE_DB", &db)
         .env("AXE_SERVER", "http://127.0.0.1:1")

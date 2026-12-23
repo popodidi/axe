@@ -18,12 +18,10 @@ cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
 resume_cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
 session = "preset"
 [agents.other]
-harness = "codex"
+harness = "claude-code"
 cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
 resume_cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done"]
 session = "preset"
-[defaults]
-agents = ["other"]
 "#,
             root = dir.display().to_string(),
             logs = dir.join("logs").display().to_string()
