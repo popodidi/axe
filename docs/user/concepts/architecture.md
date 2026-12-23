@@ -15,8 +15,7 @@ Paths in `crates/axe-core/src/`, `crates/axe-service/src/`, `crates/axe-telegram
 
 **Node.** `axe node` (formerly the dispatcher) is the server's
 worker on one machine. Wire names keep `dispatcher` (the event actor,
-`/api/dispatcher/*`, `dispatch:` claims, `dispatcher.key`) so an older
-server or node keeps working with a newer one. Each node holds its own
+`/api/dispatcher/*`, `dispatch:` claims, `dispatcher.key`). Each node holds its own
 server-issued lease (any number at once, [Nodes](../reference/api.md#nodes));
 its operations go through a journaled, replayable endpoint so a retry after an
 outage is applied once (`remote.rs`). Replies are kept for replay for 1 h
@@ -32,7 +31,7 @@ its error names that command and says whether the server's protocol is newer
 than the node's (then install a matching node first).
 Its read operations send no change on the stream.
 Worker logs stay on the node host and the server relays reads over the
-node's WebSocket without storing them (`run_log.rs`, `relay_log` in `server.rs`).
+node's WebSocket without storing them (`run_log.rs`, `relay` in `server.rs`).
 It relays many queries (log reads, tunnel opens) at once, each with a
 request id the node echoes (`axe-server` `server/node_link.rs`).
 
@@ -118,11 +117,7 @@ says what becomes of the work: it waits, and for which node (offline, full,
 draining, or in need of an upgrade); a started task resumes its session; or,
 when a live node has no runtime for any entry, that node is offered the task
 and escalates it. Waiting would hide a rule that can never fit, so give the
-task its own `--use` or add the node to a rule. A bot on one node
-behaves as before. Schema v63 replaced the earlier two-stage selector
-(`--on` rules, `node=`/`node-label=` match keys, a bot's separate primary
-and backup) with this list, migrating every rule to the tuples it chose
-(`crates/axe-core/src/rule_migrate.rs`).
+task its own `--use` or add the node to a rule.
 Beside each log the node keeps when it saw each line, the run's user
 prompt and its system prompt or run instructions; the run page's details
 (`/api/runs/<id>/meta`, `/api/bot-runs/<id>/meta`) join them with the run's
@@ -157,7 +152,7 @@ A rule matches workload, repo, goal, label, bot, owner and channel; a bot sees o
 **Rule owners.** Every rule has an owner (`rules.owner`, `rule.rs`): the
 human owner's (every rule from before schema v49, and any the owner adds)
 or a bot's. A bot, or a task run of a task it owns, adds a rule confined to its
-own area only: either bare `bot=<itself>` (its own model/effort and failover rule) or
+own area only: either `bot=<itself>`, alone or with `channel=` (its own model/effort and failover rule), or
 `owner=bot:<itself>` plus optional `label`, `workload` or `repo`
 (`rule::check_bot_rule`), and each `--use` entry needs a runtime in its node's
 last report that serves it and is neither disabled nor still being added
@@ -171,7 +166,7 @@ runtimes of its `bot=<name>` rule (`rule::first_targets`); `axe bot set
 its own backup (`axe bot set <self> --backup <rt|none>`) to an enabled
 runtime its node reports. A bot walks its rule's entries in order (preferring
 its last `session_agent` among healthy siblings, with no cross-harness
-spillover). The owner can delegate primary, backup, and bare `bot=<target>` rule selection on
+spillover). The owner can delegate primary, backup, and `bot=<target>` rule selection on
 specific bots or all bots with
 [`bot.runtime`](../reference/api.md#delegating-runtime-selection).
 Runtime management, logins, repos, labels, node placement, shared rules and
@@ -270,11 +265,9 @@ picks a node on `GET /api/node/metrics` (else the primary node) and
 `sample_seconds` (default 15) sets its interval and `0` is refused. The web Stats › Node tab
 shows CPU in cores, memory and disk used in GiB and network in bytes per second and charts them in the viewer's local time (`GET /api/node/metrics`); when the server has [tunnels](../primitives/tunnel.md) on, a Tunnel traffic chart sits next to Network and open tunnels join the Running by kind chart and the Running now by kind table (`GET /api/node/tunnels`, `GET /api/tunnels`; tunnel requests are charted in the Tunnels view), then the runtimes; the Telegram owner command `/node`
 shows the latest sample.
-A sandbox that hides its pod's cgroup limits (gVisor, as on an Axe Cloud
-hosted node) sees its sandbox's CPUs and memory instead; `AXE_NODE_CPU_CORES`
-(cores, fractional allowed) and `AXE_NODE_MEMORY_BYTES`, read when
-`axe node` starts, cap capacity there, and a tighter cgroup limit still
-wins. Axe Cloud sets both from the hosted node's plan. Disk is always the
+In a sandbox that hides its pod's cgroup limits (gVisor, as on an Axe Cloud
+hosted node), `AXE_NODE_CPU_CORES` and `AXE_NODE_MEMORY_BYTES` cap capacity
+([Configuration](../reference/config.md)). Disk is always the
 filesystem holding the run folders (`run_root`).
 
 **Rollouts.** SIGUSR1 starts a bounded drain: nothing new is admitted, and

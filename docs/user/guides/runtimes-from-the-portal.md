@@ -116,9 +116,6 @@ Without `"via"`, the login is sent through Telegram from `bot` as before
 
 **Portal writes.** `axe mono` on loopback has no sign-in: every request may
 read and write. Elsewhere the portal signs in with a read session (`axe web
-login-link`) and keeps no token. A read session may make only the
-control-plane owner writes on the server's allowlist (`portal_write` in
-`crates/axe-server/src/server.rs`), recorded as the owner, and only from the server's own pages: the request's
-`Origin` must name the host it was sent to (`same_origin`), so a write from
-another site, or with no `Origin`, gets 401. A standalone dashboard build on
+login-link`) and its writes follow the rules in
+[Portal writes](bots-from-the-portal.md#portal-writes). A standalone dashboard build on
 another origin (`?server=`) can read but not write.
