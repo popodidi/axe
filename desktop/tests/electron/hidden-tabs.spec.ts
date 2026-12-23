@@ -1,9 +1,9 @@
 /**
  * Electron check that canvas tabs out of sight load nothing: the app talks to
- * a real `axe mono` through a counting proxy, with node charts, runs, a task
- * list and Pulse in a background tab. The node's own reports and new tasks announce
- * changes; the hidden tab asks for nothing, and catches up when shown, its
- * last data still there.
+ * a real `axe mono` through a counting proxy, with node charts, runs and a task
+ * list in one background tab and Pulse in another. The node's own reports and
+ * new tasks announce changes; the hidden tabs ask for nothing, and catch up
+ * when shown, their last data still there.
  *
  * `AXE_TRAFFIC_SECS` sets the hidden phase (default 10); the counts by
  * endpoint are printed. On headless Linux run under `xvfb-run -a`.
@@ -93,13 +93,21 @@ test("a background tab's widgets load nothing until it is shown", async () => {
       const r = await rc("do", ...args, "--json");
       expect(r.ok, r.err).toBe(true);
     };
-    for (const w of ["axe.fleet", "axe.runs", "axe.tasks", "axe.pulse"]) await run("workspace.pane.open", `widget=${w}`);
+    for (const w of ["axe.fleet", "axe.runs", "axe.tasks"]) await run("workspace.pane.open", `widget=${w}`);
     const charts = page.locator('[data-widget-id="axe.fleet"]');
     await expect.poll(() => counts["/api/node/metrics"] ?? 0, { timeout: 15_000 }).toBeGreaterThan(0);
     await expect(charts).toBeVisible();
 
+    // Its own tab: a fourth pane here would switch the canvas to one pane at a time.
+    await run("workspace.tab.create", "title=pulse");
+    await run("workspace.pane.open", "widget=axe.pulse");
+    const pulse = page.locator('[data-widget-id="axe.pulse"]');
+    await expect(pulse).toBeVisible();
+    await expect.poll(() => counts["/api/stats/history"] ?? 0, { timeout: 15_000 }).toBeGreaterThan(0);
+
     await run("workspace.tab.create", "title=front");
     await expect(charts).toBeHidden();
+    await expect(pulse).toBeHidden();
     await page.waitForTimeout(1500);
     counts = {};
     const step = 5;
@@ -119,6 +127,9 @@ test("a background tab's widgets load nothing until it is shown", async () => {
     console.log(`shown 1s ${JSON.stringify(counts)}`);
     expect.soft(counts["/api/tasks"]).toBeGreaterThan(0);
     await expect(page.getByText("change 0").first()).toBeVisible();
+
+    await page.locator('[role="tab"][data-tab-id]').nth(1).click();
+    await expect(pulse.getByText("change 0").first()).toBeVisible();
   } finally {
     await app.close();
   }
