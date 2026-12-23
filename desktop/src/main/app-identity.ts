@@ -18,7 +18,8 @@
  * every saved key still opens; a packaged Axe Edge renames itself first
  * (`keychainName`) and gets an item of its own.
  */
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { join, resolve } from "node:path";
 import type { UpdateChannel } from "../shared/profiles";
 
 export type AppKind = "stable" | "edge";
@@ -94,6 +95,21 @@ export function resolveUserDataPath(o: UserDataOptions): string | null {
   if (o.envUserData) return o.envUserData;
   if (o.isPackaged) return join(o.appDataDir, o.id.userDataDir);
   return null;
+}
+
+/**
+ * The folder with the run roots of this app's profiles,
+ * `~/.axe/runs/<app>/<profile id>`: outside `Application Support`, since
+ * tools an agent runs may not take a path with spaces, and short, since
+ * macOS limits a Unix socket's path to 104 bytes. A profile id has no
+ * spaces (`PROFILE_ID`). An app on another data folder (development, a test
+ * copy) may have the same profile ids, so its folder is named after that
+ * data folder too.
+ */
+export function runRootsDir(o: { home: string; userData: string; appDataDir: string; id: AppIdentity }): string {
+  const own = resolve(o.userData) === join(o.appDataDir, o.id.userDataDir);
+  const app = own ? o.id.kind : `${o.id.kind}-${createHash("sha256").update(resolve(o.userData)).digest("hex").slice(0, 8)}`;
+  return join(o.home, ".axe", "runs", app);
 }
 
 /**

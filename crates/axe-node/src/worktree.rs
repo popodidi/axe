@@ -290,7 +290,7 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
     git_timeout(dir, args, GIT_TIMEOUT)
 }
 
-fn git_timeout(dir: &Path, args: &[&str], timeout: Duration) -> Result<String> {
+pub(crate) fn git_timeout(dir: &Path, args: &[&str], timeout: Duration) -> Result<String> {
     let mut child = Command::new("git")
         .arg("-C")
         .arg(dir)

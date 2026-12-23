@@ -1,7 +1,8 @@
 //! Housekeeping: remove what the node's tasks leave behind once a task
 //! has been `done` long enough.
 //!
-//! Candidates are task run folders `<run_root>/task-<id>` (`run_workspace.rs`;
+//! Candidates are task run folders `<run_root>/task-<id>` (`run_workspace.rs`,
+//! in every run root the node may have folders in, `run_roots.rs`;
 //! each `repos/<name>` is a worktree, `bot-<name>` folders are never touched)
 //! and the configured `[housekeeping] task_paths` (`.../task-{id}-target` and
 //! the like, rebuildable output only). A worktree is removed only when nothing
@@ -70,8 +71,8 @@ const HOURLY: Duration = Duration::from_secs(3600);
 /// `[housekeeping]`, validated and resolved.
 #[derive(Debug, Clone)]
 pub struct Rules {
-    /// `[worktrees] run_root`: task run folders.
-    runs: PathBuf,
+    /// The run roots (`Config::run_roots`): task run folders.
+    runs: Vec<PathBuf>,
     retention: u64,
     task_paths: Vec<TaskPath>,
     pressure: Option<Pressure>,
@@ -136,7 +137,7 @@ struct TaskPath {
 }
 
 impl TaskPath {
-    fn parse(template: &str, runs: &Path) -> Result<TaskPath> {
+    fn parse(template: &str, runs: &[PathBuf]) -> Result<TaskPath> {
         let path = expand_tilde(template);
         let name = path
             .file_name()
@@ -155,11 +156,12 @@ impl TaskPath {
             "task_paths {template:?}: only one {{id}}, in the last component"
         );
         ensure!(dir.is_absolute(), "task_paths {template:?} is not absolute");
-        ensure!(
-            !dir.starts_with(runs),
-            "task_paths {template:?} is inside {}, which holds run folders",
-            runs.display()
-        );
+        if let Some(root) = runs.iter().find(|r| dir.starts_with(r)) {
+            bail!(
+                "task_paths {template:?} is inside {}, which holds run folders",
+                root.display()
+            );
+        }
         Ok(TaskPath {
             template: name.to_string(),
             dir,
@@ -186,7 +188,12 @@ fn seconds(field: &str, value: &str) -> Result<u64> {
 impl Rules {
     pub fn new(cfg: &Config) -> Result<Rules> {
         let h = &cfg.housekeeping;
-        let runs = cfg.run_root();
+        let runs: Vec<PathBuf> = cfg.run_roots().all().map(Path::to_path_buf).collect();
+        // The run root that holds `dir` or lies in it.
+        let overlaps = |dir: &Path| {
+            runs.iter()
+                .find(|r| r.starts_with(dir) || dir.starts_with(r))
+        };
         let retention = seconds("retention", &h.retention)?;
         let task_paths = h
             .task_paths
@@ -252,12 +259,13 @@ impl Rules {
             Some(t) => {
                 let dir = expand_tilde(&t.dir);
                 ensure!(dir.is_absolute(), "tmp.dir is not absolute");
-                ensure!(
-                    !runs.starts_with(&dir) && !dir.starts_with(&runs),
-                    "tmp.dir {} overlaps {}, which holds run folders",
-                    dir.display(),
-                    runs.display()
-                );
+                if let Some(root) = overlaps(&dir) {
+                    bail!(
+                        "tmp.dir {} overlaps {}, which holds run folders",
+                        dir.display(),
+                        root.display()
+                    );
+                }
                 Some(Tmp {
                     dir,
                     idle: seconds("tmp.idle", &t.idle)?,
@@ -277,12 +285,13 @@ impl Rules {
                         "orphan_caches root {} is not absolute",
                         root.display()
                     );
-                    ensure!(
-                        !runs.starts_with(root) && !root.starts_with(&runs),
-                        "orphan_caches root {} overlaps {}, which holds run folders",
-                        root.display(),
-                        runs.display()
-                    );
+                    if let Some(runs) = overlaps(root) {
+                        bail!(
+                            "orphan_caches root {} overlaps {}, which holds run folders",
+                            root.display(),
+                            runs.display()
+                        );
+                    }
                 }
                 Some(Orphans {
                     roots,
@@ -1678,22 +1687,22 @@ impl Keeper {
         Ok(format!("done {age}s ago"))
     }
 
-    /// `Ok(reason)` when the task's run folder may be deleted.
-    fn evaluate_run(&self, c: &Candidate, retention: u64) -> Result<String, String> {
-        contained_dir(&c.path, &self.rules.runs)?;
+    /// `Ok(reason)` when the task's run folder, in `runs`, may be deleted.
+    fn evaluate_run(&self, c: &Candidate, runs: &Path, retention: u64) -> Result<String, String> {
+        contained_dir(&c.path, runs)?;
         let task = self.task(c.task)?;
         let (events, age) = self.done_for(&task, retention)?;
         let notes = run_safety_check(&c.path, &events)?;
         Ok(with_notes(format!("done {age}s ago"), notes))
     }
 
-    fn decide_run(&self, c: &Candidate, retention: u64) -> (&'static str, String) {
-        match self.evaluate_run(c, retention) {
+    fn decide_run(&self, c: &Candidate, runs: &Path, retention: u64) -> (&'static str, String) {
+        match self.evaluate_run(c, runs, retention) {
             Err(reason) => ("retain", reason),
             Ok(reason) if !self.apply => ("would_delete", reason),
-            Ok(_) => match self.evaluate_run(c, retention) {
+            Ok(_) => match self.evaluate_run(c, runs, retention) {
                 Err(reason) => ("retain", format!("re-check: {reason}")),
-                Ok(reason) => match remove_run(&c.path, &self.rules.runs) {
+                Ok(reason) => match remove_run(&c.path, runs) {
                     Ok(done) => ("deleted", format!("{reason}; {done}")),
                     Err(e) => ("error", format!("{e:#}")),
                 },
@@ -1729,7 +1738,7 @@ impl Keeper {
             if stop.load(Ordering::SeqCst) {
                 break;
             }
-            let (decision, reason) = self.decide_run(&c, retention);
+            let (decision, reason) = self.decide_run(&c, runs, retention);
             ok &= decision != "error";
             out.push(rule_line(
                 "run_folder",
@@ -2058,20 +2067,24 @@ impl Keeper {
         }
         if !sweep {
             if let Some(bo) = &rules.build_output {
-                out.ok &= self.sweep_run_caches(&rules.runs, bo, stop, &mut out.lines);
+                for runs in &rules.runs {
+                    out.ok &= self.sweep_run_caches(runs, bo, stop, &mut out.lines);
+                }
             }
             return out;
         }
         if rules.pressure.is_some() {
             self.last_sweep = Some(Instant::now());
         }
-        out.ok &= self.sweep_runs(
-            &rules.runs,
-            retention,
-            rules.build_output.as_ref(),
-            stop,
-            &mut out.lines,
-        );
+        for runs in &rules.runs {
+            out.ok &= self.sweep_runs(
+                runs,
+                retention,
+                rules.build_output.as_ref(),
+                stop,
+                &mut out.lines,
+            );
+        }
         let mut dirs: Vec<&Path> = rules.task_paths.iter().map(|p| p.dir.as_path()).collect();
         dirs.sort();
         dirs.dedup();
@@ -2278,7 +2291,12 @@ pub fn start(
         "axe node: housekeeping every {}s, retention {}s, run folders under {}; {}",
         TICK.as_secs(),
         rules.retention,
-        rules.runs.display(),
+        rules
+            .runs
+            .iter()
+            .map(|r| r.display().to_string())
+            .collect::<Vec<_>>()
+            .join(" and "),
         logs.as_deref().unwrap_or("[housekeeping.logs] off")
     );
     let mut keeper = Keeper::new(rules, client, true);
@@ -2324,7 +2342,7 @@ mod tests {
 
     #[test]
     fn task_path_names() {
-        let p = TaskPath::parse("/c/task-{id}-target", Path::new("/w/.runs")).unwrap();
+        let p = TaskPath::parse("/c/task-{id}-target", &[PathBuf::from("/w/.runs")]).unwrap();
         assert_eq!(p.task("task-508-target"), Some(508));
         for name in [
             "task-target",
@@ -2338,7 +2356,7 @@ mod tests {
         ] {
             assert_eq!(p.task(name), None, "{name}");
         }
-        let scratch = TaskPath::parse("/tmp/axe-task-{id}", Path::new("/w/.runs")).unwrap();
+        let scratch = TaskPath::parse("/tmp/axe-task-{id}", &[PathBuf::from("/w/.runs")]).unwrap();
         assert_eq!(scratch.task("axe-task-12"), Some(12));
         assert_eq!(scratch.task("axe-task-12.x"), None);
     }
@@ -2485,7 +2503,7 @@ mod tests {
 
     #[test]
     fn task_path_templates_are_checked() {
-        let w = Path::new("/w/.runs");
+        let w = &[PathBuf::from("/w/.runs")];
         for bad in [
             "/c/task-target",
             "/c/{id}-target",
@@ -2668,7 +2686,7 @@ mod tests {
         )
         .unwrap();
         let r = Rules::new(&cfg).unwrap();
-        assert_eq!(r.runs, PathBuf::from("/w/.runs"));
+        assert_eq!(r.runs, [PathBuf::from("/w/.runs")]);
         assert_eq!(r.retention, 21600);
         let p = r.pressure.unwrap();
         assert_eq!((p.path, p.retention), (PathBuf::from("/w"), 3600));

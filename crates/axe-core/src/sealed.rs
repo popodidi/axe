@@ -35,6 +35,8 @@ use p256::{PublicKey, SecretKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+use crate::run_roots::RunRoots;
+
 pub const VERSION: u32 = 1;
 /// The prefix of a sealed reply, before the form id.
 pub const SEALED_PREFIX: &str = "sealed.v1.";
@@ -1025,11 +1027,12 @@ pub fn check_values(spec: &Spec, values: &Map<String, Value>) -> Result<BTreeMap
 // ------------------------------------------------------ targets on disk
 
 /// The secrets folder of a task or bot target, outside its `repos/`:
-/// `<run_root>/task-<id>/.secrets` or `<run_root>/bot-<name>/.secrets`.
-pub fn secrets_dir(run_root: &Path, target: &Target) -> Option<PathBuf> {
+/// `<run_root>/task-<id>/.secrets` or `<run_root>/bot-<name>/.secrets`, in
+/// the root that holds the run folder.
+pub fn secrets_dir(roots: &RunRoots, target: &Target) -> Option<PathBuf> {
     match target {
-        Target::Task { task } => Some(run_root.join(format!("task-{task}")).join(".secrets")),
-        Target::Bot { bot } => Some(run_root.join(format!("bot-{bot}")).join(".secrets")),
+        Target::Task { task } => Some(roots.dir(&format!("task-{task}")).join(".secrets")),
+        Target::Bot { bot } => Some(roots.dir(&format!("bot-{bot}")).join(".secrets")),
         Target::Git { .. } | Target::Runtime { .. } | Target::Reply => None,
     }
 }
@@ -1422,7 +1425,7 @@ pub fn message_link(page: &str, text: &str) -> String {
 pub struct Desk {
     key: Key,
     id: String,
-    run_root: PathBuf,
+    run_roots: RunRoots,
     git_credentials: PathBuf,
     /// Delivered forms and their expiry (Unix seconds), so each is used once.
     used_path: PathBuf,
@@ -1489,7 +1492,7 @@ impl Desk {
     pub fn new(
         key: Key,
         id: &str,
-        run_root: PathBuf,
+        run_roots: impl Into<RunRoots>,
         git_credentials: PathBuf,
         used_path: PathBuf,
     ) -> Desk {
@@ -1500,7 +1503,7 @@ impl Desk {
         Desk {
             key,
             id: id.to_string(),
-            run_root,
+            run_roots: run_roots.into(),
             reply_key: git_credentials.with_file_name(REPLY_KEY_FILE),
             git_credentials,
             used_path,
@@ -1527,7 +1530,7 @@ impl Desk {
         Ok(Desk::new(
             key,
             id,
-            cfg.run_root(),
+            cfg.run_roots(),
             cfg.forms.git_credentials_path(),
             cfg.log_dir().join(".dispatcher").join("forms-used.json"),
         )
@@ -1788,7 +1791,9 @@ impl Desk {
     fn write(&self, spec: &Spec, vals: &BTreeMap<String, Val>) -> Result<Value> {
         match &spec.target {
             Target::Task { .. } | Target::Bot { .. } => {
-                let dir = secrets_dir(&self.run_root, &spec.target).expect("folder target");
+                // Not while the node moves the folder (`run_move.rs`).
+                let _still = crate::run_roots::hold();
+                let dir = secrets_dir(&self.run_roots, &spec.target).expect("folder target");
                 let files = write_folder(&dir, spec, vals)?;
                 let env: Vec<&str> = spec
                     .fields

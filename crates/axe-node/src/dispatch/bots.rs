@@ -482,6 +482,76 @@ impl Dispatcher {
         Ok(())
     }
 
+    /// Moves the run folder keyed by `home` when it is in another run root
+    /// ([`crate::run_move`]) and says so. A folder that could not move is not
+    /// tried again until the node restarts (each try delays the bot's reply),
+    /// unless a service held it or its move is half done.
+    fn place_bot(&mut self, home: &str) -> crate::run_move::Placed {
+        let roots = self.cfg.run_roots();
+        let dir = roots.dir(&format!("bot-{home}"));
+        if roots.all().count() == 1 {
+            return crate::run_move::Placed {
+                dir,
+                ..Default::default()
+            };
+        }
+        let told = self.unmoved.get(home).cloned();
+        if told.as_ref().is_some_and(|(_, retry)| !retry) {
+            return crate::run_move::Placed {
+                dir,
+                note: told.map(|(note, _)| note),
+                ..Default::default()
+            };
+        }
+        let user = std::cell::Cell::new(false);
+        let in_use = |dir: &Path| {
+            let by = self.services.using(home, dir);
+            user.set(by.is_some());
+            by.map(|s| format!("service {s}"))
+        };
+        let placed = crate::run_move::place_bot(&roots, home, &in_use, &self.clones());
+        if let Some(from) = &placed.moved_from {
+            axe_core::info!(
+                "axe node: bot {home}: run folder moved from {} to {}",
+                from.display(),
+                placed.dir.display()
+            );
+        }
+        match &placed.note {
+            Some(note) => {
+                if told.map(|(n, _)| n).as_ref() != Some(note) {
+                    axe_core::warn!("axe node: bot {home}: {note}");
+                }
+                let retry = user.get() || placed.dir.join(crate::run_move::MARK).exists();
+                self.unmoved.insert(home.to_string(), (note.clone(), retry));
+            }
+            None => {
+                self.unmoved.remove(home);
+            }
+        }
+        placed
+    }
+
+    /// The canonical clones on this node: those the config places and those
+    /// in the workspace root.
+    fn clones(&self) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = self
+            .cfg
+            .repos
+            .keys()
+            .map(|r| self.cfg.repo_path(r))
+            .collect();
+        out.extend(
+            std::fs::read_dir(self.cfg.workspace_root())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path()),
+        );
+        out.retain(|p| p.join(".git").is_dir());
+        out
+    }
+
     fn spawn_bot(
         &mut self,
         c: &Claimed,
@@ -524,6 +594,9 @@ impl Dispatcher {
         // and works in it: it is not rebuilt under that run (skills and docs
         // stay as that run's build left them).
         let busy = self.bots.iter().any(|r| r.name == b.name);
+        // Its folder moves to the run root the node uses now only here, with
+        // no run in it.
+        let placed = (!busy).then(|| self.place_bot(b.home()));
         let (cwd, repos_cloned) = if busy {
             (
                 crate::run_workspace::bot_dir(&self.cfg, b.home()),
@@ -605,7 +678,7 @@ impl Dispatcher {
             axe_core::node_bind::of_dispatcher(&self.store.journal.lock().unwrap().id)
         });
         let secrets = crate::sealed::secrets_dir(
-            &self.cfg.run_root(),
+            &self.cfg.run_roots(),
             &crate::sealed::Target::Bot {
                 bot: b.home().to_string(),
             },
@@ -736,11 +809,17 @@ impl Dispatcher {
         let mut command = agent_proc::command(&argv, &cwd, &remove, &env, log)?;
         super::strip_node_token(&mut command);
         command.env("AXE_TOKEN", token);
-        let event = json!({"run":c.run,"mode":mode,"agent":rt.name,"session_id":session_id,
+        let mut event = json!({"run":c.run,"mode":mode,"agent":rt.name,"session_id":session_id,
             "log":log_path,"prompt_file":prompt_path,"system_prompt_file":system_file,
             "settings_file":settings_file,"cmd":agent_proc::logged_cmd(&shown, &prompt_path),
             "worktree":cwd,"tmpdir":tmp,"repos_cloned":repos_cloned,"wakes":c.wakes.iter().map(|w| w.id).collect::<Vec<_>>(),
             "rule":pick.map(|p| p.rule.clone()),"use":with.as_ref().map(|u| u.to_string())});
+        if let Some(from) = placed.as_ref().and_then(|p| p.moved_from.as_ref()) {
+            event["moved_from"] = json!(from);
+        }
+        if let Some(note) = placed.as_ref().and_then(|p| p.note.as_ref()) {
+            event["folder_note"] = json!(note);
+        }
         self.store.request::<serde_json::Value>(
             "bot_started",
             json!({"run":c.run,"mode":mode,"session_id":session_id,"log":log_path,"event":event}),

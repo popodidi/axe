@@ -68,7 +68,8 @@ pub fn build(
     server: Option<&crate::bot::ServerInfo>,
 ) -> Result<(PathBuf, Vec<String>)> {
     let repos = task.repos.as_deref().unwrap_or_default();
-    let dir = cfg.run_root().join(format!("task-{}", task.id));
+    // Where it started, whatever the run root is by now.
+    let dir = cfg.run_roots().dir(&format!("task-{}", task.id));
     let out = build_task(cfg, task, repos, store, &dir, Mode::Run, skills, server)?;
     Ok((dir, out.cloned))
 }
@@ -188,9 +189,10 @@ pub fn build_bot(
     Ok((dir, out.cloned))
 }
 
-/// The run folder of the bot whose folders are keyed by `home`.
+/// The run folder of the bot whose folders are keyed by `home`: where it is,
+/// else where it will be made ([`crate::run_move`] moves it).
 pub fn bot_dir(cfg: &Config, home: &str) -> PathBuf {
-    cfg.run_root().join(format!("bot-{home}"))
+    cfg.run_roots().dir(&format!("bot-{home}"))
 }
 
 /// Name of a run's own temp folder inside its run folder.
@@ -589,7 +591,7 @@ pub fn explain(
 ) -> Result<context::Resolution> {
     let skills = match (cfg, task.repos.as_deref()) {
         (Some(cfg), Some(repos)) => {
-            let dir = cfg.run_root().join(format!("task-{}", task.id));
+            let dir = cfg.run_roots().dir(&format!("task-{}", task.id));
             let repos: Vec<(String, PathBuf)> = repos
                 .iter()
                 .map(|r| (r.clone(), dir.join("repos").join(r)))

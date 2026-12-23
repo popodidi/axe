@@ -56,6 +56,7 @@ pub mod routing;
 pub mod rule;
 pub(crate) mod rule_migrate;
 pub mod run_meta;
+pub mod run_roots;
 pub mod runtime;
 pub mod runtime_config;
 pub mod runtime_views;

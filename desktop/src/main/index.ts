@@ -33,7 +33,7 @@ import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { matchBrowserZoomShortcut, type BrowserEvent } from "../shared/browser";
 import { BLOB_SCHEME, CH, type AppKeyEvent, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SelectTabCommand, type SettingsSection } from "../shared/ipc";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
-import { EDGE, STABLE, appIdentity, resolveUserDataPath, stableAxeCandidates } from "./app-identity";
+import { EDGE, STABLE, appIdentity, resolveUserDataPath, runRootsDir, stableAxeCandidates } from "./app-identity";
 import { setLocalNetworkApp } from "./local-network";
 import { declineImport, edgeHasRun, importDetail, importPlan, runImport } from "./edge-import";
 import { AppMenu, updateDialogSpec } from "./app-menu";
@@ -406,7 +406,7 @@ app.whenReady().then(async () => {
   const servers = new ServerController({ fetch: fetcher, supervisor, axe, core: coreOf, env: envOf });
   // launchd runs the node under the app's own executable, so macOS Local
   // Network privacy applies the app's permission to it (task 4199).
-  const nodes = new NodeController({ supervisor, axe, core: coreOf, env: envOf, host: supervisor ? process.execPath : null });
+  const nodes = new NodeController({ supervisor, axe, core: coreOf, env: envOf, runRoots: runRootsDir({ home: homedir(), userData, appDataDir: app.getPath("appData"), id }), host: supervisor ? process.execPath : null });
   const enroller = new NodeEnroller({ store, axe, env: envOf, fetch: (u, init) => fetcher(u, init) });
   activator = new ProfileActivator({
     store,

@@ -22,6 +22,12 @@
  * with `AXE_NODE_IDENTITY` (`node/node-identity.json`), which wins over the
  * token file; without that file the node uses its key file.
  *
+ * Run folders go to `runRoots/<profile id>` (`AXE_RUN_ROOT`,
+ * app-identity.ts `runRootsDir`), for new and existing profiles; a
+ * `[worktrees] run_root` in the profile's `config.toml` wins. The node moves
+ * the bot folders it still has in `worktrees/.runs` there by itself
+ * (crates/axe-node/src/run_move.rs).
+ *
  * Without a supervisor or a bundled `axe` an enabled node is `unmanaged`.
  *
  * With `host` (the app's own executable) launchd runs that executable as
@@ -60,6 +66,9 @@ export type NodeControllerOptions = {
   /** HOME and PATH for the daemon (read when it starts): the PATH its runs
    * see, with the bundled `axe` first. */
   env: () => Promise<BaseEnv>;
+  /** The folder with each profile's run root; without it run folders stay
+   * in the node's `worktrees/.runs`. */
+  runRoots?: string;
   clock?: Clock;
   /** The app's own executable, which runs the node as its child (see
    * above); without it launchd runs `axe` directly. */
@@ -230,6 +239,7 @@ export class NodeController implements NodePart {
       // Its own key, once enrolled (the file exists only then).
       AXE_NODE_IDENTITY: identityFile(n.dir),
     };
+    if (this.o.runRoots) env.AXE_RUN_ROOT = join(this.o.runRoots, p.id);
     const host = this.o.host;
     let program = this.o.axe!;
     let args = ["node"];

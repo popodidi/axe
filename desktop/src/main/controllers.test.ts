@@ -166,6 +166,30 @@ describe("NodeController", () => {
     expect(t.sup.loaded("node")!.spec.env.AXE_TOKEN_FILE).toBe(join(dir, "token"));
   });
 
+  it("gives each profile's node a run root of its own, for an existing profile too, and leaves its config alone", async () => {
+    const t = setup();
+    const runRoots = join(t.dir, ".axe", "runs", "edge");
+    const node = new NodeController({ supervisor: t.sup, axe: AXE, core: t.core, env: t.env, clock: t.clock, runRoots });
+    const roots: string[] = [];
+    for (const id of ["one", "two"]) {
+      const p = t.local(id);
+      const cfg = join(t.dir, id, "node", "config.toml");
+      // One made by an older app, edited by hand.
+      const before = '[worktrees]\nrun_root = "/elsewhere"\n';
+      if (id === "two") {
+        mkdirSync(join(t.dir, id, "node"), { recursive: true });
+        writeFileSync(cfg, before);
+      }
+      await node.start(p, { url: "http://axe.test" });
+      roots.push(t.sup.loaded("node")!.spec.env.AXE_RUN_ROOT);
+      const after = readFileSync(cfg, "utf8");
+      if (id === "two") expect(after).toBe(before);
+      else expect(after).not.toContain("run_root");
+      await node.stop(p);
+    }
+    expect(roots).toEqual([join(runRoots, "one"), join(runRoots, "two")]);
+  });
+
   it("runs the node under the app's executable as its child, so macOS attributes it to the app (task 4199)", async () => {
     const t = setup();
     const host = "/Applications/Axe Desktop.app/Contents/MacOS/Axe Desktop";

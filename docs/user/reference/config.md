@@ -300,6 +300,7 @@ no runtime, tasks and bot wakes wait ([Runtimes](../concepts/runtimes.md)).
 | Agent logs and node journal | `~/.local/state/axe/logs` | `log_dir` |
 | Bodies of attached docs and skills the node keeps ([Run context](../concepts/docs-store.md)) | `~/.local/state/axe/logs/.docs`, at most 64 MiB; safe to delete | under `log_dir` |
 | Process logs with `[log] output = "file"` | `~/.local/state/axe/log` | `[log] dir` |
+| Run folders ([Run workspaces](../concepts/run-workspaces.md)) | `<workspace_root>/.runs` | `$AXE_RUN_ROOT` (absolute; Axe Desktop sets it); `[worktrees] run_root` wins |
 | Harness CLIs the node installs ([Runtimes](../concepts/runtimes.md), Installed) | `~/.local/state/axe/clis` | `cli_dir`; `$AXE_CLI_DIR` wins |
 | Speech engines and models (node, `axe transcribe`, Axe Desktop voice input) | `~/.cache/axe/stt`, each downloaded only when picked ([Speech-to-text models](api.md#speech-to-text-models)) | none: voice transcription is always on; a node's model is set on the server (`PATCH /api/nodes/<id>/stt`) |
 

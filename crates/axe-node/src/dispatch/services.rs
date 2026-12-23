@@ -44,6 +44,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 
+use axe_core::run_roots::RunRoots;
+
 use crate::config::Services as Cfg;
 use crate::service::{Notice, Service, Status};
 
@@ -311,7 +313,7 @@ pub struct Supervisor {
     /// does not start.
     minter: Option<Minter>,
     log_root: PathBuf,
-    run_root: PathBuf,
+    run_roots: RunRoots,
     server_url: Option<String>,
     procs: BTreeMap<String, Proc>,
     /// For tests: this instant is this wall time (epoch seconds). None: the
@@ -323,12 +325,17 @@ pub struct Supervisor {
 }
 
 impl Supervisor {
-    pub fn new(cfg: Cfg, log_root: PathBuf, run_root: PathBuf, server_url: Option<String>) -> Self {
+    pub fn new(
+        cfg: Cfg,
+        log_root: PathBuf,
+        run_roots: impl Into<RunRoots>,
+        server_url: Option<String>,
+    ) -> Self {
         Supervisor {
             cfg,
             minter: None,
             log_root,
-            run_root,
+            run_roots: run_roots.into(),
             server_url,
             procs: BTreeMap::new(),
             clock: None,
@@ -366,6 +373,23 @@ impl Supervisor {
     /// Services with a live process.
     pub fn alive(&self) -> usize {
         self.procs.values().filter(|p| p.alive()).count()
+    }
+
+    /// A live service that uses the run folder `dir` of the bot keyed by
+    /// `home`: one of that bot's, or one whose own cwd is in it.
+    pub fn using(&self, home: &str, dir: &Path) -> Option<&str> {
+        self.procs
+            .values()
+            .filter(|p| p.alive())
+            .find(|p| {
+                p.svc.home == home
+                    || p.svc
+                        .spec
+                        .cwd
+                        .as_ref()
+                        .is_some_and(|c| Path::new(c).starts_with(dir))
+            })
+            .map(|p| p.svc.name.as_str())
     }
 
     /// Live processes per owning bot: long-running services, then
@@ -627,7 +651,7 @@ impl Supervisor {
                     spawn(
                         &p.svc,
                         &self.log_root,
-                        &self.run_root,
+                        &self.run_roots,
                         self.server_url.as_deref(),
                         token.as_deref(),
                     )
@@ -668,7 +692,7 @@ impl Supervisor {
     fn tick_scheduled(&mut self, key: &str, now: Instant, epoch: i64) {
         let grace = Duration::from_secs(self.cfg.stop_grace_seconds);
         let log_bytes = self.cfg.log_bytes;
-        let (log_root, run_root) = (&self.log_root, &self.run_root);
+        let (log_root, run_roots) = (&self.log_root, &self.run_roots);
         let server_url = self.server_url.as_deref();
         let hold = self.hold;
         let minter = self.minter.as_ref();
@@ -749,7 +773,7 @@ impl Supervisor {
                 log_line(log_root, &p.svc, &what);
             } else {
                 let started = service_token(minter, &p.svc).and_then(|token| {
-                    spawn(&p.svc, log_root, run_root, server_url, token.as_deref())
+                    spawn(&p.svc, log_root, run_roots, server_url, token.as_deref())
                 });
                 match started {
                     Ok((child, log)) => {
@@ -916,7 +940,7 @@ fn rotate(path: &Path, max: u64) {
 /// The folder a service runs in by default: its bot's run folder. A
 /// service no bot owns (declared before task 3390) has none: it does not
 /// start until it is given a bot.
-pub fn default_dir(run_root: &Path, svc: &Service) -> Result<PathBuf> {
+pub fn default_dir(run_roots: &RunRoots, svc: &Service) -> Result<PathBuf> {
     if svc.bot.is_empty() {
         bail!(
             "service {} has no owning bot: give it one with `axe service set {} --owner bot:<name> --command ...`",
@@ -924,7 +948,7 @@ pub fn default_dir(run_root: &Path, svc: &Service) -> Result<PathBuf> {
             svc.name
         );
     }
-    Ok(run_root.join(format!("bot-{}", svc.home)))
+    Ok(run_roots.dir(&format!("bot-{}", svc.home)))
 }
 
 /// The API token `svc` starts with: none unless it opted in
@@ -949,12 +973,12 @@ fn service_token(minter: Option<&Minter>, svc: &Service) -> Result<Option<String
 fn spawn(
     svc: &Service,
     log_root: &Path,
-    run_root: &Path,
+    run_roots: &RunRoots,
     server_url: Option<&str>,
     token: Option<&str>,
 ) -> Result<(Child, PathBuf)> {
     crate::db::validate_name("service", &svc.name)?;
-    let home = default_dir(run_root, svc)?;
+    let home = default_dir(run_roots, svc)?;
     let cwd = match &svc.spec.cwd {
         Some(c) if Path::new(c).is_absolute() => PathBuf::from(c),
         Some(c) => home.join(c),
@@ -995,7 +1019,7 @@ fn spawn(
         cmd.env("AXE_SERVER", url);
     }
     let secrets = crate::sealed::secrets_dir(
-        run_root,
+        run_roots,
         &crate::sealed::Target::Bot {
             bot: svc.home.clone(),
         },

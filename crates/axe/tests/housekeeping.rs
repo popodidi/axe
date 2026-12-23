@@ -2548,3 +2548,50 @@ fn symlink_escape_and_outside_root_paths_are_rejected() {
         assert!(wt_list.contains(name), "missing {name} in {wt_list}");
     }
 }
+
+/// A node whose run root moved (`$AXE_RUN_ROOT`): both roots are cleaned, and
+/// the prune that ends a removal drops no worktree of a bot folder that is
+/// between the rename and the repair.
+#[test]
+fn both_run_roots_are_cleaned_and_a_folder_in_mid_move_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tmp.path().canonicalize().unwrap();
+    let workspace = tmp.join("Application Support/workspace");
+    let main = workspace.join("proj");
+    repo(&main);
+    let old = workspace.join(".runs");
+    let new = tmp.join("axe/runs/p");
+    for folder in [
+        old.join("task-7"),
+        old.join("task-8"),
+        old.join("bot-b"),
+        new.join("task-9"),
+    ] {
+        run_folder(&folder, &[(&main, "proj")]);
+    }
+    let bot = old.join("bot-b/repos/proj");
+    fs::write(bot.join("tracked.txt"), "changed").unwrap();
+    // As `run_move.rs` has it after its rename.
+    git(&main, &["worktree", "lock", bot.to_str().unwrap()]);
+    fs::rename(old.join("bot-b"), new.join("bot-b")).unwrap();
+
+    let mut routes = HashMap::new();
+    task(&mut routes, 7, "done", OLD);
+    task(&mut routes, 8, "pending", OLD);
+    task(&mut routes, 9, "done", OLD);
+    let srv = serve(routes, 200);
+    let cfg = config(&workspace, "")
+        .with_env_run_root(new.to_str().unwrap())
+        .unwrap();
+    let (ok, lines) = run(&tmp, &cfg, &srv.url, true);
+    assert!(ok, "{lines:?}");
+    assert_eq!(lines[&old.join("task-7")].0, "deleted", "{lines:?}");
+    assert_eq!(lines[&old.join("task-8")].0, "retain", "{lines:?}");
+    assert_eq!(lines[&new.join("task-9")].0, "deleted", "{lines:?}");
+    assert_eq!(lines.len(), 3, "no bot folder: {lines:?}");
+    assert!(!old.join("task-7").exists() && !new.join("task-9").exists());
+
+    let bot = new.join("bot-b/repos/proj");
+    git(&main, &["worktree", "repair", bot.to_str().unwrap()]);
+    assert_eq!(git(&bot, &["status", "--porcelain"]), " M tracked.txt\n");
+}

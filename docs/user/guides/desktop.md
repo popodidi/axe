@@ -27,7 +27,8 @@ Each app keeps its own data (`~/Library/Application Support/Axe Desktop` and
 `.../Axe Edge`), Keychain item, `launchd` agents (`io.axe-os.*` and
 `io.axe-os.edge.*`), local server port (`8790` and `8791`) and pairing link
 scheme (`axe-desktop://` and `axe-desktop-edge://`); `desktop/src/main/app-identity.ts`
-lists them.
+lists them. Run folders are in `~/.axe/runs`, apart for each app
+([Where run folders are](#where-run-folders-are)).
 
 1. Download the `.dmg` of the app you want (or both).
 2. Open the `.dmg` and drag the app into `/Applications`. A newer Axe replaces
@@ -845,6 +846,45 @@ node pauses and a banner says **Update Axe required (426)**; its
 **Update Axe** button checks, downloads or installs the Desktop
 update, and the menu bar shows `Local node paused: <host> needs protocol N`.
 
+### Where run folders are
+
+A local node's run folders (one per task and bot, with the git worktrees they
+work in) are in `~/.axe/runs/<app>/<profile>/`: `stable` for Axe, `edge` for
+Axe Edge, and the profile's id, the name of its folder in `profiles/`. For
+example `~/.axe/runs/edge/this-mac/bot-ops`. The path has no spaces, which
+some tools an agent runs cannot take, and is short, since macOS limits a Unix
+socket's path to about 104 characters. The folder is hidden: in the Finder,
+press **⌘⇧.** to show it. Everything else of the profile stays under the app's
+data folder, repo clones included.
+
+- **An app from before this** kept them in `profiles/<id>/node/worktrees/.runs`.
+  After the update each bot's folder moves by itself just before the bot's next
+  run, with uncommitted changes and scratch files, once no run or service uses
+  it. While a service of the bot runs, the folder stays: run `axe service stop
+  <name>`, let the bot run once, then `axe service start <name>`. Task folders
+  do not move: an unfinished task finishes where it started, and the node
+  cleans both places. See [Run workspaces](../concepts/run-workspaces.md).
+- **After the move** files that hold the old absolute path need a fix by hand:
+  recreate a Python virtual environment, edit a script or a service's `--cwd`
+  or command. An agent session that does not resume at the new path starts
+  fresh after two failed runs, with the bot's notes.
+- **Another place:** set `run_root` under `[worktrees]` in
+  `profiles/<id>/node/config.toml` and restart the node
+  (menu bar, **Restart Local Daemons**). It wins
+  over the default; Desktop never edits that file.
+- **Undo**, always before you install an older Axe (it looks only in the old
+  place): set `run_root` to the old path and restart the node. Each bot's
+  folder moves back before its next run, so let every bot run once; tasks
+  that started in the new place finish there, so let those finish too.
+
+  ```toml
+  [worktrees]
+  run_root = "/Users/me/Library/Application Support/Axe Desktop/profiles/this-mac/node/worktrees/.runs"
+  ```
+
+An app started on another data folder (`AXE_DESKTOP_USER_DATA`) uses
+`~/.axe/runs/<app>-<hash of that folder>/`.
+
 ## 5c. Voice input
 
 The microphone button in the chat composer (or holding **⌥Space** in the
@@ -1303,6 +1343,9 @@ To remove Axe and all local state from a Mac:
    ```sh
    rm -rf ~/Library/Application\ Support/Axe\ Desktop ~/Library/Application\ Support/Axe\ Edge
    ```
+
+   Run folders are in `~/.axe/runs/stable` and `~/.axe/runs/edge`. They may
+   hold uncommitted work: look before you delete them.
 
 **What you should see:**
 - `launchctl print "gui/$(id -u)/io.axe-os.server"` and

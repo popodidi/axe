@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EDGE, STABLE, appIdentity, resolveUserDataPath, stableAxeCandidates } from "./app-identity";
+import { EDGE, STABLE, appIdentity, resolveUserDataPath, runRootsDir, stableAxeCandidates } from "./app-identity";
 
 const appData = "/Users/me/Library/Application Support";
 
@@ -37,6 +37,17 @@ describe("app-identity", () => {
 
   it("leaves unpackaged development runs on Electron's default userData path", () => {
     expect(resolveUserDataPath({ isPackaged: false, appDataDir: appData, id: STABLE })).toBeNull();
+  });
+
+  it("keeps run folders in ~/.axe/runs, apart for each app and data folder, without spaces", () => {
+    const of = (id: typeof EDGE, userData: string) => runRootsDir({ home: "/Users/me", userData, appDataDir: appData, id });
+    expect(of(STABLE, join(appData, "Axe Desktop"))).toBe("/Users/me/.axe/runs/stable");
+    expect(of(EDGE, join(appData, "Axe Edge"))).toBe("/Users/me/.axe/runs/edge");
+    // A test copy or a development run may use the same profile ids.
+    const roots = [of(EDGE, join(appData, "Axe Edge")), of(STABLE, join(appData, "Axe Desktop")), of(EDGE, "/tmp/my copy"), of(STABLE, "/tmp/my copy"), of(EDGE, "/tmp/other")];
+    expect(new Set(roots).size).toBe(roots.length);
+    for (const r of roots) expect(r).toMatch(/^\/Users\/me\/\.axe\/runs\/[a-z0-9-]+$/);
+    expect(of(EDGE, "/tmp/my copy")).toBe(of(EDGE, "/tmp/my copy/"));
   });
 
   it("looks for an installed Axe as Axe.app before an older Axe Desktop.app", () => {

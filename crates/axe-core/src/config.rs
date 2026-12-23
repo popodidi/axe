@@ -213,6 +213,9 @@ pub struct Config {
     /// server and the node print them at start.
     #[serde(skip)]
     pub deprecated: Vec<String>,
+    /// `$AXE_RUN_ROOT` when the file was loaded ([`Config::run_roots`]).
+    #[serde(skip)]
+    pub env_run_root: Option<PathBuf>,
 }
 
 /// `[log]`: the process log of `axe server`, `axe node` and `axe mono`
@@ -1129,7 +1132,8 @@ pub struct Worktrees {
     /// (`<prefix>task-<id>--work`, `<prefix>bot-<name>--work`).
     #[serde(default = "default_branch_prefix")]
     pub branch_prefix: String,
-    /// Where run workspaces go; omitted means `<workspace_root>/.runs`.
+    /// Where run workspaces go; omitted means `$AXE_RUN_ROOT` (Axe Desktop
+    /// sets it), else `<workspace_root>/.runs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_root: Option<String>,
 }
@@ -1590,11 +1594,32 @@ pub fn expand_tilde(p: &str) -> PathBuf {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Config> {
-        match std::fs::read_to_string(path) {
+        let cfg = match std::fs::read_to_string(path) {
             Ok(s) => Config::parse(&s).with_context(|| format!("config {}", path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
             Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
+        }?;
+        match std::env::var(crate::run_roots::RUN_ROOT_ENV) {
+            Ok(root) if !root.is_empty() => cfg.with_env_run_root(&root),
+            _ => Ok(cfg),
         }
+    }
+
+    /// The config with `root` as its `$AXE_RUN_ROOT`, symlinks resolved: git
+    /// names a worktree by its real path, which must be the run folder's.
+    pub fn with_env_run_root(mut self, root: &str) -> Result<Config> {
+        let root = expand_tilde(root);
+        if !root.is_absolute() {
+            bail!(
+                "${} {} is not absolute",
+                crate::run_roots::RUN_ROOT_ENV,
+                root.display()
+            );
+        }
+        self.env_run_root = Some(crate::run_roots::real(&root));
+        // The housekeeping rules name no folder inside either root.
+        crate::housekeeping::Rules::new(&self).context("housekeeping")?;
+        Ok(self)
     }
 
     pub fn parse(s: &str) -> Result<Config> {
@@ -1773,12 +1798,22 @@ impl Config {
     pub fn repo_url(&self, name: &str) -> Option<&str> {
         self.repos.get(name).and_then(|r| r.url.as_deref())
     }
-    /// Parent of task run workspaces (`[worktrees] run_root`).
+    /// Where new run workspaces go: `[worktrees] run_root`, else
+    /// `$AXE_RUN_ROOT`, else `<workspace_root>/.runs`. To find one that may
+    /// exist, ask [`Config::run_roots`].
     pub fn run_root(&self) -> PathBuf {
-        match self.worktrees.as_ref().and_then(|w| w.run_root.as_deref()) {
-            Some(p) => expand_tilde(p),
-            None => self.workspace_root().join(".runs"),
-        }
+        self.run_roots().current().to_path_buf()
+    }
+    /// Every place run workspaces may be ([`crate::run_roots`]).
+    pub fn run_roots(&self) -> crate::run_roots::RunRoots {
+        crate::run_roots::RunRoots::new(
+            self.worktrees
+                .as_ref()
+                .and_then(|w| w.run_root.as_deref())
+                .map(expand_tilde),
+            self.env_run_root.clone(),
+            self.workspace_root().join(".runs"),
+        )
     }
     pub fn log_dir(&self) -> PathBuf {
         expand_tilde(&self.log_dir)

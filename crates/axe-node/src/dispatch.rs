@@ -314,6 +314,9 @@ pub struct Dispatcher {
     lapse_retry: Option<Instant>,
     /// Live bot runs, in their own pool (see `dispatch/bots.rs`).
     bots: Vec<bots::BotRun>,
+    /// Bots (by home) whose run folder is not in the node's run root: why,
+    /// and whether the next run tries again ([`Dispatcher::place_bot`]).
+    unmoved: BTreeMap<String, (String, bool)>,
     /// Claimed bot runs whose voice messages are being transcribed before
     /// they spawn; they hold a bot slot (`dispatch/bots.rs`).
     preparing: Vec<bots::Preparing>,
@@ -617,6 +620,7 @@ impl Dispatcher {
             hold_logged: None,
             lapse_retry: None,
             bots: Vec::new(),
+            unmoved: BTreeMap::new(),
             preparing: Vec::new(),
             queued_voices: None,
             voices: Vec::new(),
@@ -631,7 +635,7 @@ impl Dispatcher {
             services: services::Supervisor::new(
                 cfg.services.clone(),
                 cfg.log_dir(),
-                cfg.run_root(),
+                cfg.run_roots(),
                 Some(url),
             )
             .with_minter(minter),
@@ -1627,6 +1631,10 @@ impl Dispatcher {
             Some(g) => axe_core::info!("axe node: resource admission {}", g.summary()),
             None => axe_core::info!("axe node: resource admission off (no [resources])"),
         }
+        // Before a service or run works in a folder a stop left mid-move.
+        for note in crate::run_move::finish_all(&self.cfg.run_roots()) {
+            axe_core::warn!("axe node: {note}");
+        }
         let poll = Duration::from_secs(self.cfg.poll_seconds);
         let mut next_poll = Instant::now();
         let mut next_slow = Instant::now();
@@ -2166,7 +2174,7 @@ impl Dispatcher {
         env.extend(crate::runtime::tier_env(with));
         // Sealed form values for this task: the folder, and the env ones.
         let secrets = crate::sealed::secrets_dir(
-            &self.cfg.run_root(),
+            &self.cfg.run_roots(),
             &crate::sealed::Target::Task { task: task.id },
         )
         .expect("a task has a secrets folder");
@@ -2745,8 +2753,10 @@ fn service_minter(store: &Store) -> services::Minter {
 }
 
 /// Removes the node's own credentials ([`PARENT_TOKEN_ENV`] and any other
-/// `AXE_TOKEN*` variable) from a child that must not act as the node.
+/// `AXE_TOKEN*` variable) from a child that must not act as the node, and
+/// the node's run root: a node the child starts has its own.
 pub(crate) fn strip_node_token(cmd: &mut std::process::Command) {
+    cmd.env_remove(axe_core::run_roots::RUN_ROOT_ENV);
     for k in PARENT_TOKEN_ENV {
         cmd.env_remove(k);
     }

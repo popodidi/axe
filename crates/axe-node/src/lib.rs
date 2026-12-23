@@ -18,6 +18,7 @@ mod doc_cache;
 pub mod node_link;
 pub mod push;
 pub mod run_log;
+pub mod run_move;
 pub mod run_workspace;
 pub mod self_upgrade;
 pub mod stt;

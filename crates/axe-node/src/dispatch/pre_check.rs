@@ -93,7 +93,7 @@ impl Dispatcher {
         }
         env.push(("AXE_WORKTREE", cwd.display().to_string()));
         let secrets = crate::sealed::secrets_dir(
-            &self.cfg.run_root(),
+            &self.cfg.run_roots(),
             &crate::sealed::Target::Task { task: task.id },
         )
         .expect("a task has a secrets folder");
