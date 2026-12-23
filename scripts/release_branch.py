@@ -9,10 +9,10 @@ A minor `vX.Y.0` is cut from main as the branch `release/vX.Y`; its patches
   first `release/v*` branch exists, a tag from main still passes (the daily
   main tags that precede the train), with a warning.
 - `backport-safety`: a commit on `release/vX.Y` keeps SCHEMA_VERSION,
-  PROTOCOL and MIN_PROTOCOL at their `vX.Y.0` values (ci.yml on pull requests
-  into `release/v*`, release.yml at the tag). Schema and protocol changes
-  ship only in a new minor. Before `vX.Y.0` is tagged there is nothing to
-  hold them to and the check passes.
+  PROTOCOL, MIN_PROTOCOL and MIN_NODE_PROTOCOL at their `vX.Y.0` values
+  (ci.yml on pull requests into `release/v*`, release.yml at the tag). Schema
+  and protocol changes ship only in a new minor. Before `vX.Y.0` is tagged
+  there is nothing to hold them to and the check passes.
 
 `check-dispatch` accepts a candidate on main or on any `release/v*` branch
 (release-gate.yml's manual runs).
@@ -33,6 +33,7 @@ FROZEN = (
     ("crates/axe-core/src/db.rs", "SCHEMA_VERSION"),
     ("crates/axe-core/src/version.rs", "PROTOCOL"),
     ("crates/axe-core/src/version.rs", "MIN_PROTOCOL"),
+    ("crates/axe-core/src/version.rs", "MIN_NODE_PROTOCOL"),
 )
 
 BRANCH_RE = re.compile(r"^release/v(\d+)\.(\d+)$")

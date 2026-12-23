@@ -1505,7 +1505,7 @@ mod tests {
         let c = Clock::new("UTC", 0);
         let mut b: crate::bot::Bot = serde_json::from_value(json!({
             "id": 1, "name": "cos", "agent": "claude-1", "identity": "",
-            "conduct": "", "notes": "", "heartbeat_seconds": 0, "nudge_after_seconds": 0,
+            "conduct": "", "notes": "", "nudge_after_seconds": 0,
             "state": "paused", "session_agent": null, "session_id": null, "resume_count": 0,
             "failures": 0, "created_at": "", "updated_at": ""
         }))
@@ -1597,7 +1597,7 @@ mod tests {
         let c = Clock::new("UTC", 0);
         let b: crate::bot::Bot = serde_json::from_value(json!({
             "id": 1, "name": "cos", "agent": "codex-1", "identity": "",
-            "conduct": "", "notes": "", "heartbeat_seconds": 0, "nudge_after_seconds": 0,
+            "conduct": "", "notes": "", "nudge_after_seconds": 0,
             "state": "active", "session_agent": null, "session_id": null, "resume_count": 0,
             "failures": 0, "created_at": "", "updated_at": ""
         }))
@@ -1652,7 +1652,7 @@ mod tests {
         };
         let b2: crate::bot::Bot = serde_json::from_value(json!({
             "id": 1, "name": "cos", "agent": "codex-1", "identity": "",
-            "conduct": "", "notes": "", "heartbeat_seconds": 0, "nudge_after_seconds": 0,
+            "conduct": "", "notes": "", "nudge_after_seconds": 0,
             "state": "active", "session_agent": null, "session_id": null, "resume_count": 0,
             "failures": 0, "created_at": "", "updated_at": ""
         }))
@@ -1670,7 +1670,7 @@ mod tests {
         let c = Clock::new("UTC", 0);
         let b: crate::bot::Bot = serde_json::from_value(json!({
             "id": 1, "name": "cos", "agent": "claude-1", "identity": "",
-            "conduct": "", "notes": "", "heartbeat_seconds": 0, "nudge_after_seconds": 0,
+            "conduct": "", "notes": "", "nudge_after_seconds": 0,
             "state": "active", "session_agent": null, "session_id": null, "resume_count": 0,
             "failures": 0, "created_at": "", "updated_at": ""
         }))

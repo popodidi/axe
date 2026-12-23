@@ -38,8 +38,7 @@ use crate::channel::{bot_id, get_message};
 use crate::db::Actor;
 use crate::goal_board::{self, GoalLine};
 
-/// The board tables (schema v26, `db::open`). `board_views.keyboard` is
-/// unused: the pin's buttons were removed (kept to avoid a schema change).
+/// The board tables.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS board_items (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -52,27 +51,11 @@ CREATE INDEX IF NOT EXISTS board_items_bot ON board_items (bot_id, state);
 CREATE TABLE IF NOT EXISTS board_views (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id), channel TEXT NOT NULL,
  chat_id INTEGER NOT NULL, thread_id INTEGER NOT NULL DEFAULT 0,
- pin INTEGER NOT NULL DEFAULT 1, keyboard INTEGER NOT NULL DEFAULT 1, repost TEXT,
+ pin INTEGER NOT NULL DEFAULT 1, repost TEXT,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  UNIQUE (bot_id, channel, chat_id, thread_id)
 );
 ";
-
-/// v26: the board tables, and a Telegram view (pin on) for each bot's old
-/// inbox chat (the chat of its message with `flags.board`). Idempotent.
-pub(crate) fn migrate(tx: &rusqlite::Transaction) -> Result<()> {
-    tx.execute_batch(SCHEMA)?;
-    let now = bot::ts(crate::remote::epoch());
-    tx.execute(
-        "INSERT OR IGNORE INTO board_views (bot_id, channel, chat_id, thread_id, repost, created_at, updated_at)
-         SELECT m.bot_id, 'telegram', m.chat_id, COALESCE(m.thread_id, 0), ?1, ?2, ?2
-         FROM bot_messages m WHERE json_extract(m.flags,'$.board')=1
-           AND m.id = (SELECT MAX(id) FROM bot_messages x WHERE x.bot_id=m.bot_id
-                       AND json_extract(x.flags,'$.board')=1)",
-        params![DEFAULT_REPOST, now],
-    )?;
-    Ok(())
-}
 
 /// Telegram's text limit (UTF-16 units).
 pub const TEXT_LIMIT: usize = 4096;

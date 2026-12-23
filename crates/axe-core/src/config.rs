@@ -705,13 +705,6 @@ pub struct Blobs {
     /// Store blob contents in an S3-compatible bucket instead of `dir`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub s3: Option<BlobsS3>,
-    /// Deprecated and ignored: links derive from `[server] domain`
-    /// ([`Config::deprecation_warnings`]).
-    #[serde(default, skip_serializing)]
-    pub public_url: Option<String>,
-    /// Deprecated and ignored, as `public_url`.
-    #[serde(default, skip_serializing)]
-    pub link_url: Option<String>,
 }
 
 /// `[blobs.s3]`: an S3-compatible bucket (AWS S3, MinIO, ...). Requests are
@@ -1643,26 +1636,6 @@ impl Config {
         Ok(cfg)
     }
 
-    // Deprecated keys: warned about for one release, then removed (with
-    // their fields) and refused as unknown keys.
-    /// Keys that still load but do nothing, one line each, for the server
-    /// to print at startup.
-    pub fn deprecation_warnings(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for (key, set) in [
-            ("public_url", &self.blobs.public_url),
-            ("link_url", &self.blobs.link_url),
-        ] {
-            if set.is_some() {
-                out.push(format!(
-                    "[blobs] {key} is ignored and will be refused in the next release: \
-                     links derive from [server] domain; remove it"
-                ));
-            }
-        }
-        out
-    }
-
     /// A bot's agent must be an `[agents.*]` entry whose template has bot
     /// arguments (`runtime_config::bot_args`). Node runtimes (`codex-1`) are the
     /// server's to check against the node's report (`bot_runtime_ok`).
@@ -1877,7 +1850,9 @@ pub const STARTER: &str = r#"# axe config: `axe config` prints it resolved; ever
 # to <workspace_root>/<name>.
 workspace_root = "~/workspace"
 
-# How often `axe node` checks for new tasks, in seconds (default 60).
+# How often `axe node` retries a task whose fresh session waits for free
+# resources ([resources]) after a failed resume, in seconds (default 60).
+# New tasks do not wait for it: the server pushes them.
 poll_seconds = 5
 
 # A node runs only the runtimes in [runtimes] dir (default `runtimes` next
@@ -1886,7 +1861,8 @@ poll_seconds = 5
 #
 # A stub agent: no model. It notes where it ran and marks its task done.
 # `axe init` also writes its runtime, `runtimes/stub/runtime.toml`.
-#   axe task add --label demo --title "first task" --agent stub
+#   axe bot add cos
+#   axe task add --owner bot:cos --label demo --title "first task" --agent stub
 #   axe node --once
 [agents.stub]
 cmd = ["sh", "-c", "axe task note \"$AXE_TASK\" \"stub agent ran in $PWD\" && axe task set \"$AXE_TASK\" --state done"]
@@ -2006,6 +1982,8 @@ pub mod deprecated {
                 ("[dispatcher]\nhousekeep = \"apply\"\n", "dispatcher"),
                 ("[cli]\nskill_refresh = false\n", "cli"),
                 ("[experimental]\naxe_chat = true\n", "experimental"),
+                ("[blobs]\npublic_url = \"http://x\"\n", "public_url"),
+                ("[blobs]\nlink_url = \"http://x\"\n", "link_url"),
             ] {
                 let err = format!("{:#}", Config::parse(text).unwrap_err());
                 assert!(err.contains(&format!("unknown field `{key}`")), "{err}");

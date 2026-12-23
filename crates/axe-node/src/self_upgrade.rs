@@ -1,11 +1,12 @@
 //! The node's self-upgrade (store doc
 //! harvis/docs/decisions/axe-node-server-skew.md, 1.4): the node never
-//! exits on version skew. Below the server's `min_protocol` it pauses claims
-//! and new bot runs and keeps what it runs; with `[node] auto_upgrade` set
-//! it replaces itself with the server's build.
+//! exits on version skew. Below the server's minimum for nodes
+//! (`min_node_protocol`) it pauses claims and new bot runs and keeps what it
+//! runs; with `[node] auto_upgrade` set it replaces itself with the server's
+//! build.
 //!
 //! `breaking` upgrades when the server needs a newer protocol level (a 426
-//! or a `min_protocol` above [`PROTOCOL`]); `match` whenever the server's
+//! or a node minimum above [`PROTOCOL`]); `match` whenever the server's
 //! build differs from the node's, down as well as up. The node learns the
 //! server's build on every `register` (a server deploy drops the control
 //! socket, so that is within seconds) and from `GET /api/version` every
@@ -49,7 +50,7 @@ use std::time::{Duration, Instant};
 /// How often the node asks the server for its build (a backstop to
 /// `register`).
 pub const POLL: Duration = Duration::from_secs(600);
-/// The same while paused below `min_protocol`, so a server rollback
+/// The same while paused below the node minimum, so a server rollback
 /// resumes it soon; also how often it logs why it is paused.
 pub const PAUSED_POLL: Duration = Duration::from_secs(60);
 /// How long after a first failed fetch the node tries again: a server
@@ -79,7 +80,7 @@ pub type Fetch = Arc<dyn Fn(&str) -> Result<PathBuf> + Send + Sync>;
 pub enum Decision {
     /// Work as usual.
     Run,
-    /// Below `min_protocol` with nothing to upgrade to: claim nothing, keep
+    /// Below the node minimum with nothing to upgrade to: claim nothing, keep
     /// what runs, wait.
     Wait { min_protocol: u32 },
     /// Replace this binary with the server's build, the release `artifact`.
@@ -87,7 +88,8 @@ pub enum Decision {
 }
 
 /// The decision for `mode`, this node's build `own` and what the server said
-/// about itself (`build`, `min_protocol`). A server that names no build
+/// about itself (`build`, and `min_protocol`: the higher of its
+/// `min_protocol` and `min_node_protocol`). A server that names no build
 /// (before protocol 1) is never followed.
 pub fn decide(mode: AutoUpgrade, own: &Build, server: &ServerInfo) -> Decision {
     let below_min = PROTOCOL < server.min_protocol;
@@ -1054,7 +1056,7 @@ mod tests {
     }
 
     /// The bundled binary is never swapped, also through a symlink, and
-    /// the node never fetches for it: it pauses below `min_protocol`.
+    /// the node never fetches for it: it pauses below the node minimum.
     #[test]
     fn a_binary_inside_an_app_bundle_is_never_swapped_or_fetched() {
         let dir = tempfile::tempdir().unwrap();

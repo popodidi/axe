@@ -21,15 +21,15 @@
 //! this module checks no principal. Each comment and thread entry keeps its
 //! author, the principal that wrote it.
 //!
-//! Schema: two tables ([`SCHEMA`]), added in v50 ([`migrate`]).
+//! Schema: two tables ([`SCHEMA`]).
 
 use anyhow::{bail, Result};
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{self, Actor};
 
-/// The feature's tables (v50, additive).
+/// The feature's tables.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS doc_comments (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -61,13 +61,6 @@ pub const MAX_BODY: usize = 16 * 1024;
 pub const MAX_QUOTE: usize = 2000;
 /// Longest prefix or suffix context, in characters.
 pub const MAX_CONTEXT: usize = 200;
-
-/// v50: the comment tables. Additive: a v50 database lowered to 49 still
-/// opens with that binary (it never reads them).
-pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
-    tx.execute_batch(SCHEMA)?;
-    Ok(())
-}
 
 /// What a comment is attached to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

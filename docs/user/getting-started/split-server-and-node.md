@@ -12,9 +12,8 @@ first task with no model, and a bot created from the CLI. `axe <command>
 ## 1. Write a config
 
 The starter config adds a `stub` agent for the model-free task below, with
-its runtime (`~/.config/axe/runtimes/stub/runtime.toml`), and
-sets the node's tick to 5 seconds (`poll_seconds`; 60 without it); the
-server pushes ready tasks to the node
+its runtime (`~/.config/axe/runtimes/stub/runtime.toml`); the server pushes
+ready tasks to the node
 ([Architecture](../concepts/architecture.md)):
 
 ```sh

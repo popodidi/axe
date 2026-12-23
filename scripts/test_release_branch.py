@@ -39,13 +39,16 @@ class Repo:
             ["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True
         ).stdout.strip()
 
-    def commit(self, msg: str, *, schema: int, protocol: int, min_protocol: int) -> str:
+    def commit(
+        self, msg: str, *, schema: int, protocol: int, min_protocol: int, min_node_protocol: int = 2
+    ) -> str:
         (self.work / DB).parent.mkdir(parents=True, exist_ok=True)
         (self.work / DB).write_text(f"// db\nconst SCHEMA_VERSION: i64 = {schema};\n")
         (self.work / VERSION).write_text(
             f"pub const PROTOCOL: u32 = {protocol};\n"
             f"pub const PROTOCOL_HEADER: &str = \"x-axe-protocol\";\n"
             f"pub const MIN_PROTOCOL: u32 = {min_protocol};\n"
+            f"pub const MIN_NODE_PROTOCOL: u32 = {min_node_protocol};\n"
         )
         self.run(self.work, "add", "-A")
         self.run(self.work, "commit", "-q", "--allow-empty", "-m", msg)
@@ -156,12 +159,16 @@ class ReleaseBranchTest(unittest.TestCase):
         for argv in (("--head", "v0.16.0", "--version", "v0.16.0"), ("--head", fix, "--branch", "release/v0.16")):
             code, out = self.cli("backport-safety", *argv)
             self.assertEqual(code, 0, out)
-            self.assertIn("SCHEMA_VERSION=63, PROTOCOL=3, MIN_PROTOCOL=0", out)
+            self.assertIn("SCHEMA_VERSION=63, PROTOCOL=3, MIN_PROTOCOL=0, MIN_NODE_PROTOCOL=2", out)
         # Each frozen constant fails on its own.
         for kw, needle in (
             ({"schema": 64, "protocol": 3, "min_protocol": 0}, "SCHEMA_VERSION 63 -> 64"),
             ({"schema": 63, "protocol": 4, "min_protocol": 0}, "PROTOCOL 3 -> 4"),
             ({"schema": 63, "protocol": 3, "min_protocol": 1}, "MIN_PROTOCOL 0 -> 1"),
+            (
+                {"schema": 63, "protocol": 3, "min_protocol": 0, "min_node_protocol": 3},
+                "MIN_NODE_PROTOCOL 2 -> 3",
+            ),
         ):
             bad = self.repo.commit("unsafe", **kw)
             self.repo.run(self.repo.work, "push", "-q", "-f", "origin", "rel:release/v0.16")

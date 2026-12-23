@@ -25,8 +25,8 @@ run-name: release ${{ github.ref_name }}${{ !startsWith(github.ref, 'refs/tags/v
 # the `source` job passes: the tagged commit is on its release branch
 # (`vX.Y.Z` on `release/vX.Y`; tags from main pass only until the first
 # release/v* branch exists) and keeps the branch's `vX.Y.0` SCHEMA_VERSION,
-# PROTOCOL and MIN_PROTOCOL (scripts/release_branch.py). Weekly minors and
-# daily patches run the same full gate. Each binary
+# PROTOCOL, MIN_PROTOCOL and MIN_NODE_PROTOCOL (scripts/release_branch.py).
+# Weekly minors and daily patches run the same full gate. Each binary
 # embeds skills/axe (`axe skill install`); `axe upgrade` downloads the binary
 # tarball for its platform and checks it against `<asset>.sha256`.
 # The release notes open with the tag's "What's new" section from

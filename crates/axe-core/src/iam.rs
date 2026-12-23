@@ -17,8 +17,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// v39: the IAM tables. Additive: a v39 database lowered to 38 still opens
-/// with a v38 binary, which never reads them.
+/// The IAM tables.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS principals (
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, ref TEXT, display TEXT, created_at INTEGER NOT NULL
@@ -30,6 +29,7 @@ CREATE TABLE IF NOT EXISTS tokens (
  revoked_at INTEGER, created_at INTEGER NOT NULL, created_by INTEGER, node TEXT
 );
 CREATE INDEX IF NOT EXISTS tokens_run ON tokens(run_id) WHERE run_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS tokens_node ON tokens(node) WHERE node IS NOT NULL;
 CREATE TABLE IF NOT EXISTS iam_bindings (
  id INTEGER PRIMARY KEY, principal TEXT NOT NULL, grant_kind TEXT NOT NULL,
  grant_name TEXT NOT NULL, resource TEXT NOT NULL DEFAULT '*',

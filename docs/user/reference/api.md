@@ -64,7 +64,7 @@ or press it acts on, recorded as given in the approval event (`by=<actor>
 ref=<ref>`) and not verified; a task run and the node are refused (403). A missing permission is 403. A login link may carry a
 narrower role (`axe web login-link --role roles/ops.login_minter`), and so
 does the session it opens. An API key may too: `roles/stats.reader`
-(`meta.read` and `stats.read`: the `GET` stats, overview, node and config
+(`meta.read` and `stats.read`: the `GET` stats, node and config
 reads, no tasks, docs, chats or writes) is for exporters and dashboards,
 e.g. `axe token create --role roles/stats.reader --label grafana` and
 `GET /api/stats/cost?since=30d`.
@@ -457,8 +457,8 @@ is downloaded twice.
 Telegram's `/stt` (`GET /api/views/stt`) shows each node's model, read
 only (`owner_views::stt`).
 
-A bot never moves by itself: it waits on a drained or offline node. The
-owner moves it with `axe bot set NAME --node ID --why …` (to an active node
+Only the owner changes a bot's allowed nodes: with one, its work waits while
+that node is offline. The owner moves it with `axe bot set NAME --node ID --why …` (to an active node
 that has its runtimes; refused while it runs unless `--stop`), or binds a new
 one with `axe bot add --file F --node ID`. A move resets its sessions (a run still
 ending on the old node keeps none), closes its tunnels, has the old node

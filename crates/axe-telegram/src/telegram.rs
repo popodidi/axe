@@ -5614,7 +5614,7 @@ mod tests {
         fn bot(name: &str, primary: &str, backup: Option<&str>, state: &str) -> bot::Bot {
             let mut b: bot::Bot = serde_json::from_value(json!({
                 "id": 1, "name": name, "agent": primary, "identity": "",
-                "conduct": "", "notes": "", "heartbeat_seconds": 0, "nudge_after_seconds": 0,
+                "conduct": "", "notes": "", "nudge_after_seconds": 0,
                 "state": state, "session_agent": null, "session_id": null, "resume_count": 0,
                 "failures": 0, "created_at": "", "updated_at": ""}))
             .unwrap();

@@ -153,22 +153,6 @@ fn parse_wake_accepts_rfc3339_and_relative() {
 }
 
 #[test]
-fn pre_v8_database_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("t.db");
-    {
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE tasks (id INTEGER PRIMARY KEY, project TEXT NOT NULL);
-             PRAGMA user_version = 6;",
-        )
-        .unwrap();
-    }
-    let err = db::open(&path).unwrap_err();
-    assert!(err.to_string().contains("too old"), "{err}");
-}
-
-#[test]
 fn cli_verbs_enforce_the_worker_protocol() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());

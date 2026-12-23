@@ -3218,7 +3218,6 @@ fn telegram_config_is_refused() {
         let e = format!("{:#}", Config::parse(old).unwrap_err());
         assert!(e.contains("unknown field `telegram`"), "{e}");
     }
-    assert!(Config::parse("[blobs]\npublic_url = \"http://x/\"\n").is_ok());
 }
 
 #[test]

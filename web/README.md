@@ -1,16 +1,10 @@
 # axe web dashboard
 
-Next.js / TypeScript dashboard for an axe server: Tasks, Routines,
-Services, Tunnels (only with tunnels on), Bots, Goals, Store, Stats (Delivery, Cost, Attention and Node
-tabs) and Settings (get-started checklist, Runtimes, Owner) views; on a phone
-the views are one menu
-over the server's GET API. All data stays in the server and the browser keeps
-no token; its only writes are the Runtimes section's actions, New bot, a bot's
-Settings tab (basics and Telegram channel) and Settings → Owner, sent as the
-server's portal writes (`portal_write` in `crates/axe-server/src/server.rs`). The
-Store view and store previews read private blobs and docs through a
-read-session cookie the owner unlocks with the token (same origin only, so
-the embedded dashboard).
+Next.js / TypeScript dashboard over an axe server's API: one view per entry
+of `views` (`lib/route.ts`), in one menu on a phone. All data stays in the
+server and the browser keeps no token: every page and read needs the
+owner's read session, and the only writes are the server's allowlist
+(`portal_write` in `crates/axe-server/src/server.rs`).
 Design intent: [docs/design/dashboard.md](../docs/design/dashboard.md).
 
 ## Development and checks

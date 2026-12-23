@@ -14,8 +14,8 @@ use time::OffsetDateTime;
 
 use crate::db::{self, Actor};
 
-/// v28: additive, so a database lowered to `user_version` 27 still opens
-/// with that binary and upgrades again in place.
+/// The tunnels, their events and the access log (one row per tunnelled
+/// request or WebSocket).
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS tunnels (
  id TEXT PRIMARY KEY, name TEXT, owner TEXT NOT NULL, node TEXT,
@@ -23,7 +23,9 @@ CREATE TABLE IF NOT EXISTS tunnels (
  host_header TEXT NOT NULL CHECK (host_header IN ('target','preserve')),
  expires_at TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
  closed_at TEXT,
- state TEXT NOT NULL CHECK (state IN ('open','closed','expired'))
+ state TEXT NOT NULL CHECK (state IN ('open','closed','expired')),
+ bytes_in INTEGER NOT NULL DEFAULT 0, bytes_out INTEGER NOT NULL DEFAULT 0,
+ visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','public'))
 );
 CREATE INDEX IF NOT EXISTS tunnels_by_state ON tunnels(state, expires_at);
 CREATE TABLE IF NOT EXISTS tunnel_events (
@@ -32,48 +34,14 @@ CREATE TABLE IF NOT EXISTS tunnel_events (
  kind TEXT NOT NULL CHECK (kind IN ('add','extend','close','expire')),
  from_value TEXT, to_value TEXT, body TEXT
 );
-CREATE INDEX IF NOT EXISTS tunnel_events_by_tunnel ON tunnel_events(tunnel_id, id);";
-
-/// v29: the access log (one row per tunnelled request or WebSocket) and
-/// each tunnel's byte meter. v46: `tunnels.visibility` ([`VISIBILITIES`],
-/// default `private`). Additive, as [`SCHEMA`]: a v45 binary ignores the
-/// column, so a database lowered to 45 opens with it (and gates every
-/// tunnel, a public one too, behind the sign-in).
-pub fn migrate(tx: &Transaction) -> Result<()> {
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS tunnel_requests (
+CREATE INDEX IF NOT EXISTS tunnel_events_by_tunnel ON tunnel_events(tunnel_id, id);
+CREATE TABLE IF NOT EXISTS tunnel_requests (
  id INTEGER PRIMARY KEY, tunnel_id TEXT NOT NULL REFERENCES tunnels(id),
  at TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL, status INTEGER NOT NULL,
  bytes_in INTEGER NOT NULL, bytes_out INTEGER NOT NULL, duration_ms INTEGER NOT NULL,
  who TEXT NOT NULL, client_ip TEXT NOT NULL, websocket INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX IF NOT EXISTS tunnel_requests_by_tunnel ON tunnel_requests(tunnel_id, id);",
-    )?;
-    for col in ["bytes_in", "bytes_out"] {
-        let has: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tunnels') WHERE name=?1)",
-            [col],
-            |r| r.get(0),
-        )?;
-        if !has {
-            tx.execute_batch(&format!(
-                "ALTER TABLE tunnels ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0"
-            ))?;
-        }
-    }
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tunnels') WHERE name='visibility')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch(
-            "ALTER TABLE tunnels ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'
-             CHECK (visibility IN ('private','public'))",
-        )?;
-    }
-    Ok(())
-}
+CREATE INDEX IF NOT EXISTS tunnel_requests_by_tunnel ON tunnel_requests(tunnel_id, id);";
 
 /// A tunnel's visibility: `private` (the default: only a browser signed in
 /// through the portal hand-off reaches the app) or `public` (anyone with the

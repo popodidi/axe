@@ -73,8 +73,8 @@ reported as not run by Desktop.
 
 With no profile saved, the window opens on the First-Run picker (This Mac,
 or Remote Server with an optional local node). The profile menu in the
-chrome strip switches profiles and opens Settings (Profile: Connection, Local Node; Axe
-Desktop: General, CLI, Updates).
+chrome strip switches profiles and opens Settings
+(`src/renderer/components/settings-dialog.tsx`).
 
 Development and the Electron check: with `AXE_SERVER` set, Desktop talks to
 that server alone (a profile kept in memory, never saved), with a key from
@@ -91,7 +91,6 @@ three forms, `hidden` (truly hidden with no floating HUD or canvas gutter),
 `side` (docked on the profile's companion side, `width` 320-560 px, first-run
 default) and `full` (padded rounded full-area chat), with `lastExpanded`
 (default `side`) and the layers over it (Preview Modal, ⌘K, recording, thread).
-Legacy persisted `pill`/`focus`/`card` state migrates safely to `hidden`.
 App-scoped shortcuts live in `src/shared/shortcuts.ts` (shared across Main
 `before-input-event` on the host window and child `WebContentsView`s,
 `components/hud.tsx`, top-bar tooltips, and empty-canvas hints): ⌘K / Ctrl+K
@@ -234,9 +233,8 @@ Axe's: Axe Edge links one only while Axe is not installed
 (`AXE_DESKTOP_STABLE_AXE` overrides where it looks), and there is no
 `axe-edge`.
 `CliInstaller` (`src/main/cli/cli-installer.ts`) links it into PATH from the
-First-Run footer ("Install `axe` command in PATH") or Settings → App &
-Client → CLI PATH: `/usr/local/bin/axe`, else `~/.local/bin/axe` when that is
-not writable (or as administrator on request); Desktop never edits a shell
+First-Run footer ("Install `axe` command in PATH") or Settings → CLI:
+`/usr/local/bin/axe`, else `~/.local/bin/axe` when that is not writable (or as administrator on request); Desktop never edits a shell
 profile, it hands over the `export PATH=…` line instead. It inspects every
 `axe` on the login shell's PATH (`which -a axe`) first: a manual `axe` (a
 file, a Homebrew or cargo link) is never changed unless the user confirms
@@ -347,7 +345,7 @@ cargo build --release --locked -p axe-os && npm -w desktop run dist:mac   # on a
 security, layer boundaries). `UpdateService`'s suite
 (`updater/update-service.mbt.test.ts`) runs it with the real feed over a
 fake GitHub (`src/test/fake-github.ts`: rate limits, errors, bad feeds),
-in unsigned and signed builds, switching channels, against a migrating
+in unsigned and signed builds, switching profiles, against a migrating
 local schema. The `CliInstaller` suite runs on a real
 temporary filesystem (real symlinks, a `chmod 0555` `/usr/local/bin`, the
 administrator script under `/bin/sh`). `test:electron` runs the app against a real

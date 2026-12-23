@@ -24,7 +24,11 @@ Each checkout's `target/` grows to 8-15 GiB. Agents running tasks in
 parallel checkouts build through `scripts/cargo_shared.sh` instead
 (`scripts/cargo_shared.sh test --locked`, any cargo arguments): one target
 dir (`${XDG_CACHE_HOME:-$HOME/.cache}/axe-target`) for every checkout, one
-command at a time, capped at 30 GiB. Wait for the lock when another checkout
+command at a time. When another checkout ran last, the script first deletes
+the workspace crates' old artifacts, which that checkout switch rebuilds
+anyway, and keeps the dependencies; past `AXE_TARGET_CAP_GIB` (default 12) it
+cleans the whole dir. Both happen before the command, so leave room for the
+cap plus one full build (about 9.5 GiB). Wait for the lock when another checkout
 is building (the script prints who holds it); `AXE_TARGET_DIR` overrides are
 refused so checkouts do not create per-task caches. A plain shared
 `CARGO_TARGET_DIR` would hand one checkout another's build; the script's
@@ -109,8 +113,8 @@ gate, weekly minors and daily patches alike:
   `release/v*` branch exists, a tag from `main` still passes), and a manual
   gate run's candidate on `main` or a `release/v*` branch. A tag and every
   pull request into `release/v*` (`ci.yml` job `backport-safety`) keep the
-  branch's `vX.Y.0` `SCHEMA_VERSION`, `PROTOCOL` and `MIN_PROTOCOL`: schema
-  and protocol changes ship only in a new minor.
+  branch's `vX.Y.0` `SCHEMA_VERSION`, `PROTOCOL`, `MIN_PROTOCOL` and
+  `MIN_NODE_PROTOCOL`: schema and protocol changes ship only in a new minor.
 
 - **Candidate identity & safe reuse** (`scripts/release_gate_evidence.py`):
   explicitly checks out and verifies the requested 40-hex candidate SHA, binds

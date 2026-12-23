@@ -13,22 +13,20 @@ use serde_json::{json, Value};
 
 use crate::db::Actor;
 
-/// Bot tables, added by schema v12, v13 and v15 (additive only; `agent`
-/// and `backup` stay for the migration chain and go at v63,
-/// [`crate::rule_migrate`]). `bot_messages` is created here and written
+/// Bot tables (`agent` and `backup` stay for the migration chain and go at
+/// v63, [`crate::rule_migrate`]). `bot_messages` is created here and written
 /// by the Telegram gateway (T2); [`record_message`] is its entry point.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS bots (
  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, agent TEXT NOT NULL,
  identity TEXT NOT NULL DEFAULT '', conduct TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '',
- heartbeat_seconds INTEGER NOT NULL DEFAULT 14400, nudge_after_seconds INTEGER NOT NULL DEFAULT 600,
+ nudge_after_seconds INTEGER NOT NULL DEFAULT 600,
  state TEXT NOT NULL CHECK (state IN ('active','paused')),
  session_agent TEXT, session_id TEXT, resume_count INTEGER NOT NULL DEFAULT 0,
  failures INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  repos TEXT, retro TEXT, backup TEXT, labels TEXT NOT NULL DEFAULT '[]',
  max_concurrent_runs INTEGER NOT NULL DEFAULT 3, notes_rev INTEGER NOT NULL DEFAULT 0,
- home_context TEXT, glossary TEXT NOT NULL DEFAULT '',
- node TEXT NOT NULL
+ home_context TEXT, node TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS bot_messages (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
@@ -55,20 +53,13 @@ CREATE TABLE IF NOT EXISTS bot_wakes (
  run_id INTEGER REFERENCES bot_runs(id),
  delivered_via TEXT CHECK (delivered_via IN ('prompt','hook')),
  redelivered INTEGER NOT NULL DEFAULT 0,
- context_id INTEGER REFERENCES bot_contexts(id),
+ context_id INTEGER REFERENCES bot_contexts(id), uses TEXT,
+ chat_message_ref INTEGER REFERENCES chat_messages(id), client TEXT NOT NULL DEFAULT '',
  UNIQUE (bot_id, key)
 );
 CREATE TABLE IF NOT EXISTS bot_events (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
  at TEXT NOT NULL, actor TEXT NOT NULL, session TEXT, kind TEXT NOT NULL, body TEXT NOT NULL DEFAULT ''
-);
-CREATE TABLE IF NOT EXISTS bot_subscriptions (
- id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
- target_kind TEXT NOT NULL CHECK (target_kind IN ('label','task','service','routine','all')),
- target_id TEXT NOT NULL,
- wake_events TEXT NOT NULL, ride_events TEXT NOT NULL, batch_seconds INTEGER NOT NULL,
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL, context_key TEXT,
- UNIQUE (bot_id, target_kind, target_id)
 );
 CREATE TABLE IF NOT EXISTS bot_feed (
  id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id), event_id INTEGER NOT NULL,
@@ -84,6 +75,7 @@ CREATE TABLE IF NOT EXISTS bot_schedules (
  cron TEXT NOT NULL, timezone TEXT NOT NULL, objective TEXT NOT NULL,
  enabled INTEGER NOT NULL, next_at TEXT NOT NULL, last_fired_at TEXT,
  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, context_key TEXT,
+ goal_id INTEGER REFERENCES goals(id), uses TEXT,
  UNIQUE (bot_id, name)
 );
 CREATE INDEX IF NOT EXISTS bot_schedules_due ON bot_schedules(enabled, next_at);
@@ -92,7 +84,10 @@ CREATE INDEX IF NOT EXISTS bot_feed_ride ON bot_feed(bot_id, mode, run_id);
 CREATE INDEX IF NOT EXISTS bot_feed_run ON bot_feed(run_id);
 CREATE INDEX IF NOT EXISTS bot_runs_bot ON bot_runs(bot_id, id);
 CREATE INDEX IF NOT EXISTS bot_runs_end ON bot_runs(bot_id, ended_at);
+CREATE INDEX IF NOT EXISTS bot_runs_context ON bot_runs(context_id, id);
 CREATE INDEX IF NOT EXISTS bot_wakes_pending ON bot_wakes(bot_id, run_id, due_at);
+CREATE INDEX IF NOT EXISTS bot_wakes_context ON bot_wakes(context_id, run_id, due_at);
+CREATE INDEX IF NOT EXISTS bot_wakes_chat_message ON bot_wakes(chat_message_ref);
 CREATE INDEX IF NOT EXISTS bot_events_bot ON bot_events(bot_id, id);
 CREATE INDEX IF NOT EXISTS bot_events_kind ON bot_events(bot_id, kind);
 CREATE INDEX IF NOT EXISTS bot_events_archive ON bot_events(bot_id, id)
@@ -291,8 +286,8 @@ pub struct Bot {
     pub identity: String,
     pub conduct: String,
     pub notes: String,
-    /// Retired and unused. Still served because older CLIs and dispatchers
-    /// require the field when they parse a bot.
+    /// Always 0: a v0.16 CLI or node requires the field when it parses a bot.
+    #[serde(default)]
     pub heartbeat_seconds: i64,
     pub nudge_after_seconds: i64,
     pub state: String,
@@ -435,7 +430,7 @@ impl Bot {
             conduct: r.get("conduct")?,
             notes: r.get("notes")?,
             node: Some(r.get("node")?),
-            heartbeat_seconds: r.get("heartbeat_seconds")?,
+            heartbeat_seconds: 0,
             nudge_after_seconds: r.get("nudge_after_seconds")?,
             attention: state == "paused" && failures >= FAILURES_PAUSE,
             state,
@@ -591,7 +586,7 @@ pub fn summary(b: &Bot) -> Value {
         "name": b.name, "agent": b.agent, "state": b.state,
         "attention": b.attention, "failures": b.failures, "live_run": b.live_run,
         "next_wake": b.next_wake, "queued": b.queued, "last_run_end": b.last_run_end,
-        "heartbeat_seconds": b.heartbeat_seconds, "archived": b.archived,
+        "archived": b.archived,
         "archived_at": b.archived_at, "labels": b.labels, "repos": b.repos,
         "node": b.node, "allowed_nodes": b.allowed_nodes,
     })
@@ -702,24 +697,15 @@ pub struct NewBot {
     pub conduct: String,
     #[serde(default)]
     pub notes: String,
-    /// Retired: see [`refuse_heartbeat`].
-    #[serde(default)]
-    pub heartbeat: Option<String>,
+    /// Only null: a v0.16 CLI always sends the key.
+    #[serde(default, skip_serializing)]
+    pub heartbeat: Option<()>,
     /// Duration after which the PostToolUse hook nudges a long run; default 10m.
     #[serde(default)]
     pub nudge_after: Option<String>,
     /// What the bot works on ([`Bot::labels`]), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
-}
-
-/// The heartbeat was removed. Older CLIs always send the key, as null when
-/// unset, so only an actual value is refused.
-fn refuse_heartbeat(heartbeat: Option<&String>) -> Result<()> {
-    if heartbeat.is_some() {
-        bail!("the bot heartbeat was removed; use `axe bot schedule add` for recurring wakes");
-    }
-    Ok(())
 }
 
 /// Creates an active bot with a `wake` due now ("bot created"), on the
@@ -739,7 +725,6 @@ pub fn create_on(
     now: i64,
 ) -> Result<Bot> {
     let node = crate::node_bind::place(conn, node)?;
-    refuse_heartbeat(b.heartbeat.as_ref())?;
     check_name(&b.name)?;
     check_cap("identity", &b.identity, IDENTITY_CAP)?;
     check_cap("conduct", &b.conduct, CONDUCT_CAP)?;
@@ -976,8 +961,6 @@ pub fn rename(
 pub struct Edit {
     pub identity: Option<String>,
     pub conduct: Option<String>,
-    /// Retired: see [`refuse_heartbeat`].
-    pub heartbeat: Option<String>,
     pub nudge_after: Option<String>,
     /// Replaces the repo list; an empty list clears it (no repos).
     #[serde(default)]
@@ -1193,7 +1176,6 @@ pub fn edit(
         bail!("--why must not be empty");
     }
     check_runtimes(conn, name, e, runtime_ok)?;
-    refuse_heartbeat(e.heartbeat.as_ref())?;
     let owner_ref = e
         .owner_ref
         .as_deref()
@@ -5017,136 +4999,6 @@ pub fn activity(conn: &Connection, name: &str, limit: i64) -> Result<Activity> {
     })
 }
 
-/// v34: typed subscription targets (`subscription.rs`) and feed sources. Rebuilds
-/// `bot_subscriptions` and `bot_feed`, replacing their overloaded `project`
-/// string with `(target_kind, target_id)` and `(source_kind, source_id,
-/// labels)`. Legacy subscription keys map as `*` -> `all *`, `#<id>` ->
-/// `task <id>`, `service:*` -> `service *`, `service:<id>` -> `service <name>`
-/// (dropped when the service is gone), `routine:<id|*>` -> `routine <id|*>`
-/// and any other project -> `label <project>`. A feed row keyed `service:<id>`
-/// or `routine:<id>` becomes that source; any other is a task event whose
-/// labels snapshot is its project. Runs after `service::migrate_owner`, so
-/// services have their final names. Idempotent: tables already typed are left
-/// alone.
-/// v50: `bot_wakes.client`, the client interface an operator wake came
-/// from (`axe_control_plane` for the portal's Ask a bot). Additive.
-pub(crate) fn migrate_wake_client(tx: &rusqlite::Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bot_wakes') WHERE name='client')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch("ALTER TABLE bot_wakes ADD COLUMN client TEXT NOT NULL DEFAULT ''")?;
-    }
-    Ok(())
-}
-
-pub(crate) fn migrate_targets(tx: &rusqlite::Transaction) -> Result<()> {
-    use crate::subscription::{ALL, ROUTINE_PREFIX, SERVICE_PREFIX, WATCH_PREFIX};
-    let typed: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bot_subscriptions')
-           WHERE name='target_kind')",
-        [],
-        |r| r.get(0),
-    )?;
-    if typed {
-        return Ok(());
-    }
-    let service_name = |id: &str| -> Result<Option<String>> {
-        Ok(tx
-            .query_row("SELECT name FROM services WHERE id=?1", [id], |r| r.get(0))
-            .optional()?)
-    };
-    tx.execute_batch(
-        "CREATE TABLE bot_subscriptions_new (
- id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id),
- target_kind TEXT NOT NULL CHECK (target_kind IN ('label','task','service','routine','all')),
- target_id TEXT NOT NULL,
- wake_events TEXT NOT NULL, ride_events TEXT NOT NULL, batch_seconds INTEGER NOT NULL,
- created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- UNIQUE (bot_id, target_kind, target_id)
-);
-CREATE TABLE bot_feed_new (
- id INTEGER PRIMARY KEY, bot_id INTEGER NOT NULL REFERENCES bots(id), event_id INTEGER NOT NULL,
- source_kind TEXT NOT NULL CHECK (source_kind IN ('task','service','routine')),
- source_id TEXT NOT NULL, labels TEXT NOT NULL DEFAULT '[]',
- task_id INTEGER NOT NULL, event TEXT NOT NULL, title TEXT NOT NULL,
- mode TEXT NOT NULL CHECK (mode IN ('wake','ride')), wake_id INTEGER REFERENCES bot_wakes(id),
- run_id INTEGER REFERENCES bot_runs(id), at TEXT NOT NULL,
- UNIQUE (bot_id, event_id)
-);",
-    )?;
-    type SubRow = (i64, i64, String, String, String, i64, String, String);
-    let subs: Vec<SubRow> = tx
-        .prepare(
-            "SELECT id, bot_id, project, wake_events, ride_events, batch_seconds, created_at,
-               updated_at FROM bot_subscriptions ORDER BY id",
-        )?
-        .query_map([], |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-                r.get(7)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    for (id, bot_id, key, wake, ride, batch, created, updated) in subs {
-        let target = if key == ALL {
-            Some(("all", ALL.to_string()))
-        } else if let Some(t) = key.strip_prefix(WATCH_PREFIX) {
-            Some(("task", t.to_string()))
-        } else if let Some(s) = key.strip_prefix(SERVICE_PREFIX) {
-            match s {
-                ALL => Some(("service", ALL.to_string())),
-                id => service_name(id)?.map(|n| ("service", n)),
-            }
-        } else if let Some(r) = key.strip_prefix(ROUTINE_PREFIX) {
-            Some(("routine", r.to_string()))
-        } else {
-            Some(("label", key))
-        };
-        let Some((kind, target)) = target else {
-            continue;
-        };
-        tx.execute(
-            "INSERT OR IGNORE INTO bot_subscriptions_new (id, bot_id, target_kind, target_id,
-               wake_events, ride_events, batch_seconds, created_at, updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![id, bot_id, kind, target, wake, ride, batch, created, updated],
-        )?;
-    }
-    tx.execute_batch(
-        "INSERT INTO bot_feed_new (id, bot_id, event_id, source_kind, source_id, labels, task_id,
-   event, title, mode, wake_id, run_id, at)
- SELECT f.id, f.bot_id, f.event_id,
-   CASE WHEN f.project LIKE 'service:%' THEN 'service'
-        WHEN f.project LIKE 'routine:%' THEN 'routine' ELSE 'task' END,
-   CASE WHEN f.project LIKE 'service:%' THEN COALESCE(
-          (SELECT s.name FROM services s WHERE s.id=CAST(substr(f.project, 9) AS INTEGER)),
-          substr(f.project, 9))
-        WHEN f.project LIKE 'routine:%' THEN substr(f.project, 9)
-        ELSE CAST(f.task_id AS TEXT) END,
-   CASE WHEN f.project LIKE 'service:%' OR f.project LIKE 'routine:%' THEN '[]'
-        ELSE json_array(f.project) END,
-   f.task_id, f.event, f.title, f.mode, f.wake_id, f.run_id, f.at
- FROM bot_feed f;
-DROP TABLE bot_subscriptions;
-ALTER TABLE bot_subscriptions_new RENAME TO bot_subscriptions;
-DROP TABLE bot_feed;
-ALTER TABLE bot_feed_new RENAME TO bot_feed;
-CREATE INDEX IF NOT EXISTS bot_feed_wake ON bot_feed(wake_id);
-CREATE INDEX IF NOT EXISTS bot_feed_ride ON bot_feed(bot_id, mode, run_id);
-CREATE INDEX IF NOT EXISTS bot_feed_run ON bot_feed(run_id);",
-    )?;
-    Ok(())
-}
-
 /// The unified subscriptions table (v54, store doc
 /// harvis/docs/decisions/axe-desktop-notifications-design.md §4): one row
 /// per principal (`owner` or `bot:<name>`, kept in step with renames) and
@@ -5171,10 +5023,7 @@ CREATE INDEX IF NOT EXISTS subscriptions_target ON subscriptions(target_kind, ta
 /// v54: `bot_subscriptions` becomes `subscriptions` keyed by principal
 /// ([`SUBSCRIPTIONS`]). Every bot row moves with its id, bot, target,
 /// events, batch and context, so a bot hears exactly what it heard before.
-/// The old table is still declared by [`SCHEMA`] for the earlier steps of
-/// the chain, so this runs last and drops it each time (empty after the
-/// first). One way: a v53 binary finds an empty `bot_subscriptions`, so
-/// going back means restoring the backup taken before the upgrade.
+/// One way: going back means restoring the backup taken before the upgrade.
 pub(crate) fn migrate_principals(tx: &rusqlite::Transaction) -> Result<()> {
     tx.execute_batch(SUBSCRIPTIONS)?;
     let old: bool = tx.query_row(

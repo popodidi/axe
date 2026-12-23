@@ -26,7 +26,7 @@ const SUMMARY_CAP: usize = 4;
 /// A context idle longer than this is left out of the summary line.
 const SUMMARY_IDLE_SECONDS: i64 = 24 * 3600;
 
-/// The table (v40). `live_run_id` is the context's run slot: set by the
+/// The table. `live_run_id` is the context's run slot: set by the
 /// claim, cleared when the run ends (`bot::finish`, `bot::reconcile`).
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS bot_contexts (
@@ -39,12 +39,6 @@ CREATE TABLE IF NOT EXISTS bot_contexts (
  failures INTEGER NOT NULL DEFAULT 0, last_run_at TEXT, created_at TEXT NOT NULL,
  UNIQUE (bot_id, context_key)
 );
-";
-
-/// Indexes on the v40 columns of older tables, made after they exist.
-const INDEXES: &str = "
-CREATE INDEX IF NOT EXISTS bot_wakes_context ON bot_wakes(context_id, run_id, due_at);
-CREATE INDEX IF NOT EXISTS bot_runs_context ON bot_runs(context_id, id);
 ";
 
 /// A context as the API and `axe bot contexts` show it.
@@ -381,142 +375,6 @@ fn short_age(s: i64) -> String {
         s if s < 86_400 => format!("{}h", s / 3600),
         s => format!("{}d", s / 86_400),
     }
-}
-
-/// v40: the context columns and, for each bot, its contexts. A bot's
-/// stored session moves into the context of the Telegram chat its owner
-/// wrote in last (`telegram:<chat_id>`, its home context), else into
-/// `background`, with its resume count; its runs, its queued non-message
-/// wakes and its live run (if any) go with it. A message or button wake goes
-/// to its chat's context. `bots.session_*` stay as they were, so a database
-/// lowered to 39 still resumes the same session. Idempotent: rows that
-/// already have a context are skipped, so a database lowered to 39 and used
-/// there upgrades again in place.
-pub(crate) fn migrate(tx: &Transaction) -> Result<()> {
-    add_columns(tx)?;
-    backfill(tx)
-}
-
-/// The v40 table, columns and indexes, without data. Also run before the
-/// v35 table rebuilds (`db::migrate_drop_project`), which copy every column
-/// the base schema declares.
-pub(crate) fn add_columns(tx: &Transaction) -> Result<()> {
-    tx.execute_batch(SCHEMA)?;
-    let columns: [(&str, &str, &str); 7] = [
-        ("bots", "max_concurrent_runs", "INTEGER NOT NULL DEFAULT 3"),
-        ("bots", "notes_rev", "INTEGER NOT NULL DEFAULT 0"),
-        ("bots", "home_context", "TEXT"),
-        (
-            "bot_wakes",
-            "context_id",
-            "INTEGER REFERENCES bot_contexts(id)",
-        ),
-        (
-            "bot_runs",
-            "context_id",
-            "INTEGER REFERENCES bot_contexts(id)",
-        ),
-        ("bot_schedules", "context_key", "TEXT"),
-        ("bot_subscriptions", "context_key", "TEXT"),
-    ];
-    for (table, col, decl) in columns {
-        if !crate::db::has_column(tx, table, col)? {
-            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {decl}"))?;
-        }
-    }
-    tx.execute_batch(INDEXES)?;
-    Ok(())
-}
-
-/// Every bot's contexts, and a context for each run and wake without one.
-fn backfill(tx: &Transaction) -> Result<()> {
-    // (bot, session agent, session id, resume count, failures)
-    type Stored = (i64, Option<String>, Option<String>, i64, i64);
-    let bots: Vec<Stored> = tx
-        .prepare(
-            "SELECT id, session_agent, session_id, resume_count, failures FROM bots
-             WHERE EXISTS (SELECT 1 FROM bot_runs r WHERE r.bot_id=bots.id AND r.context_id IS NULL)
-                OR EXISTS (SELECT 1 FROM bot_wakes w WHERE w.bot_id=bots.id AND w.context_id IS NULL)
-                OR NOT EXISTS (SELECT 1 FROM bot_contexts c WHERE c.bot_id=bots.id)",
-        )?
-        .query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    for (bot, agent, session, resumes, failures) in bots {
-        let first = !tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM bot_contexts WHERE bot_id=?1)",
-            [bot],
-            |r| r.get::<_, bool>(0),
-        )?;
-        let chat: Option<i64> = tx
-            .query_row(
-                "SELECT chat_id FROM bot_messages WHERE bot_id=?1 AND direction='in'
-                 ORDER BY id DESC LIMIT 1",
-                [bot],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let home = chat.map_or_else(|| BACKGROUND.to_string(), telegram_key);
-        let home_id = ensure(tx, bot, &home)?;
-        ensure(tx, bot, BACKGROUND)?;
-        if first {
-            let last: Option<String> = tx.query_row(
-                "SELECT MAX(started_at) FROM bot_runs WHERE bot_id=?1",
-                [bot],
-                |r| r.get(0),
-            )?;
-            tx.execute(
-                "UPDATE bot_contexts SET session_agent=?2, session_id=?3, resume_count=?4,
-                   failures=?5, last_run_at=?6 WHERE id=?1",
-                params![home_id, agent, session, resumes, failures, last],
-            )?;
-            if chat.is_some() {
-                tx.execute(
-                    "UPDATE bots SET home_context=?2 WHERE id=?1 AND home_context IS NULL",
-                    params![bot, home],
-                )?;
-            }
-        }
-        tx.execute(
-            "UPDATE bot_runs SET context_id=?2 WHERE bot_id=?1 AND context_id IS NULL",
-            params![bot, home_id],
-        )?;
-        // The live run (a run the node had not finished): the home slot.
-        tx.execute(
-            "UPDATE bot_contexts SET live_run_id=(SELECT MAX(id) FROM bot_runs
-               WHERE bot_id=?1 AND ended_at IS NULL AND context_id=?2)
-             WHERE id=?2 AND live_run_id IS NULL",
-            params![bot, home_id],
-        )?;
-        // Message and button wakes: their chat's context.
-        let chats: Vec<i64> = tx
-            .prepare(
-                "SELECT DISTINCT m.chat_id FROM bot_wakes w JOIN bot_messages m ON m.id=w.message_ref
-                 WHERE w.bot_id=?1 AND w.context_id IS NULL",
-            )?
-            .query_map([bot], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        for c in chats {
-            let ctx = ensure(tx, bot, &telegram_key(c))?;
-            tx.execute(
-                "UPDATE bot_wakes SET context_id=?3 WHERE bot_id=?1 AND context_id IS NULL
-                   AND message_ref IN (SELECT id FROM bot_messages WHERE chat_id=?2)",
-                params![bot, c, ctx],
-            )?;
-        }
-        // Wakes a delivered run took: that run's context; the rest: home.
-        tx.execute(
-            "UPDATE bot_wakes SET context_id=(SELECT context_id FROM bot_runs r WHERE r.id=run_id)
-             WHERE bot_id=?1 AND context_id IS NULL AND run_id IS NOT NULL",
-            [bot],
-        )?;
-        tx.execute(
-            "UPDATE bot_wakes SET context_id=?2 WHERE bot_id=?1 AND context_id IS NULL",
-            params![bot, home_id],
-        )?;
-    }
-    Ok(())
 }
 
 /// v61 (store doc harvis/docs/decisions/axe-multi-node-affinity-dispatch.md

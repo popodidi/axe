@@ -60,10 +60,9 @@ use serde::{Deserialize, Serialize};
 use crate::admission::{self, CpuTimes, HostProbe, Memory, Probe};
 use crate::config::NodeMetrics as Cfg;
 
-/// Schema v24: additive tables only; v38 adds the network columns
-/// (`net_rx`, `net_tx`, [`migrate`]) and `node_net_rollups`. v53 keys every
-/// table by node ([`migrate_per_node`]): `node_samples` by `(node, at)`,
-/// the rollups by `(node, bucket)`, so two nodes' samples never collide.
+/// The metrics tables. v53 keys every table by node ([`migrate_per_node`]):
+/// `node_samples` by `(node, at)`, the rollups by `(node, bucket)`, so two
+/// nodes' samples never collide.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS node_samples (
  at INTEGER NOT NULL, node TEXT NOT NULL,
@@ -89,23 +88,6 @@ CREATE TABLE IF NOT EXISTS node_rollups (
  PRIMARY KEY (node, bucket)
 );
 ";
-
-/// v38: the network columns on a `node_samples` from v24-v37 (the table
-/// itself and `node_net_rollups` come from [`SCHEMA`]).
-pub fn migrate(conn: &Connection) -> Result<()> {
-    let has: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('node_samples') WHERE name='net_rx')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        conn.execute_batch(
-            "ALTER TABLE node_samples ADD COLUMN net_rx REAL;
-             ALTER TABLE node_samples ADD COLUMN net_tx REAL;",
-        )?;
-    }
-    Ok(())
-}
 
 /// v53: rebuilds the three tables keyed by node. Raw samples keep their
 /// node; a rollup from before (it has none) goes to the node of the newest

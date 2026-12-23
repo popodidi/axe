@@ -100,10 +100,8 @@ const META_COLUMNS: [(&str, &str); 10] = [
 ];
 
 /// v53: the node metadata and identity columns and `node_join_codes`
-/// (additive: a v52 binary names its columns on every write). Runs after
-/// [`migrate_nodes`].
+/// (additive: a v52 binary names its columns on every write).
 pub fn migrate_meta(tx: &Transaction) -> Result<()> {
-    tx.execute_batch(SCHEMA)?;
     for (col, decl) in META_COLUMNS {
         let has: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('nodes') WHERE name=?1)",
@@ -690,49 +688,6 @@ pub fn set_bot(tx: &Transaction, name: &str, node: &str) -> Result<Option<String
     Ok(set_allowed(tx, name, &nodes)?.map(|_| old))
 }
 
-/// v45: `bots.node` (backfilled to the node holding the dispatcher lease,
-/// the one node every bot ran on before; [`DEFAULT`] with none) and
-/// `tokens.node`. Runs before the v35 rebuild, which copies the current
-/// `bots` columns (`bot::SCHEMA` declares the column).
-pub fn migrate_bots(tx: &Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('bots') WHERE name='node')",
-        [],
-        |r| r.get(0),
-    )?;
-    if has {
-        return Ok(());
-    }
-    tx.execute_batch(&format!(
-        "ALTER TABLE bots ADD COLUMN node TEXT NOT NULL DEFAULT '{DEFAULT}'"
-    ))?;
-    let lease: Option<String> = tx
-        .query_row("SELECT id FROM dispatcher LIMIT 1", [], |r| r.get(0))
-        .optional()?;
-    if let Some(id) = lease {
-        tx.execute("UPDATE bots SET node=?1", [of_dispatcher(&id)])?;
-    }
-    Ok(())
-}
-
-/// v45: `tokens.node` and its index, after `iam::SCHEMA` (which declares
-/// the column for a new database).
-pub fn migrate_tokens(tx: &Transaction) -> Result<()> {
-    let has: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tokens') WHERE name='node')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        tx.execute_batch("ALTER TABLE tokens ADD COLUMN node TEXT")?;
-    }
-    // [`enrolled`] runs on every node request.
-    tx.execute_batch(
-        "CREATE INDEX IF NOT EXISTS tokens_node ON tokens(node) WHERE node IS NOT NULL",
-    )?;
-    Ok(())
-}
-
 /// An enrolled node as `axe node list` and `show` print it (`GET
 /// /api/nodes`): its lifecycle state, when it was last seen (its lease's
 /// last heartbeat, else its last register) and what is bound to it. The
@@ -1076,7 +1031,13 @@ pub fn registered(tx: &Transaction, id: &str) -> Result<()> {
         params![id, crate::db::now()],
     )?;
     if placed(tx)? == [id] {
-        place_unplaced(tx, &of_dispatcher(id))?;
+        let node = of_dispatcher(id);
+        place_unplaced(tx, &node)?;
+        // Their services were stamped with the same placeholder (v62).
+        tx.execute(
+            "UPDATE services SET node=?2 WHERE node=?1",
+            params![DEFAULT, node],
+        )?;
     }
     Ok(())
 }
@@ -1104,11 +1065,6 @@ fn place_unplaced(tx: &Transaction, node: &str) -> Result<Vec<String>> {
     let names = unplaced(tx)?;
     tx.execute(
         "UPDATE bots SET node=?2 WHERE node=?1",
-        params![DEFAULT, node],
-    )?;
-    // Their services were stamped with the same placeholder (v62).
-    tx.execute(
-        "UPDATE services SET node=?2 WHERE node=?1",
         params![DEFAULT, node],
     )?;
     for n in &names {
@@ -1158,8 +1114,8 @@ pub fn parse_placement(node: &str) -> Result<String> {
 /// the only enrolled node; with several the upgrade stops and names them
 /// (the owner binds them with the release before, `axe bot set NAME --node
 /// ID`); with none they stay until the first node registers. Then `bots`
-/// loses the column default, so a bot is never placed by omission. Runs
-/// after [`migrate_nodes`]. The caller turns foreign keys off.
+/// loses the column default, so a bot is never placed by omission. The
+/// caller turns foreign keys off.
 pub fn migrate_place_bots(tx: &Transaction) -> Result<()> {
     let bots = unplaced(tx)?;
     if !bots.is_empty() {
@@ -1536,33 +1492,4 @@ pub fn remove(
     )?;
     tx.commit()?;
     Ok(out)
-}
-
-/// v47: the `nodes` table, seeded with every node the database knows: the
-/// lease holder, and each node a bot or key is bound to (all `active`).
-pub fn migrate_nodes(tx: &Transaction) -> Result<()> {
-    tx.execute_batch(SCHEMA)?;
-    let now = crate::db::now();
-    tx.execute(
-        "INSERT OR IGNORE INTO nodes(name, state, created_at) SELECT id, 'active', ?1 FROM dispatcher",
-        [&now],
-    )?;
-    for sql in [
-        "SELECT DISTINCT node FROM bots",
-        "SELECT DISTINCT node FROM tokens WHERE node IS NOT NULL",
-    ] {
-        let found: Vec<String> = tx
-            .prepare(sql)?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        for n in found {
-            if let Some(id) = dispatcher_of(&n) {
-                tx.execute(
-                    "INSERT OR IGNORE INTO nodes(name, state, created_at) VALUES(?1, 'active', ?2)",
-                    params![id, now],
-                )?;
-            }
-        }
-    }
-    Ok(())
 }

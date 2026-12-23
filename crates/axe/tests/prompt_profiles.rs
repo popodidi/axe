@@ -13,7 +13,7 @@ fn bot_with_retro(on: bool) -> Bot {
     let mut b: Bot = serde_json::from_value(json!({
         "id":1,"name":"p","agent":"claude",
         "identity":"I.\n","conduct":"C.\n",
-        "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
+        "notes":"","nudge_after_seconds":600,"state":"active",
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
         "created_at":"x","updated_at":"x"}))
     .unwrap();

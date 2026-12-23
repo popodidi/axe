@@ -4,6 +4,7 @@
 #
 # Usage: scripts/test_cargo_shared.sh
 set -eu
+unset AXE_TARGET_CAP_GIB AXE_TARGET_DIR   # a caller's settings must not leak in
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 src_script=$root/scripts/cargo_shared.sh
@@ -37,6 +38,11 @@ cat > "$stub/cargo" <<'EOF'
 set -eu
 log=${STUB_LOG:?}
 if [ "${1:-}" = "clean" ]; then
+  case " $* " in
+    *" --workspace "*)
+      printf 'clean-workspace %s\n' "$*" >> "$log"
+      exit "${STUB_WORKSPACE_CLEAN_EXIT:-0}" ;;
+  esac
   printf 'clean %s\n' "$CARGO_TARGET_DIR" >> "$log"
   rm -rf "$CARGO_TARGET_DIR"
   exit 0
@@ -114,7 +120,7 @@ wait "$p1"
 wait "$p2"
 grep -q "waiting for shared target lock" "$work/out4b" || { cat "$work/out4b"; fail "no lock-wait message"; }
 grep -q "root=$co1" "$work/out4b" || { cat "$work/out4b"; fail "lock holder root missing"; }
-order=$(awk '{print $1 ":" $2}' "$log" | tr '\n' ' ')
+order=$(awk '/^(start|end) / {print $1 ":" $2}' "$log" | tr '\n' ' ')
 test "$order" = "start:first end:first start:second end:second " || { cat "$log"; fail "concurrent builds overlapped: $order"; }
 echo "ok: concurrent builds serialize cleanly"
 
@@ -125,3 +131,30 @@ env PATH="$base_path" XDG_CACHE_HOME="$cache" AXE_TARGET_CAP_GIB=0 STUB_LOG="$lo
 head -n 1 "$log" | grep -q "^clean $cache/axe-target$" || { cat "$log"; fail "cap did not trigger cargo clean"; }
 grep -q "^start cap $cache/axe-target check$" "$log" || { cat "$log"; fail "command did not run after clean"; }
 echo "ok: size cap triggers cargo clean"
+
+# 6. A checkout switch deletes the workspace artifacts (dev and release) and keeps the
+# rest; a repeat in the same checkout deletes nothing.
+: > "$log"
+echo dep > "$cache/axe-target/dep"
+env PATH="$base_path" XDG_CACHE_HOME="$cache" STUB_LOG="$log" STUB_TAG="switch" \
+  sh "$co1/scripts/cargo_shared.sh" check >"$work/out6" 2>&1
+order=$(awk '{print $1}' "$log" | tr '\n' ' ')
+test "$order" = "clean-workspace clean-workspace start end " || { cat "$log"; fail "switch did not clean the workspace first: $order"; }
+grep -q "^clean-workspace .*--manifest-path $co1/Cargo.toml .*--profile dev" "$log" || { cat "$log"; fail "dev artifacts not cleaned"; }
+grep -q "^clean-workspace .*--profile release" "$log" || { cat "$log"; fail "release artifacts not cleaned"; }
+test -e "$cache/axe-target/dep" || fail "switch deleted dependency artifacts"
+: > "$log"
+env PATH="$base_path" XDG_CACHE_HOME="$cache" STUB_LOG="$log" STUB_TAG="repeat" \
+  sh "$co1/scripts/cargo_shared.sh" check >"$work/out6b" 2>&1
+if grep -q "^clean" "$log"; then cat "$log"; fail "same checkout cleaned"; fi
+echo "ok: checkout switch deletes only workspace artifacts"
+
+# 7. If that clean fails, the command still runs, on touched files.
+: > "$log"
+touch -t 202001010000 "$co2/tracked.rs"
+env PATH="$base_path" XDG_CACHE_HOME="$cache" STUB_LOG="$log" STUB_TAG="failed-clean" STUB_WORKSPACE_CLEAN_EXIT=101 \
+  sh "$co2/scripts/cargo_shared.sh" check >"$work/out7" 2>&1 || { cat "$work/out7"; fail "failed clean stopped the command"; }
+grep -q "could not delete the last checkout's dev artifacts" "$work/out7" || { cat "$work/out7"; fail "no failed-clean message"; }
+grep -q "^start failed-clean " "$log" || { cat "$log"; fail "command did not run after a failed clean"; }
+test "$(stat -c %Y "$co2/tracked.rs")" -gt "$old_tracked" || fail "files not touched after a failed clean"
+echo "ok: failed workspace clean does not block or stale the build"

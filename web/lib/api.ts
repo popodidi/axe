@@ -89,8 +89,7 @@ export type Bot = { id: number, name: string,
  */
 agent: string, identity: string, conduct: string, notes: string, 
 /**
- * Retired and unused. Still served because older CLIs and dispatchers
- * require the field when they parse a bot.
+ * Always 0: a v0.16 CLI or node requires the field when it parses a bot.
  */
 heartbeat_seconds: number, nudge_after_seconds: number, state: string, 
 /**
