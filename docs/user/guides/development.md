@@ -26,9 +26,9 @@ parallel checkouts build through `scripts/cargo_shared.sh` instead
 dir (`${XDG_CACHE_HOME:-$HOME/.cache}/axe-target`) for every checkout, one
 command at a time. When another checkout ran last, the script first deletes
 the workspace crates' old artifacts, which that checkout switch rebuilds
-anyway, and keeps the dependencies; past `AXE_TARGET_CAP_GIB` (default 15) it
+anyway, and keeps the dependencies; past `AXE_TARGET_CAP_GIB` (default 12) it
 cleans the whole dir. Both happen before the command, so leave room for the
-cap plus one full build. Wait for the lock when another checkout
+cap plus one full build (about 9.5 GiB). Wait for the lock when another checkout
 is building (the script prints who holds it); `AXE_TARGET_DIR` overrides are
 refused so checkouts do not create per-task caches. A plain shared
 `CARGO_TARGET_DIR` would hand one checkout another's build; the script's

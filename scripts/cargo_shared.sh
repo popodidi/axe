@@ -17,8 +17,10 @@
 # build lands beside the old one. A checkout switch rebuilds the workspace
 # crates anyway, so it first deletes their old artifacts (no extra compile
 # time). What one checkout piles up by itself is bounded by
-# AXE_TARGET_CAP_GIB (default 15): past it, `cargo clean` first. Both run before
-# the command, so the peak is the cap plus what one command writes.
+# AXE_TARGET_CAP_GIB (default 12): past it, `cargo clean` first. One full
+# `test --locked` is about 9.5 GiB, about 1 GiB of it dependencies, so 12
+# holds one and a full clean recompiles little more than a switch does. Both
+# run before the command, so the peak is the cap plus what one command writes.
 #
 # The shared target dir is always ${XDG_CACHE_HOME:-$HOME/.cache}/axe-target
 # (AXE_TARGET_DIR overrides are refused so parallel checkouts cannot leak
@@ -31,7 +33,7 @@ if [ -n "${AXE_TARGET_DIR:-}" ] && [ "$AXE_TARGET_DIR" != "$dir" ]; then
   echo "cargo_shared.sh: refusing AXE_TARGET_DIR=$AXE_TARGET_DIR; all checkouts share $dir" >&2
   exit 2
 fi
-cap=${AXE_TARGET_CAP_GIB:-15}
+cap=${AXE_TARGET_CAP_GIB:-12}
 root=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
 mkdir -p "$dir"
 export CARGO_TARGET_DIR="$dir"

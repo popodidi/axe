@@ -4,6 +4,7 @@
 #
 # Usage: scripts/test_cargo_shared.sh
 set -eu
+unset AXE_TARGET_CAP_GIB AXE_TARGET_DIR   # a caller's settings must not leak in
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 src_script=$root/scripts/cargo_shared.sh
