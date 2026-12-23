@@ -341,7 +341,7 @@ jobs:
             fi
           fi
           if [ "$MAC" != true ]; then
-            echo "::error::No macOS build ($MAC_RESULTS): edge is left as it is (both products), not replaced by Linux Axe Core alone. All attempts abandoned: no macOS runner, rerun the failed jobs."
+            echo "::error::No macOS build (attempts: $MAC_RESULTS): edge is left as it is (both products), not replaced by Axe Core for Linux alone. When the last attempt that ran is 'abandoned', GitHub had no macOS runner: rerun the failed jobs. Otherwise see that attempt's log."
             echo "No macOS build ($MAC_RESULTS): edge not replaced" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
