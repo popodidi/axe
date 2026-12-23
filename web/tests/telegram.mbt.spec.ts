@@ -536,11 +536,15 @@ class Disconnect extends Step {
 class StreamDrop extends Step {
   name = "stream_drop";
   check = (m: Readonly<Model>) => !m.down;
-  async act(m: Model, { page, sse, cov }: Real) {
+  async act(m: Model, { page, sse, sched, cov }: Real) {
     const opened = sse.opened;
     sse.disconnect();
     await expect.poll(() => sse.opened).toBeGreaterThan(opened);
     await expect(liveDot(page)).toHaveAttribute("title", "Live · SSE");
+    // The reload waits for the read's pace. Left waiting, it would show a
+    // later step's server change sooner than the model says.
+    await sched.advance(PACE_MS);
+    elapse(m, PACE_MS, cov);
     catchUp(m, cov);
   }
 }
