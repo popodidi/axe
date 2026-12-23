@@ -109,8 +109,8 @@ gate, weekly minors and daily patches alike:
   `release/v*` branch exists, a tag from `main` still passes), and a manual
   gate run's candidate on `main` or a `release/v*` branch. A tag and every
   pull request into `release/v*` (`ci.yml` job `backport-safety`) keep the
-  branch's `vX.Y.0` `SCHEMA_VERSION`, `PROTOCOL` and `MIN_PROTOCOL`: schema
-  and protocol changes ship only in a new minor.
+  branch's `vX.Y.0` `SCHEMA_VERSION`, `PROTOCOL`, `MIN_PROTOCOL` and
+  `MIN_NODE_PROTOCOL`: schema and protocol changes ship only in a new minor.
 
 - **Candidate identity & safe reuse** (`scripts/release_gate_evidence.py`):
   explicitly checks out and verifies the requested 40-hex candidate SHA, binds

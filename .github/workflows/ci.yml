@@ -16,7 +16,8 @@ name: ci
 # Pushes to main run nothing: the pull request's run covers the merged code.
 # A pull request into a release branch (release/vX.Y, the weekly release
 # train's patch line) also runs backport-safety: it keeps the branch's vX.Y.0
-# SCHEMA_VERSION, PROTOCOL and MIN_PROTOCOL (scripts/release_branch.py).
+# SCHEMA_VERSION, PROTOCOL, MIN_PROTOCOL and MIN_NODE_PROTOCOL
+# (scripts/release_branch.py).
 on:
   pull_request:
   workflow_call:

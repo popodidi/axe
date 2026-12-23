@@ -149,7 +149,7 @@ pub struct Match {
     /// One of the task's (or bot's) labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// A bot's runs. Only rules with `bot` set apply to bots.
+    /// A bot's runs. Only rules with `bot` or `channel` set apply to bots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -402,8 +402,7 @@ fn blobs_s3_takes_keys_or_a_bearer_token_url() {
 }
 
 /// `[server] domain` (with an optional port), `host_sep` and `scheme` are
-/// the one source of every link; the old `[blobs] public_url` and
-/// `link_url` still load for one release, ignored, with a warning.
+/// the one source of every link.
 #[test]
 fn server_domain_is_the_one_link_source() {
     let portal = |s: &str| {
@@ -427,25 +426,11 @@ fn server_domain_is_the_one_link_source() {
         some("http://localhost:8790", "http://b.localhost:8790")
     );
     assert_eq!(portal(""), None);
-    // `axe config` prints a config that parses again, without the old keys.
-    let printed = toml::to_string_pretty(
-        &Config::parse("[server]\ndomain = \"axe.lan\"\n[blobs]\npublic_url = \"http://x\"\n")
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(!printed.contains("public_url"), "{printed}");
+    // `axe config` prints a config that parses again.
+    let printed =
+        toml::to_string_pretty(&Config::parse("[server]\ndomain = \"axe.lan\"\n").unwrap())
+            .unwrap();
     assert_eq!(portal(&printed), some("http://axe.lan", "http://b.axe.lan"));
-
-    // Deprecated: they load, do nothing, and say so.
-    let c = Config::parse(
-        "[server]\ndomain = \"axe.lan\"\n[blobs]\npublic_url = \"http://other.lan\"\nlink_url = \"http://axe-blob.lan\"\n",
-    )
-    .unwrap();
-    let w = c.deprecation_warnings();
-    assert_eq!(w.len(), 2, "{w:?}");
-    assert!(w[0].starts_with("[blobs] public_url is ignored"), "{w:?}");
-    assert!(w[1].starts_with("[blobs] link_url is ignored"), "{w:?}");
-    assert!(Config::parse("").unwrap().deprecation_warnings().is_empty());
 
     for bad in [
         "[server]\nhost_sep = \"-\"\n",

@@ -58,9 +58,7 @@ live under it: an IP address has no subdomains, so with
 wildcard DNS service that spells the IP, such as
 `domain = "10-100-0-154.sslip.io:8790"`; the server and `axe config` warn
 with this suggestion when `domain` is an IP (`ip_domain_warning` in
-`hosts.rs`). `[blobs] public_url` and
-`link_url` were removed: they still load, ignored, with a warning, for one
-release.
+`hosts.rs`).
 
 ```toml
 [server]

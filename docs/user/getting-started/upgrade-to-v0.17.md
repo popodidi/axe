@@ -100,6 +100,7 @@ host's config file.
 | `[metrics] projects` | `labels` |
 | `{project}` in an agent's command | None: write the value. In `[prompts]` it is no longer replaced and reaches the agent as written |
 | `[telegram]` | Connect each bot with `axe bot channel telegram connect` (v0.16 already refused it) |
+| `[blobs] public_url`, `link_url` | Delete them (v0.16 already ignored them, with a warning): every link derives from `[server] domain`, so set that if it is not set |
 | Unknown keys in `[worktrees]` | None: only `branch_prefix` and `run_root` exist |
 | `[defaults] transcribe_voice`, `[services] enabled`, `[node] housekeep` and `[dispatcher] housekeep`, `[cli]`, `[experimental]` | None: they already did nothing |
 | `project` or `projects` in a bot, goal or routine file | `labels = ["NAME"]` |

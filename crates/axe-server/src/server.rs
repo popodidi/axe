@@ -2369,9 +2369,6 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     let blobs = blob::Store::open(&cfg.blobs, &opts.db_path).context("open the blob store")?;
     let docs = doc::Store::open(&cfg.docs, &opts.db_path)
         .context("open the doc store (is git installed?)")?;
-    for w in cfg.deprecation_warnings() {
-        axe_core::info!("axe server: {w}");
-    }
     let ops_path = std::env::var_os("AXE_OPS_TOKEN_FILE")
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
