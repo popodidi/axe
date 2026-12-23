@@ -57,7 +57,7 @@ pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
-/// `bot tg send-file` bodies carry the raw file (Telegram's 50 MB upload cap).
+/// `axe tg send-file` bodies carry the raw file (Telegram's 50 MB upload cap).
 const MAX_UPLOAD_BYTES: usize = channel::UPLOAD_LIMIT as usize + 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const KEEPALIVE: Duration = Duration::from_secs(15);

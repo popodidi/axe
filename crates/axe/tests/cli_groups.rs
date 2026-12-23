@@ -55,7 +55,7 @@ fn old_verbs_and_top_level_task_forms_are_gone() {
         &["bot", "notes", "b"],
         &["goal", "propose", "--file", "g.json"],
         &["goal", "drop", "g"],
-        &["bot", "tg", "history"],
+        &["tg", "history"],
         &["skill", "status"],
     ] {
         let err = stderr(&srv, old);
@@ -86,9 +86,9 @@ fn usage_errors_list_what_the_command_takes_and_its_help() {
     assert!(!err.contains('\u{1b}'), "{err}");
 
     // Nested nouns name the full path.
-    let err = stderr(&srv, &["bot", "tg", "history", "--limit", "5"]);
+    let err = stderr(&srv, &["tg", "history", "--limit", "5"]);
     assert!(
-        err.contains("`axe bot tg` takes these subcommands:"),
+        err.contains("`axe tg` takes these subcommands:"),
         "{err}"
     );
     assert!(err.contains("\n  log "), "{err}");

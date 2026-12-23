@@ -16,7 +16,7 @@ pub const UPLOAD_LIMIT: u64 = 50 * 1024 * 1024;
 /// `callback_data` is 1-64 bytes.
 pub const CALLBACK_DATA_LIMIT: usize = 64;
 
-/// Options of `axe bot tg send`.
+/// Options of `axe tg send`.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct SendOpts {
     /// Target chat; default: the chat of `reply_to`, else the latest inbound
@@ -49,7 +49,7 @@ pub struct SendOpts {
     pub retro: Option<Value>,
 }
 
-/// One stored message, as `bot tg log` returns it.
+/// One stored message, as `axe tg log` returns it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredMessage {
     pub id: i64,
@@ -398,7 +398,7 @@ pub fn get_message(conn: &Connection, name: &str, id: i64) -> Result<StoredMessa
     .with_context(|| format!("message {id} of bot {name} not found"))
 }
 
-/// `bot tg log`: the latest `limit` messages (both directions), oldest first.
+/// `axe tg log`: the latest `limit` messages (both directions), oldest first.
 pub fn history(
     conn: &Connection,
     name: &str,

@@ -272,7 +272,7 @@ fn create_then_first_run_gets_system_prompt_and_only_wakes() {
             bot::messaging_section(&off).trim_end()
         )
     );
-    for absent in ["axe bot tg", "/d/", "axe tunnel", "## Retro feedback"] {
+    for absent in ["axe tg", "/d/", "axe tunnel", "## Retro feedback"] {
         assert!(!system.contains(absent), "{absent}: {system}");
     }
     assert!(
@@ -653,7 +653,7 @@ fn edits_render_as_edit_of_the_original_message() {
         "{prompt}"
     );
     assert!(
-        prompt.contains("(attachments: document ci.log 1.2MB → axe bot tg file 3)"),
+        prompt.contains("(attachments: document ci.log 1.2MB → axe tg file 3)"),
         "{prompt}"
     );
     assert!(prompt.starts_with(&format!("Run {} (resumed). Wakes:", c.run)));
@@ -1783,12 +1783,12 @@ fn large_sessions_are_retired_after_a_clean_run_unless_a_message_is_unanswered()
     assert!(!c.telegram);
     let prompt = bot::render_prompt(&c, false);
     assert!(
-        !prompt.contains("axe bot tg")
+        !prompt.contains("axe tg")
             && prompt.contains("`axe bot log --limit 50` and `axe goal list"),
         "{prompt}"
     );
     c.telegram = true;
-    assert!(bot::render_prompt(&c, false).contains("`axe bot tg log --limit 20`"));
+    assert!(bot::render_prompt(&c, false).contains("`axe tg log --limit 20`"));
 }
 
 #[test]
@@ -2272,7 +2272,7 @@ fn hook_context_is_capped() {
         serde_json::from_str(&bot::hook_output("stop", "Stop", &inbox).unwrap()).unwrap();
     let reason = out["reason"].as_str().unwrap();
     assert_eq!(reason.chars().count(), bot::HOOK_CONTEXT_CAP);
-    assert!(reason.ends_with("run `axe bot tg log` for the full messages."));
+    assert!(reason.ends_with("run `axe tg log` for the full messages."));
 }
 
 #[test]

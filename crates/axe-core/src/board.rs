@@ -489,7 +489,7 @@ pub fn card_needs(conn: &Connection, name: &str) -> Result<Vec<CardNeed>> {
 pub fn card_wake_note(n: &CardNeed) -> String {
     format!(
         "Task #{} ({}) is escalated and has no card. Post one with its real options: \
-         axe bot tg send --task {} --buttons \"<label>=<data>;...\" \"<short blocked/resolver text>\", \
+         axe tg send --task {} --buttons \"<label>=<data>;...\" \"<short blocked/resolver text>\", \
          and add its Decide line: axe bot board add '<one sentence>' --ref task:{} --section Decide. \
          Remove the line when the owner answers.",
         n.task, n.title, n.task, n.task

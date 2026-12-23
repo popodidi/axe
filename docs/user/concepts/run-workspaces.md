@@ -52,7 +52,7 @@ or `content on origin/main at <commit>`), removed with `git worktree remove`
 (falling back to single `--force` only after re-checking when Git refuses a
 worktree containing submodules, while still respecting locked worktrees) and pruned, and only when the folder holds
 nothing but what axe generates (including `.inbox`, where `axe chat file` and
-`axe bot tg file` save attachments; `housekeeping.rs`; `axe housekeeping
+`axe tg file` save attachments; `housekeeping.rs`; `axe housekeeping
 --dry-run` prints each decision). Bot run folders stay. Run logs and the
 runtimes' session transcripts go past `[housekeeping.logs]` `max_age`
 (default 30 days) or `max_size` (`retention.rs`). `[housekeeping]` and its

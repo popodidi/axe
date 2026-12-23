@@ -547,7 +547,7 @@ fn card_wake_asks_for_the_card_and_the_decide_line() {
     assert!(board::card_needs(&c, "other").unwrap().is_empty());
     let note = board::card_wake_note(&needs[0]);
     assert!(
-        note.contains(&format!("axe bot tg send --task {t}")),
+        note.contains(&format!("axe tg send --task {t}")),
         "{note}"
     );
     assert!(

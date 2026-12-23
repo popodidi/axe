@@ -134,7 +134,7 @@ const run = (
   exit_code: end ? 0 : null,
   stop_reason: end ? "exit" : null,
   log_path: `/home/agent/.local/state/axe/logs/bot-ops-bot-${id}.log`,
-  current_activity: end ? "axe bot tg send" : "gh pr checks 12",
+  current_activity: end ? "axe tg send" : "gh pr checks 12",
   last_activity_at: end ?? ago(0, 0, 1),
   live: !end,
   ...extra,

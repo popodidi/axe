@@ -116,7 +116,7 @@ Self-start an H task (state `pending`) only if all hold:
 
 Otherwise create it with `--state escalated`, then `axe task escalate ID --class
 decision ...`, post its card and add its Decide line, so it is one Go/Skip
-on the owner's board: `axe bot tg send --task ID --buttons "Go=go;Skip=skip"
+on the owner's board: `axe tg send --task ID --buttons "Go=go;Skip=skip"
 '...'`, then `axe bot board add '<one sentence>' --ref task:ID --section
 Decide`. Never self-approve.
 

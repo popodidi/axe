@@ -2887,7 +2887,7 @@ fn has_telegram(conn: &Connection, bot_id: i64) -> Result<bool> {
 /// owner-message wakes so the bot can close the ones the owner answered.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpenCard {
-    /// Local message id (`axe bot tg set <id>`).
+    /// Local message id (`axe tg set <id>`).
     pub id: i64,
     /// First line, shortened.
     pub text: String,
@@ -2912,7 +2912,7 @@ fn open_cards_text(cards: &[OpenCard]) -> String {
     }
     s.push_str(
         "\nYour open cards (close each one an owner message answered or superseded: \
-         `axe bot tg set <id> --clear-buttons \"Decided: X\"`):",
+         `axe tg set <id> --clear-buttons \"Decided: X\"`):",
     );
     for c in cards {
         let day = c.at.get(..10).unwrap_or("");
@@ -4062,7 +4062,7 @@ pub fn wake_line(w: &Wake) -> String {
                 };
                 let get = match m.chat {
                     Some(c) => format!("axe chat file {c} {target}"),
-                    None => format!("axe bot tg file {target}"),
+                    None => format!("axe tg file {target}"),
                 };
                 format!(
                     "{} {}{size} → {get}",
@@ -4208,7 +4208,7 @@ pub fn render_prompt(c: &Claimed, resumed: bool) -> String {
     let tg = if in_chat.is_some() {
         ", `axe chat log --limit 20` and "
     } else if c.telegram {
-        ", `axe bot tg log --limit 20` and "
+        ", `axe tg log --limit 20` and "
     } else {
         " and "
     };
@@ -4306,7 +4306,7 @@ impl ServerInfo {
             (Some(url), true) => format!("Portal links: on ({url})"),
             (None, true) => "Portal links: on".into(),
             _ if telegram => {
-                "Portal links: off (no domain); send files with `axe bot tg send-file PATH`".into()
+                "Portal links: off (no domain); send files with `axe tg send-file PATH`".into()
             }
             _ => "Portal links: off (no domain)".into(),
         }
@@ -4793,7 +4793,7 @@ pub fn hook_text(hook: &str, inbox: &Inbox) -> Option<String> {
     if text.is_empty() || !HOOKS.contains(&hook) {
         return None;
     }
-    const MORE: &str = "\n… truncated; run `axe bot tg log` for the full messages.";
+    const MORE: &str = "\n… truncated; run `axe tg log` for the full messages.";
     if text.chars().count() > HOOK_CONTEXT_CAP {
         let keep = HOOK_CONTEXT_CAP - MORE.chars().count();
         let end = text.char_indices().nth(keep).map_or(text.len(), |(i, _)| i);

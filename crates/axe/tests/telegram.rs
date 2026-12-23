@@ -643,7 +643,7 @@ impl Rig {
     }
 
     fn tg(&self, args: &[&str]) -> std::process::Output {
-        let mut a = vec!["bot", "tg", "--bot", "cos"];
+        let mut a = vec!["tg", "--bot", "cos"];
         a.extend_from_slice(args);
         self.srv().run(&a)
     }
@@ -2419,7 +2419,7 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
     );
     // The original audio stays available, as for any attachment.
     assert!(
-        ok.ends_with(&format!("→ axe bot tg file {})", ids[0])),
+        ok.ends_with(&format!("→ axe tg file {})", ids[0])),
         "{ok}"
     );
     let failed = line(ids[1]);
@@ -2428,7 +2428,7 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
         "{failed}"
     );
     assert!(
-        failed.ends_with(&format!("→ axe bot tg file {})", ids[1])),
+        failed.ends_with(&format!("→ axe tg file {})", ids[1])),
         "{failed}"
     );
 
@@ -3202,7 +3202,7 @@ fn routes_say_when_a_bot_has_no_channel() {
     std::fs::write(&f, json!({"name":"cos","project":"p"}).to_string()).unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
     for args in [&["send", "hi"][..], &["typing"]] {
-        let mut a = vec!["bot", "tg", "--bot", "cos"];
+        let mut a = vec!["tg", "--bot", "cos"];
         a.extend_from_slice(args);
         let out = srv.run(&a);
         assert!(!out.status.success());
@@ -4258,7 +4258,7 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
     assert!(key.starts_with("wake:card-task-1-"), "{key}");
     assert!(
         note.contains("Task #1 (Pick a colour) is escalated and has no card")
-            && note.contains("axe bot tg send --task 1 --buttons"),
+            && note.contains("axe tg send --task 1 --buttons"),
         "{note}"
     );
     let sends = rig.stub.calls("sendMessage").len();
@@ -4382,7 +4382,7 @@ fn an_escalated_task_gets_its_card_only_from_its_owner_bot() {
         .ok(&["bot", "subscribe", "cos", "--all-projects", "--why", "test"]);
     make_board(&rig);
     let aux = |args: &[&str]| -> String {
-        let mut a = vec!["bot", "tg", "--bot", "aux"];
+        let mut a = vec!["tg", "--bot", "aux"];
         a.extend_from_slice(args);
         rig.srv().ok(&a)
     };
@@ -7274,7 +7274,6 @@ fn a_renamed_bot_keeps_its_telegram_bot_across_a_restart() {
     assert!(out.contains("bot cos renamed to chief"), "{out}");
     let check = |rig: &Rig, update: i64, text: &str| {
         let sent = rig.srv().ok(&[
-            "bot",
             "tg",
             "--bot",
             "chief",
@@ -7297,7 +7296,7 @@ fn a_renamed_bot_keeps_its_telegram_bot_across_a_restart() {
         });
         let history = rig
             .srv()
-            .ok(&["bot", "tg", "--bot", "chief", "log", "--limit", "10"]);
+            .ok(&["tg", "--bot", "chief", "log", "--limit", "10"]);
         assert!(history.contains(&format!("in {text}")), "{history}");
     };
     check(&rig, 70, "after rename");
@@ -8675,7 +8674,6 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
         );
     }
     rig.srv().ok(&[
-        "bot",
         "tg",
         "--bot",
         "aux",
@@ -9374,7 +9372,7 @@ fn telegram_recovery_unauthorized_non_screen_stale_and_removed_denied() {
 
     // Callback on a non-`/runtimes` message (a normal bot message without runtimes_list flag) is ignored.
     tg.srv()
-        .ok(&["bot", "tg", "send", "--bot", "cos", "plain chat message"]);
+        .ok(&["tg", "send", "--bot", "cos", "plain chat message"]);
     wait_for("plain message recorded", 20, || {
         tg.messages().iter().any(|m| m.2 == "plain chat message")
     });
@@ -9965,7 +9963,6 @@ fn tg_file_access_owner_own_bot_cross_bot_and_wrong_chat() {
     let out_dir = rig.dir.path().join("own-bot-out");
     let cli_out = std::process::Command::new(common::BIN)
         .args([
-            "bot",
             "tg",
             "file",
             "--bot",

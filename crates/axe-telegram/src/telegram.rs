@@ -1,6 +1,6 @@
 //! Telegram gateway inside `axe server`: one long-poll thread per configured
 //! bot token, the inbound security filter, owner commands, and the outbound
-//! Bot API calls behind `axe bot tg`. Tokens stay in this process; agents
+//! Bot API calls behind `axe tg`. Tokens stay in this process; agents
 //! talk to Telegram only through the server. Design:
 //! `docs/design/bots.md` ("Telegram and security", "Wake delivery").
 //!
@@ -3935,7 +3935,7 @@ impl Gateway {
         }
     }
 
-    // Outbound, for `axe bot tg`.
+    // Outbound, for `axe tg`.
 
     fn target(
         &self,

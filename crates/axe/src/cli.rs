@@ -130,7 +130,7 @@ enum Cmd {
     /// Talk on Telegram through the server (bots never hold the token)
     ///
     /// Inside a bot run --bot defaults to $AXE_BOT and the chat to the run's
-    /// Telegram chat ($AXE_BOT_CONTEXT). `axe bot tg` is a deprecated alias
+    /// Telegram chat ($AXE_BOT_CONTEXT)
     Tg {
         /// Bot name (default $AXE_BOT)
         #[arg(long, env = "AXE_BOT", global = true)]
@@ -5986,15 +5986,6 @@ enum BotCmd {
         #[command(subcommand)]
         command: AccessCmd,
     },
-    /// Deprecated alias of `axe tg` (kept for one release)
-    #[command(hide = true)]
-    Tg {
-        /// Bot name (default $AXE_BOT)
-        #[arg(long, env = "AXE_BOT", global = true)]
-        bot: Option<String>,
-        #[command(subcommand)]
-        command: TgCmd,
-    },
     /// Connect a bot to a chat channel and manage it (stored on the server,
     /// no config edit or restart)
     Channel {
@@ -9126,13 +9117,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             }
         }
         BotCmd::Access { command } => run_access(c, command.clone())?,
-        BotCmd::Tg { bot, command } => {
-            let bot = bot
-                .as_deref()
-                .filter(|b| !b.is_empty())
-                .context("give --bot NAME or set $AXE_BOT")?;
-            run_tg(c, bot, command)?;
-        }
         BotCmd::Channel {
             command: ChannelCmd::Telegram { command },
         } => run_telegram_channel(c, command)?,

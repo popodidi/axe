@@ -526,7 +526,6 @@ fn connect_pair_disable_enable_rotate_delete_without_restart() {
     });
     assert_eq!(rig.stub.sent(COS, OWNER).len(), 1);
     rig.srv().ok(&[
-        "bot",
         "tg",
         "--bot",
         "cos",
@@ -553,7 +552,6 @@ fn connect_pair_disable_enable_rotate_delete_without_restart() {
     );
     assert!(!rig.inbound("cos").contains(&"while disabled".to_string()));
     let out = rig.srv().run(&[
-        "bot",
         "tg",
         "--bot",
         "cos",
