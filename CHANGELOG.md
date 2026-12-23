@@ -61,6 +61,8 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 - **A Telegram bot behind an HTTP proxy no longer stops reading messages.** A proxy connection that went silent during the TLS handshake blocked the bot's poller until the server restarted, with nothing in the log, and one the proxy reset at the wrong moment ended it. Every outbound HTTPS call now ends in an error and is retried or reported as usual. `/metrics` has `axe_telegram_poll_age_seconds{bot="..."}`, and the server logs `poller stalled` when a bot has read nothing for 135 s. See [Configuration](https://github.com/popodidi/axe/blob/main/docs/user/reference/config.md).
 
+- **A browser session's last use is recorded on every read.** When the once-a-minute update fell due while a read was being served, the server logged `attempt to write a readonly database` and kept the older time.
+
 ## v0.15.0
 
 Upgrading from v0.14.0: the server moves the database from schema v57 to v58 in place on first open (v58 adds the shared metadata-only substring search index); back up first (`axe backup`). (#611)

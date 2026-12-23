@@ -320,12 +320,19 @@ fn resolve_signed(st: &State, token: &str) -> Option<(iam::Resolved, node_identi
             return None;
         }
     };
+    record_use(st, &t, now);
+    Some((t, verified.claims))
+}
+
+/// Records a use of `t` at most every [`iam::TOUCH_SECS`]. A GET's handler
+/// looks its session up on a read-only connection, so this runs on the
+/// writer ([`super::writing`]).
+fn record_use(st: &State, t: &iam::Resolved, now: i64) {
     if t.last_used_at.is_none_or(|at| now - at >= iam::TOUCH_SECS) {
-        if let Err(e) = iam::touch(&st.conn(), t.id, now) {
+        if let Err(e) = super::writing(|| iam::touch(&st.conn(), t.id, now)) {
             axe_core::warn!("axe server: token {} last use: {e:#}", t.id);
         }
     }
-    Some((t, verified.claims))
 }
 
 /// The live `tokens` row `secret` names, its use recorded.
@@ -342,11 +349,7 @@ pub(super) fn resolve_token(st: &State, secret: &str) -> Option<iam::Resolved> {
             return None;
         }
     };
-    if t.last_used_at.is_none_or(|at| now - at >= iam::TOUCH_SECS) {
-        if let Err(e) = iam::touch(&st.conn(), t.id, now) {
-            axe_core::warn!("axe server: token {} last use: {e:#}", t.id);
-        }
-    }
+    record_use(st, &t, now);
     Some(t)
 }
 
