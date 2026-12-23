@@ -1792,7 +1792,7 @@ fn large_sessions_are_retired_after_a_clean_run_unless_a_message_is_unanswered()
 }
 
 #[test]
-fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
+fn a_bot_rotation_threshold_applies_to_that_bot_only() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.db")).unwrap();
     let now = remote::epoch();
@@ -1802,34 +1802,27 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
         b.notes = format!("NOTES-OF-{name}");
         bot::create(&mut conn, &human, &b, now).unwrap();
     }
-    let edit = |conn: &mut rusqlite::Connection, shrink: Option<&str>, inline: Option<bool>| {
+    let edit = |conn: &mut rusqlite::Connection, shrink: &str| {
         let e = bot::Edit {
             rotation: Some(bot::RotationEdit {
-                shrink_at: shrink.map(Into::into),
-                inline_notes: inline,
+                shrink_at: Some(shrink.into()),
             }),
             ..Default::default()
         };
         bot::edit(conn, &human, "trial", &e, "trial", &|_, _| Ok(()))
     };
-    // Defaults: 120k, warned at 90k, notes inlined.
+    // Defaults: 120k, warned at 90k.
     let r = bot::get(&conn, "trial").unwrap().rotation;
-    assert_eq!(
-        (r.shrink_at(), r.warn_at(), r.inline_notes),
-        (120_000, 90_000, true)
-    );
-    assert!(edit(&mut conn, Some("5k"), None).is_err());
-    assert!(edit(&mut conn, Some("lots"), None).is_err());
-    // A per-bot override: 200k, notes not inlined.
-    let b = edit(&mut conn, Some("200k"), Some(false)).unwrap();
+    assert_eq!((r.shrink_at(), r.warn_at()), (120_000, 90_000));
+    assert!(edit(&mut conn, "5k").is_err());
+    assert!(edit(&mut conn, "lots").is_err());
+    // A per-bot override: 200k.
+    let b = edit(&mut conn, "200k").unwrap();
     let r = b.rotation;
-    assert_eq!(
-        (r.shrink_at, r.warn_at(), r.inline_notes),
-        (Some(200_000), 150_000, false)
-    );
-    assert_eq!(r.line(), "shrink at 200k (warn 150k), inline notes off");
+    assert_eq!((r.shrink_at, r.warn_at()), (Some(200_000), 150_000));
+    assert_eq!(r.line(), "shrink at 200k (warn 150k)");
     // A repeated edit records nothing.
-    edit(&mut conn, Some("200000"), None).unwrap();
+    edit(&mut conn, "200000").unwrap();
     assert_eq!(bot_events(&conn, "rotation").len(), 1);
     assert_eq!(bot_events(&conn, "rotation")[0]["to"]["shrink_at"], 200_000);
     let c = bot::get(&conn, "control").unwrap().rotation;
@@ -1859,7 +1852,7 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
         );
         serde_json::from_value::<bot::Claimed>(v).unwrap()
     };
-    // The control's fresh prompt carries its notes; the trial bot's does not.
+    // A fresh prompt carries the bot's notes.
     let c = claim(&mut op, &mut conn, "control");
     let prompt = bot::render_prompt(&c, false);
     assert!(
@@ -1870,7 +1863,7 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
     let t = claim(&mut op, &mut conn, "trial");
     let prompt = bot::render_prompt(&t, false);
     assert!(
-        !prompt.contains("NOTES-OF") && prompt.contains("read `axe bot show --notes`"),
+        prompt.contains("<notes>\nNOTES-OF-trial\n</notes>"),
         "{prompt}"
     );
     // 130k retires the control's session (default 120k) but not the trial's.
@@ -1907,14 +1900,9 @@ fn a_bot_rotation_threshold_and_inline_notes_apply_to_that_bot_only() {
         "{prompt}"
     );
     // `default` goes back to 120k.
-    let r = edit(&mut conn, Some("default"), Some(true))
-        .unwrap()
-        .rotation;
+    let r = edit(&mut conn, "default").unwrap().rotation;
     assert_eq!(r, bot::Rotation::default());
-    assert_eq!(
-        r.line(),
-        "shrink at 120k default (warn 90k), inline notes on"
-    );
+    assert_eq!(r.line(), "shrink at 120k default (warn 90k)");
 }
 
 #[test]
@@ -2333,24 +2321,15 @@ fn bot_cli_round_trip() {
     // Older CLIs must still parse a bot, which requires this field.
     assert!(rig.bot()["heartbeat_seconds"].is_i64());
     assert!(
-        show.contains("rotation: shrink at 120k default (warn 90k), inline notes on")
+        show.contains("rotation: shrink at 120k default (warn 90k)")
             && show.contains("notes_archive: bots/b/notes-archive.md"),
         "{show}"
     );
-    rig.srv.ok(&[
-        "bot",
-        "set",
-        "b",
-        "--shrink-at",
-        "200k",
-        "--inline-notes",
-        "off",
-        "--why",
-        "trial",
-    ]);
+    rig.srv
+        .ok(&["bot", "set", "b", "--shrink-at", "200k", "--why", "trial"]);
     let show = rig.srv.ok(&["bot", "show", "b"]);
     assert!(
-        show.contains("rotation: shrink at 200k (warn 150k), inline notes off"),
+        show.contains("rotation: shrink at 200k (warn 150k)"),
         "{show}"
     );
     assert!(!rig

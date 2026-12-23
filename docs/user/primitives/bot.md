@@ -189,8 +189,8 @@ its Runs and Wakes tabs this way
 A bot's notes are its working memory: open threads and judgment, capped at
 12 KiB. A run that ends with 120k tokens of context or more retires the
 session, and the next wake starts fresh with the notes in its first prompt.
-Both are defaults; `axe bot set NAME --shrink-at 200k --inline-notes off`
-overrides them per bot, and `axe bot show NAME` prints the `rotation` in
+`axe bot set NAME --shrink-at 200k`
+overrides that threshold per bot, and `axe bot show NAME` prints the `rotation` in
 effect. Done history goes to the bot's notes archive with
 `axe bot notes archive`: one dated entry per call in the store doc
 `bots/NAME/notes-archive.md` (`NAME` is the bot's first name after a rename),

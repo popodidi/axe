@@ -5665,9 +5665,6 @@ enum BotCmd {
         /// (e.g. 150k; `default` for 120k)
         #[arg(long)]
         shrink_at: Option<String>,
-        /// Put the notes in a fresh session's first prompt
-        #[arg(long, value_parser = PossibleValuesParser::new(["on", "off"]))]
-        inline_notes: Option<String>,
         /// With --notes-file: the notes revision you read (`axe bot show`);
         /// refused if another run wrote the notes since
         #[arg(long, requires = "notes_file")]
@@ -8709,7 +8706,6 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
             retro_size,
             owner_ref,
             shrink_at,
-            inline_notes,
             notes_rev,
             max_concurrent_runs,
             home_context,
@@ -8732,10 +8728,7 @@ fn run_bot(c: &Client, command: &BotCmd) -> Result<()> {
                 json!({"on": retro.as_deref().map(|r| r == "on"), "every": retro_every,
                     "at": retro_at, "size": retro_size})
             });
-            let rotation_edit = (shrink_at.is_some() || inline_notes.is_some()).then(|| {
-                json!({"shrink_at": shrink_at,
-                    "inline_notes": inline_notes.as_deref().map(|r| r == "on")})
-            });
+            let rotation_edit = shrink_at.as_ref().map(|t| json!({"shrink_at": t}));
             let notes = read(notes_file)?;
             let op = &axe_service::ops::bot::SET;
             let mut body = json!({"identity":read(identity_file)?,"conduct":read(conduct_file)?,

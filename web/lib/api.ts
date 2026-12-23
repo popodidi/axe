@@ -224,12 +224,7 @@ export type Rotation = {
  * Context tokens at which a cleanly exited run retires its session;
  * `None`: [`SHRINK_CONTEXT_TOKENS`].
  */
-shrink_at: number | null, 
-/**
- * A fresh session's first prompt carries the bot's notes, so it need
- * not read them first. On by default.
- */
-inline_notes: boolean, };
+shrink_at: number | null, };
 
 export type Message = { id: number, kind: string, text: string, reply_to: number | null, 
 /**
