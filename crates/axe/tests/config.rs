@@ -9,16 +9,16 @@ cmd = ["codex", "exec", "{prompt}"]
 session = "jsonl:thread_id"
 
 [[rule]]
-match = { project = "ivy-ops" }
+match = { label = "ivy-ops" }
 
 [[rule]]
 
 [[rule]]
-match = { project = "ivy-ops" }
+match = { label = "ivy-ops" }
 max_runs = 3
 
 [[rule]]
-match = { project = "ivy-ops" }
+match = { label = "ivy-ops" }
 max_runs = 4
 "#;
 
@@ -116,7 +116,7 @@ fn max_resumes_resolves_fieldwise() {
 [defaults]
 max_resumes = 8
 [[rule]]
-match = { project = "a" }
+match = { label = "a" }
 max_resumes = 2
 "#,
     )
@@ -173,6 +173,8 @@ fn retired_keys_are_rejected() {
         "[[rule]]\nstrategy = \"fixed\"",
         "[[rule]]\nmatch = { persona = \"builder\" }\nmax_runs = 1",
         "[[rule]]\ncontinuity = \"resume\"",
+        "[[rule]]\nmatch = { project = \"a\" }",
+        "[metrics]\nprojects = [\"a\"]",
     ] {
         assert!(Config::parse(old).is_err(), "{old}");
     }
@@ -180,7 +182,13 @@ fn retired_keys_are_rejected() {
 
 #[test]
 fn unknown_template_variables_are_rejected() {
-    for var in ["persona_file", "prompt_with_persona", "persona", "bogus"] {
+    for var in [
+        "project",
+        "persona_file",
+        "prompt_with_persona",
+        "persona",
+        "bogus",
+    ] {
         let cfg = format!("[agents.x]\ncmd = [\"x\", \"--f={{{var}}}\"]");
         let err = Config::parse(&cfg).unwrap_err();
         assert!(
@@ -193,7 +201,7 @@ fn unknown_template_variables_are_rejected() {
     // Known variables and non-identifier braces (inline JSON) are accepted.
     Config::parse(
         r#"[agents.x]
-cmd = ["x", "{session_id}", "{prompt}", "{cwd}", "{task_id}", "{project}", "{\"a\":1}"]"#,
+cmd = ["x", "{session_id}", "{prompt}", "{cwd}", "{task_id}", "{\"a\":1}"]"#,
     )
     .unwrap();
 }
@@ -233,10 +241,10 @@ prefix = "acme"
 resource = { "service.namespace" = "acme", "deployment.environment" = "lab" }
 
 [metrics]
-projects = ["alpha", "beta"]
+labels = ["alpha", "beta"]
 
 [prompts]
-fresh = "Do task {id} of {project}."
+fresh = "Do task {id}."
 "#,
     )
     .unwrap();
@@ -261,10 +269,7 @@ fresh = "Do task {id} of {project}."
             ("acme.task_id".into(), "7".into()),
         ]
     );
-    assert_eq!(
-        Prompts::render(&cfg.prompts.fresh, 7, "alpha"),
-        "Do task 7 of alpha."
-    );
+    assert_eq!(Prompts::render(&cfg.prompts.fresh, 7), "Do task 7.");
     assert_eq!(cfg.prompts.resume, Prompts::default().resume);
 }
 
@@ -287,7 +292,7 @@ fn neutral_defaults() {
         "axe/"
     );
     assert_eq!(
-        Prompts::render(&cfg.prompts.fresh, 3, "alpha"),
+        Prompts::render(&cfg.prompts.fresh, 3),
         "Work axe task 3: run axe task show 3 and axe task log 3, then carry it to done. Around a merge or deploy: axe task protect 3, then --clear."
     );
     assert_eq!(axe::client::DEFAULT_SERVER, "http://127.0.0.1:8790");
@@ -300,12 +305,11 @@ fn metrics_owners_and_labels_are_validated() {
     assert!(Config::parse("[metrics]\nowners = [\"a\\\"b\"]").is_err());
     assert!(Config::parse("[metrics]\nlabels = [\"a:b\"]").is_err());
     assert!(Config::parse("[metrics]\nlabels = [\"all\"]").is_err());
-    // `projects` is the deprecated name of `labels`.
-    assert!(Config::parse("[metrics]\nprojects = [\"other\"]").is_err());
-    assert!(Config::parse("[metrics]\nprojects = [\"all\"]").is_err());
-    assert!(Config::parse("[metrics]\nprojects = [\"a\\\"b\"]").is_err());
-    assert!(Config::parse("[metrics]\nprojects = [\"\"]").is_err());
-    assert!(Config::parse("[metrics]\nprojects = [\"a-b_c.d\"]").is_ok());
+    assert!(Config::parse("[metrics]\nlabels = [\"other\"]").is_err());
+    assert!(Config::parse("[metrics]\nlabels = [\"all\"]").is_err());
+    assert!(Config::parse("[metrics]\nlabels = [\"a\\\"b\"]").is_err());
+    assert!(Config::parse("[metrics]\nlabels = [\"\"]").is_err());
+    assert!(Config::parse("[metrics]\nlabels = [\"a-b_c.d\"]").is_ok());
     assert!(Config::parse("[otel]\nbogus = 1").is_err());
     assert!(Config::parse("[prompts]\nbogus = \"x\"").is_err());
 }
@@ -482,7 +486,7 @@ fn tunnels_enabled_without_a_domain_fails_to_load() {
 fn metrics_enabled_defaults_on() {
     assert!(Config::parse("").unwrap().metrics.enabled);
     assert!(
-        Config::parse("[metrics]\nprojects = [\"a\"]\n")
+        Config::parse("[metrics]\nlabels = [\"a\"]\n")
             .unwrap()
             .metrics
             .enabled

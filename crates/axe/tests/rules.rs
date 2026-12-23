@@ -155,11 +155,11 @@ harness = "claude-code"
         "harness names are claude-code and codex"
     );
 
-    let fallback = add(&s, &["--project", "x"]);
-    let specific = add(&s, &["--project", "x", "--workload", "prod-bug"]);
-    let priority = add(&s, &["--project", "w", "--label", "y"]);
-    let nothing = add(&s, &["--project", "z"]);
-    let default = add(&s, &["--project", "w"]);
+    let fallback = add(&s, &["--label", "x"]);
+    let specific = add(&s, &["--label", "x", "--workload", "prod-bug"]);
+    let priority = add(&s, &["--label", "w", "--label", "y"]);
+    let nothing = add(&s, &["--label", "z"]);
+    let default = add(&s, &["--label", "w"]);
     dispatch_once(&s);
 
     let args = |id: i64| -> (String, Vec<String>) {
@@ -280,7 +280,7 @@ harness = "claude-code"
     let own = add(
         &s,
         &[
-            "--project",
+            "--label",
             "x",
             "--use",
             "codex:gpt-5",
@@ -288,8 +288,8 @@ harness = "claude-code"
             "claude-code:sonnet:low",
         ],
     );
-    let out_of_use = add(&s, &["--project", "x", "--use", "codex:gpt-5:high"]);
-    let cleared = add(&s, &["--project", "x", "--use", "claude-code::max"]);
+    let out_of_use = add(&s, &["--label", "x", "--use", "codex:gpt-5:high"]);
+    let cleared = add(&s, &["--label", "x", "--use", "claude-code::max"]);
     s.ok(&["task", "set", &cleared.to_string(), "--no-use"]);
     assert!(!s
         .run(&[
@@ -299,7 +299,7 @@ harness = "claude-code"
             common::OWNER,
             "--title",
             "t",
-            "--project",
+            "--label",
             "x",
             "--use",
             "claude"
@@ -321,7 +321,7 @@ harness = "claude-code"
     let tpl = d.path().join("routine.json");
     std::fs::write(
         &tpl,
-        r#"{"name":"r","project":"x","cron":"0 9 * * *","title":"rt","detail":"d"}"#,
+        r#"{"name":"r","labels":["x"],"cron":"0 9 * * *","title":"rt","detail":"d"}"#,
     )
     .unwrap();
     let r: Value = serde_json::from_str(&s.ok(&[

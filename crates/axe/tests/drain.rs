@@ -106,7 +106,7 @@ fn add(s: &Server, title: &str) {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         title,
@@ -299,7 +299,7 @@ fn bot_is_admitted_during_a_drain_held_by_a_task_run() {
     let spec = dir.join("bot.json");
     std::fs::write(
         &spec,
-        serde_json::json!({"name":"b1","project":"p","agent":"botrun","identity":"I",
+        serde_json::json!({"name":"b1","labels":["p"],"agent":"botrun","identity":"I",
             "conduct":"C","notes":"","heartbeat":null,"nudge_after":null})
         .to_string(),
     )

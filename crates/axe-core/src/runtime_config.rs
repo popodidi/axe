@@ -487,14 +487,13 @@ mod tests {
     #[test]
     fn limits_merge_defaults_then_label_and_owner_rules() {
         let cfg = Config::parse(
-            "[defaults]\nmax_runs = 9\n[[rule]]\nmatch = { project = \"a\" }\nmax_runs = 3\nmax_resumes = 2\n\
+            "[defaults]\nmax_runs = 9\n[[rule]]\nmatch = { label = \"a\" }\nmax_runs = 3\nmax_resumes = 2\n\
              [[rule]]\nmax_resumes = 5\n\
              [[rule]]\nmatch = { label = \"x\", owner = \"bot:o\" }\nmax_runs = 1\n\
              [[rule]]\nmatch = { owner = \"bot:o\" }\nmax_runs = 4\n",
         )
         .unwrap();
         let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // `match.project` is the deprecated name of `match.label`.
         assert_eq!(
             Limits::of(&cfg, &l(&["b", "a"]), None),
             Limits {

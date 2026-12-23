@@ -357,13 +357,6 @@ fn template_sets_owner_repos_and_labels() {
     }))
     .unwrap();
     assert_eq!(parsed.repos, Some(vec!["axe".to_string()]));
-    // A file written before v35: its `project` is the first label.
-    let legacy = routine::parse_template(json!({
-        "name": "n", "project": "p", "cron": "* * * * *", "title": "t",
-        "detail": "d", "labels": ["l"]
-    }))
-    .unwrap();
-    assert_eq!(legacy.labels, ["p", "l"]);
     assert!(serde_json::from_value::<Template>(json!({
         "name": "n", "project": "p", "cron": "* * * * *", "title": "t", "detail": "d"
     }))

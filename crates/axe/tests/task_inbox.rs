@@ -73,7 +73,7 @@ fn a_note_added_mid_run_reaches_the_running_session() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "a",
         "--title",
         "t",

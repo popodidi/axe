@@ -1251,12 +1251,6 @@ fn the_cost_endpoint_applies_filters_and_rejects_bad_breakdowns() {
         Some(2.5)
     );
     assert_eq!(s["filter_options"]["label"][2], "ops");
-    // `project` is the deprecated name of the `label` filter.
-    let old: Value = get("&source=one-off%20task&project=alpha")
-        .unwrap()
-        .into_json()
-        .unwrap();
-    assert_eq!(old["total"]["runs"], 2);
     assert_eq!(get("&breakdown=project").err(), Some(true));
     assert_eq!(get("&breakdown=nope").err(), Some(true));
     let local: Value = get("&tz=Asia%2FTaipei").unwrap().into_json().unwrap();

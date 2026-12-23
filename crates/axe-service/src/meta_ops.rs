@@ -77,10 +77,7 @@ pub static STATS_COST: Op = Op {
             return Err(ServiceError::bad_request(format!("invalid breakdown: {b}")));
         }
         let query = usage::CostQuery {
-            label: call
-                .req
-                .query("label")
-                .or_else(|| call.req.query("project")),
+            label: call.req.query("label"),
             owner: call.req.query("owner"),
             source: call.req.query("source"),
             bot: call.req.query("bot"),
@@ -195,7 +192,6 @@ pub static STATS_FLOW: Op = Op {
         let label = call
             .req
             .query("label")
-            .or_else(|| call.req.query("project"))
             .ok_or_else(|| ServiceError::bad_request("label is required"))?;
         let bound = |name, default: &str| {
             let s = call.req.query(name).unwrap_or(default);

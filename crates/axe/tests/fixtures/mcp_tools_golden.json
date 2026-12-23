@@ -446,10 +446,6 @@
             "description": "Query parameter `owner`",
             "type": "string"
           },
-          "project": {
-            "description": "Query parameter `project`",
-            "type": "string"
-          },
           "routine": {
             "description": "Query parameter `routine`",
             "type": "string"

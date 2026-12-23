@@ -79,11 +79,11 @@ impl Agent {
 }
 
 /// A `[[rule]]`'s `match`: a task label and/or owner; neither matches every
-/// task. `project` is the deprecated name of `label`.
+/// task.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Match {
-    #[serde(default, alias = "project", skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
@@ -1019,9 +1019,8 @@ pub struct MetricsConfig {
     pub owners: Vec<String>,
     /// Task labels reported in the `axe_label_*` series, which count a task
     /// under each listed label it carries, so they do not sum. None: no
-    /// label series. `projects` is its deprecated
-    /// name.
-    #[serde(default, alias = "projects")]
+    /// label series.
+    #[serde(default)]
     pub labels: Vec<String>,
 }
 
@@ -1078,9 +1077,8 @@ impl NodeMetrics {
     }
 }
 
-/// `[prompts]`: the node's task prompts. `{id}` is replaced, and so is
-/// `{project}` (deprecated: the task's first label) for older templates;
-/// omitted keys use the built-in text.
+/// `[prompts]`: the node's task prompts. `{id}` is replaced; omitted keys
+/// use the built-in text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prompts {
@@ -1116,12 +1114,9 @@ fn default_interrupted_prompt() -> String {
 }
 
 impl Prompts {
-    /// `template` with `{id}` and `{project}` (deprecated: the task's first
-    /// label) replaced.
-    pub fn render(template: &str, id: i64, label: &str) -> String {
-        template
-            .replace("{id}", &id.to_string())
-            .replace("{project}", label)
+    /// `template` with `{id}` replaced.
+    pub fn render(template: &str, id: i64) -> String {
+        template.replace("{id}", &id.to_string())
     }
 }
 
@@ -1834,7 +1829,7 @@ impl Config {
 }
 
 /// Placeholders an agent command template may use.
-pub const TEMPLATE_VARS: [&str; 5] = ["session_id", "prompt", "cwd", "task_id", "project"];
+pub const TEMPLATE_VARS: [&str; 4] = ["session_id", "prompt", "cwd", "task_id"];
 
 /// The config `axe init` writes: a `stub` agent for a first run without a
 /// model, with [`STARTER_RUNTIME`] as its runtime. It must parse

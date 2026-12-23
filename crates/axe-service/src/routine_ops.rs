@@ -187,7 +187,7 @@ fn routine_work(req: &Request) -> Work {
 }
 
 /// `axe routine add` and `set`'s body: a complete template
-/// (`routine::parse_template`).
+/// (`routine::Template`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Save {
     pub template: Value,
@@ -243,7 +243,8 @@ fn log(c: &Call) -> Result<Reply, ServiceError> {
 /// `routine.add` (no `{id}`) and `routine.set`.
 fn save(c: &Call) -> Result<Reply, ServiceError> {
     let b: Save = c.req.json()?;
-    let template = routine::parse_template(b.template)?;
+    let template: routine::Template =
+        serde_json::from_value(b.template).map_err(anyhow::Error::from)?;
     c.host.check_agent(template.agent.as_deref(), None)?;
     let id = match c.req.params.is_empty() {
         true => None,

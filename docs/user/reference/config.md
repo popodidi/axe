@@ -19,11 +19,9 @@ still loads: `axe server` and `axe node` print a warning to remove it and it
 does nothing; the next release refuses it as an unknown
 key. `[node_metrics] sample_seconds = 0` is refused.
 A `[[rule]]`'s run limits (`max_runs`, `max_resumes`) match a task by
-`match = { label = "...", owner = "..." }` (either or both; `project` is the
-old name of `label` and still loads): catch-all rules apply first, then
+`match = { label = "...", owner = "..." }` (either or both): catch-all rules apply first, then
 rules by how many keys they match, each in file order, so the last most
-specific one wins. `[prompts]` templates replace `{id}`; `{project}` still
-works in older templates and gives the task's first label.
+specific one wins. `[prompts]` templates replace `{id}`.
 `crates/axe-core/src/config.rs` defines every table, default and check;
 `axe config` validates and prints the resolved file, including the built-in
 agents.
@@ -75,8 +73,7 @@ answers on unknown hosts. The portal's Stats views read the API and do not
 need it. Task and run gauges (`axe_tasks`, `axe_pending_oldest_age_seconds`,
 `axe_active_runs`, `axe_completed_runs`) carry an `owner` label: `owners`
 lists the task owners reported by name, every other owner is `other`, a
-task with no owner `unowned`, and `all` sums them. `labels` (optional; its
-old name `projects` still loads) adds the same gauges as `axe_label_*`
+task with no owner `unowned`, and `all` sums them. `labels` (optional) adds the same gauges as `axe_label_*`
 with a `label` label, one series per listed label a task carries, so they
 overlap and do not sum. The server holds at most `[server]
 max_connections` connections at once (default 4096), each portal event

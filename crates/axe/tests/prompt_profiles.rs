@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 fn bot_with_retro(on: bool) -> Bot {
     let mut b: Bot = serde_json::from_value(json!({
-        "id":1,"name":"p","project":"proj","agent":"claude",
+        "id":1,"name":"p","agent":"claude",
         "identity":"I.\n","conduct":"C.\n",
         "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
@@ -64,8 +64,7 @@ fn profiles() -> Vec<Profile> {
             server: server(None, false),
             telegram: true,
             retro_on: true,
-            portal_line:
-                "Portal links: off (no domain); send files with `axe tg send-file PATH`",
+            portal_line: "Portal links: off (no domain); send files with `axe tg send-file PATH`",
         },
         Profile {
             name: "(c) axe mono, paired",

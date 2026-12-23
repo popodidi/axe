@@ -386,7 +386,7 @@ fn api_serves_the_aggregate_and_checks_its_parameters() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "t",

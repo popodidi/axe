@@ -461,7 +461,7 @@ fn a_bot_session_from_before_runtimes_still_resumes() {
     let rig = Rig::new(&[("claude-1", CLAUDE, "")]);
     let f = rig.out().join("bot.json");
     let bot =
-        json!({"name":"b","project":"p","agent":"claude","identity":"I","conduct":"C","notes":""});
+        json!({"name":"b","labels":["p"],"agent":"claude","identity":"I","conduct":"C","notes":""});
     std::fs::write(&f, bot.to_string()).unwrap();
     rig.srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
     let c = db::open(&rig.srv.db).unwrap();
@@ -707,7 +707,7 @@ fn a_runtime_whose_login_fails_in_a_run_needs_login_and_refunds_the_run() {
     .unwrap();
     let f = rig.out().join("bot.json");
     let bot =
-        json!({"name":"b","project":"p","agent":"claude","identity":"I","conduct":"C","notes":""});
+        json!({"name":"b","labels":["p"],"agent":"claude","identity":"I","conduct":"C","notes":""});
     std::fs::write(&f, bot.to_string()).unwrap();
     rig.srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
     let stderr = rig.dispatch();
@@ -777,7 +777,7 @@ fn a_never_checked_codex_runtime_runs_only_after_its_login_probe_passes() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "p",
             "--title",
             "t",

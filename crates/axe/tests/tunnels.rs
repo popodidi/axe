@@ -75,7 +75,7 @@ fn task(srv: &Server) -> String {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "t",
@@ -224,7 +224,7 @@ fn tunnel_verbs_and_lifecycle() {
     let bot = dir.path().join("bot.json");
     std::fs::write(
         &bot,
-        json!({"name":"ops","project":"p","agent":"claude","identity":"I","conduct":"C"})
+        json!({"name":"ops","labels":["p"],"agent":"claude","identity":"I","conduct":"C"})
             .to_string(),
     )
     .unwrap();
@@ -544,7 +544,7 @@ fn ops_bot(srv: &Server, dir: &std::path::Path) {
     let bot = dir.join("bot.json");
     std::fs::write(
         &bot,
-        json!({"name":"ops","project":"p","agent":"claude","identity":"I","conduct":"C"})
+        json!({"name":"ops","labels":["p"],"agent":"claude","identity":"I","conduct":"C"})
             .to_string(),
     )
     .unwrap();

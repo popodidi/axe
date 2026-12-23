@@ -195,7 +195,7 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
     let f = ask::Filter {
         since,
         until,
-        label: c.req.query("label").or_else(|| c.req.query("project")),
+        label: c.req.query("label"),
         bot: c.req.query("bot"),
         kind: c.req.query("kind"),
         unrated: c.req.flag("unrated"),
@@ -214,12 +214,7 @@ fn stats(c: &Call) -> Result<Reply, ServiceError> {
         return Err(ServiceError::bad_request("since must be before until"));
     }
     let conn = c.host.conn(true);
-    Reply::ok(ask::stats(
-        &conn,
-        c.req.query("label").or_else(|| c.req.query("project")),
-        since,
-        until,
-    )?)
+    Reply::ok(ask::stats(&conn, c.req.query("label"), since, until)?)
 }
 
 fn retro(c: &Call) -> Result<Reply, ServiceError> {

@@ -625,8 +625,6 @@ impl Dispatcher {
             ("prompt", prompt),
             ("cwd", cwd.display().to_string()),
             ("task_id", String::new()),
-            // Deprecated: the bot's first label.
-            ("project", b.labels.first().cloned().unwrap_or_default()),
             ("system_prompt_file", system_file.display().to_string()),
             ("settings_file", settings_file.display().to_string()),
             ("system_prompt_toml", bot::toml_string(&system)),

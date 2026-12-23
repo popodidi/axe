@@ -148,7 +148,7 @@ fn a_codex_bot_gets_its_system_prompt_and_hooks_and_resumes_its_thread() {
     let f = dir.join("bot.json");
     std::fs::write(
         &f,
-        json!({"name":"b","project":"a","agent":"codex","identity":"IDENTITY-TEXT",
+        json!({"name":"b","labels":["a"],"agent":"codex","identity":"IDENTITY-TEXT",
             "conduct":"CONDUCT-TEXT"})
         .to_string(),
     )
@@ -234,7 +234,7 @@ fn switching_a_bots_runtime_ends_its_session_and_is_recorded() {
     let f = dir.join("bot.json");
     std::fs::write(
         &f,
-        json!({"name":"b","project":"a","agent":"claude","notes":"KEEP"}).to_string(),
+        json!({"name":"b","labels":["a"],"agent":"claude","notes":"KEEP"}).to_string(),
     )
     .unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
@@ -356,7 +356,7 @@ fn a_bot_pinned_to_an_agent_runs_on_its_only_runtime() {
     let f = dir.join("bot.json");
     std::fs::write(
         &f,
-        json!({"name":"b","project":"a","agent":"codex"}).to_string(),
+        json!({"name":"b","labels":["a"],"agent":"codex"}).to_string(),
     )
     .unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);

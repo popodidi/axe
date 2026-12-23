@@ -269,7 +269,7 @@ fn add_task(srv: &Server) {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "pushed",
@@ -280,7 +280,7 @@ fn add_bot(srv: &Server, dir: &Path) {
     let spec = dir.join("bot.json");
     std::fs::write(
         &spec,
-        json!({"name":"b1","project":"p","agent":"botrun","identity":"I",
+        json!({"name":"b1","labels":["p"],"agent":"botrun","identity":"I",
             "conduct":"C","notes":"","heartbeat":null,"nudge_after":null})
         .to_string(),
     )

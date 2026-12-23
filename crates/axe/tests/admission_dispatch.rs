@@ -164,7 +164,7 @@ fn connect_draining(
     let store = Store::open_with(&cfg, client, Arc::clone(&stop), None).unwrap();
     store.start_control(&cfg).unwrap();
     let draining = Arc::clone(&store.draining);
-    let mut d = Dispatcher::new(cfg, store)
+    let d = Dispatcher::new(cfg, store)
         .with_gate(gate)
         .with_hold_path(hold_file(env));
     (srv, stop, draining, d)
@@ -469,7 +469,7 @@ fn server_reports_live_readings_and_show_explains_resource_wait() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "a",
             "--title",
             "waits",
@@ -517,7 +517,7 @@ fn server_reports_live_readings_and_show_explains_resource_wait() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "a",
             "--title",
             "dep",
@@ -548,7 +548,7 @@ fn admission_is_unknown_until_a_dispatcher_reports_and_ungated_without_resources
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "a",
             "--title",
             "t",
@@ -1184,7 +1184,7 @@ fn admission_hold_and_release_cli_round_trip() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "a",
             "--title",
             "held",

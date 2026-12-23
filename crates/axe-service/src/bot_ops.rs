@@ -269,7 +269,7 @@ pub struct Subscribe {
 /// `DELETE /api/bots/{name}/subscriptions` (and legacy `POST .../remove`) body.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Unsubscribe {
-    #[serde(alias = "project", default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(default)]
     pub all: bool,
@@ -1460,16 +1460,8 @@ fn add(c: &Call) -> Result<Reply, ServiceError> {
         who: Who,
     }
     let now = remote::epoch();
-    let mut body = c.req.body.clone();
-    if let Some(o) = body.as_object_mut() {
-        if let Some(b) = o.get_mut("bot").and_then(Value::as_object_mut) {
-            if let Some(p) = b.remove("projects").or_else(|| b.remove("project")) {
-                b.entry("labels").or_insert(p);
-            }
-        }
-    }
-    let b: Body =
-        serde_json::from_value(body).map_err(|e| ServiceError::bad_request(format!("{e}")))?;
+    let b: Body = serde_json::from_value(c.req.body.clone())
+        .map_err(|e| ServiceError::bad_request(format!("{e}")))?;
     let node = node_bind::place(&c.host.conn(true), b.node.as_deref())?;
     let agent = b.bot.agent.as_deref().unwrap_or(harness::DEFAULT_AGENT);
     c.host
@@ -2008,7 +2000,6 @@ fn subscribe(c: &Call) -> Result<Reply, ServiceError> {
 fn unsubscribe(c: &Call) -> Result<Reply, ServiceError> {
     #[derive(Deserialize)]
     struct Body {
-        #[serde(alias = "project")]
         label: Option<String>,
         #[serde(default)]
         all: bool,

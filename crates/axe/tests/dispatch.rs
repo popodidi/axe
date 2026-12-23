@@ -125,7 +125,7 @@ fn dispatch_once_runs_agents_and_blocks_silent_exits() {
     let prompt_file = start["prompt_file"].as_str().unwrap();
     assert!(Path::new(prompt_file).ends_with(format!("logs/{good}-1.prompt.md")));
     let prompt = std::fs::read_to_string(prompt_file).unwrap();
-    assert_eq!(prompt, fresh_prompt(good, "a"));
+    assert_eq!(prompt, fresh_prompt(good));
     // The run folder's instructions as this run saw them, beside its log.
     let system = Path::new(prompt_file).with_file_name(format!("{good}-1.system.md"));
     let agents =
@@ -320,7 +320,7 @@ fn log_truncates_long_body_lines_unless_full() {
 #[test]
 fn prompts_are_exact() {
     assert_eq!(
-        fresh_prompt(7, "orchid"),
+        fresh_prompt(7),
         "Work axe task 7: run axe task show 7 and axe task log 7, then carry it to done. Around a merge or deploy: axe task protect 7, then --clear."
     );
     assert_eq!(
@@ -473,7 +473,7 @@ fn task_resumes_its_one_session_across_runs() {
     let runs = starts(&conn, id);
     assert_eq!(runs.len(), 4);
     assert_eq!(runs[0]["mode"], "fresh");
-    assert_eq!(prompt_of(&runs[0]), fresh_prompt(id, "a"));
+    assert_eq!(prompt_of(&runs[0]), fresh_prompt(id));
     for run in &runs[1..] {
         assert_eq!(run["mode"], "resume");
         assert_eq!(run["agent"], "first");
@@ -557,7 +557,7 @@ fn builtin_claude_launches_without_a_system_prompt() {
         .chain([prompt])
         .collect()
     };
-    assert_eq!(cmd(&runs[0]), argv("--session-id", fresh_prompt(id, "a")));
+    assert_eq!(cmd(&runs[0]), argv("--session-id", fresh_prompt(id)));
     assert_eq!(cmd(&runs[1]), argv("--resume", resume_prompt(id)));
     assert!(runs
         .iter()
@@ -586,7 +586,7 @@ fn failed_resume_retries_fresh_in_same_pass() {
         .as_deref()
         .is_some_and(|b| b.contains("resume exited non-zero"))));
     assert_eq!(prompt_of(&runs[1]), resume_prompt(id));
-    assert_eq!(prompt_of(&runs[2]), fresh_prompt(id, "a"));
+    assert_eq!(prompt_of(&runs[2]), fresh_prompt(id));
 }
 
 #[test]
@@ -797,7 +797,7 @@ resource = {{ "service.namespace" = "orchid", "deployment.environment" = "prod-v
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "a",
             "--title",
             "live",

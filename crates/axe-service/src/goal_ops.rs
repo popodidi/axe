@@ -302,12 +302,7 @@ fn log(c: &Call) -> Result<Reply, ServiceError> {
 }
 
 fn add(c: &Call) -> Result<Reply, ServiceError> {
-    // A client before v35 may send the goal's `project`: it joins its labels.
-    let mut v = c.req.body.clone();
-    if let Some(g) = v.get_mut("goal") {
-        axe_core::db::fold_project(g);
-    }
-    let b: Add = serde_json::from_value(v)
+    let b: Add = serde_json::from_value(c.req.body.clone())
         .map_err(|e| ServiceError::bad_request(format!("invalid JSON body: {e}")))?;
     let actor = c.actor()?;
     Reply::with(

@@ -318,7 +318,7 @@ impl Rig {
 
     fn add_bot(&self, name: &str) {
         let f = self.dir.path().join(format!("bot-{name}.json"));
-        std::fs::write(&f, json!({"name": name, "project": "p"}).to_string()).unwrap();
+        std::fs::write(&f, json!({"name": name, "labels": ["p"]}).to_string()).unwrap();
         self.srv()
             .ok(&["bot", "add", "--file", f.to_str().unwrap()]);
         self.srv()

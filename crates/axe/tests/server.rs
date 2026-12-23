@@ -345,7 +345,7 @@ fn writes_and_reads_require_the_token() {
     let before_tasks = srv.get("/api/tasks?all=1");
     let before_events = srv.get("/api/tasks/1/events");
 
-    let add = r#"{"project":"p","title":"evil","owner":"bot:fixture"}"#;
+    let add = r#"{"labels":["p"],"title":"evil","owner":"bot:fixture"}"#;
     let wrong = Some("Bearer not-the-token");
     let url = |p: &str| format!("{}{p}", srv.url);
     for auth in [None, wrong, Some(TOKEN)] {
@@ -1466,7 +1466,7 @@ fn stats_history_matches_per_task_reads_in_one_request() {
     let file = dir.path().join("template.json");
     std::fs::write(
         &file,
-        r###"{"name":"R","project":"p","cron":"* * * * *","timezone":"UTC","title":"r","detail":"## Outcome\nr\n## Verify\nr"}"###,
+        r###"{"name":"R","labels":["p"],"cron":"* * * * *","timezone":"UTC","title":"r","detail":"## Outcome\nr\n## Verify\nr"}"###,
     )
     .unwrap();
     let r: Value = serde_json::from_str(&srv.ok(&[
@@ -1601,7 +1601,7 @@ fn a_login_link_signs_in_once() {
     // A session reads, never writes.
     let add = ureq::post(&format!("{}/api/tasks", srv.url))
         .set("Cookie", &cookie)
-        .send_json(serde_json::json!({"project": "p", "title": "t"}));
+        .send_json(serde_json::json!({"labels": ["p"], "title": "t"}));
     assert!(matches!(add, Err(ureq::Error::Status(401, _))));
 
     // Once only; an unknown code neither.
@@ -1759,7 +1759,7 @@ fn healthz_answers_while_the_db_is_busy() {
         post(
             &add_url,
             Some(&format!("Bearer {TOKEN}")),
-            r#"{"project":"p","title":"t","owner":"bot:fixture"}"#,
+            r#"{"labels":["p"],"title":"t","owner":"bot:fixture"}"#,
         )
     });
     // Let the write take the connection and the housekeeping tick queue on it.
@@ -1783,7 +1783,7 @@ fn owner_views_are_served_by_the_api() {
     let s = Server::start(d.path());
     std::fs::create_dir_all(d.path().join("ws/p")).ok();
     let f = d.path().join("bot.json");
-    std::fs::write(&f, r#"{"name":"cos","project":"p"}"#).unwrap();
+    std::fs::write(&f, r#"{"name":"cos","labels":["p"]}"#).unwrap();
     s.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
     let v = s.get("/api/views/status?bot=cos");
     assert_eq!(v["view"], "status");

@@ -32,7 +32,7 @@ fn rig(dir: &Path) -> Server {
     let f = dir.join("bot.json");
     std::fs::write(
         &f,
-        json!({"name":"b","project":"a","agent":"codex-1","notes":"KEEP"}).to_string(),
+        json!({"name":"b","labels":["a"],"agent":"codex-1","notes":"KEEP"}).to_string(),
     )
     .unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
@@ -149,7 +149,7 @@ fn bot_runtimes_are_checked_against_the_node_report() {
     let f = dir.join("bot.json");
     std::fs::write(
         &f,
-        json!({"name":"b","project":"a","agent":"codex-1"}).to_string(),
+        json!({"name":"b","labels":["a"],"agent":"codex-1"}).to_string(),
     )
     .unwrap();
     let o = srv.run(&["bot", "add", "--file", f.to_str().unwrap()]);
@@ -163,7 +163,7 @@ fn bot_runtimes_are_checked_against_the_node_report() {
     // An [agents.*] entry needs no report.
     std::fs::write(
         &f,
-        json!({"name":"c","project":"a","agent":"claude"}).to_string(),
+        json!({"name":"c","labels":["a"],"agent":"claude"}).to_string(),
     )
     .unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
@@ -171,7 +171,7 @@ fn bot_runtimes_are_checked_against_the_node_report() {
     dispatch_once(&srv, dir);
     std::fs::write(
         &f,
-        json!({"name":"b","project":"a","agent":"codex-1"}).to_string(),
+        json!({"name":"b","labels":["a"],"agent":"codex-1"}).to_string(),
     )
     .unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);

@@ -667,7 +667,6 @@
         "state",
         "owner",
         "label",
-        "project",
         "goal",
         "routine",
         "all",
@@ -702,10 +701,6 @@
           },
           "owner": {
             "description": "Query parameter `owner`",
-            "type": "string"
-          },
-          "project": {
-            "description": "Query parameter `project`",
             "type": "string"
           },
           "routine": {

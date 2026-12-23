@@ -504,7 +504,7 @@ fn services_and_pre_checks_get_no_node_token() {
     let routine = base.join("routine.json");
     std::fs::write(
         &routine,
-        json!({"name": "r", "project": "proj", "title": "t", "detail": "Outcome: x",
+        json!({"name": "r", "labels": ["proj"], "title": "t", "detail": "Outcome: x",
             "cron": "0 0 1 1 *", "pre_check": format!("{}; exit 0", dump("pre_check"))})
         .to_string(),
     )

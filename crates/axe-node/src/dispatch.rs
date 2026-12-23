@@ -562,13 +562,13 @@ pub fn format_event(e: &db::Event, body_max: Option<usize>) -> String {
 
 /// Built-in prompt for a task's first run, or a fresh session after a
 /// fallback (`[prompts] fresh`).
-pub fn fresh_prompt(id: i64, label: &str) -> String {
-    Prompts::render(&Prompts::default().fresh, id, label)
+pub fn fresh_prompt(id: i64) -> String {
+    Prompts::render(&Prompts::default().fresh, id)
 }
 
 /// Built-in prompt for resuming a task's stored session (`[prompts] resume`).
 pub fn resume_prompt(id: i64) -> String {
-    Prompts::render(&Prompts::default().resume, id, "")
+    Prompts::render(&Prompts::default().resume, id)
 }
 
 impl Dispatcher {
@@ -2083,16 +2083,14 @@ impl Dispatcher {
             (session_mode == SessionMode::Preset).then(|| uuid::Uuid::new_v4().to_string())
         });
         let prompts = &self.cfg.prompts;
-        // `{project}` in an older template: the task's first label.
-        let first_label = task.labels.first().cloned().unwrap_or_default();
         let mut prompt = match resume {
-            Some(_) => Prompts::render(&prompts.resume, task.id, &first_label),
-            None => Prompts::render(&prompts.fresh, task.id, &first_label),
+            Some(_) => Prompts::render(&prompts.resume, task.id),
+            None => Prompts::render(&prompts.fresh, task.id),
         };
         if interrupted {
             prompt = format!(
                 "{prompt} {}",
-                Prompts::render(&prompts.interrupted, task.id, &first_label)
+                Prompts::render(&prompts.interrupted, task.id)
             );
         }
         // Follows the log name: a refunded run number must not overwrite a prompt.
@@ -2107,8 +2105,6 @@ impl Dispatcher {
             ("prompt", prompt),
             ("cwd", cwd.display().to_string()),
             ("task_id", task.id.to_string()),
-            // Deprecated: the task's first label.
-            ("project", first_label.clone()),
         ]);
         let template = if resume.is_some() {
             agent.resume_cmd.as_ref().expect("resume template checked")
@@ -3136,7 +3132,6 @@ mod tests {
             ("prompt", "PROMPT".to_string()),
             ("cwd", "/run/cwd".to_string()),
             ("task_id", "7".to_string()),
-            ("project", "p".to_string()),
             ("system_prompt_file", "/b/system.md".to_string()),
             ("settings_file", "/b/settings.json".to_string()),
             ("system_prompt_toml", "\"SYS\"".to_string()),

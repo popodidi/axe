@@ -222,7 +222,7 @@ harness = "codex"
         let f = self.dir().join("bot.json");
         std::fs::write(
             &f,
-            json!({"name":"b","project":"a","agent":primary}).to_string(),
+            json!({"name":"b","labels":["a"],"agent":primary}).to_string(),
         )
         .unwrap();
         self.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
@@ -268,7 +268,7 @@ const TASK_CASES: &[TaskCase] = &[
         name: "a task's use list goes first, over the rule",
         rules: &[&["--default", "--use", "claude-code:opus"]],
         health: &[],
-        task: &["--project", "a", "--use", "codex:gpt-5:high"],
+        task: &["--label", "a", "--use", "codex:gpt-5:high"],
         want: Some((
             "codex-1",
             "task use (codex:gpt-5:high) > rule:1 (default)",
@@ -279,7 +279,7 @@ const TASK_CASES: &[TaskCase] = &[
         name: "a task's use list exhausted: the rule's entries are its fallbacks",
         rules: &[&["--default", "--use", "claude-code:opus"]],
         health: &[("codex-1", "limited"), ("codex-2", "limited")],
-        task: &["--project", "a", "--use", "codex:gpt-5:high"],
+        task: &["--label", "a", "--use", "codex:gpt-5:high"],
         want: Some((
             "claude-1",
             "task use (codex:gpt-5:high) > rule:1 (default)",
@@ -291,7 +291,7 @@ const TASK_CASES: &[TaskCase] = &[
         rules: &[&["--default", "--use", "claude-code:opus"]],
         health: &[],
         task: &[
-            "--project",
+            "--label",
             "a",
             "--agent",
             "claude",
@@ -308,14 +308,14 @@ const TASK_CASES: &[TaskCase] = &[
         name: "no rule: the default harness, least-used runtime by name",
         rules: &[],
         health: &[],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: Some(("claude-1", "no rule", &[])),
     },
     TaskCase {
         name: "default rule with model and effort",
         rules: &[&["--default", "--use", "claude-code:opus:high"]],
         health: &[],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: Some((
             "claude-1",
             "rule:1 (default)",
@@ -329,7 +329,7 @@ const TASK_CASES: &[TaskCase] = &[
             &["--match", "label=b", "--use", "codex:gpt-5:low"],
         ],
         health: &[],
-        task: &["--project", "b"],
+        task: &["--label", "b"],
         want: Some((
             "codex-1",
             "rule:2 (label=b)",
@@ -350,7 +350,7 @@ const TASK_CASES: &[TaskCase] = &[
             ],
         ],
         health: &[],
-        task: &["--project", "b", "--workload", "feature"],
+        task: &["--label", "b", "--workload", "feature"],
         want: Some((
             "claude-1",
             "rule:2 (workload=feature,label=b)",
@@ -367,21 +367,21 @@ const TASK_CASES: &[TaskCase] = &[
             "claude-code:opus",
         ]],
         health: &[("codex-1", "limited"), ("codex-2", "limited")],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: Some(("claude-1", "rule:1 (default)", &["--model", "opus"])),
     },
     TaskCase {
         name: "a never-logged-in or limited runtime is skipped for its sibling",
         rules: &[],
         health: &[("claude-1", "needs_login")],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: Some(("claude-2", "no rule", &[])),
     },
     TaskCase {
         name: "no healthy runtime for any entry: no run, the task waits",
         rules: &[&["--default", "--use", "codex"]],
         health: &[("codex-1", "limited"), ("codex-2", "limited")],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: None,
     },
     TaskCase {
@@ -390,7 +390,7 @@ const TASK_CASES: &[TaskCase] = &[
         name: "every listed runtime needs a login: another harness runs it",
         rules: &[],
         health: &[("claude-1", "needs_login"), ("claude-2", "needs_login")],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: Some((
             "codex-1",
             "no rule failover (claude-1 needs_login, claude-2 needs_login)",
@@ -401,7 +401,7 @@ const TASK_CASES: &[TaskCase] = &[
         name: "a failover harness runs on its own defaults, not the rule's model",
         rules: &[&["--default", "--use", "codex:gpt-5:low"]],
         health: &[("codex-1", "needs_login"), ("codex-2", "needs_login")],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: Some((
             "claude-1",
             "rule:1 (default) failover (codex-1 needs_login, codex-2 needs_login)",
@@ -412,14 +412,14 @@ const TASK_CASES: &[TaskCase] = &[
         name: "a listed runtime whose limit lapses: the task waits, no failover",
         rules: &[],
         health: &[("claude-1", "needs_login"), ("claude-2", "limited")],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: None,
     },
     TaskCase {
         name: "a task pin (an agent template) overrides the rule's harness list",
         rules: &[&["--default", "--use", "claude-code:opus:high"]],
         health: &[],
-        task: &["--project", "a", "--agent", "codex"],
+        task: &["--label", "a", "--agent", "codex"],
         want: Some(("codex-1", "task agent", &[])),
     },
     TaskCase {
@@ -434,7 +434,7 @@ const TASK_CASES: &[TaskCase] = &[
             "codex:gpt-5:low",
         ]],
         health: &[],
-        task: &["--project", "a", "--agent", "codex"],
+        task: &["--label", "a", "--agent", "codex"],
         want: Some((
             "codex-1",
             "task agent",
@@ -445,21 +445,21 @@ const TASK_CASES: &[TaskCase] = &[
         name: "a pin runs on a healthy runtime of its template",
         rules: &[],
         health: &[("codex-1", "limited")],
-        task: &["--project", "a", "--agent", "codex"],
+        task: &["--label", "a", "--agent", "codex"],
         want: Some(("codex-2", "task agent", &[])),
     },
     TaskCase {
         name: "a pin whose harness needs a login: no failover, the task waits",
         rules: &[],
         health: &[("codex-1", "needs_login"), ("codex-2", "needs_login")],
-        task: &["--project", "a", "--agent", "codex"],
+        task: &["--label", "a", "--agent", "codex"],
         want: None,
     },
     TaskCase {
         name: "a pin with every runtime of its harness down: no run",
         rules: &[],
         health: &[("codex-1", "limited"), ("codex-2", "limited")],
-        task: &["--project", "a", "--agent", "codex"],
+        task: &["--label", "a", "--agent", "codex"],
         want: None,
     },
     // Provider/model rules (plan G4): a rule's model names its provider and
@@ -472,7 +472,7 @@ const TASK_CASES: &[TaskCase] = &[
             "claude-code:deepseek/deepseek-flash:high",
         ]],
         health: &[],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: Some((
             "claude-ds",
             "rule:1 (default)",
@@ -487,7 +487,7 @@ const TASK_CASES: &[TaskCase] = &[
             "claude-code:openrouter/~anthropic/claude-sonnet-latest",
         ]],
         health: &[],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: Some((
             "claude-or",
             "rule:1 (default)",
@@ -504,7 +504,7 @@ const TASK_CASES: &[TaskCase] = &[
             "claude-code:opus",
         ]],
         health: &[("claude-ds", "deepseek=needs_login")],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: Some(("claude-1", "rule:1 (default)", &["--model", "opus"])),
     },
     TaskCase {
@@ -512,28 +512,28 @@ const TASK_CASES: &[TaskCase] = &[
                no failover to a runtime without that login",
         rules: &[&["--default", "--use", "claude-code:deepseek/deepseek-flash"]],
         health: &[("claude-ds", "deepseek=needs_login")],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: None,
     },
     TaskCase {
         name: "provider/model: its runtime limited: the task waits",
         rules: &[&["--default", "--use", "claude-code:deepseek/deepseek-flash"]],
         health: &[("claude-ds", "limited")],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: None,
     },
     TaskCase {
         name: "a bare Claude rule never runs on a provider key, even with the Anthropic ones down",
         rules: &[&["--default", "--use", "claude-code:opus"]],
         health: &[("claude-1", "limited"), ("claude-2", "limited")],
-        task: &["--project", "a"],
+        task: &["--label", "a"],
         want: None,
     },
     TaskCase {
         name: "a template pin stays on the harness's own logins, never a provider key",
         rules: &[],
         health: &[("claude-1", "limited"), ("claude-2", "limited")],
-        task: &["--project", "a", "--agent", "claude"],
+        task: &["--label", "a", "--agent", "claude"],
         want: None,
     },
 ];
@@ -693,7 +693,7 @@ fn bot_runs_pick_their_runtime_model_and_effort() {
         let f = rig.dir().join("bot.json");
         std::fs::write(
             &f,
-            json!({"name":"b","project":"a","agent":case.primary}).to_string(),
+            json!({"name":"b","labels":["a"],"agent":case.primary}).to_string(),
         )
         .unwrap();
         rig.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
@@ -975,7 +975,7 @@ harness = "opencode"
             common::OWNER,
             "--title",
             "t",
-            "--project",
+            "--label",
             "b",
         ])
         .trim()
@@ -1002,7 +1002,7 @@ harness = "opencode"
             common::OWNER,
             "--title",
             "t",
-            "--project",
+            "--label",
             "a",
         ])
         .trim()

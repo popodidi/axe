@@ -493,13 +493,13 @@ fn cli_drives_goals_through_the_api() {
     let srv = common::Server::start(dir.path());
     let bot_file = dir.path().join("bot.json");
     for b in ["a", "b"] {
-        std::fs::write(&bot_file, format!(r#"{{"name":"{b}","project":"p"}}"#)).unwrap();
+        std::fs::write(&bot_file, format!(r#"{{"name":"{b}","labels":["p"]}}"#)).unwrap();
         srv.ok(&["bot", "add", "--file", bot_file.to_str().unwrap()]);
     }
     let goal_file = dir.path().join("goal.json");
     std::fs::write(
         &goal_file,
-        r#"{"name":"g","project":"p","intent":"grow\n","budget_cost_week":20,"bots":["b"]}"#,
+        r#"{"name":"g","labels":["p"],"intent":"grow\n","budget_cost_week":20,"bots":["b"]}"#,
     )
     .unwrap();
     let as_bot = |args: &[&str]| {
@@ -533,7 +533,7 @@ fn cli_drives_goals_through_the_api() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "t",
@@ -546,7 +546,7 @@ fn cli_drives_goals_through_the_api() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "t",

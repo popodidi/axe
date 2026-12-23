@@ -22,7 +22,7 @@ fn task_done_closes_a_task_with_a_note() {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "p",
             "--title",
             "t",
@@ -87,10 +87,7 @@ fn usage_errors_list_what_the_command_takes_and_its_help() {
 
     // Nested nouns name the full path.
     let err = stderr(&srv, &["tg", "history", "--limit", "5"]);
-    assert!(
-        err.contains("`axe tg` takes these subcommands:"),
-        "{err}"
-    );
+    assert!(err.contains("`axe tg` takes these subcommands:"), "{err}");
     assert!(err.contains("\n  log "), "{err}");
 
     // A missing flag: the subcommand's arguments, required ones marked.

@@ -283,8 +283,7 @@ fn failing_service(c: &mut Connection, owner: &str, labels: &[&str]) {
 
 /// `--label x` hears a task carrying label `x` (in another project), a
 /// routine labelled `x` firing and a service labelled `x` failing, each for
-/// the events its wake list names; unlabelled ones stay silent, and the
-/// deprecated `project` field is the same label.
+/// the events its wake list names; unlabelled ones stay silent.
 #[test]
 fn a_label_subscription_hears_tasks_routines_and_services_carrying_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -361,9 +360,9 @@ fn a_label_subscription_hears_tasks_routines_and_services_carrying_it() {
     assert!(sources.contains(&("routine".into(), r.to_string(), "[\"other\",\"x\"]".into())));
     assert!(sources.contains(&("service".into(), "svc".into(), "[\"x\"]".into())));
 
-    // The deprecated `project` names the same label subscription, and
-    // unsubscribing by label removes it.
-    let again: Change = serde_json::from_value(serde_json::json!({"project": "x"})).unwrap();
+    // Naming the label again keeps the subscription, and unsubscribing by
+    // label removes it.
+    let again: Change = serde_json::from_value(serde_json::json!({"label": "x"})).unwrap();
     let s = sub::subscribe(&mut c, &who(), "b", &again, "same", epoch()).unwrap();
     assert_eq!(s.wake, ["escalated", "fired", "failed"], "kept");
     assert_eq!(sub::list(&c, "b").unwrap().len(), 1);

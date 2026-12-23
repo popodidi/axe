@@ -137,7 +137,7 @@ fn readiness_follows_state_and_the_start_panel_dismissal_persists() {
     let f = dir.path().join("bot.json");
     std::fs::write(
         &f,
-        json!({"name": "cos", "project": "p", "agent": "claude"}).to_string(),
+        json!({"name": "cos", "labels": ["p"], "agent": "claude"}).to_string(),
     )
     .unwrap();
     srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);

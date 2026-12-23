@@ -123,13 +123,6 @@ pub struct Profile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills: Option<Vec<String>>,
 }
-/// A template from a JSON file or request: a `project` key (templates
-/// written before v35) joins the labels, first, as the v35 migration merged
-/// stored ones.
-pub fn parse_template(mut v: Value) -> Result<Template> {
-    db::fold_project(&mut v);
-    Ok(serde_json::from_value(v)?)
-}
 fn utc() -> String {
     "UTC".into()
 }

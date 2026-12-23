@@ -141,7 +141,7 @@ impl Laptop {
             "add",
             "--owner",
             common::OWNER,
-            "--project",
+            "--label",
             "proj",
             "--title",
             "t",

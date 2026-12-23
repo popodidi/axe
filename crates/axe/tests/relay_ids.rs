@@ -76,7 +76,7 @@ fn tunnel(srv: &Server) -> (String, String) {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "t",

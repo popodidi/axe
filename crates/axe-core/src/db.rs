@@ -259,28 +259,6 @@ pub(crate) fn has_column(tx: &Transaction, table: &str, col: &str) -> Result<boo
     )?)
 }
 
-/// A request body or file written for a server before v35: its `project`
-/// key joins its `labels` (first, unless already there) and is removed, as
-/// the v35 migration merged stored projects. Anything else is unchanged.
-pub fn fold_project(v: &mut serde_json::Value) {
-    let Some(obj) = v.as_object_mut() else {
-        return;
-    };
-    let Some(p) = obj.remove("project") else {
-        return;
-    };
-    let p = p.as_str().unwrap_or_default().trim().to_string();
-    let mut labels: Vec<serde_json::Value> = obj
-        .get("labels")
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    if !p.is_empty() && !labels.iter().any(|l| *l == p.as_str()) {
-        labels.insert(0, serde_json::Value::from(p));
-    }
-    obj.insert("labels".into(), serde_json::Value::from(labels));
-}
-
 /// `labels` (a JSON array text, or NULL) with `first` in front unless it
 /// is already there or empty; every other label once, in order.
 fn merge_label(first: &str, labels: Option<&str>) -> String {

@@ -437,7 +437,7 @@ fn load_portal_and_tunnels_to_the_connection_cap() {
                 "add",
                 "--owner",
                 common::OWNER,
-                "--project",
+                "--label",
                 "p",
                 "--title",
                 "owns a tunnel",
@@ -607,7 +607,7 @@ fn load_portal_and_tunnels_to_the_connection_cap() {
             PORTAL,
             "/api/tasks",
             &format!("{}Content-Type: application/json\r\n", bearer()),
-            &format!("{{\"project\":\"p\",\"title\":\"load {i}\",\"detail\":\"\",\"state\":\"blocked\"}}"),
+            &format!("{{\"labels\":[\"p\"],\"title\":\"load {i}\",\"detail\":\"\",\"state\":\"blocked\"}}"),
         );
         assert!((200..300).contains(&s), "task add: {s}");
         let want = before + streams.len() as u64;
@@ -1278,7 +1278,7 @@ fn load_tunnel_burst() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "p",
         "--title",
         "owns a tunnel",

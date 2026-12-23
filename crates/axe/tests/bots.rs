@@ -124,7 +124,7 @@ impl Rig {
     }
 
     fn create(&self, extra: Value) {
-        let mut b = json!({"name":"b","project":"a","agent":"fake",
+        let mut b = json!({"name":"b","labels":["a"],"agent":"fake",
             "identity":"IDENTITY-TEXT","conduct":"CONDUCT-TEXT","notes":"NOTES-TEXT"});
         for (k, v) in extra.as_object().unwrap() {
             b[k] = v.clone();
@@ -783,7 +783,7 @@ fn the_protocol_and_the_shipped_bundle_build_the_golden_system_prompt() {
         store.attach(&path, &scope, true, "t").unwrap();
     }
     let b: bot::Bot = serde_json::from_value(json!({
-        "id":1,"name":"golden","project":"proj","labels":["proj","ops"],"agent":"claude",
+        "id":1,"name":"golden","labels":["proj","ops"],"agent":"claude",
         "identity":"You are the golden bot.\n","conduct":"## Owner preferences\n- Be brief.\n",
         "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
@@ -809,7 +809,7 @@ fn the_protocol_and_the_shipped_bundle_build_the_golden_system_prompt() {
 #[test]
 fn a_bot_with_no_bundles_gets_the_whole_protocol() {
     let b: bot::Bot = serde_json::from_value(json!({
-        "id":1,"name":"bare","project":"proj","agent":"claude",
+        "id":1,"name":"bare","agent":"claude",
         "identity":"I.\n","conduct":"C.\n",
         "notes":"","heartbeat_seconds":0,"nudge_after_seconds":600,"state":"active",
         "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
@@ -1452,7 +1452,7 @@ fn a_heartbeat_value_is_refused_clearly_and_null_is_accepted() {
     let spec = rig.out.join("hb.json");
     std::fs::write(
         &spec,
-        json!({"name":"hb","project":"a","agent":"fake","identity":"I","conduct":"C",
+        json!({"name":"hb","labels":["a"],"agent":"fake","identity":"I","conduct":"C",
             "heartbeat":"4h"})
         .to_string(),
     )
@@ -1514,7 +1514,7 @@ fn bot_args_validation() {
     let f = rig.out.join("plain.json");
     std::fs::write(
         &f,
-        json!({"name":"p","project":"a","agent":"plain"}).to_string(),
+        json!({"name":"p","labels":["a"],"agent":"plain"}).to_string(),
     )
     .unwrap();
     let out = rig.srv.run(&["bot", "add", "--file", f.to_str().unwrap()]);
@@ -2531,7 +2531,7 @@ fn subscription_cli_round_trip_and_end_to_end_listing() {
         "bot",
         "subscribe",
         "b",
-        "--all-projects",
+        "--all",
         "--wake",
         "blocked",
         "--ride",
@@ -2560,14 +2560,8 @@ fn subscription_cli_round_trip_and_end_to_end_listing() {
     assert!(err.contains("unknown wake event"), "{err}");
     let err = stderr(&["bot", "subscribe", "b", "--batch", "10s", "--why", "x"]);
     assert!(err.contains("batch must be"), "{err}");
-    rig.srv.ok(&[
-        "bot",
-        "unsubscribe",
-        "b",
-        "--all-projects",
-        "--why",
-        "narrow",
-    ]);
+    rig.srv
+        .ok(&["bot", "unsubscribe", "b", "--all", "--why", "narrow"]);
     assert_eq!(
         rig.srv.ok(&["bot", "subscriptions", "b"]).lines().count(),
         1
@@ -2596,7 +2590,7 @@ fn follow_cli_owned_wake_watch_and_unwatch() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "z",
         "--title",
         "theirs",
@@ -3184,7 +3178,7 @@ fn bot_and_task_without_repos_run_in_run_folders_with_no_project_checkout() {
         "add",
         "--owner",
         common::OWNER,
-        "--project",
+        "--label",
         "a",
         "--title",
         "t",
@@ -3364,7 +3358,6 @@ fn bot_runs_fetch_nothing_and_repo_sync_fast_forwards_unless_dirty_or_ahead() {
 #[test]
 fn edit_relabels_a_bot_and_keeps_its_subscriptions() {
     let rig = Rig::new(1);
-    // A bot file's legacy `project` becomes its first label.
     rig.create(json!({}));
     assert_eq!(rig.bot()["labels"], json!(["a"]));
     assert!(rig.bot().get("project").is_none());
@@ -3436,7 +3429,7 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
             "add",
             "--owner",
             owner.unwrap_or(common::OWNER),
-            "--project",
+            "--label",
             "a",
             "--title",
             title,
@@ -3469,7 +3462,7 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
     let goal = rig.out.join("goal.json");
     std::fs::write(
         &goal,
-        r#"{"name":"g","project":"a","intent":"i","bots":["b"]}"#,
+        r#"{"name":"g","labels":["a"],"intent":"i","bots":["b"]}"#,
     )
     .unwrap();
     srv.ok(&[
@@ -3497,7 +3490,7 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
     let err = fail(&["bot", "rename", "b", "b2", "--why", "w"], Some("bot:b"));
     assert!(err.contains("--owner-ref"), "{err}");
     let other = rig.out.join("other.json");
-    std::fs::write(&other, r#"{"name":"c","project":"a","agent":"fake"}"#).unwrap();
+    std::fs::write(&other, r#"{"name":"c","labels":["a"],"agent":"fake"}"#).unwrap();
     srv.ok(&["bot", "add", "--file", other.to_str().unwrap()]);
     let err = fail(&["bot", "rename", "b", "c", "--why", "w"], None);
     assert!(err.contains("bot c already exists"), "{err}");
@@ -3581,7 +3574,7 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
 
     // The old name stays reserved.
     let again = rig.out.join("again.json");
-    std::fs::write(&again, r#"{"name":"b","project":"a","agent":"fake"}"#).unwrap();
+    std::fs::write(&again, r#"{"name":"b","labels":["a"],"agent":"fake"}"#).unwrap();
     let err = fail(&["bot", "add", "--file", again.to_str().unwrap()], None);
     assert!(err.contains("was once called b"), "{err}");
     let err = fail(&["bot", "rename", "c", "b", "--why", "w"], None);
