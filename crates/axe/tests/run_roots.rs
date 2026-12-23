@@ -115,7 +115,7 @@ cmd = ["sh", "-c", {task}, "{{prompt}}"]
         let bot = json!({"name":"b","labels":["a"],"agent":"fake","identity":"I","conduct":"C"});
         std::fs::write(&f, bot.to_string()).unwrap();
         srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
-        srv.ok(&["bot", "set", "b", "--repo", "app"]);
+        srv.ok(&["bot", "set", "b", "--repo", "app", "--why", "test"]);
         Rig {
             new: base.join("home/.axe/runs/edge/p"),
             _dir: dir,
