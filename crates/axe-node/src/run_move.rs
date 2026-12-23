@@ -788,8 +788,8 @@ mod tests {
                 r.place(&r.roots(), &|s| s != stop);
                 // Whatever cleans up meanwhile drops no worktree.
                 g(&r.clone, &["worktree", "prune", "--expire=now"]);
-                let one = [&r.old, &r.new].iter().filter(|p| p.join("bot-b").exists());
-                assert_eq!(one.count(), 1, "{stop:?}");
+                let at = [&r.old, &r.new].map(|p| p.join("bot-b").exists());
+                assert_ne!(at[0], at[1], "{stop:?}");
                 if at_start {
                     assert_eq!(finish_all(&r.roots()), [""; 0], "{stop:?}");
                     let at = if r.new.join("bot-b").exists() {

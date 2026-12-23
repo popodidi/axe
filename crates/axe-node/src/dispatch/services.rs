@@ -1145,6 +1145,23 @@ mod tests {
     }
 
     #[test]
+    fn a_live_service_uses_its_bot_folder_and_the_one_its_cwd_is_in() {
+        let mut r = Rig::new(cfg());
+        let of = |r: &Rig, home: &str| r.dir.path().join(format!("runs/bot-{home}"));
+        std::fs::create_dir_all(of(&r, "other").join("app")).unwrap();
+        let mut s = svc("s", "sleep 30", "always");
+        s.spec.cwd = Some(of(&r, "other").join("app").display().to_string());
+        assert_eq!(r.sup.using("b", &of(&r, "b")), None);
+        r.sup.apply(std::slice::from_ref(&s), r.at(0.0));
+        r.until(0.0, |s| s.state == "running");
+        assert_eq!(r.sup.using("b", &of(&r, "b")), Some("s"));
+        assert_eq!(r.sup.using("other", &of(&r, "other")), Some("s"));
+        assert_eq!(r.sup.using("third", &of(&r, "third")), None);
+        r.sup.stop_all();
+        assert_eq!(r.sup.using("b", &of(&r, "b")), None);
+    }
+
+    #[test]
     fn starts_with_the_bot_env_in_the_bot_run_folder_and_logs_output() {
         let mut r = Rig::new(cfg());
         let s = svc(
@@ -1184,11 +1201,11 @@ mod tests {
         );
         assert!(!r.log().contains("started"));
         assert!(!r.dir.path().join("runs").join("service-s").exists());
-        assert!(default_dir(Path::new("/r"), &s).is_err());
+        assert!(default_dir(&PathBuf::from("/r").into(), &s).is_err());
         s.bot = "b".into();
         s.home = "b".into();
         assert_eq!(
-            default_dir(Path::new("/r"), &s).unwrap(),
+            default_dir(&PathBuf::from("/r").into(), &s).unwrap(),
             Path::new("/r/bot-b")
         );
         r.sup.kill_all();
