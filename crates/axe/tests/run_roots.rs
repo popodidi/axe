@@ -18,6 +18,7 @@ n="$AXE_BOT_RUN"
 env > "$OUT/env-$n"
 if [ "$1" = fresh ]; then pwd > "$OUT/session"; fi
 printf '%s %s' "$1" "$PWD" > "$OUT/run-$n"
+if [ "$AXE_BOT_CONTEXT" = background ]; then while [ -e "$OUT/hold" ]; do sleep 0.05; done; fi
 [ "$(cat "$OUT/session")" = "$PWD" ]
 "#;
 
@@ -111,10 +112,10 @@ cmd = ["sh", "-c", {task}, "{{prompt}}"]
         .unwrap();
         let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
         let f = out.join("bot.json");
-        let bot = json!({"name":"b","labels":["a"],"agent":"fake","identity":"I","conduct":"C",
-            "repos":["app"]});
+        let bot = json!({"name":"b","labels":["a"],"agent":"fake","identity":"I","conduct":"C"});
         std::fs::write(&f, bot.to_string()).unwrap();
         srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
+        srv.ok(&["bot", "set", "b", "--repo", "app"]);
         Rig {
             new: base.join("home/.axe/runs/edge/p"),
             _dir: dir,
@@ -234,17 +235,43 @@ fn a_bot_folder_follows_the_run_root_between_runs_and_back() {
     wait_for("the service", || !r.read("service").is_empty());
     let service = |at: &Path| format!("{0} unset {0}/.secrets\n", at.display());
     assert_eq!(r.read("service"), service(&old));
-    let (n, run) = r.wake();
+    std::fs::write(r.out.join("hold"), "").unwrap();
+    let live = r.runs().len() + 1;
+    r.srv.ok(&["bot", "wake", "b", "--now", "--note", "go"]);
+    wait_for("the held run", || {
+        !r.read(&format!("run-{live}")).is_empty()
+    });
+    let run = r.read(&format!("run-{live}"));
     assert_eq!(run, format!("resume {}", old.display()));
-    assert!(!r.read(&format!("env-{n}")).contains("AXE_RUN_ROOT"));
+    assert!(!r.read(&format!("env-{live}")).contains("AXE_RUN_ROOT"));
     let event = r.started().pop().unwrap();
     let note = event["folder_note"].as_str().unwrap();
     assert!(note.contains("service s uses it"), "{note}");
+
+    // The service is gone, but that run is live: a run of another context
+    // does not move the folder under it.
+    r.service("stop", "stopped");
+    r.srv.ok(&[
+        "bot",
+        "wake",
+        "b",
+        "--now",
+        "--note",
+        "go",
+        "--context",
+        "telegram:42",
+    ]);
+    let (n, run) = r.ran(live);
+    assert_eq!(run, format!("fresh {}", old.display()));
+    assert_eq!(r.runs()[live - 1]["ended_at"], Value::Null);
     assert!(!new.exists());
+    std::fs::remove_file(r.out.join("hold")).unwrap();
+    wait_for("the held run's end", || {
+        r.runs()[live - 1]["exit_code"] == 0
+    });
 
     // Nobody in it: it moves. The session does not resume there, so the
     // bot starts a fresh one after two failed runs.
-    r.service("stop", "stopped");
     let (after, run) = r.wake();
     assert_eq!(run, format!("fresh {}", new.display()));
     assert_eq!(after, n + 3);
