@@ -164,6 +164,7 @@ describe("IPC boundary", () => {
       { name: "x".repeat(41), agent: "claude-1" },
       { name: "cos", agent: "../nodes" },
       { name: "cos" },
+      { name: "cos", agent: "claude-1", node: "../vm" },
       { name: "cos", agent: "claude-1", identity: 7 },
       { name: "cos", agent: "claude-1", identity: "r".repeat(2001) },
     ];
@@ -171,8 +172,8 @@ describe("IPC boundary", () => {
     expect(bridge.createBot).not.toHaveBeenCalled();
     await call(CH.createBot, APP, { name: "cos", agent: "claude-1", node: "vm", extra: 1 });
     await call(CH.createBot, APP, { name: "ops-2", agent: "codex-1", identity: "Chief of staff" });
-    // No node crosses: the server places the bot.
-    expect(bridge.createBot).toHaveBeenNthCalledWith(1, { name: "cos", agent: "claude-1", identity: "" });
+    // The node it lives on crosses when named; nothing else does.
+    expect(bridge.createBot).toHaveBeenNthCalledWith(1, { name: "cos", agent: "claude-1", identity: "", node: "vm" });
     expect(bridge.createBot).toHaveBeenNthCalledWith(2, { name: "ops-2", agent: "codex-1", identity: "Chief of staff" });
   });
 

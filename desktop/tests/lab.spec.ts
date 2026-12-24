@@ -284,7 +284,7 @@ for (const scheme of ["dark", "light"] as const) {
     await expect(composer).toBeFocused();
     await expect(page.getByRole("button", { name: /^Switch chat/ })).toContainText("cos");
     const created = await page.evaluate(() => (window as unknown as { lab: { api: { created: unknown[] } } }).lab.api.created);
-    expect(created).toEqual([{ name: "cos", agent: "codex-1", identity: "Chief of staff" }]);
+    expect(created).toEqual([{ name: "cos", agent: "codex-1", identity: "Chief of staff", node: "mac" }]);
     await page.screenshot({ path: info.outputPath(`${scheme}-10-chat.png`) });
   });
 }
