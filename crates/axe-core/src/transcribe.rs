@@ -17,6 +17,8 @@
 //! server (`nodes.stt_model`). Engines and weights are pinned by URL, size
 //! and sha256 ([`ENGINES`], [`ModelSpec::weights`]) and downloaded only when
 //! picked ([`install_model`]) into `~/.cache/axe/stt`.
+use crate::telemetry::child::{Child, Start as _};
+use crate::telemetry::names::Program;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -1177,7 +1179,7 @@ fn run_engine(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_as(Program::Speech)
         .with_context(|| format!("start {}", bin.display()))?;
     // Drain both pipes so a chatty engine cannot block on a full pipe.
     let mut stdout = child.stdout.take().expect("piped");
@@ -1194,17 +1196,17 @@ fn run_engine(
     });
     let deadline = Instant::now() + timeout;
     let (code, peak) = loop {
-        if let Some(done) = reap(&child, false)? {
+        if let Some(done) = reap(&mut child, false)? {
             break done;
         }
         if cancel.is_some_and(|c| c.load(Ordering::SeqCst)) {
             let _ = child.kill();
-            let _ = reap(&child, true);
+            let _ = reap(&mut child, true);
             bail!(CANCELLED);
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            let _ = reap(&child, true);
+            let _ = reap(&mut child, true);
             bail!("the speech engine took longer than {}s", timeout.as_secs());
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -1230,7 +1232,7 @@ fn run_engine(
 /// Waits for (or, unless `block`, polls) `child` with `wait4`, which also
 /// reports the child's own peak memory: (exit code, peak MB). `None` while
 /// it runs.
-fn reap(child: &std::process::Child, block: bool) -> Result<Option<(Option<i32>, Option<u64>)>> {
+fn reap(child: &mut Child, block: bool) -> Result<Option<(Option<i32>, Option<u64>)>> {
     let pid = child.id() as libc::pid_t;
     let mut status = 0;
     // SAFETY: rusage is plain data, written by the call.
@@ -1247,6 +1249,9 @@ fn reap(child: &std::process::Child, block: bool) -> Result<Option<(Option<i32>,
             std::io::Error::last_os_error()
         );
     }
+    child.reaped(Some(std::os::unix::process::ExitStatusExt::from_raw(
+        status,
+    )));
     let code = libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status));
     // ru_maxrss is KiB on Linux, bytes on macOS.
     let maxrss = usage.ru_maxrss as u64;

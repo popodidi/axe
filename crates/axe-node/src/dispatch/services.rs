@@ -34,12 +34,14 @@
 //! to wall time for schedules); the node syncs it with the
 //! server ([`Supervisor::apply`], [`Supervisor::statuses`]) and sends the
 //! notices it returns.
+use axe_core::telemetry::child::{Child, Start as _};
+use axe_core::telemetry::names::Program;
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -1047,8 +1049,12 @@ fn spawn(
             Ok(())
         });
     }
+    let program = match svc.spec.schedule {
+        Some(_) => Program::ScheduledService,
+        None => Program::Service,
+    };
     let child = cmd
-        .spawn()
+        .spawn_as(program)
         .with_context(|| format!("spawn service {}", svc.key()))?;
     Ok((child, log))
 }

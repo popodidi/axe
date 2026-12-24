@@ -12,6 +12,8 @@
 //! `reaction`) store the `update_id` instead, so each one is unique and a
 //! redelivered update dedupes; they point at their target through `edit_of` or
 //! `reply_to` (local ids).
+use axe_core::telemetry::job;
+use axe_core::telemetry::names::Job;
 use axe_core::test_timer::timer;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -1805,10 +1807,12 @@ impl Gateway {
     /// subscriber names. Read on another surface first, it never goes.
     fn notify_loop(&self, store: &dyn Axe) {
         while !store.stopping() {
-            self.log_stalled();
-            if let Err(e) = self.notify_tick(store) {
-                axe_core::warn!("telegram: notifications: {e:#}");
-            }
+            job(Job::TelegramNotify, || {
+                self.log_stalled();
+                if let Err(e) = self.notify_tick(store) {
+                    axe_core::warn!("telegram: notifications: {e:#}");
+                }
+            });
             let until = Instant::now() + timer(NOTIFY_TICK);
             while !store.stopping() && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(200));
@@ -1875,9 +1879,11 @@ impl Gateway {
         while !store.stopping() {
             for name in self.names() {
                 let mut t = tried.get(&name).copied();
-                if let Err(e) = self.retro_tick(store, &name, &mut t) {
-                    axe_core::warn!("telegram: bot {name}: retro: {e:#}");
-                }
+                job(Job::TelegramRetro, || {
+                    if let Err(e) = self.retro_tick(store, &name, &mut t) {
+                        axe_core::warn!("telegram: bot {name}: retro: {e:#}");
+                    }
+                });
                 if let Some(t) = t {
                     tried.insert(name, t);
                 }
@@ -1987,7 +1993,11 @@ impl Gateway {
             if let Some(o) = offset {
                 params["offset"] = json!(o);
             }
-            let updates = match b.api.call("getUpdates", &params) {
+            let updates = match job(Job::TelegramPoll, || {
+                b.api
+                    .call("getUpdates", &params)
+                    .inspect_err(|_| axe_core::telemetry::failed())
+            }) {
                 Ok(u) => {
                     conflicts = 0;
                     *b.polled.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
@@ -4315,23 +4325,25 @@ fn typing_loop(b: &TgBot, store: &dyn Axe, service: &dyn axe_service::Host) {
     let mut last: HashMap<(i64, Option<i64>), Instant> = HashMap::new();
     let mut lines: HashMap<(i64, Option<i64>), Line> = HashMap::new();
     while !store.stopping() && !b.stopped() {
-        // The bot may not exist yet.
-        let chats = store.live_chats(&b.name()).unwrap_or_default();
-        last.retain(|k, _| chats.contains(k));
-        for (chat, thread) in chats {
-            if !b.chats().contains(&chat) {
-                continue;
+        let spinning = job(Job::TelegramTyping, || {
+            // The bot may not exist yet.
+            let chats = store.live_chats(&b.name()).unwrap_or_default();
+            last.retain(|k, _| chats.contains(k));
+            for (chat, thread) in chats {
+                if !b.chats().contains(&chat) {
+                    continue;
+                }
+                let due = last
+                    .get(&(chat, thread))
+                    .is_none_or(|t| t.elapsed() >= timer(TYPING_REFRESH));
+                if due {
+                    b.typing(chat, thread);
+                    last.insert((chat, thread), Instant::now());
+                }
             }
-            let due = last
-                .get(&(chat, thread))
-                .is_none_or(|t| t.elapsed() >= timer(TYPING_REFRESH));
-            if due {
-                b.typing(chat, thread);
-                last.insert((chat, thread), Instant::now());
-            }
-        }
-        let live = last.keys().copied().collect::<Vec<_>>();
-        let spinning = thinking_pass(b, store, service, &live, &mut lines);
+            let live = last.keys().copied().collect::<Vec<_>>();
+            thinking_pass(b, store, service, &live, &mut lines)
+        });
         let tick = if spinning { 100 } else { 500 };
         std::thread::sleep(Duration::from_millis(tick));
     }
@@ -4638,7 +4650,9 @@ fn board_loop(b: &TgBot, store: &dyn Axe, service: &dyn axe_service::Host) {
             true => Ok(()),
             false => {
                 store.board_passed(&b.name());
-                board_pass(b, store, service)
+                job(Job::TelegramBoard, || {
+                    board_pass(b, store, service).inspect_err(|_| axe_core::telemetry::failed())
+                })
             }
         };
         let took = started.elapsed();

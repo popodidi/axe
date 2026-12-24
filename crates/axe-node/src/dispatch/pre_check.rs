@@ -6,10 +6,11 @@
 //! the command's output (its tail) is a task note. A pre-check holds its claim
 //! and a task slot while it runs; a stop or a drain kills it and returns the
 //! task to pending, where the next claim runs it again.
+use axe_core::telemetry::child::{Child, Start as _};
+use axe_core::telemetry::names::Program;
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
-use std::process::Child;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -107,7 +108,9 @@ impl Dispatcher {
         // No API access as the node: the node's `AXE_TOKEN*` never reaches
         // a pre-check (store doc harvis/docs/decisions/axe-principal-isolation.md §3.5).
         super::strip_node_token(&mut command);
-        let child = command.spawn().context("spawn sh for the pre-check")?;
+        let child = command
+            .spawn_as(Program::PreCheck)
+            .context("spawn sh for the pre-check")?;
         self.pre_checks.push(PreCheck {
             task_id: task.id,
             owner: task.owner_key(),

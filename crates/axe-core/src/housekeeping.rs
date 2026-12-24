@@ -41,6 +41,8 @@
 //! applies `[housekeeping.logs]` unless both its limits are off. Each decision
 //! is one JSON line on stdout.
 
+use crate::telemetry::child::Start as _;
+use crate::telemetry::names::{Job, Program};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -589,7 +591,7 @@ fn git_output(dir: &Path, args: &[&str]) -> Result<String, String> {
         .arg("-C")
         .arg(dir)
         .args(args)
-        .output()
+        .output_as(Program::Git)
         .map_err(|e| format!("run git: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -785,7 +787,7 @@ fn fetch_bounded(dir: &Path, branch: &str) -> bool {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .spawn();
+        .spawn_as(Program::Git);
     let Ok(mut child) = child else {
         return false;
     };
@@ -1107,7 +1109,7 @@ fn git_in(common: &Path, args: &[&str], path: Option<&Path>) -> Result<()> {
     if let Some(path) = path {
         command.arg(path);
     }
-    let out = command.output().context("run git")?;
+    let out = command.output_as(Program::Git).context("run git")?;
     ensure!(
         out.status.success(),
         "git {} in {} failed: {}",
@@ -1240,7 +1242,7 @@ fn trim_cache(argv: &[String]) -> Result<()> {
     let (bin, args) = argv.split_first().context("empty cache_trim command")?;
     let out = Command::new(bin)
         .args(args)
-        .output()
+        .output_as(Program::Tool)
         .with_context(|| format!("run {bin}"))?;
     ensure!(
         out.status.success(),
@@ -2179,7 +2181,7 @@ fn in_work_tree(dir: &Path) -> Result<bool, String> {
         .arg("-C")
         .arg(dir)
         .args(["rev-parse", "--is-inside-work-tree"])
-        .output()
+        .output_as(Program::Git)
         .map_err(|e| format!("run git: {e}"))?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).trim() == "true");
@@ -2201,7 +2203,7 @@ fn git_ignored_untracked(dir: &Path) -> Result<(), String> {
         .arg(parent)
         .args(["check-ignore", "-q", "--"])
         .arg(name)
-        .output()
+        .output_as(Program::Git)
         .map_err(|e| format!("run git: {e}"))?;
     match out.status.code() {
         Some(0) => {}
@@ -2305,7 +2307,9 @@ pub fn start(
         .spawn(move || {
             while !stop.load(Ordering::SeqCst) {
                 let view = admission::view(&admission);
-                log_tick(&keeper.tick(Some(&view), &stop));
+                crate::telemetry::job(Job::NodeHousekeeping, || {
+                    log_tick(&keeper.tick(Some(&view), &stop))
+                });
                 let end = Instant::now() + TICK;
                 while !stop.load(Ordering::SeqCst) && Instant::now() < end {
                     std::thread::sleep(Duration::from_millis(200));

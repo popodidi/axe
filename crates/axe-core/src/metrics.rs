@@ -204,35 +204,40 @@ pub fn spawn_named(name: &str, f: impl FnOnce() + Send + 'static) {
         .expect("spawn thread");
 }
 
+/// Every node operation `remote::operation` answers.
+pub const NODE_OPS: [&str; 22] = [
+    "bot_claim",
+    "bot_started",
+    "bot_transcript",
+    "bot_activity",
+    "bot_finish",
+    "events",
+    "task",
+    "session",
+    "claim",
+    "rule_import",
+    "runtime_layers",
+    "routine_profile",
+    "note",
+    "release",
+    "pre_check_done",
+    "block",
+    "prepare",
+    "started",
+    "activity",
+    "drain_abort",
+    "finish",
+    "run_token",
+];
+
 /// The `op` label of a node operation (`POST /api/dispatcher/operation`,
 /// `remote::operation`): the op name when it is one of these, else `other`.
 pub fn op_label(op: &str) -> &'static str {
-    // Every op `remote::operation` answers.
-    const OPS: [&str; 22] = [
-        "bot_claim",
-        "bot_started",
-        "bot_transcript",
-        "bot_activity",
-        "bot_finish",
-        "events",
-        "task",
-        "session",
-        "claim",
-        "rule_import",
-        "runtime_layers",
-        "routine_profile",
-        "note",
-        "release",
-        "pre_check_done",
-        "block",
-        "prepare",
-        "started",
-        "activity",
-        "drain_abort",
-        "finish",
-        "run_token",
-    ];
-    OPS.iter().find(|o| **o == op).copied().unwrap_or("other")
+    NODE_OPS
+        .iter()
+        .find(|o| **o == op)
+        .copied()
+        .unwrap_or("other")
 }
 
 /// Owner values every unlisted owner falls back to (`other`), a task with
@@ -600,7 +605,9 @@ impl Metrics {
             "OPTIONS" => "OPTIONS",
             _ => "OTHER",
         };
-        let seconds = start.elapsed().as_secs_f64();
+        let took = start.elapsed();
+        crate::telemetry::http(method, route, status, took, cpu);
+        let seconds = took.as_secs_f64();
         let mut http = self.http.lock().unwrap_or_else(|e| e.into_inner());
         http.entry((method, route, status))
             .or_default()
@@ -623,7 +630,13 @@ impl Metrics {
     /// A database connection of `kind` (`write`: the writer, `read`: a
     /// read-only one) was taken after waiting `waited`.
     pub fn db_lock_on(&self, kind: &'static str, waited: std::time::Duration) {
+        use crate::telemetry::names::DbConn;
         use std::sync::atomic::Ordering::Relaxed;
+        let conn = match kind {
+            "read" => DbConn::Read,
+            _ => DbConn::Write,
+        };
+        crate::telemetry::db_wait(conn, waited);
         self.db_waits
             .lock()
             .unwrap_or_else(|e| e.into_inner())

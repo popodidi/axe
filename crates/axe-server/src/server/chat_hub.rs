@@ -52,6 +52,7 @@
 //! A session pings every [`PING`] and closes after [`IDLE`] without a frame
 //! from the client; it runs as a task with no thread and a small read
 //! buffer.
+use axe_core::telemetry::names::StreamKind;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -496,6 +497,7 @@ pub(super) async fn serve(
     let on = hyper::upgrade::on(&mut req);
     tokio::spawn(async move {
         let Ok(up) = on.await else { return };
+        let _open = axe_core::telemetry::stream(StreamKind::Chat);
         let config = socket_config(rc.is_some());
         let ws =
             WebSocketStream::from_raw_socket(TokioIo::new(up), Role::Server, Some(config)).await;

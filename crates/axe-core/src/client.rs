@@ -115,9 +115,12 @@ impl Client {
 
     /// Runs `attempt` until it succeeds, fails non-retryably, or the retry
     /// budget runs out. Writes get a request id, the same on every attempt.
+    /// Each attempt is in the activity log (`telemetry.rs`) by the template
+    /// of `path` and, for a node operation, its name `op`.
     fn attempts<T>(
         &self,
         write: bool,
+        (method, path, op): (&str, &str, Option<&str>),
         mut attempt: impl FnMut(Option<&str>) -> Result<T>,
     ) -> Result<T> {
         let id = (write && !self.retry.is_zero()).then(|| uuid::Uuid::new_v4().to_string());
@@ -125,7 +128,10 @@ impl Client {
         let mut delay = Duration::from_millis(500);
         let mut warned = false;
         loop {
-            match attempt(id.as_deref()) {
+            let started = Instant::now();
+            let r = attempt(id.as_deref());
+            record(method, path, op, started, r.as_ref().err());
+            match r {
                 Err(e) if retryable(&e) && Instant::now() + delay <= deadline => {
                     if !warned {
                         crate::warn!(
@@ -210,7 +216,7 @@ impl Client {
         timeout: Option<Duration>,
     ) -> Result<T> {
         let start = Instant::now();
-        let r = self.attempts(false, |_| {
+        let r = self.attempts(false, ("GET", path, None), |_| {
             let mut req = self.agent.get(&format!("{}{path}", self.base));
             if let Some(n) = &self.node {
                 req = req.query("node", n);
@@ -245,7 +251,11 @@ impl Client {
         body["actor"] = Value::from(self.actor.as_str());
         body["session"] = self.session.as_deref().map_or(Value::Null, Value::from);
         let start = Instant::now();
-        let r = self.attempts(true, |id| {
+        let op = match path {
+            "/api/dispatcher/operation" => body["op"].as_str(),
+            _ => None,
+        };
+        let r = self.attempts(true, (method, path, op), |id| {
             let mut req = self.agent.request(method, &format!("{}{path}", self.base));
             if let Some(n) = &self.node {
                 req = req.query("node", n);
@@ -291,7 +301,7 @@ impl Client {
             }
         }
         let start = Instant::now();
-        let r = self.attempts(true, |id| {
+        let r = self.attempts(true, (method, path, None), |id| {
             let mut req = self.agent.request(method, &format!("{}{path}", self.base));
             if let Some(n) = &self.node {
                 req = req.query("node", n);
@@ -338,19 +348,13 @@ impl Client {
             req = req.query(k, v);
         }
         req = self.authed(req)?;
-        match req.call() {
-            Ok(resp) => Ok(resp.into_reader()),
-            Err(e @ ureq::Error::Status(..)) => {
-                self.finish::<Value>(Err(e)).map(|_| unreachable!())
-            }
-            Err(e) => Err(ClientError {
-                code: None,
-                ingress_unavailable: false,
-                message: format!("cannot reach axe server at {}: {e}", self.base),
-                body: None,
-            }
-            .into()),
-        }
+        let started = Instant::now();
+        let r = match req.call() {
+            Ok(resp) => Ok(resp.into_reader() as Box<dyn std::io::Read + Send + Sync>),
+            Err(e) => self.finish::<Value>(Err(e)).map(|_| unreachable!()),
+        };
+        record("GET", path, None, started, r.as_ref().err());
+        r
     }
 
     /// One HTTP call, at `-vv` (`trace.rs`).
@@ -373,7 +377,7 @@ impl Client {
 
     /// Downloads a file route: (percent-decoded `X-Axe-File-Name`, bytes).
     pub fn get_file(&self, path: &str) -> Result<(Option<String>, Vec<u8>)> {
-        self.attempts(false, |_| {
+        self.attempts(false, ("GET", path, None), |_| {
             let mut req = self.agent.get(&format!("{}{path}", self.base));
             req = self.authed(req)?;
             match req.call() {
@@ -397,7 +401,7 @@ impl Client {
         query: &[(&str, String)],
         bytes: &[u8],
     ) -> Result<T> {
-        self.attempts(true, |id| {
+        self.attempts(true, ("POST", path, None), |id| {
             let mut req = self
                 .agent
                 .post(&format!("{}{path}", self.base))
@@ -421,7 +425,7 @@ impl Client {
     /// Streams a file to `POST /api/blobs`. Blobs are content-addressed, so a
     /// retried upload stores nothing twice and needs no request id.
     pub fn put_blob(&self, file: &std::path::Path, content_type: &str) -> Result<Value> {
-        self.attempts(false, |_| {
+        self.attempts(false, ("POST", "/api/blobs", None), |_| {
             let f = std::fs::File::open(file)?;
             let len = f.metadata()?.len();
             let mut req = self
@@ -442,10 +446,13 @@ impl Client {
             .get(&format!("{}{path}", self.base))
             .timeout(Duration::from_secs(3600));
         req = self.authed(req)?;
-        match req.call() {
-            Ok(resp) => Ok(std::io::copy(&mut resp.into_reader(), out)?),
+        let started = Instant::now();
+        let r = match req.call() {
+            Ok(resp) => std::io::copy(&mut resp.into_reader(), out).map_err(Into::into),
             Err(e) => self.finish(Err(e)),
-        }
+        };
+        record("GET", path, None, started, r.as_ref().err());
+        r
     }
 
     pub fn backup(&self, to: &std::path::Path) -> Result<()> {
@@ -541,6 +548,22 @@ impl Client {
             .into()),
         }
     }
+}
+
+/// One call to the server for the activity log, as it ended.
+fn record(
+    method: &str,
+    path: &str,
+    op: Option<&str>,
+    started: Instant,
+    error: Option<&anyhow::Error>,
+) {
+    let status = match error {
+        None => Some(200),
+        Some(e) if crate::version::UpgradeRequired::of(e).is_some() => Some(426),
+        Some(e) => e.downcast_ref::<ClientError>().and_then(|e| e.code),
+    };
+    crate::telemetry::call(method, path, op, status, started.elapsed());
 }
 
 /// The axe server is local or reached directly: never through a proxy from

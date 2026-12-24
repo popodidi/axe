@@ -414,7 +414,23 @@ impl<'h> Service<'h> {
     /// its class (the owned-work gate for [`Class::Work`]), any op-level
     /// security check ([`Op::security_check`]), then its handler. A refusal
     /// is a 403 [`ServiceError`] and nothing changes.
+    ///
+    /// The local activity log counts it here, by its id.
     pub fn dispatch(&self, op: &Op, caller: &Caller, req: &Request) -> Result<Reply, ServiceError> {
+        axe_core::telemetry::op(
+            op.id,
+            caller.kind(),
+            || self.checked_dispatch(op, caller, req),
+            |r| r.as_ref().map_or_else(|e| e.status, |_| 200),
+        )
+    }
+
+    fn checked_dispatch(
+        &self,
+        op: &Op,
+        caller: &Caller,
+        req: &Request,
+    ) -> Result<Reply, ServiceError> {
         if op.id == "bot.wake" {
             self.wake_gate(caller, req)?;
         }

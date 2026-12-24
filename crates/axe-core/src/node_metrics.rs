@@ -50,6 +50,8 @@
 //! server's housekeeping loop runs it every `prune_seconds`. [`query`] serves
 //! the web Node view: short ranges read raw samples, long ones rollups
 //! ([`RANGES`]).
+use crate::telemetry::child::Start as _;
+use crate::telemetry::names::Program;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -563,7 +565,7 @@ pub fn cli_version() -> Option<String> {
             .env("AXE_UPDATE_CHECK", "0")
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .output()
+            .output_as(Program::Axe)
             .ok()
             .filter(|o| o.status.success())
             .and_then(|o| parse_cli_version(&String::from_utf8_lossy(&o.stdout)))

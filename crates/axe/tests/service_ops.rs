@@ -668,3 +668,22 @@ fn mcp_tools_are_the_catalog_converted() {
     }
     assert!(wrapped > 0, "no wrapped result checked");
 }
+
+/// Every operation has an id in the local activity log's fixed list, so it is
+/// counted by name from its first release.
+#[test]
+fn every_operation_has_an_id_in_the_activity_log() {
+    use axe_core::telemetry::names::OPS;
+    let missing: Vec<&str> = axe_service::OPS
+        .iter()
+        .map(|op| op.id)
+        .filter(|id| OPS.get(id).text() != *id)
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "operations recorded as `other`: add each to OPS in crates/axe-core/src/telemetry/names.rs, \
+         then refresh events.json (AXE_BLESS=1 cargo test -p axe-core telemetry): {missing:?}"
+    );
+    let unique: std::collections::BTreeSet<_> = OPS.items.iter().collect();
+    assert_eq!(unique.len(), OPS.items.len(), "an id is listed twice");
+}

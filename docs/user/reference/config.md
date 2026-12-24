@@ -7,7 +7,7 @@ One TOML file, `$AXE_CONFIG` (default `~/.config/axe/config.toml`; built-in
 defaults when missing), read once at startup by both `axe server` and
 `axe node`. The server uses `[server]`, `[tunnels]`, `[metrics]`,
 `[blobs]`, `[docs]`, `[forms] page`/`page_url`, `[node_metrics]` (all but
-`sample_seconds`) and the agent names; both use `[log]`;
+`sample_seconds`) and the agent names; both use `[log]` and `[telemetry]`;
 the node uses the rest, so keep agent
 names aligned when they run on different machines. Most CLI commands read only
 `[upgrade]` (at each command, on its own: a file this binary cannot
@@ -299,6 +299,7 @@ no runtime, tasks and bot wakes wait ([Runtimes](../concepts/runtimes.md)).
 | Agent logs and node journal | `~/.local/state/axe/logs` | `log_dir` |
 | Bodies of attached docs and skills the node keeps ([Run context](../concepts/docs-store.md)) | `~/.local/state/axe/logs/.docs`, at most 64 MiB; safe to delete | under `log_dir` |
 | Process logs with `[log] output = "file"` | `~/.local/state/axe/log` | `[log] dir` |
+| Local activity log ([Local activity log](../guides/activity-log.md)) | `~/.local/state/axe/telemetry`, at most 7 days and 50 MB; safe to delete | `[telemetry] dir`; `[telemetry] enabled = false` or `DO_NOT_TRACK=1` turns it off |
 | Run folders ([Run workspaces](../concepts/run-workspaces.md)) | `<workspace_root>/.runs` | `$AXE_RUN_ROOT` (absolute; Axe Desktop sets it); `[worktrees] run_root` wins |
 | Harness CLIs the node installs ([Runtimes](../concepts/runtimes.md), Installed) | `~/.local/state/axe/clis` | `cli_dir`; `$AXE_CLI_DIR` wins |
 | Speech engines and models (node, `axe transcribe`, Axe Desktop voice input) | `~/.cache/axe/stt`, each downloaded only when picked ([Speech-to-text models](api.md#speech-to-text-models)) | none: voice transcription is always on; a node's model is set on the server (`PATCH /api/nodes/<id>/stt`) |
@@ -339,6 +340,19 @@ format = "text"     # or "json"
 # max_size = "50M"
 # keep = "14d"
 # max_files = 20
+```
+
+`[telemetry]` (server and node, `crates/axe-core/src/telemetry.rs`): the local
+activity log, counts and timings of what axe did, in files on this machine
+only; nothing is sent ([Local activity log](../guides/activity-log.md)).
+`enabled = false`, or `DO_NOT_TRACK` set to anything but `0` or `false`, turns
+it off at the next start. The machine's axe processes share `dir` and its
+limits (7 days, 50 MB), which are fixed.
+
+```toml
+[telemetry]
+enabled = true
+# dir = "~/.local/state/axe/telemetry"
 ```
 
 Outbound HTTP (blob store, model providers, downloads, Telegram, `axe upgrade`

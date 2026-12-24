@@ -1,6 +1,7 @@
 //! Who calls an operation, and what its change is.
 use axe_core::db::Actor;
 use axe_core::iam;
+use axe_core::telemetry::names::CallerKind;
 
 /// What a write changes: shared content any bot may write, owned work that
 /// only its owner (or the human) changes, or security config.
@@ -98,6 +99,23 @@ pub struct Caller {
 }
 
 impl Caller {
+    /// What kind of caller it is, for the local activity log.
+    pub fn kind(&self) -> CallerKind {
+        if self.node {
+            CallerKind::Node
+        } else if self.ops {
+            CallerKind::Ops
+        } else if self.run_id.is_some() {
+            CallerKind::Run
+        } else if self.bot.is_some() {
+            CallerKind::Bot
+        } else if self.owner {
+            CallerKind::Owner
+        } else {
+            CallerKind::Other
+        }
+    }
+
     /// A caller no check applies to (tests, an open server).
     pub fn unchecked() -> Caller {
         Caller {

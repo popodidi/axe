@@ -260,6 +260,15 @@ enum Cmd {
         #[arg(long, required = true)]
         dry_run: bool,
     },
+    /// The local activity log: what axe recorded on this machine
+    ///
+    /// Counts and timings of operations, requests, processes and errors of
+    /// the last 7 days, in files only on this machine; axe never sends them.
+    /// `[telemetry] enabled = false` or DO_NOT_TRACK=1 turns it off
+    Telemetry {
+        #[command(subcommand)]
+        command: TelemetryCmd,
+    },
     /// Validate and print the local config ($AXE_CONFIG)
     Config,
     /// What to set up next: node, runtime, bot and channel, and what each unlocks
@@ -486,6 +495,16 @@ enum Cmd {
     /// Reuses AXE_SERVER and the CLI's configured credentials (AXE_TOKEN or token file).
     /// Writes JSON-RPC 2.0 protocol messages to stdout and diagnostics to stderr.
     Mcp {},
+}
+
+#[derive(Subcommand)]
+enum TelemetryCmd {
+    /// Print the kept lines, oldest first; the current hour's counts so far too
+    Inspect {
+        /// One JSON object per line
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -9351,6 +9370,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "admission",
             "runtimes",
             "housekeeping",
+            "telemetry",
             "config",
             "setup",
             "init",
@@ -9612,6 +9632,55 @@ pub fn run() -> Result<()> {
     result
 }
 
+/// `axe telemetry inspect`: the kept lines, oldest first.
+fn print_telemetry(json: bool) -> Result<()> {
+    use std::io::Write as _;
+    let cfg = Config::load(&config::default_path()?)?.telemetry;
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    if !json {
+        let state = match axe_core::telemetry::off_because(&cfg) {
+            None => "on".to_string(),
+            Some(why) => format!("off ({why})"),
+        };
+        // A reader that stops early (`| head`) is not an error.
+        let _ = writeln!(
+            out,
+            "Recording: {state}. Files: {}. They stay on this machine; nothing is sent.",
+            config::expand_tilde(&cfg.dir).display()
+        );
+    }
+    for (process, mut row) in axe_core::telemetry::read(&cfg) {
+        let line = if json {
+            row["process"] = json!(process);
+            row.to_string()
+        } else {
+            telemetry_line(process, &row)
+        };
+        if writeln!(out, "{line}").is_err() {
+            return Ok(());
+        }
+    }
+    let _ = out.flush();
+    Ok(())
+}
+
+/// `2026-12-24T05:00:00Z server op op=task.add ... count=3`.
+fn telemetry_line(process: &str, row: &Value) -> String {
+    let at = row["at"]
+        .as_i64()
+        .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .unwrap_or_default();
+    let mut line = format!("{at} {process} {}", row["event"].as_str().unwrap_or("?"));
+    for (k, v) in row.as_object().into_iter().flatten() {
+        if !matches!(k.as_str(), "at" | "run" | "event") {
+            let v = v.as_str().map_or_else(|| v.to_string(), String::from);
+            line.push_str(&format!(" {k}={v}"));
+        }
+    }
+    line
+}
+
 /// What `axe node` needs to replace itself (`[node] auto_upgrade`,
 /// `self_upgrade.rs`): its binary, and what the process it replaced
 /// handed over.
@@ -9793,6 +9862,7 @@ fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
     let config_path = config::default_path()?;
     let mut cfg = Config::load(&config_path)?;
     axe_core::log::init(&cfg.log, "mono")?;
+    let _telemetry = axe_core::telemetry::start(&cfg.telemetry, "mono");
     if !config_path.exists() {
         println!(
             "axe mono: no config at {}; using the built-in defaults (`axe init` writes a starter)",
@@ -10224,6 +10294,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             let config_path = config::default_path()?;
             let cfg = Config::load(&config_path)?;
             axe_core::log::init(&cfg.log, "server")?;
+            let _telemetry = axe_core::telemetry::start(&cfg.telemetry, "server");
             config::deprecated::warn(&cfg, "axe server");
             if std::env::var_os("AXE_TOKEN_FILE").is_some_and(|p| !p.is_empty())
                 && !*no_auth
@@ -10296,6 +10367,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 loaded,
             )?;
             axe_core::log::init(&cfg.log, "node")?;
+            let _telemetry = axe_core::telemetry::start(&cfg.telemetry, "node");
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -10308,6 +10380,9 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 return Err(e);
             }
         }
+        Cmd::Telemetry {
+            command: TelemetryCmd::Inspect { json },
+        } => print_telemetry(*json)?,
         Cmd::Config => {
             let cfg_path = config::default_path()?;
             let cfg = Config::load(&cfg_path)?;

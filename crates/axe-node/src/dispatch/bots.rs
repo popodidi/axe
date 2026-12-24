@@ -2,10 +2,11 @@
 //! hook settings, spawn, relay activity, kill stopped or paused runs, and finish.
 //! Bots have their own pool (`[pool] bots`), separate from task slots, and
 //! the resource gate holds them only at its hard floor (`admission.rs`).
+use axe_core::telemetry::child::{Child, Start as _};
+use axe_core::telemetry::names::Program;
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::mpsc;
 
 use anyhow::{Context, Result};
@@ -826,7 +827,7 @@ impl Dispatcher {
             json!({"run":c.run,"mode":mode,"session_id":session_id,"log":log_path,"event":event}),
         )?;
         self.store.log_bot(c.run, log_path.clone(), false)?;
-        let child = match command.spawn() {
+        let child = match command.spawn_as(Program::BotRun) {
             Ok(child) => child,
             Err(e) => {
                 self.store.request::<serde_json::Value>(

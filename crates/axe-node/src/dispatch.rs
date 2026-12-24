@@ -1,3 +1,5 @@
+use axe_core::telemetry::child::Start as _;
+use axe_core::telemetry::names::Program;
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::path::PathBuf;
@@ -1450,7 +1452,9 @@ impl Dispatcher {
         let runs = self.running();
         let every = Duration::from_secs(self.cfg.node_metrics.sample_seconds);
         self.next_sample = Instant::now() + every;
-        Some(self.node_sampler.sample(runs))
+        let sample = self.node_sampler.sample(runs);
+        axe_core::telemetry::machine(&sample);
+        Some(sample)
     }
 
     /// Fresh-session fallbacks waiting for resource admission.
@@ -2232,7 +2236,7 @@ impl Dispatcher {
                 return Ok(());
             }
         }
-        let mut child = match command.spawn() {
+        let mut child = match command.spawn_as(Program::TaskRun) {
             Ok(child) => Worker::Spawned(child),
             Err(e) => {
                 self.store.request::<bool>("finish",json!({"run":run_id,"code":null,"resumed":false,"note":format!("spawn {:?} failed: {e}",argv[0]),"event":{}}))?;

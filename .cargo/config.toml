@@ -1,0 +1,4 @@
+# Tests and `cargo run` keep out of the developer's own activity log
+# (`[telemetry]`); crates/axe/tests/telemetry.rs turns it on for itself.
+[env]
+DO_NOT_TRACK = "1"

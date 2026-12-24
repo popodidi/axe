@@ -6,6 +6,7 @@ use crate::client::Client;
 use crate::db;
 use crate::remote::{epoch, field, journaled, socket_config};
 use anyhow::{bail, Context, Result};
+use axe_core::telemetry::names::StreamKind;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -626,6 +627,7 @@ impl Store {
                         let _ = ready_tx.send(Ok(()));
                         first = false;
                     }
+                    let _open = axe_core::telemetry::stream(StreamKind::ServerLink);
                     push.heard();
                     push.reconnected();
                     // Its open runs from the journal: a log is finished only

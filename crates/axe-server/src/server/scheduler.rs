@@ -367,9 +367,11 @@ pub(super) fn run(st: &Arc<State>) {
     while !st.stop.load(Ordering::SeqCst) {
         let busy = !push_nodes(st).is_empty();
         st.push.wait(if busy { TICK } else { SWEEP });
-        if let Err(e) = pass(st) {
-            axe_core::warn!("axe server: dispatch pass failed: {e:#}");
-        }
+        super::job(super::Job::Scheduler, || {
+            if let Err(e) = pass(st) {
+                axe_core::warn!("axe server: dispatch pass failed: {e:#}");
+            }
+        });
     }
 }
 

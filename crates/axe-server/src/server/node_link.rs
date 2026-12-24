@@ -14,6 +14,7 @@
 //!   each query carries a request id `rid` the node echoes in its reply, so
 //!   up to [`IN_FLIGHT`] queries are out at once and replies may come in
 //!   any order. The relay holds [`MUX_QUEUE`] jobs.
+use axe_core::telemetry::names::StreamKind;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -302,6 +303,7 @@ pub(super) async fn serve(
     let on = hyper::upgrade::on(&mut req);
     tokio::spawn(async move {
         let Ok(up) = on.await else { return };
+        let _open = axe_core::telemetry::stream(StreamKind::NodeLink);
         let ws = WebSocketStream::from_raw_socket(
             TokioIo::new(up),
             Role::Server,

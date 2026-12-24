@@ -1242,6 +1242,16 @@ mod tests {
             "routes with no metrics label (add each to axe_core::metrics::route):\n{}",
             unknown.join("\n")
         );
+        let unlisted: std::collections::BTreeSet<&str> = routed
+            .iter()
+            .map(|p| crate::metrics::route(p))
+            .filter(|r| axe_core::telemetry::names::ROUTES.get(r).text() != *r)
+            .collect();
+        assert!(
+            unlisted.is_empty(),
+            "labels the local activity log would record as `other` (add each to ROUTES in \
+             axe-core's telemetry/names.rs): {unlisted:?}"
+        );
     }
 
     /// Every `("METHOD", [...])` route arm in the server's sources, as a

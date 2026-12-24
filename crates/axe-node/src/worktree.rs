@@ -6,6 +6,8 @@
 //! [`refresh`] (`axe workspace`), each recording when the worktree was last
 //! brought up to date ([`synced_at`]). Cleanup of a done task's folder is left
 //! to housekeeping.
+use axe_core::telemetry::child::Start as _;
+use axe_core::telemetry::names::Program;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -302,7 +304,7 @@ pub(crate) fn git_timeout(dir: &Path, args: &[&str], timeout: Duration) -> Resul
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .spawn_as(Program::Git)
         .context("spawn git")?;
     let end = Instant::now() + timeout;
     let mut out = child.stdout.take().unwrap();

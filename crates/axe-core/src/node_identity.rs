@@ -12,6 +12,8 @@
 //! stale backup: the server refuses it and alerts the owner (`nodes_api.rs`).
 //!
 //! Join codes ([`create_code`], [`join`]) are single-use and stored hashed.
+use crate::telemetry::child::Start as _;
+use crate::telemetry::names::Program;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -296,7 +298,7 @@ pub fn host_name() -> String {
         .or_else(|| std::env::var("HOSTNAME").ok())
         .or_else(|| {
             std::process::Command::new("hostname")
-                .output()
+                .output_as(Program::Tool)
                 .ok()
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         })

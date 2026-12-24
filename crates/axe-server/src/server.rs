@@ -2,6 +2,8 @@
 //! HTTP/1.1 JSON API (one request per connection) and runs the node loop
 //! in the same process.
 
+use axe_core::telemetry::job;
+use axe_core::telemetry::names::Job;
 use axe_core::test_timer::timer;
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -2474,14 +2476,16 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     {
         let st = Arc::clone(&state);
         crate::metrics::spawn_named("search-backfill", move || {
-            if let Err(e) = axe_core::search::ensure_backfilled(
-                &st.db,
-                Some(&st.docs),
-                Some(&st.blobs),
-                axe_core::search::DEFAULT_BATCH_SIZE,
-            ) {
-                axe_core::warn!("search: startup backfill failed: {e:#}");
-            }
+            job(Job::SearchBackfill, || {
+                if let Err(e) = axe_core::search::ensure_backfilled(
+                    &st.db,
+                    Some(&st.docs),
+                    Some(&st.blobs),
+                    axe_core::search::DEFAULT_BATCH_SIZE,
+                ) {
+                    axe_core::warn!("search: startup backfill failed: {e:#}");
+                }
+            })
         });
     }
     {
@@ -5822,7 +5826,7 @@ fn node_watch_loop(st: &State) {
     let every = Duration::from_secs((st.cfg.server.node_silent_seconds / 4).clamp(1, 5));
     let mut leased = HashMap::new();
     while !st.stop.load(Ordering::SeqCst) {
-        node_watch_tick(st, &mut leased);
+        job(Job::NodeWatch, || node_watch_tick(st, &mut leased));
         st.changes.nudge_notifications();
         std::thread::sleep(every);
     }
@@ -5872,59 +5876,63 @@ fn housekeeping_loop(st: &State) {
     let mut next_replays = Instant::now() + Duration::from_secs(300);
     while !st.stop.load(Ordering::SeqCst) {
         let started = Instant::now();
-        match routine::tick(&mut st.conn(), routine::now()) {
-            Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Tasks])),
-            Err(e) => axe_core::warn!("routine scheduler: {e:#}"),
-            _ => {}
-        }
-        match schedule::tick(&mut st.conn(), routine::now()) {
-            Ok(n) if n > 0 => st.changes.bump(&Topics::all()),
-            Err(e) => axe_core::warn!("bot schedule tick: {e:#}"),
-            _ => {}
-        }
-        // A pushed node reports a pause once, when it starts: the clock
-        // says when it has lasted.
-        for node in node_link::connected(st) {
-            if let Err(e) = watch_pause(st, &node) {
-                axe_core::warn!("axe server: pause watch: {e:#}");
-            }
-        }
-        if last_idle.is_none_or(|t| t.elapsed() >= GOAL_IDLE_EVERY) {
-            match goal::idle_tick(&mut st.conn(), routine::now()) {
-                Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Goals])),
-                Err(e) => axe_core::warn!("goal idle tick: {e:#}"),
+        job(Job::Housekeeping, || {
+            match routine::tick(&mut st.conn(), routine::now()) {
+                Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Tasks])),
+                Err(e) => axe_core::warn!("routine scheduler: {e:#}"),
                 _ => {}
             }
-            last_idle = Some(Instant::now());
-        }
-        if st.tunnels_on {
-            match tunnel::expire_due(&mut st.conn(), remote::epoch()) {
-                Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Tunnels, Topic::Node])),
-                Err(e) => axe_core::warn!("tunnel expiry: {e:#}"),
+            match schedule::tick(&mut st.conn(), routine::now()) {
+                Ok(n) if n > 0 => st.changes.bump(&Topics::all()),
+                Err(e) => axe_core::warn!("bot schedule tick: {e:#}"),
                 _ => {}
             }
-        }
-        if last_metrics.elapsed() >= Duration::from_secs(15) {
-            if let Err(e) = st.metrics.refresh_from(&st.db) {
-                axe_core::warn!("metrics snapshot: {e:#}");
-            }
-            last_metrics = Instant::now();
-        }
-        if Instant::now() >= next_replays {
-            expire_replays(st);
-            next_replays = Instant::now() + Duration::from_secs(60);
-        }
-        let prune_every = Duration::from_secs(st.cfg.node_metrics.prune_seconds);
-        if last_prune.is_none_or(|t| t.elapsed() >= prune_every) {
-            match node_metrics::prune(&st.conn(), remote::epoch(), &st.cfg.node_metrics) {
-                Ok((0, 0)) => {}
-                Ok((raw, rolled)) => {
-                    axe_core::info!("axe server: pruned {raw} node samples and {rolled} rollups")
+            // A pushed node reports a pause once, when it starts: the clock
+            // says when it has lasted.
+            for node in node_link::connected(st) {
+                if let Err(e) = watch_pause(st, &node) {
+                    axe_core::warn!("axe server: pause watch: {e:#}");
                 }
-                Err(e) => axe_core::warn!("node metrics prune: {e:#}"),
             }
-            last_prune = Some(Instant::now());
-        }
+            if last_idle.is_none_or(|t| t.elapsed() >= GOAL_IDLE_EVERY) {
+                match goal::idle_tick(&mut st.conn(), routine::now()) {
+                    Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Goals])),
+                    Err(e) => axe_core::warn!("goal idle tick: {e:#}"),
+                    _ => {}
+                }
+                last_idle = Some(Instant::now());
+            }
+            if st.tunnels_on {
+                match tunnel::expire_due(&mut st.conn(), remote::epoch()) {
+                    Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Tunnels, Topic::Node])),
+                    Err(e) => axe_core::warn!("tunnel expiry: {e:#}"),
+                    _ => {}
+                }
+            }
+            if last_metrics.elapsed() >= Duration::from_secs(15) {
+                if let Err(e) = st.metrics.refresh_from(&st.db) {
+                    axe_core::warn!("metrics snapshot: {e:#}");
+                }
+                last_metrics = Instant::now();
+            }
+            if Instant::now() >= next_replays {
+                expire_replays(st);
+                next_replays = Instant::now() + Duration::from_secs(60);
+            }
+            let prune_every = Duration::from_secs(st.cfg.node_metrics.prune_seconds);
+            if last_prune.is_none_or(|t| t.elapsed() >= prune_every) {
+                match node_metrics::prune(&st.conn(), remote::epoch(), &st.cfg.node_metrics) {
+                    Ok((0, 0)) => {}
+                    Ok((raw, rolled)) => {
+                        axe_core::info!(
+                            "axe server: pruned {raw} node samples and {rolled} rollups"
+                        )
+                    }
+                    Err(e) => axe_core::warn!("node metrics prune: {e:#}"),
+                }
+                last_prune = Some(Instant::now());
+            }
+        });
         std::thread::sleep(Duration::from_secs(1).saturating_sub(started.elapsed()));
     }
 }
@@ -5936,14 +5944,14 @@ fn doc_maintain_loop(st: &State) {
     let docs = &st.docs;
     while !st.stop.load(Ordering::SeqCst) {
         let started = Instant::now();
-        match docs.maintain(false) {
+        job(Job::DocMaintain, || match docs.maintain(false) {
             Ok(true) => axe_core::info!(
                 "axe server: packed the doc store in {} ms",
                 started.elapsed().as_millis()
             ),
             Ok(false) => {}
             Err(e) => axe_core::warn!("doc store maintenance: {e:#}"),
-        }
+        });
         for _ in 0..60 {
             if st.stop.load(Ordering::SeqCst) {
                 return;
@@ -5955,20 +5963,7 @@ fn doc_maintain_loop(st: &State) {
 
 fn form_loop(st: &State) {
     while !st.stop.load(Ordering::SeqCst) {
-        st.forms.sweep(remote::epoch());
-        for id in st.forms.undelivered() {
-            if let Some(f) = deliver_form(st, &id) {
-                // Refused but still open; a finished form closes below.
-                if f.state == form::OPEN {
-                    form_notify(st, &f, None);
-                }
-            }
-        }
-        for (f, open) in st.forms.take_closing(remote::epoch()) {
-            let buttons = form::buttons(&open, &st.form_page);
-            form_notify(st, &f, Some(&buttons));
-        }
-        form_chat_sync(st);
+        job(Job::Forms, || form_pass(st));
         for _ in 0..50 {
             if st.stop.load(Ordering::SeqCst) {
                 return;
@@ -5976,6 +5971,23 @@ fn form_loop(st: &State) {
             std::thread::sleep(timer(Duration::from_millis(100)));
         }
     }
+}
+
+fn form_pass(st: &State) {
+    st.forms.sweep(remote::epoch());
+    for id in st.forms.undelivered() {
+        if let Some(f) = deliver_form(st, &id) {
+            // Refused but still open; a finished form closes below.
+            if f.state == form::OPEN {
+                form_notify(st, &f, None);
+            }
+        }
+    }
+    for (f, open) in st.forms.take_closing(remote::epoch()) {
+        let buttons = form::buttons(&open, &st.form_page);
+        form_notify(st, &f, Some(&buttons));
+    }
+    form_chat_sync(st);
 }
 
 /// Tells the owner a form's outcome where its prompt went; `open` (the open

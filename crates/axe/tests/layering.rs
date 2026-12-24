@@ -710,3 +710,53 @@ fn storage_does_not_name_its_event_listeners() {
         "task events written outside db::write_event skip the event sink: {writers:?}"
     );
 }
+
+/// The server and the node start programs only through
+/// `axe_core::telemetry::child::Start`, so the local activity log sees every
+/// child process begin and end.
+#[test]
+fn child_processes_start_through_the_recorded_wrapper() {
+    fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                rust_files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    for c in [
+        "axe-core",
+        "axe-service",
+        "axe-telegram",
+        "axe-node",
+        "axe-server",
+    ] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        rust_files(&dir.join("..").join(c).join("src"), &mut files);
+    }
+    let mut hits = Vec::new();
+    for f in files.iter().filter(|f| !f.ends_with("telemetry/child.rs")) {
+        let text = std::fs::read_to_string(f).unwrap();
+        for (i, l) in text.lines().enumerate() {
+            if l.starts_with("#[cfg(test)]") {
+                break;
+            }
+            let l = l.trim_start();
+            let plain = l.contains(".spawn()")
+                || l.contains(".output()")
+                // On its own line: a `Command` chain, not an HTTP response's.
+                || l.starts_with(".status()");
+            if plain && !l.starts_with("//") {
+                hits.push(format!("{}:{}: {l}", f.display(), i + 1));
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "use `spawn_as`, `output_as` or `status_as` (axe_core::telemetry::child):\n  {}",
+        hits.join("\n  ")
+    );
+}

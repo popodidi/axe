@@ -21,9 +21,11 @@
 //! A node runs nothing but these: with no runtime, its queued tasks and
 //! bot wakes wait. A runtime whose agent template has no harness (a plain
 //! command, such as the starter `stub`) has no login and no probe.
+use crate::telemetry::child::{Child, Start as _};
+use crate::telemetry::names::Program;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -1006,7 +1008,7 @@ impl Runtime {
             .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()
+            .spawn_as(Program::Harness)
             .map_err(|e| self.not_started(cfg, "the device login", e))?;
         let code = child.stdin.take();
         let (tx, rx) = std::sync::mpsc::channel::<String>();
@@ -1149,7 +1151,7 @@ impl Runtime {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .spawn()
+            .spawn_as(Program::Harness)
             .map_err(|e| self.not_started(cfg, "the login", e))?;
         if let Some(mut stdin) = child.stdin.take() {
             stdin.write_all(value.as_bytes())?;
@@ -2220,7 +2222,7 @@ impl Registry {
         for (k, v) in set {
             cmd.env(k, v);
         }
-        match cmd.spawn() {
+        match cmd.spawn_as(Program::Harness) {
             Ok(child) => {
                 self.probes.insert(
                     name.to_string(),
@@ -2280,7 +2282,7 @@ impl Registry {
         for (k, v) in set {
             cmd.env(k, v);
         }
-        match cmd.spawn() {
+        match cmd.spawn_as(Program::Harness) {
             Ok(child) => {
                 self.usage
                     .insert(name.to_string(), (child, Instant::now(), out));

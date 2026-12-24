@@ -1,11 +1,12 @@
 //! Agent process plumbing shared by task and bot runs: command templates,
 //! spawning in an owned process group with a log, session parsing, telemetry
 //! attributes, and termination.
+use axe_core::telemetry::child::Child;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]

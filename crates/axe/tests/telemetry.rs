@@ -1,0 +1,338 @@
+//! The local activity log end to end (`axe-core` `telemetry.rs`): a real
+//! server and node record what they do, nothing a user wrote gets in, a
+//! crash keeps it, and the two switches turn it off.
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use common::{Server, TOKEN};
+use serde_json::{json, Value};
+
+/// Turns it on whatever this machine sets (`.cargo/config.toml` turns it off
+/// for tests), and shortens its timers.
+const ON: [(&str, &str); 2] = [("DO_NOT_TRACK", ""), ("AXE_TEST_TIMER_DIVISOR", "50")];
+
+struct Rig {
+    dir: tempfile::TempDir,
+    config: PathBuf,
+}
+
+impl Rig {
+    fn new(more: &str) -> Rig {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        let at = |n: &str| dir.path().join(n).display().to_string();
+        std::fs::write(
+            &config,
+            format!(
+                r#"
+workspace_root = "{ws}"
+log_dir = "{logs}"
+poll_seconds = 1
+
+[telemetry]
+dir = "{log}"
+{more}
+
+[node_metrics]
+sample_seconds = 1
+
+[agents.quiet]
+cmd = ["sh", "-c", "exit 3", "quiet", "{{prompt}}"]
+bot_args = []
+"#,
+                ws = at("ws"),
+                logs = at("logs"),
+                log = at("telemetry"),
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("ws")).unwrap();
+        Rig { dir, config }
+    }
+
+    fn server(&self, env: &[(&str, &str)]) -> Server {
+        Server::start_with(self.dir.path(), &self.config, Some(TOKEN), &[], env)
+    }
+
+    fn log(&self) -> PathBuf {
+        self.dir.path().join("telemetry")
+    }
+
+    fn inspect(&self, args: &[&str], env: &[(&str, &str)]) -> String {
+        let out = std::process::Command::new(common::BIN)
+            .args(["telemetry", "inspect"])
+            .args(args)
+            .env("AXE_CONFIG", &self.config)
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn rows(&self) -> Vec<Value> {
+        self.inspect(&["--json"], &ON)
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+}
+
+fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !f() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn has(rows: &[Value], want: Value) -> bool {
+    rows.iter().any(|r| {
+        want.as_object()
+            .unwrap()
+            .iter()
+            .all(|(k, v)| r[k.as_str()] == *v)
+    })
+}
+
+/// The text of every file under `dir`, whatever its name.
+fn all_text(dir: &Path) -> String {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name + "\n" + &String::from_utf8_lossy(&std::fs::read(e.path()).unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn a_marker_in_everything_a_user_writes_never_reaches_the_log() {
+    const MARK: &str = "zq7marker";
+    let rig = Rig::new("");
+    let srv = rig.server(&ON);
+    let node = srv.dispatcher(&[], &[&ON[..], &[("AXE_ACTOR", "dispatcher")]].concat());
+
+    // Bot names, prompts, labels, paths, docs, commands and environment.
+    let bot = format!("{MARK}-bot");
+    let file = |name: &str, v: String| {
+        let p = rig.dir.path().join(name);
+        std::fs::write(&p, v).unwrap();
+        p.display().to_string()
+    };
+    let spec = json!({"name": bot, "labels": [MARK], "agent": "quiet",
+        "identity": MARK, "conduct": MARK});
+    srv.ok(&["bot", "add", "--file", &file("bot.json", spec.to_string())]);
+    let owner = format!("bot:{bot}");
+    let detail = file(&format!("{MARK}.md"), format!("## Outcome\n{MARK}\n"));
+    srv.ok(&[
+        "task",
+        "add",
+        "--title",
+        MARK,
+        "--detail-file",
+        &detail,
+        "--owner",
+        &owner,
+        "--label",
+        MARK,
+    ]);
+    srv.ok(&["doc", "set", &format!("{MARK}/a.md"), &detail, "-m", MARK]);
+    srv.ok(&["bot", "wake", &bot, "--objective", MARK]);
+    // A command that fails, and a folder that is not there: a warning with
+    // both in its text.
+    for (name, more) in [
+        ("fails", &["--command", "echo zq7marker; exit 7"][..]),
+        ("lost", &["--command", "true", "--cwd", "/zq7marker/none"]),
+    ] {
+        let name = format!("{MARK}-{name}");
+        let env = format!("SECRET={MARK}");
+        let args = [
+            &["service", "set", &name][..],
+            more,
+            &["--restart", "never", "--env", &env, "--owner", &owner],
+        ]
+        .concat();
+        srv.ok(&args);
+    }
+    // Paths, queries, headers, methods and bodies of requests that fail.
+    for path in [
+        format!("/{MARK}"),
+        format!("/api/{MARK}?q={MARK}"),
+        format!("/api/bots/{MARK}"),
+        format!("/api/tasks/{MARK}"),
+        format!("/b/{MARK}"),
+    ] {
+        let _ = srv.request(&path).set("X-Mark", MARK).call();
+    }
+    let post = |path: &str, body: &str| {
+        let _ = ureq::request(MARK, &format!("{}{path}", srv.url)).call();
+        let _ = ureq::post(&format!("{}{path}", srv.url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .set("Content-Type", "application/json")
+            .send_string(body);
+    };
+    post("/api/tasks", &format!("{{\"{MARK}\": "));
+    post(
+        "/api/dispatcher/operation",
+        &json!({"op": MARK}).to_string(),
+    );
+
+    // The node ran the work and logged about it.
+    wait_for("the node's work", || {
+        let rows = rig.rows();
+        let ended = |program: &str| {
+            rows.iter()
+                .any(|r| r["event"] == "child_exit" && r["program"] == program)
+        };
+        ended("service") && ended("bot_run") && has(&rows, json!({"event": "machine"}))
+    });
+    let node_out = node.stop();
+    let server_err = srv.wait_stop();
+    let printed = format!("{}{server_err}", String::from_utf8_lossy(&node_out.stderr));
+    assert!(
+        printed.contains(MARK),
+        "no process log line had the marker, so its error text was not tried: {printed}"
+    );
+
+    let text = all_text(&rig.log());
+    assert!(!text.to_lowercase().contains(MARK), "{text}");
+    for shown in [rig.inspect(&[], &ON), rig.inspect(&["--json"], &ON)] {
+        assert!(!shown
+            .replace(&rig.dir.path().display().to_string(), "")
+            .contains(MARK));
+    }
+    // Everything above was recorded, under fixed names.
+    let rows = rig.rows();
+    for want in [
+        json!({"process": "server", "event": "op", "op": "task.add", "caller": "owner", "outcome": "ok"}),
+        json!({"event": "op", "op": "bot.add"}),
+        json!({"event": "op", "op": "doc.set"}),
+        json!({"event": "op", "op": "task.show", "outcome": "refused"}),
+        json!({"event": "http", "method": "GET", "route": "other"}),
+        json!({"event": "http", "method": "POST", "route": "/api/tasks"}),
+        json!({"event": "db_wait", "connection": "write"}),
+        json!({"event": "job", "job": "housekeeping"}),
+        json!({"event": "job", "job": "scheduler"}),
+        json!({"event": "stream", "stream": "node_link"}),
+        json!({"process": "node", "event": "stream", "stream": "server_link"}),
+        json!({"process": "node", "event": "call", "route": "/api/dispatcher/operation", "node_op": "bot_claim"}),
+        json!({"event": "child_start", "program": "service"}),
+        json!({"event": "child_exit", "program": "service", "outcome": "failed"}),
+        json!({"event": "child_exit_single", "program": "service", "exit": 7}),
+        json!({"event": "child_exit", "program": "bot_run", "outcome": "failed"}),
+        json!({"process": "node", "event": "log", "level": "warn"}),
+        json!({"process": "node", "event": "process", "after_crash": false}),
+    ] {
+        assert!(has(&rows, want.clone()), "not recorded: {want}\n{text}");
+    }
+    // Every line holds only listed fields, and text only from the lists.
+    let known: Value = axe_core::telemetry::events::json();
+    for r in &rows {
+        let def = &known["events"][r["event"].as_str().unwrap()]["fields"];
+        for (k, v) in r.as_object().unwrap() {
+            if ["at", "run", "event", "process"].contains(&k.as_str()) {
+                continue;
+            }
+            let kind = def[k].as_str().unwrap_or_else(|| panic!("{k}: {r}"));
+            if let Some(s) = v.as_str() {
+                let list = kind.strip_prefix("name:").map(|l| &known["names"][l]);
+                let listed = list.is_some_and(|l| l.as_array().unwrap().iter().any(|n| n == s));
+                let code = kind == "code" && s.starts_with("axe-") && s.ends_with(".rs");
+                assert!(
+                    listed || code || s == "other" || s == "none",
+                    "{k}={s}: {r}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_killed_server_loses_nothing_it_had_kept() {
+    let rig = Rig::new("");
+    let mut srv = rig.server(&ON);
+    srv.get("/api/version");
+    let version = json!({"event": "op", "op": "meta.version"});
+    wait_for("the hour so far", || has(&rig.rows(), version.clone()));
+    srv.child.kill().unwrap();
+    srv.child.wait().unwrap();
+    assert!(rig.log().join("server-1.open").exists());
+
+    // What it left is still shown, then taken over by the next start.
+    assert!(has(&rig.rows(), version.clone()));
+    let srv = rig.server(&ON);
+    wait_for("the next process", || {
+        has(
+            &rig.rows(),
+            json!({"event": "process", "after_crash": true}),
+        )
+    });
+    srv.wait_stop();
+    let kept = rig.rows();
+    let same = |r: &&Value| r["event"] == "op" && r["op"] == "meta.version";
+    assert_eq!(kept.iter().filter(same).count(), 1, "{kept:?}");
+    assert!(!rig.log().join("server-1.open").exists());
+}
+
+#[test]
+fn either_switch_turns_it_off() {
+    for (more, env, why) in [
+        (
+            "enabled = false",
+            [("DO_NOT_TRACK", "")],
+            "[telemetry] enabled = false",
+        ),
+        ("", [("DO_NOT_TRACK", "1")], "DO_NOT_TRACK is set"),
+    ] {
+        let rig = Rig::new(more);
+        let srv = rig.server(&env);
+        srv.get("/api/version");
+        let node = srv.dispatcher(&["--once"], &env).wait();
+        assert!(node.status.success(), "{node:?}");
+        let err = srv.wait_stop();
+        assert!(
+            err.contains(&format!("local activity log off: {why}")),
+            "{err}"
+        );
+        assert!(!rig.log().exists(), "{why}: files were written");
+        let text = rig.inspect(&[], &env);
+        assert!(
+            text.starts_with(&format!("Recording: off ({why}).")),
+            "{text}"
+        );
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert_eq!(rig.inspect(&["--json"], &env), "");
+    }
+}
+
+/// A folder that cannot be written changes nothing else.
+#[test]
+fn a_log_that_cannot_be_written_does_not_stop_axe() {
+    let rig = Rig::new("");
+    std::fs::write(rig.log(), "a file, not a folder").unwrap();
+    let srv = rig.server(&ON);
+    assert!(srv.get("/api/version")["version"].is_string());
+    let err = srv.wait_stop();
+    assert!(err.contains("no local activity log"), "{err}");
+}
+
+#[test]
+fn inspect_prints_a_line_an_event_and_where_it_is() {
+    let rig = Rig::new("");
+    let srv = rig.server(&ON);
+    srv.get("/api/version");
+    srv.wait_stop();
+    let text = rig.inspect(&[], &ON);
+    let mut lines = text.lines();
+    let head = lines.next().unwrap();
+    assert!(head.starts_with("Recording: on. Files: "), "{head}");
+    assert!(head.ends_with("nothing is sent."), "{head}");
+    assert!(
+        lines.any(|l| l.contains(" server op ") && l.contains(" op=meta.version ")),
+        "{text}"
+    );
+}

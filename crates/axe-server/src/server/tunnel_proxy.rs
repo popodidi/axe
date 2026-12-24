@@ -28,6 +28,7 @@
 //! than `101` are not passed on (Hyper sends its own `100 Continue`), and
 //! response trailers reach only a browser that asked for them (`TE:
 //! trailers`, with the app's `Trailer` header naming them).
+use axe_core::telemetry::names::StreamKind;
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
@@ -313,6 +314,7 @@ pub(super) fn settle(st: &State) {
 struct Slot {
     st: Arc<State>,
     id: String,
+    _open: axe_core::telemetry::Stream,
 }
 
 /// Traffic announces the `tunnels` topic at most this often: one page load
@@ -413,6 +415,7 @@ fn take_slot(st: &Arc<State>, id: &str, per: u32, all: u32) -> Option<Slot> {
     Some(Slot {
         st: Arc::clone(st),
         id: id.to_string(),
+        _open: axe_core::telemetry::stream(StreamKind::Tunnel),
     })
 }
 

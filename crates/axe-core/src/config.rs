@@ -201,6 +201,9 @@ pub struct Config {
     /// (`log.rs`); run logs stay under `log_dir` and `[housekeeping.logs]`.
     #[serde(default)]
     pub log: Log,
+    /// `[telemetry]`: the local activity log (`telemetry.rs`).
+    #[serde(default)]
+    pub telemetry: Telemetry,
     /// `[node]`: whether and how the node upgrades itself to its server's
     /// build (`axe-node` `self_upgrade.rs`).
     #[serde(default)]
@@ -284,6 +287,26 @@ impl Log {
             bail!("log.dir is empty");
         }
         Ok(())
+    }
+}
+
+/// `[telemetry]`: the local activity log of `axe server`, `axe node` and
+/// `axe mono` (`telemetry.rs`): counts and timings in files on this machine,
+/// never sent. `DO_NOT_TRACK=1` turns it off too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Telemetry {
+    pub enabled: bool,
+    /// The folder of the log's files, shared by the machine's processes.
+    pub dir: String,
+}
+
+impl Default for Telemetry {
+    fn default() -> Self {
+        Telemetry {
+            enabled: true,
+            dir: "~/.local/state/axe/telemetry".into(),
+        }
     }
 }
 
@@ -1678,6 +1701,9 @@ impl Config {
         self.tunnels.validate()?;
         self.node_metrics.validate()?;
         self.log.validate()?;
+        if self.telemetry.dir.trim().is_empty() {
+            bail!("telemetry.dir is empty");
+        }
         if let Some(s3) = &self.blobs.s3 {
             s3.validate()?;
         }

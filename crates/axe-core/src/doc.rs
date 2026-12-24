@@ -22,6 +22,8 @@
 //! [`Conflict`] (HTTP 409) instead of overwriting the other change. A write
 //! without `base` replaces whatever is there.
 
+use crate::telemetry::child::Start as _;
+use crate::telemetry::names::Program;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -388,7 +390,7 @@ impl Store {
                 .args(["init", "--bare", "--quiet"])
                 .arg(&git_dir)
                 .env_remove("GIT_DIR")
-                .output()
+                .output_as(Program::Git)
                 .context("run git (is it installed?)")?;
             if !out.status.success() {
                 bail!(
@@ -433,7 +435,7 @@ impl Store {
         if input.is_some() {
             c.stdin(Stdio::piped());
         }
-        let mut child = c.spawn().context("run git")?;
+        let mut child = c.spawn_as(Program::Git).context("run git")?;
         if let Some(bytes) = input {
             let mut stdin = child.stdin.take().context("git stdin")?;
             stdin.write_all(bytes)?;
@@ -453,7 +455,7 @@ impl Store {
     fn head(&self) -> Result<Option<String>> {
         let out = self
             .cmd(&["rev-parse", "--verify", "--quiet", BRANCH])
-            .output()
+            .output_as(Program::Git)
             .context("run git")?;
         let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
         Ok((out.status.success() && !s.is_empty()).then_some(s))
@@ -469,7 +471,7 @@ impl Store {
                 "--quiet",
                 &format!("{v}^{{commit}}"),
             ])
-            .output()
+            .output_as(Program::Git)
             .context("run git")?;
         let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
         if !out.status.success() || s.is_empty() {
@@ -878,7 +880,9 @@ impl Store {
         c.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = c.spawn().context("run git cat-file --batch")?;
+        let mut child = c
+            .spawn_as(Program::Git)
+            .context("run git cat-file --batch")?;
         let mut stdin = child.stdin.take().context("git cat-file stdin")?;
         let specs: Vec<String> = paths.iter().map(|p| format!("{head}:docs/{p}\n")).collect();
         let writer = std::thread::spawn(move || -> std::io::Result<()> {
@@ -1006,7 +1010,7 @@ impl Store {
             .cmd(&["merge-base", "--is-ancestor", a, b])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()
+            .status_as(Program::Git)
             .context("run git")?;
         Ok(st.success())
     }

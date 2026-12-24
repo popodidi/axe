@@ -127,18 +127,20 @@ macro_rules! info {
 /// skips or falls back).
 #[macro_export]
 macro_rules! warn {
-    ($($arg:tt)*) => {
+    ($($arg:tt)*) => {{
+        $crate::telemetry::logged($crate::telemetry::names::LogLevel::Warn, file!(), line!());
         $crate::log::write($crate::log::Level::Warn, module_path!(), format_args!($($arg)*))
-    };
+    }};
 }
 
 /// An error: something failed that the process does not recover from by
 /// itself (a crash, an exit, a step given up for good).
 #[macro_export]
 macro_rules! error {
-    ($($arg:tt)*) => {
+    ($($arg:tt)*) => {{
+        $crate::telemetry::logged($crate::telemetry::names::LogLevel::Error, file!(), line!());
         $crate::log::write($crate::log::Level::Error, module_path!(), format_args!($($arg)*))
-    };
+    }};
 }
 
 struct Sink {

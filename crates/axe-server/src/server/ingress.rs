@@ -30,6 +30,7 @@
 //! The node's control WebSocket (P4) is upgraded the same way on any
 //! portal connection and runs on the runtime ([`node_link`]); it keeps its
 //! connection's slot. So does a chat WebSocket (P6, [`chat_hub`]).
+use axe_core::telemetry::names::StreamKind;
 use std::convert::Infallible;
 use std::future::Future;
 use std::io::{Read, Write};
@@ -986,6 +987,7 @@ fn events(
     peer: Option<Arc<TcpStream>>,
     cors: Option<String>,
 ) -> axum::response::Response {
+    let open = axe_core::telemetry::stream(StreamKind::Changes);
     let mut changes = st.changes.subscribe();
     let seen = *changes.borrow_and_update();
     let first = Bytes::from(format!(
@@ -993,8 +995,8 @@ fn events(
     ));
     let left: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(gone(peer));
     let rest = futures_util::stream::unfold(
-        (st, changes, seen, left),
-        move |(st, mut changes, mut seen, mut left)| {
+        (st, changes, seen, left, open),
+        move |(st, mut changes, mut seen, mut left, open)| {
             let mut stop = stop.clone();
             async move {
                 loop {
@@ -1014,7 +1016,7 @@ fn events(
                         }
                         _ = tokio::time::sleep(KEEPALIVE) => Bytes::from_static(b": keepalive\n\n"),
                     };
-                    return Some((Ok::<_, Infallible>(frame), (st, changes, seen, left)));
+                    return Some((Ok::<_, Infallible>(frame), (st, changes, seen, left, open)));
                 }
             }
         },
@@ -1423,10 +1425,11 @@ async fn rc_watch(
         start,
         0.0,
     );
+    let open = axe_core::telemetry::stream(StreamKind::RemoteControl);
     let first_frame = rc_sse_frame(&first);
     let rest = futures_util::stream::unfold(
-        (watch, left, false, target),
-        move |(mut watch, mut left, done, target)| {
+        (watch, left, false, target, open),
+        move |(mut watch, mut left, done, target, open)| {
             let mut stop = stop.clone();
             async move {
                 if done {
@@ -1465,7 +1468,10 @@ async fn rc_watch(
                         (Bytes::from_static(b": keepalive\n\n"), false)
                     }
                 };
-                Some((Ok::<_, Infallible>(frame), (watch, left, finished, target)))
+                Some((
+                    Ok::<_, Infallible>(frame),
+                    (watch, left, finished, target, open),
+                ))
             }
         },
     );

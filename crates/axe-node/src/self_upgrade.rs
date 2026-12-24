@@ -40,6 +40,8 @@ use crate::bot::ServerInfo;
 use crate::config::AutoUpgrade;
 use crate::version::{Build, PROTOCOL};
 use anyhow::{bail, Context, Result};
+use axe_core::telemetry::child::Start as _;
+use axe_core::telemetry::names::Program;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -279,6 +281,8 @@ pub fn exec(exe: &Path, handoff: &Handoff) -> anyhow::Error {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
+        // The next program starts its own log.
+        axe_core::telemetry::stop();
         let e = cmd.exec();
         anyhow::Error::new(e).context(format!("exec {}", exe.display()))
     }
@@ -678,6 +682,7 @@ pub fn handoff_level(exe: &Path) -> u32 {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null()),
+        Program::Axe,
     );
     let Ok(mut child) = child else { return 0 };
     let deadline = Instant::now() + PROBE_TIMEOUT;
@@ -713,7 +718,7 @@ fn preflight(staged: &Path) -> Result<()> {
     let out = std::process::Command::new(staged)
         .arg("config")
         .stdin(std::process::Stdio::null())
-        .output()
+        .output_as(Program::Axe)
         .with_context(|| format!("run {} config", staged.display()))?;
     if !out.status.success() {
         bail!(

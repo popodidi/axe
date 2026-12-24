@@ -12,6 +12,8 @@
 //! built in a `.partial` folder and renamed into place, as
 //! [`crate::transcribe::install`] does, so a failed or cut-short install
 //! leaves the previous state as it was.
+use crate::telemetry::child::{Child, Start as _};
+use crate::telemetry::names::Program;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
@@ -487,11 +489,11 @@ impl Store {
 /// Spawns `cmd`, retrying for up to a second while its program is still
 /// open for writing somewhere (ETXTBSY): an install finishing the file, or
 /// a process forked while it was written and not yet exec'd.
-pub fn spawn(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+pub fn spawn(cmd: &mut Command, program: Program) -> std::io::Result<Child> {
     const ETXTBSY: i32 = 26;
     let mut tries = 0;
     loop {
-        match cmd.spawn() {
+        match cmd.spawn_as(program) {
             Err(e) if e.raw_os_error() == Some(ETXTBSY) && tries < 40 => {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(25));
@@ -502,7 +504,10 @@ pub fn spawn(cmd: &mut Command) -> std::io::Result<std::process::Child> {
 }
 
 fn run(mut cmd: Command, timeout: Duration) -> std::io::Result<(bool, String, String)> {
-    let mut child = spawn(cmd.stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+    let mut child = spawn(
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped()),
+        Program::Harness,
+    )?;
     let mut readers = vec![];
     for pipe in [
         child
