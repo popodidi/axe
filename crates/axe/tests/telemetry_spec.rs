@@ -441,11 +441,10 @@ fn add_names(spec: &Spec, missing: &BTreeMap<String, Vec<String>>) {
             .unwrap();
         let reserved = e.reserved_ranges().map(|r| *r.end());
         let last = e.values().map(|v| v.number()).chain(reserved).max();
-        let mut next = last.unwrap() + 1;
         let start = proto.find(&format!("\nenum {list} {{")).unwrap();
         let end = start + proto[start..].find("\n}").unwrap();
         let mut lines = String::new();
-        for name in names {
+        for (next, name) in (last.unwrap() + 1..).zip(names) {
             let mut id = String::new();
             for c in name.chars() {
                 match c.is_ascii_alphanumeric() {
@@ -459,7 +458,6 @@ fn add_names(spec: &Spec, missing: &BTreeMap<String, Vec<String>>) {
                 false => format!(" [(name) = \"{name}\"]"),
             };
             lines += &format!("\n  {}_{id} = {next}{option};", screaming(list));
-            next += 1;
         }
         proto.insert_str(end, &lines);
     }
