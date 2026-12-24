@@ -1216,6 +1216,7 @@
       "task.set",
       "task.show",
       "task.wait",
+      "telemetry.max",
       "token.create",
       "token.list",
       "token.pair",

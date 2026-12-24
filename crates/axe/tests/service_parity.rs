@@ -502,6 +502,9 @@ impl Host for Db {
     fn store_stats(&self) -> Result<Value, ServiceError> {
         Err(ServiceError::bad_request("not in this test"))
     }
+    fn telemetry_max(&self, _activity: bool) -> Value {
+        json!({ "max": "off" })
+    }
     fn runtimes_view(&self) -> Value {
         json!({"runtimes": [], "clis": []})
     }

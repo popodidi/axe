@@ -690,10 +690,6 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         // A node's or Axe (macOS)'s telemetry on its way out: not for bots
         // and runs.
         ["api", "telemetry"] if !read => "dispatcher.report",
-        // The most this server's admin allows, and its last hour of activity
-        // for a problem report: for users and agents, not for a key that
-        // only makes login links or reads stats.
-        ["api", "telemetry"] => "task.rw",
         _ => return None,
     };
     Some((perm, resource))
@@ -1147,7 +1143,6 @@ mod tests {
         ("GET", &["api", "bots", "x", "tg", "file", "1"]),
         ("GET", &["api", "bots", "x", "tg", "file", "1", "1"]),
         ("GET", &["api", "bots", "x", "wakes", "1", "voice"]),
-        ("GET", &["api", "telemetry"]),
         ("POST", &["api", "telemetry"]),
         ("GET", &["healthz"]),
         ("GET", &["metrics"]),

@@ -273,6 +273,7 @@ enum Operation {
   OPERATION_META_OPS = 253 [(name) = "meta.ops"];
   OPERATION_META_ROUTING = 254 [(name) = "meta.routing"];
   OPERATION_STORE_STATS = 255 [(name) = "store.stats"];
+  OPERATION_TELEMETRY_MAX = 256 [(name) = "telemetry.max"];
 }
 
 // The kind of address a request went to. `:id` stands for whatever was there; the real value is never sent.

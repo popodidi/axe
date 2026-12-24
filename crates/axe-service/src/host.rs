@@ -350,6 +350,9 @@ pub trait Host: Send + Sync + 'static {
     fn server_routing(&self) -> Result<Value, ServiceError>;
     /// Blob and doc store totals (`GET /api/store/stats`).
     fn store_stats(&self) -> Result<Value, ServiceError>;
+    /// The most telemetry this server's admin allows, with the last hour of
+    /// its activity log if asked (`GET /api/telemetry`).
+    fn telemetry_max(&self, activity: bool) -> Value;
     /// Current runtimes view (`GET /api/runtimes`).
     fn runtimes_view(&self) -> Value;
     /// Adds a runtime of `harness` on the target node (`POST /api/runtimes`).

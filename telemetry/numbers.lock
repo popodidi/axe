@@ -1045,6 +1045,7 @@ Operation.task.routine = 18
 Operation.task.set = 20
 Operation.task.show = 16
 Operation.task.wait = 26
+Operation.telemetry.max = 256
 Operation.token.create = 130
 Operation.token.list = 129
 Operation.token.pair = 131

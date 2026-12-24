@@ -812,6 +812,7 @@ CLI and the registry against each other.
 | `meta.ops` | Read | `GET /api/meta/ops` | | | `meta.read` | |
 | `meta.routing` | Read | `GET /api/routing` | | | `stats.read` | |
 | `store.stats` | Read | `GET /api/store/stats` | | | `doc.rw` | |
+| `telemetry.max` | Read | `GET /api/telemetry` | | | `task.rw` | |
 
 `rule.add` takes `{"rule": {"match", "use", "priority"}}`; `rule.log` takes
 `?before=<event id>` (100 per page, newest first); `rule.explain` takes
@@ -866,11 +867,12 @@ unauthenticated credential exchanges (`POST /api/tokens/pairing/redeem`,
 `/api/bots/{name}/wakes/{id}/voice`, `/api/backup`) and the internal
 node/dispatcher protocol (`/api/dispatcher*`, and `POST /api/telemetry`, where
 a node or Axe (macOS) hands over [telemetry](../../../telemetry/README.md) to
-pass on). `GET /api/telemetry` answers `{"max": "off"|"basic"|"usage"}`, the
-server's `[telemetry] send` (`off` too when its log is off), and with
-`?activity=1` also `activity`: the last hour of its activity log, for a problem
-report; absent when the log is off. A key that only makes login links or reads
-stats cannot call it.
+pass on).
+
+`GET /api/telemetry` answers `{"max": "off"|"basic"|"usage"}`, the server's
+`[telemetry] send` (`off` too when its log is off), and with `?activity=1` also
+`activity`: the last hour of its activity log, for a problem report; absent when
+the log is off.
 
 ## Remote control
 

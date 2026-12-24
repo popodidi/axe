@@ -450,6 +450,7 @@ pub static OPS: List = List::new(&[
     "meta.ops",
     "meta.routing",
     "store.stats",
+    "telemetry.max",
 ]);
 
 /// The route templates `metrics::route` answers.

@@ -11737,6 +11737,45 @@
         "additionalProperties": true,
         "type": "object"
       }
+    },
+    {
+      "id": "telemetry.max",
+      "kind": "read",
+      "summary": "Show the most telemetry this server's admin allows",
+      "http": {
+        "method": "GET",
+        "path": "/api/telemetry"
+      },
+      "outlets": {
+        "api": true,
+        "cli": false,
+        "call": true,
+        "mcp": false
+      },
+      "query_params": [
+        "activity"
+      ],
+      "annotations": {
+        "title": "telemetry.max",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "activity": {
+            "description": "Query parameter `activity`",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
     }
   ]
 }

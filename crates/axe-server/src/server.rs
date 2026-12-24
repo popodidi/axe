@@ -1993,6 +1993,24 @@ impl axe_service::Host for State {
         serde_json::to_value(r).map_err(|e| service_error(e.into()))
     }
 
+    fn telemetry_max(&self, activity: bool) -> serde_json::Value {
+        let cfg = &self.cfg.telemetry;
+        let max = if axe_core::telemetry::off_because(cfg).is_some() {
+            axe_core::config::TelemetryLevel::Off
+        } else {
+            cfg.send
+        };
+        let mut v = json!({ "max": max });
+        if activity && max != axe_core::config::TelemetryLevel::Off {
+            let dir = axe_core::config::expand_tilde(&cfg.dir);
+            v["activity"] = json!(axe_core::telemetry::report::activity(
+                &dir,
+                axe_core::telemetry::now()
+            ));
+        }
+        v
+    }
+
     fn store_stats(&self) -> Result<serde_json::Value, axe_service::ServiceError> {
         let refs = self
             .refs
@@ -4701,27 +4719,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
     match (req.method.as_str(), path.as_slice()) {
         ("POST", ["api", "bots", name, "tg", "send-file"]) => tg_send_file(st, req, name),
         ("GET", ["healthz"]) => ok(200, &json!({ "ok": true })),
-        // For Axe (macOS): the most its users may send, and with
-        // `?activity=1` this server's last hour for a problem report.
-        ("GET", ["api", "telemetry"]) => {
-            let cfg = &st.cfg.telemetry;
-            let off = axe_core::telemetry::off_because(cfg).is_some();
-            let max = if off {
-                axe_core::config::TelemetryLevel::Off
-            } else {
-                cfg.send
-            };
-            let mut v = json!({ "max": max });
-            if req.query("activity") == Some("1") && max != axe_core::config::TelemetryLevel::Off {
-                let dir = axe_core::config::expand_tilde(&cfg.dir);
-                v["activity"] = json!(axe_core::telemetry::report::activity(
-                    &dir,
-                    axe_core::telemetry::now()
-                ));
-            }
-            ok(200, &v)
-        }
-
         ("POST", ["api", "dispatcher", "recovery"]) => {
             let b: serde_json::Value = req.json()?;
             let unresolved = remote::unresolved(&st.conn(), remote::field(&b, "id")?)?;

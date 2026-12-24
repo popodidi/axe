@@ -26,6 +26,7 @@ pub const MCP_EXCLUDED: &[&str] = &[
     "token.pair",
     "usage.ingest",
     "node.reconcile",
+    "telemetry.max",
 ];
 
 /// Operations whose execution interacts with external systems beyond axe's own
@@ -194,6 +195,7 @@ pub fn query_params_of(op: &Op) -> &'static [&'static str] {
         "rc.set" | "rc.do" => &["timeout_ms", "reason"],
         // GET operations with well-known query parameters.
         "meta.ops" => &["outlet"],
+        "telemetry.max" => &["activity"],
         "task.list" => &["state", "owner", "label", "goal", "routine", "all", "limit"],
         "task.log" => &["limit", "before"],
         "rule.list" => &["owner", "label", "repo", "goal", "bot", "workload"],

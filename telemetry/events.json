@@ -2272,6 +2272,7 @@
       "task.set": 20,
       "task.show": 16,
       "task.wait": 26,
+      "telemetry.max": 256,
       "token.create": 130,
       "token.list": 129,
       "token.pair": 131,

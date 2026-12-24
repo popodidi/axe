@@ -496,3 +496,23 @@ pub static STORE_STATS: Op = Op {
     security_check: None,
     handler: |call| Reply::ok(call.host.store_stats()?),
 };
+
+/// For Axe (macOS) and `axe report`. Not for a key that only makes login
+/// links or reads stats, so not `meta.read`.
+pub static TELEMETRY_MAX: Op = Op {
+    id: "telemetry.max",
+    kind: OpKind::Read,
+    summary: "Show the most telemetry this server's admin allows",
+    http: Route {
+        method: "GET",
+        path: "/api/telemetry",
+    },
+    legacy: &[],
+    cli: None,
+    perm: "task.rw",
+    resource_of: None,
+    class: None,
+    work_of: None,
+    security_check: None,
+    handler: |call| Reply::ok(call.host.telemetry_max(call.req.flag("activity"))),
+};

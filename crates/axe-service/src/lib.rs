@@ -309,6 +309,7 @@ pub static OPS: &[&Op] = &[
     &meta_ops::OPS,
     &meta_ops::ROUTING,
     &meta_ops::STORE_STATS,
+    &meta_ops::TELEMETRY_MAX,
 ];
 
 /// The operations by noun, for the CLI: `ops::rule::ADD.url(&[])`, with
@@ -456,6 +457,9 @@ pub mod ops {
     }
     pub mod store {
         pub use crate::meta_ops::STORE_STATS as STATS;
+    }
+    pub mod telemetry {
+        pub use crate::meta_ops::TELEMETRY_MAX as MAX;
     }
 }
 

@@ -601,7 +601,8 @@
       "meta.version",
       "meta.ops",
       "meta.routing",
-      "store.stats"
+      "store.stats",
+      "telemetry.max"
     ],
     "outcome": [
       "ok",
