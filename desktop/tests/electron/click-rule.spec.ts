@@ -11,7 +11,7 @@
  * `AXE_LIVE_DEV_SHOTS_DIR`, each step copies the real X framebuffer (XWD).
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -33,12 +33,25 @@ type Hooks = {
 };
 type Main = { __axeDesktop: Hooks; __banners: Record<string, () => void>; __opened: string[] };
 
-function shot(name: string) {
+/** Copies the framebuffer once it has stopped changing: the X server can paint well after the DOM and Main agree. */
+async function shot(page: Page, name: string) {
   const fb = process.env.AXE_LIVE_DEV_FBDIR;
   const out = process.env.AXE_LIVE_DEV_SHOTS_DIR;
   if (!fb || !out) return;
+  // Off every control: no hover state in the picture.
+  await page.mouse.move(0, 0);
+  const screen = join(fb, "Xvfb_screen0");
+  let last = readFileSync(screen);
+  let still = 0;
+  for (let i = 0; i < 60 && still < 4; i++) {
+    await page.waitForTimeout(500);
+    const now = readFileSync(screen);
+    still = now.equals(last) ? still + 1 : 0;
+    last = now;
+  }
   mkdirSync(out, { recursive: true });
-  copyFileSync(join(fb, "Xvfb_screen0"), join(out, `${name}.xwd`));
+  writeFileSync(join(out, `${name}.xwd`), last);
+  if (still < 4) console.warn(`${name}: the screen never settled`);
 }
 
 test.beforeAll(async () => {
@@ -158,11 +171,6 @@ test("a click previews over the canvas and âŒ˜ opens a pane, from the canvas, âŒ
     await expect(modal).toHaveCount(0);
   };
   const panes = page.locator("[data-pane-id][data-widget-id]");
-  const settled = async () => {
-    // Off every control: no hover state in the picture.
-    await page.mouse.move(0, 0);
-    await page.waitForTimeout(700);
-  };
   try {
     const notNow = page.getByTestId("notify-offer").getByRole("button", { name: "Not now" });
     if (await notNow.isVisible().catch(() => false)) await notNow.click();
@@ -176,8 +184,7 @@ test("a click previews over the canvas and âŒ˜ opens a pane, from the canvas, âŒ
       await row.click();
       await expect(modal).toHaveAttribute("data-kind", "task");
       await expect(modal).toContainText("Verify the canary rollout");
-      await settled();
-      shot(`${theme}-1-tasks-overview`);
+      await shot(page, `${theme}-1-tasks-overview`);
       await esc();
       await expect(row).toBeFocused();
 
@@ -193,8 +200,7 @@ test("a click previews over the canvas and âŒ˜ opens a pane, from the canvas, âŒ
       await expect(modal).toHaveAttribute("data-kind", "doc");
       await expect(modal).toContainText("Restore the last good release");
       await expect(panes).toHaveCount(2 + (theme === "light" ? 1 : 0));
-      await settled();
-      shot(`${theme}-2-doc-link`);
+      await shot(page, `${theme}-2-doc-link`);
       await esc();
 
       // An item from âŒ˜K.
@@ -202,25 +208,21 @@ test("a click previews over the canvas and âŒ˜ opens a pane, from the canvas, âŒ
       const box = page.getByTestId("cmdk").getByRole("combobox");
       await box.fill("onboarding");
       await expect(page.getByTestId("cmdk").getByRole("option", { name: /Refresh the onboarding guide/ })).toBeVisible({ timeout: 10_000 });
-      await settled();
-      shot(`${theme}-3a-cmdk-hints`);
+      await shot(page, `${theme}-3a-cmdk-hints`);
       await box.press("Enter");
       await expect(modal).toContainText("Refresh the onboarding guide");
-      await settled();
-      shot(`${theme}-3b-cmdk-item`);
+      await shot(page, `${theme}-3b-cmdk-item`);
       await esc();
 
       // Over a live web pane: the page steps aside, and comes back.
       const attached = () => app.evaluate(() => (globalThis as unknown as Main).__axeDesktop.browserViews.inspect().views.filter((v) => v.attached).map((v) => v.url));
       if (theme === "dark") await openPane(page, `${fixtureUrl}/`, /127\.0\.0\.1/, `${MOD}+Enter`);
       await expect.poll(attached, { timeout: 15_000 }).toEqual([`${fixtureUrl}/`]);
-      await settled();
-      shot(`${theme}-4a-web-pane`);
+      await shot(page, `${theme}-4a-web-pane`);
       await row.click();
       await expect(modal).toHaveAttribute("data-kind", "task");
       await expect.poll(attached).toEqual([]);
-      await settled();
-      shot(`${theme}-4b-over-web-pane`);
+      await shot(page, `${theme}-4b-over-web-pane`);
       await esc();
       await expect.poll(attached).toEqual([`${fixtureUrl}/`]);
 
@@ -232,8 +234,8 @@ test("a click previews over the canvas and âŒ˜ opens a pane, from the canvas, âŒ
       await expect(modal).toHaveAttribute("data-kind", "browser");
       await expect.poll(attached, { timeout: 15_000 }).toEqual([`${fixtureUrl}/child`]);
       await expect(panes).toHaveCount(3);
-      await settled();
-      shot(`${theme}-5-new-window-link`);
+      await expect(modal.getByRole("button", { name: "Reload" })).toBeVisible();
+      await shot(page, `${theme}-5-new-window-link`);
       await esc();
       await expect.poll(attached).toEqual([`${fixtureUrl}/`]);
     }
@@ -260,8 +262,7 @@ test("a notification click opens its item in the app once, whatever the window i
       await banner(app, `Escalated ${theme}`);
       await expect(modal).toContainText("Verify the canary rollout");
       await expect(page.getByTestId("cmdk")).toHaveCount(0);
-      await page.waitForTimeout(700);
-      shot(`${theme}-6-task-notification`);
+      await shot(page, `${theme}-6-task-notification`);
       await page.keyboard.press("Escape");
       await expect(modal).toHaveCount(0);
 
@@ -272,8 +273,7 @@ test("a notification click opens its item in the app once, whatever the window i
       await expect
         .poll(() => app.evaluate(() => (globalThis as unknown as Main).__axeDesktop.browserViews.inspect().views.map((v) => v.url)), { timeout: 15_000 })
         .toEqual([`${axe.url}/services/status-page`]);
-      await page.waitForTimeout(1500);
-      shot(`${theme}-7-service-notification`);
+      await shot(page, `${theme}-7-service-notification`);
       await page.keyboard.press("Escape");
       await expect(modal).toHaveCount(0);
     }

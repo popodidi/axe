@@ -169,6 +169,20 @@ describe("links a web page sends to a new window", () => {
     await eventually(() => expect(t.widgets()).toEqual(["axe.browser", "axe.browser"]));
     expect(t.hud.getState().preview).toBeNull();
   });
+
+  it("stops showing a load that ended before the mount reply arrived", async () => {
+    const api = seeded();
+    const mounted = api.browserMount.bind(api);
+    api.browserMount = async (id, opts) => {
+      const res = await mounted(id, opts);
+      return res.ok ? { ok: true, value: { ...res.value, loading: true } } : res;
+    };
+    const t = await mount(api);
+    t.open("axe.browser", { url: "https://example.com/" });
+    await settle();
+    expect(screen.queryByRole("button", { name: "Stop loading" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  });
 });
 
 describe("openResource from a widget", () => {
