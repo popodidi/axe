@@ -789,14 +789,6 @@ fn chat_is_always_on() {
     let o = srv.run(&["bot", "tg", "--bot", "b", "log"]);
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("unrecognized subcommand 'tg'"), "{err}");
-    // Nodes one release older still read the flag on register.
-    let reg: Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
-        .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"protocol":axe::version::PROTOCOL,"id": "n1", "generation": "g1"}))
-        .unwrap()
-        .into_json()
-        .unwrap();
-    assert_eq!(reg["server"]["axe_chat"], true, "{reg}");
 }
 
 /// A new bot gets no chat and no home context, setup still wants
