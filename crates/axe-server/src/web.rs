@@ -21,11 +21,11 @@ pub fn built() -> bool {
 }
 
 /// The dashboard's view paths (`/tasks`, `/bots/<name>`, `/stats/cost`,
-/// `web/lib/route.ts`), and `runtimes`, which Desktop 0.16 opens: each is the
-/// dashboard page, which reads the view from the path.
-const VIEWS: [&str; 12] = [
+/// `web/lib/route.ts`): each is the dashboard page, which reads the view from
+/// the path.
+const VIEWS: [&str; 11] = [
     "tasks", "nodes", "routines", "services", "tunnels", "bots", "goals", "store", "stats",
-    "runtimes", "settings", "access",
+    "settings", "access",
 ];
 
 /// The embedded file for a request path: the file itself, then `<path>.html`

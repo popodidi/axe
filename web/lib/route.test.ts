@@ -31,10 +31,6 @@ describe("route", () => {
     expect(canonical(at("/?task=2287"))).toBe("/tasks/2287?state=active");
     expect(canonical(at("/bots?bot=cos"))).toBe("/bots/cos");
   });
-  it("opens Settings' Runtimes section for /runtimes (Desktop 0.16)", () => {
-    expect(canonical(at("/runtimes?server=http://x"))).toBe("/settings?server=http%3A%2F%2Fx&section=runtimes");
-    expect(canonical(at("/settings?section=runtimes"))).toBeNull();
-  });
   it("leaves a canonical URL alone", () => {
     for (const u of ["/tasks", "/tasks/12?tab=runs", "/bots/tn-cos", "/stats/cost?days=30", "/stats?days=30"])
       expect(canonical(at(u))).toBeNull();

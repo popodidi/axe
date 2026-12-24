@@ -83,12 +83,6 @@ const viewOf = (p: URLSearchParams) =>
 export function routeParams(loc: Loc = here()): URLSearchParams {
   const p = new URLSearchParams(loc.search);
   const [first, item] = loc.pathname.split("/").filter(Boolean).map(decode);
-  // Desktop 0.16 opens Settings' Runtimes section as `/runtimes`.
-  if (first === "runtimes") {
-    p.set("view", "settings");
-    p.set("section", "runtimes");
-    return p;
-  }
   const view = first && views.includes(first) ? first : "tasks";
   p.set("view", view);
   const param = pathParams[view];
