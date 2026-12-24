@@ -275,10 +275,16 @@ impl crate::core::Axe for State {
         self.stop.load(Ordering::SeqCst)
     }
     fn runtimes(&self, node: Option<&str>) -> serde_json::Value {
-        match node {
-            Some(id) => node_link::with_target(Some(id.into()), || runtimes_view(self)),
-            None => runtimes_view(self),
+        let Some(id) = node else {
+            return runtimes_view(self);
+        };
+        // A removed node has no runtimes: its open cards close.
+        if reading(|| node_bind::list(&self.conn(), false))
+            .is_ok_and(|nodes| nodes.iter().all(|n| n.name != id))
+        {
+            return json!({"managed": true, "runtimes": [], "stale": false});
         }
+        node_link::with_target(Some(id.into()), || runtimes_view(self))
     }
     fn on_bot_node(&self, bot: &str, f: &mut dyn FnMut()) {
         let node = node_bind::bot_node(&self.conn(), bot)
@@ -4947,8 +4953,9 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             let scope = access::node_scope(st, req, b["id"].as_str().unwrap_or_default())?;
             let node = node_bind::dispatcher_of(&scope.node).filter(|id| !id.is_empty());
             // The card is about that node only where there are several.
-            let several = reading(|| node_bind::list(&st.conn(), false))?.len() > 1;
-            b["node"] = json!(node.filter(|_| several));
+            let nodes = reading(|| node_bind::list(&st.conn(), false))?;
+            let known = |id: &&str| nodes.len() > 1 && nodes.iter().any(|n| n.name == *id);
+            b["node"] = json!(node.filter(known));
             ok(200, &runtime_alert(st, &b)?)
         }
         _ => {

@@ -5342,6 +5342,21 @@ fn a_runtime_card_closes_with_its_own_nodes_runtime() {
     });
 }
 
+/// A removed node reports no more: its open card closes as removed.
+#[test]
+fn a_removed_nodes_runtime_card_closes() {
+    let rig = two_nodes_with_claude_1();
+    report_claude(&rig, "d2", "limited");
+    claude_alert(&rig, "d2", "limited", "rate_limited", Value::Null);
+    let card = rig.messages().last().unwrap().3;
+    rig.srv().ok(&["node", "rm", "d2", "--force"]);
+    rig.stub.push(text_msg(100, 200, OWNER, OWNER, "hi"));
+    wait_for("the removed node's card to close", 20, || {
+        !stored_card(&rig, card).1["closed"].is_null()
+    });
+    assert_eq!(stored_card(&rig, card).0, "Claude 1 was removed.");
+}
+
 /// Nodes that share an account reach the same quota window together: each
 /// sends its own nearly-out card, once.
 #[test]
