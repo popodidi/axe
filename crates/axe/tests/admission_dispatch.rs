@@ -1474,7 +1474,16 @@ fn a_long_pause_wakes_each_owning_bot_once_per_episode() {
             std::thread::sleep(Duration::from_millis(200));
         }
     };
-    pass(&mut d, 3000);
+    // The server looks once a second, so a wake can take three looks.
+    let woken = |d: &mut Live, b1: usize, b2: usize| {
+        for _ in 0..50 {
+            if pause_wakes("b1").len() >= b1 && pause_wakes("b2").len() >= b2 {
+                break;
+            }
+            pass(d, 200);
+        }
+    };
+    woken(&mut d, 1, 1);
     assert!(admissions(&conn).is_empty());
     let w1 = pause_wakes("b1");
     assert_eq!(w1.len(), 1, "{w1:?}");
@@ -1496,7 +1505,7 @@ fn a_long_pause_wakes_each_owning_bot_once_per_episode() {
     pass(&mut d, 600);
     assert_eq!(admissions(&conn), [t1, t3]);
     rig.set_disk(Ok(10 * GIB));
-    pass(&mut d, 3000);
+    woken(&mut d, 2, 1);
     assert_eq!(
         db::ready_bot_owned(&conn).unwrap(),
         [("b1".to_string(), t2)]
