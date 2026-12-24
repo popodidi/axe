@@ -44,11 +44,13 @@ with its "What's new" section from [CHANGELOG.md](../../../CHANGELOG.md).
 
 Builds of `main` are not releases. Each `main` commit's build is the image
 `ghcr.io/popodidi/axe:sha-<commit>` (Linux x86_64, newest 30 commits kept),
-and the one prerelease `edge` (titled `Axe edge`) holds the build of `main`'s head for every
+and the one prerelease `edge` (titled `Axe edge`) holds the newest finished build of `main` for every
 platform a release has (`axe-edge-<os>-<arch>.tar.gz`, each with its
 `.sha256`, and Axe Desktop's edge build; `.github/workflows/image.yml`),
-replaced on every `main` push whose build has both products (a build
-missing Axe Desktop leaves the previous `edge` in place) and
+replaced by each newer `main` build that has both products (a build
+missing Axe Desktop leaves the previous `edge` in place; when `main` moves
+faster than the macOS build, commits a newer one has already replaced are
+skipped) and
 never marked latest: `install.sh` and a default `axe upgrade` install `v*`
 releases only ([Edge channel](#edge-channel) follows it). Its notes open with
 its one version, `<next minor>-edge.<run>.<sha>` (`0.12.0-edge.121.2307b5b`
@@ -96,7 +98,7 @@ the app into Applications. Builds from v0.17 on are signed and notarized;
 macOS blocks the first launch of an earlier one: open System Settings →
 Privacy & Security and choose Open Anyway. Each app then checks for updates by
 itself, downloads a new build and installs it when you choose Restart to
-install (a build before v0.17 offers the new `.dmg` instead): Axe follows releases, Axe Edge every build of `main`; the
+install (a build before v0.17 offers the new `.dmg` instead): Axe follows releases, Axe Edge builds of `main`; the
 app is the channel, there is no channel setting. Axe offers only a release
 the active profile's server works with (the `desktop_compat` range of
 [`GET /api/version`](../reference/api.md#versions-and-protocol-levels):
@@ -132,8 +134,8 @@ export AXE_UPDATE_CHECK=0
 ### Edge channel
 
 The edge channel follows `main` instead of releases: the `edge` prerelease,
-rebuilt from `main`'s head on every push. It has every change as soon as it
-merges, and every regression too; releases are the tested path. Opt in with
+rebuilt from `main`'s newest commit as `main` moves. It has every change soon
+after it merges, and every regression too; releases are the tested path. Opt in with
 the config file (`$AXE_CONFIG`, default `~/.config/axe/config.toml`;
 [Configuration](../reference/config.md)):
 

@@ -267,7 +267,7 @@ upgrade_abort_unprotected = false
 
 `[upgrade]` (CLI): `channel` is what `axe upgrade` installs and its daily
 hint compares against: `"stable"` (default, the latest `v*` release) or
-`"edge"` (the `edge` prerelease, `main`'s head;
+`"edge"` (the `edge` prerelease, the newest finished build of `main`;
 [Edge channel](../getting-started/install.md#edge-channel)).
 `axe upgrade --channel` overrides it for one run.
 
