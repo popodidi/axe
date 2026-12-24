@@ -4133,3 +4133,8 @@ fn node_lines_name_the_node_its_secrets_and_a_switch() {
         "{lines}"
     );
 }
+
+#[test]
+fn scratch_fails_on_purpose() {
+    panic!("scratch");
+}

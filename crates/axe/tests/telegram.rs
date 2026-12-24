@@ -9943,3 +9943,8 @@ fn tg_file_access_owner_own_bot_cross_bot_and_wrong_chat() {
     // No Telegram `getFile` call occurred for any denied request.
     assert_eq!(rig.stub.calls("getFile").len(), calls_before_denied);
 }
+
+#[test]
+fn scratch_fails_on_purpose() {
+    panic!("scratch");
+}

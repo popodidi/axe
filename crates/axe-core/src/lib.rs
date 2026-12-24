@@ -1,3 +1,4 @@
+//! (scratch)
 //! axe's core: the primitives (task, bot, service, routine, doc, blob,
 //! form, goal), their storage and actions (`core::Axe`), the runtime
 //! resolver and the harness table. The adapters sit above it in their own

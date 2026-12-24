@@ -309,3 +309,8 @@ fn label_rename_moves_the_label_in_bot_goal_and_service_labels() {
         serde_json::json!(["n"])
     );
 }
+
+#[test]
+fn scratch_fails_on_purpose() {
+    panic!("scratch");
+}
