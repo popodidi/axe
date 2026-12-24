@@ -17,8 +17,8 @@ export function when(at: number, now = new Date()): string {
 }
 
 const BLOCKED: Record<NonNullable<PrivacyState["blocked"]>, string> = {
-  do_not_track: "DO_NOT_TRACK is set on this Mac, so Axe sends nothing by itself.",
-  disabled: "The activity log is off in the axe config file ([telemetry] enabled), so nothing is recorded or sent.",
+  do_not_track: "DO_NOT_TRACK is set on this Mac, so Axe sends nothing by itself but update checks.",
+  disabled: "The activity log is off in the axe config file ([telemetry] enabled), so nothing is recorded, and nothing but update checks is sent.",
   config: "The axe config file turns sending off ([telemetry] send).",
   no_address: "This version of Axe has no address to send to yet, so nothing leaves this Mac. Your choices are kept for a version that has one.",
 };

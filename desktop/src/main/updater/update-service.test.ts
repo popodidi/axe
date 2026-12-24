@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { UpdateChannel } from "../../shared/profiles";
 import { API, DL, FakeGithub } from "../../test/fake-github";
 import { ReleaseFeed } from "./release-feed";
-import { UpdateError, UpdateService, type Clock } from "./update-service";
+import { CHECK_EVERY_MS, UpdateError, UpdateService, type Clock } from "./update-service";
 
 const clock: Clock = { now: () => Date.UTC(2026, 11, 21, 12), setTimeout: () => 0, clearTimeout: () => {} };
 const EDGE_BUILD = "0.17.0-edge.383.ab12cd3";
@@ -83,5 +83,107 @@ describe("Axe for someone who chose Edge", () => {
     const up = setup({ app: "edge", channel: "edge", current: "0.17.0-edge.384.c0ffee1", toAxeEdge: () => true });
     up.gh.publish({ version: "0.17.0-edge.384.c0ffee1", channel: "edge", schema: 60, asset: "Axe-Edge" });
     expect((await up.svc.check()).phase).toBe("up_to_date");
+  });
+});
+
+describe("our host, asked before GitHub", () => {
+  const H = 60 * 60_000;
+  /** Axe 0.18.0 whose host answers `say`; `sixHours()` is the next timed check. */
+  function timed(say: () => Promise<string | null>, o: { nodeSkew?: boolean } = {}) {
+    const gh = new FakeGithub();
+    gh.publish({ version: "0.18.0", channel: "beta", schema: 60 });
+    let now = Date.UTC(2026, 11, 24);
+    let due: (() => void) | null = null;
+    const asked = { n: 0 };
+    const svc = new UpdateService({
+      mode: "unsigned",
+      current: "0.18.0",
+      channel: "beta",
+      feed: new ReleaseFeed({ fetch: (u, i) => gh.fetch(u, i), now: () => now, api: API }),
+      newestVersion: { ask: () => (asked.n++, say()) },
+      localSchema: () => 60,
+      clock: { now: () => now, setTimeout: (fn) => (due = fn), clearTimeout: () => (due = null) },
+      openExternal: () => {},
+    });
+    if (o.nodeSkew) svc.setNodeSkew({ host: "a", need: 5, have: 4, version: "0.18.0" });
+    const sixHours = async () => {
+      now += CHECK_EVERY_MS;
+      due!();
+      await svc.whenIdle();
+      return svc.state;
+    };
+    return { gh, svc, asked, sixHours };
+  }
+
+  it("saves the request to GitHub while nothing is newer, and asks GitHub at least once a day", async () => {
+    const { gh, svc, asked, sixHours } = timed(async () => "0.18.0");
+    expect((await svc.check()).phase).toBe("up_to_date");
+    const lists: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      const s = await sixHours();
+      expect(s).toMatchObject({ phase: "up_to_date", error: null });
+      expect(Date.parse(s.nextCheckAt!) - Date.parse(s.checkedAt!)).toBe(6 * H);
+      lists.push(gh.requests.list);
+    }
+    expect(lists).toEqual([1, 1, 1, 2, 2, 2, 2, 3]);
+    expect(asked.n).toBe(9);
+  });
+
+  it("names a newer version: GitHub is asked at once, and the offer is GitHub's", async () => {
+    let latest = "0.18.0";
+    const { gh, svc, sixHours } = timed(async () => latest);
+    await svc.check();
+    gh.publish({ version: "0.18.1", channel: "beta", schema: 60 });
+    latest = "0.19.0";
+    expect(await sixHours()).toMatchObject({ phase: "available", release: { version: "0.18.1" } });
+  });
+
+  it("names a version GitHub does not have: nothing is offered and nothing is said", async () => {
+    const { gh, svc, sixHours } = timed(async () => "99.0.0");
+    await svc.check();
+    for (let i = 0; i < 3; i++) expect(await sixHours()).toMatchObject({ phase: "up_to_date", release: null, capped: null, error: null });
+    expect(gh.requests.list).toBe(4);
+  });
+
+  it("names an older version: no downgrade, and an update is hidden for a day at most", async () => {
+    const { gh, svc, sixHours } = timed(async () => "0.1.0");
+    await svc.check();
+    gh.publish({ version: "0.18.1", channel: "beta", schema: 60 });
+    const phases = [];
+    for (let i = 0; i < 4; i++) phases.push((await sixHours()).phase);
+    expect(phases).toEqual(["up_to_date", "up_to_date", "up_to_date", "available"]);
+  });
+
+  it("cannot hide an update from Check for Updates, nor take back an offer", async () => {
+    const { gh, svc, sixHours } = timed(async () => "0.18.0");
+    await svc.check();
+    gh.publish({ version: "0.18.1", channel: "beta", schema: 60 });
+    expect(await svc.check()).toMatchObject({ phase: "available", release: { version: "0.18.1" } });
+    gh.publish({ version: "0.18.2", channel: "beta", schema: 60 });
+    expect(await sixHours()).toMatchObject({ phase: "available", release: { version: "0.18.2" } });
+  });
+
+  it("does not hold back a node that waits for an update", async () => {
+    const { gh, svc, sixHours } = timed(async () => "0.18.0", { nodeSkew: true });
+    await svc.whenIdle();
+    gh.publish({ version: "0.18.1", channel: "beta", schema: 60 });
+    expect((await sixHours()).phase).toBe("available");
+  });
+
+  it.each([
+    ["no answer", async () => null],
+    ["a failure", () => Promise.reject(new Error("down"))],
+  ])("%s: every check asks GitHub, as without a host", async (_, say) => {
+    const { gh, svc, sixHours } = timed(say);
+    await svc.check();
+    for (let i = 0; i < 3; i++) expect(await sixHours()).toMatchObject({ phase: "up_to_date", error: null });
+    expect(gh.requests.list).toBe(4);
+  });
+
+  it("is not waited for on launch and on Check for Updates", async () => {
+    const { gh, svc } = timed(() => new Promise(() => {}));
+    gh.publish({ version: "0.18.1", channel: "beta", schema: 60 });
+    expect((await svc.check()).phase).toBe("available");
+    expect((await svc.check()).phase).toBe("available");
   });
 });

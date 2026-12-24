@@ -19,7 +19,7 @@
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { NODE_PROTOCOL } from "../../src/shared/protocol";
@@ -119,6 +119,25 @@ async function settings(page: Page) {
   await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Updates" }).click();
   return dialog;
 }
+
+test("our host is asked first, with telemetry off too, and GitHub has the offer", async () => {
+  gh = new FakeGithub(base, `${base}/popodidi/axe/releases/download`);
+  gh.publish({ version: "0.13.0", channel: "beta", schema: 53 });
+  const asked: { url?: string; headers: unknown }[] = [];
+  // It names a version GitHub does not have.
+  const host = createServer((req, res) => (asked.push({ url: req.url, headers: req.headers }), res.end('{"latest":"99.0.0","update":true}')));
+  await new Promise<void>((ok) => host.listen(0, "127.0.0.1", ok));
+  const at = `127.0.0.1:${(host.address() as { port: number }).port}`;
+  const config = join(mkdtempSync(join(tmpdir(), "axe-desktop-updates-")), "config.toml");
+  writeFileSync(config, `[telemetry]\nendpoint = "http://${at}"\nsend = "off"\n`);
+  const { app, page } = await launch({ AXE_CONFIG: config, DO_NOT_TRACK: "1" });
+  await expect(page.getByTestId("update-banner")).toHaveText("Update available (v0.13.0)—Download DMG ↗", { timeout: 30_000 });
+  const version = await app.evaluate(({ app }) => app.getVersion());
+  const [os, arch] = [process.platform === "darwin" ? "macos" : process.platform, process.arch === "x64" ? "x86_64" : process.arch];
+  await expect.poll(() => asked).toEqual([{ url: `/v1/updates?version=${version}&channel=release&os=${os}&arch=${arch}`, headers: { host: at, "user-agent": "axe", connection: "close" } }]);
+  await app.close();
+  await new Promise<void>((ok) => host.close(() => ok()));
+});
 
 test("an unsigned build finds a newer release, prompts, and opens its DMG", async () => {
   gh = new FakeGithub(base, `${base}/popodidi/axe/releases/download`);

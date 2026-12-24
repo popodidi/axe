@@ -79,6 +79,7 @@ import { AppTray } from "./tray/app-tray";
 import { trayUnreadCount } from "./tray/tray-menu";
 import { readBuildInfo, updateMode } from "./updater/build-info";
 import { localSchema } from "./updater/local-schema";
+import { NewestVersion } from "./updater/newest-version";
 import { ReleaseFeed } from "./updater/release-feed";
 import { electronSignedUpdater } from "./updater/signed-updater";
 import { UpdateService, type SignedUpdater } from "./updater/update-service";
@@ -535,6 +536,7 @@ app.whenReady().then(async () => {
         : undefined,
     servers: () => ranges.view(currentProfileId(), (pid) => store.get(pid)?.name),
     feed: new ReleaseFeed({ app: id.kind, fetch: fetcher, now: Date.now, api: feedApi }),
+    newestVersion: new NewestVersion({ host: () => telemetry.updateHost(), now: Date.now }),
     localSchema: () => localSchema(store.list().flatMap((p) => (p.server.mode === "local" ? [join(p.server.dir, "axe.db")] : [])), build.schema),
     updater: signedUpdater,
     openExternal: (url) => shell.openExternal(url),

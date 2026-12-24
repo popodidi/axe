@@ -283,7 +283,10 @@ version above the running one, and holds back one whose schema is older
 than this Mac's data (`local-schema.ts`: `user_version` of each local
 server's `axe.db`, WAL included, and the build's own schema). A failed check (offline, GitHub's rate limit, a bad
 feed) keeps an offer already made and retries (at the rate-limit reset, or
-in 30 minutes).
+in 30 minutes). A build with a telemetry destination asks that host for the
+newest version first (`newest-version.ts`); its "nothing newer" can only spare
+a 6-hour check the request to GitHub, for less than a day
+([what is counted](../telemetry/README.md#update-checks)).
 
 - Unsigned build (a dry run or a local build): "Update available (vX) — Download DMG ↗"
   at the top of the workspace, in Settings and in the menu bar (with a `•` badge); Main
