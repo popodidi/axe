@@ -56,7 +56,7 @@ regenerate it from the repository root with
 |---|---|
 | Page shell, URL state (view paths, `tab`, filters, pane scroll), keyboard shortcuts, live refresh | `app/dashboard.tsx`, `lib/route.ts`, `lib/use-pane-scroll.ts`, `lib/layout.ts` |
 | Task list and detail model, copyable commands | `lib/model.ts` (`lib/model.test.ts` pins the command strings) |
-| Views | `components/dashboard/` (`routines`, `services`, `bots`, `goals`, `stats`, `cost`) |
+| Views | `components/dashboard/` (`views` in `lib/route.ts` lists them) |
 | List/detail grammar: side pane header, state badge, field grid, sections, list empty state | `components/dashboard/side-pane.tsx` |
 | Services page model (state, uptime, per node) | `lib/services.ts` |
 | Settings → Runtimes: state, last error and the /runtimes actions (Add, Install, Log in through a sealed form or device link, Check, Retry, Remove) | `components/dashboard/runtimes.tsx`, `lib/runtimes.ts` |

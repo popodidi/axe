@@ -12,7 +12,6 @@ import type {
   NodeMetricsSnapshot,
   NodesListSnapshot,
   RoutinesListSnapshot,
-  RuntimesListSnapshot,
   ServicesListSnapshot,
   StatsAttentionSnapshot,
   StatsCostSnapshot,
@@ -22,6 +21,7 @@ import type {
   ViewSpec,
 } from "@axe-os/data-hub";
 import type { CanvasBoxHost } from "../../../shared/canvas/contract";
+import { useNodeRuntimes, type NodeRuntimes } from "./node-runtimes";
 import { DoneTracker } from "./pulse-done";
 import { DONE_MS, type Finished, type Samples } from "./pulse-model";
 import { dayKey, DAYS, digestAttention, digestCost, digestHistory, lastDays, taskOwners, type Attention, type Cost, type History } from "./pulse-stats";
@@ -124,7 +124,8 @@ export type PulseData = {
   active: TasksListSnapshot | null;
   nodes: NodesListSnapshot | null;
   bots: BotsListSnapshot | null;
-  runtimes: RuntimesListSnapshot | null;
+  /** Every node's runtimes, in the order of `nodeList`. */
+  runtimes: readonly NodeRuntimes[];
   services: ServicesListSnapshot | null;
   routines: RoutinesListSnapshot | null;
   costSnap: StatsCostSnapshot | null;
@@ -150,11 +151,11 @@ export function usePulseData(host: CanvasBoxHost, bot: string): PulseData {
 
   const nodes = useView(host, { kind: "nodes.list" });
   const bots = useView(host, { kind: "bots.list" });
-  const runtimes = useView(host, { kind: "runtimes.list" });
   const services = useView(host, { kind: "services.list" });
   const routines = useView(host, { kind: "routines.list" });
   const costSnap = useView(host, { kind: "stats.cost", since, stepDays: 1 });
   const nodeList = nodes?.nodes ?? NO_NODES;
+  const runtimes = useNodeRuntimes(host, nodes, nodeList);
   const metrics = useNodeMetrics(host, nodeList);
 
   const [readAt, setReadAt] = useState(() => Date.now());

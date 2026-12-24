@@ -181,8 +181,8 @@ history moves to a per-bot store doc, `bots/<home>/notes-archive.md`
   and failure count, and its wakes wait out a growing backoff before the next
   run. Task runs get the same treatment without spending run budget; a quota-hit
   task moves to a healthy alternative when one is allowed, else waits
-  ([Architecture](../user/concepts/architecture.md)). Claude Code and Codex logs are classified;
-  anything else counts as a failure (`crates/axe-core/src/failure.rs`).
+  ([Architecture](../user/concepts/architecture.md)). Each harness's logs are classified
+  (`crates/axe-core/src/failure.rs`); anything else counts as a failure.
 
 Task-event subscriptions (2026-11-08) exist so escalations are not silent
 while token use and Telegram noise stay bounded: chosen events wake the bot in

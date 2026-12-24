@@ -106,7 +106,7 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
 - For **This Mac (Local)**, opening **Settings** from the profile menu shows
   **Connection** → **Server** → **Status**: **Running** (or **Running (started
   outside Desktop, which never stops it)** if attached to an external server),
-  and **Local Node** → **Status**: **Running**.
+  and **Local Node** → **Status**: **Connected** with its count of active runs.
 - A **Remote Server** on your local network (for example `http://axe.lan` or
   `http://192.168.1.20`): macOS 15 and later asks once whether **Axe**
   may find and connect to devices on your local network. Click **Allow**; it
@@ -431,9 +431,11 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       draining or offline, its version, CPU, memory and disk now as quiet
       bars (amber past 85%) and the task runs, bot runs and services on it,
       from its latest sample (`GET /api/node/metrics?node=`); then the
-      runtimes (`GET /api/runtimes`) with their login and health (ready,
-      rate limited, needs login, failing) and the last failure. Counts of
-      nodes online, runs, ready runtimes and those needing a look sit on top.
+      runtimes of every node (`GET /api/runtimes?node=`), grouped by node when
+      there are several, with their login and health (ready, rate limited,
+      needs login, failing) and the last failure. A node that is offline or
+      does not answer says so in its own group. Counts of nodes online, runs,
+      ready runtimes and those needing a look sit on top.
     - `axe.goals` has two tabs. **Goals** (`GET /api/goals`): open goals
       (or **All**), active ones first, with their state, intent, bots and
       this week's spend against the budget; an active goal with no next
@@ -450,9 +452,11 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       and blocked work beside its bot, escalated work and what was done in
       the last three hours beside its node. Hover a dot for its name and what
       it waits on; click it, or a row in the task list, to open the task.
-      Below are the nodes and runtimes with their load and quota, 14
-      days of spend, completed tasks and your attention (or runs started) by
-      hour, then tasks, services and routines. The bot menu narrows the page
+      Below are the nodes with their load, every node's runtimes with their
+      quota (a column per node when there are several; the ready and running
+      counts cover the nodes that are online and answered), 14 days of spend,
+      completed tasks and your attention (or runs started) by hour, then
+      tasks, services and routines. The bot menu narrows the page
       to one bot. The dots hold still under reduced motion.
     - Rows open by [the click rule](#open-an-item-the-click-rule): a click
       previews. **⌘-click** opens the task in a pane beside the view, and the
@@ -845,7 +849,7 @@ replaces itself inside the app (`crates/axe-node/src/self_upgrade.rs`). When
 the server needs a newer protocol than the local node speaks (HTTP 426), the
 node pauses and a banner says **Update Axe required (426)**; its
 **Update Axe** button checks, downloads or installs the Desktop
-update, and the menu bar shows `Local node paused: <host> needs protocol N`.
+update, and the menu bar shows `Local node paused: <host> needs protocol N — update Axe`.
 
 ### Where run folders are
 
@@ -1115,7 +1119,9 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     `node.metrics`, `goals.list` and `routines.list` (a summary without the
     task spec or pre-check). Chats, forms, speech-to-text, service log tails
     (`service.logs`) and every write stay out of reach.
-  - **Runtime and attention data:** `runtimes.list` gives each runtime
+  - **Runtime and attention data:** `runtimes.list` takes an optional
+    `node` (a node id from `nodes.list`; without it, the server's default
+    node) and gives each runtime
     its `quota` (`window` such as `five_hour` or `seven_day`,
     `utilization` 0-1, `resets_at`, `status`, `group`; `null` when its
     harness reported none), `in_use` (live runs) and `until` (when an
@@ -1266,25 +1272,23 @@ from the release list already fetched. Axe Edge ignores ranges.
 **What you should see:**
 - **Settings** → **Updates** → **Status** transitions through **Checking…** to
   one of:
-  - **Up to date (v…)** when you are on the newest build for that channel.
+  - **Up to date** when you are on the newest build for that channel.
   - **Edge builds now ship as Axe Edge** in Axe set to the Edge channel by
     an earlier build, when nothing newer is on releases and Axe Edge has a
     newer build: **Download Axe Edge ↗** in Settings (also in the menu bar,
     with no badge or banner) opens its `.dmg`. Install it beside Axe; its first
     launch offers to import your profiles. It shows until Axe Edge has run.
-  - **v… is available: download the DMG and drag Axe into Applications**
-    on an unsigned build (before v0.17: install the newer `.dmg` once by
+  - **Update available**, on an unsigned build (before v0.17: install the newer `.dmg` once by
     hand, and later updates install themselves), with a **Download DMG ↗** button in Settings, an
     **Update available (v…)** — **Download DMG ↗** banner at the top of the workspace, a `•`
     badge beside the menu bar icon, and **Update Available (v…) — Download DMG ↗**
     in the menu bar. Clicking it opens the `.dmg` download in your browser.
-  - **v… is ready: restart to install** on a signed build, which downloads
+  - **Update ready** on a signed build, which downloads
     the update in the background, with
     **Restart to install** in Settings and the banner, and
     **Update Ready (v…) — Restart to Install** in the menu bar.
-  - **Up to date for <host> (<version>). Axe <newer> is available once
-    <host> updates.** when a newer release is past the active server's range:
-    Axe waits for the server.
+  - **Up to date**, naming the server's host and the newer version, when that
+    release is past the active server's range: Axe waits for the server.
   - A schema-hold message when the newest release has an older database
     schema than your local `axe.db` (axe databases only migrate forward, so
     Desktop keeps the current build until a newer release ships).

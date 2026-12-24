@@ -53,15 +53,14 @@ tokens are used.
 Bots come first in the navigation: they are the owner's main touch point.
 Every view opens with the same title section as Settings
 (`web/components/dashboard/page-header.tsx`): its name, one line on what it
-holds, then its controls. Bots, Tasks, Routines, Services, Tunnels, Goals and
+holds, then its controls. Bots, Tasks, Nodes, Routines, Services, Tunnels, Goals and
 the Store share one grammar: that header with a search and filter bar (Owner
 and Label where the object has them, then the object's own state filter;
 the Store's kind), the Store's stats row under it, the list, and the selected row opening its item in a
 right side pane (never inline below the list) with the same header (kind,
 state badge, Close/Esc, title), a field grid and titled sections. Each view
-has its own path, and the item's path segment (`/tasks/12`, `/routines/9`,
-`/services/<name>`, `/tunnels/<id>`, `/bots/<name>`, `/goals/<name>`) or, in the Store, its
-`blob`/`doc` parameter is its deep link (`web/lib/route.ts`); `j`/`k` move between rows, Enter opens, Escape closes the
+has its own path, and the item's path segment (`/tasks/12`) or, in the Store, its
+`blob`/`doc` parameter is its deep link (`pathParams` in `web/lib/route.ts`); `j`/`k` move between rows, Enter opens, Escape closes the
 topmost pane, and a task opened from an item stacks to its right. The shared
 pieces are `web/components/dashboard/side-pane.tsx` and `@axe-os/ui`'s
 `packages/ui/src/components/slide-pane.tsx` (the slide-in every side panel

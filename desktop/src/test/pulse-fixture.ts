@@ -149,7 +149,7 @@ export function pulseSeries(node: string, current: ReturnType<typeof pulseSample
   return { node, range: "1h", source: "raw", step_seconds: 60, from: now - 3600, to: now, now, sample_seconds: 10, points: current ? points : [], current, server_version: "0.21.0 (abcdef123456)" };
 }
 
-const runtime = (name: string, harness: string, over: Record<string, unknown> = {}) => ({
+export const runtime = (name: string, harness: string, over: Record<string, unknown> = {}) => ({
   name,
   harness,
   state: "ok",
@@ -198,7 +198,23 @@ const routine = (id: number, name: string, cron: string, inMinutes: number, over
   ...over,
 });
 
-/** What the hub answers for `spec`; `over` replaces single views by kind (`tasks.done` for the done list). */
+/** One node's runtimes view. */
+export const pulseRuntimes = (runtimes: unknown[]) => ({
+  status: "ready",
+  error: null,
+  view: {
+    runtimes,
+    harnesses: [
+      { harness: "claude", display: "Claude Code" },
+      { harness: "codex", display: "Codex" },
+      { harness: "gemini", display: "Gemini" },
+    ],
+    not_installed: [],
+    clis: {},
+  },
+});
+
+/** What the hub answers for `spec`; `over` replaces single views by kind (`tasks.done` for the done list, `runtimes.list:<node>` for one node's runtimes). */
 export function pulseRespond(over: Record<string, unknown> = {}) {
   const tasks = pulseTasks();
   const done = pulseDone();
@@ -236,24 +252,16 @@ export function pulseRespond(over: Record<string, unknown> = {}) {
         70,
       ),
     },
-    "runtimes.list": {
-      status: "ready",
-      error: null,
-      view: {
-        runtimes: [
-          runtime("claude-1", "claude", { quota: quota(0.62, "seven_day"), in_use: 4 }),
-          runtime("codex-1", "codex", { quota: quota(0.94, "five_hour"), in_use: 2 }),
-          runtime("gemini-1", "gemini", { state: "needs_login", healthy: false, last_failure: { class: "auth", message: "Sign-in expired", at: Date.now() / 1000 - 5400 } }),
-        ],
-        harnesses: [
-          { harness: "claude", display: "Claude Code" },
-          { harness: "codex", display: "Codex" },
-          { harness: "gemini", display: "Gemini" },
-        ],
-        not_installed: [],
-        clis: {},
-      },
-    },
+    "runtimes.list:studio": pulseRuntimes([
+      runtime("claude-1", "claude", { quota: quota(0.62, "seven_day"), in_use: 4 }),
+      runtime("codex-1", "codex", { quota: quota(0.94, "five_hour"), in_use: 2 }),
+      runtime("gemini-1", "gemini", { state: "needs_login", healthy: false, last_failure: { class: "auth", message: "Sign-in expired", at: Date.now() / 1000 - 5400 } }),
+    ]),
+    // Another machine, its own logins: two of the same names.
+    "runtimes.list:cloud": pulseRuntimes([
+      runtime("claude-1", "claude", { quota: quota(0.18, "seven_day"), in_use: 3 }),
+      runtime("gemini-1", "gemini", { quota: quota(0.41, "five_hour") }),
+    ]),
     "services.list": {
       status: "ready",
       error: null,
@@ -281,7 +289,9 @@ export function pulseRespond(over: Record<string, unknown> = {}) {
   };
   return (spec: ViewSpec): unknown => {
     const key = spec.kind === "node.metrics" ? `node.metrics:${spec.node}` : spec.kind === "tasks.list" && spec.state === "done" ? "tasks.done" : spec.kind;
-    const view = views[key];
+    // A node's runtimes, else `over`'s for every node; the server's default node is the first.
+    const own = spec.kind === "runtimes.list" ? `runtimes.list:${spec.node ?? "studio"}` : "";
+    const view = own ? (over[own] ?? over["runtimes.list"] ?? views[own]) : views[key];
     return view ? { kind: spec.kind, ...view } : undefined;
   };
 }

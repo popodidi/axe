@@ -44,7 +44,7 @@ then create the CLI's API key on the portal's **Access** page and save it
 names another file):
 
 ```sh
-AXE_TOKEN_FILE=~/.local/share/axe/ops.token axe web login-link   # open the link, then Access > API Keys
+AXE_TOKEN_FILE=~/.local/share/axe/ops.token axe web login-link   # open the link, then Access > API Keys & Sessions
 axe token list   # with the key saved: the CLI signs in as the owner
 ```
 

@@ -1176,3 +1176,28 @@ test("Pulse fits its pane at every width, moves while shown and draws nothing in
   await page.waitForTimeout(500);
   expect(await frames()).toBe(hidden);
 });
+
+test("Pulse gives each node's runtimes a column under the node cards, which keep their height", async ({ page }) => {
+  await page.goto("/?state=canvas&ops=1");
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await expect(page.getByTestId("workspace")).toBeVisible();
+  await page.evaluate(() => {
+    const { workspace } = (window as unknown as { lab: LabHandle }).lab;
+    workspace.getState().openAutoSplitPane({ widgetId: "axe.pulse", bindings: {} });
+  });
+  const card = page.getByTestId("pulse-runtimes");
+  await expect(card).toContainText("3 of 5 ready · 2 running");
+  await expect(page.getByTestId("pulse-runtimes-mac").getByText("claude-1")).toBeVisible();
+  await expect(page.getByTestId("pulse-runtimes-vm").getByText("claude-1")).toBeVisible();
+  await expect(page.getByTestId("pulse-runtimes-pi-lab")).toContainText("Offline");
+  for (const width of [820, 1440, 1800]) {
+    await page.setViewportSize({ width, height: 900 });
+    const boxes = await Promise.all(["pulse-node-mac", "pulse-node-vm", "pulse-runtimes", "pulse-runtimes-mac", "pulse-runtimes-vm"].map((id) => page.getByTestId(id).boundingBox()));
+    const [mac, vm, all, onMac, onVm] = boxes.map((b) => b!);
+    expect(all!.y).toBeGreaterThanOrEqual(vm!.y + vm!.height);
+    expect(all!.width).toBeGreaterThanOrEqual(mac!.width);
+    // Beside each other exactly where the node cards are.
+    expect(onMac!.y === onVm!.y).toBe(mac!.y === vm!.y);
+  }
+});

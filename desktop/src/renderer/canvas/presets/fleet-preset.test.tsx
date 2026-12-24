@@ -40,7 +40,7 @@ function runtime(name: string, over: Partial<RuntimeReport> = {}): RuntimeReport
 }
 
 const NODES = [
-  { name: "9bdededb-0000-4000-8000-000000000001", state: "active", connected: true, host: "hlab-vm" },
+  { name: "9bdededb-0000-4000-8000-000000000001", state: "active", connected: true, host: "workshop" },
   { name: "macbook", state: "draining", connected: true },
   { name: "old-box", state: "active", connected: false },
 ];
@@ -50,19 +50,24 @@ const RUNTIMES = [
   runtime("claude-2", { state: "needs_login", never_logged_in: true, last_failure: { class: "auth", message: "token expired", at: 1 } }),
 ];
 
-function setup(opts: { nodesError?: string } = {}) {
+/** `macbook` signs in on its own: a runtime of the same name, in another state. */
+const MACBOOK = [runtime("claude-1", { state: "limited" }), runtime("codex-1", { harness: "codex" })];
+const UUID = NODES[0]!.name;
+
+function setup(opts: { nodesError?: string; nodes?: typeof NODES; failing?: string } = {}) {
   return mountOverview("axe.fleet", FleetPreset, (spec: ViewSpec) => {
     if (spec.kind === "nodes.list") {
       const snap: NodesListSnapshot = opts.nodesError
         ? { kind: "nodes.list", status: "error", nodes: [], error: opts.nodesError }
-        : { kind: "nodes.list", status: "ready", nodes: NODES, error: null };
+        : { kind: "nodes.list", status: "ready", nodes: opts.nodes ?? NODES, error: null };
       return snap;
     }
     if (spec.kind === "runtimes.list") {
+      if (opts.failing && spec.node === opts.failing) return { ...spec, status: "error", view: null, error: "503" } satisfies RuntimesListSnapshot;
       const snap: RuntimesListSnapshot = {
-        kind: "runtimes.list",
+        ...spec,
         status: "ready",
-        view: { runtimes: RUNTIMES, harnesses: [], not_installed: [], clis: {} },
+        view: { runtimes: spec.node === "macbook" ? MACBOOK : RUNTIMES, harnesses: [], not_installed: [], clis: {} },
         error: null,
       };
       return snap;
@@ -81,7 +86,7 @@ describe("axe.fleet preset", () => {
     expect(nodeStatus(NODES[0]!)).toEqual({ word: "Online", tone: "ok" });
     expect(nodeStatus(NODES[1]!)).toEqual({ word: "Draining", tone: "warn" });
     expect(nodeStatus(NODES[2]!)).toEqual({ word: "Offline", tone: "failed" });
-    expect(nodeTitle(NODES[0]!)).toBe("hlab-vm");
+    expect(nodeTitle(NODES[0]!)).toBe("workshop");
     expect(runtimeStatus(RUNTIMES[1]!)).toEqual({ word: "Rate limited", tone: "warn" });
     expect(runtimeStatus(RUNTIMES[2]!)).toEqual({ word: "Not logged in", tone: "failed" });
     expect(nodeRuns(sample())).toEqual({ task: 2, bot: 1, service: 3 });
@@ -94,9 +99,9 @@ describe("axe.fleet preset", () => {
 
   it("shows a card per node with its status, load bars and runs, then the runtimes", () => {
     const { paneId, setTitle, specs } = setup();
-    expect(screen.getByTestId(`fleet-strip-${paneId}`).textContent).toBe("Nodes online2/3Running3Runtimes1/3Need a look2");
+    expect(screen.getByTestId(`fleet-strip-${paneId}`).textContent).toBe("Nodes online2/3Running3Runtimes2/5Need a look3");
     const vm = screen.getByTestId("fleet-node-9bdededb-0000-4000-8000-000000000001");
-    expect(vm.textContent).toContain("hlab-vm");
+    expect(vm.textContent).toContain("workshop");
     expect(vm.textContent).toContain("Online");
     expect(vm.textContent).toContain("0.21.0");
     expect(vm.textContent).toContain("2 task runs · 1 bot run · 3 services");
@@ -106,14 +111,40 @@ describe("axe.fleet preset", () => {
     expect(vm.querySelectorAll("[data-high]")).toHaveLength(1);
     expect(screen.getByTestId("fleet-node-macbook").textContent).toContain("Draining");
     expect(screen.getByTestId("fleet-node-old-box").textContent).toContain("No recent sample");
-    expect(screen.getByTestId("fleet-runtime-claude-2").textContent).toContain("Not logged in");
-    expect(screen.getByTestId("fleet-runtime-claude-2").textContent).toContain("token expired");
-    expect(screen.getByTestId("fleet-runtime-codex-1").textContent).toContain("Rate limited");
+    expect(screen.getByTestId(`fleet-runtime-${UUID}-claude-2`).textContent).toContain("Not logged in");
+    expect(screen.getByTestId(`fleet-runtime-${UUID}-claude-2`).textContent).toContain("token expired");
+    expect(screen.getByTestId(`fleet-runtime-${UUID}-codex-1`).textContent).toContain("Rate limited");
     expect(setTitle).toHaveBeenLastCalledWith("Nodes and runtimes", { text: "1 offline", tone: "danger" });
     expect(specs).toContainEqual({ kind: "node.metrics", node: "macbook", range: "1h" });
     // Read-only: no buttons but none at all here, and no CLI hints.
     expect(screen.queryAllByRole("button")).toHaveLength(0);
     expect(screen.queryByText(/axe (node|runtimes) /)).toBeNull();
+  });
+
+  it("groups the runtimes by node, in the order of the cards, same names apart", () => {
+    const { specs } = setup();
+    expect(screen.getByTestId(`fleet-runtime-${UUID}-claude-1`).textContent).toContain("Ready");
+    expect(screen.getByTestId("fleet-runtime-macbook-claude-1").textContent).toContain("Rate limited");
+    expect(screen.getByRole("list", { name: "Runtimes on workshop" }).children).toHaveLength(3);
+    expect(screen.getByRole("list", { name: "Runtimes on macbook" }).children).toHaveLength(2);
+    expect(screen.getByTestId("fleet-runtimes-on-old-box").textContent).toBe("old-boxOffline");
+    expect(screen.getAllByRole("heading", { level: 4 }).map((h) => h.firstChild!.textContent)).toEqual(["macbook", "workshop", "old-box"]);
+    // An offline node is not asked: the server has only its last report.
+    expect(specs.filter((s) => s.kind === "runtimes.list")).toEqual(["macbook", UUID].sort().map((node) => ({ kind: "runtimes.list", node })));
+  });
+
+  it("keeps the other nodes' runtimes when one fails", () => {
+    const { paneId } = setup({ failing: "macbook" });
+    expect(screen.getByTestId("fleet-runtimes-on-macbook").textContent).toBe("macbookUnavailable");
+    expect(screen.getByTestId(`fleet-strip-${paneId}`).textContent).toContain("Runtimes1/3Need a look2");
+  });
+
+  it("one node shows its runtimes without a heading", () => {
+    const { paneId } = setup({ nodes: [NODES[1]!] });
+    expect(screen.queryByRole("heading", { level: 4 })).toBeNull();
+    expect(screen.getByRole("list", { name: "Runtimes" }).children).toHaveLength(2);
+    expect(screen.getByTestId("fleet-runtime-claude-1").textContent).toContain("Rate limited");
+    expect(screen.getByTestId(`fleet-strip-${paneId}`).textContent).toContain("Runtimes1/2Need a look1");
   });
 
   it("shows an error with a retry", () => {

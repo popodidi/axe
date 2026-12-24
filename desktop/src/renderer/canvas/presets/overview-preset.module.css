@@ -204,6 +204,25 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* One node's runtimes under its name, where several nodes are shown. */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+}
+
+.groupHead {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0 var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-regular);
+  color: var(--text-tertiary);
+}
+
 /* ---- List ---- */
 
 .list {

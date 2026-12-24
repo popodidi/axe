@@ -56,6 +56,7 @@ export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
     host.setTitle(bot || "All bots", escalated > 0 ? { text: `${escalated} escalated`, tone: "danger" } : undefined);
   }, [host, tasksLoad, nodesLoad, active?.error, nodes?.error, bot, escalated]);
 
+  const grouped = data.runtimes.length > 1;
   const bots = botList.filter((b) => !b.archived);
   const runs = runCount(all.edges);
   const shownRuns = runCount(flow.edges);
@@ -125,17 +126,24 @@ export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
           Nodes
           <ServerLine data={data} />
         </h2>
-        <div className={styles.ops}>
-          {nodeList.map((n) => (
-            <NodeCard key={n.name} node={n} snap={metrics[n.name]} server={server} />
-          ))}
-          {nodeList.length === 0 && (
-            <div className={styles.card}>
-              <h3 className={styles.cardHead}>Nodes</h3>
-              <Empty>{nodesLoad === "loading" ? "Loading…" : nodesLoad === "failed" ? "Nodes unavailable" : "No nodes yet"}</Empty>
+        <div className={styles.opsRows}>
+          <div className={styles.ops}>
+            {nodeList.map((n) => (
+              <NodeCard key={n.name} node={n} snap={metrics[n.name]} server={server} />
+            ))}
+            {nodeList.length === 0 && (
+              <div className={styles.card}>
+                <h3 className={styles.cardHead}>Nodes</h3>
+                <Empty>{nodesLoad === "loading" ? "Loading…" : nodesLoad === "failed" ? "Nodes unavailable" : "No nodes yet"}</Empty>
+              </div>
+            )}
+            {!grouped && <RuntimesCard groups={data.runtimes} now={now} />}
+          </div>
+          {grouped && (
+            <div className={styles.ops}>
+              <RuntimesCard groups={data.runtimes} now={now} />
             </div>
           )}
-          <RuntimesCard snap={data.runtimes} now={now} />
         </div>
 
         <h2 className={styles.section}>Stats</h2>

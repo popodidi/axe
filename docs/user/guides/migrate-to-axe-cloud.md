@@ -62,12 +62,12 @@ old_axe() { AXE_SERVER="$OLD_SERVER" AXE_TOKEN_FILE="$OLD_TOKEN_FILE" axe "$@"; 
 old_axe backup "$MIGRATE_DIR/axe.db"
 ```
 
-Archive the rest of the data directory (default `~/.local/share/axe`; adjust
-`OLD_DATA_DIR` if `[server] data_dir` or `XDG_DATA_HOME` differs) and your
-`config.toml`:
+Archive the rest of the data directory (the database's folder, default
+`~/.local/share/axe`; set `OLD_DATA_DIR` to that folder if the server runs with
+`$AXE_DB`) and your `config.toml`:
 
 ```sh
-OLD_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/axe"
+OLD_DATA_DIR="$HOME/.local/share/axe"
 tar -czf "$MIGRATE_DIR/server-files.tar.gz" \
   -C "$OLD_DATA_DIR" \
   $(for p in docs.git blobs channel.key; do [ -e "$OLD_DATA_DIR/$p" ] && echo "$p"; done)
@@ -119,7 +119,7 @@ and `inventory/` holds one `bot-<name>.json` per bot and one
    machine stays the node). Enter any promo code on the checkout page.
 3. When the welcome page shows **Ready** (about 1-2 minutes), click
    **Open your axe** to sign in to `https://<uid>.axe-os.app`.
-4. In the portal, open **Access → API keys**, create an owner API key, and
+4. In the portal, open **Access → API Keys & Sessions**, create an owner API key, and
    hand it to your agent in a `0600` file, for example
    `~/.config/axe/cloud.token` on the node host.
 

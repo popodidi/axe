@@ -330,11 +330,11 @@ plan, when the rule names no model. `agy` reports no cost, so axe prices the
 tokens from its table's `google/*` rows (Google's Gemini API prices, and
 Anthropic's Claude API prices for a Claude model such as
 `google/claude-sonnet-5-5`): on a Google sign-in that is an API-price
-estimate, not what the plan bills. A model with no row is unpriced, not $0. The
-meter is none for now. Failures come from the
+estimate, not what the plan bills. A model with no row is unpriced, not $0. Failures come from the
 `result` and its `AGY_ERROR` line: 401 or a run that is not signed in (it
-waits 60 s for a sign-in, then fails) is a login failure, 429 and 5xx (after
-the CLI's own two minutes of retries) an unavailable provider
+waits 60 s for a sign-in, then fails) is a login failure, a used-up plan quota
+limits the runtime until its reset, and any other 429 and 5xx (after the CLI's
+own two minutes of retries) is an unavailable provider
 (`failure::antigravity`). Its conversations
 (`.gemini/antigravity-cli/conversations/<id>.db` and the files beside them)
 are pruned by retention like Claude's transcripts
