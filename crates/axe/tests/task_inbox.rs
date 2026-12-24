@@ -280,9 +280,11 @@ fn hook_asks_only_for_later_events(old: bool) {
         }
     };
     quiet();
-    let changes: [(&[&str], &str); 3] = [
+    let changes: [(&[&str], &str); 4] = [
         (&["task", "note", "1", "mid-run note"], "mid-run note"),
         (&["task", "set", "1", "--detail", "new scope"], "+new scope"),
+        // Only a held task takes an approval.
+        (&["task", "set", "1", "--state", "blocked"], "blocked"),
         (
             &["task", "approve", "1", "--sha", "abc1234", "--scope", "web"],
             "abc1234",
