@@ -2,9 +2,10 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { cx } from "./cx";
 import styles from "./tabs.module.css";
-// One indicator moves to the active tab. It is placed without a transition on
-// mount (and for restored URLs); later changes travel 160ms (zero with reduced
-// motion). Focus stays on the activated tab.
+// One indicator moves to the active tab. Changing tabs travels 160ms (zero with
+// reduced motion); mounting (restored URLs too) and later layout changes, such
+// as a web font swapping in, place it without a transition. Focus stays on the
+// activated tab.
 export function Tabs({
   tabs,
   value,
@@ -26,17 +27,30 @@ export function Tabs({
     if (!root || !bar) return;
     const place = () => {
       const tab = root.querySelector<HTMLElement>('[aria-selected="true"]');
-      bar.style.setProperty("--tab-left", (tab?.offsetLeft ?? 0) + "px");
-      bar.style.setProperty("--tab-width", (tab?.offsetWidth ?? 0) + "px");
+      const left = (tab?.offsetLeft ?? 0) + "px";
+      const width = (tab?.offsetWidth ?? 0) + "px";
+      const moved =
+        bar.style.getPropertyValue("--tab-left") !== left ||
+        bar.style.getPropertyValue("--tab-width") !== width;
+      bar.style.setProperty("--tab-left", left);
+      bar.style.setProperty("--tab-width", width);
+      return moved;
     };
-    place();
-    const frame = requestAnimationFrame(() => (bar.dataset.ready = "true"));
-    const observer = new ResizeObserver(place);
+    const snap = () => {
+      // The observer's first call follows every tab change; leave that travel be.
+      if (!place()) return;
+      delete bar.dataset.ready;
+      // Commit the new place while the bar has no transition.
+      void bar.offsetWidth;
+      bar.dataset.ready = "true";
+    };
+    if (bar.dataset.ready) place();
+    else snap();
+    const observer = new ResizeObserver(snap);
     observer.observe(root);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
+    // The list keeps its size when only the tabs change theirs.
+    for (const tab of root.querySelectorAll('[role="tab"]')) observer.observe(tab);
+    return () => observer.disconnect();
   }, [value]);
   return (
     <div ref={list} role="tablist" aria-label={label} className={cx(styles.tabs, className)}>
