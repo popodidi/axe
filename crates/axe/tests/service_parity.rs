@@ -1492,10 +1492,9 @@ fn s4b_nodes_lifecycle_and_security_parity() {
 }
 
 /// S4b parity: subscriptions, notifications and notification-sinks with
-/// `Work::Principal` enforcement across HTTP and direct `Service::dispatch`,
-/// plus canonical `DELETE /api/subscriptions` vs legacy `POST /api/subscriptions/remove`.
+/// `Work::Principal` enforcement across HTTP and direct `Service::dispatch`.
 #[test]
-fn s4b_notify_work_principal_and_alias_parity() {
+fn s4b_notify_work_principal_parity() {
     let dir = tempfile::tempdir().unwrap();
     let srv = common::Server::start(dir.path());
     let host = Db::open(&srv);
@@ -1522,7 +1521,7 @@ fn s4b_notify_work_principal_and_alias_parity() {
         http(&srv, &bot_key, "GET", "/api/subscriptions", json!({})),
         dispatch(&host, &bot_caller, "GET", "/api/subscriptions", json!({}))
     );
-    // Canonical DELETE /api/subscriptions removes it.
+    // DELETE /api/subscriptions removes it.
     let (s, v) = http(
         &srv,
         &bot_key,
@@ -1532,25 +1531,6 @@ fn s4b_notify_work_principal_and_alias_parity() {
     );
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["removed"], true);
-    // Re-add and remove via legacy POST /api/subscriptions/remove (alias parity).
-    let (s, _) = http(
-        &srv,
-        &bot_key,
-        "POST",
-        "/api/subscriptions",
-        json!({"label": "ops", "wake": ["escalated"], "why": "re-add"}),
-    );
-    assert_eq!(s, 200);
-    let (s, v) = http(
-        &srv,
-        &bot_key,
-        "POST",
-        "/api/subscriptions/remove",
-        json!({"label": "ops", "why": "legacy rm"}),
-    );
-    assert_eq!(s, 200, "{v}");
-    assert_eq!(v["removed"], true);
-
     // Notification reads and sink writes for self.
     assert_eq!(
         http(&srv, &bot_key, "GET", "/api/notifications", json!({})),
@@ -1581,8 +1561,8 @@ fn s4b_notify_work_principal_and_alias_parity() {
             json!({"principal": "bot:other", "label": "x", "why": "hijack"}),
         ),
         (
-            "POST",
-            "/api/subscriptions/remove",
+            "DELETE",
+            "/api/subscriptions",
             json!({"principal": "owner", "label": "x", "why": "hijack"}),
         ),
         (

@@ -1,6 +1,5 @@
-//! `task`: the queue's work items (`axe_core::db`). The node's own claim
-//! (`POST /api/claim`) and its protocol (`/api/dispatcher/*`) stay with the
-//! server.
+//! `task`: the queue's work items (`axe_core::db`). The node's
+//! protocol (`/api/dispatcher/*`) stays with the server.
 use axe_core::db::{self, Changes, Filter, ListShape, NewTask};
 use axe_core::{remote, routine};
 use serde::{Deserialize, Serialize};

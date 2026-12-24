@@ -22,7 +22,7 @@ use crate::blob;
 use crate::bot;
 use crate::channel;
 use crate::config::Config;
-use crate::db::{self, Actor, Claim, RunFilter};
+use crate::db::{self, Actor, RunFilter};
 use crate::doc;
 use crate::form;
 use crate::goal;
@@ -3203,9 +3203,7 @@ fn write_topics(st: &State, req: &Request, resp: &Response) -> Option<Topics> {
         ["api", "nodes", _, "migrate"] => Topics::of([Topic::Node, Topic::Bots]),
         ["api", "nodes", ..] => Topics::of([Topic::Node]),
         ["api", "runtimes", ..] => Topics::of([Topic::Runtimes]),
-        ["api", "tasks", ..] | ["api", "claim"] | ["api", "routines", ..] => {
-            Topics::of([Topic::Tasks])
-        }
+        ["api", "tasks", ..] | ["api", "routines", ..] => Topics::of([Topic::Tasks]),
         ["api", "goals", ..] => Topics::of([Topic::Goals]),
         ["api", "docs", ..] => Topics::of([Topic::Docs]),
         ["api", "blobs", ..] => Topics::of([Topic::Blobs]),
@@ -3755,11 +3753,6 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
     if let Some(why) = access::cite_mismatch(st, req.auth(st), req) {
         observe(403);
         return Ok(write_response(w, &error(403, &why), None)?);
-    }
-    // Owned work: a bot or task run changes only its own (or audits it).
-    if let Some(r) = access::work_gate(st, req) {
-        observe(r.status);
-        return Ok(write_response(w, &r, None)?);
     }
     // Node identity: a node key speaks only for its own node (or audits it).
     if let Some(r) = access::node_gate(st, req) {
@@ -4460,24 +4453,6 @@ fn doc_url(st: &State, mut v: serde_json::Value, path: &str) -> serde_json::Valu
     v
 }
 
-/// Actor fields every write carries.
-#[derive(Deserialize)]
-struct Who {
-    actor: Option<String>,
-    session: Option<String>,
-}
-
-impl Who {
-    /// The writer: the body's actor under the request's credential
-    /// (`access::actor_name`: a `tokens` credential's principal).
-    fn actor(self) -> Actor {
-        Actor {
-            name: access::actor_name(self.actor),
-            session: self.session.filter(|s| !s.is_empty()),
-        }
-    }
-}
-
 /// A stretch of time task admission has been paused or held, as the server
 /// sees the node's reports.
 struct PauseEpisode {
@@ -4598,13 +4573,6 @@ fn watch_pause(st: &State, node: &str) -> Result<()> {
         st.changes.bump(&Topics::all());
     }
     Ok(())
-}
-
-#[derive(Deserialize)]
-struct ClaimBody {
-    by: String,
-    #[serde(flatten)]
-    who: Who,
 }
 
 fn task_id(s: &str) -> Result<i64> {
@@ -4884,12 +4852,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             );
             // The speech model the server set for it (`nodes.stt_model`).
             v["stt_model"] = json!(node_bind::stt_model(&st.conn(), &id)?);
-            // A node of level `version::FIRST_PUSHED` takes pushed work only
-            // when it is told that all of it is pushed.
-            if protocol == u64::from(version::FIRST_PUSHED) {
-                v["push_dispatch"] = json!(true);
-                v["push_services"] = json!(true);
-            }
             st.push.notify();
             // On the build it was upgrading to: that upgrade is over.
             let mut up = st.upgrade.lock().unwrap_or_else(|e| e.into_inner());
@@ -4906,7 +4868,7 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 "tunnels": st.tunnels_on,
                 "build": version::build(),
                 "protocol": PROTOCOL,
-                "min_protocol": node_gate::min_for(st, &id),
+                "min_protocol": node_gate::min_level(st),
                 "relay_ids": true,
                 // Takes `settled` run ends (`bot::ServerInfo::run_settle`).
                 "run_settle": true,
@@ -4975,21 +4937,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         ("POST", ["api", "dispatcher", "runtime-alert"]) => {
             let b: serde_json::Value = req.json()?;
             ok(200, &runtime_alert(st, &b)?)
-        }
-        ("POST", ["api", "claim"]) => {
-            let b: ClaimBody = req.json()?;
-            // A node's credential takes only work bound to its node.
-            let claimed = if access::node_caller(req, st) {
-                let scope = access::node_scope(st, req, "default")?;
-                node_bind::claim(&mut st.conn(), &b.who.actor(), &b.by, &scope)?
-            } else {
-                db::claim(&mut st.conn(), &b.who.actor(), &b.by, None)?
-            };
-            let task = match claimed {
-                Claim::Claimed(t) => Some(t),
-                _ => None,
-            };
-            ok(200, &json!({ "task": task }))
         }
         _ => {
             if let Some(r) = node_gate::unknown(st, req) {
@@ -5725,7 +5672,7 @@ fn node_seen(st: &State, id: &str, now: u64) -> crate::node_watch::Seen {
         last_report: report.map(|(last, _)| last),
         silent_for: report.map_or(0, |(_, age)| age),
         protocol: node["protocol"].as_u64().map(|p| p as u32),
-        min_protocol: node_gate::min_for(st, id),
+        min_protocol: node_gate::min_level(st),
         self_upgrades: matches!(node["auto_upgrade"].as_str(), Some("breaking" | "match")),
         upgrade: st
             .upgrade

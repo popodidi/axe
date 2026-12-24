@@ -286,9 +286,6 @@ pub struct Bot {
     pub identity: String,
     pub conduct: String,
     pub notes: String,
-    /// Always 0: a v0.16 CLI or node requires the field when it parses a bot.
-    #[serde(default)]
-    pub heartbeat_seconds: i64,
     pub nudge_after_seconds: i64,
     pub state: String,
     /// Derived: the session of the context that ran last (each context
@@ -430,7 +427,6 @@ impl Bot {
             conduct: r.get("conduct")?,
             notes: r.get("notes")?,
             node: Some(r.get("node")?),
-            heartbeat_seconds: 0,
             nudge_after_seconds: r.get("nudge_after_seconds")?,
             attention: state == "paused" && failures >= FAILURES_PAUSE,
             state,
@@ -697,9 +693,6 @@ pub struct NewBot {
     pub conduct: String,
     #[serde(default)]
     pub notes: String,
-    /// Only null: a v0.16 CLI always sends the key.
-    #[serde(default, skip_serializing)]
-    pub heartbeat: Option<()>,
     /// Duration after which the PostToolUse hook nudges a long run; default 10m.
     #[serde(default)]
     pub nudge_after: Option<String>,

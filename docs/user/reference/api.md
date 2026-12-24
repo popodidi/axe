@@ -164,9 +164,9 @@ still change its own backup and `bot=<self>` rules (alone or with `channel`) wit
 
 ### Owned work
 
-Every write route has a class (`route_class` in
-`crates/axe-server/src/server/access.rs`, or its operation's `class` for a
-[service operation](#service-operations); a test fails for a route without
+Every write route has a class (its operation's `class` for a
+[service operation](#service-operations), else `route_class` in the tests of
+`crates/axe-server/src/server/access.rs`; a test fails for a route without
 one): collaboration (docs, store, blobs, chats, asks, waking a
 bot), work, or security (credentials, nodes, routing, a bot's channels,
 bot creation). A bot or task run credential changes only its own work
@@ -337,7 +337,7 @@ and `stale` flags an old report. A node that cannot run a pick says so with
 its id and runtimes (`unknown agent X: node b has …`, `Dispatcher::missing`
 in `crates/axe-node/src/dispatch.rs`). A node's
 `claim` and `bot_claim` operations (each at the fence of the server's offer),
-`POST /api/claim` with a node key, the services it is handed over its link
+the services it is handed over its link
 and the service tokens it may mint cover only work bound to it (a bot allowed
 on the node, a task on its pinned or requested node, else its owner's allowed
 nodes, `node_bind::task_nodes`; a service on its node), so a
@@ -637,7 +637,7 @@ CLI and the registry against each other.
 | `blob.list` | Read | `GET /api/blobs` | | `axe blob list` | `blob.rw` | |
 | `blob.resolve` | Read | `GET /api/blobs/resolve` | | | `blob.rw` | |
 | `blob.link` | Write | `POST /api/blobs/{sha}/link` | | `axe blob link` | `blob.rw` | Collaboration |
-| `service.list` | Read | `GET /api/services` | `GET /api/bots/{bot}/services` | `axe service list` | `service.manage` | |
+| `service.list` | Read | `GET /api/services` | | `axe service list` | `service.manage` | |
 | `service.show` | Read | `GET /api/services/{name}` | | `axe service show` | `service.manage` | |
 | `service.set` | Write | `PUT /api/services/{name}` | | `axe service set` | `service.manage` | Work |
 | `service.start` | Write | `POST /api/services/{name}/start` | | `axe service start` | `service.manage` | Work |
@@ -780,7 +780,7 @@ CLI and the registry against each other.
 | `runtimes.rm` | Destructive | `DELETE /api/runtimes/{name}` | | `axe runtimes rm` | `runtime.manage` | Security |
 | `subscription.list` | Read | `GET /api/subscriptions` | | | `bot.read` | |
 | `subscription.add` | Write | `POST /api/subscriptions` | | | `bot.self` | Work |
-| `subscription.rm` | Destructive | `DELETE /api/subscriptions` | `POST /api/subscriptions/remove` | | `bot.self` | Work |
+| `subscription.rm` | Destructive | `DELETE /api/subscriptions` | | | `bot.self` | Work |
 | `notification.list` | Read | `GET /api/notifications` | | | `bot.read` | |
 | `notification.show` | Read | `GET /api/notifications/{id}` | | | `bot.read` | |
 | `notification.read` | Write | `POST /api/notifications/read` | | | `bot.self` | Work |
@@ -848,15 +848,13 @@ The doc, blob, service and tunnel bodies are the typed requests in
 only the comment's author or the owner may remove it. Binary blob upload
 (`POST /api/blobs`) and download (`GET /api/blobs/{sha}`) stay streamed over
 HTTP, while `blob.list`, `blob.resolve` and `blob.link` (201) run through the
-service layer. `service.list` also keeps its legacy
-`GET /api/bots/{bot}/services` alias; `tunnel.*` ops answer 404 when tunnels
+service layer. `tunnel.*` ops answer 404 when tunnels
 are off on the server.
 
 The node, runtime, subscription, notification, setup, owner-identity, label,
 run, session, stats, usage and metadata operations also live in `axe-service`
 (`crates/axe-service/src/{node,runtime,notify,setup,owner,label,run,meta}_ops.rs`).
-`subscription.rm` is `DELETE /api/subscriptions` alongside the legacy
-`POST /api/subscriptions/remove` alias; writes to subscriptions, notifications
+`subscription.rm` is `DELETE /api/subscriptions`; writes to subscriptions, notifications
 and notification sinks are `Class::Work` (`Work::Principal`), so a bot or task
 run may change only its own unless granted `bot.control`. Only explicit
 transport adapters stay outside `axe-service`: probes (`/healthz`, `/metrics`),
@@ -866,7 +864,7 @@ unauthenticated credential exchanges (`POST /api/tokens/pairing/redeem`,
 `POST /api/nodes/join`), binary transfers (`/api/blobs`,
 `/api/bots/{name}/tg/send-file`, `/api/bots/{name}/tg/file/{id}`,
 `/api/bots/{name}/wakes/{id}/voice`, `/api/backup`) and the internal
-node/dispatcher protocol (`/api/dispatcher*`, `POST /api/claim`).
+node/dispatcher protocol (`/api/dispatcher*`).
 
 ## Remote control
 
@@ -1020,7 +1018,7 @@ WebSocket upgrade as
 is level 0, every build from before the header. The node also sends
 `protocol`, `build` and its `[node] auto_upgrade` mode in `POST /api/dispatcher/register`, whose reply's
 `server` object carries the server's `build`, `protocol` and `min_protocol`
-(here the oldest level it serves that node at; so is `min_protocol` on `GET /api/nodes`);
+(here `min_node_protocol`; so is `min_protocol` on `GET /api/nodes`);
 `GET /api/node` returns what the node last registered with (`id`,
 `protocol`, `build`, `auto_upgrade`, `host`, `registered_at`), or `null`. A node
 reports each self-upgrade step with `POST /api/dispatcher/upgrade`
@@ -1038,6 +1036,4 @@ and bot-run operations `started`, `activity`, `finish`, `drain_abort`,
 `release`, `block`, `bot_started`, `bot_activity`, `bot_transcript` and
 `bot_finish` (`protocol_gated` in `server.rs`, `remote::liveness`). The
 portal ships with the server and is never gated (a browser sends
-`Sec-Fetch-Site`). A main-branch node
-of protocol 3 that is already pushed all of its work keeps being served; one
-that asks for work gets the 426 from then on (`server/node_gate.rs`). How levels move: [Development](../guides/development.md#node-and-cli-protocol).
+`Sec-Fetch-Site`). How levels move: [Development](../guides/development.md#node-and-cli-protocol).

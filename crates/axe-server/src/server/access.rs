@@ -687,181 +687,9 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "dispatcher", "admission" | "log-catalog" | "upgrade" | "runtime-alert" | "service-notice"
         | "adopt-logs"] => "dispatcher.report",
         ["api", "dispatcher", ..] => "dispatcher.claim",
-        ["api", "claim"] => "task.rw",
         _ => return None,
     };
     Some((perm, resource))
-}
-
-/// What a write changes (store doc
-/// harvis/docs/decisions/axe-principal-isolation.md §2): shared content any
-/// bot may write, owned work that only its owner (or the human) changes,
-/// or security config. Every non-GET route has one ([`route_class`], or its
-/// operation's in the service layer; the route coverage tests), so no new
-/// route skips the owner check.
-pub use axe_service::Class;
-
-/// The owned item an explicit transport write changes ([`work_of`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Work {
-    /// The legacy `POST /api/claim`: whichever task is next.
-    AnyTask,
-    /// Explicit binary Telegram upload (`POST /api/bots/{name}/tg/send-file`):
-    /// `route_perm`'s `bot:<name>` resource is its owner check.
-    BotUpload,
-}
-
-/// The owned item an explicit transport write changes; `None` for reads and
-/// for routes that change no owned work.
-pub fn work_of(method: &str, path: &[&str]) -> Option<Work> {
-    if method == "GET" {
-        return None;
-    }
-    Some(match *path {
-        ["api", "claim"] => Work::AnyTask,
-        ["api", "bots", _, "tg", "send-file"] => Work::BotUpload,
-        _ => return None,
-    })
-}
-
-/// The class of an explicit transport write ([`Class`]); `None` for a read
-/// or a route this table does not know (migrated JSON operations declare
-/// their class in `axe_service::OPS`).
-pub fn route_class(method: &str, path: &[&str]) -> Option<Class> {
-    if method == "GET" {
-        return None;
-    }
-    if work_of(method, path).is_some() {
-        return Some(Class::Work);
-    }
-    Some(match path {
-        // Binary blob upload.
-        ["api", "blobs", ..] => Class::Collaboration,
-        // Unauthenticated pairing/join, internal dispatcher protocol, binary backup, session end.
-        ["api", "tokens", "pairing", "redeem"]
-        | ["api", "nodes", "join"]
-        | ["api", "dispatcher", ..]
-        | ["api", "backup" | "session-end"] => Class::Security,
-        _ => return None,
-    })
-}
-
-/// A refused change to owned work: whose it is and why.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct NotYours {
-    pub owner: String,
-    pub target: String,
-    pub why: String,
-}
-
-/// How to get another principal's work done: ask it in chat.
-fn ask_hint(owner: &str) -> String {
-    match owner.strip_prefix("bot:") {
-        Some(b) => format!(
-            "ask {b} in chat instead (`axe chat new --with bot:{b}`, or `axe bot wake {b} \"<request>\"`): {b} changes its own work"
-        ),
-        None => format!("ask the owner instead: it is {owner}'s work"),
-    }
-}
-
-/// Whether `ctx` (a bot or task run) may change work `work`.
-pub(super) fn work_denial(
-    _conn: &rusqlite::Connection,
-    ctx: &iam::Ctx,
-    work: &Work,
-    _body: &serde_json::Value,
-) -> Result<Option<NotYours>> {
-    let who = &ctx.principal;
-    let refuse = |owner: String, target: String, what: String| {
-        let why = format!(
-            "{who} may not {what}: {target} is {owner}'s; {}",
-            ask_hint(&owner)
-        );
-        NotYours { owner, target, why }
-    };
-    Ok(match *work {
-        Work::BotUpload => None,
-        Work::AnyTask => Some(refuse(
-            "the node".into(),
-            "the next task".into(),
-            "claim a task (the node claims tasks)".into(),
-        )),
-    })
-}
-
-/// The owned-work gate (store doc
-/// harvis/docs/decisions/axe-principal-isolation.md §3.2, rollout step 3):
-/// a bot or task run credential changing another principal's work. With
-/// `[server] owned_work = "enforce"` (default) it is refused (403, with how
-/// to ask the owner in chat); with `"audit"` it goes through. Either way an
-/// `iam_events` row records it (`deny` or `would_deny`).
-pub(super) fn work_gate(st: &State, req: &Request) -> Option<Response> {
-    let Cred::Token { t, enforce: true } = &req.auth(st).cred else {
-        return None;
-    };
-    if iam::kind_of(&t.principal) != "bot" {
-        return None;
-    }
-    let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
-    if route_class(&req.method, &path) != Some(Class::Work) {
-        return None;
-    }
-    let work = work_of(&req.method, &path)?;
-    if work == Work::BotUpload {
-        return None;
-    }
-    let body: serde_json::Value = if req.body.is_empty() {
-        serde_json::Value::Null
-    } else {
-        serde_json::from_slice(&req.body).unwrap_or_default()
-    };
-    let ctx = t.ctx();
-    let enforce = st.cfg.server.owned_work == crate::config::OwnedWork::Enforce;
-    let found = super::reading(|| work_denial(&st.conn(), &ctx, &work, &body));
-    let no = match found {
-        Ok(None) => return None,
-        Ok(Some(no)) => no,
-        Err(e) => {
-            axe_core::warn!("axe server: owned-work check: {e:#}");
-            if !enforce {
-                return None;
-            }
-            let body = json!({"error": format!("checking who owns this work: {e:#}")});
-            return Some(Response {
-                status: 403,
-                body: serde_json::to_vec(&body).unwrap_or_default(),
-            });
-        }
-    };
-    let kind = if enforce { "deny" } else { "would_deny" };
-    let detail = json!({"principal": t.principal, "owner": no.owner, "method": req.method,
-        "route": crate::metrics::route(&req.path), "path": format!("/{}", path.join("/")),
-        "mode": if enforce { "enforce" } else { "audit" }});
-    let now = crate::remote::epoch();
-    let by = req.auth(st).by();
-    if let Err(e) = iam::record(
-        &st.conn(),
-        &by,
-        kind,
-        &no.target,
-        &detail,
-        Some(&no.why),
-        now,
-    ) {
-        axe_core::warn!("axe server: owned-work {kind}: {e:#}");
-    }
-    if !enforce {
-        axe_core::info!("axe server: owned work (audit): {}", no.why);
-        return None;
-    }
-    let mut body = json!({"error": no.why, "missing_perm": "bot.control", "owner": no.owner});
-    if no.owner.starts_with("bot:") {
-        body["blocked_by"] = json!(no.owner);
-    }
-    Some(Response {
-        status: 403,
-        body: serde_json::to_vec(&body).unwrap_or_default(),
-    })
 }
 
 /// The dispatcher id a node route names: the WebSocket link's `id`, an
@@ -973,8 +801,7 @@ pub(super) fn bound_node(st: &State, req: &Request) -> Option<String> {
     }
 }
 
-/// Whether the request's credential is a node's (`node:*`): its `POST
-/// /api/claim` takes only work bound to its node.
+/// Whether the request's credential is a node's (`node:*`).
 pub(super) fn node_caller(req: &Request, st: &State) -> bool {
     matches!(&req.auth(st).cred, Cred::Token { t, .. } if iam::kind_of(&t.principal) == "node")
 }
@@ -1117,6 +944,7 @@ pub(super) fn caller_of(st: &State, req: &Request) -> axe_service::Caller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axe_service::Class;
 
     /// This crate's sources, each up to its tests: a new file counts by
     /// itself.
@@ -1327,11 +1155,33 @@ mod tests {
         );
     }
 
+    /// The class of an explicit transport write: shared content any bot may
+    /// write, a bot's own work, or security config; `None` for a read or a
+    /// route this table does not know (a JSON operation declares its class in
+    /// `axe_service::OPS`).
+    fn route_class(method: &str, path: &[&str]) -> Option<Class> {
+        if method == "GET" {
+            return None;
+        }
+        Some(match path {
+            // Binary Telegram upload: `route_perm`'s `bot:<name>` resource is
+            // its owner check.
+            ["api", "bots", _, "tg", "send-file"] => Class::Work,
+            // Binary blob upload.
+            ["api", "blobs", ..] => Class::Collaboration,
+            // Unauthenticated pairing/join, internal dispatcher protocol, binary backup, session end.
+            ["api", "tokens", "pairing", "redeem"]
+            | ["api", "nodes", "join"]
+            | ["api", "dispatcher", ..]
+            | ["api", "backup" | "session-end"] => Class::Security,
+            _ => return None,
+        })
+    }
+
     /// Test 11 (store doc harvis/docs/decisions/axe-principal-isolation.md
     /// §5): every write route declares its class: collaboration, work or
-    /// security. A work route either names its owned item ([`work_of`]),
-    /// which the owned-work gate checks, or is a bot's own, whose
-    /// `bot:<name>` resource `route_perm` checks.
+    /// security. A work route is a bot's own, whose `bot:<name>` resource
+    /// `route_perm` checks.
     #[test]
     fn every_write_route_declares_its_class() {
         let mut writes: Vec<(String, Vec<String>)> = route_arms()
@@ -1352,7 +1202,7 @@ mod tests {
             let route = format!("{m} /{}", p.join("/"));
             match route_class(m, &p) {
                 None => missing.push(route),
-                Some(Class::Work) if work_of(m, &p) == Some(Work::BotUpload) => {
+                Some(Class::Work) => {
                     let (_, resource) = route_perm(m, &p).unwrap();
                     assert!(
                         resource.starts_with("bot:"),
@@ -1364,16 +1214,11 @@ mod tests {
         }
         assert!(
             missing.is_empty(),
-            "write routes with no class in access::route_class (add each):\n{}",
+            "write routes with no class in route_class (add each):\n{}",
             missing.join("\n")
         );
-        // Reads have none; the owned items resolve as the gate needs.
+        // Reads have none.
         assert_eq!(route_class("GET", &["api", "blobs", "x"]), None);
-        assert_eq!(work_of("POST", &["api", "claim"]), Some(Work::AnyTask));
-        assert_eq!(
-            work_of("POST", &["api", "bots", "x", "tg", "send-file"]),
-            Some(Work::BotUpload)
-        );
         // Explicit binary bot adapters stay in route_perm with bot:<name>.
         assert_eq!(
             route_perm("GET", &["api", "bots", "cos", "tg", "file", "1"]),

@@ -643,7 +643,6 @@ fn ys_attempts(xt: i64, rx: i64, yt: i64) -> Vec<(&'static str, String, Value)> 
             format!("/api/tasks/{yt}"),
             json!({"owner": "bot:x"}),
         ),
-        ("POST", "/api/claim".into(), json!({"by": "y"})),
         // Goals: proposed for x, intent, state, progress (not linked).
         (
             "POST",
@@ -722,7 +721,7 @@ fn a_bot_changes_only_its_own_work() {
         let (s, v) = call(&srv, method, &path, &y, Some(body));
         assert_eq!(s, 403, "bot:y {method} {path}: {v}");
         let err = v["error"].as_str().unwrap_or_default();
-        if !path.ends_with("/approve") && path != "/api/claim" {
+        if !path.ends_with("/approve") {
             assert!(err.contains("ask x in chat"), "{method} {path}: {err}");
         }
     }
@@ -1561,16 +1560,6 @@ fn a_node_runs_only_work_bound_to_it() {
         Some(json!({"id": "b", "generation": g, "service": "ys"})),
     );
     assert_eq!(s, 200, "{v}");
-    // A node key's direct `POST /api/claim` takes only its node's work too.
-    srv.ok(&["task", "add", "--title", "x's second", "--owner", "bot:x"]);
-    let (s, v) = call(
-        &srv,
-        "POST",
-        "/api/claim",
-        &b,
-        Some(json!({"by": "dispatch:direct"})),
-    );
-    assert_eq!((s, &v["task"]), (200, &Value::Null), "{v}");
     let denied: Vec<String> = iam_rows(&srv, "deny").into_iter().map(|(t, _)| t).collect();
     for t in [
         format!("task:{xt}"),
@@ -1947,7 +1936,7 @@ fn bot_spec(base: &Path, name: &str) -> std::path::PathBuf {
     std::fs::write(
         &spec,
         json!({"name": name, "agent": "botrun", "identity": "I", "conduct": "C",
-            "notes": "", "heartbeat": null, "nudge_after": null})
+            "notes": "", "nudge_after": null})
         .to_string(),
     )
     .unwrap();

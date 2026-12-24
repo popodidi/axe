@@ -230,7 +230,6 @@ fn a_claim_without_telegram_from_an_older_server_assumes_telegram() {
             identity: "I".into(),
             conduct: "C".into(),
             notes: String::new(),
-            heartbeat: None,
             nudge_after: None,
             labels: vec!["a".into()],
         },

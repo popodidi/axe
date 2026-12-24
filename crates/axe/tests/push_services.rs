@@ -184,7 +184,7 @@ impl Rig {
     fn bot(&self, name: &str, node: &str) {
         let spec = self.base.join(format!("{name}.json"));
         let body = json!({"name": name, "agent": "botrun", "identity": "I", "conduct": "C",
-            "notes": "", "heartbeat": null, "nudge_after": null});
+            "notes": "", "nudge_after": null});
         std::fs::write(&spec, body.to_string()).unwrap();
         let spec = spec.to_str().unwrap();
         self.srv.ok(&["bot", "add", "--file", spec, "--node", node]);

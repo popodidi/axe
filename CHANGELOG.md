@@ -6,6 +6,10 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ## Unreleased
 
+### Breaking
+
+- **What v0.17 kept for v0.16 clients is gone.** The routes `POST /api/claim`, `POST /api/subscriptions/remove` and `GET /api/bots/{bot}/services`, the node operation `rule_import`, `heartbeat_seconds` and `heartbeat` on a bot, the portal path `/runtimes` and the exception for protocol 3 nodes. A config that still sets `[node] push_dispatch` is refused: delete the line before you upgrade. See [Upgrade to v0.18](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.18.md).
+
 ### Highlights
 
 - **Pulse in Axe.** A new overview shows the whole instance on one page: every live run as a moving dot between its bot and its node with the queued, blocked, escalated and just finished tasks around them, then nodes and runtimes, spend, completed tasks and attention, the task list, services and routines. Open **Pulse** from ⌘K or `workspace.pane.open widget=axe.pulse`, and narrow it to one bot. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).

@@ -650,32 +650,6 @@ pub fn pick(tx: &Transaction, scope: &Scope, pick: Pick) -> Result<Option<Pick>>
     }
 }
 
-/// `POST /api/claim` by a node credential: [`crate::db::claim`] of the
-/// oldest ready task bound to `scope`'s node ([`pick`]).
-pub fn claim(
-    conn: &mut Connection,
-    actor: &crate::db::Actor,
-    by: &str,
-    scope: &Scope,
-) -> Result<crate::db::Claim> {
-    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let result = match pick(&tx, scope, Pick::Oldest)? {
-        Some(p) => crate::db::claim_in(&tx, actor, p, by, None)?,
-        None => crate::db::Claim::None,
-    };
-    if let crate::db::Claim::Claimed(t) = &result {
-        scope.allows(
-            &tx,
-            &task_nodes(&tx, t.id)?,
-            &format!("task:{}", t.id),
-            "claim",
-        )?;
-        pin_task(&tx, t.id, &scope.node)?;
-    }
-    tx.commit()?;
-    Ok(result)
-}
-
 /// Sets bot `name`'s node (the human's, `axe bot set --node`): its only
 /// allowed node ([`set_allowed`]). Returns the old first node, or `None`
 /// when it was already its only node.

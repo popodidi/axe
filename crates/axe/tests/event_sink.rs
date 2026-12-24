@@ -21,7 +21,6 @@ fn subscriber(c: &mut Connection) {
         identity: "i".into(),
         conduct: "c".into(),
         notes: String::new(),
-        heartbeat: None,
         nudge_after: None,
         labels: vec!["a".into()],
     };

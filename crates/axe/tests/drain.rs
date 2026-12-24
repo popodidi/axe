@@ -300,7 +300,7 @@ fn bot_is_admitted_during_a_drain_held_by_a_task_run() {
     std::fs::write(
         &spec,
         serde_json::json!({"name":"b1","labels":["p"],"agent":"botrun","identity":"I",
-            "conduct":"C","notes":"","heartbeat":null,"nudge_after":null})
+            "conduct":"C","notes":"","nudge_after":null})
         .to_string(),
     )
     .unwrap();

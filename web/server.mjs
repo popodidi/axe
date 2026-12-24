@@ -2,9 +2,8 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, extname } from "node:path";
 const root = resolve(process.env.STATIC_DIR || "out");
-// The dashboard's view paths (lib/route.ts), and `runtimes`, which Desktop
-// 0.16 opens.
-const views = ["tasks", "nodes", "routines", "services", "tunnels", "bots", "goals", "store", "stats", "access", "settings", "runtimes"];
+// The dashboard's view paths (lib/route.ts).
+const views = ["tasks", "nodes", "routines", "services", "tunnels", "bots", "goals", "store", "stats", "access", "settings"];
 const mime = {
   ".html": "text/html",
   ".js": "application/javascript",

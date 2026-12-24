@@ -25,7 +25,7 @@ set -euo pipefail
 new=$(realpath "${1:?usage: compat_n1.sh <candidate-axe> <previous-axe>}")
 old=$(realpath "${2:?usage: compat_n1.sh <candidate-axe> <previous-axe>}")
 root=$(cd "$(dirname "$0")/.." && pwd)
-schema=$(sed -n 's/^const SCHEMA_VERSION: i64 = \([0-9]*\);/\1/p' "$root/crates/axe-core/src/db.rs")
+schema=$(sed -n 's/^\(pub \)\{0,1\}const SCHEMA_VERSION: i64 = \([0-9]*\);/\2/p' "$root/crates/axe-core/src/db.rs")
 test -n "$schema" || { echo "FAIL: no SCHEMA_VERSION in crates/axe-core/src/db.rs" >&2; exit 1; }
 
 work=$(mktemp -d)

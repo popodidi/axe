@@ -218,6 +218,9 @@ test("a click previews over the canvas and âŒ˜ opens a pane, from the canvas, âŒ
       const attached = () => app.evaluate(() => (globalThis as unknown as Main).__axeDesktop.browserViews.inspect().views.filter((v) => v.attached).map((v) => v.url));
       if (theme === "dark") await openPane(page, `${fixtureUrl}/`, /127\.0\.0\.1/, `${MOD}+Enter`);
       await expect.poll(attached, { timeout: 15_000 }).toEqual([`${fixtureUrl}/`]);
+      // `inspect()` reports the address as soon as navigation starts; the page's link needs the page.
+      const loaded = () => app.evaluate(({ webContents }, url) => webContents.getAllWebContents().some((w) => w.getURL() === url && !w.isLoading()), `${fixtureUrl}/`);
+      await expect.poll(loaded, { timeout: 15_000 }).toBe(true);
       await shot(page, `${theme}-4a-web-pane`);
       await row.click();
       await expect(modal).toHaveAttribute("data-kind", "task");

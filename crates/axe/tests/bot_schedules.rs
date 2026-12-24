@@ -21,7 +21,6 @@ fn setup() -> (tempfile::TempDir, Connection) {
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
-        heartbeat: None,
         nudge_after: None,
         labels: vec!["a".into()],
     };
@@ -160,7 +159,6 @@ fn restart_mid_window_neither_loses_nor_doubles_a_firing() {
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
-        heartbeat: None,
         nudge_after: None,
         labels: vec!["a".into()],
     };
