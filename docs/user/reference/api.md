@@ -836,7 +836,9 @@ goal; `goal.join` and `goal.leave` add `bot`. `routine.rm` archives the
 routine (it creates no more tasks, its history stays) and returns it;
 `chat.empty` and `chat.prune` return `{"threads"}`: the threads nobody
 wrote in (no message, no bot context), which `chat.prune` deleted;
-`routine.tasks` and `routine.log` page with `?before=`. A node credential
+`routine.tasks` and `routine.log` page with `?before=`. `task.log` takes
+`?after=<event id>` and returns only the later events; a server from before
+v0.18 ignores it and returns the whole log, so filter by `id` as well. A node credential
 may not call `task.approve` (403); the owned-work gate covers every task,
 goal, routine, service and tunnel write. The `rc` operations relay to a
 client: [Remote control](#remote-control).

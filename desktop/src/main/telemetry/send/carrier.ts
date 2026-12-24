@@ -31,23 +31,31 @@ export function judge(status: number, retryAfter: string | null | undefined, bod
   return later(status >= 500 ? "the server has a problem" : "the address is blocked or wrong");
 }
 
-/** Basic, to the destination itself: a connection and TLS session of its own, never used again, so two of them have nothing in common. */
-export function direct(destination: string, batch: Uint8Array, o: { ca?: string; totalMs?: number; path?: string; type?: string } = {}): Promise<Answer> {
+/** Basic, to the destination itself. */
+export async function direct(destination: string, batch: Uint8Array, o: { ca?: string; totalMs?: number; path?: string; type?: string } = {}): Promise<Answer> {
+  const r = await exchange(destination + (o.path ?? PATH), { ...o, post: { type: o.type ?? CONTENT_TYPE, body: batch } });
+  return "why" in r ? { is: "later", why: r.why } : judge(r.status, r.retryAfter, r.body);
+}
+
+type Exchanged = { status: number; retryAfter: string | undefined; body: Buffer };
+
+/** One request (GET without `post`) on a connection and TLS session of its own, never used again, so two of them have nothing in common. It follows no redirect. `why`: there was no answer. */
+export function exchange(to: string, o: { ca?: string; totalMs?: number; post?: { type: string; body: Uint8Array } } = {}): Promise<Exchanged | { why: string }> {
   return new Promise((done) => {
-    const url = new URL(destination + (o.path ?? PATH));
+    const url = new URL(to);
     const tls = url.protocol === "https:";
     const options: AgentOptions = { keepAlive: false, maxCachedSessions: 0, proxyEnv: process.env };
     const agent = tls ? new Agent(options) : new PlainAgent(options);
     const opts: RequestOptions = {
-      method: "POST",
+      method: o.post ? "POST" : "GET",
       agent,
       ca: o.ca,
-      headers: { "Content-Type": o.type ?? CONTENT_TYPE, "Content-Length": batch.length, "User-Agent": "axe" },
+      headers: { ...(o.post && { "Content-Type": o.post.type, "Content-Length": o.post.body.length }), "User-Agent": "axe" },
       signal: AbortSignal.timeout(o.totalMs ?? TOTAL_MS),
     };
     const failed = (e: NodeJS.ErrnoException) => {
       const why = e.code === "ENOTFOUND" || e.code === "EAI_AGAIN" ? "its address was not found" : e.name === "AbortError" || e.name === "TimeoutError" ? "no answer in time" : "it could not be reached";
-      done({ is: "later", why });
+      done({ why });
     };
     const req = (tls ? request : plainRequest)(url, opts, (res) => {
       const parts: Buffer[] = [];
@@ -58,12 +66,12 @@ export function direct(destination: string, batch: Uint8Array, o: { ca?: string;
         else res.destroy();
       });
       res.on("error", failed);
-      res.on("close", () => done(judge(res.statusCode ?? 0, res.headers["retry-after"], Buffer.concat(parts))));
+      res.on("close", () => done({ status: res.statusCode ?? 0, retryAfter: res.headers["retry-after"], body: Buffer.concat(parts) }));
     });
     const connecting = setTimeout(() => req.destroy(new Error("connect timeout")), Math.min(CONNECT_MS, o.totalMs ?? CONNECT_MS));
     req.on("socket", (s) => s.once(tls ? "secureConnect" : "connect", () => clearTimeout(connecting)));
     req.on("close", () => clearTimeout(connecting));
     req.on("error", failed);
-    req.end(batch);
+    req.end(o.post?.body);
   });
 }

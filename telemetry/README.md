@@ -18,7 +18,7 @@ To see what one version can send, open this folder at that version's tag.
 
 | Level | What | Default | How often |
 |---|---|---|---|
-| **Off** | Nothing | | |
+| **Off** | Nothing; [update checks](#update-checks) go on | | |
 | **Basic** | Which version runs on which system, crashes, and how the question about Usage was answered | On, once Axe has shown you a notice about it | Once a day; the first within two minutes of the notice. A crash goes with the next one, or after the next start |
 | **Usage** | Counts and timings of what Axe did: operations, requests, buttons, errors | Off. Only after you said yes, in Axe (macOS) or with `axe telemetry ask` | Once an hour |
 
@@ -88,7 +88,7 @@ from this local log: see
 In Axe (macOS): **Settings → Privacy**. On any machine:
 
 ```sh
-axe telemetry set basic off     # nothing at all
+axe telemetry set basic off     # nothing but update checks
 axe telemetry set usage off     # never Usage
 ```
 
@@ -106,10 +106,27 @@ Any one of these is enough too, whatever else is set:
 
 Restart Axe after a change of the last three. Uploads that still wait are then deleted, not sent.
 
-**Update checks are separate.** Axe has to ask for the newest version to update
-itself, also when telemetry is off. We may count these requests: as totals for
-a day by version and system, with no id. Today the app asks GitHub, not us, so
-there is no such count.
+### Update checks
+
+**Update checks are separate, and go on when telemetry is off.** Axe (macOS)
+has to ask for the newest version to update itself. A version that has a place
+to send to asks us first; the request is the same with telemetry on, off or
+`DO_NOT_TRACK=1`:
+
+- **What it says:** the version of Axe, its channel (release or edge) and the
+  system (such as macOS on arm64). No id and no cookie.
+- **What we count:** how many requests came in a day, by version, channel and
+  system. A total cannot say who asked, or whether two requests came from the
+  same Mac. The IP address is [dropped](#what-we-do-with-it) here too.
+- **What our answer can do:** name the newest version. The update itself, its
+  address and its checksums come from GitHub, and macOS checks its signature.
+- **When we do not answer,** Axe asks GitHub alone, as before. It also asks
+  GitHub at least once a day whatever we say, and each time you check for
+  updates yourself.
+
+A version with no place to send to asks only GitHub. To count nothing at all,
+block our address: updates still work. The code is
+[`newest-version.ts`](../desktop/src/main/updater/newest-version.ts).
 
 **On a shared server** its `send` is the most its users can allow: their apps
 and agents send no more than that, whatever they chose.

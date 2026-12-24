@@ -27,7 +27,7 @@ the workflow: axe has no pipelines.
 |---|---|
 | `axe task add --title T --detail-file spec.md` | Queue a task (`--label`, `--repo`, `--owner`, `--agent`, `--use`, `--goal`, `--blocked-by`; `--detail-file -` reads stdin) |
 | `axe node` | Claim ready tasks and run their agent sessions (`--once` for one pass) |
-| `axe task list` / `axe task show ID` / `axe task log ID` | Follow work; `--state escalated` is what waits on you |
+| `axe task list` / `axe task show ID` / `axe task log ID` | Follow work; `--state escalated` is what waits on you; `log --after EVENT` prints only the events after that id (`id` in `--json`) |
 | `axe task list --label web --label ops --owner bot:ops --repo axe` | Only tasks with every label (repeat `--label`), that owner and that repo |
 | `axe task list --node mac` | Only tasks pinned to that node, else asked to run on it (`--node` before the first run) |
 | `axe task note ID TEXT` / `axe task artifact ID URL` | Record evidence |

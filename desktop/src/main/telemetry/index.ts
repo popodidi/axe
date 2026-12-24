@@ -17,7 +17,8 @@ import type { App, BrowserWindow, WebContents } from "electron";
 import type { RcLeaseView } from "../../shared/rc";
 import type { ShortcutName, TelemetryNote } from "../../shared/telemetry-note";
 import { codePlace } from "../../shared/telemetry-note";
-import { destination, doNotTrack, logPlace, type LogPlace, type SendPlace } from "./config";
+import { address, destination, doNotTrack, logPlace, type LogPlace, type SendPlace } from "./config";
+import type { UpdateHost } from "../updater/newest-version";
 import { Panes } from "./panes";
 import { Privacy, type PrivacyDeps } from "./privacy";
 import { Presses, type PressView } from "./presses";
@@ -106,6 +107,13 @@ export class Telemetry {
     const said = await this.shell;
     if (said === null) this.shell = undefined;
     return { ...(await logPlace(env, home)), doNotTrack: doNotTrack(env.DO_NOT_TRACK) || (said === null ? null : doNotTrack(said)) };
+  }
+
+  /** Where to ask for the newest version, and all a request says about this install. The same whatever the switches say: Axe asks to update itself. Null: this build has no destination. */
+  async updateHost(): Promise<UpdateHost | null> {
+    const to = address(await logPlace(this.d.env, this.d.home));
+    const { version, release: channel, os, arch } = this.from();
+    return to ? { to, install: { version, channel, os, arch } } : null;
   }
 
   private from() {

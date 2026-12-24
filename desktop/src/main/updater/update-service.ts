@@ -7,6 +7,13 @@
  * and on request, and picks the newest release above the running version
  * (never a lower one).
  *
+ * A build with a telemetry destination asks that host for the newest
+ * version first (`newest-version.ts`). All its answer can do is save the
+ * request to GitHub, when a 6-hour check has nothing to tell: "nothing
+ * newer", while Axe is up to date and GitHub said the same within the day.
+ * Every other check asks GitHub at the same time and does not wait. What is
+ * offered always comes from GitHub.
+ *
  * Axe offers only a release inside the active profile's server range
  * (`desktop_compat`, `servers`): a newer one is `capped` until that server
  * updates. Another profile's server never holds an update back: when its
@@ -52,6 +59,8 @@ import { FeedError, type Candidate, type FeedRelease } from "./release-feed";
 
 export const CHECK_EVERY_MS = 6 * 60 * 60_000;
 export const RETRY_MS = 30 * 60_000;
+/** GitHub is asked at least this often, whatever our host says. */
+export const GITHUB_EVERY_MS = 24 * 60 * 60_000;
 const MIN_RETRY_MS = 60_000;
 
 /** The signed-mode installer (electron-updater in `signed-updater.ts`). */
@@ -87,6 +96,8 @@ export type UpdateDeps = {
     /** Axe: Axe Edge's newest build above `current`, from the last fetch. */
     axeEdge?(current: string): FeedRelease | null;
   };
+  /** Our host's word on the newest version; null for any answer but a clear one. */
+  newestVersion?: { ask(): Promise<string | null> };
   /** Axe: whether to point at Axe Edge (the user chose Edge, and Axe Edge
    * has not run on this Mac). Axe Edge leaves it out. */
   toAxeEdge?: () => boolean;
@@ -124,6 +135,10 @@ export class UpdateService {
   private gen = 0;
   private inflight: Promise<UpdateState> | null = null;
   private timer: Timer | null = null;
+  /** Somebody asked for a check while one was running. */
+  private joined = false;
+  /** When GitHub last answered a check. */
+  private githubAt: number | null = null;
   private readonly clock: Clock;
   private readonly listeners = new Set<(s: UpdateState) => void>();
 
@@ -167,7 +182,7 @@ export class UpdateService {
     const ms = Math.max(0, at - this.clock.now());
     this.timer = this.clock.setTimeout(() => {
       this.timer = null;
-      void this.check();
+      void this.check(false, true);
     }, ms);
     this.set({ nextCheckAt: new Date(at).toISOString() });
   }
@@ -204,19 +219,34 @@ export class UpdateService {
     void this.check(true);
   }
 
-  /** Checks now (launch, the 6-hour timer, Check for Updates). A check already running is joined. */
-  check(cached = false): Promise<UpdateState> {
+  /** Checks now (launch, the 6-hour timer (`timed`), Check for Updates). A check already running is joined. */
+  check(cached = false, timed = false): Promise<UpdateState> {
     if (this.d.mode === "off") return Promise.resolve(this.state);
-    if (this.inflight) return this.inflight;
+    if (this.inflight) {
+      if (!cached && !timed) this.joined = true;
+      return this.inflight;
+    }
     const gen = this.gen;
-    const p = this.run(gen, cached).finally(() => {
+    const p = this.run(gen, cached, timed).finally(() => {
       if (this.inflight === p) this.inflight = null;
     });
     this.inflight = p;
     return p;
   }
 
-  private async run(gen: number, cached: boolean): Promise<UpdateState> {
+  /** Whether "nothing newer" from our host is enough for a 6-hour check. */
+  private hostWillDo(): boolean {
+    const { phase, error, capped, nodeSkew } = this.s;
+    if (phase !== "up_to_date" || error || capped || nodeSkew || this.d.toAxeEdge?.() || this.githubAt === null) return false;
+    const age = this.clock.now() - this.githubAt;
+    // The next check would be too late.
+    return age >= 0 && age + CHECK_EVERY_MS <= GITHUB_EVERY_MS;
+  }
+
+  private async run(gen: number, cached: boolean, timed: boolean): Promise<UpdateState> {
+    const hostWillDo = timed && this.hostWillDo();
+    this.joined = false;
+    const newest = cached ? null : this.d.newestVersion?.ask().catch(() => null);
     const offering = this.s.phase === "available" || this.s.phase === "downloading" || this.s.phase === "ready";
     if (!offering) this.set({ phase: "checking" });
     const { channel, current } = { channel: this.s.channel, current: this.d.current };
@@ -225,7 +255,14 @@ export class UpdateService {
     this.set({ server: active ? { ...active, fit: rangeFit(current, active.range) } : null });
     let found: Candidate | null;
     try {
-      found = await this.d.feed.newest(channel, current, range, { cached });
+      let known = cached;
+      if (hostWillDo) {
+        const latest = await newest;
+        // Meanwhile somebody may have asked, or a node may wait for an update.
+        known = !!latest && compareVersions(latest, current) <= 0 && !this.joined && !this.s.nodeSkew;
+      }
+      found = await this.d.feed.newest(channel, current, range, { cached: known });
+      if (!known) this.githubAt = this.clock.now();
     } catch (e) {
       if (gen !== this.gen) return this.state;
       const now = this.clock.now();

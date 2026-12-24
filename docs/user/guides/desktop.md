@@ -1314,6 +1314,13 @@ older server publishes none and bounds nothing
 (`desktop/src/shared/desktop-compat.ts`). Switching profiles decides again
 from the release list already fetched. Axe Edge ignores ranges.
 
+A version with a telemetry destination asks our server for the newest version
+before GitHub, also with telemetry off or `DO_NOT_TRACK=1`. The request has
+Axe's version, its channel and the system, no id, and we count these requests
+as totals for a day ([what is counted](../../../telemetry/README.md#update-checks)).
+Updates themselves always come from GitHub, and work the same when our server
+cannot be reached. This version has no destination and asks only GitHub.
+
 1. Open **Settings** from the profile menu → **Updates**
    (`desktop/src/renderer/components/update-settings.tsx`).
 2. Click **Check Now**, choose **Axe** → **Check for Updates…** in the
@@ -1385,7 +1392,8 @@ What each entry means and how to turn it off (`[telemetry] enabled = false` in
 - **Version check and crash reports** and **Usage**
   ([what they send, and how often](../../../telemetry/README.md)). A server's
   admin can allow less than you do; the page then says so. Turning off the
-  first turns off Usage and agents' own reports too.
+  first turns off Usage and agents' own reports too. [Update
+  checks](#6-updates-and-check-for-updates) go on.
 - **Last sent**, and **View** for everything recorded on this Mac.
 - **See what is sent** opens the public list on GitHub, at the version you run.
 - **Problem reports**: whether agents may send reports without any text on
