@@ -4939,8 +4939,20 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         }
         // A runtime turned needs_login or limited: one card to the owner.
         ("POST", ["api", "dispatcher", "runtime-alert"]) => {
-            let b: serde_json::Value = req.json()?;
-            ok(200, &runtime_alert(st, &b)?)
+            let mut b: serde_json::Value = req.json()?;
+            // Its key's node, else the one it names (nodes up to v0.17 name none).
+            let scope = access::node_scope(st, req, b["id"].as_str().unwrap_or_default())?;
+            let node = node_bind::dispatcher_of(&scope.node)
+                .filter(|id| !id.is_empty())
+                .map(String::from);
+            // The card names the node only where there are several.
+            let several = reading(|| node_bind::list(&st.conn(), false))?.len() > 1;
+            b["node"] = json!(node.as_ref().filter(|_| several));
+            let sent = match node {
+                Some(id) => node_link::with_target(Some(id), || runtime_alert(st, &b)),
+                None => runtime_alert(st, &b),
+            };
+            ok(200, &sent?)
         }
         _ => {
             if let Some(r) = node_gate::unknown(st, req) {

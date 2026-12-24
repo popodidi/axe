@@ -3372,7 +3372,13 @@ impl Gateway {
         if a["class"] == crate::runtime::CREDIT_OK {
             return Ok(json!({"sent": false, "reason": "its out-of-credit cards closed"}));
         }
-        let r = store.routing()?;
+        let mut r = store.routing()?;
+        // With several nodes (`node`, a dispatcher id): only the bots that
+        // may run on the one that reported.
+        if let Some(node) = a["node"].as_str().map(axe_core::node_bind::of_dispatcher) {
+            r.bots
+                .retain(|b| store.get_bot(&b.name).map_or(true, |b| b.allows(&node)));
+        }
         let clock = Clock::new(&store.bot_timezone(&name).unwrap_or_default(), now());
         let text = crate::runtime_views::alert_text(a, &r, Some(&name), &clock);
         let (buttons, state_card) = card_buttons(a, &r);

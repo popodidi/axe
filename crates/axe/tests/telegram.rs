@@ -5253,6 +5253,63 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
     assert!(rig.message_wakes().is_empty(), "the press wakes no bot");
 }
 
+/// Two nodes with a runtime of the same name: the card of the one that ran
+/// out is about that node. It names the node and only the bots that may run
+/// there; a bot on the other node keeps working on its own `claude-1`.
+#[test]
+fn a_runtime_card_is_about_the_node_that_reported_it() {
+    let rig = Rig::new();
+    let report = |id: &str, state: &str| {
+        let g = post(
+            &rig,
+            "/api/dispatcher/register",
+            json!({"protocol":axe::version::PROTOCOL,"id": id, "generation": ""}),
+        );
+        let g = g["generation"].as_str().unwrap().to_string();
+        let list = json!([{"name": "claude-1", "agent": "claude", "harness": "claude-code",
+            "plan": null, "state": state, "healthy": state == "ok", "until": null,
+            "last_failure": null, "quota": null, "in_use": 0}]);
+        post(
+            &rig,
+            "/api/dispatcher/admission",
+            json!({"id": id, "generation": g,
+                "admission": {"runtimes": {"managed": true, "list": list}}}),
+        );
+    };
+    let card = |node: &str| {
+        let v = post(
+            &rig,
+            "/api/dispatcher/runtime-alert",
+            json!({"id": node, "runtime": "claude-1", "harness": "claude-code",
+                   "state": "limited", "class": "rate_limited", "message": "", "until": null}),
+        );
+        assert_eq!(v["sent"], true, "{v}");
+        rig.sent_to(OWNER).pop().unwrap()["text"].clone()
+    };
+    report("d1", "ok");
+    report("d2", "ok");
+    for (bot, node) in [("cos", "d1"), ("far", "d2")] {
+        if bot != "cos" {
+            rig.srv().ok(&["bot", "add", bot, "--node", node]);
+        }
+        rig.srv().ok(&[
+            "bot", "set", bot, "--node", node, "--agent", "claude-1", "--why", "test",
+        ]);
+    }
+
+    report("d1", "limited");
+    assert_eq!(
+        card("d1"),
+        "Claude 1 on d1 is out.\nMeanwhile: cos waits (no backup); tasks wait."
+    );
+    report("d1", "ok");
+    report("d2", "limited");
+    assert_eq!(
+        card("d2"),
+        "Claude 1 on d2 is out.\nMeanwhile: far waits (no backup); tasks wait."
+    );
+}
+
 /// Keyboard rows from (label, data) pairs.
 fn kb(rows: &[&[(&str, &str)]]) -> Vec<Vec<(String, String)>> {
     rows.iter()
