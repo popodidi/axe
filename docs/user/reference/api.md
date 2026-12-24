@@ -637,7 +637,7 @@ CLI and the registry against each other.
 | `blob.list` | Read | `GET /api/blobs` | | `axe blob list` | `blob.rw` | |
 | `blob.resolve` | Read | `GET /api/blobs/resolve` | | | `blob.rw` | |
 | `blob.link` | Write | `POST /api/blobs/{sha}/link` | | `axe blob link` | `blob.rw` | Collaboration |
-| `service.list` | Read | `GET /api/services` | `GET /api/bots/{bot}/services` | `axe service list` | `service.manage` | |
+| `service.list` | Read | `GET /api/services` | | `axe service list` | `service.manage` | |
 | `service.show` | Read | `GET /api/services/{name}` | | `axe service show` | `service.manage` | |
 | `service.set` | Write | `PUT /api/services/{name}` | | `axe service set` | `service.manage` | Work |
 | `service.start` | Write | `POST /api/services/{name}/start` | | `axe service start` | `service.manage` | Work |
@@ -848,8 +848,7 @@ The doc, blob, service and tunnel bodies are the typed requests in
 only the comment's author or the owner may remove it. Binary blob upload
 (`POST /api/blobs`) and download (`GET /api/blobs/{sha}`) stay streamed over
 HTTP, while `blob.list`, `blob.resolve` and `blob.link` (201) run through the
-service layer. `service.list` also keeps its legacy
-`GET /api/bots/{bot}/services` alias; `tunnel.*` ops answer 404 when tunnels
+service layer. `tunnel.*` ops answer 404 when tunnels
 are off on the server.
 
 The node, runtime, subscription, notification, setup, owner-identity, label,
