@@ -1,6 +1,6 @@
 ---
 title: "Upgrade to v0.17"
-description: "Upgrade the server and its nodes together; what v0.17.0 removes since v0.16, and what to use instead."
+description: "Upgrade the server and its nodes together; what v0.17 removes since v0.16, and what to use instead."
 ---
 
 **Upgrade every node with the server.** A v0.17 server gives work only to
@@ -8,7 +8,9 @@ v0.17 nodes: a v0.16 node connects, finishes the runs it has and then waits
 until it is upgraded ([steps](#upgrade-the-server-and-its-nodes)). The CLI of
 v0.16 and Axe Desktop's chat keep working.
 
-v0.17.0 also removes commands, flags, config keys, API routes and portal links
+The first v0.17 release is v0.17.1; v0.17.0 was never published.
+
+v0.17 also removes commands, flags, config keys, API routes and portal links
 that had no known use, and the handling of data older releases left behind. Before you upgrade, look
 for the old names in your scripts, services, bookmarks and agent
 instructions, and replace them.
@@ -86,11 +88,11 @@ gone. A config that still has it works, with a warning: delete the line.
 
 ## Axe on a Mac: install it by hand once
 
-Axe is signed and notarized from v0.17.0 on. An Axe from before that is
+Axe is signed and notarized from v0.17.1 on. An Axe from before that is
 unsigned and cannot replace itself, so this one update is by hand:
 
-1. Download `Axe-Desktop-0.17.0-arm64.dmg` from the
-   [release](https://github.com/popodidi/axe/releases/tag/v0.17.0), or choose
+1. Download `Axe-Desktop-0.17.1-arm64.dmg` from the
+   [release](https://github.com/popodidi/axe/releases/tag/v0.17.1), or choose
    **Download DMG** in **Settings** → **Updates**.
 2. Quit Axe, open the `.dmg` and drag Axe into Applications, replacing the old
    app. Profiles, chats and settings stay. macOS may ask again for permissions
