@@ -70,7 +70,7 @@ jobs:
       - name: Select and split the tests
         id: plan
         env:
-          FULL: ${{ inputs.full }}
+          FULL: true
         run: python3 scripts/ci_rust.py plan
 
   rust-tests:
@@ -98,18 +98,18 @@ jobs:
       # tests/embed_ui.rs serves it. Built before any cargo step: a binary
       # built without web/out does not re-embed when it appears.
       - uses: actions/setup-node@v4
-        if: inputs.full
+        if: true
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Build the dashboard for embedding
-        if: inputs.full
+        if: true
         run: npm ci && npm -w web run build
       # A pull request runs a tenth of the random model tests' sequences.
       - name: Test
         env:
-          FULL: ${{ inputs.full }}
+          FULL: true
           PROGRAMS: ${{ matrix.programs }}
         run: python3 scripts/ci_rust.py run
 
@@ -131,13 +131,13 @@ jobs:
           save-if: false
       # Node: the release gate's dashboard build and the Vite tunnel test.
       - uses: actions/setup-node@v4
-        if: inputs.full || needs.rust-scope.outputs.tunnel == 'true'
+        if: true || needs.rust-scope.outputs.tunnel == 'true'
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Build the dashboard for embedding
-        if: inputs.full
+        if: true
         run: npm ci && npm -w web run build
       - name: Format
         if: needs.rust-scope.outputs.fmt == 'true'
@@ -244,17 +244,17 @@ jobs:
           fetch-depth: 2
       - name: Select checks
         id: scope
-        if: ${{ !inputs.full }}
+        if: false
         run: python3 scripts/ci_scope.py scope
       - uses: actions/setup-node@v4
-        if: inputs.full || steps.scope.outputs.ui == 'true'
+        if: true || steps.scope.outputs.ui == 'true'
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: package-lock.json
       # packages/ui (@axe-os/ui) and web; desktop/ has its own job.
       - name: Lint, typecheck, unit tests and build
-        if: inputs.full || steps.scope.outputs.ui == 'true'
+        if: true || steps.scope.outputs.ui == 'true'
         run: |
           npm ci
           npm run lint -w @axe-os/ui -w web
@@ -262,12 +262,12 @@ jobs:
           npm test -w @axe-os/ui -w web
           npm -w web run build
       - name: Browser tests
-        if: inputs.full || steps.scope.outputs.ui == 'true'
+        if: true || steps.scope.outputs.ui == 'true'
         run: cd web && npx playwright install chromium && npm run test:browser -- --workers=1
       # The shared primitives' rendered model-based suite (packages/ui/tests,
       # a Vite-served lab page): layering, focus, collision flip, motion.
       - name: Shared UI browser tests
-        if: inputs.full || steps.scope.outputs.ui == 'true'
+        if: true || steps.scope.outputs.ui == 'true'
         run: npm -w @axe-os/ui run test:browser -- --workers=1
       # Traces and page snapshots of failed browser tests (mock data only).
       - name: Keep browser test failures
@@ -296,16 +296,16 @@ jobs:
           fetch-depth: 2
       - name: Select checks
         id: scope
-        if: ${{ !inputs.full }}
+        if: false
         run: python3 scripts/ci_scope.py scope
       - uses: actions/setup-node@v4
-        if: inputs.full || steps.scope.outputs.desktop == 'true'
+        if: true || steps.scope.outputs.desktop == 'true'
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Lint, typecheck, unit and model-based tests, build
-        if: inputs.full || steps.scope.outputs.desktop == 'true'
+        if: true || steps.scope.outputs.desktop == 'true'
         run: |
           npm ci
           npx eslint -c packages/eslint.config.mjs packages
@@ -318,14 +318,14 @@ jobs:
       # Container queries, focus return and reduced motion in real Chromium
       # (desktop/tests/lab.spec.ts on a Vite-served lab page).
       - name: Browser lab
-        if: inputs.full || steps.scope.outputs.desktop == 'true'
+        if: true || steps.scope.outputs.desktop == 'true'
         run: cd desktop && npx playwright install chromium && npm run test:browser -- --workers=1
 
   # Axe Desktop end to end against a real axe built from this tree
   # (desktop/tests/electron). The release gate runs the same action in its
   # own electron-e2e job, so its call of this workflow skips this one.
   electron-e2e:
-    if: ${{ !inputs.full }}
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
