@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { CAP } from "../shared/protocol";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC } from "../shared/profiles";
 import { PLAIN_HTTP_WARNING } from "./components/profile-setup";
+import { shortcutKeycap } from "../shared/shortcuts";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp, settle } from "../test/render";
 import { goTo, inspect, openSettings, rail } from "../test/settings";
@@ -137,7 +138,7 @@ describe("Profile Switcher", () => {
     await user.click(screen.getByRole("button", { name: "Profile: This Mac" }));
     const menu = await screen.findByRole("menu");
     const items = within(menu).getAllByRole("menuitem").map((i) => i.textContent);
-    expect(items).toEqual(["This MacActive", "Home LabIdle", "+ New Profile", "Settings"]);
+    expect(items).toEqual(["This MacActive", "Home LabIdle", "+ New Profile", `Settings${shortcutKeycap("settings")}`]);
     await settle();
     const epochBefore = api.hub.currentEpoch;
     expect(api.hub.getBots().length).toBeGreaterThan(0);
