@@ -1109,11 +1109,13 @@ impl Dispatcher {
                 self.alerts.remove(i);
                 continue;
             }
-            match self.store.client.send::<Value>(
-                "POST",
-                "/api/dispatcher/runtime-alert",
-                a.to_json(),
-            ) {
+            let mut body = a.to_json();
+            body["id"] = json!(self.store.journal.lock().unwrap().id);
+            match self
+                .store
+                .client
+                .send::<Value>("POST", "/api/dispatcher/runtime-alert", body)
+            {
                 Ok(v) => {
                     axe_core::info!(
                         "axe node: runtime {} turned {}: card {v}",

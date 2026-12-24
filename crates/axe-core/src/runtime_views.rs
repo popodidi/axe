@@ -1212,7 +1212,8 @@ fn short_down(a: &Account) -> &'static str {
 /// The owner card for an [`Alert`](crate::runtime::Alert) (its JSON form),
 /// pushed by the ops bot when a runtime changes state (A7) or a login
 /// check finishes (A5). `r`: routing now, for the effect line; `me`: the
-/// card's bot.
+/// card's bot. A runtime that is down or nearly out is named with its node
+/// when the alert carries one (`node`: the instance has several).
 pub fn alert_text(a: &Value, r: &Routing, me: Option<&str>, c: &Clock) -> String {
     let name = a["runtime"].as_str().unwrap_or("?");
     let n = display(name);
@@ -1223,11 +1224,14 @@ pub fn alert_text(a: &Value, r: &Routing, me: Option<&str>, c: &Clock) -> String
         false => format!("\nThe check said: {message}"),
     };
     let effect = || meanwhile(&r.effect(name, me));
+    let on = a["node"]
+        .as_str()
+        .map_or(String::new(), |id| format!(" on {id}"));
     match (a["class"].as_str(), a["state"].as_str()) {
         (Some(NEARLY_OUT), _) => {
             let q = &a["quota"];
             let mut head = format!(
-                "{n} is nearly out: {}% of week",
+                "{n}{on} is nearly out: {}% of week",
                 pct(q["utilization"]
                     .as_f64()
                     .unwrap_or(crate::routing::NEARLY_OUT))
@@ -1319,22 +1323,22 @@ pub fn alert_text(a: &Value, r: &Routing, me: Option<&str>, c: &Clock) -> String
         }
         (Some(OUT_OF_CREDIT), _) => match a["provider"].as_str() {
             Some(p) => format!(
-                "{n}: {} is out of credit. Top up, then tap Check.",
+                "{n}{on}: {} is out of credit. Top up, then tap Check.",
                 provider_label(p)
             ),
             None => format!(
-                "{n} is out of credit. Top up, then tap Check.\n{}",
+                "{n}{on} is out of credit. Top up, then tap Check.\n{}",
                 effect()
             ),
         },
-        (_, Some(NEEDS_LOGIN)) => format!("{n} needs a new login.\n{}", effect()),
+        (_, Some(NEEDS_LOGIN)) => format!("{n}{on} needs a new login.\n{}", effect()),
         (_, Some(LIMITED)) => {
             let until = a["until"]
                 .as_i64()
                 .map_or(String::new(), |t| format!(" until {}", c.at(t)));
-            format!("{n} is out{until}.\n{}", effect())
+            format!("{n}{on} is out{until}.\n{}", effect())
         }
-        (_, Some(DEGRADED)) => format!("{n} is failing.\n{}", effect()),
+        (_, Some(DEGRADED)) => format!("{n}{on} is failing.\n{}", effect()),
         (_, s) => format!("{n} is {}.", s.unwrap_or("?")),
     }
 }

@@ -274,8 +274,17 @@ impl crate::core::Axe for State {
     fn stopping(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
     }
-    fn runtimes(&self) -> serde_json::Value {
-        runtimes_view(self)
+    fn runtimes(&self, node: Option<&str>) -> serde_json::Value {
+        let Some(id) = node else {
+            return runtimes_view(self);
+        };
+        // A removed node has no runtimes: its open cards close.
+        if reading(|| node_bind::list(&self.conn(), false))
+            .is_ok_and(|nodes| nodes.iter().all(|n| n.name != id))
+        {
+            return json!({"managed": true, "runtimes": [], "stale": false});
+        }
+        node_link::with_target(Some(id.into()), || runtimes_view(self))
     }
     fn on_bot_node(&self, bot: &str, f: &mut dyn FnMut()) {
         let node = node_bind::bot_node(&self.conn(), bot)
@@ -1971,7 +1980,7 @@ impl axe_service::Host for State {
 
     fn server_routing(&self) -> Result<serde_json::Value, axe_service::ServiceError> {
         use crate::core::Axe as _;
-        let r = self.routing().map_err(service_error)?;
+        let r = self.routing(None).map_err(service_error)?;
         serde_json::to_value(r).map_err(|e| service_error(e.into()))
     }
 
@@ -5004,7 +5013,14 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         }
         // A runtime turned needs_login or limited: one card to the owner.
         ("POST", ["api", "dispatcher", "runtime-alert"]) => {
-            let b: serde_json::Value = req.json()?;
+            let mut b: serde_json::Value = req.json()?;
+            // Its key's node, else the one it names (nodes up to v0.17 name none).
+            let scope = access::node_scope(st, req, b["id"].as_str().unwrap_or_default())?;
+            let node = node_bind::dispatcher_of(&scope.node).filter(|id| !id.is_empty());
+            // The card is about that node only where there are several.
+            let nodes = reading(|| node_bind::list(&st.conn(), false))?;
+            let known = |id: &&str| nodes.len() > 1 && nodes.iter().any(|n| n.name == *id);
+            b["node"] = json!(node.filter(known));
             ok(200, &runtime_alert(st, &b)?)
         }
         _ => {

@@ -2813,9 +2813,9 @@ impl Gateway {
         }
         let me = b.name();
         let clock = Clock::new(&store.bot_timezone(&me).unwrap_or_default(), now());
-        let r = store.routing()?;
+        let r = store.routing(None)?;
         let raw = |name: &str| -> Option<Value> {
-            store.runtimes()["runtimes"]
+            store.runtimes(None)["runtimes"]
                 .as_array()
                 .and_then(|l| l.iter().find(|r| r["name"] == name).cloned())
         };
@@ -2872,7 +2872,7 @@ impl Gateway {
                             actor_body(actor, body),
                         ) {
                             Ok(updated) => {
-                                let fresh = store.routing()?;
+                                let fresh = store.routing(None)?;
                                 let toast_msg = match (backup, target) {
                                     (false, Some(rt)) => {
                                         format!("Primary set to {}.", routing::display(rt))
@@ -2902,7 +2902,7 @@ impl Gateway {
                                     raw_err.chars().take(190).collect()
                                 };
                                 answer(Some(&toast_msg));
-                                let fresh = store.routing().unwrap_or(r);
+                                let fresh = store.routing(None).unwrap_or(r);
                                 bot_routing_screen(&fresh, &me, &clock)
                             }
                         }
@@ -3105,7 +3105,7 @@ impl Gateway {
         thread: Option<i64>,
     ) {
         let clock = Clock::new(&store.bot_timezone(&b.name()).unwrap_or_default(), now());
-        let screen = match store.routing() {
+        let screen = match store.routing(None) {
             Ok(r) => runtimes_screen(&r, &clock),
             Err(e) => (format!("Runtimes\nNot available: {e:#}"), vec![]),
         };
@@ -3348,6 +3348,7 @@ impl Gateway {
             let open = store.open_runtime_cards(&name)?;
             if open.iter().any(|m| {
                 card_runtime(m).as_deref() == Some(runtime)
+                    && card_node_is(m, a)
                     && m.flags["nearly_out"].as_i64() == window
             }) {
                 return Ok(
@@ -3362,7 +3363,7 @@ impl Gateway {
                     continue;
                 };
                 for m in open {
-                    if card_runtime(&m).as_deref() == Some(runtime) {
+                    if card_runtime(&m).as_deref() == Some(runtime) && card_node_is(&m, a) {
                         close_runtime_card(&b, store, &m, runtime, Closed::Ok)?;
                     }
                 }
@@ -3372,7 +3373,8 @@ impl Gateway {
         if a["class"] == crate::runtime::CREDIT_OK {
             return Ok(json!({"sent": false, "reason": "its out-of-credit cards closed"}));
         }
-        let r = store.routing()?;
+        // With several nodes (`node`): what runs on the one that reported.
+        let r = store.routing(a["node"].as_str())?;
         let clock = Clock::new(&store.bot_timezone(&name).unwrap_or_default(), now());
         let text = crate::runtime_views::alert_text(a, &r, Some(&name), &clock);
         let (buttons, state_card) = card_buttons(a, &r);
@@ -3386,6 +3388,10 @@ impl Gateway {
             .last()
             .and_then(|m| m["id"].as_i64())
             .context("runtime card was not recorded")?;
+        // Before it counts as an open card: `runtime_cards` reads it.
+        if let Some(node) = a["node"].as_str() {
+            store.set_flag(id, "$.node", json!(node))?;
+        }
         match state_card {
             true => store.mark_runtime_alert(id, runtime)?,
             false => {
@@ -3796,7 +3802,7 @@ impl Gateway {
             let web = b.web.as_deref();
             let r = match cmd {
                 v if view => store.view(v, &b.name(), arg, web),
-                "runtimes" => Ok(crate::runtime_views::render(&store.runtimes())),
+                "runtimes" => Ok(crate::runtime_views::render(&store.runtimes(None))),
                 // `/stop` is the hidden alias (typed by habit).
                 // This chat's run (its context); with none live there, every
                 // live run of the bot, as before contexts.
@@ -4825,22 +4831,19 @@ fn task_cards(b: &TgBot, store: &dyn Axe) -> Result<()> {
 /// without a card of its own (its periodic probe passes). A nearly-out card
 /// closes when its quota window resets instead (its runtime is ok all
 /// along). Cards of runtimes the node no longer lists close too: the
-/// runtime was removed. Nothing closes on a stale report, nor as removed on
+/// runtime was removed. Each card follows the node that sent it
+/// (`flags.node`). Nothing closes on a stale report, nor as removed on
 /// a node that does not manage its runtimes (its list is not the registry).
 fn runtime_cards(b: &TgBot, store: &dyn Axe) -> Result<()> {
-    let open = store.open_runtime_cards(&b.name())?;
-    if open.is_empty() {
-        return Ok(());
-    }
-    let view = store.runtimes();
-    if view["stale"] != false {
-        return Ok(());
-    }
-    let list = view["runtimes"].as_array().cloned().unwrap_or_default();
-    for m in open {
+    for m in store.open_runtime_cards(&b.name())? {
         let Some(name) = card_runtime(&m) else {
             continue;
         };
+        let view = store.runtimes(m.flags["node"].as_str());
+        if view["stale"] != false {
+            continue;
+        }
+        let list = view["runtimes"].as_array().cloned().unwrap_or_default();
         let listed = list.iter().find(|r| r["name"] == name.as_str());
         if let (Some(p), Some(r)) = (m.flags["provider"].as_str(), listed) {
             let out = r["providers"].as_array().is_some_and(|l| {
@@ -4892,6 +4895,12 @@ fn card_runtime(m: &StoredMessage) -> Option<String> {
     let rest = m.text.strip_prefix("Runtime ")?;
     let end = rest.find([' ', ':'])?;
     Some(rest[..end].to_string()).filter(|r| !r.is_empty())
+}
+
+/// Whether card `m` is about the node alert `a` came from; a card that
+/// names no node (one node, or sent before it was recorded) may be.
+fn card_node_is(m: &StoredMessage, a: &Value) -> bool {
+    m.flags["node"].is_null() || m.flags["node"] == a["node"]
 }
 
 /// Closes runtime card `m` as task cards close: its keyboard goes, its text
