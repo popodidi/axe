@@ -8347,19 +8347,36 @@ fn board_passes(rig: &Rig, name: &str) -> u64 {
         .map_or(0, |n| n.parse().unwrap())
 }
 
-/// Waits until bot `name`'s board loop is asleep (no pass for 2 s) and
-/// returns its pass count; its next resync is then about a minute away.
-fn board_settled(rig: &Rig, name: &str) -> u64 {
-    let end = Instant::now() + Duration::from_secs(30);
-    let mut last = board_passes(rig, name);
+/// Waits until bot `name`'s board loop is asleep with nothing left to do and
+/// returns its pass count; its next resync is then about a minute away. A
+/// quiet loop alone proves nothing: after a slow pass (one that sent
+/// something) it pauses for nine times as long with changes still waiting.
+/// So `nudge` writes something the board reads: two prompt passes in a row
+/// mean that the pauses are short again, and 2 s outlast one.
+fn board_settled(rig: &Rig, name: &str, nudge: impl Fn()) -> u64 {
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut prompt = 0;
     loop {
-        std::thread::sleep(Duration::from_secs(2));
+        assert!(Instant::now() < end, "{name}'s board loop never settled");
+        let last = board_passes(rig, name);
+        nudge();
+        let at = Instant::now();
+        wait_for("a pass for the nudge", 30, || {
+            board_passes(rig, name) > last
+        });
+        prompt = match at.elapsed() < Duration::from_secs(1) {
+            true => prompt + 1,
+            false => 0,
+        };
+        if prompt < 2 {
+            continue;
+        }
         let now = board_passes(rig, name);
-        if now == last && now > 0 {
+        std::thread::sleep(Duration::from_secs(2));
+        if board_passes(rig, name) == now {
             return now;
         }
-        assert!(Instant::now() < end, "{name}'s board loop never settled");
-        last = now;
+        prompt = 0;
     }
 }
 
@@ -8424,7 +8441,9 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
             .unwrap()
     };
 
-    let cos = board_settled(&rig, "cos");
+    let cos = board_settled(&rig, "cos", || {
+        rig.srv().ok(&["task", "note", "1", "still running"]);
+    });
     let aux = board_passes(&rig, "aux");
     for i in 0..10 {
         op(
