@@ -7,7 +7,8 @@
 //! hand install) is used as it is.
 //!
 //! Layout under the folder: `<harness>/<version>/` per installed version
-//! (an npm prefix, or the release binary under `bin/`), and `bin/<bin>`, a
+//! (an npm prefix, the release binary under `bin/`, or an npm platform
+//! package under `package/` with a link in `bin/`), and `bin/<bin>`, a
 //! link to the current version's binary, swapped by rename. An install is
 //! built in a `.partial` folder and renamed into place, as
 //! [`crate::transcribe::install`] does, so a failed or cut-short install
@@ -33,11 +34,67 @@ use crate::harness::Harness;
 pub struct Cli {
     pub source: Source,
     pub min: &'static str,
+    /// The ready program an npm package ships for each platform, installed
+    /// without npm on a node that has none ([`Native`]).
+    pub native: Option<Native>,
+}
+
+/// An npm package that holds a CLI's whole program for one platform: what
+/// the main package's own npm install picks and starts. `{platform}` is
+/// `linux-x64`, `linux-arm64`, `darwin-x64` or `darwin-arm64`, `{triple}` the
+/// Rust target the program was built for. A node with npm keeps installing
+/// with npm; one without it (macOS has none) downloads this package from the
+/// registry and checks it against the registry's sha512.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Native {
+    pub package: &'static str,
+    /// Its version for the CLI's `{version}`.
+    pub version: &'static str,
+    /// The program in the package.
+    pub program: &'static str,
+    /// x64 has a `-baseline` package for processors without AVX2.
+    pub baseline: bool,
+}
+
+impl Native {
+    /// The package of `version` for `platform` ([`platform`]).
+    fn plan(&self, version: Version, platform: &str, avx2: bool) -> Result<Plan> {
+        let (npm, triple) = match platform {
+            "linux_amd64" => ("linux-x64", "x86_64-unknown-linux-musl"),
+            "linux_arm64" => ("linux-arm64", "aarch64-unknown-linux-musl"),
+            "darwin_amd64" => ("darwin-x64", "x86_64-apple-darwin"),
+            "darwin_arm64" => ("darwin-arm64", "aarch64-apple-darwin"),
+            _ => bail!("no release of it for {platform}"),
+        };
+        let mut package = self.package.replace("{platform}", npm);
+        if self.baseline && npm.ends_with("-x64") && !avx2 {
+            package.push_str("-baseline");
+        }
+        Ok(Plan::Native {
+            package,
+            version,
+            release: self
+                .version
+                .replace("{version}", &version.to_string())
+                .replace("{platform}", npm),
+            program: self.program.replace("{triple}", triple),
+        })
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn has_avx2() -> bool {
+    std::arch::is_x86_feature_detected!("avx2")
+}
+#[cfg(not(target_arch = "x86_64"))]
+fn has_avx2() -> bool {
+    false
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    /// An npm package, installed with `npm install -g --prefix`.
+    /// An npm package, installed with `npm install -g --prefix`, or without
+    /// npm from its platform package ([`Cli::native`]).
     Npm(&'static str),
     /// A release manifest (`{platform}` in its URL: [`platform`]) naming
     /// the latest release's archive (`version`, `url`, `sha512`), and the
@@ -134,6 +191,13 @@ pub enum Plan {
         package: String,
         version: Version,
     },
+    /// A platform package ([`Native`]) at its registry version `release`.
+    Native {
+        package: String,
+        version: Version,
+        release: String,
+        program: String,
+    },
     Archive {
         version: Version,
         url: String,
@@ -145,7 +209,9 @@ pub enum Plan {
 impl Plan {
     pub fn version(&self) -> Version {
         match self {
-            Plan::Npm { version, .. } | Plan::Archive { version, .. } => *version,
+            Plan::Npm { version, .. }
+            | Plan::Native { version, .. }
+            | Plan::Archive { version, .. } => *version,
         }
     }
 }
@@ -157,20 +223,32 @@ pub type Get = Arc<dyn Fn(&str, &Path, u64) -> Result<()> + Send + Sync>;
 const MAX_ARCHIVE_BYTES: u64 = 1 << 30;
 /// The largest manifest read.
 const MAX_MANIFEST_BYTES: u64 = 1 << 20;
+/// The public npm registry, for a node without npm.
+const NPM_REGISTRY: &str = "https://registry.npmjs.org/";
+/// The largest registry document read (a package's version list: 7 MB for
+/// Codex, 24 MB in the long form).
+const MAX_REGISTRY_BYTES: u64 = 1 << 26;
 /// How long one npm command may take.
 const NPM_TIMEOUT: Duration = Duration::from_secs(900);
 /// How long a CLI's `--version` may take.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Streams `url` into `to` over HTTPS ([`Get`]).
+/// Streams `url` into `to` over HTTPS ([`Get`]), redirects included.
 pub fn http_get(url: &str, to: &Path, max: u64) -> Result<()> {
-    let resp = crate::proxy::agent_builder(url)
+    let mut req = crate::proxy::agent_builder(url)
+        .https_only(true)
         .timeout_connect(Duration::from_secs(30))
         .timeout_read(Duration::from_secs(60))
         .build()
-        .get(url)
-        .call()
-        .with_context(|| format!("download {url}"))?;
+        .get(url);
+    if url.starts_with(NPM_REGISTRY) {
+        // The registry's short form: versions and hashes, no readmes.
+        req = req.set(
+            "Accept",
+            "application/vnd.npm.install-v1+json, application/json;q=0.8, */*;q=0.5",
+        );
+    }
+    let resp = req.call().with_context(|| format!("download {url}"))?;
     let mut reader = resp.into_reader().take(max + 1);
     let mut out = std::fs::File::create(to).with_context(|| format!("create {}", to.display()))?;
     let n = std::io::copy(&mut reader, &mut out).with_context(|| format!("download {url}"))?;
@@ -194,6 +272,17 @@ fn sha512_of(path: &Path) -> Result<String> {
         h.update(&buf[..n]);
     }
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The sha512 in a registry `integrity` value (`sha512-<base64>`, maybe
+/// among other hashes), in hex.
+fn integrity_sha512(integrity: &str) -> Option<String> {
+    use base64::Engine as _;
+    let b64 = integrity
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("sha512-"))?;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+    (bytes.len() == 64).then(|| bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// The node's CLI folder ([`crate::config::Config::cli_dir`]) and how it
@@ -240,10 +329,47 @@ impl Store {
         link.exists().then_some(v)
     }
 
+    /// Whether npm is on the node's `PATH`.
+    fn has_npm(&self) -> bool {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        !on_path_all(&self.npm, &path).is_empty()
+    }
+
+    /// The install of `h`'s npm CLI at `version` without npm.
+    fn without_npm(&self, h: &Harness, version: Version) -> Result<Plan> {
+        let native = h.cli.native.with_context(|| {
+            format!(
+                "{} needs Node.js, and npm is not on the node's PATH: install Node.js (https://nodejs.org) on the node",
+                h.display
+            )
+        })?;
+        let p = platform().context("no release of it for this platform")?;
+        native.plan(version, p, has_avx2())
+    }
+
+    /// The JSON document at `url`, read through the file `tmp`.
+    fn json(&self, url: &str, tmp: &Path, max: u64) -> Result<Value> {
+        let r = (self.get)(url, tmp, max).and_then(|()| Ok(std::fs::read(tmp)?));
+        let _ = std::fs::remove_file(tmp);
+        serde_json::from_slice(&r?).with_context(|| format!("{url}: not JSON"))
+    }
+
+    /// Downloads `url` into `to` and refuses it unless its sha512 is `want`,
+    /// which `whose` gave.
+    fn download(&self, url: &str, to: &Path, want: &str, whose: &str) -> Result<()> {
+        (self.get)(url, to, MAX_ARCHIVE_BYTES)?;
+        let got = sha512_of(to)?;
+        if got != want {
+            bail!("{url}: sha512 {got} does not match the {whose} {want}");
+        }
+        Ok(())
+    }
+
     /// The install of the line's verified version.
     pub fn pinned(&self, h: &Harness) -> Result<Plan> {
         let cli = &h.cli;
         Ok(match cli.source {
+            Source::Npm(_) if !self.has_npm() => self.without_npm(h, cli.min())?,
             Source::Npm(p) => Plan::Npm {
                 package: p.into(),
                 version: cli.min(),
@@ -272,13 +398,29 @@ impl Store {
         let cli = &h.cli;
         match cli.source {
             Source::Npm(p) => {
-                let out = self.npm(
-                    &format!("list {p} versions"),
-                    &["view", p, "versions", "--json"],
-                )?;
-                let list: Vec<String> = match serde_json::from_str::<Value>(&out)
-                    .with_context(|| format!("npm view {p}: not JSON"))?
-                {
+                let npm = self.has_npm();
+                let versions = if npm {
+                    let out = self.npm(
+                        &format!("list {p} versions"),
+                        &["view", p, "versions", "--json"],
+                    )?;
+                    serde_json::from_str::<Value>(&out)
+                        .with_context(|| format!("npm view {p}: not JSON"))?
+                } else {
+                    // Says what is missing before it downloads a list.
+                    self.without_npm(h, cli.min())?;
+                    std::fs::create_dir_all(&self.dir)?;
+                    let v = self.json(
+                        &format!("{NPM_REGISTRY}{}", p.replace('/', "%2f")),
+                        &self.dir.join(format!(".{}.versions", h.name)),
+                        MAX_REGISTRY_BYTES,
+                    )?;
+                    v["versions"]
+                        .as_object()
+                        .map(|m| m.keys().cloned().collect())
+                        .unwrap_or_default()
+                };
+                let list: Vec<String> = match versions {
                     Value::Array(a) => a
                         .into_iter()
                         .filter_map(|v| v.as_str().map(String::from))
@@ -292,6 +434,9 @@ impl Store {
                     .filter(|v| cli.accepts(*v))
                     .max()
                     .with_context(|| format!("npm lists no {p} release in {}", cli.describe()))?;
+                if !npm {
+                    return self.without_npm(h, best);
+                }
                 Ok(Plan::Npm {
                     package: p.into(),
                     version: best,
@@ -304,11 +449,7 @@ impl Store {
                 let url = manifest.replace("{platform}", p);
                 std::fs::create_dir_all(&self.dir)?;
                 let tmp = self.dir.join(format!(".{}.manifest", h.name));
-                let r = (self.get)(&url, &tmp, MAX_MANIFEST_BYTES)
-                    .and_then(|()| Ok(std::fs::read_to_string(&tmp)?));
-                let _ = std::fs::remove_file(&tmp);
-                let v: Value = serde_json::from_str(&r?)
-                    .with_context(|| format!("{url}: not a release manifest"))?;
+                let v = self.json(&url, &tmp, MAX_MANIFEST_BYTES)?;
                 let (Some(version), Some(u), Some(sha)) = (
                     v["version"].as_str().and_then(Version::parse),
                     v["url"].as_str(),
@@ -437,6 +578,43 @@ impl Store {
                 }
                 Ok(())
             }
+            Plan::Native {
+                package,
+                release,
+                program,
+                ..
+            } => {
+                let meta_url = format!("{NPM_REGISTRY}{}/{release}", package.replace('/', "%2f"));
+                let meta = self.json(&meta_url, &tmp.join(".meta"), MAX_REGISTRY_BYTES)?;
+                if meta["version"].as_str() != Some(release) {
+                    bail!("{meta_url}: not {package}@{release}");
+                }
+                let url = meta["dist"]["tarball"]
+                    .as_str()
+                    .filter(|u| u.starts_with(NPM_REGISTRY))
+                    .with_context(|| format!("{meta_url}: no download on the npm registry"))?;
+                let sha512 = meta["dist"]["integrity"]
+                    .as_str()
+                    .and_then(integrity_sha512)
+                    .with_context(|| format!("{meta_url}: no sha512 to check it against"))?;
+                let archive = tmp.join(".archive");
+                self.download(url, &archive, &sha512, "npm registry's")?;
+                // The whole package as published, under `package/`: Codex
+                // finds its other programs beside its own.
+                let f = std::fs::File::open(&archive)?;
+                tar::Archive::new(flate2::read::GzDecoder::new(std::io::BufReader::new(f)))
+                    .unpack(tmp)
+                    .with_context(|| format!("unpack {url}"))?;
+                std::fs::remove_file(&archive)?;
+                let inside = Path::new("package").join(program);
+                if !tmp.join(&inside).is_file() {
+                    bail!("{url} has no {program}");
+                }
+                let bin = tmp.join("bin");
+                std::fs::create_dir_all(&bin)?;
+                std::os::unix::fs::symlink(Path::new("..").join(inside), bin.join(h.bin))?;
+                Ok(())
+            }
             Plan::Archive {
                 url,
                 sha512,
@@ -444,11 +622,7 @@ impl Store {
                 ..
             } => {
                 let archive = tmp.join(".archive");
-                (self.get)(url, &archive, MAX_ARCHIVE_BYTES)?;
-                let got = sha512_of(&archive)?;
-                if got != *sha512 {
-                    bail!("{url}: sha512 {got} does not match the pinned {sha512}");
-                }
+                self.download(url, &archive, sha512, "pinned")?;
                 let bin = tmp.join("bin");
                 std::fs::create_dir_all(&bin)?;
                 let f = std::fs::File::open(&archive)?;
@@ -591,10 +765,10 @@ pub fn version_of(path: &Path, h: &Harness) -> Option<Version> {
 }
 
 /// Every executable `program` in `path`'s folders, in order.
-fn on_path_all(program: &str, path: &OsStr) -> Vec<PathBuf> {
+fn on_path_all(program: impl AsRef<Path>, path: &OsStr) -> Vec<PathBuf> {
     use std::os::unix::fs::PermissionsExt as _;
     std::env::split_paths(path)
-        .map(|d| d.join(program))
+        .map(|d| d.join(program.as_ref()))
         .filter(|p| {
             std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         })
@@ -968,6 +1142,7 @@ mod tests {
         let cli = Cli {
             source: Source::Npm("x"),
             min: "2.1.332",
+            native: None,
         };
         assert_eq!(cli.line(), "2.1");
         assert_eq!(cli.describe(), "2.1.x (2.1.332 or later)");
@@ -1126,10 +1301,350 @@ esac
         assert_eq!(kept, ["2.1.332", "2.1.340"]);
     }
 
+    /// A registry on a map: each URL's body, or an error after half of it
+    /// for a URL in `cut` (a dropped connection).
+    #[derive(Clone, Default)]
+    struct Registry {
+        files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+        cut: Arc<Mutex<Option<String>>>,
+        asked: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Registry {
+        fn get(&self) -> Get {
+            let me = self.clone();
+            Arc::new(move |url: &str, to: &Path, _| {
+                me.asked.lock().unwrap().push(url.into());
+                let files = me.files.lock().unwrap();
+                let b = files
+                    .get(url)
+                    .with_context(|| format!("download {url}: 404"))?;
+                if me.cut.lock().unwrap().as_deref() == Some(url) {
+                    std::fs::write(to, &b[..b.len() / 2])?;
+                    bail!("download {url}: connection reset");
+                }
+                std::fs::write(to, b)?;
+                Ok(())
+            })
+        }
+
+        fn put(&self, url: &str, body: impl Into<Vec<u8>>) {
+            self.files.lock().unwrap().insert(url.into(), body.into());
+        }
+
+        /// Publishes `plan`'s package with a program that prints its
+        /// version; returns the package's URL.
+        fn publish(&self, plan: &Plan) -> String {
+            use base64::Engine as _;
+            use sha2::Digest as _;
+            let Plan::Native {
+                package,
+                version,
+                release,
+                program,
+            } = plan
+            else {
+                panic!("{plan:?}")
+            };
+            let mut b = tar::Builder::new(flate2::write::GzEncoder::new(
+                Vec::new(),
+                flate2::Compression::fast(),
+            ));
+            let body = format!("#!/bin/sh\necho '{version} (Fake)'\n");
+            for (path, mode, text) in [
+                ("package.json", 0o644, "{}"),
+                (program.as_str(), 0o755, body.as_str()),
+                ("LICENSE.md", 0o644, "terms"),
+            ] {
+                let mut hdr = tar::Header::new_gnu();
+                hdr.set_size(text.len() as u64);
+                hdr.set_mode(mode);
+                hdr.set_cksum();
+                b.append_data(&mut hdr, format!("package/{path}"), text.as_bytes())
+                    .unwrap();
+            }
+            let bytes = b.into_inner().unwrap().finish().unwrap();
+            let sha =
+                base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(&bytes));
+            let url = format!("{NPM_REGISTRY}{package}/-/{release}.tgz");
+            let meta = json!({"name": package, "version": release,
+                "dist": {"tarball": url, "integrity": format!("sha512-{sha}")}});
+            self.put(&Self::meta_url(package, release), meta.to_string());
+            self.put(&url, bytes);
+            url
+        }
+
+        fn meta_url(package: &str, release: &str) -> String {
+            format!("{NPM_REGISTRY}{}/{release}", package.replace('/', "%2f"))
+        }
+    }
+
+    fn native(harness: &str, platform: &str, avx2: bool) -> (String, String, String) {
+        let cli = crate::harness::get(harness).unwrap().cli;
+        match cli.native.unwrap().plan(cli.min(), platform, avx2).unwrap() {
+            Plan::Native {
+                package,
+                release,
+                program,
+                ..
+            } => (package, release, program),
+            p => panic!("{p:?}"),
+        }
+    }
+
+    /// The package each platform gets, as the vendors' own npm packages pick
+    /// it (their `optionalDependencies`, checked on the pinned versions).
+    #[test]
+    fn a_platform_package_is_the_one_npm_would_pick() {
+        let cases = [
+            ("linux_amd64", "linux-x64", "x86_64-unknown-linux-musl"),
+            ("linux_arm64", "linux-arm64", "aarch64-unknown-linux-musl"),
+            ("darwin_amd64", "darwin-x64", "x86_64-apple-darwin"),
+            ("darwin_arm64", "darwin-arm64", "aarch64-apple-darwin"),
+        ];
+        for (platform, npm, triple) in cases {
+            let min = |h: &str| crate::harness::get(h).unwrap().cli.min;
+            assert_eq!(
+                native("claude-code", platform, true),
+                (
+                    format!("@anthropic-ai/claude-code-{npm}"),
+                    min("claude-code").into(),
+                    "claude".into()
+                )
+            );
+            assert_eq!(
+                native("codex", platform, true),
+                (
+                    "@openai/codex".into(),
+                    format!("{}-{npm}", min("codex")),
+                    format!("vendor/{triple}/bin/codex")
+                )
+            );
+            assert_eq!(
+                native("opencode", platform, true),
+                (
+                    format!("@opencode/cli-{npm}"),
+                    min("opencode").into(),
+                    "bin/opencode".into()
+                )
+            );
+            // Without AVX2 only OpenCode on x64 has another package.
+            let old = match npm.ends_with("x64") {
+                true => format!("@opencode/cli-{npm}-baseline"),
+                false => format!("@opencode/cli-{npm}"),
+            };
+            assert_eq!(native("opencode", platform, false).0, old);
+            assert_eq!(
+                native("claude-code", platform, false),
+                native("claude-code", platform, true)
+            );
+        }
+        let cli = crate::harness::get("codex").unwrap().cli;
+        assert!(cli.native.unwrap().plan(cli.min(), "plan9", true).is_err());
+    }
+
+    #[test]
+    fn a_registry_hash_is_its_sha512() {
+        let b64 = format!("{}==", "A".repeat(86));
+        let zero = "0".repeat(128);
+        assert_eq!(
+            integrity_sha512(&format!("sha512-{b64}")),
+            Some(zero.clone())
+        );
+        assert_eq!(
+            integrity_sha512(&format!("sha1-abcd sha512-{b64}")),
+            Some(zero)
+        );
+        for bad in ["", "sha1-abcd", "sha512-", "sha512-AAAA", "sha512-!!"] {
+            assert_eq!(integrity_sha512(bad), None, "{bad}");
+        }
+    }
+
+    /// A node without npm: Claude, Codex and OpenCode come from their
+    /// platform packages, and an upgrade goes to the line's latest, keeps
+    /// the replaced version and removes the one before it.
+    #[test]
+    fn without_npm_the_platform_package_is_installed_and_upgraded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reg = Registry::default();
+        let mut store = Store::new(tmp.path().join("clis"));
+        store.npm = tmp.path().join("no-npm").into();
+        store.get = reg.get();
+        let c = Clis::with_path(store.clone(), tmp.path().join("empty"));
+        for name in ["claude-code", "codex", "opencode"] {
+            let h = crate::harness::get(name).unwrap();
+            let Source::Npm(main) = h.cli.source else {
+                panic!()
+            };
+            let min = h.cli.min();
+            let next = Version(min.0, min.1, min.2 + 1);
+            let last = Version(min.0, min.1, min.2 + 2);
+            let dir = store.dir.join(name);
+            let list = |v: &[Version]| {
+                let mut m = serde_json::Map::new();
+                for v in v {
+                    m.insert(v.to_string(), json!({}));
+                    m.insert(format!("{v}-darwin-arm64"), json!({}));
+                }
+                m.insert(Version(min.0, min.1 + 1, 0).to_string(), json!({}));
+                reg.put(
+                    &format!("{NPM_REGISTRY}{}", main.replace('/', "%2f")),
+                    json!({"name": main, "versions": m}).to_string(),
+                );
+            };
+            for v in [min, next, last] {
+                reg.publish(&store.without_npm(h, v).unwrap());
+            }
+            c.ensure([h]);
+            let o = wait(&c, h);
+            assert_eq!((o.op, o.to, o.error), ("install", Some(min), None));
+            assert!(matches!(
+                c.status(h),
+                Status::Ready { managed: true, version: Some(v), .. } if v == min
+            ));
+            // The package is there whole, and nothing of the download.
+            let left = |d: &Path| {
+                let mut n: Vec<String> = std::fs::read_dir(d)
+                    .unwrap()
+                    .map(|e| e.unwrap().file_name().to_string_lossy().into())
+                    .collect();
+                n.sort();
+                n
+            };
+            assert_eq!(left(&dir.join(min.to_string())), ["bin", "package"]);
+            assert!(dir.join(format!("{min}/package/LICENSE.md")).exists());
+            for (from, to) in [(min, next), (next, last)] {
+                list(&[min, to]);
+                c.start(h, "upgrade", None).unwrap();
+                let o = wait(&c, h);
+                assert_eq!((o.from, o.to, o.error), (Some(from), Some(to), None));
+                assert_eq!(version_of(&store.link(h), h), Some(to));
+            }
+            assert_eq!(left(&dir), [next.to_string(), last.to_string()]);
+            c.start(h, "upgrade", None).unwrap();
+            let o = wait(&c, h);
+            assert_eq!((o.from, o.to, o.error), (Some(last), Some(last), None));
+        }
+    }
+
+    /// A package that is not what the registry's hash says, one cut short
+    /// and one with no hash or a download elsewhere are refused; nothing of
+    /// them stays, and what was installed keeps running.
+    #[test]
+    fn without_npm_a_bad_or_cut_download_leaves_nothing_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let h = crate::harness::get("claude-code").unwrap();
+        let reg = Registry::default();
+        let mut store = Store::new(tmp.path().join("clis"));
+        store.npm = tmp.path().join("no-npm").into();
+        store.get = reg.get();
+        let plan = store.pinned(h).unwrap();
+        let Plan::Native {
+            package, release, ..
+        } = &plan
+        else {
+            panic!("{plan:?}")
+        };
+        let meta_url = Registry::meta_url(package, release);
+        let refused = |want: &str| {
+            let e = format!("{:#}", store.install(h, &plan).unwrap_err());
+            assert!(e.contains(want), "{e}");
+            assert_eq!(store.current(h), None);
+            let left = std::fs::read_dir(store.dir.join(h.name)).unwrap().count();
+            assert_eq!(left, 0, "after: {e}");
+        };
+        let url = reg.publish(&plan);
+        let good = reg.files.lock().unwrap()[&url].clone();
+        // Another file, and one that ends early without an error.
+        reg.put(&url, "not the package");
+        refused("does not match the npm registry's");
+        reg.put(&url, &good[..good.len() / 2]);
+        refused("does not match the npm registry's");
+        // The connection drops.
+        reg.put(&url, good);
+        *reg.cut.lock().unwrap() = Some(url.clone());
+        refused("connection reset");
+        *reg.cut.lock().unwrap() = None;
+        // Registry answers it does not trust.
+        let meta: Value = serde_json::from_slice(&reg.files.lock().unwrap()[&meta_url]).unwrap();
+        for (field, value, want) in [
+            ("integrity", json!("sha1-abcd"), "no sha512"),
+            ("integrity", Value::Null, "no sha512"),
+            (
+                "tarball",
+                json!("https://example.test/x.tgz"),
+                "no download on the npm registry",
+            ),
+        ] {
+            let mut m = meta.clone();
+            m["dist"][field] = value;
+            reg.put(&meta_url, m.to_string());
+            refused(want);
+        }
+        let mut m = meta.clone();
+        m["version"] = json!("2.1.0");
+        reg.put(&meta_url, m.to_string());
+        refused("not @anthropic-ai/claude-code-");
+        // The right one installs, over what a killed node left.
+        reg.put(&meta_url, meta.to_string());
+        let partial = store.dir.join(h.name).join(format!(".{release}.partial"));
+        std::fs::create_dir_all(partial.join("package")).unwrap();
+        store.install(h, &plan).unwrap();
+        assert_eq!(store.current(h), Some(h.cli.min()));
+        assert!(!partial.exists());
+        // A failed upgrade keeps it.
+        let min = h.cli.min();
+        let next = store
+            .without_npm(h, Version(min.0, min.1, min.2 + 1))
+            .unwrap();
+        let url = reg.publish(&next);
+        reg.put(&url, "not the package");
+        assert!(store.install(h, &next).is_err());
+        assert_eq!(version_of(&store.link(h), h), Some(min));
+    }
+
+    /// With npm there, npm does it as before and the registry is not asked;
+    /// an npm install stays as it is when npm goes away, and upgrades from
+    /// the platform package then.
+    #[test]
+    fn an_npm_install_is_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let h = crate::harness::get("claude-code").unwrap();
+        let reg = Registry::default();
+        let mut store = Store::new(tmp.path().join("clis"));
+        store.npm = fake_npm(tmp.path(), r#"["2.1.332"]"#).into();
+        store.get = reg.get();
+        let c = Clis::with_path(store.clone(), tmp.path().join("empty"));
+        c.ensure([h]);
+        assert_eq!(wait(&c, h).error, None);
+        c.start(h, "upgrade", None).unwrap();
+        assert_eq!(wait(&c, h).to, Some(h.cli.min()));
+        assert!(reg.asked.lock().unwrap().is_empty());
+
+        store.npm = tmp.path().join("no-npm").into();
+        let c = Clis::with_path(store.clone(), tmp.path().join("empty"));
+        c.ensure([h]);
+        c.start(h, "install", None).unwrap();
+        assert_eq!(wait(&c, h).to, Some(h.cli.min()));
+        assert!(reg.asked.lock().unwrap().is_empty());
+        let next = Version(2, 1, 340);
+        reg.publish(&store.without_npm(h, next).unwrap());
+        reg.put(
+            &format!("{NPM_REGISTRY}@anthropic-ai%2fclaude-code"),
+            json!({"versions": {"2.1.332": {}, "2.1.340": {}}}).to_string(),
+        );
+        c.start(h, "upgrade", None).unwrap();
+        let o = wait(&c, h);
+        assert_eq!((o.to, o.error), (Some(next), None));
+        let npm_one = store.dir.join("claude-code/2.1.332/bin/claude");
+        assert_eq!(version_of(&npm_one, h), Some(h.cli.min()), "kept");
+    }
+
+    /// Pi is a JavaScript program: without Node.js it says that it needs it.
     #[test]
     fn a_failed_install_stays_missing_with_its_reason_and_is_not_retried() {
         let tmp = tempfile::tempdir().unwrap();
-        let h = crate::harness::get("claude-code").unwrap();
+        let h = crate::harness::get("pi").unwrap();
         let mut store = Store::new(tmp.path().join("clis"));
         store.npm = tmp.path().join("no-npm").into();
         let c = Clis::with_path(store, tmp.path().join("empty"));
@@ -1137,13 +1652,15 @@ esac
         let o = wait(&c, h);
         assert_eq!(
             o.error.as_deref(),
-            Some("npm is not on the node's PATH: install Node.js (with npm) on the node")
+            Some("Pi needs Node.js, and npm is not on the node's PATH: install Node.js (https://nodejs.org) on the node")
         );
         match c.status(h) {
-            Status::Missing { reason } => assert!(reason.starts_with("npm is not on"), "{reason}"),
+            Status::Missing { reason } => {
+                assert!(reason.starts_with("Pi needs Node.js"), "{reason}")
+            }
             s => panic!("{s:?}"),
         }
-        assert!(!tmp.path().join("clis/claude-code/2.1.332").exists());
+        assert!(!tmp.path().join("clis/pi").exists());
         c.ensure([h]);
         assert!(c.take_finished().is_empty(), "not retried by itself");
     }

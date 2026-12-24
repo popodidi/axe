@@ -3731,7 +3731,7 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
     }
 
     /// First-run setup installs a CLI before any runtime exists: the report
-    /// still says why it failed (a Mac without Node.js has no npm), so the
+    /// still says why it failed (Pi on a Mac without Node.js), so the
     /// app does not wait on it forever.
     #[test]
     fn a_failed_install_is_reported_with_no_runtime_yet() {
@@ -3750,10 +3750,10 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
             .unwrap()
             .with_clis(Clis::with_path(store, &path));
         assert_eq!(reg.heartbeat(|_| 0, unix_now())["clis"], json!({}));
-        reg.install("claude-code").unwrap();
+        reg.install("pi").unwrap();
         let started = Instant::now();
         let cli = loop {
-            let cli = reg.heartbeat(|_| 0, unix_now())["clis"]["claude-code"].clone();
+            let cli = reg.heartbeat(|_| 0, unix_now())["clis"]["pi"].clone();
             assert!(cli.is_object(), "reported from the start of the install");
             if cli["state"] != "installing" {
                 break cli;

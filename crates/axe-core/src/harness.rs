@@ -9,7 +9,7 @@ pub const DEFAULT_HARNESS: &str = "claude-code";
 /// harness's built-in agent (`claude`).
 pub const DEFAULT_AGENT: &str = "claude";
 
-use crate::harness_cli::{Archive, Cli, Source};
+use crate::harness_cli::{Archive, Cli, Native, Source};
 use crate::log_format::LogFormat;
 
 /// Who serves a harness's models ([`crate::provider`]).
@@ -436,6 +436,12 @@ pub const HARNESSES: &[Harness] = &[
         cli: Cli {
             source: Source::Npm("@anthropic-ai/claude-code"),
             min: "2.1.332",
+            native: Some(Native {
+                package: "@anthropic-ai/claude-code-{platform}",
+                version: "{version}",
+                program: "claude",
+                baseline: false,
+            }),
         },
         // `DISABLE_AUTOUPDATER`: Claude Code's own updates off, as axe pins
         // the version (a variable 2.1.332 reads).
@@ -519,6 +525,12 @@ pub const HARNESSES: &[Harness] = &[
         cli: Cli {
             source: Source::Npm("@openai/codex"),
             min: "0.173.0",
+            native: Some(Native {
+                package: "@openai/codex",
+                version: "{version}-{platform}",
+                program: "vendor/{triple}/bin/codex",
+                baseline: false,
+            }),
         },
         cli_env: &[],
         home_own: &[],
@@ -625,6 +637,7 @@ pub const HARNESSES: &[Harness] = &[
                 ],
             },
             min: "1.5.22",
+            native: None,
         },
         // `AGY_CLI_DISABLE_AUTO_UPDATE`: https://antigravity.google/docs/cli/troubleshooting/.
         // `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` is undocumented (seen in 1.5.21
@@ -718,6 +731,12 @@ pub const HARNESSES: &[Harness] = &[
         cli: Cli {
             source: Source::Npm("@opencode/cli"),
             min: "2.4.3",
+            native: Some(Native {
+                package: "@opencode/cli-{platform}",
+                version: "{version}",
+                program: "bin/opencode",
+                baseline: true,
+            }),
         },
         cli_env: &[],
         home_own: &[],
@@ -796,6 +815,8 @@ pub const HARNESSES: &[Harness] = &[
         cli: Cli {
             source: Source::Npm("@earendil-works/pi-coding-agent"),
             min: "1.7.0",
+            // A JavaScript program: it needs Node.js itself.
+            native: None,
         },
         cli_env: &[],
         home_own: &[],
@@ -887,6 +908,7 @@ const TEST_HARNESSES: &[Harness] = &[Harness {
     cli: Cli {
         source: Source::Npm("keys-test"),
         min: "1.0.0",
+        native: None,
     },
     cli_env: &[],
     home_own: &[],

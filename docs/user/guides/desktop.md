@@ -135,11 +135,11 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   bot) or shows a bot picker. Each step reads the server, so quitting midway
   resumes where it stopped. With several nodes online, both steps happen on
   one, which the card names: on Axe Cloud your hosted node, not this Mac.
-  On this Mac, Claude, Codex, OpenCode and Pi are installed with npm, so they
-  need [Node.js](https://nodejs.org), which macOS does not come with;
-  Antigravity does not. Without it the card says **The Claude CLI did not
-  install: npm is not on the node's PATH**: install Node.js, then **Try
-  again**. On a remote server's hosted node nothing is needed on your Mac.
+  On this Mac, Claude, Codex, OpenCode and Antigravity install by themselves,
+  with nothing to add first. Pi needs [Node.js](https://nodejs.org), which
+  macOS does not come with. Without it the card says **The Pi CLI did not
+  install: Pi needs Node.js**: install Node.js, then **Try again**. On a remote
+  server's hosted node nothing is needed on your Mac.
 - Messages, docs, task specifications and run transcripts render Markdown
   like the portal, from the same renderer: Mermaid diagrams, KaTeX math,
   callouts and highlighted code ([Docs store](../concepts/docs-store.md)).
