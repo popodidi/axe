@@ -16,6 +16,7 @@
 //! [`Reply`] with the batch's id; anything else and the client keeps the
 //! batch. 400, 413, 415 and 422 say the batch itself is bad: it is dropped.
 //! `Retry-After` (seconds) says when to come back.
+pub mod report;
 pub mod spec;
 mod wire;
 

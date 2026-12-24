@@ -1384,3 +1384,22 @@ enum InstallAge {
   INSTALL_AGE_UNDER_3_MONTHS = 4;
   INSTALL_AGE_OVER_3_MONTHS = 5;
 }
+
+// The question about Usage was shown, or how it was answered. `closed`: with
+// neither yes nor no.
+enum QuestionChange {
+  QUESTION_CHANGE_NOT_SET = 0;
+  QUESTION_CHANGE_OTHER = 1;
+  QUESTION_CHANGE_SHOWN = 2;
+  QUESTION_CHANGE_YES = 3;
+  QUESTION_CHANGE_NO = 4;
+  QUESTION_CHANGE_CLOSED = 5;
+}
+
+// Where the question about Usage was asked.
+enum QuestionPlace {
+  QUESTION_PLACE_NOT_SET = 0;
+  QUESTION_PLACE_OTHER = 1;
+  QUESTION_PLACE_DIALOG = 2;
+  QUESTION_PLACE_COMMAND_LINE = 3;
+}

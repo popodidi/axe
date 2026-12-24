@@ -329,6 +329,7 @@ dependencies = [
 name = "axe-telemetry"
 version = "0.17.1"
 dependencies = [
+ "base64",
  "serde_json",
  "zstd",
 ]

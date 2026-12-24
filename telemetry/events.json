@@ -60,6 +60,10 @@
         "number": 3,
         "type": "CriticalError"
       },
+      "usage_question": {
+        "number": 4,
+        "type": "UsageQuestion"
+      },
       "version_check": {
         "number": 1,
         "type": "VersionCheck"
@@ -1317,7 +1321,29 @@
         "type": "WindowTotals"
       }
     },
+    "UsageQuestion": {
+      "again": {
+        "number": 4,
+        "type": "bool"
+      },
+      "change": {
+        "number": 1,
+        "type": "QuestionChange"
+      },
+      "place": {
+        "number": 2,
+        "type": "QuestionPlace"
+      },
+      "wording": {
+        "number": 3,
+        "type": "uint32"
+      }
+    },
     "VersionCheck": {
+      "auto_reports_on": {
+        "number": 8,
+        "type": "bool"
+      },
       "crashes": {
         "number": 6,
         "type": "uint32"
@@ -2288,6 +2314,18 @@
       "speech": 9,
       "task_run": 2,
       "tool": 11
+    },
+    "QuestionChange": {
+      "closed": 5,
+      "no": 4,
+      "other": 1,
+      "shown": 2,
+      "yes": 3
+    },
+    "QuestionPlace": {
+      "command_line": 3,
+      "dialog": 2,
+      "other": 1
     },
     "Release": {
       "edge": 3,

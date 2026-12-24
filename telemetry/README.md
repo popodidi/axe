@@ -9,6 +9,8 @@ list are here first, so you can read them before anything is switched on; the
 - [`events.proto`](events.proto) is the whole list: every event and every
   field, with a comment on each. If it is not there, it is not sent.
 - [`names.proto`](names.proto) has the fixed lists of names a field can hold.
+- [`report.json`](report.json) is what a [problem report](#problem-reports) can
+  hold besides what you write in it.
 
 To see what one version can send, open this folder at that version's tag.
 
@@ -17,7 +19,7 @@ To see what one version can send, open this folder at that version's tag.
 | Level | What | Default | How often |
 |---|---|---|---|
 | **Off** | Nothing | | |
-| **Basic** | Which version runs on which system, and crashes | On, once Axe has shown you a notice about it | Once a day; the first within two minutes of the notice. A crash goes with the next one, or after the next start |
+| **Basic** | Which version runs on which system, crashes, and how the question about Usage was answered | On, once Axe has shown you a notice about it | Once a day; the first within two minutes of the notice. A crash goes with the next one, or after the next start |
 | **Usage** | Counts and timings of what Axe did: operations, requests, buttons, errors | Off. Only after you said yes | Once an hour |
 
 - Basic goes from each part of Axe (the app, the server, a node) straight to
@@ -38,6 +40,28 @@ addresses, keys and tokens.
 This is not a promise to filter them out: no field could hold them. An event
 holds numbers, yes or no, and names from the fixed lists. A name that is not on
 its list is sent as `other`. CI refuses a field for text.
+
+## Problem reports
+
+You will be able to send us a report when something is wrong. No version can
+send one yet. What it can have, each part only if you leave it ticked:
+
+- what you wrote;
+- the version of Axe and the system;
+- the last hour of the [local log](../docs/user/guides/activity-log.md): the
+  events and fields in [`report.json`](report.json), so numbers, yes or no, and
+  names from its lists;
+- error messages, with paths, names, addresses and keys hidden. You see them
+  first;
+- a screenshot. It is off until you tick it.
+
+An agent can prepare one, and you look at it and send it. If you allow it (off
+by default), an agent may also send one on its own. That one has a problem and
+an area from the lists in `report.json`, the version and the last hour. It has
+no text, no error messages and no screenshot: the format refuses them
+([`src/report.rs`](src/report.rs)).
+
+Each report has a code such as `AX-7K2M` to quote when you ask for help.
 
 ## Look at it
 
@@ -84,7 +108,7 @@ These two happen on our private server. You cannot check them in this code, so
 they are a promise:
 
 - **IP addresses are dropped** where the upload arrives, and never stored.
-- **Uploads are deleted after 90 days.** Sums made from them, with no ids, are
+- **Uploads and problem reports are deleted after 90 days.** Sums made from them, with no ids, are
   kept.
 
 ## For maintainers
@@ -103,6 +127,8 @@ AXE_BLESS=1 cargo test -p axe-os --test telemetry_spec   # twice after a new nam
 - **Numbers are for good.** Never change, reuse or remove one: old versions
   keep sending them. CI compares `numbers.lock` with the base branch
   (`scripts/check_telemetry.py`).
+- **`report.json`** has the lists of the local logs too, made by the same test.
+  Its `problems` and `areas` are written by hand.
 - **No text or bytes in an event.** The random ids at the top of a batch are
   the only bytes; the test has the short list of them.
 - **Dictionaries and samples never change either.** `dictionaries/` holds the

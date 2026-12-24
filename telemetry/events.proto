@@ -3,6 +3,9 @@
 // - Basic: a version check once a day, and crashes. On unless you turn it off.
 // - Usage: hourly counts and timings of what Axe did. Off unless you turn it on.
 //
+// A problem report is the one other thing, and is not here: README.md says
+// what is in it, report.json has its lists.
+//
 // An event holds numbers, yes or no, and names from the fixed lists in
 // names.proto. There is no field for text, and CI refuses a new one: a prompt,
 // a title, a path or an error message has nowhere to go. The only bytes are
@@ -76,6 +79,7 @@ message BasicEvent {
     VersionCheck version_check = 1;
     Crash crash = 2;
     CriticalError critical_error = 3;
+    UsageQuestion usage_question = 4;
   }
 }
 
@@ -96,6 +100,8 @@ message VersionCheck {
   uint32 crashes = 6;
   // Whether Usage is on.
   bool usage_on = 7;
+  // Whether agents may send problem reports without asking (report.json).
+  bool auto_reports_on = 8;
 }
 
 // A crash, sent after the next start.
@@ -120,6 +126,19 @@ message CriticalError {
   uint32 to_version = 2;
   // How often since the last upload.
   uint32 count = 3;
+}
+
+// Axe asked whether it may send Usage: once when the question is shown, and
+// once for the answer, also when it is no.
+message UsageQuestion {
+  // Shown, or which answer.
+  QuestionChange change = 1;
+  // Where it was asked.
+  QuestionPlace place = 2;
+  // Which of the two wordings, 1 or 2. Each install picks one at random.
+  uint32 wording = 3;
+  // Whether it was asked for the second and last time.
+  bool again = 4;
 }
 
 // ---------------------------------------------------------------------------

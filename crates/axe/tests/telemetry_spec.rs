@@ -27,7 +27,10 @@ const BYTES: [&str; 4] = [
 ];
 
 /// Events of the logs that stay on the machine.
-const LOCAL_EVENTS: [&str; 6] = [
+const LOCAL_EVENTS: [&str; 8] = [
+    // Sent in Basic, as `usage_question`.
+    "question",
+    "question_single",
     // Counted in Basic (`critical_error`), and by the hour in Usage.
     "critical_single",
     // Kept for an hour, to look into what just happened.
@@ -494,6 +497,56 @@ fn the_logs_record_only_what_the_list_has() {
     );
     let list = serde_json::to_string_pretty(&list(&spec)).unwrap();
     generated("telemetry/events.json", &format!("{list}\n"));
+}
+
+/// What a problem report may have: `report.json`, the last hour of every
+/// local log with what each field may hold. The kinds of problem and the
+/// areas in it are written by hand.
+#[test]
+fn a_report_holds_what_the_logs_do() {
+    let path = "telemetry/report.json";
+    let mut report: Value = serde_json::from_str(&text(path)).unwrap();
+    let mut events: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for path in [SERVER_EVENTS, DESKTOP_EVENTS] {
+        let log = Log::load(path);
+        for (event, d) in log.0["events"].as_object().unwrap() {
+            for (field, kind) in d["fields"].as_object().unwrap() {
+                if format!("{event}.{field}") == "process.build" {
+                    continue;
+                }
+                let kind = match kind.as_str().unwrap() {
+                    "code" => "name:source_file",
+                    k => k,
+                };
+                assert!(
+                    ["count", "number", "bool"].contains(&kind) || kind.starts_with("name:"),
+                    "{event}.{field}: {kind} could hold text"
+                );
+                let fields = events.entry(event.clone()).or_default();
+                let before = fields.insert(field.clone(), kind.into());
+                assert!(
+                    before.is_none_or(|b| b == kind),
+                    "{event}.{field}: two kinds"
+                );
+            }
+        }
+        for list in log.0["names"].as_object().unwrap().keys() {
+            names
+                .entry(list.clone())
+                .or_default()
+                .extend(log.names(list));
+        }
+    }
+    names.insert("source_file".into(), source_files().into_iter().collect());
+    report["events"] = json!(events);
+    report["names"] = json!(names);
+    for list in ["problems", "areas"] {
+        let names = report[list].as_array().unwrap();
+        assert!(names.contains(&json!("other")), "{list}");
+    }
+    let report = serde_json::to_string_pretty(&report).unwrap();
+    generated(path, &format!("{report}\n"));
 }
 
 /// The library's own bytes are what any protobuf reader makes of them.
