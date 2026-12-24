@@ -16,27 +16,14 @@ import type {
   PaneConfigSnapshot,
   PaneInstance,
   ReadinessState,
+  LinkModifiers,
   ResourceOpenRef,
 } from "../../shared/canvas/contract";
 import { useAxe } from "../api";
 import { hubClientFor } from "../hub-client";
 import { useWorkspaceStore } from "../workspace-store";
+import { linkOptions, resourceRefToLink } from "../link-router";
 import { useLinkDispatch } from "./link-context";
-
-function resourceRefToLink(ref: ResourceOpenRef): string | null {
-  switch (ref.kind) {
-    case "doc":
-      return typeof ref.resource.path === "string" ? `doc:${ref.resource.path}` : null;
-    case "task":
-      return typeof ref.resource.taskId === "number" ? `task:${ref.resource.taskId}` : null;
-    case "blob":
-      return typeof ref.resource.sha256 === "string" ? `blob:${ref.resource.sha256}` : null;
-    case "chat":
-      return typeof ref.resource.chatId === "number" ? `chat:${ref.resource.chatId}` : null;
-    case "browser":
-      return typeof ref.resource.url === "string" ? ref.resource.url : null;
-  }
-}
 
 export function useCanvasBoxHost({
   pane,
@@ -202,10 +189,10 @@ export function useCanvasBoxHost({
         visibilityListenersRef.current.add(cb);
         return () => void visibilityListenersRef.current.delete(cb);
       },
-      openResource(ref: ResourceOpenRef) {
+      openResource(ref: ResourceOpenRef, modifiers?: LinkModifiers) {
         const target = resourceRefToLink(ref);
         if (target && links) {
-          void links.openLink(target, { originPaneId: paneId });
+          void links.openLink(target, { originPaneId: paneId, ...linkOptions(modifiers) });
         }
       },
       getConfig<C = Record<string, unknown>>() {

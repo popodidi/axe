@@ -7,7 +7,6 @@ import type { ViewPatch } from "@axe-os/data-hub";
 import type { BridgeEvent } from "../shared/frames";
 import { CH, blobUrl, type AppKeyEvent, type AxeApi, type ChatShortcutEvent, type CloseActivePaneCommand, type ConnState, type NewTabCommand, type SelectTabCommand, type SettingsSection, type WindowState } from "../shared/ipc";
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
-type ChatTarget = { chatId: number; threadId: number | null };
 import type { UpdateState } from "../shared/updates";
 import type { BrowserEvent } from "../shared/browser";
 import type { WidgetEvent } from "../shared/widget-sandbox";
@@ -119,7 +118,8 @@ const api: AxeApi = {
   downloadUpdate: () => ipcRenderer.invoke(CH.downloadUpdate),
   installUpdate: () => ipcRenderer.invoke(CH.installUpdate),
   setViewing: (chatIds) => ipcRenderer.send(CH.setViewing, chatIds),
-  onOpenChat: (cb) => listen<ChatTarget>(CH.openChat, cb),
+  onOpenTarget: (cb) => listen<null>(CH.openTarget, () => cb()),
+  takeOpenTarget: (profileId, connected) => ipcRenderer.invoke(CH.takeOpenTarget, profileId, connected),
   onOpenSettings: (cb) => listen<SettingsSection>(CH.openSettings, cb),
   onCloseActivePane: (cb) => listen<CloseActivePaneCommand>(CH.closeActivePane, cb),
   onNewTab: (cb) => listen<NewTabCommand>(CH.newTab, cb),

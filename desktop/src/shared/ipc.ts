@@ -70,6 +70,11 @@ export type WindowState = {
 /** Whose placement to read: a bot's next wake or a task. */
 export type PlacementOf = { bot: string } | { task: number };
 
+/** A chat to open in the window: a thread opens over its parent. */
+export type ChatTarget = { chatId: number; threadId: number | null };
+/** What a clicked notification opens: a chat in the main chat, or any other ref by the click rule. */
+export type OpenTarget = ({ kind: "chat" } & ChatTarget) | { kind: "ref"; ref: string };
+
 export type AxeApi = {
   getState(): Promise<ConnState>;
   onState(cb: (s: ConnState) => void): () => void;
@@ -233,8 +238,10 @@ export type AxeApi = {
   /** The chats the window shows (a thread and its parent; none collapsed):
    * Main keeps banners quiet for them while the window is focused. */
   setViewing(chatIds: number[]): void;
-  /** A notification was clicked: open this chat (a thread over its parent). */
-  onOpenChat(cb: (t: { chatId: number; threadId: number | null }) => void): () => void;
+  /** A notification was clicked: `takeOpenTarget` has what to open. */
+  onOpenTarget(cb: () => void): () => void;
+  /** Takes the clicked notification's target, once; null when there is none or it still waits (for the connection). */
+  takeOpenTarget(profileId: string, connected: boolean): Promise<Result<OpenTarget | null>>;
   /** A native menu item asked to open Settings on a specific section. */
   onOpenSettings(cb: (section: SettingsSection) => void): () => void;
   /** Canonical close-active-pane command from Main (native File -> Close Pane, Cmd/Ctrl-W, or focused child view). */
@@ -427,7 +434,8 @@ export const CH = {
   downloadUpdate: "axe:download-update",
   installUpdate: "axe:install-update",
   setViewing: "axe:set-viewing",
-  openChat: "axe:open-chat",
+  openTarget: "axe:open-target",
+  takeOpenTarget: "axe:take-open-target",
   openSettings: "axe:open-settings",
   closeActivePane: "axe:close-active-pane",
   newTab: "axe:new-tab",

@@ -1016,7 +1016,7 @@ export class BrowserViewManager {
       (e as { preventDefault(): void }).preventDefault();
     });
 
-    wc.setWindowOpenHandler(({ url }) => {
+    wc.setWindowOpenHandler(({ url, disposition }) => {
       const checked = validateBrowserUrl(url);
       if (!checked.ok) {
         managed.state = {
@@ -1027,7 +1027,7 @@ export class BrowserViewManager {
         return { action: "deny" };
       }
       // Forward safe target to host canvas router (never spawn unmanaged native popup).
-      this.deps.emit({ type: "new_window", paneId, url: checked.url });
+      this.deps.emit({ type: "new_window", paneId, url: checked.url, ...(disposition ? { disposition } : {}) });
       return { action: "deny" };
     });
 

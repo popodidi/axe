@@ -34,6 +34,7 @@ import type { DocCommentsSnapshot, DocDetailSnapshot, DocLogSnapshot } from "@ax
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
+import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
 import { CANVAS_MARKDOWN_ALLOW, CanvasMarkdownImage, canvasMarkdownUrlTransform } from "../markdown-media";
 import { CodeViewer } from "./code-viewer";
@@ -203,10 +204,9 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
             }
             if (links) {
               void links.openLink(href, {
-                originPaneId: pane.paneId,
                 download: Boolean(download),
-                altKey: e.altKey,
                 onAnchor: jumpToHeading,
+                ...linkOptions(e),
               });
             } else {
               void api.openExternal(href);
@@ -220,7 +220,6 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
         <CanvasMarkdownImage
           src={typeof src === "string" ? src : undefined}
           alt={alt}
-          originPaneId={pane.paneId}
         />
       ),
     };
@@ -291,7 +290,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       );
     }
     return renderFileBody(doc.path, doc.content ?? "", doc.content_type, bodyText);
-  }, [api, bodyText, codeWrap, doc, jumpToHeading, links, pane.paneId, setCodeWrap]);
+  }, [api, bodyText, codeWrap, doc, jumpToHeading, links, setCodeWrap]);
 
   if (!docSnap || docSnap.status === "loading" || docSnap.status === "idle") {
     return (

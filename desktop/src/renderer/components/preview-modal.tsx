@@ -1,7 +1,7 @@
 /**
- * Shared Preview Modal (task 4120): lightweight, centered overlay for clicking
- * any clickable item inside chat (docs, tasks, URLs/tunnels, blobs, and
- * message/draft attachment thumbnails).
+ * Shared Preview Modal (task 4120): lightweight, centered overlay every click
+ * on an item opens (link-router.ts): docs, tasks, URLs/tunnels, blobs, widgets
+ * and attachment thumbnails, from chat, the canvas, ⌘K or a notification.
  *
  * Reuses the bundled canvas presets (`DocPreset`, `TaskPreset`, `BlobPreset`,
  * `BrowserPreset`) via a local `CanvasBoxHost` so rendering logic is never
@@ -9,13 +9,15 @@
  * sandbox a canvas pane uses (`GeneratedWidgetPane`); closing the modal
  * destroys its view. Header and body form one continuous Quiet surface with low-key
  * actions to promote the preview into a canvas pane, open it in a new canvas
- * tab, or dismiss (`Esc` / backdrop click).
+ * tab, or dismiss (`Esc` / backdrop click). Links inside it follow the same
+ * rule: a click replaces the preview.
  */
 import { StateBadge, type Tone } from "@axe-os/ui";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { HubAction, HubActionResult, TouchScope, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import type {
   CanvasBoxHost,
+  LinkModifiers,
   PaneBadge,
   PaneConfigSnapshot,
   PaneInstance,
@@ -23,7 +25,7 @@ import type {
 } from "../../shared/canvas/contract";
 import { storeWidgetIdFromPath, storeWidgetRef } from "../../shared/canvas/store-widgets";
 import { useAxe } from "../api";
-import { LinkDispatchProvider } from "../canvas/link-context";
+import { useLinkDispatch } from "../canvas/link-context";
 import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "../canvas/pane-header-slot";
 import { CloseIcon, SplitRightIcon } from "../canvas/pane-icons";
 import { BlobPreset } from "../canvas/presets/blob-preset";
@@ -33,7 +35,9 @@ import { GeneratedWidgetPane } from "../canvas/presets/generated-widget-pane";
 import { loadStoreWidget } from "../canvas/store-widgets";
 import { TaskPreset } from "../canvas/presets/task-preset";
 import { hubClientFor } from "../hub-client";
-import { focusActiveChatComposer, useHudStore, type PreviewModalItem } from "../hud-store";
+import { focusActiveChatComposer, useHudStore, type PaneView, type PreviewModalItem } from "../hud-store";
+import { holdKeySurface, lastKeySurface } from "../key-scope";
+import { linkOptions, resourceRefToLink, windowOpenOptions, type AppLinkOptions } from "../link-router";
 import { useWorkspaceStore } from "../workspace-store";
 import styles from "./preview-modal.module.css";
 
@@ -112,7 +116,7 @@ function previewKeyOf(item: PreviewModalItem): string {
     case "doc":
       return `doc:${item.path}@${item.version ?? ""}`;
     case "task":
-      return `task:${item.taskId}`;
+      return `task:${item.taskId}${item.view ? JSON.stringify(item.view) : ""}`;
     case "blob":
       return `blob:${item.sha256}:${item.name ?? ""}`;
     case "browser":
@@ -121,29 +125,6 @@ function previewKeyOf(item: PreviewModalItem): string {
       return `widget:${item.widgetId}`;
     case "local_image":
       return `local_image:${item.src}:${item.name}`;
-  }
-}
-
-function resourceRefToPreview(ref: ResourceOpenRef): PreviewModalItem | null {
-  switch (ref.kind) {
-    case "doc":
-      return typeof ref.resource.path === "string"
-        ? { kind: "doc", path: ref.resource.path, target: `doc:${ref.resource.path}` }
-        : null;
-    case "task":
-      return typeof ref.resource.taskId === "number"
-        ? { kind: "task", taskId: ref.resource.taskId, target: `task:${ref.resource.taskId}` }
-        : null;
-    case "blob":
-      return typeof ref.resource.sha256 === "string"
-        ? { kind: "blob", sha256: ref.resource.sha256.toLowerCase(), target: `blob:${ref.resource.sha256.toLowerCase()}` }
-        : null;
-    case "browser":
-      return typeof ref.resource.url === "string"
-        ? { kind: "browser", url: ref.resource.url, target: ref.resource.url }
-        : null;
-    default:
-      return null;
   }
 }
 
@@ -235,17 +216,19 @@ function PreviewPresetBody({
   theme,
   visible,
   onTitleChange,
-  onReplace,
+  viewRef,
 }: {
   item: Exclude<PreviewModalItem, { kind: "local_image" }>;
   paneId: string;
   theme: "dark" | "light";
   visible: boolean;
   onTitleChange: (title: string, badge?: PaneBadge) => void;
-  onReplace?: (next: PreviewModalItem) => void;
+  /** Kept at the pane's current config and UI state, for "Open in pane" to carry over. */
+  viewRef: RefObject<PaneView | undefined>;
 }) {
   const api = useAxe();
   const workspace = useWorkspaceStore();
+  const links = useLinkDispatch();
   const containerRef = useRef<HTMLDivElement>(null);
   const reducedMotion =
     typeof window !== "undefined" &&
@@ -258,7 +241,7 @@ function PreviewPresetBody({
     version: "1.0.0",
     configRev: 1,
     bindings: initialBindingsFor(item),
-    config: {},
+    config: item.kind === "task" ? (item.view?.config ?? {}) : {},
   }));
 
   const stateRef = useRef({
@@ -267,13 +250,13 @@ function PreviewPresetBody({
     focused: true,
     visible,
     pane,
-    uiState: {} as Record<string, unknown>,
+    uiState: (item.kind === "task" ? (item.view?.uiState ?? {}) : {}) as Record<string, unknown>,
   });
   const onTitleRef = useRef(onTitleChange);
-  const onReplaceRef = useRef(onReplace);
+  const linksRef = useRef(links);
   useLayoutEffect(() => {
     onTitleRef.current = onTitleChange;
-    onReplaceRef.current = onReplace;
+    linksRef.current = links;
   });
 
   // A store widget: load and register its manifest, then mount it as this pane.
@@ -320,6 +303,7 @@ function PreviewPresetBody({
       visible,
       pane,
     };
+    viewRef.current = { config: pane.config, uiState: stateRef.current.uiState };
 
     if (configChanged) {
       const snap: PaneConfigSnapshot = {
@@ -336,7 +320,7 @@ function PreviewPresetBody({
       }
       for (const cb of visibilityListenersRef.current) cb(visible);
     }
-  }, [api, theme, reducedMotion, visible, pane]);
+  }, [api, theme, reducedMotion, visible, pane, viewRef]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -422,9 +406,9 @@ function PreviewPresetBody({
         visibilityListenersRef.current.add(cb);
         return () => void visibilityListenersRef.current.delete(cb);
       },
-      openResource(ref: ResourceOpenRef) {
-        const next = resourceRefToPreview(ref);
-        if (next) onReplaceRef.current?.(next);
+      openResource(ref: ResourceOpenRef, modifiers?: LinkModifiers) {
+        const target = resourceRefToLink(ref);
+        if (target) void linksRef.current?.openLink(target, linkOptions(modifiers));
       },
       getConfig<C = Record<string, unknown>>() {
         return {
@@ -462,6 +446,7 @@ function PreviewPresetBody({
       setState<T>(next: T) {
         if (next && typeof next === "object" && !Array.isArray(next)) {
           stateRef.current.uiState = next as Record<string, unknown>;
+          viewRef.current = { config: stateRef.current.pane.config, uiState: stateRef.current.uiState };
         }
       },
       onFocusChange(cb) {
@@ -469,7 +454,7 @@ function PreviewPresetBody({
         return () => void focusListenersRef.current.delete(cb);
       },
     };
-  }, [api, paneId]);
+  }, [api, paneId, viewRef]);
 
   let content: React.ReactNode;
   switch (item.kind) {
@@ -511,6 +496,8 @@ function PreviewPresetBody({
   );
 }
 
+type PromoteOptions = Pick<AppLinkOptions, "name" | "altKey" | "view">;
+
 export function PreviewModal({
   item,
   theme = "dark",
@@ -518,19 +505,19 @@ export function PreviewModal({
   onClose,
   onPromotePane,
   onPromoteNewTab,
-  onReplace,
 }: {
   item: PreviewModalItem;
   theme?: "dark" | "light";
   /** True when a higher-priority overlay (Settings, Pairing, ⌘K, RC consent) sits above the preview modal. */
   occluded?: boolean;
   onClose: () => void;
-  onPromotePane: (target: string, opts?: { name?: string; altKey?: boolean }) => void;
-  onPromoteNewTab: (target: string, opts?: { name?: string; altKey?: boolean }) => void;
-  onReplace?: (next: PreviewModalItem) => void;
+  onPromotePane: (target: string, opts: PromoteOptions) => void;
+  onPromoteNewTab: (target: string, opts: PromoteOptions) => void;
 }) {
   const api = useAxe();
   const hud = useHudStore();
+  const workspace = useWorkspaceStore();
+  const links = useLinkDispatch();
   const closeRef = useRef<HTMLButtonElement>(null);
   const itemKey = previewKeyOf(item);
   const paneId = useMemo(() => {
@@ -560,26 +547,36 @@ export function PreviewModal({
     [primaryEl, extraActionsEl],
   );
 
-  // Restore focus cleanly to the opener (or active chat composer) when the modal closes.
+  // Give focus back when the modal closes: to the opener, to the web page it was opened from, or
+  // to the chat composer when the opener is gone. A pane opened meanwhile stays the focused one.
   useLayoutEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
+    const opener = prev && prev !== document.body ? prev : null;
+    const restoreKeys = holdKeySurface();
+    const ws = workspace.getState();
+    const origin = ws.focusedPaneId;
+    const fromPage = !opener && !!origin && lastKeySurface() === "canvas" && ws.panes[origin]?.widgetId === "axe.browser";
     closeRef.current?.focus();
     return () => {
+      restoreKeys();
       api.focusHost?.();
-      if (prev?.isConnected) prev.focus();
-      else focusActiveChatComposer(hud);
+      const now = workspace.getState().focusedPaneId;
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+      else if (opener) focusActiveChatComposer(hud);
+      else if (fromPage && now === origin) void api.browserAction?.(origin, "focus");
+      if (workspace.getState().focusedPaneId !== now) workspace.getState().focusPane(now);
     };
-  }, [api, hud]);
+  }, [api, hud, workspace]);
 
   // Listen to Main browser events for the modal's embedded WebContentsView:
   // - Esc / Cmd-W pressed while focus is inside the WebContentsView closes the modal reliably.
   // - Live URL updates keep "Open in pane" / "Open in new tab" synced with in-modal navigation.
-  // - Safe `target="_blank"` popups navigate inside the preview modal.
+  // - Links the page sends to a new window follow the click rule.
   const onCloseRef = useRef(onClose);
-  const onReplaceRef = useRef(onReplace);
+  const linksRef = useRef(links);
   useLayoutEffect(() => {
     onCloseRef.current = onClose;
-    onReplaceRef.current = onReplace;
+    linksRef.current = links;
   });
 
   // Esc / ⌘W inside the widget's own view close the modal too.
@@ -602,7 +599,7 @@ export function PreviewModal({
       } else if (ev.type === "state" && ev.state.paneId === paneId && ev.state.url) {
         setLiveBrowserUrl({ paneId, url: ev.state.url });
       } else if (ev.type === "new_window" && ev.paneId === paneId) {
-        onReplaceRef.current?.({ kind: "browser", url: ev.url, target: ev.url });
+        void linksRef.current?.openLink(ev.url, windowOpenOptions(ev.disposition));
       }
     });
   }, [api, item.kind, paneId]);
@@ -623,9 +620,13 @@ export function PreviewModal({
       : item.kind === "browser"
         ? (liveBrowserUrl?.paneId === paneId ? liveBrowserUrl.url : item.target)
         : item.target;
-  const promoteName = item.kind === "blob" ? item.name : undefined;
-  const promoteOptions = (altKey: boolean) =>
-    promoteName || altKey ? { ...(promoteName ? { name: promoteName } : {}), ...(altKey ? { altKey } : {}) } : undefined;
+  const viewRef = useRef<PaneView | undefined>(undefined);
+  const promoteOptions = (altKey: boolean): PromoteOptions => ({
+    ...(item.kind === "blob" && item.name ? { name: item.name } : {}),
+    // A task opens where the preview is: its tab and selected run.
+    ...(item.kind === "task" && viewRef.current ? { view: viewRef.current } : {}),
+    ...(altKey ? { altKey } : {}),
+  });
   // A store widget manifest promotes to the mounted widget, not its JSON.
   const promotesWidget =
     item.kind === "widget" || (item.kind === "doc" && !item.version && storeWidgetIdFromPath(item.path) !== null);
@@ -739,17 +740,15 @@ export function PreviewModal({
           {item.kind === "local_image" ? (
             <LocalImagePreview key={itemKey} src={item.src} name={item.name} fitMode={localFitMode} />
           ) : (
-            <LinkDispatchProvider defaultPreview>
-              <PreviewPresetBody
-                key={itemKey}
-                item={item}
-                paneId={paneId}
-                theme={theme}
-                visible={!occluded}
-                onTitleChange={handleTitleChange}
-                onReplace={onReplace}
-              />
-            </LinkDispatchProvider>
+            <PreviewPresetBody
+              key={itemKey}
+              item={item}
+              paneId={paneId}
+              theme={theme}
+              visible={!occluded}
+              onTitleChange={handleTitleChange}
+              viewRef={viewRef}
+            />
           )}
         </PaneHeaderSlotContext.Provider>
       </div>

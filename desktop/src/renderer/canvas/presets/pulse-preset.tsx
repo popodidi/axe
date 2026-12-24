@@ -9,7 +9,7 @@
  * other overviews. No actions: chat stays the mutation surface.
  */
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../../shared/canvas/contract";
 import { useConfigure, useTaskPane } from "./overview-parts";
 import { loadOf, usePulseData } from "./pulse-data";
 import { PulseGraph } from "./pulse-graph";
@@ -32,7 +32,7 @@ export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
   useEffect(() => {
     latestOpen.current = taskPane.openTask;
   });
-  const openTask = useCallback((id: number, e: { metaKey: boolean; ctrlKey: boolean }) => latestOpen.current(id, e), []);
+  const openTask = useCallback((id: number, e: LinkModifiers) => latestOpen.current(id, e), []);
 
   const all = useMemo(() => buildFlow({ nodes: nodeList, samples, bots: botList, tasks: taskList, done }), [nodeList, samples, botList, taskList, done]);
   const flow = useMemo(

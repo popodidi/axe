@@ -34,7 +34,8 @@ import {
 import { normalizeCmdkBrowserUrl } from "../../shared/browser";
 import { matchesStoreWidget, type StoreWidgetSummary } from "../../shared/canvas/store-widgets";
 import { useStoreWidgets } from "../canvas/store-widgets";
-import type { OverviewWidgetId } from "../link-router";
+import type { LinkModifiers } from "../../shared/canvas/contract";
+import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-router";
 import { useHubChatSearch, useHubResourceSearch } from "../hub-client";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
@@ -66,12 +67,6 @@ export {
   type CmdkFilterDef,
   type CmdkResourceKind,
   type ParsedCmdkQuery,
-};
-
-/** Options forwarded when picking a ⌘K result (e.g. Cmd-click / Cmd-Enter, Option-click / Option-Enter). */
-export type CmdkPickOptions = {
-  newTab?: boolean;
-  altKey?: boolean;
 };
 
 /** Strips inline/prefix markdown syntax from display titles without mutating
@@ -616,7 +611,8 @@ export function Cmdk({
   /** Opened by ⌘T / File → New Tab / tab rail +: every pick opens in a new canvas tab. */
   newTabIntent?: boolean;
   onTakeOver?: () => void;
-  onPick: (i: CmdkItem, opts?: CmdkPickOptions) => void;
+  /** A result was picked, with the place its modifiers ask for (link-router.ts `linkOptions`). */
+  onPick: (i: CmdkItem, place: LinkPlace) => void;
   onClose: () => void;
 }) {
   const [activeFilter, setActiveFilter] = useState<CmdkFilter | null>(null);
@@ -733,8 +729,8 @@ export function Cmdk({
         id: "open-browser-url",
         kind: "browser",
         label: browserTarget.display,
-        hint: "Open in browser",
-        meta: "Open in browser",
+        hint: "Web page",
+        meta: "Web page",
         chat: 0,
         thread: null,
         bot: null,
@@ -872,14 +868,14 @@ export function Cmdk({
   useEffect(() => {
     if (active) document.getElementById(`cmdk-${active.id}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
-  const pick = (i: CmdkItem | undefined, opts?: CmdkPickOptions) => {
+  const pick = (i: CmdkItem | undefined, e: LinkModifiers) => {
     if (!i) return;
     if (i.action === "take_over") {
       onTakeOver?.();
       onClose();
       return;
     }
-    onPick(i, { newTab: !splitIntent && Boolean(opts?.newTab), ...(opts?.altKey ? { altKey: true } : {}) });
+    onPick(i, linkOptions(e));
   };
 
   /** Commits a leading registered prefix (e.g. `bot:`, `tasks:`) into a filter
@@ -1050,7 +1046,7 @@ export function Cmdk({
                 } else if (e.key === "Enter") {
                   if (e.nativeEvent.isComposing || composingRef.current) return;
                   e.preventDefault();
-                  pick(active, { newTab: e.metaKey || e.ctrlKey, altKey: e.altKey });
+                  pick(active, e);
                 }
               }}
             />
@@ -1137,7 +1133,7 @@ export function Cmdk({
                 className={styles.item}
                 title={`${i.label} · ${i.hint}`}
                 onMouseEnter={() => setSel(n)}
-                onClick={(e) => pick(i, { newTab: e.metaKey || e.ctrlKey, altKey: e.altKey })}
+                onClick={(e) => pick(i, e)}
               >
                 <span className={styles.main}>
                   {i.kind === "bot" ? (
@@ -1208,10 +1204,19 @@ export function Cmdk({
                 <>
                   <span>
                     <kbd className={styles.kbd}>↵</kbd>{" "}
-                    {active.resource || active.url || active.controlPlane || active.overview ? "Open in canvas" : "Open in chat"}
+                    {active.overview || active.controlPlane || active.kind === "widget"
+                      ? "Open in canvas"
+                      : active.resource || active.url
+                        ? "Preview"
+                        : "Open in chat"}
                   </span>
+                  {!active.overview && !active.controlPlane && active.kind !== "widget" && (
+                    <span>
+                      <kbd className={styles.kbd}>⌘↵</kbd> Canvas pane
+                    </span>
+                  )}
                   <span>
-                    <kbd className={styles.kbd}>⌘↵</kbd> New canvas tab
+                    <kbd className={styles.kbd}>⌘⇧↵</kbd> New canvas tab
                   </span>
                   {active.url && (
                     <span>

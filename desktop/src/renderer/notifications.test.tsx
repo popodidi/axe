@@ -42,7 +42,7 @@ describe("notifications", () => {
     await eventually(() => expect(api.viewing).toEqual([1]));
     act(() => hud.getState().hide());
     await eventually(() => expect(api.viewing).toEqual([]));
-    act(() => api.emitOpenChat({ chatId: 1, threadId: null }));
+    act(() => api.clickNotification({ kind: "chat", chatId: 1, threadId: null }));
     await eventually(() => expect(hud.getState().form).toBe("side"));
     expect(api.viewing).toEqual([1]);
   });

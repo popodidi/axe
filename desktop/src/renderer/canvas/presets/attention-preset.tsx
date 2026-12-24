@@ -16,6 +16,7 @@ import type { Ask, TaskSummary } from "@axe-os/api-types";
 import type { AsksListSnapshot, TasksListSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useWorkspaceStore } from "../../workspace-store";
+import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
 import { useTaskPane } from "./overview-parts";
 import styles from "./overview-preset.module.css";
@@ -150,7 +151,7 @@ export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: Canv
   const openCard = (card: Ask, e: MouseEvent) => {
     if (card.task !== null) return openTask(card.task, e);
     if (card.bot && links) {
-      void links.openLink(`bot:${card.bot}`, e.metaKey || e.ctrlKey ? { newTab: true } : { originPaneId: pane.paneId });
+      void links.openLink(`bot:${card.bot}`, linkOptions(e));
     }
   };
 

@@ -10,7 +10,7 @@ import { FakeMic, MockApi } from "../test/mock-api";
 import { eventually } from "../test/render";
 import { App } from "./app";
 import { createHud } from "./hud-store";
-import { chatClickModeFromModifiers, chatLinkOptions, dispatchAppLink, type AppLinkOptions } from "./link-router";
+import { dispatchAppLink, linkOptions, type AppLinkOptions } from "./link-router";
 import { createWorkspaceStore } from "./workspace-store";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
@@ -41,19 +41,18 @@ function setup() {
 
 describe("Option in the link router", () => {
   it("passes Option on beside the ⌘ / ⇧ mode", () => {
-    expect(chatLinkOptions({})).toEqual({ preview: true });
-    expect(chatLinkOptions({ altKey: true })).toEqual({ preview: true, altKey: true });
-    expect(chatLinkOptions({ altKey: true, metaKey: true })).toEqual({ altKey: true });
-    expect(chatLinkOptions({ altKey: true, ctrlKey: true, shiftKey: true })).toEqual({ newTab: true, altKey: true });
-    expect(chatLinkOptions({ metaKey: true, shiftKey: true })).toEqual({ newTab: true });
-    expect(chatClickModeFromModifiers({ altKey: true })).toBe("preview");
+    expect(linkOptions({})).toEqual({});
+    expect(linkOptions({ altKey: true })).toEqual({ altKey: true });
+    expect(linkOptions({ altKey: true, metaKey: true })).toEqual({ pane: true, altKey: true });
+    expect(linkOptions({ altKey: true, ctrlKey: true, shiftKey: true })).toEqual({ newTab: true, altKey: true });
+    expect(linkOptions({ metaKey: true, shiftKey: true })).toEqual({ newTab: true });
   });
 
   it.each<[string, AppLinkOptions]>([
-    ["⌥", chatLinkOptions({ altKey: true })],
-    ["⌥⌘", chatLinkOptions({ altKey: true, metaKey: true })],
-    ["⌥⇧", chatLinkOptions({ altKey: true, shiftKey: true })],
-    ["⌥⌘⇧", chatLinkOptions({ altKey: true, metaKey: true, shiftKey: true })],
+    ["⌥", linkOptions({ altKey: true })],
+    ["⌥⌘", linkOptions({ altKey: true, metaKey: true })],
+    ["⌥⇧", linkOptions({ altKey: true, shiftKey: true })],
+    ["⌥⌘⇧", linkOptions({ altKey: true, metaKey: true, shiftKey: true })],
   ])("%s on a web URL opens the browser once and leaves canvas, chat and preview alone", async (_keys, opts) => {
     const t = setup();
     expect(await dispatchAppLink("https://example.com/docs", t.ctx, opts)).toEqual({
@@ -69,7 +68,7 @@ describe("Option in the link router", () => {
     const t = setup();
     const task = `${SERVER}/tasks/412?tab=runs`;
     const doc = `${SERVER}/d/guides/a.md?version=abc`;
-    for (const url of [task, doc, `${SERVER}/b/${SHA}`, "tunnel:7a2"]) await dispatchAppLink(url, t.ctx, { preview: true, altKey: true });
+    for (const url of [task, doc, `${SERVER}/b/${SHA}`, "tunnel:7a2"]) await dispatchAppLink(url, t.ctx, { altKey: true });
     expect(t.calls("openExternal")).toEqual([task, doc]);
     expect(t.calls("openPortal")).toEqual([`blob:${SHA}`, "tunnel:7a2"]);
     t.untouched();
@@ -77,10 +76,10 @@ describe("Option in the link router", () => {
 
   it("is ignored on axe refs", async () => {
     const t = setup();
-    expect(await dispatchAppLink("doc:guides/a.md", t.ctx, chatLinkOptions({ altKey: true }))).toEqual({ ok: true, action: "preview", kind: "doc" });
-    expect(await dispatchAppLink("task:412", t.ctx, chatLinkOptions({ altKey: true }))).toEqual({ ok: true, action: "preview", kind: "task" });
-    expect(await dispatchAppLink(`blob:${SHA}`, t.ctx, chatLinkOptions({ altKey: true }))).toEqual({ ok: true, action: "preview", kind: "blob" });
-    expect(await dispatchAppLink("task:412", t.ctx, chatLinkOptions({ altKey: true, metaKey: true }))).toMatchObject({ ok: true, action: "pane" });
+    expect(await dispatchAppLink("doc:guides/a.md", t.ctx, linkOptions({ altKey: true }))).toEqual({ ok: true, action: "preview", kind: "doc" });
+    expect(await dispatchAppLink("task:412", t.ctx, linkOptions({ altKey: true }))).toEqual({ ok: true, action: "preview", kind: "task" });
+    expect(await dispatchAppLink(`blob:${SHA}`, t.ctx, linkOptions({ altKey: true }))).toEqual({ ok: true, action: "preview", kind: "blob" });
+    expect(await dispatchAppLink("task:412", t.ctx, linkOptions({ altKey: true, metaKey: true }))).toMatchObject({ ok: true, action: "pane" });
     expect([...t.calls("openExternal"), ...t.calls("openPortal")]).toEqual([]);
   });
 

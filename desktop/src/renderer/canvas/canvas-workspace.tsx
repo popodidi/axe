@@ -47,6 +47,7 @@ import {
   type Rect,
 } from "./canvas-layout";
 import { CanvasTabRail } from "./canvas-tab-rail";
+import { windowOpenOptions } from "../link-router";
 import { LinkDispatchProvider, useLinkDispatch } from "./link-context";
 import {
   closeActiveCanvasPane,
@@ -1234,7 +1235,7 @@ export function CanvasWorkspace({
         }
       } else if (ev.type === "new_window") {
         if (ev.paneId in store.getState().panes) {
-          void links?.openLink(ev.url, { originPaneId: ev.paneId });
+          void links?.openLink(ev.url, { originPaneId: ev.paneId, ...windowOpenOptions(ev.disposition) });
         }
       }
     });

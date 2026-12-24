@@ -80,6 +80,14 @@ export type ResourceOpenRef = {
   resource: Record<string, unknown>;
 };
 
+/** Modifier keys of the click or key press that opens a link. */
+export type LinkModifiers = {
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+};
+
 export type PaneConfigSnapshot<C = Record<string, unknown>> = {
   configRev: number;
   config: C;
@@ -108,7 +116,8 @@ export interface CanvasBoxHost {
   setTitle(title: string, badge?: PaneBadge): void;
   onResize(cb: (rect: { width: number; height: number }) => void): () => void;
   onVisibilityChange(cb: (visible: boolean) => void): () => void;
-  openResource(ref: ResourceOpenRef): void;
+  /** Opens an item by the click rule (link-router.ts `linkOptions`); without modifiers, in the Preview Modal. */
+  openResource(ref: ResourceOpenRef, modifiers?: LinkModifiers): void;
 
   getConfig<C = Record<string, unknown>>(): PaneConfigSnapshot<C>;
   onConfigChange<C = Record<string, unknown>>(cb: (next: PaneConfigSnapshot<C>) => void): () => void;

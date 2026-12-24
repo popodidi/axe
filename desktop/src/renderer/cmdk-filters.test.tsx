@@ -11,7 +11,8 @@ import { eventually } from "../test/render";
 import { normalizeCmdkBrowserUrl } from "../shared/browser";
 import { App } from "./app";
 import { AxeContext } from "./api";
-import { CMDK_DEBOUNCE_MS, Cmdk, type CmdkItem, type CmdkPickOptions } from "./components/cmdk";
+import { CMDK_DEBOUNCE_MS, Cmdk, type CmdkItem } from "./components/cmdk";
+import type { LinkPlace } from "./link-router";
 import { createHud } from "./hud-store";
 import { createWorkspaceStore } from "./workspace-store";
 
@@ -320,7 +321,7 @@ describe("⌘K discoverable filters and atomic filter pills", () => {
   it("forwards Enter, Cmd-Enter, click, and Cmd-click modifier intent and never bypasses DataHub with fetch", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const api = seedApi();
-    const picks: Array<{ item: CmdkItem; opts?: CmdkPickOptions }> = [];
+    const picks: Array<{ item: CmdkItem; opts?: LinkPlace }> = [];
     render(
       <AxeContext.Provider value={withMockHub(api)}>
         <Cmdk me="owner" fresh={[]} onPick={(item, opts) => picks.push({ item, opts })} onClose={() => {}} />
@@ -434,7 +435,7 @@ describe("⌘K URL entry and Open in browser action", () => {
     vi.useFakeTimers();
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const api = seedApi();
-    const picks: Array<{ item: CmdkItem; opts?: CmdkPickOptions }> = [];
+    const picks: Array<{ item: CmdkItem; opts?: LinkPlace }> = [];
     render(
       <AxeContext.Provider value={withMockHub(api)}>
         <Cmdk me="owner" fresh={[]} onPick={(item, opts) => picks.push({ item, opts })} onClose={() => {}} />

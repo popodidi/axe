@@ -48,6 +48,35 @@ export function noteChildViewFocus(doc: Document = document): void {
   if (active instanceof HTMLElement && active !== doc.body && surfaceOf(active) === "chat") active.blur();
 }
 
+/** The surface the user last engaged. */
+export function lastKeySurface(): KeySurface | null {
+  return lastSurface;
+}
+
+/** For a modal over either surface: the returned function gives keys back to the surface engaged now. */
+export function holdKeySurface(): () => void {
+  const held = lastSurface;
+  return () => void (lastSurface = held);
+}
+
+/**
+ * ⌘↵ and ⌘⇧↵ on a focused button or link act as a click with those modifiers
+ * (the click rule, link-router.ts): macOS sends no key press with ⌘ held, so
+ * the browser makes no click of its own. Returns the cleanup.
+ */
+export function clickOnModifiedEnter(win: Window = window): () => void {
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.repeat || e.defaultPrevented) return;
+    const el = e.target instanceof Element ? e.target.closest("a[href], button") : null;
+    if (!el || el !== e.target || !surfaceOf(el)) return;
+    e.preventDefault();
+    const { metaKey, ctrlKey, shiftKey, altKey } = e;
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey, ctrlKey, shiftKey, altKey }));
+  };
+  win.addEventListener("keydown", onKey);
+  return () => win.removeEventListener("keydown", onKey);
+}
+
 /** The surface a key event belongs to: its target's, else the last engaged one. */
 export function keySurface(e: Pick<Event, "target">): KeySurface | null {
   return surfaceOf(e.target) ?? lastSurface;

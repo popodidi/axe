@@ -55,7 +55,8 @@ import { microphone, RecorderContext, type Recorder } from "./recorder";
 import { useRcUi } from "./rc-ui";
 import { companionPatch, parseUiState, pickUiState } from "./ui-state";
 import { useOverlayCoversCanvas } from "./native-occlusion";
-import { replayAppKey } from "./key-scope";
+import { clickOnModifiedEnter, replayAppKey } from "./key-scope";
+import { useOpenTargets } from "./open-targets";
 import { RcAttributionBar, RcConsentDialog, RcDriveFrame, RcDrivePill, useRcDrive } from "./components/rc-drive";
 
 export function Providers({
@@ -235,6 +236,7 @@ function Shell() {
   useEffect(() => api.onOpenSettings((at) => openAt(at)), [api, openAt]);
   // App chords pressed in a focused web or widget pane (⌘K and friends).
   useEffect(() => api.onAppKey?.((ev) => replayAppKey(ev)), [api]);
+  useEffect(() => clickOnModifiedEnter(), []);
   const [adding, setAdding] = useState(false);
   const activeId = state?.activation.activeId;
   const activeProfileKey = activeId ?? "none";
@@ -344,6 +346,7 @@ function Shell() {
   }, [activeId, api, workspace, store]);
   useEffect(() => saveUiRef.current(), [lastSection]);
   const workspaceLoading = !!activeId && hydratedProfileId !== activeId;
+  useOpenTargets(activeId && !workspaceLoading ? activeId : null, useCallback(() => setSettings(false), []));
   const resolvedTheme = useTheme(state?.app.theme);
   useClientSettings(active);
   useRcUi(api, store, activeId ?? undefined, workspace);

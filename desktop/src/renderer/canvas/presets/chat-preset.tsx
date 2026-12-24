@@ -11,12 +11,10 @@ import type { ChatsSummarySnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { chatTitle, ChatSurface } from "../../components/chat-surface";
 import { useConnection } from "../../use-connection";
-import { useWorkspaceStore } from "../../workspace-store";
 import styles from "../canvas-workspace.module.css";
 
 export function ChatPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const conn = useConnection();
-  const workspace = useWorkspaceStore();
   const chatId = Number(pane.bindings.chatId ?? 0);
   const boundThreadId = typeof pane.bindings.threadId === "number" ? pane.bindings.threadId : null;
   const [threadId, setThreadId] = useState<number | null>(boundThreadId);
@@ -72,12 +70,6 @@ export function ChatPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
       onCloseThread={() => {
         setThreadId(null);
         setThreadDraft(null);
-      }}
-      onChat={(nextId) => {
-        workspace.getState().configurePane(pane.paneId, {
-          mode: "replace",
-          bindings: { chatId: nextId },
-        });
       }}
     />
   );

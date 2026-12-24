@@ -36,7 +36,6 @@ describe("MessageView memoization", () => {
     const api = new MockApi();
     const hud = createHud();
     const onOpenThread = vi.fn();
-    const onChat = vi.fn();
     const onToggleExpand = vi.fn();
     const onShowQuoted = vi.fn();
     const mdSpy = vi.spyOn(markdownMod, "Markdown");
@@ -56,7 +55,6 @@ describe("MessageView memoization", () => {
               onToggleExpand={onToggleExpand}
               onShowQuoted={onShowQuoted}
               onOpenThread={onOpenThread}
-              onChat={onChat}
             />
           </div>
         </HudContext.Provider>

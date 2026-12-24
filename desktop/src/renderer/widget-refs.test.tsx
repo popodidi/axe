@@ -79,11 +79,11 @@ describe("widget ref words and links", () => {
     const hud = createHud({ form: "side" });
     const ctx = { api: api as unknown as AxeApi, workspace, hud };
 
-    expect(await dispatchAppLink(REF, ctx, { preview: true })).toEqual({ ok: true, action: "preview", kind: "widget" });
+    expect(await dispatchAppLink(REF, ctx)).toEqual({ ok: true, action: "preview", kind: "widget" });
     expect(hud.getState().preview).toEqual({ kind: "widget", widgetId: ID, target: REF });
     expect(Object.keys(workspace.getState().panes)).toHaveLength(0);
 
-    expect(await dispatchAppLink(REF, ctx)).toMatchObject({ ok: true, action: "pane" });
+    expect(await dispatchAppLink(REF, ctx, { pane: true })).toMatchObject({ ok: true, action: "pane" });
     expect(Object.values(workspace.getState().panes)[0]).toMatchObject({ widgetId: ID, manifestRef: `doc:${storeWidgetManifestPath(ID)}` });
     expect(await dispatchAppLink(REF, ctx, { newTab: true })).toMatchObject({ ok: true, action: "pane" });
     expect(workspace.getState().tabs).toHaveLength(2);

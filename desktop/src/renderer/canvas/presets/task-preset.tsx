@@ -12,9 +12,10 @@ import type { Components } from "react-markdown";
 import { Alert, formatTaskStateLabel, fullDate, Markdown, PaneSection, Skeleton, StatusIcon, Tabs, taskNodeOf } from "@axe-os/ui";
 import type { NodesListSnapshot, TaskDetailSnapshot, TaskEventsSnapshot, TaskRunsSnapshot } from "@axe-os/data-hub";
 import { nodeTitleOf } from "../../node-title";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../../shared/canvas/contract";
 import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
+import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
 import { CANVAS_MARKDOWN_ALLOW, CanvasMarkdownImage, canvasMarkdownUrlTransform } from "../markdown-media";
 import { TaskRunsSection } from "./task-run-trace";
@@ -136,12 +137,12 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   };
 
   const openHref = useCallback(
-    (href: string | undefined, altKey: boolean) => {
+    (href: string | undefined, e: LinkModifiers) => {
       if (!href) return;
-      if (links) void links.openLink(href, { originPaneId: pane.paneId, altKey });
+      if (links) void links.openLink(href, linkOptions(e));
       else void api.openExternal(href);
     },
-    [api, links, pane.paneId],
+    [api, links],
   );
 
   const mdComponents = useMemo<Components>(
@@ -151,7 +152,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
           href={href}
           onClick={(e) => {
             e.preventDefault();
-            openHref(href, e.altKey);
+            openHref(href, e);
           }}
         >
           {children}
@@ -161,11 +162,10 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
         <CanvasMarkdownImage
           src={typeof src === "string" ? src : undefined}
           alt={alt}
-          originPaneId={pane.paneId}
         />
       ),
     }),
-    [openHref, pane.paneId],
+    [openHref],
   );
 
   if (!taskSnap || taskSnap.status === "loading" || taskSnap.status === "idle") {
@@ -317,7 +317,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
             <ol className={styles.list}>
               {artifacts.map((ev) => (
                 <li key={ev.id} className={styles.artifactRow}>
-                  <button type="button" className={styles.linkBtn} onClick={(e) => openHref(ev.body ?? undefined, e.altKey)}>
+                  <button type="button" className={styles.linkBtn} onClick={(e) => openHref(ev.body ?? undefined, e)}>
                     {ev.body}
                   </button>
                   <span className={styles.metaText}>{fullDate(ev.at)}</span>

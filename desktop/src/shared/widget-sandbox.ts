@@ -7,7 +7,7 @@
  * share one authoritative contract.
  */
 import type { TouchScope, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
-import type { WidgetManifest, PaneBadge, ReadinessState, RequestedCapability, ResourceOpenRef } from "./canvas/contract";
+import type { LinkModifiers, WidgetManifest, PaneBadge, ReadinessState, RequestedCapability, ResourceOpenRef } from "./canvas/contract";
 
 /** Strict all-channel CSP enforced on every generated widget sandbox
  * (`'self'` styles: the Quiet `axe-widget://sandbox/tokens.css`). */
@@ -123,7 +123,7 @@ export type WidgetMountOptions = {
 
 export type WidgetEvent =
   | { type: "state"; state: WidgetPaneState }
-  | { type: "open_resource"; paneId: string; ref: ResourceOpenRef }
+  | { type: "open_resource"; paneId: string; ref: ResourceOpenRef; modifiers?: LinkModifiers }
   | { type: "ui_state"; paneId: string; uiState: Record<string, unknown> }
   | { type: "focus"; paneId: string }
   /** Esc or ⌘W pressed inside an overlay (Preview Modal) widget view. */
@@ -183,7 +183,7 @@ export type SandboxToHostMessage =
   | { type: "hub_touch"; scope: TouchScope; force?: boolean }
   | { type: "set_readiness"; state: ReadinessState; detail?: string }
   | { type: "set_title"; title: string; badge?: PaneBadge }
-  | { type: "open_resource"; ref: ResourceOpenRef }
+  | { type: "open_resource"; ref: ResourceOpenRef; modifiers?: LinkModifiers }
   | { type: "set_state"; next: Record<string, unknown> }
   | { type: "runtime_error"; message: string };
 
@@ -403,4 +403,12 @@ export function validateOpenResourceRef(raw: unknown): ResourceOpenRef | null {
   if (kind !== "doc" && kind !== "task" && kind !== "blob" && kind !== "chat" && kind !== "browser") return null;
   if (!r.resource || typeof r.resource !== "object" || Array.isArray(r.resource)) return null;
   return { kind, resource: r.resource as Record<string, unknown> };
+}
+
+/** The modifiers the sandbox says were held with the click that called `openResource`. */
+export function validateLinkModifiers(raw: unknown): LinkModifiers {
+  if (!raw || typeof raw !== "object") return {};
+  const m = raw as Record<string, unknown>;
+  const held = (["metaKey", "ctrlKey", "shiftKey", "altKey"] as const).filter((k) => m[k] === true);
+  return Object.fromEntries(held.map((k) => [k, true]));
 }
