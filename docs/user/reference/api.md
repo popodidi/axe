@@ -780,7 +780,7 @@ CLI and the registry against each other.
 | `runtimes.rm` | Destructive | `DELETE /api/runtimes/{name}` | | `axe runtimes rm` | `runtime.manage` | Security |
 | `subscription.list` | Read | `GET /api/subscriptions` | | | `bot.read` | |
 | `subscription.add` | Write | `POST /api/subscriptions` | | | `bot.self` | Work |
-| `subscription.rm` | Destructive | `DELETE /api/subscriptions` | `POST /api/subscriptions/remove` | | `bot.self` | Work |
+| `subscription.rm` | Destructive | `DELETE /api/subscriptions` | | | `bot.self` | Work |
 | `notification.list` | Read | `GET /api/notifications` | | | `bot.read` | |
 | `notification.show` | Read | `GET /api/notifications/{id}` | | | `bot.read` | |
 | `notification.read` | Write | `POST /api/notifications/read` | | | `bot.self` | Work |
@@ -855,8 +855,7 @@ are off on the server.
 The node, runtime, subscription, notification, setup, owner-identity, label,
 run, session, stats, usage and metadata operations also live in `axe-service`
 (`crates/axe-service/src/{node,runtime,notify,setup,owner,label,run,meta}_ops.rs`).
-`subscription.rm` is `DELETE /api/subscriptions` alongside the legacy
-`POST /api/subscriptions/remove` alias; writes to subscriptions, notifications
+`subscription.rm` is `DELETE /api/subscriptions`; writes to subscriptions, notifications
 and notification sinks are `Class::Work` (`Work::Principal`), so a bot or task
 run may change only its own unless granted `bot.control`. Only explicit
 transport adapters stay outside `axe-service`: probes (`/healthz`, `/metrics`),

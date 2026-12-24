@@ -4,11 +4,10 @@
 //! matches its `OpKind`, the server mounts its routes, the CLI has its
 //! command and `docs/user/reference/api.md` lists it.
 //!
-//! Two allowlists only ever shrink: legacy aliases whose method contradicts
-//! their operation's kind ([`LEGACY_ALIASES`], until older clients are
-//! gone), and the server's own route arms that no operation serves yet
-//! ([`UNMIGRATED`]). A new route is an operation; a migrated route leaves
-//! the list in the same change (the test fails until it does).
+//! One allowlist only ever shrinks: the server's own route arms that no
+//! operation serves yet ([`UNMIGRATED`]). A new route is an operation; a
+//! migrated route leaves the list in the same change (the test fails until
+//! it does).
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,10 +16,6 @@ use std::path::Path;
 use axe::cli::Cli;
 use axe_service::{Class, Op, OpKind, Route, OPS};
 use clap::CommandFactory;
-
-/// Legacy routes kept as aliases whose method does not match their
-/// operation's kind: `"<op id> <METHOD> <path>"`.
-const LEGACY_ALIASES: &[&str] = &["subscription.rm POST /api/subscriptions/remove"];
 
 fn workspace() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -43,10 +38,9 @@ fn violations(op: &Op) -> Vec<String> {
         ));
     }
     for r in op.legacy {
-        let entry = format!("{id} {} {}", r.method, r.path);
-        if !op.kind.methods().contains(&r.method) && !LEGACY_ALIASES.contains(&entry.as_str()) {
+        if !op.kind.methods().contains(&r.method) {
             v.push(format!(
-                "{id}: legacy route {} {} contradicts its kind {:?} and is not in LEGACY_ALIASES",
+                "{id}: legacy route {} {} contradicts its kind {:?}",
                 r.method, r.path, op.kind
             ));
         }
@@ -174,14 +168,7 @@ fn every_route_resolves_to_its_op() {
             let p: Vec<&str> = p.iter().map(String::as_str).collect();
             let found = axe_service::route(r.method, &p).map(|(o, _)| o.id);
             assert_eq!(found, Some(op.id), "{key}");
-            aliases.insert(format!("{} {key}", op.id));
         }
-    }
-    for a in LEGACY_ALIASES {
-        assert!(
-            aliases.contains(*a),
-            "LEGACY_ALIASES: {a} is no longer a route; drop it"
-        );
     }
 }
 
