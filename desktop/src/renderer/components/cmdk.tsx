@@ -8,9 +8,10 @@
  * - Primary suggestions: Bots (`bot:`/`bots:`), Threads (`thread:`/`threads:`),
  *   Tasks (`task:`/`tasks:`).
  * - Additional searchable kinds in keyboard-accessible More: Docs
- *   (`doc:`/`docs:`), Blobs (`blob:`/`blobs:`), and store Widgets
- *   (`widget:`/`widgets:`, the `widgets/<id>/manifest.json` docs;
- *   picking one mounts it in a canvas pane).
+ *   (`doc:`/`docs:`), Blobs (`blob:`/`blobs:`), and Widgets
+ *   (`widget:`/`widgets:`: the bundled overviews, then the store's
+ *   `widgets/<id>/manifest.json` docs; picking one mounts it in a canvas
+ *   pane).
  * - Selecting a suggestion or typing a recognized prefix at filter position
  *   commits an atomic filter pill plus an independent free-text query.
  *   Backspace at caret position 0 removes the pill in one press while
@@ -546,6 +547,31 @@ export function matchesOverviewQuery(raw: string, words: string): boolean {
   return tokens.every((tok) => list.some((w) => w === tok || (tok.length >= 4 && w.startsWith(tok))));
 }
 
+const cmdkOverviewItem = (v: (typeof CMDK_OVERVIEWS)[number]): CmdkItem => ({
+  id: v.id,
+  kind: v.kind,
+  label: v.label,
+  hint: `Open ${v.label} in canvas`,
+  meta: v.hint,
+  chat: 0,
+  thread: null,
+  bot: null,
+  overview: v.overview,
+  rank: 0,
+  state: "idle",
+  unread: 0,
+  at: null,
+});
+
+/** The bundled overviews under the Widgets filter: all of them for an empty
+ * `query`, else matched as store widgets are; "Built-in" sets the rows apart. */
+export function cmdkBundledWidgetItems(query = ""): CmdkItem[] {
+  return CMDK_OVERVIEWS.filter((v) => matchesStoreWidget({ id: v.overview, title: `${v.label} ${v.words}` }, query)).map((v) => ({
+    ...cmdkOverviewItem(v),
+    meta: `Built-in · ${v.hint}`,
+  }));
+}
+
 /** The server's chats for `query` (and optional `chatKind`), page by page,
  * hosted in Main's data hub: the first page at once when the term is empty
  * (including bare `bot:` / `thread:`), else after `CMDK_DEBOUNCE_MS` of no
@@ -669,7 +695,8 @@ export function Cmdk({
       return cmdkResourceItems(resources.items, resQuery.q, resQuery.exactPrefix).filter((item) => item.kind === activeFilter);
     }
     if (isWidgetFilter) {
-      return store.loaded ? cmdkWidgetItems(store.widgets, q) : [];
+      // Bundled first, so the selection stays put when the store's rows arrive.
+      return [...cmdkBundledWidgetItems(q), ...(store.loaded ? cmdkWidgetItems(store.widgets, q) : [])];
     }
     // Bots with no chat come after the last page, matched as the server
     // matches a bot member (excluded when filtering to threads).
@@ -705,24 +732,7 @@ export function Cmdk({
       }
     }
     if (activeFilter === null && settledChatFilter === null && !browserTarget) {
-      const views = CMDK_OVERVIEWS.filter((v) => matchesOverviewQuery(q, v.words));
-      items.unshift(
-        ...views.map<CmdkItem>((v) => ({
-          id: v.id,
-          kind: v.kind,
-          label: v.label,
-          hint: `Open ${v.label} in canvas`,
-          meta: v.hint,
-          chat: 0,
-          thread: null,
-          bot: null,
-          overview: v.overview,
-          rank: 0,
-          state: "idle",
-          unread: 0,
-          at: null,
-        })),
-      );
+      items.unshift(...CMDK_OVERVIEWS.filter((v) => matchesOverviewQuery(q, v.words)).map(cmdkOverviewItem));
     }
     if (activeFilter === null && browserTarget) {
       items.unshift({
@@ -1171,6 +1181,11 @@ export function Cmdk({
                 </span>
               </li>
             ))}
+            {isWidgetFilter && !store.loaded && widgetError === null && shown.length > 0 && (
+              <li className={styles.empty} role="status">
+                <span>Loading store widgets…</span>
+              </li>
+            )}
             {((chatEnabled && pages.loadingMore) || (resourceEnabled && resources.loadingMore)) && (
               <li className={styles.empty} role="status">
                 <span>Loading more…</span>
@@ -1184,7 +1199,7 @@ export function Cmdk({
             )}
             {widgetError !== null && (
               <li className={styles.empty} data-testid="cmdk-widget-error">
-                Could not list widgets: {widgetError}
+                Could not list store widgets: {widgetError}
               </li>
             )}
           </ul>

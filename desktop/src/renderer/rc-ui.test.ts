@@ -5,7 +5,7 @@
  * answers only the paths it was asked for.
  */
 import { describe, expect, it, vi } from "vitest";
-import { OPS_PULSE_CONTRACT_FIXTURE } from "../shared/canvas/presets";
+import { BUNDLED_PRESETS, OPS_PULSE_CONTRACT_FIXTURE } from "../shared/canvas/presets";
 import type { ProfilePatch } from "../shared/profiles";
 import { applyRc } from "./rc-ui";
 import { createHud } from "./hud-store";
@@ -145,6 +145,22 @@ describe("applyRc", () => {
     expect(r).toEqual({ ok: true, value: { "companion.side": "left", "companion.width": 500 } });
     expect(store.getState()).toMatchObject({ side: "left", width: 500 });
     expect(saved).toEqual([["p1", { companionSide: "left", sideWidth: 500 }]]);
+  });
+
+  it("names the bundled widgets, with the bindings they need, for an unknown widget id", async () => {
+    const { store, api } = setup();
+    const ws = createWorkspaceStore();
+    // A store widget opened earlier is not a bundled id.
+    ws.getState().registry.registerStore(OPS_PULSE_CONTRACT_FIXTURE);
+    const res = await applyRc({ op: "act", name: "workspace.pane.open", args: { widget: "fleet" } }, store, api, "p1", undefined, ws);
+    expect(res).toMatchObject({ ok: false, error: { status: 400, code: "rc_invalid", message: "unknown widget fleet" } });
+    const hint = (res as { error: { hint: string } }).error.hint;
+    for (const { id } of BUNDLED_PRESETS) expect(hint).toMatch(new RegExp(`${id.replace(".", "\\.")}(,|;| \\()`));
+    expect(hint).toContain("axe.doc (bindings: path)");
+    expect(hint).toContain("axe.browser (bindings: url or tunnelId)");
+    expect(hint).not.toContain("ops-pulse");
+    // The IPC guard drops a longer hint's whole reply.
+    expect(hint.length).toBeLessThanOrEqual(500);
   });
 
   it("opens search, and refuses an action it does not know", async () => {
