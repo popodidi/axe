@@ -1386,10 +1386,12 @@ fn a_migration_survives_another_writers_commits() {
     std::thread::scope(|s| {
         s.spawn(|| {
             let other = litestream(&path);
+            // No fsync: many commits fall inside the migration's first read.
+            other.pragma_update(None, "synchronous", "OFF").unwrap();
             while !stop.load(Relaxed) {
                 // Busy while the migration runs, as Litestream sees it.
                 let _ = other.execute("UPDATE _litestream_seq SET seq = seq + 1", []);
-                let _ = other.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+                let _ = other.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()));
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         });
