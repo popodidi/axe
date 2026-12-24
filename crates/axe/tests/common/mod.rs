@@ -824,12 +824,18 @@ pub struct LogRelay {
     pub id: String,
     pub generation: String,
     pub logs: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<i64, (PathBuf, bool)>>>,
+    /// The runtime changes it was asked for, as `<kind> <runtime or harness>`.
+    pub changes: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     socket: std::net::TcpStream,
 }
 impl LogRelay {
     pub fn start(srv: &Server) -> Self {
+        Self::start_as(srv, "fixture")
+    }
+    /// [`LogRelay::start`] as node `id`.
+    pub fn start_as(srv: &Server, id: &str) -> Self {
         use tungstenite::client::IntoClientRequest;
-        let id = "fixture".to_string();
+        let id = id.to_string();
         let r: serde_json::Value = ureq::post(&format!("{}/api/dispatcher/register", srv.url))
             .set("Authorization", &format!("Bearer {TOKEN}"))
             .send_json(
@@ -857,12 +863,19 @@ impl LogRelay {
             (PathBuf, bool),
         >::new()));
         let shared = logs.clone();
+        let changes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let asked = changes.clone();
         std::thread::spawn(move || {
             while let Ok(m) = ws.read() {
                 if !m.is_text() {
                     continue;
                 }
                 let q: serde_json::Value = serde_json::from_str(m.to_text().unwrap()).unwrap();
+                if let Some(kind @ ("runtime_retry" | "runtime_add")) = q["kind"].as_str() {
+                    let what = q["runtime"].as_str().or(q["harness"].as_str());
+                    let what = what.unwrap_or_default();
+                    asked.lock().unwrap().push(format!("{kind} {what}"));
+                }
                 let response = if q["kind"] == "log" {
                     let entry = shared
                         .lock()
@@ -896,6 +909,8 @@ impl LogRelay {
                     // The node's answer to a retry (`Registry::retry`).
                     let name = q["runtime"].as_str().unwrap_or_default();
                     serde_json::json!({"runtime":name,"note":format!("runtime {name} is ok again")})
+                } else if q["kind"] == "runtime_add" {
+                    serde_json::json!({"runtime":"codex-1"})
                 } else {
                     serde_json::json!({"ok":true})
                 };
@@ -911,6 +926,7 @@ impl LogRelay {
             id,
             generation,
             logs,
+            changes,
             socket,
         }
     }

@@ -126,12 +126,17 @@ moved and what waits meanwhile, with *Log in*, *Routing →* (when something
 waits) and *Runtimes* (`Gateway::runtime_alert`, `runtime_views::alert_text`).
 With several nodes the card names the node ("Claude 1 on mac is out until
 Sun 05:00."), lists only bots that may run there and closes when that node's
-runtime works again.
+runtime works again. Its buttons, and those of the screens they open, act on
+that node too (`Axe::on_bot_node`): *Retry now* on the card of `mac` asks
+`mac`, and the card stays open when `mac` is offline or refuses. *Add runtime*
+there adds one to that node and leaves the runtimes of a bot on another node as
+they are. `/runtimes` itself shows the node its bot lives on.
 A weekly quota at or above 80% (`routing::NEARLY_OUT`) sends one *nearly out*
 card per runtime per quota window: the node raises it once per window
 (`runtime::nearly_out_window`, `Registry::set_quota`) and the server skips it
 while that window's card is open. When the runtime works again its card is
-edited to "Claude 1 works again." and loses its buttons; a nearly-out card
+edited to "Claude 1 works again." (with several nodes, "Claude 1 on mac works
+again.") and loses its buttons; a nearly-out card
 is edited the same way when its window resets, and a removed runtime's
 card says it was removed (`telegram::runtime_cards`,
 `telegram::close_runtime_card`). *Retry now* on a limited or degraded card

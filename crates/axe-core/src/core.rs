@@ -99,12 +99,13 @@ pub trait Axe: Send + Sync + 'static {
     fn runtimes(&self, _node: Option<&str>) -> Value {
         Value::Null
     }
-    /// Runs `f` with bot `bot`'s node as the node every runtime view and
-    /// change in it targets ([`Axe::runtimes`], `runtime_*`): a bot's
-    /// channel shows and manages the runtimes of the node it lives on, not
-    /// the primary's. Outside a server, or for a bot no node holds yet, `f`
-    /// runs as is.
-    fn on_bot_node(&self, _bot: &str, f: &mut dyn FnMut()) {
+    /// Runs `f` with node `node` (a dispatcher id; `None`: bot `bot`'s) as
+    /// the node every runtime view and change in it targets
+    /// ([`Axe::runtimes`], `runtime_*`): a bot's channel shows and manages
+    /// the runtimes of the node it lives on, not the primary's, and a
+    /// runtime card those of the node that sent it. Outside a server, or for
+    /// a bot no node holds yet, `f` runs as is.
+    fn on_bot_node(&self, _bot: &str, _node: Option<&str>, f: &mut dyn FnMut()) {
         f()
     }
     /// Whether the node is draining for a restart or upgrade, by its last
