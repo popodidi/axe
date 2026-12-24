@@ -246,10 +246,20 @@ pub fn send(cfg: &Telemetry, k: &mut Kept) -> Result<()> {
         }
         Answer::Stored(_) => Some("the answer is about something else".into()),
         Answer::Refused => Some("the other side does not take it".into()),
-        Answer::NotYet => Some("it could not be reached".into()),
-        Answer::Later { why, .. } => Some(why.into()),
+        Answer::NotYet => Some("the other side could not be reached".into()),
+        Answer::Later { why, .. } => Some(other_side(why)),
     };
     keep(&dir(cfg), k)
+}
+
+/// A reason of the sender's, which says "it" for the destination, in a
+/// sentence that did not name one.
+fn other_side(why: &str) -> String {
+    if let Some(rest) = why.strip_prefix("it ") {
+        return format!("the other side {rest}");
+    }
+    why.strip_prefix("its ")
+        .map_or_else(|| why.into(), |rest| format!("the other side's {rest}"))
 }
 
 /// Why an agent may not send a report on its own, if so. A person's yes, and
@@ -493,6 +503,23 @@ mod tests {
         send(&c, &mut k).unwrap();
         let kept = show(&super::dir(&c), k.code()).unwrap();
         assert_eq!(kept.sent_at, None);
-        assert_eq!(kept.failed.as_deref(), Some("it could not be reached"));
+        assert_eq!(
+            kept.failed.as_deref(),
+            Some("the other side could not be reached")
+        );
+    }
+
+    #[test]
+    fn a_reason_names_who_it_is_about() {
+        for (why, says) in [
+            ("it asked to wait", "the other side asked to wait"),
+            (
+                "its address was not found",
+                "the other side's address was not found",
+            ),
+            ("no answer in time", "no answer in time"),
+        ] {
+            assert_eq!(other_side(why), says);
+        }
     }
 }

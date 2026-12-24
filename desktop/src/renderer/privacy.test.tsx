@@ -260,13 +260,13 @@ describe("the Privacy page", () => {
     const api = asks();
     const base = { at: 1766800000, by: null, report: { text: "It hangs" } };
     api.keptReports = [
-      { ...base, code: "AX-2222", title: "It hangs", sent: "person", sentAt: null, failed: "it could not be reached" },
+      { ...base, code: "AX-2222", title: "It hangs", sent: "person", sentAt: null, failed: "the other side could not be reached" },
       { ...base, code: "AX-3333", title: "Slow, chat", sent: "automatic", sentAt: 1766800000, failed: null },
       { ...base, code: "AX-4444", title: "A draft", sent: "agent", by: "cos", sentAt: null, failed: null },
     ];
     const { user, d } = await page(api);
     await within(d).findByText(/AX-2222/);
-    expect(d.textContent).toContain("Not sent: it could not be reached");
+    expect(d.textContent).toContain("Not sent: the other side could not be reached");
     expect(d.textContent).toMatch(/Sent by an agent .* AX-3333/);
     expect(d.textContent).toContain("Draft by cos");
     await user.click(within(d).getByRole("button", { name: "Retry" }));
@@ -304,14 +304,14 @@ describe("a problem report", () => {
 
   it("that failed says so, is kept, and offers Retry", async () => {
     const api = asks({ notice: false, question: null });
-    api.sendFails = "it could not be reached";
+    api.sendFails = "the other side could not be reached";
     const { user } = mountApp(api);
     await settle();
     act(() => api.menuReport());
     const d = await dialog();
     await user.type(within(d).getByRole("textbox", { name: /What happened/ }), "It hangs");
     await user.click(within(d).getByRole("button", { name: "Send report" }));
-    expect((await within(d).findByRole("alert")).textContent).toMatch(/not sent: it could not be reached.*draft AX-7K2M/);
+    expect((await within(d).findByRole("alert")).textContent).toMatch(/not sent: the other side could not be reached.*draft AX-7K2M/);
     // It is a draft now, not the start of the next report.
     await user.type(within(d).getByRole("textbox", { name: /What happened/ }), "!");
     await user.keyboard("{Escape}");
@@ -322,7 +322,7 @@ describe("a problem report", () => {
 
   it("goes out with Retry", async () => {
     const api = asks({ notice: false, question: null });
-    api.sendFails = "it could not be reached";
+    api.sendFails = "the other side could not be reached";
     const { user } = mountApp(api);
     await settle();
     act(() => api.menuReport());

@@ -87,11 +87,11 @@ for (const scheme of ["light", "dark"] as const) {
         const base = { at, by: null, failed: null, sentAt: null, report: {} };
         api.privacyState = { ...api.privacyState, notice: false, question: null, usage: true, lastSent: at };
         api.keptReports = [
-          { ...base, code: "AX-7K2M", title: "The chat pane stays empty after a restart", sent: "person", failed: "it could not be reached" },
+          { ...base, code: "AX-7K2M", title: "The chat pane stays empty after a restart", sent: "person", failed: "the other side could not be reached" },
           { ...base, code: "AX-Q4TD", title: "Slow, chat", sent: "automatic", sentAt: at },
           { ...base, code: "AX-9HWB", title: "A task never leaves the queue", sent: "agent", by: "cos" },
         ];
-        api.reportParts.activity = Array.from({ length: 60 }, (_, i) => `2026-12-24 09:${String(i).padStart(2, "0")}:12 desktop pane count=${i + 1} ms=${i * 31} pane=${["chat", "task", "doc"][i % 3]} change=opened`);
+        api.reportParts.activity = Array.from({ length: 60 }, (_, i) => `2026-12-24 09:${String(i).padStart(2, "0")}:12 desktop pane count=${i + 1} ms=${i * 31} pane=${["chat", "task", "doc"][i % 3]} change=opened`).reverse();
       });
       await page.getByRole("button", { name: /^Profile: / }).click();
       await page.getByRole("menuitem", { name: "Settings" }).click();
@@ -139,7 +139,8 @@ for (const scheme of ["light", "dark"] as const) {
       await d.getByRole("textbox").fill("The chat pane stays empty after a restart. I waited a minute and opened it again.");
       for (const part of ["last hour of activity", "error messages", "screenshot of this window"]) await d.getByRole("button", { name: `View ${part}` }).click();
       await shot(page, "report-parts");
-      await page.evaluate(() => void ((window as unknown as Lab).lab.api.sendFails = "it could not be reached"));
+      for (const part of ["last hour of activity", "error messages", "screenshot of this window"]) await d.getByRole("button", { name: `Hide ${part}` }).click();
+      await page.evaluate(() => void ((window as unknown as Lab).lab.api.sendFails = "the other side could not be reached"));
       await d.getByRole("button", { name: "Send report" }).click();
       await d.getByRole("alert").waitFor();
       await d.getByRole("alert").scrollIntoViewIfNeeded();

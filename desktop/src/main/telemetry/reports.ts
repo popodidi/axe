@@ -120,6 +120,9 @@ export const viewOf = (k: Kept): ReportView => ({
 });
 export const fullOf = (k: Kept): ReportFull => ({ ...viewOf(k), report: k.report });
 
+/** A reason of the sender's, which says "it" for the destination, in a sentence that did not name one. */
+export const otherSide = (why: string) => why.replace(/^it /, "the other side ").replace(/^its /, "the other side's ");
+
 export class Reports {
   constructor(private readonly dir: string) {}
 
@@ -176,7 +179,7 @@ export class Reports {
     const { direct } = await import("./send/carrier");
     const a = await direct(destination, Buffer.from(JSON.stringify(k.report)), { path: PATH, type: CONTENT_TYPE, totalMs: 60_000 });
     const failed =
-      a.is === "stored" ? (a.id === k.report.id ? null : "the answer is about something else") : a.is === "refused" ? "the other side does not take it" : a.is === "not_yet" ? "it could not be reached" : a.why;
+      a.is === "stored" ? (a.id === k.report.id ? null : "the answer is about something else") : a.is === "refused" ? "the other side does not take it" : a.is === "not_yet" ? "the other side could not be reached" : otherSide(a.why);
     const { failed: _old, ...rest } = k;
     const next: Kept = failed === null ? { ...rest, sent_at: now } : { ...rest, failed };
     await this.keep(next);
