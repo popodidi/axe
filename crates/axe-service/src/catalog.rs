@@ -196,7 +196,10 @@ pub fn query_params_of(op: &Op) -> &'static [&'static str] {
         // GET operations with well-known query parameters.
         "meta.ops" => &["outlet"],
         "telemetry.max" => &["activity"],
-        "task.list" => &["state", "owner", "label", "goal", "routine", "all", "limit"],
+        "task.list" => &[
+            "state", "owner", "label", "repo", "node", "goal", "routine", "all", "limit", "fields",
+            "q", "since",
+        ],
         "task.log" => &["limit", "before", "after"],
         "rule.list" => &["owner", "label", "repo", "goal", "bot", "workload"],
         "rule.log" => &["limit", "before"],

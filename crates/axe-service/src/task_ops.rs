@@ -66,7 +66,7 @@ const fn action(
 
 pub static LIST: Op = read(
     "task.list",
-    "Open tasks (`?state=`, `?label=`, `?owner=`, `?repo=`, `?all=1` with done; `?fields=list|id`, `?q=`, `?since=` for the portal)",
+    "Open tasks (`?state=`, `?label=`, `?owner=`, `?repo=`, `?node=`, `?all=1` with done; `?q=` searches id, title and spec; `?fields=list` leaves the specs out, `?fields=id` returns ids; `?since=` for the portal)",
     "/api/tasks",
     Some(["task", "list"]),
     list,
@@ -411,13 +411,10 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
         repo: q("repo"),
         node: node.as_deref(),
     };
-    // `fields` picks the portal's shapes (task 3549); without it the full
-    // array the CLI and scripts read.
+    // `fields` picks the shapes without specs (task 3549); without it the
+    // full array scripts read. `q` works with each.
     let fields = q("fields");
     let search = q("q");
-    if search.is_some() && fields != Some("id") {
-        return Err(ServiceError::bad_request("q needs fields=id"));
-    }
     let since = match q("since") {
         None => None,
         Some(s) => {
@@ -426,7 +423,8 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
                 && labels.is_empty()
                 && filter.owner.is_none()
                 && filter.repo.is_none()
-                && filter.node.is_none();
+                && filter.node.is_none()
+                && search.is_none();
             if fields != Some("list") || !whole {
                 return Err(ServiceError::bad_request(
                     "since needs fields=list and all=1 with no other filter",
@@ -455,7 +453,7 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
     };
     // Written straight from the database: the whole list is never a value.
     let mut body = Vec::new();
-    db::write_task_list(&c.host.conn(true), &filter, shape, since, &mut body)?;
+    db::write_task_list(&c.host.conn(true), &filter, shape, since, search, &mut body)?;
     Ok(Reply::encoded(body))
 }
 

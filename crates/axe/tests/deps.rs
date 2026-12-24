@@ -748,7 +748,7 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     );
     for bad in [
         "/api/tasks?all=1&fields=rows",
-        "/api/tasks?all=1&q=x",
+        "/api/tasks?all=1&fields=list&q=x&since=1",
         "/api/tasks?all=1&since=1",
         "/api/tasks?fields=list&since=1",
         "/api/tasks?all=1&fields=list&since=-1",

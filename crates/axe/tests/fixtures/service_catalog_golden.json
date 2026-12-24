@@ -648,7 +648,7 @@
     {
       "id": "task.list",
       "kind": "read",
-      "summary": "Open tasks (`?state=`, `?label=`, `?owner=`, `?repo=`, `?all=1` with done; `?fields=list|id`, `?q=`, `?since=` for the portal)",
+      "summary": "Open tasks (`?state=`, `?label=`, `?owner=`, `?repo=`, `?node=`, `?all=1` with done; `?q=` searches id, title and spec; `?fields=list` leaves the specs out, `?fields=id` returns ids; `?since=` for the portal)",
       "http": {
         "method": "GET",
         "path": "/api/tasks"
@@ -667,10 +667,15 @@
         "state",
         "owner",
         "label",
+        "repo",
+        "node",
         "goal",
         "routine",
         "all",
-        "limit"
+        "limit",
+        "fields",
+        "q",
+        "since"
       ],
       "mcp_name": "task_list",
       "annotations": {
@@ -687,6 +692,10 @@
             "description": "Query parameter `all`",
             "type": "string"
           },
+          "fields": {
+            "description": "Query parameter `fields`",
+            "type": "string"
+          },
           "goal": {
             "description": "Query parameter `goal`",
             "type": "string"
@@ -699,12 +708,28 @@
             "description": "Query parameter `limit`",
             "type": "string"
           },
+          "node": {
+            "description": "Query parameter `node`",
+            "type": "string"
+          },
           "owner": {
             "description": "Query parameter `owner`",
             "type": "string"
           },
+          "q": {
+            "description": "Query parameter `q`",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Query parameter `repo`",
+            "type": "string"
+          },
           "routine": {
             "description": "Query parameter `routine`",
+            "type": "string"
+          },
+          "since": {
+            "description": "Query parameter `since`",
             "type": "string"
           },
           "state": {

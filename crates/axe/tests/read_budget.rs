@@ -162,7 +162,7 @@ fn repeated_reads_stay_within_their_step_budgets() {
             ..Default::default()
         };
         let mut out = Vec::new();
-        db::write_task_list(c, &filter, db::ListShape::Summary, since, &mut out).unwrap();
+        db::write_task_list(c, &filter, db::ListShape::Summary, since, None, &mut out).unwrap();
     };
     let reads: Vec<Read> = vec![
         (
