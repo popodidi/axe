@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
@@ -258,6 +259,27 @@ impl<T> Default for Shared<T> {
 /// `cache_size`). The server sizes its own with [`open_cached`].
 const PAGE_CACHE_KIB: i64 = -64 * 1024;
 
+/// How long a statement waits for another connection's lock.
+const BUSY_WAIT: Duration = Duration::from_secs(5);
+
+/// How long a migration waits for the write lock. Litestream keeps it for a
+/// whole snapshot of the database, which can take longer than [`BUSY_WAIT`].
+const MIGRATION_LOCK_WAIT: Duration = Duration::from_secs(30);
+
+/// The migration's transaction, with the write lock taken before its first
+/// read. A transaction that has read cannot wait for the lock: its first
+/// write fails at once, with SQLITE_BUSY while another connection holds the
+/// lock and SQLITE_BUSY_SNAPSHOT once that one has committed.
+fn begin_migration(conn: &Connection, wait: Duration) -> Result<Transaction<'_>> {
+    conn.busy_timeout(wait)?;
+    let tx =
+        Transaction::new_unchecked(conn, TransactionBehavior::Immediate).with_context(|| {
+            format!("schema migration not started: no write lock on the database within {wait:?}")
+        })?;
+    conn.busy_timeout(BUSY_WAIT)?;
+    Ok(tx)
+}
+
 /// Opens the database: creates a fresh one at [`SCHEMA_VERSION`], or migrates
 /// one from [`SCHEMA_FLOOR`] on in one transaction ([`migrate_chain`]). An
 /// older one is refused before anything is written: v0.16 upgrades it first.
@@ -274,7 +296,7 @@ pub fn open_cached(path: &Path, cache_kib: i64) -> Result<Connection> {
         std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     }
     let conn = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.busy_timeout(BUSY_WAIT)?;
     // Before the first write (the WAL switch), so a refused database stays
     // as it was.
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -303,7 +325,7 @@ pub fn open_cached(path: &Path, cache_kib: i64) -> Result<Connection> {
         return Ok(conn);
     }
     if empty {
-        let tx = conn.unchecked_transaction()?;
+        let tx = begin_migration(&conn, MIGRATION_LOCK_WAIT)?;
         tx.execute_batch(SCHEMA)?;
         migrate_chain(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -313,7 +335,7 @@ pub fn open_cached(path: &Path, cache_kib: i64) -> Result<Connection> {
     // SQLite drops columns by rebuilding tables. Disable FK enforcement outside the
     // transaction; retain child tables and validate before commit.
     conn.pragma_update(None, "foreign_keys", "OFF")?;
-    let tx = conn.unchecked_transaction()?;
+    let tx = begin_migration(&conn, MIGRATION_LOCK_WAIT)?;
     let violations = |tx: &Transaction| -> Result<i64> {
         Ok(
             tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
@@ -427,7 +449,7 @@ fn open_reader(path: &Path, cache_kib: i64) -> Result<Connection> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .with_context(|| format!("open {} read-only", path.display()))?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.busy_timeout(BUSY_WAIT)?;
     conn.pragma_update(None, "query_only", "ON")?;
     conn.pragma_update(None, "cache_size", cache_kib)?;
     Ok(conn)
@@ -471,7 +493,7 @@ pub fn backup_file(db: &Path, to: &Path) -> Result<()> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .with_context(|| format!("open {} for backup", db.display()))?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.busy_timeout(BUSY_WAIT)?;
     backup(&conn, to)
 }
 
@@ -3103,6 +3125,24 @@ mod tests {
         }
         drop((writer, readers));
         assert!(!is_read_only_error(&anyhow::anyhow!("other")));
+    }
+
+    /// The wait for the write lock ends with an error that names it.
+    #[test]
+    fn a_migration_gives_up_on_a_lock_that_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let (other, conn) = (open(&path).unwrap(), open(&path).unwrap());
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let err = begin_migration(&conn, Duration::from_millis(100)).unwrap_err();
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("no write lock on the database within 100ms"),
+            "{text}"
+        );
+        assert!(text.contains("database is locked"), "{text}");
+        other.execute_batch("ROLLBACK").unwrap();
+        begin_migration(&conn, Duration::from_millis(100)).unwrap();
     }
 
     /// `[server] db_cache_mib` reaches SQLite: the writer gets it, each
