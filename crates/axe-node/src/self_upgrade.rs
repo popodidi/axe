@@ -1104,6 +1104,8 @@ mod tests {
         restore(&exe).unwrap();
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old");
         assert!(!previous(&exe).exists());
+        assert!(restore(&exe).is_err(), "nothing left to restore");
+        assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old");
     }
 
     #[test]

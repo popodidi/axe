@@ -68,6 +68,7 @@ pub mod setup;
 pub mod subscription;
 pub mod task_policy;
 pub mod task_refs;
+pub mod test_timer;
 pub mod topic;
 pub mod trace;
 pub mod transcribe;

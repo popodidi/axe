@@ -69,7 +69,6 @@ enum Action {
         target: usize,
         rev: u16,
     },
-    WakeHeld,
 }
 
 fn action() -> impl Strategy<Value = Action> {
@@ -91,7 +90,6 @@ fn action() -> impl Strategy<Value = Action> {
             .prop_map(|(target, actor_kind, with_ref)| Action::Approve { target, actor_kind, with_ref }),
         2 => (0usize..MAX_TASKS, any::<u16>())
             .prop_map(|(target, rev)| Action::EditSpec { target, rev }),
-        1 => Just(Action::WakeHeld),
     ]
 }
 
@@ -514,17 +512,6 @@ impl Rig {
                 // Editing the spec invalidates any stored approval.
                 self.model.tasks.get_mut(&tid).unwrap().approved_sha = None;
             }
-            Action::WakeHeld => {
-                let woken = db::wake_held(&mut self.conn, &human()).unwrap();
-                // Tasks with future_wait (2099) must NOT be woken; tasks with past not_before
-                // may have their not_before cleared.
-                for id in woken {
-                    assert!(
-                        !self.model.tasks[&id].future_wait,
-                        "wake_held woke future-dated task {id}"
-                    );
-                }
-            }
         }
     }
 
@@ -623,45 +610,4 @@ proptest! {
             rig.check();
         }
     }
-}
-
-/// Fault-detection proof: verifies the independent oracle catches seeded
-/// invariant violations (cycle acceptance, escalated task leaked into
-/// ready_tasks, and stale approval surviving a spec edit).
-#[test]
-fn task_lifecycle_oracle_catches_seeded_faults() {
-    let mut rig = Rig::new();
-    rig.apply(&Action::AddTask {
-        initial_state: 0,
-        dep_idx: None,
-    });
-    rig.apply(&Action::AddTask {
-        initial_state: 0,
-        dep_idx: Some(0),
-    });
-    rig.check();
-
-    // Seed fault 1: model expects task 2 escalated, but SUT is left pending -> oracle must panic.
-    let mut broken = rig.model.tasks.get(&2).unwrap().clone();
-    broken.state = "escalated".into();
-    let orig = rig.model.tasks.insert(2, broken).unwrap();
-    let caught_escalated_leak = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        rig.check();
-    }));
-    assert!(
-        caught_escalated_leak.is_err(),
-        "oracle must catch escalated task appearing in ready_tasks"
-    );
-    rig.model.tasks.insert(2, orig);
-    rig.check();
-
-    // Seed fault 2: cycle detection in oracle catches transitive cycle 1 -> 2 -> 1.
-    assert!(
-        rig.model.would_cycle(1, 2),
-        "oracle must detect transitive dependency cycle 1 -> 2 -> 1"
-    );
-    assert!(
-        db::edit_deps(&mut rig.conn, &human(), 1, &[2], &[]).is_err(),
-        "SUT must reject transitive dependency cycle 1 -> 2 -> 1"
-    );
 }

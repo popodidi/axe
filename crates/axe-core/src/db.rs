@@ -13,7 +13,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-const SCHEMA_VERSION: i64 = 65;
+pub const SCHEMA_VERSION: i64 = 65;
 /// The oldest schema this build opens ([`open`]).
 const SCHEMA_FLOOR: i64 = 50;
 

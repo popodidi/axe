@@ -764,6 +764,7 @@ fn shipped_bundle(name: &str) -> PathBuf {
 fn the_protocol_and_the_shipped_bundle_build_the_golden_system_prompt() {
     // Golden: tests/fixtures/bot_system_golden.md is the system prompt of this
     // bot with the shipped preferences bundle attached (default features).
+    // Refresh with `AXE_BLESS=1 scripts/cargo_shared.sh test --locked --test bots golden`.
     let dir = tempfile::tempdir().unwrap();
     let store = axe::doc::Store::open(&Default::default(), &dir.path().join("axe.db")).unwrap();
     for name in ["responsive"] {
@@ -795,8 +796,12 @@ fn the_protocol_and_the_shipped_bundle_build_the_golden_system_prompt() {
         &bot::Facts::all_on(),
         &axe::context::bot_prompt_parts(&res),
     ) + &axe::context::prompt_section(&res);
-    let golden = include_str!("fixtures/bot_system_golden.md");
-    assert_eq!(system, golden);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bot_system_golden.md");
+    if std::env::var("AXE_BLESS").as_deref() == Ok("1") {
+        std::fs::write(&path, &system).unwrap();
+    }
+    let golden = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(system, golden, "refresh with AXE_BLESS=1 if intentional");
     assert!(
         golden.contains("Owner preferences and standing rules live in your conduct, not in notes.")
             && golden.contains("notes hold only what axe")

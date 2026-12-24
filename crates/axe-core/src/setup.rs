@@ -494,6 +494,7 @@ mod tests {
         i.bots = vec!["cos".into()];
         let s = readiness(&i, vec![]);
         assert_eq!(state(&s, "bot"), DONE);
+        // A bot alone is no channel: Telegram stays the owner's channel.
         assert_eq!(state(&s, "channel"), TODO);
         i.channels = vec![ch("pairing", None)];
         let s = readiness(&i, vec![]);
@@ -529,21 +530,6 @@ mod tests {
         i.runtimes
             .push(json!({"name":"codex-2","state":"ok","healthy":true}));
         assert_eq!(state(&readiness(&i, vec![]), "runtime"), DONE);
-    }
-
-    /// A bot alone is no channel: Telegram stays the
-    /// owner's channel (store doc harvis/docs/decisions/axe-chat-model.md
-    /// §4.1, W3).
-    #[test]
-    fn a_bot_without_telegram_leaves_the_channel_step_to_do() {
-        let mut i = Inputs {
-            node: online(),
-            runtimes: vec![json!({"name":"claude-1","state":"ok","healthy":true})],
-            ..Inputs::default()
-        };
-        assert_eq!(state(&readiness(&i, vec![]), "channel"), BLOCKED);
-        i.bots = vec!["cos".into()];
-        assert_eq!(state(&readiness(&i, vec![]), "channel"), TODO);
     }
 
     #[test]

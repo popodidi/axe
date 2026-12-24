@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 
 /// Unique enough to grep for anywhere.
 const DUMMY: &str = "dummy-secret-8c1f0e5a7b";
+/// Lets the server and node take a form that expires at once.
+const MIN_TTL: (&str, &str) = (axe_core::test_timer::FORM_MIN_TTL_ENV, "1");
 
 fn setup() -> (tempfile::TempDir, Server) {
     setup_with("")
@@ -46,7 +48,7 @@ cmd = ["sh", "-c", "printf '%s|%s' \"$AXE_SECRETS_DIR\" \"$DEPLOY_TOKEN\" > {out
         ),
     )
     .unwrap();
-    let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[]);
+    let srv = Server::start_with(dir.path(), &config, Some(TOKEN), &[], &[MIN_TTL]);
     (dir, srv)
 }
 
@@ -461,7 +463,7 @@ fn a_chat_form_is_one_card_that_follows_its_form() {
         "blocked",
     ]);
     let task = task.trim().trim_start_matches("added ").to_string();
-    let _disp = srv.dispatcher(&[], &[]);
+    let _disp = srv.dispatcher(&[], &[MIN_TTL]);
     let fields = [
         "--purpose",
         "Deploy token",
@@ -483,7 +485,7 @@ fn a_chat_form_is_one_card_that_follows_its_form() {
     assert!(err.contains("name the chat (--chat ID)"), "{err}");
 
     let chat = srv.form_chat();
-    let mut a = vec!["--task", &task, "--ttl", "1m"];
+    let mut a = vec!["--task", &task];
     a.extend_from_slice(&fields);
     let v = ask(&srv, &a);
     let form = v["form"].as_str().unwrap().to_string();
@@ -526,11 +528,11 @@ fn a_chat_form_is_one_card_that_follows_its_form() {
     assert!(!m.to_string().contains(DUMMY));
 
     // Expired: a form nobody answers.
-    let mut a = vec!["--task", &task, "--ttl", "1m"];
+    let mut a = vec!["--task", &task, "--ttl", "2s"];
     a.extend_from_slice(&fields);
     let late = ask(&srv, &a);
     assert_eq!(chat_messages(&srv, &chat).len(), 2);
-    wait_until("the expired card", 90, || {
+    wait_until("the expired card", 30, || {
         state(&late["chat"]["message"]) == "expired"
     });
 

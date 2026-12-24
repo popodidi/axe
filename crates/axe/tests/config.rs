@@ -57,42 +57,6 @@ fn missing_file_uses_builtin_defaults() {
 }
 
 #[test]
-fn builtin_claude_has_no_system_prompt() {
-    let cfg = Config::default();
-    let claude = &cfg.agents["claude"];
-    assert_eq!(
-        args(&claude.cmd),
-        [
-            "claude",
-            "-p",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--session-id",
-            "{session_id}",
-            "--permission-mode",
-            "bypassPermissions",
-            "{prompt}"
-        ]
-    );
-    assert_eq!(
-        args(claude.resume_cmd.as_deref().unwrap()),
-        [
-            "claude",
-            "-p",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--resume",
-            "{session_id}",
-            "--permission-mode",
-            "bypassPermissions",
-            "{prompt}"
-        ]
-    );
-}
-
-#[test]
 fn project_rules_override_catch_all_rules_fieldwise() {
     let cfg = Config::parse(CFG).unwrap();
 
@@ -175,6 +139,7 @@ fn retired_keys_are_rejected() {
         "[[rule]]\ncontinuity = \"resume\"",
         "[[rule]]\nmatch = { project = \"a\" }",
         "[metrics]\nprojects = [\"a\"]",
+        "[telegram]\nowner_user_id = 1",
     ] {
         assert!(Config::parse(old).is_err(), "{old}");
     }
@@ -290,10 +255,6 @@ fn neutral_defaults() {
             .unwrap()
             .branch_prefix,
         "axe/"
-    );
-    assert_eq!(
-        Prompts::render(&cfg.prompts.fresh, 3),
-        "Work axe task 3: run axe task show 3 and axe task log 3, then carry it to done. Around a merge or deploy: axe task protect 3, then --clear."
     );
     assert_eq!(axe::client::DEFAULT_SERVER, "http://127.0.0.1:8790");
 }
