@@ -128,6 +128,184 @@ fn new_chat(c: &mut Connection, who: &str, with: &[&str], wake: Option<&str>) ->
     .unwrap()
 }
 
+/// What the `stop` hook of bot `a`'s run says.
+fn stop_hook(c: &mut Connection, run: i64, now: i64) -> Option<String> {
+    let by = Actor::new("bot:a");
+    let inbox = bot::inbox(c, &by, "a", Some(run), true, Some("stop"), None, now).unwrap();
+    bot::hook_text("stop", &inbox)
+}
+
+fn end(c: &Connection, run: i64, now: i64) {
+    bot::finish(c, run, Some(0), "exit", Some("sess"), None, now).unwrap();
+}
+
+/// A run that took an owner's chat message and ends with nothing sent there
+/// is stopped once; a message, a thread reply, an edit or a reaction since
+/// lets it end, and so does a run no owner message woke.
+#[test]
+fn a_chat_run_ending_without_a_reply_is_told_once() {
+    let (_dir, mut c) = rig();
+    let ch = new_chat(&mut c, "owner", &["a"], None).id;
+    let key = format!("axe_chat:{ch}");
+    let old = post(&mut c, "bot:a", ch, "hello", T0 * 1000);
+    let edit = |c: &mut Connection, who: &str, id: i64, e: MessageEdit, now: i64| {
+        chat::change(c, &chat::NoopSink, who, ch, id, &e, now).unwrap();
+    };
+    let react = |emoji: &str| MessageEdit {
+        react: Some(emoji.into()),
+        ..MessageEdit::default()
+    };
+    let mut t = T0 + 100;
+    // Each round: the owner writes, a run takes it, `act` runs, it stops.
+    let mut round = |c: &mut Connection, act: &mut dyn FnMut(&mut Connection, i64, i64)| {
+        t += 100;
+        let msg = post(c, "owner", ch, "why?", t * 1000);
+        let run = claim(c, "a", &key, (t + 20) * 1000).unwrap().run;
+        act(c, msg, t + 30);
+        let said = stop_hook(c, run, t + 40);
+        assert_eq!(stop_hook(c, run, t + 41), None, "at most once per run");
+        end(c, run, t + 42);
+        (msg, said)
+    };
+
+    let (msg, said) = round(&mut c, &mut |_, _, _| {});
+    let said = said.unwrap();
+    assert!(
+        said.contains(&format!("message #{msg},"))
+            && said.contains("not delivered")
+            && said.contains("`axe chat send 'text'`")
+            && said.contains("silence is fine"),
+        "{said}"
+    );
+    // It ended again without a reply: nothing is added to the chat, and the
+    // message stays read.
+    let (sent, read): (i64, i64) = c
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM chat_messages WHERE chat_id=?1 AND id>?2),
+                    (SELECT read_seq FROM chat_members WHERE chat_id=?1 AND principal='bot:a')",
+            [ch, msg],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((sent, read), (0, msg));
+    // The owner's own reaction is no reply.
+    let (_, said) = round(&mut c, &mut |c, m, now| {
+        edit(c, "owner", m, react("+"), now)
+    });
+    assert!(said.is_some());
+    // A reaction taken back is none either.
+    let (_, said) = round(&mut c, &mut |c, m, now| {
+        edit(c, "bot:a", m, react("+"), now);
+        edit(c, "bot:a", m, react(""), now);
+    });
+    assert!(said.is_some());
+
+    let (_, said) = round(&mut c, &mut |c, _, now| {
+        post(c, "bot:a", ch, "because", now * 1000);
+    });
+    assert_eq!(said, None, "a message");
+    let (_, said) = round(&mut c, &mut |c, m, now| {
+        edit(c, "bot:a", m, react("+"), now)
+    });
+    assert_eq!(said, None, "a reaction");
+    let (_, said) = round(&mut c, &mut |c, _, now| {
+        let e = MessageEdit {
+            text: Some("because".into()),
+            ..MessageEdit::default()
+        };
+        edit(c, "bot:a", old, e, now);
+    });
+    assert_eq!(said, None, "an edit of an older message");
+    let (_, said) = round(&mut c, &mut |c, m, now| {
+        let th = chat::thread(c, &chat::NoopSink, "bot:a", ch, m, now).unwrap();
+        post(c, "bot:a", th.0.id, "because", now * 1000);
+    });
+    assert_eq!(said, None, "a reply in a thread off the message");
+
+    // A press needs no reply.
+    let card = chat::post(
+        &mut c,
+        &chat::NoopSink,
+        "bot:a",
+        ch,
+        &Post {
+            text: "Ship?".into(),
+            buttons: vec![("Yes".into(), "yes".into())],
+            client: "headless_cli".into(),
+            ..Post::default()
+        },
+        (T0 + 5000) * 1000,
+    )
+    .unwrap()
+    .id;
+    chat::press(
+        &mut c,
+        &chat::NoopSink,
+        "owner",
+        ch,
+        card,
+        "yes",
+        "headless_cli",
+        "",
+        None,
+        (T0 + 5010) * 1000,
+        chat::Chain::Latest,
+    )
+    .unwrap();
+    let run = claim(&mut c, "a", &key, (T0 + 5020) * 1000).unwrap().run;
+    assert_eq!(stop_hook(&mut c, run, T0 + 5030), None, "a press");
+    end(&c, run, T0 + 5040);
+
+    // A wake with no message, though an old question has no reply.
+    post(&mut c, "owner", ch, "and?", (T0 + 5050) * 1000);
+    let run = claim(&mut c, "a", &key, (T0 + 5070) * 1000).unwrap().run;
+    end(&c, run, T0 + 5080);
+    bot::add_wake_in(
+        &mut c,
+        &Actor::new("bot:a"),
+        "a",
+        T0 + 5090,
+        "check CI",
+        None,
+        None,
+        Some(&key),
+        T0 + 5090,
+    )
+    .unwrap();
+    let run = claim(&mut c, "a", &key, (T0 + 5100) * 1000).unwrap().run;
+    assert_eq!(stop_hook(&mut c, run, T0 + 5110), None, "a scheduled wake");
+    end(&c, run, T0 + 5120);
+
+    // Another bot's message.
+    link(&c, "a", "b");
+    let pair = new_chat(&mut c, "bot:b", &["a"], None).id;
+    post(&mut c, "bot:b", pair, "status?", (T0 + 5200) * 1000);
+    let key = format!("axe_chat:{pair}");
+    let run = claim(&mut c, "a", &key, (T0 + 5220) * 1000).unwrap().run;
+    assert_eq!(stop_hook(&mut c, run, T0 + 5230), None, "a bot's message");
+}
+
+/// A large session is kept while the owner's latest chat message has no
+/// reply, as on Telegram.
+#[test]
+fn a_chat_session_is_kept_while_a_message_is_unanswered() {
+    let (_dir, mut c) = rig();
+    let ch = new_chat(&mut c, "owner", &["a"], None).id;
+    let key = format!("axe_chat:{ch}");
+    let mut kinds = Vec::new();
+    for (t, reply) in [(T0 + 10, false), (T0 + 100, true)] {
+        post(&mut c, "owner", ch, "why?", t * 1000);
+        let run = claim(&mut c, "a", &key, (t + 20) * 1000).unwrap().run;
+        if reply {
+            post(&mut c, "bot:a", ch, "because", (t + 30) * 1000);
+        }
+        end(&c, run, t + 40);
+        let body = bot::shrink_after(&c, run, Some(250_000)).unwrap().unwrap();
+        kinds.push(body["kind"].as_str().unwrap().to_string());
+    }
+    assert_eq!(kinds, ["shrink_deferred", "shrink"]);
+}
+
 /// A direct chat wakes its bot on every message, in the bot's own
 /// `axe_chat:<id>` context, debounced like a Telegram burst; a group chat
 /// wakes a bot only on `@name` or a reply to it; nobody is woken by its own
@@ -681,6 +859,7 @@ fn the_protocol_is_synthesized_per_context() {
     let s = system(&facts(false).in_context(Some("axe_chat:7"), None));
     assert!(s.contains(CHAT) && !s.contains(TO_TG) && !s.contains(TG));
     assert!(!s.contains("axe tg"), "{s}");
+    assert!(s.contains("only what you send reaches the chat, never your final text"));
     // A Telegram context: Telegram's block, a pointer to axe_chat.
     let s = system(&facts(true).in_context(Some("telegram:42"), None));
     assert!(

@@ -646,6 +646,12 @@ pub trait Axe: Send + Sync + 'static {
         self.changed_message(msg);
         Ok(())
     }
+    /// Records the bot's reaction to message `msg` (`channel::record_react`).
+    fn record_react(&self, msg: i64) -> Result<()> {
+        channel::record_react(&self.db(), msg)?;
+        self.changed_message(msg);
+        Ok(())
+    }
     fn record_pin(&self, msg: i64, pin: bool) -> Result<()> {
         channel::record_pin(&self.db(), msg, pin)?;
         self.changed_message(msg);

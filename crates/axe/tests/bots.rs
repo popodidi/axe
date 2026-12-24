@@ -34,13 +34,17 @@ case "$BOTTEST_MODE" in
   linger)
     echo '{"type":"result","is_error":false,"result":"done"}'
     sleep 300 & wait ;;
+  mute)
+    echo '{"stop_hook_active":false}' | "$AXE_BIN" bot inbox --take --hook stop > "$out/stop1-$run"
+    echo '{"stop_hook_active":true}' | "$AXE_BIN" bot inbox --take --hook stop > "$out/stop2-$run" ;;
   hooks)
     hold hold
     "$AXE_BIN" bot inbox --take --hook post-tool > "$out/post-$run" < /dev/null
     echo '{"hook_event_name":"PreToolUse"}' | "$AXE_BIN" bot inbox --take --hook pre-tool > "$out/pre-$run"
     hold hold2
     echo '{"stop_hook_active":false}' | "$AXE_BIN" bot inbox --take --hook stop > "$out/stop1-$run"
-    echo '{"stop_hook_active":true}' | "$AXE_BIN" bot inbox --take --hook stop > "$out/stop2-$run" ;;
+    echo '{"stop_hook_active":true}' | "$AXE_BIN" bot inbox --take --hook stop > "$out/stop2-$run"
+    echo '{"stop_hook_active":true}' | "$AXE_BIN" bot inbox --take --hook stop > "$out/stop3-$run" ;;
 esac
 "#;
 
@@ -922,8 +926,8 @@ fn mid_run_wakes_are_taken_by_hooks_and_not_redelivered() {
         "{ctx}"
     );
 
-    // A wake in its context before stopping: the Stop hook blocks once, then
-    // lets the run exit.
+    // A wake in its context before stopping: the Stop hook blocks for it, then
+    // once for the messages without a reply, then lets the run exit.
     rig.srv.ok(&[
         "bot", "wake", "b", "--now", "--note", "check CI", "--tg", "42",
     ]);
@@ -933,7 +937,11 @@ fn mid_run_wakes_are_taken_by_hooks_and_not_redelivered() {
     assert_eq!(stop1["decision"], "block");
     assert!(stop1["reason"].as_str().unwrap().contains("check CI"));
     assert_eq!(rig.file("pre-2"), "", "delivered once: the next tool runs");
-    assert_eq!(rig.file("stop2-2"), "", "no new wakes: exit allowed");
+    let stop2: Value = serde_json::from_str(&rig.file("stop2-2")).unwrap();
+    assert_eq!(stop2["decision"], "block");
+    let reason = stop2["reason"].as_str().unwrap();
+    assert!(reason.contains(&format!("message #{msg},")), "{reason}");
+    assert_eq!(rig.file("stop3-2"), "", "told once: exit allowed");
     let log = rig.srv.ok(&["bot", "log", "b", "--full"]);
     assert!(log.contains("\"stop_hook_active\":false"), "{log}");
 
@@ -1623,6 +1631,116 @@ fn bot_events(conn: &rusqlite::Connection, kind: &str) -> Vec<Value> {
         .collect()
 }
 
+/// What the `stop` hook of `run` says at `now`.
+fn stop_hook(conn: &mut rusqlite::Connection, run: i64, now: i64) -> Option<String> {
+    let human = Actor::new("human");
+    let inbox = bot::inbox(conn, &human, "b", Some(run), true, Some("stop"), None, now).unwrap();
+    bot::hook_text("stop", &inbox)
+}
+
+/// A run that took an owner's Telegram message and ends with nothing sent to
+/// that chat is stopped once; a reply, an edit or a reaction, a press, an
+/// owner's reaction and a wake without a message let it end.
+#[test]
+fn a_telegram_run_ending_without_a_reply_is_told_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("t.db")).unwrap();
+    bot::create(&mut conn, &Actor::new("human"), &new_bot("b"), T0).unwrap();
+    // A wake that is no message (here the creation wake) needs no reply.
+    let c = claim_chat(&mut conn, "b", T0).unwrap();
+    assert_eq!(stop_hook(&mut conn, c.run, T0 + 1), None);
+    finish(&conn, c.run, 0, T0 + 2);
+
+    let out = |conn: &mut rusqlite::Connection, id: i64, flags: Value, now: i64| {
+        let mut m = message(id, "text", "x");
+        m.direction = "out".into();
+        m.flags = flags;
+        record_msg(conn, "b", &m, now).unwrap().0
+    };
+    let old = out(&mut conn, 1, json!({}), T0 + 5);
+
+    // Only final text: blocked once, then allowed. The server's own message
+    // is no reply.
+    let (msg, _) = record_msg(&mut conn, "b", &message(2, "text", "why?"), T0 + 10).unwrap();
+    let c = claim(&mut conn, "b", T0 + 20).unwrap();
+    out(&mut conn, 3, json!({"system":true}), T0 + 21);
+    let text = stop_hook(&mut conn, c.run, T0 + 22).unwrap();
+    assert!(
+        text.contains(&format!("message #{msg},"))
+            && text.contains("not delivered")
+            && text.contains("`axe tg send 'text'`")
+            && text.contains("silence is fine"),
+        "{text}"
+    );
+    assert_eq!(stop_hook(&mut conn, c.run, T0 + 23), None);
+    let ev = bot_events(&conn, "stop_hook");
+    assert_eq!(ev.len(), 1);
+    assert_eq!(ev[0]["unanswered_message"], msg);
+    finish(&conn, c.run, 0, T0 + 24);
+
+    // A reply lets it end; a later message the run takes needs its own.
+    record_msg(&mut conn, "b", &message(4, "text", "and?"), T0 + 30).unwrap();
+    let c = claim(&mut conn, "b", T0 + 40).unwrap();
+    out(&mut conn, 5, json!({}), T0 + 41);
+    assert_eq!(stop_hook(&mut conn, c.run, T0 + 42), None);
+    record_msg(&mut conn, "b", &message(6, "text", "more"), T0 + 43).unwrap();
+    assert!(stop_hook(&mut conn, c.run, T0 + 44)
+        .unwrap()
+        .contains("more"));
+    assert!(stop_hook(&mut conn, c.run, T0 + 45)
+        .unwrap()
+        .contains("not delivered"));
+    assert_eq!(stop_hook(&mut conn, c.run, T0 + 46), None);
+    finish(&conn, c.run, 0, T0 + 47);
+
+    // A press and an owner's reaction need no reply.
+    record_msg(&mut conn, "b", &message(7, "button", "yes"), T0 + 50).unwrap();
+    record_msg(&mut conn, "b", &message(8, "reaction", "+1"), T0 + 51).unwrap();
+    let c = claim(&mut conn, "b", T0 + 60).unwrap();
+    assert_eq!(stop_hook(&mut conn, c.run, T0 + 61), None);
+    finish(&conn, c.run, 0, T0 + 62);
+
+    // An edit of an older message, or a reaction, is a reply (both are
+    // stamped with the real time, which is before T0).
+    let past = remote::epoch() - 60;
+    for (n, react) in [(9, false), (10, true)] {
+        let (id, _) = record_msg(&mut conn, "b", &message(n, "text", "ok?"), past).unwrap();
+        conn.execute(
+            "UPDATE bot_messages SET flags=json_remove(flags,'$.edited_at','$.reacted_at')",
+            [],
+        )
+        .unwrap();
+        let c = claim(&mut conn, "b", T0 + 70 + n).unwrap();
+        if react {
+            axe::channel::record_react(&conn, id).unwrap();
+        } else {
+            axe::channel::record_edit(&conn, old, Some("new"), None, false).unwrap();
+        }
+        assert_eq!(stop_hook(&mut conn, c.run, T0 + 71 + n), None, "{react}");
+        finish(&conn, c.run, 0, T0 + 72 + n);
+    }
+}
+
+/// The same over the real server, node and CLI.
+#[test]
+fn a_mute_run_gets_the_stop_reason_from_the_cli() {
+    let rig = Rig::new(1);
+    rig.create(json!({}));
+    assert!(rig.dispatcher(true, "none").wait().status.success());
+    record_msg(
+        &mut rig.db(),
+        "b",
+        &message(4, "text", "look at the CI"),
+        remote::epoch() - 5,
+    )
+    .unwrap();
+    assert!(rig.dispatcher(true, "mute").wait().status.success());
+    let stop: Value = serde_json::from_str(&rig.file("stop1-2")).unwrap();
+    assert_eq!(stop["decision"], "block");
+    assert!(stop["reason"].as_str().unwrap().contains("not delivered"));
+    assert_eq!(rig.file("stop2-2"), "");
+}
+
 #[test]
 fn large_sessions_are_retired_after_a_clean_run_unless_a_message_is_unanswered() {
     let dir = tempfile::tempdir().unwrap();
@@ -2033,7 +2151,10 @@ fn long_run_nudge_appears_after_nudge_after() {
     );
     let again = take(&mut conn, T0 + 1300).unwrap();
     assert!(again.contains("this run has taken 21 min"), "{again}");
-    // Nothing is redelivered by the Stop hook.
+    // Nothing is redelivered by the Stop hook (the messages are answered).
+    let mut reply = message(4, "text", "all green");
+    reply.direction = "out".into();
+    record_msg(&mut conn, "b", &reply, T0 + 1300).unwrap();
     let inbox = bot::inbox(
         &mut conn,
         &human,
@@ -2169,6 +2290,8 @@ fn pre_tool_hook_denies_the_batch_with_an_owner_message_once() {
     // Not sticky: the model's next call runs, and nothing is delivered twice.
     assert_eq!(take(&mut conn, "pre-tool", T0 + 13).1, None);
     assert_eq!(take(&mut conn, "post-tool", T0 + 13).1, None);
+    let (inbox, _) = take(&mut conn, "stop", T0 + 13);
+    assert!(inbox.wakes.is_empty() && inbox.no_reply.is_some());
     assert_eq!(take(&mut conn, "stop", T0 + 13).1, None);
     let delivered: Vec<(String, Option<String>)> = conn
         .prepare("SELECT kind, delivered_via FROM bot_wakes WHERE delivered_via='hook' ORDER BY id")
