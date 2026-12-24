@@ -671,3 +671,50 @@ fn every_operation_has_an_id_in_the_activity_log() {
     let unique: std::collections::BTreeSet<_> = OPS.items.iter().collect();
     assert_eq!(unique.len(), OPS.items.len(), "an id is listed twice");
 }
+
+/// What the server may compress is reads only, and none that carries or may
+/// quote a credential: the length of a compressed reply tells about its
+/// content. An entry this refuses needs a different answer, not a new
+/// exception.
+#[test]
+fn compressed_replies_are_reads_without_secrets() {
+    let secret_nouns = [
+        "token",
+        "iam",
+        "form",
+        "web",
+        "chat",
+        "runtimes",
+        "service",
+        "tunnel",
+        "rc",
+        "owner",
+        "notification",
+        "admission",
+        "setup",
+    ];
+    let secret_ops = [
+        "blob.resolve",
+        "bot.access",
+        "bot.activity",
+        "bot.channel_events",
+        "bot.run_log",
+        "bot.tg_history",
+        "bot.wakes",
+        "meta.config",
+        "node.logs",
+        "run.log",
+    ];
+    let mut seen = BTreeSet::new();
+    for id in axe_service::catalog::COMPRESSED {
+        let op = axe_service::op(id).unwrap_or_else(|| panic!("{id}: no such operation"));
+        assert_eq!(op.kind, OpKind::Read, "{id}");
+        assert!(seen.insert(*id), "{id}: listed twice");
+        let noun = id.split('.').next().unwrap();
+        assert!(!secret_nouns.contains(&noun), "{id}");
+        assert!(!secret_ops.contains(id), "{id}");
+    }
+    for id in secret_ops {
+        assert!(axe_service::op(id).is_some(), "{id}: no such operation");
+    }
+}

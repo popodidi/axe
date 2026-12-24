@@ -983,6 +983,22 @@ most of the bytes, so the portal, the `axe task list` table and `axe task list
 `since` needs `all=1` and no other filter or `q`. The
 portal opens a task's detail with `GET /api/tasks/<id>`.
 
+## Compressed replies
+
+A client that sends `Accept-Encoding: gzip` gets long JSON replies (1 KiB and
+up) of some reads gzipped, with `Content-Encoding: gzip`; browsers, Axe
+(macOS), the CLI and the node do. Without the header a reply is plain, and
+`Vary: Accept-Encoding` marks each reply that could be either. Replies have
+no `ETag` and are `no-store`, so none is ever a 304.
+
+Which reads is a fixed list, `COMPRESSED` in
+`crates/axe-service/src/catalog.rs`: tasks, goals, routines, runs, docs, the
+blob list, stats and the like. All else stays plain, because the length of a
+compressed reply tells something about its content: tokens, sealed forms,
+runtime logins, chats, logs, services and tunnels. So do errors, files,
+blobs, ranges, streams and what a tunnel carries. The CLI and the node refuse
+a JSON reply over 256 MiB, counted after decompression.
+
 ## Operation discovery and MCP
 
 `GET /api/meta/ops` (`meta.ops`, permission `meta.read`) returns the live

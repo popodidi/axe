@@ -14,6 +14,9 @@ use crate::version::{PROTOCOL, PROTOCOL_HEADER};
 pub const DEFAULT_SERVER: &str = "http://127.0.0.1:8790";
 /// How long the CLI rides out a server outage (a restart is ~30-90s).
 pub const DEFAULT_RETRY_SECS: u64 = 120;
+/// The largest JSON reply the client reads, plain or once decompressed: a
+/// few kB of gzip can hold gigabytes.
+const MAX_REPLY_BYTES: u64 = 256 << 20;
 /// Header carrying a write's client-generated id; see `server::replayable`.
 pub const REQUEST_ID_HEADER: &str = "X-Axe-Request-Id";
 
@@ -202,6 +205,12 @@ impl Client {
         })
     }
 
+    /// [`Client::authed`] for a JSON reply, which [`read_json`] also takes
+    /// gzipped. Files, blobs, backups and streams never ask for it.
+    fn authed_json(&self, req: ureq::Request) -> Result<ureq::Request> {
+        Ok(self.authed(req)?.set("Accept-Encoding", "gzip"))
+    }
+
     /// A GET with the token: a server with a token refuses reads without it.
     pub fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T> {
         self.get_timeout(path, query, None)
@@ -227,7 +236,7 @@ impl Client {
             for (k, v) in query {
                 req = req.query(k, v);
             }
-            req = self.authed(req)?;
+            req = self.authed_json(req)?;
             self.finish(req.call())
         });
         self.trace(start, "GET", path, query, r.is_ok());
@@ -263,7 +272,7 @@ impl Client {
             if let Some(t) = timeout {
                 req = req.timeout(t);
             }
-            req = self.authed(req)?;
+            req = self.authed_json(req)?;
             if let Some(id) = id {
                 req = req.set(REQUEST_ID_HEADER, id);
             }
@@ -309,7 +318,7 @@ impl Client {
             for (k, v) in query {
                 req = req.query(k, v);
             }
-            req = self.authed(req)?;
+            req = self.authed_json(req)?;
             if let Some(id) = id {
                 req = req.set(REQUEST_ID_HEADER, id);
             }
@@ -520,17 +529,9 @@ impl Client {
         r: std::result::Result<ureq::Response, ureq::Error>,
     ) -> Result<T> {
         match r {
-            Ok(resp) => resp.into_json().map_err(|e| {
-                ClientError {
-                    code: None,
-                    ingress_unavailable: false,
-                    message: format!("incomplete server response: {e}"),
-                    body: None,
-                }
-                .into()
-            }),
+            Ok(resp) => read_json(resp, MAX_REPLY_BYTES),
             Err(ureq::Error::Status(code, resp)) => {
-                let body = resp.into_json::<Value>().ok();
+                let body = read_json::<Value>(resp, MAX_REPLY_BYTES).ok();
                 // Below the server's `min_protocol`: a typed error, so the
                 // node pauses (never exits) and the CLI prints the hint.
                 if let Some(u) = body
@@ -575,6 +576,37 @@ impl Client {
             .into()),
         }
     }
+}
+
+/// A JSON reply of at most `max` bytes, gunzipped when it says it is gzip
+/// (a server from before compression never does). One cut short may be
+/// whole on a retry; one over `max` never is.
+fn read_json<T: DeserializeOwned>(resp: ureq::Response, max: u64) -> Result<T> {
+    use std::io::{BufReader, Read};
+    let gzip = resp
+        .header("Content-Encoding")
+        .is_some_and(|e| e.trim().eq_ignore_ascii_case("gzip"));
+    let body = resp.into_reader();
+    let body: Box<dyn Read> = if gzip {
+        Box::new(flate2::read::GzDecoder::new(body))
+    } else {
+        body
+    };
+    // One byte past `max` tells a reply over it from one that just fits.
+    let mut body = BufReader::new(body.take(max.saturating_add(1)));
+    let parsed = serde_json::from_reader(&mut body);
+    if body.get_ref().limit() == 0 {
+        bail!("the server's reply is larger than {max} bytes");
+    }
+    parsed.map_err(|e| {
+        ClientError {
+            code: None,
+            ingress_unavailable: false,
+            message: format!("incomplete server response: {e}"),
+            body: None,
+        }
+        .into()
+    })
 }
 
 /// One call to the server for the activity log, as it ended.
@@ -641,4 +673,83 @@ impl std::error::Error for ClientError {}
 pub fn retryable(e: &anyhow::Error) -> bool {
     e.downcast_ref::<ClientError>()
         .is_some_and(|e| e.ingress_unavailable || e.code.is_none_or(|c| c >= 500))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+
+    fn gzip(body: &[u8]) -> Vec<u8> {
+        let mut w = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        w.write_all(body).unwrap();
+        w.finish().unwrap()
+    }
+
+    /// A server that answers one request with `body` under `headers`.
+    fn answer(headers: &str, body: Vec<u8>) -> ureq::Response {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        let head = format!(
+            "HTTP/1.1 200 OK\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut line = String::new();
+            while r.read_line(&mut line).unwrap() > 2 {
+                line.clear();
+            }
+            // The client may stop reading early.
+            let _ = s
+                .write_all(head.as_bytes())
+                .and_then(|()| s.write_all(&body));
+        });
+        ureq::get(&url).call().unwrap()
+    }
+
+    const GZIP: &str = "Content-Encoding: gzip\r\n";
+
+    #[test]
+    fn a_reply_reads_the_same_plain_and_gzipped() {
+        let v = serde_json::json!({"rows": vec!["row"; 5000]});
+        let body = serde_json::to_vec(&v).unwrap();
+        let max = body.len() as u64;
+        assert_eq!(
+            read_json::<Value>(answer("", body.clone()), max).unwrap(),
+            v
+        );
+        let small = gzip(&body);
+        assert!(small.len() < body.len() / 10);
+        assert_eq!(read_json::<Value>(answer(GZIP, small), max).unwrap(), v);
+    }
+
+    #[test]
+    fn a_reply_over_the_limit_is_refused_and_not_retried() {
+        let body = serde_json::to_vec(&vec!["row"; 5000]).unwrap();
+        let max = body.len() as u64 - 1;
+        let small = gzip(&body);
+        assert!((small.len() as u64) < max, "only its content is over");
+        for (headers, body) in [("", body), (GZIP, small)] {
+            let e = read_json::<Value>(answer(headers, body), max).unwrap_err();
+            assert!(e.to_string().contains("larger than"), "{e}");
+            assert!(!retryable(&e), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_gzipped_reply_cut_short_or_damaged_is_an_incomplete_one() {
+        let body = serde_json::to_vec(&vec!["row"; 5000]).unwrap();
+        let whole = gzip(&body);
+        let mut damaged = whole.clone();
+        // The checksum, right after the last byte of JSON.
+        let crc = damaged.len() - 8;
+        damaged[crc] ^= 1;
+        for bad in [whole[..whole.len() / 2].to_vec(), damaged] {
+            let e = read_json::<Value>(answer(GZIP, bad), MAX_REPLY_BYTES).unwrap_err();
+            assert!(e.to_string().contains("incomplete server response"), "{e}");
+            assert!(retryable(&e), "{e}");
+        }
+    }
 }

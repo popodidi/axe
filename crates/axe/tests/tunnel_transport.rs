@@ -274,6 +274,8 @@ fn serve(s: TcpStream, state: &AppState) -> std::io::Result<()> {
             out.extend_from_slice(&body);
             ok(&mut w, "Content-Type: text/plain\r\n", &out)?;
         }
+        // A path and a body the server's own API would compress.
+        "/api/tasks" => ok(&mut w, "Content-Type: application/json\r\n", &[b' '; 8192])?,
         "/upload" => {
             let mut buf = vec![0; 64 * 1024];
             let mut left = length;
@@ -412,6 +414,12 @@ fn http_get_post_and_head_rewriting() {
     // The response: closed after its length, though the app keeps alive.
     assert_eq!(r.header("connection"), Some("close"));
     assert_eq!(r.header("x-content-type-options"), Some("nosniff"));
+
+    // The app decides on compression: its reply passes as it is.
+    let r = rig.get(&id, &cookie, "/api/tasks", "Accept-Encoding: gzip\r\n");
+    assert_eq!(r.text(), " ".repeat(8192));
+    assert!(r.header("content-encoding").is_none(), "{r:?}");
+    assert!(r.header("vary").is_none(), "{r:?}");
 
     // An app bearer token passes.
     let r = rig.get(&id, &cookie, "/echo", "Authorization: Bearer app-token\r\n");

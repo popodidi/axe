@@ -65,7 +65,8 @@ rust-embed = { version = "8", features = ["debug-embed"] }
 opus-pure = "0.2"
 bzip2 = "0.6"
 tar = { version = "0.4", default-features = false }
-# Harness CLI release archives (tar.gz; task 2735).
+# Harness CLI release archives (tar.gz; task 2735) and gzipped JSON replies
+# (`compress.rs` in axe-server, `client.rs`).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 unicode-normalization = "0.1"
 tempfile = "3"

@@ -47,6 +47,7 @@ mod access;
 mod channel_api;
 mod chat_api;
 mod chat_hub;
+mod compress;
 mod ingress;
 mod node_gate;
 mod node_link;
@@ -3171,8 +3172,18 @@ fn write_head(
 }
 
 fn write_response(w: &mut dyn Write, r: &Response, cors: Option<&str>) -> std::io::Result<()> {
+    write_response_with(w, r, cors, "")
+}
+
+/// [`write_response`] with the header lines `headers`.
+fn write_response_with(
+    w: &mut dyn Write,
+    r: &Response,
+    cors: Option<&str>,
+    headers: &str,
+) -> std::io::Result<()> {
     // A 429 says when to retry (`retry_after` in its body).
-    let extra = match r.status {
+    let mut extra = match r.status {
         429 => serde_json::from_slice::<serde_json::Value>(&r.body)
             .ok()
             .and_then(|v| v["retry_after"].as_i64())
@@ -3180,6 +3191,7 @@ fn write_response(w: &mut dyn Write, r: &Response, cors: Option<&str>) -> std::i
             .unwrap_or_default(),
         _ => String::new(),
     };
+    extra.push_str(headers);
     write_head(
         w,
         r.status,
@@ -3873,18 +3885,21 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
             && req.path != PAIR_MINT
             && req.path != PAIR_REDEEM
     });
-    let resp = match request_id {
+    let mut resp = match request_id {
         Some(id) => replayable(st, req, id),
         None if read => read_route(st, req),
         None => route(st, req).unwrap_or_else(|e| error_response(&e)),
     };
+    // Here on the request's blocking thread, and inside its observed CPU.
+    let encoding = compress::reply(req, &mut resp);
     observe(resp.status);
     if !read && resp.status < 300 && !read_only_operation(req) {
         if let Some(topics) = write_topics(st, req, &resp) {
             st.changes.bump(&topics);
         }
     }
-    Ok(write_response(w, &resp, if read { cors } else { None })?)
+    let cors = if read { cors } else { None };
+    Ok(write_response_with(w, &resp, cors, encoding)?)
 }
 
 /// `POST /api/telemetry`: a node or Axe (macOS) hands over its Usage, which

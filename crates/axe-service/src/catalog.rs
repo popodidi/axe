@@ -48,6 +48,51 @@ pub const OPEN_WORLD_OPS: &[&str] = &[
     "repo.set",
 ];
 
+/// Reads whose JSON reply the server may compress for a client that accepts
+/// it (`crates/axe-server/src/server/compress.rs`): long lists and series.
+///
+/// An allow-list, because the length of a compressed reply tells something
+/// about its content (BREACH): a reply that holds a secret next to text
+/// someone else may choose must stay plain, and an operation nobody listed
+/// here does. So keep out anything that carries, or may quote, a
+/// credential: tokens, IAM, sealed forms, runtime logins, chat and Telegram
+/// messages (login links), run, service and node logs, a service's
+/// environment, tunnels, signed blob links and the server's config.
+pub const COMPRESSED: &[&str] = &[
+    "ask.list",
+    "blob.list",
+    "bot.list",
+    "bot.runs",
+    "doc.attachments",
+    "doc.comments",
+    "doc.diff",
+    "doc.list",
+    "doc.log",
+    "doc.show",
+    "goal.list",
+    "goal.log",
+    "goal.show",
+    "meta.ops",
+    "node.metrics",
+    "node.tunnels",
+    "routine.list",
+    "routine.log",
+    "routine.show",
+    "routine.tasks",
+    "rule.list",
+    "rule.log",
+    "run.list",
+    "session.list",
+    "stats.attention",
+    "stats.cost",
+    "stats.flow",
+    "stats.history",
+    "task.list",
+    "task.log",
+    "task.show",
+    "usage.catalog",
+];
+
 /// Valid outlet filter values for `GET /api/meta/ops?outlet=...`.
 pub const OUTLETS: &[&str] = &["api", "cli", "call", "mcp"];
 

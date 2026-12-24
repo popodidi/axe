@@ -1531,6 +1531,7 @@
       "axe-server/server/channel_api.rs",
       "axe-server/server/chat_api.rs",
       "axe-server/server/chat_hub.rs",
+      "axe-server/server/compress.rs",
       "axe-server/server/ingress.rs",
       "axe-server/server/node_gate.rs",
       "axe-server/server/node_link.rs",
