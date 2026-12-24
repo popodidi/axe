@@ -120,7 +120,6 @@ there `axe upgrade` changes nothing and fails with "axe is managed by Axe;
 update via Axe → Check for Updates", and the daily hint is off. An
 `axe` installed any other way upgrades as above, beside Desktop's.
 A release can need more than the binary: see
-[Upgrade to v0.18](upgrade-to-v0.18.md),
 [Upgrade to v0.17](upgrade-to-v0.17.md),
 [Upgrade to v0.15](upgrade-to-v0.15.md),
 [Upgrade to v0.14](upgrade-to-v0.14.md),
