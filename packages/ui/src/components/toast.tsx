@@ -21,7 +21,7 @@ function Icon({ kind }: { kind: ToastKind }) {
   );
 }
 
-function Stack() {
+function Stack({ errorAction }: { errorAction?: ReactNode }) {
   const { toasts } = BaseToast.useToastManager();
   return (
     <BaseToast.Portal>
@@ -33,6 +33,7 @@ function Stack() {
               <BaseToast.Title className={styles.title} />
               <BaseToast.Description className={styles.description} />
             </BaseToast.Content>
+            {t.type === "error" && errorAction}
             <BaseToast.Close
               aria-label="Dismiss"
               className={styles.close}
@@ -54,11 +55,11 @@ function Stack() {
  * on a phone, at most 3, above dialogs (--z-toast). Info and success are
  * announced politely, errors assertively. Wrap the app once.
  */
-export function ToastProvider({ children }: { children: ReactNode }) {
+export function ToastProvider({ children, errorAction }: { children: ReactNode; /** A button that every error toast gets, before Dismiss. */ errorAction?: ReactNode }) {
   return (
     <BaseToast.Provider limit={TOAST_LIMIT} timeout={TOAST_TIMEOUT_MS}>
       {children}
-      <Stack />
+      <Stack errorAction={errorAction} />
     </BaseToast.Provider>
   );
 }

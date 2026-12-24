@@ -27,6 +27,7 @@ export type AppMenuActions = {
   newTab?(source?: "menu" | "shortcut"): void;
   closeActivePane?(source?: "menu" | "shortcut"): void;
   closeWindow?(): void;
+  reportProblem?(): void;
 };
 
 export type UpdateDialogSpec = {
@@ -102,6 +103,7 @@ export function appMenuTemplate(m: AppMenuModel, act: AppMenuActions): MenuItemC
     { role: "editMenu" },
     { role: "viewMenu" },
     { role: "windowMenu" },
+    { id: "help", role: "help", submenu: [{ id: "report-problem", label: "Report a Problem…", click: () => act.reportProblem?.() }] },
   ];
 }
 

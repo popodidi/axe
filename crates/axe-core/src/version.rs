@@ -169,6 +169,25 @@ pub fn build() -> Build {
     }
 }
 
+/// Where a user reads what may be sent, on GitHub: the `telemetry` folder as
+/// it was in this build, so it never lists more or less than this build has.
+pub fn telemetry_url() -> String {
+    format!(
+        "https://github.com/popodidi/axe/tree/{}/telemetry",
+        source_ref(&build())
+    )
+}
+
+/// The tag of a release, else the whole commit. Never a branch: that one
+/// moves on.
+fn source_ref(b: &Build) -> String {
+    match &b.commit {
+        Some(c) if !b.artifact.starts_with('v') => c.clone(),
+        _ if b.artifact.starts_with('v') => b.artifact.clone(),
+        _ => format!("v{}", env!("CARGO_PKG_VERSION")),
+    }
+}
+
 fn as_artifact(own: Build, artifact: &str) -> Build {
     match (artifact.strip_prefix("sha-"), artifact.strip_prefix('v')) {
         (Some(c), _) => Build {
@@ -303,6 +322,29 @@ impl UpgradeRequired {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_public_list_is_the_one_of_this_build() {
+        let own = |artifact: &str, commit: Option<&str>| {
+            source_ref(&Build {
+                version: "0.18.0".into(),
+                commit: commit.map(String::from),
+                artifact: artifact.into(),
+            })
+        };
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(own("v0.18.0", Some(sha)), "v0.18.0");
+        assert_eq!(own(&format!("sha-{sha}"), Some(sha)), sha);
+        // A build that does not know its commit: the release it comes from.
+        let release = format!("v{}", env!("CARGO_PKG_VERSION"));
+        assert_eq!(own("dev", None), release);
+        let url = telemetry_url();
+        assert!(url.starts_with("https://github.com/popodidi/axe/tree/"));
+        assert!(
+            url.ends_with("/telemetry") && !url.contains("/main/"),
+            "{url}"
+        );
+    }
 
     #[test]
     fn missing_header_is_level_zero() {

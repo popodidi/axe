@@ -22,6 +22,7 @@ import { useLinkDispatch } from "../canvas/link-context";
 import { useHubNodes, useHubRuntimes, useHubTouch } from "../hub-client";
 import { useProfiles } from "../profiles";
 import { complete as allValid, openLoginForm, sealForm, type FormValue, type LoginForm } from "../../shared/sealing";
+import { SetupNotice } from "./privacy-notice";
 import { SealedFormFields } from "./sealed-form-fields";
 import styles from "./onboarding.module.css";
 
@@ -285,6 +286,7 @@ export function FirstBotStep({ view, actions, onCreate }: { view: RuntimesView; 
           </Button>
           {error?.kind === "nodes" && <OpenPortal />}
         </div>
+        <SetupNotice />
       </form>
     </Card>
   );

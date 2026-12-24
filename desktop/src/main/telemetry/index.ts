@@ -17,8 +17,9 @@ import type { App, BrowserWindow, WebContents } from "electron";
 import type { RcLeaseView } from "../../shared/rc";
 import type { ShortcutName, TelemetryNote } from "../../shared/telemetry-note";
 import { codePlace } from "../../shared/telemetry-note";
-import { destination, doNotTrack, logPlace, type SendPlace } from "./config";
+import { destination, doNotTrack, logPlace, type LogPlace, type SendPlace } from "./config";
 import { Panes } from "./panes";
+import { Privacy, type PrivacyDeps } from "./privacy";
 import { Presses, type PressView } from "./presses";
 import { Recorder, type ProcessInfo } from "./recorder";
 import type { Relay } from "./send";
@@ -32,6 +33,8 @@ export type TelemetryDeps = {
   shellDoNotTrack?: () => Promise<string | undefined>;
   /** Hands Usage to the connected axe server. */
   relay?: Relay;
+  /** What the Privacy page and reports need of the rest of the app. */
+  privacy: Pick<PrivacyDeps, "server" | "profiles" | "names" | "blob" | "screenshot"> & { osVersion: () => string };
 };
 
 /** What an earlier run was allowed to send is not any more. Most apps never sent: they load nothing for it. */
@@ -39,6 +42,12 @@ async function dropWaiting(dir: string) {
   if (!existsSync(join(dir, "send", "desktop"))) return;
   const { turnedOff } = await import("./send");
   await turnedOff(dir, Math.floor(Date.now() / 1000));
+}
+
+/** The public list as it was in this build, on GitHub: a release's tag, else the whole commit. Never a branch, which moves on. */
+export function specUrl(i: ProcessInfo): string {
+  const ref = i.released || !i.commit ? `v${i.version.split(/[-+]/)[0]}` : i.commit;
+  return `https://github.com/popodidi/axe/tree/${ref}/telemetry`;
 }
 
 /** What an IPC reply says about how it went; nothing else of it is looked at. */
@@ -55,12 +64,13 @@ export class Telemetry {
   private readonly presses: Presses;
   private readonly panes: Panes;
   private readonly leases = new Set<number>();
+  readonly privacy: Privacy;
 
   constructor(private readonly d: TelemetryDeps) {
     this.recorder = new Recorder(d.info, async () => {
       const now = Math.floor(Date.now() / 1000);
-      const place = await logPlace(d.env, d.home);
-      if (!place.enabled || doNotTrack(d.env.DO_NOT_TRACK) || doNotTrack(await d.shellDoNotTrack?.())) {
+      const place = await this.place();
+      if (!place.enabled || place.doNotTrack) {
         // What an earlier run recorded still goes after its seven days.
         await prune(place.dir, now);
         await dropWaiting(place.dir);
@@ -70,23 +80,44 @@ export class Telemetry {
       if (opened.store.first) void this.send(place, opened.store).catch(() => {});
       return opened;
     });
+    this.privacy = new Privacy({
+      ...d.privacy,
+      place: () => this.place(),
+      specUrl: specUrl(d.info),
+      system: () => {
+        const { version, ...from } = this.from();
+        const [major, minor, patch] = version.split(/[.\-+]/).map((p) => (/^\d+$/.test(p) ? Number(p) : 0));
+        const os = d.privacy.osVersion();
+        return { ...from, version: [major, minor ?? 0, patch ?? 0], os_version: /^[\d.]{1,20}$/.test(os) ? os : "" };
+      },
+      settle: () => this.recorder.write(),
+      crashed: () => this.recorder.crashed,
+    });
     this.presses = new Presses(this.recorder);
     this.panes = new Panes(this.recorder);
   }
 
-  private async send(place: SendPlace, store: TelemetryStore) {
-    const to = destination(place);
-    if (!to) return dropWaiting(place.dir);
+  private async place(): Promise<LogPlace & { doNotTrack: boolean }> {
+    const { env, home, shellDoNotTrack } = this.d;
+    return { ...(await logPlace(env, home)), doNotTrack: doNotTrack(env.DO_NOT_TRACK) || doNotTrack(await shellDoNotTrack?.()) };
+  }
+
+  private from() {
     const { version, edge } = this.d.info;
-    const from = {
+    return {
       app: "desktop",
       version,
       release: edge ? "edge" : "release",
       os: process.platform === "darwin" ? "macos" : process.platform,
       arch: process.arch === "x64" ? "x86_64" : process.arch,
     };
+  }
+
+  private async send(place: SendPlace, store: TelemetryStore) {
+    const to = destination(place);
+    if (!to) return dropWaiting(place.dir);
     const { start } = await import("./send");
-    start({ place, destination: to, store, from, settle: () => this.recorder.write(), relay: this.d.relay });
+    start({ place, destination: to, store, from: this.from(), settle: () => this.recorder.write(), relay: this.d.relay, serverMax: () => this.privacy.serverMax(place.dir) });
   }
 
   /** An update could not be downloaded. */
@@ -136,6 +167,7 @@ export class Telemetry {
 
   /** An error nothing handled in this process. */
   mainError(error: "error" | "rejection", e: unknown) {
+    this.privacy.errors.add(e);
     this.recorder.see("error", { part: "main", error, ...codePlace(e instanceof Error ? e.stack : undefined) }, {}, { error: true });
   }
 

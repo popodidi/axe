@@ -6,8 +6,8 @@
  * Basic goes to the destination itself, Usage to the axe server the app is
  * connected to, which passes it on.
  */
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import type { Level } from "../../../shared/privacy";
+import { readChoices } from "../choices";
 import type { SendPlace } from "../config";
 import type { TelemetryStore } from "../store";
 import type { Sender as From } from "./batch";
@@ -19,19 +19,17 @@ export { turnedOff } from "./sender";
 /** `POST /api/telemetry` of the connected server; null: there is none, a thrown error: no answer. */
 export type Relay = (batch: Uint8Array) => Promise<{ status: number; retryAfter: string | null; body: Uint8Array } | null>;
 
-/** The user's answers (`<dir>/choices.json`). Without a file that can be read there are none, and nothing is sent. */
-export async function allowed(place: SendPlace): Promise<Allowed> {
-  const none = { basicSince: null, usageSince: null };
-  try {
-    const c = JSON.parse(await readFile(join(place.dir, "choices.json"), "utf8")) as { notice_at?: unknown; usage?: unknown; usage_at?: unknown } | null;
-    if (typeof c?.notice_at !== "number") return none;
-    return { basicSince: c.notice_at, usageSince: place.send === "usage" && c.usage === true && typeof c.usage_at === "number" ? c.usage_at : null };
-  } catch {
-    return none;
-  }
+/** The user's answers, and the most the server's admin allows. Without a file that can be read there are none, and nothing is sent. */
+export async function allowed(place: SendPlace, serverMax: Level = "usage"): Promise<Allowed> {
+  const c = await readChoices(place.dir);
+  if (typeof c.notice_at !== "number" || c.basic === false || serverMax === "off") return { basicSince: null, usageSince: null };
+  // Off and on again starts anew.
+  const basicSince = Math.max(c.notice_at, typeof c.basic_at === "number" ? c.basic_at : 0);
+  const usage = place.send === "usage" && serverMax === "usage" && c.usage === true && typeof c.usage_at === "number";
+  return { basicSince, usageSince: usage ? c.usage_at! : null, autoReports: c.auto_reports === true };
 }
 
-export function start(o: { place: SendPlace; destination: string; store: TelemetryStore; from: From; settle: () => Promise<void>; relay?: Relay }) {
+export function start(o: { place: SendPlace; destination: string; store: TelemetryStore; from: From; settle: () => Promise<void>; relay?: Relay; serverMax?: () => Promise<Level> }) {
   const relay = async (batch: Uint8Array): Promise<Answer> => {
     try {
       const r = await o.relay?.(batch);
@@ -55,7 +53,7 @@ export function start(o: { place: SendPlace; destination: string; store: Telemet
   const look = async () => {
     let wait = 60;
     try {
-      wait = await sender.step(seconds(), await allowed(o.place));
+      wait = await sender.step(seconds(), await allowed(o.place, await o.serverMax?.()));
     } catch {
       // Whatever it was, the app does not see it.
     }

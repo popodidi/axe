@@ -28,6 +28,7 @@ axe-service.workspace = true
 axe-node.workspace = true
 axe-server.workspace = true
 axe-telegram.workspace = true
+axe-telemetry.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 dirs.workspace = true
@@ -49,7 +50,6 @@ chrono-tz.workspace = true
 ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
-axe-telemetry.workspace = true
 protox.workspace = true
 prost-reflect.workspace = true
 tempfile.workspace = true

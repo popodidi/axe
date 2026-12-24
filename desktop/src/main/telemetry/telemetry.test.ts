@@ -12,6 +12,9 @@ import { Presses } from "./presses";
 import { Recorder } from "./recorder";
 import { RECENT_BYTES, TelemetryStore, prune, type Line } from "./store";
 
+/** The rest of the app, for the Privacy page: none of it here. */
+const NO_PRIVACY = { server: async () => null, profiles: () => null, names: async () => [], blob: async () => "", screenshot: async () => null, osVersion: () => "26.2" };
+
 type Row = Record<string, unknown> & { at: number; event: string };
 const HOUR = 3600;
 const DAY = 86_400;
@@ -210,7 +213,7 @@ describe("the off switches", () => {
   });
 
   const run = async (h: string, env: NodeJS.ProcessEnv, shell?: string) => {
-    const t = new Telemetry({ info: { version: "1.0.0", commit: null, edge: false }, env, home: h, shellDoNotTrack: async () => shell });
+    const t = new Telemetry({ info: { version: "1.0.0", commit: null, edge: false }, privacy: NO_PRIVACY, env, home: h, shellDoNotTrack: async () => shell });
     t.shortcut("search", "app");
     await (t as unknown as { recorder: Recorder }).recorder.write();
     return existsSync(join(h, ".local", "state", "axe", "telemetry"));
@@ -300,7 +303,7 @@ describe("panes", () => {
 it("keeps no text a user wrote", async () => {
   const S = "MARKER-7f3a";
   const h = tmp();
-  const t = new Telemetry({ info: { version: "1.0.0", commit: S, edge: false }, env: {}, home: h });
+  const t = new Telemetry({ info: { version: "1.0.0", commit: S, edge: false }, privacy: NO_PRIVACY, env: {}, home: h });
   t.ipc(CH.sendMessage, performance.now(), { ok: false, status: 500, error: S, value: S });
   t.ipc(S, performance.now(), { ok: true, value: S });
   t.ipc(CH.hubAction, performance.now(), { ok: false, status: S }, { type: S, chatId: S, text: S });

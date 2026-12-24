@@ -31,10 +31,10 @@ use std::time::Duration;
 use axe_telemetry::{Batch, Reply, Sender as From};
 use serde::{Deserialize, Serialize};
 
+use super::choices::{Choices, QUESTIONS};
 use super::store::{self, DAY};
 use super::{expand_tilde, now};
 use crate::config::Telemetry;
-use super::choices::{Choices, QUESTIONS};
 use allowed::Allowed;
 use batches::{basic, basic_line, usage, week};
 pub use carrier::Answer;
@@ -342,10 +342,7 @@ impl Sender {
                 settle();
                 self.fresh = false;
                 // Whichever process does this first tells of them.
-                let _ = std::fs::rename(
-                    self.dir.join(QUESTIONS),
-                    self.outbox.dir.join(QUESTIONS),
-                );
+                let _ = std::fs::rename(self.dir.join(QUESTIONS), self.outbox.dir.join(QUESTIONS));
                 let m = Making {
                     basic: true,
                     from,

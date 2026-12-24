@@ -37,7 +37,13 @@ export type Seen = {
 type Total = { event: EventName; key: Record<string, Value>; count: number; ms: number; most: number; buckets: number[] };
 
 /** What the hourly line about this process says (`PROCESS_FIELDS`). */
-export type ProcessInfo = { version: string; commit: string | null; edge: boolean };
+export type ProcessInfo = {
+  version: string;
+  commit: string | null;
+  edge: boolean;
+  /** An installed release, whose tag is on GitHub. */
+  released?: boolean;
+};
 export type Usage = () => { cpuMs: number; memoryBytes: number };
 
 const defaultUsage: Usage = () => {
@@ -51,7 +57,8 @@ export class Recorder {
   private stopped = false;
   private readonly started: number;
   private readonly run: number;
-  private crashed = false;
+  /** The app that ran before this one did not stop by itself. Known after the first write. */
+  crashed = false;
   private hour: number;
   private totals = new Map<string, Total>();
   private closed: Line[] = [];

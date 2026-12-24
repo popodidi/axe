@@ -45,7 +45,7 @@ export function usage(ids: Ids, sender: Sender, from: number, to: number, lost: 
 export const basicLine = (event: string) => event === "crash_single" || event === "critical_single" || event === "process";
 
 /** The Basic batch about `to` (Unix seconds): the day's version check if it is `due`, and what happened since `from`. Null when there is nothing to say. */
-export function basic(ids: Ids, sender: Sender, from: number, to: number, due: boolean, usageOn: boolean, lost: Lost, lines: LogLine[]): Batch | null {
+export function basic(ids: Ids, sender: Sender, from: number, to: number, due: boolean, on: { usage: boolean; reports: boolean }, lost: Lost, lines: LogLine[]): Batch | null {
   const day = Math.floor(to / DAY);
   const events: Event[] = [];
   const add = (name: string, line: LogLine) => events.push({ name, at: day * DAY, line });
@@ -61,10 +61,12 @@ export function basic(ids: Ids, sender: Sender, from: number, to: number, due: b
       install_age: age < 7 ? "under_1_week" : age < 28 ? "under_4_weeks" : age <= 90 ? "under_3_months" : "over_3_months",
       starts: runs(false),
       crashes: runs(true),
-      usage_on: usageOn,
+      usage_on: on.usage,
+      auto_reports_on: on.reports,
     });
   }
   const fresh = lines.filter((l) => n(l, "at") >= from && n(l, "at") < to);
+  for (const l of fresh.filter((x) => x.event === "usage_question")) add("usage_question", l);
   for (const l of fresh.filter((x) => x.event === "crash_single").slice(-CRASHES)) add("crash", { ...l, uptime_seconds: Math.max(0, n(l, "at") - n(l, "run")) });
   const problems = new Map<string, { problem: unknown; to_version: number; count: number }>();
   for (const l of fresh.filter((x) => x.event === "critical_single")) {

@@ -145,6 +145,21 @@ const api: AxeApi = {
   setNotificationSink: (change) => ipcRenderer.invoke(CH.setNotificationSink, change),
   openNotificationSettings: () => ipcRenderer.invoke(CH.openNotificationSettings),
   telemetry: (note) => ipcRenderer.send(CH.telemetry, note),
+  privacy: {
+    state: () => ipcRenderer.invoke(CH.privacyState),
+    set: (which, on) => ipcRenderer.invoke(CH.privacySet, which, on),
+    told: (what, question) => ipcRenderer.invoke(CH.privacyTold, what, question),
+    sample: () => ipcRenderer.invoke(CH.privacySample),
+    recorded: () => ipcRenderer.invoke(CH.privacyRecorded),
+    open: (from) => ipcRenderer.invoke(CH.openReport, from),
+    finish: (report, send) => ipcRenderer.invoke(CH.finishReport, report, send),
+    retry: (code) => ipcRenderer.invoke(CH.retryReport, code),
+    reports: () => ipcRenderer.invoke(CH.listReports),
+    report: (code) => ipcRenderer.invoke(CH.getReport, code),
+    remove: (code) => ipcRenderer.invoke(CH.removeReport, code),
+    error: (message) => ipcRenderer.send(CH.reportError, message),
+    onReport: (cb) => listen<null>(CH.report, () => cb()),
+  },
 };
 
 contextBridge.exposeInMainWorld("axe", api);

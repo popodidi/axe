@@ -6,6 +6,8 @@
 import { mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { LIMITS } from "../../../shared/telemetry";
+import { QUESTIONS } from "../choices";
+import type { LogLine } from "./batch";
 import { DAY, type Lost } from "./batches";
 
 export const MAX_BYTES = 10_000_000;
@@ -66,6 +68,24 @@ export class Outbox {
     return readFile(join(this.dir, "state.json"), "utf8").catch((e: NodeJS.ErrnoException) => {
       if (e.code === "ENOENT" || e.code === "ENOTDIR") return null;
       throw e;
+    });
+  }
+
+  /** Takes the answers about Usage nobody told of yet: whoever moves the file away does. */
+  async takeQuestions() {
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    await rename(join(this.dir, "..", "..", QUESTIONS), join(this.dir, QUESTIONS)).catch(() => {});
+  }
+
+  async questions(): Promise<LogLine[]> {
+    const text = await readFile(join(this.dir, QUESTIONS), "utf8").catch(() => "");
+    return text.split("\n").flatMap((l): LogLine[] => {
+      try {
+        const v: unknown = JSON.parse(l);
+        return v && typeof v === "object" ? [v as LogLine] : [];
+      } catch {
+        return [];
+      }
     });
   }
 

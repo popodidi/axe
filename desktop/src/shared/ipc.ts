@@ -19,6 +19,7 @@ import type { WidgetManifest } from "./canvas/contract";
 import type { WidgetBounds, WidgetEvent, WidgetMountOptions, WidgetPaneDiagnostics, WidgetPaneState } from "./widget-sandbox";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import type { ChatShortcutCommand, TabNumber } from "./shortcuts";
+import type { PrivacyApi } from "./privacy";
 import type { TelemetryNote } from "./telemetry-note";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
@@ -286,10 +287,12 @@ export type AxeApi = {
   openNotificationSettings(): Promise<Result<null>>;
   /** One thing the window saw, for the local activity log (`telemetry.ts`). */
   telemetry(note: TelemetryNote): void;
+  /** What is sent, and problem reports (`privacy.ts`). */
+  privacy: PrivacyApi;
 };
 
 /** A section in Settings (`settings-dialog.tsx`). */
-export type SettingsSection = "connection" | "node" | "speech" | "rules" | "general" | "remote" | "voice" | "notifications" | "cli" | "updates";
+export type SettingsSection = "connection" | "node" | "speech" | "rules" | "general" | "remote" | "voice" | "notifications" | "cli" | "privacy" | "updates";
 
 /** Canonical close-active-pane command dispatched from Main to the renderer. */
 export type CloseActivePaneCommand = {
@@ -464,6 +467,19 @@ export const CH = {
   setNotificationSink: "axe:set-notification-sink",
   openNotificationSettings: "axe:open-notification-settings",
   telemetry: "axe:telemetry",
+  privacyState: "axe:privacy-state",
+  privacySet: "axe:privacy-set",
+  privacyTold: "axe:privacy-told",
+  privacySample: "axe:privacy-sample",
+  privacyRecorded: "axe:privacy-recorded",
+  openReport: "axe:open-report",
+  finishReport: "axe:finish-report",
+  retryReport: "axe:retry-report",
+  listReports: "axe:list-reports",
+  getReport: "axe:get-report",
+  removeReport: "axe:remove-report",
+  reportError: "axe:report-error",
+  report: "axe:report",
 } as const;
 
 /** Events a notification rule may name (task, chat, service, routine). */

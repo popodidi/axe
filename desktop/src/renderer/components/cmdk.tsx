@@ -55,6 +55,7 @@ import {
   type ParsedCmdkQuery,
 } from "./cmdk-filters";
 import styles from "./cmdk.module.css";
+import { usePrivacyActions } from "../privacy";
 
 export {
   CMDK_FILTER_MAP,
@@ -146,7 +147,7 @@ export type CmdkItem = {
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
   /** Optional shell action (e.g. "take_over" for ⌘. in global search). */
-  action?: "take_over";
+  action?: "take_over" | "report";
   /** The sort key: -1 shell action, 0 writable (yours) / exact ref, 1 resources, 2 read-only (bot-to-bot). */
   rank: number;
   /** The bot's activity here, unread messages, the last activity. */
@@ -641,6 +642,7 @@ export function Cmdk({
   onPick: (i: CmdkItem, place: LinkPlace) => void;
   onClose: () => void;
 }) {
+  const { report } = usePrivacyActions();
   const [activeFilter, setActiveFilter] = useState<CmdkFilter | null>(null);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState(0);
@@ -773,6 +775,23 @@ export function Cmdk({
         });
       }
     }
+    // Only when asked for: it is no place to go to.
+    if (activeFilter === null && settledChatFilter === null && term.length >= 3 && "report a problem".includes(term))
+      items.push({
+        id: "report-problem",
+        kind: "action",
+        label: "Report a problem",
+        hint: "Command",
+        meta: "",
+        chat: 0,
+        thread: null,
+        bot: null,
+        action: "report",
+        rank: 3,
+        state: "idle",
+        unread: 0,
+        at: null,
+      });
     return items;
   }, [
     isResourceFilter,
@@ -883,6 +902,11 @@ export function Cmdk({
     if (i.action === "take_over") {
       onTakeOver?.();
       onClose();
+      return;
+    }
+    if (i.action === "report") {
+      onClose();
+      report(null);
       return;
     }
     onPick(i, linkOptions(e));

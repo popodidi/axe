@@ -32,9 +32,9 @@ export function judge(status: number, retryAfter: string | null | undefined, bod
 }
 
 /** Basic, to the destination itself: a connection and TLS session of its own, never used again, so two of them have nothing in common. */
-export function direct(destination: string, batch: Uint8Array, o: { ca?: string; totalMs?: number } = {}): Promise<Answer> {
+export function direct(destination: string, batch: Uint8Array, o: { ca?: string; totalMs?: number; path?: string; type?: string } = {}): Promise<Answer> {
   return new Promise((done) => {
-    const url = new URL(destination + PATH);
+    const url = new URL(destination + (o.path ?? PATH));
     const tls = url.protocol === "https:";
     const options: AgentOptions = { keepAlive: false, maxCachedSessions: 0, proxyEnv: process.env };
     const agent = tls ? new Agent(options) : new PlainAgent(options);
@@ -42,7 +42,7 @@ export function direct(destination: string, batch: Uint8Array, o: { ca?: string;
       method: "POST",
       agent,
       ca: o.ca,
-      headers: { "Content-Type": CONTENT_TYPE, "Content-Length": batch.length, "User-Agent": "axe" },
+      headers: { "Content-Type": o.type ?? CONTENT_TYPE, "Content-Length": batch.length, "User-Agent": "axe" },
       signal: AbortSignal.timeout(o.totalMs ?? TOTAL_MS),
     };
     const failed = (e: NodeJS.ErrnoException) => {

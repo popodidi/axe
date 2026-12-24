@@ -42,8 +42,17 @@ const errorOf = (e: unknown) => (e instanceof Error ? e.stack : undefined);
 /** For React's `onCaughtError`: an error a boundary kept from the page. */
 export const reactErrorNote = (e: unknown): TelemetryNote => ({ k: "error", error: "react", ...codePlace(errorOf(e)) });
 
+/** Keeps an error's own words in Main's memory for a problem report of the next hour (shared/privacy.ts). Never in the log. */
+export function keepError(api: { privacy?: Pick<AxeApi["privacy"], "error"> }, e: unknown): void {
+  try {
+    if (e) api.privacy?.error(e instanceof Error ? e.stack || `${e.name}: ${e.message}` : String(e));
+  } catch {
+    // Never the window's problem.
+  }
+}
+
 /** Starts it, before anything else listens on `win`. Returns the cleanup. */
-export function watchWindow(api: Pick<AxeApi, "telemetry">, win: Window & typeof globalThis = window): () => void {
+export function watchWindow(api: Pick<AxeApi, "telemetry"> & Partial<Pick<AxeApi, "privacy">>, win: Window & typeof globalThis = window): () => void {
   const send = (n: TelemetryNote) => {
     try {
       api.telemetry?.(n);
@@ -76,8 +85,12 @@ export function watchWindow(api: Pick<AxeApi, "telemetry">, win: Window & typeof
     const { error: err, filename, lineno, colno } = e as ErrorEvent;
     // An image that did not load is an `error` event too, without a place.
     if (filename || err) send({ k: "error", error: "error", ...codePlace(errorOf(err), { file: filename, line: lineno, column: colno }) });
+    if (filename || err) keepError(api, err ?? (e as ErrorEvent).message);
   };
-  const rejection = (e: Event) => send({ k: "error", error: "rejection", ...codePlace(errorOf((e as PromiseRejectionEvent).reason)) });
+  const rejection = (e: Event) => {
+    send({ k: "error", error: "rejection", ...codePlace(errorOf((e as PromiseRejectionEvent).reason)) });
+    keepError(api, (e as PromiseRejectionEvent).reason);
+  };
   const listeners: [string, (e: Event) => void][] = [
     ["pointerdown", pointer("pointer_down")],
     ["pointerup", pointer("pointer_up")],

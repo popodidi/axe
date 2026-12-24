@@ -21,6 +21,9 @@ import { allowed } from "./index";
 import type { Kind } from "./outbox";
 import { Sender, turnedOff, type Allowed, type SenderDeps } from "./sender";
 
+/** The rest of the app, for the Privacy page: none of it here. */
+const NO_PRIVACY = { server: async () => null, profiles: () => null, names: async () => [], blob: async () => "", screenshot: async () => null, osVersion: () => "26.2" };
+
 const HOUR = 3600;
 const DAY = 86_400;
 /** A Wednesday, 00:00 UTC. */
@@ -347,7 +350,7 @@ describe("the sender", { timeout: 30_000 }, () => {
   it("counts the runs since the last check", () => {
     const ids: Ids = { install_id: "", secret: "", first_check: T, checked_at: T, basic_from: 0 };
     const run = (at: number, after_crash: boolean) => ({ at, run: at, event: "process", after_crash });
-    const b = basic(ids, FROM, T, T + DAY, true, false, { batches: 0, events: 0 }, [run(T + 5, false), run(T + 5, false), run(T + 9, true)]);
+    const b = basic(ids, FROM, T, T + DAY, true, { usage: false, reports: false }, { batches: 0, events: 0 }, [run(T + 5, false), run(T + 5, false), run(T + 9, true)]);
     expect(b!.events[0].line).toMatchObject({ starts: 2, crashes: 1, first_ever: false, install_age: "under_1_week" });
   });
 });
@@ -427,6 +430,7 @@ describe("the app", () => {
     }
     const t = new Telemetry({
       info: { version: "0.18.0", commit: null, edge: false },
+      privacy: NO_PRIVACY,
       env: { AXE_CONFIG: join(home, "c.toml"), ...o.env },
       home,
       relay: async (b) => (relayed.push(open(b)), { status: 200, retryAfter: null, body: confirm(b) }),
@@ -478,8 +482,8 @@ describe("the app", () => {
     expect(await say("{")).toEqual(none);
     expect(await say("null")).toEqual(none);
     expect(await say('{"usage": true, "usage_at": 5}')).toEqual(none);
-    expect(await say('{"notice_at": 5, "usage": true}')).toEqual({ basicSince: 5, usageSince: null });
-    expect(await say('{"notice_at": 5, "usage": true, "usage_at": 9}')).toEqual({ basicSince: 5, usageSince: 9 });
+    expect(await say('{"notice_at": 5, "usage": true}')).toMatchObject({ basicSince: 5, usageSince: null });
+    expect(await say('{"notice_at": 5, "usage": true, "usage_at": 9}')).toMatchObject({ basicSince: 5, usageSince: 9 });
     expect(destination(place)).toBe("https://telemetry.example");
     expect(destination({ ...place, send: "off" })).toBeNull();
     for (const bad of ["", "x", "http://a.example", "https://u:p@a.example", "https://a.example/?q=1", "ftp://a.example"]) expect(destination({ ...place, endpoint: bad })).toBeNull();

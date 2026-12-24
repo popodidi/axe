@@ -12,6 +12,7 @@ use crate::config::{self, Config};
 use crate::db;
 use crate::dispatch;
 use crate::server;
+use crate::telemetry_cli::{notice_and_question, At};
 use crate::transcribe;
 
 #[derive(Parser)]
@@ -270,6 +271,16 @@ enum Cmd {
         #[command(subcommand)]
         command: TelemetryCmd,
     },
+    /// Report a problem with axe: write, look at and send reports
+    ///
+    /// A report is a file on this machine until it is sent: what you write,
+    /// the version and system, and the last hour of the activity log. You
+    /// see all of it first (`axe report show`). Agents prepare one with
+    /// `draft`, for you to review
+    Report {
+        #[command(subcommand)]
+        command: crate::telemetry_cli::ReportCmd,
+    },
     /// Validate and print the local config ($AXE_CONFIG)
     Config,
     /// What to set up next: node, runtime, bot and channel, and what each unlocks
@@ -500,6 +511,18 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum TelemetryCmd {
+    /// The switches, when data was last sent, and what stops it
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Turn a switch on or off
+    Set {
+        switch: crate::telemetry_cli::SwitchName,
+        to: crate::telemetry_cli::OnOff,
+    },
+    /// Ask whether usage may be shared, if that is not answered yet
+    Ask,
     /// Print the kept lines, oldest first; the current hour's counts so far too
     Inspect {
         /// One JSON object per line
@@ -9382,6 +9405,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "runtimes",
             "housekeeping",
             "telemetry",
+            "report",
             "config",
             "setup",
             "init",
@@ -9914,10 +9938,11 @@ fn mono_no_auth(loopback: bool, no_auth: bool, auth: bool, cfg_no_auth: bool) ->
 /// `axe mono`: the server on a thread and the node on this one. Ctrl-C
 /// stops the node first and the server after it, so the node's last calls
 /// still reach it; the server stopping on its own stops the node.
-fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
+fn run_mono(listen: &str, no_auth: bool, auth: bool, actor: &str) -> Result<()> {
     let config_path = config::default_path()?;
     let cfg = Config::load(&config_path)?;
     axe_core::log::init(&cfg.log, "mono")?;
+    notice_and_question(&cfg.telemetry, actor, At::Mono);
     let _telemetry = axe_core::telemetry::start(&cfg.telemetry, "mono");
     mono(listen, no_auth, auth, config_path, cfg)
         .inspect_err(|_| axe_core::telemetry::ended_with_error())
@@ -10272,7 +10297,10 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             let v: Value = client().get(&axe_service::ops::setup::SHOW.url(&[]), &[])?;
             match json {
                 true => println!("{}", serde_json::to_string_pretty(&v)?),
-                false => print!("{}", setup_text(serde_json::from_value(v)?)),
+                false => {
+                    print!("{}", setup_text(serde_json::from_value(v)?));
+                    crate::telemetry_cli::after_setup(&cli.actor);
+                }
             }
         }
         Cmd::Routine { command } => {
@@ -10363,6 +10391,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             let config_path = config::default_path()?;
             let cfg = Config::load(&config_path)?;
             axe_core::log::init(&cfg.log, "server")?;
+            notice_and_question(&cfg.telemetry, &cli.actor, At::Daemon);
             let _telemetry = axe_core::telemetry::start(&cfg.telemetry, "server");
             if std::env::var_os("AXE_TOKEN_FILE").is_some_and(|p| !p.is_empty())
                 && !*no_auth
@@ -10395,7 +10424,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             listen,
             no_auth,
             auth,
-        } => run_mono(listen, *no_auth, *auth)?,
+        } => run_mono(listen, *no_auth, *auth, &cli.actor)?,
         Cmd::Housekeeping { dry_run: _ } => {
             let cfg = Config::load(&config::default_path()?)?;
             let client = crate::client::Client::from_env("housekeeper".into());
@@ -10436,6 +10465,9 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 loaded,
             )?;
             axe_core::log::init(&cfg.log, "node")?;
+            if !*once && reconcile_note.is_none() {
+                notice_and_question(&cfg.telemetry, &cli.actor, At::Daemon);
+            }
             let _telemetry = axe_core::telemetry::start(&cfg.telemetry, "node");
             if let Some(crate::self_upgrade::Handoff::Failed { to, .. }) = &handoff {
                 let to = axe_core::telemetry::version_number(to);
@@ -10457,15 +10489,20 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 return Err(e);
             }
         }
-        Cmd::Telemetry {
-            command:
-                TelemetryCmd::Inspect {
-                    json,
-                    since,
-                    until,
-                    outgoing,
-                },
-        } => print_telemetry(*json, *since, *until, *outgoing)?,
+        Cmd::Telemetry { command } => match command {
+            TelemetryCmd::Status { json } => crate::telemetry_cli::status(*json)?,
+            TelemetryCmd::Set { switch, to } => {
+                crate::telemetry_cli::set(&cli.actor, *switch, *to)?
+            }
+            TelemetryCmd::Ask => crate::telemetry_cli::ask_now(&cli.actor)?,
+            TelemetryCmd::Inspect {
+                json,
+                since,
+                until,
+                outgoing,
+            } => print_telemetry(*json, *since, *until, *outgoing)?,
+        },
+        Cmd::Report { command } => crate::telemetry_cli::report(&client, &cli.actor, command)?,
         Cmd::Config => {
             let cfg_path = config::default_path()?;
             let cfg = Config::load(&cfg_path)?;
@@ -10529,6 +10566,11 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 "one machine: `axe mono` runs server and node in one process instead; another \
                  machine joins with `axe node code` here, then the `axe node join <server> \
                  <code>` line it prints, run there"
+            );
+            notice_and_question(
+                &Config::parse(config::STARTER)?.telemetry,
+                &cli.actor,
+                At::Setup,
             );
         }
         Cmd::Label {
@@ -11295,7 +11337,7 @@ fn run_usage(client: &Client, command: &UsageCmd) -> Result<()> {
 }
 
 /// The chat a command names: `7`, `c7` or `axe_chat:7`.
-fn chat_id(s: &str) -> Result<i64> {
+pub(crate) fn chat_id(s: &str) -> Result<i64> {
     let t = s.trim();
     let t = t
         .strip_prefix("axe_chat:")
@@ -11306,7 +11348,7 @@ fn chat_id(s: &str) -> Result<i64> {
 }
 
 /// The chat of the bot run's context (`$AXE_BOT_CONTEXT` = `axe_chat:<id>`).
-fn context_chat() -> Option<i64> {
+pub(crate) fn context_chat() -> Option<i64> {
     std::env::var("AXE_BOT_CONTEXT")
         .ok()
         .and_then(|c| crate::messaging::chat_of_key(&c))

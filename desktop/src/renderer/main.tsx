@@ -6,7 +6,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { AxeApi } from "../shared/ipc";
 import { App } from "./app";
-import { reactErrorNote, watchWindow } from "./telemetry";
+import { keepError, reactErrorNote, watchWindow } from "./telemetry";
 
 declare global {
   interface Window {
@@ -24,6 +24,7 @@ createRoot(document.getElementById("root")!, {
   onCaughtError: (e) => {
     console.error(e);
     window.axe.telemetry(reactErrorNote(e));
+    keepError(window.axe, e);
   },
 }).render(
   <StrictMode>

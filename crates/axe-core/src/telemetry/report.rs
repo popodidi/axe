@@ -13,7 +13,9 @@ use axe_telemetry::report::{self, Report, Sent, System};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::child::Start as _;
 use super::choices::Choices;
+use super::names::Program;
 use super::send::allowed;
 use super::send::carrier::{answered, Answer};
 use super::store::{self, DAY};
@@ -63,12 +65,7 @@ impl Kept {
                 None => l.to_string(),
             };
         }
-        let of = |k: &str| {
-            self.report[k]
-                .as_str()
-                .unwrap_or("other")
-                .replace('_', " ")
-        };
+        let of = |k: &str| self.report[k].as_str().unwrap_or("other").replace('_', " ");
         let title = format!("{}, {}", of("problem"), of("area"));
         title[..1].to_uppercase() + &title[1..]
     }
@@ -140,7 +137,7 @@ fn system(app: Option<&'static str>) -> System {
     let version = match std::env::consts::OS {
         "macos" => std::process::Command::new("/usr/bin/sw_vers")
             .arg("-productVersion")
-            .output()
+            .output_as(Program::Tool)
             .ok()
             .and_then(|o| String::from_utf8(o.stdout).ok()),
         _ => std::fs::read_to_string("/etc/os-release")
@@ -218,8 +215,7 @@ pub fn list(dir: &Path) -> Vec<Kept> {
 
 pub fn remove(dir: &Path, code: &str) -> Result<()> {
     show(dir, code)?;
-    std::fs::remove_file(dir.join(format!("{code}.json")))
-        .with_context(|| format!("delete {code}"))
+    std::fs::remove_file(dir.join(format!("{code}.json"))).with_context(|| format!("delete {code}"))
 }
 
 /// Sends `k` and keeps it: as sent, or as a draft that says why not. `Err`
@@ -265,13 +261,31 @@ pub fn automatic_off(cfg: &Telemetry) -> Option<&'static str> {
     if cfg.send != TelemetryLevel::Usage {
         return Some("[telemetry] send does not allow it");
     }
-    if !Choices::read(&expand_tilde(&cfg.dir)).auto_reports {
+    let dir = expand_tilde(&cfg.dir);
+    if !Choices::read(&dir).auto_reports {
         return Some("the user did not allow it");
+    }
+    if server_less(&dir) {
+        return Some(SERVER_LESS);
     }
     match allowed::destination(cfg) {
         None => Some("this version of axe has no address to send to"),
         Some(_) => None,
     }
+}
+
+/// Why, when an axe server's admin allows less than Usage.
+pub const SERVER_LESS: &str = "the admin of an axe server you use turned it off";
+
+/// Whether a server that Axe (macOS) knows allows less: `servers.json`, which
+/// the app keeps (`desktop/src/main/telemetry/privacy.ts`). It lists only
+/// servers with a lower maximum, so one that cannot be read counts as one.
+fn server_less(dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(dir.join("servers.json")) else {
+        return false;
+    };
+    serde_json::from_str::<serde_json::Map<String, Value>>(&text)
+        .map_or(true, |all| all.values().any(|max| max != "usage"))
 }
 
 /// Takes one of the day's places for an automatic report about this problem.
@@ -367,6 +381,23 @@ mod tests {
         for part in ["SECRET", "ann", "plan"] {
             assert!(!sent.contains(part), "{sent}");
         }
+    }
+
+    #[test]
+    fn a_server_that_allows_less_is_respected() {
+        let dir = tempfile::tempdir().unwrap();
+        for (text, less) in [
+            ("{}", false),
+            (r#"{"a":"usage"}"#, false),
+            (r#"{"a":"basic"}"#, true),
+            (r#"{"a":"usage","b":"off"}"#, true),
+            ("", true),
+        ] {
+            std::fs::write(dir.path().join("servers.json"), text).unwrap();
+            assert_eq!(server_less(dir.path()), less, "{text}");
+        }
+        std::fs::remove_file(dir.path().join("servers.json")).unwrap();
+        assert!(!server_less(dir.path()));
     }
 
     #[test]

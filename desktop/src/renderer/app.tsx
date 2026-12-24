@@ -8,8 +8,8 @@
  * Remote control's driving indicator (the window frame, the centered chrome
  * pill, the app-centered attribution line and the consent dialog) sits in the
  * chrome strip (`middle`) and over the root, fed by `useRcDrive`. */
-import { Dialog, ToastProvider } from "@axe-os/ui";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Button, Dialog, ToastProvider } from "@axe-os/ui";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AxeApi } from "../shared/ipc";
 import { AxeContext } from "./api";
 import { ActivationBanner } from "./components/activation-banner";
@@ -41,6 +41,10 @@ import { useFullExit, useWindowSize } from "./companion-motion";
 import shell from "./components/shell.module.css";
 import { workspaceInsets } from "./companion-geometry";
 import { emitWorkspaceWidthDelta, isResizeDragging, onResizeDragEnd } from "./resize-drag";
+import { PrivacyNotice } from "./components/privacy-notice";
+import { ReportDialog } from "./components/report-dialog";
+import { PrivacyProvider, usePrivacy, usePrivacyActions, useProvidePrivacy } from "./privacy";
+import type { ReportFrom } from "../shared/privacy";
 import { NotifyOffer } from "./components/notify-offer";
 import { UpdateBanner, UpdateRequired, useUpdates } from "./components/update-banner";
 import banners from "./components/activation-banner.module.css";
@@ -82,16 +86,28 @@ export function Providers({
       <HudContext.Provider value={store}>
         <DraftContext.Provider value={draftStore}>
           <WorkspaceContext.Provider value={ws}>
-            <ToastProvider>
+            <PrivacyProvider>
+            <ToastProvider errorAction={<ReportError />}>
               <LinkDispatchProvider>
                 <RecorderContext.Provider value={recorder}>{children}</RecorderContext.Provider>
               </LinkDispatchProvider>
             </ToastProvider>
+            </PrivacyProvider>
           </WorkspaceContext.Provider>
         </DraftContext.Provider>
       </HudContext.Provider>
     </AxeContext.Provider>
   );
+}
+
+/** On an error message: a report of it, once reports can be sent. */
+function ReportError() {
+  const { report, canSend } = usePrivacyActions();
+  return canSend ? (
+    <Button data-control="report-problem" variant="ghost" onClick={() => report(null)}>
+      Report…
+    </Button>
+  ) : null;
 }
 
 /** The frame: the chrome strip, the workspace card (the canvas) and what
@@ -229,6 +245,17 @@ function Shell() {
     lastSectionRef.current = at;
     setLastSection(at);
   }, []);
+  const [reporting, setReporting] = useState<{ from: ReportFrom; n: number } | null>(null);
+  const report = useCallback((from: ReportFrom) => {
+    // Over Settings the dialog would be a second one: it takes its place.
+    setSettings(false);
+    store.getState().setCmdk(false);
+    setReporting((r) => r ?? { from, n: Date.now() });
+  }, [store]);
+  useEffect(() => api.privacy.onReport(() => report(null)), [api, report]);
+  const [privacy] = usePrivacy();
+  const canSend = privacy?.canSend === true;
+  useProvidePrivacy(useMemo(() => ({ report, settings: () => openAt("privacy"), canSend }), [report, openAt, canSend]));
   const openSettings = () => openAt(lastSectionRef.current ?? undefined);
   // The voice menu's "Manage models…".
   useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
@@ -372,6 +399,7 @@ function Shell() {
     cmdk ||
     settings ||
     adding ||
+    !!reporting ||
     !!pairing ||
     !!drive.prompt;
   const nativeChildOccluded =
@@ -386,11 +414,13 @@ function Shell() {
   }, [api, nativeChildOccluded]);
   if (!state) return <Frame>{null}</Frame>;
   const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.pair ?? pairing.code ?? ""}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;
+  const reportDialog = reporting && <ReportDialog key={reporting.n} from={reporting.from} onClose={() => setReporting(null)} />;
   if (!state.profiles.length)
     return (
       <Frame>
         <ProfileSetup keyStore={state.keyStore} first />
         {pair}
+        {reportDialog}
       </Frame>
     );
   const isFull = form === "full";
@@ -469,6 +499,7 @@ function Shell() {
         <>
           <UpdateRequired state={updates} />
           <NotifyOffer profile={activeId ?? null} />
+          {activeId && !workspaceLoading && <PrivacyNotice key={activeId} driven={drive.driver !== null || drive.watcher !== null || !!drive.prompt} />}
         </>
       }
     >
@@ -494,6 +525,7 @@ function Shell() {
       <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
         <ProfileSetup keyStore={state.keyStore} first={false} onDone={() => setAdding(false)} />
       </Dialog>
+      {reportDialog}
       <RcConsentDialog drive={drive} />
     </Frame>
     </ProfileIdContext.Provider>

@@ -25,7 +25,7 @@
  */
 import { appendFileSync, existsSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
-import { homedir, hostname } from "node:os";
+import { homedir, hostname, userInfo } from "node:os";
 import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
@@ -116,12 +116,49 @@ if (userDataOverride) app.setPath("userData", userDataOverride);
 
 // What the app does, in a local log (telemetry/): from here on, so the start is in it.
 const telemetry = new Telemetry({
-  info: { version: app.getVersion(), commit: build.commit, edge: id.kind === "edge" },
+  info: { version: app.getVersion(), commit: build.commit, edge: id.kind === "edge", released: app.isPackaged && id.kind !== "edge" },
   env: process.env,
   home: homedir(),
   shellDoNotTrack: () => loginShellVar("DO_NOT_TRACK"),
   relay: (batch) => bridge.relayTelemetry(batch),
+  privacy: {
+    server: async (activity) => {
+      const r = await bridge.request<{ max?: unknown; activity?: unknown }>("GET", `/api/telemetry${activity ? "?activity=1" : ""}`, undefined, AbortSignal.timeout(2500));
+      if (r.ok) return r.value;
+      // An older server has no such thing.
+      if (r.status === 404 || r.status === 405) return null;
+      throw new Error(r.error);
+    },
+    profiles: () => profilesNow(),
+    names: () => namesToHide(),
+    blob: async (sha256) => {
+      const r = await bridge.blob(sha256, "bytes=0-65535");
+      if (!r.ok) throw new Error("the draft could not be loaded");
+      return (await r.text()).slice(0, 65_536);
+    },
+    screenshot: async () => {
+      if (!win || win.isDestroyed()) return null;
+      const image = await win.webContents.capturePage();
+      const { width } = image.getSize();
+      return width ? (width > 1600 ? image.resize({ width: 1600 }) : image).toJPEG(80) : null;
+    },
+    osVersion: () => process.getSystemVersion(),
+  },
 });
+/** The profiles, once they are read. */
+let profilesNow: () => { active: string | null; all: string[]; names: string[] } | null = () => null;
+/** What a problem report hides: the names of the user, this Mac, the servers, bots, chats, nodes and repositories. */
+async function namesToHide(): Promise<string[]> {
+  const { host } = bridge.state;
+  const here = [userInfo().username, hostname(), hostname().split(".")[0], host ?? "", (host ?? "").split(":")[0], ...(profilesNow()?.names ?? [])];
+  const signal = AbortSignal.timeout(2500);
+  const [bots, chats, nodes, repos] = await Promise.all([bridge.listBots(signal), bridge.listChats(signal), bridge.listNodes(signal), bridge.request<unknown>("GET", "/api/repos", undefined, signal)]);
+  const named = (v: unknown): string[] => {
+    const all = Array.isArray(v) ? v : ((v as { repos?: unknown } | null)?.repos ?? []);
+    return (Array.isArray(all) ? all : []).flatMap((x: { name?: unknown; title?: unknown }) => [x?.name, x?.title].filter((n): n is string => typeof n === "string"));
+  };
+  return [...here, ...[bots, chats, nodes, repos].flatMap((r) => (r.ok ? named(r.value) : []))].flatMap((n) => [n, n.replace(/^node:/, "")]);
+}
 telemetry.watchApp(
   app,
   (contents) => {
@@ -377,18 +414,20 @@ app.whenReady().then(async () => {
   // What the window shows (setViewing): banners stay quiet for it while focused.
   let viewing: number[] = [];
   const currentProfileId = () => activator?.state.activeId ?? store.activeId ?? null;
+  profilesNow = () => ({ active: currentProfileId(), all: store.list().map((p) => p.id), names: store.list().map((p) => p.name) });
   const openTargets = new OpenTargets({
     profileId: () => currentProfileId(),
     connected: () => bridge.state.status === "connected",
     showWindow,
     nudge: () => send(CH.openTarget, null),
   });
-  const openSettings = (section: SettingsSection) => {
+  const showAndSend = (channel: string, value: unknown) => {
     const fresh = !win;
     showWindow();
-    if (fresh || win?.webContents.isLoading()) win?.webContents.once("did-finish-load", () => send(CH.openSettings, section));
-    else send(CH.openSettings, section);
+    if (fresh || win?.webContents.isLoading()) win?.webContents.once("did-finish-load", () => send(channel, value));
+    else send(channel, value);
   };
+  const openSettings = (section: SettingsSection) => showAndSend(CH.openSettings, section);
   let notificationsChanged = () => {};
   const center = new NotificationCenter({
     prefs: () => settings.app.notifications,
@@ -613,6 +652,7 @@ app.whenReady().then(async () => {
         const focused = BrowserWindow.getFocusedWindow() ?? win;
         if (focused && !focused.isDestroyed()) focused.close();
       },
+      reportProblem: () => showAndSend(CH.report, null),
     });
     if (hooks) hooks.appMenu = appMenu;
     updateAppMenu();
@@ -925,9 +965,15 @@ app.whenReady().then(async () => {
       },
     },
     telemetry,
+    privacy: telemetry.privacy,
     trace,
   });
+  let servedBy = "";
   bridge.onState((s) => {
+    // What its admin allows, on every new connection.
+    const now = s.status === "connected" ? `${currentProfileId()} ${s.host}` : "";
+    if (now && now !== servedBy) void telemetry.privacy.connected();
+    servedBy = now;
     const pid = currentProfileId();
     if (pid && s.serverVersion && ranges.record(pid, s.host, s.desktopCompat ?? null)) updates.serverChanged();
     hub.setPrincipal(s.principal);

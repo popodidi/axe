@@ -4683,6 +4683,20 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
     match (req.method.as_str(), path.as_slice()) {
         ("POST", ["api", "bots", name, "tg", "send-file"]) => tg_send_file(st, req, name),
         ("GET", ["healthz"]) => ok(200, &json!({ "ok": true })),
+        // For Axe (macOS): the most its users may send, and with
+        // `?activity=1` this server's last hour for a problem report.
+        ("GET", ["api", "telemetry"]) => {
+            let cfg = &st.cfg.telemetry;
+            let mut v = json!({ "max": cfg.send });
+            if req.query("activity") == Some("1") {
+                let dir = axe_core::config::expand_tilde(&cfg.dir);
+                v["activity"] = json!(axe_core::telemetry::report::activity(
+                    &dir,
+                    axe_core::telemetry::now()
+                ));
+            }
+            ok(200, &v)
+        }
 
         ("POST", ["api", "dispatcher", "recovery"]) => {
             let b: serde_json::Value = req.json()?;

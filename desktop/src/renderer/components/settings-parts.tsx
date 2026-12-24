@@ -45,7 +45,7 @@ export function Segmented<T extends string>({
 }
 
 /** A labelled pill switch (role="switch"): the label and hint on the left. */
-export function SwitchRow({ label, hint, checked, onChange }: { label: string; hint?: React.ReactNode; checked: boolean; onChange: (on: boolean) => void }) {
+export function SwitchRow({ label, hint, checked, disabled = false, onChange }: { label: string; hint?: React.ReactNode; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
   const id = useId();
   return (
     <div className={styles.switchRow}>
@@ -55,7 +55,7 @@ export function SwitchRow({ label, hint, checked, onChange }: { label: string; h
         </span>
         {hint && <span className={styles.hint}>{hint}</span>}
       </div>
-      <input type="checkbox" role="switch" className={styles.switch} aria-labelledby={id} checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <input type="checkbox" role="switch" className={styles.switch} aria-labelledby={id} checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
     </div>
   );
 }

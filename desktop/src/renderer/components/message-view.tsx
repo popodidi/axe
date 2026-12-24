@@ -58,6 +58,8 @@ import { useHud, useHudStore } from "../hud-store";
 import { isResizeDragging, onResizeDragEnd } from "../resize-drag";
 import { Markdown as MarkdownText } from "./markdown";
 import { ReplyQuote, who } from "./reply-quote";
+import { DRAFT_TYPE } from "../../shared/privacy";
+import { ReportCard } from "./report-card";
 import { SealedFormCard } from "./sealed-form-card";
 import styles from "./message-view.module.css";
 
@@ -75,7 +77,7 @@ export { who };
 const size = (n?: number | null) =>
   n == null ? "" : n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`;
 
-function Attachments({ list }: { list: Attachment[] }) {
+function Attachments({ list, by, at }: { list: Attachment[]; by: string; at: string }) {
   const api = useAxe();
   const links = useLinkDispatch();
   const setPreview = useHud((s) => s.setPreview);
@@ -114,7 +116,9 @@ function Attachments({ list }: { list: Attachment[] }) {
       {list
         .filter((a) => !a.mime?.startsWith("image/"))
         .map((a) =>
-          a.mime?.startsWith("video/") ? (
+          a.mime === DRAFT_TYPE && by.startsWith("bot:") ? (
+            <ReportCard key={a.sha256} blob={a.sha256} by={by.slice(4)} at={at} />
+          ) : a.mime?.startsWith("video/") ? (
             <video key={a.sha256} className={styles.video} src={api.blobUrl(a.sha256)} controls preload="metadata" />
           ) : a.mime?.startsWith("audio/") ? (
             <div key={a.sha256} className={styles.audio} data-voice={isVoice(a) || undefined}>
@@ -824,7 +828,7 @@ export const MessageView = memo(function MessageView({
                   : "Transcribing…"}
               </p>
             )}
-            {atts.length > 0 && <Attachments list={atts} />}
+            {atts.length > 0 && <Attachments list={atts} by={m.sender} at={m.at} />}
           </CollapsibleContent>
         )}
         {links.map((l) => (

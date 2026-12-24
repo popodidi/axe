@@ -866,7 +866,9 @@ unauthenticated credential exchanges (`POST /api/tokens/pairing/redeem`,
 `/api/bots/{name}/wakes/{id}/voice`, `/api/backup`) and the internal
 node/dispatcher protocol (`/api/dispatcher*`, and `POST /api/telemetry`, where
 a node or Axe (macOS) hands over [telemetry](../../../telemetry/README.md) to
-pass on).
+pass on). `GET /api/telemetry` answers `{"max": "off"|"basic"|"usage"}`, the
+server's `[telemetry] send`, and with `?activity=1` also `activity`: the last
+hour of its activity log, for a problem report.
 
 ## Remote control
 

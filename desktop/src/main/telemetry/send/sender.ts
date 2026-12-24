@@ -15,7 +15,7 @@ const MINUTE = 60;
 const BACKOFF = HOUR;
 
 /** From when on each level may be sent; null: not at all. */
-export type Allowed = { basicSince: number | null; usageSince: number | null };
+export type Allowed = { basicSince: number | null; usageSince: number | null; autoReports?: boolean };
 type Making = { basic: boolean; from: number; to: number; due: boolean };
 type State = Ids & {
   week: number;
@@ -153,9 +153,10 @@ export class Sender {
     if (l.batches) this.state = { ...this.state, lost: { batches: lost.batches + l.batches, events: lost.events + l.events } };
   }
 
-  private async make(now: number, { basicSince, usageSince }: Allowed): Promise<void> {
+  private async make(now: number, allowed: Allowed): Promise<void> {
+    const { basicSince, usageSince } = allowed;
     const pending = this.state.making;
-    if (pending) return this.finish(pending, usageSince !== null, now);
+    if (pending) return this.finish(pending, allowed, now);
     // No id before the first answer.
     if (basicSince === null && usageSince === null) return;
     const thisWeek = week(Math.floor(now / DAY));
@@ -167,7 +168,9 @@ export class Sender {
       if (due || (this.fresh && now >= from + HOUR)) {
         await this.d.settle();
         this.fresh = false;
-        return this.finish({ basic: true, from, to: now, due }, usageSince !== null, now);
+        // Whichever process does this first tells of them.
+        await this.outbox.takeQuestions();
+        return this.finish({ basic: true, from, to: now, due }, allowed, now);
       }
     }
     if (usageSince !== null) {
@@ -176,7 +179,7 @@ export class Sender {
       const from = Math.min(Math.max(this.state.usage_until, Math.ceil(usageSince / HOUR), hour - LIMITS.keep_seconds / HOUR), hour);
       if (hour > from && now % HOUR >= this.offset) {
         await this.d.settle();
-        return this.finish({ basic: false, from, to: hour, due: false }, true, now);
+        return this.finish({ basic: false, from, to: hour, due: false }, allowed, now);
       }
     }
   }
@@ -193,7 +196,7 @@ export class Sender {
     return now >= this.checkAt.at;
   }
 
-  private async finish(m: Making, usageOn: boolean, now: number) {
+  private async finish(m: Making, allowed: Allowed, now: number) {
     const before = this.state;
     try {
       await this.save({ ...before, making: m });
@@ -207,8 +210,8 @@ export class Sender {
     if (m.basic) {
       // A run's own line has the start of its hour.
       const since = Math.floor(Math.min(s.checked_at ?? m.from, m.from) / HOUR) * HOUR;
-      const lines = await this.d.lines(since, m.to, basicLine);
-      const b = basic(s, this.d.from, m.from, m.to, m.due, usageOn, s.lost, lines);
+      const lines = [...(await this.d.lines(since, m.to, basicLine)), ...(await this.outbox.questions())];
+      const b = basic(s, this.d.from, m.from, m.to, m.due, { usage: allowed.usageSince !== null, reports: allowed.autoReports === true }, s.lost, lines);
       made = b ? [b] : [];
       next.basic_until = m.to;
       if (m.due) [next.first_check, next.checked_at] = [s.first_check ?? m.to, m.to];

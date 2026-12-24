@@ -300,7 +300,10 @@ mod tests {
         Choices::change(dir.path(), |c| c.set(Switch::Reports, true, T)).unwrap();
         let v: Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
         assert_eq!(v["later"]["a"], 1);
-        assert_eq!((&v["notice_at"], &v["auto_reports"]), (&json!(5), &json!(true)));
+        assert_eq!(
+            (&v["notice_at"], &v["auto_reports"]),
+            (&json!(5), &json!(true))
+        );
         // Only the file itself is left.
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }

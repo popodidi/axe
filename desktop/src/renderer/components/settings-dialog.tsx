@@ -22,6 +22,7 @@
  *   companion side: where the companion docks, saved with that profile),
  *   Voice (voice input's model, microphone and language; speech-models.tsx
  *   `VoiceModels`), CLI (the `axe` command in PATH, cli-path.tsx) and
+ *   Privacy (what is sent, and problem reports; privacy-settings.tsx) and
  *   Updates (update-settings.tsx).
  *
  * Profile fields save together from a bar that appears once one is edited
@@ -44,6 +45,7 @@ import { Row, Segmented, SwitchRow } from "./settings-parts";
 import styles from "./settings-dialog.module.css";
 import { NotificationPrefsPanel, NotificationRules } from "./notification-settings";
 import { RcSettingsPanel } from "./rc-drive";
+import { PrivacySettings } from "./privacy-settings";
 import { UpdateSettings } from "./update-settings";
 import { NodeModels, VoiceModels } from "./speech-models";
 import { VoiceDefaults } from "./voice";
@@ -80,6 +82,7 @@ const APP_SECTIONS: [SettingsSection, string][] = [
   ["voice", "Voice"],
   ["notifications", "Notifications"],
   ["cli", "CLI"],
+  ["privacy", "Privacy"],
   ["updates", "Updates"],
 ];
 const TITLES = Object.fromEntries([...PROFILE_SECTIONS, ...APP_SECTIONS]) as Record<SettingsSection, string>;
@@ -536,6 +539,7 @@ export function SettingsDialog({
                 <CliSettings onBusy={setCliBusy} />
               </Panel>
             )}
+            {section === "privacy" && <PrivacySettings />}
             {section === "updates" && (
               <Panel aria-label="Desktop updates">
                 <PanelHead label="Desktop updates" />

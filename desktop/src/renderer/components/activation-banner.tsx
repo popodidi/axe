@@ -9,10 +9,12 @@
  */
 import type { ProfilesState } from "../../shared/profiles";
 import { useAxe } from "../api";
+import { usePrivacyActions } from "../privacy";
 import styles from "./activation-banner.module.css";
 
 export function ActivationBanner({ state, onSettings }: { state: ProfilesState; onSettings: () => void }) {
   const api = useAxe();
+  const { report, canSend } = usePrivacyActions();
   const a = state.activation;
   if (!a.activeId && a.phase !== "switching") {
     return (
@@ -47,6 +49,11 @@ export function ActivationBanner({ state, onSettings }: { state: ProfilesState; 
       <button type="button" className={styles.action} onClick={() => void api.copyText(a.error!)}>
         Copy
       </button>
+      {canSend && (
+        <button data-control="report-problem" type="button" className={styles.action} onClick={() => report(null)}>
+          Report…
+        </button>
+      )}
       {retry && (
         <button data-control="profile-switch" type="button" className={styles.action} onClick={() => void api.switchProfile(retry)}>
           Retry

@@ -24,6 +24,7 @@ import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/upd
 import type { Transcribed, VoiceAudio } from "../shared/voice";
 import type { LocalStt, SttModel, SttView } from "../shared/stt";
 import type { Microphone, Recorder, Recording } from "../renderer/recorder";
+import type { PrivacyApi, PrivacyState, ReportFull, ReportParts } from "../shared/privacy";
 import { MockNode } from "./mock-node";
 
 const T0 = Date.parse("2026-12-15T09:00:00Z");
@@ -156,6 +157,71 @@ export class MockApi implements AxeApi {
   /** Real Main-hosted data hub backing `hub*` IPC methods in tests and the browser lab. */
   readonly hub: AxeDataHub;
   readonly hubBridge: HubIpcBridge;
+  /** What Main says about telemetry: by default, as in this version, there is nowhere to send to. */
+  privacyState: PrivacyState = {
+    basic: true, usage: false, reports: false, serverMax: "usage", macMax: "usage", blocked: "no_address", notice: false, question: null, canSend: false, crashed: false, lastSent: null,
+    specUrl: "https://github.com/popodidi/axe/tree/v0.18.0/telemetry",
+  };
+  /** What the report dialog gets, whoever prepared it. */
+  reportParts: ReportParts = {
+    id: "00", code: "AX-7K2M", text: "", by: null, agent: false, system: "Axe 0.18.0 · macOS 26.2 · Apple silicon",
+    activity: ["2026-12-15 09:00:00 desktop pane pane=chat change=opened"], errors: ["ENOENT: open '[path hidden]'"], screenshot: null, failed: null,
+  };
+  /** The reports of this Mac. */
+  keptReports: ReportFull[] = [];
+  /** Why the next sends fail; null: they go through. */
+  sendFails: string | null = null;
+  private reportCbs = new Set<() => void>();
+  /** The menu's "Report a Problem…". */
+  menuReport() {
+    this.reportCbs.forEach((cb) => cb());
+  }
+  readonly privacy: PrivacyApi = {
+    state: async () => (this.calls.push({ method: "privacy.state", args: [] }), structuredClone(this.privacyState)),
+    set: (which, on) =>
+      this.reply("privacy.set", [which, on], () => {
+        const s = this.privacyState;
+        this.privacyState = { ...s, notice: false, question: which === "usage" ? null : s.question, [which]: on, ...(which === "basic" && !on && { usage: false }) };
+        return { ok: true, value: structuredClone(this.privacyState) };
+      }),
+    told: (what, question) =>
+      this.reply("privacy.told", [what, question], () => {
+        const s = this.privacyState;
+        this.privacyState = { ...s, notice: false, ...(what !== "notice" && { question: null }), ...((what === "yes" || what === "no") && { usage: what === "yes" }) };
+        return { ok: true, value: structuredClone(this.privacyState) };
+      }),
+    sample: async () => [
+      { label: "Agent run finished", value: "8 min" },
+      { label: "Chat opened", value: "6 times" },
+      { label: "Message sent", value: "210 ms" },
+    ],
+    recorded: () => this.reply("privacy.recorded", [], () => ({ ok: true, value: { lines: [...this.reportParts.activity], total: this.reportParts.activity.length, dir: "/Users/me/.local/state/axe/telemetry" } })),
+    open: (from) =>
+      this.reply("privacy.open", [from], () => {
+        const kept = from && "code" in from ? this.keptReports.find((r) => r.code === from.code) : null;
+        const text = typeof kept?.report.text === "string" ? kept.report.text : this.reportParts.text;
+        return { ok: true, value: { ...structuredClone(this.reportParts), ...(kept && { code: kept.code, text, failed: kept.failed }), ...(from && "blob" in from && { by: from.by, agent: true }) } };
+      }),
+    finish: (r, send) =>
+      this.reply("privacy.finish", [r, send], () => {
+        const p = this.reportParts;
+        const failed = send ? this.sendFails : null;
+        const view: ReportFull = { code: p.code, title: r.text, at: 1766800000, sent: p.agent ? "agent" : "person", by: p.by, sentAt: send && !failed ? 1766800000 : null, failed, report: { code: p.code, text: r.text } };
+        this.keptReports = [view, ...this.keptReports.filter((k) => k.code !== p.code)];
+        return { ok: true, value: view };
+      }),
+    retry: (code) =>
+      this.reply("privacy.retry", [code], () => {
+        const k = this.keptReports.find((r) => r.code === code)!;
+        Object.assign(k, this.sendFails ? { failed: this.sendFails } : { failed: null, sentAt: 1766800000 });
+        return { ok: true, value: structuredClone(k) };
+      }),
+    reports: () => this.reply("privacy.reports", [], () => ({ ok: true, value: structuredClone(this.keptReports) })),
+    report: (code) => this.reply("privacy.report", [code], () => ({ ok: true, value: structuredClone(this.keptReports.find((r) => r.code === code)!) })),
+    remove: (code) => this.reply("privacy.remove", [code], () => ((this.keptReports = this.keptReports.filter((r) => r.code !== code)), { ok: true as const, value: null })),
+    error: (message) => void this.calls.push({ method: "privacy.error", args: [message] }),
+    onReport: (cb) => (this.reportCbs.add(cb), () => void this.reportCbs.delete(cb)),
+  };
   /** Synthetic canvas resource fixtures (for unit tests & Playwright browser lab). */
   docs = new Map<string, import("@axe-os/api-types").DocBody>();
   /** Answers every docs listing instead of `docs` (a failure, or a promise that never settles). */

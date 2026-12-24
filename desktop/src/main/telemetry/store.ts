@@ -262,3 +262,23 @@ export async function prune(dir: string, now: number, maxBytes: number = LIMITS.
     total -= e.bytes;
   }
 }
+
+/** Every line of every axe process in `dir` from `from` (Unix seconds) on, with its `process`, oldest first. */
+export async function logLines(dir: string, from: number): Promise<Record<string, unknown>[]> {
+  const out = new Map<string, Record<string, unknown>>();
+  for (const e of await entries(dir)) {
+    if (e.name.endsWith(".tmp") || (e.day && e.day < dayName(from))) continue;
+    const process = e.name.split("-")[0];
+    for (const l of (await readFile(join(dir, e.name), "utf8").catch(() => "")).split("\n")) {
+      if (!(Number(/"at":(\d+)/.exec(l)?.[1]) >= from)) continue;
+      try {
+        // A crash between two writes can leave a line in two files; a single event is in the recent one too.
+        out.set(`${process} ${l}`, { process, ...(JSON.parse(l) as Record<string, unknown>) });
+      } catch {
+        // Cut short.
+      }
+    }
+  }
+  const when = (l: Record<string, unknown>) => Number(l.at) * 1000 + Number(l.at_ms ?? 0);
+  return [...out.values()].sort((a, b) => when(a) - when(b));
+}

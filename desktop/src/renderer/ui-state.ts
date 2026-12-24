@@ -53,6 +53,7 @@ const SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
   "voice",
   "notifications",
   "cli",
+  "privacy",
   "updates",
 ]);
 

@@ -25,12 +25,14 @@ import { KeyStoreUnavailable } from "./profile/secrets";
 import { allowedExternal, validSender } from "./security";
 import type { AppSettingsStore } from "./settings";
 import type { Telemetry } from "./telemetry";
+import type { Privacy } from "./telemetry/privacy";
+import { registerPrivacy } from "./telemetry/privacy-ipc";
 import { UpdateError, type UpdateService } from "./updater/update-service";
 import type { LocalStt, Transcriber } from "./voice/transcriber";
 import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiReply } from "../shared/rc";
 
 type Frame = { url: string; parent?: unknown } | null | undefined;
-type InvokeEvent = { senderFrame: Frame; sender?: WebContentsLike };
+export type InvokeEvent = { senderFrame: Frame; sender?: WebContentsLike };
 type IpcMainLike = {
   handle(channel: string, fn: (e: InvokeEvent, ...args: unknown[]) => unknown): void;
   on(channel: string, fn: (e: InvokeEvent, ...args: unknown[]) => void): void;
@@ -100,6 +102,8 @@ export type IpcDeps = {
   notify?: NotifyIpc;
   /** The local activity log (`telemetry/`). */
   telemetry?: Pick<Telemetry, "ipc" | "layout" | "note">;
+  /** What is sent, and problem reports (`telemetry/privacy.ts`). */
+  privacy?: Privacy;
   /** Every reply as it leaves Main (the IPC trace, `AXE_DESKTOP_IPC_TRACE`). */
   trace?: (channel: string, reply: unknown) => void;
   /** Remote control's window side: the renderer's answers, state changes,
@@ -163,6 +167,8 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     ipc.handle(channel, async (e, ...args) => {
       const startedAt = performance.now();
       const reply = await fn(e, ...args);
+      const failed = reply as { ok?: unknown; error?: unknown } | null | undefined;
+      if (failed && typeof failed === "object" && failed.ok === false) d.privacy?.errors.add(`${channel.replace(/^axe:/, "")}: ${String(failed.error)}`);
       d.telemetry?.ipc(channel, startedAt, reply, channel === CH.hubAction ? args[0] : undefined);
       traced?.(channel, reply);
       return reply;
@@ -176,6 +182,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   ipc.on(CH.telemetry, (e, note) => {
     if (validSender(e.senderFrame, d.app)) d.telemetry?.note(note);
   });
+  if (d.privacy) registerPrivacy({ handle, on, guard, valid: (e) => validSender(e.senderFrame, d.app) }, d.privacy);
   const P = d.profiles;
   const key = (chat: number) => draftKey(P.activator.state.activeId ?? "none", d.bridge.state.principal, chat);
   const b = d.bridge;

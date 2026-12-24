@@ -18,9 +18,12 @@ export type SendPlace = { dir: string; send: "off" | "basic" | "usage"; endpoint
 const DESTINATION = "";
 
 /** Where batches go: `https`, or plain `http` to this Mac. Null: nothing is sent. */
-export function destination(p: SendPlace): string | null {
+export const destination = (p: SendPlace): string | null => (p.send === "off" ? null : address(p));
+
+/** Where a problem report a person sends goes: that is their own doing, whatever `[telemetry] send` says. */
+export function address(p: Pick<SendPlace, "endpoint">): string | null {
   const at = (p.endpoint.trim() || DESTINATION).replace(/\/+$/, "");
-  if (p.send === "off" || !URL.canParse(at)) return null;
+  if (!URL.canParse(at)) return null;
   const u = new URL(at);
   const here = ["127.0.0.1", "[::1]", "localhost"].includes(u.hostname);
   return !u.username && !u.password && !/[?#]/.test(at) && (u.protocol === "https:" || (u.protocol === "http:" && here)) ? at : null;

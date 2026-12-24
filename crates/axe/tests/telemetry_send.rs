@@ -203,7 +203,8 @@ fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
-/// Off, `DO_NOT_TRACK=1`, no notice or a build as it is: not one connection.
+/// Off, `DO_NOT_TRACK=1`, no notice (Axe (macOS) runs it, and shows its own)
+/// or a build as it is: not one connection.
 #[test]
 fn nothing_leaves_without_a_clear_yes() {
     let cases: [(&str, bool, bool, &str); 6] = [
@@ -226,7 +227,12 @@ fn nothing_leaves_without_a_clear_yes() {
                 }
                 rig.did("server", &[op(1)]);
                 rig.did("node", &[op(1)]);
-                let env = [("DO_NOT_TRACK", dnt), ON[1]];
+                let desktop = if told { "" } else { "this-mac" };
+                let env = [
+                    ("DO_NOT_TRACK", dnt),
+                    ("AXE_DESKTOP_PROFILE", desktop),
+                    ON[1],
+                ];
                 let srv = rig.server(&env);
                 let node = srv.dispatcher(&[], &env);
                 if !silent {
