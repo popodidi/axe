@@ -224,6 +224,58 @@ describe("axe.pulse runtimes by node", () => {
   });
 });
 
+describe("axe.pulse work on a removed node", () => {
+  const nodes = (status: string, ...list: { name: string; connected: boolean }[]) => ({ status, error: status === "error" ? "HTTP 500" : null, nodes: list.map((n) => ({ ...n, state: "active" })) });
+  const studio = { name: "studio", connected: true };
+  const on = (id: number, node: string | null, state = "escalated") => pulseTask(id, state, "atlas", { pinned_node: node && `node:${node}` } as never);
+  const lanes = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-part="node-lane"]')].map((l) => [l.dataset.key, l.getAttribute("aria-label")!.split(",")[0]]);
+  const quiet = { ...PULSE_EMPTY, "nodes.list": nodes("ready", studio) };
+
+  it("shows it in the one row for no node, never by the node's name", () => {
+    const service = { name: "relay", bot: "atlas", node: "attic", enabled: true, kind: "daemon", status: { state: "stopped", dispatcher: "attic", restarts: 0, failures: 0 } };
+    const { container } = mount({
+      ...quiet,
+      "tasks.list": tasksOf([on(1, "attic"), on(2, "cellar"), on(3, null), on(4, "studio")]),
+      "services.list": { status: "ready", error: null, services: [service] },
+    });
+    expect(lanes(container)).toEqual([["studio", "1 escalated"], ["", "3 escalated"]]);
+    expect(screen.getByTestId("pulse-graph").textContent).toContain("No nodenot on a node");
+    expect(sections().getByText("#1")).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId("pulse-services")).getByRole("button", { name: /relay/ }));
+    expect(screen.getByTestId("pulse-services").textContent).toContain("No node");
+    expect(container.innerHTML).not.toMatch(/attic|cellar|removed/);
+  });
+
+  it("draws no such row without such a task, and keeps an offline node's", () => {
+    const { container } = mount({
+      ...quiet,
+      "nodes.list": nodes("ready", studio, { name: "away", connected: false }),
+      "tasks.list": tasksOf([on(1, "away")]),
+      "tasks.done": tasksOf([on(9, "attic", "done")]),
+    });
+    expect(lanes(container)).toEqual([["studio", "0 escalated"], ["away", "1 escalated"]]);
+    expect(screen.getByTestId("pulse-graph").textContent).toContain("awayoffline");
+    expect(screen.getByTestId("pulse-graph").textContent).not.toContain("No node");
+  });
+
+  it("moves no task there while the node list loads or failed", () => {
+    const over: Record<string, unknown> = { ...quiet, "tasks.list": tasksOf([on(1, "studio"), on(2, "attic")]) };
+    const { container, refresh } = mountOverview("axe.pulse", PulsePreset, (spec) => pulseRespond(over)(spec));
+    for (const status of ["idle", "loading", "error"]) {
+      over["nodes.list"] = nodes(status);
+      refresh();
+      expect(lanes(container)).toEqual([]);
+      // The task list and the counts still have them.
+      expect(sections().getByText("#1")).toBeTruthy();
+      expect(sections().getByText("#2")).toBeTruthy();
+      expect(container.innerHTML).not.toContain("attic");
+    }
+    over["nodes.list"] = nodes("ready", studio);
+    refresh();
+    expect(lanes(container)).toEqual([["studio", "1 escalated"], ["", "1 escalated"]]);
+  });
+});
+
 describe("axe.pulse while hidden", () => {
   /** A canvas that records drawing, and animation frames run by hand. */
   let draws = 0;

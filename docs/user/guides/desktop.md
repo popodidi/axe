@@ -450,8 +450,10 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       moving dot for every live run between its bot and its node, with one
       dot per task around them in the same state colors as in chat: queued
       and blocked work beside its bot, escalated work and what was done in
-      the last three hours beside its node. Hover a dot for its name and what
-      it waits on; click it, or a row in the task list, to open the task.
+      the last three hours beside its node (**No node** holds escalated work
+      that was never placed or whose node was removed). Hover a dot for its
+      name and what it waits on; click it, or a row in the task list, to open
+      the task.
       Below are the nodes with their load, every node's runtimes with their
       quota (a column per node when there are several; the ready and running
       counts cover the nodes that are online and answered), 14 days of spend,

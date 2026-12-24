@@ -7,7 +7,7 @@ import type { LinkModifiers } from "../../../shared/canvas/contract";
 import { nodeLoad, nodeTitle, runtimeStatus } from "./fleet-preset";
 import { GROUP_NOTE, type NodeRuntimes } from "./node-runtimes";
 import { loadOf, type PulseData } from "./pulse-data";
-import { age, cronWords, nodeName, openDeps, ownerKey, plural, serviceNode, serviceOwner, since, type Finished } from "./pulse-model";
+import { age, cronWords, nodeName, openDeps, ownerKey, placeOf, plural, serviceNode, serviceOwner, since, type Finished } from "./pulse-model";
 import { count, Empty, Heatmap, hourLabel, hourTotals, Meter, MoreList, shortDay, StackedDays, usd } from "./pulse-parts";
 import { DAYS, doneByDay, heatOf, spendByDay, stackDays, sum, type Lens } from "./pulse-stats";
 import styles from "./pulse-preset.module.css";
@@ -44,7 +44,7 @@ export function ServerLine({ data }: { data: PulseData }) {
   const b = build(server);
   const same = series.filter((s) => s.current?.node_version === server).length;
   const oldest = Math.max(0, ...series.flatMap((s) => (s.current ? [s.now - s.current.at] : [])));
-  const views = [data.active, data.costSnap, data.nodes, data.bots, data.services, data.routines, ...Object.values(data.metrics)];
+  const views = [data.active, data.costSnap, data.nodes, data.bots, data.services, data.routines, ...data.nodeList.map((n) => data.metrics[n.name])];
   const failing = views.filter((s) => s?.status === "error").length + [data.history, data.attention].filter((r) => r.failed).length + data.runtimes.filter((g) => g.state === "failed").length;
   return (
     <span className={styles.server}>
@@ -444,7 +444,7 @@ const until = (at: number, now: number) => {
 const clock = (at: number) => (at > 0 ? new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 const time = (iso: string | undefined) => Date.parse(iso ?? "");
 
-function serviceRow(s: ServiceSummary, nodes: readonly NodeSummary[], now: number): AutoRow & { rank: number } {
+function serviceRow(s: ServiceSummary, nodes: readonly NodeSummary[], nodesReady: boolean, now: number): AutoRow & { rank: number } {
   const { status } = s;
   const cron = s.kind === "cron";
   const state = serviceState(s);
@@ -476,7 +476,7 @@ function serviceRow(s: ServiceSummary, nodes: readonly NodeSummary[], now: numbe
     next: off || (running && !cron) ? "" : until(next, now),
     details: [
       ["Schedule", s.schedule],
-      ["Node", node && nodeName(nodes, node)],
+      ["Node", node && nodeName(nodes, placeOf(nodes, nodesReady, node) ?? node)],
       ["State", state],
       ["Started", clock(time(status.started_at))],
       ["Finished", clock(time(status.finished_at))],
@@ -488,10 +488,10 @@ function serviceRow(s: ServiceSummary, nodes: readonly NodeSummary[], now: numbe
   };
 }
 
-export function ServicesCard({ snap, bot, nodes, now }: { snap: ServicesListSnapshot | null; bot: string; nodes: readonly NodeSummary[]; now: number }) {
+export function ServicesCard({ snap, bot, nodes, nodesReady, now }: { snap: ServicesListSnapshot | null; bot: string; nodes: readonly NodeSummary[]; nodesReady: boolean; now: number }) {
   const rows = (snap?.services ?? [])
     .filter((s) => !bot || serviceOwner(s) === bot)
-    .map((s) => serviceRow(s, nodes, now))
+    .map((s) => serviceRow(s, nodes, nodesReady, now))
     .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name));
   const of = (tone: AutoRow["tone"]) => rows.filter((r) => r.tone === tone).length;
   return (

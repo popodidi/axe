@@ -75,8 +75,6 @@ export const PulseGraph = memo(function PulseGraph({
     engine.current?.update({ flow, strands, nodeName: (id) => nodeName(nodes, id) });
   }, [flow, strands, nodes, samples]);
 
-  // Escalated work on a node that is gone still needs its place on the right.
-  const gone = [...flow.escalated.keys()].filter((k) => !nodes.some((n) => n.name === k));
   return (
     <>
       <div className={styles.flow} ref={flowRef} data-testid="pulse-graph">
@@ -113,9 +111,8 @@ export const PulseGraph = memo(function PulseGraph({
               <NodeRow key={n.name} id={n.name} name={nodeName(nodes, n.name)} detail={detail} tone={!n.connected ? "down" : count ? "on" : undefined} flow={flow} />
             );
           })}
-          {gone.map((id) => (
-            <NodeRow key={id} id={id} name={nodeName(nodes, id)} detail={id ? "removed" : "never placed"} tone="dim" flow={flow} />
-          ))}
+          {/* Escalated work that was never placed, or whose node was removed, still needs its place. */}
+          {flow.escalated.has("") && <NodeRow id="" name={nodeName(nodes, "")} detail="not on a node" tone="dim" flow={flow} />}
         </div>
         {note && <div className={styles.flowNote}>{note}</div>}
         <div className={styles.flowTip} ref={tipRef} aria-hidden="true">
