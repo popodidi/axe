@@ -3281,11 +3281,9 @@ fn polling_continues_behind_a_proxy_that_goes_silent() {
             ("HTTPS_PROXY", &url),
             ("NO_PROXY", ""),
             ("no_proxy", ""),
-            (axe_core::test_timer::DIVISOR_ENV, rig.speed),
         ],
     ));
-    // getMe, then getUpdates again and again, each up to the poll deadline
-    // (1 s + 15 s, here 1 s + 3 s).
+    // getMe, then getUpdates again and again, each up to 15 s.
     wait_for("a second getUpdates", 60, || {
         tunnels.lock().unwrap().len() >= 3
     });
@@ -3298,7 +3296,7 @@ fn polling_continues_behind_a_proxy_that_goes_silent() {
         .lines()
         .find_map(|l| l.strip_prefix("axe_telegram_poll_age_seconds{bot=\"cos\"} "))
         .expect("the poll age");
-    assert!(age.parse::<f64>().unwrap() >= 4.0, "{age}");
+    assert!(age.parse::<f64>().unwrap() >= 15.0, "{age}");
 }
 
 #[test]
@@ -8469,14 +8467,14 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
         &OWNER.to_string(),
         "hi",
     ]);
-    // The aux message wakes aux's own loop.
-    wait_for("aux's pass", 20, || board_passes(&rig, "aux") > aux);
-    std::thread::sleep(Duration::from_secs(1));
+    std::thread::sleep(Duration::from_secs(3));
     assert_eq!(
         board_passes(&rig, "cos"),
         cos,
         "cos woke for others' writes"
     );
+    // The aux message woke aux's own loop.
+    wait_for("aux's pass", 20, || board_passes(&rig, "aux") > aux);
     assert_eq!(card_wakes(), 0);
 
     let woke = Instant::now();
