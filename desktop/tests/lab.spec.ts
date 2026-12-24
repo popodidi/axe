@@ -570,7 +570,7 @@ for (const scheme of ["dark", "light"] as const) {
     // 5. A pairing link from Axe Cloud.
     await page.evaluate(() => (window as unknown as Lab).lab.api.pushPairing({ server: "https://changhao.axe-os.app", host: "changhao.axe-os.app", code: "PAIR-8X2M" }));
     const pair = page.getByRole("dialog", { name: "Connect to changhao.axe-os.app?" });
-    await expect(pair.getByRole("checkbox", { name: /Also run a local node on this Mac/ })).toBeChecked();
+    await expect(pair.getByRole("checkbox", { name: "Let agents run on this Mac" })).toBeChecked();
     await shot("5-pairing");
   });
 }
