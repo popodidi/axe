@@ -112,8 +112,19 @@ Tagged `v*` releases (`.github/workflows/release.yml`) run the reusable
 Stage 1 candidate gate (`.github/workflows/release-gate.yml`) before building
 or publishing any release assets (rolling `edge` / `sha-*` builds in
 `.github/workflows/image.yml` remain unchanged). Every tag runs the whole
-gate, weekly minors and daily patches alike:
+gate, weekly minors and daily patches alike.
 
+The same gate also runs every night (18:00 UTC) on the newest commit of `main`,
+with a new seed. It publishes nothing, and neither pull requests nor `edge`
+wait for it.
+
+- **Reruns** (`rerun_history` in `scripts/release_gate_evidence.py`): *Re-run
+  failed jobs* repeats only the jobs that did not pass, at the same commit;
+  passed jobs keep their result. A job that ran and failed may run once more. A
+  job that never got a runner may run until it gets one. A second failure fails
+  the gate for good: fix the cause and gate the new commit. The evidence lists
+  each rerun job under `reruns`, with the attempt, the reason and the step that
+  failed.
 - **Release branches** (`scripts/release_branch.py`): a minor `vX.Y.0` is cut
   from `main` as `release/vX.Y`, and its patches `vX.Y.Z` are cherry-picks on
   that branch. A tag must be on its `release/vX.Y` (until the first
@@ -133,15 +144,17 @@ gate, weekly minors and daily patches alike:
   intentionally fails closed if newer commits land on `main` before dispatch
   (`GITHUB_SHA != candidate_sha`); never silently validate newer `main` —
   either dispatch against a clean candidate ref or re-anchor on the new SHA.
-- **Behavioral checks**: unchanged `.github/workflows/ci.yml` (`full: true`),
-  Rust and TypeScript model-based tests with a reproducible fresh candidate
-  seed (`PROPTEST_RNG_SEED` and `AXE_MBT_SEED`; each TypeScript suite also
+- **Behavioral checks**: `.github/workflows/ci.yml` with `full: true` and a
+  reproducible fresh seed for the model-based tests: `PROPTEST_RNG_SEED` for
+  every Rust `*_mbt` program, `AXE_MBT_SEED` for `@axe-os/ui`,
+  `@axe-os/data-hub`, `web` and `desktop` (each TypeScript suite also
   reruns its pinned seed into the same coverage, so full coverage is asserted
-  without depending on the fresh seed reaching every rare branch), covering `axe-core`
-  (`iam_mbt`, `bot_contexts_mbt`, `chat_mbt`, `task_lifecycle_mbt`,
-  `services_routines_mbt`, `tunnel_mbt`), `axe-node` (`self_upgrade_mbt`),
-  `axe` (`crates/axe/tests/node_isolation.rs`), `@axe-os/ui`, `@axe-os/data-hub`,
-  `web`, and `desktop`; real Electron end-to-end checks (`desktop`
+  without depending on the fresh seed reaching every rare branch). The job
+  `mbt-fresh-seed` runs the node isolation model
+  (`crates/axe/tests/node_isolation.rs`) with that seed; `ci.yml` runs it with
+  its fixed one. The full run also tests the S3 blob store
+  (`crates/axe/tests/blobs.rs`) against a local S3 server
+  (`scripts/start_s3.sh`), and fails when that server is missing. Then real Electron end-to-end checks (`desktop`
   `test:electron` under `xvfb`), a native `macos-15` arm64 Rust and
   `test:macos` capability probe, and self-contained synthetic real-clock
   profiling (`web/perf/adapter.mjs`, `desktop/perf/adapter.mjs`,

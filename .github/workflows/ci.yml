@@ -12,9 +12,10 @@ name: ci
 # release.yml calls this workflow with `full: true` on a v* tag (and on a
 # release-dry-run/* branch push): that builds the dashboard (web/out) before
 # the Rust checks, so they run on the embedded dashboard as releases ship it,
-# runs every Rust test with every random sequence, and always runs the web
-# and desktop jobs. It leaves out electron-e2e: release-gate.yml has its own
-# job for that suite.
+# runs every Rust test with every random sequence and the S3 blob test against
+# a local S3 server, and always runs the web and desktop jobs. With `mbt_seed`
+# the model-based suites run that seed. It leaves out electron-e2e:
+# release-gate.yml has its own job for that suite.
 # Pushes to main run no checks: the pull request's run covers the merged code.
 # rust-cache.yml saves the dependency cache there.
 # A pull request into a release branch (release/vX.Y, the weekly release
@@ -29,6 +30,10 @@ on:
         description: Build the dashboard before the Rust checks, run every Rust test and always run the web job
         type: boolean
         default: false
+      mbt_seed:
+        description: Seed for the model-based suites (Rust picks its own, the others their pinned one, when empty)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -106,10 +111,17 @@ jobs:
       - name: Build the dashboard for embedding
         if: inputs.full
         run: npm ci && npm -w web run build
+      # tests/blobs.rs against a real S3 API.
+      - name: Start a local S3 server
+        if: inputs.full && (contains(matrix.programs, 'test:blobs') || matrix.programs == 'everything')
+        run: scripts/start_s3.sh >> "$GITHUB_ENV"
       # A pull request runs a tenth of the random model tests' sequences.
       - name: Test
         env:
           FULL: ${{ inputs.full }}
+          MBT_SEED: ${{ inputs.mbt_seed }}
+          # Without its server the S3 test fails instead of passing unrun.
+          AXE_TEST_S3_REQUIRED: ${{ inputs.full && '1' || '' }}
           PROGRAMS: ${{ matrix.programs }}
         run: python3 scripts/ci_rust.py run
 
@@ -236,6 +248,7 @@ jobs:
     env:
       # The root workspace includes desktop/; this job never runs Electron.
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      AXE_MBT_SEED: ${{ inputs.mbt_seed }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -288,6 +301,7 @@ jobs:
       # The browser lab renders the real renderer in Chromium; the Electron
       # end-to-end suite needs a built axe and has its own job below.
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      AXE_MBT_SEED: ${{ inputs.mbt_seed }}
     steps:
       - uses: actions/checkout@v4
         with:
