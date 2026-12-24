@@ -106,7 +106,7 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
 - For **This Mac (Local)**, opening **Settings** from the profile menu shows
   **Connection** → **Server** → **Status**: **Running** (or **Running (started
   outside Desktop, which never stops it)** if attached to an external server),
-  and **Local Node** → **Status**: **Running**.
+  and **Local Node** → **Status**: **Connected** with its count of active runs.
 - A **Remote Server** on your local network (for example `http://axe.lan` or
   `http://192.168.1.20`): macOS 15 and later asks once whether **Axe**
   may find and connect to devices on your local network. Click **Allow**; it
@@ -856,7 +856,7 @@ replaces itself inside the app (`crates/axe-node/src/self_upgrade.rs`). When
 the server needs a newer protocol than the local node speaks (HTTP 426), the
 node pauses and a banner says **Update Axe required (426)**; its
 **Update Axe** button checks, downloads or installs the Desktop
-update, and the menu bar shows `Local node paused: <host> needs protocol N`.
+update, and the menu bar shows `Local node paused: <host> needs protocol N — update Axe`.
 
 ### Where run folders are
 
@@ -1274,25 +1274,23 @@ from the release list already fetched. Axe Edge ignores ranges.
 **What you should see:**
 - **Settings** → **Updates** → **Status** transitions through **Checking…** to
   one of:
-  - **Up to date (v…)** when you are on the newest build for that channel.
+  - **Up to date** when you are on the newest build for that channel.
   - **Edge builds now ship as Axe Edge** in Axe set to the Edge channel by
     an earlier build, when nothing newer is on releases and Axe Edge has a
     newer build: **Download Axe Edge ↗** in Settings (also in the menu bar,
     with no badge or banner) opens its `.dmg`. Install it beside Axe; its first
     launch offers to import your profiles. It shows until Axe Edge has run.
-  - **v… is available: download the DMG and drag Axe into Applications**
-    on an unsigned build (before v0.17: install the newer `.dmg` once by
+  - **Update available**, on an unsigned build (before v0.17: install the newer `.dmg` once by
     hand, and later updates install themselves), with a **Download DMG ↗** button in Settings, an
     **Update available (v…)** — **Download DMG ↗** banner at the top of the workspace, a `•`
     badge beside the menu bar icon, and **Update Available (v…) — Download DMG ↗**
     in the menu bar. Clicking it opens the `.dmg` download in your browser.
-  - **v… is ready: restart to install** on a signed build, which downloads
+  - **Update ready** on a signed build, which downloads
     the update in the background, with
     **Restart to install** in Settings and the banner, and
     **Update Ready (v…) — Restart to Install** in the menu bar.
-  - **Up to date for <host> (<version>). Axe <newer> is available once
-    <host> updates.** when a newer release is past the active server's range:
-    Axe waits for the server.
+  - **Up to date**, naming the server's host and the newer version, when that
+    release is past the active server's range: Axe waits for the server.
   - A schema-hold message when the newest release has an older database
     schema than your local `axe.db` (axe databases only migrate forward, so
     Desktop keeps the current build until a newer release ships).

@@ -35,8 +35,8 @@ revoke <id>` and `GET/POST/DELETE /api/tokens` manage them (the owner only;
 a new key's secret is in the reply once). The one secret outside the
 database is the boot ops token: the file at `$AXE_OPS_TOKEN_FILE`, else
 `ops.token` (0600) beside the database, made on the first start. It holds
-the `ops` principal's bindings: by default only `roles/ops.login_minter`, so
-it mints login links (`POST /api/login-links`) and gets 403 everywhere else;
+the `ops` principal's bindings: by default only `roles/ops.login_minter`
+(`ROLES` in `iam.rs`), which mints login links (`POST /api/login-links`);
 a permission the owner binds to `ops` (`axe iam grant ops --perm
 node.manage`) applies to it as well.
 There is no instance token: the server ignores `AXE_TOKEN_FILE` (it warns
@@ -70,7 +70,7 @@ e.g. `axe token create --role roles/stats.reader --label grafana` and
 `GET /api/stats/cost?since=30d`.
 
 A Desktop pairing code is the owner's one-time credential for
-Axe Desktop: `axe token pair` (or **Nodes > Connect Axe Desktop** in the
+Axe Desktop: `axe token pair` (or **Nodes > Connect Axe** in the
 portal; `POST /api/tokens/pairing`) mints a `pairing` token that lives 10
 minutes and prints it as an `axe-desktop://connect?server=<url>&pair=<code>`
 link. Only the owner principal mints one: the ops token, a bot or a task
