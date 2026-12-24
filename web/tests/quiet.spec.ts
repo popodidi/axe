@@ -109,6 +109,51 @@ test("a queued opening frame cannot reopen a closing pane", async ({ page }) => 
   await expect(pane).toHaveCount(0);
 });
 
+test("the exit timer starts with the closing phase, not a task later", async ({ page }) => {
+  // Hold React's scheduler from the moment the pane shows "closing", as when
+  // the browser runs other tasks before React's passive effects.
+  await page.addInitScript(() => {
+    const now = performance.now.bind(performance);
+    const set = Element.prototype.setAttribute;
+    const post = MessagePort.prototype.postMessage;
+    const held: (() => void)[] = [];
+    let hold = false;
+    Element.prototype.setAttribute = function (name, value) {
+      set.call(this, name, value);
+      if (name !== "data-phase" || value !== "closing") return;
+      hold = true;
+      // Use up the scheduler's 5ms slice, so it yields after this commit.
+      for (const start = now(); now() - start < 10; );
+    };
+    MessagePort.prototype.postMessage = function (this: MessagePort, message: unknown) {
+      const send = () => post.call(this, message);
+      if (hold) held.push(send);
+      else send();
+    };
+    Object.assign(window, {
+      releaseScheduler: () => {
+        hold = false;
+        held.splice(0).forEach((send) => send());
+      },
+    });
+  });
+  await mockDesk(page);
+  await page.goto(base);
+  await rowButton(page, 3).click();
+  const pane = page.locator(detail);
+  await expect(page.locator(`${detail} h2[tabindex="-1"]`)).toBeVisible();
+  await expect(pane).not.toHaveAttribute("data-phase", /.+/);
+  await page.clock.install();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
+  await page.keyboard.press("Escape");
+  await expect(pane).toHaveAttribute("data-phase", "closing");
+  await page.clock.runFor(300);
+  await page.evaluate(() => {
+    (window as unknown as { releaseScheduler: () => void }).releaseScheduler();
+  });
+  await expect(pane).toHaveCount(0);
+});
+
 test("rapid open, close and reselect: the newest action wins", async ({
   page,
 }) => {
@@ -149,14 +194,26 @@ test("restored geometry paints without animation; Back/Forward is immediate", as
   );
   await page.goto(base + "&task=3");
   await expect(page.locator(`${detail} h2[tabindex="-1"]`)).toBeVisible();
+  // The list can load after the task; its pending skeleton reveal is a
+  // running animation too, but not motion of the restored geometry.
+  await expect(rowButton(page, 3)).toBeVisible();
   const restored = await page.evaluate(() => ({
     phase: document.getElementById("task-detail")!.dataset.phase ?? null,
     nav: document.getElementById("app-nav")!.getBoundingClientRect().width,
     running: document
       .getAnimations()
-      .filter((a) => a.playState === "running").length,
+      .filter((a) => a.playState === "running")
+      // Named, so a failure says what moved.
+      .map((a) => {
+        const name =
+          a instanceof CSSAnimation ? a.animationName
+          : a instanceof CSSTransition ? a.transitionProperty
+          : a.id;
+        const target = (a.effect as KeyframeEffect | null)?.target;
+        return `${name} on ${target?.tagName}.${target?.getAttribute("class")}`;
+      }),
   }));
-  expect(restored).toEqual({ phase: null, nav: 48, running: 0 });
+  expect(restored).toEqual({ phase: null, nav: 48, running: [] });
   await page.keyboard.press("Escape");
   await expect(page.locator(detail)).toHaveCount(0);
   await page.goBack();

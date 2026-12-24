@@ -7,7 +7,7 @@
 // and the edge slides back, then the panel unmounts. With reduced motion
 // (and for an inline panel on a phone) there are no phases: the panel opens
 // and closes at once.
-import { useEffect, useState, type ComponentPropsWithRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ComponentPropsWithRef, type ReactNode } from "react";
 import { cx } from "./cx";
 import styles from "./slide-pane.module.css";
 
@@ -79,7 +79,9 @@ export function usePaneMotion(
     );
     return () => cancelAnimationFrame(frame);
   }, [phase]);
-  useEffect(() => {
+  // A layout effect: the timer starts in the commit that shows the phase. A
+  // passive effect can run a task later, after others already see the phase.
+  useLayoutEffect(() => {
     if (phase !== "opening" && phase !== "closing") return;
     // Timer cleanup, never transitionend, so zero-duration motion still ends.
     // A timer can fire after a newer phase has committed, before effect

@@ -4,7 +4,9 @@ User-facing changes per release, newest first. Each `## vX.Y.Z` section is
 written in the release's version-bump pull request and opens that release's
 GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
-## v0.17.0
+## v0.17.1
+
+The first release of v0.17: v0.17.0 was tagged but never published, and v0.17.1 carries all of it.
 
 Upgrading from v0.16.0: upgrade the server and every node together, because a v0.17 server gives work only to v0.17 nodes. The server moves the database from schema v64 to v65 on first open and v0.16 cannot open the result: back up first (`axe backup`) and follow [Upgrade to v0.17](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.17.md). From a release before v0.16, run v0.16 once first. **On a Mac with an Axe from before v0.17, install the new `.dmg` by hand once**: those builds are unsigned and cannot replace themselves; later updates install with one click.
 
