@@ -223,6 +223,11 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
         "form send encrypts on the node host",
     ),
     (
+        "print_telemetry",
+        "let cfg = Config::load(&config::default_path()?)?.telemetry;",
+        "the activity log is in files on this machine, never on the server",
+    ),
+    (
         "run_web",
         "let cfg = Config::load(&config::default_path()?).unwrap_or_default();",
         "the public URL of this host",

@@ -178,12 +178,12 @@ impl Store {
             .create(true)
             .open(self.dir.join(name))?;
         // The last write may have been cut short.
-        let mut end = [b'\n'];
+        let mut end = *b"\n";
         if f.seek(SeekFrom::End(-1)).is_ok() {
             f.read_exact(&mut end)?;
         }
-        let text = match end {
-            [b'\n'] => text,
+        let text = match &end {
+            b"\n" => text,
             _ => format!("\n{text}"),
         };
         Ok(f.write_all(text.as_bytes())?)
