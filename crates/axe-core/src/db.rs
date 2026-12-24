@@ -624,6 +624,12 @@ pub struct Task {
 }
 
 impl Task {
+    /// Whether `"<id> <title> <detail>"` holds `q`, ignoring case: the task
+    /// search ([`search_task_ids`], `axe task list --search`).
+    pub fn matches(&self, q: &str) -> bool {
+        search_hit(self.id, &self.title, &self.detail, &q.to_lowercase())
+    }
+
     /// The task's owner key for node run counts: its owner, or `unowned`.
     pub fn owner_key(&self) -> String {
         self.owner.clone().unwrap_or_else(|| UNOWNED.into())
@@ -1704,6 +1710,32 @@ impl From<Task> for TaskSummary {
     }
 }
 
+/// For code that takes a [`Task`] and never reads its `detail` (empty here).
+impl From<TaskSummary> for Task {
+    fn from(t: TaskSummary) -> Self {
+        Task {
+            id: t.id,
+            title: t.title,
+            detail: String::new(),
+            state: t.state,
+            agent: t.agent,
+            claimed_by: t.claimed_by,
+            runs: t.runs,
+            created_at: t.created_at,
+            updated_at: t.updated_at,
+            not_before: t.not_before,
+            status: t.status,
+            waiting_on: t.waiting_on,
+            deps: t.deps,
+            owner: t.owner,
+            repos: t.repos,
+            labels: t.labels,
+            requested_node: t.requested_node,
+            pinned_node: t.pinned_node,
+        }
+    }
+}
+
 /// `GET /api/tasks?fields=list`: the task list in [`TaskSummary`] rows.
 /// `cursor` is the last task event it includes; passed back as `since`, the
 /// next list holds only the tasks that changed after it (every task write logs
@@ -1793,32 +1825,38 @@ fn dep_index(conn: &Connection, ids: Option<&str>) -> Result<std::collections::H
 /// Writes the [`Filter`] list as JSON into `out` one task at a time, so a
 /// list of thousands of tasks is never held as values beside its bytes (task
 /// 3549). `since` (a [`TaskList`] cursor) applies to [`ListShape::Summary`]
-/// only. Reads in one snapshot, so the cursor matches the rows.
+/// only; `q` keeps the tasks [`search_task_ids`] finds, and is not used with
+/// `since`. Reads in one snapshot, so the cursor matches the rows.
 pub fn write_task_list(
     conn: &Connection,
     f: &Filter,
     shape: ListShape,
     since: Option<i64>,
+    q: Option<&str>,
     out: &mut Vec<u8>,
 ) -> Result<()> {
     use std::io::Write;
     let tx = conn.unchecked_transaction()?;
     let cursor: i64 = tx.query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |r| r.get(0))?;
     let since = since.filter(|s| shape == ListShape::Summary && *s <= cursor);
-    let changed = since.map(|s| changed_since(&tx, s)).transpose()?;
-    let deps = dep_index(&tx, changed.as_deref())?;
+    let some = match (since, q) {
+        (Some(s), _) => Some(changed_since(&tx, s)?),
+        (None, Some(q)) => Some(serde_json::to_string(&search_task_ids(&tx, f, q)?)?),
+        (None, None) => None,
+    };
+    let deps = dep_index(&tx, some.as_deref())?;
     let cols = match shape {
         ListShape::Full => task_cols(),
         ListShape::Summary => summary_cols(),
     };
-    let mut stmt = tx.prepare(&list_sql(&cols, changed.is_some()))?;
+    let mut stmt = tx.prepare(&list_sql(&cols, some.is_some()))?;
     let mut rows = stmt.query(params![
         f.state,
         f.include_done,
         serde_json::to_string(f.labels)?,
         f.owner,
         f.repo,
-        changed,
+        some,
         f.node
     ])?;
     match shape {
@@ -1858,7 +1896,7 @@ pub fn write_task_list(
 }
 
 /// Ids of the [`Filter`] tasks whose `"<id> <title> <detail>"` holds `q`,
-/// ignoring case: the portal's task search, which has no details to search.
+/// ignoring case: the task search of clients that hold no details.
 pub fn search_task_ids(conn: &Connection, f: &Filter, q: &str) -> Result<Vec<i64>> {
     let q = q.to_lowercase();
     let mut stmt = conn.prepare(&list_sql(&task_cols(), false))?;
@@ -1876,11 +1914,16 @@ pub fn search_task_ids(conn: &Connection, f: &Filter, q: &str) -> Result<Vec<i64
         let id: i64 = r.get("id")?;
         let title: String = r.get("title")?;
         let detail: String = r.get("detail")?;
-        if format!("{id} {title} {detail}").to_lowercase().contains(&q) {
+        if search_hit(id, &title, &detail, &q) {
             ids.push(id);
         }
     }
     Ok(ids)
+}
+
+/// `q` in lower case.
+fn search_hit(id: i64, title: &str, detail: &str, q: &str) -> bool {
+    format!("{id} {title} {detail}").to_lowercase().contains(q)
 }
 
 pub fn events(conn: &Connection, task_id: i64) -> Result<Vec<Event>> {
@@ -3173,7 +3216,7 @@ mod tests {
         };
         let write = |c: &Connection, f: &Filter, shape, since| {
             let mut out = vec![];
-            write_task_list(c, f, shape, since, &mut out).unwrap();
+            write_task_list(c, f, shape, since, None, &mut out).unwrap();
             out
         };
         for f in [&all, &Filter::default()] {
@@ -3225,6 +3268,25 @@ mod tests {
         // Search reads the details the rows leave out.
         assert_eq!(search_task_ids(&c, &all, "LONG Spec").unwrap(), [b]);
         assert_eq!(search_task_ids(&c, &all, "").unwrap(), [a, b, d]);
+        // `q` keeps the rows it finds, within the filter, in both shapes.
+        for f in [&all, &Filter::default()] {
+            for q in ["LONG Spec", "", "nothing"] {
+                let mut want = list_tasks(&c, f).unwrap();
+                want.retain(|t| t.matches(q));
+                let mut full = vec![];
+                write_task_list(&c, f, ListShape::Full, None, Some(q), &mut full).unwrap();
+                assert_eq!(full, serde_json::to_vec(&want).unwrap(), "{q}");
+                let mut slim = vec![];
+                write_task_list(&c, f, ListShape::Summary, None, Some(q), &mut slim).unwrap();
+                let slim: TaskList = serde_json::from_slice(&slim).unwrap();
+                let want: Vec<_> = want.into_iter().map(TaskSummary::from).collect();
+                assert_eq!(
+                    serde_json::to_value(slim.tasks).unwrap(),
+                    serde_json::to_value(want).unwrap(),
+                    "{q}"
+                );
+            }
+        }
     }
 
     fn hold(c: &mut Connection, id: i64, note: &str) {

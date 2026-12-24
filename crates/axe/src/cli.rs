@@ -7,7 +7,7 @@ use clap::builder::PossibleValuesParser;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde_json::{json, Value};
 
-use crate::client::Client;
+use crate::client::{Client, ClientError};
 use crate::config::{self, Config};
 use crate::db;
 use crate::dispatch;
@@ -642,7 +642,9 @@ pub(crate) enum TaskCmd {
     },
     /// List tasks (done hidden unless --all or --state done)
     ///
-    /// --state matches the shown status: blocked includes tasks waiting on prerequisites
+    /// --state matches the shown status: blocked includes tasks waiting on
+    /// prerequisites. To find old tasks, search on the server (`--all
+    /// --search TEXT`) instead of piping the whole list into grep
     List {
         #[arg(long, value_parser = state_parser())]
         state: Option<String>,
@@ -659,10 +661,17 @@ pub(crate) enum TaskCmd {
         /// it (`--node` before the first run); an id from `axe node list`
         #[arg(long, value_name = "ID")]
         node: Option<String>,
+        /// Tasks whose id, title or spec holds this text, ignoring case
+        #[arg(long, value_name = "TEXT")]
+        search: Option<String>,
         #[arg(long)]
         all: bool,
+        /// Full tasks, each with its spec in `detail`
         #[arg(long)]
         json: bool,
+        /// Leave `detail` (the spec) out of --json: a far smaller download
+        #[arg(long, requires = "json")]
+        no_detail: bool,
     },
     /// Show one task
     Show {
@@ -1844,6 +1853,60 @@ fn transcribe_file(
 fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(v)?);
     Ok(())
+}
+
+/// `GET /api/tasks` with the filters `q`, for `axe task list`. `slim` asks for
+/// the rows without their specs, so `detail` is empty.
+fn list_tasks(
+    c: &Client,
+    q: &[(&str, &str)],
+    search: Option<&str>,
+    slim: bool,
+) -> Result<Vec<db::Task>> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Rows {
+        /// Also what a server before `fields` answers to every request.
+        Full(Vec<db::Task>),
+        Slim(db::TaskList),
+    }
+    let url = axe_service::ops::task::LIST.url(&[]);
+    let fetch = |search: Option<&str>| -> Result<Vec<db::Task>> {
+        let mut q = q.to_vec();
+        if slim {
+            q.push(("fields", "list"));
+        }
+        if let Some(s) = search {
+            q.push(("q", s));
+        }
+        Ok(match c.get(&url, &q)? {
+            Rows::Full(tasks) => tasks
+                .into_iter()
+                // A server before `fields` ignores `q` too.
+                .filter(|t| search.is_none_or(|s| t.matches(s)))
+                .collect(),
+            Rows::Slim(list) => list.tasks.into_iter().map(db::Task::from).collect(),
+        })
+    };
+    let Some(s) = search else {
+        return fetch(None);
+    };
+    match fetch(Some(s)) {
+        // A v0.17 or older server searches only for ids: pick their rows here.
+        Err(e)
+            if e.downcast_ref::<ClientError>().is_some_and(|e| {
+                e.code == Some(400) && e.message.contains("q needs fields=id")
+            }) =>
+        {
+            let mut q = q.to_vec();
+            q.extend([("fields", "id"), ("q", s)]);
+            let ids: std::collections::HashSet<i64> = c.get(&url, &q)?;
+            let mut tasks = fetch(None)?;
+            tasks.retain(|t| ids.contains(&t.id));
+            Ok(tasks)
+        }
+        r => r,
+    }
 }
 
 fn print_table(tasks: &[db::Task]) {
@@ -11003,8 +11066,10 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             owner,
             repo,
             node,
+            search,
             all,
             json,
+            no_detail,
         } => {
             let node = node
                 .as_deref()
@@ -11027,12 +11092,17 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             if *all {
                 q.push(("all", "1"));
             }
-            let mut tasks: Vec<db::Task> = client().get(&op::LIST.url(&[]), &q)?;
+            // The specs are most of the list: only --json reads them.
+            let slim = !*json || *no_detail;
+            let mut tasks = list_tasks(&client(), &q, search.as_deref(), slim)?;
             // A server before `node` ignores it: filter here too.
             if let Some(n) = &node {
                 tasks.retain(|t| t.pinned_node.as_ref().or(t.requested_node.as_ref()) == Some(n));
             }
-            if *json {
+            if *no_detail {
+                let rows: Vec<_> = tasks.into_iter().map(db::TaskSummary::from).collect();
+                print_json(&rows)?;
+            } else if *json {
                 print_json(&tasks)?;
             } else {
                 print_table(&tasks);
