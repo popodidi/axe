@@ -274,8 +274,11 @@ impl crate::core::Axe for State {
     fn stopping(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
     }
-    fn runtimes(&self) -> serde_json::Value {
-        runtimes_view(self)
+    fn runtimes(&self, node: Option<&str>) -> serde_json::Value {
+        match node {
+            Some(id) => node_link::with_target(Some(id.into()), || runtimes_view(self)),
+            None => runtimes_view(self),
+        }
     }
     fn on_bot_node(&self, bot: &str, f: &mut dyn FnMut()) {
         let node = node_bind::bot_node(&self.conn(), bot)

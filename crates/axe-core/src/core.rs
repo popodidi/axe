@@ -94,8 +94,9 @@ pub trait Axe: Send + Sync + 'static {
     /// Bot `bot`'s board loop ran a pass (`axe_board_passes_total`).
     fn board_passed(&self, _bot: &str) {}
     fn stopping(&self) -> bool;
-    /// The node's runtimes (`runtime::view`); none outside a server.
-    fn runtimes(&self) -> Value {
+    /// Node `node`'s runtimes (`runtime::view`; a dispatcher id, `None`: the
+    /// node views target); none outside a server.
+    fn runtimes(&self, _node: Option<&str>) -> Value {
         Value::Null
     }
     /// Runs `f` with bot `bot`'s node as the node every runtime view and
@@ -181,7 +182,7 @@ pub trait Axe: Send + Sync + 'static {
     /// What runs where ([`crate::routing::Routing`]): the node's runtimes,
     /// every bot's primary and backup, and the rules. Read only.
     fn routing(&self) -> Result<crate::routing::Routing> {
-        let view = self.runtimes();
+        let view = self.runtimes(None);
         let conn = self.db();
         Ok(crate::routing::Routing::build(
             &view,
@@ -322,7 +323,7 @@ pub trait Axe: Send + Sync + 'static {
     fn view(&self, view: &str, bot: &str, arg: &str, web: Option<&str>) -> Result<String> {
         // Before the database: the server's runtime view reads it too.
         let runtimes = match view {
-            "status" => self.runtimes(),
+            "status" => self.runtimes(None),
             _ => Value::Null,
         };
         let conn = self.db();

@@ -5253,61 +5253,106 @@ fn runtimes_command_and_one_card_per_runtime_alert() {
     assert!(rig.message_wakes().is_empty(), "the press wakes no bot");
 }
 
+/// Reports node `id`'s only runtime, `claude-1`, in `state`.
+fn report_claude(rig: &Rig, id: &str, state: &str) {
+    let g = post(
+        rig,
+        "/api/dispatcher/register",
+        json!({"protocol":axe::version::PROTOCOL,"id": id, "generation": ""}),
+    );
+    let g = g["generation"].as_str().unwrap().to_string();
+    let list = json!([{"name": "claude-1", "agent": "claude", "harness": "claude-code",
+        "plan": null, "state": state, "healthy": state == "ok", "until": null,
+        "last_failure": null, "quota": null, "in_use": 0}]);
+    post(
+        rig,
+        "/api/dispatcher/admission",
+        json!({"id": id, "generation": g,
+            "admission": {"runtimes": {"managed": true, "list": list}}}),
+    );
+}
+
+/// Nodes d1 and d2, each with its own `claude-1`: `cos` runs on d1's and
+/// `far` on d2's, neither with a backup.
+fn two_nodes_with_claude_1() -> Rig {
+    let rig = Rig::new();
+    report_claude(&rig, "d1", "ok");
+    report_claude(&rig, "d2", "ok");
+    rig.srv().ok(&["bot", "add", "far", "--node", "d2"]);
+    for (bot, node) in [("cos", "d1"), ("far", "d2")] {
+        rig.srv().ok(&[
+            "bot", "set", bot, "--node", node, "--agent", "claude-1", "--why", "test",
+        ]);
+    }
+    rig
+}
+
+/// Node `node`'s alert that its `claude-1` changed to `state`.
+fn claude_alert(rig: &Rig, node: &str, state: &str, class: &str, quota: Value) -> Value {
+    post(
+        rig,
+        "/api/dispatcher/runtime-alert",
+        json!({"id": node, "runtime": "claude-1", "harness": "claude-code", "state": state,
+               "class": class, "message": "", "until": null, "quota": quota}),
+    )
+}
+
 /// Two nodes with a runtime of the same name: the card of the one that ran
 /// out is about that node. It names the node and only the bots that may run
 /// there; a bot on the other node keeps working on its own `claude-1`.
 #[test]
 fn a_runtime_card_is_about_the_node_that_reported_it() {
-    let rig = Rig::new();
-    let report = |id: &str, state: &str| {
-        let g = post(
-            &rig,
-            "/api/dispatcher/register",
-            json!({"protocol":axe::version::PROTOCOL,"id": id, "generation": ""}),
-        );
-        let g = g["generation"].as_str().unwrap().to_string();
-        let list = json!([{"name": "claude-1", "agent": "claude", "harness": "claude-code",
-            "plan": null, "state": state, "healthy": state == "ok", "until": null,
-            "last_failure": null, "quota": null, "in_use": 0}]);
-        post(
-            &rig,
-            "/api/dispatcher/admission",
-            json!({"id": id, "generation": g,
-                "admission": {"runtimes": {"managed": true, "list": list}}}),
-        );
-    };
-    let card = |node: &str| {
-        let v = post(
-            &rig,
-            "/api/dispatcher/runtime-alert",
-            json!({"id": node, "runtime": "claude-1", "harness": "claude-code",
-                   "state": "limited", "class": "rate_limited", "message": "", "until": null}),
-        );
+    for (node, bot) in [("d1", "cos"), ("d2", "far")] {
+        let rig = two_nodes_with_claude_1();
+        report_claude(&rig, node, "limited");
+        let v = claude_alert(&rig, node, "limited", "rate_limited", Value::Null);
         assert_eq!(v["sent"], true, "{v}");
-        rig.sent_to(OWNER).pop().unwrap()["text"].clone()
-    };
-    report("d1", "ok");
-    report("d2", "ok");
-    for (bot, node) in [("cos", "d1"), ("far", "d2")] {
-        if bot != "cos" {
-            rig.srv().ok(&["bot", "add", bot, "--node", node]);
-        }
-        rig.srv().ok(&[
-            "bot", "set", bot, "--node", node, "--agent", "claude-1", "--why", "test",
-        ]);
+        assert_eq!(
+            rig.sent_to(OWNER).pop().unwrap()["text"],
+            format!("Claude 1 on {node} is out.\nMeanwhile: {bot} waits (no backup); tasks wait.")
+        );
     }
+}
 
-    report("d1", "limited");
-    assert_eq!(
-        card("d1"),
-        "Claude 1 on d1 is out.\nMeanwhile: cos waits (no backup); tasks wait."
-    );
-    report("d1", "ok");
-    report("d2", "limited");
-    assert_eq!(
-        card("d2"),
-        "Claude 1 on d2 is out.\nMeanwhile: far waits (no backup); tasks wait."
-    );
+/// The second node's card stays open while only the first node's runtime
+/// of that name works, and closes once its own does.
+#[test]
+fn a_runtime_card_closes_with_its_own_nodes_runtime() {
+    let rig = two_nodes_with_claude_1();
+    report_claude(&rig, "d2", "limited");
+    claude_alert(&rig, "d2", "limited", "rate_limited", Value::Null);
+    let far = rig.messages().last().unwrap().3;
+    report_claude(&rig, "d1", "limited");
+    claude_alert(&rig, "d1", "limited", "rate_limited", Value::Null);
+    let near = rig.messages().last().unwrap().3;
+
+    // The pass that closes d1's card looks at d2's too.
+    report_claude(&rig, "d1", "ok");
+    rig.stub.push(text_msg(100, 200, OWNER, OWNER, "hi"));
+    wait_for("d1's card to close", 20, || {
+        !stored_card(&rig, near).1["closed"].is_null()
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(stored_card(&rig, far).1["closed"].is_null());
+
+    report_claude(&rig, "d2", "ok");
+    rig.stub.push(text_msg(101, 201, OWNER, OWNER, "hi"));
+    wait_for("d2's card to close", 20, || {
+        !stored_card(&rig, far).1["closed"].is_null()
+    });
+}
+
+/// Nodes that share an account reach the same quota window together: each
+/// sends its own nearly-out card, once.
+#[test]
+fn each_node_sends_its_own_nearly_out_card() {
+    let rig = two_nodes_with_claude_1();
+    let quota = json!({"window": "seven_day", "utilization": 0.9, "resets_at": 4_000_000_000_i64});
+    let sent =
+        |node: &str| claude_alert(&rig, node, "ok", "nearly_out", quota.clone())["sent"].clone();
+    assert_eq!(sent("d1"), true);
+    assert_eq!(sent("d2"), true);
+    assert_eq!(sent("d2"), false, "that window's card is open");
 }
 
 /// Keyboard rows from (label, data) pairs.

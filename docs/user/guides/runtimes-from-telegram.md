@@ -125,7 +125,8 @@ of a login you started goes to that chat instead; see below), saying what
 moved and what waits meanwhile, with *Log in*, *Routing →* (when something
 waits) and *Runtimes* (`Gateway::runtime_alert`, `runtime_views::alert_text`).
 With several nodes the card names the node ("Claude 1 on mac is out until
-Sun 05:00.") and lists only bots that may run there.
+Sun 05:00."), lists only bots that may run there and closes when that node's
+runtime works again.
 A weekly quota at or above 80% (`routing::NEARLY_OUT`) sends one *nearly out*
 card per runtime per quota window: the node raises it once per window
 (`runtime::nearly_out_window`, `Registry::set_quota`) and the server skips it
