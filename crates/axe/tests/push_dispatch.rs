@@ -281,7 +281,7 @@ fn add_bot(srv: &Server, dir: &Path) {
     std::fs::write(
         &spec,
         json!({"name":"b1","labels":["p"],"agent":"botrun","identity":"I",
-            "conduct":"C","notes":"","heartbeat":null,"nudge_after":null})
+            "conduct":"C","notes":"","nudge_after":null})
         .to_string(),
     )
     .unwrap();

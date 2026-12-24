@@ -28,7 +28,6 @@ fn new_bot(c: &mut Connection, name: &str) {
         identity: "i".into(),
         conduct: "c".into(),
         notes: String::new(),
-        heartbeat: None,
         nudge_after: None,
         labels: vec!["a".into()],
     };

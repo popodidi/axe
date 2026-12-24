@@ -176,7 +176,6 @@ fn new_bot(name: &str) -> NewBot {
         identity: "I".into(),
         conduct: "C".into(),
         notes: String::new(),
-        heartbeat: None,
         nudge_after: None,
         labels: vec!["a".into()],
     }
@@ -1413,35 +1412,6 @@ fn elapsed_time_alone_never_starts_a_run() {
     assert!(!text.contains("heartbeat"), "{text}");
 }
 
-/// A v0.16 CLI sends `heartbeat: null` with every new bot and edit, and
-/// needs `heartbeat_seconds` in the bot it reads back.
-#[test]
-fn a_v0_16_cli_adds_and_edits_a_bot() {
-    let rig = Rig::new(1);
-    let send = |method: &str, path: &str, body: Value| -> Value {
-        ureq::request(method, &format!("{}{path}", rig.srv.url))
-            .set("Authorization", &format!("Bearer {TOKEN}"))
-            .send_json(body)
-            .unwrap()
-            .into_json()
-            .unwrap()
-    };
-    send(
-        "POST",
-        "/api/bots",
-        json!({"bot": {"name":"b","agent":"fake","identity":"I","conduct":"C","notes":"",
-            "heartbeat":null,"nudge_after":null,"labels":["a"]}}),
-    );
-    send(
-        "PATCH",
-        "/api/bots/b",
-        json!({"heartbeat":null,"nudge_after":"5m","why":"w"}),
-    );
-    let b = rig.srv.get("/api/bots/b");
-    assert_eq!(b["heartbeat_seconds"], 0);
-    assert_eq!(b["nudge_after_seconds"], 300);
-}
-
 #[test]
 fn bot_args_validation() {
     let base = "[agents.x]\ncmd = [\"x\", \"{prompt}\"]\n";
@@ -2284,14 +2254,12 @@ fn task_dispatch_is_unchanged_while_bots_exist() {
 #[test]
 fn bot_cli_round_trip() {
     let rig = Rig::new(1);
-    rig.create(json!({"heartbeat":null}));
+    rig.create(json!({}));
     let show = rig.srv.ok(&["bot", "show", "b"]);
     assert!(
         !show.contains("heartbeat") && show.contains("IDENTITY-TEXT"),
         "{show}"
     );
-    // Older CLIs must still parse a bot, which requires this field.
-    assert!(rig.bot()["heartbeat_seconds"].is_i64());
     assert!(
         show.contains("rotation: shrink at 120k default (warn 90k)")
             && show.contains("notes_archive: bots/b/notes-archive.md"),

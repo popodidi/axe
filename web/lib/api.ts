@@ -87,11 +87,7 @@ export type Bot = { id: number, name: string,
  * naming it ([`crate::rule::first_targets`]), else the default agent.
  * On a claimed run, the runtime it runs on.
  */
-agent: string, identity: string, conduct: string, notes: string, 
-/**
- * Always 0: a v0.16 CLI or node requires the field when it parses a bot.
- */
-heartbeat_seconds: number, nudge_after_seconds: number, state: string, 
+agent: string, identity: string, conduct: string, notes: string, nudge_after_seconds: number, state: string, 
 /**
  * Derived: the session of the context that ran last (each context
  * resumes its own, [`crate::bot_context`]).

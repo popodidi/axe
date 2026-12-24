@@ -139,7 +139,7 @@ fn bot_spec(base: &Path, name: &str) -> PathBuf {
     std::fs::write(
         &spec,
         json!({"name": name, "agent": "botrun", "identity": "I", "conduct": "C",
-            "notes": "", "heartbeat": null, "nudge_after": null})
+            "notes": "", "nudge_after": null})
         .to_string(),
     )
     .unwrap();
