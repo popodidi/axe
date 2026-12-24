@@ -6,6 +6,7 @@
 //! heartbeat carries no login directory or secret.
 mod common;
 
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use axe::db;
@@ -80,6 +81,11 @@ bot_args = []
 cmd = ["sh", "-c", {agent}, "sh", "fresh", "{{prompt}}"]
 session = "none"
 harness = "codex"
+
+[agents.antigravity]
+cmd = ["sh", "-c", {agent}, "sh", "fresh", "{{prompt}}"]
+session = "none"
+harness = "antigravity"
 "#,
             ws = q(&ws.display().to_string()),
             logs = q(&d.join("logs").display().to_string()),
@@ -88,6 +94,11 @@ harness = "codex"
         );
         let path = d.join("config.toml");
         std::fs::write(&path, cfg).unwrap();
+        // The node runs `agy usage` after an Antigravity run: never the host's.
+        let agy = d.join("bin/agy");
+        std::fs::create_dir_all(d.join("bin")).unwrap();
+        std::fs::write(&agy, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
         let srv = Server::start_with(d, &path, Some(TOKEN), &[], &[]);
         Rig { dir, srv }
     }
@@ -106,7 +117,15 @@ harness = "codex"
 
     fn dispatch(&self) -> String {
         let out = self.out().display().to_string();
-        let w = self.srv.dispatcher(&["--once"], &[("RT_OUT", &out)]).wait();
+        let path = format!(
+            "{}:{}",
+            self.dir.path().join("bin").display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let w = self
+            .srv
+            .dispatcher(&["--once"], &[("RT_OUT", &out), ("PATH", &path)])
+            .wait();
         assert!(w.status.success(), "{w:?}");
         String::from_utf8_lossy(&w.stderr).into_owned()
     }
@@ -179,6 +198,7 @@ fn fixture(name: &str) -> String {
 
 const CLAUDE: &str = "harness = \"claude-code\"\n";
 const CODEX: &str = "harness = \"codex\"\n";
+const ANTIGRAVITY: &str = "harness = \"antigravity\"\n";
 const NEEDS_LOGIN: &str = r#"{"state":"needs_login"}"#;
 const LIMITED: &str = r#"{"state":"limited","until":4000000000}"#;
 
@@ -547,6 +567,110 @@ fn quota_retry_uses_only_a_healthy_configured_alternative() {
             assert!(task.not_before.unwrap().starts_with("2096-"));
         }
     }
+}
+
+/// Every run fails as `agy` does on a used-up plan that resets in 13 h 5 min.
+fn fail_on_antigravity_quota(rig: &Rig) {
+    let error = "Individual quota reached. Please upgrade your subscription to increase \
+                 your limits. Resets in 13h5m0s.";
+    let agy = json!({"short_error": format!("RESOURCE_EXHAUSTED (code 429): {error}"),
+        "status": "RESOURCE_EXHAUSTED", "error_code": 429, "retryable": true});
+    let result = json!({"event": "result", "result": {"conversation_id": "c-1",
+        "status": "ERROR", "response": "", "error": error}});
+    let log = rig.out().join("agy.jsonl");
+    std::fs::write(&log, format!("AGY_ERROR: {agy}\n{result}\n")).unwrap();
+    std::fs::write(rig.out().join("fail"), log.display().to_string()).unwrap();
+}
+
+fn unix_now() -> i64 {
+    std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64
+}
+
+/// `name` is limited by its quota until 13 h 5 min after `before`..now.
+fn assert_limited_until_reset(rig: &Rig, name: &str, before: i64) {
+    let s = rig.state(name);
+    assert_eq!(s["state"], "limited", "{s}");
+    assert_eq!(s["last_failure"]["class"], "quota_exhausted", "{s}");
+    let reset = 13 * 3600 + 5 * 60;
+    let until = s["until"].as_i64().unwrap();
+    // A file's time may read a tick before the clock.
+    assert!(
+        (before + reset - 1..=unix_now() + reset).contains(&until),
+        "{s}"
+    );
+}
+
+#[test]
+fn a_task_leaves_a_used_up_antigravity_runtime_after_one_try() {
+    let rig = Rig::new(&[("antigravity-1", ANTIGRAVITY, ""), ("codex-1", CODEX, "")]);
+    rig.set_rule(&["antigravity", "codex"]);
+    fail_on_antigravity_quota(&rig);
+    let id = rig.add();
+    let before = unix_now();
+    rig.dispatch();
+    assert_limited_until_reset(&rig, "antigravity-1", before);
+    let t = rig.task(id);
+    assert_eq!((t.state.as_str(), t.runs), ("pending", 0), "{t:?}");
+    assert!(t.not_before.is_none(), "ready at once: {t:?}");
+
+    std::fs::remove_file(rig.out().join("fail")).unwrap();
+    rig.dispatch();
+    let on: Vec<Value> = rig
+        .starts(id)
+        .iter()
+        .map(|s| s["runtime"].clone())
+        .collect();
+    assert_eq!(on, ["antigravity-1", "codex-1"]);
+    assert_eq!(rig.task(id).state, "done");
+}
+
+#[test]
+fn a_bot_without_a_backup_keeps_its_wakes_until_its_quota_resets() {
+    let rig = Rig::new(&[("antigravity-1", ANTIGRAVITY, ""), ("codex-1", CODEX, "")]);
+    rig.dispatch(); // the node reports its runtimes
+    let f = rig.out().join("bot.json");
+    let bot = json!({"name":"b","labels":["p"],"agent":"antigravity-1"});
+    std::fs::write(&f, bot.to_string()).unwrap();
+    rig.srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
+    rig.srv
+        .ok(&["bot", "wake", "b", "--now", "--note", "before the reset"]);
+    fail_on_antigravity_quota(&rig);
+    let before = unix_now();
+    rig.dispatch();
+    assert_limited_until_reset(&rig, "antigravity-1", before);
+    assert_eq!(rig.calls().len(), 1);
+    let queued = || rig.srv.get("/api/bots/b")["queued"].as_i64().unwrap();
+    let kept = queued();
+    assert!(kept > 0);
+
+    // Its wakes are due again, but the runtime is empty: no run.
+    let due = || {
+        db::open(&rig.srv.db)
+            .unwrap()
+            .execute(
+                "UPDATE bot_wakes SET due_at='2026-01-01T00:00:00Z' WHERE run_id IS NULL",
+                [],
+            )
+            .unwrap();
+    };
+    std::fs::remove_file(rig.out().join("fail")).unwrap();
+    due();
+    rig.dispatch();
+    assert_eq!(rig.calls().len(), 1, "no try before the reset");
+    assert_eq!(queued(), kept);
+
+    // The reset passes: one run takes them.
+    let mut s = rig.state("antigravity-1");
+    s["until"] = json!(unix_now() - 1);
+    rig.set_state("antigravity-1", &s.to_string());
+    due();
+    rig.dispatch();
+    assert_eq!(rig.state("antigravity-1")["state"], "ok");
+    assert_eq!(rig.calls().len(), 2);
+    assert_eq!(queued(), 0);
+    let prompt = rig.dir.path().join("logs/bots/b/2.prompt.md");
+    let prompt = std::fs::read_to_string(prompt).unwrap();
+    assert!(prompt.contains("before the reset"), "{prompt}");
 }
 
 #[test]

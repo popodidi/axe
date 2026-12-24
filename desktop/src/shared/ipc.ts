@@ -816,8 +816,8 @@ export const validate = {
   rule(b: unknown) {
     const target = validate.ruleTarget(b);
     const wake = (record(b, "rule") as { wake?: unknown }).wake;
-    if (!Array.isArray(wake) || wake.length > 6 || !wake.every((w) => typeof w === "string" && RULE_EVENTS.includes(w)))
-      throw new InvalidPayload(`wake: at most 6 of ${RULE_EVENTS.join(", ")}`);
+    if (!Array.isArray(wake) || wake.length > RULE_EVENTS.length || !wake.every((w) => typeof w === "string" && RULE_EVENTS.includes(w)))
+      throw new InvalidPayload(`wake: at most ${RULE_EVENTS.length} of ${RULE_EVENTS.join(", ")}`);
     return [{ ...target, wake: wake as string[] }] as const;
   },
   removeRule(t: unknown) {

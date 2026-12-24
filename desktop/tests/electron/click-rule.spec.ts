@@ -158,7 +158,11 @@ test("a click previews over the canvas and âŒ˜ opens a pane, from the canvas, âŒ
     await expect(modal).toHaveCount(0);
   };
   const panes = page.locator("[data-pane-id][data-widget-id]");
-  const settled = () => page.waitForTimeout(700);
+  const settled = async () => {
+    // Off every control: no hover state in the picture.
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(700);
+  };
   try {
     const notNow = page.getByTestId("notify-offer").getByRole("button", { name: "Not now" });
     if (await notNow.isVisible().catch(() => false)) await notNow.click();

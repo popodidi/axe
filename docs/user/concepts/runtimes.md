@@ -92,7 +92,9 @@ harness's defaults, and the run's rule reads `rule:N (...) failover (...)`
 runtime while it is healthy; sessions recorded before runtimes resolve to the
 runtime on the default login. Quota, credit, login and provider failures
 (`failure.rs`) mark the runtime limited, needs_login or degraded
-(`<name>/state.json`); out of credit (HTTP 402) is limited with no end time
+(`<name>/state.json`). A used-up quota limits it until the reset its CLI
+names (Claude Code's `resetsAt`, Antigravity's "Resets in 28h13m47s"), an hour
+when it names none; out of credit (HTTP 402) is limited with no end time
 and lasts until a login check passes (*Check* on its card), and on a
 runtime that holds several provider keys it marks only that provider's
 login (`Registry::mark_run`). A working runtime whose latest quota report

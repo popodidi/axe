@@ -321,7 +321,9 @@ pub fn pi(path: &Path) -> Option<Failure> {
 /// it. A run that is not signed in waits 60 s for a sign-in nobody gives,
 /// then fails "authentication failed or timed out". As seen from 1.5.22
 /// against a Gemini API mock answering 401, 429 and 503, and signed out
-/// (`tests/fixtures/antigravity/`).
+/// (`tests/fixtures/antigravity/`). A used-up plan is a 429 too, told from a
+/// rate limit by its text only: "Individual quota reached. [...] Resets in
+/// 28h13m47s."
 pub fn antigravity(path: &Path) -> Option<Failure> {
     let mut agy_error: Option<Value> = None;
     let mut result: Option<Value> = None;
@@ -354,6 +356,14 @@ pub fn antigravity(path: &Path) -> Option<Failure> {
             retry_at: None,
         });
     }
+    if lower.contains(AGY_QUOTA) {
+        return Some(Failure {
+            class: QUOTA_EXHAUSTED,
+            status: agy_error.and_then(|e| e["error_code"].as_i64()),
+            retry_at: resets_in(&lower).map(|s| written_at(path) + s),
+            message,
+        });
+    }
     let e = agy_error?;
     let status = e["error_code"].as_i64();
     let class = match (e["status"].as_str().unwrap_or(""), status) {
@@ -367,6 +377,45 @@ pub fn antigravity(path: &Path) -> Option<Failure> {
         message,
         retry_at: None,
     })
+}
+
+/// Antigravity's words for a used-up plan quota, in lower case.
+const AGY_QUOTA: &str = "individual quota reached";
+
+/// Seconds in the "resets in <duration>" of the lower-case `message`: a Go
+/// duration (`28h13m47s`, `45m0s`, `13h`), also with days or spaces between
+/// its parts. `None` when there is none, or it is not a time within a year.
+fn resets_in(message: &str) -> Option<i64> {
+    let mut rest = message.split_once("resets in ")?.1.trim_start();
+    let mut total = 0.0;
+    while rest.starts_with(|c: char| c.is_ascii_digit()) {
+        let unit = rest.find(|c: char| !c.is_ascii_digit() && c != '.')?;
+        let n: f64 = rest[..unit].parse().ok()?;
+        rest = rest[unit..].trim_start();
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        total += n * match &rest[..end] {
+            "d" | "day" | "days" => 86400.0,
+            "h" | "hour" | "hours" => 3600.0,
+            "m" | "minute" | "minutes" => 60.0,
+            "s" | "second" | "seconds" => 1.0,
+            "ms" => 0.001,
+            _ => return None,
+        };
+        rest = rest[end..].trim_start();
+    }
+    (total > 0.0 && total < 366.0 * 86400.0).then(|| total.ceil() as i64)
+}
+
+/// When the log at `path` was last written (Unix seconds), which for a
+/// finished run is when its final error was; now when unknown.
+fn written_at(path: &Path) -> i64 {
+    let at = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .unwrap_or_else(|_| std::time::SystemTime::now());
+    at.duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 /// The first line of the error a failed run's CLI reported, whatever its

@@ -168,6 +168,69 @@ fn codex_status_messages() {
     }
 }
 
+/// The end of an `agy` log whose model call failed with `error`.
+fn agy_log(error: &str, status: &str, code: i64) -> String {
+    let agy = serde_json::json!({"short_error": format!("{status} (code {code}): {error}"),
+        "status": status, "error_code": code, "code_kind": "http", "retryable": true,
+        "error_id": "e-1"});
+    let result = serde_json::json!({"event": "result", "result": {"conversation_id": "c-1",
+        "status": "ERROR", "response": "", "error": format!("{error} (response may be truncated)"),
+        "finished_reason": "error"}});
+    format!("error: {error}\nAGY_ERROR: {agy}\n{result}\n")
+}
+
+#[test]
+fn antigravity_used_up_quota_is_read_with_its_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("log");
+    let written = 1_800_000_000;
+    let check = |error: &str, status: &str, code: i64| {
+        std::fs::write(&p, agy_log(error, status, code)).unwrap();
+        // The reset counts from when the CLI wrote the error.
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(written as u64);
+        let f = std::fs::File::options().write(true).open(&p).unwrap();
+        f.set_modified(at).unwrap();
+        let f = LogFormat::Antigravity.failure(&p).unwrap();
+        assert_eq!(f.status, Some(code), "{error}");
+        (f.class, f.retry_at.map(|t| t - written))
+    };
+    let quota = |reset: &str| {
+        let m =
+            "Individual quota reached. Please upgrade your subscription to increase your limits.";
+        check(&format!("{m}{reset}"), "RESOURCE_EXHAUSTED", 429)
+    };
+    for (reset, seconds) in [
+        (" Resets in 28h13m47s.", 28 * 3600 + 13 * 60 + 47),
+        (" Resets in 13h.", 13 * 3600),
+        (" Resets in 45m.", 45 * 60),
+        (" Resets in 2h5m.", 2 * 3600 + 5 * 60),
+        (" Resets in 1h0m0s.", 3600),
+        (" Resets in 6d 3h.", 6 * 86400 + 3 * 3600),
+        (" Resets in 2 hours 5 minutes.", 2 * 3600 + 5 * 60),
+        (" Resets in 850ms.", 1),
+    ] {
+        assert_eq!(quota(reset), (QUOTA_EXHAUSTED, Some(seconds)), "{reset}");
+    }
+    // No reset, or one that is not a duration: the default wait.
+    for reset in [
+        "",
+        " Resets in a while.",
+        " Resets in 0s.",
+        " Resets in 99999999999999999999h.",
+    ] {
+        assert_eq!(quota(reset), (QUOTA_EXHAUSTED, None), "{reset}");
+    }
+    // Any other 429, and a 5xx, stay outages.
+    assert_eq!(
+        check("Resource has been exhausted", "RESOURCE_EXHAUSTED", 429),
+        (PROVIDER_UNAVAILABLE, None)
+    );
+    assert_eq!(
+        check("The service is overloaded", "UNAVAILABLE", 503),
+        (PROVIDER_UNAVAILABLE, None)
+    );
+}
+
 #[test]
 fn the_wire_object_names_the_class_and_retry_waits_for_a_quota_reset() {
     let f = fixture("claude-usage-limit.jsonl").unwrap();
