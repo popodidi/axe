@@ -734,22 +734,4 @@ mod tests {
         ops(2);
         assert!(!dir.path().join("node-1.open").exists());
     }
-
-    /// What a hook costs its caller. Run by hand with `--release --ignored
-    /// --nocapture`.
-    #[test]
-    #[ignore = "a measurement"]
-    fn cost_of_one_event() {
-        let r = Recorder::new(NOW, false);
-        const N: u32 = 1_000_000;
-        let start = Instant::now();
-        for _ in 0..N {
-            let at = Instant::now();
-            let ((), cpu) = crate::metrics::with_thread_cpu(|| ());
-            let mut s = seen(op(), 0, false);
-            (s.took, s.cpu) = (at.elapsed(), cpu);
-            r.see(s, || NOW);
-        }
-        println!("{:?} per call", start.elapsed() / N);
-    }
 }

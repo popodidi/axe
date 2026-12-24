@@ -375,3 +375,43 @@ pub fn machine(s: &crate::node_metrics::Sample) {
 pub fn read(cfg: &Telemetry) -> Vec<(&'static str, serde_json::Value)> {
     store::read_all(&expand_tilde(&cfg.dir), now())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What recording adds to one operation, from one thread and from eight
+    /// at once. It turns recording on for the whole program, so by hand and
+    /// alone: `DO_NOT_TRACK= cargo test --release -p axe-core --lib
+    /// cost_of_one_operation -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn cost_of_one_operation() {
+        const CALLS: u32 = 500_000;
+        let each = |threads: u32| {
+            let started = Instant::now();
+            std::thread::scope(|s| {
+                for _ in 0..threads {
+                    s.spawn(|| {
+                        for _ in 0..CALLS {
+                            op("task.list", CallerKind::Bot, || (), |_| 200);
+                        }
+                    });
+                }
+            });
+            started.elapsed() / CALLS
+        };
+        let off = [each(1), each(8)];
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = Telemetry {
+            enabled: true,
+            dir: dir.path().display().to_string(),
+        };
+        let _running = start(&cfg, "server");
+        assert!(recording(), "unset DO_NOT_TRACK");
+        println!(
+            "one thread, eight threads: off {off:?}, on {:?}",
+            [each(1), each(8)]
+        );
+    }
+}
