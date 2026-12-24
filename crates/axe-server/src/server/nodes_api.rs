@@ -33,7 +33,7 @@ pub(super) fn view(st: &State, n: node_bind::Node) -> serde_json::Value {
         v["registered_at"] = r["registered_at"].clone();
         v["host"] = r["host"].clone();
         // The oldest level it is served at: below it, it is paused.
-        v["min_protocol"] = json!(node_gate::min_for(st, &n.name));
+        v["min_protocol"] = json!(node_gate::min_level(st));
     } else {
         // Not registered since this server started: what it said last time.
         v["build"] = n.last_build.clone().unwrap_or_default();

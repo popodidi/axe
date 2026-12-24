@@ -168,6 +168,23 @@ class RandomTestsTest(unittest.TestCase):
         self.assertIn(({'AXE_MBT_CASES': '100'}, ['--workspace', '--test', 'chat_mbt']),
                       ci_rust.commands(['test:chat_mbt'], False, WS))
 
+    def test_the_seed_reaches_the_random_model_tests(self):
+        def env(**extra):
+            with mock.patch.dict('os.environ', extra), mock.patch('subprocess.run') as ran, \
+                    mock.patch.object(ci_rust.Workspace, 'load', return_value=WS), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                ran.return_value.returncode = 0
+                self.assertEqual(ci_rust.run(['test:chat_mbt', 'test:node_isolation'], True), 0)
+            return ran.call_args.kwargs['env']
+
+        with mock.patch.dict('os.environ'):
+            for name in ('MBT_SEED', 'PROPTEST_RNG_SEED', 'AXE_MBT_SEED'):
+                ci_rust.os.environ.pop(name, None)
+            self.assertEqual(env(MBT_SEED='42')['PROPTEST_RNG_SEED'], '42')
+            # node_isolation keeps its fixed seed.
+            self.assertNotIn('AXE_MBT_SEED', env(MBT_SEED='42'))
+            self.assertNotIn('PROPTEST_RNG_SEED', env(MBT_SEED=''))
+
 
 class ReadsTest(unittest.TestCase):
     def test_every_repository_file_a_test_reads_is_mapped_to_it(self):

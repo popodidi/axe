@@ -1169,46 +1169,6 @@ pub fn events(conn: &Connection, before: i64) -> Result<Vec<Value>> {
         .collect::<rusqlite::Result<_>>()?)
 }
 
-/// The one-time import of a v0.16 node's config rules (`rule_import`; a
-/// newer node has none). The first call writes
-/// the `import` event and, when no rule but bots' own is stored yet, the rules (each with an
-/// `imported` event); every later call changes nothing. Returns the import
-/// event's body.
-pub fn import(conn: &Connection, actor: &Actor, rules: &[NewRule], source: &str) -> Result<Value> {
-    if let Some(body) = conn
-        .query_row(
-            "SELECT body FROM rule_events WHERE kind='import' ORDER BY id LIMIT 1",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()?
-    {
-        let mut v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-        v["already"] = json!(true);
-        return Ok(v);
-    }
-    let rules = rules
-        .iter()
-        .map(NewRule::checked)
-        .collect::<Result<Vec<_>>>()?;
-    // A bot's own rule (its runtimes, from `bot add`) is not a selection
-    // rule the config's would clash with.
-    let present = list(conn)?.iter().any(|r| r.matcher.bot.is_none());
-    let mut ids = Vec::new();
-    if !present {
-        for r in &rules {
-            ids.push(insert(conn, actor, r, None, "imported")?);
-        }
-    }
-    let body = json!({
-        "source": source,
-        "rules": ids,
-        "skipped": if present { Some("rules already stored") } else { None },
-    });
-    audit(conn, None, actor, "import", &body)?;
-    Ok(body)
-}
-
 /// The subject of task `id`: its latest workload and goal, repos, labels
 /// and owner.
 pub fn task_subject(conn: &Connection, id: i64) -> Result<Subject> {
@@ -1641,39 +1601,6 @@ mod tests {
         // Invalid rules are refused and log nothing.
         assert!(add(&mut c, &a, &new(&[], &[], 0)).is_err());
         assert_eq!(events(&c, i64::MAX).unwrap().len(), 2);
-    }
-
-    #[test]
-    fn import_runs_once() {
-        let c = conn();
-        let a = Actor::new("dispatcher");
-        let rules = vec![
-            new(&[], &["claude-code"], 0),
-            new(&["label=p"], &["codex"], 1),
-        ];
-        let first = import(&c, &a, &rules, "config").unwrap();
-        assert_eq!(first["rules"].as_array().unwrap().len(), 2);
-        let again = import(&c, &a, &[new(&[], &["codex"], 0)], "config").unwrap();
-        assert_eq!(again["already"], true);
-        assert_eq!(list(&c).unwrap().len(), 2);
-        let kinds: Vec<_> = events(&c, i64::MAX)
-            .unwrap()
-            .into_iter()
-            .map(|e| e["kind"].as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(kinds, ["import", "imported", "imported"]);
-    }
-
-    #[test]
-    fn import_keeps_rules_added_first() {
-        let mut c = conn();
-        let a = Actor::new("human");
-        add(&mut c, &a, &new(&[], &["codex"], 0)).unwrap();
-        let out = import(&c, &a, &[new(&[], &["claude-code"], 0)], "config").unwrap();
-        assert_eq!(out["skipped"], "rules already stored");
-        let rules = list(&c).unwrap();
-        assert_eq!(rules.len(), 1);
-        assert_eq!(rules[0].uses[0].harness, "codex");
     }
 
     #[test]

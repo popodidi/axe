@@ -1,9 +1,10 @@
 //! `axe blob` and the `/api/blobs` + `/b/...` routes, on the local backend and
-//! (when `AXE_TEST_S3_ENDPOINT` is set) an S3-compatible one such as MinIO:
+//! (when `AXE_TEST_S3_ENDPOINT` is set) an S3-compatible one. The release gate
+//! runs both: it sets `AXE_TEST_S3_REQUIRED`, so a missing endpoint fails there.
+//! `scripts/start_s3.sh` starts a local server and prints the variables:
 //!
 //! ```sh
-//! AXE_TEST_S3_ENDPOINT=http://127.0.0.1:9000 AXE_TEST_S3_ACCESS_KEY=... \
-//!   AXE_TEST_S3_SECRET_KEY=... cargo test --test blobs
+//! env $(scripts/start_s3.sh) cargo test --test blobs
 //! ```
 mod common;
 
@@ -241,7 +242,12 @@ fn make_bucket(endpoint: &str, access: &str, secret: &str, bucket: &str) {
 
 #[test]
 fn s3_store_round_trip_dedup_and_links() {
-    let Ok(endpoint) = std::env::var("AXE_TEST_S3_ENDPOINT") else {
+    let set = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+    let Some(endpoint) = set("AXE_TEST_S3_ENDPOINT") else {
+        assert!(
+            set("AXE_TEST_S3_REQUIRED").is_none(),
+            "AXE_TEST_S3_REQUIRED is set, but AXE_TEST_S3_ENDPOINT is not"
+        );
         eprintln!(
             "skipped: set AXE_TEST_S3_ENDPOINT, AXE_TEST_S3_ACCESS_KEY, AXE_TEST_S3_SECRET_KEY"
         );

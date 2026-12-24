@@ -28,7 +28,6 @@ fn setup() -> (tempfile::TempDir, Connection) {
             identity: String::new(),
             conduct: String::new(),
             notes: String::new(),
-            heartbeat: None,
             nudge_after: None,
             labels: vec!["p".into()],
         };

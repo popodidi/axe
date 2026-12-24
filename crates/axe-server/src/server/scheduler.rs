@@ -302,11 +302,6 @@ impl Push {
         self.notify();
     }
 
-    /// Whether node `node` says what its services do on its link.
-    pub(super) fn reports(&self, node: &str) -> bool {
-        self.entries().get(node).is_some_and(Entry::reports)
-    }
-
     /// Node `node`'s link `connection` ended: nothing more goes to it
     /// until it is back and says how much room it has.
     pub(super) fn disconnected(&self, node: &str, connection: &str) {

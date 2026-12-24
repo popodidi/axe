@@ -9771,7 +9771,6 @@ fn run_node(
     {
         crate::harness_cli::put_first_on_path(&dir);
     }
-    config::deprecated::warn(cfg, "axe node");
     let path = exe.as_ref().map(|e| e.exe.clone());
     let handoff = exe.as_ref().and_then(|e| e.handoff.clone());
     let client = match client {
@@ -10295,7 +10294,6 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             let cfg = Config::load(&config_path)?;
             axe_core::log::init(&cfg.log, "server")?;
             let _telemetry = axe_core::telemetry::start(&cfg.telemetry, "server");
-            config::deprecated::warn(&cfg, "axe server");
             if std::env::var_os("AXE_TOKEN_FILE").is_some_and(|p| !p.is_empty())
                 && !*no_auth
                 && !cfg.server.no_auth

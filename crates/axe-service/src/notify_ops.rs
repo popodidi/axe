@@ -203,10 +203,7 @@ pub static SUBSCRIPTION_RM: Op = Op {
         method: "DELETE",
         path: "/api/subscriptions",
     },
-    legacy: &[crate::Route {
-        method: "POST",
-        path: "/api/subscriptions/remove",
-    }],
+    legacy: &[],
     cli: None,
     perm: "bot.self",
     resource_of: None,

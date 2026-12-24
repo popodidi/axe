@@ -11,7 +11,7 @@
 
 Only a pull request is selective. Any other event, the release gate
 (ci.yml with `full: true`) among them, runs every program with every random
-sequence.
+sequence, the `*_mbt` ones with the seed in $MBT_SEED when it is set.
 
 A test program is `test:<name>` (a file in a crate's tests/), `unit:<package>`
 (the tests in src/) or `doc:<package>`. A changed path selects:
@@ -97,7 +97,7 @@ NO_READER = (
     'scripts/check_doc_links.py', 'scripts/compat_n1.sh', 'scripts/github_release.py',
     'scripts/install_electron.mjs', 'scripts/perf_gate.py', 'scripts/release_branch.py',
     'scripts/release_gate_evidence.py', 'scripts/release_image.py', 'scripts/release_notes.py',
-    'scripts/smoke_image.sh', 'scripts/test_perf_gate.py', 'scripts/test_release_branch.py',
+    'scripts/smoke_image.sh', 'scripts/start_s3.sh', 'scripts/test_perf_gate.py', 'scripts/test_release_branch.py',
     'scripts/test_release_gate_evidence.py', 'scripts/test_release_image.py',
 )
 
@@ -306,7 +306,11 @@ def run(programs, full):
         print('no programs given', file=sys.stderr)
         return 2
     failed = []
+    # Not AXE_MBT_SEED: node_isolation runs its fixed seed here.
+    seed = os.environ.get('MBT_SEED')
+    base = {'PROPTEST_RNG_SEED': seed} if seed else {}
     for env, args in commands(programs, full, None if programs == [EVERYTHING] else Workspace.load()):
+        env = {**base, **env}
         argv = ['cargo', 'test', '--locked', '--no-fail-fast'] + args
         line = ' '.join([f'{k}={v}' for k, v in env.items()] + argv)
         print(f'+ {line}', flush=True)

@@ -6,10 +6,13 @@ GITHUB_TOKEN (contents: read, actions: read) when querying GitHub API for eviden
 
 Subcommands:
   - compute-identity: Verify explicit checkout SHA, compute code/lockfiles/workflow/config
-    hashes, derive deterministic fresh MBT seed, and emit JSON / GITHUB_OUTPUT.
+    hashes, derive deterministic fresh MBT seed (--seed-salt: a new one per run),
+    and emit JSON / GITHUB_OUTPUT.
   - build-evidence: Validate all required gate job results, perf verdicts, and macOS
     capability report, then write sanitized release-gate-evidence.json (exits non-zero
-    on any failure, skipped/cancelled check, or invalid perf evidence).
+    on any failure, skipped/cancelled check, or invalid perf evidence). For a
+    rerun it reads every attempt of the run and names each job that ran again and
+    why (rerun_history).
   - validate-evidence: Verify a release-gate-evidence.json against expected candidate SHA,
     identity hashes, freshness window, job conclusions, and optional run/dispatch metadata.
   - check-reuse: Query GitHub Actions API for a trustworthy equivalent completed
@@ -28,6 +31,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -80,11 +84,17 @@ REQUIRED_API_JOB_PREFIXES = (
     "compat-n1",
 )
 
+# Jobs that only sum up others: they fail with the job that failed and run again
+# with it, so their failure counts only when nothing before them failed.
+SUMMARY_JOBS = ("ci / rust", "gate-verdict")
+
 STAGE1_COVERAGE = {
     "stage": "stage2_rust_mbt",
     "available": [
-        "ci_full_unchanged (rust fmt/clippy/test/tunnel_e2e/ts_bindings/install, docs, form-page, web, desktop)",
-        "mbt_fresh_seed (axe-core proptest iam/bot_contexts/chat/task_lifecycle/services_routines/tunnel, axe-node proptest self_upgrade, axe node_isolation, @axe-os/ui, @axe-os/data-hub, web, desktop)",
+        "ci_full (rust fmt/clippy/test/tunnel_e2e/ts_bindings/install, docs, form-page, web, desktop)",
+        "ci_full_fresh_seed (every axe-core and axe-node *_mbt program, @axe-os/ui, @axe-os/data-hub, web, desktop)",
+        "ci_full_s3 (crates/axe/tests/blobs.rs against a local S3 server)",
+        "mbt_fresh_seed (axe node_isolation)",
         "rust_mbt_task_lifecycle_deps_abort (crates/axe-core/tests/task_lifecycle_mbt.rs)",
         "rust_mbt_services_routines_schedules (crates/axe-core/tests/services_routines_mbt.rs)",
         "rust_mbt_self_upgrade_rollback (crates/axe-node/tests/self_upgrade_mbt.rs)",
@@ -119,7 +129,7 @@ def _sha256_files(repo_root: Path, rel_paths: tuple[str, ...]) -> str:
     return h.hexdigest()
 
 
-def derive_mbt_seed(candidate_sha: str, override: str | None = None) -> int:
+def derive_mbt_seed(candidate_sha: str, override: str | None = None, salt: str | None = None) -> int:
     if override is not None and str(override).strip():
         raw = str(override).strip()
         try:
@@ -131,7 +141,8 @@ def derive_mbt_seed(candidate_sha: str, override: str | None = None) -> int:
         return val
     if not SHA40_RE.match(candidate_sha):
         raise ValueError(f"candidate_sha must be 40-hex, got {candidate_sha!r}")
-    return (int(candidate_sha[:8], 16) & 0x7FFFFFFF) or 1
+    source = hashlib.sha256(f"{candidate_sha}:{salt}".encode()).hexdigest() if salt else candidate_sha
+    return (int(source[:8], 16) & 0x7FFFFFFF) or 1
 
 
 def read_crate_version(repo_root: Path) -> str:
@@ -149,6 +160,7 @@ def compute_identity(
     candidate_sha: str,
     expected_github_sha: str | None = None,
     mbt_seed_override: str | None = None,
+    seed_salt: str | None = None,
     verify_git_head: bool = True,
 ) -> dict[str, Any]:
     if not SHA40_RE.match(candidate_sha):
@@ -176,7 +188,7 @@ def compute_identity(
         "workflow_sha256": _sha256_files(repo_root, WORKFLOW_PATHS),
         "perf_config_sha256": _sha256_files(repo_root, PERF_CONFIG_PATHS),
         "crate_version": read_crate_version(repo_root),
-        "mbt_seed": derive_mbt_seed(candidate_sha, mbt_seed_override),
+        "mbt_seed": derive_mbt_seed(candidate_sha, mbt_seed_override, seed_salt),
     }
 
 
@@ -243,6 +255,78 @@ def _sanitize_perf_summary(verdict: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _execution(job: dict[str, Any]) -> str | None:
+    """What became of a job in one attempt: passed, failed, no_runner, or None (skipped, not finished)."""
+    if job.get("status") != "completed" or job.get("conclusion") == "skipped":
+        return None
+    if job.get("conclusion") == "success":
+        return "passed"
+    # GitHub cancels a job no runner picked up; it has no runner and no steps.
+    if job.get("conclusion") == "cancelled" and not job.get("runner_id") and not job.get("steps"):
+        return "no_runner"
+    return "failed"
+
+
+def rerun_history(
+    attempts: list[list[dict[str, Any]]], *, candidate_sha: str
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Each gate job that ran again and why, and what the rerun rule refuses.
+
+    `attempts` has the API's jobs of attempt 1, 2, ... of one run. The rule: a job
+    that ran and failed may run once more at the same commit, one that never got a
+    runner may run until it gets one. A later attempt lists the jobs it did not run
+    again too, with their old runner and start time.
+    """
+    reruns: list[dict[str, Any]] = []
+    errors: list[str] = []
+    failures: dict[str, int] = {}
+    seen: set[tuple[str, Any, Any]] = set()
+    for number, jobs in enumerate(attempts, 1):
+        # In release.yml the gate is a called workflow, beside jobs of its own.
+        called = any(str(j.get("name", "")).startswith("gate / ") for j in jobs)
+        ended: dict[str, tuple[str, dict[str, Any]]] = {}
+        for job in jobs:
+            name = str(job.get("name", ""))
+            if called:
+                if not name.startswith("gate / "):
+                    continue
+                name = name.removeprefix("gate / ")
+            if job.get("head_sha") != candidate_sha:
+                errors.append(f"attempt {number} job {name!r} ran at {job.get('head_sha')!r}, not {candidate_sha!r}")
+            what = _execution(job)
+            if what is not None:
+                ended[name] = (what, job)
+        if not ended:
+            errors.append(f"attempt {number} lists no finished gate job")
+        broken = {name for name, (what, _) in ended.items() if what != "passed"}
+        for name, (what, job) in sorted(ended.items()):
+            if what == "passed":
+                continue
+            if name in SUMMARY_JOBS and broken - set(SUMMARY_JOBS[SUMMARY_JOBS.index(name):]):
+                continue
+            if what == "failed":
+                key = (name, job.get("runner_id"), job.get("started_at"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                failures[name] = failures.get(name, 0) + 1
+                if failures[name] == 2:
+                    errors.append(f"job {name!r} ran and failed more than once; only one rerun is allowed")
+            if number < len(attempts):
+                step = next((s.get("name") for s in job.get("steps") or [] if s.get("conclusion") == "failure"), None)
+                reruns.append(
+                    {
+                        "job": name,
+                        "attempt": number,
+                        "reason": what,
+                        "conclusion": job.get("conclusion"),
+                        "failed_step": step,
+                        "url": job.get("html_url"),
+                    }
+                )
+    return reruns, errors
+
+
 def build_evidence(
     *,
     identity: dict[str, Any],
@@ -258,11 +342,17 @@ def build_evidence(
     macos_capability: dict[str, Any] | None,
     reused_from: dict[str, Any] | None = None,
     calibration_probe_only: bool = False,
+    reruns: list[dict[str, Any]] | None = None,
+    rerun_errors: list[str] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     errors: list[str] = []
     candidate_sha = str(identity["candidate_sha"])
     if github_sha != candidate_sha:
         errors.append(f"github_sha ({github_sha}) != candidate_sha ({candidate_sha})")
+
+    if run_attempt > 1 and reruns is None:
+        errors.append(f"run attempt {run_attempt} without the history of its earlier attempts")
+    errors.extend(rerun_errors or [])
 
     if calibration_probe_only:
         errors.append("calibration_probe_only run cannot clear release publication")
@@ -306,6 +396,7 @@ def build_evidence(
         },
         "mbt_seed": int(identity["mbt_seed"]),
         "jobs": {k: str(jobs.get(k, "missing")) for k in REQUIRED_GATE_JOBS},
+        "reruns": reruns or [],
         "reused_from": reused_from,
         "calibration_probe_only": bool(calibration_probe_only),
         "perf_verdicts": {
@@ -330,6 +421,7 @@ def validate_evidence(
     expected_run_attempt: int | None = None,
     expected_dispatch_token: str | None = None,
     observed_api_jobs: list[dict[str, Any]] | None = None,
+    observed_reruns: list[dict[str, Any]] | None = None,
     allow_reused_evidence: bool = True,
 ) -> list[str]:
     errors: list[str] = []
@@ -371,6 +463,9 @@ def validate_evidence(
         errors.append(
             f"evidence.dispatch_token={evidence.get('dispatch_token')!r} != expected {expected_dispatch_token!r}"
         )
+
+    if observed_reruns is not None and evidence.get("reruns", []) != observed_reruns:
+        errors.append(f"evidence.reruns={evidence.get('reruns')!r} != observed {observed_reruns!r}")
 
     if not allow_reused_evidence and evidence.get("reused_from") is not None:
         errors.append("chained evidence reuse is disallowed; reused evidence must come from a full run")
@@ -443,6 +538,21 @@ def _gh_api_request(url: str, token: str, *, accept: str = "application/vnd.gith
         return resp.read()
 
 
+def fetch_attempts(
+    *, repo: str, run_id: int, run_attempt: int, token: str, api_base: str = "https://api.github.com", fetch_fn=_gh_api_request
+) -> list[list[dict[str, Any]]]:
+    """The jobs of every attempt of a run, attempt 1 first."""
+    return [
+        json.loads(
+            fetch_fn(
+                f"{api_base}/repos/{repo}/actions/runs/{run_id}/attempts/{number}/jobs?per_page=100", token
+            ).decode("utf-8")
+        ).get("jobs")
+        or []
+        for number in range(1, run_attempt + 1)
+    ]
+
+
 def check_reuse(
     *,
     repo: str,
@@ -510,24 +620,22 @@ def check_reuse(
             continue
 
         try:
-            jobs_payload = json.loads(
-                fetch_fn(
-                    f"{api_base}/repos/{repo}/actions/runs/{run_id}/attempts/{run_attempt}/jobs?per_page=100",
-                    token,
-                ).decode("utf-8")
+            attempts = fetch_attempts(
+                repo=repo, run_id=run_id, run_attempt=run_attempt, token=token, api_base=api_base, fetch_fn=fetch_fn
             )
-            api_jobs = jobs_payload.get("jobs") or []
         except Exception as exc:
             rejections.append(f"run {run_id}: failed to list jobs: {exc}")
             continue
 
-        errs = validate_evidence(
+        reruns, errs = rerun_history(attempts, candidate_sha=candidate_sha)
+        errs += validate_evidence(
             evidence,
             expected_identity=expected_identity,
             max_age_hours=max_age_hours,
             expected_run_id=int(run_id),
             expected_run_attempt=int(run_attempt),
-            observed_api_jobs=api_jobs,
+            observed_api_jobs=attempts[-1],
+            observed_reruns=reruns,
             allow_reused_evidence=False,
         )
         if not errs:
@@ -561,6 +669,7 @@ def _cmd_compute_identity(args: argparse.Namespace) -> int:
             candidate_sha=args.candidate_sha,
             expected_github_sha=args.expected_github_sha,
             mbt_seed_override=args.mbt_seed,
+            seed_salt=args.seed_salt,
             verify_git_head=not args.no_verify_git_head,
         )
     except Exception as exc:
@@ -581,6 +690,21 @@ def _load_optional_json(path: Path | None) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _read_reruns(args: argparse.Namespace, candidate_sha: str) -> tuple[list[dict[str, Any]], list[str]]:
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    if not (token and args.repo):
+        raise ValueError("a rerun needs --repo and GITHUB_TOKEN")
+    for wait_s in (5, 15, None):
+        try:
+            attempts = fetch_attempts(repo=args.repo, run_id=args.run_id, run_attempt=args.run_attempt, token=token)
+            return rerun_history(attempts, candidate_sha=candidate_sha)
+        except OSError:
+            if wait_s is None:
+                raise
+            time.sleep(wait_s)
+    raise AssertionError("unreachable")
+
+
 def _cmd_build_evidence(args: argparse.Namespace) -> int:
     identity = json.loads(args.identity.read_text(encoding="utf-8"))
     reused_from = None
@@ -594,6 +718,7 @@ def _cmd_build_evidence(args: argparse.Namespace) -> int:
             "run_id": reused_ev.get("run_id"),
             "run_attempt": reused_ev.get("run_attempt"),
             "created_at": reused_ev.get("created_at"),
+            "reruns": reused_ev.get("reruns", []),
         }
         pv = reused_ev.get("perf_verdicts") or {}
         web_verdict = pv.get("web")
@@ -608,6 +733,12 @@ def _cmd_build_evidence(args: argparse.Namespace) -> int:
         "perf_gate": args.perf_result,
         "compat_n1": args.compat_result,
     }
+    reruns, rerun_errors = None, []
+    if args.run_attempt > 1:
+        try:
+            reruns, rerun_errors = _read_reruns(args, str(identity["candidate_sha"]))
+        except Exception as exc:
+            rerun_errors = [f"failed to read the run's earlier attempts: {exc}"]
     evidence, errors = build_evidence(
         identity=identity,
         github_sha=args.github_sha,
@@ -622,6 +753,8 @@ def _cmd_build_evidence(args: argparse.Namespace) -> int:
         macos_capability=macos_cap,
         reused_from=reused_from,
         calibration_probe_only=bool(args.calibration_probe_only),
+        reruns=reruns,
+        rerun_errors=rerun_errors,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
@@ -694,6 +827,7 @@ def main(argv: list[str] | None = None) -> int:
     p_id.add_argument("--candidate-sha", required=True)
     p_id.add_argument("--expected-github-sha", default=None)
     p_id.add_argument("--mbt-seed", default=None)
+    p_id.add_argument("--seed-salt", default=None)
     p_id.add_argument("--no-verify-git-head", action="store_true")
     p_id.add_argument("--out", type=Path, default=None)
     p_id.add_argument("--github-output", type=Path, default=None)
@@ -704,6 +838,7 @@ def main(argv: list[str] | None = None) -> int:
     p_be.add_argument("--github-sha", required=True)
     p_be.add_argument("--run-id", type=int, required=True)
     p_be.add_argument("--run-attempt", type=int, required=True)
+    p_be.add_argument("--repo", default=None, help="owner/name, to read a rerun's earlier attempts")
     p_be.add_argument("--event-name", required=True)
     p_be.add_argument("--workflow-ref", required=True)
     p_be.add_argument("--dispatch-token", default="")

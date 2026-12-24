@@ -212,10 +212,6 @@ pub struct Config {
     /// check follow (`crates/axe/src/upgrade.rs`).
     #[serde(default, skip_serializing_if = "Upgrade::is_default")]
     pub upgrade: Upgrade,
-    /// One line per removed key the file still sets ([`deprecated`]); the
-    /// server and the node print them at start.
-    #[serde(skip)]
-    pub deprecated: Vec<String>,
     /// `$AXE_RUN_ROOT` when the file was loaded ([`Config::run_roots`]).
     #[serde(skip)]
     pub env_run_root: Option<PathBuf>,
@@ -1639,11 +1635,7 @@ impl Config {
     }
 
     pub fn parse(s: &str) -> Result<Config> {
-        let (mut cfg, deprecated) = match deprecated::strip(s)? {
-            None => (toml::from_str::<Config>(s)?, vec![]),
-            Some((rest, lines)) => (rest.try_into::<Config>()?, lines),
-        };
-        cfg.deprecated = deprecated;
+        let mut cfg = toml::from_str::<Config>(s)?;
         // Each harness row's built-in agent, unless the file names that
         // agent (it replaces it whole) or, but for the default agent that
         // bots and unpinned tasks name, has its own agent of the harness.
@@ -1940,109 +1932,53 @@ fn check_vars(arg: &str, extra: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// A key removed in this release: the behaviour it switched is always on.
-/// For one release a file that still sets it loads, with a warning, so a
-/// node that upgrades itself starts. The next release deletes this module,
-/// and such a file fails to load as with any unknown key.
-pub mod deprecated {
-    use anyhow::Result;
+#[cfg(test)]
+mod tests {
+    use super::Config;
 
-    /// The sections `push_dispatch` was read from: `[node]`, before that
-    /// `[dispatcher]`.
-    const SECTIONS: [&str; 2] = ["dispatcher", "node"];
-
-    /// `None` when `text` does not set the removed key (or is not TOML: the
-    /// normal parse reports that); else the table without it and one warning
-    /// line per use. A section left empty goes too.
-    pub fn strip(text: &str) -> Result<Option<(toml::Table, Vec<String>)>> {
-        let Ok(mut table) = text.parse::<toml::Table>() else {
-            return Ok(None);
-        };
-        let mut lines = Vec::new();
-        for section in SECTIONS {
-            let Some(toml::Value::Table(t)) = table.get_mut(section) else {
-                continue;
-            };
-            if t.remove("push_dispatch").is_none() {
-                continue;
-            }
-            lines.push(format!(
-                "[{section}] push_dispatch is ignored and will be refused in the next release: \
-                 the server always pushes work to its nodes; remove it"
-            ));
-            if t.is_empty() {
-                table.remove(section);
-            }
-        }
-        Ok((!lines.is_empty()).then_some((table, lines)))
-    }
-
-    /// Prints each of `cfg`'s warnings to stderr as `<who>: config: <line>`.
-    pub fn warn(cfg: &super::Config, who: &str) {
-        for l in &cfg.deprecated {
-            crate::warn!("{who}: config: {l}");
+    /// Keys an earlier release dropped fail like any unknown key, and
+    /// the error names them.
+    #[test]
+    fn removed_keys_are_refused_by_name() {
+        for (text, key) in [
+            ("[defaults]\ntranscribe_voice = false\n", "transcribe_voice"),
+            ("[services]\nenabled = false\n", "enabled"),
+            ("[node]\nhousekeep = \"apply\"\n", "housekeep"),
+            ("[dispatcher]\nhousekeep = \"apply\"\n", "dispatcher"),
+            ("[cli]\nskill_refresh = false\n", "cli"),
+            ("[experimental]\naxe_chat = true\n", "experimental"),
+            ("[node]\npush_dispatch = false\n", "push_dispatch"),
+            ("[blobs]\npublic_url = \"http://x\"\n", "public_url"),
+            ("[blobs]\nlink_url = \"http://x\"\n", "link_url"),
+        ] {
+            let err = format!("{:#}", Config::parse(text).unwrap_err());
+            assert!(err.contains(&format!("unknown field `{key}`")), "{err}");
         }
     }
 
-    #[cfg(test)]
-    mod tests {
-        use super::super::Config;
-
-        #[test]
-        fn the_removed_key_loads_with_a_warning() {
-            for section in ["dispatcher", "node"] {
-                let cfg = Config::parse(&format!("[{section}]\npush_dispatch = false\n")).unwrap();
-                assert_eq!(cfg.deprecated.len(), 1, "{:?}", cfg.deprecated);
-                assert!(cfg.deprecated[0].starts_with(&format!("[{section}] push_dispatch")));
-            }
+    #[test]
+    fn unknown_keys_fail() {
+        assert!(Config::parse("").is_ok());
+        assert!(Config::parse(crate::config::STARTER).is_ok());
+        for bad in [
+            "[services]\nbogus = 1\n",
+            "[node]\nbogus = 1\n",
+            "[defaults]\nbogus = 1\n",
+            "[node_metrics]\nsample_seconds = 0\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
         }
-
-        /// Keys an earlier release dropped fail like any unknown key, and
-        /// the error names them.
-        #[test]
-        fn long_removed_keys_are_refused_by_name() {
-            for (text, key) in [
-                ("[defaults]\ntranscribe_voice = false\n", "transcribe_voice"),
-                ("[services]\nenabled = false\n", "enabled"),
-                ("[node]\nhousekeep = \"apply\"\n", "housekeep"),
-                ("[dispatcher]\nhousekeep = \"apply\"\n", "dispatcher"),
-                ("[cli]\nskill_refresh = false\n", "cli"),
-                ("[experimental]\naxe_chat = true\n", "experimental"),
-                ("[blobs]\npublic_url = \"http://x\"\n", "public_url"),
-                ("[blobs]\nlink_url = \"http://x\"\n", "link_url"),
-            ] {
-                let err = format!("{:#}", Config::parse(text).unwrap_err());
-                assert!(err.contains(&format!("unknown field `{key}`")), "{err}");
-            }
-        }
-
-        #[test]
-        fn clean_configs_have_no_warnings_and_unknown_keys_still_fail() {
-            assert!(Config::parse("").unwrap().deprecated.is_empty());
-            assert!(Config::parse(crate::config::STARTER)
+        let err = Config::parse("[node_metrics]\nsample_seconds = 0\n").unwrap_err();
+        assert!(
+            format!("{err:#}").contains("node_metrics.sample_seconds"),
+            "{err:#}"
+        );
+        assert_eq!(
+            Config::parse("[node_metrics]\nsample_seconds = 1\n")
                 .unwrap()
-                .deprecated
-                .is_empty());
-            for bad in [
-                "[services]\nbogus = 1\n",
-                "[node]\npush_dispatch = false\nbogus = 1\n",
-                "[defaults]\nbogus = 1\n",
-                "[node_metrics]\nsample_seconds = 0\n",
-            ] {
-                assert!(Config::parse(bad).is_err(), "{bad}");
-            }
-            let err = Config::parse("[node_metrics]\nsample_seconds = 0\n").unwrap_err();
-            assert!(
-                format!("{err:#}").contains("node_metrics.sample_seconds"),
-                "{err:#}"
-            );
-            assert_eq!(
-                Config::parse("[node_metrics]\nsample_seconds = 1\n")
-                    .unwrap()
-                    .node_metrics
-                    .sample_seconds,
-                1
-            );
-        }
+                .node_metrics
+                .sample_seconds,
+            1
+        );
     }
 }

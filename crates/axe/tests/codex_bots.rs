@@ -304,7 +304,6 @@ fn a_runtime_switch_is_refused_during_a_live_run() {
             identity: "I".into(),
             conduct: "C".into(),
             notes: String::new(),
-            heartbeat: None,
             nudge_after: None,
             labels: vec!["a".into()],
         },
