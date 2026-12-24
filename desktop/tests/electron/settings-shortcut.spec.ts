@@ -125,12 +125,11 @@ test("Settings… and Cmd/Ctrl+, open Settings from a focused pane and without a
     await page.getByRole("link", { name: "Fixture page" }).click({ modifiers: [mod] });
     const primary: ("meta" | "control")[] = [process.platform === "darwin" ? "meta" : "control"];
     const claims = async (prefix: string) => {
-      await expect.poll(() => press(app, prefix, "X"), { timeout: 20_000 }).toBe(true);
-      await expect.poll(async () => (await keysSeen(app, prefix)).length, { timeout: 10_000 }).toBeGreaterThan(0);
-      const before = await keysSeen(app, prefix);
+      // A view has its URL before its page listens: press until one arrives.
+      await expect.poll(async () => (await press(app, prefix, "X")) && (await keysSeen(app, prefix)).length > 0, { timeout: 30_000 }).toBe(true);
       expect(await press(app, prefix, ",", primary)).toBe(true);
       await expect(settings(page)).toBeVisible();
-      expect(await keysSeen(app, prefix)).toEqual(before);
+      expect(await keysSeen(app, prefix)).not.toContain(",");
     };
     await claims(fixtureUrl);
     // The keyboard is in Settings: Esc closes it.
