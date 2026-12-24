@@ -2595,3 +2595,238 @@ fn both_run_roots_are_cleaned_and_a_folder_in_mid_move_is_kept() {
     git(&main, &["worktree", "repair", bot.to_str().unwrap()]);
     assert_eq!(git(&bot, &["status", "--porcelain"]), " M tracked.txt\n");
 }
+
+/// A done task's folder kept by a leftover file, with scratch in `.tmp`.
+fn kept_folder(dir: &Path, repos: &[(&Path, &str)]) {
+    run_folder(dir, repos);
+    fs::write(dir.join("notes.md"), "mine").unwrap();
+    fs::create_dir_all(dir.join(".tmp/cache")).unwrap();
+    fs::write(dir.join(".tmp/cache/blob"), "x").unwrap();
+}
+
+fn commit(dir: &Path, message: &str) {
+    git(dir, &["commit", "-q", "--allow-empty", "-m", message]);
+}
+
+fn tick_lines(cfg: &Config, url: &str, apply: bool, tmp: &Path) -> Vec<Value> {
+    let tick = keeper(cfg, url, apply, tmp).tick(None, &AtomicBool::new(false));
+    assert!(tick.ok, "{:?}", tick.lines);
+    tick.lines
+}
+
+/// A retained folder of a done task loses `.tmp` and nothing else; `.tmp`
+/// stays while anything could still need it.
+#[test]
+fn retained_run_folders_lose_only_their_tmp() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tmp.path().canonicalize().unwrap();
+    let workspace = tmp.join("workspace");
+    let src = workspace.join("src");
+    repo(&src);
+    let runs = workspace.join(".runs");
+    let folder = |id: u64| runs.join(format!("task-{id}"));
+    let scratch = |id: u64| folder(id).join(".tmp");
+    for id in 1..=17 {
+        kept_folder(&folder(id), &[(&src, "src")]);
+    }
+    // 1 kept by its file, 2 by a dirty checkout; 3 has a pushed clone and a
+    // clean worktree of an outside repository in `.tmp`.
+    fs::remove_file(folder(2).join("notes.md")).unwrap();
+    fs::write(folder(2).join("repos/src/tracked.txt"), "changed").unwrap();
+    repo(&scratch(3).join("clone"));
+    add_worktree(&src, &scratch(3).join("wt"), "scratch-3");
+    // 4 not done, 5 inside the retention, 6 live run, 7 a process inside
+    // (beside `.tmp`), 8 an open file in `.tmp`.
+    let open = fs::File::open(scratch(8).join("cache/blob")).unwrap();
+    // Unsaved work in `.tmp`: 9 unpushed clone, 10 dirty worktree, 11 another
+    // branch, 12 a stash, 13 a worktree outside `.tmp`, 14 a deep checkout in
+    // an ignored directory, 15 a locked worktree, 16 a broken `.git`.
+    for id in [9, 11, 12, 13, 14] {
+        repo(&scratch(id).join("clone"));
+    }
+    commit(&scratch(9).join("clone"), "local");
+    add_worktree(&src, &scratch(10).join("wt"), "scratch-10");
+    fs::write(scratch(10).join("wt/new.txt"), "x").unwrap();
+    let clone = scratch(11).join("clone");
+    git(&clone, &["checkout", "-q", "-b", "other"]);
+    commit(&clone, "local");
+    git(&clone, &["checkout", "-q", "--detach", "origin/main"]);
+    let clone = scratch(12).join("clone");
+    fs::write(clone.join("tracked.txt"), "changed").unwrap();
+    git(&clone, &["stash", "-q"]);
+    add_worktree(&scratch(13).join("clone"), &folder(13).join("work"), "w");
+    let nested = scratch(14).join("clone/nested");
+    repo(&nested);
+    commit(&nested, "local");
+    let locked = scratch(15).join("wt");
+    add_worktree(&src, &locked, "scratch-15");
+    git(&src, &["worktree", "lock", locked.to_str().unwrap()]);
+    fs::create_dir_all(scratch(16).join("odd/.git")).unwrap();
+    // 17: `.tmp` is a symlink to a directory outside the folder.
+    let outside = tmp.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("keep"), "x").unwrap();
+    fs::remove_dir_all(scratch(17)).unwrap();
+    std::os::unix::fs::symlink(&outside, scratch(17)).unwrap();
+    // 18: nothing but generated files, with unpushed work in `.tmp`.
+    run_folder(&folder(18), &[]);
+    repo(&scratch(18).join("clone"));
+    commit(&scratch(18).join("clone"), "local");
+    kept_folder(&runs.join("bot-task-1"), &[]);
+
+    let mut routes = HashMap::new();
+    for id in 1..=18 {
+        task(&mut routes, id, "done", OLD);
+    }
+    task(&mut routes, 4, "escalated", OLD);
+    task(&mut routes, 5, "done", &ago(Duration::minutes(5)));
+    routes.insert(
+        "/api/tasks/6/events".into(),
+        json!([
+            {"at": OLD, "kind": "state", "to_value": "done"},
+            {"at": OLD, "kind": "run_start", "to_value": null},
+        ]),
+    );
+    let url = serve(routes, 200).url;
+    let cfg = config(&workspace, "");
+    let mut sleeper = Command::new("sleep")
+        .arg("60")
+        .current_dir(folder(7).join("docs"))
+        .spawn()
+        .unwrap();
+
+    let gone = [1, 2, 3];
+    let check = |lines: &[Value], decision: &str| {
+        let found = kind_lines(lines, "run_tmp");
+        for id in gone {
+            let (task, got, why) = &found[&scratch(id)];
+            assert_eq!((task, got.as_str()), (&json!(id), decision), "{why}");
+            assert!(why.starts_with("done "), "{why}");
+        }
+        for (id, reason) in [
+            (6, "live run"),
+            (7, "running inside"),
+            (8, "in use by a process"),
+            (9, "clone has 1 commits on no remote branch"),
+            (10, "wt has 1 modified or untracked"),
+            (11, "clone has 1 commits on other branches"),
+            (12, "clone has stashed changes"),
+            (13, "clone has a worktree at "),
+            (14, "clone/nested has 1 commits"),
+            (15, "wt is a locked git worktree"),
+            (16, "odd"),
+            (17, "not a real directory"),
+            (18, "clone has 1 commits on no remote branch"),
+        ] {
+            let (_, got, why) = &found[&scratch(id)];
+            assert_eq!(got, "retain", "task-{id}: {why}");
+            assert!(why.contains(reason), "task-{id}: {why}");
+        }
+        // The folder's own line says why for 4 and 5; a bot has none.
+        assert_eq!(found.len(), 16, "{found:?}");
+        let folders = folder_lines(lines);
+        assert!((1..=18).all(|id| folders[&folder(id)].0 == "retain"));
+        assert!(folders[&folder(18)].1.contains(".tmp/clone has 1 commits"));
+    };
+
+    let dry = tick_lines(&cfg, &url, false, &tmp);
+    check(&dry, "would_delete");
+    assert!((1..=18).all(|id| fs::symlink_metadata(scratch(id)).is_ok()));
+    let applied = tick_lines(&cfg, &url, true, &tmp);
+    sleeper.kill().unwrap();
+    sleeper.wait().unwrap();
+    drop(open);
+    check(&applied, "deleted");
+    for id in 1..=18 {
+        let kept = fs::symlink_metadata(scratch(id)).is_ok();
+        assert_eq!(kept, !gone.contains(&id), "task-{id}");
+    }
+    for id in gone {
+        let repo = folder(id).join("repos/src");
+        assert!(repo.join("tracked.txt").exists() && repo.join(".git").exists());
+        assert!(folder(id).join("AGENTS.md").exists());
+        assert_eq!(folder(id).join("notes.md").exists(), id != 2);
+    }
+    assert!(outside.join("keep").exists());
+    assert!(runs.join("bot-task-1/.tmp/cache/blob").exists());
+    let list = git(&src, &["worktree", "list"]);
+    assert!(!list.contains("task-3/.tmp"), "{list}");
+    assert!(list.contains("task-3/repos/src"), "{list}");
+}
+
+/// `leftover_retention`: off keeps a folder with leftovers for good; on, it
+/// goes once expired, unless a checkout anywhere in it holds unsaved work.
+#[test]
+fn leftovers_expire_only_when_enabled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tmp.path().canonicalize().unwrap();
+    let workspace = tmp.join("workspace");
+    let src = workspace.join("src");
+    repo(&src);
+    let runs = workspace.join(".runs");
+    let folder = |id: u64| runs.join(format!("task-{id}"));
+    for id in 1..=8 {
+        kept_folder(&folder(id), &[(&src, "src")]);
+        fs::remove_dir_all(folder(id).join(".tmp")).unwrap();
+    }
+    // 1 clean, with a clean worktree among the leftovers; 2 dirty; 3 unpushed;
+    // 4 not expired; 5 an unpushed clone and 6 a dirty worktree among the
+    // leftovers; 7 an unpushed clone ignored by the repo; 8 an open leftover.
+    add_worktree(&src, &folder(1).join("work/src"), "work-1");
+    fs::write(folder(2).join("repos/src/tracked.txt"), "changed").unwrap();
+    commit(&folder(3).join("repos/src"), "local");
+    repo(&folder(5).join("work/clone"));
+    commit(&folder(5).join("work/clone"), "local");
+    add_worktree(&src, &folder(6).join("work/src"), "work-6");
+    fs::write(folder(6).join("work/src/new.txt"), "x").unwrap();
+    let nested = folder(7).join("repos/src/nested");
+    repo(&nested);
+    commit(&nested, "local");
+    let open = fs::File::open(folder(8).join("notes.md")).unwrap();
+    let mut routes = HashMap::new();
+    for id in 1..=8 {
+        task(&mut routes, id, "done", &ago(Duration::days(4)));
+    }
+    // Past the 48h retention, inside the leftovers' 3 days.
+    task(&mut routes, 4, "done", &ago(Duration::hours(60)));
+    let url = serve(routes, 200).url;
+
+    let off = config(&workspace, "");
+    let lines = folder_lines(&tick_lines(&off, &url, true, &tmp));
+    for id in 1..=8 {
+        let expect = ("retain", "is not generated by axe");
+        let (decision, why) = &lines[&folder(id)];
+        assert_eq!(decision, expect.0, "task-{id}: {why}");
+        assert!(why.ends_with(expect.1), "task-{id}: {why}");
+    }
+
+    let on = config(&workspace, "leftover_retention = \"3d\"\n");
+    let check = |lines: &[Value], decision: &str| {
+        let lines = folder_lines(lines);
+        let (got, why) = &lines[&folder(1)];
+        assert_eq!(got, decision, "{why}");
+        assert!(why.contains("2 expired leftovers (notes.md)"), "{why}");
+        for (id, reason) in [
+            (2, "repos/src has 1 modified"),
+            (3, "repos/src has 1 commits on no remote branch"),
+            (4, "leftover retention 259200s"),
+            (5, "work/clone has 1 commits on no remote branch"),
+            (6, "work/src has 1 modified"),
+            (7, "repos/src/nested has 1 commits on no remote branch"),
+            (8, "in use by a process"),
+        ] {
+            let (got, why) = &lines[&folder(id)];
+            assert_eq!(got, "retain", "task-{id}: {why}");
+            assert!(why.contains(reason), "task-{id}: {why}");
+        }
+    };
+    check(&tick_lines(&on, &url, false, &tmp), "would_delete");
+    assert!(folder(1).join("work/src/tracked.txt").exists());
+    check(&tick_lines(&on, &url, true, &tmp), "deleted");
+    drop(open);
+    assert!(!folder(1).exists());
+    assert!((2..=8).all(|id| folder(id).join("notes.md").exists()));
+    let list = git(&src, &["worktree", "list"]);
+    assert!(!list.contains("/task-1/"), "{list}");
+    assert!(git(&src, &["branch", "--list", "work-1"]).contains("work-1"));
+}

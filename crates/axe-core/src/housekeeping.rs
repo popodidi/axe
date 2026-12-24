@@ -11,7 +11,10 @@
 //! the remote default branch (a squash-merged branch whose remote branch was
 //! deleted). Ignored files may go. A run folder goes on the same terms
 //! for each of its repo worktrees, and only when it holds nothing but what
-//! axe generates.
+//! axe generates, or `[housekeeping] leftover_retention` has passed since the
+//! task was done and no git checkout anywhere in it holds unsaved work. A
+//! folder kept past the retention still loses its `.tmp` scratch. A checkout
+//! in `.tmp` with uncommitted or unpushed work keeps `.tmp` and the folder.
 //!
 //! With `[housekeeping.pressure]`, low free space shortens the retention and
 //! trims rebuildable caches; with `[housekeeping.alert]`, a long admission
@@ -74,6 +77,8 @@ pub struct Rules {
     /// The run roots (`Config::run_roots`): task run folders.
     runs: Vec<PathBuf>,
     retention: u64,
+    /// `leftover_retention`; `None` keeps a folder with leftovers for good.
+    leftovers: Option<u64>,
     task_paths: Vec<TaskPath>,
     pressure: Option<Pressure>,
     alert: Option<Alert>,
@@ -195,6 +200,11 @@ impl Rules {
                 .find(|r| r.starts_with(dir) || dir.starts_with(r))
         };
         let retention = seconds("retention", &h.retention)?;
+        let leftovers = h
+            .leftover_retention
+            .as_deref()
+            .map(|v| seconds("leftover_retention", v))
+            .transpose()?;
         let task_paths = h
             .task_paths
             .iter()
@@ -309,6 +319,7 @@ impl Rules {
             logs,
             runs,
             retention,
+            leftovers,
             task_paths,
             pressure,
             alert,
@@ -413,7 +424,7 @@ fn sorted_entries(dir: &Path) -> std::io::Result<Vec<fs::DirEntry>> {
 /// `.tmp` scratch folder, the sealed form `.secrets` folder,
 /// `sealed::secrets_dir`, and `.inbox`, where `axe chat file` and `axe tg
 /// file` save copies of attachments the server keeps); anything else is the
-/// task's own and keeps the folder.
+/// task's own and keeps the folder (until `leftover_retention`, when set).
 const RUN_GENERATED: [&str; 9] = [
     ".agents",
     ".claude",
@@ -489,9 +500,136 @@ fn run_repos(path: &Path) -> Result<Vec<PathBuf>, String> {
     }
 }
 
+/// Every git checkout in the tree at `root`, `root` included: a directory
+/// with a `.git` entry, at any depth. Symlinks are not followed.
+fn checkouts(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut out = Vec::new();
+    if !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
+        return Ok(out);
+    }
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries =
+            fs::read_dir(&dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+            if entry.file_name() == ".git" {
+                out.push(dir.clone());
+            } else if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push(entry.path());
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// What `check_checkouts` found in a tree that may go.
+#[derive(Default)]
+struct Checkouts {
+    /// The notes of `check_checkout`.
+    notes: Vec<String>,
+    /// Repositories outside the tree that have a worktree in it: to prune
+    /// once the tree is gone.
+    owners: Vec<PathBuf>,
+}
+
+/// Err when removing the tree `removed` could lose git work held in `within`
+/// (`removed` or a directory in it). Each checkout must pass
+/// `check_checkout` and not be locked; a repository that goes with the tree
+/// must also have no stash, no other branch with unpushed commits and no
+/// worktree outside the tree. A checkout git cannot read is kept.
+fn check_checkouts(within: &Path, removed: &Path) -> Result<Checkouts, String> {
+    let mut found = Checkouts::default();
+    let dirs = checkouts(within)?;
+    if dirs.is_empty() {
+        return Ok(found);
+    }
+    let canon = |p: &Path| {
+        p.canonicalize()
+            .map_err(|e| format!("canonicalize {}: {e}", p.display()))
+    };
+    let removed = canon(removed)?;
+    for dir in dirs {
+        let dir = canon(&dir)?;
+        let label = match dir.strip_prefix(&removed) {
+            Ok(rel) if !rel.as_os_str().is_empty() => rel.display().to_string(),
+            _ => dir.display().to_string(),
+        };
+        // git looks in the parents when `.git` is not a repository.
+        let top = git_output(&dir, &["rev-parse", "--show-toplevel"])
+            .map_err(|e| format!("{label}: {e}"))?;
+        if Path::new(top.trim_end_matches('\n')) != dir {
+            return Err(format!("{label} is not a usable git checkout"));
+        }
+        let git_dir = |flag: &str| {
+            git_output(&dir, &["rev-parse", "--path-format=absolute", flag])
+                .and_then(|out| canon(Path::new(out.trim_end_matches('\n'))))
+        };
+        let own = git_dir("--git-dir")?;
+        let common = git_dir("--git-common-dir")?;
+        if own != common && own.join("locked").exists() {
+            return Err(format!("{label} is a locked git worktree"));
+        }
+        found.notes.extend(check_checkout(&dir, &label)?);
+        if !common.starts_with(&removed) {
+            found.owners.push(common);
+            continue;
+        }
+        if git_output(&dir, &["rev-parse", "-q", "--verify", "refs/stash"]).is_ok() {
+            return Err(format!("{label} has stashed changes"));
+        }
+        let count = git_output(
+            &dir,
+            &[
+                "rev-list",
+                "--count",
+                "--branches",
+                "--not",
+                "--remotes",
+                "HEAD",
+            ],
+        )?;
+        if count.trim() != "0" {
+            return Err(format!(
+                "{label} has {} commits on other branches and no remote branch",
+                count.trim()
+            ));
+        }
+        let list = git_output(&dir, &["worktree", "list", "--porcelain", "-z"])?;
+        let outside = list
+            .split('\0')
+            .filter_map(|l| l.strip_prefix("worktree "))
+            .filter_map(|p| Path::new(p).canonicalize().ok())
+            .find(|p| !p.starts_with(&removed));
+        if let Some(p) = outside {
+            return Err(format!("{label} has a worktree at {}", p.display()));
+        }
+    }
+    found.owners.sort();
+    found.owners.dedup();
+    Ok(found)
+}
+
+/// `remove_tree`, then drops the worktrees that were in it from `owners`.
+fn remove_tree_and_prune(path: &Path, owners: &[PathBuf]) -> Result<()> {
+    remove_tree(path)?;
+    for common in owners.iter().filter(|c| c.exists()) {
+        git_in(common, &["worktree", "prune"], None)?;
+    }
+    Ok(())
+}
+
 /// Err when removing the run folder could lose work or disturb a live run;
-/// Ok with the notes of `check_checkout`.
-fn run_safety_check(path: &Path, events: &[Event]) -> Result<Vec<String>, String> {
+/// Ok with the notes of `check_checkout`. `leftovers` is
+/// `leftover_retention` with the task's done age: once it has passed, entries
+/// axe did not generate no longer keep the folder, and every checkout in the
+/// folder is checked, not only the repo worktrees and those in `.tmp`.
+fn run_safety_check(
+    path: &Path,
+    events: &[Event],
+    leftovers: Option<(u64, i64)>,
+) -> Result<Vec<String>, String> {
     if run_is_live(events) {
         return Err("task has a live run".into());
     }
@@ -499,14 +637,27 @@ fn run_safety_check(path: &Path, events: &[Event]) -> Result<Vec<String>, String
         return Err(format!("process {pid} is running inside"));
     }
     let entries = sorted_entries(path).map_err(|e| format!("cannot read folder: {e}"))?;
+    let mut expired = Vec::new();
     for entry in entries {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if !RUN_GENERATED.contains(&name.as_ref()) {
-            return Err(format!("{name} is not generated by axe"));
+        if RUN_GENERATED.contains(&name.as_ref()) {
+            continue;
+        }
+        match leftovers {
+            None => return Err(format!("{name} is not generated by axe")),
+            Some((keep, age)) if age < keep as i64 => {
+                return Err(format!(
+                    "{name} is not generated by axe; done {age}s ago, leftover retention {keep}s"
+                ))
+            }
+            Some(_) => expired.push(name.into_owned()),
         }
     }
     let mut notes = Vec::new();
+    if let Some(first) = expired.first() {
+        notes.push(format!("{} expired leftovers ({first})", expired.len()));
+    }
     for repo in run_repos(path)? {
         let label = format!(
             "repos/{}",
@@ -523,6 +674,16 @@ fn run_safety_check(path: &Path, events: &[Event]) -> Result<Vec<String>, String
         }
     }
     owned(path)?;
+    let within = if expired.is_empty() {
+        path.join(".tmp")
+    } else {
+        path.to_path_buf()
+    };
+    for note in check_checkouts(&within, path)?.notes {
+        if !notes.contains(&note) {
+            notes.push(note);
+        }
+    }
     Ok(notes)
 }
 
@@ -530,6 +691,17 @@ fn run_safety_check(path: &Path, events: &[Event]) -> Result<Vec<String>, String
 /// one), then the generated rest of the folder.
 fn remove_run(path: &Path, runs_root: &Path) -> Result<String> {
     contained_dir(path, runs_root).map_err(anyhow::Error::msg)?;
+    // Worktrees outside `repos/` are not removed through git: prune them.
+    let mut owners = Vec::new();
+    for entry in sorted_entries(path)? {
+        let name = entry.file_name();
+        if name == ".tmp" || !RUN_GENERATED.iter().any(|n| name == *n) {
+            let found = check_checkouts(&entry.path(), path).map_err(anyhow::Error::msg)?;
+            owners.extend(found.owners);
+        }
+    }
+    owners.sort();
+    owners.dedup();
     let mut done = Vec::new();
     for repo in run_repos(path).map_err(anyhow::Error::msg)? {
         let name = repo
@@ -539,7 +711,7 @@ fn remove_run(path: &Path, runs_root: &Path) -> Result<String> {
             .into_owned();
         done.push(format!("repos/{name} {}", remove(&repo, path)?));
     }
-    remove_tree(path)?;
+    remove_tree_and_prune(path, &owners)?;
     done.push("folder removed".into());
     Ok(done.join("; "))
 }
@@ -1688,19 +1860,30 @@ impl Keeper {
     }
 
     /// `Ok(reason)` when the task's run folder, in `runs`, may be deleted.
-    fn evaluate_run(&self, c: &Candidate, runs: &Path, retention: u64) -> Result<String, String> {
+    fn evaluate_run(
+        &self,
+        c: &Candidate,
+        runs: &Path,
+        retention: u64,
+        fresh: bool,
+    ) -> Result<String, String> {
         contained_dir(&c.path, runs)?;
         let task = self.task(c.task)?;
         let (events, age) = self.done_for(&task, retention)?;
-        let notes = run_safety_check(&c.path, &events)?;
+        let leftovers = self.rules.leftovers.map(|keep| (keep, age));
+        let notes = run_safety_check(&c.path, &events, leftovers)?;
+        if leftovers.is_some_and(|(keep, age)| age >= keep as i64) {
+            // A leftover may be a file some process still writes.
+            self.in_use(&c.path, fresh)?;
+        }
         Ok(with_notes(format!("done {age}s ago"), notes))
     }
 
     fn decide_run(&self, c: &Candidate, runs: &Path, retention: u64) -> (&'static str, String) {
-        match self.evaluate_run(c, runs, retention) {
+        match self.evaluate_run(c, runs, retention, false) {
             Err(reason) => ("retain", reason),
             Ok(reason) if !self.apply => ("would_delete", reason),
-            Ok(_) => match self.evaluate_run(c, runs, retention) {
+            Ok(_) => match self.evaluate_run(c, runs, retention, true) {
                 Err(reason) => ("retain", format!("re-check: {reason}")),
                 Ok(reason) => match remove_run(&c.path, runs) {
                     Ok(done) => ("deleted", format!("{reason}; {done}")),
@@ -1710,8 +1893,70 @@ impl Keeper {
         }
     }
 
-    /// A decision line for each task run folder under the run root; with
-    /// `build_output`, a retained folder's repo worktrees go through Rule C.
+    /// `Ok(reason)` when the `.tmp` of a retained run folder may go: the
+    /// folder's own gates (done for the retention, no live run, no process
+    /// inside), and nothing in `.tmp` in use, foreign or unsaved.
+    fn evaluate_run_tmp(
+        &self,
+        c: &Candidate,
+        runs: &Path,
+        retention: u64,
+        fresh: bool,
+    ) -> Result<String, String> {
+        let tmp = c.path.join(".tmp");
+        contained_dir(&c.path, runs)?;
+        contained_dir(&tmp, &c.path)?;
+        let task = self.task_row(c.task, fresh)?;
+        let (events, age) = self.done_for(&task, retention)?;
+        if run_is_live(&events) {
+            return Err("task has a live run".into());
+        }
+        if let Some(pid) = process_inside(&c.path) {
+            return Err(format!("process {pid} is running inside"));
+        }
+        let stats = self.removable(&tmp, fresh)?;
+        let notes = check_checkouts(&tmp, &tmp)?.notes;
+        Ok(with_notes(
+            format!("done {age}s ago, {} bytes", stats.bytes),
+            notes,
+        ))
+    }
+
+    /// The `.tmp` of a run folder its own decision retained. Silent when
+    /// there is none or the task is not done for `retention`: the folder's
+    /// line says so.
+    fn sweep_run_tmp(
+        &self,
+        c: &Candidate,
+        runs: &Path,
+        retention: u64,
+        out: &mut Vec<Value>,
+    ) -> bool {
+        let tmp = c.path.join(".tmp");
+        let done = || {
+            let task = self.task_row(c.task, false)?;
+            self.done_for(&task, retention)
+        };
+        if contained_dir(&c.path, runs).is_err()
+            || fs::symlink_metadata(&tmp).is_err()
+            || done().is_err()
+        {
+            return true;
+        }
+        let (decision, reason) = self.act(
+            |fresh| self.evaluate_run_tmp(c, runs, retention, fresh),
+            || {
+                let found = check_checkouts(&tmp, &tmp).map_err(anyhow::Error::msg)?;
+                remove_tree_and_prune(&tmp, &found.owners)
+            },
+        );
+        out.push(rule_line("run_tmp", &tmp, Some(c.task), decision, &reason));
+        decision != "error"
+    }
+
+    /// A decision line for each task run folder under the run root. A
+    /// retained folder's `.tmp` gets its own; with `build_output`, its repo
+    /// worktrees go through Rule C.
     fn sweep_runs(
         &self,
         runs: &Path,
@@ -1747,7 +1992,11 @@ impl Keeper {
                 decision,
                 &reason,
             ));
-            if let (Some(bo), "retain") = (build_output, decision) {
+            if decision != "retain" {
+                continue;
+            }
+            ok &= self.sweep_run_tmp(&c, runs, retention, out);
+            if let Some(bo) = build_output {
                 ok &= self.sweep_run_build_output(bo, &c, false, stop, out);
             }
         }
@@ -2689,16 +2938,18 @@ mod tests {
         .unwrap();
         let r = Rules::new(&cfg).unwrap();
         assert_eq!(r.runs, [PathBuf::from("/w/.runs")]);
-        assert_eq!(r.retention, 21600);
+        assert_eq!((r.retention, r.leftovers), (21600, None));
         let p = r.pressure.unwrap();
         assert_eq!((p.path, p.retention), (PathBuf::from("/w"), 3600));
         assert_eq!(r.alert.unwrap().after, 900);
         let cfg = Config::parse(
-            "workspace_root = \"/w\"\n[housekeeping.build_output]\n[housekeeping.tmp]\n\
+            "workspace_root = \"/w\"\n[housekeeping]\nleftover_retention = \"3d\"\n\
+             [housekeeping.build_output]\n[housekeeping.tmp]\n\
              [housekeeping.orphan_caches]\nroots = [\"/c\"]\n",
         )
         .unwrap();
         let r = Rules::new(&cfg).unwrap();
+        assert_eq!(r.leftovers, Some(259200));
         let b = r.build_output.unwrap();
         assert_eq!(b.idle, 3600);
         assert_eq!(b.names, ["target", "node_modules", ".next", "out"]);
@@ -2713,6 +2964,7 @@ mod tests {
         for bad in [
             "[housekeeping]\nretention = \"soon\"\n",
             "[housekeeping]\nextra = 1\n",
+            "[housekeeping]\nleftover_retention = \"soon\"\n",
             "[housekeeping]\nretention = \"1h\"\n[housekeeping.pressure]\nfree_below_gib = 1\nretention = \"2h\"\n",
             "[housekeeping.pressure]\nfree_below_gib = 1\ncache_trim = [[\"go\"]]\n",
             "[housekeeping]\ntask_paths = [\"/c/target\"]\n",

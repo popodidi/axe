@@ -803,6 +803,11 @@ pub struct Housekeeping {
     /// in its last component, e.g. `~/.cache/axe/task-{id}-target`.
     #[serde(default)]
     pub task_paths: Vec<String>,
+    /// How long a task stays done before what its worker left at the top of
+    /// its run folder no longer keeps the folder (`3d`). Omitted: such files
+    /// keep it for good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leftover_retention: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pressure: Option<HousekeepingPressure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -852,6 +857,7 @@ impl Default for Housekeeping {
         Housekeeping {
             retention: default_housekeeping_retention(),
             task_paths: Vec::new(),
+            leftover_retention: None,
             pressure: None,
             alert: None,
             build_output: None,

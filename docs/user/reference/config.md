@@ -314,6 +314,20 @@ rotation decides how long they are kept. Run logs and agent session
 transcripts are per-run output the portal reads: they stay under `log_dir`
 and `[housekeeping.logs]` (`max_age`, `max_size`), not `[log]`.
 
+`[housekeeping]` (`crates/axe-core/src/config.rs`, applied by the node; what it
+removes: [Run workspaces](../concepts/run-workspaces.md)):
+`retention` (default `"6h"`) is how long a task stays done before its run
+folder goes, or at least the folder's `.tmp` when something keeps the folder.
+`leftover_retention` (default: not set, off) is how long after the task was
+done files its worker left at the top of the run folder keep the folder; it
+never acts before `retention`. Durations are `<n>` with `s`, `m`, `h` or `d`.
+
+```toml
+[housekeeping]
+retention = "6h"
+# leftover_retention = "3d"   # off unless set
+```
+
 `[log]` (`crates/axe-core/src/log.rs`): `output` is `"stderr"` (default),
 `"stdout"` or `"file"`. On a stream, `format = "text"` (default) writes each
 message alone, as before, and the collector stamps it. `"file"` writes

@@ -51,12 +51,29 @@ whose remote branch was deleted; the decision says `content on origin/main`
 or `content on origin/main at <commit>`), removed with `git worktree remove`
 (falling back to single `--force` only after re-checking when Git refuses a
 worktree containing submodules, while still respecting locked worktrees) and pruned, and only when the folder holds
-nothing but what axe generates (including `.inbox`, where `axe chat file` and
+nothing but what axe generates, or its leftovers have expired (below) (including `.inbox`, where `axe chat file` and
 `axe tg file` save attachments; `housekeeping.rs`; `axe housekeeping
 --dry-run` prints each decision). Bot run folders stay. Run logs and the
 runtimes' session transcripts go past `[housekeeping.logs]` `max_age`
 (default 30 days) or `max_size` (`retention.rs`). `[housekeeping]` and its
 subtables tune it; there is no switch to turn it off.
+
+**What a kept task folder loses.** A done task's folder that stays past the
+retention (a file the worker left at its top, a dirty or unpushed checkout)
+still loses its `.tmp`; everything else in it stays. `.tmp` stays while a run
+is live, a process works in the folder or has a file in `.tmp` open, a file in
+it belongs to another user, or a git checkout in it holds work that is nowhere
+else: uncommitted or untracked files, unpushed commits, a stash, a locked
+worktree, or a worktree outside `.tmp`. Such a checkout keeps the whole folder
+too. `axe housekeeping --dry-run` prints a `run_tmp` line with the reason.
+
+**Let leftover files expire.** By default a file or folder that axe did not
+create at the top of a run folder keeps the folder for good. With
+`[housekeeping] leftover_retention = "3d"` it keeps it only until three days
+after the task was done; then the whole folder goes, unless any git checkout
+in it, at any depth, holds work as above. Disk pressure does not shorten this
+time. Bare repositories count as ordinary files. Copy results you want to keep
+out of the run folder (`axe blob add`) before you turn it on.
 
 **Changing the run root.** Axe Desktop gives each profile's node its run root
 in `$AXE_RUN_ROOT` ([Where run folders are](../guides/desktop.md#where-run-folders-are)).
@@ -84,7 +101,7 @@ working (`run_roots.rs`); a node without it has one root.
 folder, `.tmp` (0700) in its run folder, as `TMPDIR`, `TMP` and `TEMP`, so
 runs on one node never share scratch files through `/tmp`
 (`run_workspace::scratch_dir`); the `run_start` event records it as
-`tmpdir`. The folder is kept across runs and never emptied by axe; a
-task's goes with its run folder, a bot's stays with its. Services keep the node's
+`tmpdir`. The folder is kept across runs; a task's goes once the task is done
+for the housekeeping retention, a bot's is never emptied by axe. Services keep the node's
 environment. The bot protocol tells bots to write scratch files there, or to
 pipe text in (`--notes-file -`, `--detail-file -` read stdin).
