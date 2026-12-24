@@ -286,10 +286,6 @@ fn worktrees_table_is_optional_and_refuses_unknown_keys() {
     );
 }
 
-fn args(c: &[String]) -> Vec<&str> {
-    c.iter().map(String::as_str).collect()
-}
-
 #[test]
 fn repo_url_is_optional_and_never_embeds_credentials() {
     let cfg = Config::parse(
