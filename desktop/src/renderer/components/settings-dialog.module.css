@@ -248,6 +248,13 @@
   padding-top: var(--space-1);
   border-top: var(--border-subtle);
 }
+/* A switch has no text to share a baseline with: it is centred on the title's first line. */
+.switchRow {
+  align-items: flex-start;
+}
+.switchRow > .switch {
+  margin-top: calc((var(--lh-body) - var(--switch-height)) / 2);
+}
 .labelCell {
   display: flex;
   flex-direction: column;
@@ -518,7 +525,7 @@
   position: relative;
   flex: none;
   width: var(--space-4);
-  height: calc(var(--space-12px) + 2 * var(--space-2px));
+  height: var(--switch-height);
   margin: 0;
   border-radius: var(--radius-pill);
   appearance: none;
@@ -665,6 +672,32 @@
   .path {
     text-align: left;
   }
+}
+/* Rows of every kind in one card (Privacy): a divider between all of them, the
+   title at the same height beside a button, a switch or plain text, and the
+   controls in one group on the right at every window width. */
+.evenRows .switchRow + .switchRow {
+  padding-top: var(--space-1);
+  border-top: var(--border-subtle);
+}
+.evenRows :is(.row, .switchRow) .labelCell {
+  flex: 1;
+  padding-top: var(--space-4px);
+  overflow-wrap: anywhere;
+}
+.evenRows .switchRow > .switch {
+  margin-top: calc((var(--control-height-compact) - var(--switch-height)) / 2);
+}
+.evenRows .row:not(.switchRow) {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.evenRows .row .value {
+  flex: none;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 0;
+  min-height: var(--control-height-compact);
 }
 /* Notification Rules: the subscriptions the section does not edit. */
 .ruleList {

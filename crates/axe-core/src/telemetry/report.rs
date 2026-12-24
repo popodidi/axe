@@ -245,21 +245,26 @@ pub fn send(cfg: &Telemetry, k: &mut Kept) -> Result<()> {
             None
         }
         Answer::Stored(_) => Some("the answer is about something else".into()),
-        Answer::Refused => Some("the other side does not take it".into()),
-        Answer::NotYet => Some("the other side could not be reached".into()),
-        Answer::Later { why, .. } => Some(other_side(why)),
+        Answer::Refused => Some("the server does not accept it".into()),
+        Answer::NotYet => Some(NO_ANSWER.into()),
+        Answer::Later { why, .. } => Some(of_server(why)),
     };
     keep(&dir(cfg), k)
 }
 
+const NO_ANSWER: &str = "Axe could not reach the server";
+
 /// A reason of the sender's, which says "it" for the destination, in a
 /// sentence that did not name one.
-fn other_side(why: &str) -> String {
+fn of_server(why: &str) -> String {
+    if why == "it could not be reached" {
+        return NO_ANSWER.into();
+    }
     if let Some(rest) = why.strip_prefix("it ") {
-        return format!("the other side {rest}");
+        return format!("the server {rest}");
     }
     why.strip_prefix("its ")
-        .map_or_else(|| why.into(), |rest| format!("the other side's {rest}"))
+        .map_or_else(|| why.into(), |rest| format!("the server's {rest}"))
 }
 
 /// Why an agent may not send a report on its own, if so. A person's yes, and
@@ -505,21 +510,21 @@ mod tests {
         assert_eq!(kept.sent_at, None);
         assert_eq!(
             kept.failed.as_deref(),
-            Some("the other side could not be reached")
+            Some("Axe could not reach the server")
         );
     }
 
     #[test]
     fn a_reason_names_who_it_is_about() {
         for (why, says) in [
-            ("it asked to wait", "the other side asked to wait"),
+            ("it asked to wait", "the server asked to wait"),
             (
                 "its address was not found",
-                "the other side's address was not found",
+                "the server's address was not found",
             ),
             ("no answer in time", "no answer in time"),
         ] {
-            assert_eq!(other_side(why), says);
+            assert_eq!(of_server(why), says);
         }
     }
 }

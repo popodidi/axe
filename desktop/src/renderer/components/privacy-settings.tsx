@@ -6,6 +6,7 @@ import { unwrap, useAxe } from "../api";
 import { usePrivacy, usePrivacyActions } from "../privacy";
 import styles from "./privacy.module.css";
 import { Hid } from "./report-dialog";
+import rows from "./settings-dialog.module.css";
 import { Row, SwitchRow } from "./settings-parts";
 
 const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
@@ -22,11 +23,21 @@ const BLOCKED: Record<NonNullable<PrivacyState["blocked"]>, string> = {
   no_address: "This version of Axe has no address to send to yet, so nothing leaves this Mac. Your choices are kept for a version that has one.",
 };
 
-const stateOf = (r: ReportView) => {
+/** A reason as a sentence of its own: "Axe could not reach the server", "The server asked to wait". */
+const sentence = (why: string) => why.charAt(0).toUpperCase() + why.slice(1);
+
+/** How it stands, when, and its code; a line may break only before the time. */
+function StateLine({ r }: { r: ReportView }) {
   const who = r.by ?? (r.sent === "person" ? "you" : "an agent");
-  if (r.sentAt) return `Sent by ${who} · ${when(r.sentAt)} · ${r.code}`;
-  return `${r.failed ? `Not sent: ${r.failed}` : `Draft by ${who}`} · ${when(r.at)} · ${r.code}`;
-};
+  return (
+    <>
+      {r.sentAt ? `Sent by ${who}` : r.failed ? `Not sent. ${sentence(r.failed)}` : `Draft by ${who}`} ·{" "}
+      <span className={styles.whole}>
+        {when(r.sentAt ?? r.at)} · {r.code}
+      </span>
+    </>
+  );
+}
 
 export function PrivacySettings() {
   const api = useAxe();
@@ -54,7 +65,7 @@ export function PrivacySettings() {
     const done = await api.privacy.retry(r.code);
     setBusy(null);
     if (!done.ok) toast.error("The report was not sent", done.error);
-    else if (done.value.failed) toast.error("The report was not sent", `${done.value.failed}. It is still a draft.`);
+    else if (done.value.failed) toast.error("The report was not sent", `${sentence(done.value.failed)}. It is still a draft.`);
     else toast.success(`Report sent: ${done.value.code}`);
     load();
   };
@@ -70,7 +81,7 @@ export function PrivacySettings() {
       : "Features used, speed and run results. The id changes every week";
   return (
     <>
-      <Panel aria-label="What Axe sends">
+      <Panel className={rows.evenRows} aria-label="What Axe sends">
         <PanelHead label="What Axe sends" meta="Never messages, names, files or keys" />
         {state.blocked && (
           <p className={styles.note} data-testid="privacy-blocked">
@@ -97,7 +108,7 @@ export function PrivacySettings() {
           </Button>
         </Row>
       </Panel>
-      <Panel aria-label="Problem reports">
+      <Panel className={rows.evenRows} aria-label="Problem reports">
         <PanelHead label="Problem reports" />
         <SwitchRow
           label="Agents can send sanitized reports"
@@ -107,7 +118,7 @@ export function PrivacySettings() {
           onChange={set("reports")}
         />
         {reports.map((r) => (
-          <Row key={r.code} label={r.title} hint={stateOf(r)}>
+          <Row key={r.code} label={r.title} hint={<StateLine r={r} />}>
             {!r.sentAt && r.failed && state.canSend && (
               <Button data-control="report-retry" variant="ghost" busy={busy === r.code} onClick={() => void retry(r)}>
                 Retry
@@ -177,9 +188,9 @@ function SentReport({ r, onClose }: { r: ReportFull; onClose: () => void }) {
   const { activity, errors, screenshot, text, ...rest } = r.report;
   const lines = Array.isArray(activity) ? activity : [];
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} className={styles.wideList} title={r.title} description={stateOf(r)}>
+    <Dialog open onOpenChange={(o) => !o && onClose()} className={styles.wideList} title={r.title} description={<StateLine r={r} />}>
       <div className={styles.stack}>
-        {r.failed && <Alert>{`Not sent: ${r.failed}`}</Alert>}
+        {r.failed && <Alert>{`Not sent. ${sentence(r.failed)}.`}</Alert>}
         {typeof text === "string" && <p className={styles.note}>{text}</p>}
         {Array.isArray(errors) && (
           <div className={styles.review} role="region" aria-label="Error messages" tabIndex={0}>

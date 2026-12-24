@@ -87,9 +87,11 @@ for (const scheme of ["light", "dark"] as const) {
         const base = { at, by: null, failed: null, sentAt: null, report: {} };
         api.privacyState = { ...api.privacyState, notice: false, question: null, usage: true, lastSent: at };
         api.keptReports = [
-          { ...base, code: "AX-7K2M", title: "The chat pane stays empty after a restart", sent: "person", failed: "the other side could not be reached" },
+          { ...base, code: "AX-7K2M", title: "The chat pane stays empty after a restart", sent: "person", failed: "Axe could not reach the server" },
           { ...base, code: "AX-Q4TD", title: "Slow, chat", sent: "automatic", sentAt: at },
           { ...base, code: "AX-9HWB", title: "A task never leaves the queue", sent: "agent", by: "cos" },
+          { ...base, code: "AX-L3NG", title: "After I moved the window to the second display, the chat pane stayed empty and n…", sent: "person", failed: "Axe could not reach the server" },
+          { ...base, code: "AX-W2DE", title: "https://example.com/a-very-long-address-without-any-space/that-never-breaks/ind…", sent: "agent", by: "a-bot-with-a-long-name" },
         ];
         api.reportParts.activity = Array.from({ length: 60 }, (_, i) => `2026-12-24 09:${String(i).padStart(2, "0")}:12 desktop pane count=${i + 1} ms=${i * 31} pane=${["chat", "task", "doc"][i % 3]} change=opened`).reverse();
       });
@@ -101,6 +103,27 @@ for (const scheme of ["light", "dark"] as const) {
       await shot(page, "privacy");
       await d.getByRole("button", { name: "Report a problem…" }).scrollIntoViewIfNeeded();
       await shot(page, "privacy-reports");
+      // Also at the smallest window: the code whole, the buttons one group, each switch on its title's line.
+      for (const size of [{ width: 1440, height: 900 }, { width: 560, height: 480 }]) {
+        await page.setViewportSize(size);
+        await settled(page);
+        await fits(page, "Settings");
+        for (const code of ["AX-7K2M", "AX-Q4TD", "AX-9HWB", "AX-L3NG", "AX-W2DE"]) {
+          const at = d.getByText(code);
+          expect((await at.boundingBox())!.height).toBeLessThan(20);
+          const row = d.locator('[class*="row"]').filter({ has: page.getByText(code) });
+          const tops = await row.getByRole("button").evaluateAll((all) => all.map((b) => b.getBoundingClientRect().top));
+          expect(tops.length).toBeGreaterThan(1);
+          expect(new Set(tops).size).toBe(1);
+          expect(await row.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+        }
+        for (const name of ["Version check and crash reports", "Usage", "Agents can send sanitized reports"]) {
+          const [title, control] = await Promise.all([d.getByText(name, { exact: true }), d.getByRole("switch", { name })].map(async (l) => (await l.boundingBox())!));
+          expect(Math.abs(title.y + title.height / 2 - control.y - control.height / 2)).toBeLessThanOrEqual(1);
+        }
+        await shot(page, `privacy-reports-${size.width}`);
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
       await d.getByRole("button", { name: "View" }).first().click();
       await page.getByRole("dialog", { name: "Recorded on this Mac" }).waitFor();
       await fits(page, "Recorded on this Mac");
@@ -140,7 +163,7 @@ for (const scheme of ["light", "dark"] as const) {
       for (const part of ["last hour of activity", "error messages", "screenshot of this window"]) await d.getByRole("button", { name: `View ${part}` }).click();
       await shot(page, "report-parts");
       for (const part of ["last hour of activity", "error messages", "screenshot of this window"]) await d.getByRole("button", { name: `Hide ${part}` }).click();
-      await page.evaluate(() => void ((window as unknown as Lab).lab.api.sendFails = "the other side could not be reached"));
+      await page.evaluate(() => void ((window as unknown as Lab).lab.api.sendFails = "Axe could not reach the server"));
       await d.getByRole("button", { name: "Send report" }).click();
       await d.getByRole("alert").waitFor();
       await d.getByRole("alert").scrollIntoViewIfNeeded();

@@ -335,6 +335,7 @@
   --settings-input-width: 288px;
   --settings-select-width: 224px;
   --settings-control-radius: 8px;
+  --switch-height: calc(var(--space-12px) + 2 * var(--space-2px));
   /* Quiet flat Settings rail tokens: scoped to settings-dialog so chat
      sidebar keeps its expressive raised selection pill. */
   --settings-nav-hover-bg: rgba(255, 255, 255, 0.045);
