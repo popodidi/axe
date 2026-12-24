@@ -817,10 +817,10 @@ export function useHubNodes(enabled = true) {
   };
 }
 
-/** Subscribes to `runtimes.list` in the Main-hosted hub. */
-export function useHubRuntimes(enabled = true) {
+/** Subscribes to `runtimes.list` in the Main-hosted hub: `node`'s, else the default node's. */
+export function useHubRuntimes(enabled = true, node?: string) {
   const api = useAxe();
-  const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "runtimes.list" } : null), [enabled]);
+  const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "runtimes.list", ...(node !== undefined ? { node } : {}) } : null), [enabled, node]);
   const snap = useHubView(spec) as RuntimesListSnapshot | null;
   const refetch = useCallback(() => {
     api.hubTouch("runtimes", { force: true });

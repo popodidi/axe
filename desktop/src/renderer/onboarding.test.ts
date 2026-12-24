@@ -8,7 +8,7 @@ import { botNameProblem, botsFrom, unchatted } from "../shared/api-types";
 import { CLI_TEXT } from "../test/cli-text";
 import { botOf, chatOf } from "../test/mock-api";
 import { cmdkItems } from "./components/cmdk";
-import { createProblem } from "./components/onboarding";
+import { createProblem, setupNode } from "./components/onboarding";
 import { partText } from "./components/settings-dialog";
 
 describe("CLI-free copy", () => {
@@ -50,6 +50,17 @@ describe("bots (State d)", () => {
       ["ops", "Start a chat", "ops"],
       ["cos ↔ ops", "Read-only", null],
     ]);
+  });
+});
+
+describe("setupNode", () => {
+  const nodes = (...names: string[]) => names.map((name) => ({ name }));
+  it("prefers a node other than this Mac's, in the server's order", () => {
+    expect(setupNode(nodes("a-mac", "cloud"), "a-mac")).toBe("cloud");
+    expect(setupNode(nodes("cloud", "z-mac"), "z-mac")).toBe("cloud");
+    expect(setupNode(nodes("a-mac"), "a-mac")).toBe("a-mac");
+    expect(setupNode(nodes("one", "two"), undefined)).toBe("one");
+    expect(setupNode([], "a-mac")).toBeUndefined();
   });
 });
 

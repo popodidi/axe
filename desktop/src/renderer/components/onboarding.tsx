@@ -13,6 +13,9 @@
  *   opens its chat, and the HUD leaves onboarding.
  *
  * A two-step strip (Runtime → First bot) shows once a node is online.
+ *
+ * Both steps happen on one node, which Desktop picks and names on every
+ * call (`setupNode`): a server with several refuses one that names none.
  */
 import { Alert, Button, Input, Select } from "@axe-os/ui";
 import { useEffect, useId, useState, type ReactNode } from "react";
@@ -76,10 +79,22 @@ function Card({
   );
 }
 
+/**
+ * The node first-run setup happens on. With several online it is one other
+ * than this Mac's (`mine`), such as an Axe Cloud instance's hosted node: its
+ * bots answer while the Mac sleeps, and it has the CLIs.
+ */
+export function setupNode(online: readonly { name: string }[], mine: string | undefined): string | undefined {
+  return (online.find((n) => n.name !== mine) ?? online[0])?.name;
+}
+
 export function Onboarding({ actions, onCreate }: { actions?: ReactNode; onCreate: (bot: NewBot) => Promise<void> }) {
   const nodes = useHubNodes(true);
   const online = (nodes.data ?? []).filter((n) => n.connected);
-  const runtimes = useHubRuntimes(online.length > 0);
+  const state = useProfiles();
+  const mine = state?.profiles.find((p) => p.id === state.activation.activeId)?.node.enrollment?.name;
+  const node = setupNode(online, mine);
+  const runtimes = useHubRuntimes(online.length > 0, node);
   const view = runtimes.data;
   const ready = view?.runtimes.find(runtimeReady) ?? null;
 
@@ -114,9 +129,13 @@ export function Onboarding({ actions, onCreate }: { actions?: ReactNode; onCreat
         )}
       </Card>
     );
-  if (!ready) return <RuntimeStep view={view} actions={actions} />;
-  return <FirstBotStep view={view} actions={actions} onCreate={onCreate} />;
+  const where = { node, several: online.length > 1 };
+  if (!ready) return <RuntimeStep key={node} view={view} where={where} actions={actions} />;
+  return <FirstBotStep key={node} view={view} where={where} actions={actions} onCreate={onCreate} />;
 }
+
+/** The node a step is on, and whether the server has others. */
+type Where = { node?: string; several: boolean };
 
 /** States (a) and (b): no node online yet. Node setup itself comes later. */
 function WaitingForNode({ actions }: { actions?: ReactNode }) {
@@ -189,11 +208,11 @@ const ROLE_HINT = "Chief of staff — coordinates tasks and answers questions";
  * Step 2 (State c2): a node is online, a runtime is ready, no bot yet. The
  * name comes pre-filled (`cos`), the runtime is the ready one (a dropdown
  * only with several), the role is optional, and there is no node picker:
- * `POST /api/bots` places the bot itself. **Create & Start Chatting** hands
+ * the bot lives on the node step 1 signed in. **Create & Start Chatting** hands
  * the bot to `onCreate`, which creates it, pairs (`POST /api/chats/pair`)
  * and opens the chat with the composer focused.
  */
-export function FirstBotStep({ view, actions, onCreate }: { view: RuntimesView; actions?: ReactNode; onCreate: (bot: NewBot) => Promise<void> }) {
+export function FirstBotStep({ view, where, actions, onCreate }: { view: RuntimesView; where: Where; actions?: ReactNode; onCreate: (bot: NewBot) => Promise<void> }) {
   const touch = useHubTouch();
   const id = useId();
   const ready = view.runtimes.filter(runtimeReady);
@@ -212,7 +231,7 @@ export function FirstBotStep({ view, actions, onCreate }: { view: RuntimesView; 
     setBusy(true);
     setError(null);
     try {
-      await onCreate({ name, agent: runtime.name, identity: role.trim() });
+      await onCreate({ name, agent: runtime.name, identity: role.trim(), ...(where.node ? { node: where.node } : {}) });
     } catch (e) {
       const p = e instanceof ApiError ? createProblem(e.status, e.message) : createProblem(0, message(e));
       if (p.kind === "taken") setTaken(name);
@@ -278,7 +297,11 @@ export function FirstBotStep({ view, actions, onCreate }: { view: RuntimesView; 
           <span className={styles.label}>Role (optional)</span>
           <Input aria-label="Role (optional)" placeholder={ROLE_HINT} value={role} onChange={(e) => setRole(e.target.value)} autoComplete="off" />
         </label>
-        <p className={styles.hint}>This server picks the node it runs on.</p>
+        {where.several && (
+          <p className={styles.hint}>
+            It runs on <code className={styles.chip}>{where.node}</code>.
+          </p>
+        )}
         {error && <Alert>{error.text}</Alert>}
         <div className={styles.row}>
           <Button type="submit" variant="primary" size="md" busy={busy} disabled={!!problem || !runtime}>
@@ -333,10 +356,11 @@ const displayOf = (view: RuntimesView, harness: string) => view.harnesses.find((
 const failedSince = (r: RuntimeReport | undefined, prior: number | null) =>
   !!r && !runtimeReady(r) && !!r.last_failure && r.last_failure.at !== prior;
 
-export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: ReactNode }) {
+export function RuntimeStep({ view, where, actions }: { view: RuntimesView; where: Where; actions?: ReactNode }) {
   const api = useAxe();
   const touch = useHubTouch();
   const id = useId();
+  const on = where.node ? { node: where.node } : {};
   // Resume: a runtime added earlier and not signed in yet is picked again.
   const unfinished = view.runtimes.find((r) => !runtimeReady(r));
   const [picked, setPicked] = useState<string>(unfinished?.harness ?? view.harnesses[0]?.harness ?? "");
@@ -361,7 +385,7 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
   /** Adds (or reuses) the harness's runtime, then shows its sign-in choices. */
   const addFor = async (harness: string) => {
     const existing = view.runtimes.find((r) => r.harness === harness && !runtimeReady(r));
-    const runtime = existing?.name ?? (await unwrap(api.hubAction({ type: "addRuntime", harness }))).runtime;
+    const runtime = existing?.name ?? (await unwrap(api.hubAction({ type: "addRuntime", harness, ...on }))).runtime;
     refresh();
     setStage({ k: "method", harness, runtime });
   };
@@ -369,7 +393,7 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
   const choose = (harness: string) =>
     run(async () => {
       if (view.not_installed.includes(harness)) {
-        await unwrap(api.hubAction({ type: "installRuntime", harness }));
+        await unwrap(api.hubAction({ type: "installRuntime", harness, ...on }));
         refresh();
         setStage({ k: "install", harness });
         return;
@@ -381,14 +405,14 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
     run(async () => {
       let name = runtime;
       let readded = false;
-      let r = await api.hubAction({ type: "loginRuntime", name, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}) });
+      let r = await api.hubAction({ type: "loginRuntime", name, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}), ...on });
       // The node dropped the unfinished runtime meanwhile ("the node reports
       // no runtime …"): add it again.
       if (!r.ok && (r.status === 404 || /no runtime/.test(r.error))) {
-        name = (await unwrap(api.hubAction({ type: "addRuntime", harness }))).runtime;
+        name = (await unwrap(api.hubAction({ type: "addRuntime", harness, ...on }))).runtime;
         readded = true;
         refresh();
-        r = await api.hubAction({ type: "loginRuntime", name, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}) });
+        r = await api.hubAction({ type: "loginRuntime", name, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}), ...on });
       }
       const login = await unwrap(Promise.resolve(r));
       let form: LoginForm | null = null;
@@ -450,7 +474,7 @@ export function RuntimeStep({ view, actions }: { view: RuntimesView; actions?: R
   if (stage.k === "pick") {
     return (
       <Card title="Sign in to a runtime" actions={actions} step={1}>
-        <p className={styles.lead}>Pick the agent your bots run on. You sign in once on this server.</p>
+        <p className={styles.lead}>Pick the agent your bots run on. You sign in once{where.several ? <> on <code className={styles.chip}>{where.node}</code></> : " on this server"}.</p>
         <div className={styles.choices} role="radiogroup" aria-label="Runtime">
           {view.harnesses.map((h: Harness) => (
             <label key={h.harness} className={styles.choice} data-checked={picked === h.harness || undefined}>

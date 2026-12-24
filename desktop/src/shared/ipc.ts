@@ -627,6 +627,8 @@ const name = (v: unknown, what: string) => {
   if (!/^[a-z0-9][a-z0-9._-]*$/i.test(n)) throw new InvalidPayload(`${what}: a name`);
   return n;
 };
+/** The node a change names, when it names one. */
+const onNode = (v: unknown): { node?: string } => (v === undefined ? {} : { node: validate.nodeStt(v)[0] });
 const FORM_ID = /^[0-9a-f]{32}$/;
 /** A sealed reply: the server's whole-reply cap (`MAX_SEALED`, `sealed.rs`), files included. */
 export const SEALED_CAP = 256 * 1024;
@@ -761,7 +763,7 @@ export const validate = {
     const n = text(r.name, "name", 40);
     if (botNameProblem(n)) throw new InvalidPayload("name: a bot name");
     const identity = r.identity === undefined ? "" : text(r.identity, "identity", ROLE_CAP);
-    return [{ name: n, agent: name(r.agent, "agent"), identity }] as const;
+    return [{ name: n, agent: name(r.agent, "agent"), identity, ...onNode(r.node) }] as const;
   },
   harness(h: unknown) {
     return [name(h, "harness")] as const;
@@ -1532,15 +1534,15 @@ const hubActionValidators: HubActionValidators = {
   },
   addRuntime(r) {
     const [harness] = validate.harness(r.harness);
-    return { type: "addRuntime", harness };
+    return { type: "addRuntime", harness, ...onNode(r.node) };
   },
   installRuntime(r) {
     const [harness] = validate.harness(r.harness);
-    return { type: "installRuntime", harness };
+    return { type: "installRuntime", harness, ...onNode(r.node) };
   },
   loginRuntime(r) {
     const [rtName, how] = validate.loginRuntime(r.name, { method: r.method, ...(r.provider !== undefined ? { provider: r.provider } : {}) });
-    return { type: "loginRuntime", name: rtName, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}) };
+    return { type: "loginRuntime", name: rtName, method: how.method, ...(how.provider !== undefined ? { provider: how.provider } : {}), ...onNode(r.node) };
   },
   submitForm(r) {
     const [formId, sealed] = validate.submitForm(r.formId, r.sealed);

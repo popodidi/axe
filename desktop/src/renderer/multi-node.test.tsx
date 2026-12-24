@@ -25,6 +25,35 @@ async function enrolledRemote() {
   return api;
 }
 
+describe("first-run setup with this Mac and a hosted node online", () => {
+  it("signs in and creates the bot on the hosted node (task 4746)", async () => {
+    const api = await enrolledRemote();
+    api.chats = [];
+    api.bots = [];
+    api.runtimes = [];
+    // Axe Cloud with "Also run a local node on this Mac" left on.
+    api.nodes = [
+      { name: "macbook-pro-2", state: "active", connected: true },
+      { name: "cloud", state: "active", connected: true },
+    ];
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByRole("heading", { name: "Sign in to a runtime" })).toBeTruthy());
+    expect(screen.getByTestId("onboarding").textContent).toContain("You sign in once on cloud.");
+    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await eventually(() => expect(screen.getByText("Choose how to sign in.")).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(within(screen.getByRole("group", { name: "Sign-in method" })).getAllByRole("button")[0]);
+    await eventually(() => expect(api.named).toEqual(["cloud", "cloud"]));
+
+    api.runtimes = [runtimeOf(api.runtimes[0].harness, api.runtimes[0].name, true)];
+    await act(async () => void api.hubTouch("runtimes", { force: true }));
+    await eventually(() => expect(screen.getByRole("heading", { name: "Create your first bot" })).toBeTruthy());
+    expect(screen.getByTestId("onboarding").textContent).toContain("It runs on cloud.");
+    await user.click(screen.getByRole("button", { name: "Create & Start Chatting" }));
+    await eventually(() => expect(api.created).toEqual([{ name: "cos", agent: api.runtimes[0].name, identity: "", node: "cloud" }]));
+  });
+});
+
 describe("Settings → Local Node on a remote profile", () => {
   it("shows the enrolled node: suffixed name, Keychain identity, status and the one-profile note", async () => {
     const api = await enrolledRemote();

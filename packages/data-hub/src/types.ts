@@ -89,9 +89,10 @@ export type AxeTransport = {
   listNodes?(signal?: AbortSignal): Promise<Result<NodeSummary[]>>;
   /** `GET /api/runtimes`: a node's runtimes, the default node's without one. */
   getRuntimes?(q?: RuntimesQuery, signal?: AbortSignal): Promise<Result<RuntimesView>>;
-  addRuntime?(harness: string): Promise<Result<{ runtime: string }>>;
-  installRuntime?(harness: string): Promise<Result<unknown>>;
-  loginRuntime?(name: string, opts: { method: string; provider?: string }): Promise<Result<WebLogin>>;
+  /** `node`: the node it changes; a server with several connected refuses a change that names none. */
+  addRuntime?(harness: string, node?: string): Promise<Result<{ runtime: string }>>;
+  installRuntime?(harness: string, node?: string): Promise<Result<unknown>>;
+  loginRuntime?(name: string, opts: { method: string; provider?: string }, node?: string): Promise<Result<WebLogin>>;
   getForm?(id: string, signal?: AbortSignal): Promise<Result<FormState>>;
   submitForm?(id: string, sealed: string): Promise<Result<FormSubmitted>>;
   getNodeStt?(node: string, signal?: AbortSignal): Promise<Result<SttView>>;
@@ -903,9 +904,9 @@ export type HubAction =
   | { type: "loadMoreThreads"; parentChatId: number; q?: string; archived?: boolean; limit?: number }
   | { type: "loadMoreResources"; q: string; kinds?: SearchKind[]; scope?: string; limit?: number }
   | { type: "createBot"; bot: NewBot }
-  | { type: "addRuntime"; harness: string }
-  | { type: "installRuntime"; harness: string }
-  | { type: "loginRuntime"; name: string; method: string; provider?: string }
+  | { type: "addRuntime"; harness: string; node?: string }
+  | { type: "installRuntime"; harness: string; node?: string }
+  | { type: "loginRuntime"; name: string; method: string; provider?: string; node?: string }
   | { type: "submitForm"; formId: string; sealed: string }
   | { type: "setNodeStt"; node: string; model: string | null }
   | { type: "installNodeStt"; node: string; model: string }

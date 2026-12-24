@@ -268,6 +268,22 @@ describe("ClientBridge onboarding calls", () => {
     ]);
   });
 
+  it("names the node a runtime change or a new bot is for", async () => {
+    const { b, seen } = recorder((path) => (path.startsWith("/api/bots") ? Response.json({ name: "cos", agent: "claude-1" }) : Response.json({ runtime: "claude-1" })));
+    await b.addRuntime("claude", "cloud");
+    await b.installRuntime("codex", "cloud");
+    await b.loginRuntime("claude-1", { method: "device" }, "cloud");
+    await b.createBot({ name: "cos", agent: "claude-1", identity: "", node: "cloud" });
+    await b.createBot({ name: "cos", agent: "claude-1", identity: "" });
+    expect(seen).toEqual([
+      { method: "POST", path: "/api/runtimes?node=cloud", body: { harness: "claude" } },
+      { method: "POST", path: "/api/runtimes/codex/install?node=cloud", body: {} },
+      { method: "POST", path: "/api/runtimes/claude-1/login?node=cloud", body: { method: "device", via: "web" } },
+      { method: "POST", path: "/api/bots", body: { bot: { name: "cos", agent: "claude-1" }, node: "cloud" } },
+      { method: "POST", path: "/api/bots", body: { bot: { name: "cos", agent: "claude-1" } } },
+    ]);
+  });
+
   it("keeps a refused login's error", async () => {
     const { b } = recorder(() => Response.json({ error: "no runtime claude-9" }, { status: 404 }));
     expect(await b.loginRuntime("claude-9", { method: "device" })).toEqual({ ok: false, status: 404, error: "no runtime claude-9" });
