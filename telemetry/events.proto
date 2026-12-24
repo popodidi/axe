@@ -1,0 +1,821 @@
+// Everything Axe's telemetry can send. If it is not here, it is not sent.
+//
+// - Basic: a version check once a day, and crashes. On unless you turn it off.
+// - Usage: hourly counts and timings of what Axe did. Off unless you turn it on.
+//
+// An event holds numbers, yes or no, and names from the fixed lists in
+// names.proto. There is no field for text, and CI refuses a new one: a prompt,
+// a title, a path or an error message has nowhere to go. The only bytes are
+// the random ids of a batch, at its top.
+//
+// README.md says when it is sent and how to turn it off. A field that is 0,
+// `false` or not set is left out. Numbers are never changed or reused.
+syntax = "proto3";
+
+package axe.telemetry.v1;
+
+import "names.proto";
+
+// One upload.
+message Batch {
+  oneof level {
+    Basic basic = 1;
+    Usage usage = 2;
+  }
+}
+
+// The answer to an upload. Without it, Axe keeps the batch and tries again.
+message Reply {
+  // The id of the batch that is stored now.
+  bytes batch_id = 1;
+  // To a version check: the newest version for this kind of release, 0 in 0.18.1.
+  uint32 latest_major = 2;
+  // 18 in 0.18.1.
+  uint32 latest_minor = 3;
+  // 1 in 0.18.1.
+  uint32 latest_patch = 4;
+}
+
+// ---------------------------------------------------------------------------
+// Basic
+// ---------------------------------------------------------------------------
+
+// A Basic upload. It has no id of you, your machine or your install, so two of
+// them cannot be told to come from the same place.
+message Basic {
+  // Random and used once: an upload that arrives twice is counted once.
+  bytes batch_id = 1;
+  // Which part of Axe sent it.
+  App app = 2;
+  // The version of Axe: 0 in 0.18.1.
+  uint32 major = 3;
+  // The version of Axe: 18 in 0.18.1.
+  uint32 minor = 4;
+  // The version of Axe: 1 in 0.18.1.
+  uint32 patch = 5;
+  // Whether it is a released version.
+  Release release = 6;
+  // The operating system.
+  Os os = 7;
+  // The kind of processor.
+  Arch arch = 8;
+  // The day (UTC) it is about, counted from 1970-01-01.
+  uint32 day = 9;
+  // How many uploads were given up since the last one, because they waited too
+  // long, took too much space or were refused.
+  uint32 lost_batches = 10;
+  // How many events were in those.
+  uint32 lost_events = 11;
+  // What it says.
+  repeated BasicEvent events = 12;
+}
+
+// One event of a Basic upload.
+message BasicEvent {
+  oneof event {
+    VersionCheck version_check = 1;
+    Crash crash = 2;
+    CriticalError critical_error = 3;
+  }
+}
+
+// Once a day. The reply says which version is the newest. We count installs by
+// adding up the three marks, without an id.
+message VersionCheck {
+  // This install never sent one before.
+  bool first_ever = 1;
+  // The first one of this week (it starts on Monday, UTC).
+  bool first_this_week = 2;
+  // The first one of this month (UTC).
+  bool first_this_month = 3;
+  // How long ago the first one was.
+  InstallAge install_age = 4;
+  // How often this part of Axe started since the last one.
+  uint32 starts = 5;
+  // How often it ended without stopping properly since the last one.
+  uint32 crashes = 6;
+  // Whether Usage is on.
+  bool usage_on = 7;
+}
+
+// A crash, sent after the next start.
+message Crash {
+  // Which part of the app; not set for a server or node.
+  Part part = 1;
+  // How it ended.
+  CrashReason reason = 2;
+  // For a panic: the file of axe's source code.
+  SourceFile code = 3;
+  // For a panic: the line in that file.
+  uint32 line = 4;
+  // Seconds it had been running, rounded.
+  float uptime_seconds = 5;
+}
+
+// Something serious that stopped Axe from working.
+message CriticalError {
+  // Which problem.
+  Problem problem = 1;
+  // For a failed upgrade: the version it tried to start, 18001 for 0.18.1.
+  uint32 to_version = 2;
+  // How often since the last upload.
+  uint32 count = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Usage
+// ---------------------------------------------------------------------------
+
+// A Usage upload: what one part of Axe did in the hours since the last one.
+message Usage {
+  // Random and used once: an upload that arrives twice is counted once.
+  bytes batch_id = 1;
+  // A random id of this part of Axe on this machine. A new one every week, so
+  // nobody can be followed for longer.
+  bytes install_id = 2;
+  // Which part of Axe sent it.
+  App app = 3;
+  // The version of Axe: 0 in 0.18.1.
+  uint32 major = 4;
+  // The version of Axe: 18 in 0.18.1.
+  uint32 minor = 5;
+  // The version of Axe: 1 in 0.18.1.
+  uint32 patch = 6;
+  // Whether it is a released version.
+  Release release = 7;
+  // The operating system.
+  Os os = 8;
+  // The kind of processor.
+  Arch arch = 9;
+  // The first hour (UTC) it is about, counted from 1970-01-01.
+  uint32 hour = 10;
+  // How many uploads were given up since the last one, because they waited too
+  // long, took too much space or were refused.
+  uint32 lost_batches = 11;
+  // How many events were in those.
+  uint32 lost_events = 12;
+  // One random number for each run of Axe in it, new every day.
+  repeated fixed64 sessions = 13;
+  // What it did.
+  repeated UsageEvent events = 14;
+}
+
+// One event of a Usage upload. `...Totals` is one hour added up. `...Single` is
+// one call that failed or was slow. Times are rounded to about 3%.
+message UsageEvent {
+  // Minutes after the start of the first hour: 0, 60, 120 for an hour's total.
+  uint32 minutes = 1;
+  // Which of the upload's `sessions` it belongs to.
+  uint32 session = 2;
+  oneof event {
+    // Server and node.
+    OpTotals op = 10;
+    OpSingle op_single = 11;
+    HttpTotals http = 12;
+    HttpSingle http_single = 13;
+    DbWaitTotals db_wait = 14;
+    DbWaitSingle db_wait_single = 15;
+    StreamTotals stream = 16;
+    JobTotals job = 17;
+    JobSingle job_single = 18;
+    CallTotals call = 19;
+    CallSingle call_single = 20;
+    ChildStartTotals child_start = 21;
+    ChildExitTotals child_exit = 22;
+    ChildExitSingle child_exit_single = 23;
+    LogTotals log = 24;
+    LogSingle log_single = 25;
+    PanicTotals panic = 26;
+    PanicSingle panic_single = 27;
+    CriticalTotals critical = 28;
+    MachineTotals machine = 29;
+    ProcessTotals process = 30;
+    // Axe (macOS).
+    IpcTotals ipc = 31;
+    IpcSingle ipc_single = 32;
+    HubActionTotals hub_action = 33;
+    HubActionSingle hub_action_single = 34;
+    PressTotals press = 35;
+    ShortcutTotals shortcut = 36;
+    WindowTotals window = 37;
+    RemoteControlTotals remote_control = 38;
+    PaneTotals pane = 39;
+    FreezeTotals freeze = 40;
+    FreezeSingle freeze_single = 41;
+    SlowInputTotals slow_input = 42;
+    SlowInputSingle slow_input_single = 43;
+    ErrorTotals error = 44;
+    ErrorSingle error_single = 45;
+    CrashTotals crash = 46;
+    CrashSingle crash_single = 47;
+  }
+}
+
+// Operations the server ran.
+message OpTotals {
+  // Which operation.
+  Operation op = 1;
+  // Who called: the kind of credential.
+  Caller caller = 2;
+  // How it ended.
+  Outcome outcome = 3;
+  // How many in that hour.
+  uint64 count = 4;
+  // Milliseconds, all of them together.
+  float ms = 5;
+  // Milliseconds of the longest one.
+  float max_ms = 6;
+  // Milliseconds of processor time, all of them together.
+  float cpu_ms = 7;
+  // How many took up to 1 ms.
+  uint32 under_1ms = 8;
+  // How many took up to 10 ms.
+  uint32 under_10ms = 9;
+  // How many took up to 100 ms.
+  uint32 under_100ms = 10;
+  // How many took up to 500 ms.
+  uint32 under_500ms = 11;
+  // How many took longer.
+  uint32 over_500ms = 12;
+}
+
+// One line of `op` on its own: it failed or took more than 500 ms.
+message OpSingle {
+  // Which operation.
+  Operation op = 1;
+  // Who called: the kind of credential.
+  Caller caller = 2;
+  // How it ended.
+  Outcome outcome = 3;
+  // The HTTP status of the answer; 0 for none.
+  uint32 status = 4;
+  // Milliseconds it took.
+  float ms = 5;
+  // Milliseconds of processor time.
+  float cpu_ms = 6;
+}
+
+// Requests the server answered. One that stays open counts when it opens.
+message HttpTotals {
+  // The HTTP method.
+  Method method = 1;
+  // The kind of address.
+  Route route = 2;
+  // The HTTP status of the answer; 0 for none.
+  uint32 status = 3;
+  // How many in that hour.
+  uint64 count = 4;
+  // Milliseconds, all of them together.
+  float ms = 5;
+  // Milliseconds of the longest one.
+  float max_ms = 6;
+  // Milliseconds of processor time, all of them together.
+  float cpu_ms = 7;
+  // How many took up to 1 ms.
+  uint32 under_1ms = 8;
+  // How many took up to 10 ms.
+  uint32 under_10ms = 9;
+  // How many took up to 100 ms.
+  uint32 under_100ms = 10;
+  // How many took up to 500 ms.
+  uint32 under_500ms = 11;
+  // How many took longer.
+  uint32 over_500ms = 12;
+}
+
+// One line of `http` on its own: it failed or took more than 500 ms.
+message HttpSingle {
+  // The HTTP method.
+  Method method = 1;
+  // The kind of address.
+  Route route = 2;
+  // The HTTP status of the answer; 0 for none.
+  uint32 status = 3;
+  // Milliseconds it took.
+  float ms = 4;
+  // Milliseconds of processor time.
+  float cpu_ms = 5;
+}
+
+// Waits for a database connection.
+message DbWaitTotals {
+  // Which kind of connection.
+  Connection connection = 1;
+  // How many in that hour.
+  uint64 count = 2;
+  // Milliseconds, all of them together.
+  float ms = 3;
+  // Milliseconds of the longest one.
+  float max_ms = 4;
+  // How many took up to 1 ms.
+  uint32 under_1ms = 5;
+  // How many took up to 10 ms.
+  uint32 under_10ms = 6;
+  // How many took up to 100 ms.
+  uint32 under_100ms = 7;
+  // How many took up to 500 ms.
+  uint32 under_500ms = 8;
+  // How many took longer.
+  uint32 over_500ms = 9;
+}
+
+// One line of `db_wait` on its own: it failed or took more than 500 ms.
+message DbWaitSingle {
+  // Which kind of connection.
+  Connection connection = 1;
+  // Milliseconds it took.
+  float ms = 2;
+}
+
+// Long-lived connections opened and closed, and the most open at once.
+message StreamTotals {
+  // Which kind of connection.
+  StreamKind stream = 1;
+  // How many opened.
+  uint32 opened = 2;
+  // How many closed.
+  uint32 closed = 3;
+  // The most open at once.
+  uint32 peak_open = 4;
+  // Milliseconds, all of them together.
+  float ms = 5;
+  // Milliseconds of the longest one.
+  float max_ms = 6;
+}
+
+// Runs of a background job. It failed if it logged a warning or an error.
+message JobTotals {
+  // Which job.
+  Job job = 1;
+  // How it ended.
+  Outcome outcome = 2;
+  // How many in that hour.
+  uint64 count = 3;
+  // Milliseconds, all of them together.
+  float ms = 4;
+  // Milliseconds of the longest one.
+  float max_ms = 5;
+  // Milliseconds of processor time, all of them together.
+  float cpu_ms = 6;
+  // How many took up to 1 ms.
+  uint32 under_1ms = 7;
+  // How many took up to 10 ms.
+  uint32 under_10ms = 8;
+  // How many took up to 100 ms.
+  uint32 under_100ms = 9;
+  // How many took up to 500 ms.
+  uint32 under_500ms = 10;
+  // How many took longer.
+  uint32 over_500ms = 11;
+}
+
+// One line of `job` on its own: it failed or took more than 500 ms.
+message JobSingle {
+  // Which job.
+  Job job = 1;
+  // How it ended.
+  Outcome outcome = 2;
+  // Milliseconds it took.
+  float ms = 3;
+  // Milliseconds of processor time.
+  float cpu_ms = 4;
+}
+
+// Calls the node made to its server, each attempt.
+message CallTotals {
+  // The HTTP method.
+  Method method = 1;
+  // The kind of address.
+  Route route = 2;
+  // What the node told or asked, if it was one of those calls.
+  NodeOperation node_op = 3;
+  // How it ended.
+  Outcome outcome = 4;
+  // How many in that hour.
+  uint64 count = 5;
+  // Milliseconds, all of them together.
+  float ms = 6;
+  // Milliseconds of the longest one.
+  float max_ms = 7;
+  // How many took up to 1 ms.
+  uint32 under_1ms = 8;
+  // How many took up to 10 ms.
+  uint32 under_10ms = 9;
+  // How many took up to 100 ms.
+  uint32 under_100ms = 10;
+  // How many took up to 500 ms.
+  uint32 under_500ms = 11;
+  // How many took longer.
+  uint32 over_500ms = 12;
+}
+
+// One call of the node that got no answer. A slow call that did get one is only
+// in the server's lines, so it is not sent twice.
+message CallSingle {
+  // The HTTP method.
+  Method method = 1;
+  // The kind of address.
+  Route route = 2;
+  // What the node told or asked, if it was one of those calls.
+  NodeOperation node_op = 3;
+  // Milliseconds it took.
+  float ms = 4;
+}
+
+// Programs axe started.
+message ChildStartTotals {
+  // Which kind of program.
+  Program program = 1;
+  // How many in that hour.
+  uint64 count = 2;
+}
+
+// Programs axe started that ended, and how long they ran.
+message ChildExitTotals {
+  // Which kind of program.
+  Program program = 1;
+  // How it ended.
+  Outcome outcome = 2;
+  // How many in that hour.
+  uint64 count = 3;
+  // Milliseconds, all of them together.
+  float ms = 4;
+  // Milliseconds of the longest one.
+  float max_ms = 5;
+  // How many took up to 1 ms.
+  uint32 under_1ms = 6;
+  // How many took up to 10 ms.
+  uint32 under_10ms = 7;
+  // How many took up to 100 ms.
+  uint32 under_100ms = 8;
+  // How many took up to 500 ms.
+  uint32 under_500ms = 9;
+  // How many took longer.
+  uint32 over_500ms = 10;
+}
+
+// One program that failed, was killed or could not be started.
+message ChildExitSingle {
+  // Which kind of program.
+  Program program = 1;
+  // How it ended.
+  Outcome outcome = 2;
+  // Milliseconds it took.
+  float ms = 3;
+  // Its exit code, or the signal that ended it.
+  uint32 exit = 4;
+}
+
+// Warnings and errors, by the line of code that logged them. The message is never sent.
+message LogTotals {
+  // Warning or error.
+  Level level = 1;
+  // The file of axe's source code.
+  SourceFile code = 2;
+  // The line in that file.
+  uint32 line = 3;
+  // How many in that hour.
+  uint64 count = 4;
+}
+
+// One error.
+message LogSingle {
+  // Warning or error.
+  Level level = 1;
+  // The file of axe's source code.
+  SourceFile code = 2;
+  // The line in that file.
+  uint32 line = 3;
+}
+
+// Crashes of axe's own making (panics), by the line of code.
+message PanicTotals {
+  // The file of axe's source code.
+  SourceFile code = 1;
+  // The line in that file.
+  uint32 line = 2;
+  // How many in that hour.
+  uint64 count = 3;
+}
+
+// One crash.
+message PanicSingle {
+  // The file of axe's source code.
+  SourceFile code = 1;
+  // The line in that file.
+  uint32 line = 2;
+}
+
+// Serious problems that stopped Axe from working.
+message CriticalTotals {
+  // Which problem.
+  Problem problem = 1;
+  // For a failed upgrade: the version it tried to start, 18001 for 0.18.1.
+  uint32 to_version = 2;
+  // How many in that hour.
+  uint64 count = 3;
+}
+
+// The machine a node runs on.
+message MachineTotals {
+  // How often the machine was looked at.
+  uint32 samples = 1;
+  // Processor use in percent, on average.
+  float cpu_percent = 2;
+  // Processor use in percent, at its highest.
+  float cpu_percent_peak = 3;
+  // Memory in use, in percent, on average.
+  float memory_percent = 4;
+  // Memory in use, in percent, at its highest.
+  float memory_percent_peak = 5;
+  // Disk space in use, in percent, on average.
+  float disk_percent = 6;
+  // Disk space in use, in percent, at its highest.
+  float disk_percent_peak = 7;
+  // System load, on average.
+  float load = 8;
+  // System load, at its highest.
+  float load_peak = 9;
+  // Bytes received a second, on average.
+  float received_bytes_per_second = 10;
+  // Bytes received a second, at its highest.
+  float received_bytes_per_second_peak = 11;
+  // Bytes sent a second, on average.
+  float sent_bytes_per_second = 12;
+  // Bytes sent a second, at its highest.
+  float sent_bytes_per_second_peak = 13;
+}
+
+// The part of Axe that sent this, one for each time it ran in that hour.
+message ProcessTotals {
+  // The version that ran: 0 in 0.18.1.
+  uint32 major = 1;
+  // The version that ran: 18 in 0.18.1.
+  uint32 minor = 2;
+  // The version that ran: 1 in 0.18.1.
+  uint32 patch = 3;
+  // Whether the run before it ended without stopping properly.
+  bool after_crash = 4;
+  // Seconds it ran in that hour.
+  uint32 uptime_seconds = 5;
+  // Milliseconds of processor time, all of them together.
+  float cpu_ms = 6;
+  // The most memory it used, in bytes, rounded.
+  float memory_bytes_peak = 7;
+  // Slow or failed calls that got no line of their own: at most 60 a minute do.
+  uint32 singles_left_out = 8;
+}
+
+// ---------------------------------------------------------------------------
+// Usage: Axe (macOS)
+// ---------------------------------------------------------------------------
+
+// Calls from the window to the app's core, by channel.
+message IpcTotals {
+  // Which call.
+  Channel channel = 1;
+  // How it ended.
+  Outcome outcome = 2;
+  // How many in that hour.
+  uint64 count = 3;
+  // Milliseconds, all of them together.
+  float ms = 4;
+  // Milliseconds of the longest one.
+  float max_ms = 5;
+  // How many took up to 1 ms.
+  uint32 under_1ms = 6;
+  // How many took up to 10 ms.
+  uint32 under_10ms = 7;
+  // How many took up to 100 ms.
+  uint32 under_100ms = 8;
+  // How many took up to 500 ms.
+  uint32 under_500ms = 9;
+  // How many took longer.
+  uint32 over_500ms = 10;
+}
+
+// One line of `ipc` on its own: it failed or took more than 500 ms.
+message IpcSingle {
+  // Which call.
+  Channel channel = 1;
+  // How it ended.
+  Outcome outcome = 2;
+  // The HTTP status of the answer; 0 for none.
+  uint32 status = 3;
+  // Milliseconds it took.
+  float ms = 4;
+}
+
+// What you did to the data the window shows, by type.
+message HubActionTotals {
+  // Which action.
+  Action action = 1;
+  // How it ended.
+  Outcome outcome = 2;
+  // How many in that hour.
+  uint64 count = 3;
+  // Milliseconds, all of them together.
+  float ms = 4;
+  // Milliseconds of the longest one.
+  float max_ms = 5;
+  // How many took up to 1 ms.
+  uint32 under_1ms = 6;
+  // How many took up to 10 ms.
+  uint32 under_10ms = 7;
+  // How many took up to 100 ms.
+  uint32 under_100ms = 8;
+  // How many took up to 500 ms.
+  uint32 under_500ms = 9;
+  // How many took longer.
+  uint32 over_500ms = 10;
+}
+
+// One line of `hub_action` on its own: it failed or took more than 500 ms.
+message HubActionSingle {
+  // Which action.
+  Action action = 1;
+  // How it ended.
+  Outcome outcome = 2;
+  // The HTTP status of the answer; 0 for none.
+  uint32 status = 3;
+  // Milliseconds it took.
+  float ms = 4;
+}
+
+// Mouse presses, one for each stage a press reached. Of a press in a web page or
+// an installed widget only `received` is counted, and never where it was.
+message PressTotals {
+  // How far it got.
+  Stage stage = 1;
+  // What part of the window.
+  View view = 2;
+  // Which button or field.
+  Control control = 3;
+  // How many in that hour.
+  uint64 count = 4;
+  // Whether Axe was the active app.
+  bool app_active = 5;
+  // Whether its window had the focus.
+  bool window_focused = 6;
+}
+
+// Key chords the app acted on, and the view that had the keyboard.
+message ShortcutTotals {
+  // What part of the window.
+  View view = 1;
+  // Which shortcut.
+  Shortcut shortcut = 2;
+  // How many in that hour.
+  uint64 count = 3;
+}
+
+// The app and its window: active, focused, shown, hidden.
+message WindowTotals {
+  // What happened.
+  WindowChange change = 1;
+  // How many in that hour.
+  uint64 count = 2;
+}
+
+// Remote control that started or ended.
+message RemoteControlTotals {
+  // What happened.
+  LeaseChange change = 1;
+  // Why it ended.
+  LeaseEnd reason = 2;
+  // How many in that hour.
+  uint64 count = 3;
+}
+
+// Panes opened, closed, shown and hidden. `hidden` has how long a pane was visible.
+message PaneTotals {
+  // Which type of pane.
+  Pane pane = 1;
+  // What happened.
+  PaneChange change = 2;
+  // How many in that hour.
+  uint64 count = 3;
+  // Milliseconds, all of them together.
+  float ms = 4;
+  // Milliseconds of the longest one.
+  float max_ms = 5;
+  // How many took up to 1 ms.
+  uint32 under_1ms = 6;
+  // How many took up to 10 ms.
+  uint32 under_10ms = 7;
+  // How many took up to 100 ms.
+  uint32 under_100ms = 8;
+  // How many took up to 500 ms.
+  uint32 under_500ms = 9;
+  // How many took longer.
+  uint32 over_500ms = 10;
+}
+
+// Times the window stood still for 100 ms or more.
+message FreezeTotals {
+  // How many in that hour.
+  uint64 count = 1;
+  // Milliseconds, all of them together.
+  float ms = 2;
+  // Milliseconds of the longest one.
+  float max_ms = 3;
+  // How many took up to 1 ms.
+  uint32 under_1ms = 4;
+  // How many took up to 10 ms.
+  uint32 under_10ms = 5;
+  // How many took up to 100 ms.
+  uint32 under_100ms = 6;
+  // How many took up to 500 ms.
+  uint32 under_500ms = 7;
+  // How many took longer.
+  uint32 over_500ms = 8;
+  // How it stood still.
+  Freeze freeze = 9;
+}
+
+// One time the window stood still for more than 500 ms.
+message FreezeSingle {
+  // Milliseconds it took.
+  float ms = 1;
+  // How it stood still.
+  Freeze freeze = 2;
+}
+
+// Input the window took 200 ms or more to show.
+message SlowInputTotals {
+  // How many in that hour.
+  uint64 count = 1;
+  // Milliseconds, all of them together.
+  float ms = 2;
+  // Milliseconds of the longest one.
+  float max_ms = 3;
+  // How many took up to 1 ms.
+  uint32 under_1ms = 4;
+  // How many took up to 10 ms.
+  uint32 under_10ms = 5;
+  // How many took up to 100 ms.
+  uint32 under_100ms = 6;
+  // How many took up to 500 ms.
+  uint32 under_500ms = 7;
+  // How many took longer.
+  uint32 over_500ms = 8;
+  // Which kind of input.
+  Input input = 9;
+}
+
+// One input that took more than 500 ms to show.
+message SlowInputSingle {
+  // Milliseconds it took.
+  float ms = 1;
+  // Which kind of input.
+  Input input = 2;
+}
+
+// Errors nothing handled, by their place in the app's scripts.
+message ErrorTotals {
+  // Which part of the app.
+  Part part = 1;
+  // Which kind of error.
+  ErrorKind error = 2;
+  // Which script.
+  Script script = 3;
+  // The line in that file.
+  uint32 line = 4;
+  // The column in that line.
+  uint32 column = 5;
+  // How many in that hour.
+  uint64 count = 6;
+}
+
+// One error nothing handled.
+message ErrorSingle {
+  // Which part of the app.
+  Part part = 1;
+  // Which kind of error.
+  ErrorKind error = 2;
+  // Which script.
+  Script script = 3;
+  // The line in that file.
+  uint32 line = 4;
+  // The column in that line.
+  uint32 column = 5;
+}
+
+// Processes of the app that ended by themselves, not those of web pages or
+// installed widgets.
+message CrashTotals {
+  // Why it ended.
+  CrashReason reason = 1;
+  // Which part of the app.
+  Part part = 2;
+  // How many in that hour.
+  uint64 count = 3;
+}
+
+// One process of the app that ended by itself.
+message CrashSingle {
+  // Why it ended.
+  CrashReason reason = 1;
+  // Which part of the app.
+  Part part = 2;
+}

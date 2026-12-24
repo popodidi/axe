@@ -89,6 +89,7 @@ pub static LISTS: &[(&str, &[&str])] = &[
     ("job", names::Job::ALL),
     ("program", names::Program::ALL),
     ("level", names::LogLevel::ALL),
+    ("problem", names::Problem::ALL),
 ];
 
 /// What the recorder counts by key. Each has one line per key and hour, and
@@ -104,6 +105,7 @@ pub enum Event {
     ChildExit,
     Log,
     Panic,
+    Critical,
 }
 
 /// How an [`Event`] is written: its key's fields, then its measures.
@@ -124,7 +126,7 @@ pub struct Shape {
 }
 
 impl Event {
-    pub const ALL: [Event; 9] = [
+    pub const ALL: [Event; 10] = [
         Event::Op,
         Event::Http,
         Event::DbWait,
@@ -134,6 +136,7 @@ impl Event {
         Event::ChildExit,
         Event::Log,
         Event::Panic,
+        Event::Critical,
     ];
 
     pub const fn shape(self) -> &'static Shape {
@@ -237,6 +240,17 @@ impl Event {
                 timed: false,
                 cpu: false,
                 single: Some(("panic_single", None)),
+            },
+            Event::Critical => &Shape {
+                name: "critical",
+                doc: "Serious problems that stopped axe from working.",
+                names: &[("problem", "problem")],
+                // The version an upgrade was to, else 0.
+                number: Some("to_version"),
+                code: false,
+                timed: false,
+                cpu: false,
+                single: Some(("critical_single", None)),
             },
         }
     }

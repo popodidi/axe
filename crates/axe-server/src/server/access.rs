@@ -687,6 +687,9 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         ["api", "dispatcher", "admission" | "log-catalog" | "upgrade" | "runtime-alert" | "service-notice"
         | "adopt-logs"] => "dispatcher.report",
         ["api", "dispatcher", ..] => "dispatcher.claim",
+        // A node's or Axe (macOS)'s telemetry on its way out: not for bots
+        // and runs.
+        ["api", "telemetry"] if !read => "dispatcher.report",
         _ => return None,
     };
     Some((perm, resource))
@@ -1140,6 +1143,7 @@ mod tests {
         ("GET", &["api", "bots", "x", "tg", "file", "1"]),
         ("GET", &["api", "bots", "x", "tg", "file", "1", "1"]),
         ("GET", &["api", "bots", "x", "wakes", "1", "voice"]),
+        ("POST", &["api", "telemetry"]),
         ("GET", &["healthz"]),
         ("GET", &["metrics"]),
     ];
@@ -1183,6 +1187,7 @@ mod tests {
             ["api", "tokens", "pairing", "redeem"]
             | ["api", "nodes", "join"]
             | ["api", "dispatcher", ..]
+            | ["api", "telemetry"]
             | ["api", "backup" | "session-end"] => Class::Security,
             _ => return None,
         })

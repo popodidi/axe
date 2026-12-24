@@ -47,6 +47,7 @@ export const LISTS = {
   /** Which of the app's own scripts. */
   script: ["main", "window", "window_part", "preload", "other"],
   crash: ["clean-exit", "abnormal-exit", "killed", "crashed", "oom", "launch-failed", "integrity-failure", "memory-eviction"],
+  problem: ["upgrade_failed"],
 } as const satisfies Record<string, readonly string[]>;
 export type ListName = keyof typeof LISTS;
 
@@ -112,6 +113,7 @@ export const EVENTS = {
     recent: false,
   },
   crash: { doc: "Processes of the app that ended by themselves; those of web pages and store widgets are left out.", key: { part: "name:part", reason: "name:crash" }, timed: false, recent: false },
+  critical: { doc: "Serious problems. `to_version`: the version an update was to, 18001 for 0.18.1.", key: { problem: "name:problem", to_version: "count" }, timed: false, recent: false },
 } as const satisfies Record<string, EventDef>;
 export type EventName = keyof typeof EVENTS;
 

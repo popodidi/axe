@@ -249,6 +249,23 @@
         "reason": "name:crash"
       }
     },
+    "critical": {
+      "hourly": true,
+      "doc": "Serious problems. `to_version`: the version an update was to, 18001 for 0.18.1.",
+      "fields": {
+        "problem": "name:problem",
+        "to_version": "count",
+        "count": "count"
+      }
+    },
+    "critical_single": {
+      "hourly": false,
+      "doc": "One error, or one that took more than 500 ms.",
+      "fields": {
+        "problem": "name:problem",
+        "to_version": "count"
+      }
+    },
     "process": {
       "hourly": true,
       "doc": "The app's main process: version, commit (its first 48 bits as a number), time and memory.",
@@ -867,6 +884,9 @@
       "launch-failed",
       "integrity-failure",
       "memory-eviction"
+    ],
+    "problem": [
+      "upgrade_failed"
     ]
   }
 }

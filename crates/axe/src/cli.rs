@@ -263,8 +263,9 @@ enum Cmd {
     /// The local activity log: what axe recorded on this machine
     ///
     /// Counts and timings of operations, requests, processes and errors of
-    /// the last 7 days, in files only on this machine; axe never sends them.
-    /// `[telemetry] enabled = false` or DO_NOT_TRACK=1 turns it off
+    /// the last 7 days, in files on this machine. What of it may be sent, and
+    /// when, is in telemetry/README.md of the axe repository.
+    /// `[telemetry] enabled = false` or DO_NOT_TRACK=1 turns all of it off
     Telemetry {
         #[command(subcommand)]
         command: TelemetryCmd,
@@ -511,6 +512,9 @@ enum TelemetryCmd {
         /// Only lines before this time: RFC 3339, or how long ago
         #[arg(long, value_name = "TIME|DURATION", value_parser = telemetry_time)]
         until: Option<i64>,
+        /// The batches that wait to be sent, as they will be, instead
+        #[arg(long, conflicts_with_all = ["since", "until"])]
+        outgoing: bool,
     },
 }
 
@@ -9650,8 +9654,14 @@ fn telemetry_time(s: &str) -> std::result::Result<i64, String> {
     }
 }
 
-/// `axe telemetry inspect`: the kept lines, oldest first.
-fn print_telemetry(json: bool, since: Option<i64>, until: Option<i64>) -> Result<()> {
+/// `axe telemetry inspect`: the kept lines, oldest first, or the batches
+/// that wait to be sent.
+fn print_telemetry(
+    json: bool,
+    since: Option<i64>,
+    until: Option<i64>,
+    outgoing: bool,
+) -> Result<()> {
     use std::io::Write as _;
     let cfg = Config::load(&config::default_path()?)?.telemetry;
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
@@ -9663,9 +9673,24 @@ fn print_telemetry(json: bool, since: Option<i64>, until: Option<i64>) -> Result
         // A reader that stops early (`| head`) is not an error.
         let _ = writeln!(
             out,
-            "Recording: {state}. Files: {}. They stay on this machine; nothing is sent.",
-            config::expand_tilde(&cfg.dir).display()
+            "Recording: {state}. Files: {}. Sending: {}.",
+            config::expand_tilde(&cfg.dir).display(),
+            axe_core::telemetry::send::describe(&cfg)
         );
+    }
+    if outgoing {
+        for (process, mut batch) in axe_core::telemetry::send::waiting(&cfg) {
+            batch["process"] = json!(process);
+            let text = match json {
+                true => batch.to_string(),
+                false => serde_json::to_string_pretty(&batch)?,
+            };
+            if writeln!(out, "{text}").is_err() {
+                return Ok(());
+            }
+        }
+        let _ = out.flush();
+        return Ok(());
     }
     for (process, mut row) in axe_core::telemetry::read(&cfg) {
         let at = telemetry_at(&row);
@@ -9806,6 +9831,11 @@ fn run_node(
         Some(c) => c,
         None => node_client()?,
     };
+    if once || reconcile_note.is_some() {
+        // Gone in a moment: nothing to send from here.
+    } else {
+        axe_core::telemetry::send::through(client.clone());
+    }
     // Task runs the previous process handed over across its re-exec.
     let handed: Vec<crate::self_upgrade::HandedRun> = handoff
         .as_ref()
@@ -9885,12 +9915,23 @@ fn mono_no_auth(loopback: bool, no_auth: bool, auth: bool, cfg_no_auth: bool) ->
 /// stops the node first and the server after it, so the node's last calls
 /// still reach it; the server stopping on its own stops the node.
 fn run_mono(listen: &str, no_auth: bool, auth: bool) -> Result<()> {
-    use std::net::ToSocketAddrs;
-    use std::sync::atomic::Ordering;
     let config_path = config::default_path()?;
-    let mut cfg = Config::load(&config_path)?;
+    let cfg = Config::load(&config_path)?;
     axe_core::log::init(&cfg.log, "mono")?;
     let _telemetry = axe_core::telemetry::start(&cfg.telemetry, "mono");
+    mono(listen, no_auth, auth, config_path, cfg)
+        .inspect_err(|_| axe_core::telemetry::ended_with_error())
+}
+
+fn mono(
+    listen: &str,
+    no_auth: bool,
+    auth: bool,
+    config_path: std::path::PathBuf,
+    mut cfg: Config,
+) -> Result<()> {
+    use std::net::ToSocketAddrs;
+    use std::sync::atomic::Ordering;
     if !config_path.exists() {
         println!(
             "axe mono: no config at {}; using the built-in defaults (`axe init` writes a starter)",
@@ -10347,7 +10388,8 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                 },
                 cfg,
                 stop,
-            )?;
+            )
+            .inspect_err(|_| axe_core::telemetry::ended_with_error())?;
         }
         Cmd::Mono {
             listen,
@@ -10395,6 +10437,13 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             )?;
             axe_core::log::init(&cfg.log, "node")?;
             let _telemetry = axe_core::telemetry::start(&cfg.telemetry, "node");
+            if let Some(crate::self_upgrade::Handoff::Failed { to, .. }) = &handoff {
+                let to = axe_core::telemetry::version_number(to);
+                axe_core::telemetry::critical(
+                    axe_core::telemetry::names::Problem::UpgradeFailed,
+                    to,
+                );
+            }
             let stop = Arc::new(AtomicBool::new(false));
             signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
             signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -10404,12 +10453,19 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             // prints it to stderr and exits non-zero.
             if let Err(e) = run_node(&cfg, *once, reconcile_note.as_deref(), None, stop, exe) {
                 axe_core::error!("axe node: stopped: {e:#}");
+                axe_core::telemetry::ended_with_error();
                 return Err(e);
             }
         }
         Cmd::Telemetry {
-            command: TelemetryCmd::Inspect { json, since, until },
-        } => print_telemetry(*json, *since, *until)?,
+            command:
+                TelemetryCmd::Inspect {
+                    json,
+                    since,
+                    until,
+                    outgoing,
+                },
+        } => print_telemetry(*json, *since, *until, *outgoing)?,
         Cmd::Config => {
             let cfg_path = config::default_path()?;
             let cfg = Config::load(&cfg_path)?;

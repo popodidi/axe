@@ -120,6 +120,7 @@ const telemetry = new Telemetry({
   env: process.env,
   home: homedir(),
   shellDoNotTrack: () => loginShellVar("DO_NOT_TRACK"),
+  relay: (batch) => bridge.relayTelemetry(batch),
 });
 telemetry.watchApp(
   app,
@@ -490,6 +491,7 @@ app.whenReady().then(async () => {
     updater: signedUpdater,
     openExternal: (url) => shell.openExternal(url),
     beforeInstall: () => (quitting = true),
+    onFailed: (version) => telemetry.upgradeFailed(version),
   });
   if (hooks) hooks.updates = updates;
   let manualUpdateDialog: Promise<void> | null = null;

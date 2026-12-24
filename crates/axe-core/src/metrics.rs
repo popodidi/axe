@@ -288,6 +288,7 @@ pub fn route(path: &[String]) -> &'static str {
         ["metrics"] => "/metrics",
         // The sealed form page (`axe_server::form_page`).
         ["form", ..] => "/form",
+        ["api", "telemetry"] => "/api/telemetry",
         ["api", "tasks"] => "/api/tasks",
         ["api", "tasks", _] => "/api/tasks/:id",
         ["api", "tasks", _, "events" | "notes" | "artifacts" | "deps" | "approve" | "abort" | "protect" | "routine"

@@ -64,6 +64,23 @@
       },
       "hourly": true
     },
+    "critical": {
+      "doc": "Serious problems that stopped axe from working.",
+      "fields": {
+        "count": "count",
+        "problem": "name:problem",
+        "to_version": "count"
+      },
+      "hourly": true
+    },
+    "critical_single": {
+      "doc": "One error, or one call slower than 500 ms.",
+      "fields": {
+        "problem": "name:problem",
+        "to_version": "count"
+      },
+      "hourly": false
+    },
     "db_wait": {
       "doc": "Waits for a database connection.",
       "fields": {
@@ -595,6 +612,14 @@
       "not_started",
       "unknown"
     ],
+    "problem": [
+      "database",
+      "disk_full",
+      "server_unreachable",
+      "no_agent_run",
+      "start_failed",
+      "upgrade_failed"
+    ],
     "program": [
       "task_run",
       "bot_run",
@@ -613,6 +638,7 @@
       "/ui",
       "/metrics",
       "/form",
+      "/api/telemetry",
       "/api/tasks",
       "/api/tasks/:id",
       "/api/tasks/:id/action",

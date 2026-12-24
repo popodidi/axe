@@ -1,0 +1,2628 @@
+{
+  "messages": {
+    "Basic": {
+      "app": {
+        "number": 2,
+        "type": "App"
+      },
+      "arch": {
+        "number": 8,
+        "type": "Arch"
+      },
+      "batch_id": {
+        "number": 1,
+        "type": "bytes"
+      },
+      "day": {
+        "number": 9,
+        "type": "uint32"
+      },
+      "events": {
+        "number": 12,
+        "repeated": true,
+        "type": "BasicEvent"
+      },
+      "lost_batches": {
+        "number": 10,
+        "type": "uint32"
+      },
+      "lost_events": {
+        "number": 11,
+        "type": "uint32"
+      },
+      "major": {
+        "number": 3,
+        "type": "uint32"
+      },
+      "minor": {
+        "number": 4,
+        "type": "uint32"
+      },
+      "os": {
+        "number": 7,
+        "type": "Os"
+      },
+      "patch": {
+        "number": 5,
+        "type": "uint32"
+      },
+      "release": {
+        "number": 6,
+        "type": "Release"
+      }
+    },
+    "BasicEvent": {
+      "crash": {
+        "number": 2,
+        "type": "Crash"
+      },
+      "critical_error": {
+        "number": 3,
+        "type": "CriticalError"
+      },
+      "version_check": {
+        "number": 1,
+        "type": "VersionCheck"
+      }
+    },
+    "Batch": {
+      "basic": {
+        "number": 1,
+        "type": "Basic"
+      },
+      "usage": {
+        "number": 2,
+        "type": "Usage"
+      }
+    },
+    "CallSingle": {
+      "method": {
+        "number": 1,
+        "type": "Method"
+      },
+      "ms": {
+        "number": 4,
+        "type": "float"
+      },
+      "node_op": {
+        "number": 3,
+        "type": "NodeOperation"
+      },
+      "route": {
+        "number": 2,
+        "type": "Route"
+      }
+    },
+    "CallTotals": {
+      "count": {
+        "number": 5,
+        "type": "uint64"
+      },
+      "max_ms": {
+        "number": 7,
+        "type": "float"
+      },
+      "method": {
+        "number": 1,
+        "type": "Method"
+      },
+      "ms": {
+        "number": 6,
+        "type": "float"
+      },
+      "node_op": {
+        "number": 3,
+        "type": "NodeOperation"
+      },
+      "outcome": {
+        "number": 4,
+        "type": "Outcome"
+      },
+      "over_500ms": {
+        "number": 12,
+        "type": "uint32"
+      },
+      "route": {
+        "number": 2,
+        "type": "Route"
+      },
+      "under_100ms": {
+        "number": 10,
+        "type": "uint32"
+      },
+      "under_10ms": {
+        "number": 9,
+        "type": "uint32"
+      },
+      "under_1ms": {
+        "number": 8,
+        "type": "uint32"
+      },
+      "under_500ms": {
+        "number": 11,
+        "type": "uint32"
+      }
+    },
+    "ChildExitSingle": {
+      "exit": {
+        "number": 4,
+        "type": "uint32"
+      },
+      "ms": {
+        "number": 3,
+        "type": "float"
+      },
+      "outcome": {
+        "number": 2,
+        "type": "Outcome"
+      },
+      "program": {
+        "number": 1,
+        "type": "Program"
+      }
+    },
+    "ChildExitTotals": {
+      "count": {
+        "number": 3,
+        "type": "uint64"
+      },
+      "max_ms": {
+        "number": 5,
+        "type": "float"
+      },
+      "ms": {
+        "number": 4,
+        "type": "float"
+      },
+      "outcome": {
+        "number": 2,
+        "type": "Outcome"
+      },
+      "over_500ms": {
+        "number": 10,
+        "type": "uint32"
+      },
+      "program": {
+        "number": 1,
+        "type": "Program"
+      },
+      "under_100ms": {
+        "number": 8,
+        "type": "uint32"
+      },
+      "under_10ms": {
+        "number": 7,
+        "type": "uint32"
+      },
+      "under_1ms": {
+        "number": 6,
+        "type": "uint32"
+      },
+      "under_500ms": {
+        "number": 9,
+        "type": "uint32"
+      }
+    },
+    "ChildStartTotals": {
+      "count": {
+        "number": 2,
+        "type": "uint64"
+      },
+      "program": {
+        "number": 1,
+        "type": "Program"
+      }
+    },
+    "Crash": {
+      "code": {
+        "number": 3,
+        "type": "SourceFile"
+      },
+      "line": {
+        "number": 4,
+        "type": "uint32"
+      },
+      "part": {
+        "number": 1,
+        "type": "Part"
+      },
+      "reason": {
+        "number": 2,
+        "type": "CrashReason"
+      },
+      "uptime_seconds": {
+        "number": 5,
+        "type": "float"
+      }
+    },
+    "CrashSingle": {
+      "part": {
+        "number": 2,
+        "type": "Part"
+      },
+      "reason": {
+        "number": 1,
+        "type": "CrashReason"
+      }
+    },
+    "CrashTotals": {
+      "count": {
+        "number": 3,
+        "type": "uint64"
+      },
+      "part": {
+        "number": 2,
+        "type": "Part"
+      },
+      "reason": {
+        "number": 1,
+        "type": "CrashReason"
+      }
+    },
+    "CriticalError": {
+      "count": {
+        "number": 3,
+        "type": "uint32"
+      },
+      "problem": {
+        "number": 1,
+        "type": "Problem"
+      },
+      "to_version": {
+        "number": 2,
+        "type": "uint32"
+      }
+    },
+    "CriticalTotals": {
+      "count": {
+        "number": 3,
+        "type": "uint64"
+      },
+      "problem": {
+        "number": 1,
+        "type": "Problem"
+      },
+      "to_version": {
+        "number": 2,
+        "type": "uint32"
+      }
+    },
+    "DbWaitSingle": {
+      "connection": {
+        "number": 1,
+        "type": "Connection"
+      },
+      "ms": {
+        "number": 2,
+        "type": "float"
+      }
+    },
+    "DbWaitTotals": {
+      "connection": {
+        "number": 1,
+        "type": "Connection"
+      },
+      "count": {
+        "number": 2,
+        "type": "uint64"
+      },
+      "max_ms": {
+        "number": 4,
+        "type": "float"
+      },
+      "ms": {
+        "number": 3,
+        "type": "float"
+      },
+      "over_500ms": {
+        "number": 9,
+        "type": "uint32"
+      },
+      "under_100ms": {
+        "number": 7,
+        "type": "uint32"
+      },
+      "under_10ms": {
+        "number": 6,
+        "type": "uint32"
+      },
+      "under_1ms": {
+        "number": 5,
+        "type": "uint32"
+      },
+      "under_500ms": {
+        "number": 8,
+        "type": "uint32"
+      }
+    },
+    "ErrorSingle": {
+      "column": {
+        "number": 5,
+        "type": "uint32"
+      },
+      "error": {
+        "number": 2,
+        "type": "ErrorKind"
+      },
+      "line": {
+        "number": 4,
+        "type": "uint32"
+      },
+      "part": {
+        "number": 1,
+        "type": "Part"
+      },
+      "script": {
+        "number": 3,
+        "type": "Script"
+      }
+    },
+    "ErrorTotals": {
+      "column": {
+        "number": 5,
+        "type": "uint32"
+      },
+      "count": {
+        "number": 6,
+        "type": "uint64"
+      },
+      "error": {
+        "number": 2,
+        "type": "ErrorKind"
+      },
+      "line": {
+        "number": 4,
+        "type": "uint32"
+      },
+      "part": {
+        "number": 1,
+        "type": "Part"
+      },
+      "script": {
+        "number": 3,
+        "type": "Script"
+      }
+    },
+    "FreezeSingle": {
+      "freeze": {
+        "number": 2,
+        "type": "Freeze"
+      },
+      "ms": {
+        "number": 1,
+        "type": "float"
+      }
+    },
+    "FreezeTotals": {
+      "count": {
+        "number": 1,
+        "type": "uint64"
+      },
+      "freeze": {
+        "number": 9,
+        "type": "Freeze"
+      },
+      "max_ms": {
+        "number": 3,
+        "type": "float"
+      },
+      "ms": {
+        "number": 2,
+        "type": "float"
+      },
+      "over_500ms": {
+        "number": 8,
+        "type": "uint32"
+      },
+      "under_100ms": {
+        "number": 6,
+        "type": "uint32"
+      },
+      "under_10ms": {
+        "number": 5,
+        "type": "uint32"
+      },
+      "under_1ms": {
+        "number": 4,
+        "type": "uint32"
+      },
+      "under_500ms": {
+        "number": 7,
+        "type": "uint32"
+      }
+    },
+    "HttpSingle": {
+      "cpu_ms": {
+        "number": 5,
+        "type": "float"
+      },
+      "method": {
+        "number": 1,
+        "type": "Method"
+      },
+      "ms": {
+        "number": 4,
+        "type": "float"
+      },
+      "route": {
+        "number": 2,
+        "type": "Route"
+      },
+      "status": {
+        "number": 3,
+        "type": "uint32"
+      }
+    },
+    "HttpTotals": {
+      "count": {
+        "number": 4,
+        "type": "uint64"
+      },
+      "cpu_ms": {
+        "number": 7,
+        "type": "float"
+      },
+      "max_ms": {
+        "number": 6,
+        "type": "float"
+      },
+      "method": {
+        "number": 1,
+        "type": "Method"
+      },
+      "ms": {
+        "number": 5,
+        "type": "float"
+      },
+      "over_500ms": {
+        "number": 12,
+        "type": "uint32"
+      },
+      "route": {
+        "number": 2,
+        "type": "Route"
+      },
+      "status": {
+        "number": 3,
+        "type": "uint32"
+      },
+      "under_100ms": {
+        "number": 10,
+        "type": "uint32"
+      },
+      "under_10ms": {
+        "number": 9,
+        "type": "uint32"
+      },
+      "under_1ms": {
+        "number": 8,
+        "type": "uint32"
+      },
+      "under_500ms": {
+        "number": 11,
+        "type": "uint32"
+      }
+    },
+    "HubActionSingle": {
+      "action": {
+        "number": 1,
+        "type": "Action"
+      },
+      "ms": {
+        "number": 4,
+        "type": "float"
+      },
+      "outcome": {
+        "number": 2,
+        "type": "Outcome"
+      },
+      "status": {
+        "number": 3,
+        "type": "uint32"
+      }
+    },
+    "HubActionTotals": {
+      "action": {
+        "number": 1,
+        "type": "Action"
+      },
+      "count": {
+        "number": 3,
+        "type": "uint64"
+      },
+      "max_ms": {
+        "number": 5,
+        "type": "float"
+      },
+      "ms": {
+        "number": 4,
+        "type": "float"
+      },
+      "outcome": {
+        "number": 2,
+        "type": "Outcome"
+      },
+      "over_500ms": {
+        "number": 10,
+        "type": "uint32"
+      },
+      "under_100ms": {
+        "number": 8,
+        "type": "uint32"
+      },
+      "under_10ms": {
+        "number": 7,
+        "type": "uint32"
+      },
+      "under_1ms": {
+        "number": 6,
+        "type": "uint32"
+      },
+      "under_500ms": {
+        "number": 9,
+        "type": "uint32"
+      }
+    },
+    "IpcSingle": {
+      "channel": {
+        "number": 1,
+        "type": "Channel"
+      },
+      "ms": {
+        "number": 4,
+        "type": "float"
+      },
+      "outcome": {
+        "number": 2,
+        "type": "Outcome"
+      },
+      "status": {
+        "number": 3,
+        "type": "uint32"
+      }
+    },
+    "IpcTotals": {
+      "channel": {
+        "number": 1,
+        "type": "Channel"
+      },
+      "count": {
+        "number": 3,
+        "type": "uint64"
+      },
+      "max_ms": {
+        "number": 5,
+        "type": "float"
+      },
+      "ms": {
+        "number": 4,
+        "type": "float"
+      },
+      "outcome": {
+        "number": 2,
+        "type": "Outcome"
+      },
+      "over_500ms": {
+        "number": 10,
+        "type": "uint32"
+      },
+      "under_100ms": {
+        "number": 8,
+        "type": "uint32"
+      },
+      "under_10ms": {
+        "number": 7,
+        "type": "uint32"
+      },
+      "under_1ms": {
+        "number": 6,
+        "type": "uint32"
+      },
+      "under_500ms": {
+        "number": 9,
+        "type": "uint32"
+      }
+    },
+    "JobSingle": {
+      "cpu_ms": {
+        "number": 4,
+        "type": "float"
+      },
+      "job": {
+        "number": 1,
+        "type": "Job"
+      },
+      "ms": {
+        "number": 3,
+        "type": "float"
+      },
+      "outcome": {
+        "number": 2,
+        "type": "Outcome"
+      }
+    },
+    "JobTotals": {
+      "count": {
+        "number": 3,
+        "type": "uint64"
+      },
+      "cpu_ms": {
+        "number": 6,
+        "type": "float"
+      },
+      "job": {
+        "number": 1,
+        "type": "Job"
+      },
+      "max_ms": {
+        "number": 5,
+        "type": "float"
+      },
+      "ms": {
+        "number": 4,
+        "type": "float"
+      },
+      "outcome": {
+        "number": 2,
+        "type": "Outcome"
+      },
+      "over_500ms": {
+        "number": 11,
+        "type": "uint32"
+      },
+      "under_100ms": {
+        "number": 9,
+        "type": "uint32"
+      },
+      "under_10ms": {
+        "number": 8,
+        "type": "uint32"
+      },
+      "under_1ms": {
+        "number": 7,
+        "type": "uint32"
+      },
+      "under_500ms": {
+        "number": 10,
+        "type": "uint32"
+      }
+    },
+    "LogSingle": {
+      "code": {
+        "number": 2,
+        "type": "SourceFile"
+      },
+      "level": {
+        "number": 1,
+        "type": "Level"
+      },
+      "line": {
+        "number": 3,
+        "type": "uint32"
+      }
+    },
+    "LogTotals": {
+      "code": {
+        "number": 2,
+        "type": "SourceFile"
+      },
+      "count": {
+        "number": 4,
+        "type": "uint64"
+      },
+      "level": {
+        "number": 1,
+        "type": "Level"
+      },
+      "line": {
+        "number": 3,
+        "type": "uint32"
+      }
+    },
+    "MachineTotals": {
+      "cpu_percent": {
+        "number": 2,
+        "type": "float"
+      },
+      "cpu_percent_peak": {
+        "number": 3,
+        "type": "float"
+      },
+      "disk_percent": {
+        "number": 6,
+        "type": "float"
+      },
+      "disk_percent_peak": {
+        "number": 7,
+        "type": "float"
+      },
+      "load": {
+        "number": 8,
+        "type": "float"
+      },
+      "load_peak": {
+        "number": 9,
+        "type": "float"
+      },
+      "memory_percent": {
+        "number": 4,
+        "type": "float"
+      },
+      "memory_percent_peak": {
+        "number": 5,
+        "type": "float"
+      },
+      "received_bytes_per_second": {
+        "number": 10,
+        "type": "float"
+      },
+      "received_bytes_per_second_peak": {
+        "number": 11,
+        "type": "float"
+      },
+      "samples": {
+        "number": 1,
+        "type": "uint32"
+      },
+      "sent_bytes_per_second": {
+        "number": 12,
+        "type": "float"
+      },
+      "sent_bytes_per_second_peak": {
+        "number": 13,
+        "type": "float"
+      }
+    },
+    "OpSingle": {
+      "caller": {
+        "number": 2,
+        "type": "Caller"
+      },
+      "cpu_ms": {
+        "number": 6,
+        "type": "float"
+      },
+      "ms": {
+        "number": 5,
+        "type": "float"
+      },
+      "op": {
+        "number": 1,
+        "type": "Operation"
+      },
+      "outcome": {
+        "number": 3,
+        "type": "Outcome"
+      },
+      "status": {
+        "number": 4,
+        "type": "uint32"
+      }
+    },
+    "OpTotals": {
+      "caller": {
+        "number": 2,
+        "type": "Caller"
+      },
+      "count": {
+        "number": 4,
+        "type": "uint64"
+      },
+      "cpu_ms": {
+        "number": 7,
+        "type": "float"
+      },
+      "max_ms": {
+        "number": 6,
+        "type": "float"
+      },
+      "ms": {
+        "number": 5,
+        "type": "float"
+      },
+      "op": {
+        "number": 1,
+        "type": "Operation"
+      },
+      "outcome": {
+        "number": 3,
+        "type": "Outcome"
+      },
+      "over_500ms": {
+        "number": 12,
+        "type": "uint32"
+      },
+      "under_100ms": {
+        "number": 10,
+        "type": "uint32"
+      },
+      "under_10ms": {
+        "number": 9,
+        "type": "uint32"
+      },
+      "under_1ms": {
+        "number": 8,
+        "type": "uint32"
+      },
+      "under_500ms": {
+        "number": 11,
+        "type": "uint32"
+      }
+    },
+    "PaneTotals": {
+      "change": {
+        "number": 2,
+        "type": "PaneChange"
+      },
+      "count": {
+        "number": 3,
+        "type": "uint64"
+      },
+      "max_ms": {
+        "number": 5,
+        "type": "float"
+      },
+      "ms": {
+        "number": 4,
+        "type": "float"
+      },
+      "over_500ms": {
+        "number": 10,
+        "type": "uint32"
+      },
+      "pane": {
+        "number": 1,
+        "type": "Pane"
+      },
+      "under_100ms": {
+        "number": 8,
+        "type": "uint32"
+      },
+      "under_10ms": {
+        "number": 7,
+        "type": "uint32"
+      },
+      "under_1ms": {
+        "number": 6,
+        "type": "uint32"
+      },
+      "under_500ms": {
+        "number": 9,
+        "type": "uint32"
+      }
+    },
+    "PanicSingle": {
+      "code": {
+        "number": 1,
+        "type": "SourceFile"
+      },
+      "line": {
+        "number": 2,
+        "type": "uint32"
+      }
+    },
+    "PanicTotals": {
+      "code": {
+        "number": 1,
+        "type": "SourceFile"
+      },
+      "count": {
+        "number": 3,
+        "type": "uint64"
+      },
+      "line": {
+        "number": 2,
+        "type": "uint32"
+      }
+    },
+    "PressTotals": {
+      "app_active": {
+        "number": 5,
+        "type": "bool"
+      },
+      "control": {
+        "number": 3,
+        "type": "Control"
+      },
+      "count": {
+        "number": 4,
+        "type": "uint64"
+      },
+      "stage": {
+        "number": 1,
+        "type": "Stage"
+      },
+      "view": {
+        "number": 2,
+        "type": "View"
+      },
+      "window_focused": {
+        "number": 6,
+        "type": "bool"
+      }
+    },
+    "ProcessTotals": {
+      "after_crash": {
+        "number": 4,
+        "type": "bool"
+      },
+      "cpu_ms": {
+        "number": 6,
+        "type": "float"
+      },
+      "major": {
+        "number": 1,
+        "type": "uint32"
+      },
+      "memory_bytes_peak": {
+        "number": 7,
+        "type": "float"
+      },
+      "minor": {
+        "number": 2,
+        "type": "uint32"
+      },
+      "patch": {
+        "number": 3,
+        "type": "uint32"
+      },
+      "singles_left_out": {
+        "number": 8,
+        "type": "uint32"
+      },
+      "uptime_seconds": {
+        "number": 5,
+        "type": "uint32"
+      }
+    },
+    "RemoteControlTotals": {
+      "change": {
+        "number": 1,
+        "type": "LeaseChange"
+      },
+      "count": {
+        "number": 3,
+        "type": "uint64"
+      },
+      "reason": {
+        "number": 2,
+        "type": "LeaseEnd"
+      }
+    },
+    "Reply": {
+      "batch_id": {
+        "number": 1,
+        "type": "bytes"
+      },
+      "latest_major": {
+        "number": 2,
+        "type": "uint32"
+      },
+      "latest_minor": {
+        "number": 3,
+        "type": "uint32"
+      },
+      "latest_patch": {
+        "number": 4,
+        "type": "uint32"
+      }
+    },
+    "ShortcutTotals": {
+      "count": {
+        "number": 3,
+        "type": "uint64"
+      },
+      "shortcut": {
+        "number": 2,
+        "type": "Shortcut"
+      },
+      "view": {
+        "number": 1,
+        "type": "View"
+      }
+    },
+    "SlowInputSingle": {
+      "input": {
+        "number": 2,
+        "type": "Input"
+      },
+      "ms": {
+        "number": 1,
+        "type": "float"
+      }
+    },
+    "SlowInputTotals": {
+      "count": {
+        "number": 1,
+        "type": "uint64"
+      },
+      "input": {
+        "number": 9,
+        "type": "Input"
+      },
+      "max_ms": {
+        "number": 3,
+        "type": "float"
+      },
+      "ms": {
+        "number": 2,
+        "type": "float"
+      },
+      "over_500ms": {
+        "number": 8,
+        "type": "uint32"
+      },
+      "under_100ms": {
+        "number": 6,
+        "type": "uint32"
+      },
+      "under_10ms": {
+        "number": 5,
+        "type": "uint32"
+      },
+      "under_1ms": {
+        "number": 4,
+        "type": "uint32"
+      },
+      "under_500ms": {
+        "number": 7,
+        "type": "uint32"
+      }
+    },
+    "StreamTotals": {
+      "closed": {
+        "number": 3,
+        "type": "uint32"
+      },
+      "max_ms": {
+        "number": 6,
+        "type": "float"
+      },
+      "ms": {
+        "number": 5,
+        "type": "float"
+      },
+      "opened": {
+        "number": 2,
+        "type": "uint32"
+      },
+      "peak_open": {
+        "number": 4,
+        "type": "uint32"
+      },
+      "stream": {
+        "number": 1,
+        "type": "StreamKind"
+      }
+    },
+    "Usage": {
+      "app": {
+        "number": 3,
+        "type": "App"
+      },
+      "arch": {
+        "number": 9,
+        "type": "Arch"
+      },
+      "batch_id": {
+        "number": 1,
+        "type": "bytes"
+      },
+      "events": {
+        "number": 14,
+        "repeated": true,
+        "type": "UsageEvent"
+      },
+      "hour": {
+        "number": 10,
+        "type": "uint32"
+      },
+      "install_id": {
+        "number": 2,
+        "type": "bytes"
+      },
+      "lost_batches": {
+        "number": 11,
+        "type": "uint32"
+      },
+      "lost_events": {
+        "number": 12,
+        "type": "uint32"
+      },
+      "major": {
+        "number": 4,
+        "type": "uint32"
+      },
+      "minor": {
+        "number": 5,
+        "type": "uint32"
+      },
+      "os": {
+        "number": 8,
+        "type": "Os"
+      },
+      "patch": {
+        "number": 6,
+        "type": "uint32"
+      },
+      "release": {
+        "number": 7,
+        "type": "Release"
+      },
+      "sessions": {
+        "number": 13,
+        "repeated": true,
+        "type": "fixed64"
+      }
+    },
+    "UsageEvent": {
+      "call": {
+        "number": 19,
+        "type": "CallTotals"
+      },
+      "call_single": {
+        "number": 20,
+        "type": "CallSingle"
+      },
+      "child_exit": {
+        "number": 22,
+        "type": "ChildExitTotals"
+      },
+      "child_exit_single": {
+        "number": 23,
+        "type": "ChildExitSingle"
+      },
+      "child_start": {
+        "number": 21,
+        "type": "ChildStartTotals"
+      },
+      "crash": {
+        "number": 46,
+        "type": "CrashTotals"
+      },
+      "crash_single": {
+        "number": 47,
+        "type": "CrashSingle"
+      },
+      "critical": {
+        "number": 28,
+        "type": "CriticalTotals"
+      },
+      "db_wait": {
+        "number": 14,
+        "type": "DbWaitTotals"
+      },
+      "db_wait_single": {
+        "number": 15,
+        "type": "DbWaitSingle"
+      },
+      "error": {
+        "number": 44,
+        "type": "ErrorTotals"
+      },
+      "error_single": {
+        "number": 45,
+        "type": "ErrorSingle"
+      },
+      "freeze": {
+        "number": 40,
+        "type": "FreezeTotals"
+      },
+      "freeze_single": {
+        "number": 41,
+        "type": "FreezeSingle"
+      },
+      "http": {
+        "number": 12,
+        "type": "HttpTotals"
+      },
+      "http_single": {
+        "number": 13,
+        "type": "HttpSingle"
+      },
+      "hub_action": {
+        "number": 33,
+        "type": "HubActionTotals"
+      },
+      "hub_action_single": {
+        "number": 34,
+        "type": "HubActionSingle"
+      },
+      "ipc": {
+        "number": 31,
+        "type": "IpcTotals"
+      },
+      "ipc_single": {
+        "number": 32,
+        "type": "IpcSingle"
+      },
+      "job": {
+        "number": 17,
+        "type": "JobTotals"
+      },
+      "job_single": {
+        "number": 18,
+        "type": "JobSingle"
+      },
+      "log": {
+        "number": 24,
+        "type": "LogTotals"
+      },
+      "log_single": {
+        "number": 25,
+        "type": "LogSingle"
+      },
+      "machine": {
+        "number": 29,
+        "type": "MachineTotals"
+      },
+      "minutes": {
+        "number": 1,
+        "type": "uint32"
+      },
+      "op": {
+        "number": 10,
+        "type": "OpTotals"
+      },
+      "op_single": {
+        "number": 11,
+        "type": "OpSingle"
+      },
+      "pane": {
+        "number": 39,
+        "type": "PaneTotals"
+      },
+      "panic": {
+        "number": 26,
+        "type": "PanicTotals"
+      },
+      "panic_single": {
+        "number": 27,
+        "type": "PanicSingle"
+      },
+      "press": {
+        "number": 35,
+        "type": "PressTotals"
+      },
+      "process": {
+        "number": 30,
+        "type": "ProcessTotals"
+      },
+      "remote_control": {
+        "number": 38,
+        "type": "RemoteControlTotals"
+      },
+      "session": {
+        "number": 2,
+        "type": "uint32"
+      },
+      "shortcut": {
+        "number": 36,
+        "type": "ShortcutTotals"
+      },
+      "slow_input": {
+        "number": 42,
+        "type": "SlowInputTotals"
+      },
+      "slow_input_single": {
+        "number": 43,
+        "type": "SlowInputSingle"
+      },
+      "stream": {
+        "number": 16,
+        "type": "StreamTotals"
+      },
+      "window": {
+        "number": 37,
+        "type": "WindowTotals"
+      }
+    },
+    "VersionCheck": {
+      "crashes": {
+        "number": 6,
+        "type": "uint32"
+      },
+      "first_ever": {
+        "number": 1,
+        "type": "bool"
+      },
+      "first_this_month": {
+        "number": 3,
+        "type": "bool"
+      },
+      "first_this_week": {
+        "number": 2,
+        "type": "bool"
+      },
+      "install_age": {
+        "number": 4,
+        "type": "InstallAge"
+      },
+      "starts": {
+        "number": 5,
+        "type": "uint32"
+      },
+      "usage_on": {
+        "number": 7,
+        "type": "bool"
+      }
+    },
+    "WindowTotals": {
+      "change": {
+        "number": 1,
+        "type": "WindowChange"
+      },
+      "count": {
+        "number": 2,
+        "type": "uint64"
+      }
+    }
+  },
+  "names": {
+    "Action": {
+      "addRuntime": 18,
+      "cancelNodeStt": 24,
+      "createBot": 17,
+      "editMessage": 3,
+      "installNodeStt": 23,
+      "installRuntime": 19,
+      "loadMessagesUntil": 11,
+      "loadMoreChats": 14,
+      "loadMoreResources": 16,
+      "loadMoreThreads": 15,
+      "loadOlderMessages": 10,
+      "loadOlderRunLog": 12,
+      "loginRuntime": 20,
+      "markRead": 9,
+      "openThread": 5,
+      "other": 1,
+      "pairChat": 8,
+      "pressButton": 4,
+      "removeNodeStt": 25,
+      "resetRunLog": 13,
+      "sendMessage": 2,
+      "setNodeStt": 22,
+      "startThread": 6,
+      "submitForm": 21,
+      "updateChat": 7
+    },
+    "App": {
+      "desktop": 2,
+      "mono": 5,
+      "node": 3,
+      "other": 1,
+      "server": 4
+    },
+    "Arch": {
+      "arm64": 2,
+      "other": 1,
+      "x86_64": 3
+    },
+    "Caller": {
+      "bot": 3,
+      "node": 5,
+      "ops": 6,
+      "other": 1,
+      "owner": 2,
+      "run": 4
+    },
+    "Channel": {
+      "add-runtime": 43,
+      "app-key": 108,
+      "browser-action": 20,
+      "browser-destroy": 23,
+      "browser-event": 25,
+      "browser-mount": 18,
+      "browser-navigate": 19,
+      "browser-set-bounds": 21,
+      "browser-set-occluded": 24,
+      "browser-set-zoom": 22,
+      "cancel-local-stt": 64,
+      "cancel-node-stt": 69,
+      "cancel-transcribe": 60,
+      "chat-shortcut": 105,
+      "check-updates": 96,
+      "close-active-pane": 103,
+      "connect-pairing": 84,
+      "copy-path-line": 93,
+      "copy-shell-env": 92,
+      "copy-text": 73,
+      "create-bot": 40,
+      "create-profile": 76,
+      "delete-profile": 78,
+      "detect-local-server": 86,
+      "dismiss-pairing": 83,
+      "download-update": 97,
+      "edit-message": 51,
+      "enable-notifications": 120,
+      "event": 6,
+      "focus-host": 107,
+      "get-cli": 89,
+      "get-draft": 56,
+      "get-form": 47,
+      "get-local-stt": 61,
+      "get-node-stt": 66,
+      "get-notification-rules": 121,
+      "get-pairing": 81,
+      "get-placement": 48,
+      "get-profiles": 74,
+      "get-runtimes": 42,
+      "get-state": 2,
+      "get-ui-state": 16,
+      "get-updates": 94,
+      "get-window-state": 4,
+      "get-workspace": 14,
+      "hub-action": 11,
+      "hub-patch": 13,
+      "hub-resync": 12,
+      "hub-set-paused": 9,
+      "hub-subscribe": 7,
+      "hub-touch": 10,
+      "hub-unsubscribe": 8,
+      "install-cli": 90,
+      "install-local-stt": 63,
+      "install-node-stt": 68,
+      "install-runtime": 44,
+      "install-update": 98,
+      "list-bots": 39,
+      "list-chats": 36,
+      "list-messages": 49,
+      "list-nodes": 41,
+      "local-stt": 62,
+      "login-runtime": 45,
+      "mark-read": 54,
+      "new-tab": 104,
+      "notification-offer": 119,
+      "open-external": 72,
+      "open-notification-settings": 125,
+      "open-portal": 71,
+      "open-settings": 102,
+      "open-target": 100,
+      "open-thread": 52,
+      "other": 1,
+      "page-chats": 37,
+      "pair-chat": 38,
+      "pairing": 82,
+      "press-button": 53,
+      "profiles": 75,
+      "rc-call": 109,
+      "rc-drive": 113,
+      "rc-get-drive": 112,
+      "rc-human-input": 118,
+      "rc-reply": 110,
+      "rc-respond-consent": 114,
+      "rc-resume": 116,
+      "rc-state": 111,
+      "rc-take-over": 115,
+      "rc-undo": 117,
+      "remove-local-stt": 65,
+      "remove-node-stt": 70,
+      "remove-notification-rule": 123,
+      "repair-cli": 91,
+      "resolve-refs": 58,
+      "restart-daemons": 80,
+      "retry": 35,
+      "reveal-dir": 88,
+      "select-tab": 106,
+      "send-message": 50,
+      "set-app-settings": 87,
+      "set-draft": 57,
+      "set-node-stt": 67,
+      "set-notification-rule": 122,
+      "set-notification-sink": 124,
+      "set-ui-state": 17,
+      "set-viewing": 99,
+      "set-workspace": 15,
+      "state": 3,
+      "submit-form": 46,
+      "switch-profile": 79,
+      "take-open-target": 101,
+      "telemetry": 126,
+      "test-connection": 85,
+      "transcribe": 59,
+      "update-profile": 77,
+      "updates": 95,
+      "upload-blob": 55,
+      "widget-destroy": 32,
+      "widget-event": 34,
+      "widget-inspect": 28,
+      "widget-load-manifest": 26,
+      "widget-mount": 27,
+      "widget-set-bounds": 31,
+      "widget-set-occluded": 33,
+      "widget-update-config": 29,
+      "widget-update-env": 30,
+      "window-state": 5
+    },
+    "Connection": {
+      "other": 1,
+      "read": 3,
+      "write": 2
+    },
+    "Control": {
+      "activation": 2,
+      "all-threads": 3,
+      "archived-thread-back": 4,
+      "archived-thread-footer": 5,
+      "attachment-download": 6,
+      "attachment-file": 7,
+      "attachment-image": 8,
+      "attachment-remove": 9,
+      "attachment-retry": 10,
+      "attachment-thumb": 11,
+      "attachment-thumb-fallback": 12,
+      "attention-card": 13,
+      "attention-cards": 14,
+      "attention-escalated": 15,
+      "attention-preset": 16,
+      "attention-strip": 17,
+      "attention-task": 18,
+      "blob-download": 19,
+      "blob-preset": 20,
+      "bot-monogram": 21,
+      "bot-name": 22,
+      "bot-open-chat": 23,
+      "bot-picker": 24,
+      "bot-placement": 25,
+      "bot-placement-now": 26,
+      "bot-status": 27,
+      "browser-address": 28,
+      "browser-address-display": 29,
+      "browser-auth": 30,
+      "browser-auth-btn": 31,
+      "browser-back": 32,
+      "browser-blocked": 33,
+      "browser-error": 34,
+      "browser-expired": 35,
+      "browser-fallback": 36,
+      "browser-forward": 37,
+      "browser-open-external": 38,
+      "browser-pane": 39,
+      "browser-reload": 40,
+      "browser-tunnel-meta": 41,
+      "browser-url-host": 42,
+      "browser-url-path": 43,
+      "browser-viewport": 44,
+      "canvas-empty": 45,
+      "canvas-empty-hint": 46,
+      "canvas-empty-hint-toggle-chat": 47,
+      "canvas-empty-hint-toggle-layout": 48,
+      "canvas-empty-hints": 49,
+      "canvas-narrow-switcher": 50,
+      "canvas-pane": 51,
+      "canvas-rail-pos": 52,
+      "canvas-split": 53,
+      "canvas-switcher-pill": 54,
+      "canvas-tab": 55,
+      "canvas-tab-close": 56,
+      "canvas-tab-drop-line": 57,
+      "canvas-tab-list": 58,
+      "canvas-tab-new": 59,
+      "canvas-tab-panel": 60,
+      "canvas-tab-rail": 61,
+      "canvas-tab-rail-collapse": 62,
+      "canvas-tab-rail-menu": 63,
+      "canvas-tab-rail-position": 64,
+      "canvas-tab-rename": 65,
+      "canvas-workspace": 66,
+      "canvas-workspace-shell": 67,
+      "chat-expand": 68,
+      "chat-list-toggle": 69,
+      "chat-rail": 70,
+      "chat-rail-resizer": 71,
+      "chat-rail-scrim": 72,
+      "chat-rail-scroll": 73,
+      "chat-rail-slot": 74,
+      "chat-rail-stage": 75,
+      "chat-surface": 76,
+      "chat-switcher-filter": 77,
+      "chat-switcher-item": 78,
+      "chat-threads": 79,
+      "chat-threads-collapse": 80,
+      "chat-title-trigger": 81,
+      "chat-to-end": 82,
+      "checking": 83,
+      "chrome-chat-hide": 84,
+      "chrome-chat-layout": 85,
+      "chrome-chat-show": 86,
+      "chrome-search": 87,
+      "chrome-theme": 88,
+      "cli": 89,
+      "cli-banner": 90,
+      "cli-owner": 91,
+      "cmdk": 92,
+      "cmdk-active-filter": 93,
+      "cmdk-empty": 94,
+      "cmdk-filter-bar": 95,
+      "cmdk-filter-more": 96,
+      "cmdk-footer": 97,
+      "cmdk-input": 98,
+      "cmdk-item": 99,
+      "cmdk-more-menu": 100,
+      "cmdk-panel": 101,
+      "cmdk-resource-error": 102,
+      "cmdk-widget-error": 103,
+      "code-copy": 104,
+      "companion": 105,
+      "companion-resizer": 106,
+      "composer": 107,
+      "composer-attach": 108,
+      "connection-retry": 109,
+      "core-update": 110,
+      "cost-breakdown": 111,
+      "cost-preset": 112,
+      "cost-series": 113,
+      "cost-total": 114,
+      "daemons-restart": 115,
+      "desktop-version": 116,
+      "device-code": 117,
+      "doc-preset": 118,
+      "dot-canvas": 119,
+      "fleet-node": 120,
+      "fleet-nodes": 121,
+      "fleet-preset": 122,
+      "fleet-runtime": 123,
+      "fleet-runtimes-on": 124,
+      "fleet-strip": 125,
+      "format-problem": 126,
+      "generated-error": 127,
+      "generated-header-reload": 128,
+      "generated-reload": 129,
+      "generated-removed": 130,
+      "generated-update": 131,
+      "generated-viewport": 132,
+      "generated-widget": 133,
+      "generated-widget-fallback": 134,
+      "goals-detail": 135,
+      "goals-list": 136,
+      "goals-preset": 137,
+      "goals-row": 138,
+      "goals-strip": 139,
+      "hud": 140,
+      "hud-card": 141,
+      "installing": 142,
+      "link": 143,
+      "local-chat-switcher": 144,
+      "local-node": 145,
+      "local-switcher-global-search": 146,
+      "message-bubble": 147,
+      "message-button": 148,
+      "message-copy": 149,
+      "message-edit": 150,
+      "message-expand-toggle": 151,
+      "message-more": 152,
+      "message-open-thread": 153,
+      "message-react": 154,
+      "message-react-close": 155,
+      "message-reaction": 156,
+      "message-reply": 157,
+      "message-reply-in-thread": 158,
+      "message-show-in-chat": 159,
+      "message-text-clip": 160,
+      "message-text-content": 161,
+      "message-text-fade": 162,
+      "name-problem": 163,
+      "node-error": 164,
+      "notice-open-runtimes": 165,
+      "notify-enable": 166,
+      "notify-later": 167,
+      "notify-offer": 168,
+      "onboarding": 169,
+      "onboarding-status": 170,
+      "other": 1,
+      "pairing": 171,
+      "pairing-cancel": 172,
+      "pairing-connect": 173,
+      "pane-close": 174,
+      "pane-header": 175,
+      "pane-more": 176,
+      "pane-reading-mode": 177,
+      "pane-split-down": 178,
+      "pane-split-right": 179,
+      "pane-zoom": 180,
+      "preview-close": 181,
+      "preview-download": 182,
+      "preview-modal": 183,
+      "preview-modal-backdrop": 184,
+      "preview-open-pane": 185,
+      "preview-open-tab": 186,
+      "preview-widget-status": 187,
+      "profile-menu": 188,
+      "profile-setup": 189,
+      "profile-setup-submit": 190,
+      "profile-switch": 191,
+      "pulse": 192,
+      "pulse-graph": 193,
+      "pulse-heat": 194,
+      "pulse-kpis": 195,
+      "pulse-node": 196,
+      "pulse-preset": 197,
+      "pulse-runtimes": 198,
+      "pulse-tasks": 199,
+      "rc-allowed": 200,
+      "rc-allowed-empty": 201,
+      "rc-allowed-list": 202,
+      "rc-attribution": 203,
+      "rc-consent-always": 204,
+      "rc-consent-deny": 205,
+      "rc-consent-detail": 206,
+      "rc-consent-dialog": 207,
+      "rc-consent-once": 208,
+      "rc-consent-reason": 209,
+      "rc-consent-run": 210,
+      "rc-drive-frame": 211,
+      "rc-drive-pill": 212,
+      "rc-muted": 213,
+      "rc-muted-list": 214,
+      "rc-resume": 215,
+      "rc-revoke": 216,
+      "rc-screenshot-allowed": 217,
+      "rc-screenshot-allowed-list": 218,
+      "rc-screenshot-revoke": 219,
+      "rc-stop": 220,
+      "rc-take-over": 221,
+      "rc-undo-all": 222,
+      "rc-undo-one": 223,
+      "rc-unmute": 224,
+      "reply-cancel": 225,
+      "reply-chip": 226,
+      "reply-quote": 227,
+      "routines-list": 228,
+      "routines-row": 229,
+      "run-trace-back": 230,
+      "runs-list": 231,
+      "runs-preset": 232,
+      "runs-row": 233,
+      "runs-strip": 234,
+      "runtime-badge": 235,
+      "runtime-banner": 236,
+      "scoped-thread-popover": 237,
+      "scoped-threads-empty": 238,
+      "scoped-threads-include-archived": 239,
+      "scoped-threads-load-more": 240,
+      "sealed-form-card": 241,
+      "sealed-form-open": 242,
+      "sealed-form-send": 243,
+      "sealed-note": 244,
+      "services-list": 245,
+      "services-log": 246,
+      "services-preset": 247,
+      "services-row": 248,
+      "services-strip": 249,
+      "settings": 250,
+      "settings-profile": 251,
+      "settings-save": 252,
+      "settings-scope": 253,
+      "settings-section": 254,
+      "settings-switch-profile": 255,
+      "settings-test-connection": 256,
+      "sidebar-archived-chat": 257,
+      "sidebar-chat": 258,
+      "sidebar-close": 259,
+      "sidebar-root-page": 260,
+      "sidebar-selection-pill": 261,
+      "sidebar-thread": 262,
+      "sidebar-threads-back": 263,
+      "sidebar-threads-empty": 264,
+      "sidebar-threads-include-archived": 265,
+      "sidebar-threads-list": 266,
+      "sidebar-threads-load-more": 267,
+      "sidebar-threads-page": 268,
+      "sidebar-threads-search": 269,
+      "stt-picker": 270,
+      "task-node": 271,
+      "task-preset": 272,
+      "task-run-row": 273,
+      "task-run-trace": 274,
+      "task-runs-list": 275,
+      "task-summary": 276,
+      "tasks-list": 277,
+      "tasks-preset": 278,
+      "tasks-row": 279,
+      "tasks-strip": 280,
+      "thread-archive": 281,
+      "thread-archive-btn": 282,
+      "thread-archived-badge": 283,
+      "thread-back": 284,
+      "thread-close": 285,
+      "thread-error": 286,
+      "thread-focus-btn": 287,
+      "thread-focus-cap": 288,
+      "thread-header-error": 289,
+      "thread-rename": 290,
+      "thread-rename-input": 291,
+      "thread-replies": 292,
+      "thread-resizer": 293,
+      "thread-switcher-filter": 294,
+      "thread-switcher-item": 295,
+      "thread-title-edit": 296,
+      "thread-title-input": 297,
+      "title-bar": 298,
+      "unknown": 299,
+      "update-act": 300,
+      "update-banner": 301,
+      "update-channel": 302,
+      "update-check": 303,
+      "update-detail": 304,
+      "update-elsewhere": 305,
+      "update-install": 306,
+      "update-last-error": 307,
+      "update-range": 308,
+      "update-status": 309,
+      "update-version": 310,
+      "voice-cancel": 311,
+      "voice-done": 312,
+      "voice-meter": 313,
+      "voice-options": 314,
+      "voice-start": 315,
+      "voice-strip": 316,
+      "waiting-for-node": 317,
+      "workspace": 318
+    },
+    "CrashReason": {
+      "abnormal-exit": 3,
+      "clean-exit": 2,
+      "crashed": 5,
+      "integrity-failure": 8,
+      "killed": 4,
+      "launch-failed": 7,
+      "memory-eviction": 9,
+      "oom": 6,
+      "other": 1,
+      "panic": 10
+    },
+    "ErrorKind": {
+      "error": 2,
+      "other": 1,
+      "react": 4,
+      "rejection": 3
+    },
+    "Freeze": {
+      "busy": 2,
+      "other": 1,
+      "unresponsive": 3
+    },
+    "Input": {
+      "key": 3,
+      "other": 1,
+      "pointer": 2
+    },
+    "InstallAge": {
+      "other": 1,
+      "over_3_months": 5,
+      "under_1_week": 2,
+      "under_3_months": 4,
+      "under_4_weeks": 3
+    },
+    "Job": {
+      "doc_maintain": 5,
+      "forms": 4,
+      "housekeeping": 3,
+      "node_housekeeping": 13,
+      "node_watch": 6,
+      "other": 1,
+      "scheduler": 2,
+      "search_backfill": 7,
+      "telegram_board": 9,
+      "telegram_notify": 12,
+      "telegram_poll": 8,
+      "telegram_retro": 11,
+      "telegram_typing": 10
+    },
+    "LeaseChange": {
+      "end": 3,
+      "other": 1,
+      "start": 2
+    },
+    "LeaseEnd": {
+      "denied": 7,
+      "disabled": 5,
+      "disconnected": 8,
+      "ended": 2,
+      "idle": 4,
+      "other": 1,
+      "revoked": 6,
+      "run_ended": 9,
+      "taken_over": 3
+    },
+    "Level": {
+      "error": 3,
+      "other": 1,
+      "warn": 2
+    },
+    "Method": {
+      "DELETE": 6,
+      "GET": 2,
+      "HEAD": 7,
+      "OPTIONS": 8,
+      "PATCH": 5,
+      "POST": 3,
+      "PUT": 4,
+      "other": 1
+    },
+    "NodeOperation": {
+      "activity": 19,
+      "block": 16,
+      "bot_activity": 5,
+      "bot_claim": 2,
+      "bot_finish": 6,
+      "bot_started": 3,
+      "bot_transcript": 4,
+      "claim": 10,
+      "drain_abort": 20,
+      "events": 7,
+      "finish": 21,
+      "note": 13,
+      "other": 1,
+      "pre_check_done": 15,
+      "prepare": 17,
+      "release": 14,
+      "routine_profile": 12,
+      "run_token": 22,
+      "runtime_layers": 11,
+      "session": 9,
+      "started": 18,
+      "task": 8
+    },
+    "Operation": {
+      "admission.hold": 110,
+      "admission.lapsed": 112,
+      "admission.release": 111,
+      "admission.show": 109,
+      "ask.accept": 120,
+      "ask.list": 113,
+      "ask.rate": 117,
+      "ask.rec": 118,
+      "ask.recs": 119,
+      "ask.retro": 115,
+      "ask.show": 116,
+      "ask.stats": 114,
+      "blob.link": 96,
+      "blob.list": 94,
+      "blob.resolve": 95,
+      "bot.access": 134,
+      "bot.access_allow": 135,
+      "bot.access_deny": 136,
+      "bot.activity": 145,
+      "bot.add": 138,
+      "bot.archive": 147,
+      "bot.board": 171,
+      "bot.board_add": 173,
+      "bot.board_done": 175,
+      "bot.board_drop": 177,
+      "bot.board_items": 172,
+      "bot.board_park": 178,
+      "bot.board_reopen": 176,
+      "bot.board_set": 174,
+      "bot.board_view_set": 180,
+      "bot.board_views": 179,
+      "bot.channel_connect": 184,
+      "bot.channel_events": 183,
+      "bot.channel_list": 182,
+      "bot.channel_pair": 186,
+      "bot.channel_rm": 187,
+      "bot.channel_set": 185,
+      "bot.channels": 181,
+      "bot.contexts": 143,
+      "bot.inbox": 153,
+      "bot.list": 137,
+      "bot.log": 144,
+      "bot.notes_append": 141,
+      "bot.notes_archive": 142,
+      "bot.pause": 149,
+      "bot.rename": 146,
+      "bot.reset": 152,
+      "bot.resume": 150,
+      "bot.run_log": 160,
+      "bot.run_meta": 161,
+      "bot.run_show": 159,
+      "bot.runs": 158,
+      "bot.schedule_add": 163,
+      "bot.schedule_pause": 165,
+      "bot.schedule_resume": 166,
+      "bot.schedule_rm": 167,
+      "bot.schedule_set": 164,
+      "bot.schedules": 162,
+      "bot.set": 140,
+      "bot.show": 139,
+      "bot.stop": 151,
+      "bot.subscribe": 169,
+      "bot.subscriptions": 168,
+      "bot.tg_delete": 196,
+      "bot.tg_edit": 191,
+      "bot.tg_history": 188,
+      "bot.tg_pin": 193,
+      "bot.tg_react": 195,
+      "bot.tg_retro": 192,
+      "bot.tg_send": 189,
+      "bot.tg_send_sealed": 190,
+      "bot.tg_typing": 197,
+      "bot.tg_unpin": 194,
+      "bot.unarchive": 148,
+      "bot.unsubscribe": 170,
+      "bot.wake": 155,
+      "bot.wake_rm": 157,
+      "bot.wake_set": 156,
+      "bot.wakes": 154,
+      "chat.edit": 68,
+      "chat.empty": 55,
+      "chat.list": 57,
+      "chat.log": 62,
+      "chat.member_add": 71,
+      "chat.member_rm": 72,
+      "chat.members": 70,
+      "chat.message": 63,
+      "chat.new": 58,
+      "chat.pair": 59,
+      "chat.press": 67,
+      "chat.prune": 56,
+      "chat.read": 69,
+      "chat.send": 64,
+      "chat.set": 61,
+      "chat.show": 60,
+      "chat.thread": 65,
+      "chat.thread_start": 66,
+      "doc.attach": 84,
+      "doc.attachments": 82,
+      "doc.comment_add": 89,
+      "doc.comment_reopen": 92,
+      "doc.comment_reply": 90,
+      "doc.comment_resolve": 91,
+      "doc.comment_rm": 93,
+      "doc.comment_show": 88,
+      "doc.comments": 87,
+      "doc.detach": 85,
+      "doc.diff": 81,
+      "doc.list": 78,
+      "doc.log": 80,
+      "doc.rm": 86,
+      "doc.set": 83,
+      "doc.show": 79,
+      "form.ask": 123,
+      "form.list": 121,
+      "form.show": 122,
+      "form.submit": 124,
+      "goal.activate": 36,
+      "goal.add": 34,
+      "goal.done": 39,
+      "goal.join": 41,
+      "goal.leave": 42,
+      "goal.list": 31,
+      "goal.log": 33,
+      "goal.pause": 37,
+      "goal.record": 44,
+      "goal.rename": 43,
+      "goal.resume": 38,
+      "goal.rm": 40,
+      "goal.set": 35,
+      "goal.show": 32,
+      "iam.audit_wakes": 128,
+      "iam.grant": 126,
+      "iam.list": 125,
+      "iam.revoke": 127,
+      "label.rename": 236,
+      "meta.config": 251,
+      "meta.ops": 253,
+      "meta.refs": 249,
+      "meta.routing": 254,
+      "meta.search": 250,
+      "meta.version": 252,
+      "meta.view": 248,
+      "node.add": 200,
+      "node.code": 201,
+      "node.current": 210,
+      "node.drain": 203,
+      "node.identity": 211,
+      "node.list": 198,
+      "node.logs": 202,
+      "node.metrics": 212,
+      "node.migrate": 206,
+      "node.reconcile": 208,
+      "node.rm": 209,
+      "node.rotate-key": 207,
+      "node.set": 205,
+      "node.show": 199,
+      "node.tunnels": 213,
+      "node.undrain": 204,
+      "notification.list": 225,
+      "notification.read": 227,
+      "notification.read_one": 228,
+      "notification.show": 226,
+      "notification.sink_set": 230,
+      "notification.sinks": 229,
+      "other": 1,
+      "owner.identities": 234,
+      "owner.identity_rm": 235,
+      "rc.do": 76,
+      "rc.end": 77,
+      "rc.list": 73,
+      "rc.set": 75,
+      "rc.show": 74,
+      "repo.list": 7,
+      "repo.rm": 10,
+      "repo.set": 9,
+      "repo.show": 8,
+      "routine.add": 49,
+      "routine.list": 45,
+      "routine.log": 48,
+      "routine.pause": 51,
+      "routine.resume": 52,
+      "routine.rm": 54,
+      "routine.set": 50,
+      "routine.show": 46,
+      "routine.tasks": 47,
+      "routine.trigger": 53,
+      "rule.add": 3,
+      "rule.explain": 6,
+      "rule.list": 2,
+      "rule.log": 5,
+      "rule.rm": 4,
+      "run.list": 237,
+      "run.log": 238,
+      "run.meta": 239,
+      "runtimes.add": 215,
+      "runtimes.check": 217,
+      "runtimes.install": 219,
+      "runtimes.list": 214,
+      "runtimes.login": 216,
+      "runtimes.retry": 218,
+      "runtimes.rm": 221,
+      "runtimes.upgrade": 220,
+      "service.list": 97,
+      "service.log": 103,
+      "service.rm": 102,
+      "service.set": 99,
+      "service.show": 98,
+      "service.start": 100,
+      "service.stop": 101,
+      "session.list": 240,
+      "session.show": 241,
+      "setup.dismiss": 232,
+      "setup.show": 231,
+      "setup.undismiss": 233,
+      "stats.attention": 244,
+      "stats.cost": 243,
+      "stats.flow": 245,
+      "stats.history": 242,
+      "store.stats": 255,
+      "stt.cancel": 13,
+      "stt.install": 12,
+      "stt.rm": 14,
+      "stt.use": 11,
+      "subscription.add": 223,
+      "subscription.list": 222,
+      "subscription.rm": 224,
+      "task.abort": 30,
+      "task.add": 19,
+      "task.approve": 29,
+      "task.artifact": 23,
+      "task.classify": 24,
+      "task.deps": 28,
+      "task.done": 21,
+      "task.escalate": 27,
+      "task.list": 15,
+      "task.log": 17,
+      "task.note": 22,
+      "task.protect": 25,
+      "task.routine": 18,
+      "task.set": 20,
+      "task.show": 16,
+      "task.wait": 26,
+      "token.create": 130,
+      "token.list": 129,
+      "token.pair": 131,
+      "token.revoke": 132,
+      "tunnel.add": 106,
+      "tunnel.extend": 107,
+      "tunnel.list": 104,
+      "tunnel.rm": 108,
+      "tunnel.show": 105,
+      "usage.catalog": 246,
+      "usage.ingest": 247,
+      "web.login-link": 133
+    },
+    "Os": {
+      "linux": 3,
+      "macos": 2,
+      "other": 1
+    },
+    "Outcome": {
+      "failed": 4,
+      "killed": 6,
+      "not_started": 7,
+      "ok": 2,
+      "other": 1,
+      "refused": 3,
+      "unknown": 8,
+      "unreachable": 5
+    },
+    "Pane": {
+      "attention": 10,
+      "blob": 3,
+      "browser": 6,
+      "chat": 5,
+      "cost": 8,
+      "custom": 15,
+      "doc": 2,
+      "fleet": 12,
+      "goals": 13,
+      "other": 1,
+      "pulse": 14,
+      "runs": 9,
+      "services": 11,
+      "task": 4,
+      "tasks": 7
+    },
+    "PaneChange": {
+      "closed": 3,
+      "hidden": 5,
+      "opened": 2,
+      "other": 1,
+      "shown": 4
+    },
+    "Part": {
+      "gpu": 4,
+      "main": 2,
+      "other": 1,
+      "utility": 5,
+      "window": 3
+    },
+    "Problem": {
+      "database": 2,
+      "disk_full": 3,
+      "no_agent_run": 5,
+      "other": 1,
+      "server_unreachable": 4,
+      "start_failed": 6,
+      "upgrade_failed": 7
+    },
+    "Program": {
+      "axe": 10,
+      "bot_run": 3,
+      "git": 7,
+      "harness": 8,
+      "other": 1,
+      "pre_check": 4,
+      "scheduled_service": 6,
+      "service": 5,
+      "speech": 9,
+      "task_run": 2,
+      "tool": 11
+    },
+    "Release": {
+      "edge": 3,
+      "other": 1,
+      "release": 2
+    },
+    "Route": {
+      "/api/admission": 46,
+      "/api/asks": 64,
+      "/api/backup": 49,
+      "/api/blobs": 54,
+      "/api/blobs/:sha": 56,
+      "/api/blobs/:sha/link": 57,
+      "/api/blobs/resolve": 55,
+      "/api/bot-runs": 24,
+      "/api/bot-runs/:id": 25,
+      "/api/bot-runs/:id/log": 26,
+      "/api/bot-runs/:id/meta": 27,
+      "/api/bot-wakes/:id": 20,
+      "/api/bots": 13,
+      "/api/bots/:name": 14,
+      "/api/bots/:name/action": 15,
+      "/api/bots/:name/board": 17,
+      "/api/bots/:name/channels": 18,
+      "/api/bots/:name/tg": 19,
+      "/api/bots/:name/voice": 16,
+      "/api/channels": 65,
+      "/api/chat/ws": 48,
+      "/api/chats": 68,
+      "/api/chats/:id": 67,
+      "/api/chats/:id/messages": 66,
+      "/api/config": 44,
+      "/api/dispatcher": 40,
+      "/api/dispatcher/action": 43,
+      "/api/dispatcher/operation": 42,
+      "/api/dispatcher/tunnel": 41,
+      "/api/docs": 58,
+      "/api/docs/:path": 62,
+      "/api/docs/action": 60,
+      "/api/docs/comments": 61,
+      "/api/forms": 69,
+      "/api/goals": 21,
+      "/api/goals/:name": 22,
+      "/api/goals/:name/action": 23,
+      "/api/iam": 70,
+      "/api/labels": 71,
+      "/api/login-links": 53,
+      "/api/meta": 72,
+      "/api/node": 28,
+      "/api/node/identity": 31,
+      "/api/node/metrics": 29,
+      "/api/node/tunnels": 30,
+      "/api/nodes": 73,
+      "/api/nodes/:name": 74,
+      "/api/notification-sinks": 75,
+      "/api/notifications": 76,
+      "/api/owner": 77,
+      "/api/rc": 78,
+      "/api/refs": 79,
+      "/api/repos": 80,
+      "/api/routines": 10,
+      "/api/routines/:id": 11,
+      "/api/routines/:id/action": 12,
+      "/api/routing": 81,
+      "/api/rules": 82,
+      "/api/runs": 36,
+      "/api/runs/:id/log": 37,
+      "/api/runs/:id/meta": 38,
+      "/api/runtime-config": 83,
+      "/api/runtimes": 84,
+      "/api/search": 85,
+      "/api/services": 86,
+      "/api/session": 50,
+      "/api/sessions": 87,
+      "/api/sessions/:id": 39,
+      "/api/setup": 88,
+      "/api/stats/attention": 34,
+      "/api/stats/cost": 35,
+      "/api/stats/flow": 33,
+      "/api/stats/history": 32,
+      "/api/store/stats": 59,
+      "/api/stream": 47,
+      "/api/subscriptions": 89,
+      "/api/tasks": 7,
+      "/api/tasks/:id": 8,
+      "/api/tasks/:id/action": 9,
+      "/api/telemetry": 94,
+      "/api/tokens": 90,
+      "/api/tunnels": 91,
+      "/api/usage": 92,
+      "/api/version": 45,
+      "/api/views": 93,
+      "/b": 63,
+      "/form": 6,
+      "/healthz": 3,
+      "/login": 51,
+      "/metrics": 5,
+      "/tunnel": 2,
+      "/tunnel/auth": 52,
+      "/ui": 4,
+      "other": 1
+    },
+    "Script": {
+      "main": 2,
+      "other": 1,
+      "preload": 5,
+      "window": 3,
+      "window_part": 4
+    },
+    "Shortcut": {
+      "close_pane": 6,
+      "cycle_pane": 15,
+      "focus_address": 18,
+      "focus_pane": 16,
+      "new_tab": 7,
+      "other": 1,
+      "resize_pane": 17,
+      "search": 2,
+      "select_tab": 8,
+      "split_down": 13,
+      "split_right": 12,
+      "take_over": 3,
+      "toggle_chat_layout": 5,
+      "toggle_chat_visibility": 4,
+      "toggle_zoom": 14,
+      "zoom_in": 9,
+      "zoom_out": 10,
+      "zoom_reset": 11
+    },
+    "SourceFile": {
+      "axe-core/activity.rs": 2,
+      "axe-core/admission.rs": 3,
+      "axe-core/admission/macos.rs": 4,
+      "axe-core/antigravity.rs": 5,
+      "axe-core/ask.rs": 6,
+      "axe-core/attention.rs": 7,
+      "axe-core/blob.rs": 8,
+      "axe-core/blob_refs.rs": 9,
+      "axe-core/board.rs": 10,
+      "axe-core/bot.rs": 11,
+      "axe-core/bot_archive.rs": 12,
+      "axe-core/bot_context.rs": 13,
+      "axe-core/channel.rs": 14,
+      "axe-core/channels.rs": 15,
+      "axe-core/client.rs": 16,
+      "axe-core/config.rs": 17,
+      "axe-core/core.rs": 18,
+      "axe-core/db.rs": 19,
+      "axe-core/doc.rs": 20,
+      "axe-core/doc_comment.rs": 21,
+      "axe-core/failure.rs": 22,
+      "axe-core/flow.rs": 23,
+      "axe-core/form.rs": 24,
+      "axe-core/goal.rs": 25,
+      "axe-core/goal_board.rs": 26,
+      "axe-core/harness.rs": 27,
+      "axe-core/harness_cli.rs": 28,
+      "axe-core/hosts.rs": 29,
+      "axe-core/housekeeping.rs": 30,
+      "axe-core/iam.rs": 31,
+      "axe-core/label.rs": 32,
+      "axe-core/lease.rs": 33,
+      "axe-core/lib.rs": 34,
+      "axe-core/log.rs": 35,
+      "axe-core/log_format.rs": 36,
+      "axe-core/messaging.rs": 37,
+      "axe-core/metrics.rs": 38,
+      "axe-core/node_bind.rs": 39,
+      "axe-core/node_identity.rs": 40,
+      "axe-core/node_metrics.rs": 41,
+      "axe-core/node_watch.rs": 42,
+      "axe-core/notification.rs": 43,
+      "axe-core/owner_views.rs": 44,
+      "axe-core/placement.rs": 45,
+      "axe-core/provider.rs": 46,
+      "axe-core/proxy.rs": 47,
+      "axe-core/refs.rs": 48,
+      "axe-core/remote.rs": 49,
+      "axe-core/repo.rs": 50,
+      "axe-core/retention.rs": 51,
+      "axe-core/routine.rs": 52,
+      "axe-core/routing.rs": 53,
+      "axe-core/rule.rs": 54,
+      "axe-core/rule_migrate.rs": 55,
+      "axe-core/run_meta.rs": 56,
+      "axe-core/run_roots.rs": 57,
+      "axe-core/runtime.rs": 58,
+      "axe-core/runtime_config.rs": 59,
+      "axe-core/runtime_views.rs": 60,
+      "axe-core/schedule.rs": 61,
+      "axe-core/sealed.rs": 62,
+      "axe-core/search.rs": 63,
+      "axe-core/service.rs": 64,
+      "axe-core/setup.rs": 65,
+      "axe-core/subscription.rs": 66,
+      "axe-core/task_policy.rs": 67,
+      "axe-core/task_refs.rs": 68,
+      "axe-core/telemetry.rs": 69,
+      "axe-core/telemetry/child.rs": 70,
+      "axe-core/telemetry/events.rs": 71,
+      "axe-core/telemetry/names.rs": 72,
+      "axe-core/telemetry/recorder.rs": 73,
+      "axe-core/telemetry/send.rs": 164,
+      "axe-core/telemetry/send/allowed.rs": 165,
+      "axe-core/telemetry/send/batches.rs": 166,
+      "axe-core/telemetry/send/carrier.rs": 167,
+      "axe-core/telemetry/send/outbox.rs": 168,
+      "axe-core/telemetry/send/tests.rs": 169,
+      "axe-core/telemetry/store.rs": 74,
+      "axe-core/test_timer.rs": 75,
+      "axe-core/topic.rs": 76,
+      "axe-core/trace.rs": 77,
+      "axe-core/transcribe.rs": 78,
+      "axe-core/tunnel.rs": 79,
+      "axe-core/tunnel_wire.rs": 80,
+      "axe-core/url.rs": 81,
+      "axe-core/usage.rs": 82,
+      "axe-core/version.rs": 83,
+      "axe-core/voice.rs": 84,
+      "axe-node/agent_proc.rs": 119,
+      "axe-node/context.rs": 120,
+      "axe-node/dispatch.rs": 121,
+      "axe-node/dispatch/bots.rs": 122,
+      "axe-node/dispatch/pre_check.rs": 123,
+      "axe-node/dispatch/pushed.rs": 124,
+      "axe-node/dispatch/services.rs": 125,
+      "axe-node/doc_cache.rs": 126,
+      "axe-node/lib.rs": 127,
+      "axe-node/node_link.rs": 128,
+      "axe-node/push.rs": 129,
+      "axe-node/run_log.rs": 130,
+      "axe-node/run_move.rs": 131,
+      "axe-node/run_workspace.rs": 132,
+      "axe-node/self_upgrade.rs": 133,
+      "axe-node/stt.rs": 134,
+      "axe-node/task_inbox.rs": 135,
+      "axe-node/tunnel.rs": 136,
+      "axe-node/workspace.rs": 137,
+      "axe-node/worktree.rs": 138,
+      "axe-server/form_page.rs": 139,
+      "axe-server/lib.rs": 140,
+      "axe-server/login.rs": 141,
+      "axe-server/server.rs": 142,
+      "axe-server/server/access.rs": 143,
+      "axe-server/server/channel_api.rs": 144,
+      "axe-server/server/chat_api.rs": 145,
+      "axe-server/server/chat_hub.rs": 146,
+      "axe-server/server/ingress.rs": 147,
+      "axe-server/server/node_gate.rs": 148,
+      "axe-server/server/node_link.rs": 149,
+      "axe-server/server/nodes_api.rs": 150,
+      "axe-server/server/rc_hub.rs": 151,
+      "axe-server/server/refusals.rs": 152,
+      "axe-server/server/scheduler.rs": 153,
+      "axe-server/server/tunnel_proxy.rs": 154,
+      "axe-server/web.rs": 155,
+      "axe-service/admission_ops.rs": 85,
+      "axe-service/ask_ops.rs": 86,
+      "axe-service/blob_ops.rs": 87,
+      "axe-service/bot_ops.rs": 88,
+      "axe-service/caller.rs": 89,
+      "axe-service/catalog.rs": 90,
+      "axe-service/chat_ops.rs": 91,
+      "axe-service/doc_ops.rs": 92,
+      "axe-service/error.rs": 93,
+      "axe-service/form_ops.rs": 94,
+      "axe-service/goal_ops.rs": 95,
+      "axe-service/host.rs": 96,
+      "axe-service/iam_ops.rs": 97,
+      "axe-service/label_ops.rs": 98,
+      "axe-service/lib.rs": 99,
+      "axe-service/meta_ops.rs": 100,
+      "axe-service/node_ops.rs": 101,
+      "axe-service/notify_ops.rs": 102,
+      "axe-service/op.rs": 103,
+      "axe-service/owner_ops.rs": 104,
+      "axe-service/rc_ops.rs": 105,
+      "axe-service/repo_ops.rs": 106,
+      "axe-service/routine_ops.rs": 107,
+      "axe-service/rule_ops.rs": 108,
+      "axe-service/run_ops.rs": 109,
+      "axe-service/runtime_ops.rs": 110,
+      "axe-service/service_ops.rs": 111,
+      "axe-service/setup_ops.rs": 112,
+      "axe-service/stt_ops.rs": 113,
+      "axe-service/task_ops.rs": 114,
+      "axe-service/tunnel_ops.rs": 115,
+      "axe-telegram/lib.rs": 116,
+      "axe-telegram/telegram.rs": 117,
+      "axe-telegram/tg_board.rs": 118,
+      "axe/call.rs": 156,
+      "axe/cli.rs": 157,
+      "axe/lib.rs": 158,
+      "axe/main.rs": 159,
+      "axe/mcp.rs": 160,
+      "axe/skill.rs": 161,
+      "axe/upgrade.rs": 162,
+      "axe/widget.rs": 163,
+      "other": 1
+    },
+    "Stage": {
+      "click": 6,
+      "other": 1,
+      "pointer_cancel": 5,
+      "pointer_down": 3,
+      "pointer_up": 4,
+      "received": 2
+    },
+    "StreamKind": {
+      "changes": 2,
+      "chat": 4,
+      "node_link": 5,
+      "other": 1,
+      "remote_control": 3,
+      "server_link": 6,
+      "tunnel": 7
+    },
+    "View": {
+      "app": 2,
+      "browser": 3,
+      "other": 1,
+      "unknown": 5,
+      "widget": 4
+    },
+    "WindowChange": {
+      "app_active": 2,
+      "app_inactive": 3,
+      "blur": 5,
+      "closed": 10,
+      "focus": 4,
+      "hide": 7,
+      "minimize": 8,
+      "other": 1,
+      "restore": 9,
+      "show": 6
+    }
+  }
+}

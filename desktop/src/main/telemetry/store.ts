@@ -62,6 +62,32 @@ export class TelemetryStore {
     throw new Error(`${SLOTS} Axe windows record already`);
   }
 
+  /** Whether it is the first app here: the one that sends. */
+  get first() {
+    return this.slot === "desktop-1";
+  }
+
+  /** This slot's lines of `from..until` (Unix seconds) whose event is wanted, oldest first. */
+  async lines(from: number, until: number, wants: (event: string) => boolean): Promise<Record<string, unknown>[]> {
+    const [first, last] = [dayName(from), dayName(until)];
+    const files = (await entries(this.dir)).filter((e) => e.day && e.name.startsWith(`${this.slot}-`) && e.day >= first && e.day <= last);
+    const out = new Map<string, Record<string, unknown>>();
+    for (const name of [...files.sort((a, b) => (a.day! < b.day! ? -1 : a.day! > b.day! ? 1 : a.part - b.part)).map((e) => e.name), `${this.slot}.open`]) {
+      for (const l of (await readFile(join(this.dir, name), "utf8").catch(() => "")).split("\n")) {
+        // Cheaper than parsing what is not wanted.
+        const at = Number(/"at":(\d+)/.exec(l)?.[1]);
+        if (!(at >= from && at < until) || !wants(/"event":"(\w+)"/.exec(l)?.[1] ?? "")) continue;
+        try {
+          // A crash between two writes can leave a line in both kinds of file.
+          out.set(l, JSON.parse(l) as Record<string, unknown>);
+        } catch {
+          // Cut short.
+        }
+      }
+    }
+    return [...out].sort(([a, x], [b, y]) => Number(x.at) - Number(y.at) || (a < b ? -1 : 1)).map(([, v]) => v);
+  }
+
   /** Whether the slot is still this process's. */
   private async mine() {
     return (await readFile(this.path(".lock"), "utf8").catch(() => "")) === this.owner;

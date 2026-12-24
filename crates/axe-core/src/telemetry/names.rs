@@ -177,6 +177,18 @@ names! {
 }
 
 names! {
+    /// What stopped axe from working.
+    Problem {
+        Database = "database",
+        DiskFull = "disk_full",
+        ServerUnreachable = "server_unreachable",
+        NoAgentRun = "no_agent_run",
+        StartFailed = "start_failed",
+        UpgradeFailed = "upgrade_failed",
+    }
+}
+
+names! {
     LogLevel { Warn = "warn", Error = "error", }
 }
 
@@ -447,6 +459,7 @@ pub static ROUTES: List = List::new(&[
     "/ui",
     "/metrics",
     "/form",
+    "/api/telemetry",
     "/api/tasks",
     "/api/tasks/:id",
     "/api/tasks/:id/action",

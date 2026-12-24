@@ -371,6 +371,13 @@ export class ClientBridge {
     }
   }
 
+  /** Hands a batch of telemetry to the server, which passes it on. Null without a server; throws without an answer. */
+  async relayTelemetry(batch: Uint8Array): Promise<{ status: number; retryAfter: string | null; body: Uint8Array } | null> {
+    if (!this.serverUrl) return null;
+    const res = await this.raw("POST", "/api/telemetry", batch as BodyInit, "application/vnd.axe.telemetry");
+    return { status: res.status, retryAfter: res.headers.get("retry-after"), body: new Uint8Array(await res.arrayBuffer()) };
+  }
+
   /** One JSON request as a result envelope; 401 and 426 also move the state. */
   async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Result<T>> {
     const epoch = this.epoch;

@@ -1,0 +1,75 @@
+{
+  "app": "desktop",
+  "arch": "arm64",
+  "batch_id": "41d31fd76498a80e63951326d8c005bc",
+  "events": [
+    {
+      "at": 1700042400,
+      "channel": "send-message",
+      "count": 40,
+      "event": "ipc",
+      "max_ms": 4.0,
+      "ms": 12.5,
+      "outcome": "ok",
+      "session": "9241610b070aa242"
+    },
+    {
+      "app_active": true,
+      "at": 1700042400,
+      "control": "other",
+      "count": 12,
+      "event": "press",
+      "session": "9241610b070aa242",
+      "stage": "click",
+      "view": "app",
+      "window_focused": true
+    },
+    {
+      "at": 1700042400,
+      "change": "hidden",
+      "count": 2,
+      "event": "pane",
+      "max_ms": 59392.0,
+      "ms": 90112.0,
+      "over_500ms": 2,
+      "pane": "custom",
+      "session": "9241610b070aa242"
+    },
+    {
+      "at": 1700042520,
+      "channel": "send-message",
+      "event": "ipc_single",
+      "ms": 800.0,
+      "outcome": "failed",
+      "session": "9241610b070aa242",
+      "status": 502
+    },
+    {
+      "action": "sendMessage",
+      "at": 1700042520,
+      "event": "hub_action_single",
+      "ms": 800.0,
+      "outcome": "failed",
+      "session": "9241610b070aa242",
+      "status": 502
+    },
+    {
+      "after_crash": true,
+      "at": 1700042400,
+      "cpu_ms": 5120.0,
+      "event": "process",
+      "memory_bytes_peak": 209715200.0,
+      "minor": 18,
+      "session": "9241610b070aa242",
+      "uptime_seconds": 3600
+    }
+  ],
+  "hour": 472234,
+  "install_id": "11111111111111111111111111111111",
+  "level": "usage",
+  "lost_batches": 1,
+  "lost_events": 9,
+  "os": "macos",
+  "release": "release",
+  "version": "0.18.0"
+}

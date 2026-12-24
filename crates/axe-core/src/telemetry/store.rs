@@ -89,6 +89,11 @@ impl Store {
         anyhow::bail!("{SLOTS} {process} processes record already")
     }
 
+    /// Whether it is the first process of its kind here: the one that sends.
+    pub fn first(&self) -> bool {
+        self.slot.ends_with("-1")
+    }
+
     fn open_path(&self) -> PathBuf {
         self.dir.join(format!("{}.open", self.slot))
     }
@@ -226,6 +231,7 @@ pub fn prune_old(dir: &Path, now: u64) {
             let _ = std::fs::remove_file(&e.path);
         }
     }
+    super::send::prune(dir, now);
     for (ending, keep) in [(".open", KEEP), (".recent", RECENT)] {
         for path in listed(dir, ending) {
             let old = std::fs::metadata(&path)
@@ -238,6 +244,49 @@ pub fn prune_old(dir: &Path, now: u64) {
             }
         }
     }
+}
+
+/// The lines of the slot `server-1` from `from` to before `until` (Unix
+/// seconds) of the events `wants` names, oldest first. Only the files of
+/// those days are read.
+pub fn read_slot(
+    dir: &Path,
+    slot: &str,
+    from: u64,
+    until: u64,
+    wants: impl Fn(&str) -> bool,
+) -> Vec<serde_json::Map<String, Value>> {
+    let of_slot = |p: &Path| {
+        let name = p.file_name().and_then(|n| n.to_str());
+        name.and_then(|n| n.strip_prefix(slot))
+            .is_some_and(|rest| rest.starts_with(['-', '.']))
+    };
+    let mut files = files(dir);
+    files.retain(|e| of_slot(&e.path) && (from / DAY..=until / DAY).contains(&e.day));
+    files.sort_by_key(|e| (e.day, e.part));
+    let open = listed(dir, ".open").into_iter().filter(|p| of_slot(p));
+    let mut out = Vec::new();
+    for path in files.into_iter().map(|e| e.path).chain(open) {
+        let Ok(text) = read(&path) else { continue };
+        for l in text.lines() {
+            // Cheaper than parsing what is not wanted.
+            let event = l.split_once(r#""event":""#).and_then(|(_, r)| r.split_once('"'));
+            if !event.is_some_and(|(e, _)| wants(e)) {
+                continue;
+            }
+            let Ok(Value::Object(l)) = serde_json::from_str(l) else {
+                continue;
+            };
+            let at = l.get("at").and_then(Value::as_u64);
+            if at.is_some_and(|at| (from..until).contains(&at)) {
+                out.push(l);
+            }
+        }
+    }
+    // A crash between two writes can leave a line in both kinds of file.
+    out.sort_by_cached_key(|l| (l["at"].as_u64(), Value::Object(l.clone()).to_string()));
+    out.dedup();
+    out
 }
 
 /// Every line kept in `dir`, oldest first, with the process that wrote it.

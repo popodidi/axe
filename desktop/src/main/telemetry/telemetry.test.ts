@@ -206,7 +206,7 @@ describe("the off switches", () => {
   it("follows [telemetry] dir and AXE_CONFIG", async () => {
     const h = home(null);
     writeFileSync(join(h, "c.toml"), '[telemetry]\ndir = "~/logs"\n');
-    expect(await logPlace({ AXE_CONFIG: join(h, "c.toml") }, h)).toEqual({ dir: join(h, "logs"), enabled: true });
+    expect(await logPlace({ AXE_CONFIG: join(h, "c.toml") }, h)).toEqual({ dir: join(h, "logs"), enabled: true, send: "usage", endpoint: "" });
   });
 
   const run = async (h: string, env: NodeJS.ProcessEnv, shell?: string) => {

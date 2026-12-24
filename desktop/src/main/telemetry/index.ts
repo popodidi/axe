@@ -1,8 +1,9 @@
 /**
- * Axe Desktop's local activity log: what the app did, in files on this Mac
- * only, read with `axe telemetry inspect`; there is no code here, or anywhere
- * in axe, that sends it. shared/telemetry.ts lists every event; recorder.ts
- * counts them and store.ts writes them.
+ * Axe Desktop's local activity log: what the app did, in files on this Mac,
+ * read with `axe telemetry inspect`. shared/telemetry.ts lists every event;
+ * recorder.ts counts them and store.ts writes them. What of it may be sent,
+ * and only when the user was asked, is the list in `telemetry/` at the top of
+ * the repository; send/ does it, and no build has a destination.
  *
  * It is recorded at the few places everything passes through, so a new
  * channel, action or button needs no code of its own: the IPC boundary
@@ -10,14 +11,17 @@
  * saved canvas layout (`layout`), and the app's own window, input and crash
  * events (`watchApp`).
  */
+import { readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import type { App, BrowserWindow, WebContents } from "electron";
 import type { RcLeaseView } from "../../shared/rc";
 import type { ShortcutName, TelemetryNote } from "../../shared/telemetry-note";
 import { codePlace } from "../../shared/telemetry-note";
-import { doNotTrack, logPlace } from "./config";
+import { destination, doNotTrack, logPlace, type SendPlace } from "./config";
 import { Panes } from "./panes";
 import { Presses, type PressView } from "./presses";
 import { Recorder, type ProcessInfo } from "./recorder";
+import type { Relay } from "./send";
 import { TelemetryStore, prune } from "./store";
 
 export type TelemetryDeps = {
@@ -26,7 +30,15 @@ export type TelemetryDeps = {
   home: string;
   /** `DO_NOT_TRACK` of the login shell: an app started from the Finder has only the system's environment. */
   shellDoNotTrack?: () => Promise<string | undefined>;
+  /** Hands Usage to the connected axe server. */
+  relay?: Relay;
 };
+
+/** What an earlier run was allowed to send is not any more. */
+async function dropWaiting(dir: string) {
+  const at = join(dir, "send", "desktop");
+  for (const f of await readdir(at).catch(() => [])) if (f.endsWith(".batch")) await rm(join(at, f), { force: true });
+}
 
 /** What an IPC reply says about how it went; nothing else of it is looked at. */
 function outcomeOf(reply: unknown): { outcome: string; status: number; error: boolean } {
@@ -43,19 +55,43 @@ export class Telemetry {
   private readonly panes: Panes;
   private readonly leases = new Set<number>();
 
-  constructor(d: TelemetryDeps) {
+  constructor(private readonly d: TelemetryDeps) {
     this.recorder = new Recorder(d.info, async () => {
       const now = Math.floor(Date.now() / 1000);
       const place = await logPlace(d.env, d.home);
       if (!place.enabled || doNotTrack(d.env.DO_NOT_TRACK) || doNotTrack(await d.shellDoNotTrack?.())) {
         // What an earlier run recorded still goes after its seven days.
         await prune(place.dir, now);
+        await dropWaiting(place.dir);
         return null;
       }
-      return TelemetryStore.open(place.dir, now);
+      const opened = await TelemetryStore.open(place.dir, now);
+      if (opened.store.first) void this.send(place, opened.store).catch(() => {});
+      return opened;
     });
     this.presses = new Presses(this.recorder);
     this.panes = new Panes(this.recorder);
+  }
+
+  private async send(place: SendPlace, store: TelemetryStore) {
+    const to = destination(place);
+    if (!to) return dropWaiting(place.dir);
+    const { version, edge } = this.d.info;
+    const from = {
+      app: "desktop",
+      version,
+      release: edge ? "edge" : "release",
+      os: process.platform === "darwin" ? "macos" : process.platform,
+      arch: process.arch === "x64" ? "x86_64" : process.arch,
+    };
+    const { start } = await import("./send");
+    start({ place, destination: to, store, from, settle: () => this.recorder.write(), relay: this.d.relay });
+  }
+
+  /** An update could not be downloaded. */
+  upgradeFailed(version: string) {
+    const [major, minor, patch] = version.split(/[.\-+]/).map(Number);
+    this.recorder.see("critical", { problem: "upgrade_failed", to_version: major * 1_000_000 + minor * 1000 + patch }, {}, { error: true });
   }
 
   /** One call from the window: the channel, how it went and how long it took. */

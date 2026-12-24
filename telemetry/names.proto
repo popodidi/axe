@@ -1,0 +1,1386 @@
+// Every name Axe's telemetry can hold. An event has no field for text: where
+// it says which operation or button, it holds one entry of a list here, and
+// whatever is not on the list is sent as `other`.
+//
+// `(name)` is the name as `axe telemetry inspect` prints it, where it is not
+// simply the last part in small letters. Numbers are never changed or reused.
+// How to add to a list: "For maintainers" in README.md.
+syntax = "proto3";
+
+package axe.telemetry.v1;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.EnumValueOptions {
+  string name = 50000;
+}
+
+// What the server was asked to do: `task.add`, `doc.show`.
+enum Operation {
+  OPERATION_NOT_SET = 0;
+  OPERATION_OTHER = 1;
+  OPERATION_RULE_LIST = 2 [(name) = "rule.list"];
+  OPERATION_RULE_ADD = 3 [(name) = "rule.add"];
+  OPERATION_RULE_RM = 4 [(name) = "rule.rm"];
+  OPERATION_RULE_LOG = 5 [(name) = "rule.log"];
+  OPERATION_RULE_EXPLAIN = 6 [(name) = "rule.explain"];
+  OPERATION_REPO_LIST = 7 [(name) = "repo.list"];
+  OPERATION_REPO_SHOW = 8 [(name) = "repo.show"];
+  OPERATION_REPO_SET = 9 [(name) = "repo.set"];
+  OPERATION_REPO_RM = 10 [(name) = "repo.rm"];
+  OPERATION_STT_USE = 11 [(name) = "stt.use"];
+  OPERATION_STT_INSTALL = 12 [(name) = "stt.install"];
+  OPERATION_STT_CANCEL = 13 [(name) = "stt.cancel"];
+  OPERATION_STT_RM = 14 [(name) = "stt.rm"];
+  OPERATION_TASK_LIST = 15 [(name) = "task.list"];
+  OPERATION_TASK_SHOW = 16 [(name) = "task.show"];
+  OPERATION_TASK_LOG = 17 [(name) = "task.log"];
+  OPERATION_TASK_ROUTINE = 18 [(name) = "task.routine"];
+  OPERATION_TASK_ADD = 19 [(name) = "task.add"];
+  OPERATION_TASK_SET = 20 [(name) = "task.set"];
+  OPERATION_TASK_DONE = 21 [(name) = "task.done"];
+  OPERATION_TASK_NOTE = 22 [(name) = "task.note"];
+  OPERATION_TASK_ARTIFACT = 23 [(name) = "task.artifact"];
+  OPERATION_TASK_CLASSIFY = 24 [(name) = "task.classify"];
+  OPERATION_TASK_PROTECT = 25 [(name) = "task.protect"];
+  OPERATION_TASK_WAIT = 26 [(name) = "task.wait"];
+  OPERATION_TASK_ESCALATE = 27 [(name) = "task.escalate"];
+  OPERATION_TASK_DEPS = 28 [(name) = "task.deps"];
+  OPERATION_TASK_APPROVE = 29 [(name) = "task.approve"];
+  OPERATION_TASK_ABORT = 30 [(name) = "task.abort"];
+  OPERATION_GOAL_LIST = 31 [(name) = "goal.list"];
+  OPERATION_GOAL_SHOW = 32 [(name) = "goal.show"];
+  OPERATION_GOAL_LOG = 33 [(name) = "goal.log"];
+  OPERATION_GOAL_ADD = 34 [(name) = "goal.add"];
+  OPERATION_GOAL_SET = 35 [(name) = "goal.set"];
+  OPERATION_GOAL_ACTIVATE = 36 [(name) = "goal.activate"];
+  OPERATION_GOAL_PAUSE = 37 [(name) = "goal.pause"];
+  OPERATION_GOAL_RESUME = 38 [(name) = "goal.resume"];
+  OPERATION_GOAL_DONE = 39 [(name) = "goal.done"];
+  OPERATION_GOAL_RM = 40 [(name) = "goal.rm"];
+  OPERATION_GOAL_JOIN = 41 [(name) = "goal.join"];
+  OPERATION_GOAL_LEAVE = 42 [(name) = "goal.leave"];
+  OPERATION_GOAL_RENAME = 43 [(name) = "goal.rename"];
+  OPERATION_GOAL_RECORD = 44 [(name) = "goal.record"];
+  OPERATION_ROUTINE_LIST = 45 [(name) = "routine.list"];
+  OPERATION_ROUTINE_SHOW = 46 [(name) = "routine.show"];
+  OPERATION_ROUTINE_TASKS = 47 [(name) = "routine.tasks"];
+  OPERATION_ROUTINE_LOG = 48 [(name) = "routine.log"];
+  OPERATION_ROUTINE_ADD = 49 [(name) = "routine.add"];
+  OPERATION_ROUTINE_SET = 50 [(name) = "routine.set"];
+  OPERATION_ROUTINE_PAUSE = 51 [(name) = "routine.pause"];
+  OPERATION_ROUTINE_RESUME = 52 [(name) = "routine.resume"];
+  OPERATION_ROUTINE_TRIGGER = 53 [(name) = "routine.trigger"];
+  OPERATION_ROUTINE_RM = 54 [(name) = "routine.rm"];
+  OPERATION_CHAT_EMPTY = 55 [(name) = "chat.empty"];
+  OPERATION_CHAT_PRUNE = 56 [(name) = "chat.prune"];
+  OPERATION_CHAT_LIST = 57 [(name) = "chat.list"];
+  OPERATION_CHAT_NEW = 58 [(name) = "chat.new"];
+  OPERATION_CHAT_PAIR = 59 [(name) = "chat.pair"];
+  OPERATION_CHAT_SHOW = 60 [(name) = "chat.show"];
+  OPERATION_CHAT_SET = 61 [(name) = "chat.set"];
+  OPERATION_CHAT_LOG = 62 [(name) = "chat.log"];
+  OPERATION_CHAT_MESSAGE = 63 [(name) = "chat.message"];
+  OPERATION_CHAT_SEND = 64 [(name) = "chat.send"];
+  OPERATION_CHAT_THREAD = 65 [(name) = "chat.thread"];
+  OPERATION_CHAT_THREAD_START = 66 [(name) = "chat.thread_start"];
+  OPERATION_CHAT_PRESS = 67 [(name) = "chat.press"];
+  OPERATION_CHAT_EDIT = 68 [(name) = "chat.edit"];
+  OPERATION_CHAT_READ = 69 [(name) = "chat.read"];
+  OPERATION_CHAT_MEMBERS = 70 [(name) = "chat.members"];
+  OPERATION_CHAT_MEMBER_ADD = 71 [(name) = "chat.member_add"];
+  OPERATION_CHAT_MEMBER_RM = 72 [(name) = "chat.member_rm"];
+  OPERATION_RC_LIST = 73 [(name) = "rc.list"];
+  OPERATION_RC_SHOW = 74 [(name) = "rc.show"];
+  OPERATION_RC_SET = 75 [(name) = "rc.set"];
+  OPERATION_RC_DO = 76 [(name) = "rc.do"];
+  OPERATION_RC_END = 77 [(name) = "rc.end"];
+  OPERATION_DOC_LIST = 78 [(name) = "doc.list"];
+  OPERATION_DOC_SHOW = 79 [(name) = "doc.show"];
+  OPERATION_DOC_LOG = 80 [(name) = "doc.log"];
+  OPERATION_DOC_DIFF = 81 [(name) = "doc.diff"];
+  OPERATION_DOC_ATTACHMENTS = 82 [(name) = "doc.attachments"];
+  OPERATION_DOC_SET = 83 [(name) = "doc.set"];
+  OPERATION_DOC_ATTACH = 84 [(name) = "doc.attach"];
+  OPERATION_DOC_DETACH = 85 [(name) = "doc.detach"];
+  OPERATION_DOC_RM = 86 [(name) = "doc.rm"];
+  OPERATION_DOC_COMMENTS = 87 [(name) = "doc.comments"];
+  OPERATION_DOC_COMMENT_SHOW = 88 [(name) = "doc.comment_show"];
+  OPERATION_DOC_COMMENT_ADD = 89 [(name) = "doc.comment_add"];
+  OPERATION_DOC_COMMENT_REPLY = 90 [(name) = "doc.comment_reply"];
+  OPERATION_DOC_COMMENT_RESOLVE = 91 [(name) = "doc.comment_resolve"];
+  OPERATION_DOC_COMMENT_REOPEN = 92 [(name) = "doc.comment_reopen"];
+  OPERATION_DOC_COMMENT_RM = 93 [(name) = "doc.comment_rm"];
+  OPERATION_BLOB_LIST = 94 [(name) = "blob.list"];
+  OPERATION_BLOB_RESOLVE = 95 [(name) = "blob.resolve"];
+  OPERATION_BLOB_LINK = 96 [(name) = "blob.link"];
+  OPERATION_SERVICE_LIST = 97 [(name) = "service.list"];
+  OPERATION_SERVICE_SHOW = 98 [(name) = "service.show"];
+  OPERATION_SERVICE_SET = 99 [(name) = "service.set"];
+  OPERATION_SERVICE_START = 100 [(name) = "service.start"];
+  OPERATION_SERVICE_STOP = 101 [(name) = "service.stop"];
+  OPERATION_SERVICE_RM = 102 [(name) = "service.rm"];
+  OPERATION_SERVICE_LOG = 103 [(name) = "service.log"];
+  OPERATION_TUNNEL_LIST = 104 [(name) = "tunnel.list"];
+  OPERATION_TUNNEL_SHOW = 105 [(name) = "tunnel.show"];
+  OPERATION_TUNNEL_ADD = 106 [(name) = "tunnel.add"];
+  OPERATION_TUNNEL_EXTEND = 107 [(name) = "tunnel.extend"];
+  OPERATION_TUNNEL_RM = 108 [(name) = "tunnel.rm"];
+  OPERATION_ADMISSION_SHOW = 109 [(name) = "admission.show"];
+  OPERATION_ADMISSION_HOLD = 110 [(name) = "admission.hold"];
+  OPERATION_ADMISSION_RELEASE = 111 [(name) = "admission.release"];
+  OPERATION_ADMISSION_LAPSED = 112 [(name) = "admission.lapsed"];
+  OPERATION_ASK_LIST = 113 [(name) = "ask.list"];
+  OPERATION_ASK_STATS = 114 [(name) = "ask.stats"];
+  OPERATION_ASK_RETRO = 115 [(name) = "ask.retro"];
+  OPERATION_ASK_SHOW = 116 [(name) = "ask.show"];
+  OPERATION_ASK_RATE = 117 [(name) = "ask.rate"];
+  OPERATION_ASK_REC = 118 [(name) = "ask.rec"];
+  OPERATION_ASK_RECS = 119 [(name) = "ask.recs"];
+  OPERATION_ASK_ACCEPT = 120 [(name) = "ask.accept"];
+  OPERATION_FORM_LIST = 121 [(name) = "form.list"];
+  OPERATION_FORM_SHOW = 122 [(name) = "form.show"];
+  OPERATION_FORM_ASK = 123 [(name) = "form.ask"];
+  OPERATION_FORM_SUBMIT = 124 [(name) = "form.submit"];
+  OPERATION_IAM_LIST = 125 [(name) = "iam.list"];
+  OPERATION_IAM_GRANT = 126 [(name) = "iam.grant"];
+  OPERATION_IAM_REVOKE = 127 [(name) = "iam.revoke"];
+  OPERATION_IAM_AUDIT_WAKES = 128 [(name) = "iam.audit_wakes"];
+  OPERATION_TOKEN_LIST = 129 [(name) = "token.list"];
+  OPERATION_TOKEN_CREATE = 130 [(name) = "token.create"];
+  OPERATION_TOKEN_PAIR = 131 [(name) = "token.pair"];
+  OPERATION_TOKEN_REVOKE = 132 [(name) = "token.revoke"];
+  OPERATION_WEB_LOGIN_LINK = 133 [(name) = "web.login-link"];
+  OPERATION_BOT_ACCESS = 134 [(name) = "bot.access"];
+  OPERATION_BOT_ACCESS_ALLOW = 135 [(name) = "bot.access_allow"];
+  OPERATION_BOT_ACCESS_DENY = 136 [(name) = "bot.access_deny"];
+  OPERATION_BOT_LIST = 137 [(name) = "bot.list"];
+  OPERATION_BOT_ADD = 138 [(name) = "bot.add"];
+  OPERATION_BOT_SHOW = 139 [(name) = "bot.show"];
+  OPERATION_BOT_SET = 140 [(name) = "bot.set"];
+  OPERATION_BOT_NOTES_APPEND = 141 [(name) = "bot.notes_append"];
+  OPERATION_BOT_NOTES_ARCHIVE = 142 [(name) = "bot.notes_archive"];
+  OPERATION_BOT_CONTEXTS = 143 [(name) = "bot.contexts"];
+  OPERATION_BOT_LOG = 144 [(name) = "bot.log"];
+  OPERATION_BOT_ACTIVITY = 145 [(name) = "bot.activity"];
+  OPERATION_BOT_RENAME = 146 [(name) = "bot.rename"];
+  OPERATION_BOT_ARCHIVE = 147 [(name) = "bot.archive"];
+  OPERATION_BOT_UNARCHIVE = 148 [(name) = "bot.unarchive"];
+  OPERATION_BOT_PAUSE = 149 [(name) = "bot.pause"];
+  OPERATION_BOT_RESUME = 150 [(name) = "bot.resume"];
+  OPERATION_BOT_STOP = 151 [(name) = "bot.stop"];
+  OPERATION_BOT_RESET = 152 [(name) = "bot.reset"];
+  OPERATION_BOT_INBOX = 153 [(name) = "bot.inbox"];
+  OPERATION_BOT_WAKES = 154 [(name) = "bot.wakes"];
+  OPERATION_BOT_WAKE = 155 [(name) = "bot.wake"];
+  OPERATION_BOT_WAKE_SET = 156 [(name) = "bot.wake_set"];
+  OPERATION_BOT_WAKE_RM = 157 [(name) = "bot.wake_rm"];
+  OPERATION_BOT_RUNS = 158 [(name) = "bot.runs"];
+  OPERATION_BOT_RUN_SHOW = 159 [(name) = "bot.run_show"];
+  OPERATION_BOT_RUN_LOG = 160 [(name) = "bot.run_log"];
+  OPERATION_BOT_RUN_META = 161 [(name) = "bot.run_meta"];
+  OPERATION_BOT_SCHEDULES = 162 [(name) = "bot.schedules"];
+  OPERATION_BOT_SCHEDULE_ADD = 163 [(name) = "bot.schedule_add"];
+  OPERATION_BOT_SCHEDULE_SET = 164 [(name) = "bot.schedule_set"];
+  OPERATION_BOT_SCHEDULE_PAUSE = 165 [(name) = "bot.schedule_pause"];
+  OPERATION_BOT_SCHEDULE_RESUME = 166 [(name) = "bot.schedule_resume"];
+  OPERATION_BOT_SCHEDULE_RM = 167 [(name) = "bot.schedule_rm"];
+  OPERATION_BOT_SUBSCRIPTIONS = 168 [(name) = "bot.subscriptions"];
+  OPERATION_BOT_SUBSCRIBE = 169 [(name) = "bot.subscribe"];
+  OPERATION_BOT_UNSUBSCRIBE = 170 [(name) = "bot.unsubscribe"];
+  OPERATION_BOT_BOARD = 171 [(name) = "bot.board"];
+  OPERATION_BOT_BOARD_ITEMS = 172 [(name) = "bot.board_items"];
+  OPERATION_BOT_BOARD_ADD = 173 [(name) = "bot.board_add"];
+  OPERATION_BOT_BOARD_SET = 174 [(name) = "bot.board_set"];
+  OPERATION_BOT_BOARD_DONE = 175 [(name) = "bot.board_done"];
+  OPERATION_BOT_BOARD_REOPEN = 176 [(name) = "bot.board_reopen"];
+  OPERATION_BOT_BOARD_DROP = 177 [(name) = "bot.board_drop"];
+  OPERATION_BOT_BOARD_PARK = 178 [(name) = "bot.board_park"];
+  OPERATION_BOT_BOARD_VIEWS = 179 [(name) = "bot.board_views"];
+  OPERATION_BOT_BOARD_VIEW_SET = 180 [(name) = "bot.board_view_set"];
+  OPERATION_BOT_CHANNELS = 181 [(name) = "bot.channels"];
+  OPERATION_BOT_CHANNEL_LIST = 182 [(name) = "bot.channel_list"];
+  OPERATION_BOT_CHANNEL_EVENTS = 183 [(name) = "bot.channel_events"];
+  OPERATION_BOT_CHANNEL_CONNECT = 184 [(name) = "bot.channel_connect"];
+  OPERATION_BOT_CHANNEL_SET = 185 [(name) = "bot.channel_set"];
+  OPERATION_BOT_CHANNEL_PAIR = 186 [(name) = "bot.channel_pair"];
+  OPERATION_BOT_CHANNEL_RM = 187 [(name) = "bot.channel_rm"];
+  OPERATION_BOT_TG_HISTORY = 188 [(name) = "bot.tg_history"];
+  OPERATION_BOT_TG_SEND = 189 [(name) = "bot.tg_send"];
+  OPERATION_BOT_TG_SEND_SEALED = 190 [(name) = "bot.tg_send_sealed"];
+  OPERATION_BOT_TG_EDIT = 191 [(name) = "bot.tg_edit"];
+  OPERATION_BOT_TG_RETRO = 192 [(name) = "bot.tg_retro"];
+  OPERATION_BOT_TG_PIN = 193 [(name) = "bot.tg_pin"];
+  OPERATION_BOT_TG_UNPIN = 194 [(name) = "bot.tg_unpin"];
+  OPERATION_BOT_TG_REACT = 195 [(name) = "bot.tg_react"];
+  OPERATION_BOT_TG_DELETE = 196 [(name) = "bot.tg_delete"];
+  OPERATION_BOT_TG_TYPING = 197 [(name) = "bot.tg_typing"];
+  OPERATION_NODE_LIST = 198 [(name) = "node.list"];
+  OPERATION_NODE_SHOW = 199 [(name) = "node.show"];
+  OPERATION_NODE_ADD = 200 [(name) = "node.add"];
+  OPERATION_NODE_CODE = 201 [(name) = "node.code"];
+  OPERATION_NODE_LOGS = 202 [(name) = "node.logs"];
+  OPERATION_NODE_DRAIN = 203 [(name) = "node.drain"];
+  OPERATION_NODE_UNDRAIN = 204 [(name) = "node.undrain"];
+  OPERATION_NODE_SET = 205 [(name) = "node.set"];
+  OPERATION_NODE_MIGRATE = 206 [(name) = "node.migrate"];
+  OPERATION_NODE_ROTATE_KEY = 207 [(name) = "node.rotate-key"];
+  OPERATION_NODE_RECONCILE = 208 [(name) = "node.reconcile"];
+  OPERATION_NODE_RM = 209 [(name) = "node.rm"];
+  OPERATION_NODE_CURRENT = 210 [(name) = "node.current"];
+  OPERATION_NODE_IDENTITY = 211 [(name) = "node.identity"];
+  OPERATION_NODE_METRICS = 212 [(name) = "node.metrics"];
+  OPERATION_NODE_TUNNELS = 213 [(name) = "node.tunnels"];
+  OPERATION_RUNTIMES_LIST = 214 [(name) = "runtimes.list"];
+  OPERATION_RUNTIMES_ADD = 215 [(name) = "runtimes.add"];
+  OPERATION_RUNTIMES_LOGIN = 216 [(name) = "runtimes.login"];
+  OPERATION_RUNTIMES_CHECK = 217 [(name) = "runtimes.check"];
+  OPERATION_RUNTIMES_RETRY = 218 [(name) = "runtimes.retry"];
+  OPERATION_RUNTIMES_INSTALL = 219 [(name) = "runtimes.install"];
+  OPERATION_RUNTIMES_UPGRADE = 220 [(name) = "runtimes.upgrade"];
+  OPERATION_RUNTIMES_RM = 221 [(name) = "runtimes.rm"];
+  OPERATION_SUBSCRIPTION_LIST = 222 [(name) = "subscription.list"];
+  OPERATION_SUBSCRIPTION_ADD = 223 [(name) = "subscription.add"];
+  OPERATION_SUBSCRIPTION_RM = 224 [(name) = "subscription.rm"];
+  OPERATION_NOTIFICATION_LIST = 225 [(name) = "notification.list"];
+  OPERATION_NOTIFICATION_SHOW = 226 [(name) = "notification.show"];
+  OPERATION_NOTIFICATION_READ = 227 [(name) = "notification.read"];
+  OPERATION_NOTIFICATION_READ_ONE = 228 [(name) = "notification.read_one"];
+  OPERATION_NOTIFICATION_SINKS = 229 [(name) = "notification.sinks"];
+  OPERATION_NOTIFICATION_SINK_SET = 230 [(name) = "notification.sink_set"];
+  OPERATION_SETUP_SHOW = 231 [(name) = "setup.show"];
+  OPERATION_SETUP_DISMISS = 232 [(name) = "setup.dismiss"];
+  OPERATION_SETUP_UNDISMISS = 233 [(name) = "setup.undismiss"];
+  OPERATION_OWNER_IDENTITIES = 234 [(name) = "owner.identities"];
+  OPERATION_OWNER_IDENTITY_RM = 235 [(name) = "owner.identity_rm"];
+  OPERATION_LABEL_RENAME = 236 [(name) = "label.rename"];
+  OPERATION_RUN_LIST = 237 [(name) = "run.list"];
+  OPERATION_RUN_LOG = 238 [(name) = "run.log"];
+  OPERATION_RUN_META = 239 [(name) = "run.meta"];
+  OPERATION_SESSION_LIST = 240 [(name) = "session.list"];
+  OPERATION_SESSION_SHOW = 241 [(name) = "session.show"];
+  OPERATION_STATS_HISTORY = 242 [(name) = "stats.history"];
+  OPERATION_STATS_COST = 243 [(name) = "stats.cost"];
+  OPERATION_STATS_ATTENTION = 244 [(name) = "stats.attention"];
+  OPERATION_STATS_FLOW = 245 [(name) = "stats.flow"];
+  OPERATION_USAGE_CATALOG = 246 [(name) = "usage.catalog"];
+  OPERATION_USAGE_INGEST = 247 [(name) = "usage.ingest"];
+  OPERATION_META_VIEW = 248 [(name) = "meta.view"];
+  OPERATION_META_REFS = 249 [(name) = "meta.refs"];
+  OPERATION_META_SEARCH = 250 [(name) = "meta.search"];
+  OPERATION_META_CONFIG = 251 [(name) = "meta.config"];
+  OPERATION_META_VERSION = 252 [(name) = "meta.version"];
+  OPERATION_META_OPS = 253 [(name) = "meta.ops"];
+  OPERATION_META_ROUTING = 254 [(name) = "meta.routing"];
+  OPERATION_STORE_STATS = 255 [(name) = "store.stats"];
+}
+
+// The kind of address a request went to. `:id` stands for whatever was there; the real value is never sent.
+enum Route {
+  ROUTE_NOT_SET = 0;
+  ROUTE_OTHER = 1;
+  ROUTE_TUNNEL = 2 [(name) = "/tunnel"];
+  ROUTE_HEALTHZ = 3 [(name) = "/healthz"];
+  ROUTE_UI = 4 [(name) = "/ui"];
+  ROUTE_METRICS = 5 [(name) = "/metrics"];
+  ROUTE_FORM = 6 [(name) = "/form"];
+  ROUTE_API_TASKS = 7 [(name) = "/api/tasks"];
+  ROUTE_API_TASKS_ID = 8 [(name) = "/api/tasks/:id"];
+  ROUTE_API_TASKS_ID_ACTION = 9 [(name) = "/api/tasks/:id/action"];
+  ROUTE_API_ROUTINES = 10 [(name) = "/api/routines"];
+  ROUTE_API_ROUTINES_ID = 11 [(name) = "/api/routines/:id"];
+  ROUTE_API_ROUTINES_ID_ACTION = 12 [(name) = "/api/routines/:id/action"];
+  ROUTE_API_BOTS = 13 [(name) = "/api/bots"];
+  ROUTE_API_BOTS_NAME = 14 [(name) = "/api/bots/:name"];
+  ROUTE_API_BOTS_NAME_ACTION = 15 [(name) = "/api/bots/:name/action"];
+  ROUTE_API_BOTS_NAME_VOICE = 16 [(name) = "/api/bots/:name/voice"];
+  ROUTE_API_BOTS_NAME_BOARD = 17 [(name) = "/api/bots/:name/board"];
+  ROUTE_API_BOTS_NAME_CHANNELS = 18 [(name) = "/api/bots/:name/channels"];
+  ROUTE_API_BOTS_NAME_TG = 19 [(name) = "/api/bots/:name/tg"];
+  ROUTE_API_BOT_WAKES_ID = 20 [(name) = "/api/bot-wakes/:id"];
+  ROUTE_API_GOALS = 21 [(name) = "/api/goals"];
+  ROUTE_API_GOALS_NAME = 22 [(name) = "/api/goals/:name"];
+  ROUTE_API_GOALS_NAME_ACTION = 23 [(name) = "/api/goals/:name/action"];
+  ROUTE_API_BOT_RUNS = 24 [(name) = "/api/bot-runs"];
+  ROUTE_API_BOT_RUNS_ID = 25 [(name) = "/api/bot-runs/:id"];
+  ROUTE_API_BOT_RUNS_ID_LOG = 26 [(name) = "/api/bot-runs/:id/log"];
+  ROUTE_API_BOT_RUNS_ID_META = 27 [(name) = "/api/bot-runs/:id/meta"];
+  ROUTE_API_NODE = 28 [(name) = "/api/node"];
+  ROUTE_API_NODE_METRICS = 29 [(name) = "/api/node/metrics"];
+  ROUTE_API_NODE_TUNNELS = 30 [(name) = "/api/node/tunnels"];
+  ROUTE_API_NODE_IDENTITY = 31 [(name) = "/api/node/identity"];
+  ROUTE_API_STATS_HISTORY = 32 [(name) = "/api/stats/history"];
+  ROUTE_API_STATS_FLOW = 33 [(name) = "/api/stats/flow"];
+  ROUTE_API_STATS_ATTENTION = 34 [(name) = "/api/stats/attention"];
+  ROUTE_API_STATS_COST = 35 [(name) = "/api/stats/cost"];
+  ROUTE_API_RUNS = 36 [(name) = "/api/runs"];
+  ROUTE_API_RUNS_ID_LOG = 37 [(name) = "/api/runs/:id/log"];
+  ROUTE_API_RUNS_ID_META = 38 [(name) = "/api/runs/:id/meta"];
+  ROUTE_API_SESSIONS_ID = 39 [(name) = "/api/sessions/:id"];
+  ROUTE_API_DISPATCHER = 40 [(name) = "/api/dispatcher"];
+  ROUTE_API_DISPATCHER_TUNNEL = 41 [(name) = "/api/dispatcher/tunnel"];
+  ROUTE_API_DISPATCHER_OPERATION = 42 [(name) = "/api/dispatcher/operation"];
+  ROUTE_API_DISPATCHER_ACTION = 43 [(name) = "/api/dispatcher/action"];
+  ROUTE_API_CONFIG = 44 [(name) = "/api/config"];
+  ROUTE_API_VERSION = 45 [(name) = "/api/version"];
+  ROUTE_API_ADMISSION = 46 [(name) = "/api/admission"];
+  ROUTE_API_STREAM = 47 [(name) = "/api/stream"];
+  ROUTE_API_CHAT_WS = 48 [(name) = "/api/chat/ws"];
+  ROUTE_API_BACKUP = 49 [(name) = "/api/backup"];
+  ROUTE_API_SESSION = 50 [(name) = "/api/session"];
+  ROUTE_LOGIN = 51 [(name) = "/login"];
+  ROUTE_TUNNEL_AUTH = 52 [(name) = "/tunnel/auth"];
+  ROUTE_API_LOGIN_LINKS = 53 [(name) = "/api/login-links"];
+  ROUTE_API_BLOBS = 54 [(name) = "/api/blobs"];
+  ROUTE_API_BLOBS_RESOLVE = 55 [(name) = "/api/blobs/resolve"];
+  ROUTE_API_BLOBS_SHA = 56 [(name) = "/api/blobs/:sha"];
+  ROUTE_API_BLOBS_SHA_LINK = 57 [(name) = "/api/blobs/:sha/link"];
+  ROUTE_API_DOCS = 58 [(name) = "/api/docs"];
+  ROUTE_API_STORE_STATS = 59 [(name) = "/api/store/stats"];
+  ROUTE_API_DOCS_ACTION = 60 [(name) = "/api/docs/action"];
+  ROUTE_API_DOCS_COMMENTS = 61 [(name) = "/api/docs/comments"];
+  ROUTE_API_DOCS_PATH = 62 [(name) = "/api/docs/:path"];
+  ROUTE_B = 63 [(name) = "/b"];
+  ROUTE_API_ASKS = 64 [(name) = "/api/asks"];
+  ROUTE_API_CHANNELS = 65 [(name) = "/api/channels"];
+  ROUTE_API_CHATS_ID_MESSAGES = 66 [(name) = "/api/chats/:id/messages"];
+  ROUTE_API_CHATS_ID = 67 [(name) = "/api/chats/:id"];
+  ROUTE_API_CHATS = 68 [(name) = "/api/chats"];
+  ROUTE_API_FORMS = 69 [(name) = "/api/forms"];
+  ROUTE_API_IAM = 70 [(name) = "/api/iam"];
+  ROUTE_API_LABELS = 71 [(name) = "/api/labels"];
+  ROUTE_API_META = 72 [(name) = "/api/meta"];
+  ROUTE_API_NODES = 73 [(name) = "/api/nodes"];
+  ROUTE_API_NODES_NAME = 74 [(name) = "/api/nodes/:name"];
+  ROUTE_API_NOTIFICATION_SINKS = 75 [(name) = "/api/notification-sinks"];
+  ROUTE_API_NOTIFICATIONS = 76 [(name) = "/api/notifications"];
+  ROUTE_API_OWNER = 77 [(name) = "/api/owner"];
+  ROUTE_API_RC = 78 [(name) = "/api/rc"];
+  ROUTE_API_REFS = 79 [(name) = "/api/refs"];
+  ROUTE_API_REPOS = 80 [(name) = "/api/repos"];
+  ROUTE_API_ROUTING = 81 [(name) = "/api/routing"];
+  ROUTE_API_RULES = 82 [(name) = "/api/rules"];
+  ROUTE_API_RUNTIME_CONFIG = 83 [(name) = "/api/runtime-config"];
+  ROUTE_API_RUNTIMES = 84 [(name) = "/api/runtimes"];
+  ROUTE_API_SEARCH = 85 [(name) = "/api/search"];
+  ROUTE_API_SERVICES = 86 [(name) = "/api/services"];
+  ROUTE_API_SESSIONS = 87 [(name) = "/api/sessions"];
+  ROUTE_API_SETUP = 88 [(name) = "/api/setup"];
+  ROUTE_API_SUBSCRIPTIONS = 89 [(name) = "/api/subscriptions"];
+  ROUTE_API_TOKENS = 90 [(name) = "/api/tokens"];
+  ROUTE_API_TUNNELS = 91 [(name) = "/api/tunnels"];
+  ROUTE_API_USAGE = 92 [(name) = "/api/usage"];
+  ROUTE_API_VIEWS = 93 [(name) = "/api/views"];
+  ROUTE_API_TELEMETRY = 94 [(name) = "/api/telemetry"];
+}
+
+// What a node told or asked its server.
+enum NodeOperation {
+  NODE_OPERATION_NOT_SET = 0;
+  NODE_OPERATION_OTHER = 1;
+  NODE_OPERATION_BOT_CLAIM = 2;
+  NODE_OPERATION_BOT_STARTED = 3;
+  NODE_OPERATION_BOT_TRANSCRIPT = 4;
+  NODE_OPERATION_BOT_ACTIVITY = 5;
+  NODE_OPERATION_BOT_FINISH = 6;
+  NODE_OPERATION_EVENTS = 7;
+  NODE_OPERATION_TASK = 8;
+  NODE_OPERATION_SESSION = 9;
+  NODE_OPERATION_CLAIM = 10;
+  NODE_OPERATION_RUNTIME_LAYERS = 11;
+  NODE_OPERATION_ROUTINE_PROFILE = 12;
+  NODE_OPERATION_NOTE = 13;
+  NODE_OPERATION_RELEASE = 14;
+  NODE_OPERATION_PRE_CHECK_DONE = 15;
+  NODE_OPERATION_BLOCK = 16;
+  NODE_OPERATION_PREPARE = 17;
+  NODE_OPERATION_STARTED = 18;
+  NODE_OPERATION_ACTIVITY = 19;
+  NODE_OPERATION_DRAIN_ABORT = 20;
+  NODE_OPERATION_FINISH = 21;
+  NODE_OPERATION_RUN_TOKEN = 22;
+}
+
+// A file of axe's own source code. Code of a dependency is `other`.
+enum SourceFile {
+  SOURCE_FILE_NOT_SET = 0;
+  SOURCE_FILE_OTHER = 1;
+  SOURCE_FILE_AXE_CORE_ACTIVITY_RS = 2 [(name) = "axe-core/activity.rs"];
+  SOURCE_FILE_AXE_CORE_ADMISSION_RS = 3 [(name) = "axe-core/admission.rs"];
+  SOURCE_FILE_AXE_CORE_ADMISSION_MACOS_RS = 4 [(name) = "axe-core/admission/macos.rs"];
+  SOURCE_FILE_AXE_CORE_ANTIGRAVITY_RS = 5 [(name) = "axe-core/antigravity.rs"];
+  SOURCE_FILE_AXE_CORE_ASK_RS = 6 [(name) = "axe-core/ask.rs"];
+  SOURCE_FILE_AXE_CORE_ATTENTION_RS = 7 [(name) = "axe-core/attention.rs"];
+  SOURCE_FILE_AXE_CORE_BLOB_RS = 8 [(name) = "axe-core/blob.rs"];
+  SOURCE_FILE_AXE_CORE_BLOB_REFS_RS = 9 [(name) = "axe-core/blob_refs.rs"];
+  SOURCE_FILE_AXE_CORE_BOARD_RS = 10 [(name) = "axe-core/board.rs"];
+  SOURCE_FILE_AXE_CORE_BOT_RS = 11 [(name) = "axe-core/bot.rs"];
+  SOURCE_FILE_AXE_CORE_BOT_ARCHIVE_RS = 12 [(name) = "axe-core/bot_archive.rs"];
+  SOURCE_FILE_AXE_CORE_BOT_CONTEXT_RS = 13 [(name) = "axe-core/bot_context.rs"];
+  SOURCE_FILE_AXE_CORE_CHANNEL_RS = 14 [(name) = "axe-core/channel.rs"];
+  SOURCE_FILE_AXE_CORE_CHANNELS_RS = 15 [(name) = "axe-core/channels.rs"];
+  SOURCE_FILE_AXE_CORE_CLIENT_RS = 16 [(name) = "axe-core/client.rs"];
+  SOURCE_FILE_AXE_CORE_CONFIG_RS = 17 [(name) = "axe-core/config.rs"];
+  SOURCE_FILE_AXE_CORE_CORE_RS = 18 [(name) = "axe-core/core.rs"];
+  SOURCE_FILE_AXE_CORE_DB_RS = 19 [(name) = "axe-core/db.rs"];
+  SOURCE_FILE_AXE_CORE_DOC_RS = 20 [(name) = "axe-core/doc.rs"];
+  SOURCE_FILE_AXE_CORE_DOC_COMMENT_RS = 21 [(name) = "axe-core/doc_comment.rs"];
+  SOURCE_FILE_AXE_CORE_FAILURE_RS = 22 [(name) = "axe-core/failure.rs"];
+  SOURCE_FILE_AXE_CORE_FLOW_RS = 23 [(name) = "axe-core/flow.rs"];
+  SOURCE_FILE_AXE_CORE_FORM_RS = 24 [(name) = "axe-core/form.rs"];
+  SOURCE_FILE_AXE_CORE_GOAL_RS = 25 [(name) = "axe-core/goal.rs"];
+  SOURCE_FILE_AXE_CORE_GOAL_BOARD_RS = 26 [(name) = "axe-core/goal_board.rs"];
+  SOURCE_FILE_AXE_CORE_HARNESS_RS = 27 [(name) = "axe-core/harness.rs"];
+  SOURCE_FILE_AXE_CORE_HARNESS_CLI_RS = 28 [(name) = "axe-core/harness_cli.rs"];
+  SOURCE_FILE_AXE_CORE_HOSTS_RS = 29 [(name) = "axe-core/hosts.rs"];
+  SOURCE_FILE_AXE_CORE_HOUSEKEEPING_RS = 30 [(name) = "axe-core/housekeeping.rs"];
+  SOURCE_FILE_AXE_CORE_IAM_RS = 31 [(name) = "axe-core/iam.rs"];
+  SOURCE_FILE_AXE_CORE_LABEL_RS = 32 [(name) = "axe-core/label.rs"];
+  SOURCE_FILE_AXE_CORE_LEASE_RS = 33 [(name) = "axe-core/lease.rs"];
+  SOURCE_FILE_AXE_CORE_LIB_RS = 34 [(name) = "axe-core/lib.rs"];
+  SOURCE_FILE_AXE_CORE_LOG_RS = 35 [(name) = "axe-core/log.rs"];
+  SOURCE_FILE_AXE_CORE_LOG_FORMAT_RS = 36 [(name) = "axe-core/log_format.rs"];
+  SOURCE_FILE_AXE_CORE_MESSAGING_RS = 37 [(name) = "axe-core/messaging.rs"];
+  SOURCE_FILE_AXE_CORE_METRICS_RS = 38 [(name) = "axe-core/metrics.rs"];
+  SOURCE_FILE_AXE_CORE_NODE_BIND_RS = 39 [(name) = "axe-core/node_bind.rs"];
+  SOURCE_FILE_AXE_CORE_NODE_IDENTITY_RS = 40 [(name) = "axe-core/node_identity.rs"];
+  SOURCE_FILE_AXE_CORE_NODE_METRICS_RS = 41 [(name) = "axe-core/node_metrics.rs"];
+  SOURCE_FILE_AXE_CORE_NODE_WATCH_RS = 42 [(name) = "axe-core/node_watch.rs"];
+  SOURCE_FILE_AXE_CORE_NOTIFICATION_RS = 43 [(name) = "axe-core/notification.rs"];
+  SOURCE_FILE_AXE_CORE_OWNER_VIEWS_RS = 44 [(name) = "axe-core/owner_views.rs"];
+  SOURCE_FILE_AXE_CORE_PLACEMENT_RS = 45 [(name) = "axe-core/placement.rs"];
+  SOURCE_FILE_AXE_CORE_PROVIDER_RS = 46 [(name) = "axe-core/provider.rs"];
+  SOURCE_FILE_AXE_CORE_PROXY_RS = 47 [(name) = "axe-core/proxy.rs"];
+  SOURCE_FILE_AXE_CORE_REFS_RS = 48 [(name) = "axe-core/refs.rs"];
+  SOURCE_FILE_AXE_CORE_REMOTE_RS = 49 [(name) = "axe-core/remote.rs"];
+  SOURCE_FILE_AXE_CORE_REPO_RS = 50 [(name) = "axe-core/repo.rs"];
+  SOURCE_FILE_AXE_CORE_RETENTION_RS = 51 [(name) = "axe-core/retention.rs"];
+  SOURCE_FILE_AXE_CORE_ROUTINE_RS = 52 [(name) = "axe-core/routine.rs"];
+  SOURCE_FILE_AXE_CORE_ROUTING_RS = 53 [(name) = "axe-core/routing.rs"];
+  SOURCE_FILE_AXE_CORE_RULE_RS = 54 [(name) = "axe-core/rule.rs"];
+  SOURCE_FILE_AXE_CORE_RULE_MIGRATE_RS = 55 [(name) = "axe-core/rule_migrate.rs"];
+  SOURCE_FILE_AXE_CORE_RUN_META_RS = 56 [(name) = "axe-core/run_meta.rs"];
+  SOURCE_FILE_AXE_CORE_RUN_ROOTS_RS = 57 [(name) = "axe-core/run_roots.rs"];
+  SOURCE_FILE_AXE_CORE_RUNTIME_RS = 58 [(name) = "axe-core/runtime.rs"];
+  SOURCE_FILE_AXE_CORE_RUNTIME_CONFIG_RS = 59 [(name) = "axe-core/runtime_config.rs"];
+  SOURCE_FILE_AXE_CORE_RUNTIME_VIEWS_RS = 60 [(name) = "axe-core/runtime_views.rs"];
+  SOURCE_FILE_AXE_CORE_SCHEDULE_RS = 61 [(name) = "axe-core/schedule.rs"];
+  SOURCE_FILE_AXE_CORE_SEALED_RS = 62 [(name) = "axe-core/sealed.rs"];
+  SOURCE_FILE_AXE_CORE_SEARCH_RS = 63 [(name) = "axe-core/search.rs"];
+  SOURCE_FILE_AXE_CORE_SERVICE_RS = 64 [(name) = "axe-core/service.rs"];
+  SOURCE_FILE_AXE_CORE_SETUP_RS = 65 [(name) = "axe-core/setup.rs"];
+  SOURCE_FILE_AXE_CORE_SUBSCRIPTION_RS = 66 [(name) = "axe-core/subscription.rs"];
+  SOURCE_FILE_AXE_CORE_TASK_POLICY_RS = 67 [(name) = "axe-core/task_policy.rs"];
+  SOURCE_FILE_AXE_CORE_TASK_REFS_RS = 68 [(name) = "axe-core/task_refs.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_RS = 69 [(name) = "axe-core/telemetry.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_CHILD_RS = 70 [(name) = "axe-core/telemetry/child.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_EVENTS_RS = 71 [(name) = "axe-core/telemetry/events.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_NAMES_RS = 72 [(name) = "axe-core/telemetry/names.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_RECORDER_RS = 73 [(name) = "axe-core/telemetry/recorder.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_STORE_RS = 74 [(name) = "axe-core/telemetry/store.rs"];
+  SOURCE_FILE_AXE_CORE_TEST_TIMER_RS = 75 [(name) = "axe-core/test_timer.rs"];
+  SOURCE_FILE_AXE_CORE_TOPIC_RS = 76 [(name) = "axe-core/topic.rs"];
+  SOURCE_FILE_AXE_CORE_TRACE_RS = 77 [(name) = "axe-core/trace.rs"];
+  SOURCE_FILE_AXE_CORE_TRANSCRIBE_RS = 78 [(name) = "axe-core/transcribe.rs"];
+  SOURCE_FILE_AXE_CORE_TUNNEL_RS = 79 [(name) = "axe-core/tunnel.rs"];
+  SOURCE_FILE_AXE_CORE_TUNNEL_WIRE_RS = 80 [(name) = "axe-core/tunnel_wire.rs"];
+  SOURCE_FILE_AXE_CORE_URL_RS = 81 [(name) = "axe-core/url.rs"];
+  SOURCE_FILE_AXE_CORE_USAGE_RS = 82 [(name) = "axe-core/usage.rs"];
+  SOURCE_FILE_AXE_CORE_VERSION_RS = 83 [(name) = "axe-core/version.rs"];
+  SOURCE_FILE_AXE_CORE_VOICE_RS = 84 [(name) = "axe-core/voice.rs"];
+  SOURCE_FILE_AXE_SERVICE_ADMISSION_OPS_RS = 85 [(name) = "axe-service/admission_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_ASK_OPS_RS = 86 [(name) = "axe-service/ask_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_BLOB_OPS_RS = 87 [(name) = "axe-service/blob_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_BOT_OPS_RS = 88 [(name) = "axe-service/bot_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_CALLER_RS = 89 [(name) = "axe-service/caller.rs"];
+  SOURCE_FILE_AXE_SERVICE_CATALOG_RS = 90 [(name) = "axe-service/catalog.rs"];
+  SOURCE_FILE_AXE_SERVICE_CHAT_OPS_RS = 91 [(name) = "axe-service/chat_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_DOC_OPS_RS = 92 [(name) = "axe-service/doc_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_ERROR_RS = 93 [(name) = "axe-service/error.rs"];
+  SOURCE_FILE_AXE_SERVICE_FORM_OPS_RS = 94 [(name) = "axe-service/form_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_GOAL_OPS_RS = 95 [(name) = "axe-service/goal_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_HOST_RS = 96 [(name) = "axe-service/host.rs"];
+  SOURCE_FILE_AXE_SERVICE_IAM_OPS_RS = 97 [(name) = "axe-service/iam_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_LABEL_OPS_RS = 98 [(name) = "axe-service/label_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_LIB_RS = 99 [(name) = "axe-service/lib.rs"];
+  SOURCE_FILE_AXE_SERVICE_META_OPS_RS = 100 [(name) = "axe-service/meta_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_NODE_OPS_RS = 101 [(name) = "axe-service/node_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_NOTIFY_OPS_RS = 102 [(name) = "axe-service/notify_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_OP_RS = 103 [(name) = "axe-service/op.rs"];
+  SOURCE_FILE_AXE_SERVICE_OWNER_OPS_RS = 104 [(name) = "axe-service/owner_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_RC_OPS_RS = 105 [(name) = "axe-service/rc_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_REPO_OPS_RS = 106 [(name) = "axe-service/repo_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_ROUTINE_OPS_RS = 107 [(name) = "axe-service/routine_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_RULE_OPS_RS = 108 [(name) = "axe-service/rule_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_RUN_OPS_RS = 109 [(name) = "axe-service/run_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_RUNTIME_OPS_RS = 110 [(name) = "axe-service/runtime_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_SERVICE_OPS_RS = 111 [(name) = "axe-service/service_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_SETUP_OPS_RS = 112 [(name) = "axe-service/setup_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_STT_OPS_RS = 113 [(name) = "axe-service/stt_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_TASK_OPS_RS = 114 [(name) = "axe-service/task_ops.rs"];
+  SOURCE_FILE_AXE_SERVICE_TUNNEL_OPS_RS = 115 [(name) = "axe-service/tunnel_ops.rs"];
+  SOURCE_FILE_AXE_TELEGRAM_LIB_RS = 116 [(name) = "axe-telegram/lib.rs"];
+  SOURCE_FILE_AXE_TELEGRAM_TELEGRAM_RS = 117 [(name) = "axe-telegram/telegram.rs"];
+  SOURCE_FILE_AXE_TELEGRAM_TG_BOARD_RS = 118 [(name) = "axe-telegram/tg_board.rs"];
+  SOURCE_FILE_AXE_NODE_AGENT_PROC_RS = 119 [(name) = "axe-node/agent_proc.rs"];
+  SOURCE_FILE_AXE_NODE_CONTEXT_RS = 120 [(name) = "axe-node/context.rs"];
+  SOURCE_FILE_AXE_NODE_DISPATCH_RS = 121 [(name) = "axe-node/dispatch.rs"];
+  SOURCE_FILE_AXE_NODE_DISPATCH_BOTS_RS = 122 [(name) = "axe-node/dispatch/bots.rs"];
+  SOURCE_FILE_AXE_NODE_DISPATCH_PRE_CHECK_RS = 123 [(name) = "axe-node/dispatch/pre_check.rs"];
+  SOURCE_FILE_AXE_NODE_DISPATCH_PUSHED_RS = 124 [(name) = "axe-node/dispatch/pushed.rs"];
+  SOURCE_FILE_AXE_NODE_DISPATCH_SERVICES_RS = 125 [(name) = "axe-node/dispatch/services.rs"];
+  SOURCE_FILE_AXE_NODE_DOC_CACHE_RS = 126 [(name) = "axe-node/doc_cache.rs"];
+  SOURCE_FILE_AXE_NODE_LIB_RS = 127 [(name) = "axe-node/lib.rs"];
+  SOURCE_FILE_AXE_NODE_NODE_LINK_RS = 128 [(name) = "axe-node/node_link.rs"];
+  SOURCE_FILE_AXE_NODE_PUSH_RS = 129 [(name) = "axe-node/push.rs"];
+  SOURCE_FILE_AXE_NODE_RUN_LOG_RS = 130 [(name) = "axe-node/run_log.rs"];
+  SOURCE_FILE_AXE_NODE_RUN_MOVE_RS = 131 [(name) = "axe-node/run_move.rs"];
+  SOURCE_FILE_AXE_NODE_RUN_WORKSPACE_RS = 132 [(name) = "axe-node/run_workspace.rs"];
+  SOURCE_FILE_AXE_NODE_SELF_UPGRADE_RS = 133 [(name) = "axe-node/self_upgrade.rs"];
+  SOURCE_FILE_AXE_NODE_STT_RS = 134 [(name) = "axe-node/stt.rs"];
+  SOURCE_FILE_AXE_NODE_TASK_INBOX_RS = 135 [(name) = "axe-node/task_inbox.rs"];
+  SOURCE_FILE_AXE_NODE_TUNNEL_RS = 136 [(name) = "axe-node/tunnel.rs"];
+  SOURCE_FILE_AXE_NODE_WORKSPACE_RS = 137 [(name) = "axe-node/workspace.rs"];
+  SOURCE_FILE_AXE_NODE_WORKTREE_RS = 138 [(name) = "axe-node/worktree.rs"];
+  SOURCE_FILE_AXE_SERVER_FORM_PAGE_RS = 139 [(name) = "axe-server/form_page.rs"];
+  SOURCE_FILE_AXE_SERVER_LIB_RS = 140 [(name) = "axe-server/lib.rs"];
+  SOURCE_FILE_AXE_SERVER_LOGIN_RS = 141 [(name) = "axe-server/login.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_RS = 142 [(name) = "axe-server/server.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_ACCESS_RS = 143 [(name) = "axe-server/server/access.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_CHANNEL_API_RS = 144 [(name) = "axe-server/server/channel_api.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_CHAT_API_RS = 145 [(name) = "axe-server/server/chat_api.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_CHAT_HUB_RS = 146 [(name) = "axe-server/server/chat_hub.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_INGRESS_RS = 147 [(name) = "axe-server/server/ingress.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_NODE_GATE_RS = 148 [(name) = "axe-server/server/node_gate.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_RS = 149 [(name) = "axe-server/server/node_link.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_NODES_API_RS = 150 [(name) = "axe-server/server/nodes_api.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_RC_HUB_RS = 151 [(name) = "axe-server/server/rc_hub.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_REFUSALS_RS = 152 [(name) = "axe-server/server/refusals.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_SCHEDULER_RS = 153 [(name) = "axe-server/server/scheduler.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_TUNNEL_PROXY_RS = 154 [(name) = "axe-server/server/tunnel_proxy.rs"];
+  SOURCE_FILE_AXE_SERVER_WEB_RS = 155 [(name) = "axe-server/web.rs"];
+  SOURCE_FILE_AXE_CALL_RS = 156 [(name) = "axe/call.rs"];
+  SOURCE_FILE_AXE_CLI_RS = 157 [(name) = "axe/cli.rs"];
+  SOURCE_FILE_AXE_LIB_RS = 158 [(name) = "axe/lib.rs"];
+  SOURCE_FILE_AXE_MAIN_RS = 159 [(name) = "axe/main.rs"];
+  SOURCE_FILE_AXE_MCP_RS = 160 [(name) = "axe/mcp.rs"];
+  SOURCE_FILE_AXE_SKILL_RS = 161 [(name) = "axe/skill.rs"];
+  SOURCE_FILE_AXE_UPGRADE_RS = 162 [(name) = "axe/upgrade.rs"];
+  SOURCE_FILE_AXE_WIDGET_RS = 163 [(name) = "axe/widget.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_SEND_RS = 164 [(name) = "axe-core/telemetry/send.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_SEND_ALLOWED_RS = 165 [(name) = "axe-core/telemetry/send/allowed.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_SEND_BATCHES_RS = 166 [(name) = "axe-core/telemetry/send/batches.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_SEND_CARRIER_RS = 167 [(name) = "axe-core/telemetry/send/carrier.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_SEND_OUTBOX_RS = 168 [(name) = "axe-core/telemetry/send/outbox.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_SEND_TESTS_RS = 169 [(name) = "axe-core/telemetry/send/tests.rs"];
+}
+
+// A call from Axe (macOS)'s window to the app's core.
+enum Channel {
+  CHANNEL_NOT_SET = 0;
+  CHANNEL_OTHER = 1;
+  CHANNEL_GET_STATE = 2 [(name) = "get-state"];
+  CHANNEL_STATE = 3;
+  CHANNEL_GET_WINDOW_STATE = 4 [(name) = "get-window-state"];
+  CHANNEL_WINDOW_STATE = 5 [(name) = "window-state"];
+  CHANNEL_EVENT = 6;
+  CHANNEL_HUB_SUBSCRIBE = 7 [(name) = "hub-subscribe"];
+  CHANNEL_HUB_UNSUBSCRIBE = 8 [(name) = "hub-unsubscribe"];
+  CHANNEL_HUB_SET_PAUSED = 9 [(name) = "hub-set-paused"];
+  CHANNEL_HUB_TOUCH = 10 [(name) = "hub-touch"];
+  CHANNEL_HUB_ACTION = 11 [(name) = "hub-action"];
+  CHANNEL_HUB_RESYNC = 12 [(name) = "hub-resync"];
+  CHANNEL_HUB_PATCH = 13 [(name) = "hub-patch"];
+  CHANNEL_GET_WORKSPACE = 14 [(name) = "get-workspace"];
+  CHANNEL_SET_WORKSPACE = 15 [(name) = "set-workspace"];
+  CHANNEL_GET_UI_STATE = 16 [(name) = "get-ui-state"];
+  CHANNEL_SET_UI_STATE = 17 [(name) = "set-ui-state"];
+  CHANNEL_BROWSER_MOUNT = 18 [(name) = "browser-mount"];
+  CHANNEL_BROWSER_NAVIGATE = 19 [(name) = "browser-navigate"];
+  CHANNEL_BROWSER_ACTION = 20 [(name) = "browser-action"];
+  CHANNEL_BROWSER_SET_BOUNDS = 21 [(name) = "browser-set-bounds"];
+  CHANNEL_BROWSER_SET_ZOOM = 22 [(name) = "browser-set-zoom"];
+  CHANNEL_BROWSER_DESTROY = 23 [(name) = "browser-destroy"];
+  CHANNEL_BROWSER_SET_OCCLUDED = 24 [(name) = "browser-set-occluded"];
+  CHANNEL_BROWSER_EVENT = 25 [(name) = "browser-event"];
+  CHANNEL_WIDGET_LOAD_MANIFEST = 26 [(name) = "widget-load-manifest"];
+  CHANNEL_WIDGET_MOUNT = 27 [(name) = "widget-mount"];
+  CHANNEL_WIDGET_INSPECT = 28 [(name) = "widget-inspect"];
+  CHANNEL_WIDGET_UPDATE_CONFIG = 29 [(name) = "widget-update-config"];
+  CHANNEL_WIDGET_UPDATE_ENV = 30 [(name) = "widget-update-env"];
+  CHANNEL_WIDGET_SET_BOUNDS = 31 [(name) = "widget-set-bounds"];
+  CHANNEL_WIDGET_DESTROY = 32 [(name) = "widget-destroy"];
+  CHANNEL_WIDGET_SET_OCCLUDED = 33 [(name) = "widget-set-occluded"];
+  CHANNEL_WIDGET_EVENT = 34 [(name) = "widget-event"];
+  CHANNEL_RETRY = 35;
+  CHANNEL_LIST_CHATS = 36 [(name) = "list-chats"];
+  CHANNEL_PAGE_CHATS = 37 [(name) = "page-chats"];
+  CHANNEL_PAIR_CHAT = 38 [(name) = "pair-chat"];
+  CHANNEL_LIST_BOTS = 39 [(name) = "list-bots"];
+  CHANNEL_CREATE_BOT = 40 [(name) = "create-bot"];
+  CHANNEL_LIST_NODES = 41 [(name) = "list-nodes"];
+  CHANNEL_GET_RUNTIMES = 42 [(name) = "get-runtimes"];
+  CHANNEL_ADD_RUNTIME = 43 [(name) = "add-runtime"];
+  CHANNEL_INSTALL_RUNTIME = 44 [(name) = "install-runtime"];
+  CHANNEL_LOGIN_RUNTIME = 45 [(name) = "login-runtime"];
+  CHANNEL_SUBMIT_FORM = 46 [(name) = "submit-form"];
+  CHANNEL_GET_FORM = 47 [(name) = "get-form"];
+  CHANNEL_GET_PLACEMENT = 48 [(name) = "get-placement"];
+  CHANNEL_LIST_MESSAGES = 49 [(name) = "list-messages"];
+  CHANNEL_SEND_MESSAGE = 50 [(name) = "send-message"];
+  CHANNEL_EDIT_MESSAGE = 51 [(name) = "edit-message"];
+  CHANNEL_OPEN_THREAD = 52 [(name) = "open-thread"];
+  CHANNEL_PRESS_BUTTON = 53 [(name) = "press-button"];
+  CHANNEL_MARK_READ = 54 [(name) = "mark-read"];
+  CHANNEL_UPLOAD_BLOB = 55 [(name) = "upload-blob"];
+  CHANNEL_GET_DRAFT = 56 [(name) = "get-draft"];
+  CHANNEL_SET_DRAFT = 57 [(name) = "set-draft"];
+  CHANNEL_RESOLVE_REFS = 58 [(name) = "resolve-refs"];
+  CHANNEL_TRANSCRIBE = 59;
+  CHANNEL_CANCEL_TRANSCRIBE = 60 [(name) = "cancel-transcribe"];
+  CHANNEL_GET_LOCAL_STT = 61 [(name) = "get-local-stt"];
+  CHANNEL_LOCAL_STT = 62 [(name) = "local-stt"];
+  CHANNEL_INSTALL_LOCAL_STT = 63 [(name) = "install-local-stt"];
+  CHANNEL_CANCEL_LOCAL_STT = 64 [(name) = "cancel-local-stt"];
+  CHANNEL_REMOVE_LOCAL_STT = 65 [(name) = "remove-local-stt"];
+  CHANNEL_GET_NODE_STT = 66 [(name) = "get-node-stt"];
+  CHANNEL_SET_NODE_STT = 67 [(name) = "set-node-stt"];
+  CHANNEL_INSTALL_NODE_STT = 68 [(name) = "install-node-stt"];
+  CHANNEL_CANCEL_NODE_STT = 69 [(name) = "cancel-node-stt"];
+  CHANNEL_REMOVE_NODE_STT = 70 [(name) = "remove-node-stt"];
+  CHANNEL_OPEN_PORTAL = 71 [(name) = "open-portal"];
+  CHANNEL_OPEN_EXTERNAL = 72 [(name) = "open-external"];
+  CHANNEL_COPY_TEXT = 73 [(name) = "copy-text"];
+  CHANNEL_GET_PROFILES = 74 [(name) = "get-profiles"];
+  CHANNEL_PROFILES = 75;
+  CHANNEL_CREATE_PROFILE = 76 [(name) = "create-profile"];
+  CHANNEL_UPDATE_PROFILE = 77 [(name) = "update-profile"];
+  CHANNEL_DELETE_PROFILE = 78 [(name) = "delete-profile"];
+  CHANNEL_SWITCH_PROFILE = 79 [(name) = "switch-profile"];
+  CHANNEL_RESTART_DAEMONS = 80 [(name) = "restart-daemons"];
+  CHANNEL_GET_PAIRING = 81 [(name) = "get-pairing"];
+  CHANNEL_PAIRING = 82;
+  CHANNEL_DISMISS_PAIRING = 83 [(name) = "dismiss-pairing"];
+  CHANNEL_CONNECT_PAIRING = 84 [(name) = "connect-pairing"];
+  CHANNEL_TEST_CONNECTION = 85 [(name) = "test-connection"];
+  CHANNEL_DETECT_LOCAL_SERVER = 86 [(name) = "detect-local-server"];
+  CHANNEL_SET_APP_SETTINGS = 87 [(name) = "set-app-settings"];
+  CHANNEL_REVEAL_DIR = 88 [(name) = "reveal-dir"];
+  CHANNEL_GET_CLI = 89 [(name) = "get-cli"];
+  CHANNEL_INSTALL_CLI = 90 [(name) = "install-cli"];
+  CHANNEL_REPAIR_CLI = 91 [(name) = "repair-cli"];
+  CHANNEL_COPY_SHELL_ENV = 92 [(name) = "copy-shell-env"];
+  CHANNEL_COPY_PATH_LINE = 93 [(name) = "copy-path-line"];
+  CHANNEL_GET_UPDATES = 94 [(name) = "get-updates"];
+  CHANNEL_UPDATES = 95;
+  CHANNEL_CHECK_UPDATES = 96 [(name) = "check-updates"];
+  CHANNEL_DOWNLOAD_UPDATE = 97 [(name) = "download-update"];
+  CHANNEL_INSTALL_UPDATE = 98 [(name) = "install-update"];
+  CHANNEL_SET_VIEWING = 99 [(name) = "set-viewing"];
+  CHANNEL_OPEN_TARGET = 100 [(name) = "open-target"];
+  CHANNEL_TAKE_OPEN_TARGET = 101 [(name) = "take-open-target"];
+  CHANNEL_OPEN_SETTINGS = 102 [(name) = "open-settings"];
+  CHANNEL_CLOSE_ACTIVE_PANE = 103 [(name) = "close-active-pane"];
+  CHANNEL_NEW_TAB = 104 [(name) = "new-tab"];
+  CHANNEL_CHAT_SHORTCUT = 105 [(name) = "chat-shortcut"];
+  CHANNEL_SELECT_TAB = 106 [(name) = "select-tab"];
+  CHANNEL_FOCUS_HOST = 107 [(name) = "focus-host"];
+  CHANNEL_APP_KEY = 108 [(name) = "app-key"];
+  CHANNEL_RC_CALL = 109 [(name) = "rc-call"];
+  CHANNEL_RC_REPLY = 110 [(name) = "rc-reply"];
+  CHANNEL_RC_STATE = 111 [(name) = "rc-state"];
+  CHANNEL_RC_GET_DRIVE = 112 [(name) = "rc-get-drive"];
+  CHANNEL_RC_DRIVE = 113 [(name) = "rc-drive"];
+  CHANNEL_RC_RESPOND_CONSENT = 114 [(name) = "rc-respond-consent"];
+  CHANNEL_RC_TAKE_OVER = 115 [(name) = "rc-take-over"];
+  CHANNEL_RC_RESUME = 116 [(name) = "rc-resume"];
+  CHANNEL_RC_UNDO = 117 [(name) = "rc-undo"];
+  CHANNEL_RC_HUMAN_INPUT = 118 [(name) = "rc-human-input"];
+  CHANNEL_NOTIFICATION_OFFER = 119 [(name) = "notification-offer"];
+  CHANNEL_ENABLE_NOTIFICATIONS = 120 [(name) = "enable-notifications"];
+  CHANNEL_GET_NOTIFICATION_RULES = 121 [(name) = "get-notification-rules"];
+  CHANNEL_SET_NOTIFICATION_RULE = 122 [(name) = "set-notification-rule"];
+  CHANNEL_REMOVE_NOTIFICATION_RULE = 123 [(name) = "remove-notification-rule"];
+  CHANNEL_SET_NOTIFICATION_SINK = 124 [(name) = "set-notification-sink"];
+  CHANNEL_OPEN_NOTIFICATION_SETTINGS = 125 [(name) = "open-notification-settings"];
+  CHANNEL_TELEMETRY = 126;
+}
+
+// What you did to the data the window shows.
+enum Action {
+  ACTION_NOT_SET = 0;
+  ACTION_OTHER = 1;
+  ACTION_SEND_MESSAGE = 2 [(name) = "sendMessage"];
+  ACTION_EDIT_MESSAGE = 3 [(name) = "editMessage"];
+  ACTION_PRESS_BUTTON = 4 [(name) = "pressButton"];
+  ACTION_OPEN_THREAD = 5 [(name) = "openThread"];
+  ACTION_START_THREAD = 6 [(name) = "startThread"];
+  ACTION_UPDATE_CHAT = 7 [(name) = "updateChat"];
+  ACTION_PAIR_CHAT = 8 [(name) = "pairChat"];
+  ACTION_MARK_READ = 9 [(name) = "markRead"];
+  ACTION_LOAD_OLDER_MESSAGES = 10 [(name) = "loadOlderMessages"];
+  ACTION_LOAD_MESSAGES_UNTIL = 11 [(name) = "loadMessagesUntil"];
+  ACTION_LOAD_OLDER_RUN_LOG = 12 [(name) = "loadOlderRunLog"];
+  ACTION_RESET_RUN_LOG = 13 [(name) = "resetRunLog"];
+  ACTION_LOAD_MORE_CHATS = 14 [(name) = "loadMoreChats"];
+  ACTION_LOAD_MORE_THREADS = 15 [(name) = "loadMoreThreads"];
+  ACTION_LOAD_MORE_RESOURCES = 16 [(name) = "loadMoreResources"];
+  ACTION_CREATE_BOT = 17 [(name) = "createBot"];
+  ACTION_ADD_RUNTIME = 18 [(name) = "addRuntime"];
+  ACTION_INSTALL_RUNTIME = 19 [(name) = "installRuntime"];
+  ACTION_LOGIN_RUNTIME = 20 [(name) = "loginRuntime"];
+  ACTION_SUBMIT_FORM = 21 [(name) = "submitForm"];
+  ACTION_SET_NODE_STT = 22 [(name) = "setNodeStt"];
+  ACTION_INSTALL_NODE_STT = 23 [(name) = "installNodeStt"];
+  ACTION_CANCEL_NODE_STT = 24 [(name) = "cancelNodeStt"];
+  ACTION_REMOVE_NODE_STT = 25 [(name) = "removeNodeStt"];
+}
+
+// A button or field of Axe (macOS), by the fixed id it has in the code. Its text is never sent.
+enum Control {
+  CONTROL_NOT_SET = 0;
+  CONTROL_OTHER = 1;
+  CONTROL_ACTIVATION = 2;
+  CONTROL_ALL_THREADS = 3 [(name) = "all-threads"];
+  CONTROL_ARCHIVED_THREAD_BACK = 4 [(name) = "archived-thread-back"];
+  CONTROL_ARCHIVED_THREAD_FOOTER = 5 [(name) = "archived-thread-footer"];
+  CONTROL_ATTACHMENT_DOWNLOAD = 6 [(name) = "attachment-download"];
+  CONTROL_ATTACHMENT_FILE = 7 [(name) = "attachment-file"];
+  CONTROL_ATTACHMENT_IMAGE = 8 [(name) = "attachment-image"];
+  CONTROL_ATTACHMENT_REMOVE = 9 [(name) = "attachment-remove"];
+  CONTROL_ATTACHMENT_RETRY = 10 [(name) = "attachment-retry"];
+  CONTROL_ATTACHMENT_THUMB = 11 [(name) = "attachment-thumb"];
+  CONTROL_ATTACHMENT_THUMB_FALLBACK = 12 [(name) = "attachment-thumb-fallback"];
+  CONTROL_ATTENTION_CARD = 13 [(name) = "attention-card"];
+  CONTROL_ATTENTION_CARDS = 14 [(name) = "attention-cards"];
+  CONTROL_ATTENTION_ESCALATED = 15 [(name) = "attention-escalated"];
+  CONTROL_ATTENTION_PRESET = 16 [(name) = "attention-preset"];
+  CONTROL_ATTENTION_STRIP = 17 [(name) = "attention-strip"];
+  CONTROL_ATTENTION_TASK = 18 [(name) = "attention-task"];
+  CONTROL_BLOB_DOWNLOAD = 19 [(name) = "blob-download"];
+  CONTROL_BLOB_PRESET = 20 [(name) = "blob-preset"];
+  CONTROL_BOT_MONOGRAM = 21 [(name) = "bot-monogram"];
+  CONTROL_BOT_NAME = 22 [(name) = "bot-name"];
+  CONTROL_BOT_OPEN_CHAT = 23 [(name) = "bot-open-chat"];
+  CONTROL_BOT_PICKER = 24 [(name) = "bot-picker"];
+  CONTROL_BOT_PLACEMENT = 25 [(name) = "bot-placement"];
+  CONTROL_BOT_PLACEMENT_NOW = 26 [(name) = "bot-placement-now"];
+  CONTROL_BOT_STATUS = 27 [(name) = "bot-status"];
+  CONTROL_BROWSER_ADDRESS = 28 [(name) = "browser-address"];
+  CONTROL_BROWSER_ADDRESS_DISPLAY = 29 [(name) = "browser-address-display"];
+  CONTROL_BROWSER_AUTH = 30 [(name) = "browser-auth"];
+  CONTROL_BROWSER_AUTH_BTN = 31 [(name) = "browser-auth-btn"];
+  CONTROL_BROWSER_BACK = 32 [(name) = "browser-back"];
+  CONTROL_BROWSER_BLOCKED = 33 [(name) = "browser-blocked"];
+  CONTROL_BROWSER_ERROR = 34 [(name) = "browser-error"];
+  CONTROL_BROWSER_EXPIRED = 35 [(name) = "browser-expired"];
+  CONTROL_BROWSER_FALLBACK = 36 [(name) = "browser-fallback"];
+  CONTROL_BROWSER_FORWARD = 37 [(name) = "browser-forward"];
+  CONTROL_BROWSER_OPEN_EXTERNAL = 38 [(name) = "browser-open-external"];
+  CONTROL_BROWSER_PANE = 39 [(name) = "browser-pane"];
+  CONTROL_BROWSER_RELOAD = 40 [(name) = "browser-reload"];
+  CONTROL_BROWSER_TUNNEL_META = 41 [(name) = "browser-tunnel-meta"];
+  CONTROL_BROWSER_URL_HOST = 42 [(name) = "browser-url-host"];
+  CONTROL_BROWSER_URL_PATH = 43 [(name) = "browser-url-path"];
+  CONTROL_BROWSER_VIEWPORT = 44 [(name) = "browser-viewport"];
+  CONTROL_CANVAS_EMPTY = 45 [(name) = "canvas-empty"];
+  CONTROL_CANVAS_EMPTY_HINT = 46 [(name) = "canvas-empty-hint"];
+  CONTROL_CANVAS_EMPTY_HINT_TOGGLE_CHAT = 47 [(name) = "canvas-empty-hint-toggle-chat"];
+  CONTROL_CANVAS_EMPTY_HINT_TOGGLE_LAYOUT = 48 [(name) = "canvas-empty-hint-toggle-layout"];
+  CONTROL_CANVAS_EMPTY_HINTS = 49 [(name) = "canvas-empty-hints"];
+  CONTROL_CANVAS_NARROW_SWITCHER = 50 [(name) = "canvas-narrow-switcher"];
+  CONTROL_CANVAS_PANE = 51 [(name) = "canvas-pane"];
+  CONTROL_CANVAS_RAIL_POS = 52 [(name) = "canvas-rail-pos"];
+  CONTROL_CANVAS_SPLIT = 53 [(name) = "canvas-split"];
+  CONTROL_CANVAS_SWITCHER_PILL = 54 [(name) = "canvas-switcher-pill"];
+  CONTROL_CANVAS_TAB = 55 [(name) = "canvas-tab"];
+  CONTROL_CANVAS_TAB_CLOSE = 56 [(name) = "canvas-tab-close"];
+  CONTROL_CANVAS_TAB_DROP_LINE = 57 [(name) = "canvas-tab-drop-line"];
+  CONTROL_CANVAS_TAB_LIST = 58 [(name) = "canvas-tab-list"];
+  CONTROL_CANVAS_TAB_NEW = 59 [(name) = "canvas-tab-new"];
+  CONTROL_CANVAS_TAB_PANEL = 60 [(name) = "canvas-tab-panel"];
+  CONTROL_CANVAS_TAB_RAIL = 61 [(name) = "canvas-tab-rail"];
+  CONTROL_CANVAS_TAB_RAIL_COLLAPSE = 62 [(name) = "canvas-tab-rail-collapse"];
+  CONTROL_CANVAS_TAB_RAIL_MENU = 63 [(name) = "canvas-tab-rail-menu"];
+  CONTROL_CANVAS_TAB_RAIL_POSITION = 64 [(name) = "canvas-tab-rail-position"];
+  CONTROL_CANVAS_TAB_RENAME = 65 [(name) = "canvas-tab-rename"];
+  CONTROL_CANVAS_WORKSPACE = 66 [(name) = "canvas-workspace"];
+  CONTROL_CANVAS_WORKSPACE_SHELL = 67 [(name) = "canvas-workspace-shell"];
+  CONTROL_CHAT_EXPAND = 68 [(name) = "chat-expand"];
+  CONTROL_CHAT_LIST_TOGGLE = 69 [(name) = "chat-list-toggle"];
+  CONTROL_CHAT_RAIL = 70 [(name) = "chat-rail"];
+  CONTROL_CHAT_RAIL_RESIZER = 71 [(name) = "chat-rail-resizer"];
+  CONTROL_CHAT_RAIL_SCRIM = 72 [(name) = "chat-rail-scrim"];
+  CONTROL_CHAT_RAIL_SCROLL = 73 [(name) = "chat-rail-scroll"];
+  CONTROL_CHAT_RAIL_SLOT = 74 [(name) = "chat-rail-slot"];
+  CONTROL_CHAT_RAIL_STAGE = 75 [(name) = "chat-rail-stage"];
+  CONTROL_CHAT_SURFACE = 76 [(name) = "chat-surface"];
+  CONTROL_CHAT_SWITCHER_FILTER = 77 [(name) = "chat-switcher-filter"];
+  CONTROL_CHAT_SWITCHER_ITEM = 78 [(name) = "chat-switcher-item"];
+  CONTROL_CHAT_THREADS = 79 [(name) = "chat-threads"];
+  CONTROL_CHAT_THREADS_COLLAPSE = 80 [(name) = "chat-threads-collapse"];
+  CONTROL_CHAT_TITLE_TRIGGER = 81 [(name) = "chat-title-trigger"];
+  CONTROL_CHAT_TO_END = 82 [(name) = "chat-to-end"];
+  CONTROL_CHECKING = 83;
+  CONTROL_CHROME_CHAT_HIDE = 84 [(name) = "chrome-chat-hide"];
+  CONTROL_CHROME_CHAT_LAYOUT = 85 [(name) = "chrome-chat-layout"];
+  CONTROL_CHROME_CHAT_SHOW = 86 [(name) = "chrome-chat-show"];
+  CONTROL_CHROME_SEARCH = 87 [(name) = "chrome-search"];
+  CONTROL_CHROME_THEME = 88 [(name) = "chrome-theme"];
+  CONTROL_CLI = 89;
+  CONTROL_CLI_BANNER = 90 [(name) = "cli-banner"];
+  CONTROL_CLI_OWNER = 91 [(name) = "cli-owner"];
+  CONTROL_CMDK = 92;
+  CONTROL_CMDK_ACTIVE_FILTER = 93 [(name) = "cmdk-active-filter"];
+  CONTROL_CMDK_EMPTY = 94 [(name) = "cmdk-empty"];
+  CONTROL_CMDK_FILTER_BAR = 95 [(name) = "cmdk-filter-bar"];
+  CONTROL_CMDK_FILTER_MORE = 96 [(name) = "cmdk-filter-more"];
+  CONTROL_CMDK_FOOTER = 97 [(name) = "cmdk-footer"];
+  CONTROL_CMDK_INPUT = 98 [(name) = "cmdk-input"];
+  CONTROL_CMDK_ITEM = 99 [(name) = "cmdk-item"];
+  CONTROL_CMDK_MORE_MENU = 100 [(name) = "cmdk-more-menu"];
+  CONTROL_CMDK_PANEL = 101 [(name) = "cmdk-panel"];
+  CONTROL_CMDK_RESOURCE_ERROR = 102 [(name) = "cmdk-resource-error"];
+  CONTROL_CMDK_WIDGET_ERROR = 103 [(name) = "cmdk-widget-error"];
+  CONTROL_CODE_COPY = 104 [(name) = "code-copy"];
+  CONTROL_COMPANION = 105;
+  CONTROL_COMPANION_RESIZER = 106 [(name) = "companion-resizer"];
+  CONTROL_COMPOSER = 107;
+  CONTROL_COMPOSER_ATTACH = 108 [(name) = "composer-attach"];
+  CONTROL_CONNECTION_RETRY = 109 [(name) = "connection-retry"];
+  CONTROL_CORE_UPDATE = 110 [(name) = "core-update"];
+  CONTROL_COST_BREAKDOWN = 111 [(name) = "cost-breakdown"];
+  CONTROL_COST_PRESET = 112 [(name) = "cost-preset"];
+  CONTROL_COST_SERIES = 113 [(name) = "cost-series"];
+  CONTROL_COST_TOTAL = 114 [(name) = "cost-total"];
+  CONTROL_DAEMONS_RESTART = 115 [(name) = "daemons-restart"];
+  CONTROL_DESKTOP_VERSION = 116 [(name) = "desktop-version"];
+  CONTROL_DEVICE_CODE = 117 [(name) = "device-code"];
+  CONTROL_DOC_PRESET = 118 [(name) = "doc-preset"];
+  CONTROL_DOT_CANVAS = 119 [(name) = "dot-canvas"];
+  CONTROL_FLEET_NODE = 120 [(name) = "fleet-node"];
+  CONTROL_FLEET_NODES = 121 [(name) = "fleet-nodes"];
+  CONTROL_FLEET_PRESET = 122 [(name) = "fleet-preset"];
+  CONTROL_FLEET_RUNTIME = 123 [(name) = "fleet-runtime"];
+  CONTROL_FLEET_RUNTIMES_ON = 124 [(name) = "fleet-runtimes-on"];
+  CONTROL_FLEET_STRIP = 125 [(name) = "fleet-strip"];
+  CONTROL_FORMAT_PROBLEM = 126 [(name) = "format-problem"];
+  CONTROL_GENERATED_ERROR = 127 [(name) = "generated-error"];
+  CONTROL_GENERATED_HEADER_RELOAD = 128 [(name) = "generated-header-reload"];
+  CONTROL_GENERATED_RELOAD = 129 [(name) = "generated-reload"];
+  CONTROL_GENERATED_REMOVED = 130 [(name) = "generated-removed"];
+  CONTROL_GENERATED_UPDATE = 131 [(name) = "generated-update"];
+  CONTROL_GENERATED_VIEWPORT = 132 [(name) = "generated-viewport"];
+  CONTROL_GENERATED_WIDGET = 133 [(name) = "generated-widget"];
+  CONTROL_GENERATED_WIDGET_FALLBACK = 134 [(name) = "generated-widget-fallback"];
+  CONTROL_GOALS_DETAIL = 135 [(name) = "goals-detail"];
+  CONTROL_GOALS_LIST = 136 [(name) = "goals-list"];
+  CONTROL_GOALS_PRESET = 137 [(name) = "goals-preset"];
+  CONTROL_GOALS_ROW = 138 [(name) = "goals-row"];
+  CONTROL_GOALS_STRIP = 139 [(name) = "goals-strip"];
+  CONTROL_HUD = 140;
+  CONTROL_HUD_CARD = 141 [(name) = "hud-card"];
+  CONTROL_INSTALLING = 142;
+  CONTROL_LINK = 143;
+  CONTROL_LOCAL_CHAT_SWITCHER = 144 [(name) = "local-chat-switcher"];
+  CONTROL_LOCAL_NODE = 145 [(name) = "local-node"];
+  CONTROL_LOCAL_SWITCHER_GLOBAL_SEARCH = 146 [(name) = "local-switcher-global-search"];
+  CONTROL_MESSAGE_BUBBLE = 147 [(name) = "message-bubble"];
+  CONTROL_MESSAGE_BUTTON = 148 [(name) = "message-button"];
+  CONTROL_MESSAGE_COPY = 149 [(name) = "message-copy"];
+  CONTROL_MESSAGE_EDIT = 150 [(name) = "message-edit"];
+  CONTROL_MESSAGE_EXPAND_TOGGLE = 151 [(name) = "message-expand-toggle"];
+  CONTROL_MESSAGE_MORE = 152 [(name) = "message-more"];
+  CONTROL_MESSAGE_OPEN_THREAD = 153 [(name) = "message-open-thread"];
+  CONTROL_MESSAGE_REACT = 154 [(name) = "message-react"];
+  CONTROL_MESSAGE_REACT_CLOSE = 155 [(name) = "message-react-close"];
+  CONTROL_MESSAGE_REACTION = 156 [(name) = "message-reaction"];
+  CONTROL_MESSAGE_REPLY = 157 [(name) = "message-reply"];
+  CONTROL_MESSAGE_REPLY_IN_THREAD = 158 [(name) = "message-reply-in-thread"];
+  CONTROL_MESSAGE_SHOW_IN_CHAT = 159 [(name) = "message-show-in-chat"];
+  CONTROL_MESSAGE_TEXT_CLIP = 160 [(name) = "message-text-clip"];
+  CONTROL_MESSAGE_TEXT_CONTENT = 161 [(name) = "message-text-content"];
+  CONTROL_MESSAGE_TEXT_FADE = 162 [(name) = "message-text-fade"];
+  CONTROL_NAME_PROBLEM = 163 [(name) = "name-problem"];
+  CONTROL_NODE_ERROR = 164 [(name) = "node-error"];
+  CONTROL_NOTICE_OPEN_RUNTIMES = 165 [(name) = "notice-open-runtimes"];
+  CONTROL_NOTIFY_ENABLE = 166 [(name) = "notify-enable"];
+  CONTROL_NOTIFY_LATER = 167 [(name) = "notify-later"];
+  CONTROL_NOTIFY_OFFER = 168 [(name) = "notify-offer"];
+  CONTROL_ONBOARDING = 169;
+  CONTROL_ONBOARDING_STATUS = 170 [(name) = "onboarding-status"];
+  CONTROL_PAIRING = 171;
+  CONTROL_PAIRING_CANCEL = 172 [(name) = "pairing-cancel"];
+  CONTROL_PAIRING_CONNECT = 173 [(name) = "pairing-connect"];
+  CONTROL_PANE_CLOSE = 174 [(name) = "pane-close"];
+  CONTROL_PANE_HEADER = 175 [(name) = "pane-header"];
+  CONTROL_PANE_MORE = 176 [(name) = "pane-more"];
+  CONTROL_PANE_READING_MODE = 177 [(name) = "pane-reading-mode"];
+  CONTROL_PANE_SPLIT_DOWN = 178 [(name) = "pane-split-down"];
+  CONTROL_PANE_SPLIT_RIGHT = 179 [(name) = "pane-split-right"];
+  CONTROL_PANE_ZOOM = 180 [(name) = "pane-zoom"];
+  CONTROL_PREVIEW_CLOSE = 181 [(name) = "preview-close"];
+  CONTROL_PREVIEW_DOWNLOAD = 182 [(name) = "preview-download"];
+  CONTROL_PREVIEW_MODAL = 183 [(name) = "preview-modal"];
+  CONTROL_PREVIEW_MODAL_BACKDROP = 184 [(name) = "preview-modal-backdrop"];
+  CONTROL_PREVIEW_OPEN_PANE = 185 [(name) = "preview-open-pane"];
+  CONTROL_PREVIEW_OPEN_TAB = 186 [(name) = "preview-open-tab"];
+  CONTROL_PREVIEW_WIDGET_STATUS = 187 [(name) = "preview-widget-status"];
+  CONTROL_PROFILE_MENU = 188 [(name) = "profile-menu"];
+  CONTROL_PROFILE_SETUP = 189 [(name) = "profile-setup"];
+  CONTROL_PROFILE_SETUP_SUBMIT = 190 [(name) = "profile-setup-submit"];
+  CONTROL_PROFILE_SWITCH = 191 [(name) = "profile-switch"];
+  CONTROL_PULSE = 192;
+  CONTROL_PULSE_GRAPH = 193 [(name) = "pulse-graph"];
+  CONTROL_PULSE_HEAT = 194 [(name) = "pulse-heat"];
+  CONTROL_PULSE_KPIS = 195 [(name) = "pulse-kpis"];
+  CONTROL_PULSE_NODE = 196 [(name) = "pulse-node"];
+  CONTROL_PULSE_PRESET = 197 [(name) = "pulse-preset"];
+  CONTROL_PULSE_RUNTIMES = 198 [(name) = "pulse-runtimes"];
+  CONTROL_PULSE_TASKS = 199 [(name) = "pulse-tasks"];
+  CONTROL_RC_ALLOWED = 200 [(name) = "rc-allowed"];
+  CONTROL_RC_ALLOWED_EMPTY = 201 [(name) = "rc-allowed-empty"];
+  CONTROL_RC_ALLOWED_LIST = 202 [(name) = "rc-allowed-list"];
+  CONTROL_RC_ATTRIBUTION = 203 [(name) = "rc-attribution"];
+  CONTROL_RC_CONSENT_ALWAYS = 204 [(name) = "rc-consent-always"];
+  CONTROL_RC_CONSENT_DENY = 205 [(name) = "rc-consent-deny"];
+  CONTROL_RC_CONSENT_DETAIL = 206 [(name) = "rc-consent-detail"];
+  CONTROL_RC_CONSENT_DIALOG = 207 [(name) = "rc-consent-dialog"];
+  CONTROL_RC_CONSENT_ONCE = 208 [(name) = "rc-consent-once"];
+  CONTROL_RC_CONSENT_REASON = 209 [(name) = "rc-consent-reason"];
+  CONTROL_RC_CONSENT_RUN = 210 [(name) = "rc-consent-run"];
+  CONTROL_RC_DRIVE_FRAME = 211 [(name) = "rc-drive-frame"];
+  CONTROL_RC_DRIVE_PILL = 212 [(name) = "rc-drive-pill"];
+  CONTROL_RC_MUTED = 213 [(name) = "rc-muted"];
+  CONTROL_RC_MUTED_LIST = 214 [(name) = "rc-muted-list"];
+  CONTROL_RC_RESUME = 215 [(name) = "rc-resume"];
+  CONTROL_RC_REVOKE = 216 [(name) = "rc-revoke"];
+  CONTROL_RC_SCREENSHOT_ALLOWED = 217 [(name) = "rc-screenshot-allowed"];
+  CONTROL_RC_SCREENSHOT_ALLOWED_LIST = 218 [(name) = "rc-screenshot-allowed-list"];
+  CONTROL_RC_SCREENSHOT_REVOKE = 219 [(name) = "rc-screenshot-revoke"];
+  CONTROL_RC_STOP = 220 [(name) = "rc-stop"];
+  CONTROL_RC_TAKE_OVER = 221 [(name) = "rc-take-over"];
+  CONTROL_RC_UNDO_ALL = 222 [(name) = "rc-undo-all"];
+  CONTROL_RC_UNDO_ONE = 223 [(name) = "rc-undo-one"];
+  CONTROL_RC_UNMUTE = 224 [(name) = "rc-unmute"];
+  CONTROL_REPLY_CANCEL = 225 [(name) = "reply-cancel"];
+  CONTROL_REPLY_CHIP = 226 [(name) = "reply-chip"];
+  CONTROL_REPLY_QUOTE = 227 [(name) = "reply-quote"];
+  CONTROL_ROUTINES_LIST = 228 [(name) = "routines-list"];
+  CONTROL_ROUTINES_ROW = 229 [(name) = "routines-row"];
+  CONTROL_RUN_TRACE_BACK = 230 [(name) = "run-trace-back"];
+  CONTROL_RUNS_LIST = 231 [(name) = "runs-list"];
+  CONTROL_RUNS_PRESET = 232 [(name) = "runs-preset"];
+  CONTROL_RUNS_ROW = 233 [(name) = "runs-row"];
+  CONTROL_RUNS_STRIP = 234 [(name) = "runs-strip"];
+  CONTROL_RUNTIME_BADGE = 235 [(name) = "runtime-badge"];
+  CONTROL_RUNTIME_BANNER = 236 [(name) = "runtime-banner"];
+  CONTROL_SCOPED_THREAD_POPOVER = 237 [(name) = "scoped-thread-popover"];
+  CONTROL_SCOPED_THREADS_EMPTY = 238 [(name) = "scoped-threads-empty"];
+  CONTROL_SCOPED_THREADS_INCLUDE_ARCHIVED = 239 [(name) = "scoped-threads-include-archived"];
+  CONTROL_SCOPED_THREADS_LOAD_MORE = 240 [(name) = "scoped-threads-load-more"];
+  CONTROL_SEALED_FORM_CARD = 241 [(name) = "sealed-form-card"];
+  CONTROL_SEALED_FORM_OPEN = 242 [(name) = "sealed-form-open"];
+  CONTROL_SEALED_FORM_SEND = 243 [(name) = "sealed-form-send"];
+  CONTROL_SEALED_NOTE = 244 [(name) = "sealed-note"];
+  CONTROL_SERVICES_LIST = 245 [(name) = "services-list"];
+  CONTROL_SERVICES_LOG = 246 [(name) = "services-log"];
+  CONTROL_SERVICES_PRESET = 247 [(name) = "services-preset"];
+  CONTROL_SERVICES_ROW = 248 [(name) = "services-row"];
+  CONTROL_SERVICES_STRIP = 249 [(name) = "services-strip"];
+  CONTROL_SETTINGS = 250;
+  CONTROL_SETTINGS_PROFILE = 251 [(name) = "settings-profile"];
+  CONTROL_SETTINGS_SAVE = 252 [(name) = "settings-save"];
+  CONTROL_SETTINGS_SCOPE = 253 [(name) = "settings-scope"];
+  CONTROL_SETTINGS_SECTION = 254 [(name) = "settings-section"];
+  CONTROL_SETTINGS_SWITCH_PROFILE = 255 [(name) = "settings-switch-profile"];
+  CONTROL_SETTINGS_TEST_CONNECTION = 256 [(name) = "settings-test-connection"];
+  CONTROL_SIDEBAR_ARCHIVED_CHAT = 257 [(name) = "sidebar-archived-chat"];
+  CONTROL_SIDEBAR_CHAT = 258 [(name) = "sidebar-chat"];
+  CONTROL_SIDEBAR_CLOSE = 259 [(name) = "sidebar-close"];
+  CONTROL_SIDEBAR_ROOT_PAGE = 260 [(name) = "sidebar-root-page"];
+  CONTROL_SIDEBAR_SELECTION_PILL = 261 [(name) = "sidebar-selection-pill"];
+  CONTROL_SIDEBAR_THREAD = 262 [(name) = "sidebar-thread"];
+  CONTROL_SIDEBAR_THREADS_BACK = 263 [(name) = "sidebar-threads-back"];
+  CONTROL_SIDEBAR_THREADS_EMPTY = 264 [(name) = "sidebar-threads-empty"];
+  CONTROL_SIDEBAR_THREADS_INCLUDE_ARCHIVED = 265 [(name) = "sidebar-threads-include-archived"];
+  CONTROL_SIDEBAR_THREADS_LIST = 266 [(name) = "sidebar-threads-list"];
+  CONTROL_SIDEBAR_THREADS_LOAD_MORE = 267 [(name) = "sidebar-threads-load-more"];
+  CONTROL_SIDEBAR_THREADS_PAGE = 268 [(name) = "sidebar-threads-page"];
+  CONTROL_SIDEBAR_THREADS_SEARCH = 269 [(name) = "sidebar-threads-search"];
+  CONTROL_STT_PICKER = 270 [(name) = "stt-picker"];
+  CONTROL_TASK_NODE = 271 [(name) = "task-node"];
+  CONTROL_TASK_PRESET = 272 [(name) = "task-preset"];
+  CONTROL_TASK_RUN_ROW = 273 [(name) = "task-run-row"];
+  CONTROL_TASK_RUN_TRACE = 274 [(name) = "task-run-trace"];
+  CONTROL_TASK_RUNS_LIST = 275 [(name) = "task-runs-list"];
+  CONTROL_TASK_SUMMARY = 276 [(name) = "task-summary"];
+  CONTROL_TASKS_LIST = 277 [(name) = "tasks-list"];
+  CONTROL_TASKS_PRESET = 278 [(name) = "tasks-preset"];
+  CONTROL_TASKS_ROW = 279 [(name) = "tasks-row"];
+  CONTROL_TASKS_STRIP = 280 [(name) = "tasks-strip"];
+  CONTROL_THREAD_ARCHIVE = 281 [(name) = "thread-archive"];
+  CONTROL_THREAD_ARCHIVE_BTN = 282 [(name) = "thread-archive-btn"];
+  CONTROL_THREAD_ARCHIVED_BADGE = 283 [(name) = "thread-archived-badge"];
+  CONTROL_THREAD_BACK = 284 [(name) = "thread-back"];
+  CONTROL_THREAD_CLOSE = 285 [(name) = "thread-close"];
+  CONTROL_THREAD_ERROR = 286 [(name) = "thread-error"];
+  CONTROL_THREAD_FOCUS_BTN = 287 [(name) = "thread-focus-btn"];
+  CONTROL_THREAD_FOCUS_CAP = 288 [(name) = "thread-focus-cap"];
+  CONTROL_THREAD_HEADER_ERROR = 289 [(name) = "thread-header-error"];
+  CONTROL_THREAD_RENAME = 290 [(name) = "thread-rename"];
+  CONTROL_THREAD_RENAME_INPUT = 291 [(name) = "thread-rename-input"];
+  CONTROL_THREAD_REPLIES = 292 [(name) = "thread-replies"];
+  CONTROL_THREAD_RESIZER = 293 [(name) = "thread-resizer"];
+  CONTROL_THREAD_SWITCHER_FILTER = 294 [(name) = "thread-switcher-filter"];
+  CONTROL_THREAD_SWITCHER_ITEM = 295 [(name) = "thread-switcher-item"];
+  CONTROL_THREAD_TITLE_EDIT = 296 [(name) = "thread-title-edit"];
+  CONTROL_THREAD_TITLE_INPUT = 297 [(name) = "thread-title-input"];
+  CONTROL_TITLE_BAR = 298 [(name) = "title-bar"];
+  CONTROL_UNKNOWN = 299;
+  CONTROL_UPDATE_ACT = 300 [(name) = "update-act"];
+  CONTROL_UPDATE_BANNER = 301 [(name) = "update-banner"];
+  CONTROL_UPDATE_CHANNEL = 302 [(name) = "update-channel"];
+  CONTROL_UPDATE_CHECK = 303 [(name) = "update-check"];
+  CONTROL_UPDATE_DETAIL = 304 [(name) = "update-detail"];
+  CONTROL_UPDATE_ELSEWHERE = 305 [(name) = "update-elsewhere"];
+  CONTROL_UPDATE_INSTALL = 306 [(name) = "update-install"];
+  CONTROL_UPDATE_LAST_ERROR = 307 [(name) = "update-last-error"];
+  CONTROL_UPDATE_RANGE = 308 [(name) = "update-range"];
+  CONTROL_UPDATE_STATUS = 309 [(name) = "update-status"];
+  CONTROL_UPDATE_VERSION = 310 [(name) = "update-version"];
+  CONTROL_VOICE_CANCEL = 311 [(name) = "voice-cancel"];
+  CONTROL_VOICE_DONE = 312 [(name) = "voice-done"];
+  CONTROL_VOICE_METER = 313 [(name) = "voice-meter"];
+  CONTROL_VOICE_OPTIONS = 314 [(name) = "voice-options"];
+  CONTROL_VOICE_START = 315 [(name) = "voice-start"];
+  CONTROL_VOICE_STRIP = 316 [(name) = "voice-strip"];
+  CONTROL_WAITING_FOR_NODE = 317 [(name) = "waiting-for-node"];
+  CONTROL_WORKSPACE = 318;
+}
+
+// A key chord the app acts on. No other key is looked at.
+enum Shortcut {
+  SHORTCUT_NOT_SET = 0;
+  SHORTCUT_OTHER = 1;
+  SHORTCUT_SEARCH = 2;
+  SHORTCUT_TAKE_OVER = 3;
+  SHORTCUT_TOGGLE_CHAT_VISIBILITY = 4;
+  SHORTCUT_TOGGLE_CHAT_LAYOUT = 5;
+  SHORTCUT_CLOSE_PANE = 6;
+  SHORTCUT_NEW_TAB = 7;
+  SHORTCUT_SELECT_TAB = 8;
+  SHORTCUT_ZOOM_IN = 9;
+  SHORTCUT_ZOOM_OUT = 10;
+  SHORTCUT_ZOOM_RESET = 11;
+  SHORTCUT_SPLIT_RIGHT = 12;
+  SHORTCUT_SPLIT_DOWN = 13;
+  SHORTCUT_TOGGLE_ZOOM = 14;
+  SHORTCUT_CYCLE_PANE = 15;
+  SHORTCUT_FOCUS_PANE = 16;
+  SHORTCUT_RESIZE_PANE = 17;
+  SHORTCUT_FOCUS_ADDRESS = 18;
+}
+
+// A type of pane. A widget you installed is only ever `custom`.
+enum Pane {
+  PANE_NOT_SET = 0;
+  PANE_OTHER = 1;
+  PANE_DOC = 2;
+  PANE_BLOB = 3;
+  PANE_TASK = 4;
+  PANE_CHAT = 5;
+  PANE_BROWSER = 6;
+  PANE_TASKS = 7;
+  PANE_COST = 8;
+  PANE_RUNS = 9;
+  PANE_ATTENTION = 10;
+  PANE_SERVICES = 11;
+  PANE_FLEET = 12;
+  PANE_GOALS = 13;
+  PANE_PULSE = 14;
+  PANE_CUSTOM = 15;
+}
+
+// An HTTP method.
+enum Method {
+  METHOD_NOT_SET = 0;
+  METHOD_OTHER = 1;
+  METHOD_GET = 2 [(name) = "GET"];
+  METHOD_POST = 3 [(name) = "POST"];
+  METHOD_PUT = 4 [(name) = "PUT"];
+  METHOD_PATCH = 5 [(name) = "PATCH"];
+  METHOD_DELETE = 6 [(name) = "DELETE"];
+  METHOD_HEAD = 7 [(name) = "HEAD"];
+  METHOD_OPTIONS = 8 [(name) = "OPTIONS"];
+}
+
+// How something ended.
+enum Outcome {
+  OUTCOME_NOT_SET = 0;
+  OUTCOME_OTHER = 1;
+  OUTCOME_OK = 2;
+  OUTCOME_REFUSED = 3;
+  OUTCOME_FAILED = 4;
+  OUTCOME_UNREACHABLE = 5;
+  OUTCOME_KILLED = 6;
+  OUTCOME_NOT_STARTED = 7;
+  OUTCOME_UNKNOWN = 8;
+}
+
+// Who called: the kind of credential, never which one.
+enum Caller {
+  CALLER_NOT_SET = 0;
+  CALLER_OTHER = 1;
+  CALLER_OWNER = 2;
+  CALLER_BOT = 3;
+  CALLER_RUN = 4;
+  CALLER_NODE = 5;
+  CALLER_OPS = 6;
+}
+
+// A database connection: the one that writes, or one that only reads.
+enum Connection {
+  CONNECTION_NOT_SET = 0;
+  CONNECTION_OTHER = 1;
+  CONNECTION_WRITE = 2;
+  CONNECTION_READ = 3;
+}
+
+// A connection that stays open.
+enum StreamKind {
+  STREAM_KIND_NOT_SET = 0;
+  STREAM_KIND_OTHER = 1;
+  STREAM_KIND_CHANGES = 2;
+  STREAM_KIND_REMOTE_CONTROL = 3;
+  STREAM_KIND_CHAT = 4;
+  STREAM_KIND_NODE_LINK = 5;
+  STREAM_KIND_SERVER_LINK = 6;
+  STREAM_KIND_TUNNEL = 7;
+}
+
+// A background job of the server or the node.
+enum Job {
+  JOB_NOT_SET = 0;
+  JOB_OTHER = 1;
+  JOB_SCHEDULER = 2;
+  JOB_HOUSEKEEPING = 3;
+  JOB_FORMS = 4;
+  JOB_DOC_MAINTAIN = 5;
+  JOB_NODE_WATCH = 6;
+  JOB_SEARCH_BACKFILL = 7;
+  JOB_TELEGRAM_POLL = 8;
+  JOB_TELEGRAM_BOARD = 9;
+  JOB_TELEGRAM_TYPING = 10;
+  JOB_TELEGRAM_RETRO = 11;
+  JOB_TELEGRAM_NOTIFY = 12;
+  JOB_NODE_HOUSEKEEPING = 13;
+}
+
+// A kind of program axe starts, never which one.
+enum Program {
+  PROGRAM_NOT_SET = 0;
+  PROGRAM_OTHER = 1;
+  PROGRAM_TASK_RUN = 2;
+  PROGRAM_BOT_RUN = 3;
+  PROGRAM_PRE_CHECK = 4;
+  PROGRAM_SERVICE = 5;
+  PROGRAM_SCHEDULED_SERVICE = 6;
+  PROGRAM_GIT = 7;
+  PROGRAM_HARNESS = 8;
+  PROGRAM_SPEECH = 9;
+  PROGRAM_AXE = 10;
+  PROGRAM_TOOL = 11;
+}
+
+// How bad a logged message was.
+enum Level {
+  LEVEL_NOT_SET = 0;
+  LEVEL_OTHER = 1;
+  LEVEL_WARN = 2;
+  LEVEL_ERROR = 3;
+}
+
+// What part of the window: the app itself, a web page or an installed widget.
+enum View {
+  VIEW_NOT_SET = 0;
+  VIEW_OTHER = 1;
+  VIEW_APP = 2;
+  VIEW_BROWSER = 3;
+  VIEW_WIDGET = 4;
+  VIEW_UNKNOWN = 5;
+}
+
+// How far a mouse press got.
+enum Stage {
+  STAGE_NOT_SET = 0;
+  STAGE_OTHER = 1;
+  STAGE_RECEIVED = 2;
+  STAGE_POINTER_DOWN = 3;
+  STAGE_POINTER_UP = 4;
+  STAGE_POINTER_CANCEL = 5;
+  STAGE_CLICK = 6;
+}
+
+// What happened to the app or its window.
+enum WindowChange {
+  WINDOW_CHANGE_NOT_SET = 0;
+  WINDOW_CHANGE_OTHER = 1;
+  WINDOW_CHANGE_APP_ACTIVE = 2;
+  WINDOW_CHANGE_APP_INACTIVE = 3;
+  WINDOW_CHANGE_FOCUS = 4;
+  WINDOW_CHANGE_BLUR = 5;
+  WINDOW_CHANGE_SHOW = 6;
+  WINDOW_CHANGE_HIDE = 7;
+  WINDOW_CHANGE_MINIMIZE = 8;
+  WINDOW_CHANGE_RESTORE = 9;
+  WINDOW_CHANGE_CLOSED = 10;
+}
+
+// Remote control started or ended.
+enum LeaseChange {
+  LEASE_CHANGE_NOT_SET = 0;
+  LEASE_CHANGE_OTHER = 1;
+  LEASE_CHANGE_START = 2;
+  LEASE_CHANGE_END = 3;
+}
+
+// Why remote control ended.
+enum LeaseEnd {
+  LEASE_END_NOT_SET = 0;
+  LEASE_END_OTHER = 1;
+  LEASE_END_ENDED = 2;
+  LEASE_END_TAKEN_OVER = 3;
+  LEASE_END_IDLE = 4;
+  LEASE_END_DISABLED = 5;
+  LEASE_END_REVOKED = 6;
+  LEASE_END_DENIED = 7;
+  LEASE_END_DISCONNECTED = 8;
+  LEASE_END_RUN_ENDED = 9;
+}
+
+// What happened to a pane.
+enum PaneChange {
+  PANE_CHANGE_NOT_SET = 0;
+  PANE_CHANGE_OTHER = 1;
+  PANE_CHANGE_OPENED = 2;
+  PANE_CHANGE_CLOSED = 3;
+  PANE_CHANGE_SHOWN = 4;
+  PANE_CHANGE_HIDDEN = 5;
+}
+
+// How the window stood still.
+enum Freeze {
+  FREEZE_NOT_SET = 0;
+  FREEZE_OTHER = 1;
+  FREEZE_BUSY = 2;
+  FREEZE_UNRESPONSIVE = 3;
+}
+
+// A kind of input.
+enum Input {
+  INPUT_NOT_SET = 0;
+  INPUT_OTHER = 1;
+  INPUT_POINTER = 2;
+  INPUT_KEY = 3;
+}
+
+// A part of the app: its core, its window or a helper process.
+enum Part {
+  PART_NOT_SET = 0;
+  PART_OTHER = 1;
+  PART_MAIN = 2;
+  PART_WINDOW = 3;
+  PART_GPU = 4;
+  PART_UTILITY = 5;
+}
+
+// A kind of error nothing handled.
+enum ErrorKind {
+  ERROR_KIND_NOT_SET = 0;
+  ERROR_KIND_OTHER = 1;
+  ERROR_KIND_ERROR = 2;
+  ERROR_KIND_REJECTION = 3;
+  ERROR_KIND_REACT = 4;
+}
+
+// One of the app's own scripts.
+enum Script {
+  SCRIPT_NOT_SET = 0;
+  SCRIPT_OTHER = 1;
+  SCRIPT_MAIN = 2;
+  SCRIPT_WINDOW = 3;
+  SCRIPT_WINDOW_PART = 4;
+  SCRIPT_PRELOAD = 5;
+}
+
+// Why a process ended. `panic`: axe ran into a bug and said so.
+enum CrashReason {
+  CRASH_REASON_NOT_SET = 0;
+  CRASH_REASON_OTHER = 1;
+  CRASH_REASON_CLEAN_EXIT = 2 [(name) = "clean-exit"];
+  CRASH_REASON_ABNORMAL_EXIT = 3 [(name) = "abnormal-exit"];
+  CRASH_REASON_KILLED = 4;
+  CRASH_REASON_CRASHED = 5;
+  CRASH_REASON_OOM = 6;
+  CRASH_REASON_LAUNCH_FAILED = 7 [(name) = "launch-failed"];
+  CRASH_REASON_INTEGRITY_FAILURE = 8 [(name) = "integrity-failure"];
+  CRASH_REASON_MEMORY_EVICTION = 9 [(name) = "memory-eviction"];
+  CRASH_REASON_PANIC = 10;
+}
+
+// Something serious that stopped axe from working.
+enum Problem {
+  PROBLEM_NOT_SET = 0;
+  PROBLEM_OTHER = 1;
+  PROBLEM_DATABASE = 2;
+  PROBLEM_DISK_FULL = 3;
+  PROBLEM_SERVER_UNREACHABLE = 4;
+  PROBLEM_NO_AGENT_RUN = 5;
+  PROBLEM_START_FAILED = 6;
+  PROBLEM_UPGRADE_FAILED = 7;
+}
+
+// Which part of Axe sent the batch. `mono` is a server and a node in one.
+enum App {
+  APP_NOT_SET = 0;
+  APP_OTHER = 1;
+  APP_DESKTOP = 2;
+  APP_NODE = 3;
+  APP_SERVER = 4;
+  APP_MONO = 5;
+}
+
+// `release`: a released version. `edge`: any other build.
+enum Release {
+  RELEASE_NOT_SET = 0;
+  RELEASE_OTHER = 1;
+  RELEASE_RELEASE = 2;
+  RELEASE_EDGE = 3;
+}
+
+// The operating system.
+enum Os {
+  OS_NOT_SET = 0;
+  OS_OTHER = 1;
+  OS_MACOS = 2;
+  OS_LINUX = 3;
+}
+
+// The kind of processor.
+enum Arch {
+  ARCH_NOT_SET = 0;
+  ARCH_OTHER = 1;
+  ARCH_ARM64 = 2;
+  ARCH_X86_64 = 3;
+}
+
+// How long ago this install sent its first version check.
+enum InstallAge {
+  INSTALL_AGE_NOT_SET = 0;
+  INSTALL_AGE_OTHER = 1;
+  INSTALL_AGE_UNDER_1_WEEK = 2;
+  INSTALL_AGE_UNDER_4_WEEKS = 3;
+  INSTALL_AGE_UNDER_3_MONTHS = 4;
+  INSTALL_AGE_OVER_3_MONTHS = 5;
+}

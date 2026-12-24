@@ -43,7 +43,40 @@ pub fn agent_builder(url: &str) -> ureq::AgentBuilder {
         let roots = webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect();
         Arc::new(BoundedTls::new(roots, HANDSHAKE_TIMEOUT, IDLE_TIMEOUT))
     });
-    let b = no_panic(ureq::AgentBuilder::new()).tls_connector(Arc::clone(&TLS));
+    builder(url, Arc::clone(&TLS))
+}
+
+/// The certificate authorities to trust: the web's, or a test's own.
+#[derive(Clone)]
+pub enum Roots {
+    Web,
+    Only(Arc<rustls::RootCertStore>),
+}
+
+/// [`agent_builder`] with TLS sessions of its own, shared with no other
+/// agent. Without `resume` it never takes one up again either, so the other
+/// side cannot tell that two connections are from the same place.
+pub fn own_agent_builder(url: &str, roots: &Roots, resume: bool) -> ureq::AgentBuilder {
+    let roots = match roots {
+        Roots::Web => webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect(),
+        Roots::Only(r) => (**r).clone(),
+    };
+    let mut tls = BoundedTls::new(roots, HANDSHAKE_TIMEOUT, IDLE_TIMEOUT);
+    if !resume {
+        let config = Arc::get_mut(&mut tls.config).expect("just made");
+        config.resumption = rustls::client::Resumption::disabled();
+    }
+    let b = builder(url, Arc::new(tls));
+    if resume {
+        b
+    } else {
+        // Nor the connection itself.
+        b.max_idle_connections(0)
+    }
+}
+
+fn builder(url: &str, tls: Arc<BoundedTls>) -> ureq::AgentBuilder {
+    let b = no_panic(ureq::AgentBuilder::new()).tls_connector(tls);
     let Some((var, value)) = proxy_for(url, |k| std::env::var(k).ok()) else {
         return b;
     };

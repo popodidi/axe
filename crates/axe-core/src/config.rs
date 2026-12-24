@@ -288,13 +288,42 @@ impl Log {
 
 /// `[telemetry]`: the local activity log of `axe server`, `axe node` and
 /// `axe mono` (`telemetry.rs`): counts and timings in files on this machine,
-/// never sent. `DO_NOT_TRACK=1` turns it off too.
+/// and what of it may be sent (`telemetry/README.md`). `DO_NOT_TRACK=1` turns
+/// all of it off too.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Telemetry {
     pub enabled: bool,
     /// The folder of the log's files, shared by the machine's processes.
     pub dir: String,
+    /// The most that may be sent, whatever a user of this machine or an Axe
+    /// (macOS) connected to this server chose.
+    pub send: TelemetryLevel,
+    /// Where it is sent: an `https://` address. Empty: the build's own, and
+    /// no build has one yet.
+    pub endpoint: String,
+}
+
+/// `[telemetry] send`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TelemetryLevel {
+    Off,
+    /// The daily version check and crashes.
+    Basic,
+    /// Hourly counts and timings too, if the user said yes.
+    #[default]
+    Usage,
+}
+
+impl Telemetry {
+    fn validate(&self) -> Result<()> {
+        let e = self.endpoint.trim();
+        if !e.is_empty() && !crate::telemetry::send::allowed::valid(e) {
+            bail!("telemetry.endpoint must be an https:// address (or http:// on this machine)");
+        }
+        Ok(())
+    }
 }
 
 impl Default for Telemetry {
@@ -302,6 +331,8 @@ impl Default for Telemetry {
         Telemetry {
             enabled: true,
             dir: "~/.local/state/axe/telemetry".into(),
+            send: TelemetryLevel::default(),
+            endpoint: String::new(),
         }
     }
 }
@@ -1702,6 +1733,7 @@ impl Config {
         if self.telemetry.dir.trim().is_empty() {
             bail!("telemetry.dir is empty");
         }
+        self.telemetry.validate()?;
         if let Some(s3) = &self.blobs.s3 {
             s3.validate()?;
         }

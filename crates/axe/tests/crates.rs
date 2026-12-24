@@ -12,19 +12,26 @@ use std::path::Path;
 /// Every workspace crate, lowest layer first, with the workspace crates it
 /// may depend on.
 const LAYERS: &[(&str, &[&str])] = &[
-    ("axe-core", &[]),
+    // The telemetry library: other programs read batches with it, so it
+    // needs nothing of axe.
+    ("axe-telemetry", &[]),
+    ("axe-core", &["axe-telemetry"]),
     // The service layer: the operation registry the API and CLI are derived
     // from, and their access checks (lib.rs in crates/axe-service).
     ("axe-service", &["axe-core"]),
     ("axe-telegram", &["axe-core", "axe-service"]),
     ("axe-node", &["axe-core"]),
-    ("axe-server", &["axe-core", "axe-service", "axe-telegram"]),
+    (
+        "axe-server",
+        &["axe-core", "axe-service", "axe-telegram", "axe-telemetry"],
+    ),
     (
         "axe-os",
         &[
             "axe-core",
             "axe-service",
             "axe-telegram",
+            "axe-telemetry",
             "axe-node",
             "axe-server",
         ],

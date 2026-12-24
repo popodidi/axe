@@ -101,6 +101,8 @@ export type UpdateDeps = {
   openExternal: (url: string) => Promise<void> | void;
   /** Just before `quitAndInstall()`: Desktop is quitting. */
   beforeInstall?: () => void;
+  /** An update to this version did not download. */
+  onFailed?: (version: string) => void;
 };
 
 export class UpdateError extends Error {
@@ -294,6 +296,7 @@ export class UpdateService {
       await this.d.updater!.download({ base: baseOf(found), channel: found.channel, version: found.version });
     } catch (e) {
       if (gen !== this.gen || this.offer !== found) return this.state;
+      this.d.onFailed?.(found.version);
       this.set({ phase: "available", error: `The update did not download (${e instanceof Error ? e.message : String(e)}): download the DMG instead` });
       return this.state;
     }

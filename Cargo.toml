@@ -1,5 +1,7 @@
 [workspace]
-# The crates, lowest layer first. Each depends only on the layers below it,
+# The crates, lowest layer first. (telemetry/ is the public list of what axe's
+# telemetry can send, with the library that writes and reads it: on its own, so
+# that a reader needs nothing else of axe.) Each depends only on the layers below it,
 # so the compiler keeps the layering (tests/crates.rs checks the edges):
 # axe-core holds the primitives, storage, actions, the runtime resolver and
 # the harness table; axe-service (the operation registry the API and CLI
@@ -9,7 +11,7 @@
 # axe-os (the `axe` binary, the CLI) on all of them. Each crate
 # states the release version itself (the deploy and release tooling read
 # crates/axe/Cargo.toml); tests/crates.rs keeps them equal.
-members = ["crates/axe-core", "crates/axe-service", "crates/axe-telegram", "crates/axe-node", "crates/axe-server", "crates/axe"]
+members = ["telemetry", "crates/axe-core", "crates/axe-service", "crates/axe-telegram", "crates/axe-node", "crates/axe-server", "crates/axe"]
 resolver = "3"
 
 [workspace.package]
@@ -23,6 +25,7 @@ axe-core = { path = "crates/axe-core", version = "0.17.1" }
 axe-node = { path = "crates/axe-node", version = "0.17.1" }
 axe-service = { path = "crates/axe-service", version = "0.17.1" }
 axe-server = { path = "crates/axe-server", version = "0.17.1" }
+axe-telemetry = { path = "telemetry", version = "0.17.1" }
 axe-telegram = { path = "crates/axe-telegram", version = "0.17.1" }
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
@@ -66,6 +69,11 @@ tar = { version = "0.4", default-features = false }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 unicode-normalization = "0.1"
 tempfile = "3"
+# Telemetry batches: zstd with a shared dictionary (telemetry/).
+zstd = { version = "0.13", default-features = false }
+# Tests only: reads telemetry/*.proto as a protobuf compiler does.
+protox = "0.9"
+prost-reflect = "0.16"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 # axe-server only (tests/crates.rs keeps tokio out of the other crates): the

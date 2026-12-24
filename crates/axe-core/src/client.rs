@@ -484,6 +484,33 @@ impl Client {
         result?;
         Ok(())
     }
+
+    /// `POST /api/telemetry`: a batch of telemetry for the server to pass on.
+    /// Once, with short limits; its status, `Retry-After` and body. `Err`: no
+    /// answer.
+    pub fn relay(&self, batch: &[u8]) -> Result<(u16, Option<String>, Vec<u8>)> {
+        let path = "/api/telemetry";
+        let req = self
+            .agent
+            .post(&format!("{}{path}", self.base))
+            .timeout(Duration::from_secs(20))
+            .set("Content-Type", axe_telemetry::CONTENT_TYPE);
+        let req = self.authed(req)?;
+        let started = Instant::now();
+        let r = match req.send_bytes(batch) {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+            Err(e) => {
+                crate::telemetry::call("POST", path, None, None, started.elapsed());
+                return Err(e.into());
+            }
+        };
+        crate::telemetry::call("POST", path, None, Some(r.status()), started.elapsed());
+        let (status, after) = (r.status(), r.header("Retry-After").map(String::from));
+        let mut body = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), 4096), &mut body)?;
+        Ok((status, after, body))
+    }
+
     pub fn base(&self) -> &str {
         &self.base
     }

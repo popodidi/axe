@@ -2368,7 +2368,9 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     let no_auth = opts.no_auth || cfg.server.no_auth;
     let loopback = addrs.iter().all(|a| a.ip().is_loopback());
     let (writer_kib, reader_kib) = cfg.server.db_cache_kib();
-    let api_conn = db::open_cached(&opts.db_path, writer_kib)?;
+    let api_conn = db::open_cached(&opts.db_path, writer_kib).inspect_err(|_| {
+        axe_core::telemetry::critical(axe_core::telemetry::names::Problem::Database, 0);
+    })?;
     let blobs = blob::Store::open(&cfg.blobs, &opts.db_path).context("open the blob store")?;
     let docs = doc::Store::open(&cfg.docs, &opts.db_path)
         .context("open the doc store (is git installed?)")?;
@@ -2609,7 +2611,8 @@ fn protocol_gated(req: &Request) -> bool {
     }
     let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
     match path.as_slice() {
-        ["api", "version"] => false,
+        // A batch says its version itself, and any version can be passed on.
+        ["api", "version" | "telemetry"] => false,
         ["api", "dispatcher", "register" | "admission" | "log-catalog" | "adopt-logs" | "recovery" | "reconcile"
         | "connect" | "upgrade"] => false,
         ["api", "dispatcher", "tunnel", _] => false,
@@ -2716,6 +2719,7 @@ fn reason(status: u16) -> &'static str {
         405 => "Method Not Allowed",
         411 => "Length Required",
         413 => "Payload Too Large",
+        415 => "Unsupported Media Type",
         416 => "Range Not Satisfiable",
         426 => "Upgrade Required",
         429 => "Too Many Requests",
@@ -3768,6 +3772,9 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         observe(r.status);
         return Ok(write_response(w, &r, None)?);
     }
+    if req.method == "POST" && req.path == ["api", "telemetry"] {
+        return telemetry_relay(w, req, &observe);
+    }
     if is_blob_body(req) {
         return blob_api(st, w, req, &observe);
     }
@@ -3842,6 +3849,50 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         }
     }
     Ok(write_response(w, &resp, if read { cors } else { None })?)
+}
+
+/// `POST /api/telemetry`: a node or Axe (macOS) hands over its Usage, which
+/// goes out with this server's own (`axe_core::telemetry::send`). Only the
+/// outbox on disk is touched here, never the network or the database.
+fn telemetry_relay(w: &mut dyn Out, req: &Request, observe: &dyn Fn(u16)) -> Result<()> {
+    use axe_core::telemetry::send::{relay, Relayed};
+    use axe_telemetry::BadBatch;
+    let mut refuse = |status, why: &str, extra: &str| {
+        observe(status);
+        let r = error(status, why);
+        let len = Some(r.body.len());
+        write_head(w, status, "application/json", len, None, extra)?;
+        w.write_all(&r.body)?;
+        Ok(w.flush()?)
+    };
+    match relay(&req.body) {
+        Relayed::Kept(reply) => {
+            observe(200);
+            let body = reply.write();
+            let kind = axe_telemetry::CONTENT_TYPE;
+            write_head(w, 200, kind, Some(body.len()), None, "")?;
+            w.write_all(&body)?;
+            Ok(w.flush()?)
+        }
+        Relayed::Bad(e) => {
+            let status = match e {
+                BadBatch::TooLarge => 413,
+                BadBatch::NoDictionary(_) => 415,
+                BadBatch::Corrupt | BadBatch::Invalid(_) => 400,
+            };
+            refuse(status, &e.to_string(), "")
+        }
+        Relayed::Off => refuse(
+            503,
+            "this server passes no telemetry on",
+            "Retry-After: 3600\r\n",
+        ),
+        Relayed::Full => refuse(
+            503,
+            "the telemetry could not be kept",
+            "Retry-After: 300\r\n",
+        ),
+    }
 }
 
 /// A GET's [`route`] on a read-only connection ([`reading`]), so it never

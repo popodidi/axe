@@ -184,6 +184,8 @@ struct State {
     /// Uptime and CPU already reported in earlier hours.
     said: (Duration, f64),
     memory_peak: u64,
+    /// The disk had no room at the last write.
+    disk_full: bool,
 }
 
 pub struct Recorder {
@@ -232,6 +234,7 @@ impl Recorder {
                 machine: Default::default(),
                 said: Default::default(),
                 memory_peak: 0,
+                disk_full: false,
             }),
             run: now,
             started: Instant::now(),
@@ -271,6 +274,10 @@ impl Recorder {
                 st.left_out += 1;
             }
         }
+    }
+
+    pub fn uptime(&self) -> Duration {
+        self.started.elapsed()
     }
 
     pub fn stream_opened(&self, kind: StreamKind) {
@@ -419,12 +426,23 @@ impl Recorder {
     pub fn write(&self, store: &Store, now: u64, open: bool, last: bool) {
         let lines = |rows: &[Row]| rows.iter().map(Row::line).collect::<Vec<_>>();
         let work = self.take(now, open, last);
-        let _ = store.append(now, &lines(&work.singles), now);
+        let full = |r: anyhow::Result<()>| {
+            r.is_err_and(|e| {
+                let e = e.downcast_ref::<std::io::Error>();
+                e.is_some_and(|e| e.kind() == std::io::ErrorKind::StorageFull)
+            })
+        };
+        let mut disk_full = full(store.append(now, &lines(&work.singles), now));
+        let wrote = !work.singles.is_empty() || work.open.is_some();
         if let Some((hour, rows)) = work.closed {
             store.close(hour, &lines(&rows), now);
         }
         if let Some(rows) = work.open {
-            let _ = store.checkpoint(&lines(&rows));
+            disk_full |= full(store.checkpoint(&lines(&rows)));
+        }
+        // Told once there is room again: before, it could not be written.
+        if wrote && std::mem::replace(&mut lock(&self.state).disk_full, disk_full) && !disk_full {
+            super::critical(super::names::Problem::DiskFull, 0);
         }
     }
 
@@ -634,6 +652,7 @@ mod tests {
                 .code(code)
                 .number(9),
             Key::new(Event::Panic, &[]).code(code).number(9),
+            Key::new(Event::Critical, &[super::super::names::Problem::Database.name()]),
         ] {
             let single = key.event.shape().single.is_some();
             r.see(seen(key, 3, single), || NOW);

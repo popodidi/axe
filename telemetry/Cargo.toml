@@ -1,0 +1,16 @@
+[package]
+name = "axe-telemetry"
+version = "0.17.1"
+edition.workspace = true
+rust-version.workspace = true
+description = "What Axe's telemetry can send (events.proto), and the code that writes, checks and reads it"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+
+[dependencies]
+serde_json.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+zstd = { workspace = true, features = ["zdict_builder"] }
