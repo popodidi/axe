@@ -21,7 +21,7 @@ side by side (`desktop/electron-builder.yml`, `desktop/electron-builder.edge.yml
 | App | GitHub release | Asset | Installs as |
 |---|---|---|---|
 | **Axe** (tested releases) | `vX.Y.Z` release (`Axe vX.Y.Z`) | `Axe-Desktop-X.Y.Z-arm64.dmg` | `/Applications/Axe.app` |
-| **Axe Edge** (every `main` build) | the `edge` prerelease (`Axe edge`) | `Axe-Edge-<version>-arm64.dmg` | `/Applications/Axe Edge.app` |
+| **Axe Edge** (builds of `main`) | the `edge` prerelease (`Axe edge`) | `Axe-Edge-<version>-arm64.dmg` | `/Applications/Axe Edge.app` |
 
 Each app keeps its own data (`~/Library/Application Support/Axe Desktop` and
 `.../Axe Edge`), Keychain item, `launchd` agents (`io.axe-os.*` and
@@ -1246,7 +1246,7 @@ axe widget rm ops-pulse
 ## 6. Updates and Check for Updates
 
 The app is the channel: **Axe** follows `v*` releases and **Axe Edge**
-every build of `main` (`edge`); Settings has no channel switch
+builds of `main` (`edge`); Settings has no channel switch
 (`desktop/src/main/updater/update-service.ts`). `AXE_DESKTOP_CHANNEL=beta|edge`
 picks the channel of a development run only.
 

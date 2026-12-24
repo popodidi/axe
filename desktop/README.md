@@ -255,7 +255,7 @@ two update channels:
 | Channel | Built by | GitHub release | Version | Feed |
 |---|---|---|---|---|
 | `beta` (Axe) | `.github/workflows/release.yml` on a `v*` tag (job `desktop`, around the `macos` job's `axe-macos-aarch64`) | the `Axe vX.Y.Z` release, beside Axe Core's assets | the tag's | `beta-mac.yml` |
-| `edge` (Axe Edge) | `.github/workflows/image.yml` on every `main` push (job `mac`, retried when no macOS runner picks it up) | the rolling prerelease `edge` (`Axe edge`), beside Axe Core's edge assets, replaced by each build | `<crate minor + 1>.0-edge.<run>.<sha>` (the `.dmg`'s name) | `edge-mac.yml` |
+| `edge` (Axe Edge) | `.github/workflows/image.yml` on `main` pushes (job `mac`, one commit at a time, skipping those a newer one has replaced; retried when no macOS runner picks it up) | the rolling prerelease `edge` (`Axe edge`), beside Axe Core's edge assets, replaced by each build | `<crate minor + 1>.0-edge.<run>.<sha>` (the `.dmg`'s name) | `edge-mac.yml` |
 
 Both build with `.github/workflows/build-desktop.yml`: the `.dmg`, the
 `.zip` (+ `.blockmap`) and `<channel>-mac.yml`, which also carries

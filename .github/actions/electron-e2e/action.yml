@@ -7,7 +7,7 @@ runs:
   using: composite
   steps:
     - uses: dtolnay/rust-toolchain@stable
-    # Reads the dependency cache ci.yml's `rust` job saves (the same key);
+    # Reads the dependency cache rust-cache.yml saves on main (the same key);
     # saving a second copy would only push others out.
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
