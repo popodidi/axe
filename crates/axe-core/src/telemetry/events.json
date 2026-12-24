@@ -312,7 +312,6 @@
       "task",
       "session",
       "claim",
-      "rule_import",
       "runtime_layers",
       "routine_profile",
       "note",
