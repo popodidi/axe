@@ -225,6 +225,57 @@ test("restored geometry paints without animation; Back/Forward is immediate", as
   await expect(page.locator(detail)).toHaveCount(0);
 });
 
+test("the tab underline follows a late layout without motion and travels only to another tab", async ({
+  page,
+}) => {
+  await mockDesk(page);
+  await page.addInitScript(() => {
+    const moved: string[] = [];
+    // As a web font swapping in does: every tab gets wider.
+    const widen = (by: string) => {
+      const style = document.createElement("style");
+      style.textContent = `[role="tab"] { letter-spacing: ${by} !important; }`;
+      document.head.append(style);
+    };
+    Object.assign(window, { moved, widen });
+    document.addEventListener(
+      "transitionrun",
+      (e) => {
+        if ((e.target as Element).matches('[role="tablist"] > [aria-hidden]')) moved.push(e.propertyName);
+      },
+      true,
+    );
+    // Force the race: the layout changes right after the first measurement.
+    const set = CSSStyleDeclaration.prototype.setProperty;
+    CSSStyleDeclaration.prototype.setProperty = function (name, value, priority) {
+      set.call(this, name, value, priority);
+      if (name !== "--tab-width") return;
+      CSSStyleDeclaration.prototype.setProperty = set;
+      widen("2px");
+    };
+  });
+  await page.goto(base + "&task=3");
+  const tabs = page.locator(`${detail} [role="tablist"]`);
+  await expect(tabs).toBeVisible();
+  const moved = () => page.evaluate(() => (window as unknown as { moved: string[] }).moved);
+  // How far the underline is from the selected tab's edges.
+  const offBy = () =>
+    tabs.evaluate((el) => {
+      const tab = el.querySelector('[aria-selected="true"]')!.getBoundingClientRect();
+      const bar = el.querySelector(":scope > [aria-hidden]")!.getBoundingClientRect();
+      return Math.max(Math.abs(bar.left - tab.left), Math.abs(bar.right - tab.right));
+    });
+  await expect.poll(offBy).toBeLessThan(1);
+  expect(await moved()).toEqual([]);
+  // Later still, when only the tabs change size and their list does not.
+  await page.evaluate(() => (window as unknown as { widen: (by: string) => void }).widen("6px"));
+  await expect.poll(offBy).toBeLessThan(1);
+  expect(await moved()).toEqual([]);
+  await page.getByRole("tab", { name: "events" }).click();
+  await expect.poll(moved).toContain("transform");
+  await expect.poll(offBy).toBeLessThan(1);
+});
+
 test("navigation collapse animates width only after hydration", async ({
   page,
 }) => {
