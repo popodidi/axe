@@ -16,7 +16,8 @@ import { REF_KINDS, refWords } from "../../shared/refs";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { isSafeAxeRefUrl } from "../canvas/markdown-media";
-import { chatLinkOptions, type LinkModifiers } from "../link-router";
+import type { LinkModifiers } from "../../shared/canvas/contract";
+import { linkOptions } from "../link-router";
 import styles from "./markdown.module.css";
 
 function textOf(node: ReactNode): string {
@@ -149,20 +150,17 @@ export function Markdown({
   text,
   refs,
   renderRef,
-  onChat,
 }: {
   text: string;
   refs?: ReadonlySet<string>;
   renderRef?: (ref: string) => ReactNode;
-  onChat?: (id: number) => void;
 }) {
   const api = useAxe();
   const links = useLinkDispatch();
   const activate: Activate = (href, download, modifiers) => {
     if (!href) return;
     if (links) {
-      const opts = chatLinkOptions(modifiers);
-      void links.openLink(href, { download, ...opts, ...(opts.preview ? { onChat } : {}) });
+      void links.openLink(href, { download, ...linkOptions(modifiers) });
     } else {
       void api.openExternal(href);
     }

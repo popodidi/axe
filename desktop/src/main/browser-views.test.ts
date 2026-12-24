@@ -355,10 +355,14 @@ describe("BrowserViewManager", () => {
     expect(safePopup).toEqual({ action: "deny" });
     expect(events).toContainEqual({ type: "new_window", paneId: "pane_1", url: "https://example.com/child" });
 
+    // How the page opened it goes along, so ⌘-click can ask for a pane.
+    createdViews[0].webContents.windowOpenHandler?.({ url: "https://example.com/bg", disposition: "background-tab" } as { url: string });
+    expect(events).toContainEqual({ type: "new_window", paneId: "pane_1", url: "https://example.com/bg", disposition: "background-tab" });
+
     // Unsafe popup is denied and never forwarded as `new_window`.
     const unsafePopup = createdViews[0].webContents.windowOpenHandler?.({ url: "javascript:void(0)" });
     expect(unsafePopup).toEqual({ action: "deny" });
-    expect(events.filter((e) => e.type === "new_window")).toHaveLength(1);
+    expect(events.filter((e) => e.type === "new_window")).toHaveLength(2);
 
     // Focus event forwards to renderer.
     createdViews[0].webContents.emit("focus");

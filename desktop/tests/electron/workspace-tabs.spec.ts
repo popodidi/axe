@@ -429,7 +429,7 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await page.waitForTimeout(200);
 
     // 5. Cmd-K Owner Routing Amendment: plain click on `ops` switches main chat without creating a tab;
-    //    Cmd/Ctrl-click on `ops` creates a new canvas tab with axe.chat!
+    //    Cmd/Ctrl-Shift-click on a chat creates a new canvas tab with axe.chat!
     const tabCountBefore = await page.locator('[role="tab"][data-tab-id]').count();
     await page.keyboard.press(`${PRIMARY_MOD}+k`);
     await expect(page.getByTestId("cmdk")).toBeVisible();
@@ -441,10 +441,10 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await expect(page.getByRole("button", { name: "Switch chat (current: ops)" })).toBeVisible({ timeout: 5_000 });
     expect(await page.locator('[role="tab"][data-tab-id]').count()).toBe(tabCountBefore);
 
-    // Cmd/Ctrl-click on `cos` in Cmd-K opens a NEW canvas tab with axe.chat while keeping main chat on `ops`!
+    // Cmd/Ctrl-Shift-click on `cos` in Cmd-K opens a NEW canvas tab with axe.chat while keeping main chat on `ops`!
     await page.keyboard.press(`${PRIMARY_MOD}+k`);
     await expect(page.getByTestId("cmdk")).toBeVisible();
-    await page.locator('[role="option"]', { hasText: "cos" }).first().click({ modifiers: [PRIMARY_MOD] });
+    await page.locator('[role="option"]', { hasText: "cos" }).first().click({ modifiers: [PRIMARY_MOD, "Shift"] });
     await expect.poll(() => page.locator('[role="tab"][data-tab-id]').count(), { timeout: 5_000 }).toBe(tabCountBefore + 1);
     await expect(page.getByRole("button", { name: "Switch chat (current: ops)" })).toBeVisible();
     // Wait for the new chat tab's messages to finish loading (not stuck at "Loading...") and verify main chat stays on `ops`.

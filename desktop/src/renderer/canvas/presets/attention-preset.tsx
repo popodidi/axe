@@ -5,10 +5,9 @@
  * (`tasks.list`, state `escalated`) with what it asked and its category from
  * its latest escalation ask, decisions and approvals first, then the longest
  * waiting; and the cards bots sent in the window that are not rated yet
- * (`asks.list`, `GET /api/asks`). A task row opens the task in a sibling
- * `axe.task` pane (reusing the one this view opened; ⌘-click opens a new
- * canvas tab); a card with no task opens the chat with its bot. No actions
- * and no CLI hints: chat stays the mutation surface.
+ * (`asks.list`, `GET /api/asks`). A task row opens its task and a card
+ * with no task the chat with its bot, both by the click rule (`useTaskPane`).
+ * No actions and no CLI hints: chat stays the mutation surface.
  */
 import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { Alert, Button, relTime, Skeleton, StatusIcon } from "@axe-os/ui";
@@ -16,6 +15,7 @@ import type { Ask, TaskSummary } from "@axe-os/api-types";
 import type { AsksListSnapshot, TasksListSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useWorkspaceStore } from "../../workspace-store";
+import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
 import { useTaskPane } from "./overview-parts";
 import styles from "./overview-preset.module.css";
@@ -150,7 +150,7 @@ export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: Canv
   const openCard = (card: Ask, e: MouseEvent) => {
     if (card.task !== null) return openTask(card.task, e);
     if (card.bot && links) {
-      void links.openLink(`bot:${card.bot}`, e.metaKey || e.ctrlKey ? { newTab: true } : { originPaneId: pane.paneId });
+      void links.openLink(`bot:${card.bot}`, linkOptions(e));
     }
   };
 

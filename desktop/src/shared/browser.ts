@@ -90,7 +90,8 @@ export type BrowserZoomAction = "in" | "out" | "reset";
 
 export type BrowserEvent =
   | { type: "state"; state: BrowserPaneState }
-  | { type: "new_window"; paneId: string; url: string }
+  /** A link the page sends to a new window; `disposition` is Electron's (`background-tab` for ⌘-click). */
+  | { type: "new_window"; paneId: string; url: string; disposition?: string }
   | { type: "focus"; paneId: string }
   | { type: "escape"; paneId: string }
   /** `Cmd+L` / `Ctrl+L` in the page: focus and select the pane's address field. */

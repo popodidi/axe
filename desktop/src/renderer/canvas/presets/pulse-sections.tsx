@@ -1,8 +1,9 @@
 /** The `axe.pulse` overview's sections under the live graph: nodes and runtimes, stats, tasks, services and routines. */
-import { memo, useMemo, useState, type MouseEvent, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 import type { NodeSeries, NodeSummary, RoutineSummary, RuntimeReport, ServiceSummary, TaskSummary } from "@axe-os/api-types";
 import { serviceFailing, serviceState, type NodeMetricsSnapshot, type RoutinesListSnapshot, type RuntimesListSnapshot, type ServicesListSnapshot } from "@axe-os/data-hub";
 import { TaskDot } from "@axe-os/ui";
+import type { LinkModifiers } from "../../../shared/canvas/contract";
 import { nodeLoad, nodeTitle, runtimeStatus } from "./fleet-preset";
 import { loadOf, type PulseData } from "./pulse-data";
 import { age, cronWords, nodeName, openDeps, ownerKey, plural, serviceNode, serviceOwner, since, type Finished } from "./pulse-model";
@@ -10,7 +11,7 @@ import { count, Empty, Heatmap, hourLabel, hourTotals, Meter, MoreList, shortDay
 import { DAYS, doneByDay, heatOf, spendByDay, stackDays, sum, type Lens } from "./pulse-stats";
 import styles from "./pulse-preset.module.css";
 
-type OpenTask = (taskId: number, e: Pick<MouseEvent, "metaKey" | "ctrlKey">) => void;
+type OpenTask = (taskId: number, e: LinkModifiers) => void;
 
 type NodePoint = NodeSeries["points"][number];
 

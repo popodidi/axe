@@ -59,6 +59,7 @@ import type { RcDriveView } from "../../shared/rc";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
+import { linkOptions } from "../link-router";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
 import { hasReplies, useHubMessages as useMessages } from "../hub-client";
 import { hubLoadUntil, hubThreadOf, hubUpdateChat } from "../hub-client";
@@ -251,7 +252,6 @@ const MessageList = memo(function MessageList({
   readOnly,
   canThread,
   onOpenThread,
-  onChat,
   empty,
   root,
   draft = false,
@@ -264,7 +264,6 @@ const MessageList = memo(function MessageList({
   readOnly: boolean;
   canThread: boolean;
   onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
-  onChat: (id: number) => void;
   empty: ReactNode;
   /** A thread's root message: first in the scroll, before the replies separator. */
   root?: { chat: Chat; m: ChatMessage; readOnly: boolean; quoted?: ChatMessage };
@@ -304,13 +303,10 @@ const MessageList = memo(function MessageList({
   }
   const showQuoted = useCallback((id: number) => setGoto((g) => ({ id, n: (g?.n ?? 0) + 1 })), []);
   const onOpenThreadRef = useRef(onOpenThread);
-  const onChatRef = useRef(onChat);
   useLayoutEffect(() => {
     onOpenThreadRef.current = onOpenThread;
-    onChatRef.current = onChat;
   });
   const handleOpenThread = useCallback((m: ChatMessage, o: HTMLElement) => onOpenThreadRef.current(m, o), []);
-  const handleChat = useCallback((id: number) => onChatRef.current(id), []);
   /** A jump's message once it is in the list, until it is scrolled to. */
   const [target, setTarget] = useState<number | null>(null);
   const [flash, setFlash] = useState<number | null>(null);
@@ -581,7 +577,6 @@ const MessageList = memo(function MessageList({
           quoted={m.reply_to != null ? byId.get(m.reply_to) : undefined}
           onShowQuoted={showQuoted}
           onOpenThread={handleOpenThread}
-          onChat={handleChat}
         />
       );
     });
@@ -643,7 +638,6 @@ const MessageList = memo(function MessageList({
               onShowQuoted={onShowInChat}
               onShowInChat={onShowInChat && (() => onShowInChat(root.m.id))}
               onOpenThread={() => {}}
-              onChat={onChat}
             />
           )}
           {root && !!list?.length && <RepliesSeparator count={list.length} />}
@@ -804,7 +798,7 @@ function ReadOnlyFooter({ chat }: { chat: Chat }) {
         onClick={(e) => {
           e.preventDefault();
           const ref = bot ? `bot:${bot}` : undefined;
-          if (links) void links.openControlPlane({ ref, ...(e.metaKey || e.ctrlKey ? { newTab: true } : {}) });
+          if (links) void links.openControlPlane({ ref, ...linkOptions(e) });
           else void api.openPortal(ref);
         }}
       >
@@ -877,7 +871,6 @@ export type ChatSurfaceProps = {
   /** Reply in thread on a message without a thread: a draft on it. */
   onDraftThread: (root: number, opener: HTMLElement) => void;
   onCloseThread: () => void;
-  onChat: (id: number) => void;
   /** Expanded mode: render primary and thread panes as separate rounded cards with a gutter. */
   splitSurface?: boolean;
   /** The open thread fills the surface, the primary chat hidden under it (wide only). */
@@ -910,7 +903,6 @@ export function ChatSurface({
   onOpenThread,
   onDraftThread,
   onCloseThread,
-  onChat,
   splitSurface = false,
   threadFocus = false,
   onThreadFocus,
@@ -1133,7 +1125,6 @@ export function ChatSurface({
           readOnly={readOnly}
           canThread={canThread}
           onOpenThread={handlePrimaryOpenThread}
-          onChat={onChat}
           empty={readOnly ? "No messages yet" : `Start a conversation with ${title}`}
           jump={jump?.chat === chat.id ? jump : null}
         />
@@ -1277,7 +1268,6 @@ export function ChatSurface({
             readOnly={threadReadOnly}
             canThread={false}
             onOpenThread={() => {}}
-            onChat={onChat}
             empty="No replies yet"
             root={root && { chat, m: root, readOnly, quoted: parent.data?.find((m) => m.id === root.reply_to) }}
             onShowInChat={showInChat}

@@ -132,6 +132,8 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
   const viewportRef = useRef<HTMLDivElement>(null);
   const lastBoundsRef = useRef<BrowserBounds | null>(null);
   const mountedRef = useRef(false);
+  // Set once Main has sent a state event for the current mount.
+  const stateSeenRef = useRef(false);
   const wasVisibleRef = useRef(host.visible);
 
   useEffect(() => {
@@ -224,6 +226,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
     if (!api.onBrowserEvent) return;
     return api.onBrowserEvent((ev) => {
       if (ev.type === "state" && ev.state.paneId === pane.paneId) {
+        stateSeenRef.current = true;
         setBrowserState(ev.state);
         if (!addressFocusedRef.current && ev.state.url) {
           setAddressDraft(formatQuietBrowserUrl(ev.state.url).displayUrl);
@@ -286,6 +289,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
     const bounds = measureBounds();
     lastBoundsRef.current = bounds;
     mountedRef.current = true;
+    stateSeenRef.current = false;
     // A remount after an eviction reopens the page the pane last showed.
     const lastUrl = bindings.tunnelId ? undefined : browserState?.url;
     void api
@@ -300,6 +304,8 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
       .then((res) => {
         if (!alive) return;
         if (res.ok) {
+          // Events and this reply can arrive in either order; an event is never older.
+          if (stateSeenRef.current) return;
           setBrowserState(res.value);
           if (res.value.url) {
             setAddressDraft(formatQuietBrowserUrl(res.value.url).displayUrl);

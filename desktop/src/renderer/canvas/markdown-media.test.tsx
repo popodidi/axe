@@ -315,7 +315,7 @@ describe("canvas Markdown canonical blob rendering", () => {
       `[Open blob link](blob:${SHA_A})`,
     ].join("\n\n");
 
-    const { workspace } = mountCanvasApp({
+    const { hud, workspace } = mountCanvasApp({
       docs: {
         "proposals/visual.md": {
           path: "proposals/visual.md",
@@ -371,8 +371,11 @@ describe("canvas Markdown canonical blob rendering", () => {
       expect(missing?.textContent).toContain("Image unavailable");
     });
 
-    // Clicking a canonical blob image opens an `axe.blob` pane.
+    // Clicking a canonical blob image previews it; ⌘-click opens an `axe.blob` pane.
     fireEvent.click(canonicalImg);
+    await waitFor(() => expect(hud.getState().preview).toMatchObject({ kind: "blob", sha256: SHA_A }));
+    expect(Object.values(workspace.getState().panes).some((p) => p.widgetId === "axe.blob")).toBe(false);
+    fireEvent.click(canonicalImg, { metaKey: true });
     await waitFor(() => {
       const blobPane = Object.values(workspace.getState().panes).find(
         (p) => p.widgetId === "axe.blob" && p.bindings.sha256 === SHA_A,
@@ -547,7 +550,7 @@ describe("canvas Markdown canonical blob rendering", () => {
     expect(lookalikeImg?.getAttribute("src")).toBe(`http://b.axe.example.evil.com/b/${SHA_B}/shot.png`);
 
     const blobHostImg = docRoot.querySelector<HTMLImageElement>('img[alt="LAN blob shot"]')!;
-    fireEvent.click(blobHostImg);
+    fireEvent.click(blobHostImg, { metaKey: true });
     await waitFor(() => {
       const blobPane = Object.values(workspace.getState().panes).find(
         (p) => p.widgetId === "axe.blob" && p.bindings.sha256 === SHA_A,

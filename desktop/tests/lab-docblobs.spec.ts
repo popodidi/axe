@@ -252,8 +252,12 @@ test("renders canonical blob:<sha256>, /api/blobs, and /b images with naturalWid
     )
     .toEqual({ complete: true, width: 640, height: 240 });
 
-  // Clicking the canonical blob image routes to an `axe.blob` pane.
+  // Clicking the canonical blob image previews it; Cmd+click routes to an `axe.blob` pane.
   await histImg.click();
+  await expect(page.getByTestId("preview-modal")).toHaveAttribute("data-kind", "blob");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("preview-modal")).toHaveCount(0);
+  await histImg.click({ modifiers: ["Meta"] });
   await expect
     .poll(async () =>
       page.evaluate((sha) => {

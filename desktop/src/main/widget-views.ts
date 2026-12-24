@@ -31,6 +31,7 @@ import {
   isTouchScopeAuthorized,
   MAX_WIDGET_BUNDLE_BYTES,
   MAX_INSPECT_BLOCKED_EVENTS,
+  validateLinkModifiers,
   validateOpenResourceRef,
   validateTier2ViewSpec,
   type WidgetBlockedEvent,
@@ -212,6 +213,15 @@ const SANDBOX_BOOTSTRAP_JS = `(() => {
     uiState: undefined,
   };
 
+  // The modifiers of the click or key press being handled, so openResource can follow the click rule.
+  let held = null;
+  for (const type of ["click", "keydown"]) {
+    addEventListener(type, (e) => {
+      held = { metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey };
+      setTimeout(() => { held = null; }, 0);
+    }, true);
+  }
+
   function post(msg) {
     if (port) port.postMessage(msg);
   }
@@ -276,7 +286,7 @@ const SANDBOX_BOOTSTRAP_JS = `(() => {
         return () => void focusListeners.delete(cb);
       },
       openResource(ref) {
-        post({ type: "open_resource", ref });
+        post({ type: "open_resource", ref, ...(held ? { modifiers: held } : {}) });
       },
       getConfig() {
         return { configRev: env.configRev, config: env.config, bindings: env.bindings };
@@ -1096,7 +1106,8 @@ export class WidgetViewManager {
       case "open_resource": {
         const ref = validateOpenResourceRef(msg.ref);
         if (!ref) return;
-        this.deps.emit({ type: "open_resource", paneId: managed.paneId, ref });
+        const modifiers = validateLinkModifiers(msg.modifiers);
+        this.deps.emit({ type: "open_resource", paneId: managed.paneId, ref, ...(Object.keys(modifiers).length ? { modifiers } : {}) });
         return;
       }
       case "set_state": {

@@ -70,7 +70,8 @@ import { AppSettingsStore } from "./settings";
 import { coreVersion, type BaseEnv } from "./supervisor/daemon-files";
 import type { DaemonSupervisor } from "./supervisor/daemon-supervisor";
 import { LaunchctlSupervisor } from "./supervisor/launchctl-supervisor";
-import { NotificationCenter, type ChatTarget } from "./notify/notification-center";
+import { NotificationCenter } from "./notify/notification-center";
+import { OpenTargets } from "./notify/open-target";
 import { enableDefaults, muteUntil, notificationOffer } from "./notify/offer";
 import { AppTray } from "./tray/app-tray";
 import { trayUnreadCount } from "./tray/tray-menu";
@@ -85,7 +86,6 @@ import type { AppGate } from "../shared/desktop-compat";
 import { LocalStt, Transcriber } from "./voice/transcriber";
 import type { CliStatus } from "../shared/cli";
 import { pairingLink, type PairingRequest } from "../shared/profiles";
-import { portalPath } from "../shared/refs";
 
 protocol.registerSchemesAsPrivileged([
   { scheme: BLOB_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -186,6 +186,7 @@ if (hooks) (globalThis as { __axeDesktop?: Hooks }).__axeDesktop = hooks;
 function showWindow() {
   if (!win) createWindow();
   else {
+    if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
   }
@@ -354,12 +355,13 @@ app.whenReady().then(async () => {
   nativeTheme.on("updated", () => windowChrome?.syncTheme(nativeTheme.shouldUseDarkColors));
   // What the window shows (setViewing): banners stay quiet for it while focused.
   let viewing: number[] = [];
-  const openChat = (t: ChatTarget) => {
-    const fresh = !win;
-    showWindow();
-    if (fresh) win?.webContents.once("did-finish-load", () => send(CH.openChat, t));
-    else send(CH.openChat, t);
-  };
+  const currentProfileId = () => activator?.state.activeId ?? store.activeId ?? null;
+  const openTargets = new OpenTargets({
+    profileId: () => currentProfileId(),
+    connected: () => bridge.state.status === "connected",
+    showWindow,
+    nudge: () => send(CH.openTarget, null),
+  });
   const openSettings = (section: SettingsSection) => {
     const fresh = !win;
     showWindow();
@@ -380,11 +382,7 @@ app.whenReady().then(async () => {
     viewing: () => (win && win.isVisible() && win.isFocused() ? viewing : []),
     unread: () => bridge.unreadNotifications(),
     read: (id) => bridge.readNotification(id),
-    openChat,
-    openRef: (ref) => {
-      const path = portalPath(ref);
-      if (path && bridge.serverUrl) void shell.openExternal(bridge.serverUrl + path);
-    },
+    open: (t) => openTargets.open(t),
     changed: () => notificationsChanged(),
   });
   if (hooks) hooks.notifications = center;
@@ -453,7 +451,6 @@ app.whenReady().then(async () => {
   }
   // Each profile's server range, for the updater (server-ranges.ts).
   const ranges = new ServerRanges(env ? null : join(userData, "server-ranges.json"));
-  const currentProfileId = () => activator.state.activeId ?? store.activeId ?? null;
   // The app is the channel: Axe follows releases, Axe Edge edge.
   // AXE_DESKTOP_CHANNEL picks one in a development run.
   const channel = id.kind === "edge" ? "edge" : (!app.isPackaged && settings.envChannel) || "beta";
@@ -865,6 +862,7 @@ app.whenReady().then(async () => {
         viewing = ids;
         hub.setViewing(ids);
       },
+      takeOpenTarget: (profileId, connected) => openTargets.take(profileId, connected),
       offer: () =>
         notificationOffer({
           state: () => bridge.state,

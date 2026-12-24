@@ -140,7 +140,7 @@ function setup({ error }: { error?: string } = {}) {
       </HudContext.Provider>
     </AxeContext.Provider>,
   );
-  return { ...utils, api, store, paneId, specs, setTitle, touch };
+  return { ...utils, api, hud, store, paneId, specs, setTitle, touch };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -205,9 +205,19 @@ describe("axe.runs preset", () => {
     expect(store.getState().panes[paneId]!.config).toMatchObject({ filter: "all", source: "all" });
   });
 
-  it("opens a task run in a sibling axe.task pane on the Runs tab with the run selected, then reuses it", async () => {
-    const { store, paneId } = setup();
+  it("previews a task run on its Runs tab with the run selected; ⌘-click opens that in a sibling pane, then reuses it", async () => {
+    const { store, hud, paneId } = setup();
     fireEvent.click(screen.getByTestId("runs-row-task-7694"));
+    await act(async () => {});
+    expect(hud.getState().preview).toMatchObject({
+      kind: "task",
+      taskId: 4262,
+      view: { config: { tab: "runs" }, uiState: { selectedRunId: 7694, selectedRunTaskId: 4262 } },
+    });
+    expect(Object.keys(store.getState().panes)).toEqual([paneId]);
+    act(() => hud.getState().setPreview(null));
+
+    fireEvent.click(screen.getByTestId("runs-row-task-7694"), { metaKey: true });
     await act(async () => {});
     const taskPanes = () => Object.values(store.getState().panes).filter((p) => p.widgetId === "axe.task");
     expect(taskPanes()).toHaveLength(1);
@@ -217,7 +227,7 @@ describe("axe.runs preset", () => {
     expect(store.getState().panes[paneId]!.uiState).toMatchObject({ linkedPaneId: taskPanes()[0]!.paneId });
     expect(screen.getByTestId("runs-row-task-7694").hasAttribute("data-selected")).toBe(true);
 
-    fireEvent.click(screen.getByTestId("runs-row-task-7690"));
+    fireEvent.click(screen.getByTestId("runs-row-task-7690"), { metaKey: true });
     await act(async () => {});
     expect(taskPanes()).toHaveLength(1);
     expect(taskPanes()[0]!.bindings).toEqual({ taskId: 4100 });
@@ -225,23 +235,30 @@ describe("axe.runs preset", () => {
     expect(screen.getByTestId("runs-row-task-7690").hasAttribute("data-selected")).toBe(true);
   });
 
-  it("opens a task run in a new canvas tab on ⌘-click, on its Runs tab", async () => {
+  it("opens a task run in a new canvas tab on ⌘⇧-click, on its Runs tab", async () => {
     const { store } = setup();
     const before = store.getState().tabs.length;
-    fireEvent.click(screen.getByTestId("runs-row-task-7690"), { metaKey: true });
+    fireEvent.click(screen.getByTestId("runs-row-task-7690"), { metaKey: true, shiftKey: true });
     await act(async () => {});
     expect(store.getState().tabs).toHaveLength(before + 1);
     const pane = Object.values(store.getState().panes)[0]!;
     expect([pane.widgetId, pane.bindings, pane.config.tab]).toEqual(["axe.task", { taskId: 4100 }, "runs"]);
+    expect(pane.uiState).toEqual({ selectedRunId: 7690, selectedRunTaskId: 4100 });
   });
 
-  it("opens a bot run in the chat with that bot", async () => {
-    const { api, store } = setup();
+  it("opens a bot run in the main chat with that bot, shown again when hidden", async () => {
+    const { api, store, hud } = setup();
+    act(() => {
+      hud.getState().setChat(2);
+      hud.getState().setForm("hidden");
+    });
     const hubAction = vi.spyOn(api, "hubAction");
     fireEvent.click(screen.getByTestId("runs-row-bot-9554"));
     await act(async () => {});
     expect(hubAction).toHaveBeenCalledWith({ type: "pairChat", bot: "cos" });
-    expect(Object.values(store.getState().panes).some((p) => p.widgetId === "axe.chat")).toBe(true);
+    expect(hud.getState().form).toBe("side");
+    expect(hud.getState().chatId).toBe(1);
+    expect(Object.values(store.getState().panes).some((p) => p.widgetId === "axe.chat")).toBe(false);
   });
 
   it("shows an error with a retry", () => {
