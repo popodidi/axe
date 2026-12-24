@@ -713,7 +713,7 @@ pub fn parse_cpu_max(text: &str) -> Option<f64> {
     let mut it = text.split_whitespace();
     let quota: f64 = it.next()?.parse().ok()?;
     let period: f64 = it.next().unwrap_or("100000").parse().ok()?;
-    (quota > 0.0 && period > 0.0).then(|| quota / period)
+    (quota > 0.0 && period > 0.0).then_some(quota / period)
 }
 
 /// A `memory.max` in bytes; `None` when `max`.

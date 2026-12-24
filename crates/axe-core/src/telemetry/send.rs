@@ -705,8 +705,8 @@ pub(super) fn stop() {
 /// The node sends its Usage with `client`.
 pub fn through(client: crate::client::Client) {
     *lock(&THROUGH) = Some(Box::new(move |batch| {
-        client.relay(batch).map_or_else(
-            |_| Answer::Later {
+        client.relay(batch).map_or(
+            Answer::Later {
                 why: "the axe server could not be reached",
                 after: None,
             },
