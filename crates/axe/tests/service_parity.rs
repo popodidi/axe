@@ -753,6 +753,8 @@ fn reads_answer_the_same_over_http_and_dispatch() {
         "/api/tasks?fields=id&q=read".into(),
         format!("/api/tasks/{id}"),
         format!("/api/tasks/{id}/events"),
+        format!("/api/tasks/{id}/events?after=1"),
+        format!("/api/tasks/{id}/events?after=x"),
         format!("/api/tasks/{id}/routine"),
         "/api/goals".into(),
         "/api/goals/parity/events".into(),

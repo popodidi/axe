@@ -687,6 +687,9 @@ pub(crate) enum TaskCmd {
         /// Print event bodies without truncating long lines
         #[arg(long)]
         full: bool,
+        /// Only events after this event id (`id` in --json)
+        #[arg(long, value_name = "EVENT")]
+        after: Option<i64>,
     },
     /// Change state/title/detail or reset runs, optionally with a note
     ///
@@ -8551,6 +8554,15 @@ fn all_or(one: &Option<String>, all: bool) -> Option<String> {
     }
 }
 
+/// Task `id`'s events, those after event `after` when given. A server from
+/// before `?after=` ignores it and sends them all: the caller filters.
+fn task_events(c: &Client, id: i64, after: Option<i64>) -> Result<Vec<db::Event>> {
+    let url = axe_service::ops::task::LOG.url(&[&id.to_string()]);
+    let after = after.map(|a| a.to_string());
+    let query: Vec<_> = after.iter().map(|a| ("after", a.as_str())).collect();
+    c.get(&url, &query)
+}
+
 /// `axe task inbox --hook post-tool`: hook JSON on stdout, or nothing. Never
 /// fails, so a server problem cannot break the agent's tool calls. Runs in a
 /// node task run (`$AXE_WORKTREE` holds the cursor); elsewhere it is silent.
@@ -8563,13 +8575,12 @@ fn task_inbox_hook(c: &Client, id: i64) {
         return;
     };
     let dir = PathBuf::from(dir);
-    let url = axe_service::ops::task::LOG.url(&[&id.to_string()]);
-    let events: Vec<db::Event> = match c.get(&url, &[]) {
+    let cursor = crate::task_inbox::read_cursor(&dir);
+    let events = match task_events(c, id, cursor) {
         Ok(v) => v,
         Err(e) => return eprintln!("axe task inbox: {e:#}"),
     };
     let session = std::env::var("AXE_SESSION").ok().filter(|s| !s.is_empty());
-    let cursor = crate::task_inbox::read_cursor(&dir);
     let (news, next) = crate::task_inbox::news(&events, session.as_deref(), cursor);
     if let Some(next) = next.filter(|n| Some(*n) != cursor) {
         if let Err(e) = crate::task_inbox::write_cursor(&dir, next) {
@@ -11064,8 +11075,15 @@ fn run_task(client: &dyn Fn() -> Client, command: &TaskCmd) -> Result<()> {
             }
         }
         TaskCmd::Inbox { id, hook: _ } => task_inbox_hook(&client(), *id),
-        TaskCmd::Log { id, json, full } => {
-            let events: Vec<db::Event> = client().get(&op::LOG.url(&[&id.to_string()]), &[])?;
+        TaskCmd::Log {
+            id,
+            json,
+            full,
+            after,
+        } => {
+            let mut events = task_events(&client(), *id, *after)?;
+            // A server without `?after=` sends the whole log.
+            events.retain(|e| after.is_none_or(|a| e.id > a));
             if *json {
                 print_json(&events)?;
             } else {

@@ -193,7 +193,7 @@ impl Dispatcher {
             "note",
             json!({"task":pc.task_id,"claim":pc.claim,"note":note}),
         )?;
-        if let Err(e) = self.spawn(&task, &pc.pick, &pc.claim, None, false) {
+        if let Err(e) = self.spawn(&task, &pc.pick, &pc.claim, None, false, None) {
             self.block_claimed(task.id, &pc.claim, format!("{e:#}"))?;
         }
         Ok(())
