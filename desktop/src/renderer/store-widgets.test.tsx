@@ -299,7 +299,7 @@ describe("mounting a store widget from its manifest ref", () => {
     expect(open.getAttribute("title")).toBe("Open this widget in a canvas pane");
     expect(open.getAttribute("data-widget")).toBe("true");
     fireEvent.click(open);
-    expect(promote).toHaveBeenCalledWith(ref, undefined);
+    expect(promote).toHaveBeenCalledWith(ref, {});
   });
 });
 

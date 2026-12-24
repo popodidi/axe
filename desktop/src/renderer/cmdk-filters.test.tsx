@@ -318,7 +318,7 @@ describe("⌘K discoverable filters and atomic filter pills", () => {
     fireEvent.compositionEnd(box, { currentTarget: { value: "" } });
   });
 
-  it("forwards Enter, Cmd-Enter, click, and Cmd-click modifier intent and never bypasses DataHub with fetch", async () => {
+  it("forwards the Enter, Cmd-Enter, Cmd-Shift-Enter and click modifier intent and never bypasses DataHub with fetch", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const api = seedApi();
     const picks: Array<{ item: CmdkItem; opts?: LinkPlace }> = [];
@@ -341,12 +341,13 @@ describe("⌘K discoverable filters and atomic filter pills", () => {
     const taskOpt = screen.getAllByRole("option")[0];
     fireEvent.click(taskOpt);
     fireEvent.click(taskOpt, { metaKey: true });
+    // ⌘⇧ asks for a tab, by key and by click.
+    fireEvent.keyDown(box, { key: "Enter", metaKey: true, shiftKey: true });
+    fireEvent.click(taskOpt, { metaKey: true, shiftKey: true });
 
-    expect(picks).toHaveLength(4);
-    expect(picks[0]).toMatchObject({ item: { kind: "thread", thread: 3 }, opts: { newTab: false } });
-    expect(picks[1]).toMatchObject({ item: { kind: "thread", thread: 3 }, opts: { newTab: true } });
-    expect(picks[2]).toMatchObject({ item: { kind: "task", resource: { ref: "task:501" } }, opts: { newTab: false } });
-    expect(picks[3]).toMatchObject({ item: { kind: "task", resource: { ref: "task:501" } }, opts: { newTab: true } });
+    expect(picks.slice(0, 2).map((p) => p.item)).toEqual([expect.objectContaining({ kind: "thread", thread: 3 }), expect.objectContaining({ kind: "thread", thread: 3 })]);
+    for (const p of picks.slice(2)) expect(p.item).toMatchObject({ kind: "task", resource: { ref: "task:501" } });
+    expect(picks.map((p) => p.opts)).toEqual([{}, { pane: true }, {}, { pane: true }, { newTab: true }, { newTab: true }]);
     // Zero direct renderer network calls.
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -372,7 +373,7 @@ describe("⌘K discoverable filters and atomic filter pills", () => {
   });
 });
 
-describe("⌘K URL entry and Open in browser action", () => {
+describe("⌘K URL entry", () => {
   afterEach(() => {
     cleanup();
     localStorage.clear();
@@ -431,7 +432,7 @@ describe("⌘K URL entry and Open in browser action", () => {
     expect(normalizeCmdkBrowserUrl("error: timeout")).toBeNull();
   });
 
-  it("offers Open in browser for pasted/typed URLs, never navigates on keystrokes, forwards Cmd modifier, and rejects invalid schemes", async () => {
+  it("offers a web page row for pasted/typed URLs, never navigates on keystrokes, forwards Cmd modifier, and rejects invalid schemes", async () => {
     vi.useFakeTimers();
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const api = seedApi();
@@ -449,34 +450,31 @@ describe("⌘K URL entry and Open in browser action", () => {
     await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
     await flush();
 
-    // Offers Open in browser instead of No matches, and does not navigate on keystrokes.
+    // Offers the page instead of No matches, and does not navigate on keystrokes.
     expect(screen.queryByTestId("cmdk-empty")).toBeNull();
     const browserOpt = screen.getByRole("option", { name: /example\.com\/status\?tab=all&limit=20/ });
     expect(browserOpt.getAttribute("data-kind")).toBe("browser");
     expect(browserOpt.getAttribute("data-url")).toBe(testUrl);
-    expect(browserOpt.textContent).toContain("Open in browser");
+    expect(browserOpt.textContent).toContain("Web page");
     expect(picks).toHaveLength(0);
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Plain Enter and Cmd-Enter forward the exact URL and newTab modifier.
+    // Plain Enter and Cmd-Enter forward the exact URL and place.
     fireEvent.keyDown(box, { key: "Enter" });
     fireEvent.keyDown(box, { key: "Enter", metaKey: true });
     // Plain click and Cmd-click also work identically.
     fireEvent.click(browserOpt);
     fireEvent.click(browserOpt, { metaKey: true });
 
-    expect(picks).toHaveLength(4);
-    expect(picks[0]).toMatchObject({ item: { kind: "browser", url: testUrl }, opts: { newTab: false } });
-    expect(picks[1]).toMatchObject({ item: { kind: "browser", url: testUrl }, opts: { newTab: true } });
-    expect(picks[2]).toMatchObject({ item: { kind: "browser", url: testUrl }, opts: { newTab: false } });
-    expect(picks[3]).toMatchObject({ item: { kind: "browser", url: testUrl }, opts: { newTab: true } });
+    for (const p of picks) expect(p.item).toMatchObject({ kind: "browser", url: testUrl });
+    expect(picks.map((p) => p.opts)).toEqual([{}, { pane: true }, {}, { pane: true }]);
 
     // Option-Enter and Option-click forward Option for the default browser; the footer says so.
     fireEvent.keyDown(box, { key: "Enter", altKey: true });
     fireEvent.click(browserOpt, { altKey: true, metaKey: true });
     expect(picks.slice(4).map((p) => p.opts)).toEqual([
-      { newTab: false, altKey: true },
-      { newTab: true, altKey: true },
+      { altKey: true },
+      { pane: true, altKey: true },
     ]);
     expect(screen.getByTestId("cmdk-footer").textContent).toContain("⌥↵ Default browser");
 
@@ -484,10 +482,10 @@ describe("⌘K URL entry and Open in browser action", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
     await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
     await flush();
-    expect(screen.queryByRole("option", { name: /Open in browser/ })).toBeNull();
+    expect(screen.queryByRole("option", { name: /example\.com/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Remove Tasks filter" }));
 
-    // Dangerous scheme never offers Open in browser and never navigates on Enter.
+    // Dangerous scheme is never offered and never navigates on Enter.
     fireEvent.change(box, { target: { value: "javascript:alert(1)" } });
     await act(async () => void vi.advanceTimersByTime(CMDK_DEBOUNCE_MS));
     await flush();
@@ -496,7 +494,7 @@ describe("⌘K URL entry and Open in browser action", () => {
     expect(picks).toHaveLength(6);
   });
 
-  it("opens a canvas axe.browser pane through the shared link router when activating a ⌘K URL result", async () => {
+  it("previews a ⌘K URL result on Enter and opens an axe.browser pane on ⌘↵, through the shared link router", async () => {
     const api = seedApi();
     const hud = createHud({ form: "side" });
     const workspace = createWorkspaceStore();
@@ -515,8 +513,20 @@ describe("⌘K URL entry and Open in browser action", () => {
     // No pane created on keystrokes.
     expect(workspace.getState().root).toBeNull();
 
-    // Activating opens an `axe.browser` canvas pane with the exact URL preserved.
+    // Enter previews it with the exact URL and leaves the canvas alone.
     fireEvent.keyDown(box, { key: "Enter" });
+    await eventually(() => expect(hud.getState().preview).toMatchObject({ kind: "browser", url: targetUrl }));
+    expect(hud.getState().cmdk).toBe(false);
+    expect(workspace.getState().root).toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await eventually(() => expect(screen.queryByTestId("preview-modal")).toBeNull());
+
+    // ⌘↵ opens an `axe.browser` canvas pane instead.
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const again = await screen.findByRole("combobox");
+    fireEvent.change(again, { target: { value: targetUrl } });
+    await screen.findByRole("option", { name: /example\.com\/workspace/ });
+    fireEvent.keyDown(again, { key: "Enter", metaKey: true });
     await eventually(() => {
       const ws = workspace.getState();
       expect(ws.root?.type).toBe("leaf");

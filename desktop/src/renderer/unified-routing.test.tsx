@@ -3,7 +3,8 @@
  * Global primitive click consistency matrix (task 3999 / owner #1356):
  *
  * Verifies every supported entry point × primitive resource routes through the
- * single canonical canvas split/pane router (`link-router.ts`):
+ * single link router (`link-router.ts`): the Preview Modal on a plain click, a
+ * canvas pane on ⌘-click, a new canvas tab on ⌘⇧-click:
  *
  * Entry points:
  *  1. Composer primitive reference pills (`task`, `doc`, `blob`, `bot`, unavailable)
@@ -147,7 +148,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     vi.restoreAllMocks();
   });
 
-  it("link-router dispatches task/doc/blob/chat/bot/tunnel/https to canvas panes with right-hand default splits, full->side, zoom restore, and honest denials", async () => {
+  it("link-router dispatches task/doc/blob/chat/bot/tunnel/https to canvas panes when asked for one (⌘-click), with right-hand default splits, full->side, zoom restore, and honest denials", async () => {
     const api = new MockApi();
     seedPrimitives(api);
     const hud = createHud({ form: "full" });
@@ -155,9 +156,9 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     const ctx = { api, workspace, hud, serverHost: "axe.hlab" };
 
     // 1. Unsafe protocols and invalid targets are denied and never mutate the workspace.
-    const unsafe = await dispatchAppLink("javascript:alert(1)", ctx);
+    const unsafe = await dispatchAppLink("javascript:alert(1)", ctx, { pane: true });
     expect(unsafe).toEqual({ ok: false, reason: "unsafe_protocol" });
-    const invalid = await dispatchAppLink("task:not-a-number", ctx);
+    const invalid = await dispatchAppLink("task:not-a-number", ctx, { pane: true });
     expect(invalid).toEqual({ ok: false, reason: "invalid_target" });
     expect(workspace.getState().root).toBeNull();
     expect(hud.getState().form).toBe("full");
@@ -170,7 +171,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     expect(workspace.getState().root).toBeNull();
 
     // 3. task -> fill (1st pane), reveals canvas full -> side.
-    const rTask = await dispatchAppLink("task:412", ctx);
+    const rTask = await dispatchAppLink("task:412", ctx, { pane: true });
     expect(rTask).toMatchObject({ ok: true, action: "pane", position: "fill" });
     expect(hud.getState().form).toBe("side");
 
@@ -178,30 +179,30 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     if (rTask.ok && rTask.action === "pane") workspace.getState().toggleZoom(rTask.paneId);
     expect(workspace.getState().zoomedPaneId).toBeTruthy();
 
-    const rDoc = await dispatchAppLink("doc:guides/routing.md", ctx);
+    const rDoc = await dispatchAppLink("doc:guides/routing.md", ctx, { pane: true });
     expect(rDoc).toMatchObject({ ok: true, action: "pane", position: "right" });
     expect(workspace.getState().zoomedPaneId).toBeNull();
 
     // 4. blob -> bottom split (rDoc's parent split is horizontal).
-    const rBlob = await dispatchAppLink(`blob:${BLOB_SHA}`, ctx, { name: "metrics.txt" });
+    const rBlob = await dispatchAppLink(`blob:${BLOB_SHA}`, ctx, { pane: true, name: "metrics.txt" });
     expect(rBlob).toMatchObject({ ok: true, action: "pane", position: "bottom" });
 
     // 5. chat with threadId -> right split (rBlob's parent split is vertical).
-    const rChat = await dispatchAppLink("chat:2", ctx, { threadId: 99 });
+    const rChat = await dispatchAppLink("chat:2", ctx, { pane: true, threadId: 99 });
     expect(rChat).toMatchObject({ ok: true, action: "pane", position: "right" });
     if (rChat.ok && rChat.action === "pane") {
       expect(workspace.getState().panes[rChat.paneId]?.bindings).toEqual({ chatId: 2, threadId: 99 });
     }
 
     // 6. bot -> pairs via DataHub and opens axe.chat -> bottom split (rChat's parent split is horizontal).
-    const rBot = await dispatchAppLink("bot:ops", ctx);
+    const rBot = await dispatchAppLink("bot:ops", ctx, { pane: true });
     expect(rBot).toMatchObject({ ok: true, action: "pane", position: "bottom" });
     expect(api.calls.some((c) => c.method === "pairChat" && c.args[0] === "ops")).toBe(true);
 
     // 7. Denied / failing bot returns honest open_failed without opening a pane.
     api.failing.set("pairChat", { status: 403, error: "forbidden" });
     const countBeforeDenied = Object.keys(workspace.getState().panes).length;
-    const rDeniedBot = await dispatchAppLink("bot:secret", ctx);
+    const rDeniedBot = await dispatchAppLink("bot:secret", ctx, { pane: true });
     expect(rDeniedBot).toEqual({ ok: false, reason: "open_failed", message: "forbidden" });
     expect(Object.keys(workspace.getState().panes)).toHaveLength(countBeforeDenied);
     api.failing.delete("pairChat");
@@ -212,7 +213,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     expect(api.calls.some((c) => c.method === "openPortal" && c.args[0] === "bot:ops")).toBe(true);
 
     // 9. tunnel and https open in axe.browser via shipped 3968 preset.
-    const rBrowser = await dispatchAppLink("https://example.com/docs", ctx);
+    const rBrowser = await dispatchAppLink("https://example.com/docs", ctx, { pane: true });
     expect(rBrowser).toMatchObject({ ok: true, action: "pane" });
     if (rBrowser.ok && rBrowser.action === "pane") {
       expect(workspace.getState().panes[rBrowser.paneId]?.widgetId).toBe("axe.browser");
@@ -345,14 +346,14 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
     // Original chat 1 draft is still preserved when returning to chat 1.
     await eventually(() => expect(composerValue(comp)).toBe("Unsent companion draft"));
 
-    // 3. Cmd-click on an unchatted bot in Cmd-K pairs via DataHub and opens axe.chat in a NEW canvas tab,
+    // 3. Cmd-Shift-click on an unchatted bot in Cmd-K pairs via DataHub and opens axe.chat in a NEW canvas tab,
     //    revealing canvas via side mode while preserving main chat selection. The empty sole tab gives
     //    way to it (no empty tab beside others), so one tab remains, now holding the chat.
     const emptyTabId = app.workspace.getState().activeTabId;
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
     const novaOpt = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === "nova")!;
-    fireEvent.click(novaOpt, { metaKey: true });
+    fireEvent.click(novaOpt, { metaKey: true, shiftKey: true });
     await eventually(() => expect(api.calls.some((c) => c.method === "pairChat" && c.args[0] === "nova")).toBe(true));
     await eventually(() => expect(app.workspace.getState().activeTabId).not.toBe(emptyTabId));
     expect(app.workspace.getState().tabs).toHaveLength(1);

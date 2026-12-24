@@ -483,7 +483,7 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     expect(destroySpy).not.toHaveBeenCalledWith(browserPaneId);
   });
 
-  it("enforces Owner Routing Amendment: plain Cmd-K chat stays in main chat across all forms, Cmd-Enter/Cmd-click opens new canvas tab, and split-picker creates chat split", async () => {
+  it("enforces Owner Routing Amendment: plain Cmd-K chat stays in main chat across all forms, Cmd-Shift-Enter/Cmd-Shift-click opens new canvas tab, and split-picker creates chat split", async () => {
     const { hud, workspace, user } = seedApp({ form: "side" });
     await eventually(() => expect(document.querySelector('[data-pane="primary"] [data-composer="primary"]')).toBeTruthy());
 
@@ -524,22 +524,22 @@ describe("Canvas Workspace Tabs and Four-Edge Rails", () => {
     // Verify chat 1 draft is intact after revealing from hidden.
     await eventually(() => expect(composerValue(document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!)).toBe("Side chat draft"));
 
-    // 3. Cmd-Enter on a doc resource -> creates and activates a NEW canvas workspace tab with that doc, preserving tab 1.
+    // 3. Cmd-Shift-Enter on a doc resource -> creates and activates a NEW canvas workspace tab with that doc, preserving tab 1.
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     const combobox = await screen.findByRole("combobox");
     await user.type(combobox, "task:77");
     await screen.findByRole("option", { name: /Canvas tabs verification/ });
-    fireEvent.keyDown(combobox, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(combobox, { key: "Enter", metaKey: true, shiftKey: true });
     await eventually(() => expect(workspace.getState().tabs).toHaveLength(2));
     expect(workspace.getState().activeTabId).not.toBe(tab1Id);
     expect(Object.values(workspace.getState().panes)[0].widgetId).toBe("axe.task");
     expect(workspace.getState().tabs.find((t) => t.id === tab1Id)?.panes[pane1Id]).toBeDefined();
 
-    // 4. Cmd-click on a chat result -> creates & activates a NEW canvas tab with axe.chat, preserving main-chat selection (chat 1)!
+    // 4. Cmd-Shift-click on a chat result -> creates & activates a NEW canvas tab with axe.chat, preserving main-chat selection (chat 1)!
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
     const opsOpt2 = screen.getAllByRole("option").find((o) => o.querySelector("span")?.textContent === "ops")!;
-    fireEvent.click(opsOpt2, { metaKey: true });
+    fireEvent.click(opsOpt2, { metaKey: true, shiftKey: true });
     await eventually(() => expect(workspace.getState().tabs).toHaveLength(3));
     expect(Object.values(workspace.getState().panes)[0]).toMatchObject({
       widgetId: "axe.chat",

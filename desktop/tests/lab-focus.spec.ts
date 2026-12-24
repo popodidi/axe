@@ -28,7 +28,7 @@ async function openCmdk(page: Page, from: From) {
 /** Picks the row named `name` (a regex on its accessible name). */
 async function pick(page: Page, name: RegExp, by: By, query: string, newTab = false) {
   const row = page.getByRole("option", { name });
-  if (by === "click") return row.click(newTab ? { modifiers: [mod] } : undefined);
+  if (by === "click") return row.click(newTab ? { modifiers: [mod, "Shift"] } : undefined);
   // Keys only: a pointer resting over the list would select the row under it.
   await page.mouse.move(0, 0);
   const input = page.getByRole("combobox");
@@ -40,11 +40,11 @@ async function pick(page: Page, name: RegExp, by: By, query: string, newTab = fa
   const id = await row.getAttribute("id");
   for (let n = 0; n < 10 && (await row.getAttribute("aria-selected")) !== "true"; n++) await input.press("ArrowDown");
   await expect(page.locator('[role="combobox"]')).toHaveAttribute("aria-activedescendant", id!);
-  await input.press(newTab ? `${mod}+Enter` : "Enter");
+  await input.press(newTab ? `${mod}+Shift+Enter` : "Enter");
 }
 
 for (const by of ["enter", "click"] as const) {
-  test(`⌘K by ${by}: plain pick navigates main chat preserving form; ${mod}+${by} opens axe.chat in a new canvas tab`, async ({ page }) => {
+  test(`⌘K by ${by}: plain pick navigates main chat preserving form; ${mod}+Shift+${by} opens axe.chat in a new canvas tab`, async ({ page }) => {
     await page.goto("/");
     await expect(page.locator('[data-placeholder="/ for commands · @ to reference"][data-composer-context="cos"]')).toBeVisible();
 
@@ -57,7 +57,7 @@ for (const by of ["enter", "click"] as const) {
     await expect(page.locator('[data-testid="hud"] [data-placeholder="/ for commands · @ to reference"][data-composer-context="ops"]')).toBeVisible();
     await expect(page.locator('[data-widget-id="axe.chat"]')).toHaveCount(0);
 
-    // Cmd/Ctrl + pick of cos opens cos in a NEW canvas tab with axe.chat, revealing canvas via side mode
+    // Cmd/Ctrl + Shift + pick of cos opens cos in a NEW canvas tab with axe.chat, revealing canvas via side mode
     // while keeping the main chat on ops!
     await page.evaluate(() => (window as unknown as { lab: { api: { holding: Set<string> } } }).lab.api.holding.add("listMessages"));
     await openCmdk(page, "switcher");
@@ -72,7 +72,7 @@ for (const by of ["enter", "click"] as const) {
       api.release();
     });
 
-    // Cmd/Ctrl + pick of Read-only chat opens another new canvas tab with axe.chat and no composer.
+    // Cmd/Ctrl + Shift + pick of Read-only chat opens another new canvas tab with axe.chat and no composer.
     // Two tabs in all: the first pick replaced the empty sole tab (no empty tab beside others).
     await openCmdk(page, "switcher");
     await pick(page, /Read-only/, by, "cos", true);
