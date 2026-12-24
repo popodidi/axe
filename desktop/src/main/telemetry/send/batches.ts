@@ -12,7 +12,7 @@ const EVENTS = 5000;
 const CRASHES = 20;
 
 /** What the ids of a batch are made from (`State`). */
-export type Ids = { install_id: string; secret: string; first_check: number | null; checked_at: number | null };
+export type Ids = { install_id: string; secret: string; first_check: number | null; checked_at: number | null; basic_from: number };
 export type Lost = { batches: number; events: number };
 
 /** The Monday-based week `day` is in, both since 1970. */
@@ -50,7 +50,7 @@ export function basic(ids: Ids, sender: Sender, from: number, to: number, due: b
   const events: Event[] = [];
   const add = (name: string, line: LogLine) => events.push({ name, at: day * DAY, line });
   if (due) {
-    const since = ids.checked_at ?? from;
+    const since = Math.max(ids.checked_at ?? from, ids.basic_from);
     const runs = (crashed: boolean) => new Set(lines.filter((l) => l.event === "process" && n(l, "run") >= since && (!crashed || l.after_crash === true)).map((l) => l.run)).size;
     const last = ids.checked_at === null ? null : Math.floor(ids.checked_at / DAY);
     const age = day - Math.floor((ids.first_check ?? to) / DAY);

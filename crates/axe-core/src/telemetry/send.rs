@@ -22,6 +22,7 @@ mod batches;
 mod carrier;
 mod outbox;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -59,6 +60,11 @@ pub struct State {
     /// When the first and the last version check were made.
     first_check: Option<u64>,
     checked_at: Option<u64>,
+    /// From when on Basic and Usage are allowed, as last seen. A change
+    /// starts anew: nothing from the time in between is sent.
+    since: [Option<u64>; 2],
+    /// Runs from before this are not counted in Basic.
+    basic_from: u64,
     /// Up to where the log is in batches: Unix seconds for Basic, hours
     /// since 1970 for Usage.
     basic_until: u64,
@@ -115,11 +121,55 @@ impl State {
         self.secret = hex(&[random(), random()].concat());
     }
 
-    pub fn read(dir: &Path) -> State {
-        std::fs::read(dir.join("state.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+    /// What was there. A file that is damaged is no state: all until now
+    /// may have been sent, so it goes on from now. An error is one that may
+    /// pass, with the state still there.
+    fn read(dir: &Path, now: u64) -> std::io::Result<State> {
+        use std::io::ErrorKind::{NotADirectory, NotFound};
+        match std::fs::read(dir.join("state.json")) {
+            Ok(b) => Ok(serde_json::from_slice(&b).unwrap_or(State {
+                first_check: Some(now),
+                checked_at: Some(now),
+                basic_from: now,
+                basic_until: now,
+                usage_until: now.div_ceil(HOUR),
+                ..State::default()
+            })),
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(State::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Takes back what was noted while the clock was ahead: it would stand
+    /// still until that time comes.
+    fn not_after(&mut self, now: u64) {
+        for t in [&mut self.basic_from, &mut self.basic_until] {
+            *t = now.min(*t);
+        }
+        for t in [&mut self.first_check, &mut self.checked_at] {
+            *t = t.map(|t| now.min(t));
+        }
+        self.usage_until = self.usage_until.min(now.div_ceil(HOUR));
+    }
+
+    /// Notes what is allowed now; whether that changed for Basic and Usage.
+    fn allow(&mut self, now: u64, allowed: Allowed) -> [bool; 2] {
+        let new = [allowed.basic_since, allowed.usage_since];
+        let changed = [self.since[0] != new[0], self.since[1] != new[1]];
+        // Without any id yet it is the first answer, which says from when on.
+        let again = self.week != 0;
+        if changed[0] && again && new[0].is_some() {
+            self.basic_from = now;
+            self.basic_until = now;
+        }
+        if changed[1] && again && new[1].is_some() {
+            self.usage_until = now.div_ceil(HOUR);
+        }
+        if self.making.is_some_and(|m| changed[usize::from(!m.basic)]) {
+            self.making = None;
+        }
+        self.since = new;
+        changed
     }
 }
 
@@ -151,8 +201,8 @@ struct Pace {
 struct Upload<'a> {
     target: Target,
     kind: Kind,
-    /// The week of the ids in it.
-    week: u64,
+    /// The week of the ids in it, if a connection may be used again for it.
+    week: Option<u64>,
     bytes: &'a [u8],
 }
 
@@ -175,6 +225,10 @@ struct Sender {
     /// Crashes from before this start are still to be looked for.
     fresh: bool,
     paces: [Pace; 2],
+    /// Whether the Usage of others goes on from here.
+    relays: bool,
+    /// Done with, but the file could not be deleted yet: not sent again.
+    done: HashSet<[u8; 16]>,
 }
 
 /// A random share of 1.
@@ -191,13 +245,13 @@ impl Sender {
         from: From,
         now: u64,
         mut random: Box<dyn FnMut() -> f64 + Send>,
-    ) -> Sender {
+    ) -> std::io::Result<Sender> {
         let outbox = Outbox::new(dir, process);
         outbox.sweep();
         // Not in the first minutes: the hour before is still being written.
         let offset = 2 * MINUTE + (random() * (HOUR - 4 * MINUTE) as f64) as u64;
-        let state = State::read(&outbox.dir);
-        Sender {
+        let state = State::read(&outbox.dir, now)?;
+        Ok(Sender {
             process,
             dir: dir.to_path_buf(),
             saved: state.clone(),
@@ -211,7 +265,9 @@ impl Sender {
             started: now,
             fresh: true,
             paces: Default::default(),
-        }
+            relays: true,
+            done: HashSet::new(),
+        })
     }
 
     fn save(&mut self) -> anyhow::Result<()> {
@@ -232,21 +288,31 @@ impl Sender {
         settle: &dyn Fn(),
         carry: &mut dyn FnMut(Upload) -> Answer,
     ) -> u64 {
-        // First what is off: it must not be there when it comes back on.
-        if allowed.basic_since.is_none() {
+        self.state.not_after(now);
+        for p in &mut self.paces {
+            p.wait_until = p.wait_until.min(now + ASKED + MINUTE);
+        }
+        // First what is off, or was: it must not be there any more.
+        let changed = self.state.allow(now, allowed);
+        if changed[0] || allowed.basic_since.is_none() {
             self.outbox.clear(&[Kind::Basic]);
         }
-        if allowed.usage_since.is_none() {
+        if changed[1] || allowed.usage_since.is_none() {
             self.outbox.clear(&[Kind::Usage]);
+        }
+        if !self.done.is_empty() {
+            for w in self.outbox.waiting() {
+                if self.done.contains(&w.id) && self.outbox.remove(&w) {
+                    self.done.remove(&w.id);
+                }
+            }
         }
         let lost = self.outbox.trim(now, self.max_bytes);
         self.state.lost.add(lost);
-        if self.make(now, allowed, settle).is_err() && self.state.making.is_some() {
-            // A full disk, most likely. The log is still there: once there
-            // is room the same batches are made.
-            return MINUTE;
-        }
-        let wait = self.send(now, carry);
+        // It fails on a full disk, most likely. The log is still there: once
+        // there is room the same batches are made, and sending makes room.
+        let _ = self.make(now, allowed, settle);
+        let wait = self.send(now, allowed, carry);
         // If it cannot be written, sending goes on as before.
         let _ = self.save();
         wait
@@ -255,14 +321,7 @@ impl Sender {
     fn make(&mut self, now: u64, allowed: Allowed, settle: &dyn Fn()) -> anyhow::Result<()> {
         // What a killed process had begun, with the ids it had.
         if let Some(m) = self.state.making {
-            let on = match m.basic {
-                true => allowed.basic_since,
-                false => allowed.usage_since,
-            };
-            if on.is_some() {
-                return self.finish(m, allowed.usage_since.is_some(), now);
-            }
-            self.state.making = None;
+            return self.finish(m, allowed.usage_since.is_some(), now);
         }
         if allowed == Allowed::default() {
             // No id before the first answer either.
@@ -272,8 +331,8 @@ impl Sender {
             self.state.renew(week(now / DAY));
         }
         if let Some(since) = allowed.basic_since {
-            // Nothing from before the notice, nor from a future the clock
-            // came back from.
+            // Nothing from before the notice.
+            self.state.basic_from = self.state.basic_from.max(since);
             let from = self.state.basic_until.max(since).min(now);
             let due = self.check_due(now);
             // Crashes go out after the next start, at most once an hour.
@@ -345,7 +404,9 @@ impl Sender {
         state.making = None;
         let lost = state.lost.lost();
         let (kind, made): (Kind, Vec<Batch>) = if m.basic {
+            // A run's own line has the start of its hour.
             let since = state.checked_at.unwrap_or(m.from).min(m.from);
+            let since = since / HOUR * HOUR;
             let lines = store::read_slot(&self.dir, &slot, since, m.to, basic_line);
             let b = basic(
                 &self.state,
@@ -371,18 +432,51 @@ impl Sender {
         if !made.is_empty() {
             state.lost = Loss::default();
         }
-        for b in &made {
-            match axe_telemetry::write(b) {
-                Ok(bytes) => self.outbox.put(now, kind, b.events.len(), &b.id, &bytes)?,
-                // Too large: no reason to stop.
-                Err(_) => state.lost.add(Lost {
-                    batches: 1,
-                    events: b.events.len() as u32,
-                }),
+        let mut keep = || {
+            for b in &made {
+                match axe_telemetry::write(b) {
+                    Ok(bytes) => self.outbox.put(now, kind, b.events.len(), &b.id, &bytes)?,
+                    // Too large: no reason to stop.
+                    Err(_) => state.lost.add(Lost {
+                        batches: 1,
+                        events: b.events.len() as u32,
+                    }),
+                }
             }
-        }
+            anyhow::Ok(())
+        };
+        let kept = keep();
         let making = std::mem::replace(&mut self.state, state);
-        self.save().inspect_err(|_| self.state = making)
+        kept.and_then(|()| self.save()).inspect_err(|_| {
+            // All of them or none: they are made again, and may differ then.
+            self.state = making;
+            for w in self.outbox.waiting() {
+                if made.iter().any(|b| b.id == w.id) {
+                    self.outbox.remove(&w);
+                }
+            }
+        })
+    }
+
+    /// What may go out, oldest first.
+    fn waiting(&self, allowed: Allowed) -> Vec<Waiting> {
+        let mut all = self.outbox.waiting();
+        all.retain(|w| {
+            let on = match w.kind {
+                Kind::Basic => allowed.basic_since.is_some(),
+                Kind::Usage => allowed.usage_since.is_some(),
+                Kind::Relayed => self.relays,
+            };
+            on && !self.done.contains(&w.id)
+        });
+        all
+    }
+
+    /// `w` is not needed any more.
+    fn finished(&mut self, w: &Waiting) {
+        if !self.outbox.remove(w) {
+            self.done.insert(w.id);
+        }
     }
 
     fn target(&self, kind: Kind) -> Target {
@@ -392,14 +486,14 @@ impl Sender {
         }
     }
 
-    fn send(&mut self, now: u64, carry: &mut dyn FnMut(Upload) -> Answer) -> u64 {
+    fn send(&mut self, now: u64, allowed: Allowed, carry: &mut dyn FnMut(Upload) -> Answer) -> u64 {
         let next = |s: &Sender, all: &[Waiting]| {
             let waits = all.iter().map(|w| s.paces[s.target(w.kind) as usize]);
             // Often enough to see a changed answer or a new hour.
             let soonest = waits.map(|p| p.wait_until.saturating_sub(now)).min();
             soonest.unwrap_or(MINUTE).clamp(1, MINUTE)
         };
-        let waiting = self.outbox.waiting();
+        let waiting = self.waiting(allowed);
         let due = waiting
             .iter()
             .find(|w| self.paces[self.target(w.kind) as usize].wait_until <= now);
@@ -409,15 +503,14 @@ impl Sender {
         let target = self.target(w.kind);
         let Ok(bytes) = w.read() else {
             // Gone or unreadable: it can only be given up.
-            if self.outbox.remove(w) {
-                self.given_up(w);
-            }
+            self.finished(w);
+            self.given_up(w);
             return 1;
         };
         let answer = carry(Upload {
             target,
             kind: w.kind,
-            week: week(w.made / DAY),
+            week: ids_week(w.made, &bytes),
             bytes: &bytes,
         });
         let answer = match answer {
@@ -431,7 +524,6 @@ impl Sender {
         let failing = &mut self.state.failing[target as usize];
         match answer {
             Answer::Stored(reply) => {
-                self.outbox.remove(w);
                 if std::mem::take(failing) {
                     crate::info!(
                         "axe {}: telemetry is sent {} again",
@@ -444,10 +536,11 @@ impl Sender {
                 *pace = Pace::default();
                 // What piled up goes out bit by bit.
                 pace.wait_until = now + 5 + ((self.random)() * 10.0) as u64;
+                self.finished(w);
             }
             Answer::Refused => {
-                self.outbox.remove(w);
                 pace.wait_until = now + MINUTE;
+                self.finished(w);
                 self.given_up(w);
             }
             Answer::NotYet => pace.wait_until = now + MINUTE,
@@ -469,7 +562,7 @@ impl Sender {
                 }
             }
         }
-        next(self, &self.outbox.waiting())
+        next(self, &self.waiting(allowed))
     }
 
     fn given_up(&mut self, w: &Waiting) {
@@ -477,6 +570,17 @@ impl Sender {
         lost.add(w);
         self.state.lost.add(lost);
     }
+}
+
+/// The week of the ids in a Usage batch made or taken in at `made`. `None`
+/// if they may be of the week before: such a batch gets a connection of its
+/// own, or it would join an install's old id with its new one.
+fn ids_week(made: u64, bytes: &[u8]) -> Option<u64> {
+    let axe_telemetry::Level::Usage { hour, .. } = axe_telemetry::read(bytes).ok()?.level else {
+        return None;
+    };
+    let of = week(made / DAY);
+    (week(u64::from(hour) / 24) == of).then_some(of)
 }
 
 /// This build and machine, in names of the public list.
@@ -513,21 +617,30 @@ pub(super) fn start(cfg: &Telemetry, process: &'static str, first: bool) {
     let dir = expand_tilde(&cfg.dir);
     let Some(destination) = allowed::possible(cfg).filter(|_| first) else {
         if first {
-            // What an earlier run was allowed to send is not any more.
-            Outbox::new(&dir, process).clear(&[Kind::Basic, Kind::Usage, Kind::Relayed]);
+            turned_off(&dir, process, now());
         }
         return;
     };
     let cfg = cfg.clone();
-    if process != "node" && cfg.send == crate::config::TelemetryLevel::Usage {
-        let _ = RELAY.set(Outbox::new(&dir, process));
+    let relays = process != "node" && cfg.send == crate::config::TelemetryLevel::Usage;
+    let outbox = Outbox::new(&dir, process);
+    match relays {
+        true => drop(RELAY.set(outbox)),
+        false => outbox.clear(&[Kind::Relayed]),
     }
     // If the thread cannot start, nothing is sent.
     let _ = std::thread::Builder::new()
         .name("telemetry-send".into())
         .spawn(move || {
             let mut direct = Direct::new(&destination);
-            let mut sender = Sender::new(&dir, process, from(process), now(), Box::new(random));
+            let mut sender = loop {
+                match Sender::new(&dir, process, from(process), now(), Box::new(random)) {
+                    Ok(s) => break s,
+                    Err(_) if STOP.load(Ordering::Acquire) => return,
+                    Err(_) => std::thread::sleep(Duration::from_secs(MINUTE)),
+                }
+            };
+            sender.relays = relays;
             sender.offset = shorter(sender.offset);
             while !STOP.load(Ordering::Acquire) {
                 let allowed = allowed::allowed(&cfg, &Choices::read(&dir));
@@ -546,6 +659,18 @@ pub(super) fn start(cfg: &Telemetry, process: &'static str, first: bool) {
                 std::thread::sleep(crate::test_timer::timer(Duration::from_secs(wait)));
             }
         });
+}
+
+/// What an earlier run was allowed to send is not any more: it is deleted,
+/// and what is recorded from now on is not sent later either.
+fn turned_off(dir: &Path, process: &str, now: u64) {
+    let outbox = Outbox::new(dir, process);
+    outbox.clear(&[Kind::Basic, Kind::Usage, Kind::Relayed]);
+    if let Ok(mut s) = State::read(&outbox.dir, now) {
+        if s.allow(now, Allowed::default()) != [false; 2] {
+            let _ = serde_json::to_vec(&s).map(|b| outbox.write("state.json", &b));
+        }
+    }
 }
 
 /// A wait in seconds, shortened for tests.
@@ -605,6 +730,12 @@ fn relay_to(outbox: &Outbox, bytes: &[u8], now: u64) -> Relayed {
     if matches!(b.level, Level::Basic { .. }) {
         return Relayed::Bad(BadBatch::Invalid("Basic goes to its destination itself"));
     }
+    // The rest is for the server's own.
+    let kept = outbox.waiting();
+    let others = kept.iter().filter(|w| w.kind == Kind::Relayed);
+    if others.map(|w| w.bytes).sum::<u64>() + bytes.len() as u64 > outbox::MAX_RELAYED {
+        return Relayed::Full;
+    }
     let events = b.events.len() + b.not_known as usize;
     match outbox.put(now, Kind::Relayed, events, &b.id, bytes) {
         Ok(()) => Relayed::Kept(Reply {
@@ -626,10 +757,17 @@ pub fn describe(cfg: &Telemetry) -> String {
         return format!("nothing ({why})");
     };
     let a = allowed::allowed(cfg, &Choices::read(&expand_tilde(&cfg.dir)));
-    match (a.basic_since, a.usage_since) {
+    let own = match (a.basic_since, a.usage_since) {
         (None, _) => "nothing (the notice was not shown yet)".into(),
         (Some(_), None) => format!("Basic to {to}; not Usage"),
         (Some(_), Some(_)) => format!("Basic and Usage to {to}"),
+    };
+    match cfg.send {
+        // Their users said yes on their own machines.
+        crate::config::TelemetryLevel::Usage => format!(
+            "{own}. An axe server here passes on the Usage of nodes and apps whose users allowed it"
+        ),
+        _ => own,
     }
 }
 

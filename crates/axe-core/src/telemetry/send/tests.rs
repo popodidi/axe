@@ -25,7 +25,7 @@ const FROM: From = From {
 };
 
 fn sender(dir: &Path, process: &'static str, now: u64) -> Sender {
-    Sender::new(dir, process, FROM, now, Box::new(|| 0.5))
+    Sender::new(dir, process, FROM, now, Box::new(|| 0.5)).unwrap()
 }
 
 /// Adds lines to the log of `process`.
@@ -631,16 +631,180 @@ fn a_full_disk_loses_nothing() {
     assert_eq!(ops, 2);
 }
 
+/// The folder cannot be written to any more: what waits goes out, once.
+#[test]
+fn what_cannot_be_deleted_is_not_sent_again() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for answer in [None, Some(Answer::Refused)] {
+        let dir = tempfile::tempdir().unwrap();
+        log(dir.path(), "server", &[op(T, 1), op(T + HOUR, 1)]);
+        let mut s = sender(dir.path(), "server", T);
+        drive(&mut s, T, T + 2 * HOUR, ALL, |_, _| DOWN);
+        let waiting = s.outbox.waiting().len();
+        assert_eq!(waiting, 2);
+        let place = s.outbox.dir.clone();
+        let mode = |m| std::fs::set_permissions(&place, std::fs::Permissions::from_mode(m));
+        mode(0o500).unwrap();
+        if std::fs::write(place.join("x.tmp"), "").is_ok() {
+            return; // root writes anywhere
+        }
+        let now = T + 2 * HOUR;
+        let seen = drive(&mut s, now, now + 3 * HOUR, ALL, |_, u| {
+            answer.clone().unwrap_or_else(|| stored(u))
+        });
+        assert_eq!(seen.len(), waiting);
+        assert_eq!(s.outbox.waiting().len(), waiting);
+        // Nor when the user takes the yes back.
+        s.done.clear();
+        s.step(now, Allowed::default(), &|| (), &mut |_| panic!("sent"));
+        mode(0o700).unwrap();
+        s.step(now, ALL, &|| (), &mut |_| DOWN);
+        assert!(s.outbox.waiting().iter().all(|w| w.made >= now));
+    }
+}
+
 #[test]
 fn a_clock_set_back_does_not_stop_it() {
     let dir = tempfile::tempdir().unwrap();
-    let mut s = sender(dir.path(), "server", T + 30 * DAY);
-    drive(&mut s, T + 30 * DAY, T + 30 * DAY + 120, ALL, |_, u| {
+    let ahead = T + 30 * DAY;
+    log(dir.path(), "server", &[op(ahead, 1), op(T + HOUR, 1)]);
+    let mut s = sender(dir.path(), "server", ahead);
+    let seen = drive(&mut s, ahead, ahead + 2 * HOUR, ALL, |_, u| stored(u));
+    assert_eq!(seen.len(), 2);
+    // The next day at the latest it goes on as before.
+    log(
+        dir.path(),
+        "server",
+        &[op(T + 2 * HOUR, 1), op(T + 25 * HOUR, 1)],
+    );
+    let seen = drive(&mut s, T + HOUR, T + 35 * HOUR, ALL, |_, u| stored(u));
+    let ops: u64 = seen.iter().map(|(_, _, b)| count(b, "op", "count")).sum();
+    assert_eq!(ops, 3);
+    assert!(seen.iter().any(|(_, _, b)| is_basic(b)));
+}
+
+/// Off by an answer or in the config, for days, while the log goes on.
+#[test]
+fn nothing_from_while_it_was_off_is_sent_later() {
+    let run = |at: u64, crash: bool| json!({"at": at / HOUR * HOUR, "run": at, "event": "process", "after_crash": crash});
+    for by_config in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lines: Vec<_> = (0..5 * 24).map(|h| op(T + h * HOUR, 1)).collect();
+        lines.push(run(T + 2 * DAY + 600, true));
+        lines.push(run(T + 4 * DAY + 5 * HOUR, false));
+        let panic =
+            |at| json!({"at": at, "run": T, "event": "panic_single", "code": "other", "line": 1});
+        lines.push(panic(T + 2 * DAY));
+        log(dir.path(), "server", &lines);
+        let mut s = sender(dir.path(), "server", T);
+        drive(&mut s, T, T + DAY, ALL, |_, u| stored(u));
+        drive(&mut s, T + DAY, T + DAY + 2 * HOUR, ALL, |_, _| DOWN);
+        assert!(!s.outbox.waiting().is_empty());
+        let (off, on) = (T + DAY + 2 * HOUR, T + 4 * DAY);
+        match by_config {
+            true => turned_off(dir.path(), "server", off),
+            false => drop(drive(&mut s, off, on, Allowed::default(), |_, _| {
+                panic!("sent")
+            })),
+        }
+        let mut s = sender(dir.path(), "server", on);
+        let seen = drive(&mut s, on, on + DAY + 7 * HOUR, ALL, |_, u| stored(u));
+        for (_, _, b) in &seen {
+            assert_eq!(count(b, "version_check", "crashes"), 0);
+            for e in &b.events {
+                assert!(e.at >= on && e.name != "crash", "{by_config} {e:?}");
+            }
+        }
+        let starts: u64 = seen
+            .iter()
+            .map(|(_, _, b)| count(b, "version_check", "starts"))
+            .sum();
+        assert_eq!(starts, 1);
+        let ops: u64 = seen.iter().map(|(_, _, b)| count(b, "op", "count")).sum();
+        assert_eq!(ops, 24);
+    }
+}
+
+#[test]
+fn a_damaged_state_sends_nothing_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines: Vec<_> = (0..30).map(|h| op(T + h * HOUR, 1)).collect();
+    log(dir.path(), "server", &lines);
+    let mut s = sender(dir.path(), "server", T);
+    drive(&mut s, T, T + 5 * HOUR, ALL, |_, u| stored(u));
+    let file = s.outbox.dir.join("state.json");
+    std::fs::write(&file, "{\"week\":").unwrap();
+    let mut s = sender(dir.path(), "server", T + 5 * HOUR);
+    let seen = drive(&mut s, T + 5 * HOUR, T + 40 * HOUR, ALL, |_, u| stored(u));
+    let ops: u64 = seen.iter().map(|(_, _, b)| count(b, "op", "count")).sum();
+    assert_eq!(ops, 25);
+    assert!(seen
+        .iter()
+        .flat_map(|(_, _, b)| &b.events)
+        .all(|e| e.get("first_ever") != Some(Value::Flag(true))));
+    // One that cannot be read may still be good: it is not written over.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(State::read(&s.outbox.dir, T).is_err());
+}
+
+/// The log says a run started by its first hour, which began before the last
+/// check did.
+#[test]
+fn a_run_soon_after_a_check_is_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = T + 10 * HOUR + 600;
+    let since = Allowed {
+        basic_since: Some(start),
+        usage_since: None,
+    };
+    let mut s = sender(dir.path(), "server", start);
+    assert_eq!(
+        drive(&mut s, start, start + 900, since, |_, u| stored(u)).len(),
+        1
+    );
+    let run =
+        json!({"at": T + 10 * HOUR, "run": start + 900, "event": "process", "after_crash": true});
+    log(dir.path(), "server", &[run]);
+    let seen = drive(&mut s, start + 900, start + DAY, since, |_, u| stored(u));
+    let crashes = |b: &Batch| count(b, "version_check", "crashes");
+    assert_eq!(seen.iter().map(|(_, _, b)| crashes(b)).sum::<u64>(), 1);
+}
+
+#[test]
+fn a_batch_with_an_old_id_gets_its_own_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    // Sunday 22:00 to Monday.
+    let monday = T + 5 * DAY;
+    log(
+        dir.path(),
+        "server",
+        &[op(monday - 2 * HOUR, 1), op(monday + HOUR, 1)],
+    );
+    let mut s = sender(dir.path(), "server", monday - 2 * HOUR);
+    let mut made = Vec::new();
+    drive(&mut s, monday - 2 * HOUR, monday + 3 * HOUR, ALL, |_, u| {
+        if u.kind == Kind::Usage {
+            made.push((u.bytes.to_vec(), u.week));
+        }
         stored(u)
     });
-    log(dir.path(), "server", &[op(T + HOUR, 1)]);
-    let seen = drive(&mut s, T, T + 3 * HOUR, ALL, |_, u| stored(u));
-    assert!(seen.len() <= 3);
+    let week = week(monday / DAY);
+    let weeks: Vec<_> = made.iter().map(|(_, w)| *w).collect();
+    assert_eq!(weeks, [Some(week - 1), Some(week)]);
+    assert_eq!(ids_week(monday, &made[0].0), None, "taken in on Monday");
+}
+
+#[test]
+fn the_relay_leaves_room_for_the_servers_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let outbox = Outbox::new(dir.path(), "server");
+    let batch = some_batch();
+    assert!(matches!(relay_to(&outbox, &batch, T), Relayed::Kept(_)));
+    let big = format!("{T}-relayed-1-{}.batch", "0".repeat(32));
+    let f = std::fs::File::create(outbox.dir.join(big)).unwrap();
+    f.set_len(outbox::MAX_RELAYED).unwrap();
+    assert!(matches!(relay_to(&outbox, &batch, T), Relayed::Full));
 }
 
 #[test]
@@ -790,7 +954,7 @@ fn basic_never_takes_up_a_tls_session_and_usage_drops_its_own_weekly() {
     let mut d = Direct::trusting(&url, roots);
     let batch = some_batch();
     let mut send = |kind, week| {
-        let a = d.send(kind, week, &batch);
+        let a = d.send(kind, Some(week), &batch);
         assert!(
             matches!(
                 a,
@@ -849,7 +1013,7 @@ fn every_way_it_fails() {
     let wrong = "the address is blocked or wrong";
     let at = |does| {
         let (url, roots, _) = far(does);
-        Direct::trusting(&url, roots).send(Kind::Basic, 1, &some_batch())
+        Direct::trusting(&url, roots).send(Kind::Basic, None, &some_batch())
     };
     assert_eq!(
         at(Far::Says(page)),
@@ -867,16 +1031,16 @@ fn every_way_it_fails() {
 
     // A certificate nobody trusts.
     let (url, _, _) = far(Far::Stores);
-    let a = Direct::new(&url).send(Kind::Basic, 1, &some_batch());
+    let a = Direct::new(&url).send(Kind::Basic, None, &some_batch());
     assert!(matches!(a, Answer::Later { after: None, .. }), "{a:?}");
     // Refused, and a name that does not exist (RFC 2606).
     let closed = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap();
-    let a = Direct::new(&format!("http://{closed}")).send(Kind::Basic, 1, &some_batch());
+    let a = Direct::new(&format!("http://{closed}")).send(Kind::Basic, None, &some_batch());
     assert_eq!(a, later("it could not be reached", None));
-    let a = Direct::new("https://telemetry.invalid").send(Kind::Basic, 1, &some_batch());
+    let a = Direct::new("https://telemetry.invalid").send(Kind::Basic, None, &some_batch());
     assert!(matches!(a, Answer::Later { after: None, .. }), "{a:?}");
 }
 
@@ -886,7 +1050,7 @@ fn a_silent_destination_ends_in_time() {
     let mut d = Direct::trusting(&url, roots);
     d.total = Duration::from_secs(1);
     let started = std::time::Instant::now();
-    let a = d.send(Kind::Basic, 1, &some_batch());
+    let a = d.send(Kind::Basic, None, &some_batch());
     assert!(matches!(a, Answer::Later { after: None, .. }), "{a:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
 }

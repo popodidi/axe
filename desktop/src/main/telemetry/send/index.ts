@@ -14,6 +14,8 @@ import type { Sender as From } from "./batch";
 import { direct, judge, type Answer } from "./carrier";
 import { Sender, type Allowed } from "./sender";
 
+export { turnedOff } from "./sender";
+
 /** `POST /api/telemetry` of the connected server; null: there is none, a thrown error: no answer. */
 export type Relay = (batch: Uint8Array) => Promise<{ status: number; retryAfter: string | null; body: Uint8Array } | null>;
 

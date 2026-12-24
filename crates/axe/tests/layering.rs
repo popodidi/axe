@@ -280,16 +280,16 @@ const CLI_ALLOWLIST: &[(&str, &str, &str)] = &[
     ("run_cmd", "let cfg = Config::load(&cfg_path)?;", "config"),
     (
         "run_mono",
-        "let mut cfg = Config::load(&config_path)?;",
+        "let cfg = Config::load(&config_path)?;",
         "mono: server and node on this host",
     ),
     (
-        "run_mono",
+        "mono",
         "std::fs::create_dir_all(dir).with_context(|| format!(\"create {}\", dir.display()))?;",
         "mono: the database folder on this host",
     ),
     (
-        "run_mono",
+        "mono",
         "let client = match db::open(&node_db)",
         "mono: the co-located node's own key, minted on this host's database",
     ),

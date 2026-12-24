@@ -19,7 +19,7 @@ import { basic, usage, type Ids } from "./batches";
 import { direct, judge, type Answer } from "./carrier";
 import { allowed } from "./index";
 import type { Kind } from "./outbox";
-import { Sender, type Allowed, type SenderDeps } from "./sender";
+import { Sender, turnedOff, type Allowed, type SenderDeps } from "./sender";
 
 const HOUR = 3600;
 const DAY = 86_400;
@@ -135,7 +135,7 @@ describe("the bytes", () => {
   /** The Rust tests read this file (telemetry/tests/batches.rs). A version's sample is made once, before its release, and then stays. */
   it("of a Desktop hour are the sample's", async () => {
     const path = join(samples, "v0.18-desktop-usage.batch");
-    const ids: Ids = { install_id: "11".repeat(16), secret: "22".repeat(32), first_check: null, checked_at: null };
+    const ids: Ids = { install_id: "11".repeat(16), secret: "22".repeat(32), first_check: null, checked_at: null, basic_from: 0 };
     const at = T + 10 * HOUR;
     const lines = [
       ipc(at, 40),
@@ -157,7 +157,7 @@ describe("the bytes", () => {
     for (const v of [0.001, 1, 1.03, 7, 12.3, 499.9, 86_400, 3e9]) expect(Math.abs(rounded(v) - v) / v).toBeLessThan(1 / 32);
     for (const v of [0, -5, NaN, Infinity, 1e-40]) expect(rounded(v)).toBe(0);
     expect(rounded(1.99)).toBe(2);
-    const ids: Ids = { install_id: "11".repeat(16), secret: "s", first_check: null, checked_at: null };
+    const ids: Ids = { install_id: "11".repeat(16), secret: "s", first_check: null, checked_at: null, basic_from: 0 };
     const odd = { ...ipc(T), channel: "zq7marker", ms: "zq7marker", title: "zq7marker", count: 3 };
     const [b] = usage(ids, { ...FROM, version: "zq7marker" }, T / HOUR, T / HOUR + 1, { batches: 0, events: 0 }, [odd, { ...odd, event: "zq7marker" }]);
     expect(b.events).toHaveLength(1);
@@ -292,8 +292,60 @@ describe("the sender", { timeout: 30_000 }, () => {
     expect((await drive(T + 4 * HOUR)).reduce((n, x) => n + x.b.ipc, 0)).toBe(2);
   });
 
+  it("sends once what it cannot delete, and not at all once it is off", async () => {
+    const dir = tmp();
+    log(dir, [ipc(T), ipc(T + HOUR)]);
+    const r = await rig(dir, T, (now, _k, b) => (now < T + 2 * HOUR ? DOWN : stored(b)));
+    await r.drive(T + 2 * HOUR);
+    vi.spyOn(r.s.outbox, "remove").mockResolvedValue(false);
+    const names = (await r.s.outbox.waiting()).map((w) => w.id);
+    expect(names).toHaveLength(2);
+    const seen = await r.drive(T + 5 * HOUR);
+    expect(new Set(seen.map((x) => x.b.id)).size).toBe(seen.length);
+    expect(seen.map((x) => x.b.id)).toEqual(expect.arrayContaining(names));
+    log(dir, [ipc(T + 5 * HOUR)]);
+    expect((await r.drive(T + 10 * HOUR, BASIC)).filter((x) => x.kind === "usage")).toEqual([]);
+  });
+
+  it("goes on when the clock was ahead, and never sends again what a damaged state may have sent", async () => {
+    const ahead = T + 30 * DAY;
+    const dir = tmp();
+    log(dir, [ipc(ahead), ipc(T + HOUR)]);
+    const r = await rig(dir, ahead, (_n, _k, b) => stored(b));
+    expect(await r.drive(ahead + 2 * HOUR)).toHaveLength(2);
+    log(dir, [ipc(T + 2 * HOUR), ipc(T + 25 * HOUR)]);
+    r.at(T + HOUR);
+    const seen = await r.drive(T + 35 * HOUR);
+    expect(seen.reduce((n, x) => n + x.b.ipc, 0)).toBe(3);
+    expect(seen.some((x) => x.b.basic)).toBe(true);
+
+    log(dir, [ipc(T + 36 * HOUR)]);
+    writeFileSync(join(dir, "send", "desktop", "state.json"), '{"week":');
+    const next = await rig(dir, T + 36 * HOUR, (_n, _k, b) => stored(b));
+    expect((await next.drive(T + 38 * HOUR)).map((x) => [x.kind, x.b.ipc])).toEqual([["usage", 1]]);
+  });
+
+  it.each(["an answer", "the config"])("never sends what happened while %s had it off", async (by) => {
+    const dir = tmp();
+    const none: Allowed = { basicSince: null, usageSince: null };
+    log(dir, Array.from({ length: 5 * 24 }, (_, h) => ipc(T + h * HOUR)));
+    log(dir, [{ at: T + 2 * DAY, run: T + 2 * DAY, event: "process", after_crash: true } as never, { at: T + 2 * DAY, run: T, event: "crash_single", part: "window", reason: "crashed" } as never]);
+    const r = await rig(dir, T, (now, _k, b) => (now < T + DAY ? stored(b) : DOWN));
+    await r.drive(T + DAY + 2 * HOUR);
+    const [off, on] = [T + DAY + 2 * HOUR, T + 4 * DAY];
+    if (by === "the config") await turnedOff(dir, off);
+    else expect(await r.drive(on, none)).toEqual([]);
+    expect(await r.s.outbox.waiting()).toEqual([]);
+    const seen = await (await rig(dir, on, (_n, _k, b) => stored(b))).drive(on + DAY + 5 * HOUR);
+    expect(seen.reduce((n, x) => n + x.b.ipc, 0)).toBe(24);
+    const V = M.VersionCheck;
+    const events = seen.filter((x) => x.b.basic).flatMap((x) => x.b.events);
+    expect(events.map((e) => e.name)).toEqual(["version_check", "version_check"]);
+    expect(events.every((e) => !e.fields.has(V.crashes.number) && !e.fields.has(V.starts.number))).toBe(true);
+  });
+
   it("counts the runs since the last check", () => {
-    const ids: Ids = { install_id: "", secret: "", first_check: T, checked_at: T };
+    const ids: Ids = { install_id: "", secret: "", first_check: T, checked_at: T, basic_from: 0 };
     const run = (at: number, after_crash: boolean) => ({ at, run: at, event: "process", after_crash });
     const b = basic(ids, FROM, T, T + DAY, true, false, { batches: 0, events: 0 }, [run(T + 5, false), run(T + 5, false), run(T + 9, true)]);
     expect(b!.events[0].line).toMatchObject({ starts: 2, crashes: 1, first_ever: false, install_age: "under_1_week" });

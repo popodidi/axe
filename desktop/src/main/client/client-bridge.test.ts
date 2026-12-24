@@ -3,7 +3,7 @@
  * request carries the token and the protocol header, and only well-formed
  * bots reach the renderer.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BLOB_LINK_TTL, ClientBridge } from "./client-bridge";
 import { NO_KEY } from "./probe";
 
@@ -506,5 +506,22 @@ describe("ClientBridge with no API key (an imported profile)", () => {
     await keyed.listBots();
     expect(keyed.state).toMatchObject({ status: "unauthorized", detail: "missing bearer token" });
     expect(keyed.state.keyless).toBeUndefined();
+  });
+});
+
+describe("ClientBridge.relayTelemetry", () => {
+  it("hands over a batch and reads a short answer only, for a limited time", async () => {
+    const { b, seen } = bridge(() => new Response("kept", { status: 503, headers: { "retry-after": "300" } }));
+    expect(await b.relayTelemetry(new Uint8Array(3))).toEqual({ status: 503, retryAfter: "300", body: new Uint8Array(Buffer.from("kept")) });
+    expect(seen[0]).toMatchObject({ url: "https://axe.example.com/api/telemetry", method: "POST" });
+
+    const endless = bridge(() => new Response(new ReadableStream({ pull: (c) => c.enqueue(new Uint8Array(3000)) })));
+    expect((await endless.b.relayTelemetry(new Uint8Array(3)))?.body.length).toBe(6000);
+
+    const soon = AbortSignal.timeout(50);
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(soon);
+    const silent = bridge(() => new Response(new ReadableStream({})));
+    expect((await silent.b.relayTelemetry(new Uint8Array(3)))?.body.length).toBe(0);
+    timeout.mockRestore();
   });
 });

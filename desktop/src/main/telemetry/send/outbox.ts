@@ -3,7 +3,7 @@
  * batch, `<made at>-<kind>-<events>-<batch id>.batch`. It is there whole or
  * not at all, and goes only once its batch is stored elsewhere.
  */
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { LIMITS } from "../../../shared/telemetry";
 import { DAY, type Lost } from "./batches";
@@ -25,7 +25,14 @@ export class Outbox {
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
     const tmp = join(this.dir, `${name}.${process.pid}-${++this.tmp}.tmp`);
     try {
-      await writeFile(tmp, data, { mode: 0o600 });
+      const f = await open(tmp, "wx", 0o600);
+      try {
+        await f.writeFile(data);
+        // On the disk before it has its name, or a power cut leaves half.
+        await f.sync();
+      } finally {
+        await f.close();
+      }
       await rename(tmp, join(this.dir, name));
     } catch (e) {
       await rm(tmp, { force: true }).catch(() => {});
@@ -54,8 +61,17 @@ export class Outbox {
     return readFile(join(this.dir, name)).catch(() => null);
   }
 
+  /** `state.json`; null: there is none. Throws when it cannot be read. */
+  state(): Promise<string | null> {
+    return readFile(join(this.dir, "state.json"), "utf8").catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT" || e.code === "ENOTDIR") return null;
+      throw e;
+    });
+  }
+
+  /** Whether it is gone. */
   remove(w: Waiting) {
-    return rm(join(this.dir, w.name)).then(() => true, () => false);
+    return rm(join(this.dir, w.name), { force: true }).then(() => true, () => false);
   }
 
   /** Gives up what waited for more than seven days, then the oldest until the rest fits. */

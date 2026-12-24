@@ -9,6 +9,8 @@ use super::super::store::{DAY, KEEP};
 
 /// The most all waiting batches of a process may take.
 pub const MAX_BYTES: u64 = 10_000_000;
+/// The most of that for the batches of others.
+pub const MAX_RELAYED: u64 = MAX_BYTES / 10 * 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -41,7 +43,7 @@ pub struct Waiting {
     pub kind: Kind,
     pub events: u32,
     pub id: [u8; 16],
-    bytes: u64,
+    pub bytes: u64,
     path: PathBuf,
 }
 
@@ -125,7 +127,8 @@ impl Outbox {
             .create_new(true)
             .mode(0o600)
             .open(&tmp)
-            .and_then(|mut f| f.write_all(bytes))
+            // On the disk before it has its name, or a power cut leaves half.
+            .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
             .and_then(|()| std::fs::rename(&tmp, self.dir.join(name)));
         if written.is_err() {
             let _ = std::fs::remove_file(&tmp);
@@ -155,8 +158,10 @@ impl Outbox {
         out
     }
 
+    /// Whether it is gone.
     pub fn remove(&self, w: &Waiting) -> bool {
-        std::fs::remove_file(&w.path).is_ok()
+        std::fs::remove_file(&w.path)
+            .map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |()| true)
     }
 
     /// Gives up what waited for more than seven days, then the oldest until

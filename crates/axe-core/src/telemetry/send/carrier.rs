@@ -109,12 +109,12 @@ impl Direct {
             .build()
     }
 
-    pub fn send(&mut self, kind: Kind, week: u64, batch: &[u8]) -> Answer {
-        let agent = match kind {
+    pub fn send(&mut self, kind: Kind, week: Option<u64>, batch: &[u8]) -> Answer {
+        let agent = match week.filter(|_| kind != Kind::Basic) {
             // A connection and TLS session of its own, never used again: two
             // of them have nothing in common.
-            Kind::Basic => self.agent(false),
-            Kind::Usage | Kind::Relayed => {
+            None => self.agent(false),
+            Some(week) => {
                 if self.usage.as_ref().is_none_or(|(w, _)| *w != week) {
                     self.usage = Some((week, self.agent(true)));
                 }

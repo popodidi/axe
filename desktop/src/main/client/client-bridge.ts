@@ -140,6 +140,10 @@ const fail = <T>(status: number, error: string): Result<T> => ({ ok: false, stat
  * open and reload it, short-lived in the browser's history. */
 export const BLOB_LINK_TTL = 3600;
 
+/** The most a batch of telemetry may take, its answer with it, and the most of an answer that is read. */
+const RELAY_MS = 20_000;
+const RELAY_REPLY = 4096;
+
 export class ClientBridge {
   private cfg: BridgeConfig;
   private readonly deps: Required<BridgeDeps>;
@@ -374,8 +378,17 @@ export class ClientBridge {
   /** Hands a batch of telemetry to the server, which passes it on. Null without a server; throws without an answer. */
   async relayTelemetry(batch: Uint8Array): Promise<{ status: number; retryAfter: string | null; body: Uint8Array } | null> {
     if (!this.serverUrl) return null;
-    const res = await this.raw("POST", "/api/telemetry", batch as BodyInit, "application/vnd.axe.telemetry");
-    return { status: res.status, retryAfter: res.headers.get("retry-after"), body: new Uint8Array(await res.arrayBuffer()) };
+    const limit = AbortSignal.timeout(RELAY_MS);
+    const res = await this.raw("POST", "/api/telemetry", batch as BodyInit, "application/vnd.axe.telemetry", limit);
+    // `raw` waits for the start of an answer only. This one is a few bytes: what is longer or slower is somebody else's page.
+    const body: number[] = [];
+    const reader = res.body?.getReader();
+    const stop = () => void reader?.cancel().catch(() => {});
+    limit.addEventListener("abort", stop, { once: true });
+    for (let r; reader && !limit.aborted && body.length < RELAY_REPLY && !(r = await reader.read()).done; ) body.push(...r.value.subarray(0, RELAY_REPLY));
+    limit.removeEventListener("abort", stop);
+    stop();
+    return { status: res.status, retryAfter: res.headers.get("retry-after"), body: Uint8Array.from(body) };
   }
 
   /** One JSON request as a result envelope; 401 and 426 also move the state. */

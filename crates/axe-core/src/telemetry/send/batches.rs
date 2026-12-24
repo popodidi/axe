@@ -129,7 +129,7 @@ pub fn basic(
     };
     let mut events = Vec::new();
     if due {
-        let since = state.checked_at.unwrap_or(from);
+        let since = state.checked_at.unwrap_or(from).max(state.basic_from);
         let runs = |crashed: bool| {
             let of = lines.iter().filter(|l| {
                 text(l, "event") == "process"

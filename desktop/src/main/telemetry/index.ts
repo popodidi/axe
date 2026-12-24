@@ -11,7 +11,7 @@
  * saved canvas layout (`layout`), and the app's own window, input and crash
  * events (`watchApp`).
  */
-import { readdir, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { App, BrowserWindow, WebContents } from "electron";
 import type { RcLeaseView } from "../../shared/rc";
@@ -34,10 +34,11 @@ export type TelemetryDeps = {
   relay?: Relay;
 };
 
-/** What an earlier run was allowed to send is not any more. */
+/** What an earlier run was allowed to send is not any more. Most apps never sent: they load nothing for it. */
 async function dropWaiting(dir: string) {
-  const at = join(dir, "send", "desktop");
-  for (const f of await readdir(at).catch(() => [])) if (f.endsWith(".batch")) await rm(join(at, f), { force: true });
+  if (!existsSync(join(dir, "send", "desktop"))) return;
+  const { turnedOff } = await import("./send");
+  await turnedOff(dir, Math.floor(Date.now() / 1000));
 }
 
 /** What an IPC reply says about how it went; nothing else of it is looked at. */

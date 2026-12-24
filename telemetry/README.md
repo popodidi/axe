@@ -25,7 +25,8 @@ To see what one version can send, open this folder at that version's tag.
 - Usage of the app and of nodes goes through your own axe server, which passes
   it on. It has a random id for your install that changes every Monday (UTC)
   and one for each run of Axe that changes every day.
-- Nothing from before the notice (Basic) or your yes (Usage) is ever sent.
+- Nothing from before the notice (Basic) or your yes (Usage) is ever sent, nor
+  what happened while either was off.
 - Durations, sizes and shares are rounded to about 3%.
 
 ## Never collected

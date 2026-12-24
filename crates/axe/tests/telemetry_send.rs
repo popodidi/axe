@@ -314,6 +314,8 @@ fn each_level_sends_only_its_own_and_never_what_a_user_wrote() {
             std::fs::write(f.path(), moved).unwrap();
         }
     }
+    // And the yes from before that, not one that came just now.
+    std::fs::remove_dir_all(rig.log().join("send")).unwrap();
     rig.choose(true);
     let srv = rig.server(&ON);
     let node = srv.dispatcher(&[], &[&ON[..], &[("AXE_ACTOR", "dispatcher")]].concat());
