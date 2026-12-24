@@ -9,14 +9,14 @@ import { createHud } from "./hud-store";
 import { openOverview } from "./link-router";
 import { createWorkspaceStore } from "./workspace-store";
 
-async function pickFromCmdk(query: string, name: RegExp, opts: { metaKey?: boolean } = {}) {
+async function pickFromCmdk(query: string, name: RegExp, opts: { metaKey?: boolean; shiftKey?: boolean } = {}) {
   await settle();
   fireEvent.click(screen.getByTestId("chrome-search"));
   await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());
   const cmdk = screen.getByTestId("cmdk");
   fireEvent.change(within(cmdk).getAllByRole("combobox")[0]!, { target: { value: query } });
   const option = await within(cmdk).findByRole("option", { name });
-  fireEvent.click(option, { metaKey: Boolean(opts.metaKey) });
+  fireEvent.click(option, opts);
 }
 
 describe("⌘K overview entries (axe.tasks, axe.cost, axe.runs, axe.attention)", () => {
@@ -96,7 +96,7 @@ describe("⌘K overview entries (axe.tasks, axe.cost, axe.runs, axe.attention)",
     );
   });
 
-  it("opens Tasks and Cost & Usage panes from ⌘K, reuses an open one, and opens a new tab on ⌘-click", async () => {
+  it("opens Tasks and Cost & Usage panes from ⌘K, reuses an open one, and opens a new tab on ⌘⇧-click", async () => {
     const api = new MockApi();
     const workspace = createWorkspaceStore();
     const hud = createHud();
@@ -124,7 +124,7 @@ describe("⌘K overview entries (axe.tasks, axe.cost, axe.runs, axe.attention)",
     await eventually(() => expect(workspace.getState().focusedPaneId).toBe(tasksPane));
     expect(Object.keys(workspace.getState().panes)).toHaveLength(2);
 
-    await pickFromCmdk("usage", /Cost & Usage/, { metaKey: true });
+    await pickFromCmdk("usage", /Cost & Usage/, { metaKey: true, shiftKey: true });
     await eventually(() => expect(workspace.getState().tabs).toHaveLength(2));
     expect(Object.values(workspace.getState().panes).map((p) => p.widgetId)).toEqual(["axe.cost"]);
   });

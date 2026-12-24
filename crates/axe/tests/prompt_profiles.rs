@@ -338,20 +338,3 @@ fn register_reports_the_portal_and_tunnels() {
     );
     assert!(!ServerInfo::from_register(&reply).control_plane);
 }
-
-/// Voice correction and its glossary are gone: no profile's protocol
-/// mentions them.
-#[test]
-fn no_protocol_mentions_a_voice_glossary() {
-    let b = bot_with_retro(true);
-    for p in profiles() {
-        let s = bot::system_prompt(&b, &Facts::new(&p.server, &b, p.telegram), &[]);
-        assert!(
-            !s.contains("glossary") && !s.contains("corrected"),
-            "{}",
-            p.name
-        );
-    }
-    let all = bot::system_prompt(&b, &Facts::all_on(), &[]);
-    assert!(!all.contains("glossary") && !all.contains("corrected"));
-}

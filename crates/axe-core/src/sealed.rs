@@ -608,8 +608,9 @@ impl Request {
             bail!("a form needs at least one required field");
         }
         if let Some(t) = self.ttl {
-            if !(MIN_TTL..=MAX_TTL).contains(&t) {
-                bail!("ttl must be {MIN_TTL}..={MAX_TTL} seconds");
+            let min = crate::test_timer::form_min_ttl();
+            if !(min..=MAX_TTL).contains(&t) {
+                bail!("ttl must be {min}..={MAX_TTL} seconds");
             }
         }
         self.target.validate(&self.fields)
@@ -2157,8 +2158,10 @@ mod tests {
         r.fields.iter_mut().for_each(|f| f.required = false);
         assert!(r.validate().is_err());
         let mut r = ok.clone();
-        r.ttl = Some(10);
-        assert!(r.validate().is_err());
+        for (ttl, ok) in [(59, false), (60, true), (3600, true), (3601, false)] {
+            r.ttl = Some(ttl);
+            assert_eq!(r.validate().is_ok(), ok, "ttl {ttl}");
+        }
         let mut r = ok.clone();
         r.purpose = " ".into();
         assert!(r.validate().is_err());

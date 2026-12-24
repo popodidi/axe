@@ -5,11 +5,11 @@
  * from bots to nodes with the work queued, held and just finished around them
  * (`pulse-graph.tsx`), then nodes and runtimes, two weeks of spend,
  * completions and attention, the task list, services and routines. One bot
- * can be picked out. A task opens in a sibling `axe.task` pane like in the
- * other overviews. No actions: chat stays the mutation surface.
+ * can be picked out. A task opens by the click rule, as in the other
+ * overviews (`useTaskPane`). No actions: chat stays the mutation surface.
  */
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../../shared/canvas/contract";
 import { useConfigure, useTaskPane } from "./overview-parts";
 import { loadOf, usePulseData } from "./pulse-data";
 import { PulseGraph } from "./pulse-graph";
@@ -32,7 +32,7 @@ export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
   useEffect(() => {
     latestOpen.current = taskPane.openTask;
   });
-  const openTask = useCallback((id: number, e: { metaKey: boolean; ctrlKey: boolean }) => latestOpen.current(id, e), []);
+  const openTask = useCallback((id: number, e: LinkModifiers) => latestOpen.current(id, e), []);
 
   const all = useMemo(() => buildFlow({ nodes: nodeList, samples, bots: botList, tasks: taskList, done }), [nodeList, samples, botList, taskList, done]);
   const flow = useMemo(

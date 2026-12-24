@@ -39,7 +39,7 @@ import { isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../s
 import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
-import { opensInDefaultBrowser, type AppLinkOptions } from "../link-router";
+import { linkOptions, opensInDefaultBrowser, type AppLinkOptions } from "../link-router";
 import { useHubBots, useHubChats, useHubFallback, useHubRuntimes, useHubTouch } from "../hub-client";
 import { runtimeReady } from "../../shared/api-types";
 import { RAIL_WIDTH, SIDE_WIDTH } from "../../shared/profiles";
@@ -79,8 +79,8 @@ function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
       <button
         type="button"
         className={styles.noticeAction}
-        onClick={() => {
-          if (links) void links.openControlPlane({ ref: "page:runtimes" });
+        onClick={(e) => {
+          if (links) void links.openControlPlane({ ref: "page:runtimes", ...linkOptions(e) });
           else void api.openPortal("page:runtimes");
         }}
       >
@@ -313,17 +313,6 @@ export function Hud({
   useEffect(() => {
     api.setViewing(form === "hidden" ? [] : [chatId, threadId].filter((v): v is number => v !== null));
   }, [api, form, chatId, threadId]);
-  // A notification clicked: its chat (a thread over its parent).
-  useEffect(
-    () =>
-      api.onOpenChat((t) => {
-        const s = store.getState();
-        s.open();
-        s.setChat(t.chatId);
-        if (t.threadId !== null) s.openThread(t.threadId);
-      }),
-    [api, store],
-  );
 
   // A data load after a (re)connect; the bot list through the shared freshness gate.
   useEffect(() => {
@@ -432,7 +421,6 @@ export function Hud({
     returnFocus(typing);
   }, [returnFocus, store]);
   const setThreadFocus = useCallback((on: boolean) => store.getState().setThreadFocus(on), [store]);
-  const handleSelectChatId = useCallback((id: number) => store.getState().setChat(id), [store]);
   const handleOpenThread = useCallback(
     (t: Chat, o: HTMLElement | null) => {
       setPickedThread(t);
@@ -724,7 +712,6 @@ export function Hud({
         onOpenThread={handleOpenThread}
         onDraftThread={handleDraftThread}
         onCloseThread={closeThread}
-        onChat={handleSelectChatId}
         splitSurface={isFull}
         threadFocus={isFull && threadFocus}
         onThreadFocus={isFull ? setThreadFocus : undefined}
@@ -842,23 +829,21 @@ export function Hud({
           newTabIntent={!cmdkIntent && cmdkNewTab}
           onTakeOver={() => void api.rcTakeOver()}
           onClose={() => store.getState().setCmdk(false)}
-          onPick={(i, pickOpts) => {
+          onPick={(i, place) => {
             const s = store.getState();
             const intent = s.cmdkIntent;
-            // ⌘T / File → New Tab / tab rail + open ⌘K in new-tab mode: the pick takes the ⌘↵ path.
-            const openInNewTab = !intent && (!!pickOpts?.newTab || s.cmdkNewTab);
+            // ⌘T / File → New Tab / tab rail + open ⌘K in new-tab mode: the pick takes the ⌘⇧↵ path.
+            const openInNewTab = !intent && (!!place.newTab || s.cmdkNewTab);
             s.setCmdk(false);
 
             const isChatDestination = !i.url && !i.resource && !i.action && !i.controlPlane && !i.overview;
-            // Owner routing amendment (chat3 #1443):
-            // 1. Explicit split-picker (`intent`) always splits the target pane (including chat).
-            // 2. Cmd-Enter / Cmd-click (`openInNewTab`) creates & activates a NEW canvas workspace
-            //    tab containing the resource (including `axe.chat` for chat/thread/bot), preserving
-            //    prior tabs and main-chat selection (revealing canvas via side mode only if needed).
-            // 3. Plain Cmd-K chat/thread/bot selection navigates the existing main chat surface
-            //    and reveals visible chat if currently hidden (never stays hidden), without
-            //    creating a canvas pane/tab and while preserving drafts.
-            if (isChatDestination && !intent && !openInNewTab) {
+            // A pick follows the click rule (link-router.ts), but:
+            // 1. The split picker (`intent`) always splits the target pane (including chat), and
+            //    the new-tab picker always opens a new canvas tab.
+            // 2. Views, the Control Plane and widgets are workspaces: a plain pick is a pane.
+            // 3. A plain chat/thread/bot pick navigates the main chat, revealed if hidden, and
+            //    focuses its composer.
+            if (isChatDestination && !intent && !openInNewTab && !place.pane) {
               if (i.bot !== null) {
                 void openBot(i.bot);
                 return;
@@ -912,7 +897,7 @@ export function Hud({
             }
 
             if (links) {
-              const opts: AppLinkOptions = pickOpts?.altKey ? { altKey: true } : {};
+              const opts: AppLinkOptions = place.altKey ? { altKey: true } : {};
               if (intent) {
                 opts.splitPlacement = {
                   anchorPaneId: intent.anchorPaneId,
@@ -920,6 +905,8 @@ export function Hud({
                 };
               } else if (openInNewTab) {
                 opts.newTab = true;
+              } else if (place.pane || i.kind === "widget") {
+                opts.pane = true;
               }
               let target: string;
               if (i.url) {
@@ -963,17 +950,16 @@ export function Hud({
           theme={theme}
           occluded={previewOccluded || cmdk}
           onClose={() => store.getState().setPreview(null)}
-          onReplace={(next) => store.getState().setPreview(next)}
           onPromotePane={(target, opts) => {
-            if (!opts?.altKey || !opensInDefaultBrowser(target)) store.getState().setPreview(null);
+            if (!opts.altKey || !opensInDefaultBrowser(target)) store.getState().setPreview(null);
             if (links) {
-              void links.openLink(target, opts).then((res) => {
+              void links.openLink(target, { pane: true, ...opts }).then((res) => {
                 if (!res.ok && res.reason !== "external_refused" && res.message) toast.error("Could not open in pane", res.message);
               });
             }
           }}
           onPromoteNewTab={(target, opts) => {
-            if (!opts?.altKey || !opensInDefaultBrowser(target)) store.getState().setPreview(null);
+            if (!opts.altKey || !opensInDefaultBrowser(target)) store.getState().setPreview(null);
             if (links) {
               void links.openLink(target, { newTab: true, ...opts }).then((res) => {
                 if (!res.ok && res.reason !== "external_refused" && res.message) toast.error("Could not open in new tab", res.message);

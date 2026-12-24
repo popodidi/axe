@@ -150,12 +150,12 @@ test("empty canvas ⌘K hint opens search (Click, Enter, Space), fills first pan
   await page.keyboard.press("Space");
   await expect(page.getByRole("combobox")).toBeFocused();
 
-  // Search seeded task absent from recent chats and pick it -> fills first pane.
+  // Search seeded task absent from recent chats and Cmd-click it -> fills first pane.
   await page.getByRole("combobox").fill("nebula");
   const taskOpt = page.getByRole("option", { name: /Nebula canary deployment/ });
   await expect(taskOpt).toBeVisible();
   await expect(taskOpt).toHaveAttribute("data-kind", "task");
-  await taskOpt.click();
+  await taskOpt.click({ modifiers: [mod] });
   await expect(page.locator('[data-widget-id="axe.task"]')).toHaveCount(1);
   await expect(page.getByTestId("canvas-empty-hint")).toHaveCount(0);
 
@@ -176,14 +176,14 @@ test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact 
   // 1. Fill first pane via empty hint -> seeded task:8801.
   await page.getByTestId("canvas-empty-hint").click();
   await page.getByRole("combobox").fill("nebula");
-  await page.getByRole("option", { name: /Nebula canary deployment/ }).click();
+  await page.getByRole("option", { name: /Nebula canary deployment/ }).click({ modifiers: [mod] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
   const pane1 = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
 
-  // 2. Ordinary ⌘K open -> seeded doc splits RIGHT.
+  // 2. ⌘-click in ordinary ⌘K -> seeded doc splits RIGHT.
   await page.keyboard.press(`${mod}+K`);
   await page.getByRole("combobox").fill("nebula-playbook");
-  await page.getByRole("option", { name: /Nebula Playbook/ }).click();
+  await page.getByRole("option", { name: /Nebula Playbook/ }).click({ modifiers: [mod] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
   await page.waitForTimeout(350);
   const pane2 = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);
@@ -212,10 +212,10 @@ test("split buttons and ⌘D/⌘⇧D discover seeded task/doc/blob, split exact 
   expect(b3After!.x).toBeGreaterThan(b1After!.x + b1After!.width - 1);
   expect(b2After!.x).toBeGreaterThan(b3After!.x + b3After!.width - 1);
 
-  // 4. Ordinary ⌘K open -> alternates to BOTTOM of focused pane3 (whose parent split is horizontal)!
+  // 4. ⌘-click in ordinary ⌘K -> alternates to BOTTOM of focused pane3 (whose parent split is horizontal)!
   await page.keyboard.press(`${mod}+K`);
   await page.getByRole("combobox").fill("nebula-playbook");
-  await page.getByRole("option", { name: /Nebula Playbook/ }).click();
+  await page.getByRole("option", { name: /Nebula Playbook/ }).click({ modifiers: [mod] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "4");
   await page.waitForTimeout(350);
   const pane4 = await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.workspace.getState().focusedPaneId!);

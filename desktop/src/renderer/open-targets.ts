@@ -1,0 +1,42 @@
+/**
+ * A clicked notification in the window: takes its target from Main (which
+ * holds it until the window can open it, `main/notify/open-target.ts`) and
+ * opens it, a chat in the main chat and anything else by the click rule
+ * (link-router.ts). Settings and ⌘K close first, so it ends up visible.
+ */
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useToast } from "@axe-os/ui";
+import { useAxe } from "./api";
+import { useLinkDispatch } from "./canvas/link-context";
+import { useHudStore } from "./hud-store";
+import { showInMainChat } from "./link-router";
+import { useConnection } from "./use-connection";
+
+/** `profileId`: the profile the window shows, null until its canvas and chat are restored. */
+export function useOpenTargets(profileId: string | null, closeSettings: () => void): void {
+  const api = useAxe();
+  const hud = useHudStore();
+  const links = useLinkDispatch();
+  const toast = useToast();
+  const connected = useConnection().status === "connected";
+  const latest = useRef({ profileId, connected, links, toast });
+  useLayoutEffect(() => {
+    latest.current = { profileId, connected, links, toast };
+  });
+  const take = useCallback(async () => {
+    const at = latest.current;
+    if (!at.profileId) return;
+    const r = await api.takeOpenTarget(at.profileId, at.connected);
+    const now = latest.current;
+    if (!r.ok || !r.value || now.profileId !== at.profileId) return;
+    closeSettings();
+    hud.getState().setCmdk(false);
+    if (r.value.kind === "chat") return showInMainChat(hud, r.value.chatId, r.value.threadId);
+    const res = await now.links?.openLink(r.value.ref);
+    if (res && !res.ok && res.message) now.toast.error("Could not open the notification", res.message);
+  }, [api, hud, closeSettings]);
+  useEffect(() => api.onOpenTarget(() => void take()), [api, take]);
+  useEffect(() => {
+    void take();
+  }, [take, profileId, connected]);
+}

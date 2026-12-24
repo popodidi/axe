@@ -214,7 +214,7 @@ describe("mounting a store widget from its manifest ref", () => {
     const hud = createHud({ form: "side" });
     const ctx = { api: api as unknown as AxeApi, workspace, hud };
 
-    const pane = await dispatchAppLink(ref, ctx);
+    const pane = await dispatchAppLink(ref, ctx, { pane: true });
     expect(pane).toMatchObject({ ok: true, action: "pane", position: "fill" });
     expect(load).toHaveBeenCalledWith(ref);
     const ws = workspace.getState();
@@ -226,7 +226,7 @@ describe("mounting a store widget from its manifest ref", () => {
     expect(tab).toMatchObject({ ok: true, action: "pane" });
     expect(workspace.getState().tabs).toHaveLength(2);
 
-    expect(await dispatchAppLink(ref, ctx, { preview: true })).toMatchObject({ action: "preview", kind: "doc" });
+    expect(await dispatchAppLink(ref, ctx)).toMatchObject({ action: "preview", kind: "doc" });
     expect(hud.getState().preview).toMatchObject({ kind: "doc", path: "widgets/ops-pulse/manifest.json" });
 
     // Other docs in the widget's folder stay docs.
@@ -239,7 +239,7 @@ describe("mounting a store widget from its manifest ref", () => {
     const api = seededApi();
     const workspace = createWorkspaceStore();
     const ctx = { api: api as unknown as AxeApi, workspace, hud: createHud({ form: "side" }) };
-    await dispatchAppLink(ref, ctx);
+    await dispatchAppLink(ref, ctx, { pane: true });
     expect(Object.values(workspace.getState().panes)[0]?.widgetId).toBe("axe.doc");
 
     const load = withLoader(api);
@@ -299,7 +299,7 @@ describe("mounting a store widget from its manifest ref", () => {
     expect(open.getAttribute("title")).toBe("Open this widget in a canvas pane");
     expect(open.getAttribute("data-widget")).toBe("true");
     fireEvent.click(open);
-    expect(promote).toHaveBeenCalledWith(ref, undefined);
+    expect(promote).toHaveBeenCalledWith(ref, {});
   });
 });
 

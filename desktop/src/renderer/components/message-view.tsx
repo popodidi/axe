@@ -26,7 +26,8 @@
  */
 import { ActionMenu, AlertDialog, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
 import { useLinkDispatch } from "../canvas/link-context";
-import { chatClickModeFromModifiers, chatLinkOptions, type ChatClickMode, type LinkModifiers } from "../link-router";
+import type { LinkModifiers } from "../../shared/canvas/contract";
+import { linkOptions, showInMainChat } from "../link-router";
 import {
   memo,
   useCallback,
@@ -53,7 +54,7 @@ import {
 import { parseRef, refWords } from "../../shared/refs";
 import { newKey, unwrap, useAxe } from "../api";
 import { useHubRefs as useRefs } from "../hub-client";
-import { useHud } from "../hud-store";
+import { useHud, useHudStore } from "../hud-store";
 import { isResizeDragging, onResizeDragEnd } from "../resize-drag";
 import { Markdown as MarkdownText } from "./markdown";
 import { ReplyQuote, who } from "./reply-quote";
@@ -80,12 +81,9 @@ function Attachments({ list }: { list: Attachment[] }) {
   const setPreview = useHud((s) => s.setPreview);
   if (!list.length) return null;
   const images = list.filter((a) => a.mime?.startsWith("image/"));
-  const openBlob = (a: Attachment, mode: ChatClickMode) => {
+  const openBlob = (a: Attachment, e: LinkModifiers) => {
     if (links) {
-      void links.openLink(`blob:${a.sha256}`, {
-        name: a.name,
-        ...(mode === "preview" ? { preview: true } : mode === "new_tab" ? { newTab: true } : {}),
-      });
+      void links.openLink(`blob:${a.sha256}`, { name: a.name, ...linkOptions(e) });
     } else if (a.mime?.startsWith("image/")) {
       setPreview({ kind: "local_image", src: api.blobUrl(a.sha256), name: a.name });
     } else {
@@ -104,7 +102,7 @@ function Attachments({ list }: { list: Attachment[] }) {
               aria-label={`Open image ${a.name}`}
               onClick={(e) => {
                 e.preventDefault();
-                openBlob(a, chatClickModeFromModifiers(e));
+                openBlob(a, e);
               }}
             >
               <img src={api.blobUrl(a.sha256)} alt={a.name} loading="lazy" />
@@ -130,7 +128,7 @@ function Attachments({ list }: { list: Attachment[] }) {
                 aria-label={`Open file ${a.name}`}
                 onClick={(e) => {
                   e.preventDefault();
-                  openBlob(a, chatClickModeFromModifiers(e));
+                  openBlob(a, e);
                 }}
               >
                 <span className={styles.fileName}>{a.name}</span>
@@ -250,8 +248,9 @@ const refHint = (v: RefView) =>
       : "Click to preview · ⌘-click pane";
 
 /** A message's refs as views, and how to open one. */
-function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
+function useRefViews(m: ChatMessage) {
   const api = useAxe();
+  const hud = useHudStore();
   const links = useLinkDispatch();
   const refs = refsOf(m);
   const got = useRefs(refs);
@@ -263,11 +262,10 @@ function useRefViews(m: ChatMessage, onChat: (id: number) => void) {
   }
   const open = (ref: string, modifiers: LinkModifiers = {}) => {
     if (links) {
-      const opts = chatLinkOptions(modifiers);
-      void links.openLink(ref, { ...opts, ...(opts.preview ? { onChat } : {}) });
+      void links.openLink(ref, linkOptions(modifiers));
     } else {
       const p = parseRef(ref);
-      if (p?.kind === "chat") onChat(Number(p.id));
+      if (p?.kind === "chat") showInMainChat(hud, Number(p.id));
       else void api.openPortal(ref);
     }
   };
@@ -283,8 +281,8 @@ const proseOf = (text: string) =>
     .replace(/\[[^\]\n]*\]\([^)\n]*\)/g, " ");
 
 /** The refs the text names inline (`known`), and the dock of the rest. */
-function useRefParts(m: ChatMessage, text: string, onChat: (id: number) => void) {
-  const { refs, views, open } = useRefViews(m, onChat);
+function useRefParts(m: ChatMessage, text: string) {
+  const { refs, views, open } = useRefViews(m);
   const key = JSON.stringify(refs);
   const known = useMemo(() => new Set<string>(JSON.parse(key)), [key]);
   const inline = useMemo(() => new Set(refWords(proseOf(text), known).map((w) => w.ref)), [text, known]);
@@ -715,7 +713,6 @@ export type MessageViewProps = {
   /** A thread's root in the thread pane: Show in chat scrolls the main chat to it. */
   onShowInChat?: () => void;
   onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
-  onChat: (id: number) => void;
 };
 
 export const MessageView = memo(function MessageView({
@@ -735,7 +732,6 @@ export const MessageView = memo(function MessageView({
   onShowQuoted,
   onShowInChat,
   onOpenThread,
-  onChat,
 }: MessageViewProps) {
   const api = useAxe();
   const replyTo = useHud((s) => s.replyTo);
@@ -751,7 +747,7 @@ export const MessageView = memo(function MessageView({
   const handleToggleExpand = (next: boolean) => (onToggleExpand ? onToggleExpand(m.id, next) : setLocalExpanded(next));
   const atts = attachmentsOf(m);
   const voice = atts.find(isVoice);
-  const refs = useRefParts(m, m.text, onChat);
+  const refs = useRefParts(m, m.text);
 
   const act = async (p: Promise<unknown>) => {
     setError("");
@@ -813,7 +809,7 @@ export const MessageView = memo(function MessageView({
             onToggle={handleToggleExpand}
             contentKey={`${prose}\0${transcriptText}\0${attachmentKey}`}
           >
-            {hasProse && <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} onChat={onChat} />}
+            {hasProse && <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} />}
             {voice && (
               <p className={styles.transcript} aria-live="polite">
                 {transcript

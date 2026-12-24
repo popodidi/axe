@@ -354,13 +354,13 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
     expect(screen.getByTestId("canvas-empty-hint-toggle-layout")).toBeTruthy();
     expect(screen.getByTestId("canvas-empty-hint")).toBeTruthy();
 
-    // Click opens global ⌘K with input focused; pick seeded task -> fills first pane.
+    // Click opens global ⌘K with input focused; ⌘-click seeded task -> fills first pane.
     await app.user.click(hint);
     const input = await screen.findByRole("combobox");
     expect(document.activeElement).toBe(input);
     await app.user.type(input, "quantum");
     const taskOpt = await screen.findByRole("option", { name: /Quantum telemetry rollout/ });
-    await app.user.click(taskOpt);
+    fireEvent.click(taskOpt, { ctrlKey: true });
 
     await eventually(() => expect(document.querySelector('[data-widget-id="axe.task"]')).toBeTruthy());
     expect(screen.queryByTestId("canvas-empty-hint")).toBeNull();
@@ -389,14 +389,14 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
     // 1. Fill first pane via empty hint -> task:501.
     await app.user.click(await screen.findByTestId("canvas-empty-hint"));
     await app.user.type(await screen.findByRole("combobox"), "quantum");
-    await app.user.click(await screen.findByRole("option", { name: /Quantum telemetry rollout/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /Quantum telemetry rollout/ }), { ctrlKey: true });
     await eventually(() => expect(Object.keys(app.workspace.getState().panes)).toHaveLength(1));
     const pane1 = app.workspace.getState().focusedPaneId!;
 
-    // 2. Ordinary ⌘K open -> splits RIGHT.
+    // 2. ⌘-click in ordinary ⌘K -> splits RIGHT.
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await app.user.type(await screen.findByRole("combobox"), "quantum");
-    await app.user.click(await screen.findByRole("option", { name: /Quantum Manual/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /Quantum Manual/ }), { ctrlKey: true });
     await eventually(() => expect(Object.keys(app.workspace.getState().panes)).toHaveLength(2));
     const pane2 = app.workspace.getState().focusedPaneId!;
     expect(app.workspace.getState().root).toMatchObject({
@@ -435,10 +435,10 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
       second: { type: "leaf", paneId: pane2 },
     });
 
-    // 4. Ordinary ⌘K open next (for a resource) -> alternates to BOTTOM of focused pane3 (whose parent split is horizontal)!
+    // 4. ⌘-click in ordinary ⌘K next (for a resource) -> alternates to BOTTOM of focused pane3 (whose parent split is horizontal)!
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await app.user.type(await screen.findByRole("combobox"), "task:501");
-    await app.user.click(await screen.findByRole("option", { name: /Quantum telemetry rollout/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /Quantum telemetry rollout/ }), { ctrlKey: true });
     await eventually(() => expect(Object.keys(app.workspace.getState().panes)).toHaveLength(4));
     const pane4 = app.workspace.getState().focusedPaneId!;
     expect(app.workspace.getState().root).toMatchObject({

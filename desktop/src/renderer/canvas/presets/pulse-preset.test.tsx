@@ -40,30 +40,34 @@ describe("axe.pulse preset", () => {
   });
 
   it("opens long groups, and a routine's details with its last task", async () => {
-    const { store } = mount();
+    const { hud } = mount();
     const queued = sections().getByRole("region", { name: "Queued" });
     fireEvent.click(within(queued).getByRole("button", { name: "+3 more" }));
     expect(within(queued).getByText("#422")).toBeTruthy();
     const routines = within(screen.getByTestId("pulse-routines"));
     fireEvent.click(routines.getByRole("button", { name: /inbox-sweep/ }));
     fireEvent.click(routines.getByRole("button", { name: "#380" }));
-    await waitFor(() => expect(Object.values(store.getState().panes).find((p) => p.widgetId === "axe.task")?.bindings).toEqual({ taskId: 380 }));
+    await waitFor(() => expect(hud.getState().preview).toMatchObject({ kind: "task", taskId: 380 }));
   });
 
-  it("opens a task beside it, reuses that pane, and ⌘-click opens a new tab", async () => {
-    const { store, paneId } = mount();
+  it("previews a task on click, ⌘-click opens it beside and reuses that pane, ⌘⇧-click opens a new tab", async () => {
+    const { store, hud, paneId } = mount();
     const click = (id: number, init = {}) => {
       const row = sections().getByText(`#${id}`).parentElement!;
       fireEvent.click(within(row).getAllByRole("button")[0]!, init);
     };
     const taskPanes = () => store.getState().tabs.flatMap((t) => Object.values(t.panes)).filter((p) => p.widgetId === "axe.task");
     click(401);
+    await waitFor(() => expect(hud.getState().preview).toMatchObject({ kind: "task", taskId: 401 }));
+    expect(taskPanes()).toHaveLength(0);
+    act(() => hud.getState().setPreview(null));
+    click(401, { metaKey: true });
     await waitFor(() => expect(taskPanes().map((p) => p.bindings.taskId)).toEqual([401]));
     expect(store.getState().panes[paneId]!.uiState).toMatchObject({ linkedPaneId: taskPanes()[0]!.paneId });
-    click(402);
+    click(402, { metaKey: true });
     expect(taskPanes().map((p) => p.bindings.taskId)).toEqual([402]);
     expect(sections().getByText("#402").parentElement!.dataset.selected).toBe("true");
-    click(403, { metaKey: true });
+    click(403, { metaKey: true, shiftKey: true });
     await waitFor(() => expect(store.getState().tabs).toHaveLength(2));
     expect(taskPanes().map((p) => p.bindings.taskId).sort()).toEqual([402, 403]);
   });
@@ -303,11 +307,11 @@ describe("axe.pulse while hidden", () => {
   });
 
   it("a click on a dot opens its task", async () => {
-    const { store } = mountShown({ visible: true, reducedMotion: true });
+    const { hud } = mountShown({ visible: true, reducedMotion: true });
     const canvas = screen.getByTestId("pulse-graph").querySelector("canvas")!;
     // Every lane measures 0..900 here, so the first queued dot sits 8 px before its end.
     fireEvent.mouseMove(canvas, { clientX: 892, clientY: 150 });
     fireEvent.click(canvas);
-    await waitFor(() => expect(Object.values(store.getState().panes).some((p) => p.widgetId === "axe.task")).toBe(true));
+    await waitFor(() => expect(hud.getState().preview).toMatchObject({ kind: "task" }));
   });
 });

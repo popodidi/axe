@@ -102,7 +102,7 @@ fn every_supported_schema_reaches_the_current_one_with_its_data() {
         drop(old);
 
         let c = axe::db::open(&path).unwrap();
-        assert_eq!(user_version(&c), 65);
+        assert_eq!(user_version(&c), axe::db::SCHEMA_VERSION);
         assert_eq!(shape(&c), shape(&fresh), "v{from}");
         let bad: i64 = c
             .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {

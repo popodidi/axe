@@ -113,7 +113,7 @@ function setup({ error }: { error?: string } = {}) {
       </HudContext.Provider>
     </AxeContext.Provider>,
   );
-  return { ...utils, store, paneId, specs, setTitle, touch };
+  return { ...utils, hud, store, paneId, specs, setTitle, touch };
 }
 
 describe("axe.tasks preset", () => {
@@ -159,9 +159,15 @@ describe("axe.tasks preset", () => {
     expect(store.getState().panes[paneId]!.config).toMatchObject({ filter: "active", owner: "", label: "" });
   });
 
-  it("opens a row in a sibling axe.task pane, then reuses it for the next row", async () => {
-    const { store, paneId } = setup();
+  it("previews a row on click, ⌘-click opens a sibling axe.task pane and the next one reuses it", async () => {
+    const { store, hud, paneId } = setup();
     fireEvent.click(screen.getByTestId("tasks-row-4262"));
+    await act(async () => {});
+    expect(hud.getState().preview).toMatchObject({ kind: "task", taskId: 4262 });
+    expect(Object.keys(store.getState().panes)).toEqual([paneId]);
+    act(() => hud.getState().setPreview(null));
+
+    fireEvent.click(screen.getByTestId("tasks-row-4262"), { metaKey: true });
     await act(async () => {});
     const taskPanes = () => Object.values(store.getState().panes).filter((p) => p.widgetId === "axe.task");
     expect(taskPanes()).toHaveLength(1);
@@ -169,17 +175,23 @@ describe("axe.tasks preset", () => {
     expect(store.getState().panes[paneId]!.uiState).toMatchObject({ linkedPaneId: taskPanes()[0]!.paneId });
     expect(screen.getByTestId("tasks-row-4262").getAttribute("aria-current")).toBe("true");
 
-    fireEvent.click(screen.getByTestId("tasks-row-4100"));
+    fireEvent.click(screen.getByTestId("tasks-row-4100"), { metaKey: true });
     await act(async () => {});
     expect(taskPanes()).toHaveLength(1);
     expect(taskPanes()[0]!.bindings).toEqual({ taskId: 4100 });
     expect(screen.getByTestId("tasks-row-4100").getAttribute("aria-current")).toBe("true");
+
+    // The linked pane does not catch a plain click: it previews, and the pane keeps its task.
+    fireEvent.click(screen.getByTestId("tasks-row-4262"));
+    await act(async () => {});
+    expect(hud.getState().preview).toMatchObject({ kind: "task", taskId: 4262 });
+    expect(taskPanes().map((p) => p.bindings)).toEqual([{ taskId: 4100 }]);
   });
 
-  it("opens a row in a new canvas tab on ⌘-click", async () => {
+  it("opens a row in a new canvas tab on ⌘⇧-click", async () => {
     const { store } = setup();
     const before = store.getState().tabs.length;
-    fireEvent.click(screen.getByTestId("tasks-row-4261"), { metaKey: true });
+    fireEvent.click(screen.getByTestId("tasks-row-4261"), { metaKey: true, shiftKey: true });
     await act(async () => {});
     expect(store.getState().tabs).toHaveLength(before + 1);
     const active = store.getState();

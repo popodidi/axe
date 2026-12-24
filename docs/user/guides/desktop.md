@@ -152,26 +152,9 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   mention pill in the unsent composer (or **Tab** to focus it and press **Enter**
   or **Space**) to inspect the referenced task, doc, or blob in the shared
   **Preview Modal** without sending the message, deleting the pill, leaving
-  Full-area chat, or losing your draft (clicking a `bot:` mention navigates to
-  that bot's chat). Hold **⌘** (**Ctrl** on Linux/Windows) while clicking any
-  openable chat item (Markdown links, URLs, inline references, message
-  attachments, or composer pills) to open it in a **canvas pane**, or hold
-  **⌘⇧** (**Ctrl+Shift**) while clicking to open it in a **new canvas workspace
-  tab**. Missing or denied refs show dashed and do nothing on click. Inside the
-  Preview Modal, compact header actions let you promote the current item into a
-  **canvas pane** (**Open in pane**), open it in a **new canvas tab** (**New
-  tab**), or dismiss (**Esc** or backdrop click) while restoring focus to chat
-  without losing drafts or scroll position. Non-chat entry points keep their
-  existing routing: links clicked inside canvas panes open in the canvas via BSP
-  auto-splits, and in **⌘K**, plain **Enter** or click on a chat, thread, or bot
-  navigates the main chat surface while preserving your current companion form
-  (Hidden, Side, or Full) and drafts, while **Enter** on a task/doc/blob/URL
-  opens a canvas pane and **⌘↵** or **⌘-click** on any openable result
-  (including a chat, thread, bot, or **Control Plane**) creates and activates a
-  new canvas workspace tab containing that resource without disturbing prior
-  tabs or main-chat selection. Explicit split-picker invocations (**⌘D**,
-  **⌘⇧D**, or pane split buttons) retain their target pane and direction and can
-  split a chat pane directly.
+  Full-area chat, or losing your draft. **⌘** and **⌘⇧** work on pills too (see
+  [the click rule](#open-an-item-the-click-rule)). Missing or denied refs show
+  dashed and do nothing on click.
 - Hover a message for its actions. **Reply** answers it in the same chat:
   the composer shows **Replying to** the sender with the message's first
   line (**×** or **Esc** cancels), and the sent message carries a one-line
@@ -208,8 +191,8 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   dragging and dropping, or clicking **+** (`desktop/src/renderer/components/composer.tsx`).
   Image attachments appear as pills with a local thumbnail: click the thumbnail
   or filename (or press **Enter**/**Space** while focused) to inspect a larger
-  preview in the shared Preview Modal before sending (or hold **⌘** / **⌘⇧**
-  once uploaded to open in a canvas pane or new canvas tab). **Esc**, backdrop
+  preview in the shared Preview Modal before sending (once uploaded, **⌘** and
+  **⌘⇧** open it on the canvas instead). **Esc**, backdrop
   click, or **Close** dismisses the preview and returns focus to the pill while
   keeping your draft and attachments intact; **×** removes the attachment
   without opening the preview.
@@ -232,52 +215,22 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   current caret or selection (removing the pending card without reconverting).
   Short pastes and ordinary typing stay inline; pasting images or files never
   double-ingests plain-text alternatives.
-- In chat (main side/full chat, thread views, and chat canvas panes), clicking
-  a `doc:`, `task:`, `blob:`, `tunnel:`, `widget:` ref, an ordinary `http:`/`https:` link,
-  an attachment thumbnail, or a composer pill opens the shared **Preview Modal**
-  centered over the window without altering canvas layout or leaving Full-area
-  chat; `chat:` and `bot:` refs navigate in the chat surface on normal click.
-  Hold **⌘** (**Ctrl** on Linux/Windows) while clicking in chat to open the
-  item in a **canvas pane**, or **⌘⇧** (**Ctrl+Shift**) to open it in a **new
-  canvas workspace tab**. Hold **⌥** (**Alt**) while opening a web URL to open
-  it in your **default browser** instead: `http:`/`https:` links (portal URLs
-  too) and `tunnel:` refs, in chat, doc and task panes, the Preview Modal
-  (also on its **Open in pane** and **New tab** buttons) and **⌘K**. ⌥ wins over
-  **⌘** and **⇧**, and leaves the canvas and preview as they are; `doc:`,
-  `task:`, `blob:`, `chat:`, `bot:` and `widget:` refs ignore it. Desktop hands
-  over any `https:` URL, but `http:` only for the connected server (a toast
-  says so when it refuses), and links inside a web page shown in a browser
-  pane or preview keep the page's own behaviour. Links clicked inside canvas
-  panes or opened from the
-  Preview Modal's **Open in pane** action route through the central link router
-  (`desktop/src/renderer/link-router.ts`): the first open fills an empty
-  canvas, and subsequent default/automatic opens alternate split axes in a
-  BSP/Fibonacci spiral (**right** from a single pane or a vertical split,
-  **bottom** from a horizontal split: right → bottom → right → bottom…).
-  Explicit split directions (**⌘D** right, **⌘⇧D** down, pane split buttons,
-  and explicit `left`/`right`/`top`/`bottom` RC positions) retain their chosen
-  direction, and existing saved layouts stay unchanged. Opening a canvas pane
-  or tab while chat is in **Full** area mode switches it to **Side** chat
-  automatically while preserving your conversation, draft, and scroll position.
+- Clicking a ref, link or attachment follows
+  [the click rule](#open-an-item-the-click-rule), here as everywhere in Axe.
   A `widget:<id>` ref (or a pasted link to its manifest,
   `/d/widgets/<id>/manifest.json`) is a pill, never a live render in the
-  message: a click previews the live widget in the Preview Modal (mounted in
-  the same sandbox as a canvas pane, and destroyed when the modal closes),
-  **⌘-click** mounts it in a canvas pane and **⌘⇧-click** in a new tab (see
-  [Store widgets](#store-widgets)).
-  Other portal refs (`routine:`, `goal:`, `service:`), `mailto:` links, and
-  explicit external-open/download actions retain their Portal/external behavior.
+  message (see [Store widgets](#store-widgets)).
 - The chat stays live after the Mac sleeps, the screen locks or the network
   changes: Desktop pings the server every 15 s and reconnects when nothing
   comes back for 45 s, at once on wake, unlock or window focus, then fetches
   what it missed (`desktop/src/main/client/client-bridge.ts`). A message you
   send shows as soon as the server accepts it, even before the reconnect.
-- Selecting **Control Plane** in **⌘K** search (or opening portal links in
-  **Settings** → **Connection**, onboarding, or inside chat) opens the active
+- Selecting **Control Plane** in **⌘K** search opens the active
   profile's Control Plane directly in an embedded `axe.browser` canvas pane,
   automatically signed in from the active Desktop profile without manual token
   entry (reusing/focusing an existing Control Plane pane on repeated activation,
-  or opening in a new canvas tab with **⌘↵** / **⌘-click**). Main establishes the server-minted `HttpOnly`
+  or opening in a new canvas tab with **⌘⇧↵** / **⌘⇧-click**). A link to one
+  portal page previews it, signed in the same way. Main establishes the server-minted `HttpOnly`
   session cookie (`axe_read` over HTTP, `__Host-axe_read` over HTTPS) via
   `POST /api/session` inside the profile's isolated browser partition
   (`persist:axe-browser-<profile>`), strictly scoped to the active server's
@@ -289,6 +242,43 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Clicking **Open Portal in Browser ↗** from the menu bar (or **Open in
   Browser ↗** in a browser pane toolbar) still opens the portal in your system
   browser, the other route to [What to set up next](progressive-setup.md).
+
+#### Open an item: the click rule
+
+One rule holds everywhere an item opens: chat, canvas panes, overviews, **⌘K**,
+store widgets, links a web page sends to a new window, and notifications
+(`desktop/src/renderer/link-router.ts`).
+
+| Input | Opens |
+|---|---|
+| Click or **Enter** | the **Preview Modal**, centered over the window; the canvas and the chat stay as they are |
+| **⌘-click** or **⌘↵** (**Ctrl** on Linux/Windows) | a canvas pane |
+| **⌘⇧-click** or **⌘⇧↵** (**Ctrl+Shift**) | a new canvas tab |
+| **⌥-click** or **⌥↵** (**Alt**) on a web URL or tunnel | your default browser |
+
+- **Items** are docs, tasks, blobs, tunnels, widgets, `http:`/`https:` links,
+  attachments, and `routine:`, `goal:` and `service:` refs (their Control Plane
+  page, signed in). A `chat:` or `bot:` ref opens in the main chat instead of
+  the modal, shown again if it was hidden.
+- **In the modal**, **Open in pane** and **New tab** move the item to the
+  canvas as you left it (a task keeps its tab and selected run). A link inside
+  it replaces the preview. **Esc**, **×** or a click outside closes only the
+  modal and gives the keyboard back to where you were.
+- **Panes** fill an empty canvas, else split beside the pane you came from in a
+  BSP/Fibonacci spiral (**right** from a single pane or a vertical split,
+  **bottom** from a horizontal one). Opening a pane or tab from **Full** chat
+  switches to **Side** and keeps your conversation, draft and scroll position.
+- **⌥** wins over **⌘** and **⇧** and leaves the canvas and the preview alone;
+  `doc:`, `task:`, `blob:`, `chat:`, `bot:` and `widget:` refs ignore it. Axe
+  hands over any `https:` URL, but `http:` only for the connected server (a
+  toast says so when it refuses).
+- **Inside a web page**, links work as the page wrote them. One that asks for a
+  new window previews, and **⌘-click** opens it in a pane; the page cannot tell
+  Axe about **⌘⇧**, so that previews too.
+- **Places you asked for** are not items and open where you asked: a pick for a
+  split (**⌘D**, **⌘⇧D**, pane split buttons) or a new tab (**⌘T**), the
+  overviews, store widgets and Control Plane chosen in **⌘K**, and what a bot
+  opens with [`axe rc`](#5e-remote-control).
 
 #### The Control Plane in a pane
 
@@ -401,9 +391,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       title, owner and labels, and sort by recently updated, newest or task
       id) and a dense list showing each task's state as an icon and text tone.
       It updates live as tasks change and shows the newest 200 matches with a
-      count of the rest. Clicking a row opens that task in an `axe.task` pane
-      beside the board, and the next click reuses that pane; **⌘-click**
-      opens it in a new canvas tab. The header names the scope
+      count of the rest. The header names the scope
       (`Active · cos · axe-os`) and counts escalated tasks.
     - `axe.cost` shows estimated spend for the last **24h**, **7d** or
       **30d** (`GET /api/stats/cost`): the total with runs, tasks done and
@@ -420,18 +408,16 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       dot and text tone (running, done, failed, interrupted when the node
       stopped or reconciled it), runtime, duration and start; a running run
       also shows what it is doing. It updates live as runs start, report and
-      end. Clicking a task run opens its task in an `axe.task` pane on the
-      **Runs** tab with that run selected (the next click reuses the pane;
-      **⌘-click** opens a new canvas tab); clicking a bot run opens the chat
-      with that bot.
+      end. A task run opens its task on the **Runs** tab with that run
+      selected; a bot run opens the chat with that bot.
     - `axe.attention` lists what waits on you: every escalated task with
       what it asked and its category from its latest escalation
       (`GET /api/asks`), decisions and approvals first, then the longest
       waiting; and the cards bots sent in the last **24h**, **7d** or **30d**
       that are not rated yet. Counts of escalated tasks, decisions, cards and
       the oldest escalation sit on top, and the header counts escalated tasks.
-      Clicking a task or a card about a task opens the task beside the view
-      (reusing that pane); a card with no task opens the chat with its bot.
+      A card about a task opens the task; a card with no task opens the chat
+      with its bot.
     - `axe.services` lists every service (`GET /api/services`): counts of
       running, scheduled, failing (crash looping, restarting, could not
       start, or a failed scheduled run) and stopped services, a filter row
@@ -458,22 +444,23 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       budget in full below it. **Routines** (`GET /api/routines`): each
       routine's schedule, the title of the task it creates and when it fires
       next (paused and, under **All**, archived ones too); clicking one opens
-      the task its latest firing created beside the view (reusing that pane;
-      **⌘-click** opens a new canvas tab). The view never carries a
+      the task its latest firing created. The view never carries a
       routine's task spec or pre-check command.
     - `axe.pulse` is the whole instance on one page. **Live work** draws a
       moving dot for every live run between its bot and its node, with one
       dot per task around them in the same state colors as in chat: queued
       and blocked work beside its bot, escalated work and what was done in
       the last three hours beside its node. Hover a dot for its name and what
-      it waits on; click it, or a row in the task list, to open the task
-      beside the view (reusing that pane; **⌘-click** opens a new canvas
-      tab). Below are the nodes with their load, every node's runtimes with
-      their quota (a column per node when there are several; the ready and
-      running counts cover the nodes that are online and answered), 14 days
-      of spend, completed tasks and your attention (or runs started) by hour,
-      then tasks, services and routines. The bot menu narrows the page
+      it waits on; click it, or a row in the task list, to open the task.
+      Below are the nodes with their load, every node's runtimes with their
+      quota (a column per node when there are several; the ready and running
+      counts cover the nodes that are online and answered), 14 days of spend,
+      completed tasks and your attention (or runs started) by hour, then
+      tasks, services and routines. The bot menu narrows the page
       to one bot. The dots hold still under reduced motion.
+    - Rows open by [the click rule](#open-an-item-the-click-rule): a click
+      previews. **⌘-click** opens the task in a pane beside the view, and the
+      next **⌘-click** reuses that pane.
     - Filters, range and breakdown are pane config, so they persist with the
       workspace and an RC `workspace.pane.open` can set them
       (`config: {"filter": "escalated"}`, `config: {"range": "30d"}`,
@@ -600,13 +587,17 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   companion is full-area, docked left/right, hidden, or resized) over a scrim;
   selecting a normal chat, thread, or bot reveals chat when hidden (while canvas
   `axe.chat` panes stay independent), and blocking app dialogs stay above it.
+  - **Enter** or a click on a task, doc, blob or URL previews it, and **⌘↵** and
+    **⌘⇧↵** put any result on the canvas
+    ([the click rule](#open-an-item-the-click-rule)); the footer shows what each
+    key does for the selected result.
   - Type any text to search bots, threads, chats, tasks, docs, blobs, store
     widgets, **Control Plane**, and the **Tasks**, **Cost & Usage**,
     **Runs**, **Attention**, **Services**, **Fleet**, **Goals** and **Pulse** overviews
     (typing `tasks`, `board`, `cost`, `usage`, `runs`, `activity`,
     `attention`, `escalations`, `asks`, `services`, `cron`, `fleet`, `nodes`,
     `runtimes`, `goals` or `routines` offers them; choosing one focuses the one already open in the tab, else opens it
-    beside the focused pane, or in a new tab with **⌘↵** / **⌘-click**)
+    beside the focused pane, or in a new tab with **⌘⇧↵** / **⌘⇧-click**)
     together (backed by permission-scoped `GET /api/chats` and `GET /api/search`
     metadata-only search, including `#<id>` task lookups, and the `widgets/`
     doc listing), or pick a filter from the quiet filter row below the input
@@ -621,7 +612,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     - `blob:` / `blobs:` lists blobs.
     - `widget:` / `widgets:` lists the store widgets (see
       [Store widgets](#store-widgets) below) by title and id; picking
-      one mounts it in a canvas pane (**⌘Enter** for a new tab).
+      one mounts it in a canvas pane (**⌘⇧↵** for a new tab).
   - Selecting a suggestion or typing a recognized prefix at filter position
     commits an atomic filter pill ahead of an independent free-text query;
     selecting another filter replaces the active pill. Press **Backspace** at
@@ -634,10 +625,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   - Paste or type an explicit `http://` / `https://` URL (including local
     hostnames, ports, paths, queries, and fragments) or an unambiguous bare
     domain (such as `example.com/docs` or `localhost:3000/app`) in unfiltered
-    **⌘K** to get an **Open in browser** result instead of *No matches*: press
-    **Enter** or click to open it in a canvas browser pane (or **⌘Enter** /
-    **⌘-click** for a new workspace tab, or **⌥Enter** / **⌥-click** for your
-    default browser) without navigating on keystrokes.
+    **⌘K** to get a **Web page** result instead of *No matches*. It opens like
+    any item, and nothing loads while you type.
     Unsupported or dangerous schemes (`javascript:`, `file:`, `data:`, etc.)
     are rejected and never navigate.
   - Filters and global resources paginate through the server
@@ -971,14 +960,16 @@ presents them (`desktop/src/main/notify/notification-center.ts`).
    this Mac.
 2. A banner per chat collects a burst of messages (2.5 seconds) into one.
    None shows for the chat the focused window is showing, or while muted.
-3. Clicking a chat banner opens that chat (a thread over its parent);
-   anything else opens its Portal page. Either marks it read on the server,
-   so Telegram and other Macs do not repeat it.
+3. Clicking a banner shows the window. A chat banner opens that chat (a
+   thread over its parent); anything else (a task, service or routine) opens
+   in the Preview Modal, never in your browser. If the window is closed, still
+   loading or reconnecting, the item opens once it can. Either marks it read
+   on the server, so Telegram and other Macs do not repeat it.
 
 **What you should see:**
 - The Dock icon and the menu bar item carry the unread count; the menu
   lists the newest (`Escalated · task #12`, `Unread · cos (2)`). Picking one
-  opens it.
+  opens it as its banner would.
 - **Mute This Mac** in the menu bar silences banners for an hour or until
   08:00 tomorrow; the count still updates.
 - Reading a chat in the window marks its notifications read only while the
@@ -1191,7 +1182,8 @@ owner, bots and task runs can all publish, read and iterate on them, and
 - **Opening:** picking one in **⌘K**, **⌘-clicking** a `widget:<id>` or
   `doc:widgets/<id>/manifest.json` ref, or **Open in pane** / **New tab**
   in the Preview Modal mounts the widget itself. A plain click on a
-  `widget:<id>` ref previews the live widget in the Preview Modal; on a
+  `widget:<id>` ref previews the live widget in the Preview Modal (in the same
+  sandbox as a pane, destroyed when the modal closes); on a
   `doc:widgets/<id>/manifest.json` ref it previews the manifest doc, and
   other docs in the folder open as docs. The pane keeps the ref as its manifest, so **Reload** and
   **Update available** follow later saves (`desktop/src/renderer/link-router.ts`).

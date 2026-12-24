@@ -9,7 +9,10 @@
  * the topmost: lightbox > ⌘K > recording > thread > focus > card; docked,
  * only the thread), the chat shown,
  * the drafts on "disk" (they survive a full restart and are cleared only by
- * a send), the form, chat and thread surviving a restart (open layers do not), that a bot-to-bot chat never has a composer, that a thread never
+ * a send), that an item opened from the canvas, or by a notification clicked
+ * in any state, opens in the Preview Modal once and never adds a pane (⌘ does),
+ * a notification waiting for the connection and surviving a restart, and
+ * closing ⌘K; the form, chat and thread surviving a restart (open layers do not), that a bot-to-bot chat never has a composer, that a thread never
  * offers Reply in thread, that a bot button sends one press however often
  * it is clicked, and that message text never becomes HTML.
  */
@@ -19,6 +22,15 @@ import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing
 import type { ConnStatus } from "../shared/ipc";
 import { MockApi } from "../test/mock-api";
 import { COMMAND, SEED, composerValue, eventually, mountApp, setComposerValue, settle } from "../test/render";
+import { createWorkspaceStore } from "./workspace-store";
+
+if (typeof globalThis.ResizeObserver === "undefined") {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
 
 type Form = "hidden" | "full" | "side";
 type Model = {
@@ -32,16 +44,22 @@ type Model = {
   preview: boolean;
   recording: boolean;
   conn: ConnStatus;
+  /** A clicked notification's item, waiting for the connection. */
+  target: boolean;
+  /** Canvas panes; the first is the doc whose link `CanvasLink` clicks. */
+  panes: number;
   drafts: Map<number, string>;
 };
 type Real = { api: MockApi; app: ReturnType<typeof mountApp> };
 
+const TASK_LINK = "Linked task";
+
 const config = mbtConfig({ cases: 100, seed: SEED });
 const cov = new Coverage("chat-surface", {
-  states: ["hidden", "full", "side", "thread", "cmdk", "preview", "recording", "blocked"],
-  transitions: ["esc", "toggle_visibility", "toggle_layout", "thread", "cmdk", "pick", "type", "send", "restart", "press", "preview", "record", "stop_voice", "conn", "html"],
+  states: ["hidden", "full", "side", "thread", "cmdk", "preview", "recording", "blocked", "waiting"],
+  transitions: ["esc", "toggle_visibility", "toggle_layout", "thread", "cmdk", "pick", "type", "send", "restart", "press", "preview", "canvas_link", "notification", "chat_notification", "record", "stop_voice", "conn", "html"],
   guards: ["press:single_submit"],
-  invariants: ["form", "layers", "drafts_on_disk", "readonly_no_composer", "thread_no_reply_action", "no_raw_html", "composer_shows_draft"],
+  invariants: ["form", "layers", "drafts_on_disk", "readonly_no_composer", "thread_no_reply_action", "no_raw_html", "composer_shows_draft", "panes", "opens_once"],
   faults: ["offline", "unauthorized", "client_too_old", "server_too_old", "reconnecting"],
 });
 
@@ -49,11 +67,15 @@ const blocked = (m: Model) => ["offline", "unauthorized", "client_too_old", "ser
 const open = (m: Model) => m.form !== "hidden";
 const surface = (m: Model) => open(m) && !blocked(m);
 const stateOf = (m: Model) =>
-  blocked(m) ? "blocked" : m.preview ? "preview" : m.cmdk ? "cmdk" : m.recording ? "recording" : m.thread ? "thread" : m.form;
+  m.target ? "waiting" : blocked(m) ? "blocked" : m.preview ? "preview" : m.cmdk ? "cmdk" : m.recording ? "recording" : m.thread ? "thread" : m.form;
 const key = (chat: number) => `this-mac\u0000owner\u0000${chat}`;
 const HTML = '<img src=x onerror="window.pwned=1"><script>window.pwned=2</script> **bold**';
 
 function seed(api: MockApi) {
+  api.docs.set("guides/canvas.md", { path: "guides/canvas.md", version: "1".repeat(40), kind: "file", updated_at: "2026-12-18T08:00:00Z", content: `# Canvas\n\n[${TASK_LINK}](task:412)\n` });
+  const ws = createWorkspaceStore();
+  ws.getState().openAutoSplitPane({ widgetId: "axe.doc", bindings: { path: "guides/canvas.md" } });
+  api.setWorkspace(ws.getState().serialize());
   api.say(1, "bot:cos", "a picture", { attachments: [{ sha256: "b".repeat(64), name: "shot.png", mime: "image/png" }] });
 }
 
@@ -72,6 +94,10 @@ async function check(m: Model, r: Real) {
     expect(document.querySelectorAll("[data-axe-layer]").length).toBe(+m.cmdk + +m.preview + +m.recording);
   });
   cov.invariant("layers");
+  expect(!!r.api.openTarget).toBe(m.target);
+  cov.invariant("opens_once");
+  expect(document.querySelectorAll('[data-pane-id][data-widget-id]').length).toBe(m.panes);
+  cov.invariant("panes");
   for (const c of [1, 2, 3]) expect(r.api.disk.get(key(c)) ?? "").toBe(m.drafts.get(c) ?? "");
   cov.invariant("drafts_on_disk");
   if (blocked(m)) {
@@ -274,6 +300,59 @@ class OpenPreview extends Cmd {
   }
 }
 
+/** The link in the canvas doc: a click previews it, ⌘-click adds a pane. */
+class CanvasLink extends Cmd {
+  name = "canvas_link";
+  constructor(readonly pane: boolean) {
+    super();
+  }
+  // Full chat covers the canvas; four panes are plenty for a jsdom layout.
+  check = (m: Readonly<Model>) => m.form !== "full" && !blocked(m) && !m.cmdk && !m.preview && !(this.pane && m.panes >= 4);
+  async apply(m: Model) {
+    const link = await screen.findByRole("link", { name: TASK_LINK });
+    fireEvent.click(link, { ctrlKey: this.pane });
+    if (this.pane) m.panes++;
+    else m.preview = true;
+  }
+  toString = () => `canvas_link(${this.pane ? "ctrl" : "plain"})`;
+}
+
+/** A clicked task notification, in any state: ⌘K closes and the item previews, once connected. */
+class Notification extends Cmd {
+  name = "notification";
+  check = () => true;
+  async apply(m: Model, r: Real) {
+    await act(async () => r.api.clickNotification({ kind: "ref", ref: "task:412" }));
+    m.target = true;
+    settleTarget(m);
+  }
+}
+
+/** A chat one opens at once, connected or not, and replaces a waiting item. */
+class ChatNotification extends Cmd {
+  name = "chat_notification";
+  constructor(readonly chat: 1 | 2) {
+    super();
+  }
+  check = () => true;
+  async apply(m: Model, r: Real) {
+    await act(async () => r.api.clickNotification({ kind: "chat", chatId: this.chat, threadId: null }));
+    m.target = m.cmdk = m.preview = false;
+    if (m.form === "hidden") m.form = m.lastExpanded;
+    if (this.chat !== m.chat) m.recording = false;
+    m.chat = this.chat;
+    m.thread = false;
+  }
+  toString = () => `chat_notification(${this.chat})`;
+}
+
+/** The connection is ready: a waiting item opens. */
+function settleTarget(m: Model) {
+  if (!m.target || m.conn !== "connected") return;
+  m.target = m.cmdk = false;
+  m.preview = true;
+}
+
 class Record extends Cmd {
   name = "record";
   check = (m: Readonly<Model>) => surface(m) && m.chat !== 3 && !m.cmdk && !m.preview && !m.recording;
@@ -311,6 +390,7 @@ class Conn extends Cmd {
     if (this.status !== "connected") cov.fault(this.status, false);
     else if (wasBlocked || m.conn === "reconnecting") cov.fault(m.conn, true);
     m.conn = this.status;
+    settleTarget(m);
   }
   toString = () => `conn(${this.status})`;
 }
@@ -329,6 +409,7 @@ class FaultRecover extends Cmd {
     await check(m, r);
     await act(async () => r.api.setConn({ status: "connected", detail: undefined }));
     m.conn = "connected";
+    settleTarget(m);
     cov.fault(this.status, true);
   }
   toString = () => `fault(${this.status})`;
@@ -354,6 +435,9 @@ const commands = [
   fc.constant(new Restart()),
   fc.integer({ min: 1, max: 3 }).map((n) => new Press(n)),
   fc.constant(new OpenPreview()),
+  fc.boolean().map((pane) => new CanvasLink(pane)),
+  fc.constant(new Notification()),
+  fc.constantFrom(1 as const, 2 as const).map((c) => new ChatNotification(c)),
   // One slot for both voice steps keeps the other commands' odds as they were.
   fc.constantFrom<Cmd>(new Record(), new StopVoice()),
   fc
@@ -375,7 +459,7 @@ describe("ChatSurface in the companion (MBT)", () => {
           const api = new MockApi();
           seed(api);
           const real: Real = { api, app: mountApp(api) };
-          const model: Model = { form: "side", lastExpanded: "side", chat: 1, thread: false, threadDraft: false, cmdk: false, preview: false, recording: false, conn: "connected", drafts: new Map() };
+          const model: Model = { form: "side", lastExpanded: "side", chat: 1, thread: false, threadDraft: false, cmdk: false, preview: false, recording: false, conn: "connected", target: false, panes: 1, drafts: new Map() };
           await settle();
           await check(model, real);
           await fc.asyncModelRun(() => ({ model, real }), cmds);

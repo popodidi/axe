@@ -15,7 +15,7 @@ import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from ".
 import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
 import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
-import type { AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, NewTabCommand, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
+import type { AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, NewTabCommand, OpenTarget, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
@@ -1576,7 +1576,9 @@ export class MockApi implements AxeApi {
   notifyOffer = false;
   /** Whether the default subscriptions were written. */
   notifyEnabled = false;
-  private openChatCbs = new Set<(t: { chatId: number; threadId: number | null }) => void>();
+  private openTargetCbs = new Set<() => void>();
+  /** What Main holds for the window (`OpenTargets`): taken once, a ref only when connected. */
+  openTarget: OpenTarget | null = null;
   private openSettingsCbs = new Set<(section: SettingsSection) => void>();
   private closeActivePaneCbs = new Set<(cmd: CloseActivePaneCommand) => void>();
   private newTabCbs = new Set<(cmd: NewTabCommand) => void>();
@@ -1584,9 +1586,15 @@ export class MockApi implements AxeApi {
     this.viewing = [...chatIds];
     this.hub.setViewing(chatIds);
   }
-  onOpenChat(cb: (t: { chatId: number; threadId: number | null }) => void) {
-    this.openChatCbs.add(cb);
-    return () => void this.openChatCbs.delete(cb);
+  onOpenTarget(cb: () => void) {
+    this.openTargetCbs.add(cb);
+    return () => void this.openTargetCbs.delete(cb);
+  }
+  async takeOpenTarget(_profileId: string, connected: boolean) {
+    const t = this.openTarget;
+    if (!t || (t.kind === "ref" && !connected)) return { ok: true as const, value: null };
+    this.openTarget = null;
+    return { ok: true as const, value: t };
   }
   onOpenSettings(cb: (section: SettingsSection) => void) {
     this.openSettingsCbs.add(cb);
@@ -1665,8 +1673,9 @@ export class MockApi implements AxeApi {
     for (const cb of this.rcCbs) cb(id, call);
   }
   /** A notification click in Main. */
-  emitOpenChat(t: { chatId: number; threadId: number | null }) {
-    for (const cb of this.openChatCbs) cb(t);
+  clickNotification(t: OpenTarget) {
+    this.openTarget = t;
+    for (const cb of this.openTargetCbs) cb();
   }
   notificationOffer() {
     return this.reply("notificationOffer", [], () => ({ ok: true as const, value: { offer: this.notifyOffer && !this.profiles.app.notifications.offerDismissed } }));

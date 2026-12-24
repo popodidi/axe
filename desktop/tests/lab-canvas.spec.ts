@@ -80,8 +80,20 @@ test("full-area chat transitions to side preserving draft, opens >=5 links with 
   const headerBorder = await page.getByTestId(`pane-header-${firstPaneId}`).evaluate((el) => getComputedStyle(el).borderBottomStyle);
   expect(headerBorder).toBe("none");
 
-  // 2. Click second link FROM INSIDE the doc pane (Architecture) -> splits RIGHT!
-  await page.getByTestId(`canvas-pane-${firstPaneId}`).getByRole("link", { name: "Architecture" }).click();
+  // 2. Click second link FROM INSIDE the doc pane (Architecture) -> previews over the canvas; Esc gives the
+  //    keyboard and the scroll position back to the pane. Cmd+click -> splits RIGHT!
+  const inner = page.getByTestId(`canvas-pane-${firstPaneId}`).getByRole("link", { name: "Architecture" });
+  await inner.scrollIntoViewIfNeeded();
+  const linkTop = async () => Math.round((await inner.boundingBox())!.y);
+  const before = await linkTop();
+  await inner.click();
+  await expect(page.getByTestId("preview-modal")).toHaveAttribute("data-kind", "doc");
+  await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "1");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("preview-modal")).toHaveCount(0);
+  await expect(inner).toBeFocused();
+  expect(await linkTop()).toBe(before);
+  await inner.click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
   const split1Dir = await page.locator('[data-testid^="canvas-split-"]').first().getAttribute("data-direction");
   expect(split1Dir).toBe("horizontal");

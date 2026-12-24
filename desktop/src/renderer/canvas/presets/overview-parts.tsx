@@ -4,8 +4,10 @@
  * ticking clock and pane config patching. Styles live in
  * `overview-preset.module.css` with the other overviews.
  */
-import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent } from "react";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
+import { useCallback, useEffect, useState } from "react";
+import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../../shared/canvas/contract";
+import type { PaneView } from "../../hud-store";
+import { linkOptions } from "../../link-router";
 import { useWorkspace, useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
 import styles from "./overview-preset.module.css";
@@ -39,9 +41,10 @@ export function useConfigure(pane: PaneInstance, host: CanvasBoxHost) {
 type LinkedUiState = { linkedPaneId?: string };
 
 /**
- * Opens tasks beside an overview: in the `axe.task` pane it opened before,
- * while that is still in the active tab, else in a new sibling; ⌘-click opens
- * a new canvas tab. `shownTaskId` is the task that pane shows.
+ * Opens an overview's tasks by the click rule (link-router.ts). ⌘-click opens
+ * beside the overview: in the `axe.task` pane it opened before, while that is
+ * still in the active tab, else in a new sibling. `view` starts the task on
+ * one of its runs. `shownTaskId` is the task that pane shows.
  */
 export function useTaskPane(pane: PaneInstance, host: CanvasBoxHost) {
   const workspace = useWorkspaceStore();
@@ -55,22 +58,24 @@ export function useTaskPane(pane: PaneInstance, host: CanvasBoxHost) {
     return Number.isSafeInteger(n) && n > 0 ? n : null;
   });
   const openTask = useCallback(
-    (taskId: number, e: Pick<ReactMouseEvent, "metaKey" | "ctrlKey">) => {
-      const newTab = e.metaKey || e.ctrlKey;
-      if (!newTab && linkedPaneId) {
-        workspace.getState().configurePane(linkedPaneId, { mode: "patch", bindings: { taskId } });
+    (taskId: number, e: LinkModifiers, view?: PaneView) => {
+      const place = linkOptions(e);
+      if (place.pane && linkedPaneId) {
+        const ws = workspace.getState();
+        ws.configurePane(linkedPaneId, { mode: "patch", bindings: { taskId }, ...(view?.config ? { config: view.config } : {}) });
+        if (view?.uiState) ws.setPaneUiState(linkedPaneId, view.uiState);
         return;
       }
       if (!links) return;
-      void links.openLink(`task:${taskId}`, newTab ? { newTab: true } : { originPaneId: pane.paneId }).then((res) => {
-        if (!newTab && res.ok && res.action === "pane") {
+      void links.openLink(`task:${taskId}`, { ...place, view }).then((res) => {
+        if (place.pane && res.ok && res.action === "pane") {
           host.setState<LinkedUiState>({ ...(host.getState<LinkedUiState>() ?? {}), linkedPaneId: res.paneId });
         }
       });
     },
-    [workspace, links, linkedPaneId, pane.paneId, host],
+    [workspace, links, linkedPaneId, host],
   );
-  return { openTask, shownTaskId };
+  return { openTask, shownTaskId, linkedPaneId };
 }
 
 /** One summary number with its label; zero reads quiet, `failed` reads in the escalated tone. */

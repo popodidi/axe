@@ -6,7 +6,7 @@
  * across the boundary.
  */
 import { validateInstall } from "../shared/cli";
-import { CH, InvalidPayload, validate, type Result, type WindowState } from "../shared/ipc";
+import { CH, InvalidPayload, validate, type OpenTarget, type Result, type WindowState } from "../shared/ipc";
 import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesState } from "../shared/profiles";
 import { parseRef, portalPath } from "../shared/refs";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
@@ -115,6 +115,8 @@ export type IpcDeps = {
 
 export type NotifyIpc = {
   setViewing(chatIds: number[]): void;
+  /** The clicked notification's target for the window showing this profile, once (open-target.ts). */
+  takeOpenTarget(profileId: string, connected: boolean): OpenTarget | null;
   offer(): Promise<Result<{ offer: boolean }>>;
   enable(): Promise<Result<null>>;
   /** Opens the system's notification settings (macOS only). */
@@ -494,6 +496,13 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   });
   const noNotify = () => refused(404, "Notifications are not available in this build");
   handle(CH.notificationOffer, guard(() => (d.notify ? d.notify.offer() : noNotify())));
+  handle(
+    CH.takeOpenTarget,
+    guard((id: unknown, connected: unknown): Result<OpenTarget | null> => {
+      if (typeof id !== "string" || typeof connected !== "boolean") return refused(400, "a profile id and whether it is connected");
+      return { ok: true, value: d.notify?.takeOpenTarget(id, connected) ?? null };
+    }),
+  );
   handle(CH.enableNotifications, guard(() => (d.notify ? d.notify.enable() : noNotify())));
   handle(
     CH.getNotificationRules,

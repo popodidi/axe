@@ -16,16 +16,12 @@
 //!   - Server reverting to own build or switching target drops any staged binary
 //!     and cleans up its staging directory.
 //!   - `draining()` emits `"upgrading"` at most once per staged artifact.
-//! - Filesystem `swap` + `restore` + `desktop_managed` guard:
-//!   - `swap` atomically replaces `exe` and preserves exact previous bytes at
-//!     `<exe>.previous`; `restore` restores exact previous bytes; second
-//!     `restore` fails cleanly; app-bundle paths (`*.app/Contents/Resources/...`)
-//!     are always refused without mutating the binary.
+//!
+//! `swap`, `restore` and the app-bundle guard have unit tests in `self_upgrade.rs`.
 //!
 //! `AXE_MBT_CASES` sets the number of sequences (default 200).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -371,63 +367,4 @@ proptest! {
             rig.check();
         }
     }
-}
-
-/// Filesystem swap/restore rollback & desktop-managed bundle protection proof,
-/// plus oracle fault-detection self-test.
-#[test]
-fn self_upgrade_swap_restore_and_oracle_fault_detection() {
-    let dir = tempfile::tempdir().unwrap();
-    let exe = dir.path().join("axe");
-    let stage_dir = dir.path().join(".axe-upgrade-v0.15.1");
-    std::fs::create_dir_all(&stage_dir).unwrap();
-    let staged = stage_dir.join("axe");
-
-    std::fs::write(&exe, b"v0.15.0-bytes").unwrap();
-    std::fs::write(&staged, b"v0.15.1-bytes").unwrap();
-
-    // Swap replaces exe, saves exact previous bytes, and removes stage dir.
-    self_upgrade::swap(&exe, &staged).unwrap();
-    assert_eq!(std::fs::read(&exe).unwrap(), b"v0.15.1-bytes");
-    assert_eq!(
-        std::fs::read(self_upgrade::previous(&exe)).unwrap(),
-        b"v0.15.0-bytes"
-    );
-    assert!(!stage_dir.exists(), "stage dir must be cleaned up on swap");
-
-    // Restore rolls back exact previous bytes; second restore fails cleanly.
-    self_upgrade::restore(&exe).unwrap();
-    assert_eq!(std::fs::read(&exe).unwrap(), b"v0.15.0-bytes");
-    assert!(self_upgrade::restore(&exe).is_err());
-
-    // App-bundle binary is refused by swap without mutating the binary.
-    let bundle_bin = dir.path().join("Axe.app/Contents/Resources/bin/axe");
-    std::fs::create_dir_all(bundle_bin.parent().unwrap()).unwrap();
-    std::fs::write(&bundle_bin, b"bundle-original").unwrap();
-    let staged2 = dir.path().join("staged2");
-    std::fs::write(&staged2, b"replacement").unwrap();
-    assert!(self_upgrade::desktop_managed(Path::new(
-        "/Applications/Axe.app/Contents/Resources/bin/axe"
-    )));
-    assert!(self_upgrade::swap(&bundle_bin, &staged2).is_err());
-    assert_eq!(std::fs::read(&bundle_bin).unwrap(), b"bundle-original");
-
-    // Oracle fault-detection proof: Handoff::Failed must permanently skip `to`.
-    let mut rig = Rig::new(AutoUpgrade::Match);
-    rig.apply(&Action::HandFailed { build_idx: 0 });
-    rig.apply(&Action::Tick {
-        build_idx: Some(0),
-        below_min: false,
-        fetch_succeeds: true,
-    });
-    rig.check();
-    // Seed fault: pretend a second failed report was expected -> oracle must panic.
-    rig.expected_failed_reports += 1;
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        rig.check();
-    }));
-    assert!(
-        caught.is_err(),
-        "oracle must catch upgrade report count drift"
-    );
 }

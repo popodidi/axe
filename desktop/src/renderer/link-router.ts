@@ -7,21 +7,22 @@
  *   denied immediately without mutating workspace state.
  * - In-document `#anchor` links stay internal to the document.
  * - Explicit downloads and explicit external-open actions retain their meaning.
- * - Axe resource refs and same-host portal URLs (`/d/<path>`, `/tasks/<id>`,
- *   `/b/<sha256>`) open in the canvas via right-hand splits (or fill an empty
- *   canvas), anchoring to `originPaneId` (or focused/last-active pane),
- *   unzooming if zoomed, and switching Full-Area Chat (`form: "full"`) to Side
- *   Chat (`form: "side"`) without losing conversation, draft, or scroll.
- * - Ordinary `http:`/`https:` URLs and `tunnel:<id>` refs open in the bundled
- *   `axe.browser` preset (Phase 2) through the same right-hand canvas split
- *   policy (unless an explicit `browserResolver` override handles them).
- *   `mailto:` and explicit external/download actions still use `openExternal`.
+ * - The click rule (`linkOptions`, the only place modifiers are read): a click
+ *   or Enter opens the shared Preview Modal and leaves the layout alone;
+ *   ⌘ (Ctrl elsewhere) opens a canvas pane; ⌘⇧ a new canvas tab. It holds for
+ *   every ref, portal URL (`/d/<path>`, `/tasks/<id>`, `/b/<sha256>`), web URL
+ *   and tunnel, from chat, canvas panes, ⌘K and notifications alike. A plain
+ *   `chat:` or `bot:` open goes to the main chat, shown if it was hidden.
+ * - A pane opens as a right-hand split (or fills an empty canvas) beside
+ *   `originPaneId` (or the focused/last-active pane), unzooming if zoomed and
+ *   switching Full-Area Chat (`form: "full"`) to Side Chat (`form: "side"`)
+ *   without losing conversation, draft, or scroll. An open preview closes.
+ * - `mailto:` and explicit external/download actions use `openExternal`.
  * - Option (Alt) held on a web URL or `tunnel:<id>` ref opens it in the default
  *   browser instead, whatever else is held; other refs ignore it.
  * - A store widget manifest (`doc:widgets/<id>/manifest.json`, no
- *   version) opened as a pane or tab mounts the widget itself (⌘K pick,
- *   ⌘-click, Preview Modal "Open in pane"); a normal click still previews the
- *   manifest doc.
+ *   version) opened as a pane or tab mounts the widget itself (⌘-click,
+ *   Preview Modal "Open in pane"); a normal click previews the manifest doc.
  * - A widget ref (`widget:<id>`, or a portal link to its manifest
  *   `/d/widgets/<id>/manifest.json`) previews the live widget on a normal
  *   click and mounts it in a pane or new tab on ⌘-click / ⌘⇧-click.
@@ -33,11 +34,12 @@ import {
   isControlPlaneLoginUrl,
   isControlPlaneUrl,
 } from "../shared/browser";
+import type { LinkModifiers, ResourceOpenRef } from "../shared/canvas/contract";
 import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
 import { isStoreWidgetId, storeWidgetIdFromPath, storeWidgetManifestPath, storeWidgetRef } from "../shared/canvas/store-widgets";
 import { parseRef, portalPath } from "../shared/refs";
 import { loadStoreWidget } from "./canvas/store-widgets";
-import type { HudStore } from "./hud-store";
+import type { HudStore, PaneView } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";
 
 const SAFE_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -84,35 +86,40 @@ export type SplitPlacementOverride = {
   position: "right" | "bottom";
 };
 
-export type ChatClickMode = "preview" | "pane" | "new_tab";
+/** Where a user's click asks for the item; none: the Preview Modal. */
+export type LinkPlace = Pick<AppLinkOptions, "pane" | "newTab" | "altKey">;
 
-/** Modifier keys of the click or key press that opens a link. */
-export type LinkModifiers = {
-  metaKey?: boolean;
-  ctrlKey?: boolean;
-  shiftKey?: boolean;
-  altKey?: boolean;
-};
-
-/** Maps click modifier keys inside chat surfaces to the unified interaction model:
- *  - Normal click -> `"preview"` (shared Preview Modal)
- *  - Cmd+click (macOS) / Ctrl+click (non-macOS) -> `"pane"` (canvas BSP pane)
- *  - Cmd+Shift+click / Ctrl+Shift+click -> `"new_tab"` (new canvas workspace tab)
- */
-export function chatClickModeFromModifiers(e: LinkModifiers): ChatClickMode {
-  const primaryMod = Boolean(e.metaKey || e.ctrlKey);
-  if (!primaryMod) return "preview";
-  return e.shiftKey ? "new_tab" : "pane";
-}
-
-/** `openLink` options for a click on a link or ref in chat. Option (Alt) is
- *  only passed on: `dispatchAppLink` decides whether the target heeds it. */
-export function chatLinkOptions(e: LinkModifiers): Pick<AppLinkOptions, "preview" | "newTab" | "altKey"> {
-  const mode = chatClickModeFromModifiers(e);
+/** The click rule: what the modifiers held with a click or Enter ask for.
+ *  Option (Alt) is only passed on: `dispatchAppLink` decides whether the
+ *  target heeds it. */
+export function linkOptions(e: LinkModifiers = {}): LinkPlace {
   return {
-    ...(mode === "preview" ? { preview: true } : mode === "new_tab" ? { newTab: true } : {}),
+    ...(e.metaKey || e.ctrlKey ? (e.shiftKey ? { newTab: true } : { pane: true }) : {}),
     ...(e.altKey ? { altKey: true } : {}),
   };
+}
+
+/** The click rule for a link a web page sends to a new window. Electron gives
+ *  only the disposition: ⌘-click is `background-tab`; ⌘⇧-click cannot be told
+ *  from a plain `target="_blank"` click, so both preview. */
+export function windowOpenOptions(disposition: string | undefined): LinkPlace {
+  return disposition === "background-tab" ? { pane: true } : {};
+}
+
+/** The link a widget's `openResource` names, or null when malformed. */
+export function resourceRefToLink(ref: ResourceOpenRef): string | null {
+  switch (ref.kind) {
+    case "doc":
+      return typeof ref.resource.path === "string" ? `doc:${ref.resource.path}` : null;
+    case "task":
+      return typeof ref.resource.taskId === "number" ? `task:${ref.resource.taskId}` : null;
+    case "blob":
+      return typeof ref.resource.sha256 === "string" ? `blob:${ref.resource.sha256}` : null;
+    case "chat":
+      return typeof ref.resource.chatId === "number" ? `chat:${ref.resource.chatId}` : null;
+    case "browser":
+      return typeof ref.resource.url === "string" ? ref.resource.url : null;
+  }
 }
 
 export type AppLinkOptions = {
@@ -121,9 +128,8 @@ export type AppLinkOptions = {
    *  Overrides placement direction/anchor and fails honestly if `anchorPaneId` is
    *  no longer present in the workspace tree. */
   splitPlacement?: SplitPlacementOverride;
-  /** When true, opens the item in the lightweight Preview Modal without mutating canvas layout
-   *  or leaving full-area chat (used for normal clicks inside chat surfaces). */
-  preview?: boolean;
+  /** Opens the item in a canvas pane instead of the Preview Modal (⌘-click). */
+  pane?: boolean;
   /** When true, creates and activates a new canvas workspace tab containing the opened resource
    *  (preserving prior tabs and main-chat selection). Ignored when `splitPlacement` is set. */
   newTab?: boolean;
@@ -136,8 +142,8 @@ export type AppLinkOptions = {
   name?: string;
   /** Optional thread id forwarded when opening a `chat:` in `axe.chat`. */
   threadId?: number;
-  /** Optional chat-surface navigation handler for normal clicks on `chat:` / `bot:` refs inside chat. */
-  onChat?: (chatId: number, threadId?: number) => void;
+  /** How a `task:` starts, in the preview and in a pane (e.g. on one of its runs). */
+  view?: PaneView;
   /** Optional handler for in-document `#anchor` navigation. */
   onAnchor?: (hash: string) => void;
 };
@@ -365,10 +371,15 @@ function openPaneWithPlacement(
     splitPlacement?: SplitPlacementOverride;
     newTab?: boolean;
     manifestRef?: string;
+    view?: PaneView;
   },
 ): { ok: true; paneId: string; position: "fill" | "right" | "bottom"; tabId?: string } | { ok: false; message: string } {
   const ws = workspace.getState();
-  const manifestRef = input.manifestRef ? { manifestRef: input.manifestRef } : {};
+  const extra = {
+    ...(input.manifestRef ? { manifestRef: input.manifestRef } : {}),
+    ...(input.view?.config ? { config: input.view.config } : {}),
+  };
+  const uiState = input.view?.uiState;
   if (input.splitPlacement) {
     const res = ws.splitPaneManual({
       targetPaneId: input.splitPlacement.anchorPaneId,
@@ -376,27 +387,30 @@ function openPaneWithPlacement(
       widgetId: input.widgetId,
       bindings: input.bindings,
       requireAnchor: true,
-      ...manifestRef,
+      ...extra,
     });
     if (!res.ok) return { ok: false, message: res.error.message };
+    if (uiState) ws.setPaneUiState(res.value.pane.paneId, uiState);
     return { ok: true, paneId: res.value.pane.paneId, position: input.splitPlacement.position, tabId: workspace.getState().activeTabId };
   }
   if (input.newTab) {
     const res = ws.openPaneInNewTab({
       widgetId: input.widgetId,
       bindings: input.bindings,
-      ...manifestRef,
+      ...extra,
     });
     if (!res.ok) return { ok: false, message: res.error.message };
+    if (uiState) ws.setPaneUiState(res.value.pane.paneId, uiState);
     return { ok: true, paneId: res.value.pane.paneId, position: "fill", tabId: res.value.tab.id };
   }
   const res = ws.openAutoSplitPane({
     widgetId: input.widgetId,
     bindings: input.bindings,
     originPaneId: input.originPaneId,
-    ...manifestRef,
+    ...extra,
   });
   if (!res.ok) return { ok: false, message: res.error.message };
+  if (uiState) ws.setPaneUiState(res.value.pane.paneId, uiState);
   return { ok: true, paneId: res.value.pane.paneId, position: res.value.position, tabId: workspace.getState().activeTabId };
 }
 
@@ -427,16 +441,28 @@ async function openStoreWidget(
     manifestRef: storeWidgetRef(id),
   });
   if (!opened.ok) return { ok: false, reason: "open_failed", message: opened.message };
-  revealCanvasFromFullChat(ctx.hud);
+  revealCanvas(ctx.hud);
   return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
 }
 
-/** Switches Full-Area Chat (`form: "full"`) to Side Chat (`form: "side"`) while preserving chat/draft/scroll. */
-function revealCanvasFromFullChat(hud: HudStore): void {
+/** Uncovers a pane just opened: closes the preview it was opened from, and switches Full-Area
+ *  Chat (`form: "full"`) to Side Chat (`form: "side"`) while preserving chat/draft/scroll. */
+function revealCanvas(hud: HudStore): void {
   const s = hud.getState();
+  if (s.preview) s.setPreview(null);
   if (s.form === "full") {
     s.setForm("side");
   }
+}
+
+/** Shows a chat (a thread over its parent) in the main chat, uncovered and visible. */
+export function showInMainChat(hud: HudStore, chatId: number, threadId?: number | null): void {
+  const s = hud.getState();
+  s.setPreview(null);
+  s.open();
+  s.setChat(chatId);
+  if (threadId) s.openThread(threadId);
+  else if (s.threadId !== null || s.threadDraft !== null) s.closeThread();
 }
 
 /** Resolves the active profile's canonical Control Plane origin (`scheme://host[:port]`). */
@@ -493,7 +519,7 @@ export function openOverview(
     if (existing) {
       if (ws.zoomedPaneId && ws.zoomedPaneId !== existing) ws.setZoom(null);
       ws.focusPane(existing);
-      revealCanvasFromFullChat(ctx.hud);
+      revealCanvas(ctx.hud);
       return { ok: true, action: "pane", paneId: existing, position: "reuse" };
     }
   }
@@ -505,15 +531,18 @@ export function openOverview(
     newTab: opts.newTab,
   });
   if (!opened.ok) return { ok: false, reason: "open_failed", message: opened.message };
-  revealCanvasFromFullChat(ctx.hud);
+  revealCanvas(ctx.hud);
   return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
 }
 
 export type OpenControlPlaneOptions = {
   /** Specific path on the Control Plane (e.g. `/runtimes`). Defaults to `/`. */
   path?: string;
-  /** Optional portal ref (e.g. `page:runtimes`, `routine:9`) mapped via `portalPath`. */
+  /** One portal item (e.g. `page:runtimes`, `routine:9`, mapped via `portalPath`): it follows
+   *  the click rule, so it previews unless a place is given. Without it the whole Control
+   *  Plane opens, a workspace that is always a pane or tab. */
   ref?: string;
+  pane?: boolean;
   originPaneId?: string | null;
   splitPlacement?: SplitPlacementOverride;
   /** When true, opens Control Plane in a new canvas workspace tab instead of reusing an existing pane. */
@@ -523,7 +552,8 @@ export type OpenControlPlaneOptions = {
 };
 
 /**
- * Opens the active profile's Control Plane in an embedded `axe.browser` canvas pane.
+ * Opens the active profile's Control Plane in an embedded `axe.browser` canvas pane
+ * (one item of it, `opts.ref`, in the Preview Modal unless a place is given).
  * Reuses and focuses an existing Control Plane pane on repeated activation instead
  * of duplicating panes, and switches Full-Area Chat to Side Chat.
  */
@@ -531,16 +561,20 @@ export async function openControlPlane(
   ctx: AppLinkContext,
   opts: OpenControlPlaneOptions = {},
 ): Promise<DispatchOutcome> {
+  const refPath = opts.ref ? portalPath(opts.ref) : null;
+  if (opts.ref && refPath === null) return { ok: false, reason: "invalid_target" };
   const origin = resolveControlPlaneOrigin(ctx);
-  if (!origin) {
-    await ctx.api.openPortal(opts.ref);
-    return { ok: true, action: "portal", ref: opts.ref ?? "/" };
-  }
+  if (!origin) return { ok: false, reason: "open_failed", message: "Not connected to a server" };
 
-  const rawPath = opts.path ?? (opts.ref ? portalPath(opts.ref) : undefined) ?? "/";
+  const rawPath = opts.path ?? refPath ?? "/";
   const safePath = rawPath.startsWith("/") && !rawPath.startsWith("//") && !rawPath.startsWith("/\\") ? rawPath : "/";
   const targetUrl = `${origin}${safePath}`;
   const explicitTarget = Boolean(opts.path || opts.ref);
+
+  if (opts.ref && !opts.pane && !opts.newTab && !opts.splitPlacement) {
+    ctx.hud.getState().setPreview({ kind: "browser", url: targetUrl, target: opts.ref });
+    return { ok: true, action: "preview", kind: "browser" };
+  }
 
   if (!opts.splitPlacement && !opts.newTab && opts.reuseExisting !== false) {
     const existingPaneId = findExistingControlPlanePane(ctx.workspace, origin);
@@ -550,7 +584,7 @@ export async function openControlPlane(
         ws.setZoom(null);
       }
       ws.focusPane(existingPaneId);
-      revealCanvasFromFullChat(ctx.hud);
+      revealCanvas(ctx.hud);
 
       const pane = ws.panes[existingPaneId];
       const currentUrl = typeof pane?.bindings?.url === "string" ? pane.bindings.url : "";
@@ -577,7 +611,7 @@ export async function openControlPlane(
   if (!opened.ok) {
     return { ok: false, reason: "open_failed", message: opened.message };
   }
-  revealCanvasFromFullChat(ctx.hud);
+  revealCanvas(ctx.hud);
   return {
     ok: true,
     action: "pane",
@@ -653,7 +687,7 @@ export async function dispatchAppLink(
     }
   }
 
-  const openInPreview = Boolean(opts.preview && !opts.splitPlacement && !opts.newTab);
+  const openInPreview = !opts.pane && !opts.splitPlacement && !opts.newTab;
 
   if (parsed.kind === "bot") {
     if (opts.splitPlacement && !hasPane(ctx.workspace.getState().root, opts.splitPlacement.anchorPaneId)) {
@@ -664,8 +698,7 @@ export async function dispatchAppLink(
       return { ok: false, reason: "open_failed", message: paired.error };
     }
     if (openInPreview) {
-      if (opts.onChat) opts.onChat(paired.value.id);
-      else ctx.hud.getState().setChat(paired.value.id);
+      showInMainChat(ctx.hud, paired.value.id);
       return { ok: true, action: "chat", chatId: paired.value.id };
     }
     const opened = openPaneWithPlacement(ctx.workspace, {
@@ -678,7 +711,7 @@ export async function dispatchAppLink(
     if (!opened.ok) {
       return { ok: false, reason: "open_failed", message: opened.message };
     }
-    revealCanvasFromFullChat(ctx.hud);
+    revealCanvas(ctx.hud);
     return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
   }
 
@@ -698,7 +731,7 @@ export async function dispatchAppLink(
       newTab: opts.newTab,
     });
     if (!opened.ok) return { ok: false, reason: "open_failed", message: opened.message };
-    revealCanvasFromFullChat(ctx.hud);
+    revealCanvas(ctx.hud);
     return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
   }
 
@@ -720,13 +753,7 @@ export async function dispatchAppLink(
       if (parsed.widgetId === "axe.chat") {
         const chatId = Number(bindings.chatId);
         const threadId = typeof bindings.threadId === "number" ? bindings.threadId : undefined;
-        if (opts.onChat) {
-          opts.onChat(chatId, threadId);
-        } else {
-          const s = ctx.hud.getState();
-          s.setChat(chatId);
-          if (threadId !== undefined) s.openThread(threadId);
-        }
+        showInMainChat(ctx.hud, chatId, threadId);
         return { ok: true, action: "chat", chatId, ...(threadId !== undefined ? { threadId } : {}) };
       }
       if (parsed.widgetId === "axe.doc") {
@@ -742,6 +769,7 @@ export async function dispatchAppLink(
         ctx.hud.getState().setPreview({
           kind: "task",
           taskId: Number(bindings.taskId),
+          ...(opts.view ? { view: opts.view } : {}),
           target: rawTarget.trim(),
         });
         return { ok: true, action: "preview", kind: "task" };
@@ -773,6 +801,7 @@ export async function dispatchAppLink(
     const opened = openPaneWithPlacement(ctx.workspace, {
       widgetId: parsed.widgetId,
       bindings,
+      view: parsed.widgetId === "axe.task" ? opts.view : undefined,
       originPaneId: opts.originPaneId,
       splitPlacement: opts.splitPlacement,
       newTab: opts.newTab,
@@ -780,37 +809,21 @@ export async function dispatchAppLink(
     if (!opened.ok) {
       return { ok: false, reason: "open_failed", message: opened.message };
     }
-    revealCanvasFromFullChat(ctx.hud);
+    revealCanvas(ctx.hud);
     return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
   }
 
   if (parsed.kind === "portal_ref") {
-    const path = portalPath(parsed.ref);
-    const origin = resolveControlPlaneOrigin(ctx);
-    if (path && origin) {
-      if (openInPreview) {
-        const safePath = path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\") ? path : "/";
-        const targetUrl = `${origin}${safePath}`;
-        ctx.hud.getState().setPreview({
-          kind: "browser",
-          url: targetUrl,
-          target: parsed.ref,
-        });
-        return { ok: true, action: "preview", kind: "browser" };
-      }
-      return openControlPlane(ctx, {
-        ref: parsed.ref,
-        path,
-        originPaneId: opts.originPaneId,
-        splitPlacement: opts.splitPlacement,
-        newTab: opts.newTab,
-      });
-    }
-    await ctx.api.openPortal(parsed.ref);
-    return { ok: true, action: "portal", ref: parsed.ref };
+    return openControlPlane(ctx, {
+      ref: parsed.ref,
+      originPaneId: opts.originPaneId,
+      splitPlacement: opts.splitPlacement,
+      pane: opts.pane,
+      newTab: opts.newTab,
+    });
   }
 
-  // Ordinary http(s) URL: open in Preview Modal when `openInPreview`, otherwise bundled `axe.browser` preset via canvas splits (or new tab).
+  // Ordinary http(s) URL: the Preview Modal, or the bundled `axe.browser` preset in a pane or tab.
   if (parsed.url.startsWith("http:") || parsed.url.startsWith("https:")) {
     if (openInPreview) {
       ctx.hud.getState().setPreview({
@@ -827,7 +840,7 @@ export async function dispatchAppLink(
         hud: ctx.hud,
       });
       if (handled) {
-        revealCanvasFromFullChat(ctx.hud);
+        revealCanvas(ctx.hud);
         return { ok: true, action: "browser_hook", url: parsed.url };
       }
     }
@@ -841,7 +854,7 @@ export async function dispatchAppLink(
     if (!opened.ok) {
       return { ok: false, reason: "open_failed", message: opened.message };
     }
-    revealCanvasFromFullChat(ctx.hud);
+    revealCanvas(ctx.hud);
     return { ok: true, action: "pane", paneId: opened.paneId, position: opened.position, ...(opened.tabId ? { tabId: opened.tabId } : {}) };
   }
 

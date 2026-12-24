@@ -1,6 +1,7 @@
 /**
  * React context for the central app-level link dispatcher (`link-router.ts`).
- * Every chat markdown link, ref chip, and canvas pane calls `useLinkDispatch()`.
+ * Every chat markdown link, ref chip, and canvas pane calls `useLinkDispatch()`
+ * with `linkOptions(event)`; inside a pane, opened panes split beside it.
  */
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 import { useToast } from "@axe-os/ui";
@@ -33,13 +34,10 @@ const LinkDispatchContext = createContext<LinkDispatcher | null>(null);
 export function LinkDispatchProvider({
   originPaneId = null,
   browserResolver,
-  defaultPreview = false,
   children,
 }: {
   originPaneId?: string | null;
   browserResolver?: BrowserLinkResolver;
-  /** When true (e.g. inside PreviewModal), links without explicit pane/tab/external intent replace the active preview. */
-  defaultPreview?: boolean;
   children: ReactNode;
 }) {
   const api = useAxe();
@@ -50,33 +48,29 @@ export function LinkDispatchProvider({
 
   const openLink = useCallback(
     async (target: string, opts: AppLinkOptions = {}) => {
-      const shouldPreview =
-        opts.preview !== undefined
-          ? opts.preview
-          : defaultPreview && !opts.newTab && !opts.splitPlacement && !opts.explicitExternal && !opts.download;
       const res = await dispatchAppLink(
         target,
         { api, workspace, hud, serverHost: conn.host, serverUrl: conn.serverUrl, browserResolver },
-        { originPaneId: opts.originPaneId ?? originPaneId, ...opts, ...(shouldPreview ? { preview: true } : {}) },
+        { originPaneId, ...opts },
       );
       if (!res.ok && res.reason === "external_refused") toast.error("Could not open in your browser", res.message);
       return res;
     },
-    [api, workspace, hud, conn.host, conn.serverUrl, browserResolver, originPaneId, defaultPreview, toast],
+    [api, workspace, hud, conn.host, conn.serverUrl, browserResolver, originPaneId, toast],
   );
 
   const openControlPlane = useCallback(
     (opts: OpenControlPlaneOptions = {}) =>
       dispatchControlPlane(
         { api, workspace, hud, serverHost: conn.host, serverUrl: conn.serverUrl, browserResolver },
-        { originPaneId: opts.originPaneId ?? originPaneId, ...opts },
+        { originPaneId, ...opts },
       ),
     [api, workspace, hud, conn.host, conn.serverUrl, browserResolver, originPaneId],
   );
 
   const openOverview = useCallback(
     (widgetId: OverviewWidgetId, opts: OpenOverviewOptions = {}) =>
-      dispatchOverview({ workspace, hud }, widgetId, { originPaneId: opts.originPaneId ?? originPaneId, ...opts }),
+      dispatchOverview({ workspace, hud }, widgetId, { originPaneId, ...opts }),
     [workspace, hud, originPaneId],
   );
 

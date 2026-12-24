@@ -8,17 +8,19 @@
  * - Banners coalesce for `COALESCE_MS`: a burst in one chat is one banner.
  * - None while muted (`mutedUntil`), nor for a chat the focused, visible
  *   window shows (`quietWhenViewing`; the collapsed pill shows none).
- * - A click opens the chat (or thread) in Desktop, anything else in the
- *   Portal, and marks it read on the server: every surface hears it
- *   (`notification_read`), which closes its banners here too.
+ * - A click shows the window and opens the chat (or thread), or any other
+ *   source in the Preview Modal (`open-target.ts`), and marks it read on the
+ *   server: every surface hears it (`notification_read`), which closes its
+ *   banners here too.
  *
  * Which notifications exist is the server's (the owner's subscriptions);
  * this only presents them. The Electron glue is injected (`NotifyDeps`).
  */
 import type { AxeNotification, NotifCursor } from "../../shared/api-types";
 import type { BridgeEvent } from "../../shared/frames";
-import type { Result } from "../../shared/ipc";
+import type { ChatTarget, OpenTarget, Result } from "../../shared/ipc";
 import type { NotificationPrefs } from "../../shared/profiles";
+import { parseRef } from "../../shared/refs";
 import { plainText } from "./plain-text";
 
 export const COALESCE_MS = 2500;
@@ -27,8 +29,6 @@ export const TOP_ROWS = 5;
 
 export type Banner = { close(): void };
 export type BannerSpec = { title: string; body: string; silent: boolean };
-/** A chat to open in the window: a thread opens over its parent. */
-export type ChatTarget = { chatId: number; threadId: number | null };
 /** One menu bar row: a chat's unread (grouped) or one other notification. */
 export type JumpRow = { id: number; label: string };
 /** For the menu bar: `badge`, whether counts show (Dock & menu bar unread count). */
@@ -43,8 +43,8 @@ export type NotifyDeps = {
   viewing(): number[];
   unread(): Promise<Result<AxeNotification[]>>;
   read(id: number): Promise<unknown>;
-  openChat(t: ChatTarget): void;
-  openRef(ref: string): void;
+  /** Shows the window and opens the target there; null: just the window. */
+  open(t: OpenTarget | null): void;
   /** The unread count or rows changed. */
   changed(): void;
   setTimeout?: (fn: () => void, ms: number) => unknown;
@@ -62,6 +62,13 @@ export function chatTarget(n: AxeNotification): ChatTarget | null {
   if (chat === null) return null;
   const parent = num(n.data?.parent_chat_id);
   return parent === null ? { chatId: chat, threadId: null } : { chatId: parent, threadId: chat };
+}
+
+/** What a click on `n` opens: its chat, or its source by ref; null when it names nothing the app knows. */
+export function openTarget(n: AxeNotification): OpenTarget | null {
+  const chat = chatTarget(n);
+  if (chat) return { kind: "chat", ...chat };
+  return parseRef(n.source_ref ?? "") ? { kind: "ref", ref: n.source_ref } : null;
 }
 
 /**
@@ -89,6 +96,8 @@ export class NotificationCenter {
   private timer: unknown = null;
   private shown: Shown[] = [];
   private sync = 0;
+  /** Bumped when the connection's profile changes: older banners name another server's items. */
+  private session = 0;
 
   constructor(private readonly d: NotifyDeps) {}
 
@@ -113,6 +122,7 @@ export class NotificationCenter {
     for (const s of this.shown) s.banner.close();
     this.shown = [];
     this.sync++;
+    this.session++;
     this.d.changed();
   }
 
@@ -212,17 +222,15 @@ export class NotificationCenter {
       groups.set(k, [...(groups.get(k) ?? []), n]);
     }
     const p = this.d.prefs();
+    const session = this.session;
     for (const g of groups.values()) {
-      const banner = this.d.show(bannerOf(g, p), () => this.click(g));
+      const banner = this.d.show(bannerOf(g, p), () => (session === this.session ? this.click(g) : this.d.open(null)));
       if (banner) this.shown.push({ ids: new Set(g.map((n) => n.id)), banner });
     }
   }
 
   private click(group: AxeNotification[]) {
-    const last = group[group.length - 1];
-    const t = chatTarget(last);
-    if (t) this.d.openChat(t);
-    else if (last.source_ref) this.d.openRef(last.source_ref);
+    this.d.open(openTarget(group[group.length - 1]));
     for (const n of group) void this.d.read(n.id);
   }
 }

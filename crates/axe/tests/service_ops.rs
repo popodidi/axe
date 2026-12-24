@@ -610,10 +610,11 @@ fn catalog_and_mcp_completeness_and_annotations() {
     }
 }
 
-/// Golden snapshot guard for `GET /api/meta/ops` and MCP `tools/list`.
+/// Golden snapshot guard for `GET /api/meta/ops`; MCP `tools/list` is derived
+/// from it ([`mcp_tools_are_the_catalog_converted`]).
 /// Refresh intentionally with `AXE_BLESS=1 scripts/cargo_shared.sh test --locked --test service_ops`.
 #[test]
-fn catalog_and_mcp_golden() {
+fn catalog_golden() {
     use axe_service::catalog;
 
     let bless = std::env::var("AXE_BLESS").ok().as_deref() == Some("1");
@@ -636,25 +637,34 @@ fn catalog_and_mcp_golden() {
             "service_catalog_golden.json drifted; refresh with AXE_BLESS=1 if intentional"
         );
     }
+}
 
-    let mcp_tools: Vec<_> = cat.ops.iter().filter_map(|op| op.mcp_tool(true)).collect();
-    let mcp_json = format!(
-        "{}\n",
-        serde_json::to_string_pretty(&serde_json::json!({ "tools": mcp_tools })).unwrap()
-    );
-    let mcp_path = fixtures.join("mcp_tools_golden.json");
-    if bless {
-        std::fs::write(&mcp_path, &mcp_json).unwrap();
-    } else {
-        let expected = std::fs::read_to_string(&mcp_path).unwrap_or_else(|_| {
-            panic!(
-                "missing golden fixture {}; run AXE_BLESS=1 to generate",
-                mcp_path.display()
-            )
+/// `tools/list` is the catalog's descriptors under MCP's own field names: a
+/// non-object result is wrapped in `result`, and nothing else is dropped or
+/// changed.
+#[test]
+fn mcp_tools_are_the_catalog_converted() {
+    let cat = axe_service::catalog::all();
+    let mut wrapped = 0;
+    for op in cat.ops.iter().filter(|op| op.outlets.mcp) {
+        let output = if op.output_schema["type"] == "object" {
+            op.output_schema.clone()
+        } else {
+            wrapped += 1;
+            serde_json::json!({"type": "object", "required": ["result"],
+                "properties": {"result": op.output_schema}})
+        };
+        let mut want = serde_json::json!({
+            "name": op.id.replace('.', "_"),
+            "description": op.summary,
+            "inputSchema": op.input_schema,
+            "outputSchema": output,
+            "annotations": serde_json::to_value(&op.annotations).unwrap(),
         });
-        assert_eq!(
-            mcp_json, expected,
-            "mcp_tools_golden.json drifted; refresh with AXE_BLESS=1 if intentional"
-        );
+        let tool = |out| serde_json::to_value(op.mcp_tool(out).unwrap()).unwrap();
+        assert_eq!(tool(true), want, "{}", op.id);
+        want.as_object_mut().unwrap().remove("outputSchema");
+        assert_eq!(tool(false), want, "{}", op.id);
     }
+    assert!(wrapped > 0, "no wrapped result checked");
 }

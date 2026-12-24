@@ -92,5 +92,5 @@ export function mountOverview(
   );
   /** Answers every open subscription again, after what `respond` reads changed. */
   const refresh = () => act(() => [...live].forEach((answer) => answer()));
-  return { ...utils, api, store, paneId, specs, setTitle, touch, refresh };
+  return { ...utils, api, hud, store, paneId, specs, setTitle, touch, refresh };
 }

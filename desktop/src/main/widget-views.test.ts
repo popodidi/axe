@@ -247,6 +247,46 @@ describe("WidgetViewManager", () => {
     hub.dispose();
   });
 
+  it("passes the modifiers held with openResource on, and nothing else the sandbox sends", async () => {
+    const hub = makeHub();
+    const code = "export default function mount(root, host) { host.setReadiness('ready'); }";
+    const sha = sha256Hex(code);
+    const port = new FakePort();
+    const events: WidgetEvent[] = [];
+    const mgr = new WidgetViewManager({
+      hub,
+      fetchDoc: async () => ({ ok: false, status: 404, error: "unused" }),
+      fetchBlobBytes: async (s) => (s === sha ? { ok: true, value: Buffer.from(code, "utf8") } : { ok: false, status: 404, error: "missing" }),
+      preloadPath: "/fake/widget-sandbox.cjs",
+      emit: (e) => events.push(e),
+      createView: () => new FakeView(),
+      configurePartition: () => {},
+      createChannel: () => ({ port1: port, port2: {} }),
+    });
+    mgr.attachWindow({ addChildView: () => {}, removeChildView: () => {} });
+    await mgr.mount("pane_1", {
+      manifest: makeManifest(code),
+      configRev: 1,
+      config: { since: "7d" },
+      bindings: {},
+      theme: "dark",
+      reducedMotion: false,
+      focused: true,
+      visible: true,
+      bounds: { x: 0, y: 0, width: 400, height: 300 },
+    });
+    const ref = { kind: "task" as const, resource: { taskId: 412 } };
+    port.emitFromSandbox({ type: "open_resource", ref });
+    port.emitFromSandbox({ type: "open_resource", ref, modifiers: { metaKey: true, shiftKey: false } });
+    port.emitFromSandbox({ type: "open_resource", ref, modifiers: { metaKey: "yes", pane: true } as never });
+    expect(events.filter((e) => e.type === "open_resource")).toEqual([
+      { type: "open_resource", paneId: "pane_1", ref },
+      { type: "open_resource", paneId: "pane_1", ref, modifiers: { metaKey: true } },
+      { type: "open_resource", paneId: "pane_1", ref },
+    ]);
+    hub.dispose();
+  });
+
   it("shows a Preview Modal (overlay) view over modal occlusion, hides canvas views under it, and maps Esc to escape", async () => {
     const hub = makeHub();
     const code = "export default function mount(root, host) { host.setReadiness('ready'); }";

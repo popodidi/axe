@@ -147,7 +147,7 @@ function setup({ error, asks = ASKS }: { error?: string; asks?: Ask[] } = {}) {
       </HudContext.Provider>
     </AxeContext.Provider>,
   );
-  return { ...utils, api, store, paneId, specs, setTitle, touch };
+  return { ...utils, api, hud, store, paneId, specs, setTitle, touch };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -194,14 +194,20 @@ describe("axe.attention preset", () => {
     expect(specs).toContainEqual({ kind: "asks.list", since: "30d" });
   });
 
-  it("opens an escalated task beside the view and reuses that pane; a card opens its task or its bot's chat", async () => {
-    const { api, store } = setup();
+  it("previews an escalated task on click, opens it beside the view on ⌘-click and reuses that pane; a card opens its task or its bot's chat", async () => {
+    const { api, store, hud } = setup();
     const taskPanes = () => Object.values(store.getState().panes).filter((p) => p.widgetId === "axe.task");
     fireEvent.click(screen.getByTestId("attention-task-4300"));
     await act(async () => {});
+    expect(hud.getState().preview).toMatchObject({ kind: "task", taskId: 4300 });
+    expect(taskPanes()).toHaveLength(0);
+    act(() => hud.getState().setPreview(null));
+
+    fireEvent.click(screen.getByTestId("attention-task-4300"), { metaKey: true });
+    await act(async () => {});
     expect(taskPanes().map((p) => p.bindings)).toEqual([{ taskId: 4300 }]);
     expect(screen.getByTestId("attention-task-4300").getAttribute("aria-current")).toBe("true");
-    fireEvent.click(screen.getByTestId("attention-card-m4"));
+    fireEvent.click(screen.getByTestId("attention-card-m4"), { metaKey: true });
     await act(async () => {});
     expect(taskPanes().map((p) => p.bindings)).toEqual([{ taskId: 4303 }]);
 

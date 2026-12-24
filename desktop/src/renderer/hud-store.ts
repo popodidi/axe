@@ -59,9 +59,11 @@ import { RAIL_WIDTH, SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
 export type Form = "hidden" | "full" | "side";
 export type ExpandedForm = "full" | "side";
 export type Layer = "preview" | "cmdk" | "recording" | "title_popover" | "reply" | "thread_focus" | "thread" | "full";
+/** How a pane starts beyond its bindings: its config and UI state (a task's tab and selected run). */
+export type PaneView = { config?: Record<string, unknown>; uiState?: Record<string, unknown> };
 export type PreviewModalItem =
   | { kind: "doc"; path: string; version?: string; target: string }
-  | { kind: "task"; taskId: number; target: string }
+  | { kind: "task"; taskId: number; view?: PaneView; target: string }
   | { kind: "blob"; sha256: string; name?: string; target: string }
   | { kind: "browser"; url?: string; tunnelId?: string; target: string }
   /** A store widget (`widget:<id>`), mounted live in the sandbox while the modal is open. */

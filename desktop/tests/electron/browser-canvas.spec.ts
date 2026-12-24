@@ -669,7 +669,7 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       }, { timeout: 15_000 })
       .toBe(true);
 
-    // 4. Safe window.open from embedded page is denied natively (still 1 BrowserWindow) AND routed to a sibling canvas pane.
+    // 4. Safe window.open from embedded page is denied natively (still 1 BrowserWindow) AND previews in the app; Open in pane makes it a sibling canvas pane.
     await app.evaluate(async ({ BrowserWindow }, target) => {
       const win = BrowserWindow.getAllWindows()[0];
       const child = (win.contentView.children as unknown as {
@@ -678,6 +678,10 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
       // Also attempt an unsafe popup (must be blocked, not opened).
       await child!.webContents!.executeJavaScript(`window.open('javascript:void(0)', '_blank'); window.open(${JSON.stringify(target)}, '_blank');`);
     }, `${fixtureUrl}/popup-target`);
+    await expect(page.getByTestId("preview-modal")).toHaveAttribute("data-kind", "browser");
+    await expect(page.locator('[data-testid="canvas-workspace"] [data-widget-id="axe.browser"]')).toHaveCount(3);
+    await page.getByTestId("preview-open-pane").click();
+    await expect(page.getByTestId("preview-modal")).toHaveCount(0);
     await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(4);
     const windowCount = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
     expect(windowCount).toBe(1);
