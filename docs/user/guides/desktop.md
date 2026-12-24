@@ -96,6 +96,12 @@ The picker asks **Where does your axe server run?** and offers two modes
   that is not this Mac or a LAN name or address shows a note under the field
   that the API key and all traffic travel unencrypted; Connect still works.
 
+On Axe Cloud you need neither a URL nor a key: open your instance on
+`https://cloud.axe-os.io` (**Open Axe Cloud** under the two modes goes there)
+and click **Connect Axe Desktop**, then **Connect Axe**, **Create link** and
+**Open in Axe**. Axe asks once and connects
+(see [Connect from a link](#5b-a-local-node-on-a-remote-server)).
+
 Choose a mode, decide whether to leave **Install `axe` command in PATH** checked
 in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
 (or **Connect** for a remote server; Desktop probes the server before saving).
@@ -789,18 +795,19 @@ profile is active at a time: switching to another profile stops this node.
 **Connect from a link:** `axe token pair` on the server's owner CLI (or
 **Nodes** > **Connect Axe** in the portal) prints a one-time
 `axe-desktop://connect?server=<url>&pair=<pairing code>` link: open it on
-the Mac (change the scheme to `axe-desktop-edge://` to open it in Axe Edge). It opens **Connect to `<host>`?** in Desktop; **Connect profile**
+the Mac (change the scheme to `axe-desktop-edge://` to open it in Axe Edge). It opens **Connect to `<host>`?** in Desktop; **Connect**
 trades the pairing code for this Mac's own API key (`POST
 /api/tokens/pairing/redeem`, [API](../reference/api.md#credentials-and-permissions)),
 stores it like a typed key, creates a remote profile for that server and,
-with **Also run a local node on this Mac** checked, enrolls this Mac with
-that key. No key is typed. The code works once and only for 10 minutes;
+with **Let agents run on this Mac** checked, enrolls this Mac as a node with
+that key (the same choice as **Also run a local node on this Mac** in
+**Settings** → **Local Node**). No key is typed. The code works once and only for 10 minutes;
 when it is used, expired or the server is older, the dialog says so and
 asks for an API key instead (`axe token create`). The key appears in
 `axe token list` as `Axe (<host name>)`; revoke it there to unpair.
 An older link with `code=<join code>` (Axe Cloud's Console) enrolls the
 node with that code and asks for the API key when the server needs one.
-**Also run a local node on this Mac** starts checked only for an Axe Cloud
+**Let agents run on this Mac** starts checked only for an Axe Cloud
 server (`https://*.axe-os.app`); any other link, including plain `http://`
 to an `axe-os.app` name, notes **Not an Axe Cloud address** and starts it
 unchecked. A link to plain `http://` on a host that is not this Mac or a LAN

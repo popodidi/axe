@@ -2,16 +2,17 @@
  * Connect from Axe Cloud: an `axe-desktop://connect?server=…&code=…` link
  * (Cloud Console or the Portal's Connect Axe Desktop; Main checked it)
  * asks "Connect to <host>?". Connecting creates a remote profile for that
- * server and, with "Also run a local node" (on by default), enrolls this
+ * server and, with "Let agents run on this Mac" (on by default), enrolls this
  * Mac as a node with its own Ed25519 key, using the link's one-time join
- * code. Any web page can open such a link, so nothing reaches the server
+ * code. The dialog itself says it without those terms: people come here on
+ * their first day. Any web page can open such a link, so nothing reaches the server
  * before the click. A link with a pairing code (`pair=`, `axe token pair`)
  * connects in one step: Main trades the code for this Mac's own API key
  * (`connectPairing`), so no key is typed. Without one, or when the trade
  * fails (used or expired code, an older server), Connect tests the server
- * and asks for its API key when it answers 401. The dialog names the full address, warns that a
- * node runs that server's work on this Mac, and starts "Also run a local
- * node" on only for an Axe Cloud server (`https://*.axe-os.app`). A plain
+ * and asks for its API key when it answers 401. The dialog names the full address, warns that
+ * agents do that server's work on this Mac, and starts "Let agents run on
+ * this Mac" on only for an Axe Cloud server (`https://*.axe-os.app`). A plain
  * `http://` link to a host outside this Mac or a LAN carries the same
  * unencrypted-traffic note as the setup form. Cancel forgets the link.
  */
@@ -58,7 +59,6 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
   // The pairing code is tried once; after a refusal the dialog is the typed-key one.
   const [paired, setPaired] = useState(!req.pair);
   const needsKey = probe?.status === "unauthorized" || (paired && !!req.pair);
-  const keyPlace = keyStore === "keychain" ? "Keychain" : "the key store";
 
   const close = () => {
     void api.dismissPairing();
@@ -106,19 +106,14 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
       onOpenChange={(o) => !o && close()}
       busy={busy}
       title={`Connect to ${req.host}?`}
-      description={
-        <>
-          Opened {cloud ? "from Cloud Console " : ""}via <code className={styles.mono}>axe-desktop://connect</code>. Creates a remote profile and optionally
-          enrolls this Mac as a BYO node.
-        </>
-      }
+      description={`Connects Axe on this Mac to ${cloud ? "your Axe Cloud instance" : "this server"}.`}
       footer={
         <>
           <Button onClick={close} disabled={busy}>
             Cancel
           </Button>
           <Button variant="primary" onClick={() => void connect()} busy={busy} disabled={needsKey && !apiKey}>
-            Connect profile
+            Connect
           </Button>
         </>
       }
@@ -129,7 +124,7 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
         </p>
         {!cloud && (
           <p className={styles.warn} role="note">
-            Not an Axe Cloud address. Connect only to a server you trust: a local node runs that server&apos;s work on this Mac.
+            Not an Axe Cloud address. Connect only to a server you trust: agents you let run on this Mac do that server&apos;s work.
           </p>
         )}
         {plainHttpRisk(req.server) && (
@@ -138,8 +133,13 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
           </p>
         )}
         <label className={styles.check}>
-          <input type="checkbox" checked={node} onChange={(e) => setNode(e.target.checked)} />
-          <span>Also run a local node on this Mac (generates Ed25519 key in {keyPlace})</span>
+          <input type="checkbox" aria-labelledby={`${id}-node`} aria-describedby={`${id}-node-hint`} checked={node} onChange={(e) => setNode(e.target.checked)} />
+          <span className={styles.checkText}>
+            <span id={`${id}-node`}>Let agents run on this Mac</span>
+            <span id={`${id}-node-hint`} className={styles.hint}>
+              Your bots can then work here too. Change it any time in Settings → Local Node.
+            </span>
+          </span>
         </label>
         {needsKey && (
           <div className={styles.field}>
