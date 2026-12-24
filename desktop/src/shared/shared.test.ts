@@ -165,9 +165,36 @@ describe("notification rules", () => {
       { target_kind: "service", target_id: "*", wake: ["failed", "crash_loop"] },
       { target_kind: "task", target_id: "12", wake: ["done"] },
     ]);
-    expect(r).toMatchObject({ chats: "mentions", observed: true, bots: { ci: "mute" }, escalations: true, newDone: true, services: true, routines: false });
+    expect(r).toMatchObject({ chats: "mentions", observed: true, bots: { ci: "mute" }, escalations: true, doneTasks: true, newTasks: true, services: true, routines: false });
     expect(r.other.map(ruleText)).toEqual(["task 12: done"]);
-    expect([workWake(true, false), workWake(false, false), chatWake("all", true)]).toEqual([["escalated"], null, ["message", "mention", "observed"]]);
+    expect(chatWake("all", true)).toEqual(["message", "mention", "observed"]);
+  });
+
+  const all = (...wake: string[]) => (wake.length ? [{ target_kind: "all", target_id: "*", wake }] : []);
+
+  it.each([
+    [[], false, false],
+    [["done"], true, false],
+    [["new"], false, true],
+    [["new", "done"], true, true],
+    [["escalated", "blocked"], false, false],
+  ])("reads new and done tasks apart: %j", (wake, doneTasks, newTasks) => {
+    expect(rulesOf(all(...wake))).toMatchObject({ doneTasks, newTasks });
+  });
+
+  it("switches one event of the all rule and keeps the rest", () => {
+    expect(workWake([], "done", true)).toEqual(["done"]);
+    expect(workWake(all("done"), "new", true)).toEqual(["done", "new"]);
+    expect(workWake(all("new", "blocked", "escalated", "done"), "new", false)).toEqual(["blocked", "escalated", "done"]);
+    expect(workWake(all("new", "blocked", "escalated", "done"), "done", false)).toEqual(["new", "blocked", "escalated"]);
+    expect(workWake(all("pending", "escalated"), "escalated", false)).toEqual(["pending"]);
+    expect(workWake(all("done"), "done", true)).toEqual(["done"]);
+    expect(workWake(all("done"), "done", false)).toBeNull();
+  });
+
+  it("accepts an all rule with every event the server can store on it", () => {
+    const wake = ["new", "pending", "blocked", "escalated", "done", "started", "stopped", "failed", "crash_loop", "run_finished", "fired"];
+    expect(validate.rule({ all: true, wake })).toEqual([{ all: true, wake }]);
   });
 });
 

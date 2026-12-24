@@ -5,7 +5,7 @@
  * - Profile → Notification Rules (`NotificationRules`): the owner's
  *   subscriptions on the active profile's server, shared by every Mac and
  *   the CLI (`axe subscription`): chats (all, per bot, bot-to-bot), work
- *   (escalations, new and done tasks, service and routine failures), and
+ *   (escalations, done tasks, new tasks, service and routine failures), and
  *   the delivery subscribers (Axe Desktop, the Telegram fallback). Each
  *   change applies at once.
  * - Axe Desktop → Notifications (`NotificationPrefsPanel`): how this Mac
@@ -13,7 +13,7 @@
  *   mute), from `settings.json`.
  */
 import { Alert, Button, Panel, PanelHead, Select } from "@axe-os/ui";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BotSummary, NotificationSink, Subscription } from "../../shared/api-types";
 import type { SinkChange } from "../../shared/ipc";
 import {
@@ -43,6 +43,8 @@ export function NotificationRules({ active }: { active: boolean }) {
   const [busy, setBusy] = useState(false);
   /** Bumped after each change: the rules load again. */
   const [tick, setTick] = useState(0);
+  /** The last change to the `all *` rule: the Work switches share it, so they write in turn. */
+  const lastWork = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
     if (!active) return;
     let live = true;
@@ -68,6 +70,17 @@ export function NotificationRules({ active }: { active: boolean }) {
   };
   const put = (target: RuleTarget, wake: string[] | null) =>
     void run(wake && wake.length ? api.setNotificationRule({ ...target, wake }) : api.removeNotificationRule(target));
+  /** Switches one event on the rule as the server has it now, not as last loaded. */
+  const putWork = (event: Parameters<typeof workWake>[1], on: boolean) => {
+    const change = lastWork.current.then(async () => {
+      const r = await api.getNotificationRules();
+      if (!r.ok) return r;
+      const wake = workWake(r.value.subscriptions, event, on);
+      return wake ? api.setNotificationRule({ all: true, wake }) : api.removeNotificationRule({ all: true });
+    });
+    lastWork.current = change.catch(() => undefined);
+    void run(change);
+  };
   const level = rules.chats ?? "mute";
   const telegram = sinkOf(data.sinks, "telegram");
   const desktop = sinkOf(data.sinks, "desktop");
@@ -124,9 +137,10 @@ export function NotificationRules({ active }: { active: boolean }) {
           label="Escalations and decisions"
           hint="A task escalated to you"
           checked={rules.escalations}
-          onChange={(on) => put({ all: true }, workWake(on, rules.newDone))}
+          onChange={(on) => putWork("escalated", on)}
         />
-        <SwitchRow label="New and done tasks" hint="Every task, as it starts and ends" checked={rules.newDone} onChange={(on) => put({ all: true }, workWake(rules.escalations, on))} />
+        <SwitchRow label="Done tasks" hint="Every task, as it finishes" checked={rules.doneTasks} onChange={(on) => putWork("done", on)} />
+        <SwitchRow label="New tasks" hint="Every task, as it is created" checked={rules.newTasks} onChange={(on) => putWork("new", on)} />
         <SwitchRow label="Service failures" hint="A service failed or is crash looping" checked={rules.services} onChange={(on) => put({ service: "*" }, on ? SERVICE_FAILURES : null)} />
         <SwitchRow label="Routine failures" hint="A task a routine created was escalated" checked={rules.routines} onChange={(on) => put({ routine: "*" }, on ? ROUTINE_FAILURES : null)} />
         {rules.other.length > 0 && (

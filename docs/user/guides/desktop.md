@@ -986,8 +986,8 @@ Two Settings sections change them
 - **Profile → Notification Rules**, on the active profile's server (shared
   with every Mac and `axe subscription`): **Every chat** (All, @ Mentions or
   Off), **Bot-to-bot chats**, a Default, All, @ or Mute per bot, the work
-  switches (**Escalations and decisions**, **New and done tasks**, **Service
-  failures**, **Routine failures**), other rules listed as they are, and
+  switches (**Escalations and decisions**, **Done tasks**, **New tasks**,
+  **Service failures**, **Routine failures**), other rules listed as they are, and
   **Delivery**: **Axe** and the **Telegram fallback** (the bot that
   sends and how long a notification waits unread first).
 - **Axe → Notifications**, this Mac only: **Open System Settings ↗**

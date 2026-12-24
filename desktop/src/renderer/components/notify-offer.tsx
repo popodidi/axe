@@ -48,7 +48,7 @@ export function NotifyOffer({ profile }: { profile: string | null }) {
       <strong className={styles.calmTitle}>Turn on notifications</strong>
       <span className={styles.detail}>
         {error ??
-          "Escalations, bot replies and mentions, and service or routine failures. New and done tasks and bot-to-bot chats stay off; Settings changes them."}
+          "Escalations, bot replies and mentions, and service or routine failures. Done tasks, new tasks and bot-to-bot chats stay off; Settings changes them."}
       </span>
       <div className={styles.foot}>
         <button type="button" className={styles.action} onClick={later}>

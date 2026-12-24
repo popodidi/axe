@@ -6,7 +6,7 @@
  * clicked notification opening its chat, and reading marking read only
  * while the window has focus.
  */
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
@@ -101,6 +101,43 @@ describe("Settings: notifications", () => {
     await user.click(sw("Telegram fallback"));
     await eventually(() => expect(api.sinks[1]).toEqual({ sink: "telegram", enabled: true, config: { bot: "cos", delay_seconds: 300 } }));
     expect(await within(dialog).findByRole("combobox", { name: "Telegram delay" })).toBeTruthy();
+  });
+
+  it("switches done and new tasks apart, keeping the rule's other events", async () => {
+    const api = new MockApi();
+    const rule = () => api.subscriptions.find((s) => s.target_kind === "all")?.wake;
+    api.subscriptions = [{ principal: "owner", target_kind: "all", target_id: "*", wake: ["escalated", "blocked"] }];
+    const { user } = mountApp(api);
+    const dialog = await openSettings(user, "Notification Rules");
+    const work = await within(dialog).findByRole("region", { name: "Work" });
+    const sw = (name: string) => within(work).getByRole("switch", { name }) as HTMLInputElement;
+    const shown = () => ["Escalations and decisions", "Done tasks", "New tasks"].map((n) => sw(n).checked);
+    expect(within(work).getAllByRole("switch").map((s) => document.getElementById(s.getAttribute("aria-labelledby")!)?.textContent)).toEqual([
+      "Escalations and decisions",
+      "Done tasks",
+      "New tasks",
+      "Service failures",
+      "Routine failures",
+    ]);
+    expect(shown()).toEqual([true, false, false]);
+    await user.click(sw("Done tasks"));
+    await eventually(() => expect(shown()).toEqual([true, true, false]));
+    expect(rule()).toEqual(["escalated", "blocked", "done"]);
+    await user.click(sw("New tasks"));
+    await eventually(() => expect(shown()).toEqual([true, true, true]));
+    await user.click(sw("Done tasks"));
+    await eventually(() => expect(shown()).toEqual([true, false, true]));
+    expect(rule()).toEqual(["escalated", "blocked", "new"]);
+    // Set from the CLI since the section loaded, and two switches at once: nothing is lost.
+    api.subscriptions = [{ principal: "owner", target_kind: "all", target_id: "*", wake: ["pending", "new"] }];
+    fireEvent.click(sw("New tasks"));
+    fireEvent.click(sw("Done tasks"));
+    await eventually(() => expect(rule()).toEqual(["pending", "done"]));
+    // The last event takes the rule with it.
+    api.subscriptions = [{ principal: "owner", target_kind: "all", target_id: "*", wake: ["done"] }];
+    await eventually(() => expect(shown()).toEqual([false, true, false]));
+    await user.click(sw("Done tasks"));
+    await eventually(() => expect(rule()).toBeUndefined());
   });
 
   it("Axe Desktop → Notifications sets how this Mac shows them", async () => {

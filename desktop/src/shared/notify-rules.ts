@@ -3,7 +3,7 @@
  * subscriptions on the server (`GET /api/subscriptions`, store doc
  * harvis/docs/decisions/axe-desktop-notifications-design.md §3): the
  * rules the section edits (all chats, per bot, bot-to-bot chats,
- * escalations, new and done tasks, service and routine failures) read out
+ * escalations, done tasks, new tasks, service and routine failures) read out
  * of the list, and the request bodies that change them. Anything else the
  * owner subscribed to (a label, one task, one service) is listed as is.
  */
@@ -24,8 +24,10 @@ export type Rules = {
   /** Per-bot overrides (`bot <name>`). */
   bots: Record<string, ChatLevel>;
   escalations: boolean;
-  /** New and done tasks too (noisy, off by default). */
-  newDone: boolean;
+  /** Every done task (noisy, off by default). */
+  doneTasks: boolean;
+  /** Every new task (noisy, off by default). */
+  newTasks: boolean;
   services: boolean;
   routines: boolean;
   /** Every other subscription, shown read-only. */
@@ -42,7 +44,7 @@ export const chatWake = (l: ChatLevel, observed = false): string[] => [
 ];
 
 export function rulesOf(subs: Subscription[]): Rules {
-  const r: Rules = { chats: null, observed: false, bots: {}, escalations: false, newDone: false, services: false, routines: false, other: [] };
+  const r: Rules = { chats: null, observed: false, bots: {}, escalations: false, doneTasks: false, newTasks: false, services: false, routines: false, other: [] };
   for (const s of subs) {
     const k = `${s.target_kind}:${s.target_id}`;
     if (k === "chat:*") {
@@ -51,7 +53,8 @@ export function rulesOf(subs: Subscription[]): Rules {
     } else if (s.target_kind === "bot") r.bots[s.target_id] = levelOf(s.wake);
     else if (k === "all:*") {
       r.escalations = s.wake.includes("escalated");
-      r.newDone = s.wake.includes("new") || s.wake.includes("done");
+      r.doneTasks = s.wake.includes("done");
+      r.newTasks = s.wake.includes("new");
     } else if (k === "service:*" && s.wake.some((w) => SERVICE_FAILURES.includes(w))) r.services = true;
     else if (k === "routine:*" && s.wake.includes("failed")) r.routines = true;
     else r.other.push(s);
@@ -59,9 +62,10 @@ export function rulesOf(subs: Subscription[]): Rules {
   return r;
 }
 
-/** The `all *` rule after a change: escalations and new/done together; null removes it. */
-export function workWake(escalations: boolean, newDone: boolean): string[] | null {
-  const w = [...(newDone ? ["new"] : []), ...(escalations ? ["escalated"] : []), ...(newDone ? ["done"] : [])];
+/** The `all *` rule with one event switched, its other events kept (the CLI can set more than the section shows); null removes it. */
+export function workWake(subs: Subscription[], event: "escalated" | "done" | "new", on: boolean): string[] | null {
+  const rest = (subs.find((s) => s.target_kind === "all")?.wake ?? []).filter((w) => w !== event);
+  const w = on ? [...rest, event] : rest;
   return w.length ? w : null;
 }
 
