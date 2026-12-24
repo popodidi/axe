@@ -377,7 +377,7 @@ node named `cloud`; add and sign in a runtime on it from the portal's
 `new_axe bot set <bot> --node cloud --why "..."`. Its run folders and secrets
 do not follow it from your machine.
 
-The hosted node runs in a sandbox that hides its pod limits, so Axe Cloud
+The hosted node runs in a sandbox that hides its own limits, so Axe Cloud
 passes its plan's CPU and memory to it (`AXE_NODE_CPU_CORES`,
 `AXE_NODE_MEMORY_BYTES`): Stats › Node and resource admission use the
 plan's cores and memory, and disk is its environment volume. After a plan

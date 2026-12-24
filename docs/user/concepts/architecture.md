@@ -265,8 +265,8 @@ picks a node on `GET /api/node/metrics` (else the primary node) and
 `sample_seconds` (default 15) sets its interval and `0` is refused. The web Stats › Node tab
 shows CPU in cores, memory and disk used in GiB and network in bytes per second and charts them in the viewer's local time (`GET /api/node/metrics`); when the server has [tunnels](../primitives/tunnel.md) on, a Tunnel traffic chart sits next to Network and open tunnels join the Running by kind chart and the Running now by kind table (`GET /api/node/tunnels`, `GET /api/tunnels`; tunnel requests are charted in the Tunnels view), then the runtimes; the Telegram owner command `/node`
 shows the latest sample.
-In a sandbox that hides its pod's cgroup limits (gVisor, as on an Axe Cloud
-hosted node), `AXE_NODE_CPU_CORES` and `AXE_NODE_MEMORY_BYTES` cap capacity
+In a sandbox that hides its cgroup limits (as on an Axe Cloud hosted
+node), `AXE_NODE_CPU_CORES` and `AXE_NODE_MEMORY_BYTES` cap capacity
 ([Configuration](../reference/config.md)). Disk is always the
 filesystem holding the run folders (`run_root`).
 
