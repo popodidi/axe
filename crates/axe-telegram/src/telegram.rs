@@ -2519,13 +2519,16 @@ impl Gateway {
                 return Ok(());
             }
             // A bot's runtime screens show and change the runtimes of the
-            // node it lives on.
-            let mut pressed = Ok(false);
-            store.on_bot_node(&b.name(), &mut || {
-                pressed = self.runtimes_press(b, store, &actor, chat, t, &data, q);
-            });
-            if pressed? {
-                return Ok(());
+            // node it lives on; a card, and the screens it opens, those of
+            // the node that sent it.
+            if let Some(m) = store.message_at(&b.name(), chat, t)? {
+                let mut pressed = Ok(false);
+                store.on_bot_node(&b.name(), m.flags["node"].as_str(), &mut || {
+                    pressed = self.runtimes_press(b, store, &actor, &m, &data, q);
+                });
+                if pressed? {
+                    return Ok(());
+                }
             }
             if self.cost_press(b, store, chat, t, &data, q)? {
                 return Ok(());
@@ -2717,25 +2720,23 @@ impl Gateway {
     /// screen it edits that message to the next screen, on a card it replies
     /// with the screen (a Retry that worked closes the card in place
     /// instead); Done removes the keyboard; a closed card only gets a toast;
-    /// no bot wakes. False when the message is not ours.
-    #[allow(clippy::too_many_arguments)]
+    /// no bot wakes. `stored`: the message, whose node (`flags.node`) the
+    /// caller targets ([`Axe::on_bot_node`]). False when it is not ours.
     fn runtimes_press(
         &self,
         b: &TgBot,
         store: &dyn Axe,
         actor: &Actor,
-        chat: i64,
-        tg_msg: i64,
+        stored: &StoredMessage,
         data: &str,
         query: Option<&str>,
     ) -> Result<bool> {
         let Some(press) = RuntimePress::parse(data) else {
             return Ok(false);
         };
-        let Some(stored) = store.message_at(&b.name(), chat, tg_msg)? else {
-            return Ok(false);
-        };
+        let (chat, tg_msg) = (stored.chat_id, stored.message_id);
         let f = &stored.flags;
+        let node = f["node"].as_str();
         let screen = f["runtimes_list"] == true;
         let card = f["runtime_alert"] == true || f["runtime_ready"] == true;
         let ours = match &press {
@@ -2813,9 +2814,9 @@ impl Gateway {
         }
         let me = b.name();
         let clock = Clock::new(&store.bot_timezone(&me).unwrap_or_default(), now());
-        let r = store.routing(None)?;
+        let r = store.routing(node)?;
         let raw = |name: &str| -> Option<Value> {
-            store.runtimes(None)["runtimes"]
+            store.runtimes(node)["runtimes"]
                 .as_array()
                 .and_then(|l| l.iter().find(|r| r["name"] == name).cloned())
         };
@@ -2836,7 +2837,7 @@ impl Gateway {
             }
             // The card says it works again; no screen follows.
             RuntimePress::Retry(name) if card && retried => {
-                close_runtime_card(b, store, &stored, name, Closed::Ok)?;
+                close_runtime_card(b, store, stored, name, Closed::Ok)?;
                 return Ok(true);
             }
             RuntimePress::List => runtimes_screen(&r, &clock),
@@ -2872,7 +2873,7 @@ impl Gateway {
                             actor_body(actor, body),
                         ) {
                             Ok(updated) => {
-                                let fresh = store.routing(None)?;
+                                let fresh = store.routing(node)?;
                                 let toast_msg = match (backup, target) {
                                     (false, Some(rt)) => {
                                         format!("Primary set to {}.", routing::display(rt))
@@ -2902,7 +2903,7 @@ impl Gateway {
                                     raw_err.chars().take(190).collect()
                                 };
                                 answer(Some(&toast_msg));
-                                let fresh = store.routing(None).unwrap_or(r);
+                                let fresh = store.routing(node).unwrap_or(r);
                                 bot_routing_screen(&fresh, &me, &clock)
                             }
                         }
@@ -3016,8 +3017,8 @@ impl Gateway {
             }
         };
         match screen {
-            true => self.edit_screen(b, store, &stored, &next),
-            false => self.send_screen(b, store, chat, Some(tg_msg), None, &next),
+            true => self.edit_screen(b, store, stored, &next),
+            false => self.send_screen(b, store, chat, Some(tg_msg), None, node, &next),
         }
         Ok(true)
     }
@@ -3044,6 +3045,8 @@ impl Gateway {
     }
 
     /// Sends `screen` as a new `/runtimes` message, in reply to `reply_to`.
+    /// `node`: the node its buttons act on (`None`: the bot's).
+    #[allow(clippy::too_many_arguments)]
     fn send_screen(
         &self,
         b: &TgBot,
@@ -3051,6 +3054,7 @@ impl Gateway {
         chat: i64,
         reply_to: Option<i64>,
         thread: Option<i64>,
+        node: Option<&str>,
         screen: &Screen,
     ) {
         let (text, rows) = screen;
@@ -3068,6 +3072,10 @@ impl Gateway {
         }
         match b.paced(store, chat, || b.api.call("sendMessage", &p)) {
             Ok(sent) => {
+                let mut flags = json!({"system": true, "runtimes_list": true});
+                if let Some(n) = node {
+                    flags["node"] = json!(n);
+                }
                 let r = record_out(
                     store,
                     &b.name(),
@@ -3076,7 +3084,7 @@ impl Gateway {
                     text,
                     None,
                     json!([]),
-                    json!({"system": true, "runtimes_list": true}),
+                    flags,
                 );
                 if let Err(e) = r {
                     axe_core::warn!("telegram: bot {}: record runtimes screen: {e:#}", b.name());
@@ -3109,7 +3117,7 @@ impl Gateway {
             Ok(r) => runtimes_screen(&r, &clock),
             Err(e) => (format!("Runtimes\nNot available: {e:#}"), vec![]),
         };
-        self.send_screen(b, store, chat, reply_to, thread, &screen);
+        self.send_screen(b, store, chat, reply_to, thread, None, &screen);
     }
 
     /// Downloads a `.sealed` document's text.
@@ -3785,7 +3793,7 @@ impl Gateway {
         }
         if cmd == "runtimes" {
             let thread = m["message_thread_id"].as_i64();
-            store.on_bot_node(&b.name(), &mut || {
+            store.on_bot_node(&b.name(), None, &mut || {
                 self.runtimes_reply(b, store, chat, Some(tg_id), thread)
             });
             return Ok(());
@@ -4915,18 +4923,19 @@ fn close_runtime_card(
     why: Closed,
 ) -> Result<()> {
     // The card is edited to its outcome, in place of its old text (A7).
+    let node = m.flags["node"].as_str();
     let (reason, text) = match why {
         Closed::Ok => (
             format!("runtime {runtime} is ok"),
-            crate::runtime_views::closed_text(runtime, "ok"),
+            crate::runtime_views::closed_text(runtime, node, "ok"),
         ),
         Closed::Removed => (
             format!("runtime {runtime} was removed"),
-            crate::runtime_views::closed_text(runtime, "removed"),
+            crate::runtime_views::closed_text(runtime, node, "removed"),
         ),
         Closed::Reset => (
             format!("runtime {runtime}'s quota window reset"),
-            crate::runtime_views::closed_text(runtime, "reset"),
+            crate::runtime_views::closed_text(runtime, node, "reset"),
         ),
     };
     let fits = utf16_len(&text) <= TEXT_LIMIT && m.flags["html"] != true;
@@ -6383,7 +6392,7 @@ mod tests {
             assert_eq!(labels(&s.1), [vec!["Retry now", "Runtimes"]]);
             // Closed: edited to the outcome.
             assert_eq!(
-                crate::runtime_views::closed_text("claude-1", "ok"),
+                crate::runtime_views::closed_text("claude-1", None, "ok"),
                 "Claude 1 works again."
             );
         }
