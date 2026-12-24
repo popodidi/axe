@@ -1030,6 +1030,7 @@ mod tests {
         let s = server(Some(build("b")), 0);
         let far = Instant::now() + Duration::from_secs(86400);
         assert_eq!(u.tick(&s, far), Step::Run);
+        assert!(u.fetching.is_none(), "no fetch starts");
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert_eq!(u.reports[0].state, "failed");
     }
