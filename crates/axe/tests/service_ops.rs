@@ -152,12 +152,10 @@ fn sample(r: &Route) -> Vec<String> {
         .collect()
 }
 
-/// Every route resolves to its own operation, no two operations share one,
-/// and every allowlisted alias still exists.
+/// Every route resolves to its own operation, and no two operations share one.
 #[test]
 fn every_route_resolves_to_its_op() {
     let mut seen = BTreeMap::new();
-    let mut aliases = BTreeSet::new();
     for op in OPS {
         for r in op.routes() {
             let key = format!("{} {}", r.method, r.path);

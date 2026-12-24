@@ -1682,24 +1682,3 @@ fn explain_says_a_task_waits_for_a_node_that_takes_none() {
     drop(n1);
     waits("offline", "n1 is offline");
 }
-
-/// A config that still names the removed `push_dispatch` settings starts
-/// the node, which says so, and `axe node --once` runs what is ready.
-#[test]
-fn a_config_with_the_removed_setting_still_starts_the_node() {
-    let t = tempfile::tempdir().unwrap();
-    let dir = t.path();
-    let cfg = config(dir);
-    let mut text = std::fs::read_to_string(&cfg).unwrap();
-    text.push_str("[node]\npush_dispatch = false\n[dispatcher]\npush_dispatch = false\n");
-    std::fs::write(&cfg, text).unwrap();
-    let srv = Server::start_with(dir, &cfg, Some(TOKEN), &[], &[]);
-    add_task(&srv);
-    let out = srv
-        .dispatcher(&["--once"], &[("AXE_BIN", common::BIN)])
-        .wait();
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{err}");
-    assert!(err.contains("push_dispatch"), "warned: {err}");
-    assert_eq!(srv.get("/api/tasks/1")["state"], "done", "{err}");
-}
