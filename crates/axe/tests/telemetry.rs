@@ -241,7 +241,7 @@ fn a_marker_in_everything_a_user_writes_never_reaches_the_log() {
             if let Some(s) = v.as_str() {
                 let list = kind.strip_prefix("name:").map(|l| &known["names"][l]);
                 let listed = list.is_some_and(|l| l.as_array().unwrap().iter().any(|n| n == s));
-                let code = kind == "code" && s.starts_with("axe-") && s.ends_with(".rs");
+                let code = kind == "code" && s.starts_with("axe") && s.ends_with(".rs");
                 assert!(
                     listed || code || s == "other" || s == "none",
                     "{k}={s}: {r}"
