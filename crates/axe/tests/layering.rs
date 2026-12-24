@@ -478,6 +478,7 @@ const CHANNEL_ONLY: &[&str] = &[
     "record_reaction",
     "record_edit",
     "record_pin",
+    "record_react",
     "mark_deleted",
     "set_text_edited",
     "set_flag",

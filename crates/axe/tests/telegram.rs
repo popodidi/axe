@@ -1434,6 +1434,18 @@ fn thinking_line_silent_run_ends_on_read_then_goes() {
     wait_for("status line", 20, || !lines(&rig).is_empty());
     // Taken into the run's prompt: the run start is the read, no Read frame.
     assert!(lines(&rig).iter().all(|l| !l.contains("Read")));
+    // The stop hook asks once about the missing reply; the run ends again
+    // without one, and the owner sees the same as before.
+    let mut c = rig.db();
+    let mut stop = || {
+        let by = db::Actor::new("bot:cos");
+        let now = axe::remote::epoch();
+        bot::inbox(&mut c, &by, "cos", Some(run), true, Some("stop"), None, now)
+            .unwrap()
+            .no_reply
+    };
+    assert!(stop().is_some());
+    assert_eq!(stop(), None);
     end_run(&conn, run);
     // The run ended without a message: the last frame says so (owner msg
     // #7218), then the line goes; no "Noted" message, nothing in history.

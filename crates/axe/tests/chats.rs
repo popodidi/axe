@@ -170,11 +170,23 @@ fn a_chat_run_ending_without_a_reply_is_told_once() {
     let (msg, said) = round(&mut c, &mut |_, _, _| {});
     let said = said.unwrap();
     assert!(
-        said.contains(&format!("message #{msg} "))
+        said.contains(&format!("message #{msg},"))
             && said.contains("not delivered")
-            && said.contains("`axe chat send 'text'`"),
+            && said.contains("`axe chat send 'text'`")
+            && said.contains("silence is fine"),
         "{said}"
     );
+    // It ended again without a reply: nothing is added to the chat, and the
+    // message stays read.
+    let (sent, read): (i64, i64) = c
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM chat_messages WHERE chat_id=?1 AND id>?2),
+                    (SELECT read_seq FROM chat_members WHERE chat_id=?1 AND principal='bot:a')",
+            [ch, msg],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((sent, read), (0, msg));
     // The owner's own reaction is no reply.
     let (_, said) = round(&mut c, &mut |c, m, now| {
         edit(c, "owner", m, react("+"), now)

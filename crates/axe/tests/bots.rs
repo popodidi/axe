@@ -944,10 +944,7 @@ fn mid_run_wakes_are_taken_by_hooks_and_not_redelivered() {
     let stop2: Value = serde_json::from_str(&rig.file("stop2-2")).unwrap();
     assert_eq!(stop2["decision"], "block");
     let reason = stop2["reason"].as_str().unwrap();
-    assert!(
-        reason.contains(&format!("message #{msg} has no reply")),
-        "{reason}"
-    );
+    assert!(reason.contains(&format!("message #{msg},")), "{reason}");
     assert_eq!(rig.file("stop3-2"), "", "told once: exit allowed");
     let log = rig.srv.ok(&["bot", "log", "b", "--full"]);
     assert!(log.contains("\"stop_hook_active\":false"), "{log}");
@@ -1644,9 +1641,10 @@ fn a_telegram_run_ending_without_a_reply_is_told_once() {
     out(&mut conn, 3, json!({"system":true}), T0 + 21);
     let text = stop_hook(&mut conn, c.run, T0 + 22).unwrap();
     assert!(
-        text.contains(&format!("message #{msg} "))
+        text.contains(&format!("message #{msg},"))
             && text.contains("not delivered")
-            && text.contains("`axe tg send 'text'`"),
+            && text.contains("`axe tg send 'text'`")
+            && text.contains("silence is fine"),
         "{text}"
     );
     assert_eq!(stop_hook(&mut conn, c.run, T0 + 23), None);

@@ -225,7 +225,8 @@ You see only what a bot sends (`axe chat send`, `axe tg send`), never the
 text a run ends with. When a run took your message and tries to end with
 nothing sent to that chat since (no message, edit or reaction), the same stop
 hook holds it once and says that its final text was not delivered: the bot
-sends its answer, or ends again if none is needed. It happens at most once per
+sends its answer, or ends again when the message needs none (a "thanks", an
+FYI), which leaves nothing in the chat. It happens at most once per
 run, and not for button presses, reactions, schedules or messages from other
 bots. The server decides it from the stored messages, so both the server and
 the node need a version that has it; a runtime without hooks has only the bot
