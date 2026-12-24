@@ -53,7 +53,9 @@ or `content on origin/main at <commit>`), removed with `git worktree remove`
 worktree containing submodules, while still respecting locked worktrees) and pruned, and only when the folder holds
 nothing but what axe generates, or its leftovers have expired (below) (including `.inbox`, where `axe chat file` and
 `axe tg file` save attachments; `housekeeping.rs`; `axe housekeeping
---dry-run` prints each decision). Bot run folders stay. Run logs and the
+--dry-run` prints each decision). A sweep reads the state of all its tasks in
+one request (`GET /api/tasks/states`) and reads a task again right before it
+deletes anything of it. Bot run folders stay. Run logs and the
 runtimes' session transcripts go past `[housekeeping.logs]` `max_age`
 (default 30 days) or `max_size` (`retention.rs`). `[housekeeping]` and its
 subtables tune it; there is no switch to turn it off.

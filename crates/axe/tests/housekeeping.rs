@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -69,11 +69,50 @@ fn add_worktree(owner: &Path, path: &Path, branch: &str) {
     );
 }
 
+type Routes = HashMap<String, Value>;
+
 /// Fake server: GET path -> JSON body, anything else a 404. Every POST is
-/// recorded as `(path, body)` and answered with `post_status`.
+/// recorded as `(path, body)` and answered with `post_status`. The batch read
+/// is answered from the single reads' routes; below [`OLDER`] the server
+/// answers it as one from before it existed.
 struct Fake {
     url: String,
     posts: Arc<Mutex<Vec<(String, Value)>>>,
+    /// Every GET: its path with the query, and the bytes of its answer.
+    gets: Arc<Mutex<Vec<(String, usize)>>>,
+    /// Replaces routes once a GET whose path starts with the prefix is answered.
+    then: Arc<Mutex<Option<(String, Routes)>>>,
+}
+
+/// The base path at which a [`Fake`] is a server without the batch read.
+const OLDER: &str = "/older";
+
+/// What the server answers to `/api/tasks/states?ids=`, from the single reads.
+fn states(routes: &Routes, ids: &str) -> Value {
+    let (mut tasks, mut missing) = (Vec::new(), Vec::new());
+    for id in ids.replace("%2C", ",").split(',') {
+        let n: i64 = id.parse().unwrap();
+        let Some(t) = routes.get(&format!("/api/tasks/{id}")) else {
+            missing.push(n);
+            continue;
+        };
+        let events = routes[&format!("/api/tasks/{id}/events")]
+            .as_array()
+            .unwrap();
+        let last = |f: &dyn Fn(&Value) -> bool| events.iter().rev().find(|e| f(e));
+        let done = last(&|e| e["kind"] == "state" && e["to_value"] == "done");
+        let run = last(&|e| e["kind"] == "run_start" || e["kind"] == "run_end");
+        tasks.push(json!({
+            "id": n,
+            "state": t["state"],
+            "status": t.get("status").unwrap_or(&t["state"]),
+            "updated_at": t["updated_at"].as_str().unwrap_or_default(),
+            "done_at": done.map(|e| &e["at"]),
+            "run_live": run.is_some_and(|e| e["kind"] == "run_start"),
+            "last_run_at": run.map(|e| &e["at"]),
+        }));
+    }
+    json!({"tasks": tasks, "missing": missing})
 }
 
 fn serve(mut routes: HashMap<String, Value>, post_status: u16) -> Fake {
@@ -84,6 +123,9 @@ fn serve(mut routes: HashMap<String, Value>, post_status: u16) -> Fake {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let posts = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&posts);
+    let gets = Arc::new(Mutex::new(Vec::new()));
+    let then: Arc<Mutex<Option<(String, Routes)>>> = Arc::default();
+    let (read, change) = (Arc::clone(&gets), Arc::clone(&then));
     thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
@@ -124,10 +166,24 @@ fn serve(mut routes: HashMap<String, Value>, post_status: u16) -> Fake {
                 let reply = json!({"wake": 1, "due_at": OLD}).to_string();
                 (post_status, reply)
             } else {
-                match routes.get(&path) {
-                    Some(v) => (200, v.to_string()),
-                    None => (404, r#"{"error":"not found"}"#.to_string()),
+                let older = path.strip_prefix(OLDER);
+                let path = older.unwrap_or(&path).to_string();
+                let (status, body) = match path.strip_prefix("/api/tasks/states?ids=") {
+                    Some(_) if older.is_some() => {
+                        (400, r#"{"error":"invalid task id \"states\""}"#.to_string())
+                    }
+                    Some(ids) => (200, states(&routes, ids).to_string()),
+                    None => match routes.get(&path) {
+                        Some(v) => (200, v.to_string()),
+                        None => (404, r#"{"error":"not found"}"#.to_string()),
+                    },
+                };
+                let mut change = change.lock().unwrap();
+                if change.as_ref().is_some_and(|(p, _)| path.starts_with(p)) {
+                    routes.extend(change.take().unwrap().1);
                 }
+                read.lock().unwrap().push((path, body.len()));
+                (status, body)
             };
             let _ = write!(
                 stream,
@@ -136,7 +192,12 @@ fn serve(mut routes: HashMap<String, Value>, post_status: u16) -> Fake {
             );
         }
     });
-    Fake { url, posts }
+    Fake {
+        url,
+        posts,
+        gets,
+        then,
+    }
 }
 
 fn task(routes: &mut HashMap<String, Value>, id: u64, state: &str, done_at: &str) {
@@ -190,7 +251,32 @@ fn calm(path: &Path) -> String {
     )
 }
 
+/// A keeper on the server at `url`, after a check that a dry run there and
+/// one against a server without the batch read decide the same: every test
+/// below also covers the older server.
 fn keeper(cfg: &Config, url: &str, apply: bool, dir: &Path) -> Keeper {
+    let dry = |url: &str| -> Vec<String> {
+        let tick = plain_keeper(cfg, url, false, dir).tick(None, &AtomicBool::new(false));
+        let lines = tick.lines.iter().filter(|l| l["event"] != "pressure");
+        // Seconds pass between the two, and only the messages of a failed
+        // lookup differ.
+        lines
+            .map(|l| match l["reason"].as_str() {
+                Some(r) if r.starts_with("task lookup failed") => {
+                    format!("{} {} no task", l["path"], l["decision"])
+                }
+                _ => l
+                    .to_string()
+                    .replace(OLDER, "")
+                    .replace(|c: char| c.is_ascii_digit(), ""),
+            })
+            .collect()
+    };
+    assert_eq!(dry(url), dry(&format!("{url}{OLDER}")));
+    plain_keeper(cfg, url, apply, dir)
+}
+
+fn plain_keeper(cfg: &Config, url: &str, apply: bool, dir: &Path) -> Keeper {
     let client = Client::at(url.to_string(), "housekeeper".into()).with_token("t");
     Keeper::new(Rules::new(cfg).unwrap(), client, apply).with_episode(dir.join("disk-pause"))
 }
@@ -2829,4 +2915,197 @@ fn leftovers_expire_only_when_enabled() {
     let list = git(&src, &["worktree", "list"]);
     assert!(!list.contains("/task-1/"), "{list}");
     assert!(git(&src, &["branch", "--list", "work-1"]).contains("work-1"));
+}
+
+/// Run folders, a task path, scratch, `.tmp` and build output of done tasks
+/// 1-5, and the config that sweeps them all.
+fn one_of_each(tmp: &Path) -> (Config, Vec<PathBuf>, Routes) {
+    let workspace = tmp.join("workspace");
+    let main = workspace.join("proj");
+    repo(&main);
+    let runs = workspace.join(".runs");
+    run_folder(&runs.join("task-1"), &[(&main, "proj")]);
+    kept_folder(&runs.join("task-2"), &[]);
+    let output = runs.join("task-3/repos/proj/node_modules");
+    run_folder(&runs.join("task-3"), &[(&main, "proj")]);
+    fs::write(runs.join("task-3/notes.md"), "mine").unwrap();
+    fs::create_dir_all(output.join("pkg")).unwrap();
+    let (cache, scratch) = (tmp.join("cache"), tmp.join("scratch"));
+    fs::create_dir_all(cache.join("task-4-target/debug")).unwrap();
+    fs::create_dir_all(scratch.join("t5/sub")).unwrap();
+    let extra = format!(
+        "task_paths = [{:?}]\n[housekeeping.tmp]\ndir = {:?}\n\
+         [housekeeping.build_output]\nidle = \"1h\"\n",
+        cache.join("task-{id}-target").to_str().unwrap(),
+        scratch.to_str().unwrap()
+    );
+    let mut routes = HashMap::new();
+    for id in 1..=5 {
+        held_task(&mut routes, id, "done", "done", OLD);
+    }
+    let gone = vec![
+        runs.join("task-1"),
+        runs.join("task-2/.tmp"),
+        output,
+        cache.join("task-4-target"),
+        scratch.join("t5"),
+    ];
+    (config(&workspace, &extra), gone, routes)
+}
+
+#[test]
+fn a_server_without_the_batch_read_gets_the_same_deletions() {
+    for base in ["", OLDER] {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path().canonicalize().unwrap();
+        let (cfg, gone, routes) = one_of_each(&tmp);
+        let fake = serve(routes, 200);
+        let url = format!("{}{base}", fake.url);
+        let tick = plain_keeper(&cfg, &url, true, &tmp).tick(None, &AtomicBool::new(false));
+        assert!(tick.ok, "{:?}", tick.lines);
+        for path in &gone {
+            assert!(!path.exists(), "{base}: {path:?}: {:?}", tick.lines);
+        }
+        assert!(tmp.join("workspace/.runs/task-2/notes.md").exists());
+        let gets = fake.gets.lock().unwrap();
+        let single = gets.iter().any(|(p, _)| p.ends_with("/events"));
+        assert_eq!(single, base == OLDER, "{gets:?}");
+    }
+}
+
+/// Tasks reopened (one also claimed) after the tick first read them keep
+/// everything: each delete reads its task again.
+#[test]
+fn a_task_reopened_after_the_batch_read_keeps_its_files() {
+    for (state, status) in [("pending", "pending"), ("in_progress", "in_progress")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp = tmp.path().canonicalize().unwrap();
+        let (cfg, kept, routes) = one_of_each(&tmp);
+        let fake = serve(routes, 200);
+        let mut reopened = HashMap::new();
+        let now = ago(Duration::seconds(1));
+        for id in 1..=5 {
+            held_task(&mut reopened, id, state, status, &now);
+            reopened.insert(
+                format!("/api/tasks/{id}/events"),
+                json!([
+                    {"at": OLD, "kind": "state", "to_value": "done"},
+                    {"at": now, "kind": "state", "to_value": state},
+                    {"at": now, "kind": "run_start", "to_value": null},
+                ]),
+            );
+        }
+        *fake.then.lock().unwrap() = Some(("/api/tasks/states".into(), reopened));
+        let tick = plain_keeper(&cfg, &fake.url, true, &tmp).tick(None, &AtomicBool::new(false));
+        assert!(tick.ok, "{:?}", tick.lines);
+        for path in &kept {
+            assert!(path.exists(), "{path:?}: {:?}", tick.lines);
+        }
+        let rechecked = |l: &&Value| {
+            let reason = l["reason"].as_str().unwrap_or_default();
+            l["decision"] == "retain" && reason.starts_with("re-check: ")
+        };
+        // The folders kept by a file never got as far as the delete.
+        let n = tick.lines.iter().filter(rechecked).count();
+        assert!(n >= 3, "{:?}", tick.lines);
+    }
+}
+
+/// A tick over many folders sends one read; only a delete adds one of its
+/// own. A folder with no task or no answer stays.
+#[test]
+fn a_tick_reads_its_tasks_in_one_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tmp.path().canonicalize().unwrap();
+    let workspace = tmp.join("workspace");
+    let folder = |id: u64| workspace.join(format!(".runs/task-{id}"));
+    let mut routes = HashMap::new();
+    for id in 1..=600 {
+        fs::create_dir_all(folder(id).join("target")).unwrap();
+        fs::write(folder(id).join("notes.md"), "mine").unwrap();
+        if id != 7 {
+            held_task(&mut routes, id, "done", "done", OLD);
+        }
+    }
+    // More than an id can be: no batch may fail for it.
+    fs::create_dir_all(folder(u64::MAX)).unwrap();
+    let fake = serve(routes, 200);
+    let extra = format!("{}[housekeeping.build_output]\n", calm(&tmp));
+    let mut k = plain_keeper(&config(&workspace, &extra), &fake.url, true, &tmp);
+    let stop = AtomicBool::new(false);
+    let paths = || -> Vec<String> {
+        let mut gets = fake.gets.lock().unwrap();
+        gets.drain(..)
+            .map(|(p, _)| p)
+            .filter(|p| p.starts_with("/api/tasks/"))
+            .collect()
+    };
+
+    let lines = folder_lines(&k.tick(None, &stop).lines);
+    assert_eq!(lines.len(), 601);
+    for (id, why) in [(7, "task 7 not found"), (u64::MAX, "task lookup failed")] {
+        let (decision, reason) = &lines[&folder(id)];
+        assert_eq!(decision, "retain");
+        assert!(reason.contains(why), "{reason}");
+    }
+    let swept = paths();
+    let batches = |p: &[String]| p.iter().filter(|p| p.contains("states?")).count();
+    assert_eq!((batches(&swept), swept.len()), (2, 3), "{swept:?}");
+    let asked: HashSet<&str> = swept[..2]
+        .iter()
+        .flat_map(|p| p.split_once('=').unwrap().1.split("%2C"))
+        .collect();
+    assert_eq!(asked.len(), 600);
+
+    // Between full sweeps: the same (the third is the impossible id's).
+    assert!(k.tick(None, &stop).ok);
+    let calm = paths();
+    assert_eq!((batches(&calm), calm.len()), (2, 3), "{calm:?}");
+}
+
+/// A server that refuses the reads, and one that stops answering between
+/// the batch and the delete: nothing goes.
+#[test]
+fn a_refused_or_lost_read_keeps_everything() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tmp.path().canonicalize().unwrap();
+    let (cfg, kept, routes) = one_of_each(&tmp);
+    let fake = serve(routes, 200);
+    // Gone by the delete's own read.
+    let mut none = HashMap::new();
+    for id in 1..=5 {
+        none.insert(format!("/api/tasks/{id}"), json!({"state": null}));
+    }
+    *fake.then.lock().unwrap() = Some(("/api/tasks/states".into(), none));
+    let refuses = refusing();
+    for url in [&fake.url, &refuses] {
+        let tick = plain_keeper(&cfg, url, true, &tmp).tick(None, &AtomicBool::new(false));
+        assert!(tick.ok, "{:?}", tick.lines);
+        for path in &kept {
+            assert!(path.exists(), "{url}: {path:?}: {:?}", tick.lines);
+        }
+    }
+    let (_, lines) = run(&tmp, &cfg, &refuses, false);
+    assert!(lines
+        .values()
+        .all(|(d, why)| d == "retain" && why.contains("may not")));
+}
+
+/// A server that answers every request with a 403.
+fn refusing() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let _ = stream.read(&mut [0; 8192]);
+            let body = r#"{"error":"may not read tasks"}"#;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 403 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    url
 }

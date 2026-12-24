@@ -1883,6 +1883,71 @@ pub fn search_task_ids(conn: &Connection, f: &Filter, q: &str) -> Result<Vec<i64
     Ok(ids)
 }
 
+/// Most ids one [`task_states`] read takes.
+pub const TASK_STATES_MAX: usize = 500;
+
+/// Where a task stands, without its spec, links or event log: what a node's
+/// housekeeping decides on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskState {
+    pub id: i64,
+    pub state: String,
+    /// Derived, as [`Task::status`].
+    pub status: String,
+    pub updated_at: String,
+    /// When it last moved to `done`, whatever its state is now.
+    #[serde(default)]
+    pub done_at: Option<String>,
+    /// Whether its latest run has started and not ended.
+    pub run_live: bool,
+    /// When its latest run started or, once it has, ended; `None`: never ran.
+    #[serde(default)]
+    pub last_run_at: Option<String>,
+}
+
+/// The answer to a read of many tasks: every id asked for is in one list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskStates {
+    pub tasks: Vec<TaskState>,
+    /// The ids no task has.
+    pub missing: Vec<i64>,
+}
+
+/// The states of tasks `ids`, in that order, each read in one statement.
+pub fn task_states(conn: &Connection, ids: &[i64]) -> Result<TaskStates> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT t.id, t.state, t.status, t.updated_at,
+                (SELECT at FROM events WHERE task_id = t.id AND kind = 'state'
+                    AND to_value = 'done' ORDER BY id DESC LIMIT 1),
+                r.kind, r.at
+         FROM (SELECT {} FROM tasks WHERE id = ?1) t
+         LEFT JOIN events r ON r.id = (SELECT id FROM events WHERE task_id = t.id
+             AND kind IN ('run_start', 'run_end') ORDER BY id DESC LIMIT 1)",
+        task_cols()
+    ))?;
+    let mut out = TaskStates::default();
+    for &id in ids {
+        let found = stmt
+            .query_row([id], |r| {
+                Ok(TaskState {
+                    id: r.get(0)?,
+                    state: r.get(1)?,
+                    status: r.get(2)?,
+                    updated_at: r.get(3)?,
+                    done_at: r.get(4)?,
+                    run_live: r.get::<_, Option<String>>(5)?.as_deref() == Some("run_start"),
+                    last_run_at: r.get(6)?,
+                })
+            })
+            .optional()?;
+        match found {
+            Some(t) => out.tasks.push(t),
+            None => out.missing.push(id),
+        }
+    }
+    Ok(out)
+}
+
 pub fn events(conn: &Connection, task_id: i64) -> Result<Vec<Event>> {
     let mut stmt = conn.prepare(
         "SELECT id, task_id, at, actor, session, kind, from_value, to_value, body

@@ -134,6 +134,10 @@ fn responses() -> Map<String, Value> {
         call(&srv, "GET", "/api/tasks/1", None),
     );
     out.insert(
+        "GET /api/tasks/states".into(),
+        call(&srv, "GET", "/api/tasks/states?ids=1,2", None),
+    );
+    out.insert(
         "GET /api/tasks/1/events".into(),
         call(&srv, "GET", "/api/tasks/1/events", None),
     );
@@ -218,6 +222,7 @@ fn decode(name: &str, v: &Value) -> Result<(), String> {
         "op finish" => as_::<Value>(v),
         "log-catalog" => as_::<Vec<db::RunRecord>>(v),
         "GET /api/tasks" => as_::<Vec<db::Task>>(v),
+        "GET /api/tasks/states" => as_::<db::TaskStates>(v),
         "GET /api/version" => as_::<version::Version>(v),
         other => Err(format!("no client struct named for golden {other:?}")),
     }

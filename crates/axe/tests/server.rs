@@ -1847,3 +1847,93 @@ fn a_wake_held_by_a_limited_runtime_is_shown_held() {
     assert!(text.contains("Wake due now"), "{text}");
     assert_eq!(s.get("/api/bots")[0]["wake_hold"], Value::Null);
 }
+
+/// `GET /api/tasks/states` says what the task and its event log say, names
+/// the ids without a task, bounds a request, and needs the permission of the
+/// single read.
+#[test]
+fn task_states_match_the_single_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let owner = ["--owner", common::OWNER];
+    for title in ["never ran", "done", "reopened", "running", "waits"] {
+        srv.ok(&[&["task", "add", "--title", title][..], &owner].concat());
+    }
+    srv.ok(&["task", "done", "2"]);
+    srv.ok(&["task", "done", "3"]);
+    srv.ok(&["task", "set", "3", "--state", "pending"]);
+    srv.ok(&["task", "wait", "5", "--on", "1", "--note", "n"]);
+    let c = db::open(&srv.db).unwrap();
+    for (task, kind) in [
+        (2, "run_start"),
+        (2, "run_end"),
+        (4, "run_end"),
+        (4, "run_start"),
+    ] {
+        c.execute(
+            "INSERT INTO events (task_id, at, actor, kind) VALUES (?1, '2026-12-01T00:00:00Z', 't', ?2)",
+            (task, kind),
+        )
+        .unwrap();
+    }
+
+    let got = srv.get("/api/tasks/states?ids=5,1,2,3,4,99,2");
+    assert_eq!(got["missing"], serde_json::json!([99]));
+    let tasks = got["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 5, "{got}");
+    for (t, id) in tasks.iter().zip(1..) {
+        let one = srv.get(&format!("/api/tasks/{id}"));
+        let events = srv.get(&format!("/api/tasks/{id}/events"));
+        for key in ["id", "state", "status", "updated_at"] {
+            assert_eq!(t[key], one[key], "task {id}: {key}");
+        }
+        let last = |f: &dyn Fn(&Value) -> bool| {
+            let events = events.as_array().unwrap();
+            events
+                .iter()
+                .rev()
+                .find(|e| f(e))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let done = last(&|e| e["kind"] == "state" && e["to_value"] == "done");
+        let run = last(&|e| e["kind"] == "run_start" || e["kind"] == "run_end");
+        assert_eq!(t["done_at"], done["at"], "task {id}");
+        assert_eq!(t["last_run_at"], run["at"], "task {id}");
+        assert_eq!(t["run_live"], run["kind"] == "run_start", "task {id}");
+        assert_eq!(t.as_object().unwrap().len(), 7, "nothing else: {t}");
+    }
+    assert!(tasks[1]["done_at"].is_string() && tasks[2]["done_at"].is_string());
+    assert_eq!(tasks[3]["run_live"], true);
+    assert_eq!(tasks[4]["status"], "blocked");
+
+    let read = |path: &str, token: &str| {
+        let auth = format!("Bearer {token}");
+        let r = ureq::get(&format!("{}{path}", srv.url)).set("Authorization", &auth);
+        match r.call() {
+            Ok(r) => (r.status(), Value::Null),
+            Err(ureq::Error::Status(code, r)) => (code, r.into_json().unwrap()),
+            Err(e) => panic!("{path}: {e}"),
+        }
+    };
+    let ids = |n: usize| vec!["1"; n].join(",");
+    let states = |ids: &str| format!("/api/tasks/states?ids={ids}");
+    assert_eq!(read(&states(&ids(500)), TOKEN).0, 200);
+    for bad in [ids(501), "1,x".into(), String::new()] {
+        assert_eq!(read(&states(&bad), TOKEN).0, 400, "{bad}");
+    }
+    assert_eq!(read("/api/tasks/states", TOKEN).0, 400);
+    // A key without the permission: the same answer as for one task.
+    let body = serde_json::json!({"label": "stats", "role": "roles/stats.reader"});
+    let made: Value = ureq::post(&format!("{}/api/tokens", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_json(body)
+        .unwrap()
+        .into_json()
+        .unwrap();
+    let stats = made["secret"].as_str().unwrap();
+    let refused = read(&states("1,99"), stats);
+    assert_eq!(refused.0, 403);
+    assert_eq!(refused, read("/api/tasks/1", stats));
+    assert_eq!(read(&states("1"), "wrong").0, 401);
+}

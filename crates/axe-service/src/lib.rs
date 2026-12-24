@@ -69,6 +69,8 @@ pub static OPS: &[&Op] = &[
     &stt_ops::CANCEL,
     &stt_ops::RM,
     &task_ops::LIST,
+    // Before `task.show`, whose `{id}` would take `states`.
+    &task_ops::STATES,
     &task_ops::SHOW,
     &task_ops::LOG,
     &task_ops::ROUTINE,
@@ -328,7 +330,7 @@ pub mod ops {
         pub use crate::task_ops::{
             Abort, Add, Approve, Artifact, Classify, Deps, Done, Escalate, Note, Protect, Set,
             Wait, ABORT, ADD, APPROVE, ARTIFACT, CLASSIFY, DEPS, DONE, ESCALATE, LIST, LOG, NOTE,
-            PROTECT, ROUTINE, SET, SHOW, WAIT,
+            PROTECT, ROUTINE, SET, SHOW, STATES, WAIT,
         };
     }
     pub mod goal {
