@@ -29,8 +29,8 @@ export type TelemetryDeps = {
   info: ProcessInfo;
   env: NodeJS.ProcessEnv;
   home: string;
-  /** `DO_NOT_TRACK` of the login shell: an app started from the Finder has only the system's environment. */
-  shellDoNotTrack?: () => Promise<string | undefined>;
+  /** `DO_NOT_TRACK` of the login shell: an app started from the Finder has only the system's environment. null: the shell did not say. */
+  shellDoNotTrack?: () => Promise<string | undefined | null>;
   /** Hands Usage to the connected axe server. */
   relay?: Relay;
   /** What the Privacy page and reports need of the rest of the app. */
@@ -84,6 +84,7 @@ export class Telemetry {
       ...d.privacy,
       place: () => this.place(),
       specUrl: specUrl(d.info),
+      servers: `servers-${d.info.edge ? "edge" : "axe"}.json`,
       system: () => {
         const { version, ...from } = this.from();
         const [major, minor, patch] = version.split(/[.\-+]/).map((p) => (/^\d+$/.test(p) ? Number(p) : 0));
@@ -97,9 +98,14 @@ export class Telemetry {
     this.panes = new Panes(this.recorder);
   }
 
-  private async place(): Promise<LogPlace & { doNotTrack: boolean }> {
+  /** What the login shell said. It takes seconds, so it is asked once; again only if it did not say. */
+  private shell: Promise<string | undefined | null> | undefined;
+  private async place(): Promise<LogPlace & { doNotTrack: boolean | null }> {
     const { env, home, shellDoNotTrack } = this.d;
-    return { ...(await logPlace(env, home)), doNotTrack: doNotTrack(env.DO_NOT_TRACK) || doNotTrack(await shellDoNotTrack?.()) };
+    this.shell ??= shellDoNotTrack?.() ?? Promise.resolve(undefined);
+    const said = await this.shell;
+    if (said === null) this.shell = undefined;
+    return { ...(await logPlace(env, home)), doNotTrack: doNotTrack(env.DO_NOT_TRACK) || (said === null ? null : doNotTrack(said)) };
   }
 
   private from() {
@@ -114,6 +120,10 @@ export class Telemetry {
   }
 
   private async send(place: SendPlace, store: TelemetryStore) {
+    // Recorded is not sent: while the shell does not say, nothing goes out.
+    let { doNotTrack: no } = await this.place();
+    for (let i = 0; no === null && i < 3; i++) no = (await this.place()).doNotTrack;
+    if (no !== false) return;
     const to = destination(place);
     if (!to) return dropWaiting(place.dir);
     const { start } = await import("./send");

@@ -47,12 +47,42 @@ pub fn possible(cfg: &Telemetry) -> Option<String> {
     destination(cfg)
 }
 
-/// What the user's answers add to [`possible`].
+/// The most this machine may send: its own `[telemetry] send`, and what the
+/// admins of the servers that Axe (macOS) here uses allow. The app keeps that
+/// in `servers-axe.json`, and Axe Edge in `servers-edge.json`
+/// (`desktop/src/main/telemetry/privacy.ts`). One that cannot be read allows
+/// nothing.
+pub fn most(cfg: &Telemetry) -> TelemetryLevel {
+    let dir = super::super::expand_tilde(&cfg.dir);
+    let mut most = cfg.send;
+    for name in ["servers-axe.json", "servers-edge.json"] {
+        let known: Vec<TelemetryLevel> = match std::fs::read(dir.join(name)) {
+            Ok(b) => {
+                serde_json::from_slice::<std::collections::HashMap<String, TelemetryLevel>>(&b)
+                    .map_or(vec![TelemetryLevel::Off], |m| m.into_values().collect())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+            Err(_) => vec![TelemetryLevel::Off],
+        };
+        for max in known {
+            most = match (most, max) {
+                (TelemetryLevel::Off, _) | (_, TelemetryLevel::Off) => TelemetryLevel::Off,
+                (TelemetryLevel::Basic, _) | (_, TelemetryLevel::Basic) => TelemetryLevel::Basic,
+                _ => TelemetryLevel::Usage,
+            };
+        }
+    }
+    most
+}
+
+/// What the user's answers and the servers' admins add to [`possible`].
 pub fn allowed(cfg: &Telemetry, c: &Choices) -> Allowed {
-    let Some(notice) = c.notice_at.filter(|_| c.basic != Some(false)) else {
+    let most = most(cfg);
+    let on = c.basic != Some(false) && most != TelemetryLevel::Off;
+    let Some(notice) = c.notice_at.filter(|_| on) else {
         return Allowed::default();
     };
-    let usage = cfg.send == TelemetryLevel::Usage && c.usage == Some(true);
+    let usage = most == TelemetryLevel::Usage && c.usage == Some(true);
     Allowed {
         // Off and on again starts anew.
         basic_since: Some(notice.max(c.basic_at.unwrap_or(0))),

@@ -199,7 +199,9 @@ fn choices_that_cannot_be_read_are_no_answer() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(Choices::read(dir.path()), Choices::default());
     std::fs::write(dir.path().join("choices.json"), "{\"notice_at\": 5, ").unwrap();
-    assert_eq!(Choices::read(dir.path()), Choices::default());
+    // Sends nothing: the user may have turned it off there.
+    let c = Choices::read(dir.path());
+    assert_eq!((c.basic, c.usage), (Some(false), None));
 }
 
 #[test]

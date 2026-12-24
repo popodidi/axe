@@ -68,6 +68,10 @@ export type ReportParts = {
   screenshot: string | null;
   /** Why the last try did not send it. */
   failed: string | null;
+  /** What is ticked at first: the safe parts, or what a draft had. */
+  ticked: ReportPart[];
+  /** False when the names of bots, chats and repositories could not all be looked up, so some may still be in the text. */
+  namesHidden: boolean;
 };
 export type ReportPart = "system" | "activity" | "errors" | "screenshot";
 export type ReportSend = { id: string; text: string; parts: ReportPart[] };

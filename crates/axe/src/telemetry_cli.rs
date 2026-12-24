@@ -168,7 +168,9 @@ fn say_and_ask(cfg: &Telemetry, at: At) -> Result<()> {
     let (notice, usage) = choices::asks(cfg);
     let dir = dir(cfg);
     let c = Choices::read(&dir);
-    if notice && c.notice_at.is_none() {
+    // A log is not read by everyone: on a terminal it is said again.
+    let logged = c.notice_logged && at != At::Daemon && somebody();
+    if notice && c.basic != Some(false) && (c.notice_at.is_none() || logged) {
         let text = format!(
             "{}\nChange: axe telemetry set basic off. What is sent: {}",
             choices::NOTICE,
@@ -186,7 +188,8 @@ fn say_and_ask(cfg: &Telemetry, at: At) -> Result<()> {
             _ => eprintln!("\n{text}"),
         }
         Choices::change(&dir, |c| {
-            c.notice_at.get_or_insert(now());
+            c.noticed(now());
+            c.notice_logged = at == At::Daemon;
         })?;
     }
     let again = match at {
@@ -354,8 +357,8 @@ pub fn set(actor: &str, switch: SwitchName, to: OnOff) -> Result<()> {
     let cfg = load()?;
     let on = matches!(to, OnOff::On);
     let d = dir(&cfg);
-    if on && matches!(switch, SwitchName::Usage) && Choices::read(&d).basic == Some(false) {
-        bail!("Usage needs Basic: axe telemetry set basic on");
+    if on && !matches!(switch, SwitchName::Basic) && Choices::read(&d).basic == Some(false) {
+        bail!("it needs Basic: axe telemetry set basic on");
     }
     let switch = match switch {
         SwitchName::Basic => Switch::Basic,
@@ -561,6 +564,7 @@ fn post_draft(c: &Client, chat: i64, problem: &str, area: &str, text: &str) -> R
             "attachments": [{"sha256": blob?["sha256"], "name": "problem-report.json",
                 "mime": DRAFT_TYPE, "size": draft.len()}],
             "idempotency_key": format!("report-{}", uuid::Uuid::new_v4()),
+            "client": crate::cli::HEADLESS_CLI,
             "client_version": axe_core::version::VERSION,
         }),
     )?;

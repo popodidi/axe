@@ -101,9 +101,9 @@ export function PrivacySettings() {
         <PanelHead label="Problem reports" />
         <SwitchRow
           label="Agents can send sanitized reports"
-          hint={capped ? (byAdmin ? "The admin of a server you use turned this off" : "The axe config file turned this off") : "Only error codes, versions and timings. Otherwise they ask you first"}
+          hint={!state.basic ? "Needs the version check" : capped ? (byAdmin ? "The admin of a server you use turned this off" : "The axe config file turned this off") : "Only error codes, versions and timings. Otherwise they ask you first"}
           checked={state.reports && !capped}
-          disabled={!!capped}
+          disabled={!state.basic || !!capped}
           onChange={set("reports")}
         />
         {reports.map((r) => (

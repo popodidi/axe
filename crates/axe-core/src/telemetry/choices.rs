@@ -37,6 +37,10 @@ pub struct Choices {
     /// When the notice about Basic was shown (Unix seconds). Before that
     /// nothing is sent, and nothing from before it ever is.
     pub notice_at: Option<u64>,
+    /// The notice only went to the log of a service: Axe (macOS) and the next
+    /// command on a terminal still show it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub notice_logged: bool,
     /// `false`: the user turned Basic off, and Usage with it.
     pub basic: Option<bool>,
     pub basic_at: Option<u64>,
@@ -63,12 +67,24 @@ pub enum Switch {
 }
 
 impl Choices {
-    /// A file that is missing or cannot be read is no answer.
+    /// A file that is missing is no answer yet. One that cannot be read may
+    /// have been a no: then nothing is sent, said or asked.
     pub fn read(dir: &Path) -> Choices {
-        std::fs::read(dir.join("choices.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        Choices::load(dir).unwrap_or(Choices {
+            basic: Some(false),
+            ..Choices::default()
+        })
+    }
+
+    fn load(dir: &Path) -> Result<Choices> {
+        let at = dir.join("choices.json");
+        match std::fs::read(&at) {
+            Ok(b) => serde_json::from_slice(&b).with_context(|| {
+                format!("{} cannot be read. Delete it to choose again", at.display())
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Choices::default()),
+            Err(e) => Err(e).with_context(|| format!("read {}", at.display())),
+        }
     }
 
     /// Replaces the file in one step: a sender that reads half of it would
@@ -86,9 +102,10 @@ impl Choices {
         write().with_context(|| format!("write {}", at.display()))
     }
 
-    /// Reads, changes and writes the file.
+    /// Reads, changes and writes the file while no other axe process does.
     pub fn change(dir: &Path, change: impl FnOnce(&mut Choices)) -> Result<Choices> {
-        let mut c = Choices::read(dir);
+        let _lock = Lock::take(dir)?;
+        let mut c = Choices::load(dir)?;
         let before = c.clone();
         change(&mut c);
         if c != before {
@@ -104,8 +121,11 @@ impl Choices {
                     (self.basic, self.basic_at) = (Some(on), Some(now));
                 }
                 // Turning Basic off is a no to everything Axe sends by itself.
-                if !on && self.usage == Some(true) {
-                    (self.usage, self.usage_at) = (Some(false), Some(now));
+                if !on {
+                    self.auto_reports = false;
+                    if self.usage == Some(true) {
+                        (self.usage, self.usage_at) = (Some(false), Some(now));
+                    }
                 }
             }
             Switch::Usage => {
@@ -116,7 +136,13 @@ impl Choices {
             Switch::Reports => self.auto_reports = on,
         }
         // Who changes a switch has seen what it is about.
+        self.noticed(now);
+    }
+
+    /// The user has seen the notice.
+    pub fn noticed(&mut self, now: u64) {
         self.notice_at.get_or_insert(now);
+        self.notice_logged = false;
     }
 
     /// Whether to ask about Usage now, and if so whether for the second time.
@@ -133,11 +159,56 @@ impl Choices {
     }
 }
 
+/// `choices.lock`: there while a process changes the file. Axe (macOS) takes
+/// the same one.
+struct Lock(std::path::PathBuf);
+
+impl Lock {
+    fn take(dir: &Path) -> Result<Lock> {
+        private_dir(dir)?;
+        let at = dir.join("choices.lock");
+        let started = std::time::Instant::now();
+        loop {
+            let new = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&at);
+            match new {
+                Ok(_) => return Ok(Lock(at)),
+                Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                    return Err(e).with_context(|| format!("write {}", at.display()))
+                }
+                Err(_) if started.elapsed().as_secs() >= 3 => {
+                    anyhow::bail!("{} is in use by another axe process", at.display())
+                }
+                Err(_) => {}
+            }
+            let age = std::fs::metadata(&at)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok());
+            // Whoever made it is gone.
+            if age.is_some_and(|a| a.as_secs() > 10) {
+                let _ = std::fs::remove_file(&at);
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Whether anything is to be said or asked at all: there is somewhere to send
 /// to, and neither `DO_NOT_TRACK` nor the settings forbid it.
 pub fn asks(cfg: &Telemetry) -> (bool, bool) {
-    let notice = allowed::possible(cfg).is_some();
-    (notice, notice && cfg.send == TelemetryLevel::Usage)
+    let max = allowed::most(cfg);
+    let notice = allowed::possible(cfg).is_some() && max != TelemetryLevel::Off;
+    (notice, notice && max == TelemetryLevel::Usage)
 }
 
 /// How the question went, for [`noted`].
@@ -162,7 +233,7 @@ impl Answer {
 /// Notes that the question is on the command line now. Returns its wording.
 pub fn shown(dir: &Path, again: bool, now: u64) -> Result<u32> {
     let c = Choices::change(dir, |c| {
-        c.notice_at.get_or_insert(now);
+        c.noticed(now);
         c.wording = Some(match c.wording {
             Some(w @ 1..=2) => w,
             _ => 1 + u32::from(uuid::Uuid::new_v4().as_bytes()[0] & 1),

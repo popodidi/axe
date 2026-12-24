@@ -22,6 +22,14 @@ describe("hide", () => {
     ["used sk-ant-api03-xyzxyz", "used [key hidden]"],
     ["axe_k_0123abcd and ghp_0123456789", "[key hidden] and [key hidden]"],
     ["id 0f3a9c1be2d4475680aa11bb22cc33dd", "id [key hidden]"],
+    ["open /Users/ann/My Secret Plan.txt", "open [path hidden]"],
+    ["open /Users/ann/Plan (secret merger).txt", "open [path hidden]"],
+    ['{"password":"ab cd ef"}', '{"password":"[key hidden]"}'],
+    ['secret = "correct horse battery"', 'secret = "[key hidden]"'],
+    ["cookie: a=b; session=qwerty\nnext", "cookie: [key hidden]\nnext"],
+    ["AXE_KEY=abcdef pwd=abc", "AXE_KEY=[key hidden] pwd=[key hidden]"],
+    ["used wJalrXUtnFEMI/K7MDENGbPxRfiCYEXAMPLEKEY1 twice", "used [key hidden] twice"],
+    ["git.acme.tw and example.de", "[address hidden] and [address hidden]"],
     ["-----BEGIN KEY-----\nabc\n-----END KEY-----\nok", "[key hidden]\nok"],
   ])("%s", (text, want) => {
     expect(seen(text)).toBe(want);

@@ -13,7 +13,7 @@ import { Recorder } from "./recorder";
 import { RECENT_BYTES, TelemetryStore, prune, type Line } from "./store";
 
 /** The rest of the app, for the Privacy page: none of it here. */
-const NO_PRIVACY = { server: async () => null, profiles: () => null, names: async () => [], blob: async () => "", screenshot: async () => null, osVersion: () => "26.2" };
+const NO_PRIVACY = { server: async () => null, profiles: () => ({ active: null, all: [] }), names: async () => ({ names: [], all: true }), blob: async () => "", screenshot: async () => null, osVersion: () => "26.2" };
 
 type Row = Record<string, unknown> & { at: number; event: string };
 const HOUR = 3600;

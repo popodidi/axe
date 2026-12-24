@@ -162,6 +162,7 @@ for (const scheme of ["light", "dark"] as const) {
         api.reportParts = {
           ...api.reportParts,
           agent: true,
+          ticked: ["system", "activity", "errors"],
           text: "The task list stays empty for about 20 seconds after the server restarts. It happened 3 times in the last hour.",
           errors: ["TypeError: Cannot read properties of undefined (reading 'panes')\n    at restore ([path hidden]:41:9)", "Error: 503 from [name hidden]: the server is starting"],
         };

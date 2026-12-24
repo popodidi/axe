@@ -261,11 +261,11 @@ pub fn automatic_off(cfg: &Telemetry) -> Option<&'static str> {
     if cfg.send != TelemetryLevel::Usage {
         return Some("[telemetry] send does not allow it");
     }
-    let dir = expand_tilde(&cfg.dir);
-    if !Choices::read(&dir).auto_reports {
+    let choices = Choices::read(&expand_tilde(&cfg.dir));
+    if !choices.auto_reports || choices.basic == Some(false) {
         return Some("the user did not allow it");
     }
-    if server_less(&dir) {
+    if allowed::most(cfg) != TelemetryLevel::Usage {
         return Some(SERVER_LESS);
     }
     match allowed::destination(cfg) {
@@ -276,17 +276,6 @@ pub fn automatic_off(cfg: &Telemetry) -> Option<&'static str> {
 
 /// Why, when an axe server's admin allows less than Usage.
 pub const SERVER_LESS: &str = "the admin of an axe server you use turned it off";
-
-/// Whether a server that Axe (macOS) knows allows less: `servers.json`, which
-/// the app keeps (`desktop/src/main/telemetry/privacy.ts`). It lists only
-/// servers with a lower maximum, so one that cannot be read counts as one.
-fn server_less(dir: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(dir.join("servers.json")) else {
-        return false;
-    };
-    serde_json::from_str::<serde_json::Map<String, Value>>(&text)
-        .map_or(true, |all| all.values().any(|max| max != "usage"))
-}
 
 /// Takes one of the day's places for an automatic report about this problem.
 /// The empty files that mark them are made in one step, so agents that report
@@ -385,19 +374,37 @@ mod tests {
 
     #[test]
     fn a_server_that_allows_less_is_respected() {
+        use TelemetryLevel::{Basic, Off, Usage};
         let dir = tempfile::tempdir().unwrap();
-        for (text, less) in [
-            ("{}", false),
-            (r#"{"a":"usage"}"#, false),
-            (r#"{"a":"basic"}"#, true),
-            (r#"{"a":"usage","b":"off"}"#, true),
-            ("", true),
+        let mut c = cfg(dir.path());
+        assert_eq!(allowed::most(&c), Usage);
+        let at = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        for (text, most) in [
+            ("{}", Usage),
+            (r#"{"a":"usage"}"#, Usage),
+            (r#"{"a":"usage","b":"basic"}"#, Basic),
+            (r#"{"a":"basic","b":"off"}"#, Off),
+            (r#"{"a":"some"}"#, Off),
+            ("", Off),
         ] {
-            std::fs::write(dir.path().join("servers.json"), text).unwrap();
-            assert_eq!(server_less(dir.path()), less, "{text}");
+            at("servers-axe.json", text);
+            assert_eq!(allowed::most(&c), most, "{text}");
         }
-        std::fs::remove_file(dir.path().join("servers.json")).unwrap();
-        assert!(!server_less(dir.path()));
+        at("servers-axe.json", r#"{"a":"usage"}"#);
+        at("servers-edge.json", r#"{"b":"basic"}"#);
+        let yes = Choices {
+            notice_at: Some(5),
+            usage: Some(true),
+            usage_at: Some(6),
+            ..Choices::default()
+        };
+        let a = allowed::allowed(&c, &yes);
+        assert_eq!((a.basic_since, a.usage_since), (Some(5), None));
+        at("servers-edge.json", r#"{"b":"off"}"#);
+        assert_eq!(allowed::allowed(&c, &yes).basic_since, None);
+        std::fs::remove_file(dir.path().join("servers-edge.json")).unwrap();
+        c.send = Basic;
+        assert_eq!(allowed::most(&c), Basic);
     }
 
     #[test]

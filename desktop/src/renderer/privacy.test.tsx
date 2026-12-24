@@ -134,6 +134,30 @@ describe("the question about Usage", () => {
     expect(dialog()).toBeNull();
   });
 
+  it("never comes while a task runs", async () => {
+    const api = asks();
+    api.runs = [{ id: 7, task_id: 42, live: true, started_at: "2026-12-15T09:00:00Z" } as never];
+    await open(api);
+    await later(20_000);
+    expect(dialog()).toBeNull();
+  });
+
+  it("does not come when someone begins to type while it is looked up", async () => {
+    const api = asks();
+    await open(api);
+    const state = api.privacy.state;
+    let go = () => {};
+    api.privacy.state = async () => (await new Promise<void>((r) => (go = r)), state());
+    await later(12_000);
+    fireEvent.keyDown(document.body, { key: "a" });
+    go();
+    await settle();
+    expect(dialog()).toBeNull();
+    api.privacy.state = state;
+    await later(12_000);
+    expect(dialog()).toBeTruthy();
+  });
+
   it("never comes while an agent drives the window", async () => {
     const api = asks();
     vi.spyOn(api, "getRcDrive").mockResolvedValue({ ...EMPTY_RC_DRIVE, driver: { bot: "cos", state: "driving" } } as never);
@@ -196,12 +220,13 @@ describe("the Privacy page", () => {
   it("changes each switch, and Usage goes with the version check", async () => {
     const api = asks({ usage: true });
     const { user, d } = await page(api);
+    await user.click(await box(d, "Agents can send sanitized reports"));
+    expect(api.privacyState.reports).toBe(true);
     await user.click(await box(d, "Version check and crash reports"));
     expect(api.privacyState).toMatchObject({ basic: false, usage: false });
     const usage = await box(d, "Usage");
     await waitFor(() => expect(usage.disabled).toBe(true));
-    await user.click(await box(d, "Agents can send sanitized reports"));
-    expect(api.privacyState.reports).toBe(true);
+    expect((await box(d, "Agents can send sanitized reports")).disabled).toBe(true);
     expect(d.textContent).toContain("counts active installs");
     expect(d.textContent).not.toMatch(/daily/i);
   });
@@ -346,7 +371,7 @@ describe("a problem report", () => {
 
   it("of an agent waits in the chat for Review, and never opens over someone's writing", async () => {
     const api = asks({ notice: false, question: null });
-    api.reportParts = { ...api.reportParts, text: "The pane hangs", agent: true };
+    api.reportParts = { ...api.reportParts, text: "The pane hangs", agent: true, ticked: ["system", "activity", "errors"] };
     const files = [{ sha256: "b".repeat(64), name: "problem-report.json", mime: DRAFT_TYPE, size: 40 }];
     api.say(1, "bot:cos", "I prepared a problem report about Axe.", { attachments: files });
     api.say(1, "owner", "not a bot", { attachments: [{ ...files[0], sha256: "c".repeat(64) }] });

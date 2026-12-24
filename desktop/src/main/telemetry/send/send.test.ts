@@ -22,7 +22,7 @@ import type { Kind } from "./outbox";
 import { Sender, turnedOff, type Allowed, type SenderDeps } from "./sender";
 
 /** The rest of the app, for the Privacy page: none of it here. */
-const NO_PRIVACY = { server: async () => null, profiles: () => null, names: async () => [], blob: async () => "", screenshot: async () => null, osVersion: () => "26.2" };
+const NO_PRIVACY = { server: async () => null, profiles: () => ({ active: null, all: [] }), names: async () => ({ names: [], all: true }), blob: async () => "", screenshot: async () => null, osVersion: () => "26.2" };
 
 const HOUR = 3600;
 const DAY = 86_400;

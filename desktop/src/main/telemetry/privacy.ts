@@ -9,21 +9,23 @@ import { join } from "node:path";
 import { hide, hiddenText, nameRule } from "../../shared/hide";
 import { readDraft } from "../../shared/privacy";
 import type { Level, PrivacyState, Recorded, ReportDraft, ReportFrom, ReportFull, ReportPart, ReportParts, ReportSend, ReportView, SampleRow, Switch } from "../../shared/privacy";
-import { changeChoices, countQuestion, question, readChoices, withSwitch, wordingOf, writeWhole } from "./choices";
+import { changeChoices, countQuestion, noticed, question, readChoices, withSwitch, wordingOf, writeWhole } from "./choices";
 import { address, destination, type LogPlace } from "./config";
-import { areaOf, check, fullOf, isCode, lastHour, problemOf, Reports, viewOf, type Kept, type Line, type Report, type System } from "./reports";
+import { areaOf, check, fullOf, isCode, lastHour, problemOf, reportLine, Reports, viewOf, type Kept, type Line, type Report, type System } from "./reports";
 import { logLines } from "./store";
 
 const HOUR = 3600;
 /** What one look at the log shows, the newest. */
 const SHOWN = 2000;
-const SERVERS = "servers.json";
+const PARTS: ReportPart[] = ["system", "activity", "errors", "screenshot"];
 const LEVELS: Level[] = ["off", "basic", "usage"];
 
 export type PrivacyDeps = {
   /** `[telemetry]` of this Mac, and whether `DO_NOT_TRACK` is set. Read on every use. */
-  place: () => Promise<LogPlace & { doNotTrack: boolean }>;
+  place: () => Promise<LogPlace & { doNotTrack: boolean | null }>;
   specUrl: string;
+  /** Axe and Axe Edge share the folder, and each has its own profiles. */
+  servers: `servers-${string}.json`;
   system: () => System;
   /** Writes what the recorder still holds. */
   settle: () => Promise<void>;
@@ -32,7 +34,7 @@ export type PrivacyDeps = {
   server: (activity: boolean) => Promise<{ max?: unknown; activity?: unknown } | null>;
   profiles: () => { active: string | null; all: string[] } | null;
   /** The names of the user's bots, chats, nodes and the like, for `hide`. */
-  names: () => Promise<string[]>;
+  names: () => Promise<{ names: string[]; /** Every list could be read. */ all: boolean }>;
   /** What an agent put into a chat. */
   blob: (sha256: string) => Promise<string>;
   /** The window as it is now: a PNG or JPEG. */
@@ -123,54 +125,78 @@ export class Privacy {
     this.errors = new ErrorLog(this.now);
   }
 
-  /** The most any server this app has a profile for allows, as last heard: what is recorded is not kept apart by server. */
-  async serverMax(dir?: string): Promise<Level> {
-    const at = dir ?? (await this.d.place()).dir;
+  private async servers(dir: string): Promise<Record<string, unknown> | null> {
     try {
-      const known = JSON.parse(await readFile(join(at, SERVERS), "utf8")) as Record<string, unknown>;
-      // Before the profiles are read, every server that was ever heard counts.
-      const all = this.d.profiles()?.all ?? Object.keys(known);
-      return LEVELS[Math.min(2, ...all.map((p) => LEVELS.indexOf(known[p] as Level)).filter((n) => n >= 0))];
-    } catch {
-      return "usage";
+      const v: unknown = JSON.parse(await readFile(join(dir, this.d.servers), "utf8"));
+      return v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "ENOENT" ? {} : null;
     }
   }
 
+  /**
+   * The most any server this app has a profile for allows, as last heard: what
+   * is recorded is not kept apart by server. `known` is false while the server
+   * in use never said.
+   */
+  private async heard(dir: string): Promise<{ max: Level; known: boolean }> {
+    const [servers, profiles] = [await this.servers(dir), this.d.profiles()];
+    if (!servers || !profiles) return { max: "usage", known: false };
+    const max = LEVELS[Math.min(2, ...profiles.all.map((p) => LEVELS.indexOf(servers[p] as Level)).filter((n) => n >= 0))];
+    return { max, known: profiles.active === null || LEVELS.includes(servers[profiles.active] as Level) };
+  }
+
+  /** What the servers let this app send; null before the one in use has said. */
+  async serverMax(dir: string): Promise<Level | null> {
+    await this.asking;
+    const { max, known } = await this.heard(dir);
+    return known ? max : null;
+  }
+
+  private asking: Promise<void> = Promise.resolve();
   /** Asks the connected server for its maximum, and remembers it for when it cannot be reached. */
-  async connected() {
+  connected(tries = 0): Promise<void> {
+    this.asking = this.ask().then(
+      (said) => {
+        if (!said && tries < 3) setTimeout(() => void this.connected(tries + 1), 5000 * (tries + 1)).unref();
+      },
+      () => {},
+    );
+    return this.asking;
+  }
+
+  /** Whether it has said, or there is none to ask. */
+  private async ask(): Promise<boolean> {
     const { active, all } = this.d.profiles() ?? { active: null, all: [] };
-    const r = active ? await this.d.server(false).catch(() => undefined) : undefined;
-    if (!active || r === undefined) return;
+    if (!active) return true;
+    const r = await this.d.server(false).catch(() => undefined);
+    if (r === undefined) return false;
     // A server that is too old to say has no maximum.
     const max = r === null ? "usage" : LEVELS.includes(r.max as Level) ? (r.max as Level) : "off";
     const { dir, enabled } = await this.d.place();
-    if (!enabled) return;
-    const before = await readFile(join(dir, SERVERS), "utf8").catch(() => "{}");
-    let known: Record<string, unknown> = {};
-    try {
-      known = JSON.parse(before) as Record<string, unknown>;
-    } catch {
-      // Damaged: from now on what is heard.
-    }
-    const next = JSON.stringify(Object.fromEntries([...Object.entries(known).filter(([p]) => all.includes(p) && p !== active), ...(max === "usage" ? [] : [[active, max]])]));
-    if (next !== before && !(next === "{}" && before === "{}")) await writeWhole(join(dir, SERVERS), next).catch(() => {});
+    if (!enabled) return true;
+    const before = await this.servers(dir);
+    const next = { ...Object.fromEntries(Object.entries(before ?? {}).filter(([p]) => all.includes(p))), [active]: max };
+    if (JSON.stringify(next) !== JSON.stringify(before)) await writeWhole(join(dir, this.d.servers), JSON.stringify(next));
+    return true;
   }
 
   async state(): Promise<PrivacyState> {
+    await this.asking;
     const p = await this.d.place();
-    const [c, serverMax, lastSent] = [await readChoices(p.dir), await this.serverMax(p.dir), await this.lastSent(p.dir)];
+    const [c, { max: serverMax, known }, lastSent] = [await readChoices(p.dir), await this.heard(p.dir), await this.lastSent(p.dir)];
     const blocked = p.doNotTrack ? "do_not_track" : !p.enabled ? "disabled" : p.send === "off" ? "config" : !destination(p) ? "no_address" : null;
-    const asks = blocked === null && serverMax !== "off";
+    const asks = blocked === null && p.doNotTrack === false && known && serverMax !== "off";
     const due = asks && p.send === "usage" && serverMax === "usage" ? question(c, this.now()) : null;
     const basic = c.basic !== false;
     return {
       basic,
       usage: basic && c.usage === true,
-      reports: c.auto_reports === true,
+      reports: basic && c.auto_reports === true,
       serverMax,
       macMax: p.send,
       blocked,
-      notice: asks && basic && typeof c.notice_at !== "number",
+      notice: asks && basic && (typeof c.notice_at !== "number" || c.notice_logged === true),
       question: due && { again: due.again, wording: wordingOf(c) },
       canSend: address(p) !== null,
       crashed: this.d.crashed(),
@@ -195,7 +221,7 @@ export class Privacy {
 
   async set(which: Switch, on: boolean): Promise<PrivacyState> {
     const { dir } = await this.d.place();
-    await changeChoices(dir, (c) => (which === "usage" && on && c.basic === false ? c : withSwitch(c, which, on, this.now())));
+    await changeChoices(dir, (c) => (which !== "basic" && on && c.basic === false ? c : withSwitch(c, which, on, this.now())));
     return this.state();
   }
 
@@ -206,9 +232,9 @@ export class Privacy {
     const now = this.now();
     if (what === "notice") {
       // Without an address it is not true yet: a later version says it.
-      if (state.notice) await changeChoices(dir, (c) => ({ ...c, notice_at: c.notice_at ?? now }));
+      if (state.notice) await changeChoices(dir, (c) => noticed(c, now));
     } else if (q) {
-      if (what === "shown") await changeChoices(dir, (c) => ({ ...c, notice_at: c.notice_at ?? now, wording: q.wording, asked: [...(c.asked ?? []), now] }));
+      if (what === "shown") await changeChoices(dir, (c) => ({ ...noticed(c, now), wording: q.wording, asked: [...(c.asked ?? []), now] }));
       else if (what !== "closed") await changeChoices(dir, (c) => withSwitch(c, "usage", what === "yes", now));
       await countQuestion(dir, what, q.wording, q.again, now);
     }
@@ -255,7 +281,8 @@ export class Privacy {
       if (!draft) throw new Error("this is not a problem report");
       draft.by = from.by;
     }
-    const names = nameRule(await this.d.names().catch(() => []));
+    const { names: list, all: allNames } = await this.d.names().catch(() => ({ names: [], all: false }));
+    const names = nameRule(list);
     const hidden = (t: string) => hiddenText(hide(t, names));
     let kept: Kept;
     if (from && "code" in from) {
@@ -281,7 +308,8 @@ export class Privacy {
     const shot = r.screenshot ? Buffer.from(r.screenshot, "base64") : screenshot;
     return {
       id: r.id, code: r.code, text: r.text ?? "", by: kept.by ?? null, agent: r.sent === "agent", system: r.system ? systemText(r.system) : null,
-      activity: (r.activity ?? []).map(lineText).reverse(), errors: r.errors ?? [], failed: kept.failed ?? null,
+      activity: (r.activity ?? []).map(lineText).reverse(), errors: r.errors ?? [], failed: kept.failed ?? null, namesHidden: allNames,
+      ticked: from && "code" in from ? PARTS.filter((k) => r[k] !== undefined) : draft && allNames ? ["system", "activity", "errors"] : ["system", "activity"],
       screenshot: shot && `data:image/${shot[0] === 0xff ? "jpeg" : "png"};base64,${shot.toString("base64")}`,
     };
   }
@@ -329,6 +357,11 @@ export class Privacy {
     const k = await reports.get(code);
     const to = address(p);
     if (!k || k.sent_at || !to || !k.failed) throw new Error("this report cannot be sent");
+    // The file may have changed since: a report has listed lines only.
+    const activity = k.report.activity?.map(reportLine).filter((l) => l !== null);
+    k.report = { ...k.report, ...(activity && { activity }) };
+    const wrong = check(k.report);
+    if (wrong) throw new Error(wrong);
     return viewOf(await reports.send(k, to, this.now()));
   }
 }

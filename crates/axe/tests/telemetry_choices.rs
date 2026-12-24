@@ -284,12 +284,17 @@ fn the_switches_hold_and_say_what_overrides_them() {
         "{said}"
     );
     let why = m.fails(&["telemetry", "set", "usage", "on"], &[]);
-    assert!(why.contains("Usage needs Basic"), "{why}");
-    m.ok(&["telemetry", "set", "reports", "on"]);
+    assert!(why.contains("needs Basic"), "{why}");
+    let why = m.fails(&["telemetry", "set", "reports", "on"], &[]);
+    assert!(why.contains("needs Basic"), "{why}");
+    // Off takes the others with it, and on brings none back.
+    for args in [["basic", "on"], ["reports", "on"], ["basic", "off"]] {
+        m.ok(&["telemetry", "set", args[0], args[1]]);
+    }
     let v: Value = serde_json::from_str(&m.ok(&["telemetry", "status", "--json"])).unwrap();
     assert_eq!(
         (&v["basic"], &v["usage"], &v["reports"]),
-        (&json!(false), &json!(false), &json!(true))
+        (&json!(false), &json!(false), &json!(false))
     );
     let out = m.run(&["telemetry", "status"], &[("DO_NOT_TRACK", "1")]);
     let said = String::from_utf8(out.stdout).unwrap();
@@ -322,7 +327,9 @@ fn a_server_says_the_most_its_users_may_send() {
             serde_json::from_str(&v).unwrap()
         };
         assert_eq!(get("/api/telemetry"), json!({"max": max}));
-        assert!(get("/api/telemetry?activity=1")["activity"].is_array());
+        // An admin who sends nothing gives nothing away for a report either.
+        let activity = &get("/api/telemetry?activity=1")["activity"];
+        assert_eq!(activity.is_array(), send != "off");
         let open = ureq::get(&format!("{}/api/telemetry", srv.url)).call();
         assert_eq!(open.unwrap_err().into_response().unwrap().status(), 401);
         srv.wait_stop();
@@ -447,11 +454,15 @@ fn an_agent_sends_no_text_and_nothing_the_user_did_not_allow() {
     let (url, got) = far(200);
     let m = Machine::new(&format!("endpoint = \"{url}\""));
     let work = tempfile::tempdir().unwrap();
-    let srv = Server::start(work.path());
+    let on = [("DO_NOT_TRACK", "")];
+    let config = work.path().join("config.toml");
+    std::fs::write(&config, "").unwrap();
+    let srv = Server::start_with(work.path(), &config, Some(TOKEN), &[], &on);
+    let first = srv.url.clone();
     let agent = [
         ("AXE_TASK", "7"),
         ("AXE_ACTOR", "agent"),
-        ("AXE_SERVER", srv.url.as_str()),
+        ("AXE_SERVER", first.as_str()),
         ("AXE_TOKEN", TOKEN),
     ];
     let auto = ["report", "auto", "--problem", "hang", "--area", "tasks"];
@@ -530,12 +541,18 @@ fn an_agent_sends_no_text_and_nothing_the_user_did_not_allow() {
     assert!(m.fails(&hang, &dnt).contains("DO_NOT_TRACK"));
 
     // Nor without the server's word, or when its admin allows less.
-    let gone = [&agent[..2], &[("AXE_SERVER", "http://127.0.0.1:9")]].concat();
+    let gone = [
+        &agent[..2],
+        &[
+            ("AXE_SERVER", "http://127.0.0.1:9"),
+            ("AXE_RETRY_SECS", "0"),
+        ],
+    ]
+    .concat();
     assert!(m.fails(&hang, &gone).contains("did not say"));
-    let config = work.path().join("config.toml");
     srv.wait_stop();
     std::fs::write(&config, "[telemetry]\nsend = \"basic\"\n").unwrap();
-    let srv = Server::start_with(work.path(), &config, Some(TOKEN), &[], &[]);
+    let srv = Server::start_with(work.path(), &config, Some(TOKEN), &[], &on);
     let less = [
         &agent[..2],
         &[("AXE_SERVER", &srv.url), ("AXE_TOKEN", TOKEN)],

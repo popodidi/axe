@@ -11394,7 +11394,7 @@ fn chat_line(c: &Value) -> String {
 /// The `client` `axe chat send` stamps on every message: a shell, which
 /// cannot receive a reply itself. Its `client_version` is this build's
 /// (`axe --version`).
-const HEADLESS_CLI: &str = "headless_cli";
+pub(crate) const HEADLESS_CLI: &str = "headless_cli";
 
 fn chat_message_line(m: &Value) -> String {
     let mut line = format!(

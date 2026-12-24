@@ -4696,8 +4696,14 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         // `?activity=1` this server's last hour for a problem report.
         ("GET", ["api", "telemetry"]) => {
             let cfg = &st.cfg.telemetry;
-            let mut v = json!({ "max": cfg.send });
-            if req.query("activity") == Some("1") {
+            let off = axe_core::telemetry::off_because(cfg).is_some();
+            let max = if off {
+                axe_core::config::TelemetryLevel::Off
+            } else {
+                cfg.send
+            };
+            let mut v = json!({ "max": max });
+            if req.query("activity") == Some("1") && max != axe_core::config::TelemetryLevel::Off {
                 let dir = axe_core::config::expand_tilde(&cfg.dir);
                 v["activity"] = json!(axe_core::telemetry::report::activity(
                     &dir,

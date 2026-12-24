@@ -1334,7 +1334,8 @@ What each entry means and how to turn it off (`[telemetry] enabled = false` in
 
 - **Version check and crash reports** and **Usage**
   ([what they send, and how often](../../../telemetry/README.md)). A server's
-  admin can allow less than you do; the page then says so.
+  admin can allow less than you do; the page then says so. Turning off the
+  first turns off Usage and agents' own reports too.
 - **Last sent**, and **View** for everything recorded on this Mac.
 - **See what is sent** opens the public list on GitHub, at the version you run.
 - **Problem reports**: whether agents may send reports without any text on
@@ -1355,7 +1356,8 @@ Without an address you can keep the report as a draft or copy it. One that could
 not be sent stays a draft, with **Retry**.
 
 An agent's report opens in the same dialog, from the **Review** button in the
-chat.
+chat. Its error messages start ticked, unless Axe could not look up the names to
+hide in them.
 
 ## 7. Uninstall and cleanup
 

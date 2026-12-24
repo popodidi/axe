@@ -573,6 +573,9 @@ enum SourceFile {
   SOURCE_FILE_AXE_CORE_TELEMETRY_SEND_CARRIER_RS = 167 [(name) = "axe-core/telemetry/send/carrier.rs"];
   SOURCE_FILE_AXE_CORE_TELEMETRY_SEND_OUTBOX_RS = 168 [(name) = "axe-core/telemetry/send/outbox.rs"];
   SOURCE_FILE_AXE_CORE_TELEMETRY_SEND_TESTS_RS = 169 [(name) = "axe-core/telemetry/send/tests.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_CHOICES_RS = 170 [(name) = "axe-core/telemetry/choices.rs"];
+  SOURCE_FILE_AXE_CORE_TELEMETRY_REPORT_RS = 171 [(name) = "axe-core/telemetry/report.rs"];
+  SOURCE_FILE_AXE_TELEMETRY_CLI_RS = 172 [(name) = "axe/telemetry_cli.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.
@@ -704,6 +707,19 @@ enum Channel {
   CHANNEL_SET_NOTIFICATION_SINK = 124 [(name) = "set-notification-sink"];
   CHANNEL_OPEN_NOTIFICATION_SETTINGS = 125 [(name) = "open-notification-settings"];
   CHANNEL_TELEMETRY = 126;
+  CHANNEL_PRIVACY_STATE = 127 [(name) = "privacy-state"];
+  CHANNEL_PRIVACY_SET = 128 [(name) = "privacy-set"];
+  CHANNEL_PRIVACY_TOLD = 129 [(name) = "privacy-told"];
+  CHANNEL_PRIVACY_SAMPLE = 130 [(name) = "privacy-sample"];
+  CHANNEL_PRIVACY_RECORDED = 131 [(name) = "privacy-recorded"];
+  CHANNEL_OPEN_REPORT = 132 [(name) = "open-report"];
+  CHANNEL_FINISH_REPORT = 133 [(name) = "finish-report"];
+  CHANNEL_RETRY_REPORT = 134 [(name) = "retry-report"];
+  CHANNEL_LIST_REPORTS = 135 [(name) = "list-reports"];
+  CHANNEL_GET_REPORT = 136 [(name) = "get-report"];
+  CHANNEL_REMOVE_REPORT = 137 [(name) = "remove-report"];
+  CHANNEL_REPORT_ERROR = 138 [(name) = "report-error"];
+  CHANNEL_REPORT = 139;
 }
 
 // What you did to the data the window shows.
@@ -1057,6 +1073,31 @@ enum Control {
   CONTROL_VOICE_STRIP = 316 [(name) = "voice-strip"];
   CONTROL_WAITING_FOR_NODE = 317 [(name) = "waiting-for-node"];
   CONTROL_WORKSPACE = 318;
+  CONTROL_CRASH_DISMISS = 319 [(name) = "crash-dismiss"];
+  CONTROL_CRASH_REPORT = 320 [(name) = "crash-report"];
+  CONTROL_PRIVACY_BLOCKED = 321 [(name) = "privacy-blocked"];
+  CONTROL_PRIVACY_CHANGE = 322 [(name) = "privacy-change"];
+  CONTROL_PRIVACY_LIST = 323 [(name) = "privacy-list"];
+  CONTROL_PRIVACY_NOTICE = 324 [(name) = "privacy-notice"];
+  CONTROL_PRIVACY_OK = 325 [(name) = "privacy-ok"];
+  CONTROL_PRIVACY_RECORDED = 326 [(name) = "privacy-recorded"];
+  CONTROL_REPORT_CANCEL = 327 [(name) = "report-cancel"];
+  CONTROL_REPORT_CARD = 328 [(name) = "report-card"];
+  CONTROL_REPORT_COPY = 329 [(name) = "report-copy"];
+  CONTROL_REPORT_DELETE = 330 [(name) = "report-delete"];
+  CONTROL_REPORT_DIALOG = 331 [(name) = "report-dialog"];
+  CONTROL_REPORT_KEEP = 332 [(name) = "report-keep"];
+  CONTROL_REPORT_PROBLEM = 333 [(name) = "report-problem"];
+  CONTROL_REPORT_RETRY = 334 [(name) = "report-retry"];
+  CONTROL_REPORT_REVIEW = 335 [(name) = "report-review"];
+  CONTROL_REPORT_SEND = 336 [(name) = "report-send"];
+  CONTROL_REPORT_VIEW = 337 [(name) = "report-view"];
+  CONTROL_REPORT_VIEW_PART = 338 [(name) = "report-view-part"];
+  CONTROL_SETUP_NOTICE = 339 [(name) = "setup-notice"];
+  CONTROL_USAGE_LIST = 340 [(name) = "usage-list"];
+  CONTROL_USAGE_NO = 341 [(name) = "usage-no"];
+  CONTROL_USAGE_QUESTION = 342 [(name) = "usage-question"];
+  CONTROL_USAGE_YES = 343 [(name) = "usage-yes"];
 }
 
 // A key chord the app acts on. No other key is looked at.

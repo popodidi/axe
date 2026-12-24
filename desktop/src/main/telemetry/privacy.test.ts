@@ -1,5 +1,5 @@
 /** What the user is told and asked about telemetry, the switches, and problem reports: the rules, on real files. */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,7 +16,7 @@ const NOW = 1_766_800_000;
 const DAY = 86_400;
 const SYSTEM = { app: "desktop", version: [0, 18, 0] as [number, number, number], release: "release", os: "macos", os_version: "26.2", arch: "arm64" };
 
-type Over = Partial<PrivacyDeps> & { config?: string; doNotTrack?: boolean };
+type Over = Partial<PrivacyDeps> & { config?: string; doNotTrack?: boolean | null; heard?: boolean };
 /** A Mac whose build has an address, unless `config` says otherwise. */
 function rig(over: Over = {}) {
   const home = mkdtempSync(join(tmpdir(), "axe-privacy-"));
@@ -27,20 +27,23 @@ function rig(over: Over = {}) {
   const config = (more: string) => writeFileSync(env.AXE_CONFIG, `[telemetry]\ndir = "${dir}"\n${more}\n`);
   config(over.config ?? 'endpoint = "http://127.0.0.1:9"');
   const deps: PrivacyDeps = {
-    place: async () => ({ ...(await logPlace(env, home)), doNotTrack: over.doNotTrack ?? false }),
+    place: async () => ({ ...(await logPlace(env, home)), doNotTrack: over.doNotTrack === undefined ? false : over.doNotTrack }),
     specUrl: "https://github.com/popodidi/axe/tree/v0.18.0/telemetry",
     system: () => SYSTEM,
     settle: async () => {},
     crashed: () => false,
     server: async () => ({ max: "usage" }),
     profiles: () => ({ active: "a", all: ["a", "b"] }),
-    names: async () => ["zeus-planner"],
+    servers: "servers-axe.json",
+    names: async () => ({ names: ["zeus-planner"], all: true }),
     blob: async () => "",
     screenshot: async () => Buffer.from([0xff, 0xd8, 0xff, 1]),
     now: () => clock.now,
     ...over,
   };
   const p = new Privacy(deps);
+  // Heard before, as on most starts.
+  if (over.heard !== false) writeFileSync(join(dir, "servers-axe.json"), JSON.stringify({ a: "usage" }));
   const read = (f: string) => JSON.parse(readFileSync(join(dir, f), "utf8")) as Record<string, unknown>;
   const counted = () => (existsSync(join(dir, "questions.jsonl")) ? readFileSync(join(dir, "questions.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>) : []);
   return { p, dir, clock, config, choices: () => read("choices.json"), counted, again: () => new Privacy(deps) };
@@ -117,6 +120,7 @@ describe("the notice and the question", () => {
 
   it.each([
     ["DO_NOT_TRACK=1", { doNotTrack: true }, "do_not_track"],
+    ["a shell that does not say", { doNotTrack: null }, null],
     ["enabled = false", { config: "enabled = false" }, "disabled"],
     ['send = "off"', { config: 'send = "off"\nendpoint = "http://127.0.0.1:9"' }, "config"],
     ["no address", { config: "" }, "no_address"],
@@ -126,6 +130,14 @@ describe("the notice and the question", () => {
     // The notice would not be true: it is not said, so not kept as said.
     await p.told("notice", null);
     expect(existsSync(join(dir, "choices.json")) && choices()).toBe(false);
+  });
+
+  it("shows the notice that only went to a service's log", async () => {
+    const { p, dir, choices } = rig();
+    writeFileSync(join(dir, "choices.json"), JSON.stringify({ notice_at: 5, notice_logged: true }));
+    expect(await p.state()).toMatchObject({ notice: true });
+    expect(await p.told("notice", null)).toMatchObject({ notice: false });
+    expect(choices()).toEqual({ notice_at: 5 });
   });
 
   it("only the notice where Usage cannot be turned on", async () => {
@@ -138,7 +150,7 @@ describe("the admin's maximum", () => {
   it("holds for every server of a profile, also when it cannot be reached", async () => {
     let answer: { max?: unknown } | null | Error = { max: "basic" };
     let active = "a";
-    const { p } = rig({
+    const { p, dir } = rig({
       profiles: () => ({ active, all: active === "gone" ? ["b"] : ["a", "b"] }),
       server: async () => {
         if (answer instanceof Error) throw answer;
@@ -149,7 +161,7 @@ describe("the admin's maximum", () => {
     expect(await p.state()).toMatchObject({ serverMax: "basic", question: null, notice: true });
     answer = new Error("unreachable");
     await p.connected();
-    expect(await p.serverMax()).toBe("basic");
+    expect(await p.serverMax(dir)).toBe("basic");
     active = "b";
     answer = { max: "off" };
     await p.connected();
@@ -157,16 +169,38 @@ describe("the admin's maximum", () => {
     // Too old to have one.
     answer = null;
     await p.connected();
-    expect(await p.serverMax()).toBe("basic");
+    expect(await p.serverMax(dir)).toBe("basic");
     // A profile that was deleted has no say.
     active = "gone";
-    expect(await p.serverMax()).toBe("usage");
+    expect(await p.serverMax(dir)).toBeNull();
+    expect(await p.state()).toMatchObject({ serverMax: "usage", question: null });
+  });
+
+  it("is not known before the server has said it: nothing is asked or sent, and what Axe Edge heard stays", async () => {
+    let up = false;
+    const { p, dir } = rig({
+      heard: false,
+      server: async () => {
+        if (!up) throw new Error("no answer in time");
+        return { max: "usage" };
+      },
+    });
+    writeFileSync(join(dir, "servers-edge.json"), '{"x":"basic"}');
+    await p.connected();
+    expect(await p.state()).toMatchObject({ notice: false, question: null });
+    expect(await p.serverMax(dir)).toBeNull();
+    up = true;
+    await p.connected();
+    expect(await p.state()).toMatchObject({ notice: true, question: { again: false } });
+    expect(readFileSync(join(dir, "servers-edge.json"), "utf8")).toBe('{"x":"basic"}');
+    writeFileSync(join(dir, "servers-axe.json"), "{");
+    expect(await p.serverMax(dir)).toBeNull();
   });
 
   it("takes an answer it does not know as off", async () => {
-    const { p } = rig({ server: async () => ({ max: "some" }) });
+    const { p, dir } = rig({ server: async () => ({ max: "some" }) });
     await p.connected();
-    expect(await p.serverMax()).toBe("off");
+    expect(await p.serverMax(dir)).toBe("off");
   });
 });
 
@@ -177,9 +211,43 @@ describe("the switches", () => {
     expect(await p.set("usage", true)).toMatchObject({ usage: true, notice: false, question: null });
     expect(await p.set("basic", false)).toMatchObject({ basic: false, usage: false });
     expect(await p.set("usage", true)).toMatchObject({ basic: false, usage: false });
-    expect(await p.set("reports", true)).toMatchObject({ reports: true });
-    expect(choices()).toMatchObject({ later: "kept", auto_reports: true });
+    expect(choices()).toMatchObject({ later: "kept", auto_reports: false });
     expect(readdirSync(dir).filter((f) => f.endsWith(".new"))).toEqual([]);
+  });
+
+  it("take agents' reports with the version check, and bring none back with it", async () => {
+    const { p } = rig();
+    await p.set("reports", true);
+    expect(await p.set("basic", false)).toMatchObject({ reports: false });
+    expect(await p.set("reports", true)).toMatchObject({ reports: false });
+    expect(await p.set("basic", true)).toMatchObject({ basic: true, reports: false, usage: false });
+  });
+
+  it("in a file that cannot be read count as a no, and are not written over", async () => {
+    const { p, dir } = rig();
+    writeFileSync(join(dir, "choices.json"), '{"basic": false,}');
+    expect(await p.state()).toMatchObject({ basic: false, notice: false, question: null });
+    await expect(p.set("usage", true)).rejects.toThrow("cannot be read");
+    expect(readFileSync(join(dir, "choices.json"), "utf8")).toBe('{"basic": false,}');
+  });
+
+  it("wait for another process that changes them, and not for one that is gone", async () => {
+    const { p, dir, choices } = rig();
+    const lock = join(dir, "choices.lock");
+    writeFileSync(lock, "");
+    const set = p.set("reports", true);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(existsSync(join(dir, "choices.json"))).toBe(false);
+    writeFileSync(join(dir, "choices.json"), '{"basic": true, "usage": false}');
+    rmSync(lock);
+    await set;
+    expect(choices()).toMatchObject({ usage: false, auto_reports: true });
+    writeFileSync(lock, "");
+    const old = Date.now() / 1000 - 60;
+    utimesSync(lock, old, old);
+    await p.set("reports", false);
+    expect(choices()).toMatchObject({ auto_reports: false });
+    expect(existsSync(lock)).toBe(false);
   });
 
   it("are not lost when two change at once", async () => {
@@ -282,6 +350,33 @@ describe("problem reports", () => {
     expect(kept.by).toBe("cos");
     // Who prepared it is for the user only.
     expect(JSON.stringify((await p.report(kept.code))!.report)).not.toContain("cos");
+  });
+
+  it("says when names could not be looked up, and then leaves the errors out at first", async () => {
+    const looked = async (all: boolean) => {
+      const { p } = rig({ blob: async () => draft("It hangs"), names: async () => ({ names: [], all }) });
+      return p.openReport({ blob: "a".repeat(64), by: "cos" });
+    };
+    expect(await looked(true)).toMatchObject({ namesHidden: true, ticked: ["system", "activity", "errors"] });
+    expect(await looked(false)).toMatchObject({ namesHidden: false, ticked: ["system", "activity"] });
+  });
+
+  it("opens a draft with the parts it had", async () => {
+    const { p } = rig();
+    p.errors.add("it broke");
+    const { id, code } = await p.openReport(null);
+    await p.finishReport({ id, text: "It hangs", parts: ["errors", "screenshot"] }, false);
+    expect((await p.openReport({ code })).ticked).toEqual(["errors", "screenshot"]);
+  });
+
+  it("does not try again to send what someone put into its file", async () => {
+    const to = await far();
+    const { p, dir } = rig({ config: to.config });
+    mkdirSync(join(dir, "reports"));
+    const report = { id: "00".repeat(16), code: "AX-2222", at: NOW, sent: "automatic", problem: "slow", area: "chat", text: MARK };
+    writeFileSync(join(dir, "reports", "AX-2222.json"), JSON.stringify({ report, failed: "x" }));
+    await expect(p.retryReport("AX-2222")).rejects.toThrow("no text");
+    expect(to.got).toEqual([]);
   });
 
   it("takes no other thing for an agent's draft", async () => {

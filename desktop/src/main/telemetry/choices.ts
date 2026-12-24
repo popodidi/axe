@@ -4,7 +4,7 @@
  * the same rules.
  */
 import { randomInt } from "node:crypto";
-import { appendFile, mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Switch } from "../../shared/privacy";
 
@@ -15,6 +15,8 @@ export const QUESTIONS = "questions.jsonl";
 export type Choices = {
   /** When the notice was shown (Unix seconds). Nothing is sent before it. */
   notice_at?: number | null;
+  /** The notice only went to the log of a service: it is still to be shown. */
+  notice_logged?: boolean;
   basic?: boolean | null;
   basic_at?: number | null;
   usage?: boolean | null;
@@ -25,12 +27,39 @@ export type Choices = {
   asked?: number[];
 };
 
-export async function readChoices(dir: string): Promise<Choices> {
+/** The file; null: it is there and cannot be read. */
+async function load(dir: string): Promise<Choices | null> {
   try {
     const v: unknown = JSON.parse(await readFile(join(dir, "choices.json"), "utf8"));
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Choices) : {};
-  } catch {
-    return {};
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Choices) : null;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? {} : null;
+  }
+}
+
+/** What cannot be read may have been a no: then nothing is sent, said or asked. */
+export const readChoices = async (dir: string): Promise<Choices> => (await load(dir)) ?? { basic: false };
+
+/** Runs `change` while no other axe process changes the file (`Choices::change` takes the same lock). */
+async function locked<T>(dir: string, change: () => Promise<T>): Promise<T> {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const lock = join(dir, "choices.lock");
+  for (let tries = 0; ; tries++) {
+    try {
+      await (await open(lock, "wx", 0o600)).close();
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || tries > 150) throw e;
+      // Whoever made it is gone.
+      const made = await stat(lock).catch(() => null);
+      if (made && Date.now() - made.mtimeMs > 10_000) await rm(lock, { force: true });
+      else await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+  try {
+    return await change();
+  } finally {
+    await rm(lock, { force: true });
   }
 }
 
@@ -55,27 +84,31 @@ export async function writeWhole(path: string, text: string) {
 let last: Promise<unknown> = Promise.resolve();
 /** Reads, changes and replaces the file, one change at a time. What a newer axe wrote stays. */
 export function changeChoices(dir: string, change: (c: Choices) => Choices): Promise<Choices> {
-  const next = last.then(async () => {
-    const before = await readChoices(dir);
-    const after = change(before);
-    if (JSON.stringify(after) !== JSON.stringify(before)) {
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      await writeWhole(join(dir, "choices.json"), JSON.stringify(after));
-    }
-    return after;
-  });
+  const next = last.then(() =>
+    locked(dir, async () => {
+      const before = await load(dir);
+      if (!before) throw new Error(`${join(dir, "choices.json")} cannot be read. Delete it to choose again`);
+      const after = change(before);
+      if (JSON.stringify(after) !== JSON.stringify(before)) await writeWhole(join(dir, "choices.json"), JSON.stringify(after));
+      return after;
+    }),
+  );
   last = next.catch(() => {});
   return next;
 }
 
+/** The user has seen the notice. */
+export const noticed = ({ notice_logged: _logged, ...c }: Choices, now: number): Choices => ({ ...c, notice_at: c.notice_at ?? now });
+
 /** Who changes a switch has seen what it is about, so that counts as the notice. */
 export function withSwitch(before: Choices, which: Switch, on: boolean, now: number): Choices {
-  const c = { ...before, notice_at: before.notice_at ?? now };
+  const c = noticed(before, now);
   if (which === "reports") return { ...c, auto_reports: on };
   if (which === "usage") return c.usage === on ? c : { ...c, usage: on, usage_at: now };
   const basic = (c.basic ?? true) === on ? c : { ...c, basic: on, basic_at: now };
+  if (on) return basic;
   // Turning Basic off is a no to everything Axe sends by itself.
-  return !on && basic.usage === true ? { ...basic, usage: false, usage_at: now } : basic;
+  return { ...basic, auto_reports: false, ...(basic.usage === true && { usage: false, usage_at: now }) };
 }
 
 /** Whether to ask about Usage now, and if so whether for the second time. Never after a yes or a no, and not a third time. */

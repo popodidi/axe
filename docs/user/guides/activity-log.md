@@ -130,7 +130,8 @@ axe telemetry inspect --outgoing   # the uploads that wait, as they will be sent
 Where a version has a destination, `axe init`, `axe setup`, `axe server`, `axe
 node` and `axe mono` say so once. On a terminal they also ask about Usage; an
 empty answer is no answer, and axe asks once more after 7 days. A service or a
-script is not asked, and Usage stays off. Axe (macOS) says and asks this in its
+script is not asked, and Usage stays off; what a service wrote to its own log
+is shown again by your next command or by Axe (macOS). Axe (macOS) says and asks this in its
 own window ([Privacy](desktop.md#6c-privacy-and-problem-reports)), and only the
 user can turn these on: `axe telemetry set` and `ask` refuse a task or bot run.
 

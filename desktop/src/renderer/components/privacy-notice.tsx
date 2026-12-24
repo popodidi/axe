@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { NOTICE, WORDINGS, type PrivacyState, type SampleRow } from "../../shared/privacy";
 import { useAxe } from "../api";
 import { useDraftStore } from "../draft-store";
-import { useHubChats, useHubMessages } from "../hub-client";
+import { useHubChats, useHubMessages, useHubView } from "../hub-client";
 import { useHud } from "../hud-store";
 import { usePrivacy, usePrivacyActions } from "../privacy";
 import { useConnection } from "../use-connection";
@@ -42,8 +42,10 @@ export function SetupNotice() {
 const QUIET_MS = 10_000;
 const LOOK_MS = 1000;
 
-/** Calls `then` once at the first quiet moment: a bot has answered in the chat on display, no bot works, nothing is typed or open. */
-function useQuiet(wanted: boolean, driven: boolean, then: () => void) {
+const LIVE = { kind: "runs.list", live: true, limit: 1 } as const;
+
+/** At the first quiet moment calls `ready`, and `then` if it is still quiet after it: a bot has answered in the chat on display, nothing runs, nothing is typed or open. */
+function useQuiet(wanted: boolean, driven: boolean, ready: () => Promise<PrivacyState["question"]>, then: () => void) {
   const conn = useConnection();
   const drafts = useDraftStore();
   const chatId = useHud((s) => s.threadId ?? s.chatId);
@@ -52,11 +54,13 @@ function useQuiet(wanted: boolean, driven: boolean, then: () => void) {
   const messages = useHubMessages(wanted ? chatId : null);
   const last = messages.data?.at(-1);
   const answered = !!last && last.sender.startsWith("bot:") && !!last.text;
+  const runs = useHubView(wanted ? LIVE : null);
+  const running = !runs || (runs.status !== "error" && (runs.status !== "ready" || runs.runs.length > 0));
   const working = (chats.data ?? []).some((c) => ["working", "waiting"].includes(botState(c.status)));
-  const calm = wanted && !driven && !busy && answered && !working && conn.status === "connected";
-  const run = useRef(then);
+  const calm = wanted && !driven && !busy && answered && !working && !running && conn.status === "connected";
+  const run = useRef({ ready, then });
   useEffect(() => {
-    run.current = then;
+    run.current = { ready, then };
   });
   const input = useRef({ key: 0, press: 0 });
   useEffect(() => {
@@ -73,15 +77,32 @@ function useQuiet(wanted: boolean, driven: boolean, then: () => void) {
   }, [wanted]);
   useEffect(() => {
     if (!calm) return;
-    const t = setInterval(() => {
+    let live = true;
+    let looking = false;
+    const quiet = () => {
       const now = Date.now();
       const { activeProfileId, entries } = drafts.getState();
       const written = Object.entries(entries).some(([k, e]) => k.startsWith(`${activeProfileId}\u0000`) && (e.textWire !== "" || e.files.length > 0 || e.sending));
-      if (now - input.current.key < QUIET_MS || now - input.current.press < QUIET_MS / 3 || written || layerOpen() || !document.hasFocus()) return;
-      clearInterval(t);
-      run.current();
+      return live && now - input.current.key >= QUIET_MS && now - input.current.press >= QUIET_MS / 3 && !written && !layerOpen() && document.hasFocus();
+    };
+    const t = setInterval(() => {
+      if (looking || !quiet()) return;
+      looking = true;
+      // Main takes a moment, and someone may have begun to type meanwhile.
+      void run.current.ready().then(
+        (due) => {
+          looking = false;
+          if (!due || !quiet()) return;
+          clearInterval(t);
+          run.current.then();
+        },
+        () => (looking = false),
+      );
     }, LOOK_MS);
-    return () => clearInterval(t);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
   }, [calm, drafts]);
 }
 
@@ -174,23 +195,34 @@ export function PrivacyNotice({ driven }: { driven: boolean }) {
   return on && state ? <Due state={state} reload={reload} driven={driven} /> : null;
 }
 
+/** The last crash was offered for a report, in any profile. */
+let crashSeen = false;
+
 function Due({ state, reload, driven }: { state: PrivacyState; reload: (s?: PrivacyState) => void; driven: boolean }) {
   const api = useAxe();
   // Without a chat the setup is on the screen, and has the notice itself.
   const setup = !useHubChats().data?.length;
   const [asking, setAsking] = useState<PrivacyState | null>(null);
   const [seen, setSeen] = useState(false);
+  const [crash, setCrash] = useState(!crashSeen);
+  const closeCrash = () => {
+    crashSeen = true;
+    setCrash(false);
+  };
   const { settings, report } = usePrivacyActions();
   // Once told it is not due any more, but stays until the user has seen it.
   const [card, setCard] = useState(false);
   const only = state.notice && !state.question && !setup;
-  useQuiet(!!state.question && !asking && !setup, driven, () => {
-    // Another app or the command line may have asked meanwhile.
-    void api.privacy.state().then((now) => {
-      if (!now?.question || layerOpen()) return reload(now);
-      setAsking(now);
-      void api.privacy.told("shown", now.question);
-    });
+  // Another app or the command line may have asked meanwhile.
+  const fresh = useRef(state);
+  const ready = async () => {
+    fresh.current = await api.privacy.state();
+    if (!fresh.current.question) reload(fresh.current);
+    return fresh.current.question;
+  };
+  useQuiet(!!state.question && !asking && !setup, driven, ready, () => {
+    setAsking(fresh.current);
+    void api.privacy.told("shown", fresh.current.question);
   });
   useEffect(() => {
     if (only) void api.privacy.told("notice");
@@ -217,10 +249,10 @@ function Due({ state, reload, driven }: { state: PrivacyState; reload: (s?: Priv
         </button>
       </Card>
     );
-  if (state.crashed && state.canSend && !seen)
+  if (state.crashed && state.canSend && crash)
     return (
       <Card testId="crash-report" title="Axe closed unexpectedly" text="A report helps us find out why. You see all of it before it is sent.">
-        <button data-control="crash-dismiss" type="button" className={banners.action} onClick={() => setSeen(true)}>
+        <button data-control="crash-dismiss" type="button" className={banners.action} onClick={closeCrash}>
           Not now
         </button>
         <button
@@ -228,7 +260,7 @@ function Due({ state, reload, driven }: { state: PrivacyState; reload: (s?: Priv
           type="button"
           className={banners.primary}
           onClick={() => {
-            setSeen(true);
+            closeCrash();
             report(null);
           }}
         >

@@ -39,7 +39,7 @@ import { setLocalNetworkApp } from "./local-network";
 import { declineImport, edgeHasRun, importDetail, importPlan, runImport } from "./edge-import";
 import { AppMenu, updateDialogSpec } from "./app-menu";
 import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
-import { CliInstaller, loginShellPath, loginShellVar, osascriptAdmin } from "./cli/cli-installer";
+import { CliInstaller, loginShellPath, loginShellAnswer, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
 import { bridgeTransport } from "./hub/bridge-transport";
 import { HubIpcBridge } from "./hub/hub-ipc-bridge";
@@ -119,7 +119,7 @@ const telemetry = new Telemetry({
   info: { version: app.getVersion(), commit: build.commit, edge: id.kind === "edge", released: app.isPackaged && id.kind !== "edge" },
   env: process.env,
   home: homedir(),
-  shellDoNotTrack: () => loginShellVar("DO_NOT_TRACK"),
+  shellDoNotTrack: () => loginShellAnswer("DO_NOT_TRACK"),
   relay: (batch) => bridge.relayTelemetry(batch),
   privacy: {
     server: async (activity) => {
@@ -148,7 +148,7 @@ const telemetry = new Telemetry({
 /** The profiles, once they are read. */
 let profilesNow: () => { active: string | null; all: string[]; names: string[] } | null = () => null;
 /** What a problem report hides: the names of the user, this Mac, the servers, bots, chats, nodes and repositories. */
-async function namesToHide(): Promise<string[]> {
+async function namesToHide(): Promise<{ names: string[]; all: boolean }> {
   const { host } = bridge.state;
   const here = [userInfo().username, hostname(), hostname().split(".")[0], host ?? "", (host ?? "").split(":")[0], ...(profilesNow()?.names ?? [])];
   const signal = AbortSignal.timeout(2500);
@@ -157,7 +157,10 @@ async function namesToHide(): Promise<string[]> {
     const all = Array.isArray(v) ? v : ((v as { repos?: unknown } | null)?.repos ?? []);
     return (Array.isArray(all) ? all : []).flatMap((x: { name?: unknown; title?: unknown }) => [x?.name, x?.title].filter((n): n is string => typeof n === "string"));
   };
-  return [...here, ...[bots, chats, nodes, repos].flatMap((r) => (r.ok ? named(r.value) : []))].flatMap((n) => [n, n.replace(/^node:/, "")]);
+  const lists = [bots, chats, nodes, repos];
+  // An older server has no list of repositories.
+  const all = lists.every((r) => r.ok || r.status === 404);
+  return { all, names: [...here, ...lists.flatMap((r) => (r.ok ? named(r.value) : []))].flatMap((n) => [n, n.replace(/^node:/, "")]) };
 }
 telemetry.watchApp(
   app,

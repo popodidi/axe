@@ -867,8 +867,10 @@ unauthenticated credential exchanges (`POST /api/tokens/pairing/redeem`,
 node/dispatcher protocol (`/api/dispatcher*`, and `POST /api/telemetry`, where
 a node or Axe (macOS) hands over [telemetry](../../../telemetry/README.md) to
 pass on). `GET /api/telemetry` answers `{"max": "off"|"basic"|"usage"}`, the
-server's `[telemetry] send`, and with `?activity=1` also `activity`: the last
-hour of its activity log, for a problem report.
+server's `[telemetry] send` (`off` too when its log is off), and with
+`?activity=1` also `activity`: the last hour of its activity log, for a problem
+report; absent when the log is off. A key that only makes login links or reads
+stats cannot call it.
 
 ## Remote control
 

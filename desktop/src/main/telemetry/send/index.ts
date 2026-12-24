@@ -29,7 +29,7 @@ export async function allowed(place: SendPlace, serverMax: Level = "usage"): Pro
   return { basicSince, usageSince: usage ? c.usage_at! : null, autoReports: c.auto_reports === true };
 }
 
-export function start(o: { place: SendPlace; destination: string; store: TelemetryStore; from: From; settle: () => Promise<void>; relay?: Relay; serverMax?: () => Promise<Level> }) {
+export function start(o: { place: SendPlace; destination: string; store: TelemetryStore; from: From; settle: () => Promise<void>; relay?: Relay; serverMax?: () => Promise<Level | null> }) {
   const relay = async (batch: Uint8Array): Promise<Answer> => {
     try {
       const r = await o.relay?.(batch);
@@ -53,7 +53,9 @@ export function start(o: { place: SendPlace; destination: string; store: Telemet
   const look = async () => {
     let wait = 60;
     try {
-      wait = await sender.step(seconds(), await allowed(o.place, await o.serverMax?.()));
+      const max = o.serverMax ? await o.serverMax() : "usage";
+      // Not known yet is no "no": what waits stays, and nothing goes out.
+      wait = max === null ? 10 : await sender.step(seconds(), await allowed(o.place, max));
     } catch {
       // Whatever it was, the app does not see it.
     }

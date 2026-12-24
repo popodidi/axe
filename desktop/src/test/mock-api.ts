@@ -165,7 +165,7 @@ export class MockApi implements AxeApi {
   /** What the report dialog gets, whoever prepared it. */
   reportParts: ReportParts = {
     id: "00", code: "AX-7K2M", text: "", by: null, agent: false, system: "Axe 0.18.0 · macOS 26.2 · Apple silicon",
-    activity: ["2026-12-15 09:00:00 desktop pane pane=chat change=opened"], errors: ["ENOENT: open '[path hidden]'"], screenshot: null, failed: null,
+    activity: ["2026-12-15 09:00:00 desktop pane pane=chat change=opened"], errors: ["ENOENT: open '[path hidden]'"], screenshot: null, failed: null, ticked: ["system", "activity"], namesHidden: true,
   };
   /** The reports of this Mac. */
   keptReports: ReportFull[] = [];

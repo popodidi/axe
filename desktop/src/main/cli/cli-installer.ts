@@ -346,13 +346,16 @@ export function loginShellPath(env: NodeJS.ProcessEnv = process.env, timeoutMs =
 }
 
 /** What the login shell sets `name` to on macOS (undefined elsewhere, when it is unset and when the shell does not answer). */
-export function loginShellVar(name: "PATH" | "DO_NOT_TRACK", env: NodeJS.ProcessEnv = process.env, timeoutMs = 4000): Promise<string | undefined> {
-  if (process.platform !== "darwin" || env.AXE_DESKTOP_SHELL_PATH === "0") return Promise.resolve(undefined);
+export const loginShellVar = async (name: "PATH" | "DO_NOT_TRACK", env?: NodeJS.ProcessEnv, timeoutMs?: number): Promise<string | undefined> => (await loginShellAnswer(name, env, timeoutMs)) || undefined;
+
+/** The same, with "" for a variable that is not set and null when the shell did not say. */
+export function loginShellAnswer(name: "PATH" | "DO_NOT_TRACK", env: NodeJS.ProcessEnv = process.env, timeoutMs = 4000): Promise<string | null> {
+  if (process.platform !== "darwin" || env.AXE_DESKTOP_SHELL_PATH === "0") return Promise.resolve("");
   const shell = env.SHELL && env.SHELL.startsWith("/") ? env.SHELL : "/bin/zsh";
   return new Promise((res) => {
     execFile(shell, ["-ilc", `printf '\\n${MARK}%s${MARK}\\n' "$${name}"`], { timeout: timeoutMs, env: { ...env, HOME: env.HOME ?? homedir() } }, (err, out) => {
       const m = new RegExp(`${MARK}(.*)${MARK}`).exec(String(out ?? ""));
-      res((!err && m?.[1]) || undefined);
+      res(err || !m ? null : m[1]);
     });
   });
 }

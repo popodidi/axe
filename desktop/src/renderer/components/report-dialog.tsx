@@ -70,8 +70,7 @@ function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => voi
   const toast = useToast();
   const [privacy, setPrivacy] = usePrivacy();
   const [text, setText] = useState(parts.agent || parts.text ? parts.text : unsent);
-  // A person starts with the safe parts only; what an agent prepared had its private parts hidden.
-  const [on, setOn] = useState<Record<ReportPart, boolean>>({ system: true, activity: true, errors: parts.agent, screenshot: false });
+  const [on, setOn] = useState(() => Object.fromEntries((["system", "activity", "errors", "screenshot"] as const).map((p) => [p, parts.ticked.includes(p)])) as Record<ReportPart, boolean>);
   const [failed, setFailed] = useState(parts.failed);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -180,6 +179,9 @@ function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => voi
       <div className={styles.stack} data-testid="report-dialog">
         {failed && <Alert>{`The report was not sent: ${failed}. It is kept as the draft ${parts.code}, so you can try again now or later.`}</Alert>}
         {problem && <Alert>{problem}</Alert>}
+        {!parts.namesHidden && (parts.agent || parts.errors.length > 0) && (
+          <p className={styles.note}>The names of your bots, chats and repositories could not all be looked up. Check that none is in the text or in the error messages.</p>
+        )}
         <label className={styles.field}>
           What happened?
           <textarea ref={area} className={styles.text} maxLength={9000} placeholder="What did you do, and what went wrong?" value={text} onChange={(e) => write(e.target.value)} />
@@ -212,7 +214,7 @@ function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => voi
             )}
           </div>
         )}
-        {privacy && (
+        {privacy?.basic && privacy.serverMax === "usage" && privacy.macMax === "usage" && (
           <label className={styles.auto}>
             <input
               type="checkbox"
