@@ -97,11 +97,10 @@ test("the page reloads when the server comes back on another commit", async ({ p
     // A new build reloads it, on the same URL.
     version = { version: "0.5.4 (0123456789ab)", commit: "0123456789ab".padEnd(40, "0") };
     for (const s of streams) s.destroy();
-    await expect
-      .poll(() => page.evaluate(() => (window as { stale?: boolean }).stale ?? false), {
-        timeout: 10_000,
-      })
-      .toBe(false);
+    // Waits across the reload; an evaluate that meets it would throw.
+    await page.waitForFunction(() => !(window as { stale?: boolean }).stale, null, {
+      timeout: 10_000,
+    });
     await expect(page).toHaveURL(/\/tasks\?server=/);
     await expect(page.getByTestId("server-version")).toHaveText("Axe Core 0.5.4 (0123456789ab)");
   } finally {
