@@ -125,6 +125,22 @@
         "to_value": null
       }
     ],
+    "GET /api/tasks/states": {
+      "missing": [
+        2
+      ],
+      "tasks": [
+        {
+          "done_at": null,
+          "id": 1,
+          "last_run_at": "2026-12-24T12:57:39.545857525Z",
+          "run_live": false,
+          "state": "escalated",
+          "status": "escalated",
+          "updated_at": "2026-12-24T12:57:39.547302439Z"
+        }
+      ]
+    },
     "GET /api/version": {
       "commit": "bc8196407180858612173aac7e13cd10d49ffd95",
       "version": "0.9.0 (bc8196407180)"

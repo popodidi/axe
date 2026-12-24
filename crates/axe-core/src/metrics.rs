@@ -290,6 +290,7 @@ pub fn route(path: &[String]) -> &'static str {
         ["form", ..] => "/form",
         ["api", "telemetry"] => "/api/telemetry",
         ["api", "tasks"] => "/api/tasks",
+        ["api", "tasks", "states"] => "/api/tasks/states",
         ["api", "tasks", _] => "/api/tasks/:id",
         ["api", "tasks", _, "events" | "notes" | "artifacts" | "deps" | "approve" | "abort" | "protect" | "routine"
         | "classify" | "done" | "escalate" | "wait"] => "/api/tasks/:id/action",

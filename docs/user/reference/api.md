@@ -573,6 +573,7 @@ CLI and the registry against each other.
 | `stt.rm` | Destructive | `DELETE /api/nodes/{node}/stt/{model}` | | `axe stt rm` | `node.manage` | Security |
 | `task.list` | Read | `GET /api/tasks` | | `axe task list` | `task.rw` | |
 | `task.show` | Read | `GET /api/tasks/{id}` | | `axe task show` | `task.rw` | |
+| `task.states` | Read | `GET /api/tasks/states` | | | `task.rw` | |
 | `task.log` | Read | `GET /api/tasks/{id}/events` | | `axe task log` | `task.rw` | |
 | `task.routine` | Read | `GET /api/tasks/{id}/routine` | | | `task.rw` | |
 | `task.add` | Write | `POST /api/tasks` | | `axe task add` | `task.rw` | Work |

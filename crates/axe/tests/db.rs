@@ -1319,3 +1319,94 @@ fn migrates_v61_to_v62_service_node_not_null() {
     let c = db::open(&path).unwrap();
     assert_eq!(node(&c, 8), "node:n2");
 }
+
+/// A database one schema behind, with an old column still to drop.
+fn behind(path: &std::path::Path) {
+    let c = db::open(path).unwrap();
+    c.execute_batch(
+        "ALTER TABLE board_views ADD COLUMN keyboard TEXT;
+         CREATE TABLE _litestream_seq (id INTEGER PRIMARY KEY, seq INTEGER);
+         CREATE TABLE _litestream_lock (id INTEGER);
+         INSERT INTO _litestream_seq VALUES (1, 1);
+         PRAGMA user_version=64;",
+    )
+    .unwrap();
+}
+
+/// Another connection as Litestream opens it.
+fn litestream(path: &std::path::Path) -> rusqlite::Connection {
+    let c = rusqlite::Connection::open(path).unwrap();
+    c.busy_timeout(std::time::Duration::from_secs(1)).unwrap();
+    c.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+    c
+}
+
+/// Litestream holds the write lock while it takes a snapshot: the migration
+/// waits for it (SQLite error 5 before task 4745).
+#[test]
+fn a_migration_waits_for_another_writers_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    behind(&path);
+    let other = litestream(&path);
+    other
+        .execute_batch("BEGIN; INSERT INTO _litestream_lock VALUES (1);")
+        .unwrap();
+    let held = std::time::Duration::from_millis(500);
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(held);
+        other.execute_batch("ROLLBACK").unwrap();
+    });
+    let asked = std::time::Instant::now();
+    let c = db::open(&path).unwrap();
+    assert!(asked.elapsed() >= held / 2, "it waited");
+    assert_eq!(user_version(&c), db::SCHEMA_VERSION);
+    release.join().unwrap();
+}
+
+/// Commits and checkpoints between the migration's first read and its first
+/// write do not fail it (SQLite error 517 before task 4745).
+#[test]
+fn a_migration_survives_another_writers_commits() {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    behind(&path);
+    // Rows for the foreign key check, so the first read takes a while.
+    let c = db::open(&path).unwrap();
+    c.execute_batch(
+        "INSERT INTO tasks (id, title, state, created_at, updated_at)
+          VALUES (1, 't', 'pending', 'x', 'x');
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100000)
+          INSERT INTO events (task_id, at, actor, kind) SELECT 1, 'x', 'x', 'x' FROM n;",
+    )
+    .unwrap();
+    drop(c);
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let other = litestream(&path);
+            // No fsync: many commits fall inside the migration's first read.
+            other.pragma_update(None, "synchronous", "OFF").unwrap();
+            while !stop.load(Relaxed) {
+                // Busy while the migration runs, as Litestream sees it.
+                let _ = other.execute("UPDATE _litestream_seq SET seq = seq + 1", []);
+                let _ = other.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()));
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+        let opened: Vec<_> = (0..5)
+            .map(|_| {
+                let c = rusqlite::Connection::open(&path)?;
+                c.busy_timeout(std::time::Duration::from_secs(5))?;
+                c.pragma_update(None, "user_version", 64)?;
+                drop(c);
+                db::open(&path).map(|c| user_version(&c))
+            })
+            .collect();
+        stop.store(true, Relaxed);
+        for v in opened {
+            assert_eq!(v.unwrap(), db::SCHEMA_VERSION);
+        }
+    });
+}

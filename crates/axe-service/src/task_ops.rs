@@ -80,6 +80,14 @@ pub static SHOW: Op = read(
     show,
 );
 
+pub static STATES: Op = read(
+    "task.states",
+    "State, done time and last run of up to 500 tasks (`?ids=1,2`): `{\"tasks\", \"missing\"}`",
+    "/api/tasks/states",
+    None,
+    states,
+);
+
 pub static LOG: Op = read(
     "task.log",
     "A task's events, oldest first (`?after=<event id>`: only later ones)",
@@ -451,6 +459,30 @@ fn list(c: &Call) -> Result<Reply, ServiceError> {
 
 fn show(c: &Call) -> Result<Reply, ServiceError> {
     Reply::ok(db::get_task(&c.host.conn(true), task_id(c)?)?)
+}
+
+/// Ids no task has are answered in `missing`. Reading a task takes one
+/// permission for all of them, so a caller without it gets the 403 of
+/// `task.show` for the whole request.
+fn states(c: &Call) -> Result<Reply, ServiceError> {
+    let mut ids = Vec::new();
+    for s in c.req.query("ids").unwrap_or("").split(',') {
+        let id: i64 = s
+            .trim()
+            .parse()
+            .map_err(|_| ServiceError::bad_request(format!("invalid task id {s:?} in ids")))?;
+        ids.push(id);
+    }
+    if ids.len() > db::TASK_STATES_MAX {
+        return Err(ServiceError::bad_request(format!(
+            "{} ids: at most {} in one request",
+            ids.len(),
+            db::TASK_STATES_MAX
+        )));
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Reply::ok(db::task_states(&c.host.conn(true), &ids)?)
 }
 
 fn log(c: &Call) -> Result<Reply, ServiceError> {

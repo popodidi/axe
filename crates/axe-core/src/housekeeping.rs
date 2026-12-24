@@ -44,7 +44,7 @@
 
 use crate::telemetry::child::Start as _;
 use crate::telemetry::names::{Job, Program};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
@@ -64,6 +64,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use crate::admission::{self, Probe};
 use crate::client::Client;
 use crate::config::{expand_tilde, Config};
+use crate::db::{TaskState, TaskStates, TASK_STATES_MAX};
 use crate::retention::{self, Item};
 
 /// How often the node runs a housekeeping tick.
@@ -340,6 +341,63 @@ struct TaskRow {
     status: String,
     #[serde(default)]
     updated_at: String,
+    /// Read with the row (`GET /api/tasks/states`); `None` from an older
+    /// server, whose event log tells it ([`Keeper::history`]).
+    #[serde(skip)]
+    history: Option<History>,
+}
+
+impl From<TaskState> for TaskRow {
+    fn from(t: TaskState) -> TaskRow {
+        TaskRow {
+            id: t.id as u64,
+            state: t.state,
+            status: t.status,
+            updated_at: t.updated_at,
+            history: Some(History {
+                done_at: t.done_at,
+                run_live: t.run_live,
+                last_run_at: t.last_run_at,
+            }),
+        }
+    }
+}
+
+/// What the rules read of a task's event log.
+#[derive(Debug, Clone, Default)]
+struct History {
+    /// The latest move to `done`.
+    done_at: Option<String>,
+    /// Whether the latest run has started and not ended.
+    run_live: bool,
+    /// The latest run start or end.
+    last_run_at: Option<String>,
+}
+
+impl History {
+    fn of(events: &[Event]) -> History {
+        let run = events
+            .iter()
+            .rev()
+            .find(|e| matches!(e.kind.as_str(), "run_start" | "run_end"));
+        History {
+            done_at: events
+                .iter()
+                .rev()
+                .find(|e| e.kind == "state" && e.to_value.as_deref() == Some("done"))
+                .map(|e| e.at.clone()),
+            run_live: run.is_some_and(|e| e.kind == "run_start"),
+            last_run_at: run.map(|e| e.at.clone()),
+        }
+    }
+
+    /// Seconds since the task last moved to `done`.
+    fn done_age(&self, now: i64) -> Result<i64, String> {
+        let at = self.done_at.as_deref().ok_or("no state event to done")?;
+        let at = OffsetDateTime::parse(at, &Rfc3339)
+            .map_err(|e| format!("bad done event time {at:?}: {e}"))?;
+        Ok((now - at.unix_timestamp()).max(0))
+    }
 }
 
 impl TaskRow {
@@ -368,22 +426,19 @@ impl TaskRow {
     }
 
     /// Rule C's gate: any task not in progress whose last run (start or end
-    /// in `events`; `updated_at` when it never ran) is `idle` old. A done
+    /// in `history`; `updated_at` when it never ran) is `idle` old. A done
     /// task's build output may go at once (nothing resumes a done task on its
     /// own); a pending, blocked or escalated task rebuilds when it resumes.
-    fn build_idle(&self, events: &[Event], idle: u64, now: i64) -> Result<String, String> {
+    fn build_idle(&self, history: &History, idle: u64, now: i64) -> Result<String, String> {
         let status = self.status();
         if self.state == "in_progress" || status == "in_progress" {
             return Err(format!("task status is {status:?}"));
         }
         let idle = if status == "done" { 0 } else { idle };
-        let (what, at) = events
-            .iter()
-            .rev()
-            .find(|e| matches!(e.kind.as_str(), "run_start" | "run_end"))
-            .map_or(("updated", self.updated_at.as_str()), |e| {
-                ("last run", e.at.as_str())
-            });
+        let (what, at) = history
+            .last_run_at
+            .as_deref()
+            .map_or(("updated", self.updated_at.as_str()), |at| ("last run", at));
         let at = OffsetDateTime::parse(at, &Rfc3339)
             .map_err(|e| format!("bad {what} time {at:?}: {e}"))?;
         let age = (now - at.unix_timestamp()).max(0);
@@ -627,10 +682,10 @@ fn remove_tree_and_prune(path: &Path, owners: &[PathBuf]) -> Result<()> {
 /// folder is checked, not only the repo worktrees and those in `.tmp`.
 fn run_safety_check(
     path: &Path,
-    events: &[Event],
+    history: &History,
     leftovers: Option<(u64, i64)>,
 ) -> Result<Vec<String>, String> {
-    if run_is_live(events) {
+    if history.run_live {
         return Err("task has a live run".into());
     }
     if let Some(pid) = process_inside(path) {
@@ -721,27 +776,6 @@ fn unix_now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
-}
-
-/// Seconds since the latest event that moved the task to `done`.
-fn done_age(events: &[Event], now: i64) -> Result<i64, String> {
-    let event = events
-        .iter()
-        .rev()
-        .find(|e| e.kind == "state" && e.to_value.as_deref() == Some("done"))
-        .ok_or("no state event to done")?;
-    let at = OffsetDateTime::parse(&event.at, &Rfc3339)
-        .map_err(|e| format!("bad done event time {:?}: {e}", event.at))?;
-    Ok((now - at.unix_timestamp()).max(0))
-}
-
-/// Whether the task's latest run has started and not ended.
-fn run_is_live(events: &[Event]) -> bool {
-    events
-        .iter()
-        .rev()
-        .find(|e| matches!(e.kind.as_str(), "run_start" | "run_end"))
-        .is_some_and(|e| e.kind == "run_start")
 }
 
 /// A process whose working directory is inside `path`.
@@ -1447,7 +1481,10 @@ pub struct Keeper {
     episode: PathBuf,
     /// Task rows looked up during this tick; re-checks bypass it.
     tasks: RefCell<HashMap<u64, Result<TaskRow, String>>>,
-    task_events: RefCell<HashMap<u64, Result<Vec<Event>, String>>>,
+    histories: RefCell<HashMap<u64, Result<History, String>>>,
+    /// Whether the server answered this tick's batch read; else tasks are
+    /// read one by one, as from a server without it.
+    batch: Cell<bool>,
     open: RefCell<OpenPaths>,
 }
 
@@ -1464,7 +1501,8 @@ impl Keeper {
             last_logs: None,
             episode: episode_path(),
             tasks: RefCell::default(),
-            task_events: RefCell::default(),
+            histories: RefCell::default(),
+            batch: Cell::default(),
             open: RefCell::default(),
         }
     }
@@ -1481,7 +1519,47 @@ impl Keeper {
         self
     }
 
+    /// Reads the tasks a tick looks at in one request (more past
+    /// [`TASK_STATES_MAX`]) into this tick's cache. An id left out stays
+    /// unread and is read by itself. If the server does not answer (an older
+    /// one has no such route), the rest of the tick reads one by one.
+    fn read_ahead(&self, mut ids: Vec<u64>) {
+        ids.retain(|id| i64::try_from(*id).is_ok());
+        ids.sort_unstable();
+        ids.dedup();
+        self.batch.set(!ids.is_empty());
+        for ids in ids.chunks(TASK_STATES_MAX) {
+            match self.states(ids) {
+                Ok(found) => self.tasks.borrow_mut().extend(found),
+                Err(_) => return self.batch.set(false),
+            }
+        }
+    }
+
+    /// `GET /api/tasks/states`: a row or why there is none, for each id the
+    /// server answered.
+    fn states(&self, ids: &[u64]) -> Result<HashMap<u64, Result<TaskRow, String>>> {
+        let list: Vec<String> = ids.iter().map(u64::to_string).collect();
+        let found: TaskStates = self
+            .client
+            .get("/api/tasks/states", &[("ids", &list.join(","))])?;
+        let missing = found.missing.into_iter().map(|id| {
+            let why = format!("task lookup failed: task {id} not found");
+            (id as u64, Err(why))
+        });
+        let rows = found.tasks.into_iter().map(|t| (t.id as u64, Ok(t.into())));
+        Ok(rows.chain(missing).collect())
+    }
+
+    /// The task as the server has it now.
     fn task(&self, id: u64) -> Result<TaskRow, String> {
+        if self.batch.get() && i64::try_from(id).is_ok() {
+            return self
+                .states(&[id])
+                .map_err(|e| format!("task lookup failed: {e:#}"))?
+                .remove(&id)
+                .unwrap_or_else(|| Err("task lookup failed: no answer for it".into()));
+        }
         let task: TaskRow = self
             .client
             .get(&format!("/api/tasks/{id}"), &[])
@@ -1504,18 +1582,24 @@ impl Keeper {
         found
     }
 
-    /// The task's events, cached for this tick unless `fresh`.
-    fn events(&self, id: u64, fresh: bool) -> Result<Vec<Event>, String> {
+    /// The history of `task`: as read with it, else from its event log,
+    /// cached for this tick unless `fresh`.
+    fn history(&self, task: &TaskRow, fresh: bool) -> Result<History, String> {
+        if let Some(h) = &task.history {
+            return Ok(h.clone());
+        }
+        let id = task.id;
         if !fresh {
-            if let Some(found) = self.task_events.borrow().get(&id) {
+            if let Some(found) = self.histories.borrow().get(&id) {
                 return found.clone();
             }
         }
-        let found: Result<Vec<Event>, String> = self
+        let found = self
             .client
-            .get(&format!("/api/tasks/{id}/events"), &[])
+            .get::<Vec<Event>>(&format!("/api/tasks/{id}/events"), &[])
+            .map(|events| History::of(&events))
             .map_err(|e| format!("events lookup failed: {e:#}"));
-        self.task_events.borrow_mut().insert(id, found.clone());
+        self.histories.borrow_mut().insert(id, found.clone());
         found
     }
 
@@ -1577,14 +1661,14 @@ impl Keeper {
         } else {
             Some(task.idle_for(tmp.idle, unix_now())?)
         };
-        let events = self.events(id, fresh)?;
-        if run_is_live(&events) {
+        let history = self.history(&task, fresh)?;
+        if history.run_live {
             return Err("task has a live run".into());
         }
         let is_held = held.is_some();
         let reason = match held {
             None => {
-                let age = done_age(&events, unix_now())?;
+                let age = history.done_age(unix_now())?;
                 if age < retention as i64 {
                     return Err(format!("done {age}s ago, retention {retention}s"));
                 }
@@ -1704,11 +1788,11 @@ impl Keeper {
         fresh: bool,
     ) -> Result<String, String> {
         let task = self.task_row(id, fresh)?;
-        let events = self.events(id, fresh)?;
-        if run_is_live(&events) {
+        let history = self.history(&task, fresh)?;
+        if history.run_live {
             return Err("task has a live run".into());
         }
-        let reason = task.build_idle(&events, bo.idle, unix_now())?;
+        let reason = task.build_idle(&history, bo.idle, unix_now())?;
         let how = build_output_safe(dir)?;
         let stats = self.removable(dir, fresh)?;
         Ok(format!("{reason}, {how}, {} bytes", stats.bytes))
@@ -1728,17 +1812,21 @@ impl Keeper {
         stop: &AtomicBool,
         out: &mut Vec<Value>,
     ) -> bool {
-        let dirs = build_dirs(&c.path, &bo.names, skip);
-        if dirs.is_empty() {
+        let idle = || {
+            self.task_row(c.task, false).is_ok_and(|t| {
+                t.state != "in_progress"
+                    && self
+                        .history(&t, false)
+                        .is_ok_and(|h| t.build_idle(&h, bo.idle, unix_now()).is_ok())
+            })
+        };
+        // Already read with the batch: ask before walking the tree. Else the
+        // walk comes first, so a tree without build output costs no request.
+        if self.batch.get() && !idle() {
             return true;
         }
-        let idle = self.task_row(c.task, false).is_ok_and(|t| {
-            t.state != "in_progress"
-                && self
-                    .events(c.task, false)
-                    .is_ok_and(|ev| t.build_idle(&ev, bo.idle, unix_now()).is_ok())
-        });
-        if !idle {
+        let dirs = build_dirs(&c.path, &bo.names, skip);
+        if dirs.is_empty() || !idle() {
             return true;
         }
         let mut ok = true;
@@ -1824,32 +1912,34 @@ impl Keeper {
         ok
     }
 
-    /// The done task's events and done age, Err unless done for `retention`.
-    fn done_for(&self, task: &TaskRow, retention: u64) -> Result<(Vec<Event>, i64), String> {
+    /// The done task's history and done age, Err unless done for `retention`.
+    fn done_for(
+        &self,
+        task: &TaskRow,
+        retention: u64,
+        fresh: bool,
+    ) -> Result<(History, i64), String> {
         if task.state != "done" {
             return Err(format!("task state is {:?}", task.state));
         }
-        let events: Vec<Event> = self
-            .client
-            .get(&format!("/api/tasks/{}/events", task.id), &[])
-            .map_err(|e| format!("events lookup failed: {e:#}"))?;
-        let age = done_age(&events, unix_now())?;
+        let history = self.history(task, fresh)?;
+        let age = history.done_age(unix_now())?;
         if age < retention as i64 {
             return Err(format!("done {age}s ago, retention {retention}s"));
         }
-        Ok((events, age))
+        Ok((history, age))
     }
 
     /// Like `evaluate_run` for a task path: no git checks, since it holds only
     /// rebuildable output.
-    fn evaluate_path(&self, c: &Candidate, retention: u64) -> Result<String, String> {
+    fn evaluate_path(&self, c: &Candidate, retention: u64, fresh: bool) -> Result<String, String> {
         let meta = fs::symlink_metadata(&c.path).map_err(|e| format!("stat failed: {e}"))?;
         if !meta.is_dir() {
             return Err("not a real directory".into());
         }
-        let task = self.task(c.task)?;
-        let (events, age) = self.done_for(&task, retention)?;
-        if run_is_live(&events) {
+        let task = self.task_row(c.task, fresh)?;
+        let (history, age) = self.done_for(&task, retention, fresh)?;
+        if history.run_live {
             return Err("task has a live run".into());
         }
         if let Some(pid) = process_inside(&c.path) {
@@ -1868,10 +1958,10 @@ impl Keeper {
         fresh: bool,
     ) -> Result<String, String> {
         contained_dir(&c.path, runs)?;
-        let task = self.task(c.task)?;
-        let (events, age) = self.done_for(&task, retention)?;
+        let task = self.task_row(c.task, fresh)?;
+        let (history, age) = self.done_for(&task, retention, fresh)?;
         let leftovers = self.rules.leftovers.map(|keep| (keep, age));
-        let notes = run_safety_check(&c.path, &events, leftovers)?;
+        let notes = run_safety_check(&c.path, &history, leftovers)?;
         if leftovers.is_some_and(|(keep, age)| age >= keep as i64) {
             // A leftover may be a file some process still writes.
             self.in_use(&c.path, fresh)?;
@@ -1907,8 +1997,8 @@ impl Keeper {
         contained_dir(&c.path, runs)?;
         contained_dir(&tmp, &c.path)?;
         let task = self.task_row(c.task, fresh)?;
-        let (events, age) = self.done_for(&task, retention)?;
-        if run_is_live(&events) {
+        let (history, age) = self.done_for(&task, retention, fresh)?;
+        if history.run_live {
             return Err("task has a live run".into());
         }
         if let Some(pid) = process_inside(&c.path) {
@@ -1935,7 +2025,7 @@ impl Keeper {
         let tmp = c.path.join(".tmp");
         let done = || {
             let task = self.task_row(c.task, false)?;
-            self.done_for(&task, retention)
+            self.done_for(&task, retention, false)
         };
         if contained_dir(&c.path, runs).is_err()
             || fs::symlink_metadata(&tmp).is_err()
@@ -2036,9 +2126,6 @@ impl Keeper {
         stop: &AtomicBool,
         out: &mut Vec<Value>,
     ) -> bool {
-        if self.task_row(c.task, false).is_err() {
-            return true;
-        }
         let skip: Vec<&str> = RUN_GENERATED
             .iter()
             .copied()
@@ -2048,10 +2135,10 @@ impl Keeper {
     }
 
     fn decide_path(&self, c: &Candidate, retention: u64) -> (&'static str, String) {
-        match self.evaluate_path(c, retention) {
+        match self.evaluate_path(c, retention, false) {
             Err(reason) => ("retain", reason),
             Ok(reason) if !self.apply => ("would_delete", reason),
-            Ok(_) => match self.evaluate_path(c, retention) {
+            Ok(_) => match self.evaluate_path(c, retention, true) {
                 Err(reason) => ("retain", format!("re-check: {reason}")),
                 Ok(reason) => match fs::remove_dir_all(&c.path) {
                     Ok(()) => ("deleted", format!("{reason}; removed")),
@@ -2244,6 +2331,33 @@ impl Keeper {
         Ok("fired")
     }
 
+    /// The tasks a tick will look up: of run folders (between full sweeps only
+    /// for `build_output`), task paths and scratch.
+    fn candidates(&self, sweep: bool) -> Vec<u64> {
+        let rules = &self.rules;
+        let mut ids = Vec::new();
+        if sweep || rules.build_output.is_some() {
+            let found = rules.runs.iter().flat_map(|r| run_folders(r));
+            ids.extend(found.flatten().map(|c| c.task));
+        }
+        if !sweep {
+            return ids;
+        }
+        let names = |dir: &Path| {
+            let entries = sorted_entries(dir).unwrap_or_default();
+            entries
+                .into_iter()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+        };
+        for p in &rules.task_paths {
+            ids.extend(names(&p.dir).filter_map(|n| p.task(&n)));
+        }
+        if let Some(tmp) = &rules.tmp {
+            ids.extend(names(&tmp.dir).filter_map(|n| scratch_task(&n)));
+        }
+        ids
+    }
+
     /// One tick. `admission` is the node's admission view, for the
     /// disk-pause alert; `None` skips the alert. Stops early once `stop` is set.
     pub fn tick(&mut self, admission: Option<&Value>, stop: &AtomicBool) -> Tick {
@@ -2253,7 +2367,8 @@ impl Keeper {
         };
         let rules = self.rules.clone();
         self.tasks.borrow_mut().clear();
-        self.task_events.borrow_mut().clear();
+        self.histories.borrow_mut().clear();
+        self.batch.set(false);
         *self.open.borrow_mut() = OpenPaths::default();
         let mut under = false;
         let mut retention = rules.retention;
@@ -2314,6 +2429,7 @@ impl Keeper {
             out.lines
                 .push(json!({"event": "disk_pause_alert", "result": format!("{outcome:?}")}));
         }
+        self.read_ahead(self.candidates(sweep));
         if !sweep {
             if let Some(bo) = &rules.build_output {
                 for runs in &rules.runs {
@@ -2680,6 +2796,7 @@ mod tests {
             state: state.into(),
             status: status.into(),
             updated_at: at.into(),
+            history: None,
         };
         let now = OffsetDateTime::parse("2026-11-12T12:00:00Z", &Rfc3339)
             .unwrap()
@@ -2708,6 +2825,7 @@ mod tests {
             state: state.into(),
             status: status.into(),
             updated_at: "2026-11-12T11:59:00Z".into(),
+            history: None,
         };
         let run = |kind: &str, at: &str| Event {
             at: at.into(),
@@ -2726,6 +2844,8 @@ mod tests {
             run("run_start", "2026-11-12T11:30:00Z"),
             run("run_end", "2026-11-12T11:40:00Z"),
         ];
+        let (old, recent) = (History::of(&old), History::of(&recent));
+        let never = History::default();
         // Ready, waiting, blocked, escalated: the last run counts, not updated_at.
         for (state, status) in [
             ("pending", "pending"),
@@ -2742,9 +2862,11 @@ mod tests {
         }
         // Never ran: updated_at counts.
         assert!(row("pending", "pending")
-            .build_idle(&[], 3600, now)
+            .build_idle(&never, 3600, now)
             .is_err());
-        assert!(row("pending", "pending").build_idle(&[], 60, now).is_ok());
+        assert!(row("pending", "pending")
+            .build_idle(&never, 60, now)
+            .is_ok());
         // Done goes at once; in progress never.
         assert!(row("done", "done").build_idle(&recent, 3600, now).is_ok());
         assert!(row("in_progress", "in_progress")
@@ -2786,10 +2908,10 @@ mod tests {
             event("state", "done", "2026-10-29T23:00:00Z"),
             event("note", "done", "2026-10-29T23:59:00Z"),
         ];
-        assert_eq!(done_age(&events, now), Ok(3600));
-        assert!(done_age(&events[1..2], now).is_err());
+        assert_eq!(History::of(&events).done_age(now), Ok(3600));
+        assert!(History::of(&events[1..2]).done_age(now).is_err());
         assert_eq!(
-            done_age(&[event("state", "done", "2027-01-01T00:00:00Z")], now),
+            History::of(&[event("state", "done", "2027-01-01T00:00:00Z")]).done_age(now),
             Ok(0)
         );
     }
@@ -2799,6 +2921,7 @@ mod tests {
         let at = "2026-10-01T00:00:00Z";
         let start = || event("run_start", "c", at);
         let end = || event("run_end", "c", at);
+        let run_is_live = |events: &[Event]| History::of(events).run_live;
         assert!(!run_is_live(&[]));
         assert!(run_is_live(&[start()]));
         assert!(!run_is_live(&[start(), end()]));

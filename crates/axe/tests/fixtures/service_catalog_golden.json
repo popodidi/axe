@@ -747,6 +747,49 @@
       }
     },
     {
+      "id": "task.states",
+      "kind": "read",
+      "summary": "State, done time and last run of up to 500 tasks (`?ids=1,2`): `{\"tasks\", \"missing\"}`",
+      "http": {
+        "method": "GET",
+        "path": "/api/tasks/states"
+      },
+      "outlets": {
+        "api": true,
+        "cli": false,
+        "call": true,
+        "mcp": true
+      },
+      "query_params": [
+        "ids"
+      ],
+      "mcp_name": "task_states",
+      "annotations": {
+        "title": "task.states",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "ids": {
+            "description": "Query parameter `ids`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
       "id": "task.show",
       "kind": "read",
       "summary": "One task",

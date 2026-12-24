@@ -210,6 +210,16 @@ fn repeated_reads_stay_within_their_step_budgets() {
             FEW,
             Box::new(|c| list(c, true, Some(HISTORY - 20))),
         ),
+        // A node's housekeeping, every tick.
+        (
+            "states of 200 tasks",
+            30_000,
+            FEW,
+            Box::new(|c| {
+                let ids: Vec<i64> = (1..=200).collect();
+                assert_eq!(db::task_states(c, &ids).unwrap().tasks.len(), 200);
+            }),
+        ),
     ];
     let mut over = Vec::new();
     c.trace_v2(TraceEventCodes::SQLITE_TRACE_PROFILE, Some(note));
