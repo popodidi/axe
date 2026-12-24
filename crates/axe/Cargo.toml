@@ -50,6 +50,7 @@ chrono-tz.workspace = true
 ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
+flate2.workspace = true
 protox.workspace = true
 prost-reflect.workspace = true
 tempfile.workspace = true
