@@ -1018,7 +1018,7 @@ WebSocket upgrade as
 is level 0, every build from before the header. The node also sends
 `protocol`, `build` and its `[node] auto_upgrade` mode in `POST /api/dispatcher/register`, whose reply's
 `server` object carries the server's `build`, `protocol` and `min_protocol`
-(here the oldest level it serves that node at; so is `min_protocol` on `GET /api/nodes`);
+(here `min_node_protocol`; so is `min_protocol` on `GET /api/nodes`);
 `GET /api/node` returns what the node last registered with (`id`,
 `protocol`, `build`, `auto_upgrade`, `host`, `registered_at`), or `null`. A node
 reports each self-upgrade step with `POST /api/dispatcher/upgrade`
@@ -1036,6 +1036,4 @@ and bot-run operations `started`, `activity`, `finish`, `drain_abort`,
 `release`, `block`, `bot_started`, `bot_activity`, `bot_transcript` and
 `bot_finish` (`protocol_gated` in `server.rs`, `remote::liveness`). The
 portal ships with the server and is never gated (a browser sends
-`Sec-Fetch-Site`). A main-branch node
-of protocol 3 that is already pushed all of its work keeps being served; one
-that asks for work gets the 426 from then on (`server/node_gate.rs`). How levels move: [Development](../guides/development.md#node-and-cli-protocol).
+`Sec-Fetch-Site`). How levels move: [Development](../guides/development.md#node-and-cli-protocol).

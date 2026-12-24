@@ -1248,15 +1248,13 @@ fn channel_rules_place_each_context_of_a_bot() {
     offered(&mut n1, "background", 10).expect("background goes to n1");
 }
 
-/// Registers node `id` as the build before `MIN_NODE_PROTOCOL` does: the
-/// same body from one that polls for its services and from one that is
-/// pushed everything.
+/// Registers node `id` as the build before `MIN_NODE_PROTOCOL` does.
 fn register_before(srv: &Server, id: &str, generation: &str) -> Value {
     post(
         srv,
         "/api/dispatcher/register",
-        json!({"id":id,"generation":generation,"protocol":axe::version::FIRST_PUSHED,
-            "relay_ids":true,"push_dispatch":true}),
+        json!({"id":id,"generation":generation,"relay_ids":true,
+            "protocol":axe::version::MIN_NODE_PROTOCOL - 1}),
     )
     .unwrap()
 }
@@ -1298,34 +1296,6 @@ fn upgrade_required(r: Result<Value, (u16, String)>) {
     }
 }
 
-/// A node one level below the nodes' minimum that is pushed everything
-/// (it says what its services do on its link) goes on as before.
-#[test]
-fn a_node_of_the_level_before_that_never_polls_is_served() {
-    let t = tempfile::tempdir().unwrap();
-    let srv = start(t.path(), &[]);
-    let reg = register_before(&srv, "n1", "");
-    assert_eq!(reg["push_dispatch"], true, "{reg}");
-    assert_eq!(reg["push_services"], true, "{reg}");
-    assert_eq!(reg["server"]["min_protocol"], 0, "{reg}");
-    let mut n = Node::link(&srv, reg["generation"].as_str().unwrap().into());
-    n.telemetry(1, 0);
-    add_task(&srv);
-    assert!(
-        n.gets("dispatch_task", 2).is_none(),
-        "offered before it showed that it does not poll"
-    );
-    n.send(json!({"kind":"service_status","seq":0,"statuses":{},"fences":{}}));
-    n.telemetry(1, 0);
-    let (f, run) = pushed_run(&srv, &mut n, 1);
-    let token = json!({"run":run,"task":1,"fence":f});
-    assert!(n.op(&srv, "run_token", token).unwrap()["token"].is_string());
-    n.op(&srv, "started", json!({"run":run,"fence":f})).unwrap();
-    assert_eq!(version_min(&srv, axe::version::FIRST_PUSHED), 0);
-    let node = srv.get("/api/nodes")[0].clone();
-    assert_eq!(node["min_protocol"], 0, "{node}");
-}
-
 /// A node that asks for its work (a v0.16 build) after the server's
 /// upgrade: a clean 426 for that, its run finishes, it is offered nothing
 /// and told the minimum it is paused by; the new build on the same machine
@@ -1334,10 +1304,9 @@ fn a_node_of_the_level_before_that_never_polls_is_served() {
 fn a_node_that_polls_is_paused_until_it_is_upgraded() {
     let t = tempfile::tempdir().unwrap();
     let srv = start(t.path(), &[]);
-    let old = axe::version::FIRST_PUSHED;
-    let reg = register_before(&srv, "n1", "");
-    let generation = reg["generation"].as_str().unwrap().to_string();
-    let mut n = Node::link(&srv, generation.clone());
+    let old = axe::version::MIN_NODE_PROTOCOL - 1;
+    let mut n = Node::connect(&srv);
+    let generation = n.generation.clone();
     // The run it has, from before the server was upgraded.
     add_task(&srv);
     let claim = json!({"task":1,"claim":"c1"});
@@ -1345,6 +1314,9 @@ fn a_node_that_polls_is_paused_until_it_is_upgraded() {
     n.op(&srv, "claim", claim).unwrap();
     let body = json!({"task":1,"claim":"c1","agent":"fixture","mode":"new","log":"/unused"});
     let run = n.op(&srv, "prepare", body).unwrap().as_i64().unwrap();
+    let reg = register_before(&srv, "n1", &generation);
+    let min = i64::from(axe::version::MIN_NODE_PROTOCOL);
+    assert_eq!(reg["server"]["min_protocol"], min, "{reg}");
     n.telemetry(1, 1);
 
     let poll = json!({"id":"n1","generation":generation,"statuses":{},"leases":true});
@@ -1359,11 +1331,6 @@ fn a_node_that_polls_is_paused_until_it_is_upgraded() {
     ] {
         upgrade_required(n.op(&srv, op, body));
     }
-    // Its link is dropped, so that it registers again and learns why.
-    wait("the link is dropped", 10, || n.ws.read().is_err());
-    let reg = register_before(&srv, "n1", &generation);
-    let min = i64::from(axe::version::MIN_NODE_PROTOCOL);
-    assert_eq!(reg["server"]["min_protocol"], min, "{reg}");
     assert_eq!(version_min(&srv, old), min);
     // The CLI (no node of its own) and older clients are not held to it.
     assert_eq!(version_min(&srv, 0), 0);
@@ -1402,6 +1369,23 @@ fn a_node_that_polls_is_paused_until_it_is_upgraded() {
     let offer = n.gets("dispatch_task", 15).expect("resumes once upgraded");
     assert!(offer["fence_token"].as_i64().is_some(), "{offer}");
     assert_eq!(version_min(&srv, old), 0);
+}
+
+/// Such a node that asks for work after a server restart, before it
+/// registers again: a 426, and its link is dropped so that it does.
+#[test]
+fn a_node_that_polls_a_restarted_server_registers_again() {
+    let t = tempfile::tempdir().unwrap();
+    let srv = start(t.path(), &[]);
+    let reg = register_before(&srv, "n1", "");
+    let generation = reg["generation"].as_str().unwrap().to_string();
+    drop(srv);
+    let cfg = t.path().join("config.toml");
+    let srv = Server::start_with(t.path(), &cfg, Some(TOKEN), &[], &[]);
+    let mut n = Node::link(&srv, generation.clone());
+    let poll = json!({"id":"n1","generation":generation,"statuses":{},"leases":true});
+    upgrade_required(post(&srv, "/api/dispatcher/services", poll));
+    wait("the link is dropped", 10, || n.ws.read().is_err());
 }
 
 /// Axe Desktop speaks level 2 to its server, as the nodes of v0.12 to v0.15

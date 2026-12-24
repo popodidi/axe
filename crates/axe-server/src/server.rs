@@ -4869,12 +4869,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             );
             // The speech model the server set for it (`nodes.stt_model`).
             v["stt_model"] = json!(node_bind::stt_model(&st.conn(), &id)?);
-            // A node of level `version::FIRST_PUSHED` takes pushed work only
-            // when it is told that all of it is pushed.
-            if protocol == u64::from(version::FIRST_PUSHED) {
-                v["push_dispatch"] = json!(true);
-                v["push_services"] = json!(true);
-            }
             st.push.notify();
             // On the build it was upgrading to: that upgrade is over.
             let mut up = st.upgrade.lock().unwrap_or_else(|e| e.into_inner());
@@ -4891,7 +4885,7 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 "tunnels": st.tunnels_on,
                 "build": version::build(),
                 "protocol": PROTOCOL,
-                "min_protocol": node_gate::min_for(st, &id),
+                "min_protocol": node_gate::min_level(st),
                 "relay_ids": true,
                 // Takes `settled` run ends (`bot::ServerInfo::run_settle`).
                 "run_settle": true,
@@ -5695,7 +5689,7 @@ fn node_seen(st: &State, id: &str, now: u64) -> crate::node_watch::Seen {
         last_report: report.map(|(last, _)| last),
         silent_for: report.map_or(0, |(_, age)| age),
         protocol: node["protocol"].as_u64().map(|p| p as u32),
-        min_protocol: node_gate::min_for(st, id),
+        min_protocol: node_gate::min_level(st),
         self_upgrades: matches!(node["auto_upgrade"].as_str(), Some("breaking" | "match")),
         upgrade: st
             .upgrade

@@ -54,13 +54,8 @@ pub const MIN_PROTOCOL: u32 = 0;
 /// The oldest level of a node the server gives work to. One below it that
 /// asks for work gets HTTP 426 `upgrade_required`: it finishes what it runs
 /// (`remote::liveness`), takes nothing new, and resumes once it runs a
-/// newer build. A node of level [`FIRST_PUSHED`] that only takes pushed work
-/// is served all the same (the server's `node_gate.rs`).
+/// newer build (the server's `node_gate.rs`).
 pub const MIN_NODE_PROTOCOL: u32 = 4;
-
-/// The level at which builds of both kinds exist: nodes that still ask for
-/// work, and nodes that only take what is pushed.
-pub const FIRST_PUSHED: u32 = 3;
 
 /// The request header carrying the client's protocol level; a request
 /// without it is level 0.
