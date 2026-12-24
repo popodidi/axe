@@ -577,6 +577,7 @@ enum SourceFile {
   SOURCE_FILE_AXE_CORE_TELEMETRY_CHOICES_RS = 170 [(name) = "axe-core/telemetry/choices.rs"];
   SOURCE_FILE_AXE_CORE_TELEMETRY_REPORT_RS = 171 [(name) = "axe-core/telemetry/report.rs"];
   SOURCE_FILE_AXE_TELEMETRY_CLI_RS = 172 [(name) = "axe/telemetry_cli.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_COMPRESS_RS = 173 [(name) = "axe-server/server/compress.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.

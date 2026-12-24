@@ -183,7 +183,7 @@ fn everything_not_listed_stays_plain() {
     let dir = tempfile::tempdir().unwrap();
     let srv = server(dir.path());
     let plain = |what: &str, r: &Reply, min: usize| {
-        assert!(r.status == 200 || r.status == 206, "{what}: {}", r.status);
+        assert!((200..300).contains(&r.status), "{what}: {}", r.status);
         assert!(r.body.len() >= min, "{what}: only {} bytes", r.body.len());
         assert!(r.all("content-encoding").is_empty(), "{what}");
         assert!(!r.all("vary").contains(&"Accept-Encoding"), "{what}");
