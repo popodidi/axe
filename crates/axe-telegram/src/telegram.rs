@@ -4560,10 +4560,10 @@ fn thinking_pass(
         if l.paused.is_some_and(|p| Instant::now() < p) {
             continue;
         }
-        let reading = l.read_at.is_some_and(|t| t.elapsed() < timer(WORD_CHANGE));
+        let reading = l.read_at.is_some_and(|t| t.elapsed() < WORD_CHANGE);
         if reading {
             l.word_at = Instant::now();
-        } else if l.word_at.elapsed() >= timer(WORD_CHANGE) {
+        } else if l.word_at.elapsed() >= WORD_CHANGE {
             l.word = next_word(l.word);
             l.word_at = Instant::now();
         }
@@ -5505,7 +5505,7 @@ impl TgBot {
             attempt += 1;
             match f() {
                 Ok(v) => {
-                    *next = Instant::now() + SEND_INTERVAL;
+                    *next = Instant::now() + timer(SEND_INTERVAL);
                     return Ok(v);
                 }
                 Err(e) if e.code == Some(429) && attempt < SEND_ATTEMPTS => {

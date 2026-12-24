@@ -447,6 +447,9 @@ struct Rig {
     cfg: PathBuf,
     /// The Bot API base the server uses (`AXE_TELEGRAM_API_BASE`): the stub.
     api: String,
+    /// The server's timers run this many times faster (`test_timer`); "1"
+    /// is their real length.
+    speed: &'static str,
 }
 
 /// The portal of a rig with the control plane on ([`Rig::with_domain`]).
@@ -517,6 +520,7 @@ impl Rig {
             srv: None,
             cfg,
             api,
+            speed: "4",
         };
         rig.start();
         let f = rig.dir.path().join("bot.json");
@@ -625,7 +629,7 @@ impl Rig {
             &[
                 ("AXE_TELEGRAM_API_BASE", &self.api),
                 ("AXE_TELEGRAM_POLL_TIMEOUT", "1"),
-                (axe_core::test_timer::DIVISOR_ENV, "4"),
+                (axe_core::test_timer::DIVISOR_ENV, self.speed),
                 (axe_core::test_timer::FORM_MIN_TTL_ENV, "1"),
             ],
         ));
@@ -1537,7 +1541,7 @@ fn thinking_line_shows_queued_then_read_when_a_hook_takes_a_follow_up() {
             .replace('>', "&gt;")
     );
     wait_for("read", 20, || lines(&rig).contains(&read));
-    // Then back to the usual words, after one word cycle (8 s, here 2 s).
+    // Then back to the usual words, after one word cycle (8 s).
     wait_for("words again", 20, || {
         lines(&rig)
             .last()
@@ -1546,7 +1550,7 @@ fn thinking_line_shows_queued_then_read_when_a_hook_takes_a_follow_up() {
     let shown = frames(&rig);
     let i = shown.iter().position(|(l, _)| *l == read).unwrap();
     let cycle = shown[i + 1].1 - shown[i].1;
-    assert!(cycle >= Duration::from_millis(1500), "{cycle:?}");
+    assert!(cycle >= Duration::from_secs(7), "{cycle:?}");
     end_run(&conn, run);
     wait_for("the last frame", 20, || {
         lines(&rig).last().map(String::as_str) == Some(READ_DONE)
@@ -1785,7 +1789,9 @@ fn long_text_is_split_at_line_boundaries() {
 
 #[test]
 fn rate_limits_honor_retry_after() {
-    let rig = Rig::new();
+    let mut rig = Rig::new();
+    rig.speed = "1";
+    rig.restart();
     rig.stub
         .state
         .lock()
@@ -3275,9 +3281,11 @@ fn polling_continues_behind_a_proxy_that_goes_silent() {
             ("HTTPS_PROXY", &url),
             ("NO_PROXY", ""),
             ("no_proxy", ""),
+            (axe_core::test_timer::DIVISOR_ENV, rig.speed),
         ],
     ));
-    // getMe, then getUpdates again and again, each up to 15 s.
+    // getMe, then getUpdates again and again, each up to the poll deadline
+    // (1 s + 15 s, here 1 s + 3 s).
     wait_for("a second getUpdates", 60, || {
         tunnels.lock().unwrap().len() >= 3
     });
@@ -3290,7 +3298,7 @@ fn polling_continues_behind_a_proxy_that_goes_silent() {
         .lines()
         .find_map(|l| l.strip_prefix("axe_telegram_poll_age_seconds{bot=\"cos\"} "))
         .expect("the poll age");
-    assert!(age.parse::<f64>().unwrap() >= 15.0, "{age}");
+    assert!(age.parse::<f64>().unwrap() >= 4.0, "{age}");
 }
 
 #[test]
@@ -8461,14 +8469,14 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
         &OWNER.to_string(),
         "hi",
     ]);
-    std::thread::sleep(Duration::from_secs(3));
+    // The aux message wakes aux's own loop.
+    wait_for("aux's pass", 20, || board_passes(&rig, "aux") > aux);
+    std::thread::sleep(Duration::from_secs(1));
     assert_eq!(
         board_passes(&rig, "cos"),
         cos,
         "cos woke for others' writes"
     );
-    // The aux message woke aux's own loop.
-    assert!(board_passes(&rig, "aux") > aux, "aux did not wake");
     assert_eq!(card_wakes(), 0);
 
     let woke = Instant::now();
