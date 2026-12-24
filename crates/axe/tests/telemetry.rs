@@ -141,7 +141,7 @@ fn a_marker_in_everything_a_user_writes_never_reaches_the_log() {
         MARK,
     ]);
     srv.ok(&["doc", "set", &format!("{MARK}/a.md"), &detail, "-m", MARK]);
-    srv.ok(&["bot", "wake", &bot, "--note", MARK]);
+    srv.ok(&["bot", "wake", &bot, "--now", "--note", MARK]);
     // A command that fails, and a folder that is not there: a warning with
     // both in its text.
     for (name, more) in [

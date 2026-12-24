@@ -22,7 +22,7 @@ pub const DAY: u64 = 86_400;
 /// How long a line is kept.
 pub const KEEP: u64 = 7 * DAY;
 /// The most every process's files together may take.
-pub const MAX_BYTES: u64 = 50 << 20;
+pub const MAX_BYTES: u64 = 50_000_000;
 /// Left free below [`MAX_BYTES`] for what other processes write between two
 /// checks.
 const MARGIN: u64 = 4 << 20;
@@ -377,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn all_processes_together_stay_under_fifty_mebibytes() {
+    fn all_processes_together_stay_under_fifty_megabytes() {
         let dir = tempfile::tempdir().unwrap();
         let (server, _) = open(dir.path());
         let (node, _) = Store::open(dir.path(), "node", NOW, MAX_BYTES).unwrap();
