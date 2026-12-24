@@ -3634,9 +3634,10 @@ fn no_reply_text(key: &str, msg: i64) -> String {
         "axe tg send"
     };
     format!(
-        "axe bot: the owner's message #{msg} has no reply from you in this chat. Your final \
-         text was not delivered: the owner never sees it. Send your answer now with \
-         `{send} 'text'`. If no reply is needed, or you already answered elsewhere, end again."
+        "axe bot: you sent nothing since the owner's message #{msg}, and your final text is not \
+         delivered: the owner never sees it. If it answers the owner, send it now with \
+         `{send} 'text'`. If the message needs no reply (thanks, ok, an FYI), or you already \
+         answered elsewhere, just end again: silence is fine, do not send a filler reply."
     )
 }
 

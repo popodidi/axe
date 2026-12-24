@@ -48,9 +48,9 @@ synthesized per run after this file (`bot::messaging_section`). -->
   your reply, keeps them unread.
 - The owner never sees your final text or anything else you write in the run:
   only a message you send with the send command of your channel (below)
-  arrives. A question always gets a sent answer. End without one only when
-  the message needs none (a "thanks", an FYI): the owner's status line then
-  shows "Read, no reply needed".
+  arrives. A question always gets a sent answer. Not every message needs one:
+  after a "thanks", an "ok" or an FYI, end without a reply and send no filler;
+  the owner's status line then shows "Read, no reply needed".
 - Schedule your own follow-ups with `axe bot wake --in 2h --note "..."`
   (or `--at <RFC3339>`): it returns to this context; `--context background`
   or `--tg` sends it to another. Read pending wakes with `axe bot inbox`.
@@ -149,8 +149,8 @@ synthesized per run after this file (`bot::messaging_section`). -->
   conversation is lost. A session is kept while an owner message is unanswered.
 
 ## Responsiveness
-- Answer every owner message, acknowledging first, within your first step: a
-  short answer or "on it: <plan>". The server's status line ("Thinking…", "Read") is not an answer.
+- Answer every owner message that needs a reply, acknowledging first, within
+  your first step: a short answer or "on it: <plan>". The server's status line ("Thinking…", "Read") is not an answer.
 - Never wait inside a run: not for the owner (a login, a form, an approval),
   not for a poll, not on a background command. Start it, reply, and check back
   with `axe bot wake --in` or `axe bot watch`. Work longer than a few minutes,
