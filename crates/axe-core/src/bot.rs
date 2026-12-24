@@ -3550,6 +3550,96 @@ fn session_context(conn: &Connection, bot: i64, session: &str) -> Result<Option<
         .optional()?)
 }
 
+/// The owner's latest message in context `ctx` (key `key`) of bot `bot`, when
+/// the bot sent its chat nothing since: no message, edit or reaction. With
+/// `run`, only the messages that run took count. Replies are not threaded
+/// reliably, so the rule is by order. A button press or a reaction needs no
+/// reply, nor does another bot's message; `background` has no chat.
+fn unanswered(
+    conn: &Connection,
+    bot: i64,
+    ctx: i64,
+    key: &str,
+    run: Option<i64>,
+) -> Result<Option<i64>> {
+    let telegram = crate::bot_context::parse_key(key)?.1;
+    let Some(chat) = telegram.or(crate::messaging::chat_of_key(key)) else {
+        return Ok(None);
+    };
+    let (table, wake_ref, asks) = if telegram.is_some() {
+        (
+            "bot_messages",
+            "message_ref",
+            "m.kind NOT IN ('button','reaction')",
+        )
+    } else {
+        (
+            "chat_messages",
+            "chat_message_ref",
+            "m.kind='text' AND m.sender='owner' AND json_type(m.flags,'$.deleted') IS NULL",
+        )
+    };
+    let last: Option<(i64, String)> = conn
+        .query_row(
+            &format!(
+                "SELECT m.id, m.at FROM bot_wakes w JOIN {table} m ON m.id=w.{wake_ref}
+                 WHERE w.bot_id=?1 AND w.context_id=?2 AND (?3 IS NULL OR w.run_id=?3) AND {asks}
+                 ORDER BY m.id DESC LIMIT 1"
+            ),
+            params![bot, ctx, run],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((msg, at)) = last else {
+        return Ok(None);
+    };
+    // Edits and reactions are stored on the message they change, with the
+    // time in whole seconds.
+    let since = |path: &str| format!("substr(json_extract(m.flags,{path}),1,19)>=substr(?4,1,19)");
+    let answered = if telegram.is_some() {
+        // The server's own messages (a voice ack, a notice, the board pin)
+        // are no reply; a sealed form or message the bot sent is one.
+        format!(
+            "SELECT 1 FROM bot_messages m WHERE m.bot_id=?1 AND m.chat_id=?2 AND (
+               (m.direction='out' AND m.id>?3 AND (json_type(m.flags,'$.system') IS NULL
+                 OR json_type(m.flags,'$.form') IS NOT NULL
+                 OR json_type(m.flags,'$.sealed') IS NOT NULL))
+               OR {} OR {}) LIMIT 1",
+            since("'$.edited_at'"),
+            since("'$.reacted_at'")
+        )
+    } else {
+        // A reply may open or continue a thread of this chat.
+        format!(
+            "SELECT 1 FROM chat_messages m JOIN bots b ON b.id=?1
+             WHERE m.chat_id IN (SELECT id FROM chats WHERE id=?2 OR parent_chat_id=?2) AND (
+               (m.sender='bot:'||b.name AND (m.id>?3 OR {}))
+               OR {}) LIMIT 1",
+            since("'$.edited_at'"),
+            since("'$.reacted_at.\"bot:'||b.name||'\"'")
+        )
+    };
+    let answered = conn
+        .query_row(&answered, params![bot, chat, msg, at], |_| Ok(()))
+        .optional()?
+        .is_some();
+    Ok((!answered).then_some(msg))
+}
+
+/// The `stop` hook's reason to a run about to end without an answer.
+fn no_reply_text(key: &str, msg: i64) -> String {
+    let send = if crate::messaging::chat_of_key(key).is_some() {
+        "axe chat send"
+    } else {
+        "axe tg send"
+    };
+    format!(
+        "axe bot: the owner's message #{msg} has no reply from you in this chat. Your final \
+         text was not delivered: the owner never sees it. Send your answer now with \
+         `{send} 'text'`. If no reply is needed, or you already answered elsewhere, end again."
+    )
+}
+
 /// After [`finish`]: retires the session of a cleanly exited run that ended with
 /// at least the bot's threshold of context ([`Rotation::shrink_at`]), so the
 /// next wake starts fresh.
@@ -3591,22 +3681,7 @@ pub fn shrink_after(
     if stored.as_deref() != Some(session.as_str()) {
         return Ok(None);
     }
-    // Replies are not threaded reliably, so the rule is by order: the owner's
-    // latest message (not a button press or reaction) needs a later reply.
-    // The server's voice ack (`telegram.rs`) is not one. Only a Telegram
-    // context holds a conversation: its own chat's messages count.
-    let chat = crate::bot_context::parse_key(&key)?.1;
-    let (last_in, last_out): (Option<i64>, Option<i64>) = match chat {
-        Some(chat) => conn.query_row(
-            "SELECT MAX(CASE WHEN direction='in' AND kind NOT IN ('button','reaction') THEN id END),
-                    MAX(CASE WHEN direction='out' AND json_type(flags,'$.voice_ack') IS NULL THEN id END)
-             FROM bot_messages WHERE bot_id=?1 AND chat_id=?2",
-            params![bot, chat],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?,
-        None => (None, None),
-    };
-    let unanswered = last_in.filter(|i| last_out.is_none_or(|o| o < *i));
+    let unanswered = unanswered(conn, bot, ctx, &key, None)?;
     let mut body = json!({"run":run,"session_id":session,"context_tokens":tokens,
         "threshold":threshold,"context":key});
     let kind = if let Some(msg) = unanswered {
@@ -3688,6 +3763,10 @@ pub struct Inbox {
     /// was just denied with an owner message: deny this one too.
     #[serde(default)]
     pub batch_denied: bool,
+    /// Text for a `stop` hook that took nothing in a run whose owner message
+    /// still has no reply, once per run ([`unanswered`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_reply: Option<String>,
 }
 
 /// Lists undelivered wakes, or with `take` atomically marks the due ones as
@@ -3696,7 +3775,8 @@ pub struct Inbox {
 /// `pre-tool` hook takes only owner messages and presses (it denies the
 /// call), and reports [`Inbox::batch_denied`] for the rest of a denied batch.
 /// A `post-tool` hook also gets the long-run nudge, at most once per
-/// `nudge_after` interval.
+/// `nudge_after` interval, and a `stop` hook that takes nothing gets
+/// [`Inbox::no_reply`] at most once per run, so a run can always end.
 #[allow(clippy::too_many_arguments)]
 pub fn inbox(
     conn: &mut Connection,
@@ -3846,6 +3926,31 @@ pub fn inbox(
                 .to_string(),
         )?;
     }
+    let mut no_reply = None;
+    if hook == Some("stop") && wakes.is_empty() {
+        let told: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM bot_events WHERE bot_id=?1 AND kind='stop_hook'
+               AND json_extract(body,'$.run')=?2
+               AND json_type(body,'$.unanswered_message') IS NOT NULL)",
+            params![b.id, run],
+            |r| r.get(0),
+        )?;
+        let key = crate::bot_context::of_run(&tx, run)?.map(|(_, key)| key);
+        if let (false, Some(key)) = (told, key) {
+            if let Some(msg) = unanswered(&tx, b.id, ctx, &key, Some(run))? {
+                event(
+                    &tx,
+                    b.id,
+                    actor,
+                    "stop_hook",
+                    &json!({"run":run,"blocked":true,"wakes":[],"unanswered_message":msg,
+                        "stop_hook_active":stop_hook_active})
+                    .to_string(),
+                )?;
+                no_reply = Some(no_reply_text(&key, msg));
+            }
+        }
+    }
     let open_cards = open_cards_for(&tx, b.id, &wakes)?;
     tx.commit()?;
     Ok(Inbox {
@@ -3853,6 +3958,7 @@ pub fn inbox(
         nudge,
         open_cards,
         batch_denied,
+        no_reply,
     })
 }
 
@@ -4496,7 +4602,8 @@ pub fn messaging_section(facts: &Facts) -> String {
                 "- Current channel: axe_chat (chat {chat}{title}). This chat is with \
                  {with}. Send a plain message with `axe chat send 'text'` (this chat is \
                  the default; `--file PATH` attaches a file, `--buttons \"Yes=yes,No=no\"` \
-                 adds buttons; a press arrives as a message). Use `--reply-to <id>` only \
+                 adds buttons; a press arrives as a message): only what you send reaches the \
+                 chat, never your final text. Use `--reply-to <id>` only \
                  when quoting a specific earlier message in the same chat helps (for \
                  example an older message or one of several topics), not on ordinary \
                  back-and-forth.\n"
@@ -4745,6 +4852,9 @@ pub fn hook_text(hook: &str, inbox: &Inbox) -> Option<String> {
             }
             text.push_str(n);
         }
+    }
+    if let ("stop", Some(n)) = (hook, &inbox.no_reply) {
+        text.push_str(n);
     }
     if text.is_empty() || !HOOKS.contains(&hook) {
         return None;

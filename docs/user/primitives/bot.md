@@ -221,6 +221,16 @@ never interrupted. A runtime without hooks gets mid-run
 messages in its next run. See `inbox`, `hook_output` and `hook_plugin` in
 `crates/axe-core/src/bot.rs`.
 
+You see only what a bot sends (`axe chat send`, `axe tg send`), never the
+text a run ends with. When a run took your message and tries to end with
+nothing sent to that chat since (no message, edit or reaction), the same stop
+hook holds it once and says that its final text was not delivered: the bot
+sends its answer, or ends again if none is needed. It happens at most once per
+run, and not for button presses, reactions, schedules or messages from other
+bots. The server decides it from the stored messages, so both the server and
+the node need a version that has it; a runtime without hooks has only the bot
+protocol's rule. See `unanswered` in `crates/axe-core/src/bot.rs`.
+
 Telegram owner commands (`/status`, `/node`, `/cost`, `/runtimes`,
 `/board`, ...) are answered by the server without waking the bot. Each one is
 recorded in `axe bot log NAME` as a `command` event with the command name

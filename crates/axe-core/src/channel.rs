@@ -201,7 +201,18 @@ pub fn record_edit(
             )?;
         }
     }
-    Ok(())
+    mark_time(conn, msg, "$.edited_at")
+}
+
+/// Records the bot's reaction to message `msg`.
+pub fn record_react(conn: &Connection, msg: i64) -> Result<()> {
+    mark_time(conn, msg, "$.reacted_at")
+}
+
+/// Stamps flag `path` of message `msg` with the time: the bot's edit or
+/// reaction counts as its reply to what came before (`bot::unanswered`).
+fn mark_time(conn: &Connection, msg: i64, path: &str) -> Result<()> {
+    set_flag(conn, msg, path, &bot::ts(crate::remote::epoch()).into())
 }
 
 /// Records a pin or unpin of message `msg`.

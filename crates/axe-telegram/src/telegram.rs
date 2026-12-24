@@ -4225,6 +4225,7 @@ impl Gateway {
             "setMessageReaction",
             &json!({"chat_id": m.chat_id, "message_id": m.message_id, "reaction": [{"type":"emoji","emoji":emoji}]}),
         )?;
+        store.record_react(msg)?;
         Ok(json!({"id": msg}))
     }
 
