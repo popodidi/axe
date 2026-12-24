@@ -183,13 +183,13 @@ describe("notification rules", () => {
   });
 
   it("switches one event of the all rule and keeps the rest", () => {
-    expect(workWake([], "done", true)).toEqual(["done"]);
-    expect(workWake(all("done"), "new", true)).toEqual(["done", "new"]);
-    expect(workWake(all("new", "blocked", "escalated", "done"), "new", false)).toEqual(["blocked", "escalated", "done"]);
-    expect(workWake(all("new", "blocked", "escalated", "done"), "done", false)).toEqual(["new", "blocked", "escalated"]);
-    expect(workWake(all("pending", "escalated"), "escalated", false)).toEqual(["pending"]);
-    expect(workWake(all("done"), "done", true)).toEqual(["done"]);
-    expect(workWake(all("done"), "done", false)).toBeNull();
+    expect(workWake([], "all", ["done"], true)).toEqual(["done"]);
+    expect(workWake(all("done"), "all", ["new"], true)).toEqual(["done", "new"]);
+    expect(workWake(all("new", "blocked", "escalated", "done"), "all", ["new"], false)).toEqual(["blocked", "escalated", "done"]);
+    expect(workWake(all("new", "blocked", "escalated", "done"), "all", ["done"], false)).toEqual(["new", "blocked", "escalated"]);
+    expect(workWake(all("pending", "escalated"), "all", ["escalated"], false)).toEqual(["pending"]);
+    expect(workWake(all("done"), "all", ["done"], true)).toEqual(["done"]);
+    expect(workWake(all("done"), "all", ["done"], false)).toEqual([]);
   });
 
   it("accepts an all rule with every event the server can store on it", () => {

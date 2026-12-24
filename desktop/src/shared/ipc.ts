@@ -20,6 +20,7 @@ import type { WidgetBounds, WidgetEvent, WidgetMountOptions, WidgetPaneDiagnosti
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import type { ChatShortcutCommand, TabNumber } from "./shortcuts";
 import type { PrivacyApi } from "./privacy";
+import type { SettingsSection } from "./settings-sections";
 import type { TelemetryNote } from "./telemetry-note";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
@@ -291,8 +292,7 @@ export type AxeApi = {
   privacy: PrivacyApi;
 };
 
-/** A section in Settings (`settings-dialog.tsx`). */
-export type SettingsSection = "connection" | "node" | "speech" | "rules" | "general" | "remote" | "voice" | "notifications" | "cli" | "privacy" | "updates";
+export type { SettingsSection };
 
 /** Canonical close-active-pane command dispatched from Main to the renderer. */
 export type CloseActivePaneCommand = {

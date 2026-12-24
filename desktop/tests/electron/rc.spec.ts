@@ -510,6 +510,61 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     expect(cliWith(run5.token, "bot:cos", "rc", "set", "settings.theme=light").ok).toBe(true);
     await expect(page.getByTestId("rc-consent-dialog")).toBeHidden();
 
+    // The same grant opens Settings on Notification Rules and changes what is there: the panel and the server agree,
+    // while the server still refuses the bot itself.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const bot5 = (...args: string[]) => {
+      const r = cliWith(run5.token, "bot:cos", "rc", ...args);
+      expect(r.ok, r.err).toBe(true);
+      return r.out;
+    };
+    const still = () => page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
+    const sinks = async () => (await apiCall("GET", "/api/notification-sinks", ownerToken)).json.sinks as { sink: string; enabled: boolean; config: Record<string, unknown> }[];
+    const telegramSink = async () => (await sinks()).find((s) => s.sink === "telegram");
+    expect(bot5("do", "settings.open", "section=rules")).toContain("settings.open: done");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect(settings.getByRole("heading", { name: "Notification Rules" })).toBeVisible();
+    const fallback = settings.getByRole("switch", { name: "Telegram fallback" });
+    await expect(fallback).not.toBeChecked();
+    if (galleryDir) {
+      await still();
+      await page.screenshot({ path: join(galleryDir, "06-rules-opened.png") });
+    }
+    expect(bot5("set", "settings.rules.telegram=true", "settings.rules.telegramDelay=900")).toContain("settings.rules.telegram = true");
+    await expect(fallback).toBeChecked();
+    await expect(page.getByTestId("rc-attribution")).toContainText("cos turned the Telegram fallback on; set the Telegram fallback to send after 15 min unread");
+    expect(await telegramSink()).toMatchObject({ enabled: true, config: { bot: "cos", delay_seconds: 900 } });
+    await fallback.scrollIntoViewIfNeeded();
+    if (galleryDir) {
+      await still();
+      await page.screenshot({ path: join(galleryDir, "07-telegram-on.png") });
+    }
+    bot5("set", "settings.rules.telegram=false");
+    await expect(fallback).not.toBeChecked();
+    expect(await telegramSink()).toMatchObject({ enabled: false });
+    if (galleryDir) {
+      await still();
+      await page.screenshot({ path: join(galleryDir, "08-telegram-off.png") });
+    }
+    bot5("set", 'settings.rules.bots={"cos":"mentions"}', "settings.rules.chats=all", "settings.rules.escalations=true");
+    expect(JSON.parse(bot5("show", "settings.rules", "--json")).state).toMatchObject({ "settings.rules.bots": { cos: "mentions" }, "settings.rules.chats": "all", "settings.rules.telegram": false });
+    const unknownBot = cliWith(run5.token, "bot:cos", "rc", "set", "settings.rules.telegramBot=nobody");
+    expect(unknownBot.ok).toBe(false);
+    expect(unknownBot.err).toContain("unknown bot nobody");
+    const direct = await apiCall("POST", "/api/notification-sinks", run5.token, { principal: "owner", sink: "telegram", enabled: true, config: { bot: "cos" } });
+    expect(direct.status).toBe(403);
+    bot5("do", "settings.open", "section=notifications");
+    bot5("set", "settings.notifications.mute=hour", "settings.notifications.sound=subtle");
+    await expect(settings.getByRole("button", { name: "Unmute" })).toBeVisible();
+    if (galleryDir) {
+      await still();
+      await page.screenshot({ path: join(galleryDir, "09-this-mac.png") });
+    }
+    bot5("set", "settings.notifications.mute=off");
+    bot5("do", "settings.close");
+    await expect(settings).toBeHidden();
+    await page.setViewportSize({ width: 540, height: 760 });
+
     // Settings > Remote Control in light+narrow and dark+wide; Revoke invalidates active run5 immediately!
     await page.getByRole("button", { name: /^Profile: / }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();

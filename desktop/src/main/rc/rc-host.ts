@@ -32,7 +32,7 @@
  */
 import { createHash } from "node:crypto";
 import Ajv, { type ValidateFunction } from "ajv";
-import { DEFAULT_RC, type RcSettings, type Theme } from "../../shared/profiles";
+import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type NotificationPrefs, type RcSettings, type Theme } from "../../shared/profiles";
 import {
   nearest,
   RC_CONSENT_TIMEOUT_MAX_MS,
@@ -70,6 +70,7 @@ import {
 } from "../../shared/rc";
 import "../../shared/companion-rc";
 import "../../shared/workspace-rc";
+import { prefPatch, PREFS, readPref, RULES, settingsActionText, settingText } from "../../shared/settings-rc";
 
 /** Who this client is, as `show` names it. */
 export type RcClientInfo = { client_id: string; name: string; profile?: string; app_version: string };
@@ -119,6 +120,8 @@ export type RcHostDeps = {
   info: () => RcClientInfo;
   policy?: RcPolicyStore;
   theme?: { get(): Theme; set(t: Theme): void };
+  /** How this Mac shows notifications (`settings.notifications.*`). */
+  notifications?: { get(): NotificationPrefs; set(patch: Partial<NotificationPrefs>): void };
   activeProfile?: () => string | null;
   /** Main-process scoped screenshot capture (`workspace.screenshot`). */
   screenshot?: (args: Record<string, unknown>) => Promise<RcResult>;
@@ -205,6 +208,8 @@ function canonicalJson(value: unknown): string {
   return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
 }
 
+const same = (a: unknown, b: unknown): boolean => Object.is(a, b) || (typeof a === "object" && typeof b === "object" && canonicalJson(a) === canonicalJson(b));
+
 function requestFingerprint(verb: "show" | "set" | "do" | "watch", path: string | undefined, body: unknown): string {
   if (verb === "show") {
     const raw = (body as { paths?: unknown } | null)?.paths;
@@ -276,13 +281,21 @@ function summarizePatch(patch: Record<string, unknown>): { summary: string; targ
     if (k === "companion.side") return { summary: `moved the companion to the ${String(v)}`, target: "companion" };
     if (k === "companion.width") return { summary: `resized the companion to ${String(v)} px`, target: "companion" };
     if (k === "settings.theme") return { summary: `switched theme to ${String(v)}`, target: "window" };
+    const setting = settingText(k, v);
+    if (setting) return { summary: setting, target: "window" };
     return { summary: `set ${k}`, target: k.startsWith("companion.") ? "companion" : "window" };
+  }
+  // A notification setting never hides in a list of names: each change is told with its value.
+  if (keys.some((k) => settingText(k, patch[k]))) {
+    return { summary: keys.map((k) => summarizePatch({ [k]: patch[k] }).summary).join("; "), target: "window" };
   }
   const hasCompanion = keys.some((k) => k.startsWith("companion."));
   return { summary: `updated ${keys.join(", ")}`, target: hasCompanion ? "companion" : "window" };
 }
 
 function summarizeAction(name: string, args?: Record<string, unknown>): { summary: string; target: "companion" | "window" } {
+  const onSettings = settingsActionText(name, args);
+  if (onSettings) return { summary: onSettings, target: "window" };
   if (name === "search.open") return { summary: "opened global search", target: "window" };
   if (name === "ui.toast") return { summary: "showed a toast", target: "window" };
   if (name === "workspace.screenshot") {
@@ -904,7 +917,7 @@ export class RcHost {
       let any = false;
       for (const [k, prevVal] of Object.entries(rec.inverse)) {
         // Preserve owner state if the human changed this path after the bot's write.
-        if (k in live && !Object.is(live[k], rec.applied[k])) continue;
+        if (k in live && !same(live[k], rec.applied[k])) continue;
         toApply[k] = prevVal;
         live[k] = prevVal;
         any = true;
@@ -949,7 +962,7 @@ export class RcHost {
     for (const [k, v] of Object.entries(patch)) {
       const e = this.entries.get(k);
       if (!e || e.action) continue;
-      if (k in this.lastState && Object.is(this.lastState[k], v)) continue;
+      if (k in this.lastState && same(this.lastState[k], v)) continue;
       this.lastState[k] = v;
       changed[k] = v;
     }
@@ -971,6 +984,12 @@ export class RcHost {
         w.timer = this.timers.setTimeout(() => this.flush(w), this.coalesceMs);
       }
     }
+  }
+
+  /** This Mac's settings changed (Settings, the menu): tells the watchers of
+   * the ones read before. */
+  onSettingsChanged(): void {
+    this.notify(Object.fromEntries(Object.keys(this.lastState).filter((k) => this.isMainPath(k) && k !== "rc.leases").map((k) => [k, this.readMainPath(k)])));
   }
 
   // ---- internal lease & policy helpers -----------------------------------
@@ -1623,13 +1642,14 @@ export class RcHost {
   }
 
   private isMainPath(name: string): boolean {
-    return name === "rc.leases" || name === "profile.active" || name === "settings.theme";
+    return name === "rc.leases" || name === "profile.active" || name === "settings.theme" || name.startsWith(PREFS);
   }
 
   private readMainPath(name: string): unknown {
     if (name === "rc.leases") return [...this.leases.values()].map((l) => this.leaseView(l));
     if (name === "profile.active") return this.deps.activeProfile ? this.deps.activeProfile() : (this.deps.info().profile ?? null);
     if (name === "settings.theme") return this.deps.theme ? this.deps.theme.get() : "system";
+    if (name.startsWith(PREFS)) return readPref(name, this.deps.notifications?.get() ?? DEFAULT_NOTIFICATIONS, this.now());
     return undefined;
   }
 
@@ -1650,20 +1670,21 @@ export class RcHost {
 
   private async applyPatch(patch: Record<string, unknown>): Promise<RcUiReply> {
     const out: Record<string, unknown> = {};
-    const uiPatch: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(patch)) {
-      if (k === "settings.theme") {
-        this.deps.theme?.set(v as Theme);
-        out[k] = this.deps.theme ? this.deps.theme.get() : v;
-      } else {
-        uiPatch[k] = v;
-      }
-    }
+    const main = Object.keys(patch).filter((k) => this.isMainPath(k));
+    const uiPatch = Object.fromEntries(Object.entries(patch).filter(([k]) => !main.includes(k)));
+    // The window may refuse its part, so it goes first: then nothing changed.
     if (Object.keys(uiPatch).length) {
       const r = await this.ui({ op: "apply", patch: uiPatch });
       if (!r.ok) return r;
       if (r.value && typeof r.value === "object") Object.assign(out, r.value as Record<string, unknown>);
     }
+    const prefs: Partial<NotificationPrefs> = {};
+    for (const k of main) {
+      if (k === "settings.theme") this.deps.theme?.set(patch[k] as Theme);
+      else Object.assign(prefs, prefPatch(k, patch[k], this.now()));
+    }
+    if (Object.keys(prefs).length) this.deps.notifications?.set(prefs);
+    for (const k of main) out[k] = k === "settings.theme" && !this.deps.theme ? patch[k] : this.readMainPath(k);
     return { ok: true, value: out };
   }
 
@@ -1683,6 +1704,14 @@ export class RcHost {
       Object.assign(this.lastState, state.value as Record<string, unknown>);
     }
     return { ok: true, body: { client: this.deps.info(), schema_rev: this.schemaRev, rev: this.rev, manifest: entries, state: state.value } };
+  }
+
+  /** `applied` with a map of bots cut to the bots the change named. */
+  private asAsked(patch: Record<string, unknown>, applied: Record<string, unknown>): Record<string, unknown> {
+    const key = `${RULES}bots`;
+    const all = applied[key] as Record<string, unknown> | undefined;
+    if (!all) return applied;
+    return { ...applied, [key]: Object.fromEntries(Object.keys((patch[key] ?? {}) as object).map((b) => [b, all[b]])) };
   }
 
   private async set(
@@ -1746,16 +1775,23 @@ export class RcHost {
     }
     try {
       const r = await this.applyPatch(patch);
-      if (!r.ok) return { ok: false, error: r.error };
-      const applied = (r.value && typeof r.value === "object" ? r.value : patch) as Record<string, unknown>;
+      let applied = (r.ok && r.value && typeof r.value === "object" ? r.value : patch) as Record<string, unknown>;
+      if (!r.ok) {
+        // A server that failed halfway: the owner still sees, and can undo, what did change.
+        if (!Object.keys(patch).some((k) => k.startsWith(RULES))) return { ok: false, error: r.error };
+        const now = await this.readPaths(Object.keys(patch));
+        const live = (now.ok && now.value && typeof now.value === "object" ? now.value : {}) as Record<string, unknown>;
+        applied = Object.fromEntries(Object.entries(live).filter(([k, v]) => k in preValues && !same(preValues[k], v)));
+        if (!Object.keys(applied).length) return { ok: false, error: r.error };
+      }
       const inverse: Record<string, unknown> = {};
       for (const k of Object.keys(applied)) {
-        if (k in preValues && !Object.is(preValues[k], applied[k])) {
+        if (k in preValues && !same(preValues[k], applied[k])) {
           inverse[k] = preValues[k];
         }
       }
       this.notify(applied);
-      const { summary, target } = summarizePatch(applied);
+      const { summary, target } = summarizePatch(this.asAsked(patch, applied));
       const isOneShot = actor.kind === "bot" && !lease;
       const rec: ChangeRecord = {
         id: this.nextChangeId++,
@@ -1794,7 +1830,7 @@ export class RcHost {
         this.pauseDriver();
       }
       this.emitDriveChange();
-      return { ok: true, body: { state: applied, rev: this.rev } };
+      return r.ok ? { ok: true, body: { state: applied, rev: this.rev } } : { ok: false, error: r.error };
     } finally {
       if (actor.kind === "bot") this.inFlightWrites = Math.max(0, this.inFlightWrites - 1);
     }

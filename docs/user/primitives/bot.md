@@ -293,7 +293,7 @@ Desktop enforces three consent scopes locally: an ungranted call waits up to
 `--consent-timeout` (default 60 s, max 120 s; `--no-wait` disables waiting)
 while prompting the owner to choose **Allow once** (that exact action/request
 only, consumed once), **Allow this run** (all supported window and settings
-controls until this run ends), or **Always allow** (the same controls across
+controls, the notification settings too, until this run ends), or **Always allow** (the same controls across
 runs on that Desktop until revoked, matching the local **Settings → Remote
 Control** per-bot list). `private` reads stay owner-only and `data` writes are
 denied. Ending control (when the bot run finishes, `axe rc end`, `⌘.` takeover,

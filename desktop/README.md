@@ -147,7 +147,10 @@ request, with the caller it verified, to one of them.
   private, summary, JSON Schema) next to the state it exposes; the companion's
   and app's are in `src/shared/companion-rc.ts` (`companion.form`,
   `companion.side`, `companion.width`, `companion.messages` [private],
-  `settings.theme`, `profile.active`, `rc.leases`, `search.open`, `ui.toast`).
+  `settings.theme`, `profile.active`, `rc.leases`, `search.open`, `ui.toast`),
+  and Settings' in `src/shared/settings-rc.ts` (`settings.open`, `settings.close`,
+  and the notification panels as `settings.rules.*` and
+  `settings.notifications.*`, with the text the owner reads for each change).
   Remote control settings, consent answers and allow lists are never in the
   manifest. A name is never repurposed: a breaking change gets a new one.
 - `src/main/rc/rc-host.ts` (`RcHost`): the manifest, its `schema_rev`, Ajv
@@ -181,6 +184,9 @@ request, with the caller it verified, to one of them.
   with the profile as Settings and the drag do, and pushes local UI state
   changes back to Main (`axe:rc-state`, `validate.rcState`) for active watch
   streams.
+- `src/renderer/notification-rules.ts` reads and changes the notification rules
+  for both the Notification Rules section and `settings.rules.*`: in turn, from
+  the server's current rules, writing only what differs.
 - `ClientBridge` opens the chat socket with `?rc=1` on a server with
   capability `rc`, sends `rc_hello` (the profile's random `rcClientId` in
   `profiles.json`, this Mac's name) after `hello`, answers each `rc_req`

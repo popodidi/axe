@@ -6,12 +6,12 @@
  */
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { SETTINGS_SECTIONS } from "../shared/settings-sections";
 import { shortcutKeycap } from "../shared/shortcuts";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp, settle } from "../test/render";
 import { goTo, openSettings, rail } from "../test/settings";
 import { cmdkSettingsItems } from "./components/cmdk";
-import { SETTINGS_SECTIONS } from "./components/settings-dialog";
 import { pickUiState } from "./ui-state";
 import { createHud } from "./hud-store";
 

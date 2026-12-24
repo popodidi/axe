@@ -24,7 +24,7 @@
  * or thread that no longer exists is dropped by the companion once the chat
  * list loads (`components/hud.tsx`).
  */
-import type { SettingsSection } from "../shared/ipc";
+import { SETTINGS_SECTIONS, type SettingsSection } from "../shared/settings-sections";
 import type { ExpandedForm, Form, HudState } from "./hud-store";
 
 export const UI_STATE_VERSION = 1;
@@ -43,19 +43,7 @@ export type UiState = {
 
 export type PersistedUiState = { version: typeof UI_STATE_VERSION } & UiState;
 
-const SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
-  "connection",
-  "node",
-  "speech",
-  "rules",
-  "general",
-  "remote",
-  "voice",
-  "notifications",
-  "cli",
-  "privacy",
-  "updates",
-]);
+const SECTIONS: ReadonlySet<string> = new Set(SETTINGS_SECTIONS.map(([section]) => section));
 
 const id = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
 

@@ -97,6 +97,11 @@ the owner reads and changes every principal's; a bot (or a task run, as its
 task's owner bot) only its own, or another bot's with `bot.control` on it,
 and never the owner's (403).
 
+A bot that asks for remote control of Axe can change the owner's notification
+settings there, once the owner allows it: Axe makes the change as the owner's
+own app and shows it with **Undo**. See
+[Notification settings](../guides/desktop.md#notification-settings-over-remote-control).
+
 ## API
 
 | Route | What |

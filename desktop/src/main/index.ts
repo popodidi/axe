@@ -794,6 +794,13 @@ app.whenReady().then(async () => {
         notify();
       },
     },
+    notifications: {
+      get: () => settings.app.notifications,
+      set: (patch) => {
+        settings.set({ notifications: patch });
+        notify();
+      },
+    },
     activeProfile: () => (store.activeId ? (store.get(store.activeId)?.name ?? null) : null),
     screenshot: (args) =>
       captureScopedScreenshot(args, {
@@ -938,6 +945,7 @@ app.whenReady().then(async () => {
       settingsChanged: () => {
         syncNativeTheme();
         rcHost.onPolicyChanged();
+        rcHost.onSettingsChanged();
         bridge.refreshRcHello();
       },
       probe: (cfg) => probeServer(cfg, fetcher, undefined, appGate),

@@ -9,11 +9,15 @@ import { useToast } from "@axe-os/ui";
 import { useEffect } from "react";
 import { authorizeTier2Capabilities, type WidgetBlockedEvent } from "../shared/widget-sandbox";
 import type { PaneInstance, ReadinessState, WidgetRegistry } from "../shared/canvas/contract";
-import type { AxeApi } from "../shared/ipc";
+import type { AxeApi, Result } from "../shared/ipc";
+import { ruleSettings, type RuleData } from "../shared/notify-rules";
 import type { CompanionSide } from "../shared/profiles";
 import { rcError, type RcUiCall, type RcUiReply } from "../shared/rc";
+import { RULES, SETTINGS_CLOSE, SETTINGS_OPEN } from "../shared/settings-rc";
+import type { SettingsSection } from "../shared/settings-sections";
 import { collectPaneIds, findEnclosingSplit, hasPane, type SplitPosition } from "../shared/canvas/split-tree";
 import { clampWidth, type Form, type HudStore } from "./hud-store";
+import { changeRules, loadRules, onRulesChanged, type RulePatch } from "./notification-rules";
 import type { TabRailPlacement, WorkspaceStoreApi } from "./workspace-store";
 
 function redactBrowserUrl(raw: unknown): unknown {
@@ -65,6 +69,19 @@ function summarizeWorkspaceLayout(ws: WorkspaceStoreApi): Record<string, unknown
     zoomedPaneId: s.zoomedPaneId,
   };
 }
+
+/** Settings as remote control reaches it: the dialog, and the notification rules on the server. */
+export type RcSettingsUi = {
+  open(section: SettingsSection): void;
+  /** False: the owner has unsaved edits there. */
+  close(): boolean;
+  loadRules(): Promise<Result<RuleData>>;
+  changeRules(patch: RulePatch): Promise<Result<RuleData>>;
+};
+
+const byPath = (data: RuleData): Record<string, unknown> => Object.fromEntries(Object.entries(ruleSettings(data)).map(([k, v]) => [`${RULES}${k}`, v]));
+const rulesError = (r: { status: number; error: string }) =>
+  r.status === 400 ? rcError(400, "rc_invalid", r.error) : rcError(409, "rc_unavailable", `the notification rules did not answer: ${r.error}`.slice(0, 500));
 
 function read(store: HudStore, paths: string[], workspace?: WorkspaceStoreApi): Record<string, unknown> {
   const s = store.getState();
@@ -630,13 +647,40 @@ export async function applyRc(
   profile: string | undefined,
   toast?: (text: string) => void,
   workspace?: WorkspaceStoreApi,
+  settings?: RcSettingsUi,
 ): Promise<RcUiReply> {
   const s = store.getState();
   switch (call.op) {
-    case "read":
-      return { ok: true, value: read(store, call.paths, workspace) };
+    case "read": {
+      const value = read(store, call.paths, workspace);
+      const rules = call.paths.filter((p) => p.startsWith(RULES));
+      if (rules.length && settings) {
+        const r = await settings.loadRules();
+        // A read of the whole window still answers without them.
+        if (!r.ok && rules.length === call.paths.length) return { ok: false, error: rulesError(r) };
+        const all = r.ok ? byPath(r.value) : {};
+        for (const p of rules) if (p in all) value[p] = all[p];
+      }
+      return { ok: true, value };
+    }
     case "apply": {
       const p = call.patch;
+      // What can be refused goes first, so a refused call changes nothing.
+      for (const k of ["workspace.focus", "workspace.zoom"]) {
+        const pid = p[k];
+        if (typeof pid === "string" && workspace && !hasPane(workspace.getState().root, pid)) {
+          return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${pid}`) };
+        }
+      }
+      const rules = Object.entries(p).filter(([k]) => k.startsWith(RULES));
+      let ruleValues: Record<string, unknown> = {};
+      if (rules.length) {
+        if (!settings) return { ok: false, error: rcError(409, "rc_unavailable", "no Settings in this window") };
+        const r = await settings.changeRules(Object.fromEntries(rules.map(([k, v]) => [k.slice(RULES.length), v])));
+        if (!r.ok) return { ok: false, error: rulesError(r) };
+        const all = byPath(r.value);
+        ruleValues = Object.fromEntries(rules.map(([k]) => [k, all[k]]));
+      }
       const saved: { companionSide?: CompanionSide; sideWidth?: number } = {};
       if (p["companion.side"] !== undefined) {
         saved.companionSide = p["companion.side"] as CompanionSide;
@@ -648,18 +692,10 @@ export async function applyRc(
       }
       if (p["companion.form"] !== undefined) s.setForm(p["companion.form"] as Form);
       if (p["workspace.focus"] !== undefined && workspace) {
-        const pid = p["workspace.focus"] as string | null;
-        if (pid !== null && !hasPane(workspace.getState().root, pid)) {
-          return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${pid}`) };
-        }
-        workspace.getState().focusPane(pid);
+        workspace.getState().focusPane(p["workspace.focus"] as string | null);
       }
       if (p["workspace.zoom"] !== undefined && workspace) {
-        const pid = p["workspace.zoom"] as string | null;
-        if (pid !== null && !hasPane(workspace.getState().root, pid)) {
-          return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${pid}`) };
-        }
-        workspace.getState().setZoom(pid);
+        workspace.getState().setZoom(p["workspace.zoom"] as string | null);
       }
       if (p["workspace.tabRail.placement"] !== undefined && workspace) {
         workspace.getState().setTabRailPlacement(p["workspace.tabRail.placement"] as TabRailPlacement);
@@ -671,7 +707,7 @@ export async function applyRc(
         const r = await api.updateProfile(profile, saved);
         if (!r.ok) return { ok: false, error: rcError(409, "rc_unavailable", `saving the profile failed: ${r.error}`) };
       }
-      return { ok: true, value: read(store, Object.keys(p), workspace) };
+      return { ok: true, value: { ...read(store, Object.keys(p), workspace), ...ruleValues } };
     }
     case "restore_workspace": {
       if (!workspace) return { ok: false, error: rcError(409, "rc_unavailable", "no workspace store in this window") };
@@ -691,6 +727,14 @@ export async function applyRc(
       if (call.name === "search.open") {
         s.setCmdk(true);
         return { ok: true, value: {} };
+      }
+      if (settings && call.name === SETTINGS_OPEN.name) {
+        settings.open(call.args.section as SettingsSection);
+        return { ok: true, value: {} };
+      }
+      if (settings && call.name === SETTINGS_CLOSE.name) {
+        if (settings.close()) return { ok: true, value: {} };
+        return { ok: false, error: rcError(409, "rc_unavailable", "Settings has unsaved edits", "the owner saves or discards them first") };
       }
       if (call.name === "ui.toast") {
         const text = typeof call.args.text === "string" ? call.args.text : "";
@@ -785,14 +829,16 @@ export async function applyRc(
 
 /** Answers Main's remote-control calls and reports companion + workspace state changes
  * (from `axe rc set` or local UI interactions) while the shell is mounted. */
-export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefined, workspace?: WorkspaceStoreApi) {
+export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefined, workspace?: WorkspaceStoreApi, dialog?: Pick<RcSettingsUi, "open" | "close">) {
   const toast = useToast();
   useEffect(() => {
+    const settings = dialog && { ...dialog, loadRules: () => loadRules(api), changeRules: (patch: RulePatch) => changeRules(api, patch) };
     const offCall = api.onRcCall((id, call) => {
-      void applyRc(call, store, api, profile, (t) => toast.info(t), workspace)
+      void applyRc(call, store, api, profile, (t) => toast.info(t), workspace, settings)
         .catch((e: unknown) => ({ ok: false as const, error: rcError(400, "rc_error", e instanceof Error ? e.message : "failed") }))
         .then((reply) => api.rcReply(id, reply));
     });
+    const offRules = onRulesChanged(api, (data) => api.rcState(byPath(data)));
     const offStore = store.subscribe((s, prev) => {
       const patch: Record<string, unknown> = {};
       if (s.form !== prev.form) patch["companion.form"] = s.form;
@@ -822,8 +868,9 @@ export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefine
     });
     return () => {
       offCall();
+      offRules();
       offStore();
       offWorkspace?.();
     };
-  }, [api, store, profile, toast, workspace]);
+  }, [api, store, profile, toast, workspace, dialog]);
 }

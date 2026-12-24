@@ -33,8 +33,8 @@
  */
 import { AlertDialog, Alert, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip, useToast } from "@axe-os/ui";
 import { useEffect, useState } from "react";
-import type { SettingsSection } from "../../shared/ipc";
 import { plainHttpRisk, shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type Theme, type CompanionSide } from "../../shared/profiles";
+import { APP_SECTIONS, PROFILE_SECTIONS, SECTION_TITLES, type SettingsSection } from "../../shared/settings-sections";
 import type { UpdateState } from "../../shared/updates";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
@@ -69,26 +69,7 @@ export function partText(s: PartStatus, part: "server" | "node"): string {
   }
 }
 
-export type { SettingsSection };
-const PROFILE_SECTIONS: [SettingsSection, string][] = [
-  ["connection", "Connection"],
-  ["node", "Local Node"],
-  ["speech", "Speech-to-Text"],
-  ["rules", "Notification Rules"],
-];
-const APP_SECTIONS: [SettingsSection, string][] = [
-  ["general", "General"],
-  ["remote", "Remote Control"],
-  ["voice", "Voice"],
-  ["notifications", "Notifications"],
-  ["cli", "CLI"],
-  ["privacy", "Privacy"],
-  ["updates", "Updates"],
-];
-/** Every section with its title, in rail order (⌘K lists them too). */
-export const SETTINGS_SECTIONS: readonly [SettingsSection, string][] = [...PROFILE_SECTIONS, ...APP_SECTIONS];
-const TITLES = Object.fromEntries(SETTINGS_SECTIONS) as Record<SettingsSection, string>;
-const isProfileSection = (s: SettingsSection) => s === "connection" || s === "node" || s === "speech" || s === "rules";
+const isProfileSection = (s: SettingsSection) => PROFILE_SECTIONS.some(([id]) => id === s);
 
 type Form = { name: string; url: string; listen: string; apiKey: string; nodeEnabled: boolean; nodeKey: string };
 const formOf = (p: ProfileView): Form => ({
@@ -122,22 +103,31 @@ export function SettingsDialog({
   onOpenChange,
   state,
   updates = null,
-  section: initialSection = "connection",
+  target,
   onSectionChange,
+  onHeld,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
   state: ProfilesState;
   updates?: UpdateState | null;
-  section?: SettingsSection;
+  /** The section asked for: a new object moves an open dialog there, its unsaved edits kept. */
+  target?: { section?: SettingsSection };
   /** The section shown changed (Shell remembers it for the next open). */
   onSectionChange?: (section: SettingsSection) => void;
+  /** Whether closing would lose unsaved edits or interrupt a write (`settings.close` over remote control). */
+  onHeld?: (held: boolean) => void;
 }) {
   // Mounted afresh on every open (app.tsx keys it), on the active profile.
   const api = useAxe();
   const links = useLinkDispatch();
   const [pid, setPid] = useState<string | null>(state.activation.activeId);
-  const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [section, setSection] = useState<SettingsSection>(target?.section ?? "connection");
+  const [shownTarget, setShownTarget] = useState(target);
+  if (target !== shownTarget) {
+    setShownTarget(target);
+    if (target?.section) setSection(target.section);
+  }
   useEffect(() => {
     if (open) onSectionChange?.(section);
   }, [open, section, onSectionChange]);
@@ -450,6 +440,7 @@ export function SettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={close} frame busy={working} title="Settings" className={styles.sheet}>
+      {onHeld && <Held held={dirty || working} onHeld={onHeld} />}
       <div className={styles.layout} data-testid="settings">
         <nav className={styles.rail} aria-label="Settings sections">
           <h2 className={styles.title}>Settings</h2>
@@ -486,7 +477,7 @@ export function SettingsDialog({
         <div className={styles.pane}>
           <header className={styles.paneHead}>
             <div className={styles.paneTitle}>
-              <h2>{TITLES[section]}</h2>
+              <h2>{SECTION_TITLES[section]}</h2>
               <span className={styles.scope} data-testid="settings-scope">
                 {profileView ? `Profile · ${p.name}${isActive ? "" : " (idle)"}` : "Axe · This Mac"}
               </span>
@@ -701,6 +692,15 @@ export function SettingsDialog({
       </AlertDialog>
     </Dialog>
   );
+}
+
+/** Tells the shell while the open dialog has something to lose. */
+function Held({ held, onHeld }: { held: boolean; onHeld: (held: boolean) => void }) {
+  useEffect(() => {
+    onHeld(held);
+    return () => onHeld(false);
+  }, [held, onHeld]);
+  return null;
 }
 
 function RailItem({ label, current, onClick }: { label: string; current: boolean; onClick: () => void }) {

@@ -22,7 +22,8 @@ import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
-import { SettingsDialog, type SettingsSection } from "./components/settings-dialog";
+import type { SettingsSection } from "../shared/settings-sections";
+import { SettingsDialog } from "./components/settings-dialog";
 import { useVoiceSettingsRequest } from "./stt";
 import {
   ChromeButton,
@@ -227,19 +228,31 @@ function Shell() {
   const [settings, setSettings] = useState(false);
   // Settings mounts afresh on each open, on the active profile.
   const [opened, setOpened] = useState(0);
-  const [section, setSection] = useState<SettingsSection | undefined>(undefined);
-  const sectionRef = useRef<SettingsSection | undefined>(undefined);
+  // An open Settings moves to the section asked for, its unsaved edits kept.
+  const [target, setTarget] = useState<{ section?: SettingsSection }>({});
   const openAt = useCallback((at?: SettingsSection) => {
     // ⌘K would stay open under the dialog.
     if (store.getState().cmdk) store.getState().setCmdk(false);
-    const prev = sectionRef.current;
-    sectionRef.current = at;
-    setSection(at);
+    setTarget({ section: at });
     setSettings((wasOpen) => {
-      if (!wasOpen || at !== prev) setOpened((n) => n + 1);
+      if (!wasOpen) setOpened((n) => n + 1);
       return true;
     });
   }, [store]);
+  const heldRef = useRef(false);
+  const onHeld = useCallback((held: boolean) => void (heldRef.current = held), []);
+  /** Settings for remote control: `close` is refused while the owner has unsaved edits there. */
+  const rcSettings = useMemo(
+    () => ({
+      open: openAt,
+      close: () => {
+        if (heldRef.current) return false;
+        setSettings(false);
+        return true;
+      },
+    }),
+    [openAt],
+  );
   /** The Settings section shown last (persisted per profile with the companion, `ui-state.ts`). */
   const lastSectionRef = useRef<SettingsSection | null>(null);
   const [lastSection, setLastSection] = useState<SettingsSection | null>(null);
@@ -390,7 +403,7 @@ function Shell() {
   useOpenTargets(activeId && !workspaceLoading ? activeId : null, useCallback(() => setSettings(false), []));
   const resolvedTheme = useTheme(state?.app.theme);
   useClientSettings(active);
-  useRcUi(api, store, activeId ?? undefined, workspace);
+  useRcUi(api, store, activeId ?? undefined, workspace, rcSettings);
   const { drive, flashTarget, flashedPaneIds } = useRcDrive();
   // Layer-3/4 modal & floating-overlay occlusion guard for native `WebContentsView`s:
   // Native Electron views paint above DOM, so hide them whenever a modal dialog,
@@ -534,7 +547,7 @@ function Shell() {
         />
       )}
       <RcAttributionBar drive={drive} />
-      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} section={section} onSectionChange={onSectionChange} />
+      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} target={target} onSectionChange={onSectionChange} onHeld={onHeld} />
       {pair}
       <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
         <ProfileSetup keyStore={state.keyStore} first={false} onDone={() => setAdding(false)} />

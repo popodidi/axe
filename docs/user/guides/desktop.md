@@ -998,6 +998,9 @@ Two Settings sections change them
   viewing the chat**, **Show message preview**, **Dock and menu bar unread
   count**, and **Mute this Mac**.
 
+A bot can change both with `axe rc` once you allow it: see
+[Notification settings](#notification-settings-over-remote-control).
+
 ## 5e. Remote control
 
 `axe rc` reads and changes the Desktop window from a terminal, on any
@@ -1014,6 +1017,8 @@ axe rc show                                  # what it supports, with the curren
 axe rc set companion.form=side companion.width=420
 axe rc set companion.form=full --if-rev 3    # optimistic revision check
 axe rc do search.open
+axe rc do settings.open section=rules          # Settings on Notification Rules
+axe rc set settings.rules.telegram=false      # a notification setting
 axe rc end                                   # end the active remote-control lease
 axe rc watch                                 # stream snapshot, coalesced patches and lease events
 axe rc watch companion.form --json           # NDJSON stream for one path
@@ -1026,6 +1031,9 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `companion.width` | 320 to 560 | the docked width in px, saved with the profile (`view`) |
 | `companion.messages` | read-only, owner-only | visible chat/thread ids (`private`) |
 | `settings.theme` | `system`, `dark`, `light` | color theme (`settings`) |
+| `settings.open` (action) | `section`: `connection`, `node`, `speech`, `rules`, `general`, `remote`, `voice`, `notifications`, `cli`, `privacy`, `updates` | opens Settings on that section, or moves an open one there with its unsaved edits kept (`view`) |
+| `settings.close` (action) | none | closes Settings; refused with `rc_unavailable` while you have unsaved edits there (`view`) |
+| `settings.rules.*`, `settings.notifications.*` | see [Notification settings](#notification-settings-over-remote-control) | the controls of **Notification Rules** and **Notifications** (`settings`) |
 | `profile.active` | read-only | active profile name (`view`) |
 | `rc.leases` | read-only | active per-run bot leases (`view`) |
 | `search.open` (action) | none | opens ⌘K search (`view`) |
@@ -1068,8 +1076,8 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     request prompts again. A one-time `show` does not authorize later reads or
     writes, and a one-time `watch` covers only that read-only stream.
   - **Allow this run** — grants all supported remote-control actions (reads,
-    watch, layout/view controls, and settings such as `settings.theme` and
-    `companion.side`) for that bot run without repeat prompts until the run
+    watch, layout/view controls, and settings: `settings.theme`,
+    `companion.side` and the notification settings) for that bot run without repeat prompts until the run
     ends.
   - **Always allow `<bot>`** — grants the same supported window and settings
     controls for that bot across runs on this Mac until revoked.
@@ -1170,6 +1178,42 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   revisioned `patch` events coalesced at 50 ms on Desktop and `lease`
   lifecycle events, ending with `offline` if Desktop disconnects or
   `rc_ended` if the watcher's lease ends.
+
+### Notification settings over remote control
+
+A bot you allow can change what notifies you, so it can also turn your
+notifications off. **Allow once** covers one such change; **Allow this run** and
+**Always allow** cover them without asking again. The line at the top of the window names each
+setting with its new value and has **Undo**.
+
+| Path | Values | Control in Settings |
+|---|---|---|
+| `settings.rules.chats` | `all`, `mentions`, `mute` | **Every chat** (`mute` is **Off**) |
+| `settings.rules.botChats` | `true`, `false` | **Bot-to-bot chats** |
+| `settings.rules.bots` | `{"<bot>":"default"}`, or `all`, `mentions`, `mute` | the row of each bot; a change names only the bots it changes |
+| `settings.rules.escalations`, `.doneTasks`, `.newTasks`, `.serviceFailures`, `.routineFailures` | `true`, `false` | the **Work** switches |
+| `settings.rules.axe` | `true`, `false` | **Delivery → Axe** |
+| `settings.rules.telegram` | `true`, `false` | **Telegram fallback** |
+| `settings.rules.telegramBot` | a bot's name | **Send through** |
+| `settings.rules.telegramDelay` | `0`, `300`, `900`, `3600` (seconds) | **When** |
+| `settings.notifications.sound` | `silent`, `subtle` | **Sound** |
+| `settings.notifications.quietWhenViewing`, `.preview`, `.badge` | `true`, `false` | **Quiet when viewing the chat**, **Show message preview**, **Dock and menu bar unread count** |
+| `settings.notifications.mute` | `hour`, `tomorrow`, `off`; reads as `off` or the time it ends | **Mute this Mac** |
+
+```sh
+axe rc show settings.rules
+axe rc set 'settings.rules.bots={"ci":"mentions"}'
+axe rc set settings.rules.telegram=true settings.rules.telegramDelay=900
+axe rc set settings.notifications.mute=hour
+```
+
+- `settings.rules.*` changes the active profile's server, so every Mac and
+  `axe subscription` see it; rules and events the section does not show stay.
+  `settings.notifications.*` changes this Mac only.
+- An open section follows at once. An unknown bot or a value outside the table
+  is refused with `rc_invalid`, and nothing in that call is applied.
+- Nothing else in Settings has a path: the connection, API keys, the local
+  node, the CLI, updates and Remote Control's own permissions stay yours.
 
 ### Store widgets
 

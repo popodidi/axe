@@ -62,11 +62,51 @@ export function rulesOf(subs: Subscription[]): Rules {
   return r;
 }
 
-/** The `all *` rule with one event switched, its other events kept (the CLI can set more than the section shows); null removes it. */
-export function workWake(subs: Subscription[], event: "escalated" | "done" | "new", on: boolean): string[] | null {
-  const rest = (subs.find((s) => s.target_kind === "all")?.wake ?? []).filter((w) => w !== event);
-  const w = on ? [...rest, event] : rest;
-  return w.length ? w : null;
+/** The `<kind> *` rule with some events switched, its other events kept (the CLI can set more than the section shows); empty removes it. */
+export function workWake(subs: Subscription[], kind: "all" | "service" | "routine", events: string[], on: boolean): string[] {
+  const rest = (subs.find((s) => s.target_kind === kind && s.target_id === "*")?.wake ?? []).filter((w) => !events.includes(w));
+  return on ? [...rest, ...events] : rest;
+}
+
+/** What the section's controls show, each by the name remote control has for it (`settings.rules.<name>`). */
+export type RuleSettings = {
+  chats: ChatLevel;
+  botChats: boolean;
+  /** Every bot of the server; `default`: as `chats`. */
+  bots: Record<string, ChatLevel | "default">;
+  escalations: boolean;
+  doneTasks: boolean;
+  newTasks: boolean;
+  serviceFailures: boolean;
+  routineFailures: boolean;
+  /** Delivery in Axe. */
+  axe: boolean;
+  /** The Telegram fallback, the bot it sends through (null: no bot yet) and its delay in seconds. */
+  telegram: boolean;
+  telegramBot: string | null;
+  telegramDelay: number;
+};
+
+/** The owner's rules as the server has them; `bots`: the names in the section's order. */
+export type RuleData = { subscriptions: Subscription[]; sinks: NotificationSink[]; bots: string[] };
+
+export function ruleSettings({ subscriptions, sinks, bots }: RuleData): RuleSettings {
+  const r = rulesOf(subscriptions);
+  const telegram = sinkOf(sinks, "telegram");
+  return {
+    chats: r.chats ?? "mute",
+    botChats: r.observed,
+    bots: Object.fromEntries(bots.map((b) => [b, r.bots[b] ?? "default"])),
+    escalations: r.escalations,
+    doneTasks: r.doneTasks,
+    newTasks: r.newTasks,
+    serviceFailures: r.services,
+    routineFailures: r.routines,
+    axe: sinkOf(sinks, "desktop")?.enabled ?? true,
+    telegram: telegram?.enabled ?? false,
+    telegramBot: telegram?.config.bot ?? bots[0] ?? null,
+    telegramDelay: telegram?.config.delay_seconds ?? 300,
+  };
 }
 
 /** One line for a rule the section does not edit. */

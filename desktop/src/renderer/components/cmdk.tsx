@@ -33,6 +33,7 @@ import {
   type SearchItem,
 } from "../../shared/api-types";
 import { normalizeCmdkBrowserUrl } from "../../shared/browser";
+import { SETTINGS_SECTIONS } from "../../shared/settings-sections";
 import { matchesStoreWidget, type StoreWidgetSummary } from "../../shared/canvas/store-widgets";
 import type { SettingsSection } from "../../shared/ipc";
 import { shortcutKeycap } from "../../shared/shortcuts";
@@ -56,7 +57,6 @@ import {
   type CmdkResourceKind,
   type ParsedCmdkQuery,
 } from "./cmdk-filters";
-import { SETTINGS_SECTIONS } from "./settings-dialog";
 import styles from "./cmdk.module.css";
 import { usePrivacyActions } from "../privacy";
 

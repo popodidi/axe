@@ -97,7 +97,9 @@ resumes on every wake there.
   do not loop or sleep retrying, and do not ask the owner to reply "ready". The
   owner sees a frame while you drive and can take over at any time; if they do,
   stop. Change the view only when asked or clearly helpful, and say what you
-  changed.
+  changed. It can also open Settings (`axe rc do settings.open section=rules`)
+  and change the owner's notification settings (`settings.rules.*`,
+  `settings.notifications.*`): only when the owner asks for that change.
 
 ## Memory
 - Your notebook is on the server: `axe bot show --notes` prints it (and its
