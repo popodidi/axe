@@ -1,19 +1,22 @@
 name: ci
 
-# Pull requests run the fast checks: fmt, clippy and tests without the built
-# dashboard (tests/embed_ui.rs checks `/` says the portal is not built), which include tests/doc_commands.rs: every `axe ...` command in README.md
-# and docs/user/ parses against the CLI), the TS types test, the docs link
-# check, the form page's unit tests, the web job when the dashboard or
-# the shared UI package (packages/ui) changed, and the desktop job when Axe
-# Desktop (desktop/), the shared UI package or the API types it reads
-# changed, and the electron-e2e job when those or the crates `axe` is built
-# from changed (scripts/ci_scope.py).
+# Pull requests run the fast checks: fmt, clippy, the TS types test and the
+# Rust tests the change can affect, in up to three parallel jobs
+# (scripts/ci_rust.py), without the built dashboard (tests/embed_ui.rs checks
+# `/` says the portal is not built) and with a tenth of the random model
+# tests' sequences; the docs link check, the form page's unit tests, the web
+# job when the dashboard or the shared UI package (packages/ui) changed, and
+# the desktop job when Axe Desktop (desktop/), the shared UI package or the
+# API types it reads changed, and the electron-e2e job when those or the
+# crates `axe` is built from changed (scripts/ci_scope.py).
 # release.yml calls this workflow with `full: true` on a v* tag (and on a
 # release-dry-run/* branch push): that builds the dashboard (web/out) before
 # the Rust checks, so they run on the embedded dashboard as releases ship it,
-# and always runs the web and desktop jobs. It leaves out electron-e2e:
-# release-gate.yml has its own job for that suite.
-# Pushes to main run nothing: the pull request's run covers the merged code.
+# runs every Rust test with every random sequence, and always runs the web
+# and desktop jobs. It leaves out electron-e2e: release-gate.yml has its own
+# job for that suite.
+# Pushes to main run no checks: the pull request's run covers the merged code.
+# rust-cache.yml saves the dependency cache there.
 # A pull request into a release branch (release/vX.Y, the weekly release
 # train's patch line) also runs backport-safety: it keeps the branch's vX.Y.0
 # SCHEMA_VERSION, PROTOCOL, MIN_PROTOCOL and MIN_NODE_PROTOCOL
@@ -23,7 +26,7 @@ on:
   workflow_call:
     inputs:
       full:
-        description: Build the dashboard before the Rust checks and always run the web job
+        description: Build the dashboard before the Rust checks, run every Rust test and always run the web job
         type: boolean
         default: false
 
@@ -44,9 +47,77 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  rust:
+  # The Rust part. `rust-scope` picks the test programs a pull request can
+  # affect and splits them by measured time (scripts/ci_rust.py); full runs
+  # them all. Every program is in exactly one shard.
+  rust-scope:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      checks: ${{ steps.plan.outputs.checks }}
+      fmt: ${{ steps.plan.outputs.fmt }}
+      clippy: ${{ steps.plan.outputs.clippy }}
+      bindings: ${{ steps.plan.outputs.bindings }}
+      tunnel: ${{ steps.plan.outputs.tunnel }}
+      install: ${{ steps.plan.outputs.install }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # The pull_request merge commit and its base parent, for ci_scope.py.
+          fetch-depth: 2
+      - name: Select and split the tests
+        id: plan
+        env:
+          FULL: ${{ inputs.full }}
+        run: python3 scripts/ci_rust.py plan
+
+  rust-tests:
+    name: rust-tests (${{ matrix.shard }})
+    needs: rust-scope
+    if: needs.rust-scope.outputs.shards != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.rust-scope.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      # The dependency build cache rust-cache.yml saves on main. Nothing here
+      # saves one: a copy per pull request pushed main's out of GitHub's 10 GB.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
+      # Release gate only (full): embed the dashboard, as releases do, so
+      # tests/embed_ui.rs serves it. Built before any cargo step: a binary
+      # built without web/out does not re-embed when it appears.
+      - uses: actions/setup-node@v4
+        if: inputs.full
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Build the dashboard for embedding
+        if: inputs.full
+        run: npm ci && npm -w web run build
+      # A pull request runs a tenth of the random model tests' sequences.
+      - name: Test
+        env:
+          FULL: ${{ inputs.full }}
+          PROGRAMS: ${{ matrix.programs }}
+        run: python3 scripts/ci_rust.py run
+
+  rust-checks:
+    needs: rust-scope
+    if: needs.rust-scope.outputs.checks == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,47 +125,62 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      # Node: the release gate's dashboard build and the real Vite tunnel
-      # test below.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
+      # Node: the release gate's dashboard build and the Vite tunnel test.
       - uses: actions/setup-node@v4
+        if: inputs.full || needs.rust-scope.outputs.tunnel == 'true'
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: package-lock.json
-      # Dependency build cache in the GitHub Actions cache. A pull request
-      # restores its own earlier run's cache (or main's); only pull request
-      # runs save, since a tag or dry-run branch cache is never read again.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: ${{ github.event_name == 'pull_request' }}
-      # Release gate only (full): embed the dashboard, as releases do, so
-      # tests/embed_ui.rs serves it. Built before any cargo step: a binary
-      # built without web/out does not re-embed when it appears.
       - name: Build the dashboard for embedding
         if: inputs.full
         run: npm ci && npm -w web run build
       - name: Format
+        if: needs.rust-scope.outputs.fmt == 'true'
         run: cargo fmt --check
       - name: Clippy
+        if: needs.rust-scope.outputs.clippy == 'true'
         run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test
-        run: cargo test --locked
       # Tunnels end to end with a real Vite dev server's hot reload
       # (tests/tunnel_e2e.rs; ignored without AXE_E2E_VITE).
       - name: Tunnel with a real Vite dev server
+        if: needs.rust-scope.outputs.tunnel == 'true'
         run: |
           npm install --prefix "$RUNNER_TEMP/vite" --no-save --no-audit --no-fund vite@8.4.1
           AXE_E2E_VITE="$RUNNER_TEMP/vite/node_modules/vite/bin/vite.js" \
             cargo test --locked --test tunnel_e2e -- --ignored
       - name: Web API types are current
+        if: needs.rust-scope.outputs.bindings == 'true'
         run: cargo test --locked --features ts --test ts_bindings
       # install.sh (POSIX sh): shellcheck, then an install of the debug
       # binary from a local release fixture under dash (no network).
       - name: Install script
+        if: needs.rust-scope.outputs.install == 'true'
         run: |
           shellcheck install.sh scripts/test_install.sh scripts/cargo_shared.sh
           cargo build --locked -p axe-os
           scripts/test_install.sh target/debug/axe
+
+  # The one result to look at (and the name release_gate_evidence.py and any
+  # required check use): red when a job the plan asked for failed, was
+  # cancelled or did not run; green when the plan left it out.
+  rust:
+    needs: [rust-scope, rust-tests, rust-checks]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Result of the Rust jobs
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci_rust.py summary
 
   docs:
     runs-on: ubuntu-latest
