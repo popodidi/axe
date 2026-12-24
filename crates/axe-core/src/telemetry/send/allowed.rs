@@ -1,42 +1,18 @@
 //! Whether anything may be sent. Every answer but a clear yes is no.
-use std::path::Path;
-
-use serde::{Deserialize, Serialize};
-
+use super::super::choices::Choices;
 use crate::config::{Telemetry, TelemetryLevel};
 
 /// Where this build sends to. No build has a destination yet, so nothing is
 /// sent unless `[telemetry] endpoint` names one.
 const DESTINATION: Option<&str> = None;
 
-/// What the user was told and said, in `<dir>/choices.json`: one answer for
-/// all of Axe on this machine that shares the folder.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Choices {
-    /// When the notice about Basic was shown (Unix seconds). Before that
-    /// nothing is sent, and nothing from before it ever is.
-    pub notice_at: Option<u64>,
-    /// The answer about Usage, and when it was given.
-    pub usage: Option<bool>,
-    pub usage_at: Option<u64>,
-}
-
-impl Choices {
-    /// A file that is missing or cannot be read is no answer.
-    pub fn read(dir: &Path) -> Choices {
-        std::fs::read(dir.join("choices.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
-    }
-}
-
 /// What may be sent, and from when on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Allowed {
     pub basic_since: Option<u64>,
     pub usage_since: Option<u64>,
+    /// Whether agents may send reports on their own, for the version check.
+    pub auto_reports: bool,
 }
 
 /// The configured destination without its last `/`, if batches may go there:
@@ -73,13 +49,15 @@ pub fn possible(cfg: &Telemetry) -> Option<String> {
 
 /// What the user's answers add to [`possible`].
 pub fn allowed(cfg: &Telemetry, c: &Choices) -> Allowed {
-    let Some(basic_since) = c.notice_at else {
+    let Some(notice) = c.notice_at.filter(|_| c.basic != Some(false)) else {
         return Allowed::default();
     };
     let usage = cfg.send == TelemetryLevel::Usage && c.usage == Some(true);
     Allowed {
-        basic_since: Some(basic_since),
+        // Off and on again starts anew.
+        basic_since: Some(notice.max(c.basic_at.unwrap_or(0))),
         // Without the time of the answer it is not known what it covers.
         usage_since: c.usage_at.filter(|_| usage),
+        auto_reports: c.auto_reports,
     }
 }

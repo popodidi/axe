@@ -21,9 +21,11 @@
 //! written once an hour; only an error or a call slower than 500 ms gets a
 //! line of its own ([`recorder`]). [`store`] keeps the files.
 pub mod child;
+pub mod choices;
 pub mod events;
 pub mod names;
 mod recorder;
+pub mod report;
 pub mod send;
 pub mod store;
 
@@ -59,7 +61,7 @@ pub fn off_because(cfg: &Telemetry) -> Option<&'static str> {
 }
 
 /// Unix seconds.
-fn now() -> u64 {
+pub fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())

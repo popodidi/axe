@@ -15,6 +15,7 @@ const T: u64 = 1_700_006_400;
 const ALL: Allowed = Allowed {
     basic_since: Some(T),
     usage_since: Some(T),
+    auto_reports: false,
 };
 const FROM: From = From {
     app: "server",
@@ -105,6 +106,7 @@ fn only_a_clear_yes_lets_anything_out() {
         notice_at: Some(5),
         usage: Some(true),
         usage_at: Some(9),
+        ..Choices::default()
     };
     let to = Some("https://telemetry.example".to_string());
     // Whoever runs the tests may have set it.
@@ -134,6 +136,7 @@ fn only_a_clear_yes_lets_anything_out() {
     let both = Allowed {
         basic_since: Some(5),
         usage_since: Some(9),
+        auto_reports: false,
     };
     assert_eq!(allowed::allowed(&on, &said), both);
     let basic = Allowed {
@@ -324,6 +327,7 @@ fn nothing_from_before_the_answer_is_sent() {
     let asked = Allowed {
         basic_since: Some(from),
         usage_since: Some(from),
+        auto_reports: false,
     };
     let seen = drive(&mut s, from, T + 12 * HOUR + 3500, asked, |_, u| stored(u));
     assert!(seen
@@ -757,6 +761,7 @@ fn a_run_soon_after_a_check_is_counted() {
     let since = Allowed {
         basic_since: Some(start),
         usage_since: None,
+        auto_reports: false,
     };
     let mut s = sender(dir.path(), "server", start);
     assert_eq!(
@@ -1053,4 +1058,48 @@ fn a_silent_destination_ends_in_time() {
     let a = d.send(Kind::Basic, None, &some_batch());
     assert!(matches!(a, Answer::Later { after: None, .. }), "{a:?}");
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn each_answer_is_told_once_with_the_next_basic_batch() {
+    use super::super::choices::{answered, shown, Answer as Said, Switch};
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let cfg = Telemetry::default();
+    // A server and a node that share the folder.
+    let mut server = sender(d, "server", T);
+    let mut node = sender(d, "node", T);
+    let wording = shown(d, false, T).unwrap();
+    answered(d, Said::No, wording, false, T + 9).unwrap();
+    let mut told = Vec::new();
+    for (s, from) in [(&mut server, T + 10), (&mut node, T + 11)] {
+        let allowed = allowed::allowed(&cfg, &Choices::read(d));
+        assert_eq!((allowed.basic_since, allowed.usage_since), (Some(T), None));
+        for (_, _, b) in drive(s, from, T + 2 * DAY, allowed, |_, u| stored(u)) {
+            assert!(is_basic(&b));
+            told.extend(b.events.into_iter().filter(|e| e.name == "usage_question"));
+        }
+    }
+    let of = |i: usize, f: &str| told[i].get(f);
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(of(0, "change"), Some(Value::Name("shown")));
+    assert_eq!(of(1, "change"), Some(Value::Name("no")));
+    assert_eq!(of(1, "place"), Some(Value::Name("command_line")));
+    assert_eq!(of(1, "wording"), Some(Value::Count(wording.into())));
+
+    // The version check says how the switches stand now.
+    let c = Choices::change(d, |c| {
+        c.set(Switch::Usage, true, T + 2 * DAY);
+        c.set(Switch::Reports, true, T + 2 * DAY);
+    });
+    let on = allowed::allowed(&cfg, &c.unwrap());
+    let seen = drive(&mut server, T + 3 * DAY, T + 4 * DAY, on, |_, u| stored(u));
+    let check = seen.iter().flat_map(|(_, _, b)| &b.events);
+    let check = check.clone().find(|e| e.name == "version_check").unwrap();
+    assert_eq!(check.get("usage_on"), Some(Value::Flag(true)));
+    assert_eq!(check.get("auto_reports_on"), Some(Value::Flag(true)));
+
+    // With Basic off nothing is allowed, not even the last answer.
+    let c = Choices::change(d, |c| c.set(Switch::Basic, false, T + 4 * DAY)).unwrap();
+    assert_eq!(allowed::allowed(&cfg, &c), Allowed::default());
 }

@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use super::super::store::DAY;
+use super::allowed::Allowed;
 use super::outbox::Lost;
 use super::State;
 
@@ -117,7 +118,7 @@ pub fn basic(
     sender: Sender,
     (from, to): (u64, u64),
     due: bool,
-    usage_on: bool,
+    allowed: Allowed,
     lost: Lost,
     lines: &[Line],
 ) -> Option<Batch> {
@@ -155,7 +156,8 @@ pub fn basic(
                 "install_age": age,
                 "starts": runs(false),
                 "crashes": runs(true),
-                "usage_on": usage_on,
+                "usage_on": allowed.usage_since.is_some(),
+                "auto_reports_on": allowed.auto_reports,
             }),
         ));
     }
@@ -167,6 +169,9 @@ pub fn basic(
             "critical_single" => {
                 let key = (text(l, "problem"), number(l, "to_version"));
                 *problems.entry(key).or_default() += 1;
+            }
+            "usage_question" => {
+                events.push(event("usage_question", Value::Object(l.clone())));
             }
             "panic_single" | "crash_single" => {
                 let mut l = l.clone();

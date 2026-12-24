@@ -337,7 +337,7 @@ pub fn size(dir: &Path) -> u64 {
     open + files(dir).iter().map(|e| e.bytes).sum::<u64>()
 }
 
-fn private() -> OpenOptions {
+pub(super) fn private() -> OpenOptions {
     let mut o = OpenOptions::new();
     o.mode(0o600);
     o

@@ -19,7 +19,7 @@
 //! `store`); another one at the same time only records.
 pub mod allowed;
 mod batches;
-mod carrier;
+pub(super) mod carrier;
 mod outbox;
 
 use std::collections::HashSet;
@@ -34,7 +34,8 @@ use serde::{Deserialize, Serialize};
 use super::store::{self, DAY};
 use super::{expand_tilde, now};
 use crate::config::Telemetry;
-use allowed::{Allowed, Choices};
+use super::choices::{Choices, QUESTIONS};
+use allowed::Allowed;
 use batches::{basic, basic_line, usage, week};
 pub use carrier::Answer;
 use carrier::Direct;
@@ -321,7 +322,7 @@ impl Sender {
     fn make(&mut self, now: u64, allowed: Allowed, settle: &dyn Fn()) -> anyhow::Result<()> {
         // What a killed process had begun, with the ids it had.
         if let Some(m) = self.state.making {
-            return self.finish(m, allowed.usage_since.is_some(), now);
+            return self.finish(m, allowed, now);
         }
         if allowed == Allowed::default() {
             // No id before the first answer either.
@@ -340,13 +341,18 @@ impl Sender {
             if due || after_start {
                 settle();
                 self.fresh = false;
+                // Whichever process does this first tells of them.
+                let _ = std::fs::rename(
+                    self.dir.join(QUESTIONS),
+                    self.outbox.dir.join(QUESTIONS),
+                );
                 let m = Making {
                     basic: true,
                     from,
                     to: now,
                     due,
                 };
-                return self.finish(m, allowed.usage_since.is_some(), now);
+                return self.finish(m, allowed, now);
             }
         }
         if let Some(since) = allowed.usage_since {
@@ -363,7 +369,7 @@ impl Sender {
                     to: hour,
                     due: false,
                 };
-                return self.finish(m, true, now);
+                return self.finish(m, allowed, now);
             }
         }
         Ok(())
@@ -393,7 +399,7 @@ impl Sender {
         now >= at
     }
 
-    fn finish(&mut self, m: Making, usage_on: bool, now: u64) -> anyhow::Result<()> {
+    fn finish(&mut self, m: Making, allowed: Allowed, now: u64) -> anyhow::Result<()> {
         self.state.making = Some(m);
         if let Err(e) = self.save() {
             self.state.making = None;
@@ -407,13 +413,14 @@ impl Sender {
             // A run's own line has the start of its hour.
             let since = state.checked_at.unwrap_or(m.from).min(m.from);
             let since = since / HOUR * HOUR;
-            let lines = store::read_slot(&self.dir, &slot, since, m.to, basic_line);
+            let mut lines = store::read_slot(&self.dir, &slot, since, m.to, basic_line);
+            lines.extend(self.questions(m.from, m.to));
             let b = basic(
                 &self.state,
                 self.from,
                 (m.from, m.to),
                 m.due,
-                usage_on,
+                allowed,
                 lost,
                 &lines,
             );
@@ -456,6 +463,16 @@ impl Sender {
                 }
             }
         })
+    }
+
+    /// The questions about Usage of `from..to` this process took.
+    fn questions(&self, from: u64, to: u64) -> Vec<batches::Line> {
+        let text = std::fs::read_to_string(self.outbox.dir.join(QUESTIONS)).unwrap_or_default();
+        let lines = text.lines().filter_map(|l| serde_json::from_str(l).ok());
+        let at = |l: &batches::Line| l.get("at").and_then(serde_json::Value::as_u64);
+        lines
+            .filter(|l| at(l).is_some_and(|at| (from..to).contains(&at)))
+            .collect()
     }
 
     /// What may go out, oldest first.
@@ -584,7 +601,7 @@ fn ids_week(made: u64, bytes: &[u8]) -> Option<u64> {
 }
 
 /// This build and machine, in names of the public list.
-fn from(process: &'static str) -> From {
+pub(super) fn from(process: &'static str) -> From {
     let mut v = env!("CARGO_PKG_VERSION")
         .split(['.', '-'])
         .map(|p| p.parse().unwrap_or(0));
@@ -756,8 +773,10 @@ pub fn describe(cfg: &Telemetry) -> String {
         });
         return format!("nothing ({why})");
     };
-    let a = allowed::allowed(cfg, &Choices::read(&expand_tilde(&cfg.dir)));
+    let choices = Choices::read(&expand_tilde(&cfg.dir));
+    let a = allowed::allowed(cfg, &choices);
     let own = match (a.basic_since, a.usage_since) {
+        (None, _) if choices.basic == Some(false) => "nothing (you turned it off)".into(),
         (None, _) => "nothing (the notice was not shown yet)".into(),
         (Some(_), None) => format!("Basic to {to}; not Usage"),
         (Some(_), Some(_)) => format!("Basic and Usage to {to}"),
@@ -769,6 +788,13 @@ pub fn describe(cfg: &Telemetry) -> String {
         ),
         _ => own,
     }
+}
+
+/// When any part of Axe on this machine last had an upload stored.
+pub fn last_sent(cfg: &Telemetry) -> Option<u64> {
+    let dir = expand_tilde(&cfg.dir);
+    let of = |p: &&str| State::read(&Outbox::new(&dir, p).dir, now()).ok()?.sent_at;
+    store::PROCESSES.iter().filter_map(of).max()
 }
 
 /// Deletes what a kind of process that no longer runs here left, a day after
