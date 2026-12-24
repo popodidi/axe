@@ -10,7 +10,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserEvent } from "../shared/browser";
 import { BrowserViewManager, type BrowserViewLike, type BrowserWebContentsLike } from "./browser-views";
-import { isChildViewAppKey, isFocusAddressShortcut, type BeforeInputLike } from "./close-pane-shortcut";
+import { isChildViewAppKey, isFocusAddressShortcut, isSettingsShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 
 const down = (key: string, mods: Partial<BeforeInputLike> = {}): BeforeInputLike => ({
   type: "keyDown",
@@ -23,11 +23,12 @@ const down = (key: string, mods: Partial<BeforeInputLike> = {}): BeforeInputLike
 });
 
 describe("isChildViewAppKey", () => {
-  it("claims Cmd+K, Cmd+., Cmd+Alt+Arrow and Cmd+Ctrl+Arrow on darwin only", () => {
+  it("claims Cmd+K, Cmd+., Cmd+,, Cmd+Alt+Arrow and Cmd+Ctrl+Arrow on darwin only", () => {
     const cmd = { meta: true };
     expect(isChildViewAppKey(down("k", cmd), "darwin")).toBe(true);
     expect(isChildViewAppKey(down("K", cmd), "darwin")).toBe(true);
     expect(isChildViewAppKey(down(".", cmd), "darwin")).toBe(true);
+    expect(isChildViewAppKey(down(",", cmd), "darwin")).toBe(true);
     for (const arrow of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]) {
       expect(isChildViewAppKey(down(arrow, { meta: true, alt: true }), "darwin")).toBe(true);
       expect(isChildViewAppKey(down(arrow, { meta: true, control: true }), "darwin")).toBe(true);
@@ -53,6 +54,21 @@ describe("isChildViewAppKey", () => {
       expect(isChildViewAppKey(down("ArrowUp", { control: true, alt: true }), platform)).toBe(true);
       expect(isChildViewAppKey(down("k", { meta: true }), platform)).toBe(false);
       expect(isChildViewAppKey(down("c", { control: true }), platform)).toBe(false);
+    }
+  });
+});
+
+describe("isSettingsShortcut", () => {
+  it("matches Cmd+, on darwin and Ctrl+, elsewhere, unmodified, on keyDown", () => {
+    expect(isSettingsShortcut(down(",", { meta: true }), "darwin")).toBe(true);
+    expect(isSettingsShortcut(down(",", { control: true }), "darwin")).toBe(false);
+    expect(isSettingsShortcut(down(",", { meta: true, alt: true }), "darwin")).toBe(false);
+    expect(isSettingsShortcut(down("<", { meta: true, shift: true }), "darwin")).toBe(false);
+    expect(isSettingsShortcut({ ...down(",", { meta: true }), type: "keyUp" }, "darwin")).toBe(false);
+    expect(isSettingsShortcut(down(","), "darwin")).toBe(false);
+    for (const platform of ["linux", "win32"] as const) {
+      expect(isSettingsShortcut(down(",", { control: true }), platform)).toBe(true);
+      expect(isSettingsShortcut(down(",", { meta: true }), platform)).toBe(false);
     }
   });
 });
@@ -125,8 +141,9 @@ describe("BrowserViewManager app key routing (task 4282)", () => {
     const { appKeys, press } = await setup();
     expect(press(down("k", mod))).toBe(true);
     expect(press(down(".", mod))).toBe(true);
+    expect(press(down(",", mod))).toBe(true);
     expect(press(down("ArrowRight", { ...mod, alt: true }))).toBe(true);
-    expect(appKeys.map((k) => k.key)).toEqual(["k", ".", "ArrowRight"]);
+    expect(appKeys.map((k) => k.key)).toEqual(["k", ".", ",", "ArrowRight"]);
   });
 
   it("leaves the page's own shortcuts and typing alone", async () => {

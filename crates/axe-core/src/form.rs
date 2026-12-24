@@ -373,9 +373,12 @@ impl Forms {
     /// Returns the replaced forms' ids.
     pub fn supersede(&self, keep: &str, bot: &str, now: i64) -> Vec<String> {
         let mut forms = self.lock();
-        let Some(sealed::Target::Runtime {
+        let Some(spec) = forms.get(keep).map(|f| f.spec.clone()) else {
+            return vec![];
+        };
+        let sealed::Target::Runtime {
             runtime, provider, ..
-        }) = forms.get(keep).map(|f| f.spec.target.clone())
+        } = spec.target
         else {
             return vec![];
         };
@@ -383,7 +386,8 @@ impl Forms {
         for f in forms.values_mut() {
             let same = matches!(&f.spec.target, sealed::Target::Runtime {
                 runtime: r, provider: p, ..
-            } if *r == runtime && *p == provider);
+            } if *r == runtime && *p == provider)
+                && f.spec.dispatcher == spec.dispatcher;
             if f.spec.form == keep || f.state != OPEN || !same {
                 continue;
             }
@@ -1019,10 +1023,11 @@ mod tests {
             ttl: Some(900),
             from: "/runtimes".into(),
         };
-        let add = |r: &Request| {
-            let (_, s) = key.sign("d", r, 0).unwrap();
+        let add_on = |node: &str, r: &Request| {
+            let (_, s) = key.sign(node, r, 0).unwrap();
             forms.add(r, s, 0).unwrap().spec.form
         };
+        let add = |r: &Request| add_on("d", r);
         let at = |bot: &str| Prompt {
             bot: bot.into(),
             chat: 7,
@@ -1033,6 +1038,7 @@ mod tests {
         forms.prompt_at(&elsewhere, &at("grp"));
         let other_runtime = add(&login("agy-2", "code", None));
         let other_provider = add(&login("agy-1", "api_key", Some("deepseek")));
+        let other_node = add_on("e", &login("agy-1", "code", None));
         let task = add(&req());
         let second = add(&login("agy-1", "code", None));
 
@@ -1046,7 +1052,7 @@ mod tests {
             assert_eq!(f.state, EXPIRED);
             assert_eq!(f.error.as_deref(), Some("replaced by a newer login form"));
         }
-        for f in [&second, &other_runtime, &other_provider, &task] {
+        for f in [&second, &other_runtime, &other_provider, &other_node, &task] {
             assert_eq!(forms.get(f, 5).unwrap().state, OPEN, "{f}");
         }
         // The new prompt in aux's chat holds only the new form's button.

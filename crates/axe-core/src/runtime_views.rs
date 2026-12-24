@@ -1344,9 +1344,11 @@ pub fn alert_text(a: &Value, r: &Routing, me: Option<&str>, c: &Clock) -> String
 }
 
 /// The edited text of a closed card: the runtime works again, was
-/// removed, or (a nearly-out card) its week reset.
-pub fn closed_text(name: &str, why: &str) -> String {
-    let n = display(name);
+/// removed, or (a nearly-out card) its week reset. `node`: the one the card
+/// named.
+pub fn closed_text(name: &str, node: Option<&str>, why: &str) -> String {
+    let on = node.map_or(String::new(), |id| format!(" on {id}"));
+    let n = format!("{}{on}", display(name));
     match why {
         "removed" => format!("{n} was removed."),
         "reset" => format!("{n} works with a fresh week: its quota reset."),
@@ -1483,8 +1485,11 @@ mod tests {
         );
         assert_eq!(if_out("claude-1", &Effect::default(), 2), None);
         assert_eq!(meanwhile(&Effect::default()), "Meanwhile: nothing waits.");
-        assert_eq!(closed_text("claude-1", "ok"), "Claude 1 works again.");
-        assert_eq!(closed_text("claude-2", "removed"), "Claude 2 was removed.");
+        assert_eq!(closed_text("claude-1", None, "ok"), "Claude 1 works again.");
+        assert_eq!(
+            closed_text("claude-2", Some("mac"), "removed"),
+            "Claude 2 on mac was removed."
+        );
     }
 
     #[test]

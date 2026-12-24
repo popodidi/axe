@@ -36,6 +36,7 @@ import { beginResizeDrag, endResizeDrag } from "../resize-drag";
 import { clampRailWidth, clampWidth, executeChatCommand, focusActiveChatComposer, overlayLayerOpen } from "../hud-store";
 import { chatOwnsKey, trackKeySurface } from "../key-scope";
 import { isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
+import type { SettingsSection } from "../../shared/ipc";
 import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
@@ -116,7 +117,8 @@ export function Hud({
   profileId?: string;
   theme?: "dark" | "light";
   previewOccluded?: boolean;
-  onSettings?: () => void;
+  /** Opens Settings on a section, or on the one shown last. */
+  onSettings?: (section?: SettingsSection) => void;
   onWidth?: (w: number) => void;
   onRailWidth?: (w: number) => void;
   local?: boolean;
@@ -618,7 +620,7 @@ export function Hud({
 
   let body;
   let showsChat = false;
-  if (blocking(conn.status) || (!connected && !chats.data)) body = <ConnStateView state={conn} onSettings={onSettings} />;
+  if (blocking(conn.status) || (!connected && !chats.data)) body = <ConnStateView state={conn} onSettings={onSettings && (() => onSettings())} />;
   else if (chats.isError)
     body = (
       <div className={styles.empty} role="alert">
@@ -829,6 +831,7 @@ export function Hud({
           splitIntent={cmdkIntent ? { position: cmdkIntent.position } : null}
           newTabIntent={!cmdkIntent && cmdkNewTab}
           onTakeOver={() => void api.rcTakeOver()}
+          onSettings={onSettings}
           onClose={() => store.getState().setCmdk(false)}
           onPick={(i, place) => {
             const s = store.getState();

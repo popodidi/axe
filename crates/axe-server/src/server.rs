@@ -286,10 +286,11 @@ impl crate::core::Axe for State {
         }
         node_link::with_target(Some(id.into()), || runtimes_view(self))
     }
-    fn on_bot_node(&self, bot: &str, f: &mut dyn FnMut()) {
-        let node = node_bind::bot_node(&self.conn(), bot)
-            .ok()
-            .and_then(|n| node_bind::dispatcher_of(&n).map(str::to_string));
+    fn on_bot_node(&self, bot: &str, node: Option<&str>, f: &mut dyn FnMut()) {
+        let node = node.map(str::to_string).or_else(|| {
+            let n = node_bind::bot_node(&self.conn(), bot).ok()?;
+            node_bind::dispatcher_of(&n).map(str::to_string)
+        });
         match node {
             Some(id) => node_link::with_target(Some(id), &mut *f),
             None => f(),
@@ -325,7 +326,15 @@ impl crate::core::Axe for State {
         runtime_login(self, via, runtime, method, provider).map(|l| l.text)
     }
     fn runtime_add(&self, actor: &db::Actor, harness: &str, bot: Option<&str>) -> Result<String> {
-        let v = runtime_add(self, actor, harness, bot)?;
+        // From another node's card: that node gets the runtime, and the
+        // bot, which does not live there, keeps its own.
+        let home = bot.map(|b| node_bind::bot_node(&self.conn(), b));
+        let home = home.transpose()?;
+        let away = match (node_link::named(), &home) {
+            (Some(n), Some(h)) => node_bind::dispatcher_of(h).is_some_and(|h| h != n),
+            _ => false,
+        };
+        let v = runtime_add(self, actor, harness, bot.filter(|_| !away))?;
         Ok(v["runtime"].as_str().unwrap_or_default().to_string())
     }
     fn bot_runtime_ok(&self, node: &str, name: &str) -> Result<()> {

@@ -1648,7 +1648,7 @@ export class MockApi implements AxeApi {
   private openTargetCbs = new Set<() => void>();
   /** What Main holds for the window (`OpenTargets`): taken once, a ref only when connected. */
   openTarget: OpenTarget | null = null;
-  private openSettingsCbs = new Set<(section: SettingsSection) => void>();
+  private openSettingsCbs = new Set<(section: SettingsSection | null) => void>();
   private closeActivePaneCbs = new Set<(cmd: CloseActivePaneCommand) => void>();
   private newTabCbs = new Set<(cmd: NewTabCommand) => void>();
   setViewing(chatIds: number[]) {
@@ -1665,11 +1665,11 @@ export class MockApi implements AxeApi {
     this.openTarget = null;
     return { ok: true as const, value: t };
   }
-  onOpenSettings(cb: (section: SettingsSection) => void) {
+  onOpenSettings(cb: (section: SettingsSection | null) => void) {
     this.openSettingsCbs.add(cb);
     return () => void this.openSettingsCbs.delete(cb);
   }
-  emitOpenSettings(section: SettingsSection) {
+  emitOpenSettings(section: SettingsSection | null) {
     for (const cb of this.openSettingsCbs) cb(section);
   }
   onCloseActivePane(cb: (cmd: CloseActivePaneCommand) => void) {

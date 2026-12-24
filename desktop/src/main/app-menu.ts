@@ -3,8 +3,8 @@
  * template builder plus a small Electron wrapper (`AppMenu`) that mirrors
  * `AppTray`.
  *
- * Places `Check for Updates…` directly below `About <App>` in the macOS
- * application menu while preserving Electron's standard macOS roles
+ * Places `Check for Updates…` and `Settings…` (`⌘,`) directly below
+ * `About <App>` in the macOS application menu while preserving Electron's standard macOS roles
  * (`about`, `services`, `hide`, `hideOthers`, `unhide`, `quit`) and
  * platform menus (`editMenu`, `viewMenu`, `windowMenu`), including all
  * standard Edit shortcuts (Undo/Redo/Cut/Copy/Paste/Select All).
@@ -24,6 +24,7 @@ export type AppMenuModel = {
 
 export type AppMenuActions = {
   checkUpdates(): void;
+  openSettings?(): void;
   newTab?(source?: "menu" | "shortcut"): void;
   closeActivePane?(source?: "menu" | "shortcut"): void;
   closeWindow?(): void;
@@ -61,6 +62,12 @@ export function appMenuTemplate(m: AppMenuModel, act: AppMenuActions): MenuItemC
       submenu: [
         { role: "about", label: `About ${m.appName}` },
         checkUpdatesMenuItem(m.update, act.checkUpdates),
+        {
+          id: "settings",
+          label: "Settings…",
+          accelerator: "CommandOrControl+,",
+          click: () => act.openSettings?.(),
+        },
         { type: "separator" },
         { role: "services" },
         { type: "separator" },

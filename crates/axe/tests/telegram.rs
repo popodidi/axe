@@ -5260,14 +5260,18 @@ fn report_claude(rig: &Rig, id: &str, state: &str) {
         "/api/dispatcher/register",
         json!({"protocol":axe::version::PROTOCOL,"id": id, "generation": ""}),
     );
-    let g = g["generation"].as_str().unwrap().to_string();
+    report_claude_as(rig, id, g["generation"].as_str().unwrap(), state);
+}
+
+/// [`report_claude`] for a node registered with `generation`.
+fn report_claude_as(rig: &Rig, id: &str, generation: &str, state: &str) {
     let list = json!([{"name": "claude-1", "agent": "claude", "harness": "claude-code",
         "plan": null, "state": state, "healthy": state == "ok", "until": null,
         "last_failure": null, "quota": null, "in_use": 0}]);
     post(
         rig,
         "/api/dispatcher/admission",
-        json!({"id": id, "generation": g,
+        json!({"id": id, "generation": generation,
             "admission": {"runtimes": {"managed": true, "list": list}}}),
     );
 }
@@ -5342,6 +5346,92 @@ fn a_runtime_card_closes_with_its_own_nodes_runtime() {
     });
 }
 
+/// Connects node `id` with its `claude-1` out and returns it with its card.
+fn connect_claude_out(rig: &Rig, id: &str) -> (common::LogRelay, i64) {
+    let node = common::LogRelay::start_as(rig.srv(), id);
+    report_claude_as(rig, id, &node.generation, "limited");
+    claude_alert(rig, id, "limited", "rate_limited", Value::Null);
+    (node, rig.messages().last().unwrap().3)
+}
+
+/// The text of the `n`th (from 1) answer to a button press.
+fn toast_of(rig: &Rig, n: usize) -> String {
+    let all = || rig.stub.calls("answerCallbackQuery");
+    wait_for("the toast", 20, || all().len() >= n);
+    let toast = &all()[n - 1].params["text"];
+    toast.as_str().unwrap_or_default().to_string()
+}
+
+/// Both nodes' `claude-1` are out: Retry now on d2's card asks d2 alone. The
+/// card stays open while d2 cannot take the retry, though d1 (the ops bot's
+/// node) would, and closes once d2 takes it; d1's card is left alone.
+#[test]
+fn retry_on_a_runtime_card_acts_on_its_own_node() {
+    let rig = two_nodes_with_claude_1();
+    let (d1, near) = connect_claude_out(&rig, "d1");
+    report_claude(&rig, "d2", "limited");
+    claude_alert(&rig, "d2", "limited", "rate_limited", Value::Null);
+    let far = rig.messages().last().unwrap().3;
+
+    rig.stub.push(press(100, far, "rtretry:claude-1"));
+    assert_eq!(
+        toast_of(&rig, 1),
+        "The retry did not run: the node is not connected"
+    );
+    rig.stub.wait_confirmed(100);
+    assert!(stored_card(&rig, far).1["closed"].is_null());
+    assert!(d1.changes.lock().unwrap().is_empty(), "d1 was not asked");
+
+    let d2 = common::LogRelay::start_as(rig.srv(), "d2");
+    report_claude_as(&rig, "d2", &d2.generation, "limited");
+    rig.stub.push(press(101, far, "rtretry:claude-1"));
+    assert_eq!(
+        edit_of(&rig, far, 1)["text"],
+        "Claude 1 on d2 works again.",
+        "the closed card still names its node"
+    );
+    assert_eq!(*d2.changes.lock().unwrap(), ["runtime_retry claude-1"]);
+    assert!(d1.changes.lock().unwrap().is_empty(), "d1 was not asked");
+    assert!(stored_card(&rig, near).1["closed"].is_null());
+}
+
+/// The screens a card opens stay on the card's node, press after press: the
+/// list, a runtime, its Retry, and Add runtime, which leaves the runtimes of
+/// the ops bot (it lives on d1) alone.
+#[test]
+fn the_screens_of_a_runtime_card_stay_on_its_node() {
+    let rig = two_nodes_with_claude_1();
+    let d1 = common::LogRelay::start_as(rig.srv(), "d1");
+    report_claude_as(&rig, "d1", &d1.generation, "ok");
+    let (d2, card) = connect_claude_out(&rig, "d2");
+    let agent = || rig.srv().get("/api/bots/cos")["agent"].clone();
+    let before = agent();
+
+    rig.stub.push(press(100, card, "runtimes"));
+    wait_for("the list recorded", 20, || {
+        rig.messages().last().unwrap().2.starts_with("Runtimes")
+    });
+    let (_, _, text, list) = rig.messages().last().unwrap().clone();
+    assert!(text.contains("Claude 1 is out"), "{text}");
+    wait_for("the list's flags", 20, || {
+        stored_card(&rig, list).1["node"] == "d2"
+    });
+    rig.stub.push(press(101, list, "rtacct:claude-1"));
+    let detail = keyboard_of(&edit_of(&rig, list, 1)).concat();
+    let retry = ("Retry now".to_string(), "rtretry:claude-1".to_string());
+    assert!(detail.contains(&retry), "{detail:?}");
+    rig.stub.push(press(102, list, "rtretry:claude-1"));
+    edit_of(&rig, list, 2);
+    rig.stub.push(press(103, list, "rtadd:codex"));
+    edit_of(&rig, list, 3);
+    assert_eq!(
+        *d2.changes.lock().unwrap(),
+        ["runtime_retry claude-1", "runtime_add codex"]
+    );
+    assert!(d1.changes.lock().unwrap().is_empty(), "d1 was not asked");
+    assert_eq!(agent(), before);
+}
+
 /// A removed node reports no more: its open card closes as removed.
 #[test]
 fn a_removed_nodes_runtime_card_closes() {
@@ -5354,7 +5444,7 @@ fn a_removed_nodes_runtime_card_closes() {
     wait_for("the removed node's card to close", 20, || {
         !stored_card(&rig, card).1["closed"].is_null()
     });
-    assert_eq!(stored_card(&rig, card).0, "Claude 1 was removed.");
+    assert_eq!(stored_card(&rig, card).0, "Claude 1 on d2 was removed.");
 }
 
 /// Nodes that share an account reach the same quota window together: each

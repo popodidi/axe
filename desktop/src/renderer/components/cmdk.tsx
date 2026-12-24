@@ -34,6 +34,8 @@ import {
 } from "../../shared/api-types";
 import { normalizeCmdkBrowserUrl } from "../../shared/browser";
 import { matchesStoreWidget, type StoreWidgetSummary } from "../../shared/canvas/store-widgets";
+import type { SettingsSection } from "../../shared/ipc";
+import { shortcutKeycap } from "../../shared/shortcuts";
 import { useStoreWidgets } from "../canvas/store-widgets";
 import type { LinkModifiers } from "../../shared/canvas/contract";
 import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-router";
@@ -54,6 +56,7 @@ import {
   type CmdkResourceKind,
   type ParsedCmdkQuery,
 } from "./cmdk-filters";
+import { SETTINGS_SECTIONS } from "./settings-dialog";
 import styles from "./cmdk.module.css";
 import { usePrivacyActions } from "../privacy";
 
@@ -114,7 +117,8 @@ export type CmdkItemKind =
   | "services"
   | "fleet"
   | "goals"
-  | "pulse";
+  | "pulse"
+  | "settings";
 
 /** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
  * a global resource (`task`, `doc`, `blob`), a store widget (`widget`,
@@ -146,8 +150,10 @@ export type CmdkItem = {
   overview?: OverviewWidgetId;
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
-  /** Optional shell action (e.g. "take_over" for ⌘. in global search). */
-  action?: "take_over" | "report";
+  /** Optional shell action ("take_over" for ⌘., "settings" for ⌘, and "report" in global search). */
+  action?: "take_over" | "settings" | "report";
+  /** The section a `settings` action opens; without one, the section shown last. */
+  section?: SettingsSection;
   /** The sort key: -1 shell action, 0 writable (yours) / exact ref, 1 resources, 2 read-only (bot-to-bot). */
   rank: number;
   /** The bot's activity here, unread messages, the last activity. */
@@ -489,6 +495,14 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
           <path d="M5 4c3 0 2.5 4 5.75 4M5 12c3 0 2.5-4 5.75-4" />
         </svg>
       );
+    case "settings":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <path d="M2.75 5h5.5M11.75 5h1.5M2.75 11h1.5M7.75 11h5.5" />
+          <circle cx="10" cy="5" r="1.75" />
+          <circle cx="6" cy="11" r="1.75" />
+        </svg>
+      );
   }
 }
 
@@ -573,6 +587,42 @@ export function cmdkBundledWidgetItems(query = ""): CmdkItem[] {
   }));
 }
 
+const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/** "Settings" and its sections matching `query`, typed words only: a section
+ * by its title ("voice", "settings voice"), "Settings" alone for "settings"
+ * or "preferences". Nothing for an empty query. Words match as the overviews'
+ * do, and one of a title's must have at least 3 letters (not just the "to" of
+ * Speech-to-Text). */
+export function cmdkSettingsItems(query: string): CmdkItem[] {
+  const typed = words(query);
+  if (typed.length === 0) return [];
+  const own = "settings preferences";
+  const row = (id: string, label: string, meta: string, section?: SettingsSection): CmdkItem => ({
+    id,
+    kind: "settings",
+    label,
+    hint: section ? `Settings · ${label}` : `Open Settings (${meta})`,
+    meta,
+    chat: 0,
+    thread: null,
+    bot: null,
+    action: "settings",
+    ...(section ? { section } : {}),
+    rank: 0,
+    state: "idle",
+    unread: 0,
+    at: null,
+  });
+  const out = matchesOverviewQuery(typed.join(" "), own) ? [row("open-settings", "Settings", shortcutKeycap("settings"))] : [];
+  for (const [section, title] of SETTINGS_SECTIONS) {
+    const named = words(title).join(" ");
+    if (!matchesOverviewQuery(typed.join(" "), `${own} ${named}`)) continue;
+    if (typed.some((w) => w.length >= 3 && matchesOverviewQuery(w, named))) out.push(row(`open-settings-${section}`, title, "Settings", section));
+  }
+  return out;
+}
+
 /** The server's chats for `query` (and optional `chatKind`), page by page,
  * hosted in Main's data hub: the first page at once when the term is empty
  * (including bare `bot:` / `thread:`), else after `CMDK_DEBOUNCE_MS` of no
@@ -628,6 +678,7 @@ export function Cmdk({
   splitIntent = null,
   newTabIntent = false,
   onTakeOver,
+  onSettings,
   onPick,
   onClose,
 }: {
@@ -638,6 +689,8 @@ export function Cmdk({
   /** Opened by ⌘T / File → New Tab / tab rail +: every pick opens in a new canvas tab. */
   newTabIntent?: boolean;
   onTakeOver?: () => void;
+  /** Opens Settings on a section, or on the one shown last. */
+  onSettings?: (section?: SettingsSection) => void;
   /** A result was picked, with the place its modifiers ask for (link-router.ts `linkOptions`). */
   onPick: (i: CmdkItem, place: LinkPlace) => void;
   onClose: () => void;
@@ -734,6 +787,7 @@ export function Cmdk({
       }
     }
     if (activeFilter === null && settledChatFilter === null && !browserTarget) {
+      if (onSettings) items.unshift(...cmdkSettingsItems(q));
       items.unshift(...CMDK_OVERVIEWS.filter((v) => matchesOverviewQuery(q, v.words)).map(cmdkOverviewItem));
     }
     if (activeFilter === null && browserTarget) {
@@ -810,6 +864,7 @@ export function Cmdk({
     chatDone,
     activeDriver,
     onTakeOver,
+    onSettings,
     resourceQueryMatches,
     resources.items,
     resQuery.q,
@@ -907,6 +962,11 @@ export function Cmdk({
     if (i.action === "report") {
       onClose();
       report(null);
+      return;
+    }
+    if (i.action === "settings") {
+      onClose();
+      onSettings?.(i.section);
       return;
     }
     onPick(i, linkOptions(e));
@@ -1229,13 +1289,13 @@ export function Cmdk({
           </ul>
           {active && (
             <div className={styles.footer} data-testid="cmdk-footer" aria-live="off">
-              {splitIntent ? (
+              {active.action ? (
+                <span>
+                  <kbd className={styles.kbd}>↵</kbd> {active.action === "settings" ? "Open Settings" : "Run command"}
+                </span>
+              ) : splitIntent ? (
                 <span>
                   <kbd className={styles.kbd}>↵</kbd> Split {splitIntent.position === "right" ? "right" : "down"}
-                </span>
-              ) : active.action ? (
-                <span>
-                  <kbd className={styles.kbd}>↵</kbd> Run command
                 </span>
               ) : newTabIntent ? (
                 <span>

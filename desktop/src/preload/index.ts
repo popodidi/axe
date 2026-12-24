@@ -120,7 +120,7 @@ const api: AxeApi = {
   setViewing: (chatIds) => ipcRenderer.send(CH.setViewing, chatIds),
   onOpenTarget: (cb) => listen<null>(CH.openTarget, () => cb()),
   takeOpenTarget: (profileId, connected) => ipcRenderer.invoke(CH.takeOpenTarget, profileId, connected),
-  onOpenSettings: (cb) => listen<SettingsSection>(CH.openSettings, cb),
+  onOpenSettings: (cb) => listen<SettingsSection | null>(CH.openSettings, cb),
   onCloseActivePane: (cb) => listen<CloseActivePaneCommand>(CH.closeActivePane, cb),
   onNewTab: (cb) => listen<NewTabCommand>(CH.newTab, cb),
   onChatShortcut: (cb) => listen<ChatShortcutEvent>(CH.chatShortcut, cb),
