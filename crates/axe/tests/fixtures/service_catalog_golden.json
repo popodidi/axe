@@ -771,7 +771,7 @@
     {
       "id": "task.log",
       "kind": "read",
-      "summary": "A task's events, oldest first",
+      "summary": "A task's events, oldest first (`?after=<event id>`: only later ones)",
       "http": {
         "method": "GET",
         "path": "/api/tasks/{id}/events"
@@ -791,7 +791,8 @@
       ],
       "query_params": [
         "limit",
-        "before"
+        "before",
+        "after"
       ],
       "mcp_name": "task_log",
       "annotations": {
@@ -804,6 +805,10 @@
       "input_schema": {
         "additionalProperties": true,
         "properties": {
+          "after": {
+            "description": "Query parameter `after`",
+            "type": "string"
+          },
           "before": {
             "description": "Query parameter `before`",
             "type": "string"
