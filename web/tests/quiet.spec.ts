@@ -194,14 +194,26 @@ test("restored geometry paints without animation; Back/Forward is immediate", as
   );
   await page.goto(base + "&task=3");
   await expect(page.locator(`${detail} h2[tabindex="-1"]`)).toBeVisible();
+  // The list can load after the task; its pending skeleton reveal is a
+  // running animation too, but not motion of the restored geometry.
+  await expect(rowButton(page, 3)).toBeVisible();
   const restored = await page.evaluate(() => ({
     phase: document.getElementById("task-detail")!.dataset.phase ?? null,
     nav: document.getElementById("app-nav")!.getBoundingClientRect().width,
     running: document
       .getAnimations()
-      .filter((a) => a.playState === "running").length,
+      .filter((a) => a.playState === "running")
+      // Named, so a failure says what moved.
+      .map((a) => {
+        const name =
+          a instanceof CSSAnimation ? a.animationName
+          : a instanceof CSSTransition ? a.transitionProperty
+          : a.id;
+        const target = (a.effect as KeyframeEffect | null)?.target;
+        return `${name} on ${target?.tagName}.${target?.getAttribute("class")}`;
+      }),
   }));
-  expect(restored).toEqual({ phase: null, nav: 48, running: 0 });
+  expect(restored).toEqual({ phase: null, nav: 48, running: [] });
   await page.keyboard.press("Escape");
   await expect(page.locator(detail)).toHaveCount(0);
   await page.goBack();
