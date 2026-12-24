@@ -7995,32 +7995,6 @@ fn owner_commands_and_their_api_twins_record_the_same_actions() {
     assert_eq!(owner_trace(&tg, tg_from), want);
 }
 
-/// Runtimes `claude-1` (agent `claude`) and `codex-1` in `dir`, logged in
-/// and ok, and the `[runtimes]`/`[agents]` config lines for them.
-fn ok_runtimes(dir: &Path) -> String {
-    for (name, harness, agent) in [
-        ("claude-1", "claude-code", "claude"),
-        ("codex-1", "codex", "codex"),
-    ] {
-        let rt = dir.join("runtimes").join(name);
-        std::fs::create_dir_all(rt.join("home")).unwrap();
-        std::fs::write(
-            rt.join("runtime.toml"),
-            format!(
-                "harness = \"{harness}\"\nagent = \"{agent}\"\nlogin_dir = \"{}\"\nprobe = []\n",
-                rt.join("home").display()
-            ),
-        )
-        .unwrap();
-        std::fs::write(rt.join("state.json"), r#"{"state":"ok"}"#).unwrap();
-    }
-    format!(
-        "[runtimes]\ndir = \"{}\"\n[agents.claude]\ncmd = [\"true\"]\nharness = \"claude-code\"\nbot_args = []\n\
-         [agents.codex]\ncmd = [\"true\"]\nharness = \"codex\"\nsession = \"none\"\nbot_args = []\n",
-        dir.join("runtimes").display()
-    )
-}
-
 /// A rig whose node has a runtime registry (empty) and fake `claude` and
 /// `codex` CLIs, with `cos` paused; returns it with the node running.
 fn registry_rig(dir: &Path) -> (Rig, Worker) {
