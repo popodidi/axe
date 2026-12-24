@@ -791,8 +791,8 @@ fn cli_and_api_fan_in_fixture_with_separate_manual_hold() {
     ]);
     let claimers: Vec<_> = (0..8)
         .map(|i| {
-            let url = srv.url.clone();
-            std::thread::spawn(move || common::claim(&url, &format!("v{i}")))
+            let db = srv.db.clone();
+            std::thread::spawn(move || common::claim(&db, &format!("v{i}")))
         })
         .collect();
     let won: Vec<i64> = claimers
