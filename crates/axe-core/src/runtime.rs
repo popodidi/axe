@@ -1727,8 +1727,9 @@ impl Registry {
         alerts
     }
 
-    /// Every harness CLI the node installs for a runtime, or is installing,
-    /// for the report ([`crate::harness_cli::Clis::report`]).
+    /// Every harness CLI the node installs for a runtime, or has started to
+    /// install (first-run setup installs before it adds a runtime, and shows
+    /// why one failed), for the report ([`crate::harness_cli::Clis::report`]).
     fn clis_report(&self) -> Value {
         let Some(clis) = &self.clis else {
             return json!({});
@@ -1738,6 +1739,9 @@ impl Registry {
             if let Some(h) = self.managed_harness(&rt.agent) {
                 out.entry(h.name).or_insert_with(|| clis.report(h));
             }
+        }
+        for h in clis.with_jobs() {
+            out.entry(h.name).or_insert_with(|| clis.report(h));
         }
         Value::Object(out)
     }
@@ -3728,6 +3732,47 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "{pin} (Claude Code)"\n' > "$4/bin/cl
         assert_eq!(hb["list"][0]["cli"]["version"], pin);
         assert_eq!(hb["list"][0]["cli"]["managed"], true);
         assert_eq!(hb["clis"]["claude-code"]["last"]["to"], pin);
+    }
+
+    /// First-run setup installs a CLI before any runtime exists: the report
+    /// still says why it failed (a Mac without Node.js has no npm), so the
+    /// app does not wait on it forever.
+    #[test]
+    fn a_failed_install_is_reported_with_no_runtime_yet() {
+        use crate::harness_cli::{Clis, Store};
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let cfg = Config::parse(&format!(
+            "[runtimes]\ndir = \"{}\"\n",
+            dir.join("runtimes").display()
+        ))
+        .unwrap();
+        let mut store = Store::new(dir.join("clis"));
+        store.npm = dir.join("no-npm").into();
+        let path = store.bin_dir();
+        let mut reg = Registry::load(&cfg)
+            .unwrap()
+            .with_clis(Clis::with_path(store, &path));
+        assert_eq!(reg.heartbeat(|_| 0, unix_now())["clis"], json!({}));
+        reg.install("claude-code").unwrap();
+        let started = Instant::now();
+        let cli = loop {
+            let cli = reg.heartbeat(|_| 0, unix_now())["clis"]["claude-code"].clone();
+            assert!(cli.is_object(), "reported from the start of the install");
+            if cli["state"] != "installing" {
+                break cli;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "no outcome");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(cli["state"], "missing");
+        assert!(
+            cli["last"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("install Node.js"),
+            "{cli}"
+        );
     }
 
     /// An Antigravity runtime from Add: its own home as `HOME` (the CLI

@@ -190,7 +190,8 @@ row; patches never are.
   (`Harness::cli_env`, on every launch). OpenCode's config sets `update:
   disable`, and Pi runs `--offline`.
 
-npm installs need Node.js with npm on the node. `GET /api/runtimes` shows
+npm installs need Node.js with npm on the node: Claude, Codex, OpenCode and Pi
+do, Antigravity does not. macOS does not come with it. `GET /api/runtimes` shows
 each harness's CLI under `clis` (state, version, whether it is the node's
 own, the line, and the last install or upgrade), and each runtime's under
 `cli`. `axe runtimes list` shows the version (`cli 2.1.332`).
