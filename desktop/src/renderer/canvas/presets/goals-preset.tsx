@@ -7,8 +7,8 @@
  * its budget; clicking one opens its intent, labels, deadline and budget in
  * full below it. **Routines** (`routines.list`, `GET /api/routines`): each
  * routine's schedule, the task it creates and when it fires next; clicking
- * one opens the task its latest firing created beside the view (reusing that
- * pane; ⌘-click opens a new canvas tab). No actions and no CLI hints.
+ * one opens the task its latest firing created, by the click rule
+ * (`useTaskPane`). No actions and no CLI hints.
  */
 import { useEffect, useMemo, useState } from "react";
 import type { Goal, RoutineSummary } from "@axe-os/api-types";

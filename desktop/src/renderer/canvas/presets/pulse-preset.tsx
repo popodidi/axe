@@ -5,8 +5,8 @@
  * from bots to nodes with the work queued, held and just finished around them
  * (`pulse-graph.tsx`), then nodes and runtimes, two weeks of spend,
  * completions and attention, the task list, services and routines. One bot
- * can be picked out. A task opens in a sibling `axe.task` pane like in the
- * other overviews. No actions: chat stays the mutation surface.
+ * can be picked out. A task opens by the click rule, as in the other
+ * overviews (`useTaskPane`). No actions: chat stays the mutation surface.
  */
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../../shared/canvas/contract";

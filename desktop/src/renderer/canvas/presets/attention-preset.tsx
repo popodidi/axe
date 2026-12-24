@@ -5,10 +5,9 @@
  * (`tasks.list`, state `escalated`) with what it asked and its category from
  * its latest escalation ask, decisions and approvals first, then the longest
  * waiting; and the cards bots sent in the window that are not rated yet
- * (`asks.list`, `GET /api/asks`). A task row opens the task in a sibling
- * `axe.task` pane (reusing the one this view opened; ⌘-click opens a new
- * canvas tab); a card with no task opens the chat with its bot. No actions
- * and no CLI hints: chat stays the mutation surface.
+ * (`asks.list`, `GET /api/asks`). A task row opens its task and a card
+ * with no task the chat with its bot, both by the click rule (`useTaskPane`).
+ * No actions and no CLI hints: chat stays the mutation surface.
  */
 import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { Alert, Button, relTime, Skeleton, StatusIcon } from "@axe-os/ui";

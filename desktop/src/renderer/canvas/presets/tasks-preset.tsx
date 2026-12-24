@@ -3,10 +3,9 @@
  *
  * The task board: active-state counts, a filter row (state, owner, label,
  * search, sort) and a dense task list backed by the data hub's `tasks.list`
- * (server filters; search, sort and limit applied in the hub). A row click
- * opens the task in a sibling `axe.task` pane, reusing the one this board
- * opened before; ⌘-click (Ctrl-click) opens it in a new canvas tab. No
- * actions and no CLI hints: chat stays the mutation surface.
+ * (server filters; search, sort and limit applied in the hub). A row opens
+ * its task by the click rule (`useTaskPane`). No actions and no CLI hints:
+ * chat stays the mutation surface.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, formatTaskStateLabel, relTime, Search, Select, Skeleton, StatusIcon, type Option } from "@axe-os/ui";

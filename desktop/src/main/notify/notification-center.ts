@@ -9,8 +9,9 @@
  * - None while muted (`mutedUntil`), nor for a chat the focused, visible
  *   window shows (`quietWhenViewing`; the collapsed pill shows none).
  * - A click shows the window and opens the chat (or thread), or any other
- *   source in the Preview Modal (`open-target.ts`), and marks it read on the server: every surface hears it
- *   (`notification_read`), which closes its banners here too.
+ *   source in the Preview Modal (`open-target.ts`), and marks it read on the
+ *   server: every surface hears it (`notification_read`), which closes its
+ *   banners here too.
  *
  * Which notifications exist is the server's (the owner's subscriptions);
  * this only presents them. The Electron glue is injected (`NotifyDeps`).
