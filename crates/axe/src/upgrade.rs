@@ -16,8 +16,8 @@
 //!
 //! Channels (`[upgrade] channel` in the config file, `axe upgrade --channel`):
 //! `stable` follows `/releases/latest` by version; `edge` follows the one
-//! rolling prerelease tagged `edge` (`.github/workflows/image.yml`), the build
-//! of `main`'s head at its `target_commitish`, by commit: any other commit
+//! rolling prerelease tagged `edge` (`.github/workflows/image.yml`), the newest
+//! finished build of `main`, at its `target_commitish`, by commit: any other commit
 //! than this build's is an upgrade. Its binaries are `axe-edge-<os>-<arch>.tar.gz`.
 use std::cmp::Ordering;
 use std::collections::BTreeMap;

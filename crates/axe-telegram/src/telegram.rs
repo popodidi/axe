@@ -186,10 +186,13 @@ const WEB_GROUP: &str = "A sign-in link goes only to my private chat: send /web 
 /// provider's key screen, `rtx:<runtime>` cancel a login (a new runtime that never
 /// logged in is dropped), `rtrm:<runtime>` confirm a removal (A6),
 /// `rtrm!:<runtime>` remove, `rtroute` the routing view (R1, read only),
-/// `rtcheck:<runtime>` check a login now (out of credit: after a top-up) and
-/// `rtdone` close a card. On a screen a press edits it in place; on a card it
-/// replies with the screen. Routing has no buttons of its own: the owner
-/// asks the bot in free text.
+/// `rtbot` this chat's bot's runtimes (R2), `rtbotp` and `rtbotb` pick its
+/// primary or backup (R3), `rtset:<p|b>:<runtime>` confirm that pick (R4),
+/// `rtset!:<p|b>:<runtime>` apply it,
+/// `rtcheck:<runtime>` check a login now (out of credit: after a top-up),
+/// `rtretry:<runtime>` end a limited or degraded state now, `rtinst:<runtime>`
+/// install its CLI and `rtdone` close a card. On a screen a press edits it in
+/// place; on a card it replies with the screen.
 const RUNTIMES_BUTTON: &str = "runtimes";
 const ACCOUNT_BUTTON: &str = "rtacct:";
 const NEW_BUTTON: &str = "rtnew";

@@ -2784,17 +2784,17 @@ fn store_read(req: &Request) -> bool {
 
 /// The control-plane owner writes a portal session may make, only from this
 /// server's own pages ([`same_origin`]; single owner, so no roles): the
-/// board presses (tick or reopen an item, park a decision, as the Telegram
-/// pin's buttons do; task 2044) and runtime management (add, install, log
-/// in, check, retry, remove, and the sealed reply to a login form; task
-/// 2993), bot creation and edits, each bot's channels (connect, change,
-/// re-pair, disconnect), the owner identity reset (task 2995) and the
-/// setup dismissals (the start panel, task 2996), and from a doc page its
-/// comments (create, reply, resolve, reopen, remove; never a doc write) and Ask a
-/// bot's wake (task 3489). A bot edit may change
-/// only its runtime (task 3046, owner msg #8490): labels, identity and
-/// conduct change with the token. API keys and sessions are minted and
-/// revoked from Settings (task 3275). Nothing else a session sends writes.
+/// board presses (tick or reopen an item, park a decision; task 2044) and
+/// runtime management (add, install, log in, check, retry, remove, and the
+/// sealed reply to a login form; task 2993), bot creation and edits, each
+/// bot's channels (connect, change, re-pair, disconnect), the owner
+/// identity reset (task 2995) and the setup dismissals (the start panel,
+/// task 2996), and from a doc page its comments (create, reply, resolve,
+/// reopen, remove; never a doc write) and Ask a bot's wake (task 3489). A
+/// bot edit may change only its runtime (task 3046, owner msg #8490):
+/// labels, identity and conduct change with the token. API keys and
+/// sessions are minted and revoked from Settings (task 3275). Nothing else
+/// a session sends writes.
 fn portal_write(req: &Request) -> bool {
     let p: Vec<&str> = req.path.iter().map(String::as_str).collect();
     if req.method == "PATCH" && matches!(p.as_slice(), ["api", "bots", _]) {

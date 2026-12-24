@@ -73,7 +73,7 @@ function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
       <div>
         <strong className={styles.noticeTitle}>No runtime connected on this Mac</strong>
         <p className={styles.noticeText}>
-          {nodeRunning ? "Your local node is running, but bots" : "Bots"} cannot execute until Claude Code or Codex is logged in.
+          {nodeRunning ? "Your local node is running, but bots" : "Bots"} cannot execute until a runtime is logged in.
         </p>
       </div>
       <button

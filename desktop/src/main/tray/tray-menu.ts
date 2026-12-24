@@ -6,19 +6,18 @@
  * every change.
  *
  * - Header: `Axe OS — <profile> · <status>`, then the three parts: Server,
- *   Local Node, CLI.
- * - Open Axe Desktop, Open Portal in Browser, Switch Profile… (one radio
+ *   Local Node, CLI, and a Core update that waits for active runs.
+ * - Open Axe, Open Portal in Browser, Switch Profile… (one radio
  *   item per saved profile; picking one runs the safe one-active switch).
  * - With local daemons Desktop runs: Restart / Stop Local Daemons, View
- *   Logs, and Quit Desktop & Stop Local Daemons.
+ *   Logs, and Quit Axe & Stop Local Daemons.
  * - With notifications on the active profile: the unread count and the
- *   newest jump rows (`Escalated · task #12`, `Unread · cos`), and Mute
- *   This Mac (1 hour, until tomorrow).
+ *   newest jump rows, and Mute This Mac (1 hour, until tomorrow).
  * - Check for Updates (<channel>)… and, with an update, its action: Update
  *   Available (vX) — Download DMG ↗ (unsigned) or Update Ready (vX) —
  *   Restart to Install (signed); the icon then carries a badge
  *   (`app-tray.ts`). Axe, for someone who chose Edge: Edge Builds Now Ship
- *   as Axe Edge — Download ↗ (no badge). Quit Desktop (⌘Q: daemons keep running).
+ *   as Axe Edge — Download ↗ (no badge). Quit Axe (⌘Q: daemons keep running).
  */
 import type { MenuItemConstructorOptions } from "electron";
 import type { CliStatus } from "../../shared/cli";

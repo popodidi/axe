@@ -292,8 +292,8 @@ impl Log {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AutoUpgrade {
-    /// Never: below the server's `min_protocol` the node pauses claims,
-    /// keeps its runs and waits for a person to upgrade it.
+    /// Never: below the server's `min_node_protocol` the node takes no new
+    /// work, keeps its runs and waits for a person to upgrade it.
     #[default]
     Off,
     /// Only when the server needs a newer protocol level than this node's.
@@ -333,7 +333,7 @@ pub enum Channel {
     /// The latest `v*` release.
     #[default]
     Stable,
-    /// The rolling `edge` prerelease: the build of `main`'s head.
+    /// The rolling `edge` prerelease: the newest finished build of `main`.
     Edge,
 }
 
@@ -1327,8 +1327,8 @@ pub struct ServerConfig {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_auth: bool,
     /// Owner alerts about the node, sent by the server's own Telegram
-    /// gateway (`node_watch.rs`): silent, below `min_protocol`, a failed
-    /// self-upgrade, and back. `false` turns them off; the
+    /// gateway (`node_watch.rs`): silent, below `min_node_protocol`, a
+    /// failed self-upgrade, and back. `false` turns them off; the
     /// `axe_node_state` gauge stays.
     #[serde(default = "default_true")]
     pub node_alerts: bool,
