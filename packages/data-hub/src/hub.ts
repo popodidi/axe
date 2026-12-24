@@ -1648,7 +1648,7 @@ export class AxeDataHub {
         if (!this.transport.addRuntime) {
           return { ok: false, status: 501, error: "addRuntime not supported" } as HubActionResult<A>;
         }
-        const res = await this.transport.addRuntime(a.harness);
+        const res = await this.transport.addRuntime(a.harness, a.node);
         if (res.ok) void this.fetchRuntimes(true);
         return res as HubActionResult<A>;
       }
@@ -1656,7 +1656,7 @@ export class AxeDataHub {
         if (!this.transport.installRuntime) {
           return { ok: false, status: 501, error: "installRuntime not supported" } as HubActionResult<A>;
         }
-        const res = await this.transport.installRuntime(a.harness);
+        const res = await this.transport.installRuntime(a.harness, a.node);
         if (res.ok) void this.fetchRuntimes(true);
         return res as HubActionResult<A>;
       }
@@ -1664,7 +1664,7 @@ export class AxeDataHub {
         if (!this.transport.loginRuntime) {
           return { ok: false, status: 501, error: "loginRuntime not supported" } as HubActionResult<A>;
         }
-        return (await this.transport.loginRuntime(a.name, { method: a.method, provider: a.provider })) as HubActionResult<A>;
+        return (await this.transport.loginRuntime(a.name, { method: a.method, provider: a.provider }, a.node)) as HubActionResult<A>;
       }
       case "submitForm": {
         if (!this.transport.submitForm) {
