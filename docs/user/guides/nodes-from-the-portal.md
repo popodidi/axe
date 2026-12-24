@@ -133,8 +133,8 @@ every node. With one node the picker lists just that node.
 
 ## Moving a bot
 
-A bot's **Settings** tab has **Placement** (`components/dashboard/bot-settings.tsx`)
-when there are two nodes or more. A bot allowed on several nodes (`axe bot
+A bot's **Settings** tab has **Placement** (`components/dashboard/bot-settings.tsx`).
+A bot allowed on several nodes (`axe bot
 set NAME --allow-node ID`) shows them read only, in the order its wakes try
 them. A bot on one node shows that node and a select of every enrolled node
 with its state and platform. Picking another shows what

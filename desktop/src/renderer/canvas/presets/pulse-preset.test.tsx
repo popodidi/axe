@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { mountOverview } from "../../../test/overview-host";
-import { PULSE_EMPTY, pulseRespond, pulseSample, pulseSeries, pulseTask } from "../../../test/pulse-fixture";
+import { PULSE_EMPTY, pulseRespond, pulseRuntimes, pulseSample, pulseSeries, pulseTask, runtime } from "../../../test/pulse-fixture";
 import { PulsePreset } from "./pulse-preset";
 
 const mount = (over: Record<string, unknown> = {}, config: Record<string, unknown> = {}) => mountOverview("axe.pulse", PulsePreset, pulseRespond(over), config);
@@ -26,7 +26,7 @@ describe("axe.pulse preset", () => {
     expect(screen.getByRole("img", { name: "7 queued, 3 blocked" })).toBeTruthy();
     expect(screen.getByRole("img", { name: /^3 escalated, \d+ done in the last 3 hours$/ })).toBeTruthy();
     expect(screen.getByTestId("pulse-node-cloud").textContent).toContain("Disk94%");
-    expect(screen.getByTestId("pulse-runtimes").textContent).toContain("2 of 3 ready");
+    expect(screen.getByTestId("pulse-runtimes").textContent).toContain("4 of 5 ready · 9 running");
     expect(screen.getByTestId("pulse-kpis").textContent).toContain("6 blocked · 4 escalated");
     expect(sections().getByRole("region", { name: "Done in the last 3 hours" }).textContent).toContain("+8 more");
     expect(screen.getByTestId("pulse-services").textContent).toContain("2 running · 4 on · 1 failing");
@@ -158,6 +158,69 @@ describe("axe.pulse empty and partial states", () => {
   it("a server without the hourly heatmap", () => {
     const { container } = mount({ "stats.attention": { status: "ready", error: null, data: { series: { buckets: [] } } } });
     expect(container.textContent).toContain("This server does not report attention by hour");
+  });
+});
+
+describe("axe.pulse runtimes by node", () => {
+  const nodesOf = (...names: string[]) => ({ status: "ready", error: null, nodes: names.map((name) => ({ name, state: "active", connected: !name.startsWith("off"), host: name })) });
+  const card = () => screen.getByTestId("pulse-runtimes");
+  const on = (node: string) => screen.getByTestId(`pulse-runtimes-${node}`);
+  const names = (el: HTMLElement) => ["claude-1", "codex-1", "gemini-1"].filter((n) => within(el).queryByText(n));
+
+  it("shows each node's runtimes under it, same names apart, and counts them all", () => {
+    mount();
+    expect(card().textContent).toContain("4 of 5 ready · 9 running");
+    expect(names(on("studio"))).toEqual(["claude-1", "codex-1", "gemini-1"]);
+    expect(names(on("cloud"))).toEqual(["claude-1", "gemini-1"]);
+    expect(on("studio").textContent).toContain("Needs login");
+    expect(on("cloud").textContent).not.toContain("Needs login");
+    expect(on("cloud").textContent).toContain("3 running");
+    const meters = within(card()).getAllByRole("meter").map((m) => m.getAttribute("aria-label"));
+    expect(meters).toContain("claude-1 on studio quota used");
+    expect(meters).toContain("claude-1 on cloud quota used");
+    expect(new Set(meters).size).toBe(meters.length);
+    expect(within(card()).getByTitle("gemini-1 on studio: Sign-in expired")).toBeTruthy();
+    // The groups follow the node cards.
+    expect([...card().querySelectorAll("h4")].map((h) => h.textContent)).toEqual(["studio", "cloud"]);
+  });
+
+  it("a node that fails, is slow or is offline leaves the others", () => {
+    mount({
+      "nodes.list": nodesOf("studio", "cloud", "slow", "off"),
+      "runtimes.list:cloud": failed(),
+      "runtimes.list:slow": { status: "loading", error: null, view: null },
+      // The server still has an offline node's last report.
+      "runtimes.list:off": pulseRuntimes([runtime("claude-1", "claude", { in_use: 7 })]),
+    });
+    expect(card().textContent).toContain("2 of 3 ready · 6 running");
+    expect(names(on("studio"))).toHaveLength(3);
+    expect(on("cloud").textContent).toBe("cloudUnavailable");
+    expect(on("slow").textContent).toBe("slowLoading…");
+    expect(on("off").textContent).toBe("offOffline");
+  });
+
+  it("one node shows no heading", () => {
+    mount({ "nodes.list": nodesOf("studio") });
+    expect(card().querySelector("h3")!.textContent).toBe("Runtimes2 of 3 ready");
+    expect(card().querySelector("h4")).toBeNull();
+    expect(names(card())).toHaveLength(3);
+    expect(within(card()).getByRole("meter", { name: "claude-1 quota used" })).toBeTruthy();
+    expect(within(card()).getByTitle("Sign-in expired")).toBeTruthy();
+  });
+
+  it("follows a node that joins and one that leaves", () => {
+    const over: Record<string, unknown> = { "nodes.list": nodesOf("studio") };
+    const respond = (spec: Parameters<ReturnType<typeof pulseRespond>>[0]) => pulseRespond(over)(spec);
+    const { refresh } = mountOverview("axe.pulse", PulsePreset, respond);
+    expect(card().textContent).toContain("2 of 3 ready");
+    over["nodes.list"] = nodesOf("studio", "cloud");
+    refresh();
+    expect(card().textContent).toContain("4 of 5 ready · 9 running");
+    expect(names(on("cloud"))).toEqual(["claude-1", "gemini-1"]);
+    over["nodes.list"] = nodesOf("cloud");
+    refresh();
+    expect(card().textContent).toContain("2 of 2 ready");
+    expect(card().querySelector("h4")).toBeNull();
   });
 });
 

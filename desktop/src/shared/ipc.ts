@@ -971,7 +971,7 @@ export const validate = {
       case "nodes.list":
         return [{ kind: "nodes.list" }] as const;
       case "runtimes.list":
-        return [{ kind: "runtimes.list" }] as const;
+        return [{ kind: "runtimes.list", ...optText(r, ["node"], 128) }] as const;
       case "form.detail": {
         const [formId] = validate.form(r.formId);
         return [{ kind: "form.detail", formId }] as const;

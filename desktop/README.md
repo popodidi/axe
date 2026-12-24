@@ -60,11 +60,9 @@ every 10 s) and keeps both running after Desktop quits.
   idle; with active runs a banner waits for them ("Restart now" to go
   sooner).
 - The menu bar item (`src/main/tray/`, a Template icon) shows the active
-  profile, Server, Local Node and CLI, and has Switch Profile…, Restart /
-  Stop Local Daemons, View Logs, Check for Updates (and an update's
-  Download DMG or Restart to Install, see Updates), Quit Desktop (⌘Q: the
-  daemons keep running) and Quit Desktop & Stop Local Daemons. Closing the
-  window hides it.
+  profile, Server, Local Node and CLI, and its actions (`tray-menu.ts`). Quit
+  Axe (⌘Q) leaves the daemons running; Quit Axe & Stop Local Daemons does
+  not. Closing the window hides it.
 
 Elsewhere (Linux development, CI) and with `AXE_DESKTOP_SUPERVISOR=none`, or
 without a bundled `axe`, a local profile only attaches to an `axe
@@ -158,11 +156,9 @@ request, with the caller it verified, to one of them.
   path filtering, 50 ms patch coalescing, real `lease` events, monotonic
   `rev`), and all policy enforced in Main independent of renderer visibility:
   owner calls apply directly (pausing any bot driver); task and non-run calls
-  get `rc_denied`; bot runs hold per-run leases with bounded consent continuation
-  (**Allow once** for this run or local revocable **Always allow**, executing the
-  validated request once on approval; `rc_consent_timeout` on expiry; `rc_cancel`
-  and `rc_run_ended` immediate cleanup), 3-refusal muting,
-  individual consent for `settings`/`destructive` entries, `private` read and
+  get `rc_denied`; bot runs need the owner's consent, in the scopes the header of
+  `rc-host.ts` lists (`rc_consent_timeout` on expiry; `rc_cancel`
+  and `rc_run_ended` immediate cleanup), 3-refusal muting, `private` read and
   `data` write enforcement, one driver at a time (`rc_in_use`), human-wins
   2 s pause (`rc_user_active`), optimistic `if_rev` checks (`rc_conflict`),
   bounded writes (20/s, 4 in flight), 2 min idle expiry fallback, `axe rc end`, `⌘.`
@@ -179,7 +175,7 @@ request, with the caller it verified, to one of them.
   bots, muted bots).
 - `src/main/rc/rc-ui-channel.ts` carries a validated call to the window
   (`axe:rc-call`) and its answer back (`axe:rc-reply`, `validate.rcReply`);
-  no window, or no answer in 4 s, is `rc_unavailable`.
+  no window, or no answer in time, is `rc_unavailable`.
 - `src/renderer/rc-ui.ts` applies it with the store's own actions
   (`setForm`, `setSide`, `setWidth`, `setCmdk`), saves the side and width
   with the profile as Settings and the drag do, and pushes local UI state
@@ -318,12 +314,13 @@ version.
 | `src/main/supervisor/` | `DaemonSupervisor` and `LaunchctlSupervisor` (per-user LaunchAgents) |
 | `src/main/tray/` | The menu bar item: its menu (`tray-menu.ts`), Template icon and Electron glue |
 | `src/main/updater/` | `UpdateService`, the GitHub release feed, the schema guard, the signed updater, build info |
+| `src/main/hub/`, `src/main/notify/`, `src/main/voice/` | The data hub, native notifications, voice input |
 | `src/main/rc/` | `RcHost` (remote control: manifest, validation, who may) and the window channel; see [Remote control](#remote-control) |
-| `src/main/settings.ts` | App settings (`settings.json`): theme, notifications, voice model (the companion's side and width are per profile, in `profiles.json`) |
+| `src/main/settings.ts` | App settings (`settings.json`): theme, notifications, voice model, remote control (the companion's side and width are per profile, in `profiles.json`) |
 | `src/preload/` | `index.ts` exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else; `browser-pane.ts` gives only the connected server's Control Plane page `window.axeDesktop.seal` (`src/shared/pane-seal.ts`, Main half `src/main/pane-seal.ts`); `widget-sandbox.ts` hands a generated widget its port |
-| `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, TanStack Query (server data), Zustand (companion state) |
+| `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, `@axe-os/data-hub` (server data), Zustand (companion state) |
 | `build/` | The app icons: Axe in Light Porcelain (`icon.icns`, `icon.ico`, `icons/` for Linux and the window icon) and Axe Edge in Dark Porcelain with its EDGE pill (`icon-edge.icns`), drawn from the brand art in `brand/` and `web/app/icon.svg` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon); `src/main/app-icon.test.ts` fails when they drift |
-| `src/shared/` | Wire types (type-only from `web/lib/api.ts`), frame parsing, IPC validators, profile views and validators, protocol levels, refs |
+| `src/shared/` | Wire types (from `@axe-os/api-types`), frame parsing, IPC validators, profile views and validators, protocol levels, refs |
 
 ## Checks
 

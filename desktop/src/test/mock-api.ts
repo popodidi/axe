@@ -99,6 +99,8 @@ export class MockApi implements AxeApi {
   placements = new Map<string, unknown>();
   /** The node's runtimes: one signed in by default. */
   runtimes: RuntimeReport[] = [runtimeOf("claude", "claude-1", true)];
+  /** `GET /api/runtimes?node=` by node; a node without an entry answers `runtimes`, `null` fails. */
+  nodeRuntimes = new Map<string, RuntimeReport[] | null>();
   /** Harnesses whose CLI the node lacks; `installing` ones were asked for. */
   notInstalled = new Set<string>();
   installing = new Set<string>();
@@ -236,7 +238,12 @@ export class MockApi implements AxeApi {
         listBots: () => this.listBots(),
         createBot: (b) => this.createBot(b),
         listNodes: () => this.listNodes(),
-        getRuntimes: () => this.getRuntimes(),
+        getRuntimes: async (q) => {
+          const own = q?.node === undefined ? undefined : this.nodeRuntimes.get(q.node);
+          if (own === null) return { ok: false, status: 503, error: "the node did not answer" };
+          const r = await this.getRuntimes();
+          return r.ok && own ? { ok: true, value: { ...r.value, runtimes: structuredClone(own) } } : r;
+        },
         addRuntime: (h) => this.addRuntime(h),
         installRuntime: (h) => this.installRuntime(h),
         loginRuntime: (n, how) => this.loginRuntime(n, how),

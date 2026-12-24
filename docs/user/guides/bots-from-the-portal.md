@@ -49,7 +49,7 @@ and opens on its **Settings** tab.
   out; a refusal, such as open work the bot still owns, shows in the
   dialog); **Unarchive** needs no confirm. The outcome shows as a
   notification. See [Archiving a bot](../primitives/bot.md#archiving-a-bot).
-- **Placement**, with two nodes or more: a bot on one node can move to
+- **Placement**: a bot on one node can move to
   another, with a runtime check on the target first; a bot allowed on
   several nodes shows them read only ([Moving a
   bot](nodes-from-the-portal.md#moving-a-bot)).

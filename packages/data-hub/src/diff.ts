@@ -47,7 +47,7 @@ export function viewKey(spec: ViewSpec): string {
     case "nodes.list":
       return "nodes.list";
     case "runtimes.list":
-      return "runtimes.list";
+      return spec.node === undefined ? "runtimes.list" : `runtimes.list:${spec.node}`;
     case "form.detail":
       return `form.detail:${spec.formId}`;
     case "node.stt":

@@ -772,6 +772,7 @@ if (state === "canvas") {
       { ...runtimeOf("codex", "codex-1", true), state: "limited" },
       { ...runtimeOf("claude", "claude-2", true), state: "needs_login", never_logged_in: false, last_failure: { class: "auth", message: "OAuth token expired", at: Math.floor(Date.now() / 1000) - 3600 } },
     ];
+    api.nodeRuntimes.set("vm", [{ ...runtimeOf("claude", "claude-1", true), in_use: 2 }, runtimeOf("antigravity", "antigravity-1", true)]);
   }
   const week = { since: ago(60 * 24 * 6), until: ahead(60 * 24), days: 7 };
   const budget = (spent: number, cap: number | null) => ({

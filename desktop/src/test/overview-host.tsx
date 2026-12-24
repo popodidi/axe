@@ -3,7 +3,7 @@
  * canvas host whose hub answers each subscription from `respond`, for the
  * preset unit tests (jsdom).
  */
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { vi } from "vitest";
 import type { ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
@@ -36,6 +36,7 @@ export function mountOverview(
   if (!opened.ok) throw new Error(opened.error.message);
   const paneId = opened.value.pane.paneId;
   const specs: ViewSpec[] = [];
+  const live = new Set<() => void>();
   const setTitle = vi.fn<(title: string, badge?: PaneBadge) => void>();
   const touch = vi.fn();
 
@@ -49,9 +50,13 @@ export function mountOverview(
     hub: {
       subscribe: <S extends ViewSpec>(spec: S, cb: (snap: ViewSnapshotFor<S>) => void) => {
         specs.push(spec);
-        const snap = respond(spec);
-        if (snap) cb(snap as ViewSnapshotFor<S>);
-        return () => {};
+        const answer = () => {
+          const snap = respond(spec);
+          if (snap) cb(snap as ViewSnapshotFor<S>);
+        };
+        live.add(answer);
+        answer();
+        return () => void live.delete(answer);
       },
       touch,
     },
@@ -85,5 +90,7 @@ export function mountOverview(
       </HudContext.Provider>
     </AxeContext.Provider>,
   );
-  return { ...utils, api, hud, store, paneId, specs, setTitle, touch };
+  /** Answers every open subscription again, after what `respond` reads changed. */
+  const refresh = () => act(() => [...live].forEach((answer) => answer()));
+  return { ...utils, api, hud, store, paneId, specs, setTitle, touch, refresh };
 }

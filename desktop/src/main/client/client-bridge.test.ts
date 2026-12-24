@@ -221,6 +221,13 @@ describe("ClientBridge onboarding calls", () => {
     });
   });
 
+  it("asks for one node's runtimes when named", async () => {
+    const { b, seen } = recorder(() => Response.json({ runtimes: [] }));
+    await b.getRuntimes();
+    await b.getRuntimes({ node: "node a&b" });
+    expect(seen.map((s) => s.path)).toEqual(["/api/runtimes", "/api/runtimes?node=node+a%26b"]);
+  });
+
   it("forwards the attention heatmap params to the request", async () => {
     const { b, seen } = recorder(() => Response.json({ heatmap: { days: [], owner: [], runs: [] } }));
     await b.getStats("attention", { since: "14d", stepDays: 1, tz: "Europe/Berlin", bot: "cos", heatmapDays: 14 });
