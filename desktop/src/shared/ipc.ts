@@ -243,8 +243,8 @@ export type AxeApi = {
   onOpenTarget(cb: () => void): () => void;
   /** Takes the clicked notification's target, once; null when there is none or it still waits (for the connection). */
   takeOpenTarget(profileId: string, connected: boolean): Promise<Result<OpenTarget | null>>;
-  /** A native menu item asked to open Settings on a specific section. */
-  onOpenSettings(cb: (section: SettingsSection) => void): () => void;
+  /** A native menu item asked to open Settings: on a section, or (`null`) on the one shown last. */
+  onOpenSettings(cb: (section: SettingsSection | null) => void): () => void;
   /** Canonical close-active-pane command from Main (native File -> Close Pane, Cmd/Ctrl-W, or focused child view). */
   onCloseActivePane?(cb: (cmd: CloseActivePaneCommand) => void): () => void;
   /** Canonical new-tab command from Main (native File -> New Tab, Cmd/Ctrl-T, or focused child view). */

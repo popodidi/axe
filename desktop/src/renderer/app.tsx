@@ -214,6 +214,8 @@ function Shell() {
   const [section, setSection] = useState<SettingsSection | undefined>(undefined);
   const sectionRef = useRef<SettingsSection | undefined>(undefined);
   const openAt = useCallback((at?: SettingsSection) => {
+    // ⌘K would stay open under the dialog.
+    if (store.getState().cmdk) store.getState().setCmdk(false);
     const prev = sectionRef.current;
     sectionRef.current = at;
     setSection(at);
@@ -221,7 +223,7 @@ function Shell() {
       if (!wasOpen || at !== prev) setOpened((n) => n + 1);
       return true;
     });
-  }, []);
+  }, [store]);
   /** The Settings section shown last (persisted per profile with the companion, `ui-state.ts`). */
   const lastSectionRef = useRef<SettingsSection | null>(null);
   const [lastSection, setLastSection] = useState<SettingsSection | null>(null);
@@ -229,20 +231,30 @@ function Shell() {
     lastSectionRef.current = at;
     setLastSection(at);
   }, []);
-  const openSettings = () => openAt(lastSectionRef.current ?? undefined);
   // The voice menu's "Manage models…".
   useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
-  // Native menu actions (e.g. Check for Updates…) open Settings on that section.
-  useEffect(() => api.onOpenSettings((at) => openAt(at)), [api, openAt]);
   // App chords pressed in a focused web or widget pane (⌘K and friends).
   useEffect(() => api.onAppKey?.((ev) => replayAppKey(ev)), [api]);
   useEffect(() => clickOnModifiedEnter(), []);
   const [adding, setAdding] = useState(false);
+  /** The profile whose saved view state is applied (below). */
+  const [hydratedProfileId, setHydratedProfileId] = useState<string | null>(null);
   const activeId = state?.activation.activeId;
   const activeProfileKey = activeId ?? "none";
   useLayoutEffect(() => {
     draftStore.getState().setActiveProfile(activeProfileKey);
   }, [draftStore, activeProfileKey]);
+  const workspaceLoading = !!activeId && hydratedProfileId !== activeId;
+  /** Settings was asked for before the section shown last was known. */
+  const wantsLastRef = useRef(false);
+  /** Settings on the section shown last; open already, it stays as it is (unsaved edits too). */
+  const openSettings = useCallback(() => {
+    if (settings) return;
+    if (!state || workspaceLoading) wantsLastRef.current = true;
+    else openAt(lastSectionRef.current ?? undefined);
+  }, [settings, state, workspaceLoading, openAt]);
+  // Native menu actions: Settings… (the section shown last), Check for Updates… (Updates).
+  useEffect(() => api.onOpenSettings((at) => (at ? openAt(at) : openSettings())), [api, openAt, openSettings]);
   const active = state?.profiles.find((p) => p.id === activeId);
   const form = useHud((s) => s.form);
   const fullExit = useFullExit(form);
@@ -269,7 +281,6 @@ function Shell() {
   // Hydrate and persist per-profile canvas layout/config/UI state and the
   // companion's view state (`ui-state.ts`) via Main. The companion mounts
   // only once both are applied, so a reload never shows the default form first.
-  const [hydratedProfileId, setHydratedProfileId] = useState<string | null>(null);
   const saveUiRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!activeId) {
@@ -294,6 +305,10 @@ function Shell() {
       lastUi = JSON.stringify(pickUiState(store.getState(), lastSectionRef.current));
       hydrated = true;
       setHydratedProfileId(activeId);
+      if (wantsLastRef.current) {
+        wantsLastRef.current = false;
+        openAt(lastSectionRef.current ?? undefined);
+      }
     });
     const saveUi = () => {
       const next = pickUiState(store.getState(), lastSectionRef.current);
@@ -343,9 +358,8 @@ function Shell() {
       unsubDragEnd();
       saveUiRef.current = () => {};
     };
-  }, [activeId, api, workspace, store]);
+  }, [activeId, api, workspace, store, openAt]);
   useEffect(() => saveUiRef.current(), [lastSection]);
-  const workspaceLoading = !!activeId && hydratedProfileId !== activeId;
   useOpenTargets(activeId && !workspaceLoading ? activeId : null, useCallback(() => setSettings(false), []));
   const resolvedTheme = useTheme(state?.app.theme);
   useClientSettings(active);
@@ -478,7 +492,7 @@ function Shell() {
           profileId={activeId}
           theme={resolvedTheme}
           previewOccluded={upperModalOccluding}
-          onSettings={openSettings}
+          onSettings={(at) => (at ? openAt(at) : openSettings())}
           local={active?.server.mode === "local"}
           nodeRunning={state.activation.node === "running"}
           onWidth={(w) => void api.updateProfile(activeId, { sideWidth: w })}

@@ -375,7 +375,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     dialog or menu actually covers the canvas, and reloads in place after a
     profile **Retry** or reconnect). App shortcuts work while a web page (the
     Control Plane included) or a generated widget has focus: **⌘K**,
-    **⌘B**, **⌘⇧B**, **⌘T**, **⌘W**, **⌘1**–**⌘9**, **⌘.**,
+    **⌘B**, **⌘⇧B**, **⌘T**, **⌘W**, **⌘1**–**⌘9**, **⌘.**, **⌘,**,
     **⌘⌥←/→/↑/↓** and **⌘⌃←/→/↑/↓** (**Ctrl** on Linux/Windows) act on the
     app and never reach the page. Every other key is the page's, including
     **⌘D**, **⌘[** / **⌘]** and **⌘⇧Z**, which the app leaves to a focused
@@ -640,15 +640,21 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     resource splits that pane directly, while **Esc**, clicking away, failing,
     switching workspaces, or running a shell command (such as **Take over**)
     clears the intent without altering the layout.
+  - Type `settings`, or the name of a section such as `voice`, `remote
+    control` or `notification rules`, to open [Settings](#settings) there.
+- **⌘,** (**Ctrl+,**) opens [Settings](#settings).
 - **⌘.** takes control back from a bot driving the window
   ([Remote control](#5e-remote-control)).
 - With **Reduce motion** on in macOS, forms change at once.
 
 ### Settings
 
-Open **Settings** from the profile menu in the chrome strip (**Profile** →
-**Settings**) (`desktop/src/renderer/components/settings-dialog.tsx`). The left
-rail has two groups:
+Open **Settings** with **⌘,** (**Ctrl+,** on Linux/Windows), from **Axe** →
+**Settings…** in the macOS menu bar, or from the profile menu in the chrome
+strip (**Profile** → **Settings**)
+(`desktop/src/renderer/components/settings-dialog.tsx`). It opens on the section
+shown last, also when the window was closed or a web page or widget has focus.
+**⌘K** finds each section by name. The left rail has two groups:
 
 | Group | Sections | Saves |
 |---|---|---|

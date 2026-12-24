@@ -82,7 +82,9 @@ const APP_SECTIONS: [SettingsSection, string][] = [
   ["cli", "CLI"],
   ["updates", "Updates"],
 ];
-const TITLES = Object.fromEntries([...PROFILE_SECTIONS, ...APP_SECTIONS]) as Record<SettingsSection, string>;
+/** Every section with its title, in rail order (⌘K lists them too). */
+export const SETTINGS_SECTIONS: readonly [SettingsSection, string][] = [...PROFILE_SECTIONS, ...APP_SECTIONS];
+const TITLES = Object.fromEntries(SETTINGS_SECTIONS) as Record<SettingsSection, string>;
 const isProfileSection = (s: SettingsSection) => s === "connection" || s === "node" || s === "speech" || s === "rules";
 
 type Form = { name: string; url: string; listen: string; apiKey: string; nodeEnabled: boolean; nodeKey: string };

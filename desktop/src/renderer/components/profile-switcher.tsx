@@ -7,6 +7,7 @@
  */
 import { ActionMenu, type ActionItem } from "@axe-os/ui";
 import type { Activation, ProfilesState } from "../../shared/profiles";
+import { shortcutKeycap } from "../../shared/shortcuts";
 import { useAxe } from "../api";
 import styles from "./profile-switcher.module.css";
 
@@ -36,7 +37,17 @@ export function ProfileSwitcher({ state, onNew, onSettings }: { state: ProfilesS
     })),
     "separator",
     { label: "+ New Profile", onSelect: onNew },
-    { label: "Settings", onSelect: onSettings },
+    {
+      label: (
+        <span className={styles.row}>
+          <span className={styles.name}>Settings</span>
+          <span className={styles.tag} aria-hidden>
+            {shortcutKeycap("settings")}
+          </span>
+        </span>
+      ),
+      onSelect: onSettings,
+    },
   ];
   const note = phaseText(a, name);
   return (

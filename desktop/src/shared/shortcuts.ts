@@ -22,7 +22,7 @@
 
 export type ChatShortcutCommand = "toggle_chat_visibility" | "toggle_chat_layout";
 
-export type ShortcutId = "search" | "toggleChatVisibility" | "toggleChatLayout";
+export type ShortcutId = "search" | "settings" | "toggleChatVisibility" | "toggleChatLayout";
 
 export type ShortcutKeyInput = {
   key: string;
@@ -48,6 +48,13 @@ export const SHORTCUTS: Record<ShortcutId, ShortcutDefinition> = {
     otherKeycap: "Ctrl+K",
     hint: "Search",
     ariaAction: "Open global search",
+  },
+  settings: {
+    id: "settings",
+    macKeycap: "⌘,",
+    otherKeycap: "Ctrl+,",
+    hint: "Settings",
+    ariaAction: "Open Settings",
   },
   toggleChatVisibility: {
     id: "toggleChatVisibility",

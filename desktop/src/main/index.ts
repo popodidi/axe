@@ -38,7 +38,7 @@ import { EDGE, STABLE, appIdentity, resolveUserDataPath, runRootsDir, stableAxeC
 import { setLocalNetworkApp } from "./local-network";
 import { declineImport, edgeHasRun, importDetail, importPlan, runImport } from "./edge-import";
 import { AppMenu, updateDialogSpec } from "./app-menu";
-import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
+import { isClosePaneShortcut, isNewTabShortcut, isSettingsShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { CliInstaller, loginShellPath, loginShellVar, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
 import { bridgeTransport } from "./hub/bridge-transport";
@@ -167,6 +167,7 @@ let tray: AppTray | null = null;
 let localStt: LocalStt | undefined;
 let onCloseActivePaneShortcut: (() => void) | null = null;
 let onNewTabShortcut: (() => void) | null = null;
+let onSettingsShortcut: (() => void) | null = null;
 let onChatShortcut: ((command: ChatShortcutCommand) => void) | null = null;
 let onSelectTabShortcut: ((tab: TabNumber) => void) | null = null;
 /** Set once Desktop is really quitting: closing the window then closes it. */
@@ -271,6 +272,11 @@ function createWindow() {
     if (isNewTabShortcut(input)) {
       e.preventDefault();
       if (!input.isAutoRepeat) onNewTabShortcut?.();
+      return;
+    }
+    if (isSettingsShortcut(input)) {
+      e.preventDefault();
+      if (!input.isAutoRepeat) onSettingsShortcut?.();
       return;
     }
     if (input.type === "keyDown") {
@@ -383,7 +389,7 @@ app.whenReady().then(async () => {
     showWindow,
     nudge: () => send(CH.openTarget, null),
   });
-  const openSettings = (section: SettingsSection) => {
+  const openSettings = (section: SettingsSection | null) => {
     const fresh = !win;
     showWindow();
     if (fresh || win?.webContents.isLoading()) win?.webContents.once("did-finish-load", () => send(CH.openSettings, section));
@@ -533,6 +539,15 @@ app.whenReady().then(async () => {
       });
     manualUpdateDialog = p;
   };
+  // Settings on the section shown last (menu item, Cmd/Ctrl+,). Without a
+  // profile there is no Settings yet: the window shows the profile setup.
+  const openLastSettings = () => {
+    if (store.list().length === 0) return showWindow();
+    openSettings(null);
+    // A focused web or widget pane would keep the keyboard.
+    win?.webContents.focus();
+  };
+  onSettingsShortcut = openLastSettings;
   const dispatchCloseActivePane = (source: CloseActivePaneCommand["source"], targetPaneId?: string) => {
     if (!win || win.isDestroyed() || !win.isVisible()) return;
     if (source !== "menu") pressed("close_pane");
@@ -587,6 +602,7 @@ app.whenReady().then(async () => {
     if (!win || win.isDestroyed() || !win.isVisible()) return;
     const arrow = input.key.startsWith("Arrow");
     if (input.isAutoRepeat && !arrow) return;
+    if (isSettingsShortcut(input)) return openLastSettings();
     if (!arrow) focusMainIfActive();
     send(CH.appKey, {
       key: input.key,
@@ -607,6 +623,7 @@ app.whenReady().then(async () => {
   if (process.platform === "darwin" || process.env.AXE_DESKTOP_APP_MENU === "1") {
     appMenu = new AppMenu({
       checkUpdates: checkUpdatesFromMenu,
+      openSettings: openLastSettings,
       newTab: (source = "menu") => dispatchNewTab(source),
       closeActivePane: (source = "menu") => dispatchCloseActivePane(source),
       closeWindow: () => {

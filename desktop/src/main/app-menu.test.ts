@@ -1,6 +1,6 @@
 /**
  * Native macOS application menu (`app-menu.ts`): placement of `Check for
- * Updates…` directly below `About`, preservation of native macOS roles and
+ * Updates…` and `Settings…` (`⌘,`) directly below `About`, preservation of native macOS roles and
  * standard Edit/File/View/Window menus, click dispatch into the shared
  * `UpdateService` (including concurrent check deduplication), and fallback
  * dialog feedback across all update phases.
@@ -78,11 +78,12 @@ beforeEach(() => {
 });
 
 describe("appMenuTemplate", () => {
-  it("places Check for Updates… directly after About, replaces fileMenu with Close Pane on Cmd/Ctrl-W, and preserves native roles", () => {
+  it("places Check for Updates… and Settings… (Cmd/Ctrl-,) directly after About, replaces fileMenu with Close Pane on Cmd/Ctrl-W, and preserves native roles", () => {
     const checkUpdates = vi.fn();
+    const openSettings = vi.fn();
     const closeActivePane = vi.fn();
     const closeWindow = vi.fn();
-    const tpl = appMenuTemplate({ appName: "Axe", update: state() }, { checkUpdates, closeActivePane, closeWindow });
+    const tpl = appMenuTemplate({ appName: "Axe", update: state() }, { checkUpdates, openSettings, closeActivePane, closeWindow });
 
     expect(tpl.map((m) => m.role ?? m.label)).toEqual(["Axe", "File", "editMenu", "viewMenu", "windowMenu"]);
 
@@ -93,12 +94,18 @@ describe("appMenuTemplate", () => {
       label: "Check for Updates…",
       enabled: true,
     });
-    expect(appSubmenu[2]).toEqual({ type: "separator" });
-    expect(appSubmenu[5]).toEqual({ role: "hide", label: "Hide Axe" });
-    expect(appSubmenu[9]).toEqual({ role: "quit", label: "Quit Axe" });
+    expect(appSubmenu[2]).toMatchObject({
+      id: "settings",
+      label: "Settings…",
+      accelerator: "CommandOrControl+,",
+    });
+    expect(appSubmenu[3]).toEqual({ type: "separator" });
+    expect(appSubmenu[6]).toEqual({ role: "hide", label: "Hide Axe" });
+    expect(appSubmenu[10]).toEqual({ role: "quit", label: "Quit Axe" });
     expect(appSubmenu.map((i) => i.role ?? i.id ?? i.type)).toEqual([
       "about",
       "check-for-updates",
+      "settings",
       "separator",
       "services",
       "separator",
@@ -132,6 +139,8 @@ describe("appMenuTemplate", () => {
 
     (appSubmenu[1].click as () => void)();
     expect(checkUpdates).toHaveBeenCalledTimes(1);
+    (appSubmenu[2].click as () => void)();
+    expect(openSettings).toHaveBeenCalledTimes(1);
 
     (fileSubmenu[1].click as (i: unknown, w: unknown, e: { triggeredByAccelerator?: boolean }) => void)(
       null,
