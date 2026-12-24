@@ -2813,7 +2813,7 @@ impl Gateway {
         }
         let me = b.name();
         let clock = Clock::new(&store.bot_timezone(&me).unwrap_or_default(), now());
-        let r = store.routing()?;
+        let r = store.routing(None)?;
         let raw = |name: &str| -> Option<Value> {
             store.runtimes(None)["runtimes"]
                 .as_array()
@@ -2872,7 +2872,7 @@ impl Gateway {
                             actor_body(actor, body),
                         ) {
                             Ok(updated) => {
-                                let fresh = store.routing()?;
+                                let fresh = store.routing(None)?;
                                 let toast_msg = match (backup, target) {
                                     (false, Some(rt)) => {
                                         format!("Primary set to {}.", routing::display(rt))
@@ -2902,7 +2902,7 @@ impl Gateway {
                                     raw_err.chars().take(190).collect()
                                 };
                                 answer(Some(&toast_msg));
-                                let fresh = store.routing().unwrap_or(r);
+                                let fresh = store.routing(None).unwrap_or(r);
                                 bot_routing_screen(&fresh, &me, &clock)
                             }
                         }
@@ -3105,7 +3105,7 @@ impl Gateway {
         thread: Option<i64>,
     ) {
         let clock = Clock::new(&store.bot_timezone(&b.name()).unwrap_or_default(), now());
-        let screen = match store.routing() {
+        let screen = match store.routing(None) {
             Ok(r) => runtimes_screen(&r, &clock),
             Err(e) => (format!("Runtimes\nNot available: {e:#}"), vec![]),
         };
@@ -3373,17 +3373,8 @@ impl Gateway {
         if a["class"] == crate::runtime::CREDIT_OK {
             return Ok(json!({"sent": false, "reason": "its out-of-credit cards closed"}));
         }
-        let mut r = store.routing()?;
-        // With several nodes (`node`, a dispatcher id): only the bots that
-        // may run on the one that reported.
-        if let Some(node) = a["node"].as_str().map(axe_core::node_bind::of_dispatcher) {
-            r.bots
-                .retain(|b| store.get_bot(&b.name).map_or(true, |b| b.allows(&node)));
-            // Tasks run on their bot's nodes: none here without a bot.
-            if r.bots.is_empty() {
-                r.tasks.clear();
-            }
-        }
+        // With several nodes (`node`): what runs on the one that reported.
+        let r = store.routing(a["node"].as_str())?;
         let clock = Clock::new(&store.bot_timezone(&name).unwrap_or_default(), now());
         let text = crate::runtime_views::alert_text(a, &r, Some(&name), &clock);
         let (buttons, state_card) = card_buttons(a, &r);

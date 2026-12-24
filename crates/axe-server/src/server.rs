@@ -1974,7 +1974,7 @@ impl axe_service::Host for State {
 
     fn server_routing(&self) -> Result<serde_json::Value, axe_service::ServiceError> {
         use crate::core::Axe as _;
-        let r = self.routing().map_err(service_error)?;
+        let r = self.routing(None).map_err(service_error)?;
         serde_json::to_value(r).map_err(|e| service_error(e.into()))
     }
 
@@ -4945,17 +4945,11 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             let mut b: serde_json::Value = req.json()?;
             // Its key's node, else the one it names (nodes up to v0.17 name none).
             let scope = access::node_scope(st, req, b["id"].as_str().unwrap_or_default())?;
-            let node = node_bind::dispatcher_of(&scope.node)
-                .filter(|id| !id.is_empty())
-                .map(String::from);
-            // The card names the node only where there are several.
+            let node = node_bind::dispatcher_of(&scope.node).filter(|id| !id.is_empty());
+            // The card is about that node only where there are several.
             let several = reading(|| node_bind::list(&st.conn(), false))?.len() > 1;
-            b["node"] = json!(node.as_ref().filter(|_| several));
-            let sent = match node {
-                Some(id) => node_link::with_target(Some(id), || runtime_alert(st, &b)),
-                None => runtime_alert(st, &b),
-            };
-            ok(200, &sent?)
+            b["node"] = json!(node.filter(|_| several));
+            ok(200, &runtime_alert(st, &b)?)
         }
         _ => {
             if let Some(r) = node_gate::unknown(st, req) {

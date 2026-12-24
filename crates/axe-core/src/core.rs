@@ -180,15 +180,21 @@ pub trait Axe: Send + Sync + 'static {
     // Queries.
 
     /// What runs where ([`crate::routing::Routing`]): the node's runtimes,
-    /// every bot's primary and backup, and the rules. Read only.
-    fn routing(&self) -> Result<crate::routing::Routing> {
-        let view = self.runtimes(None);
+    /// every bot's primary and backup, and the rules. With `node` (a
+    /// dispatcher id): what runs there, so only the bots that may. Read only.
+    fn routing(&self, node: Option<&str>) -> Result<crate::routing::Routing> {
+        let view = self.runtimes(node);
         let conn = self.db();
-        Ok(crate::routing::Routing::build(
-            &view,
-            &bot::list(&conn)?,
-            &crate::rule::list(&conn)?,
-        ))
+        let mut bots = bot::list(&conn)?;
+        if let Some(node) = node.map(crate::node_bind::of_dispatcher) {
+            bots.retain(|b| b.allows(&node));
+        }
+        let mut r = crate::routing::Routing::build(&view, &bots, &crate::rule::list(&conn)?);
+        // Tasks run on their bot's nodes: none on a node without a bot.
+        if node.is_some() && r.bots.is_empty() {
+            r.tasks.clear();
+        }
+        Ok(r)
     }
     /// Bot `name`'s row id.
     fn bot_id(&self, name: &str) -> Result<i64> {
