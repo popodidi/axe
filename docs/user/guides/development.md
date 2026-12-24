@@ -3,6 +3,8 @@ title: "Development"
 description: "Run the checks CI runs; keep idle clients quiet; change the node and CLI protocol by expand, then contract."
 ---
 
+Check a change locally:
+
 ```sh
 cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
 cargo test --locked --features ts --test ts_bindings   # web/lib/api.ts is current
