@@ -154,8 +154,8 @@ bot_args = []
         std::fs::write(self.log().join("choices.json"), c.to_string()).unwrap();
     }
 
-    /// What `process` did in the hour before this one.
-    fn did(&self, process: &str, lines: &[Value]) {
+    /// What `process` did in the hour before this one, which is returned.
+    fn did(&self, process: &str, lines: &[Value]) -> u64 {
         let at = now() / 3600 * 3600 - 3600;
         let day = chrono::DateTime::from_timestamp(at as i64, 0).unwrap();
         let path = self
@@ -171,6 +171,7 @@ bot_args = []
             })
             .collect();
         std::fs::write(path, text).unwrap();
+        at
     }
 
     fn server(&self, env: &[(&str, &str)]) -> Server {
@@ -374,7 +375,7 @@ fn a_destination_that_hangs_delays_nothing_and_a_kill_loses_nothing() {
     far.does.store(HANG, Ordering::SeqCst);
     let rig = Rig::to(&far);
     rig.choose(true);
-    rig.did("server", &[op(5)]);
+    let hour = rig.did("server", &[op(5)]);
     let mut srv = rig.server(&ON);
     wait_for("an upload", || far.requests() > 0);
     let slowest = (0..50)
@@ -412,6 +413,8 @@ fn a_destination_that_hangs_delays_nothing_and_a_kill_loses_nothing() {
     let counted: u64 = by_id
         .values()
         .flat_map(|b| &b.events)
+        // Not what the server itself did, if a new hour began since.
+        .filter(|e| e.at == hour)
         .filter_map(|e| match (e.name, e.get("count")) {
             ("op", Some(axe_telemetry::Value::Count(n))) => Some(n),
             _ => None,

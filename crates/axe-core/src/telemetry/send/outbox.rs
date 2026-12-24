@@ -1,6 +1,9 @@
 //! What waits to be sent, on disk: `<dir>/send/<process>/`, one file for each
-//! batch, named `<made at>-<kind>-<events>-<batch id>.batch`. A file is there
-//! whole or not at all, and goes only once its batch is stored elsewhere.
+//! batch, named `<made at>.<place>-<kind>-<events>-<batch id>.batch`. A file is
+//! there whole or not at all, and goes only once its batch is stored elsewhere.
+//!
+//! The place in the queue says which came first: the time cannot, with two
+//! batches in one second or a clock that was set back.
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -40,6 +43,8 @@ impl Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Waiting {
     pub made: u64,
+    /// Higher than that of every batch that waited when it was added.
+    place: u64,
     pub kind: Kind,
     pub events: u32,
     pub id: [u8; 16],
@@ -53,8 +58,11 @@ impl Waiting {
         let [made, kind, events, id] = name.split('-').collect::<Vec<_>>()[..] else {
             return None;
         };
+        // Without a place it is from before there were any.
+        let (made, place) = made.split_once('.').unwrap_or((made, "0"));
         Some(Waiting {
             made: made.parse().ok()?,
+            place: place.parse().ok()?,
             kind: Kind::ALL.iter().find(|(_, n)| *n == kind)?.0,
             events: events.parse().ok()?,
             id: unhex(id)?,
@@ -138,14 +146,16 @@ impl Outbox {
 
     /// Adds a batch. The same one again changes nothing.
     pub fn put(&self, made: u64, kind: Kind, events: usize, id: &[u8; 16], b: &[u8]) -> Result<()> {
-        if self.waiting().iter().any(|w| w.id == *id) {
+        let waiting = self.waiting();
+        if waiting.iter().any(|w| w.id == *id) {
             return Ok(());
         }
-        let name = format!("{made}-{}-{events}-{}.batch", kind.name(), hex(id));
+        let place = waiting.last().map_or(0, |w| w.place).saturating_add(1);
+        let name = format!("{made}.{place}-{}-{events}-{}.batch", kind.name(), hex(id));
         self.write(&name, b)
     }
 
-    /// Every batch, oldest first.
+    /// Every batch, the one added first at the front.
     pub fn waiting(&self) -> Vec<Waiting> {
         let Ok(files) = std::fs::read_dir(&self.dir) else {
             return Vec::new();
@@ -154,7 +164,7 @@ impl Outbox {
             .flatten()
             .filter_map(|f| Waiting::of(f.path()))
             .collect();
-        out.sort_by_key(|w| (w.made, w.id));
+        out.sort_by_key(|w| (w.place, w.made, w.id));
         out
     }
 

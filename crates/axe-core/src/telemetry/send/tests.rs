@@ -546,6 +546,35 @@ fn the_queue_is_bounded_by_size_and_age() {
     assert_eq!(s.state.lost, Loss::default());
 }
 
+/// Whatever the ids and the clock say, and also after a restart.
+#[test]
+fn the_queue_keeps_the_order_batches_came_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let put = |made, id: u8| {
+        let outbox = Outbox::new(dir.path(), "server");
+        outbox.put(made, Kind::Usage, 1, &[id; 16], b"x").unwrap();
+    };
+    let ids = || -> Vec<u8> {
+        let waiting = Outbox::new(dir.path(), "server").waiting();
+        waiting.iter().map(|w| w.id[0]).collect()
+    };
+    // Three in one second, then the clock was set back.
+    for (made, id) in [(T, 9), (T, 5), (T, 7), (T - HOUR, 3)] {
+        put(made, id);
+    }
+    assert_eq!(ids(), [9, 5, 7, 3]);
+    // Again changes nothing, and the oldest goes first.
+    put(T + 1, 5);
+    let outbox = Outbox::new(dir.path(), "server");
+    assert_eq!(outbox.trim(T, 2).batches, 2);
+    assert_eq!(ids(), [7, 3]);
+    // One an earlier version left is older than all of them.
+    let old = format!("{T}-usage-1-{}.batch", hex(&[8; 16]));
+    outbox.write(&old, b"x").unwrap();
+    put(T, 1);
+    assert_eq!(ids(), [8, 7, 3, 1]);
+}
+
 /// A process killed at any moment: the next one has the same batches, with
 /// the same ids, and nothing is missing or there twice.
 #[test]
