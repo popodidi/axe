@@ -1382,10 +1382,10 @@ fn a_migration_survives_another_writers_commits() {
     )
     .unwrap();
     drop(c);
-    let other = litestream(&path);
     let stop = AtomicBool::new(false);
     std::thread::scope(|s| {
         s.spawn(|| {
+            let other = litestream(&path);
             while !stop.load(Relaxed) {
                 // Busy while the migration runs, as Litestream sees it.
                 let _ = other.execute("UPDATE _litestream_seq SET seq = seq + 1", []);
