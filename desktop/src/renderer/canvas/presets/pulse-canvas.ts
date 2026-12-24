@@ -45,7 +45,7 @@ type DrawnStrand = Strand & { curve: Curve; points: [number, number][]; seed: nu
 type Bead = {
   task: TaskSummary;
   state: BeadState;
-  /** The bot it belongs to, and the node that holds it. */
+  /** The bot it belongs to, and the node that holds it (`""`: none). */
   agent: string;
   node: string | null;
   home: Anchor | undefined;
@@ -626,7 +626,7 @@ export class PulseCanvas {
     const word = b.state === "blocked" && b.task.state === "waiting" ? "waiting" : b.state;
     const ids = (verb: string, list: { id: number }[]) =>
       list.length > 0 ? `${verb} ${list.slice(0, 3).map((d) => `#${d.id}`).join(" ")}${list.length > 3 ? ` +${list.length - 3}` : ""}` : "";
-    const node = b.node !== null ? ` on ${this.scene?.nodeName(nodeId(b.node)) ?? b.node}` : "";
+    const node = b.node ? ` on ${this.scene?.nodeName(nodeId(b.node)) ?? b.node}` : "";
     const when = b.state === "done" ? `${age((Date.now() - (b.at ?? 0)) / 1000)} ago` : since(b.task.updated_at, Date.now());
     const deps = ids("waits on", openDeps(b.task.deps?.blocked_by)) || ids("unblocks", openDeps(b.task.deps?.blocks));
     return { title: `#${b.task.id} ${b.task.title}`, detail: [b.agent, word + node, when, deps].filter(Boolean).join(" · ") };

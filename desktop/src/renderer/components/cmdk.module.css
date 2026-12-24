@@ -335,6 +335,7 @@
 .icon[data-kind="cost"],
 .icon[data-kind="runs"],
 .icon[data-kind="attention"],
+.icon[data-kind="pulse"],
 .icon[data-kind="services"],
 .icon[data-kind="fleet"],
 .icon[data-kind="goals"] {
@@ -359,6 +360,7 @@
 .item[aria-selected="true"] .icon[data-kind="cost"],
 .item[aria-selected="true"] .icon[data-kind="runs"],
 .item[aria-selected="true"] .icon[data-kind="attention"],
+.item[aria-selected="true"] .icon[data-kind="pulse"],
 .item[aria-selected="true"] .icon[data-kind="services"],
 .item[aria-selected="true"] .icon[data-kind="fleet"],
 .item[aria-selected="true"] .icon[data-kind="goals"] {

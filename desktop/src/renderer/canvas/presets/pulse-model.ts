@@ -20,6 +20,14 @@ export function ownerKey(owner: string | null | undefined): string {
 }
 
 export const nodeId = (node: string | null | undefined) => (node ?? "").replace(/^node:/, "");
+/**
+ * Where work on node `id` belongs: that node, `""` for no node (never placed,
+ * or its node was removed: the list leaves those out), or null while the list
+ * is not `ready` and cannot tell.
+ */
+export function placeOf(nodes: readonly NodeSummary[], ready: boolean, id: string): string | null {
+  return !id || nodes.some((n) => n.name === id) ? id : ready ? "" : null;
+}
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** `40s`, `5m`, `3h`, `2d`. */
@@ -65,9 +73,9 @@ export type Edge = { node: string; agent: string; task: number; session: number;
 export type Flow = {
   agents: Agent[];
   edges: Edge[];
-  /** Escalated tasks by the node that holds them (`""`: never placed). */
+  /** Escalated tasks by the node that holds them (`""`: on no node, see `placeOf`). */
   escalated: Map<string, TaskSummary[]>;
-  /** Tasks done in the last hours by node, newest first. */
+  /** Tasks done in the last hours by node, newest first; those on no node only beside escalated ones. */
   done: Map<string, Finished[]>;
 };
 export type Samples = Readonly<Record<string, NodeSample | null | undefined>>;
@@ -80,6 +88,8 @@ const push = <K, V>(m: Map<K, V[]>, k: K, v: V) => void (m.get(k)?.push(v) ?? m.
  */
 export function buildFlow(input: {
   nodes: readonly NodeSummary[];
+  /** The node list was read: work on a node it lacks is on no node. Until then that work is left out. */
+  nodesReady: boolean;
   samples: Samples;
   bots: readonly BotSummary[];
   tasks: readonly TaskSummary[];
@@ -87,6 +97,7 @@ export function buildFlow(input: {
   only?: string;
 }): Flow {
   const { nodes, samples, only } = input;
+  const place = (t: TaskSummary) => placeOf(nodes, input.nodesReady, nodeId(t.pinned_node));
   const agents = new Map<string, Agent>();
   const agent = (key: string) => {
     let a = agents.get(key);
@@ -128,13 +139,19 @@ export function buildFlow(input: {
     if (!shown(key) || state === "running" || state === "done") continue;
     const a = agent(key);
     // An escalated task already ran, so it sits with the node that holds it.
-    if (state === "escalated") push(escalated, nodeId(t.pinned_node), t);
-    else a[state].push(t);
+    if (state === "escalated") {
+      const at = place(t);
+      if (at !== null) push(escalated, at, t);
+    } else a[state].push(t);
   }
   // Tasks that wait on another task sit nearest their bot, the ones held by themselves past them.
   for (const a of agents.values()) a.blocked.sort((x, y) => Number(x.state !== "pending") - Number(y.state !== "pending"));
   const done = new Map<string, Finished[]>();
-  for (const d of input.done) if (shown(ownerKey(d.task.owner))) push(done, nodeId(d.task.pinned_node), d);
+  for (const d of input.done) {
+    const at = shown(ownerKey(d.task.owner)) ? place(d.task) : null;
+    // Finished work alone draws no row for no node.
+    if (at || (at === "" && escalated.has(""))) push(done, at, d);
+  }
 
   const rank = (a: Agent) => (a.total ? 0 : a.bot?.live_run != null ? 1 : a.bot?.state === "paused" ? 3 : 2);
   const waits = (a: Agent) => a.queued.length + a.blocked.length;
@@ -191,11 +208,11 @@ export function nameStrands(
 export const serviceOwner = (s: ServiceSummary) => ownerKey(s.owner || s.bot);
 export const serviceNode = (s: ServiceSummary) => nodeId(s.status.dispatcher || s.node);
 
-/** A node's name; one that is gone keeps a short id. */
+/** A node's name; one not in the list keeps a short id. */
 export function nodeName(nodes: readonly NodeSummary[], id: string): string {
   const n = nodes.find((x) => x.name === id);
   if (n) return nodeTitle(n);
-  if (!id) return "no node";
+  if (!id) return "No node";
   return /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id) ? id.slice(0, 8) : id;
 }
 

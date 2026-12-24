@@ -34,10 +34,11 @@ export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
   });
   const openTask = useCallback((id: number, e: LinkModifiers) => latestOpen.current(id, e), []);
 
-  const all = useMemo(() => buildFlow({ nodes: nodeList, samples, bots: botList, tasks: taskList, done }), [nodeList, samples, botList, taskList, done]);
+  const nodesReady = nodes?.status === "ready";
+  const all = useMemo(() => buildFlow({ nodes: nodeList, nodesReady, samples, bots: botList, tasks: taskList, done }), [nodeList, nodesReady, samples, botList, taskList, done]);
   const flow = useMemo(
-    () => (bot ? buildFlow({ nodes: nodeList, samples, bots: botList, tasks: taskList, done, only: bot }) : all),
-    [all, bot, nodeList, samples, botList, taskList, done],
+    () => (bot ? buildFlow({ nodes: nodeList, nodesReady, samples, bots: botList, tasks: taskList, done, only: bot }) : all),
+    [all, bot, nodeList, nodesReady, samples, botList, taskList, done],
   );
   const strands = useMemo(
     () => nameStrands(flow, { nodes: nodeList, bots: botList, tasks: taskList, services: services?.services ?? [] }),
@@ -172,7 +173,7 @@ export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
         </section>
 
         <h2 className={styles.section}>Services and routines</h2>
-        <ServicesCard snap={services} bot={bot} nodes={nodeList} now={now} />
+        <ServicesCard snap={services} bot={bot} nodes={nodeList} nodesReady={nodesReady} now={now} />
         <RoutinesCard snap={data.routines} bot={bot} now={now} onOpen={openTask} />
       </div>
     </div>

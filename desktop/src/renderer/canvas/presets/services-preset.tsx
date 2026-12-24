@@ -116,14 +116,19 @@ export function serviceCounts(services: readonly ServiceSummary[]) {
   return c;
 }
 
-/** A service's node (`node:<id>`) as a person reads it: the node's host name when known. */
-export function serviceNodeLabel(node: string, nodes: readonly NodeSummary[]): string {
+/**
+ * A service's node (`node:<id>`) as a person reads it: the node's host name
+ * when known. Once the list was read (`ready`), a node it lacks was removed.
+ */
+export function serviceNodeLabel(node: string, nodes: readonly NodeSummary[], ready: boolean): string {
   const id = node.startsWith("node:") ? node.slice(5) : node;
   const known = nodes.find((n) => n.name === id);
   if (known) return nodeTitle(known);
+  if (ready) return NO_NODE;
   return /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id) ? id.slice(0, 8) : id;
 }
 
+const NO_NODE = "No node";
 const owner = (s: ServiceSummary) => s.bot || (s.owner?.startsWith("bot:") ? s.owner.slice(4) : (s.owner ?? ""));
 
 type ServicesUiState = { open?: string };
@@ -138,7 +143,8 @@ export function ServicesPreset({ pane, host }: { pane: PaneInstance; host: Canva
   const [nodesSnap, setNodesSnap] = useState<NodesListSnapshot | null>(null);
   useEffect(() => host.hub.subscribe({ kind: "nodes.list" }, (s) => setNodesSnap(s)), [host]);
   const nodeList = useMemo(() => nodesSnap?.nodes ?? [], [nodesSnap]);
-  const nodeLabel = (n: string) => serviceNodeLabel(n, nodeList);
+  const nodesReady = nodesSnap?.status === "ready";
+  const nodeLabel = (n: string) => serviceNodeLabel(n, nodeList, nodesReady);
   const [open, setOpenState] = useState<string | null>(() => host.getState<ServicesUiState>()?.open ?? null);
   const setOpen = (name: string | null) => {
     setOpenState(name);
@@ -152,9 +158,10 @@ export function ServicesPreset({ pane, host }: { pane: PaneInstance; host: Canva
     const names = new Set<string>();
     for (const s of all) if (s.node) names.add(s.node);
     if (node) names.add(node);
-    const opts = [...names].map((n) => ({ value: n, label: serviceNodeLabel(n, nodeList) }));
+    // A removed node is no choice; one still picked stays, so the filter can be cleared.
+    const opts = [...names].map((n) => ({ value: n, label: serviceNodeLabel(n, nodeList, nodesReady) })).filter((o) => o.label !== NO_NODE || o.value === node);
     return [{ value: "", label: "All nodes" }, ...opts.sort((a, b) => a.label.localeCompare(b.label))];
-  }, [all, node, nodeList]);
+  }, [all, node, nodeList, nodesReady]);
   const rows = useMemo(
     () =>
       all.filter(
@@ -165,7 +172,7 @@ export function ServicesPreset({ pane, host }: { pane: PaneInstance; host: Canva
     [all, filter, node],
   );
 
-  const scopeTitle = [FILTERS.find((f) => f.id === filter)?.label ?? "All", node && serviceNodeLabel(node, nodeList)].filter(Boolean).join(" · ");
+  const scopeTitle = [FILTERS.find((f) => f.id === filter)?.label ?? "All", node && nodeLabel(node)].filter(Boolean).join(" · ");
   useEffect(() => {
     if (!snap || snap.status === "idle" || (snap.status === "loading" && snap.services.length === 0)) {
       host.setReadiness("loading");

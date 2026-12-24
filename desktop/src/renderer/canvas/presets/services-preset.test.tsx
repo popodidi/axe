@@ -44,7 +44,7 @@ const SERVICES = serviceSummaries([
   service("old", { enabled: false, status: { state: "stopped", restarts: 0, failures: 0 } }),
 ]);
 
-function setup(opts: { error?: string; config?: Record<string, unknown> } = {}) {
+function setup(opts: { error?: string; config?: Record<string, unknown>; nodes?: { status: string; names: string[] } } = {}) {
   vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
   return mountOverview(
     "axe.services",
@@ -56,6 +56,8 @@ function setup(opts: { error?: string; config?: Record<string, unknown> } = {}) 
           : { ...spec, status: "ready", services: SERVICES, error: null };
         return snap;
       }
+      if (spec.kind === "nodes.list" && opts.nodes)
+        return { ...spec, status: opts.nodes.status, nodes: opts.nodes.names.map((name) => ({ name, state: "active", connected: false })), error: null };
       if (spec.kind === "service.logs") {
         const snap: ServiceLogsSnapshot =
           spec.name === "web"
@@ -72,9 +74,12 @@ function setup(opts: { error?: string; config?: Record<string, unknown> } = {}) 
 describe("serviceNodeLabel", () => {
   const node = { name: "50d474df-b1d5-4a2e-9c11-0f6a7b8c9d0e", host: "mac-mini" } as never;
   it("reads a node id as its host name, else a short id, else as given", () => {
-    expect(serviceNodeLabel("node:50d474df-b1d5-4a2e-9c11-0f6a7b8c9d0e", [node])).toBe("mac-mini");
-    expect(serviceNodeLabel("node:50d474df-b1d5-4a2e-9c11-0f6a7b8c9d0e", [])).toBe("50d474df");
-    expect(serviceNodeLabel("node:studio", [])).toBe("studio");
+    expect(serviceNodeLabel("node:50d474df-b1d5-4a2e-9c11-0f6a7b8c9d0e", [node], true)).toBe("mac-mini");
+    expect(serviceNodeLabel("node:50d474df-b1d5-4a2e-9c11-0f6a7b8c9d0e", [], false)).toBe("50d474df");
+    expect(serviceNodeLabel("node:studio", [], false)).toBe("studio");
+  });
+  it("does not name a node the read list lacks", () => {
+    expect(serviceNodeLabel("node:studio", [node], true)).toBe("No node");
   });
 });
 
@@ -123,6 +128,26 @@ describe("axe.services preset", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show all services" }));
     expect(store.getState().panes[paneId]!.config).toMatchObject({ filter: "all", node: "" });
     expect(ids()).toHaveLength(4);
+  });
+
+  it("neither names nor offers a removed node, and keeps an offline one", () => {
+    const options = () => {
+      const picker = screen.getByRole("combobox", { name: "Node" });
+      fireEvent.click(picker);
+      const labels = screen.getAllByRole("option").map((o) => o.textContent);
+      fireEvent.click(picker);
+      return labels;
+    };
+    const first = setup({ nodes: { status: "ready", names: ["node-a"] } });
+    expect(options()).toEqual(["All nodes", "node-a"]);
+    expect(screen.getByTestId("services-row-digest").textContent).toContain("No node");
+    expect(document.body.textContent).not.toContain("node-b");
+    act(() => first.store.getState().configurePane(first.paneId, { mode: "patch", config: { node: "node-b" } }));
+    expect(options()).toEqual(["All nodes", "No node", "node-a"]);
+    expect(screen.queryAllByTestId(/^services-row-/)).toHaveLength(1);
+    cleanup();
+    setup({ nodes: { status: "loading", names: [] } });
+    expect(options()).toEqual(["All nodes", "node-a", "node-b"]);
   });
 
   it("opens a service's log tail below it, one at a time, and remembers it", () => {
