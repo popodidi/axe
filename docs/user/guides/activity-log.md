@@ -118,7 +118,10 @@ whole list. Axe (macOS) opens it from **Settings → Privacy → See what is
 sent**, and `axe telemetry status` prints its address: always the list of the
 version you run. In short: **Basic** (the version, once a day, and crashes) goes only
 after axe showed you a notice, **Usage** (hourly counts and timings) only after
-you said yes, and neither while no destination is set.
+you said yes, and neither while no destination is set. The
+[update checks](../../../telemetry/README.md#update-checks) of Axe (macOS) are
+separate: they go on when all of this is off, and are counted as totals for a
+day, with no id.
 
 ```sh
 axe telemetry status               # the switches, and when data was last sent
@@ -168,7 +171,8 @@ day, five in all.
 
 ## Turn it off
 
-Either one stops the log and all sending, on each machine:
+Either one stops the log and all sending but
+[update checks](../../../telemetry/README.md#update-checks), on each machine:
 
 - in the config file (`~/.config/axe/config.toml`):
 
