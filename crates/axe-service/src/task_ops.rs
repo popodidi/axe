@@ -82,7 +82,7 @@ pub static SHOW: Op = read(
 
 pub static LOG: Op = read(
     "task.log",
-    "A task's events, oldest first",
+    "A task's events, oldest first (`?after=<event id>`: only later ones)",
     "/api/tasks/{id}/events",
     Some(["task", "log"]),
     log,
@@ -455,9 +455,15 @@ fn show(c: &Call) -> Result<Reply, ServiceError> {
 
 fn log(c: &Call) -> Result<Reply, ServiceError> {
     let id = task_id(c)?;
+    let after = match c.req.query("after") {
+        Some(a) => a
+            .parse()
+            .map_err(|_| ServiceError::bad_request(format!("invalid event id {a:?}")))?,
+        None => 0,
+    };
     let conn = c.host.conn(true);
     db::get_task(&conn, id)?;
-    Reply::ok(db::events(&conn, id)?)
+    Reply::ok(db::events_after(&conn, id, after)?)
 }
 
 fn routine_of(c: &Call) -> Result<Reply, ServiceError> {

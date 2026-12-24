@@ -27,7 +27,7 @@ the workflow: axe has no pipelines.
 |---|---|
 | `axe task add --title T --detail-file spec.md` | Queue a task (`--label`, `--repo`, `--owner`, `--agent`, `--use`, `--goal`, `--blocked-by`; `--detail-file -` reads stdin) |
 | `axe node` | Claim ready tasks and run their agent sessions (`--once` for one pass) |
-| `axe task list` / `axe task show ID` / `axe task log ID` | Follow work; `--state escalated` is what waits on you |
+| `axe task list` / `axe task show ID` / `axe task log ID` | Follow work; `--state escalated` is what waits on you; `log --after EVENT` prints only the events after that id (`id` in `--json`) |
 | `axe task list --label web --label ops --owner bot:ops --repo axe` | Only tasks with every label (repeat `--label`), that owner and that repo |
 | `axe task list --all --search "login page"` | Find old tasks: the server searches ids, titles and specs, ignoring case, within the other filters. Use it instead of piping `--all` into `grep` |
 | `axe task list --json` / `axe task list --json --no-detail` | Full tasks, each spec in `detail` / the same without `detail`: far smaller, for scripts that need no specs |

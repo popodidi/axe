@@ -1927,11 +1927,16 @@ fn search_hit(id: i64, title: &str, detail: &str, q: &str) -> bool {
 }
 
 pub fn events(conn: &Connection, task_id: i64) -> Result<Vec<Event>> {
+    events_after(conn, task_id, 0)
+}
+
+/// A task's events with an id above `after`, oldest first (0: all).
+pub fn events_after(conn: &Connection, task_id: i64, after: i64) -> Result<Vec<Event>> {
     let mut stmt = conn.prepare(
         "SELECT id, task_id, at, actor, session, kind, from_value, to_value, body
-         FROM events WHERE task_id = ?1 ORDER BY id",
+         FROM events WHERE task_id = ?1 AND id > ?2 ORDER BY id",
     )?;
-    let rows = stmt.query_map([task_id], |r| {
+    let rows = stmt.query_map([task_id, after], |r| {
         Ok(Event {
             id: r.get(0)?,
             task_id: r.get(1)?,

@@ -3,7 +3,9 @@
  * real `ReleaseFeed` over a fake GitHub (`src/test/fake-github.ts`), the
  * a fake clock and a spy signed updater. Each sequence is an unsigned or
  * a signed build of Axe (`beta`, releases) or Axe Edge (`edge`), with
- * profiles whose servers publish a Desktop range (`desktop_compat`) or not.
+ * profiles whose servers publish a Desktop range (`desktop_compat`) or not,
+ * and a host of our own that is asked for the newest version first: none,
+ * one that knows, one that always says "nothing newer", one that is down.
  *
  * Generated: releases published on either channel (newer, or older than
  * the running build; their schema the same as this Mac's, newer, older or
@@ -27,6 +29,8 @@
  * - the state is the model's: phase, release and channel; a profile switch
  *   decides from the release list already fetched; a fault keeps an offer
  *   already made, else shows an error;
+ * - a 6-hour check leaves GitHub out only when our host says "nothing
+ *   newer", Axe is up to date and GitHub is asked again within the day;
  * - one timer at most; the next check is within 6 hours, after a rate
  *   limit when GitHub says it resets (at least a minute away);
  * - a signed download reads the release's own feed (`beta-mac.yml` for a
@@ -40,7 +44,7 @@ import type { ServerRange, UpdatePhase, UpdateState } from "../../shared/updates
 import { API, DL, FakeGithub, tagOf, type FakeRelease, type GithubFault } from "../../test/fake-github";
 import { ReleaseFeed } from "./release-feed";
 import { compareVersions } from "../../shared/semver";
-import { CHECK_EVERY_MS, RETRY_MS, UpdateError, UpdateService, type Clock, type SignedUpdater } from "./update-service";
+import { CHECK_EVERY_MS, GITHUB_EVERY_MS, RETRY_MS, UpdateError, UpdateService, type Clock, type SignedUpdater } from "./update-service";
 
 const config = mbtConfig({ cases: 100, seed: 20261215 });
 const COMMAND = "npm -w axe-desktop test";
@@ -48,7 +52,11 @@ const H = 60 * 60_000;
 const T0 = Date.UTC(2026, 11, 15, 12);
 
 type Fault = Exclude<GithubFault, "ok"> | "yml_mismatch";
+type Host = "none" | "knows" | "stale" | "down";
 type Model = {
+  host: Host;
+  /** When GitHub last answered. */
+  githubAt: number;
   mode: "unsigned" | "signed";
   current: string;
   channel: UpdateChannel;
@@ -126,8 +134,8 @@ const OTHER: ServerRange = { profile: "pilot", host: "pilot.example", range: { m
 const cov = new Coverage("update-service", {
   states: ["up_to_date", "available", "ready", "held", "error"],
   transitions: ["publish", "unpublish", "check", "tick", "switch", "switch_mid_check", "migrate", "download_dmg", "install", "download_fails"],
-  guards: ["newer_release", "schema_guard", "range_changed", "capped", "install_ready"],
-  invariants: ["unsigned_never_installs", "no_downgrade", "channel_feed", "server_range", "elsewhere", "schema_guard", "model_state", "one_timer", "next_check", "download_feed"],
+  guards: ["host_will_do", "newer_release", "schema_guard", "range_changed", "capped", "install_ready"],
+  invariants: ["unsigned_never_installs", "no_downgrade", "channel_feed", "server_range", "elsewhere", "schema_guard", "model_state", "one_timer", "next_check", "download_feed", "github_asked"],
   faults: ["rate_limited_403", "rate_limited_429", "server_error", "network", "malformed", "yml_mismatch", "download_failed"],
 });
 
@@ -136,11 +144,27 @@ const seenOf = (m: Readonly<Model>, list: FakeRelease[]) =>
   list.filter((r) => (m.channel === "edge" || r.channel === "beta") && compareVersions(r.version, m.current) > 0 && (m.channel === "edge" || inRange(r.version, m.range)));
 const offering = (p: UpdatePhase) => p === "available" || p === "downloading" || p === "ready";
 
+/** What our host names as the newest version of the channel. */
+function hostSays(m: Readonly<Model>): string | null {
+  if (m.host === "none" || m.host === "down") return null;
+  const all = m.host === "knows" ? m.published.filter((r) => r.channel === m.channel) : [];
+  return all.reduce((a, r) => (compareVersions(r.version, a) > 0 ? r.version : a), m.current);
+}
+
+/** A 6-hour check that our host answers alone: up to date, nothing waits for the server, and GitHub's turn is not due. */
+function hostWillDo(m: Readonly<Model>): boolean {
+  const waits = m.channel === "beta" && m.range !== null && m.fetched.some((r) => r.channel === "beta" && compareVersions(r.version, m.current) > 0);
+  const yes = hostSays(m) === m.current && m.phase === "up_to_date" && !waits && m.now + CHECK_EVERY_MS - m.githubAt <= GITHUB_EVERY_MS;
+  cov.guard("host_will_do", yes);
+  return yes;
+}
+
 /** The model's side of one successful check; `cached`: a profile switch,
  * deciding from the list last fetched with the 6-hour timer as it was. */
 function checkOk(m: Model, cached = false) {
   if (!cached) {
     m.next = m.now + CHECK_EVERY_MS;
+    m.githubAt = m.now;
     m.fetched = [...m.published];
   }
   const seen = seenOf(m, m.fetched);
@@ -318,12 +342,20 @@ class Tick implements Cmd {
   async run(m: Model, r: Real) {
     const from = m.phase;
     const end = m.now + this.ms;
+    const lists = r.gh.requests.list;
+    let asks = 0;
     while (m.next !== null && m.next <= end) {
       m.now = m.next;
-      checkOk(m);
+      if (hostWillDo(m)) m.next = m.now + CHECK_EVERY_MS;
+      else {
+        checkOk(m);
+        asks++;
+      }
     }
     m.now = end;
     await r.clock.advance(this.ms, () => r.svc.whenIdle());
+    expect(r.gh.requests.list - lists).toBe(asks);
+    cov.invariant("github_asked");
     cov.transition(from, "tick", m.phase);
     await check(m, r);
   }
@@ -396,6 +428,7 @@ class SwitchMidCheck implements Cmd {
       recheck(m, r.gh);
       // The dropped check still read the list; the 6-hour timer stands.
       m.fetched = [...m.published];
+      m.githubAt = m.now;
     } else checkOk(m);
     open();
     await old;
@@ -499,7 +532,7 @@ const commands = [
   fc.constant(new Install()),
 ];
 
-type Setup = { mode: "unsigned" | "signed"; from: UpdateChannel; range: number };
+type Setup = { mode: "unsigned" | "signed"; from: UpdateChannel; range: number; host: Host };
 
 async function build(p: Setup): Promise<{ model: Model; real: Real }> {
   const current = p.from === "beta" ? "0.20.0" : "0.21.0-edge.5.c00abcd";
@@ -516,6 +549,7 @@ async function build(p: Setup): Promise<{ model: Model; real: Real }> {
     channel: p.from,
     servers: () => ({ active: active.v, others: [OTHER] }),
     feed: new ReleaseFeed({ fetch: (u, i) => gh.fetch(u, i), now: () => clock.now(), api: API }),
+    newestVersion: p.host === "none" ? undefined : { ask: async () => hostSays(model) },
     localSchema: () => local.v,
     // Given in both modes: an unsigned build must leave it alone.
     updater,
@@ -525,6 +559,8 @@ async function build(p: Setup): Promise<{ model: Model; real: Real }> {
   const real: Real = { gh, clock, svc, updater, local, active };
   openedLog.set(real, opened);
   const model: Model = {
+    host: p.host,
+    githubAt: T0,
     mode: p.mode,
     current,
     channel: p.from,
@@ -554,7 +590,7 @@ describe("UpdateService (MBT)", () => {
   it("prompts unsigned, installs signed, follows the channel and the server range, holds older schemas, rides out GitHub faults", async () => {
     await runMbt(
       fc.asyncProperty(
-        fc.record<Setup>({ mode: fc.constantFrom("unsigned", "signed"), from: channel, range: fc.integer({ min: 0, max: RANGES.length - 1 }) }),
+        fc.record<Setup>({ mode: fc.constantFrom("unsigned", "signed"), from: channel, range: fc.integer({ min: 0, max: RANGES.length - 1 }), host: fc.constantFrom<Host>("none", "knows", "stale", "down") }),
         mbtCommands(config, commands, { maxCommands: 30, size: "+2" }),
         async (setup, cmds) => {
           cov.sequence();

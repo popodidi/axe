@@ -200,7 +200,7 @@ pub fn query_params_of(op: &Op) -> &'static [&'static str] {
             "state", "owner", "label", "repo", "node", "goal", "routine", "all", "limit", "fields",
             "q", "since",
         ],
-        "task.log" => &["limit", "before"],
+        "task.log" => &["limit", "before", "after"],
         "rule.list" => &["owner", "label", "repo", "goal", "bot", "workload"],
         "rule.log" => &["limit", "before"],
         "rule.explain" => &["task", "bot", "channel", "context"],

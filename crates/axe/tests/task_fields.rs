@@ -859,8 +859,17 @@ fn dispatcher_run_folder_is_pinned() {
         srv.ok(&["task", "log", id])
     );
     let got = tree(&f.run_dir(id));
+    // The task news begins after the last event before the run: its claim.
+    let events = srv.get(&format!("/api/tasks/{id}/events"));
+    let claimed = events
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == "claimed")
+        .unwrap();
     let want = PINNED_RUN_FOLDER
         .replace("{id}", id)
+        .replace("{cursor}", &claimed["id"].to_string())
         .replace("{axe}", env!("CARGO_BIN_EXE_axe"));
     assert_eq!(got, want, "\n--- got ---\n{got}\n--- want ---\n{want}");
 }
@@ -868,6 +877,8 @@ fn dispatcher_run_folder_is_pinned() {
 const PINNED_RUN_FOLDER: &str = r#".agents/
 .agents/skills -> ../skills
 .claude/
+.claude/axe-task-inbox:
+{cursor}
 .claude/settings.json:
 {
   "hooks": {
