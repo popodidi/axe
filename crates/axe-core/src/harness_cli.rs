@@ -845,6 +845,17 @@ impl Clis {
         std::mem::take(&mut *self.finished.lock().unwrap())
     }
 
+    /// The harnesses with an install or upgrade that is running or done
+    /// since the node started.
+    pub fn with_jobs(&self) -> Vec<&'static Harness> {
+        self.jobs
+            .lock()
+            .unwrap()
+            .keys()
+            .filter_map(|h| crate::harness::get(h))
+            .collect()
+    }
+
     /// `h`'s CLI for the node report: state, version, the line, and the
     /// last install or upgrade.
     pub fn report(&self, h: &'static Harness) -> Value {
