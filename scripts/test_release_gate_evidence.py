@@ -159,11 +159,6 @@ class ReleaseGateEvidenceTests(unittest.TestCase):
         self.assertEqual(rge.derive_mbt_seed(SHA_A, "0x10"), 16)
         with self.assertRaises(ValueError):
             rge.derive_mbt_seed(SHA_A, "0")
-        # A salt (the nightly's run id) gives the same commit another seed, and a rerun the same one.
-        self.assertNotEqual(rge.derive_mbt_seed(SHA_A, "", "101"), s1)
-        self.assertNotEqual(rge.derive_mbt_seed(SHA_A, "", "101"), rge.derive_mbt_seed(SHA_A, "", "102"))
-        self.assertEqual(rge.derive_mbt_seed(SHA_A, "", "101"), rge.derive_mbt_seed(SHA_A, "", "101"))
-        self.assertIn(rge.derive_mbt_seed(SHA_A, "", "101"), range(1, 0x80000000))
 
     def test_compute_identity_rejects_github_sha_drift(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -533,7 +528,7 @@ class RerunTests(unittest.TestCase):
             github_sha=SHA_A,
             run_id=10,
             run_attempt=2,
-            event_name="schedule",
+            event_name="workflow_dispatch",
             workflow_ref="ref",
             dispatch_token="",
             jobs={k: "success" for k in rge.REQUIRED_GATE_JOBS},

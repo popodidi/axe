@@ -114,7 +114,7 @@ or publishing any release assets (rolling `edge` / `sha-*` builds in
 `.github/workflows/image.yml` remain unchanged). Every tag runs the whole
 gate, weekly minors and daily patches alike.
 
-The same gate also runs every night (18:00 UTC) on the newest commit of `main`,
+The same gate also runs every night on the newest commit of `main`,
 with a new seed. It publishes nothing, and neither pull requests nor `edge`
 wait for it.
 

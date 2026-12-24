@@ -1,5 +1,5 @@
 name: release-gate
-run-name: release-gate ${{ inputs.candidate_sha != '' && inputs.candidate_sha || github.sha }}${{ inputs.dispatch_token != '' && format(' [{0}]', inputs.dispatch_token) || '' }}${{ github.event_name == 'schedule' && ' (nightly)' || '' }}
+run-name: release-gate ${{ inputs.candidate_sha != '' && inputs.candidate_sha || github.sha }}${{ inputs.dispatch_token != '' && format(' [{0}]', inputs.dispatch_token) || '' }}
 
 # Reusable Stage 1 candidate release gate for tagged v* releases of popodidi/axe.
 #
@@ -32,9 +32,10 @@ run-name: release-gate ${{ inputs.candidate_sha != '' && inputs.candidate_sha ||
 # run's on main or a release/v* branch (scripts/release_branch.py; until the
 # first release branch exists, a tag from main still passes).
 #
-# It also runs every night on main's newest commit, with a new seed: a problem
-# shows up the next morning instead of on release day. That run publishes
-# nothing, and nothing waits for it.
+# It is also started every night on main's newest commit, with a new seed: a
+# problem shows up the next morning instead of on release day. That run publishes
+# nothing, and nothing waits for it. It is a workflow_dispatch from outside:
+# GitHub starts scheduled runs hours late or drops them.
 #
 # "Re-run failed jobs" is supported: passed jobs keep their result, and the
 # verdict reads every attempt of the run. A job that ran and failed may run once
@@ -46,8 +47,6 @@ run-name: release-gate ${{ inputs.candidate_sha != '' && inputs.candidate_sha ||
 # sanitized release-gate-evidence.json artifact. Rolling edge (image.yml) is
 # unaffected by this workflow.
 on:
-  schedule:
-    - cron: '0 18 * * *'
   workflow_call:
     inputs:
       candidate_sha:
@@ -135,16 +134,11 @@ jobs:
           elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             python3 scripts/release_branch.py check-source --sha "$target" --version "$GITHUB_REF_NAME"
           fi
-          salt=()
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            # A new seed every night, also when main did not move.
-            salt=(--seed-salt "$GITHUB_RUN_ID")
-          fi
           python3 scripts/release_gate_evidence.py compute-identity \
             --repo-root . \
             --candidate-sha "$target" \
             --expected-github-sha "$GITHUB_SHA" \
-            --mbt-seed "${{ inputs.mbt_seed }}" "${salt[@]}" \
+            --mbt-seed "${{ inputs.mbt_seed }}" \
             --out "$RUNNER_TEMP/candidate-identity.json" \
             --github-output "$GITHUB_OUTPUT"
       - name: Check trustworthy equivalent gate evidence for safe reuse

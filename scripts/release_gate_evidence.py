@@ -6,8 +6,7 @@ GITHUB_TOKEN (contents: read, actions: read) when querying GitHub API for eviden
 
 Subcommands:
   - compute-identity: Verify explicit checkout SHA, compute code/lockfiles/workflow/config
-    hashes, derive deterministic fresh MBT seed (--seed-salt: a new one per run),
-    and emit JSON / GITHUB_OUTPUT.
+    hashes, derive deterministic fresh MBT seed, and emit JSON / GITHUB_OUTPUT.
   - build-evidence: Validate all required gate job results, perf verdicts, and macOS
     capability report, then write sanitized release-gate-evidence.json (exits non-zero
     on any failure, skipped/cancelled check, or invalid perf evidence). For a
@@ -129,7 +128,7 @@ def _sha256_files(repo_root: Path, rel_paths: tuple[str, ...]) -> str:
     return h.hexdigest()
 
 
-def derive_mbt_seed(candidate_sha: str, override: str | None = None, salt: str | None = None) -> int:
+def derive_mbt_seed(candidate_sha: str, override: str | None = None) -> int:
     if override is not None and str(override).strip():
         raw = str(override).strip()
         try:
@@ -141,8 +140,7 @@ def derive_mbt_seed(candidate_sha: str, override: str | None = None, salt: str |
         return val
     if not SHA40_RE.match(candidate_sha):
         raise ValueError(f"candidate_sha must be 40-hex, got {candidate_sha!r}")
-    source = hashlib.sha256(f"{candidate_sha}:{salt}".encode()).hexdigest() if salt else candidate_sha
-    return (int(source[:8], 16) & 0x7FFFFFFF) or 1
+    return (int(candidate_sha[:8], 16) & 0x7FFFFFFF) or 1
 
 
 def read_crate_version(repo_root: Path) -> str:
@@ -160,7 +158,6 @@ def compute_identity(
     candidate_sha: str,
     expected_github_sha: str | None = None,
     mbt_seed_override: str | None = None,
-    seed_salt: str | None = None,
     verify_git_head: bool = True,
 ) -> dict[str, Any]:
     if not SHA40_RE.match(candidate_sha):
@@ -188,7 +185,7 @@ def compute_identity(
         "workflow_sha256": _sha256_files(repo_root, WORKFLOW_PATHS),
         "perf_config_sha256": _sha256_files(repo_root, PERF_CONFIG_PATHS),
         "crate_version": read_crate_version(repo_root),
-        "mbt_seed": derive_mbt_seed(candidate_sha, mbt_seed_override, seed_salt),
+        "mbt_seed": derive_mbt_seed(candidate_sha, mbt_seed_override),
     }
 
 
@@ -669,7 +666,6 @@ def _cmd_compute_identity(args: argparse.Namespace) -> int:
             candidate_sha=args.candidate_sha,
             expected_github_sha=args.expected_github_sha,
             mbt_seed_override=args.mbt_seed,
-            seed_salt=args.seed_salt,
             verify_git_head=not args.no_verify_git_head,
         )
     except Exception as exc:
@@ -827,7 +823,6 @@ def main(argv: list[str] | None = None) -> int:
     p_id.add_argument("--candidate-sha", required=True)
     p_id.add_argument("--expected-github-sha", default=None)
     p_id.add_argument("--mbt-seed", default=None)
-    p_id.add_argument("--seed-salt", default=None)
     p_id.add_argument("--no-verify-git-head", action="store_true")
     p_id.add_argument("--out", type=Path, default=None)
     p_id.add_argument("--github-output", type=Path, default=None)
