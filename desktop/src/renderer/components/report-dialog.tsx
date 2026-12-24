@@ -80,9 +80,11 @@ function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => voi
   const canSend = privacy?.canSend === true;
   const has: Record<ReportPart, boolean> = { system: !!parts.system, activity: parts.activity.length > 0, errors: parts.errors.length > 0, screenshot: !!parts.screenshot };
   const ticked = (Object.keys(on) as ReportPart[]).filter((p) => on[p] && has[p]);
+  // What is kept as a draft is not also the start of the next report.
+  const fresh = !parts.agent && !parts.text && !failed;
   const write = (t: string) => {
     setText(t);
-    if (!parts.agent) unsent = t;
+    if (fresh) unsent = t;
   };
   const finish = async (send: boolean) => {
     setBusy(true);
@@ -90,8 +92,8 @@ function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => voi
     const r = await api.privacy.finish({ id: parts.id, text, parts: ticked }, send);
     setBusy(false);
     if (!r.ok) return setProblem(r.error);
+    if (fresh) unsent = "";
     if (r.value.failed) return setFailed(r.value.failed);
-    if (!parts.agent) unsent = "";
     if (send) return setSent(r.value);
     toast.success(`Kept as a draft: ${r.value.code}`, "It is in Settings, Privacy.");
     onClose();
@@ -148,7 +150,7 @@ function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => voi
               <span className={styles.who}>{parts.by ?? "An agent"}</span> prepared this report.{" "}
             </>
           )}
-          {canSend || !privacy ? "Nothing is sent until you press Send." : "This version of Axe has no address to send reports to yet. You can keep or copy it."}
+          {canSend || !privacy ? `Nothing is sent until you press ${failed ? "Retry" : "Send"}.` : "This version of Axe has no address to send reports to yet. You can keep or copy it."}
         </>
       }
       footer={
@@ -229,6 +231,11 @@ function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => voi
   );
 }
 
+/** Settings or a menu that opened this closes first: the screenshot is of the window behind it. */
+async function layersClosed() {
+  for (let i = 0; layerOpen() && i < 12; i++) await new Promise((r) => setTimeout(r, 30));
+}
+
 /** Collects the report first, so that its screenshot does not show this dialog. */
 export function ReportDialog({ from, onClose }: { from: ReportFrom; onClose: () => void }) {
   const api = useAxe();
@@ -238,18 +245,14 @@ export function ReportDialog({ from, onClose }: { from: ReportFrom; onClose: () 
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => live && setSlow(true), 700);
-    // Settings or a menu this was opened from closes first: the screenshot is of the window behind it.
-    const started = Date.now();
-    const collect = () => {
+    void (async () => {
+      await layersClosed();
       if (!live) return;
-      if (layerOpen() && Date.now() - started < 350) return void setTimeout(collect, 30);
-      void api.privacy.open(from).then((r) => {
-        if (!live) return;
-        if (r.ok) setParts(r.value);
-        else setError(r.error);
-      });
-    };
-    collect();
+      const r = await api.privacy.open(from);
+      if (!live) return;
+      if (r.ok) setParts(r.value);
+      else setError(r.error);
+    })();
     return () => {
       live = false;
       clearTimeout(t);

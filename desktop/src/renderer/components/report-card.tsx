@@ -26,7 +26,7 @@ export function ReportCard({ blob, by, at }: { blob: string; by: string; at: str
     <div className={styles.card} data-testid="report-card">
       <span className={styles.incText}>
         Problem report
-        <small>Prepared by {by}. Nothing was sent.</small>
+        <small>Prepared by {by}</small>
       </span>
       <Button data-control="report-review" onClick={() => report({ blob, by })}>
         Review

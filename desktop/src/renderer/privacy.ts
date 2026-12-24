@@ -31,13 +31,8 @@ export function useProvidePrivacy(actions: PrivacyActions) {
 export function usePrivacy(key: unknown = null): [PrivacyState | null, (s?: PrivacyState) => void] {
   const api = useAxe();
   const [state, setState] = useState<PrivacyState | null>(null);
-  const reload = useCallback(
-    (s?: PrivacyState) => {
-      if (s) setState(s);
-      else void api.privacy.state().then((v) => v && "basic" in v && setState(v), () => {});
-    },
-    [api],
-  );
-  useEffect(() => reload(), [reload, key]);
+  const read = useCallback(() => void api.privacy.state().then(setState, () => {}), [api]);
+  useEffect(read, [read, key]);
+  const reload = useCallback((s?: PrivacyState) => (s ? setState(s) : read()), [read]);
   return [state, reload];
 }

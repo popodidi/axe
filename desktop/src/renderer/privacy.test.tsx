@@ -287,6 +287,24 @@ describe("a problem report", () => {
     await user.type(within(d).getByRole("textbox", { name: /What happened/ }), "It hangs");
     await user.click(within(d).getByRole("button", { name: "Send report" }));
     expect((await within(d).findByRole("alert")).textContent).toMatch(/not sent: it could not be reached.*draft AX-7K2M/);
+    // It is a draft now, not the start of the next report.
+    await user.type(within(d).getByRole("textbox", { name: /What happened/ }), "!");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    act(() => api.menuReport());
+    expect(within(await dialog()).getByRole<HTMLTextAreaElement>("textbox", { name: /What happened/ }).value).toBe("");
+  });
+
+  it("goes out with Retry", async () => {
+    const api = asks({ notice: false, question: null });
+    api.sendFails = "it could not be reached";
+    const { user } = mountApp(api);
+    await settle();
+    act(() => api.menuReport());
+    const d = await dialog();
+    await user.type(within(d).getByRole("textbox", { name: /What happened/ }), "It hangs");
+    await user.click(within(d).getByRole("button", { name: "Send report" }));
+    await within(d).findByRole("button", { name: "Retry" });
     api.sendFails = null;
     await user.click(within(d).getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("dialog", { name: "Report sent" })).toBeTruthy();

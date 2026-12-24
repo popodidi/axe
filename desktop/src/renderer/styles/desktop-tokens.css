@@ -314,6 +314,15 @@
   --chip-height: 22px;
   --button-row-gap: 6px;
   --setup-width: 520px;
+  /* What Axe sends: the Usage question, the report dialog and what is recorded. */
+  --ask-width: 480px;
+  --answer-min-width: 116px;
+  --report-width: 560px;
+  --report-text-min: 96px;
+  --report-part-max: 180px;
+  --recorded-width: 760px;
+  --recorded-height: min(56vh, 520px);
+  --check-size: 15px;
   --setup-radius: 20px;
   --profile-pill-height: 32px;
   --profile-pill-max: 240px;

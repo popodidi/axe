@@ -127,7 +127,7 @@ function UsageQuestion({ state, onDone }: { state: PrivacyState; onDone: () => v
         </div>
       }
     >
-      <div className={styles.stack} ref={body} tabIndex={-1} style={{ outline: "none" }} data-testid="usage-question">
+      <div className={`${styles.stack} ${styles.body}`} ref={body} tabIndex={-1} data-testid="usage-question">
         {rows.length > 0 && (
           <div className={styles.sample}>
             <p className={styles.sampleHead}>From your last hour, we would get this:</p>
@@ -166,16 +166,25 @@ function UsageQuestion({ state, onDone }: { state: PrivacyState; onDone: () => v
 
 /** The question when it is due, or only the notice where Usage cannot be turned on; and a way to report a crash. */
 export function PrivacyNotice({ driven }: { driven: boolean }) {
+  const { status } = useConnection();
+  const [state, reload] = usePrivacy(status);
+  const [on, setOn] = useState(false);
+  // Most of the time there is nothing to say, and nothing here reads the chats.
+  if (!on && status === "connected" && state && (state.notice || state.question || (state.crashed && state.canSend))) setOn(true);
+  return on && state ? <Due state={state} reload={reload} driven={driven} /> : null;
+}
+
+function Due({ state, reload, driven }: { state: PrivacyState; reload: (s?: PrivacyState) => void; driven: boolean }) {
   const api = useAxe();
-  const conn = useConnection();
-  const [state, reload] = usePrivacy(conn.status);
   // Without a chat the setup is on the screen, and has the notice itself.
   const setup = !useHubChats().data?.length;
   const [asking, setAsking] = useState<PrivacyState | null>(null);
   const [seen, setSeen] = useState(false);
   const { settings, report } = usePrivacyActions();
-  const only = !!state?.notice && !state.question && !setup;
-  useQuiet(!!state?.question && !asking && !setup, driven, () => {
+  // Once told it is not due any more, but stays until the user has seen it.
+  const [card, setCard] = useState(false);
+  const only = state.notice && !state.question && !setup;
+  useQuiet(!!state.question && !asking && !setup, driven, () => {
     // Another app or the command line may have asked meanwhile.
     void api.privacy.state().then((now) => {
       if (!now?.question || layerOpen()) return reload(now);
@@ -186,6 +195,7 @@ export function PrivacyNotice({ driven }: { driven: boolean }) {
   useEffect(() => {
     if (only) void api.privacy.told("notice");
   }, [api, only]);
+  if (only && !card) setCard(true);
   if (asking)
     return (
       <UsageQuestion
@@ -196,7 +206,7 @@ export function PrivacyNotice({ driven }: { driven: boolean }) {
         }}
       />
     );
-  if (only && !seen)
+  if ((only || card) && !seen)
     return (
       <Card testId="privacy-notice" title="What Axe sends" text={NOTICE}>
         <button data-control="privacy-change" type="button" className={banners.action} onClick={settings}>
@@ -207,7 +217,7 @@ export function PrivacyNotice({ driven }: { driven: boolean }) {
         </button>
       </Card>
     );
-  if (state?.crashed && state.canSend && !seen)
+  if (state.crashed && state.canSend && !seen)
     return (
       <Card testId="crash-report" title="Axe closed unexpectedly" text="A report helps us find out why. You see all of it before it is sent.">
         <button data-control="crash-dismiss" type="button" className={banners.action} onClick={() => setSeen(true)}>

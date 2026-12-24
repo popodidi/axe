@@ -52,14 +52,16 @@ export function reportLine(v: unknown): Line | null {
   if (!fields) return null;
   const count = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
   const out: Line = {};
+  const keep = (k: string, x: unknown, good: boolean) => {
+    if (good) out[k] = x;
+  };
   for (const [k, x] of Object.entries(v)) {
     const kind = Object.hasOwn(fields, k) ? fields[k] : undefined;
     if (k === "event") out[k] = x;
-    else if (["at", "at_ms", "seq", "run"].includes(k)) count(x) && (out[k] = x);
-    else if (k === "process") PROCESSES.includes(x as string) && (out[k] = x);
-    else if (kind === "count") count(x) && (out[k] = x);
-    else if (kind === "number") typeof x === "number" && Number.isFinite(x) && (out[k] = x);
-    else if (kind === "bool") typeof x === "boolean" && (out[k] = x);
+    else if (["at", "at_ms", "seq", "run"].includes(k) || kind === "count") keep(k, x, count(x));
+    else if (k === "process") keep(k, x, PROCESSES.includes(x as string));
+    else if (kind === "number") keep(k, x, typeof x === "number" && Number.isFinite(x));
+    else if (kind === "bool") keep(k, x, typeof x === "boolean");
     else if (kind && typeof x === "string") out[k] = x === "none" || NAMES.get(kind.slice("name:".length))?.has(x) ? x : "other";
   }
   return "at" in out ? out : null;

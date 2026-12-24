@@ -17,7 +17,7 @@ describe("preload", () => {
     expect(Object.keys(exposed)).toEqual(["axe"]);
     const api = exposed.axe as Record<string, (...a: unknown[]) => unknown>;
     expect(Object.keys(api).sort()).toEqual([...PRELOAD_API_KEYS].sort());
-    for (const v of Object.values(api)) expect(typeof v).toBe("function");
+    for (const [k, v] of Object.entries(api)) expect(typeof v).toBe(k === "privacy" ? "object" : "function");
     await api.sendMessage({ chatId: 1, text: "x", attachments: [], idempotencyKey: "k" });
     expect(invoke).toHaveBeenCalledWith("axe:send-message", { chatId: 1, text: "x", attachments: [], idempotencyKey: "k" });
     expect(api.blobUrl("a".repeat(64))).toBe(`axe-blob://blob/${"a".repeat(64)}`);

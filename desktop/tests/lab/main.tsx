@@ -866,5 +866,9 @@ if (new URLSearchParams(location.search).get("placement")) {
   const t = api.tasks.get(4101);
   if (t) Object.assign(t, { state: "pending", status: "pending", pinned_node: "node:mac" });
 }
+// `&privacy=1`: a version with an address to send to, whose user has not been
+// asked (&privacy=basic: the server's admin allows only Basic).
+const privacy = new URLSearchParams(location.search).get("privacy");
+if (privacy) api.privacyState = { ...api.privacyState, blocked: null, canSend: true, notice: true, ...(privacy === "basic" ? { serverMax: "basic" as const } : { question: { wording: 1 as const, again: false } }) };
 Object.assign(window, { lab: { api, hud, workspace, mic: fakeRecorder } });
 createRoot(document.getElementById("root")!).render(<App api={api} hud={hud} workspace={workspace} recorder={fakeRecorder} />);

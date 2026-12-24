@@ -1,12 +1,12 @@
 /* The Usage question, the report dialog and their parts on the Privacy page. */
 .ask {
-  width: min(100%, 480px);
+  width: min(100%, var(--ask-width));
 }
 .report {
-  width: min(100%, 560px);
+  width: min(100%, var(--report-width));
 }
 .wideList {
-  width: min(100%, 760px);
+  width: min(100%, var(--recorded-width));
 }
 .stack {
   display: grid;
@@ -65,8 +65,11 @@
   font: inherit;
   font-size: var(--text-control);
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-underline-offset: 0.18em;
   cursor: pointer;
+}
+.body:focus {
+  outline: none;
 }
 .link:hover {
   color: var(--text-primary);
@@ -86,7 +89,7 @@
   margin-right: auto;
 }
 .equal {
-  min-width: 116px;
+  min-width: var(--answer-min-width);
   justify-content: center;
 }
 .field {
@@ -98,7 +101,7 @@
 .text {
   box-sizing: border-box;
   width: 100%;
-  min-height: 96px;
+  min-height: var(--report-text-min);
   padding: var(--space-10px) var(--space-12px);
   border: var(--border-control);
   border-radius: var(--radius-md);
@@ -139,12 +142,12 @@
   padding: 0 var(--space-12px);
 }
 .auto input {
-  margin-top: 3px;
+  margin-top: var(--space-2px);
 }
 .box {
   flex: none;
-  width: 15px;
-  height: 15px;
+  width: var(--check-size);
+  height: var(--check-size);
   margin: 0;
   accent-color: var(--text-primary);
 }
@@ -162,7 +165,8 @@
 }
 .review {
   overflow: auto;
-  max-height: 180px;
+  max-height: var(--report-part-max);
+  border-radius: 0;
   margin: 0;
   padding: var(--space-10px) var(--space-12px);
   border-top: var(--border-subtle);
@@ -175,7 +179,7 @@
   overflow-wrap: anywhere;
 }
 .lines {
-  max-height: min(56vh, 520px);
+  max-height: var(--recorded-height);
   border: var(--border-subtle);
   border-radius: var(--radius-md);
 }
