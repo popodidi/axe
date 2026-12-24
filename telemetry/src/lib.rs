@@ -42,8 +42,14 @@ const WRITE_WITH: usize = 0;
 
 /// Batches as each version wrote them, for tests: what they are and the bytes.
 pub static SAMPLES: &[(&str, &[u8])] = &[
-    ("v0.18-basic", include_bytes!("../samples/v0.18-basic.batch")),
-    ("v0.18-usage", include_bytes!("../samples/v0.18-usage.batch")),
+    (
+        "v0.18-basic",
+        include_bytes!("../samples/v0.18-basic.batch"),
+    ),
+    (
+        "v0.18-usage",
+        include_bytes!("../samples/v0.18-usage.batch"),
+    ),
     // Written by Axe Desktop's own encoder.
     (
         "v0.18-desktop-usage",
@@ -231,8 +237,7 @@ impl Value {
 
 /// The field of an event message that holds the event `name`.
 fn event_field(m: &'static Message, name: &str) -> Option<&'static Field> {
-    m.field(name)
-        .filter(|f| matches!(f.kind, Type::Message(_)))
+    m.field(name).filter(|f| matches!(f.kind, Type::Message(_)))
 }
 
 /// `name` in the list a field of `Basic` has, for a [`Sender`].
@@ -346,9 +351,7 @@ fn fields_of(event: &Field, fields: &[(&'static str, Value)]) -> Result<Vec<u8>,
     let kind = message(kind);
     let mut out = Vec::new();
     for (name, v) in fields {
-        let f = kind
-            .field(name)
-            .ok_or(BadBatch::Invalid("no such field"))?;
+        let f = kind.field(name).ok_or(BadBatch::Invalid("no such field"))?;
         match (f.kind, *v) {
             (Type::Count, Value::Count(n)) => put_number(&mut out, f.number, n),
             (Type::Number, Value::Number(n)) if n.is_finite() && n >= 0.0 => {
@@ -455,10 +458,9 @@ pub fn read_plain(bytes: &[u8]) -> Result<Batch, BadBatch> {
             "lost_events" => lost_events = number()?,
             "sessions" => match raw {
                 Raw::Fixed(s) => sessions.push(s),
-                Raw::Bytes(b) if b.len() % 8 == 0 => sessions.extend(
-                    b.chunks_exact(8)
-                        .map(|c| u64::from_le_bytes(c.try_into().expect("eight bytes"))),
-                ),
+                Raw::Bytes(b) if b.len() % 8 == 0 => {
+                    sessions.extend(b.as_chunks().0.iter().map(|c| u64::from_le_bytes(*c)))
+                }
                 _ => return Err(BadBatch::Corrupt),
             },
             "events" => match raw {

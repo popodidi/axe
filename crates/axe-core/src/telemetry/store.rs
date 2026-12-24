@@ -270,7 +270,9 @@ pub fn read_slot(
         let Ok(text) = read(&path) else { continue };
         for l in text.lines() {
             // Cheaper than parsing what is not wanted.
-            let event = l.split_once(r#""event":""#).and_then(|(_, r)| r.split_once('"'));
+            let event = l
+                .split_once(r#""event":""#)
+                .and_then(|(_, r)| r.split_once('"'));
             if !event.is_some_and(|(e, _)| wants(e)) {
                 continue;
             }

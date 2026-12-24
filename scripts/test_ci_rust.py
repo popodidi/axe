@@ -46,8 +46,8 @@ class SelectTest(unittest.TestCase):
     def test_the_api_types_select_the_bindings_check(self):
         self.assertEqual(select('web/lib/api.ts'), {'check:bindings'})
 
-    def test_axe_core_selects_everything(self):
-        self.assertEqual(select('crates/axe-core/src/db.rs'), EVERYTHING)
+    def test_axe_core_selects_everything_but_the_library_below_it(self):
+        self.assertEqual(select('crates/axe-core/src/db.rs'), EVERYTHING - WS.programs_of['axe-telemetry'])
 
     def test_a_crate_selects_itself_and_what_depends_on_it(self):
         got = select('crates/axe-node/src/dispatch.rs')
@@ -55,6 +55,13 @@ class SelectTest(unittest.TestCase):
         self.assertLessEqual({'test:self_upgrade_mbt', 'test:telegram'} | ALL_CHECKS, got)
         self.assertNotIn('test:lease_mbt', got)
         self.assertEqual({p for p in select('crates/axe/src/main.rs') if p.startswith('unit:')}, {'unit:axe-os'})
+
+    def test_the_telemetry_crate_selects_itself_and_what_depends_on_it(self):
+        for path in ('telemetry/events.proto', 'telemetry/src/lib.rs', 'telemetry/samples/v0.18-basic.batch'):
+            self.assertLessEqual({'test:batches', 'test:telemetry_spec', 'unit:axe-core'}, select(path), path)
+        self.assertEqual(select('telemetry/tests/batches.rs'), {'test:batches', 'check:fmt', 'check:clippy'})
+        self.assertEqual(select('telemetry/README.md'), set())
+        self.assertEqual(select('desktop/src/shared/telemetry-events.json'), {'test:telemetry_spec'})
 
     def test_a_test_file_selects_itself(self):
         lint = {'check:fmt', 'check:clippy'}
@@ -115,6 +122,7 @@ class SplitTest(unittest.TestCase):
     def test_every_program_is_in_exactly_one_shard(self):
         # From the files, not from what ci_rust makes of `cargo metadata`.
         files = {f'test:{p.stem}' for p in ci_rust.ROOT.glob('crates/*/tests/*.rs')}
+        files |= {f'test:{p.stem}' for p in ci_rust.ROOT.glob('telemetry/tests/*.rs')}
         units = {f'{k}:{p}' for k in ('unit', 'doc') for p in WS.programs_of}
         for full in (True, False):
             shards = ci_rust.split(WS.programs(), full)

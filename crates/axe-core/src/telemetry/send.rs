@@ -347,7 +347,15 @@ impl Sender {
         let (kind, made): (Kind, Vec<Batch>) = if m.basic {
             let since = state.checked_at.unwrap_or(m.from).min(m.from);
             let lines = store::read_slot(&self.dir, &slot, since, m.to, basic_line);
-            let b = basic(&self.state, self.from, (m.from, m.to), m.due, usage_on, lost, &lines);
+            let b = basic(
+                &self.state,
+                self.from,
+                (m.from, m.to),
+                m.due,
+                usage_on,
+                lost,
+                &lines,
+            );
             state.basic_until = m.to;
             if m.due {
                 state.first_check = state.first_check.or(Some(m.to));
@@ -355,8 +363,7 @@ impl Sender {
             }
             (Kind::Basic, b.into_iter().collect())
         } else {
-            let lines =
-                store::read_slot(&self.dir, &slot, m.from * HOUR, m.to * HOUR, |_| true);
+            let lines = store::read_slot(&self.dir, &slot, m.from * HOUR, m.to * HOUR, |_| true);
             let b = usage(&self.state, self.from, (m.from, m.to), lost, &lines);
             state.usage_until = m.to;
             (Kind::Usage, b)
@@ -559,15 +566,13 @@ pub(super) fn stop() {
 /// The node sends its Usage with `client`.
 pub fn through(client: crate::client::Client) {
     *lock(&THROUGH) = Some(Box::new(move |batch| {
-        client
-            .relay(batch)
-            .map_or_else(
-                |_| Answer::Later {
-                    why: "the axe server could not be reached",
-                    after: None,
-                },
-                |(status, after, body)| carrier::judge(status, after.as_deref(), &body),
-            )
+        client.relay(batch).map_or_else(
+            |_| Answer::Later {
+                why: "the axe server could not be reached",
+                after: None,
+            },
+            |(status, after, body)| carrier::judge(status, after.as_deref(), &body),
+        )
     }));
 }
 

@@ -32,7 +32,9 @@ fn sender(dir: &Path, process: &'static str, now: u64) -> Sender {
 fn log(dir: &Path, process: &'static str, lines: &[serde_json::Value]) {
     for l in lines {
         let at = l["at"].as_u64().unwrap();
-        let day = chrono::DateTime::from_timestamp(at as i64, 0).unwrap().format("%Y%m%d");
+        let day = chrono::DateTime::from_timestamp(at as i64, 0)
+            .unwrap()
+            .format("%Y%m%d");
         let mut f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -109,37 +111,82 @@ fn only_a_clear_yes_lets_anything_out() {
     if super::super::off_because(&on).is_none() {
         assert_eq!(allowed::possible(&on), to);
         for no in [
-            Telemetry { enabled: false, ..on.clone() },
-            Telemetry { send: TelemetryLevel::Off, ..on.clone() },
-            Telemetry { endpoint: String::new(), ..on.clone() },
-            Telemetry { endpoint: "http://telemetry.example".into(), ..on.clone() },
+            Telemetry {
+                enabled: false,
+                ..on.clone()
+            },
+            Telemetry {
+                send: TelemetryLevel::Off,
+                ..on.clone()
+            },
+            Telemetry {
+                endpoint: String::new(),
+                ..on.clone()
+            },
+            Telemetry {
+                endpoint: "http://telemetry.example".into(),
+                ..on.clone()
+            },
         ] {
             assert_eq!(allowed::possible(&no), None, "{no:?}");
         }
     }
-    let both = Allowed { basic_since: Some(5), usage_since: Some(9) };
+    let both = Allowed {
+        basic_since: Some(5),
+        usage_since: Some(9),
+    };
     assert_eq!(allowed::allowed(&on, &said), both);
-    let basic = Allowed { usage_since: None, ..both };
-    let only_basic = Telemetry { send: TelemetryLevel::Basic, ..on.clone() };
+    let basic = Allowed {
+        usage_since: None,
+        ..both
+    };
+    let only_basic = Telemetry {
+        send: TelemetryLevel::Basic,
+        ..on.clone()
+    };
     assert_eq!(allowed::allowed(&only_basic, &said), basic);
     for c in [
-        Choices { usage: None, ..said.clone() },
-        Choices { usage: Some(false), ..said.clone() },
-        Choices { usage_at: None, ..said.clone() },
+        Choices {
+            usage: None,
+            ..said.clone()
+        },
+        Choices {
+            usage: Some(false),
+            ..said.clone()
+        },
+        Choices {
+            usage_at: None,
+            ..said.clone()
+        },
     ] {
         assert_eq!(allowed::allowed(&on, &c), basic, "{c:?}");
     }
-    let unseen = Choices { notice_at: None, ..said };
+    let unseen = Choices {
+        notice_at: None,
+        ..said
+    };
     assert_eq!(allowed::allowed(&on, &unseen), Allowed::default());
 
     // A default build has nowhere to send to.
     assert_eq!(allowed::destination(&Telemetry::default()), None);
-    for ok in ["https://a.example", "https://a.example/x", "http://127.0.0.1:1", "http://[::1]:1"] {
+    for ok in [
+        "https://a.example",
+        "https://a.example/x",
+        "http://127.0.0.1:1",
+        "http://[::1]:1",
+    ] {
         assert!(allowed::valid(ok), "{ok}");
     }
-    for bad in ["", "a.example", "http://a.example", "ftp://a.example", "https://",
-        "https://user:pw@a.example", "https://a.example/?q=1", "http://localhost.a.example"]
-    {
+    for bad in [
+        "",
+        "a.example",
+        "http://a.example",
+        "ftp://a.example",
+        "https://",
+        "https://user:pw@a.example",
+        "https://a.example/?q=1",
+        "http://localhost.a.example",
+    ] {
         assert!(!allowed::valid(bad), "{bad}");
     }
 }
@@ -156,7 +203,10 @@ fn choices_that_cannot_be_read_are_no_answer() {
 fn the_first_check_comes_within_a_minute_and_then_daily() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = sender(dir.path(), "server", T);
-    let basic = Allowed { usage_since: None, ..ALL };
+    let basic = Allowed {
+        usage_since: None,
+        ..ALL
+    };
     let seen = drive(&mut s, T, T + 40 * DAY, basic, |_, u| stored(u));
     assert!(seen[0].0 <= T + 60, "{}", seen[0].0 - T);
     assert_eq!(seen.len(), 40);
@@ -189,16 +239,23 @@ fn basic_counts_starts_and_crashes_since_the_last_check() {
     let mut s = sender(dir.path(), "server", T);
     drive(&mut s, T, T + 120, ALL, |_, u| stored(u));
     let noon = T + 12 * HOUR;
-    log(dir.path(), "server", &[
-        run(noon, false),
-        run(noon + HOUR, true),
-        json!({"at": noon + 90, "run": noon, "event": "panic_single", "code": "axe-core/db.rs", "line": 7}),
-        json!({"at": noon + 95, "run": noon, "event": "critical_single", "problem": "disk_full", "to_version": 0}),
-        json!({"at": noon + 96, "run": noon, "event": "critical_single", "problem": "disk_full", "to_version": 0}),
-    ]);
+    log(
+        dir.path(),
+        "server",
+        &[
+            run(noon, false),
+            run(noon + HOUR, true),
+            json!({"at": noon + 90, "run": noon, "event": "panic_single", "code": "axe-core/db.rs", "line": 7}),
+            json!({"at": noon + 95, "run": noon, "event": "critical_single", "problem": "disk_full", "to_version": 0}),
+            json!({"at": noon + 96, "run": noon, "event": "critical_single", "problem": "disk_full", "to_version": 0}),
+        ],
+    );
     // After the next start the crash does not wait for the next day.
     let mut s = sender(dir.path(), "server", noon + HOUR);
-    let basic = Allowed { usage_since: None, ..ALL };
+    let basic = Allowed {
+        usage_since: None,
+        ..ALL
+    };
     let seen = drive(&mut s, noon + HOUR, T + 2 * DAY, basic, |_, u| stored(u));
     assert_eq!(seen.len(), 2, "{seen:?}");
     let crash = &seen[0].2;
@@ -253,16 +310,25 @@ fn usage_goes_hourly_with_ids_that_change() {
 fn nothing_from_before_the_answer_is_sent() {
     let dir = tempfile::tempdir().unwrap();
     let mut lines: Vec<_> = (0..12).map(|h| op(T + h * HOUR, 1)).collect();
-    lines.push(json!({"at": T + 100, "run": T, "event": "panic_single", "code": "other", "line": 1}));
+    lines.push(
+        json!({"at": T + 100, "run": T, "event": "panic_single", "code": "other", "line": 1}),
+    );
     log(dir.path(), "server", &lines);
     let mut s = sender(dir.path(), "server", T);
-    let none = drive(&mut s, T, T + 5 * HOUR, Allowed::default(), |_, u| stored(u));
+    let none = drive(&mut s, T, T + 5 * HOUR, Allowed::default(), |_, u| {
+        stored(u)
+    });
     assert!(none.is_empty());
     assert!(!dir.path().join("send/server").exists());
     let from = T + 5 * HOUR + 600;
-    let asked = Allowed { basic_since: Some(from), usage_since: Some(from) };
+    let asked = Allowed {
+        basic_since: Some(from),
+        usage_since: Some(from),
+    };
     let seen = drive(&mut s, from, T + 12 * HOUR + 3500, asked, |_, u| stored(u));
-    assert!(seen.iter().all(|(_, _, b)| b.events.iter().all(|e| e.name != "crash")));
+    assert!(seen
+        .iter()
+        .all(|(_, _, b)| b.events.iter().all(|e| e.name != "crash")));
     // Hour 5 is partly from before: the first is 6.
     let ops: u64 = seen.iter().map(|(_, _, b)| count(b, "op", "count")).sum();
     assert_eq!(ops, 6);
@@ -274,7 +340,11 @@ fn nothing_from_before_the_answer_is_sent() {
 fn a_long_pause_is_no_problem() {
     let dir = tempfile::tempdir().unwrap();
     let back = T + 30 * DAY;
-    log(dir.path(), "server", &[op(back - 8 * DAY, 1), op(back - DAY, 1)]);
+    log(
+        dir.path(),
+        "server",
+        &[op(back - 8 * DAY, 1), op(back - DAY, 1)],
+    );
     let mut s = sender(dir.path(), "server", back);
     let seen = drive(&mut s, back, back + HOUR, ALL, |_, u| stored(u));
     let ops: u64 = seen.iter().map(|(_, _, b)| count(b, "op", "count")).sum();
@@ -288,7 +358,10 @@ fn what_is_turned_off_is_deleted() {
     let mut s = sender(dir.path(), "server", T);
     drive(&mut s, T, T + 2 * HOUR, ALL, |_, _| DOWN);
     assert_eq!(s.outbox.waiting().len(), 2);
-    let basic = Allowed { usage_since: None, ..ALL };
+    let basic = Allowed {
+        usage_since: None,
+        ..ALL
+    };
     let now = T + 2 * HOUR;
     s.step(now, basic, &|| (), &mut |_| DOWN);
     assert_eq!(s.outbox.waiting().len(), 1);
@@ -321,7 +394,10 @@ fn a_node_keeps_usage_while_its_server_is_down() {
         _ => stored(u),
     });
     assert!(is_basic(&seen[0].2) && seen[0].0 <= T + 60);
-    let after: Vec<_> = seen.iter().filter(|(t, k, _)| *t >= up && *k == Target::Server).collect();
+    let after: Vec<_> = seen
+        .iter()
+        .filter(|(t, k, _)| *t >= up && *k == Target::Server)
+        .collect();
     let ops: u64 = after.iter().map(|(_, _, b)| count(b, "op", "count")).sum();
     assert_eq!(ops, 6);
     assert!(after.iter().all(|(_, _, b)| b.lost_batches == 0));
@@ -331,11 +407,17 @@ fn a_node_keeps_usage_while_its_server_is_down() {
 fn it_waits_longer_after_each_failure_and_as_asked() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = sender(dir.path(), "server", T);
-    let basic = Allowed { usage_since: None, ..ALL };
+    let basic = Allowed {
+        usage_since: None,
+        ..ALL
+    };
     let seen = drive(&mut s, T, T + 12 * HOUR, basic, |_, _| DOWN);
     let gaps: Vec<_> = seen.windows(2).map(|w| w[1].0 - w[0].0).collect();
     assert_eq!(gaps[..7], [22, 45, 90, 180, 360, 720, 1440]);
-    assert!(gaps[7..].iter().all(|g| (1800..=3600).contains(g)), "{gaps:?}");
+    assert!(
+        gaps[7..].iter().all(|g| (1800..=3600).contains(g)),
+        "{gaps:?}"
+    );
     // The same batch every time: it can be told apart from a new one.
     assert!(seen.iter().all(|(_, _, b)| b.id == seen[0].2.id));
 
@@ -355,7 +437,11 @@ fn it_waits_longer_after_each_failure_and_as_asked() {
 #[test]
 fn a_refused_batch_is_dropped_and_told() {
     let dir = tempfile::tempdir().unwrap();
-    log(dir.path(), "server", &[op(T, 1), op(T + HOUR, 1), op(T + 2 * HOUR, 1)]);
+    log(
+        dir.path(),
+        "server",
+        &[op(T, 1), op(T + HOUR, 1), op(T + 2 * HOUR, 1)],
+    );
     let mut s = sender(dir.path(), "server", T);
     let seen = drive(&mut s, T, T + 4 * HOUR, ALL, |now, u| {
         if (T + HOUR..T + 2 * HOUR).contains(&now) {
@@ -365,7 +451,10 @@ fn a_refused_batch_is_dropped_and_told() {
     });
     let usage: Vec<_> = seen.iter().filter(|(_, _, b)| !is_basic(b)).collect();
     assert_eq!(usage.len(), 3, "each once");
-    let lost: Vec<_> = usage.iter().map(|(_, _, b)| (b.lost_batches, b.lost_events)).collect();
+    let lost: Vec<_> = usage
+        .iter()
+        .map(|(_, _, b)| (b.lost_batches, b.lost_events))
+        .collect();
     assert_eq!(lost, [(0, 0), (1, 1), (0, 0)]);
 }
 
@@ -414,7 +503,10 @@ fn the_queue_is_bounded_by_size_and_age() {
     log(dir.path(), "server", &lines);
     let mut s = sender(dir.path(), "server", T);
     let size = |s: &Sender| -> u64 {
-        let files = std::fs::read_dir(&s.outbox.dir).into_iter().flatten().flatten();
+        let files = std::fs::read_dir(&s.outbox.dir)
+            .into_iter()
+            .flatten()
+            .flatten();
         let batches = files.filter(|f| f.path().extension().is_some_and(|e| e == "batch"));
         batches.map(|f| f.metadata().unwrap().len()).sum()
     };
@@ -426,7 +518,9 @@ fn the_queue_is_bounded_by_size_and_age() {
     let waiting = s.outbox.waiting();
     assert!(waiting.iter().all(|w| w.made + store::KEEP > until - HOUR));
     // Batches of the first two days are gone, and later ones say so.
-    let told = waiting.iter().map(|w| read(&w.read().unwrap()).unwrap().lost_batches);
+    let told = waiting
+        .iter()
+        .map(|w| read(&w.read().unwrap()).unwrap().lost_batches);
     let told = told.sum::<u32>() + s.state.lost.batches;
     assert!((40..60).contains(&told), "{told}");
 
@@ -434,7 +528,10 @@ fn the_queue_is_bounded_by_size_and_age() {
     let oldest = waiting[0].clone();
     s.step(until, ALL, &|| (), &mut |_| DOWN);
     assert!(size(&s) <= s.max_bytes);
-    assert!(!s.outbox.waiting().contains(&oldest), "the oldest goes first");
+    assert!(
+        !s.outbox.waiting().contains(&oldest),
+        "the oldest goes first"
+    );
     let lost = s.state.lost;
     assert!(lost.batches > 0);
     let seen = drive(&mut s, until, until + 2 * HOUR, ALL, |_, u| stored(u));
@@ -461,10 +558,19 @@ fn killed_at_any_step() {
         let made: Vec<_> = s.outbox.waiting().iter().map(|w| w.id).collect();
         assert_eq!(made.len(), 1);
         let making = State {
-            making: Some(Making { basic: false, from: T / HOUR, to: at / HOUR, due: false }),
+            making: Some(Making {
+                basic: false,
+                from: T / HOUR,
+                to: at / HOUR,
+                due: false,
+            }),
             ..before
         };
-        std::fs::write(s.outbox.dir.join("state.json"), serde_json::to_vec(&making).unwrap()).unwrap();
+        std::fs::write(
+            s.outbox.dir.join("state.json"),
+            serde_json::to_vec(&making).unwrap(),
+        )
+        .unwrap();
         if kill != "batch" {
             for w in s.outbox.waiting() {
                 s.outbox.remove(&w);
@@ -475,9 +581,17 @@ fn killed_at_any_step() {
         }
         let mut s = sender(dir.path(), "server", at + 60);
         let seen = drive(&mut s, at + 60, at + 900, ALL, |_, u| stored(u));
-        assert_eq!(seen.iter().map(|(_, _, b)| b.id).collect::<Vec<_>>(), made, "{kill}");
+        assert_eq!(
+            seen.iter().map(|(_, _, b)| b.id).collect::<Vec<_>>(),
+            made,
+            "{kill}"
+        );
         assert_eq!(count(&seen[0].2, "op", "count"), 3);
-        assert_eq!(std::fs::read_dir(&s.outbox.dir).unwrap().count(), 1, "only the state");
+        assert_eq!(
+            std::fs::read_dir(&s.outbox.dir).unwrap().count(),
+            1,
+            "only the state"
+        );
     }
 }
 
@@ -486,7 +600,10 @@ fn killed_at_any_step() {
 #[test]
 fn killed_before_the_answer() {
     let dir = tempfile::tempdir().unwrap();
-    let basic = Allowed { usage_since: None, ..ALL };
+    let basic = Allowed {
+        usage_since: None,
+        ..ALL
+    };
     let mut s = sender(dir.path(), "server", T);
     let first = drive(&mut s, T, T + 61, basic, |_, _| DOWN);
     drop(s);
@@ -507,7 +624,9 @@ fn a_full_disk_loses_nothing() {
     let none = drive(&mut s, T, T + 3 * HOUR, ALL, |_, u| stored(u));
     assert!(none.is_empty(), "sent what could not be kept: {none:?}");
     std::fs::remove_file(&place).unwrap();
-    let seen = drive(&mut s, T + 3 * HOUR, T + 4 * HOUR + 60, ALL, |_, u| stored(u));
+    let seen = drive(&mut s, T + 3 * HOUR, T + 4 * HOUR + 60, ALL, |_, u| {
+        stored(u)
+    });
     let ops: u64 = seen.iter().map(|(_, _, b)| count(b, "op", "count")).sum();
     assert_eq!(ops, 2);
 }
@@ -516,7 +635,9 @@ fn a_full_disk_loses_nothing() {
 fn a_clock_set_back_does_not_stop_it() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = sender(dir.path(), "server", T + 30 * DAY);
-    drive(&mut s, T + 30 * DAY, T + 30 * DAY + 120, ALL, |_, u| stored(u));
+    drive(&mut s, T + 30 * DAY, T + 30 * DAY + 120, ALL, |_, u| {
+        stored(u)
+    });
     log(dir.path(), "server", &[op(T + HOUR, 1)]);
     let seen = drive(&mut s, T, T + 3 * HOUR, ALL, |_, u| stored(u));
     assert!(seen.len() <= 3);
@@ -536,7 +657,10 @@ fn the_relay_takes_usage_only_and_passes_it_on_unchanged() {
         };
         if u.target == Target::Destination {
             let refused = relay_to(&outbox, u.bytes, now);
-            assert!(matches!(refused, Relayed::Bad(axe_telemetry::BadBatch::Invalid(_))));
+            assert!(matches!(
+                refused,
+                Relayed::Bad(axe_telemetry::BadBatch::Invalid(_))
+            ));
             return stored(u);
         }
         passed = u.bytes.to_vec();
@@ -590,8 +714,14 @@ fn far(does: Far) -> (String, proxy::Roots, Arc<Seen>) {
     .unwrap();
     let config = Arc::new(config);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("https://localhost:{}", listener.local_addr().unwrap().port());
-    let seen = Arc::new(Seen { resumed: Default::default(), requests: Default::default() });
+    let url = format!(
+        "https://localhost:{}",
+        listener.local_addr().unwrap().port()
+    );
+    let seen = Arc::new(Seen {
+        resumed: Default::default(),
+        requests: Default::default(),
+    });
     let to = Arc::clone(&seen);
     std::thread::spawn(move || {
         for s in listener.incoming().flatten() {
@@ -613,8 +743,13 @@ fn far(does: Far) -> (String, proxy::Roots, Arc<Seen>) {
                     Far::Says(a) => a.as_bytes().to_vec(),
                     _ => {
                         let id = read(&request[body..]).unwrap().id;
-                        let reply = Reply { batch_id: id, latest: Some([9, 1, 2]) }.write();
-                        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n", reply.len());
+                        let reply = Reply {
+                            batch_id: id,
+                            latest: Some([9, 1, 2]),
+                        }
+                        .write();
+                        let head =
+                            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n", reply.len());
                         [head.as_bytes(), b"Connection: close\r\n\r\n", &reply].concat()
                     }
                 };
@@ -656,7 +791,16 @@ fn basic_never_takes_up_a_tls_session_and_usage_drops_its_own_weekly() {
     let batch = some_batch();
     let mut send = |kind, week| {
         let a = d.send(kind, week, &batch);
-        assert!(matches!(a, Answer::Stored(Reply { latest: Some([9, 1, 2]), .. })), "{a:?}");
+        assert!(
+            matches!(
+                a,
+                Answer::Stored(Reply {
+                    latest: Some([9, 1, 2]),
+                    ..
+                })
+            ),
+            "{a:?}"
+        );
         std::mem::take(&mut *seen.resumed.lock().unwrap())
     };
     for _ in 0..3 {
@@ -672,9 +816,22 @@ fn basic_never_takes_up_a_tls_session_and_usage_drops_its_own_weekly() {
     let sent = seen.requests.lock().unwrap();
     let head = String::from_utf8_lossy(&sent[0]).to_ascii_lowercase();
     let head = head.split("\r\n\r\n").next().unwrap();
-    let mut names: Vec<_> = head.lines().skip(1).map(|l| l.split(':').next().unwrap()).collect();
+    let mut names: Vec<_> = head
+        .lines()
+        .skip(1)
+        .map(|l| l.split(':').next().unwrap())
+        .collect();
     names.sort();
-    assert_eq!(names, ["accept", "content-length", "content-type", "host", "user-agent"]);
+    assert_eq!(
+        names,
+        [
+            "accept",
+            "content-length",
+            "content-type",
+            "host",
+            "user-agent"
+        ]
+    );
     assert!(head.contains("user-agent: axe\r\n"), "{head}");
 }
 
@@ -683,7 +840,8 @@ fn basic_never_takes_up_a_tls_session_and_usage_drops_its_own_weekly() {
 fn every_way_it_fails() {
     let page = "HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\n<html></html>";
     let blocked = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n";
-    let moved = "HTTP/1.1 302 Found\r\nLocation: https://login.example/\r\nContent-Length: 0\r\n\r\n";
+    let moved =
+        "HTTP/1.1 302 Found\r\nLocation: https://login.example/\r\nContent-Length: 0\r\n\r\n";
     let bad = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n";
     let busy = "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nContent-Length: 0\r\n\r\n";
     let broken = "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 60\r\nContent-Length: 0\r\n\r\n";
@@ -693,12 +851,18 @@ fn every_way_it_fails() {
         let (url, roots, _) = far(does);
         Direct::trusting(&url, roots).send(Kind::Basic, 1, &some_batch())
     };
-    assert_eq!(at(Far::Says(page)), later("the answer is not from Axe", None));
+    assert_eq!(
+        at(Far::Says(page)),
+        later("the answer is not from Axe", None)
+    );
     assert_eq!(at(Far::Says(blocked)), later(wrong, None));
     assert_eq!(at(Far::Says(moved)), later(wrong, None));
     assert_eq!(at(Far::Says(bad)), Answer::Refused);
     assert_eq!(at(Far::Says(busy)), later("it asked to wait", Some(120)));
-    assert_eq!(at(Far::Says(broken)), later("the server has a problem", Some(60)));
+    assert_eq!(
+        at(Far::Says(broken)),
+        later("the server has a problem", Some(60))
+    );
     assert_eq!(at(Far::Says("")), later("the connection broke", None));
 
     // A certificate nobody trusts.
@@ -706,7 +870,10 @@ fn every_way_it_fails() {
     let a = Direct::new(&url).send(Kind::Basic, 1, &some_batch());
     assert!(matches!(a, Answer::Later { after: None, .. }), "{a:?}");
     // Refused, and a name that does not exist (RFC 2606).
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
     let a = Direct::new(&format!("http://{closed}")).send(Kind::Basic, 1, &some_batch());
     assert_eq!(a, later("it could not be reached", None));
     let a = Direct::new("https://telemetry.invalid").send(Kind::Basic, 1, &some_batch());

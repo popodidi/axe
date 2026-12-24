@@ -21,12 +21,14 @@ const STORE: u8 = 0;
 /// Takes the upload and never answers.
 const HANG: u8 = 1;
 
+/// The head and body of a request.
+type Got = (String, Vec<u8>);
+
 /// The destination.
 struct Far {
     url: String,
     does: Arc<AtomicU8>,
-    /// The head and body of every request.
-    got: Arc<Mutex<Vec<(String, Vec<u8>)>>>,
+    got: Arc<Mutex<Vec<Got>>>,
 }
 
 impl Far {
@@ -274,7 +276,14 @@ fn each_level_sends_only_its_own_and_never_what_a_user_wrote() {
     srv.ok(&["bot", "add", "--file", &spec.display().to_string()]);
     let owner = format!("bot:{bot}");
     srv.ok(&[
-        "task", "add", "--title", MARK, "--detail-file", &detail, "--owner", &owner,
+        "task",
+        "add",
+        "--title",
+        MARK,
+        "--detail-file",
+        &detail,
+        "--owner",
+        &owner,
     ]);
     srv.ok(&["doc", "set", &format!("{MARK}/a.md"), &detail, "-m", MARK]);
     srv.ok(&["bot", "wake", &bot, "--now", "--note", MARK]);
@@ -308,7 +317,9 @@ fn each_level_sends_only_its_own_and_never_what_a_user_wrote() {
     rig.choose(true);
     let srv = rig.server(&ON);
     let node = srv.dispatcher(&[], &[&ON[..], &[("AXE_ACTOR", "dispatcher")]].concat());
-    wait_for("Usage", || far.has("server", false) && far.has("node", false));
+    wait_for("Usage", || {
+        far.has("server", false) && far.has("node", false)
+    });
     node.stop();
     srv.wait_stop();
 

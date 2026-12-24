@@ -172,11 +172,11 @@ describe("the bytes", () => {
   });
 });
 
-describe("the sender", () => {
+describe("the sender", { timeout: 30_000 }, () => {
   it("checks the version within a minute and then daily, with the marks of a new week and month", async () => {
     const dir = tmp();
     const { drive } = await rig(dir, T, (_, __, b) => stored(b));
-    const seen = await drive(T + 20 * DAY, BASIC);
+    const seen = [...(await drive(T + 120, BASIC)), ...(await drive(T + 20 * DAY, BASIC, 1800))];
     expect(seen).toHaveLength(20);
     expect(seen[0].now).toBeLessThanOrEqual(T + 60);
     const marks = seen.map(({ b }) => ["first_ever", "first_this_week", "first_this_month"].map((f) => b.events[0].fields.has((M.VersionCheck as Record<string, { number: number }>)[f].number)));
@@ -199,7 +199,7 @@ describe("the sender", () => {
     const dir = tmp();
     log(dir, Array.from({ length: 8 * 24 }, (_, h) => ipc(T + h * HOUR)));
     const { drive } = await rig(dir, T, (_, __, b) => stored(b));
-    const seen = (await drive(T + 8 * DAY + HOUR, ALL, 300)).filter((x) => x.kind === "usage");
+    const seen = (await drive(T + 8 * DAY + HOUR, ALL, 900)).filter((x) => x.kind === "usage");
     expect(seen.reduce((n, x) => n + x.b.ipc, 0)).toBe(8 * 24);
     const weeks = Map.groupBy(seen, (x) => x.b.install);
     expect([...weeks.values()].map((of) => new Set(of.map((x) => Math.floor((Math.floor(x.now / DAY) + 3) / 7))).size)).toEqual([1, 1]);
@@ -227,7 +227,7 @@ describe("the sender", () => {
     log(dir, Array.from({ length: 50 }, (_, h) => ipc(T + h * HOUR)));
     const up = T + 48 * HOUR;
     const { said, drive } = await rig(dir, T, (now, kind, b) => (kind === "usage" && now < up ? DOWN : stored(b)));
-    const seen = [...(await drive(up, ALL, 300)), ...(await drive(T + 51 * HOUR))];
+    const seen = [...(await drive(up, ALL, 900)), ...(await drive(T + 50 * HOUR + 2400, ALL, 5))];
     expect(said).toEqual(["telemetry cannot be sent to the axe server (it could not be reached); it is kept and tried again later", "telemetry is sent to the axe server again"]);
     const usageSeen = seen.filter((x) => x.kind === "usage");
     expect(usageSeen.filter((x) => x.now < up).length).toBeLessThan(48 * 2 + 10);

@@ -53,10 +53,7 @@ pub fn answered(r: Result<ureq::Response, ureq::Error>) -> Answer {
             let status = resp.status();
             let after = resp.header("Retry-After").map(String::from);
             let mut body = Vec::new();
-            let read = resp
-                .into_reader()
-                .take(MAX_REPLY)
-                .read_to_end(&mut body);
+            let read = resp.into_reader().take(MAX_REPLY).read_to_end(&mut body);
             match read {
                 Err(_) if status == 200 => Answer::Later {
                     why: "the connection broke",

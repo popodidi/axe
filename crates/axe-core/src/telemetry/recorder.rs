@@ -652,7 +652,10 @@ mod tests {
                 .code(code)
                 .number(9),
             Key::new(Event::Panic, &[]).code(code).number(9),
-            Key::new(Event::Critical, &[super::super::names::Problem::Database.name()]),
+            Key::new(
+                Event::Critical,
+                &[super::super::names::Problem::Database.name()],
+            ),
         ] {
             let single = key.event.shape().single.is_some();
             r.see(seen(key, 3, single), || NOW);

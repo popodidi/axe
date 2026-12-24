@@ -37,8 +37,7 @@ fn as_read(mut b: Batch) -> Batch {
             unreachable!()
         };
         let m = axe_telemetry::spec::message(m);
-        e.fields
-            .sort_by_key(|(f, _)| m.field(f).unwrap().number);
+        e.fields.sort_by_key(|(f, _)| m.field(f).unwrap().number);
     }
     b
 }
@@ -61,7 +60,8 @@ fn every_older_version_is_read() {
             "{}\n",
             serde_json::to_string_pretty(&read(bytes).unwrap().json()).unwrap()
         );
-        if std::env::var("AXE_BLESS").is_ok_and(|v| v == "1") && !std::path::Path::new(&file).exists()
+        if std::env::var("AXE_BLESS").is_ok_and(|v| v == "1")
+            && !std::path::Path::new(&file).exists()
         {
             std::fs::write(&file, &text).unwrap();
         }
@@ -223,7 +223,12 @@ fn only_a_reply_with_the_id_confirms() {
         ..reply
     };
     assert_eq!(Reply::read(&plain.write()), Some(plain));
-    for other in [&b""[..], b"ok", b"<html>Sign in to the network</html>", b"{}"] {
+    for other in [
+        &b""[..],
+        b"ok",
+        b"<html>Sign in to the network</html>",
+        b"{}",
+    ] {
         assert_eq!(Reply::read(other), None);
     }
 }
@@ -277,9 +282,7 @@ fn make_the_dictionary_and_samples() {
     // The node of the same hour, as `axe mono` has both.
     let start = sample.events.last().unwrap().at;
     let node = usage(&mut r, "node", 1.0).events.into_iter();
-    sample
-        .events
-        .extend(node.map(|e| Event { at: start, ..e }));
+    sample.events.extend(node.map(|e| Event { at: start, ..e }));
     sample.sender.app = "mono";
     (sample.lost_batches, sample.lost_events) = (2, 310);
     make("samples/v0.18-usage.batch", &|| write(&sample).unwrap());

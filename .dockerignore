@@ -3,6 +3,8 @@
 !Cargo.lock
 !crates/
 !crates/**
+!telemetry/
+!telemetry/**
 !skills/
 !skills/axe/
 !skills/axe/**

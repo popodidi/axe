@@ -271,9 +271,9 @@ pub fn op<T>(op: &str, caller: CallerKind, run: impl FnOnce() -> T, status: fn(&
 pub(crate) fn http(method: &str, route: &'static str, status: u16, took: Duration, cpu: f64) {
     if let Some(r) = on() {
         let error = status >= 500;
-        let told = SINGLE_OP.take().is_some_and(|(began, op_error)| {
-            began.elapsed() <= took && (op_error || !error)
-        });
+        let told = SINGLE_OP
+            .take()
+            .is_some_and(|(began, op_error)| began.elapsed() <= took && (op_error || !error));
         r.see(
             Seen {
                 key: Key::new(Event::Http, &[Method::of(method).name(), ROUTES.get(route)])
@@ -475,7 +475,11 @@ mod tests {
         let mut state = None;
         let start = Instant::now();
         let mut at = |minutes: u64, answered| {
-            outage(&mut state, answered, start + Duration::from_secs(minutes * 60))
+            outage(
+                &mut state,
+                answered,
+                start + Duration::from_secs(minutes * 60),
+            )
         };
         assert!(!at(0, false));
         assert!(!at(59, false));

@@ -330,7 +330,10 @@ fn inspect_prints_a_line_an_event_and_where_it_is() {
     let mut lines = text.lines();
     let head = lines.next().unwrap();
     assert!(head.starts_with("Recording: on. Files: "), "{head}");
-    assert!(head.ends_with("Sending: nothing (no destination is set)."), "{head}");
+    assert!(
+        head.ends_with("Sending: nothing (no destination is set)."),
+        "{head}"
+    );
     assert!(
         lines.any(|l| l.contains(" server op ") && l.contains(" op=meta.version ")),
         "{text}"

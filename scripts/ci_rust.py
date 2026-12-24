@@ -18,7 +18,8 @@ A test program is `test:<name>` (a file in a crate's tests/), `unit:<package>`
 
 - in a crate: that package and every package that depends on it; under its
   tests/, a test file selects itself and anything else (common/, fixtures/)
-  the package's own programs;
+  the package's own programs. `telemetry/` is a crate too: all of it is built
+  in or read by its tests;
 - outside the crates: the programs READERS names, or nothing for NO_READER;
 - everything, when it configures the build or CI, or is not known here. An
   error in the selection also runs everything.
@@ -75,6 +76,8 @@ READERS = (
     ('README.md', ('test:doc_commands',)),
     ('docs/user/reference/api.md', ('test:doc_commands', 'test:service_ops')),
     ('docs/user/', ('test:doc_commands',)),
+    # Compared with the public event list (telemetry/).
+    ('desktop/src/shared/telemetry-events.json', ('test:telemetry_spec',)),
     ('bundles/', ('test:bots', 'test:subscriptions')),
     # Built into the `axe` binary too (crates/axe/build.rs); these are the
     # programs that look at the content.
@@ -94,7 +97,8 @@ NO_READER = (
     'web/', 'desktop/', 'packages/', 'docs/', 'tools/',
     'AGENTS.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'LICENSE-APACHE', 'LICENSE-MIT',
     'Dockerfile', '.dockerignore', '.gitignore', 'package.json', 'package-lock.json',
-    'scripts/check_doc_links.py', 'scripts/compat_n1.sh', 'scripts/github_release.py',
+    'scripts/check_doc_links.py', 'scripts/check_telemetry.py', 'scripts/test_check_telemetry.py',
+    'scripts/compat_n1.sh', 'scripts/github_release.py',
     'scripts/install_electron.mjs', 'scripts/perf_gate.py', 'scripts/release_branch.py',
     'scripts/release_gate_evidence.py', 'scripts/release_image.py', 'scripts/release_notes.py',
     'scripts/smoke_image.sh', 'scripts/start_s3.sh', 'scripts/test_perf_gate.py', 'scripts/test_release_branch.py',
@@ -104,6 +108,9 @@ NO_READER = (
 # Build output (git-ignored): only the release gate builds it, for a run of
 # everything.
 GENERATED = ('web/out',)
+
+# Where the workspace's crates are.
+CRATES = ('crates/', 'telemetry/')
 
 CHECKS = ('fmt', 'clippy', 'bindings', 'tunnel', 'install')
 
@@ -174,9 +181,11 @@ def select_path(ws, path):
     """The programs and checks a change of `path` needs; None: everything."""
     if configures_build(path):
         return None
-    if path.startswith('crates/'):
-        folder, _, rest = path.removeprefix('crates/').partition('/')
-        package = ws.dirs.get(f'crates/{folder}')
+    if path == 'telemetry/README.md':
+        return set()
+    if path.startswith(CRATES):
+        folder = '/'.join(path.split('/')[:1 if path.startswith('telemetry/') else 2])
+        package, rest = ws.dirs.get(folder), path.removeprefix(folder).lstrip('/')
         if package is None or not rest:
             return None
         if not rest.startswith('tests/'):

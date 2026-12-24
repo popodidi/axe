@@ -261,9 +261,8 @@ impl Hour<'_> {
             }
         }
         for (method, route, n, ms) in [ROUTES[11], ROUTES[1], ROUTES[12]] {
-            let line = map(
-                json!({"method": method, "route": route, "node_op": "none", "outcome": "ok"}),
-            );
+            let line =
+                map(json!({"method": method, "route": route, "node_op": "none", "outcome": "ok"}));
             self.total("call", line, n, ms, false);
         }
         for (program, n, ms) in PROGRAMS {

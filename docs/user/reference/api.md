@@ -864,7 +864,9 @@ unauthenticated credential exchanges (`POST /api/tokens/pairing/redeem`,
 `POST /api/nodes/join`), binary transfers (`/api/blobs`,
 `/api/bots/{name}/tg/send-file`, `/api/bots/{name}/tg/file/{id}`,
 `/api/bots/{name}/wakes/{id}/voice`, `/api/backup`) and the internal
-node/dispatcher protocol (`/api/dispatcher*`).
+node/dispatcher protocol (`/api/dispatcher*`, and `POST /api/telemetry`, where
+a node or Axe (macOS) hands over [telemetry](../../../telemetry/README.md) to
+pass on).
 
 ## Remote control
 

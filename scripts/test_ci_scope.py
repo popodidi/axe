@@ -22,7 +22,8 @@ class ScopeTest(unittest.TestCase):
             self.assertEqual(self.jobs(path), {'electron'}, path)
 
     def test_desktop_selects_its_checks_and_the_electron_suite(self):
-        for path in ('desktop/src/main/index.ts', 'desktop/tests/electron/rc.spec.ts', 'web/lib/api.ts'):
+        for path in ('desktop/src/main/index.ts', 'desktop/tests/electron/rc.spec.ts', 'web/lib/api.ts',
+                     'telemetry/events.json', 'telemetry/dictionaries/1.zdict'):
             self.assertLessEqual({'desktop', 'electron'}, self.jobs(path), path)
         self.assertNotIn('ui', self.jobs('desktop/src/main/index.ts'))
 

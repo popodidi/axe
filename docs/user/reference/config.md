@@ -358,16 +358,23 @@ format = "text"     # or "json"
 
 `[telemetry]` (server and node, `crates/axe-core/src/telemetry.rs`): the local
 activity log, counts and timings of what axe did, in files on this machine
-only; nothing is sent ([Local activity log](../guides/activity-log.md)).
+([Local activity log](../guides/activity-log.md)), and what of it may be sent
+([the public list](../../../telemetry/README.md)).
 Axe (macOS) follows it too.
 `enabled = false`, or `DO_NOT_TRACK` set to anything but `0` or `false`, turns
 it off at the next start. The machine's axe processes share `dir` and its
-limits (7 days, 50 MB), which are fixed.
+limits (7 days, 50 MB), which are fixed. `send` is the most that may be sent,
+`off`, `basic` or `usage`, whatever a user of the machine chose; on a server
+anything but `usage` also refuses the Usage of its nodes and connected apps.
+`endpoint` is where it goes, an `https://` address (or `http://` on this
+machine). Empty means the build's own, and no build has one, so nothing is sent.
 
 ```toml
 [telemetry]
 enabled = true
 # dir = "~/.local/state/axe/telemetry"
+# send = "usage"
+# endpoint = ""
 ```
 
 Outbound HTTP (blob store, model providers, downloads, Telegram, `axe upgrade`

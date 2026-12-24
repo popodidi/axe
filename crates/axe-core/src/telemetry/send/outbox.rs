@@ -27,7 +27,11 @@ impl Kind {
     ];
 
     fn name(self) -> &'static str {
-        Kind::ALL.iter().find(|(k, _)| *k == self).expect("in ALL").1
+        Kind::ALL
+            .iter()
+            .find(|(k, _)| *k == self)
+            .expect("in ALL")
+            .1
     }
 }
 
@@ -113,7 +117,9 @@ impl Outbox {
             .create(&self.dir)
             .with_context(|| format!("create {}", self.dir.display()))?;
         // One of its own: the relay writes while the sender does.
-        let tmp = self.dir.join(format!("{name}.{}.tmp", uuid::Uuid::new_v4()));
+        let tmp = self
+            .dir
+            .join(format!("{name}.{}.tmp", uuid::Uuid::new_v4()));
         let written = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)

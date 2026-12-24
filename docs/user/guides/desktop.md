@@ -1311,8 +1311,8 @@ from the release list already fetched. Axe Edge ignores ranges.
 
 ## 6b. Local activity log
 
-Axe counts what it does, how long it takes and what fails, in files on this Mac
-only; nothing is sent. For the last hour it also keeps single events in order:
+Axe counts what it does, how long it takes and what fails, in files on this
+Mac. For the last hour it also keeps single events in order:
 which button a click reached, shortcuts, panes, window focus and remote control.
 It never records text, titles, URLs, positions or anything inside a web page or
 a store widget. After something went wrong, look with:

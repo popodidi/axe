@@ -8,7 +8,8 @@ to $GITHUB_OUTPUT (stdout without it).
 A pull request sets `ui` when `web/`, the shared UI package (`packages/`), the
 root npm workspace (`package.json`, `package-lock.json`) or the
 dashboard-serving Rust code changed (`web.rs`, `tests/embed_ui.rs`). It sets
-`desktop` when `desktop/`, `packages/`, the root npm workspace, the API
+`desktop` when `desktop/`, `packages/`, the public telemetry list
+(`telemetry/`: Desktop writes its batches from it), the root npm workspace, the API
 types Desktop reads (`web/lib/api.ts`, generated from the Rust types) or the
 Portal icons its icon test checks (`web/app/icon.svg`, `favicon.ico`,
 `apple-icon.png`: desktop/scripts/make_icons.mjs) changed; a change to the rest of `web/` or to Rust alone leaves it off, and a
@@ -49,7 +50,7 @@ def needs_ui(paths):
 
 def needs_desktop(paths):
     """Whether a pull request changing `paths` needs the desktop job."""
-    return any(runs_everything(p) or p.startswith(('desktop/', 'packages/')) or p in UI_ROOT
+    return any(runs_everything(p) or p.startswith(('desktop/', 'packages/', 'telemetry/')) or p in UI_ROOT
                or p in DESKTOP_WEB for p in paths)
 
 

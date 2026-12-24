@@ -1,1 +1,115 @@
-# x
+# Axe telemetry
+
+What Axe can send about itself, and when.
+
+**Today it sends nothing.** No build has a place to send to. The code and the
+list are here first, so you can read them before anything is switched on; the
+[changelog](../CHANGELOG.md) will say when that is.
+
+- [`events.proto`](events.proto) is the whole list: every event and every
+  field, with a comment on each. If it is not there, it is not sent.
+- [`names.proto`](names.proto) has the fixed lists of names a field can hold.
+
+To see what one version can send, open this folder at that version's tag.
+
+## Levels
+
+| Level | What | Default | How often |
+|---|---|---|---|
+| **Off** | Nothing | | |
+| **Basic** | Which version runs on which system, and crashes | On, once Axe has shown you a notice about it | Once a day; the first within two minutes of the notice. A crash goes with the next one, or after the next start |
+| **Usage** | Counts and timings of what Axe did: operations, requests, buttons, errors | Off. Only after you said yes | Once an hour |
+
+- Basic goes from each part of Axe (the app, the server, a node) straight to
+  us. It has no id: two uploads cannot be told to come from the same place.
+- Usage of the app and of nodes goes through your own axe server, which passes
+  it on. It has a random id for your install that changes every Monday (UTC)
+  and one for each run of Axe that changes every day.
+- Nothing from before the notice (Basic) or your yes (Usage) is ever sent.
+- Durations, sizes and shares are rounded to about 3%.
+
+## Never collected
+
+Prompts, messages, titles, error text, file names and paths, URLs, commands,
+the names of your bots, tasks, repos and machines, account names, email
+addresses, keys and tokens.
+
+This is not a promise to filter them out: no field could hold them. An event
+holds numbers, yes or no, and names from the fixed lists. A name that is not on
+its list is sent as `other`. CI refuses a field for text.
+
+## Look at it
+
+```sh
+axe telemetry inspect              # what Axe recorded on this machine
+axe telemetry inspect --outgoing   # the uploads that wait, as they will be sent
+```
+
+Both first say whether anything is sent, and where to. What is sent is made
+from this local log: see
+[Local activity log](../docs/user/guides/activity-log.md).
+
+## Turn it off
+
+Any one of these is enough, whatever else is set:
+
+- `DO_NOT_TRACK=1` in the environment;
+- in `~/.config/axe/config.toml`, on each machine:
+
+  ```toml
+  [telemetry]
+  send = "off"       # "basic": never Usage
+  ```
+
+- `enabled = false` in the same place also stops the local log.
+
+Restart Axe after a change. Uploads that still wait are then deleted, not sent.
+
+**Update checks are separate.** Axe has to ask for the newest version to update
+itself, also when telemetry is off. We may count these requests: as totals for
+a day by version and system, with no id. Today the app asks GitHub, not us, so
+there is no such count.
+
+## When it cannot be sent
+
+Uploads wait on your disk for 7 days at most, in 10 MB at most for each part of
+Axe. The oldest go first, and the next upload says how many were lost. Axe
+tries again after a minute, then less and less often, up to once an hour. It
+never waits for telemetry.
+
+## What we do with it
+
+These two happen on our private server. You cannot check them in this code, so
+they are a promise:
+
+- **IP addresses are dropped** where the upload arrives, and never stored.
+- **Uploads are deleted after 90 days.** Sums made from them, with no ids, are
+  kept.
+
+## For maintainers
+
+The two `.proto` files are the source. `events.json` (the same list, for the
+code) and `numbers.lock` (every number there ever was) are made from them:
+
+```sh
+AXE_BLESS=1 cargo test -p axe-os --test telemetry_spec   # twice after a new name
+```
+
+- **A new operation, route, button or source file** fails that test until its
+  name is in `names.proto`; the command above adds it with the next free
+  number. A new event or field is written by hand, with a comment a user
+  understands.
+- **Numbers are for good.** Never change, reuse or remove one: old versions
+  keep sending them. CI compares `numbers.lock` with the base branch
+  (`scripts/check_telemetry.py`).
+- **No text or bytes in an event.** The random ids at the top of a batch are
+  the only bytes; the test has the short list of them.
+- **Dictionaries and samples never change either.** `dictionaries/` holds the
+  zstd dictionaries; a frame names the one it was made with. A new one goes
+  last in `DICTIONARIES` and is written with only once every reader has it.
+  `samples/` has a batch of each version, and the tests read them all.
+
+The Rust library here (`axe-telemetry`) writes, checks and reads batches; it
+uses nothing else of Axe. Axe (macOS) writes the same bytes with
+`desktop/src/main/telemetry/send`, tested against the samples. The sender of
+the server and the node is `crates/axe-core/src/telemetry/send.rs`.

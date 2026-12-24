@@ -1,6 +1,6 @@
 ---
 title: "Local activity log"
-description: "What axe records about itself on your machine, where it is, how to read it and how to turn it off. Nothing is sent."
+description: "What axe records about itself on your machine, where it is, how to read it, what of it can be sent and how to turn it off."
 ---
 
 `axe server`, `axe node`, `axe mono` and [Axe (macOS)](desktop.md) keep a small
@@ -8,7 +8,10 @@ log of their own work: how often each operation ran, how long it took and what
 failed. It helps you, or an agent you ask, find out why something was slow or
 broke.
 
-**It stays on your machine.** axe has no code that sends it anywhere.
+**The log stays on your machine, and today nothing of it is sent**: no build has
+a place to send to. What axe can send once one has, and only after it told or
+asked you, is listed field by field in the
+[public event list](../../../telemetry/README.md).
 
 ## Read it
 
@@ -20,7 +23,8 @@ axe telemetry inspect --since 2026-12-24T05:10:00Z --until 2026-12-24T05:15:00Z
 ```
 
 Run it on the machine whose log you want: the server and each node keep their
-own. The first line says whether recording is on and where the files are. The
+own. The first line says whether recording is on, where the files are and what is
+sent where. The
 counts are per hour, carry the time the hour started, and include the current
 hour so far, up to a minute late.
 
@@ -42,6 +46,7 @@ hour so far, up to a minute late.
 | `child_start`, `child_exit` | Programs axe started, by kind (`task_run`, `bot_run`, `service`, `git`), and how they ended |
 | `machine` | The node's CPU, memory, disk, load and network: hourly average and peak |
 | `log`, `panic` | Warnings, errors and crashes, by the line of axe's source code that raised them |
+| `critical` | What stopped axe from working: the database did not open, the disk was full, the server did not answer for an hour, no agent could be started, axe did not start, an upgrade failed |
 | `process` | axe's version and commit, uptime, CPU time and peak memory |
 
 Axe (macOS), shown as `desktop`, records:
@@ -57,6 +62,7 @@ Axe (macOS), shown as `desktop`, records:
 | `pane` | Panes opened, closed, shown and hidden, by type, and how long each was visible. A store widget is only ever `custom` |
 | `freeze`, `slow_input` | The window stood still for 100 ms or more; input that took 200 ms or more to show |
 | `error`, `crash` | Errors nothing handled, by their place in the app's own scripts, and processes of the app that ended by themselves |
+| `critical` | An update that did not download |
 
 Each has one entry per hour. An error, or a call slower than 500 ms, also gets
 an entry of its own (`op_single`, `http_single` and so on), at most 60 a
@@ -104,9 +110,30 @@ axe makes it again when it next starts, and entries until then may be lost.
 axe writes them in the background. When the disk is full or the folder cannot
 be written, entries are lost and nothing else changes.
 
+## What can be sent
+
+The [telemetry README](../../../telemetry/README.md) says what each level sends
+and how often, what is never collected and how long it is kept, and links the
+whole list. In short: **Basic** (the version, once a day, and crashes) goes only
+after axe showed you a notice, **Usage** (hourly counts and timings) only after
+you said yes, and neither while no destination is set.
+
+```sh
+axe telemetry inspect --outgoing   # the uploads that wait, as they will be sent
+```
+
+An axe server passes on the Usage of its nodes and of the Axe (macOS) apps
+connected to it. When the destination or the server cannot be reached, uploads
+wait on disk (at most 7 days and 10 MB for each part of axe) and nothing else
+changes; axe's own log has one line when that starts and one when it is over.
+
+To keep the log but send nothing, set `send = "off"`; `send = "basic"` never
+sends Usage, whatever a user answered. On a server it also stops passing on
+that of others. See [`[telemetry]`](../reference/config.md).
+
 ## Turn it off
 
-Either one is enough, on each machine:
+Either one stops the log and all sending, on each machine:
 
 - in the config file (`~/.config/axe/config.toml`):
 

@@ -201,6 +201,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # The pull_request merge commit and its base parent, for check_telemetry.py.
+          fetch-depth: 2
       # Relative links and anchors in README.md and docs/user/, plus the
       # front matter and meta.json the docs site reads.
       - name: Doc links
@@ -209,6 +211,11 @@ jobs:
       # version bump without release notes fails here, not at the tag.
       - name: Release notes
         run: python3 scripts/release_notes.py
+      # No number in telemetry/ is changed or used again, and no dictionary
+      # or sample goes: every version's telemetry stays readable.
+      - name: Telemetry list only grows
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_telemetry.py HEAD^1
       - name: Release gate and profiling helper tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
 

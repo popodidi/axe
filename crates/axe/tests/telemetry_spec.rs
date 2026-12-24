@@ -120,7 +120,8 @@ impl Spec {
             .filter(|v| v.number() != 0)
             .map(|v| {
                 let plain = v.name().strip_prefix(&prefix);
-                let plain = plain.unwrap_or_else(|| panic!("{} does not start with {prefix}", v.name()));
+                let plain =
+                    plain.unwrap_or_else(|| panic!("{} does not start with {prefix}", v.name()));
                 let options = v.options();
                 let name = match options.has_extension(&option) {
                     true => options.get_extension(&option).as_str().unwrap().to_string(),
@@ -287,7 +288,9 @@ fn broken(
         let (of, _, n) = parts(line);
         match now.iter().find(|l| (parts(l).0, parts(l).2) == (of, n)) {
             Some(other) => out.push(format!("`{line}` became `{other}`")),
-            None if !reserved(of, n) => out.push(format!("`{line}` is gone: write `reserved {n};`")),
+            None if !reserved(of, n) => {
+                out.push(format!("`{line}` is gone: write `reserved {n};`"))
+            }
             None => {}
         }
     }
@@ -407,7 +410,10 @@ fn wanted(spec: &Spec) -> BTreeMap<String, Vec<String>> {
                 panic!("{event} is not an event");
             };
             let sent = m.get_field_by_name(&field).unwrap_or_else(|| {
-                panic!("{path}: {event}.{field} is not in telemetry/events.proto ({})", m.name())
+                panic!(
+                    "{path}: {event}.{field} is not in telemetry/events.proto ({})",
+                    m.name()
+                )
             });
             let names = match (kind.as_str(), sent.kind()) {
                 ("count", Kind::Uint32 | Kind::Uint64 | Kind::Float) => continue,
@@ -416,7 +422,9 @@ fn wanted(spec: &Spec) -> BTreeMap<String, Vec<String>> {
                 (k, Kind::Enum(e)) if k.starts_with("name:") => (e, log.names(&k[5..])),
                 (k, sent) => panic!("{event}.{field}: a {k} in the log, sent as {sent:?}"),
             };
-            out.entry(names.0.name().into()).or_default().extend(names.1);
+            out.entry(names.0.name().into())
+                .or_default()
+                .extend(names.1);
         }
     }
     out
@@ -503,7 +511,11 @@ fn another_protobuf_reader_agrees() {
         let body = m.get_field_by_name(&level).unwrap();
         let body = body.as_message().unwrap();
         let events = body.get_field_by_name("events").unwrap();
-        assert_eq!(events.as_list().unwrap().len(), batch.events.len(), "{name}");
+        assert_eq!(
+            events.as_list().unwrap().len(),
+            batch.events.len(),
+            "{name}"
+        );
         // Written again by the other side, it reads the same.
         use prost_reflect::prost::Message as _;
         let again = axe_telemetry::read_plain(&m.encode_to_vec()).unwrap();
