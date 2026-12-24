@@ -160,6 +160,8 @@ export class MockApi implements AxeApi {
   readonly hubBridge: HubIpcBridge;
   /** Synthetic canvas resource fixtures (for unit tests & Playwright browser lab). */
   docs = new Map<string, import("@axe-os/api-types").DocBody>();
+  /** Answers every docs listing instead of `docs` (a failure, or a promise that never settles). */
+  docsListReply: Promise<Result<import("@axe-os/api-types").DocEntry[]>> | null = null;
   docLogs = new Map<string, import("@axe-os/api-types").DocVersion[]>();
   docComments = new Map<string, import("@axe-os/api-types").DocCommentList>();
   blobMetas = new Map<string, import("@axe-os/api-types").BlobMeta>();
@@ -265,6 +267,7 @@ export class MockApi implements AxeApi {
         listDocs: async (prefix) => {
           const key = `docs.list:${prefix}`;
           this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
+          if (this.docsListReply) return this.docsListReply;
           const p = prefix.replace(/^\/+|\/+$/g, "");
           const docs = [...this.docs.entries()]
             .filter(([k]) => !k.includes("@") && (k === p || k.startsWith(`${p}/`)))

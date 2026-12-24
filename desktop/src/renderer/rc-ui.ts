@@ -8,7 +8,7 @@
 import { useToast } from "@axe-os/ui";
 import { useEffect } from "react";
 import { authorizeTier2Capabilities, type WidgetBlockedEvent } from "../shared/widget-sandbox";
-import type { PaneInstance, ReadinessState } from "../shared/canvas/contract";
+import type { PaneInstance, ReadinessState, WidgetRegistry } from "../shared/canvas/contract";
 import type { AxeApi } from "../shared/ipc";
 import type { CompanionSide } from "../shared/profiles";
 import { rcError, type RcUiCall, type RcUiReply } from "../shared/rc";
@@ -127,6 +127,18 @@ async function waitForPaneReady(ws: WorkspaceStoreApi, paneId: string, timeoutMs
   });
 }
 
+/** The bundled preset ids `reg` can open, each with the bindings it needs. */
+function unknownWidgetHint(reg: WidgetRegistry): string {
+  const ids = reg
+    .list()
+    .filter((w) => w.manifest.source === "bundled")
+    .map(({ manifest: { id, bindingsSchema: b } }) => {
+      const needs = b.required?.join(", ") ?? b.oneOf?.map((o) => o.required?.join(", ")).join(" or ");
+      return needs ? `${id} (bindings: ${needs})` : id;
+    });
+  return `bundled widgets: ${ids.join(", ")}; for a store widget pass manifest=doc:<path>`;
+}
+
 async function ensureWidgetRegistered(
   ws: WorkspaceStoreApi,
   api: Pick<AxeApi, "widgetLoadManifest">,
@@ -161,7 +173,7 @@ async function ensureWidgetRegistered(
     return { ok: true };
   }
   if (!reg.get(widgetId)) {
-    return { ok: false, error: rcError(400, "rc_invalid", `unknown widget ${widgetId}`, "pass manifest=doc:<path> for store widgets") };
+    return { ok: false, error: rcError(400, "rc_invalid", `unknown widget ${widgetId}`, unknownWidgetHint(reg)) };
   }
   return { ok: true };
 }

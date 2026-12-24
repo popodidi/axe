@@ -610,7 +610,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     - `task:` / `tasks:` lists tasks (including `#<id>` lookup).
     - `doc:` / `docs:` lists docs.
     - `blob:` / `blobs:` lists blobs.
-    - `widget:` / `widgets:` lists the store widgets (see
+    - `widget:` / `widgets:` lists the overviews, marked **Built-in**, then the store widgets (see
       [Store widgets](#store-widgets) below) by title and id; picking
       one mounts it in a canvas pane (**⌘Enter** for a new tab).
   - Selecting a suggestion or typing a recognized prefix at filter position
@@ -1046,7 +1046,8 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 - With several Macs connected, name one: `axe rc show --client NAME` (its
   name or id from `axe rc list`, or `$AXE_RC_CLIENT`).
 - A value Desktop's schema refuses fails with `rc_invalid` and the allowed
-  values; an unknown path with `rc_unknown` and the nearest names.
+  values; an unknown path with `rc_unknown` and the nearest names; an unknown
+  `widget` with `rc_invalid` and the ids of the bundled widgets.
 - **Owner calls** apply immediately without a lease (no window frame,
   attribution line only) and pause any active bot driver. Task runs and
   non-run credentials are refused with `rc_denied`.
