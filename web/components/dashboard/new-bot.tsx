@@ -175,7 +175,7 @@ export function NewBot({
           <textarea
             className={styles.text}
             rows={3}
-            placeholder="Who the bot is and what it is for. You can edit it later in Settings."
+            placeholder="Who the bot is and what it is for. Change it later with axe bot set."
             value={identity}
             onChange={(e) => setIdentity(e.target.value)}
           />

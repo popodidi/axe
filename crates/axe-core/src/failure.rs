@@ -31,9 +31,9 @@ pub fn api_backoff_seconds(streak: i64) -> i64 {
 pub const QUOTA_EXHAUSTED: &str = "quota_exhausted";
 pub const AUTH_INVALID: &str = "auth_invalid";
 pub const PROVIDER_UNAVAILABLE: &str = "provider_unavailable";
-/// The provider refused for lack of prepaid credit (HTTP 402). The runtime
-/// keeps its health state (`runtime::Registry::mark`); the run is retried
-/// after the API backoff.
+/// The provider refused for lack of prepaid credit (HTTP 402). The runtime is
+/// limited with no end time until a check passes; one with a login per provider
+/// keeps its state and only that provider is out (`runtime::Registry::mark`).
 pub const OUT_OF_CREDIT: &str = "out_of_credit";
 
 /// Longest message kept, class prefix included.

@@ -36,10 +36,8 @@
 //! - `[housekeeping.logs]` (on by default, 30 days): run logs and session
 //!   transcripts past a max age or a max total size (`retention.rs`), hourly.
 //!
-//! Runs as a tick inside `axe node` (`[dispatcher] housekeep`), or once
-//! with `axe housekeeping --dry-run`. With `housekeep = "off"` the node still
-//! applies `[housekeeping.logs]` unless both its limits are off. Each decision
-//! is one JSON line on stdout.
+//! Always runs as a tick inside `axe node`; `axe housekeeping --dry-run` prints
+//! one sweep's decisions, one JSON line each, and deletes nothing.
 
 use crate::telemetry::child::Start as _;
 use crate::telemetry::names::{Job, Program};

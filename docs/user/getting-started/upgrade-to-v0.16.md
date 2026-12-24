@@ -27,7 +27,7 @@ if customized.
 | `axe routine list` prints a table | CLI | Scripts that parse its output add `--json` |
 | Axe Desktop is now **Axe** (`Axe.app`) and **Axe Edge** (`Axe Edge.app`); Settings has no update channel | Desktop | Install Axe from the release `.dmg`; see [Install](install.md) |
 
-Full release notes: [v0.16.0](https://github.com/popodidi/axe/releases/tag/v0.16.0).
+Full release notes: [CHANGELOG (v0.16.0)](../../../CHANGELOG.md#v0160).
 
 ## 1. Back up
 

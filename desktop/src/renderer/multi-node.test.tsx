@@ -299,7 +299,7 @@ describe("HUD: no runtime on this Mac", () => {
     const { user } = mountApp(api);
     const banner = await screen.findByTestId("runtime-banner");
     expect(banner.textContent).toBe(
-      "No runtime connected on this MacYour local node is running, but bots cannot execute until Claude Code or Codex is logged in.Connect runtime ↗",
+      "No runtime connected on this MacYour local node is running, but bots cannot execute until a runtime is logged in.Connect runtime ↗",
     );
     await user.click(within(banner).getByRole("button", { name: "Connect runtime ↗" }));
     await eventually(() => {
