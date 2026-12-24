@@ -1,24 +1,11 @@
-//! Selection rules end to end: specificity
-//! and priority at claim, fallback down a rule's `use` list, the model and
-//! effort arguments, the runtime label, and the edit log.
+//! Selection rules end to end: specificity and priority at claim,
+//! fallback down a rule's `use` list, the model and effort arguments, the runtime label, and the edit log.
 mod common;
 
 use axe::db;
 use common::{Server, TOKEN};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
-
-/// Agents that finish their task, standing in for the two harnesses.
-const AGENTS: &str = r#"
-[agents.claude]
-cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done", "sh", "{prompt}"]
-harness = "claude-code"
-bot_args = []
-
-[agents.codex]
-cmd = ["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state done", "sh", "{prompt}"]
-harness = "codex"
-"#;
 
 fn config(dir: &Path, projects: &[&str], body: &str) -> PathBuf {
     let ws = dir.join("ws");
@@ -59,10 +46,6 @@ fn starts(s: &Server, id: i64) -> Vec<Value> {
         .filter(|e| e.kind == "run_start")
         .map(|e| serde_json::from_str(e.body.as_deref().unwrap()).unwrap())
         .collect()
-}
-
-fn rules(s: &Server) -> Vec<Value> {
-    serde_json::from_str(&s.ok(&["rule", "list", "--json"])).unwrap()
 }
 
 fn log(s: &Server) -> Vec<Value> {
