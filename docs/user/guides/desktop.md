@@ -612,11 +612,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     - `task:` / `tasks:` lists tasks (including `#<id>` lookup).
     - `doc:` / `docs:` lists docs.
     - `blob:` / `blobs:` lists blobs.
-    - `widget:` / `widgets:` lists the built-in overviews (marked
-      **Built-in**), then the store widgets (see
-      [Store widgets](#store-widgets) below), and narrows both by name and id
-      as you type; picking one opens it in a canvas pane (**⌘⇧↵** for a new
-      tab).
+    - `widget:` / `widgets:` lists the overviews, marked **Built-in**, then the store widgets (see
+      [Store widgets](#store-widgets) below) by title and id; picking
+      one mounts it in a canvas pane (**⌘⇧↵** for a new tab).
   - Selecting a suggestion or typing a recognized prefix at filter position
     commits an atomic filter pill ahead of an independent free-text query;
     selecting another filter replaces the active pill. Press **Backspace** at
