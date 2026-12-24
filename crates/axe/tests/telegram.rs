@@ -2328,18 +2328,21 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
         .map(|c| c.params["reply_parameters"]["message_id"].as_i64().unwrap())
         .collect();
     assert_eq!(acked, [95, 96]);
-    let ack_ids: Vec<i64> = rig
-        .db()
-        .prepare(
-            "SELECT id FROM bot_messages WHERE direction='out'
-               AND json_type(flags,'$.voice_ack') IS NOT NULL ORDER BY id",
-        )
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(ack_ids.len(), 2);
+    let stored = || -> Vec<i64> {
+        rig.db()
+            .prepare(
+                "SELECT id FROM bot_messages WHERE direction='out'
+                   AND json_type(flags,'$.voice_ack') IS NOT NULL ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    // Telegram has a message a moment before its row is stored.
+    wait_for("the stored acks", 10, || stored().len() == 2);
+    let ack_ids = stored();
     // Nothing to edit until a transcript is stored.
     std::thread::sleep(Duration::from_millis(1500));
     assert!(rig.stub.calls("editMessageText").is_empty());
@@ -5293,16 +5296,20 @@ fn report_runtimes(rig: &Rig, g: &str, states: &[(&str, &str, &str)]) {
     );
 }
 
-/// The runtime card's stored (text, flags), by Telegram message id.
+/// The runtime card's stored (text, flags), by Telegram message id, once it
+/// is stored (a moment after Telegram has it).
 fn stored_card(rig: &Rig, tg: i64) -> (String, Value) {
-    let (text, flags): (String, String) = rig
-        .db()
-        .query_row(
-            "SELECT text, flags FROM bot_messages WHERE direction='out' AND message_id=?1",
-            [tg],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
+    let read = || -> Option<(String, String)> {
+        rig.db()
+            .query_row(
+                "SELECT text, flags FROM bot_messages WHERE direction='out' AND message_id=?1",
+                [tg],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok()
+    };
+    wait_for("the stored card", 10, || read().is_some());
+    let (text, flags) = read().unwrap();
     (text, serde_json::from_str(&flags).unwrap())
 }
 
@@ -7303,14 +7310,12 @@ fn cost_buttons_edit_the_reply_in_place_and_done_clears_them() {
             .inspect(|c| assert_eq!(c.params["reply_markup"], json!({"inline_keyboard": []})))
             .count()
     };
-    let last_out = |rig: &Rig| -> i64 {
-        rig.db()
-            .query_row(
-                "SELECT message_id FROM bot_messages WHERE direction='out' ORDER BY id DESC LIMIT 1",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap()
+    // Telegram has the reply a moment before its row is stored.
+    let reply_id = |rig: &Rig| -> i64 {
+        let sql = "SELECT message_id FROM bot_messages WHERE direction='out'";
+        let stored = || rig.db().query_row(sql, [], |r| r.get(0)).ok();
+        wait_for("the stored reply", 20, || stored().is_some());
+        stored().unwrap()
     };
 
     // Breakdown buttons only.
@@ -7327,7 +7332,7 @@ fn cost_buttons_edit_the_reply_in_place_and_done_clears_them() {
         sent["reply_markup"]["inline_keyboard"],
         json!([[bot, label, model, runtime], done])
     );
-    let tg = last_out(&rig);
+    let tg = reply_id(&rig);
     // Done on the overview.
     rig.stub.push(press(501, tg, "rtdone"));
     wait_for("overview done", 20, || cleared(&rig, tg) == 1);
@@ -7391,7 +7396,7 @@ fn cost_buttons_edit_the_reply_in_place_and_done_clears_them() {
         sent["reply_markup"]["inline_keyboard"],
         json!([[label, model, runtime], done])
     );
-    let tg = last_out(&rig);
+    let tg = reply_id(&rig);
     rig.stub.push(press(501, tg, "cost:model"));
     wait_for("model breakdown", 20, || edits(&rig) == 1);
     assert_eq!(
