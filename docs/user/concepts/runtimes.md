@@ -170,14 +170,14 @@ row; patches never are.
   (`runtime::NOT_INSTALLED`, never stored, not healthy) with the reason in
   `install`. The node then installs the pinned version in the background
   and reports `installing` meanwhile. When the install finishes, a card goes
-  out: *Log in* for a runtime that needs one. A failed install (offline, npm
-  missing, a sha512 mismatch) leaves the runtime `not_installed`, with the
+  out: *Log in* for a runtime that needs one. A failed install (offline, Pi
+  without Node.js, a sha512 mismatch) leaves the runtime `not_installed`, with the
   failing step as its reason. The node does not retry it on its own: it
   tries again on *Install* (`/runtimes`), `axe runtimes install <runtime>`,
   or the next node start.
 - **Upgrades** happen only when someone runs `axe runtimes upgrade
   [RUNTIME]` (every runtime's CLI when no runtime is named). It installs
-  the latest stable release in the line (`npm view <package> versions`, or
+  the latest stable release in the line (from the npm registry, or
   the manifest's release when it is in the line), prints `claude-code:
   2.1.332 -> 2.1.337` or `already the latest in its line`, and never leaves
   the line. Operators who want regular upgrades schedule that command
@@ -189,9 +189,17 @@ row; patches never are.
   (`Harness::cli_env`, on every launch). OpenCode's config sets `update:
   disable`, and Pi runs `--offline`.
 
-npm installs need Node.js with npm on the node: Claude, Codex, OpenCode and Pi
-do, Antigravity does not. macOS does not come with it. `GET /api/runtimes` shows
-each harness's CLI under `clis` (state, version, whether it is the node's
+**Without Node.js** (macOS does not come with it) only Pi cannot be installed:
+it is a JavaScript program and needs Node.js to run, and its install says so.
+Claude, Codex and OpenCode are ready programs inside their npm packages. When
+npm is not on the node's `PATH`, the node downloads the package for its
+platform (macOS or Linux, arm64 or x64) from `registry.npmjs.org` over HTTPS,
+the one npm would pick (`Cli::native`), and unpacks it as published. It refuses a
+download whose sha512 is not the one the registry lists, and a failed or
+cut-short one leaves nothing behind. Versions, upgrades and removal work the
+same. A node with npm keeps using npm, and an existing install stays as it is.
+
+`GET /api/runtimes` shows each harness's CLI under `clis` (state, version, whether it is the node's
 own, the line, and the last install or upgrade), and each runtime's under
 `cli`. `axe runtimes list` shows the version (`cli 2.1.332`).
 
