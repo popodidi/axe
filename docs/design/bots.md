@@ -152,8 +152,10 @@ history moves to a per-bot store doc, `bots/<home>/notes-archive.md`
   no flag stays sticky. `post-tool` adds what arrived during a tool or model
   output before the next model call (Claude Code `PostToolBatch`, once per
   batch; Codex has no batch event, so per-tool `PostToolUse`) and carries the
-  long-run nudge. `stop` blocks exit only when it took new wakes, so the loop
-  ends. The hook output echoes the input's `hook_event_name`
+  long-run nudge. `stop` blocks exit when it took new wakes, and once per run when
+  the owner's message the run took has no reply in its chat
+  (`bot::unanswered`, marked by a `stop_hook` event with
+  `unanswered_message`), so the loop ends. The hook output echoes the input's `hook_event_name`
   (`bot::hook_event`); both CLIs read the same JSON. OpenCode, Pi and Antigravity get the same
   delivery through an adapter each (`bot::hook_plugin`, `hook_plugins/`,
   `bot::agy_hooks_json`; [what each one does](../user/primitives/bot.md));

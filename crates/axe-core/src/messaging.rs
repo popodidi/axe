@@ -2835,15 +2835,18 @@ pub fn change(
             bail!("react: one emoji");
         }
         let path = format!("$.reactions.\"{who}\"");
+        // When it reacted: a bot's reaction can be its answer
+        // (`bot::unanswered`).
+        let at = format!("$.reacted_at.\"{who}\"");
         if r.is_empty() {
             tx.execute(
-                "UPDATE chat_messages SET flags=json_remove(flags,?2) WHERE id=?1",
-                params![id, path],
+                "UPDATE chat_messages SET flags=json_remove(flags,?2,?3) WHERE id=?1",
+                params![id, path, at],
             )?;
         } else {
             tx.execute(
-                "UPDATE chat_messages SET flags=json_set(flags,?2,?3) WHERE id=?1",
-                params![id, path, r],
+                "UPDATE chat_messages SET flags=json_set(flags,?2,?3,?4,?5) WHERE id=?1",
+                params![id, path, r, at, ts(now)],
             )?;
         }
     }

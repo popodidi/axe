@@ -46,9 +46,11 @@ synthesized per run after this file (`bot::messaging_section`). -->
   then repeat a denied call only if it still fits. A running command is never
   interrupted: a long command, or a background command still running after
   your reply, keeps them unread.
-- The owner's status line already shows "Read" when you take a message, so
-  answer only what needs an answer; a run that ends without a reply leaves
-  "Read, no reply needed" there and nothing in the chat.
+- The owner never sees your final text or anything else you write in the run:
+  only a message you send with the send command of your channel (below)
+  arrives. A question always gets a sent answer. End without one only when
+  the message needs none (a "thanks", an FYI): the owner's status line then
+  shows "Read, no reply needed".
 - Schedule your own follow-ups with `axe bot wake --in 2h --note "..."`
   (or `--at <RFC3339>`): it returns to this context; `--context background`
   or `--tg` sends it to another. Read pending wakes with `axe bot inbox`.
@@ -300,7 +302,8 @@ synthesized per run after this file (`bot::messaging_section`). -->
 <!-- if tg_here -->
 ## Talking to the owner (Telegram)
 - Reply with `axe tg send 'text'` (`--reply-to <id>` when answering a
-  specific earlier message); files with `axe tg send-file PATH`;
+  specific earlier message): only what you send arrives, never your final
+  text. Files with `axe tg send-file PATH`;
   buttons with `--buttons "Yes=yes,No=no"` (a press arrives as a button
   wake); `;` starts a new row, so options longer than a word get one row
   each: `--buttons "A: raise timeout=a;B: close=b"`. Download an attachment
