@@ -2503,7 +2503,7 @@ pub fn cost_stats(
         "finished": {
             "tasks": finished_tasks,
             "cost": finished_cost,
-            "cost_per_task": (finished_tasks > 0).then(|| finished_cost / finished_tasks as f64),
+            "cost_per_task": (finished_tasks > 0).then_some(finished_cost / finished_tasks as f64),
         },
     });
     if query.options {
