@@ -12,6 +12,7 @@
 //! `reaction`) store the `update_id` instead, so each one is unique and a
 //! redelivered update dedupes; they point at their target through `edit_of` or
 //! `reply_to` (local ids).
+use axe_core::test_timer::timer;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1288,9 +1289,14 @@ pub struct Gateway {
     logins: Mutex<HashMap<String, Login>>,
 }
 
+/// What a `getUpdates` may take beyond its long poll.
+const POLL_SLACK: Duration = Duration::from_secs(15);
+/// The wait after a failed `getUpdates` that named none.
+const POLL_RETRY: Duration = Duration::from_secs(3);
+
 /// The deadline of one `getUpdates`, in seconds: the long poll and slack.
 fn poll_deadline(poll_timeout: u64) -> u64 {
-    poll_timeout + 15
+    poll_timeout + timer(POLL_SLACK).as_secs()
 }
 
 /// `getUpdates` 409s in a row before a channel turns `error`.
@@ -1803,7 +1809,7 @@ impl Gateway {
             if let Err(e) = self.notify_tick(store) {
                 axe_core::warn!("telegram: notifications: {e:#}");
             }
-            let until = Instant::now() + NOTIFY_TICK;
+            let until = Instant::now() + timer(NOTIFY_TICK);
             while !store.stopping() && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(200));
             }
@@ -1876,7 +1882,7 @@ impl Gateway {
                     tried.insert(name, t);
                 }
             }
-            let until = Instant::now() + RETRO_TICK;
+            let until = Instant::now() + timer(RETRO_TICK);
             while !store.stopping() && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(200));
             }
@@ -2021,9 +2027,9 @@ impl Gateway {
                 Err(e) => {
                     axe_core::warn!("telegram: bot {}: {e}", b.name());
                     outage.get_or_insert((now(), 0)).1 += 1;
-                    std::thread::sleep(Duration::from_secs(
-                        e.retry_after.unwrap_or(3).min(MAX_RETRY_AFTER),
-                    ));
+                    std::thread::sleep(e.retry_after.map_or(timer(POLL_RETRY), |s| {
+                        Duration::from_secs(s.min(MAX_RETRY_AFTER))
+                    }));
                     continue;
                 }
             };
@@ -4318,7 +4324,7 @@ fn typing_loop(b: &TgBot, store: &dyn Axe, service: &dyn axe_service::Host) {
             }
             let due = last
                 .get(&(chat, thread))
-                .is_none_or(|t| t.elapsed() >= TYPING_REFRESH);
+                .is_none_or(|t| t.elapsed() >= timer(TYPING_REFRESH));
             if due {
                 b.typing(chat, thread);
                 last.insert((chat, thread), Instant::now());
@@ -4537,7 +4543,7 @@ fn thinking_pass(
                 l.done = true;
                 match l.msg.filter(|_| w.msg.is_some()) {
                     Some(id) => match b.status_edit(key.0, id, &html_escape(READ_DONE)) {
-                        Ok(()) => l.delete_at = Some(Instant::now() + READ_DONE_HOLD),
+                        Ok(()) => l.delete_at = Some(Instant::now() + timer(READ_DONE_HOLD)),
                         Err(_) => l.clear(b, key.0),
                     },
                     None => l.clear(b, key.0),
@@ -5499,7 +5505,7 @@ impl TgBot {
             attempt += 1;
             match f() {
                 Ok(v) => {
-                    *next = Instant::now() + SEND_INTERVAL;
+                    *next = Instant::now() + timer(SEND_INTERVAL);
                     return Ok(v);
                 }
                 Err(e) if e.code == Some(429) && attempt < SEND_ATTEMPTS => {
@@ -5577,6 +5583,13 @@ impl crate::messaging::ChannelSink for TgSink<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `typing` shows for 5 s: it goes out again before that, a pass of
+    /// [`typing_loop`] (0.5 s) late.
+    #[test]
+    fn typing_never_lapses_between_refreshes() {
+        assert!(TYPING_REFRESH + Duration::from_millis(500) < Duration::from_secs(5));
+    }
 
     /// A board loop waits [`BOARD_MIN_INTERVAL`] after a quick pass, nine
     /// times a slow pass's length after a slow one, and never more than
@@ -5867,6 +5880,7 @@ mod tests {
         #[test]
         fn a_harness_not_installed_offers_install_then_login() {
             let c = Clock::new("Asia/Taipei", NOW);
+            let pin = axe_core::harness::get("antigravity").unwrap().cli.min;
             let why = "agy is not installed on the node";
             let agy = json!({"name": "antigravity-1", "harness": "antigravity",
                              "agent": "antigravity", "state": "not_installed",
@@ -5890,7 +5904,7 @@ mod tests {
             );
             assert!(text.contains(&format!("Why: {why}.")), "{text}");
             assert!(
-                text.contains("Install puts Antigravity 1.5.22 on the node"),
+                text.contains(&format!("Install puts Antigravity {pin} on the node")),
                 "{text}"
             );
             assert_eq!(
@@ -5905,8 +5919,10 @@ mod tests {
             let (text, rows) = add_screen(&r);
             assert_eq!(
                 text,
-                "Add a runtime\nWhich one?\nAntigravity is not installed on the node: Install \
-                 Antigravity puts agy 1.5.22 there."
+                format!(
+                    "Add a runtime\nWhich one?\nAntigravity is not installed on the node: Install \
+                     Antigravity puts agy {pin} there."
+                )
             );
             assert_eq!(
                 labels(&rows),
@@ -5920,8 +5936,10 @@ mod tests {
             let (text, rows) = installing_screen("antigravity");
             assert_eq!(
                 text,
-                "Installing Antigravity 1.5.22 on the node…\nA card follows when it is done (a \
-                 minute or two), with the login."
+                format!(
+                    "Installing Antigravity {pin} on the node…\nA card follows when it is done (a \
+                     minute or two), with the login."
+                )
             );
             assert_eq!(labels(&rows), [vec!["Back"]]);
             // No runtime yet: Install, never a login, for it.
@@ -5929,7 +5947,7 @@ mod tests {
                            "runtimes": [], "not_installed": ["antigravity"]});
             let (text, rows) = runtimes_screen(&Routing::build(&v, &[], &[]), &c);
             assert!(
-                text.ends_with("Install Antigravity puts agy 1.5.22 there."),
+                text.ends_with(&format!("Install Antigravity puts agy {pin} there.")),
                 "{text}"
             );
             assert!(

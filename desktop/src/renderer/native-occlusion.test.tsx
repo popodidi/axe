@@ -67,7 +67,7 @@ async function withBrowserPane() {
   const hud = createHud();
   render(<App api={api} workspace={workspace} hud={hud} recorder={new FakeMic()} />);
   await settle();
-  await dispatchAppLink("https://example.com/docs", { api, workspace, hud, serverHost: "127.0.0.1:8790", serverUrl: "http://127.0.0.1:8790" });
+  await dispatchAppLink("https://example.com/docs", { api, workspace, hud, serverHost: "127.0.0.1:8790", serverUrl: "http://127.0.0.1:8790" }, { pane: true });
   await eventually(() => expect(api.calls.filter((c) => c.method === "browserMount")).toHaveLength(1));
   const paneId = Object.values(workspace.getState().panes)[0].paneId;
   await settle();
@@ -128,7 +128,7 @@ describe("native pane occlusion", () => {
     const hud = createHud();
     render(<App api={api} workspace={workspace} hud={hud} recorder={new FakeMic()} />);
     await settle();
-    await dispatchAppLink("https://example.com/docs", { api, workspace, hud, serverHost: "127.0.0.1:8790", serverUrl: "http://127.0.0.1:8790" });
+    await dispatchAppLink("https://example.com/docs", { api, workspace, hud, serverHost: "127.0.0.1:8790", serverUrl: "http://127.0.0.1:8790" }, { pane: true });
     await eventually(() => expect(api.browserOccluded).toBe(false));
     act(() => hud.getState().setForm("full"));
     await eventually(() => expect(api.browserOccluded).toBe(true));

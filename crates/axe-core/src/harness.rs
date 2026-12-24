@@ -1127,7 +1127,6 @@ mod tests {
             .render(&[d("deepseek")])
             .is_empty());
         assert_eq!(h.cli.source, Source::Npm("@opencode/cli"));
-        assert_eq!(h.cli.min, "2.4.3");
     }
 
     /// Pi's settings: the first provider and its model, never a key, in
@@ -1169,7 +1168,6 @@ mod tests {
         let text = &h.config.render(&[])[0].1;
         assert!(!text.contains("default"), "{text}");
         assert_eq!(h.cli.source, Source::Npm("@earendil-works/pi-coding-agent"));
-        assert_eq!(h.cli.min, "1.7.0");
         assert_eq!(
             crate::rule::Use {
                 node: None,

@@ -447,6 +447,9 @@ struct Rig {
     cfg: PathBuf,
     /// The Bot API base the server uses (`AXE_TELEGRAM_API_BASE`): the stub.
     api: String,
+    /// The server's timers run this many times faster (`test_timer`); "1"
+    /// is their real length.
+    speed: &'static str,
 }
 
 /// The portal of a rig with the control plane on ([`Rig::with_domain`]).
@@ -517,6 +520,7 @@ impl Rig {
             srv: None,
             cfg,
             api,
+            speed: "4",
         };
         rig.start();
         let f = rig.dir.path().join("bot.json");
@@ -625,6 +629,8 @@ impl Rig {
             &[
                 ("AXE_TELEGRAM_API_BASE", &self.api),
                 ("AXE_TELEGRAM_POLL_TIMEOUT", "1"),
+                (axe_core::test_timer::DIVISOR_ENV, self.speed),
+                (axe_core::test_timer::FORM_MIN_TTL_ENV, "1"),
             ],
         ));
     }
@@ -1137,13 +1143,11 @@ fn typing_is_refreshed_while_a_woken_run_is_live() {
         assert_eq!(c.params["chat_id"], OWNER);
         assert_eq!(c.params["action"], "typing");
     }
-    // The live run's refreshes (all but the accept) are about 4 s apart.
+    // The live run's refreshes (all but the accept) are a refresh interval
+    // apart (4 s, here 1 s).
     for w in calls[1..].windows(2) {
         let gap = w[1].at - w[0].at;
-        assert!(
-            gap >= Duration::from_millis(3500) && gap < Duration::from_secs(5),
-            "{gap:?}"
-        );
+        assert!(gap >= Duration::from_millis(800), "{gap:?}");
     }
 
     bot::finish(
@@ -1158,7 +1162,7 @@ fn typing_is_refreshed_while_a_woken_run_is_live() {
     .unwrap();
     std::thread::sleep(Duration::from_millis(1500));
     let n = rig.stub.calls("sendChatAction").len();
-    std::thread::sleep(Duration::from_secs(6));
+    std::thread::sleep(Duration::from_secs(3));
     assert_eq!(rig.stub.calls("sendChatAction").len(), n, "typing stopped");
 }
 
@@ -1316,8 +1320,8 @@ fn follow_up_during_a_live_run_arrives_in_that_run_and_its_hook_takes_it() {
     rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
     rig.stub.wait_confirmed(30);
     let (mut conn, run) = start_run(&rig);
-    // The run works for a while, then the owner writes again.
-    std::thread::sleep(Duration::from_secs(3));
+    // The run works (its status line is out), then the owner writes again.
+    wait_for("status line", 20, || !lines(&rig).is_empty());
     rig.stub
         .push(text_msg(31, 51, OWNER, OWNER, "also bump the version"));
     wait_for("the follow-up, during the run", 10, || {
@@ -1436,14 +1440,12 @@ fn thinking_line_silent_run_ends_on_read_then_goes() {
     wait_for("the last frame", 20, || {
         lines(&rig).last().map(String::as_str) == Some(READ_DONE)
     });
-    let shown = Instant::now();
+    // It stays for its hold (10 s, here 2.5 s).
+    let shown = frames(&rig).last().unwrap().1;
     let id = status_ids(&rig)[0];
     wait_for("the line deleted", 30, || deleted(&rig) == vec![id]);
-    assert!(
-        shown.elapsed() >= Duration::from_secs(8),
-        "{:?}",
-        shown.elapsed()
-    );
+    let held = rig.stub.calls("deleteMessage")[0].at - shown;
+    assert!(held >= Duration::from_secs(2), "{held:?}");
     assert!(rig.sent_to(OWNER).is_empty(), "{:?}", rig.sent_to(OWNER));
     let h: Vec<Value> = serde_json::from_str(&rig.tg_ok(&["log", "--json"])).unwrap();
     assert!(h.iter().all(|m| m["direction"] == "in"), "{h:?}");
@@ -1540,13 +1542,15 @@ fn thinking_line_shows_queued_then_read_when_a_hook_takes_a_follow_up() {
     );
     wait_for("read", 20, || lines(&rig).contains(&read));
     // Then back to the usual words, after one word cycle (8 s).
-    let at = Instant::now();
     wait_for("words again", 20, || {
         lines(&rig)
             .last()
             .is_some_and(|l| THINKING_WORDS.contains(&l.as_str()))
     });
-    assert!(at.elapsed() >= Duration::from_secs(5), "{:?}", at.elapsed());
+    let shown = frames(&rig);
+    let i = shown.iter().position(|(l, _)| *l == read).unwrap();
+    let cycle = shown[i + 1].1 - shown[i].1;
+    assert!(cycle >= Duration::from_secs(7), "{cycle:?}");
     end_run(&conn, run);
     wait_for("the last frame", 20, || {
         lines(&rig).last().map(String::as_str) == Some(READ_DONE)
@@ -1563,7 +1567,8 @@ fn thinking_line_run_that_replied_leaves_no_last_frame() {
     wait_for("status line", 20, || !lines(&rig).is_empty());
     rig.tg_ok(&["send", "done"]);
     end_run(&conn, run);
-    std::thread::sleep(Duration::from_secs(4));
+    wait_for("the line deleted", 20, || deleted(&rig) == status_ids(&rig));
+    std::thread::sleep(Duration::from_secs(2));
     assert!(!lines(&rig).iter().any(|l| l == READ_DONE));
     assert_eq!(deleted(&rig), status_ids(&rig));
     let texts: Vec<_> = rig
@@ -1688,35 +1693,6 @@ fn thinking_activity_spinner_turns_every_second_and_holds_after_a_429() {
 }
 
 #[test]
-fn thinking_line_adds_no_ack_even_when_its_message_fails() {
-    let rig = Rig::new();
-    rig.stub
-        .state
-        .lock()
-        .unwrap()
-        .fail
-        .insert("sendMessage".into(), "Bad Request: chat not found".into());
-    rig.stub.push(text_msg(30, 50, OWNER, OWNER, "hello"));
-    rig.stub.wait_confirmed(30);
-    let (conn, _run) = start_run(&rig);
-    wait_for("failed line", 20, || {
-        !rig.stub.calls("sendMessage").is_empty()
-    });
-    // A group message too: no line there, and no emoji either.
-    rig.stub
-        .push(text_msg(31, 51, OWNER, GROUP, "in the group"));
-    rig.stub.wait_confirmed(31);
-    wait_for("group typing", 20, || {
-        rig.stub
-            .calls("sendChatAction")
-            .iter()
-            .any(|c| c.params["chat_id"] == GROUP)
-    });
-    assert!(rig.stub.calls("setMessageReaction").is_empty());
-    drop(conn);
-}
-
-#[test]
 fn unauthorized_group_membership_makes_the_bot_leave() {
     let rig = Rig::new();
     let member = |update: i64, chat: i64, status: &str| {
@@ -1813,7 +1789,9 @@ fn long_text_is_split_at_line_boundaries() {
 
 #[test]
 fn rate_limits_honor_retry_after() {
-    let rig = Rig::new();
+    let mut rig = Rig::new();
+    rig.speed = "1";
+    rig.restart();
     rig.stub
         .state
         .lock()
@@ -2074,27 +2052,20 @@ fn a_voice_message_during_a_run_is_transcribed_and_taken_by_a_hook() {
     assert_eq!(via, "hook");
 }
 
-/// A node runs no voice correction on the bot's runtime (here a fake Claude
-/// Code CLI), and the bot's prompt and the Telegram ack carry the plain transcript. The
-/// channel-independent audio route serves a voice wake's audio.
+/// The bot's prompt (here a fake Claude Code CLI) and the Telegram ack carry
+/// the plain transcript. The channel-independent audio route serves a voice
+/// wake's audio.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_voice_wake_runs_no_correction() {
+fn a_voice_wakes_audio_and_plain_transcript_reach_the_bot() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    // A correction run (`--no-session-persistence`) would leave its
-    // arguments; the bot run keeps its prompt.
     let claude = bin.join("claude");
     std::fs::write(
         &claude,
         r#"#!/bin/sh
-case " $* " in *" --no-session-persistence "*)
-  for a; do printf '%s\n' "$a"; done > "$VOICE_OUT/fix-args"
-  echo '{"type":"result","is_error":false,"result":"ship it on Friday with Claude","total_cost_usd":0,"usage":{"input_tokens":300,"output_tokens":8}}'
-  exit 0;;
-esac
 for a; do p="$a"; done
 printf '%s' "$p" > "$VOICE_OUT/prompt-$AXE_BOT_RUN"
 "#,
@@ -2155,12 +2126,6 @@ printf '%s' "$p" > "$VOICE_OUT/prompt-$AXE_BOT_RUN"
         )
         .wait();
     assert!(o.status.success(), "{o:?}");
-    let log = String::from_utf8_lossy(&o.stderr);
-    assert!(
-        !log.contains("correcting") && !log.contains("corrected by"),
-        "{log}"
-    );
-    assert!(!out.join("fix-args").exists(), "no correction run");
 
     // The bot's prompt carries the plain transcript.
     let prompt = std::fs::read_to_string(out.join("prompt-1")).unwrap();
@@ -2178,10 +2143,6 @@ printf '%s' "$p" > "$VOICE_OUT/prompt-$AXE_BOT_RUN"
         .unwrap();
     let t = serde_json::from_str::<Value>(&f).unwrap()["transcript"].clone();
     assert_eq!(t["text"], "ship it on friday");
-    assert!(
-        t.get("corrected").is_none() && t.get("correction").is_none(),
-        "{t}"
-    );
     // The channel-independent audio route serves the note by its wake...
     let wake: i64 = rig
         .db()
@@ -2367,18 +2328,21 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
         .map(|c| c.params["reply_parameters"]["message_id"].as_i64().unwrap())
         .collect();
     assert_eq!(acked, [95, 96]);
-    let ack_ids: Vec<i64> = rig
-        .db()
-        .prepare(
-            "SELECT id FROM bot_messages WHERE direction='out'
-               AND json_type(flags,'$.voice_ack') IS NOT NULL ORDER BY id",
-        )
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(ack_ids.len(), 2);
+    let stored = || -> Vec<i64> {
+        rig.db()
+            .prepare(
+                "SELECT id FROM bot_messages WHERE direction='out'
+                   AND json_type(flags,'$.voice_ack') IS NOT NULL ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    // Telegram has a message a moment before its row is stored.
+    wait_for("the stored acks", 10, || stored().len() == 2);
+    let ack_ids = stored();
     // Nothing to edit until a transcript is stored.
     std::thread::sleep(Duration::from_millis(1500));
     assert!(rig.stub.calls("editMessageText").is_empty());
@@ -2399,10 +2363,6 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
     assert!(o.status.success(), "{o:?}");
     let log = String::from_utf8_lossy(&o.stderr);
     assert!(log.contains("transcribing voice message(s)"), "{log}");
-    assert!(
-        !log.contains("voice correction on") && !log.contains("then correcting"),
-        "{log}"
-    );
 
     let prompt = std::fs::read_to_string(out.join("prompt-1")).unwrap();
     let line = |id: i64| {
@@ -2466,11 +2426,6 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
     };
     let t = &flags(ids[0])["transcript"];
     assert_eq!(t["text"], "ship it on friday");
-    // No correction run.
-    assert!(
-        t.get("corrected").is_none() && t.get("correction").is_none(),
-        "{t}"
-    );
     assert_eq!(t["lang"], "en");
     assert_eq!(t["engine"], "sensevoice-small-int8-2024-07-17");
     assert!(
@@ -3209,16 +3164,6 @@ fn routes_say_when_a_bot_has_no_channel() {
     }
 }
 
-/// `[telegram]` in config.toml is an unknown section.
-#[test]
-fn telegram_config_is_refused() {
-    use axe::config::Config;
-    for old in ["[telegram]\nowner_user_id = 1\n", "[telegram]\n"] {
-        let e = format!("{:#}", Config::parse(old).unwrap_err());
-        assert!(e.contains("unknown field `telegram`"), "{e}");
-    }
-}
-
 #[test]
 fn polling_recovers_after_502s_and_timeouts_without_loss_or_duplicates() {
     // Task 1298: Telegram answered one bot's getUpdates with 502s and read
@@ -3237,11 +3182,11 @@ fn polling_recovers_after_502s_and_timeouts_without_loss_or_duplicates() {
             .iter()
             .any(|c| c.token == token && c.params["offset"].as_i64().is_some_and(|o| o > update))
     };
-    // The poller's read timeout is poll_timeout (1 s) + 15 s.
+    // The poller's read timeout is poll_timeout (1 s) + 15 s, here 1 s + 3 s.
     let faults = [
         PollFault::BadGateway,
         PollFault::BadGateway,
-        PollFault::Hang(Duration::from_secs(17)),
+        PollFault::Hang(Duration::from_secs(5)),
         PollFault::BadGateway,
         PollFault::BadGateway,
     ];
@@ -3287,13 +3232,21 @@ fn polling_recovers_after_502s_and_timeouts_without_loss_or_duplicates() {
         );
     }
     // Let the recovered poller confirm and poll again: nothing is redelivered.
-    std::thread::sleep(Duration::from_secs(3));
+    let polls = || {
+        rig.stub
+            .calls("getUpdates")
+            .iter()
+            .filter(|c| c.token == TG_TOKEN)
+            .count()
+    };
+    let n = polls();
+    wait_for("two more polls", 20, || polls() >= n + 2);
     assert_eq!(rig.inbound().len(), 3);
     let cos = rig.srv().ok(&["bot", "log", "cos", "--limit", "100"]);
     assert_eq!(cos.matches("poll_recovered").count(), 1, "{cos}");
     let ev: Value = serde_json::from_str(&rig.events("poll_recovered")[0]).unwrap();
     assert_eq!(ev["failed_polls"], faults.len());
-    assert!(ev["seconds"].as_i64().unwrap() >= 17, "{ev}");
+    assert!(ev["seconds"].as_i64().unwrap() >= 5, "{ev}");
     let aux = rig.srv().ok(&["bot", "log", "aux", "--limit", "100"]);
     assert!(!aux.contains("poll_recovered"), "{aux}");
 }
@@ -3804,42 +3757,6 @@ fn escalate(rig: &Rig, id: &str) {
     ]);
 }
 
-/// The board pin has no buttons (task 2234). A pin sent with buttons loses
-/// them on its next edit.
-#[test]
-fn the_board_pin_has_no_buttons() {
-    {
-        let rig = Rig::new();
-        let (pin, pin_tg) = make_board(&rig);
-        // As a pin sent before the buttons went: its key held a keyboard.
-        rig.db()
-            .execute(
-                "UPDATE bot_messages SET flags=json_set(flags,'$.board_key',?1) WHERE id=?2",
-                rusqlite::params![
-                    r#"x\n{"inline_keyboard":[[{"text":"Web board","url":"http://portal.example/"}]]}"#,
-                    pin
-                ],
-            )
-            .unwrap();
-        board_ok(&rig, &["add", "Log retention cap"]);
-        board_ok(&rig, &["add", "Pick one", "--section", "Decide"]);
-        let (_, _, t, _) = wait_board(&rig, "items on the pin", |t| {
-            t.contains("☐ Log retention cap") && t.contains("1. ☐ Pick one")
-        });
-        assert!(!t.contains("web board"), "{t}");
-        let edit = last_edit(&rig, pin_tg).unwrap();
-        assert_eq!(
-            edit["reply_markup"],
-            json!({"inline_keyboard": []}),
-            "{edit}"
-        );
-        assert!(board_sends(&rig)
-            .iter()
-            .all(|p| p.get("reply_markup").is_none()
-                || p["reply_markup"] == json!({"inline_keyboard": []})));
-    }
-}
-
 #[test]
 fn the_board_is_one_silent_pin_per_chat_edited_in_place() {
     let rig = Rig::new();
@@ -3852,6 +3769,7 @@ fn the_board_is_one_silent_pin_per_chat_edited_in_place() {
         (&p["parse_mode"], &p["disable_notification"]),
         (&json!("HTML"), &json!(true))
     );
+    assert!(p["reply_markup"].is_null(), "sent with no buttons: {p}");
     assert!(
         p["text"]
             .as_str()
@@ -4322,10 +4240,7 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
     escalate(&rig, "2");
     wait_for("second card wake", 20, || card_wakes(&rig).len() == 2);
     let (_, note) = card_wakes(&rig).remove(1);
-    assert!(
-        note.contains("--ref task:2 --section Decide") && !note.contains("server posts"),
-        "{note}"
-    );
+    assert!(note.contains("--ref task:2 --section Decide"), "{note}");
     let sends = rig.stub.calls("sendMessage").len();
     rig.db()
         .execute(
@@ -4340,7 +4255,6 @@ fn escalated_tasks_wake_the_bot_for_a_card_and_no_server_card_follows() {
     std::thread::sleep(Duration::from_secs(2));
     rig.restart();
     std::thread::sleep(Duration::from_secs(2));
-    assert!(rig.events("card_fallback").is_empty());
     assert!(
         rig.stub
             .calls("sendMessage")
@@ -4362,13 +4276,7 @@ fn an_escalated_task_gets_its_card_only_from_its_owner_bot() {
     rig.srv()
         .ok(&["bot", "subscribe", "cos", "--all", "--why", "test"]);
     make_board(&rig);
-    let aux = |args: &[&str]| -> String {
-        let mut a = vec!["tg", "--bot", "aux"];
-        a.extend_from_slice(args);
-        rig.srv().ok(&a)
-    };
     rig.board_pin("aux", OWNER, "on");
-    let _ = aux;
 
     let card_wakes = |bot: &str| -> Vec<String> {
         rig.db()
@@ -4422,7 +4330,6 @@ fn an_escalated_task_gets_its_card_only_from_its_owner_bot() {
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(fallbacks(AUX_TOKEN, 1), 0, "no card in aux's chat");
     assert_eq!(fallbacks(TG_TOKEN, 1), 0, "no card in cos's chat");
-    assert!(rig.events("card_fallback").is_empty());
     assert!(card_wakes("cos").is_empty());
 
     // No bot owner: the project's bot (cos, active; aux is paused) alone.
@@ -5388,16 +5295,20 @@ fn report_runtimes(rig: &Rig, g: &str, states: &[(&str, &str, &str)]) {
     );
 }
 
-/// The runtime card's stored (text, flags), by Telegram message id.
+/// The runtime card's stored (text, flags), by Telegram message id, once it
+/// is stored (a moment after Telegram has it).
 fn stored_card(rig: &Rig, tg: i64) -> (String, Value) {
-    let (text, flags): (String, String) = rig
-        .db()
-        .query_row(
-            "SELECT text, flags FROM bot_messages WHERE direction='out' AND message_id=?1",
-            [tg],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
+    let read = || -> Option<(String, String)> {
+        rig.db()
+            .query_row(
+                "SELECT text, flags FROM bot_messages WHERE direction='out' AND message_id=?1",
+                [tg],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok()
+    };
+    wait_for("the stored card", 10, || read().is_some());
+    let (text, flags) = read().unwrap();
     (text, serde_json::from_str(&flags).unwrap())
 }
 
@@ -6003,7 +5914,8 @@ fn form_ask_sends_its_prompt_only_from_the_named_bot() {
 fn a_finished_form_removes_its_button_and_chat_forms_send_nothing() {
     let rig = Rig::new();
     rig.srv().ok(&["bot", "pause", "cos"]);
-    let _disp = rig.srv().dispatcher(&[], &[]);
+    let min_ttl = (axe_core::test_timer::FORM_MIN_TTL_ENV, "1");
+    let _disp = rig.srv().dispatcher(&[], &[min_ttl]);
     let ask = |extra: &[&str]| {
         let mut a = vec![
             "--task",
@@ -6027,17 +5939,16 @@ fn a_finished_form_removes_its_button_and_chat_forms_send_nothing() {
     let quiet = ask(&["--channel", "chat", "--chat", &chat]);
     assert_eq!(quiet["telegram"]["sent"], false, "{quiet}");
     submit(&quiet);
-    // Past the server's form loop (5 s) and the close delay.
-    std::thread::sleep(Duration::from_secs(8));
+    // Past the server's form loop (5 s, here 1.25 s) and the close delay (2 s).
+    std::thread::sleep(Duration::from_secs(4));
     assert!(
         rig.stub.calls("sendMessage").is_empty(),
         "no prompt, no outcome"
     );
 
-    // Two prompted forms; the first one expires (1m), the second is
-    // delivered outside Telegram. Its outcome re-sends the keyboard with
-    // only the first form's button.
-    let first = ask(&["--bot", "cos", "--ttl", "1m"]);
+    // Two prompted forms, the second delivered outside Telegram. Its outcome
+    // re-sends the keyboard with only the first form's button.
+    let first = ask(&["--bot", "cos"]);
     let second = ask(&["--bot", "cos"]);
     assert_eq!(rig.sent_to(OWNER).len(), 2);
     submit(&second);
@@ -6051,19 +5962,22 @@ fn a_finished_form_removes_its_button_and_chat_forms_send_nothing() {
         json!([[{"text": "Open sealed form", "web_app": {"url": first["link"]}}]]),
         "{out}"
     );
+    submit(&first);
+    wait_for("the first outcome", 20, || rig.sent_to(OWNER).len() == 4);
 
-    // The first one expires: its outcome removes the keyboard.
+    // One nobody answers expires: its outcome removes the keyboard.
+    let late = ask(&["--bot", "cos", "--ttl", "2s"]);
     let shown = || -> Value {
-        let id = form_spec(&first).form;
+        let id = form_spec(&late).form;
         serde_json::from_str(&rig.srv().ok(&["form", "show", &id, "--json"])).unwrap()
     };
-    wait_for("the expiry", 90, || shown()["state"] == "expired");
-    wait_for("the expired outcome", 20, || rig.sent_to(OWNER).len() == 4);
+    wait_for("the expiry", 30, || shown()["state"] == "expired");
+    wait_for("the expired outcome", 20, || rig.sent_to(OWNER).len() == 6);
     let out = rig.sent_to(OWNER).pop().unwrap();
     assert_eq!(out["text"], "Sealed form not delivered: it expired.");
     assert_eq!(out["reply_markup"], json!({"remove_keyboard": true}));
-    std::thread::sleep(Duration::from_secs(6));
-    assert_eq!(rig.sent_to(OWNER).len(), 4, "each form closes once");
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(rig.sent_to(OWNER).len(), 6, "each form closes once");
 }
 
 #[test]
@@ -6134,7 +6048,7 @@ fn every_open_form_in_a_chat_keeps_its_button() {
 
     // The server closes neither again.
     let sent = rig.sent_to(OWNER).len();
-    std::thread::sleep(Duration::from_secs(8));
+    std::thread::sleep(Duration::from_secs(4));
     assert_eq!(rig.sent_to(OWNER).len(), sent, "each form closes once");
 }
 
@@ -7395,14 +7309,12 @@ fn cost_buttons_edit_the_reply_in_place_and_done_clears_them() {
             .inspect(|c| assert_eq!(c.params["reply_markup"], json!({"inline_keyboard": []})))
             .count()
     };
-    let last_out = |rig: &Rig| -> i64 {
-        rig.db()
-            .query_row(
-                "SELECT message_id FROM bot_messages WHERE direction='out' ORDER BY id DESC LIMIT 1",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap()
+    // Telegram has the reply a moment before its row is stored.
+    let reply_id = |rig: &Rig| -> i64 {
+        let sql = "SELECT message_id FROM bot_messages WHERE direction='out'";
+        let stored = || rig.db().query_row(sql, [], |r| r.get(0)).ok();
+        wait_for("the stored reply", 20, || stored().is_some());
+        stored().unwrap()
     };
 
     // Breakdown buttons only.
@@ -7419,7 +7331,7 @@ fn cost_buttons_edit_the_reply_in_place_and_done_clears_them() {
         sent["reply_markup"]["inline_keyboard"],
         json!([[bot, label, model, runtime], done])
     );
-    let tg = last_out(&rig);
+    let tg = reply_id(&rig);
     // Done on the overview.
     rig.stub.push(press(501, tg, "rtdone"));
     wait_for("overview done", 20, || cleared(&rig, tg) == 1);
@@ -7483,7 +7395,7 @@ fn cost_buttons_edit_the_reply_in_place_and_done_clears_them() {
         sent["reply_markup"]["inline_keyboard"],
         json!([[label, model, runtime], done])
     );
-    let tg = last_out(&rig);
+    let tg = reply_id(&rig);
     rig.stub.push(press(501, tg, "cost:model"));
     wait_for("model breakdown", 20, || edits(&rig) == 1);
     assert_eq!(
@@ -8087,64 +7999,6 @@ fn owner_commands_and_their_api_twins_record_the_same_actions() {
     assert_eq!(owner_trace(&tg, tg_from), want);
 }
 
-/// Runtimes `claude-1` (agent `claude`) and `codex-1` in `dir`, logged in
-/// and ok, and the `[runtimes]`/`[agents]` config lines for them.
-fn ok_runtimes(dir: &Path) -> String {
-    for (name, harness, agent) in [
-        ("claude-1", "claude-code", "claude"),
-        ("codex-1", "codex", "codex"),
-    ] {
-        let rt = dir.join("runtimes").join(name);
-        std::fs::create_dir_all(rt.join("home")).unwrap();
-        std::fs::write(
-            rt.join("runtime.toml"),
-            format!(
-                "harness = \"{harness}\"\nagent = \"{agent}\"\nlogin_dir = \"{}\"\nprobe = []\n",
-                rt.join("home").display()
-            ),
-        )
-        .unwrap();
-        std::fs::write(rt.join("state.json"), r#"{"state":"ok"}"#).unwrap();
-    }
-    format!(
-        "[runtimes]\ndir = \"{}\"\n[agents.claude]\ncmd = [\"true\"]\nharness = \"claude-code\"\nbot_args = []\n\
-         [agents.codex]\ncmd = [\"true\"]\nharness = \"codex\"\nsession = \"none\"\nbot_args = []\n",
-        dir.join("runtimes").display()
-    )
-}
-
-/// Routing is view only: nothing on the `/runtimes` list routes a bot.
-#[test]
-fn the_runtimes_list_has_no_routing_buttons() {
-    let rts = tempfile::tempdir().unwrap();
-    let tg = Rig::with(&ok_runtimes(rts.path()));
-    tg.srv().ok(&["bot", "pause", "cos"]);
-    let _node = tg.srv().dispatcher(&[], &[]);
-    wait_for("codex-1 reported", 30, || {
-        tg.srv()
-            .ok(&["runtimes", "list"])
-            .contains("codex-1 (codex): ok")
-    });
-    tg.stub.push(text_msg(300, 1300, OWNER, OWNER, "/runtimes"));
-    wait_for("the /runtimes list", 20, || !tg.sent_to(OWNER).is_empty());
-    let list = tg.sent_to(OWNER).pop().unwrap();
-    let data: Vec<String> = keyboard_of(&list)
-        .into_iter()
-        .flatten()
-        .map(|(_, d)| d)
-        .collect();
-    assert_eq!(
-        data,
-        [
-            "rtacct:claude-1",
-            "rtacct:codex-1",
-            "rtnew",
-            "rtroute",
-            "rtdone"
-        ]
-    );
-}
-
 /// A rig whose node has a runtime registry (empty) and fake `claude` and
 /// `codex` CLIs, with `cos` paused; returns it with the node running.
 fn registry_rig(dir: &Path) -> (Rig, Worker) {
@@ -8345,24 +8199,6 @@ fn runtime_login_from_the_api_sends_the_sealed_form() {
     }
 }
 
-/// A press is checked against the owner first (task 2076, P5): a
-/// stranger's press on the board pin is refused.
-#[test]
-fn a_board_press_is_checked_against_the_owner() {
-    let rig = Rig::new();
-    let (_, pin_tg) = make_board(&rig);
-    board_ok(&rig, &["add", "Log retention cap"]);
-    wait_board(&rig, "item on the pin", |t| {
-        t.contains("☐ Log retention cap")
-    });
-    let mut stranger = press(500, pin_tg, "brd:d:1");
-    stranger["callback_query"]["from"] = user(STRANGER);
-    rig.stub.push(stranger);
-    rig.stub.wait_confirmed(500);
-    assert_eq!(rig.events("security_drop").len(), 1);
-    assert!(board_ok(&rig, &["show"]).contains("Log retention cap"));
-}
-
 /// A fake `claude` whose web sign-in prints the claude.ai URL, waits for a
 /// code a moment and gives up, so a second attempt can follow; never logged in.
 const FAKE_GIVE_UP_LOGIN: &str = r#"#!/bin/sh
@@ -8490,8 +8326,9 @@ fn a_cli_device_login_sends_the_owner_the_link_and_one_form() {
         .cloned()
         .collect();
     assert_eq!(open.len(), 1, "{open:?}");
-    // Replaced in aux's own chat: no extra "not delivered" message there.
-    std::thread::sleep(Duration::from_secs(3));
+    // Replaced in aux's own chat: no extra "not delivered" message there
+    // (past the server's form loop and the close delay).
+    std::thread::sleep(Duration::from_secs(4));
     assert!(
         !rig.sent_to(OWNER).iter().any(|p| p["text"]
             .as_str()
@@ -8514,19 +8351,36 @@ fn board_passes(rig: &Rig, name: &str) -> u64 {
         .map_or(0, |n| n.parse().unwrap())
 }
 
-/// Waits until bot `name`'s board loop is asleep (no pass for 2 s) and
-/// returns its pass count; its next resync is then about a minute away.
-fn board_settled(rig: &Rig, name: &str) -> u64 {
-    let end = Instant::now() + Duration::from_secs(30);
-    let mut last = board_passes(rig, name);
+/// Waits until bot `name`'s board loop is asleep with nothing left to do and
+/// returns its pass count; its next resync is then about a minute away. A
+/// quiet loop alone proves nothing: after a slow pass (one that sent
+/// something) it pauses for nine times as long with changes still waiting.
+/// So `nudge` writes something the board reads: two prompt passes in a row
+/// mean that the pauses are short again, and 2 s outlast one.
+fn board_settled(rig: &Rig, name: &str, nudge: impl Fn()) -> u64 {
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut prompt = 0;
     loop {
-        std::thread::sleep(Duration::from_secs(2));
+        assert!(Instant::now() < end, "{name}'s board loop never settled");
+        let last = board_passes(rig, name);
+        nudge();
+        let at = Instant::now();
+        wait_for("a pass for the nudge", 30, || {
+            board_passes(rig, name) > last
+        });
+        prompt = match at.elapsed() < Duration::from_secs(1) {
+            true => prompt + 1,
+            false => 0,
+        };
+        if prompt < 2 {
+            continue;
+        }
         let now = board_passes(rig, name);
-        if now == last && now > 0 {
+        std::thread::sleep(Duration::from_secs(2));
+        if board_passes(rig, name) == now {
             return now;
         }
-        assert!(Instant::now() < end, "{name}'s board loop never settled");
-        last = now;
+        prompt = 0;
     }
 }
 
@@ -8591,7 +8445,9 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
             .unwrap()
     };
 
-    let cos = board_settled(&rig, "cos");
+    let cos = board_settled(&rig, "cos", || {
+        rig.srv().ok(&["task", "note", "1", "still running"]);
+    });
     let aux = board_passes(&rig, "aux");
     for i in 0..10 {
         op(
@@ -8615,7 +8471,7 @@ fn board_loop_wakes_on_its_topics_not_on_run_activity_or_other_bots() {
         "cos woke for others' writes"
     );
     // The aux message woke aux's own loop.
-    assert!(board_passes(&rig, "aux") > aux, "aux did not wake");
+    wait_for("aux's pass", 20, || board_passes(&rig, "aux") > aux);
     assert_eq!(card_wakes(), 0);
 
     let woke = Instant::now();

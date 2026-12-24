@@ -27,14 +27,14 @@ async function openControlPlaneViaCmdk(opts?: { newTab?: boolean; viaKeyboard?: 
   fireEvent.change(box, { target: { value: "Control Plane" } });
   const option = await screen.findByRole("option", { name: /Control Plane/i });
   if (opts?.viaKeyboard) {
-    fireEvent.keyDown(box, { key: "Enter", metaKey: Boolean(opts?.newTab) });
+    fireEvent.keyDown(box, { key: "Enter", metaKey: Boolean(opts?.newTab), shiftKey: Boolean(opts?.newTab) });
   } else {
-    fireEvent.click(option, { metaKey: Boolean(opts?.newTab) });
+    fireEvent.click(option, { metaKey: Boolean(opts?.newTab), shiftKey: Boolean(opts?.newTab) });
   }
 }
 
 describe("Control Plane launcher and embedded canvas browser routing", () => {
-  it("removes top-right Portal button, opens Control Plane from Cmd-K in an embedded axe.browser pane, reuses/focuses it, and supports Cmd+Enter/Cmd+Click new tab", async () => {
+  it("removes top-right Portal button, opens Control Plane from Cmd-K in an embedded axe.browser pane, reuses/focuses it, and supports Cmd+Shift+Enter/Cmd+Shift+Click new tab", async () => {
     const api = new MockApi();
     const { workspace, hud } = mountControlPlaneApp(api);
 
@@ -69,7 +69,7 @@ describe("Control Plane launcher and embedded canvas browser routing", () => {
       hud,
       serverHost: "127.0.0.1:8790",
       serverUrl: "http://127.0.0.1:8790",
-    });
+    }, { pane: true });
     expect(Object.keys(workspace.getState().panes)).toHaveLength(2);
     const extPane = Object.values(workspace.getState().panes).find((p) => p.paneId !== cpPaneId)!;
     workspace.getState().setZoom(extPane.paneId);
@@ -81,7 +81,7 @@ describe("Control Plane launcher and embedded canvas browser routing", () => {
     expect(Object.keys(workspace.getState().panes)).toHaveLength(2);
     expect(workspace.getState().zoomedPaneId).toBeNull();
 
-    // Cmd+Enter on Control Plane in Cmd-K opens it in a NEW canvas workspace tab!
+    // Cmd+Shift+Enter on Control Plane in Cmd-K opens it in a NEW canvas workspace tab!
     expect(workspace.getState().tabs).toHaveLength(1);
     await openControlPlaneViaCmdk({ newTab: true, viaKeyboard: true });
     await eventually(() => expect(workspace.getState().tabs).toHaveLength(2));
@@ -90,7 +90,7 @@ describe("Control Plane launcher and embedded canvas browser routing", () => {
     expect(tab2Panes[0].widgetId).toBe("axe.browser");
     expect(tab2Panes[0].bindings).toEqual({ url: "http://127.0.0.1:8790/" });
 
-    // Cmd+Click on Control Plane in Cmd-K also opens a NEW canvas workspace tab!
+    // Cmd+Shift+Click on Control Plane in Cmd-K also opens a NEW canvas workspace tab!
     await openControlPlaneViaCmdk({ newTab: true, viaKeyboard: false });
     await eventually(() => expect(workspace.getState().tabs).toHaveLength(3));
   });
@@ -144,7 +144,7 @@ describe("Control Plane launcher and embedded canvas browser routing", () => {
     });
   });
 
-  it("keeps explicit external links external while routing portal refs to embedded Control Plane panes", async () => {
+  it("keeps explicit external links external while routing portal refs to the embedded Control Plane", async () => {
     const api = new MockApi();
     const workspace = createWorkspaceStore();
     const hud = createHud();
@@ -156,7 +156,12 @@ describe("Control Plane launcher and embedded canvas browser routing", () => {
       serverUrl: "http://127.0.0.1:8790",
     };
 
-    const res = await dispatchAppLink("routine:9", ctx);
+    // A plain click previews the signed-in page; asking for a place puts it on the canvas.
+    expect(await dispatchAppLink("routine:9", ctx)).toMatchObject({ ok: true, action: "preview" });
+    expect(hud.getState().preview).toMatchObject({ kind: "browser", url: "http://127.0.0.1:8790/routines/9" });
+    expect(Object.keys(workspace.getState().panes)).toHaveLength(0);
+
+    const res = await dispatchAppLink("routine:9", ctx, { pane: true });
     expect(res.ok).toBe(true);
     expect(Object.values(workspace.getState().panes)[0]?.bindings).toEqual({
       url: "http://127.0.0.1:8790/routines/9",

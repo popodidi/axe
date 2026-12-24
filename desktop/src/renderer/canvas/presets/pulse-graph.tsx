@@ -6,7 +6,7 @@
 import { memo, useEffect, useRef } from "react";
 import { TaskDot, taskTone, type RefTone } from "@axe-os/ui";
 import type { NodeSummary } from "@axe-os/api-types";
-import type { CanvasBoxHost } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, LinkModifiers } from "../../../shared/canvas/contract";
 import { reducedMotion } from "../../components/dot-canvas";
 import { nodeRuns, pctText } from "./fleet-preset";
 import { PulseCanvas, type Palette } from "./pulse-canvas";
@@ -32,7 +32,7 @@ export const PulseGraph = memo(function PulseGraph({
   samples: Samples;
   /** Said in the middle when nothing runs. */
   note: string;
-  onOpen: (taskId: number, e: Pick<MouseEvent, "metaKey" | "ctrlKey">) => void;
+  onOpen: (taskId: number, e: LinkModifiers) => void;
 }) {
   const flowRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);

@@ -171,7 +171,7 @@ export function GeneratedWidgetPane({ pane, host, overlay = false }: { pane: Pan
           host.setTitle(ev.state.title, ev.state.badge);
         }
       } else if (ev.type === "open_resource" && ev.paneId === pane.paneId) {
-        host.openResource(ev.ref);
+        host.openResource(ev.ref, ev.modifiers);
       } else if (ev.type === "ui_state" && ev.paneId === pane.paneId) {
         host.setState(ev.uiState);
       } else if (ev.type === "focus" && ev.paneId === pane.paneId) {

@@ -3662,6 +3662,7 @@ exit 2
             dir.join("runtimes").display()
         ))
         .unwrap();
+        let pin = crate::harness::get("claude-code").unwrap().cli.min;
         // npm fails until the registry comes back.
         let npm = dir.join("npm");
         let flag = dir.join("online");
@@ -3670,9 +3671,10 @@ exit 2
             &format!(
                 r#"#!/bin/sh
 [ -e "{flag}" ] || {{ echo "npm error network request failed, reason: getaddrinfo ENOTFOUND" >&2; exit 1; }}
-mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/claude"; chmod 755 "$4/bin/claude"
+mkdir -p "$4/bin"; printf '#!/bin/sh\necho "{pin} (Claude Code)"\n' > "$4/bin/claude"; chmod 755 "$4/bin/claude"
 "#,
-                flag = flag.display()
+                flag = flag.display(),
+                pin = pin
             ),
         );
         let mut store = Store::new(dir.join("clis"));
@@ -3713,17 +3715,17 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "2.1.332 (Claude Code)"\n' > "$4/bin/
         std::fs::write(&flag, "").unwrap();
         let v = reg.install("claude-1").unwrap();
         assert_eq!(v["harness"], "claude-code");
-        assert_eq!(v["version"], "2.1.332");
+        assert_eq!(v["version"], pin);
         let a = until(&mut reg, INSTALLED);
         assert_eq!(
             (a.runtime.as_str(), a.state.as_str(), a.message.as_str()),
-            ("claude-1", NEEDS_LOGIN, "2.1.332")
+            ("claude-1", NEEDS_LOGIN, pin)
         );
         let hb = reg.heartbeat(|_| 0, unix_now());
         assert_eq!(hb["list"][0]["state"], NEEDS_LOGIN);
-        assert_eq!(hb["list"][0]["cli"]["version"], "2.1.332");
+        assert_eq!(hb["list"][0]["cli"]["version"], pin);
         assert_eq!(hb["list"][0]["cli"]["managed"], true);
-        assert_eq!(hb["clis"]["claude-code"]["last"]["to"], "2.1.332");
+        assert_eq!(hb["clis"]["claude-code"]["last"]["to"], pin);
     }
 
     /// An Antigravity runtime from Add: its own home as `HOME` (the CLI

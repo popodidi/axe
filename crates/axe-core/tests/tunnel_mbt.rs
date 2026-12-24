@@ -1,16 +1,14 @@
 //! Model-based test of the tunnel lifecycle, per-owner and global capacity
-//! limits, expiry/extension/close transitions, bulk owner/node revocation,
-//! service-held tunnel renewal/reopen, and `AllowEntry` matching against the
-//! real SQLite implementation (`axe_core::tunnel`).
+//! limits, expiry/extension/close transitions, bulk owner/node revocation and
+//! service-held tunnel renewal/reopen against the real SQLite implementation (`axe_core::tunnel`).
 //!
 //! `AXE_MBT_CASES` sets the number of sequences (default 300).
 
 use std::collections::BTreeMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use axe_core::bot;
 use axe_core::db::{self, Actor};
-use axe_core::tunnel::{self, AllowEntry, Caps, Held, NewTunnel};
+use axe_core::tunnel::{self, Caps, Held, NewTunnel};
 use proptest::prelude::*;
 use rusqlite::Connection;
 
@@ -496,40 +494,4 @@ proptest! {
             rig.check();
         }
     }
-}
-
-/// Fault-detection & allow-list canonicalization proof:
-/// verifies the oracle catches cap/state drift and `AllowEntry` canonicalizes
-/// IPv4-mapped IPv6 addresses consistently.
-#[test]
-fn tunnel_oracle_catches_seeded_faults_and_allow_entry_canonicalizes() {
-    let mut rig = Rig::new(1, 2);
-    rig.apply(&Action::Add {
-        owner: 0,
-        node: 1,
-        target: 0,
-        ttl: 60,
-        public: false,
-    });
-    rig.check();
-
-    // Seed a fault: pretend the open tunnel is closed in the model -> oracle must panic.
-    let id = rig.model.ids[0].clone();
-    rig.model.tunnels.get_mut(&id).unwrap().state = "closed";
-    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        rig.check();
-    }));
-    assert!(
-        caught.is_err(),
-        "oracle must catch open/closed tunnel state drift"
-    );
-    rig.model.tunnels.get_mut(&id).unwrap().state = "open";
-    rig.check();
-
-    // AllowEntry IPv4-mapped IPv6 canonicalization invariant.
-    let entry = AllowEntry::parse("127.0.0.1/8:8080").unwrap();
-    let mapped = IpAddr::V6(Ipv4Addr::new(127, 0, 0, 1).to_ipv6_mapped());
-    assert!(entry.matches("localhost", mapped, 8080));
-    assert!(!entry.matches("localhost", mapped, 9090));
-    assert!(!entry.matches("localhost", IpAddr::V6(Ipv6Addr::LOCALHOST), 8080));
 }

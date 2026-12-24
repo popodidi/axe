@@ -112,7 +112,7 @@ fn v53_bot_subscriptions_move_to_principal_subscriptions_and_still_wake() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 65);
+    assert_eq!(v, db::SCHEMA_VERSION);
     let old: bool = c
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='bot_subscriptions')",

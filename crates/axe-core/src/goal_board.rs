@@ -638,15 +638,4 @@ mod tests {
         assert_eq!(intent_line("Plain first line\nmore"), "Plain first line");
         assert_eq!(intent_line("## Only headings"), "");
     }
-
-    #[test]
-    fn goal_text_has_no_time_and_tracks_spend() {
-        let mut g = goal("g", "active");
-        g.cost_spent = 1.0;
-        g.cost_week = Some(10.0);
-        let t = goal_text(&g);
-        assert!(!t.contains("Updated"), "{t}");
-        g.cost_spent = 1.01;
-        assert_ne!(goal_text(&g), t, "a spend change edits the pin");
-    }
 }

@@ -49,8 +49,7 @@ function rig(o: { prefs?: Partial<NotificationPrefs>; viewing?: number[]; unread
     viewing: () => o.viewing ?? [],
     unread: vi.fn(async () => ({ ok: true as const, value: o.unread ?? [] })),
     read: vi.fn(async () => ({})),
-    openChat: vi.fn(),
-    openRef: vi.fn(),
+    open: vi.fn(),
     changed: vi.fn(),
     setTimeout: (fn: () => void) => timers.push(fn),
     clearTimeout: () => {},
@@ -92,17 +91,17 @@ describe("NotificationCenter", () => {
     expect(loud.shown[0].spec).toEqual({ title: "cos", body: "New message", silent: false });
   });
 
-  it("a click opens the thread over its parent (or the Portal) and reads every one in the banner", () => {
+  it("a click opens the thread over its parent (or the source) and reads every one in the banner", () => {
     const { c, d, shown, tick } = rig();
     c.onEvent({ type: "notification", notification: chat(1, 9, "a", 7), replay: false });
     c.onEvent({ type: "notification", notification: chat(2, 9, "b", 7), replay: false });
     c.onEvent({ type: "notification", notification: task(3, 12), replay: false });
     tick();
     shown[0].click();
-    expect(d.openChat).toHaveBeenCalledWith({ chatId: 7, threadId: 9 });
+    expect(d.open).toHaveBeenLastCalledWith({ kind: "chat", chatId: 7, threadId: 9 });
     expect(d.read.mock.calls).toEqual([[1], [2]]);
     c.open(3);
-    expect(d.openRef).toHaveBeenCalledWith("task:12");
+    expect(d.open).toHaveBeenLastCalledWith({ kind: "ref", ref: "task:12" });
   });
 
   it("a read on any surface closes its banner, drops pending ones and the count", () => {

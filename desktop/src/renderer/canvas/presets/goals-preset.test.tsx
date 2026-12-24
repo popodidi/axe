@@ -109,8 +109,8 @@ describe("axe.goals preset", () => {
     expect(screen.queryByText(/axe goal/)).toBeNull();
   });
 
-  it("lists routines with their schedule and next firing, and opens a routine's latest task beside it", async () => {
-    const { store, paneId } = setup({ tab: "routines" });
+  it("lists routines with their schedule and next firing, previews a routine's latest task on click and opens it beside on ⌘-click", async () => {
+    const { store, hud, paneId } = setup({ tab: "routines" });
     expect(screen.getByTestId(`goals-strip-${paneId}`).textContent).toBe("Enabled1Paused1Archived1Next firingin 3h");
     const ids = () => screen.queryAllByTestId(/^routines-row-/).map((r) => r.getAttribute("data-testid"));
     expect(ids()).toEqual(["routines-row-3", "routines-row-2"]);
@@ -125,6 +125,12 @@ describe("axe.goals preset", () => {
 
     fireEvent.click(sweep);
     await act(async () => {});
+    expect(hud.getState().preview).toMatchObject({ kind: "task", taskId: 4100 });
+    expect(Object.keys(store.getState().panes)).toEqual([paneId]);
+    act(() => hud.getState().setPreview(null));
+
+    fireEvent.click(sweep, { metaKey: true });
+    await act(async () => {});
     const taskPanes = () => Object.values(store.getState().panes).filter((p) => p.widgetId === "axe.task");
     expect(taskPanes()).toHaveLength(1);
     expect(taskPanes()[0]!.bindings).toEqual({ taskId: 4100 });
@@ -133,7 +139,7 @@ describe("axe.goals preset", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: "All" }));
     expect(ids()).toEqual(["routines-row-3", "routines-row-2", "routines-row-1"]);
-    fireEvent.click(screen.getByTestId("routines-row-1"));
+    fireEvent.click(screen.getByTestId("routines-row-1"), { metaKey: true });
     await act(async () => {});
     expect(taskPanes()).toHaveLength(1);
     expect(taskPanes()[0]!.bindings).toEqual({ taskId: 7 });

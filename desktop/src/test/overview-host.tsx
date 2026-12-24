@@ -85,5 +85,5 @@ export function mountOverview(
       </HudContext.Provider>
     </AxeContext.Provider>,
   );
-  return { ...utils, api, store, paneId, specs, setTitle, touch };
+  return { ...utils, api, hud, store, paneId, specs, setTitle, touch };
 }

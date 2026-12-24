@@ -5,10 +5,9 @@
  * newest start first, from the data hub's `runs.list`: running counts, a
  * filter row (all, running, failed; task or bot runs) and a dense list with
  * each run's runtime, duration and, while it runs, what it is doing. A task
- * run opens its task in a sibling `axe.task` pane on the Runs tab with that
- * run selected (reusing the pane this view opened before; ⌘-click opens a new
- * canvas tab); a bot run opens the chat with that bot. No actions and no CLI
- * hints: chat stays the mutation surface.
+ * run opens its task on the Runs tab with that run selected and a bot run the
+ * chat with that bot, both by the click rule (`useTaskPane`). No actions and
+ * no CLI hints: chat stays the mutation surface.
  */
 import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { Alert, Button, duration, LiveDot, relTime, Select, Skeleton, type Option } from "@axe-os/ui";
@@ -16,7 +15,9 @@ import type { RefsBatchSnapshot, RunsListItem, RunsListSnapshot } from "@axe-os/
 import { runFailed } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useWorkspace, useWorkspaceStore } from "../../workspace-store";
+import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
+import { useTaskPane } from "./overview-parts";
 import styles from "./overview-preset.module.css";
 
 export type RunsFilter = "all" | "running" | "failed";
@@ -93,8 +94,6 @@ function useNow(intervalMs: number): number {
   return now;
 }
 
-type RunsUiState = { linkedPaneId?: string };
-
 export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const workspace = useWorkspaceStore();
   const links = useLinkDispatch();
@@ -163,11 +162,8 @@ export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
     [host, workspace, pane.paneId],
   );
 
-  // The `axe.task` pane this view opened, while it is still in the active tab, and the run it shows.
-  const linkedPaneId = useWorkspace((s) => {
-    const id = (s.panes[pane.paneId]?.uiState as RunsUiState | undefined)?.linkedPaneId;
-    return id && s.panes[id]?.widgetId === "axe.task" ? id : null;
-  });
+  // The run shown in the `axe.task` pane this view opened.
+  const { openTask, linkedPaneId } = useTaskPane(pane, host);
   const shownRunId = useWorkspace((s) => {
     const linked = linkedPaneId ? s.panes[linkedPaneId] : undefined;
     if (!linked || linked.config.tab !== "runs") return null;
@@ -175,33 +171,13 @@ export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
     return typeof n === "number" ? n : null;
   });
 
-  const openRun = useCallback(
-    (run: RunsListItem, e: MouseEvent) => {
-      const newTab = e.metaKey || e.ctrlKey;
-      if (run.source === "bot") {
-        if (links) void links.openLink(`bot:${run.bot}`, newTab ? { newTab: true } : { originPaneId: pane.paneId });
-        return;
-      }
-      const ws = workspace.getState();
-      // The task pane shows the Runs tab with this run selected.
-      const select = (paneId: string) => {
-        workspace.getState().configurePane(paneId, { mode: "patch", config: { tab: "runs" } });
-        workspace.getState().setPaneUiState(paneId, { selectedRunId: run.id, selectedRunTaskId: run.task_id });
-      };
-      if (!newTab && linkedPaneId) {
-        ws.configurePane(linkedPaneId, { mode: "patch", bindings: { taskId: run.task_id } });
-        select(linkedPaneId);
-        return;
-      }
-      if (!links) return;
-      void links.openLink(`task:${run.task_id}`, newTab ? { newTab: true } : { originPaneId: pane.paneId }).then((res) => {
-        if (!res.ok || res.action !== "pane") return;
-        select(res.paneId);
-        if (!newTab) host.setState<RunsUiState>({ ...(host.getState<RunsUiState>() ?? {}), linkedPaneId: res.paneId });
-      });
-    },
-    [workspace, links, linkedPaneId, pane.paneId, host],
-  );
+  const openRun = (run: RunsListItem, e: MouseEvent) => {
+    if (run.source === "bot") {
+      if (links) void links.openLink(`bot:${run.bot}`, linkOptions(e));
+      return;
+    }
+    openTask(run.task_id, e, { config: { tab: "runs" }, uiState: { selectedRunId: run.id, selectedRunTaskId: run.task_id } });
+  };
 
   const retry = () => host.hub.touch("runs", { force: true });
   const narrowed = filter !== "all" || source !== "all";

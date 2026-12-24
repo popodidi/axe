@@ -22,6 +22,7 @@ import { parseRef, REF_KINDS } from "../../shared/refs";
 import { useAxe } from "../api";
 import { useProfileId } from "../draft-store";
 import { useConnection } from "../use-connection";
+import { linkOptions } from "../link-router";
 import { useLinkDispatch } from "./link-context";
 import styles from "./markdown-media.module.css";
 
@@ -171,17 +172,15 @@ export function resolveMarkdownImage(
 
 /**
  * Renders a Markdown `<img>` in a canvas pane with profile-scoped authenticated
- * blob delivery, click-to-pane routing for standalone store blobs, and a quiet
+ * blob delivery, click routing for standalone store blobs, and a quiet
  * accessible fallback with usable alt text when unavailable.
  */
 export function CanvasMarkdownImage({
   src,
   alt,
-  originPaneId,
 }: {
   src?: string;
   alt?: string;
-  originPaneId?: string;
 }) {
   const api = useAxe();
   const conn = useConnection();
@@ -240,8 +239,8 @@ export function CanvasMarkdownImage({
         onClick={(e) => {
           if (!links || e.currentTarget.closest("a")) return;
           void links.openLink(`blob:${resolved.sha256}`, {
-            originPaneId,
             name: altText || undefined,
+            ...linkOptions(e),
           });
         }}
       />

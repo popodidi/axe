@@ -50,7 +50,8 @@ import {
   type PendingAttachment,
 } from "../draft-store";
 import { useLinkDispatch } from "../canvas/link-context";
-import { chatClickModeFromModifiers, type ChatClickMode } from "../link-router";
+import type { LinkModifiers } from "../../shared/canvas/contract";
+import { linkOptions } from "../link-router";
 import { useHud, useHudStore } from "../hud-store";
 import { useRecorder, type Recording } from "../recorder";
 import { voicePrefs } from "../voice-prefs";
@@ -98,7 +99,7 @@ export function AttachmentChip({
   onRemove,
 }: {
   file: Pending;
-  onPreview?: (mode: ChatClickMode) => void;
+  onPreview?: (e: LinkModifiers) => void;
   onRestore?: () => void;
   onRetry?: () => void;
   onRemove: () => void;
@@ -124,7 +125,7 @@ export function AttachmentChip({
               aria-label={`Open ${file.name}`}
               onClick={(e) => {
                 e.preventDefault();
-                onPreview(chatClickModeFromModifiers(e));
+                onPreview(e);
               }}
             >
               <span className={styles.textTitle}>{title}</span>
@@ -187,7 +188,7 @@ export function AttachmentChip({
           onClick={(e) => {
             e.preventDefault();
             e.currentTarget.focus();
-            onPreview(chatClickModeFromModifiers(e));
+            onPreview(e);
           }}
         >
           {body}
@@ -826,11 +827,11 @@ export function Composer({
             <AttachmentChip
               key={f.id}
               file={f}
-              onPreview={(mode) => {
+              onPreview={(e) => {
                 if (f.status === "ready" && f.att?.sha256 && links) {
                   void links.openLink(`blob:${f.att.sha256}`, {
                     name: f.name,
-                    ...(mode === "preview" ? { preview: true } : mode === "new_tab" ? { newTab: true } : {}),
+                    ...linkOptions(e),
                   });
                 } else if (f.image || f.preview) {
                   hud.getState().setPreview({ kind: "local_image", src: f.preview ?? "", name: f.name, download: false });
