@@ -135,6 +135,8 @@ export class UpdateService {
   private gen = 0;
   private inflight: Promise<UpdateState> | null = null;
   private timer: Timer | null = null;
+  /** Somebody asked for a check while one was running. */
+  private joined = false;
   /** When GitHub last answered a check. */
   private githubAt: number | null = null;
   private readonly clock: Clock;
@@ -220,7 +222,10 @@ export class UpdateService {
   /** Checks now (launch, the 6-hour timer (`timed`), Check for Updates). A check already running is joined. */
   check(cached = false, timed = false): Promise<UpdateState> {
     if (this.d.mode === "off") return Promise.resolve(this.state);
-    if (this.inflight) return this.inflight;
+    if (this.inflight) {
+      if (!cached && !timed) this.joined = true;
+      return this.inflight;
+    }
     const gen = this.gen;
     const p = this.run(gen, cached, timed).finally(() => {
       if (this.inflight === p) this.inflight = null;
@@ -238,16 +243,10 @@ export class UpdateService {
     return age >= 0 && age + CHECK_EVERY_MS <= GITHUB_EVERY_MS;
   }
 
-  /** Asks our host; true when GitHub need not be asked. */
-  private async nothingNewer(timed: boolean): Promise<boolean> {
-    const willDo = timed && this.hostWillDo();
-    const asked = this.d.newestVersion?.ask().catch(() => null);
-    const latest = willDo ? await asked : null;
-    return !!latest && compareVersions(latest, this.d.current) <= 0;
-  }
-
   private async run(gen: number, cached: boolean, timed: boolean): Promise<UpdateState> {
-    const nothingNewer = cached || this.nothingNewer(timed);
+    const hostWillDo = timed && this.hostWillDo();
+    this.joined = false;
+    const newest = cached ? null : this.d.newestVersion?.ask().catch(() => null);
     const offering = this.s.phase === "available" || this.s.phase === "downloading" || this.s.phase === "ready";
     if (!offering) this.set({ phase: "checking" });
     const { channel, current } = { channel: this.s.channel, current: this.d.current };
@@ -256,7 +255,12 @@ export class UpdateService {
     this.set({ server: active ? { ...active, fit: rangeFit(current, active.range) } : null });
     let found: Candidate | null;
     try {
-      const known = await nothingNewer;
+      let known = cached;
+      if (hostWillDo) {
+        const latest = await newest;
+        // Meanwhile somebody may have asked, or a node may wait for an update.
+        known = !!latest && compareVersions(latest, current) <= 0 && !this.joined && !this.s.nodeSkew;
+      }
       found = await this.d.feed.newest(channel, current, range, { cached: known });
       if (!known) this.githubAt = this.clock.now();
     } catch (e) {

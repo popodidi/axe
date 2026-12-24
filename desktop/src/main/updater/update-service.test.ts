@@ -171,6 +171,23 @@ describe("our host, asked before GitHub", () => {
   });
 
   it.each([
+    ["Check for Updates", (svc: UpdateService) => void svc.check()],
+    ["a node that starts to wait", (svc: UpdateService) => svc.setNodeSkew({ host: "a", need: 5, have: 4, version: "0.18.0" })],
+  ])("does not settle a 6-hour check alone after %s", async (_, meanwhile) => {
+    let answer!: (v: string) => void;
+    let slow = false;
+    const { gh, svc, sixHours } = timed(() => (slow ? new Promise((r) => (answer = r)) : Promise.resolve("0.18.0")));
+    await svc.check();
+    gh.publish({ version: "0.18.1", channel: "beta", schema: 60 });
+    slow = true;
+    const done = sixHours();
+    expect(svc.state.phase).toBe("checking");
+    meanwhile(svc);
+    answer("0.18.0");
+    expect(await done).toMatchObject({ phase: "available", release: { version: "0.18.1" } });
+  });
+
+  it.each([
     ["no answer", async () => null],
     ["a failure", () => Promise.reject(new Error("down"))],
   ])("%s: every check asks GitHub, as without a host", async (_, say) => {
