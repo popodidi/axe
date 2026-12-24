@@ -445,9 +445,11 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       draining or offline, its version, CPU, memory and disk now as quiet
       bars (amber past 85%) and the task runs, bot runs and services on it,
       from its latest sample (`GET /api/node/metrics?node=`); then the
-      runtimes (`GET /api/runtimes`) with their login and health (ready,
-      rate limited, needs login, failing) and the last failure. Counts of
-      nodes online, runs, ready runtimes and those needing a look sit on top.
+      runtimes of every node (`GET /api/runtimes?node=`), grouped by node when
+      there are several, with their login and health (ready, rate limited,
+      needs login, failing) and the last failure. A node that is offline or
+      does not answer says so in its own group. Counts of nodes online, runs,
+      ready runtimes and those needing a look sit on top.
     - `axe.goals` has two tabs. **Goals** (`GET /api/goals`): open goals
       (or **All**), active ones first, with their state, intent, bots and
       this week's spend against the budget; an active goal with no next
@@ -466,9 +468,11 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       the last three hours beside its node. Hover a dot for its name and what
       it waits on; click it, or a row in the task list, to open the task
       beside the view (reusing that pane; **⌘-click** opens a new canvas
-      tab). Below are the nodes and runtimes with their load and quota, 14
-      days of spend, completed tasks and your attention (or runs started) by
-      hour, then tasks, services and routines. The bot menu narrows the page
+      tab). Below are the nodes with their load, every node's runtimes with
+      their quota (a column per node when there are several; the ready and
+      running counts cover the nodes that are online and answered), 14 days
+      of spend, completed tasks and your attention (or runs started) by hour,
+      then tasks, services and routines. The bot menu narrows the page
       to one bot. The dots hold still under reduced motion.
     - Filters, range and breakdown are pane config, so they persist with the
       workspace and an RC `workspace.pane.open` can set them
@@ -1124,7 +1128,9 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     `node.metrics`, `goals.list` and `routines.list` (a summary without the
     task spec or pre-check). Chats, forms, speech-to-text, service log tails
     (`service.logs`) and every write stay out of reach.
-  - **Runtime and attention data:** `runtimes.list` gives each runtime
+  - **Runtime and attention data:** `runtimes.list` takes an optional
+    `node` (a node id from `nodes.list`; without it, the server's default
+    node) and gives each runtime
     its `quota` (`window` such as `five_hour` or `seven_day`,
     `utilization` 0-1, `resets_at`, `status`, `group`; `null` when its
     harness reported none), `in_use` (live runs) and `until` (when an

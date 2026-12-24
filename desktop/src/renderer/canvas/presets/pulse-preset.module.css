@@ -659,6 +659,43 @@ span.heldDot {
   flex-direction: column;
 }
 
+/* Several nodes: the card has a row of its own (a second `.ops`) with a column
+   per node, so a long list never stretches the node cards. The columns fit
+   inside its padding wherever the node cards fit above. */
+.opsRows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.runtimeGroups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(calc(var(--pulse-ops-width) - 2 * var(--space-3)), 100%), 1fr));
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.runtimeGroup {
+  min-width: 0;
+}
+
+.card .runtimeNode {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
+  line-height: var(--lh-caption);
+  color: var(--text-tertiary);
+}
+
+.runtimeNode > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .runtime {
   display: flex;
   flex: 1 0 auto;

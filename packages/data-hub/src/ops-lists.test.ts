@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Goal, NodeSeries, Service } from "@axe-os/api-types";
+import type { Goal, NodeSeries, RuntimesView, Service } from "@axe-os/api-types";
 import { viewKey } from "./diff";
 import { AxeDataHub } from "./hub";
 import { routineSummaries, serviceFailing, serviceLogFrom, serviceState, serviceSummaries, serviceSummary, sortGoals } from "./ops-lists";
@@ -9,6 +9,7 @@ import type {
   HubClock,
   NodeMetricsSnapshot,
   RoutinesListSnapshot,
+  RuntimesListSnapshot,
   ServiceLogsSnapshot,
   ServicesListSnapshot,
 } from "./types";
@@ -229,6 +230,40 @@ describe("AxeDataHub operations views", () => {
     hub.applyEvent({ type: "topics_changed", seq: 2, topics: ["node"] });
     await flush();
     expect(getNodeMetrics).toHaveBeenCalledTimes(4);
+  });
+
+  it("reads each node's runtimes on its own, and all of them again on the runtimes topic", async () => {
+    const down = new Set<string>();
+    const getRuntimes = vi.fn(async (q?: { node?: string }) =>
+      down.has(q?.node ?? "") ? { ok: false as const, status: 503, error: "no answer" } : { ok: true as const, value: { runtimes: [{ name: q?.node ?? "default" }], harnesses: [], not_installed: [], clis: {} } as unknown as RuntimesView },
+    );
+    const clock = fakeClock();
+    const hub = new AxeDataHub({ transport: makeTransport({ getRuntimes }), clock, coalesceMs: 0 });
+    const last: Record<string, RuntimesListSnapshot> = {};
+    const a = hub.subscribe({ kind: "runtimes.list", node: "a" }, (s) => (last.a = s));
+    hub.subscribe({ kind: "runtimes.list", node: "b" }, (s) => (last.b = s));
+    hub.subscribe({ kind: "runtimes.list" }, (s) => (last.plain = s));
+    await flush();
+    expect(getRuntimes.mock.calls.map(([q]) => q)).toEqual([{ node: "a" }, { node: "b" }, {}]);
+    expect(Object.values(last).map((s) => s.view?.runtimes[0]?.name)).toEqual(["a", "b", "default"]);
+    expect(last.a).toMatchObject({ kind: "runtimes.list", node: "a", status: "ready" });
+    expect(last.plain).toEqual({ kind: "runtimes.list", status: "ready", view: expect.anything(), error: null });
+
+    // A change reads every node again; one that fails leaves the others.
+    down.add("b");
+    clock.advance(2000);
+    hub.applyEvent({ type: "topics_changed", seq: 1, topics: ["runtimes"] });
+    await flush();
+    expect(getRuntimes).toHaveBeenCalledTimes(6);
+    expect([last.a!.status, last.b!.status, last.plain!.status]).toEqual(["ready", "error", "ready"]);
+
+    // A retry asks for every node still watched.
+    down.clear();
+    a.unsubscribe();
+    hub.touch("runtimes", { force: true });
+    await flush();
+    expect(getRuntimes.mock.calls.slice(6).map(([q]) => q)).toEqual([{}, { node: "b" }]);
+    expect(last.b!.status).toBe("ready");
   });
 
   it("lists goals in state order and refetches on the goals topic", async () => {

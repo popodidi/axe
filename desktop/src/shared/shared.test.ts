@@ -329,6 +329,9 @@ describe("validate the services, node metrics, goals and routines views", () => 
     expect(validate.hubSubscribe({ kind: "node.metrics", node: "n1", range: "6h" })).toEqual([{ kind: "node.metrics", node: "n1", range: "6h" }]);
     expect(validate.hubSubscribe({ kind: "node.metrics" })).toEqual([{ kind: "node.metrics" }]);
     expect(() => validate.hubSubscribe({ kind: "node.metrics", range: "1y" })).toThrow(/range/);
+    expect(validate.hubSubscribe({ kind: "runtimes.list", node: "n1", extra: 1 })).toEqual([{ kind: "runtimes.list", node: "n1" }]);
+    expect(validate.hubSubscribe({ kind: "runtimes.list" })).toEqual([{ kind: "runtimes.list" }]);
+    expect(() => validate.hubSubscribe({ kind: "runtimes.list", node: 7 })).toThrow(/node/);
     expect(validate.hubSubscribe({ kind: "goals.list", state: "active", bot: "cos" })).toEqual([{ kind: "goals.list", state: "active", bot: "cos" }]);
     expect(validate.hubSubscribe({ kind: "routines.list", label: "ops" })).toEqual([{ kind: "routines.list", label: "ops" }]);
     for (const scope of ["services", "goals", "routines"] as const) {
@@ -361,6 +364,10 @@ describe("Tier-2 operations views", () => {
     expect(validateTier2ViewSpec({ kind: "services.list", owner: "bot:cos", env: true }, allowed)).toEqual({ ok: true, spec: { kind: "services.list", owner: "bot:cos" } });
     expect(validateTier2ViewSpec({ kind: "node.metrics", node: "n1", range: "24h" }, allowed)).toEqual({ ok: true, spec: { kind: "node.metrics", node: "n1", range: "24h" } });
     expect(validateTier2ViewSpec({ kind: "node.metrics", range: "1y" }, allowed).ok).toBe(false);
+    // A node's runtimes need the same grant as the default node's.
+    expect(validateTier2ViewSpec({ kind: "runtimes.list", node: "n1" }, allowed).ok).toBe(false);
+    expect(validateTier2ViewSpec({ kind: "runtimes.list", node: "n1" }, new Set(["runtimes.list"]))).toEqual({ ok: true, spec: { kind: "runtimes.list", node: "n1" } });
+    expect(validateTier2ViewSpec({ kind: "runtimes.list" }, new Set(["runtimes.list"]))).toEqual({ ok: true, spec: { kind: "runtimes.list" } });
     expect(validateTier2ViewSpec({ kind: "goals.list", state: "active" }, allowed)).toEqual({ ok: true, spec: { kind: "goals.list", state: "active" } });
     expect(validateTier2ViewSpec({ kind: "routines.list" }, allowed)).toEqual({ ok: true, spec: { kind: "routines.list" } });
     expect(validateTier2ViewSpec({ kind: "service.logs", name: "web" }, new Set(["service.logs"])).ok).toBe(false);

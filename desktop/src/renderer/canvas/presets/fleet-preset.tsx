@@ -5,14 +5,15 @@
  * dot and text tone, CPU, memory and disk now as quiet bars, and the runs on
  * it (task runs, bot runs, services) from its latest sample
  * (`node.metrics`, `GET /api/node/metrics?node=`); then the runtimes
- * (`runtimes.list`) with their login and health. No actions and no CLI
+ * of every node (`runtimes.list` per node) with their login and health. No actions and no CLI
  * hints: chat stays the mutation surface.
  */
 import { useEffect, useMemo, useState } from "react";
 import type { NodeSample, NodeSummary, RuntimeReport } from "@axe-os/api-types";
 import { Alert, Button, Skeleton } from "@axe-os/ui";
-import type { NodeMetricsSnapshot, NodesListSnapshot, RuntimesListSnapshot } from "@axe-os/data-hub";
+import type { NodeMetricsSnapshot, NodesListSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
+import { GROUP_NOTE, useNodeRuntimes, type NodeRuntimes } from "./node-runtimes";
 import { Stat, type Tone } from "./overview-parts";
 import styles from "./overview-preset.module.css";
 
@@ -88,9 +89,7 @@ export const pctText = (n: number | null) => (n === null ? "–" : `${n.toFixed(
 
 export function FleetPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const [nodes, setNodes] = useState<NodesListSnapshot | null>(null);
-  const [runtimes, setRuntimes] = useState<RuntimesListSnapshot | null>(null);
   useEffect(() => host.hub.subscribe({ kind: "nodes.list" }, (s) => setNodes(s)), [host]);
-  useEffect(() => host.hub.subscribe({ kind: "runtimes.list" }, (s) => setRuntimes(s)), [host]);
   // Each card reports its node's runs; the strip sums them.
   const [runsByNode, setRunsByNode] = useState<Record<string, number>>({});
 
@@ -98,7 +97,10 @@ export function FleetPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
     () => [...(nodes?.nodes ?? [])].sort((a, b) => Number(b.connected) - Number(a.connected) || nodeTitle(a).localeCompare(nodeTitle(b))),
     [nodes],
   );
-  const rts = useMemo(() => runtimes?.view?.runtimes ?? [], [runtimes]);
+  const groups = useNodeRuntimes(host, nodes, list);
+  const rts = groups.flatMap((g) => g.runtimes);
+  const known = groups.some((g) => g.state === "ready");
+  const grouped = groups.length > 1;
   const online = list.filter((n) => n.connected).length;
   const ready = rts.filter((r) => runtimeStatus(r).tone === "ok").length;
   const trouble = rts.filter((r) => runtimeStatus(r).tone === "failed" || runtimeStatus(r).tone === "warn").length;
@@ -121,15 +123,14 @@ export function FleetPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
   }, [host, nodes, list.length, online]);
 
   const loading = !nodes || nodes.status === "idle" || (nodes.status === "loading" && nodes.nodes.length === 0);
-  const rtLoading = !runtimes || runtimes.status === "idle" || (runtimes.status === "loading" && !runtimes.view);
 
   return (
     <div className={styles.root} data-testid={`fleet-preset-${pane.paneId}`}>
       <dl className={styles.strip} aria-label="Fleet" data-testid={`fleet-strip-${pane.paneId}`}>
         <Stat label="Nodes online" value={nodesReady ? `${online}/${list.length}` : undefined} tone="ok" />
         <Stat label="Running" value={running} tone="ok" />
-        <Stat label="Runtimes" value={runtimes?.view ? `${ready}/${rts.length}` : undefined} tone="ok" />
-        <Stat label="Need a look" value={runtimes?.view ? trouble : undefined} tone="failed" />
+        <Stat label="Runtimes" value={known ? `${ready}/${rts.length}` : undefined} tone="ok" />
+        <Stat label="Need a look" value={known ? trouble : undefined} tone="failed" />
       </dl>
 
       <section className={styles.section} aria-label="Nodes">
@@ -169,52 +170,72 @@ export function FleetPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
       <section className={styles.section} aria-label="Runtimes">
         <h3 className={styles.sectionHead}>
           <span>Runtimes</span>
-          {runtimes?.view && <span className={styles.sectionCount}>{rts.length}</span>}
+          {known && <span className={styles.sectionCount}>{rts.length}</span>}
         </h3>
-        {rtLoading ? (
+        {groups.every((g) => g.state === "loading") ? (
           <div className={styles.stateBox}>
             <Skeleton label="Loading runtimes…" lines={2} />
           </div>
-        ) : runtimes.status === "error" && !runtimes.view ? (
+        ) : groups.every((g) => g.state === "failed") ? (
           <div className={styles.stateBox}>
-            <Alert>Unable to load runtimes: {runtimes.error ?? "unknown error"}</Alert>
+            <Alert>Unable to load runtimes: {groups[0]?.error ?? "unknown error"}</Alert>
             <Button size="sm" onClick={() => host.hub.touch("runtimes", { force: true })}>
               Retry
             </Button>
           </div>
-        ) : rts.length === 0 ? (
+        ) : rts.length === 0 && groups.every((g) => g.state === "ready") ? (
           <div className={styles.empty} role="status">
             No runtimes yet.
           </div>
         ) : (
-          <ul className={styles.list} aria-label="Runtimes" data-testid={`fleet-runtimes-${pane.paneId}`}>
-            {rts.map((r) => {
-              const st = runtimeStatus(r);
-              const failure = r.state !== "ok" && r.last_failure?.message ? r.last_failure.message : "";
-              return (
-                <li key={r.name} className={styles.staticRow} data-testid={`fleet-runtime-${r.name}`}>
-                  <span className={styles.lead} aria-hidden="true">
-                    <span className={styles.dot} data-tone={st.tone} />
-                  </span>
-                  <span className={styles.main}>
-                    <span className={styles.line}>
-                      <span className={styles.rowTitle}>{r.name}</span>
-                      {r.harness && <span className={styles.who}>{r.harness}</span>}
-                    </span>
-                    {failure && <span className={styles.detail}>{failure}</span>}
-                  </span>
-                  <span className={styles.rowMeta}>
-                    <span className={styles.status} data-tone={st.tone}>
-                      {st.word}
-                    </span>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+          groups.map((g) => {
+            const title = g.node ? nodeTitle(g.node) : g.key;
+            return (
+              <div key={g.key} className={styles.group} data-testid={grouped ? `fleet-runtimes-on-${g.key}` : undefined}>
+                {grouped && (
+                  <h4 className={styles.groupHead}>
+                    <span>{title}</span>
+                    {g.runtimes.length === 0 && <span>{GROUP_NOTE[g.state]}</span>}
+                  </h4>
+                )}
+                {g.runtimes.length > 0 && <RuntimeList group={g} label={grouped ? `Runtimes on ${title}` : "Runtimes"} idPrefix={grouped ? `${g.key}-` : ""} />}
+              </div>
+            );
+          })
         )}
       </section>
     </div>
+  );
+}
+
+/** One node's runtimes with their login, health and last failure. */
+function RuntimeList({ group, label, idPrefix }: { group: NodeRuntimes; label: string; idPrefix: string }) {
+  return (
+    <ul className={styles.list} aria-label={label}>
+      {group.runtimes.map((r) => {
+        const st = runtimeStatus(r);
+        const failure = r.state !== "ok" && r.last_failure?.message ? r.last_failure.message : "";
+        return (
+          <li key={r.name} className={styles.staticRow} data-testid={`fleet-runtime-${idPrefix}${r.name}`}>
+            <span className={styles.lead} aria-hidden="true">
+              <span className={styles.dot} data-tone={st.tone} />
+            </span>
+            <span className={styles.main}>
+              <span className={styles.line}>
+                <span className={styles.rowTitle}>{r.name}</span>
+                {r.harness && <span className={styles.who}>{r.harness}</span>}
+              </span>
+              {failure && <span className={styles.detail}>{failure}</span>}
+            </span>
+            <span className={styles.rowMeta}>
+              <span className={styles.status} data-tone={st.tone}>
+                {st.word}
+              </span>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

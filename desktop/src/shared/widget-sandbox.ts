@@ -313,8 +313,9 @@ export function validateTier2ViewSpec(
       return { ok: true, spec: { kind, tunnelId: r.tunnelId } };
     case "bots.list":
     case "nodes.list":
-    case "runtimes.list":
       return { ok: true, spec: { kind } };
+    case "runtimes.list":
+      return { ok: true, spec: { kind, ...(typeof r.node === "string" && r.node ? { node: r.node.slice(0, 128) } : {}) } };
     case "services.list":
     case "routines.list":
       return {

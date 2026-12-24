@@ -1,9 +1,10 @@
 /** The `axe.pulse` overview's sections under the live graph: nodes and runtimes, stats, tasks, services and routines. */
 import { memo, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import type { NodeSeries, NodeSummary, RoutineSummary, RuntimeReport, ServiceSummary, TaskSummary } from "@axe-os/api-types";
-import { serviceFailing, serviceState, type NodeMetricsSnapshot, type RoutinesListSnapshot, type RuntimesListSnapshot, type ServicesListSnapshot } from "@axe-os/data-hub";
+import { serviceFailing, serviceState, type NodeMetricsSnapshot, type RoutinesListSnapshot, type ServicesListSnapshot } from "@axe-os/data-hub";
 import { TaskDot } from "@axe-os/ui";
 import { nodeLoad, nodeTitle, runtimeStatus } from "./fleet-preset";
+import { GROUP_NOTE, type NodeRuntimes } from "./node-runtimes";
 import { loadOf, type PulseData } from "./pulse-data";
 import { age, cronWords, nodeName, openDeps, ownerKey, plural, serviceNode, serviceOwner, since, type Finished } from "./pulse-model";
 import { count, Empty, Heatmap, hourLabel, hourTotals, Meter, MoreList, shortDay, StackedDays, usd } from "./pulse-parts";
@@ -42,8 +43,8 @@ export function ServerLine({ data }: { data: PulseData }) {
   const b = build(server);
   const same = series.filter((s) => s.current?.node_version === server).length;
   const oldest = Math.max(0, ...series.flatMap((s) => (s.current ? [s.now - s.current.at] : [])));
-  const views = [data.active, data.costSnap, data.nodes, data.bots, data.runtimes, data.services, data.routines, ...Object.values(data.metrics)];
-  const failing = views.filter((s) => s?.status === "error").length + [data.history, data.attention].filter((r) => r.failed).length;
+  const views = [data.active, data.costSnap, data.nodes, data.bots, data.services, data.routines, ...Object.values(data.metrics)];
+  const failing = views.filter((s) => s?.status === "error").length + [data.history, data.attention].filter((r) => r.failed).length + data.runtimes.filter((g) => g.state === "failed").length;
   return (
     <span className={styles.server}>
       <span>
@@ -151,54 +152,80 @@ function LastHour({ points }: { points: readonly NodePoint[] }) {
 const windowName = (w: string | null) => (w === "seven_day" ? "Weekly" : w === "five_hour" ? "5-hour" : w ? w.replace(/_/g, " ") : "Quota");
 const RT_RANK = { failed: 0, warn: 1, ok: 2, idle: 3 };
 
-export function RuntimesCard({ snap, now }: { snap: RuntimesListSnapshot | null; now: number }) {
-  const load = loadOf(snap, !!snap?.view);
-  const names = Object.fromEntries((snap?.view?.harnesses ?? []).map((h) => [h.harness, h.display]));
-  const list = (snap?.view?.runtimes ?? [])
-    .map((r) => ({ r, status: runtimeStatus(r) }))
-    .sort((a, b) => RT_RANK[a.status.tone] - RT_RANK[b.status.tone] || a.r.name.localeCompare(b.r.name));
+export function RuntimesCard({ groups, now }: { groups: readonly NodeRuntimes[]; now: number }) {
+  const rows = groups.map((g) => ({
+    ...g,
+    list: g.runtimes.map((r) => ({ r, status: runtimeStatus(r) })).sort((a, b) => RT_RANK[a.status.tone] - RT_RANK[b.status.tone] || a.r.name.localeCompare(b.r.name)),
+  }));
+  const all = rows.flatMap((g) => g.list);
+  const grouped = groups.length > 1;
+  const running = grouped ? sum(all.map((x) => x.r.in_use)) : 0;
+  // One line for the card while no node has anything to tell apart.
+  const every = (state: NodeRuntimes["state"]) => groups.every((g) => g.state === state);
+  const note = every("loading") ? "Loading…" : every("failed") ? "Runtimes unavailable" : every("ready") && all.length === 0 ? "No runtimes yet" : "";
   return (
     <section className={styles.card} aria-label="Runtimes" data-testid="pulse-runtimes">
       <h3 className={styles.cardHead}>
         Runtimes
-        {list.length > 0 && <span>{`${list.filter((x) => x.status.tone === "ok").length} of ${list.length} ready`}</span>}
+        {all.length > 0 && <span>{joined([`${all.filter((x) => x.status.tone === "ok").length} of ${all.length} ready`, running > 0 && `${running} running`])}</span>}
       </h3>
-      <div className={styles.runtimes}>
-        {load === "loading" ? (
-          <Empty>Loading…</Empty>
-        ) : load === "failed" ? (
-          <Empty>Runtimes unavailable</Empty>
-        ) : list.length === 0 ? (
-          <Empty>No runtimes yet</Empty>
-        ) : (
-          list.map(({ r, status }) => (
-            <div key={r.name} className={styles.runtime} title={r.last_failure?.message || undefined}>
-              <div className={styles.runtimeHead}>
-                <span className={styles.dot} data-tone={status.tone} aria-hidden="true" />
-                <span className={styles.runtimeName}>{r.name}</span>
-                <span className={styles.runtimeHarness}>{names[r.harness] || r.harness}</span>
-                <span className={styles.runtimeState} data-tone={status.tone}>
-                  {status.word}
-                </span>
-              </div>
-              <RuntimeUse r={r} now={now / 1000} />
-            </div>
-          ))
-        )}
-      </div>
+      {note ? (
+        <Empty>{note}</Empty>
+      ) : grouped ? (
+        <div className={styles.runtimeGroups}>
+          {rows.map((g) => {
+            const title = g.node ? nodeTitle(g.node) : g.key;
+            return (
+              <section key={g.key} className={styles.runtimeGroup} aria-label={`Runtimes on ${title}`} data-testid={`pulse-runtimes-${g.key}`}>
+                <h4 className={styles.runtimeNode}>
+                  <span>{title}</span>
+                  {g.list.length === 0 && <span>{GROUP_NOTE[g.state]}</span>}
+                </h4>
+                {g.list.length > 0 && <RuntimeRows group={g} list={g.list} on={title} now={now} />}
+              </section>
+            );
+          })}
+        </div>
+      ) : (
+        <RuntimeRows group={rows[0]!} list={rows[0]!.list} on="" now={now} />
+      )}
     </section>
   );
 }
 
+/** One node's runtimes; `on` names the node where several are shown. */
+function RuntimeRows({ group, list, on, now }: { group: NodeRuntimes; list: readonly { r: RuntimeReport; status: ReturnType<typeof runtimeStatus> }[]; on: string; now: number }) {
+  return (
+    <div className={styles.runtimes}>
+      {list.map(({ r, status }) => {
+        const failure = r.last_failure?.message;
+        return (
+          <div key={r.name} className={styles.runtime} title={failure ? (on ? `${r.name} on ${on}: ${failure}` : failure) : undefined}>
+            <div className={styles.runtimeHead}>
+              <span className={styles.dot} data-tone={status.tone} aria-hidden="true" />
+              <span className={styles.runtimeName}>{r.name}</span>
+              <span className={styles.runtimeHarness}>{group.harnesses[r.harness] || r.harness}</span>
+              <span className={styles.runtimeState} data-tone={status.tone}>
+                {status.word}
+              </span>
+            </div>
+            <RuntimeUse r={r} name={on ? `${r.name} on ${on}` : r.name} now={now / 1000} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** A runtime's quota window, else its last failure or live runs. */
-function RuntimeUse({ r, now }: { r: RuntimeReport; now: number }) {
+function RuntimeUse({ r, name, now }: { r: RuntimeReport; name: string; now: number }) {
   const q = r.quota?.utilization != null ? r.quota : null;
   const reset = q?.resets_at ?? r.until;
   const resets = reset ? `resets in ${span(reset - now)}` : "";
   const running = r.in_use > 0 && `${r.in_use} running`;
   if (q) {
     const used = q.status === "rejected" ? 100 : Math.min(100, q.utilization! * 100);
-    return <Meter name={`${r.name} quota used`} pct={used} detail={joined([windowName(q.window), q.group, resets, running])} />;
+    return <Meter name={`${name} quota used`} pct={used} detail={joined([windowName(q.window), q.group, resets, running])} />;
   }
   const failure = r.state !== "ok" && r.last_failure ? `${r.last_failure.message || r.last_failure.class} · ${age(now - r.last_failure.at)} ago` : "";
   const text = failure || joined([resets, running]);
