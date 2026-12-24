@@ -1877,7 +1877,7 @@ impl Dispatcher {
             if task.state != "in_progress" || task.claimed_by.as_deref() != Some(&d.claim) {
                 continue;
             }
-            if let Err(e) = self.spawn(&task, &d.pick, &d.claim, None, false) {
+            if let Err(e) = self.spawn(&task, &d.pick, &d.claim, None, false, None) {
                 self.block_claimed(task.id, &d.claim, format!("{e:#}"))?;
             }
         }
@@ -1916,6 +1916,7 @@ impl Dispatcher {
             .rev()
             .find(|e| matches!(e.kind.as_str(), "run_start" | "run_interrupted"))
             .is_some_and(|e| e.kind == "run_interrupted");
+        let last_event = events.last().map(|e| e.id);
         let first_run = !events.iter().any(|e| e.kind == "run_start");
         let profile = self.profile(task.id);
         let now = now_unix();
@@ -1985,7 +1986,8 @@ impl Dispatcher {
                 return Ok(());
             }
         }
-        if let Err(e) = self.spawn(&task, &pick, &claim_id, resume.as_ref(), interrupted) {
+        let resume = resume.as_ref();
+        if let Err(e) = self.spawn(&task, &pick, &claim_id, resume, interrupted, last_event) {
             self.block_claimed(task.id, &claim_id, format!("{e:#}"))?;
         }
         Ok(())
@@ -2035,6 +2037,8 @@ impl Dispatcher {
         Ok(())
     }
 
+    /// Starts a run of claimed `task`. `last_event` is an event id from before
+    /// it, where its task news begins; none keeps the run folder's cursor.
     fn spawn(
         &mut self,
         task: &Task,
@@ -2042,6 +2046,7 @@ impl Dispatcher {
         claim: &str,
         resume: Option<&db::Session>,
         interrupted: bool,
+        last_event: Option<i64>,
     ) -> Result<()> {
         let agent_name = pick.agent.as_str();
         let rt = self
@@ -2069,6 +2074,9 @@ impl Dispatcher {
             let settings = cwd.join(".claude/settings.json");
             std::fs::write(&settings, crate::task_inbox::settings_json(exe))
                 .with_context(|| format!("write {}", settings.display()))?;
+            if let Some(last) = last_event {
+                crate::task_inbox::write_cursor(&cwd, last).context("write the news cursor")?;
+            }
         }
         let log_dir = self.cfg.log_dir();
         std::fs::create_dir_all(&log_dir)
@@ -2478,7 +2486,7 @@ impl Dispatcher {
             let task = self
                 .store
                 .request::<Task>("task", json!({"task":run.task_id}))?;
-            if let Err(e) = self.spawn(&task, &pick, &run.claim, None, false) {
+            if let Err(e) = self.spawn(&task, &pick, &run.claim, None, false, None) {
                 self.block_claimed(task.id, &run.claim, format!("{e:#}"))?;
             }
         }

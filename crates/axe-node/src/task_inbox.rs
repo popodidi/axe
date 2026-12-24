@@ -13,13 +13,17 @@ use crate::db::Event;
 /// Event kinds a running session is told about.
 pub const KINDS: [&str; 6] = ["note", "edit", "form", "state", "approval", "repos"];
 
-/// Where the hook keeps the last event id it has seen, in the run folder.
+/// Where the hook keeps the last event id it has seen, in the run folder. The
+/// node writes the first one before the run starts, so that the hook never
+/// downloads the history.
 pub const CURSOR_FILE: &str = ".claude/axe-task-inbox";
 
 /// Events the session `session` has not heard about: after `cursor` and after
 /// this run's start (the last `run_start`; the session reads the log when it
 /// starts), not its own, not the dispatcher's, of a kind in [`KINDS`].
-/// Returns them with the new cursor (the last event id).
+/// Returns them with the new cursor (the last event id). `events` may be the
+/// whole log or only its part after `cursor`: a run that started later has its
+/// `run_start` in that part, and for an earlier one the cursor decides.
 pub fn news<'a>(
     events: &'a [Event],
     session: Option<&str>,
@@ -136,6 +140,32 @@ mod tests {
         let (again, cursor) = super::news(&events, Some("me"), cursor);
         assert!(again.is_empty());
         assert_eq!(cursor, Some(9));
+    }
+
+    #[test]
+    fn the_part_after_the_cursor_gives_the_same_news_as_the_whole_log() {
+        let log = vec![
+            ev(1, "bot:os", None, "note", "before the first run"),
+            ev(2, "dispatcher", None, "run_start", "{}"),
+            ev(3, "bot:os", None, "note", "first run"),
+            ev(4, "bot:os", None, "edit", "between runs"),
+            ev(5, "dispatcher", None, "run_start", "{}"),
+            ev(6, "agent", Some("me"), "note", "mine"),
+            ev(7, "bot:os", None, "approval", "ship it"),
+        ];
+        for cursor in 0..=7 {
+            let tail: Vec<Event> = log.iter().filter(|e| e.id > cursor).cloned().collect();
+            let ids = |(news, next): (Vec<&Event>, Option<i64>)| {
+                (news.iter().map(|e| e.id).collect::<Vec<_>>(), next)
+            };
+            let whole = ids(news(&log, Some("me"), Some(cursor)));
+            assert_eq!(ids(news(&tail, Some("me"), Some(cursor))), whole);
+            let want: &[i64] = if cursor < 7 { &[7] } else { &[] };
+            assert_eq!((whole.0.as_slice(), whole.1), (want, Some(7)), "{cursor}");
+        }
+        // Nothing new: the cursor stays.
+        let (none, next) = news(&[], Some("me"), Some(9));
+        assert_eq!((none.len(), next), (0, Some(9)));
     }
 
     #[test]
