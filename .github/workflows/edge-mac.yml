@@ -19,7 +19,8 @@ name: edge-mac
 # `failure` (build or test) or `cancelled` (by hand, or a job timeout) is
 # never retried. An abandoned attempt still marks the whole run as failed
 # or cancelled, even when a retry built and edge published: image.yml's edge
-# job says whether it did.
+# job says whether it did. Once a newer commit has replaced this one,
+# edge-missed-runner.yml clears such a run.
 on:
   workflow_call:
     inputs:
