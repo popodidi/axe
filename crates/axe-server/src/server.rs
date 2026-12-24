@@ -4452,24 +4452,6 @@ fn doc_url(st: &State, mut v: serde_json::Value, path: &str) -> serde_json::Valu
     v
 }
 
-/// Actor fields every write carries.
-#[derive(Deserialize)]
-struct Who {
-    actor: Option<String>,
-    session: Option<String>,
-}
-
-impl Who {
-    /// The writer: the body's actor under the request's credential
-    /// (`access::actor_name`: a `tokens` credential's principal).
-    fn actor(self) -> Actor {
-        Actor {
-            name: access::actor_name(self.actor),
-            session: self.session.filter(|s| !s.is_empty()),
-        }
-    }
-}
-
 /// A stretch of time task admission has been paused or held, as the server
 /// sees the node's reports.
 struct PauseEpisode {

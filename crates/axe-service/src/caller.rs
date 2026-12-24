@@ -11,8 +11,7 @@ pub enum Class {
     Security,
 }
 
-/// The owned item a [`Class::Work`] operation changes. Only the nouns the
-/// service layer serves; the server's `access::Work` holds the rest.
+/// The owned item a [`Class::Work`] operation changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Work {
     /// A selection rule by id (`rules.owner`: a bot's, or the human's); an

@@ -164,9 +164,9 @@ still change its own backup and `bot=<self>` rules (alone or with `channel`) wit
 
 ### Owned work
 
-Every write route has a class (`route_class` in
-`crates/axe-server/src/server/access.rs`, or its operation's `class` for a
-[service operation](#service-operations); a test fails for a route without
+Every write route has a class (its operation's `class` for a
+[service operation](#service-operations), else `route_class` in the tests of
+`crates/axe-server/src/server/access.rs`; a test fails for a route without
 one): collaboration (docs, store, blobs, chats, asks, waking a
 bot), work, or security (credentials, nodes, routing, a bot's channels,
 bot creation). A bot or task run credential changes only its own work

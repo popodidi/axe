@@ -692,56 +692,6 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
     Some((perm, resource))
 }
 
-/// What a write changes (store doc
-/// harvis/docs/decisions/axe-principal-isolation.md §2): shared content any
-/// bot may write, owned work that only its owner (or the human) changes,
-/// or security config. Every non-GET route has one ([`route_class`], or its
-/// operation's in the service layer; the route coverage tests), so no new
-/// route skips the owner check.
-pub use axe_service::Class;
-
-/// The owned item an explicit transport write changes ([`work_of`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Work {
-    /// Explicit binary Telegram upload (`POST /api/bots/{name}/tg/send-file`):
-    /// `route_perm`'s `bot:<name>` resource is its owner check.
-    BotUpload,
-}
-
-/// The owned item an explicit transport write changes; `None` for reads and
-/// for routes that change no owned work.
-pub fn work_of(method: &str, path: &[&str]) -> Option<Work> {
-    if method == "GET" {
-        return None;
-    }
-    Some(match *path {
-        ["api", "bots", _, "tg", "send-file"] => Work::BotUpload,
-        _ => return None,
-    })
-}
-
-/// The class of an explicit transport write ([`Class`]); `None` for a read
-/// or a route this table does not know (migrated JSON operations declare
-/// their class in `axe_service::OPS`).
-pub fn route_class(method: &str, path: &[&str]) -> Option<Class> {
-    if method == "GET" {
-        return None;
-    }
-    if work_of(method, path).is_some() {
-        return Some(Class::Work);
-    }
-    Some(match path {
-        // Binary blob upload.
-        ["api", "blobs", ..] => Class::Collaboration,
-        // Unauthenticated pairing/join, internal dispatcher protocol, binary backup, session end.
-        ["api", "tokens", "pairing", "redeem"]
-        | ["api", "nodes", "join"]
-        | ["api", "dispatcher", ..]
-        | ["api", "backup" | "session-end"] => Class::Security,
-        _ => return None,
-    })
-}
-
 /// The dispatcher id a node route names: the WebSocket link's `id`, an
 /// operation's `dispatcher`, the other node routes' `id`. `None`: not a
 /// node route, or one that names no node.
@@ -994,6 +944,7 @@ pub(super) fn caller_of(st: &State, req: &Request) -> axe_service::Caller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axe_service::Class;
 
     /// This crate's sources, each up to its tests: a new file counts by
     /// itself.
@@ -1204,10 +1155,33 @@ mod tests {
         );
     }
 
+    /// The class of an explicit transport write: shared content any bot may
+    /// write, a bot's own work, or security config; `None` for a read or a
+    /// route this table does not know (a JSON operation declares its class in
+    /// `axe_service::OPS`).
+    fn route_class(method: &str, path: &[&str]) -> Option<Class> {
+        if method == "GET" {
+            return None;
+        }
+        Some(match path {
+            // Binary Telegram upload: `route_perm`'s `bot:<name>` resource is
+            // its owner check.
+            ["api", "bots", _, "tg", "send-file"] => Class::Work,
+            // Binary blob upload.
+            ["api", "blobs", ..] => Class::Collaboration,
+            // Unauthenticated pairing/join, internal dispatcher protocol, binary backup, session end.
+            ["api", "tokens", "pairing", "redeem"]
+            | ["api", "nodes", "join"]
+            | ["api", "dispatcher", ..]
+            | ["api", "backup" | "session-end"] => Class::Security,
+            _ => return None,
+        })
+    }
+
     /// Test 11 (store doc harvis/docs/decisions/axe-principal-isolation.md
     /// §5): every write route declares its class: collaboration, work or
-    /// security. A work route either names its owned item ([`work_of`]),
-    /// or is a bot's own, whose `bot:<name>` resource `route_perm` checks.
+    /// security. A work route is a bot's own, whose `bot:<name>` resource
+    /// `route_perm` checks.
     #[test]
     fn every_write_route_declares_its_class() {
         let mut writes: Vec<(String, Vec<String>)> = route_arms()
@@ -1228,7 +1202,7 @@ mod tests {
             let route = format!("{m} /{}", p.join("/"));
             match route_class(m, &p) {
                 None => missing.push(route),
-                Some(Class::Work) if work_of(m, &p) == Some(Work::BotUpload) => {
+                Some(Class::Work) => {
                     let (_, resource) = route_perm(m, &p).unwrap();
                     assert!(
                         resource.starts_with("bot:"),
@@ -1240,15 +1214,11 @@ mod tests {
         }
         assert!(
             missing.is_empty(),
-            "write routes with no class in access::route_class (add each):\n{}",
+            "write routes with no class in route_class (add each):\n{}",
             missing.join("\n")
         );
-        // Reads have none; the owned items resolve as the gate needs.
+        // Reads have none.
         assert_eq!(route_class("GET", &["api", "blobs", "x"]), None);
-        assert_eq!(
-            work_of("POST", &["api", "bots", "x", "tg", "send-file"]),
-            Some(Work::BotUpload)
-        );
         // Explicit binary bot adapters stay in route_perm with bot:<name>.
         assert_eq!(
             route_perm("GET", &["api", "bots", "cos", "tg", "file", "1"]),
