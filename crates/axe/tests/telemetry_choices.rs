@@ -536,7 +536,11 @@ fn an_agent_sends_no_text_and_nothing_the_user_did_not_allow() {
     srv.wait_stop();
     std::fs::write(&config, "[telemetry]\nsend = \"basic\"\n").unwrap();
     let srv = Server::start_with(work.path(), &config, Some(TOKEN), &[], &[]);
-    let less = [&agent[..2], &[("AXE_SERVER", &srv.url), ("AXE_TOKEN", TOKEN)]].concat();
+    let less = [
+        &agent[..2],
+        &[("AXE_SERVER", &srv.url), ("AXE_TOKEN", TOKEN)],
+    ]
+    .concat();
     assert!(m.fails(&hang, &less).contains("admin"));
 
     // A draft is the user's to send, in the app, which hides names first.

@@ -20,7 +20,7 @@ To see what one version can send, open this folder at that version's tag.
 |---|---|---|---|
 | **Off** | Nothing | | |
 | **Basic** | Which version runs on which system, crashes, and how the question about Usage was answered | On, once Axe has shown you a notice about it | Once a day; the first within two minutes of the notice. A crash goes with the next one, or after the next start |
-| **Usage** | Counts and timings of what Axe did: operations, requests, buttons, errors | Off. Only after you said yes | Once an hour |
+| **Usage** | Counts and timings of what Axe did: operations, requests, buttons, errors | Off. Only after you said yes, in Axe (macOS) or with `axe telemetry ask` | Once an hour |
 
 - Basic goes from each part of Axe (the app, the server, a node) straight to
   us. It has no id: two uploads cannot be told to come from the same place.
@@ -29,6 +29,9 @@ To see what one version can send, open this folder at that version's tag.
   and one for each run of Axe that changes every day.
 - Nothing from before the notice (Basic) or your yes (Usage) is ever sent, nor
   what happened while either was off.
+- Axe asks about Usage once, and once more after 7 days if you closed the
+  question. A yes and a no are both final until you change them. With nobody to
+  answer, Usage stays off.
 - Durations, sizes and shares are rounded to about 3%.
 
 ## Never collected
@@ -43,8 +46,10 @@ its list is sent as `other`. CI refuses a field for text.
 
 ## Problem reports
 
-You will be able to send us a report when something is wrong. No version can
-send one yet. What it can have, each part only if you leave it ticked:
+You can write us a report when something is wrong: **Report a problem** in Axe
+(macOS), or `axe report new`. No version has a place to send one to yet, so for
+now you can keep or copy it. What it can have, each part only if you leave it
+ticked:
 
 - what you wrote;
 - the version of Axe and the system;
@@ -55,17 +60,21 @@ send one yet. What it can have, each part only if you leave it ticked:
   first;
 - a screenshot. It is off until you tick it.
 
-An agent can prepare one, and you look at it and send it. If you allow it (off
-by default), an agent may also send one on its own. That one has a problem and
+An agent can prepare one (`axe report draft`), and you look at it and send it. If you allow it (off
+by default), an agent may also send one on its own (`axe report auto`), once a day for
+each problem and five a day in all. That one has a problem and
 an area from the lists in `report.json`, the version and the last hour. It has
 no text, no error messages and no screenshot: the format refuses them
 ([`src/report.rs`](src/report.rs)).
 
-Each report has a code such as `AX-7K2M` to quote when you ask for help.
+Each report has a code such as `AX-7K2M` to quote when you ask for help. Your
+machine keeps every report for 90 days: **Settings → Privacy**, or `axe report
+list`.
 
 ## Look at it
 
 ```sh
+axe telemetry status               # the switches, and when data was last sent
 axe telemetry inspect              # what Axe recorded on this machine
 axe telemetry inspect --outgoing   # the uploads that wait, as they will be sent
 ```
@@ -76,7 +85,14 @@ from this local log: see
 
 ## Turn it off
 
-Any one of these is enough, whatever else is set:
+In Axe (macOS): **Settings → Privacy**. On any machine:
+
+```sh
+axe telemetry set basic off     # nothing at all
+axe telemetry set usage off     # never Usage
+```
+
+Any one of these is enough too, whatever else is set:
 
 - `DO_NOT_TRACK=1` in the environment;
 - in `~/.config/axe/config.toml`, on each machine:
@@ -88,12 +104,15 @@ Any one of these is enough, whatever else is set:
 
 - `enabled = false` in the same place also stops the local log.
 
-Restart Axe after a change. Uploads that still wait are then deleted, not sent.
+Restart Axe after a change of the last three. Uploads that still wait are then deleted, not sent.
 
 **Update checks are separate.** Axe has to ask for the newest version to update
 itself, also when telemetry is off. We may count these requests: as totals for
 a day by version and system, with no id. Today the app asks GitHub, not us, so
 there is no such count.
+
+**On a shared server** its `send` is the most its users can allow: their apps
+and agents send no more than that, whatever they chose.
 
 ## When it cannot be sent
 

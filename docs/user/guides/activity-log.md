@@ -114,13 +114,25 @@ be written, entries are lost and nothing else changes.
 
 The [telemetry README](../../../telemetry/README.md) says what each level sends
 and how often, what is never collected and how long it is kept, and links the
-whole list. In short: **Basic** (the version, once a day, and crashes) goes only
+whole list. Axe (macOS) opens it from **Settings → Privacy → See what is
+sent**, and `axe telemetry status` prints its address: always the list of the
+version you run. In short: **Basic** (the version, once a day, and crashes) goes only
 after axe showed you a notice, **Usage** (hourly counts and timings) only after
 you said yes, and neither while no destination is set.
 
 ```sh
+axe telemetry status               # the switches, and when data was last sent
+axe telemetry set usage on         # or off; also: basic, reports
+axe telemetry ask                  # the question about Usage, if it is open
 axe telemetry inspect --outgoing   # the uploads that wait, as they will be sent
 ```
+
+Where a version has a destination, `axe init`, `axe setup`, `axe server`, `axe
+node` and `axe mono` say so once. On a terminal they also ask about Usage; an
+empty answer is no answer, and axe asks once more after 7 days. A service or a
+script is not asked, and Usage stays off. Axe (macOS) says and asks this in its
+own window ([Privacy](desktop.md#6c-privacy-and-problem-reports)), and only the
+user can turn these on: `axe telemetry set` and `ask` refuse a task or bot run.
 
 An axe server passes on the Usage of its nodes and of the Axe (macOS) apps
 connected to it. When the destination or the server cannot be reached, uploads
@@ -129,7 +141,29 @@ changes; axe's own log has one line when that starts and one when it is over.
 
 To keep the log but send nothing, set `send = "off"`; `send = "basic"` never
 sends Usage, whatever a user answered. On a server it also stops passing on
-that of others. See [`[telemetry]`](../reference/config.md).
+that of others, and the apps and agents of its users send no more than it
+allows. See [`[telemetry]`](../reference/config.md).
+
+## Report a problem
+
+```sh
+axe report new --text "The task list stays empty after a restart"
+axe report list                    # drafts, and what was sent, with their codes
+axe report show AX-7K2M            # everything that is in it
+axe report send AX-7K2M            # send it, or try again
+```
+
+A report has your words, the version and system, and the last hour of this log
+(`--no-system` and `--no-activity` leave them out). It is a draft on your
+machine until you send it, and is kept for 90 days. While a version has no
+destination, a draft cannot be sent. One that did not go through stays a draft.
+
+An agent prepares one with `axe report draft`: it waits in the chat behind a
+**Review** button, or in **Settings → Privacy**, until you send it. If you turn
+on `reports`, `axe report auto` also lets it send one without asking: two names
+from the [public lists](../../../telemetry/README.md#problem-reports), the
+version, the system and the last hour, and no text. Each problem goes once a
+day, five in all.
 
 ## Turn it off
 

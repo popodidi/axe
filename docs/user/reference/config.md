@@ -365,7 +365,8 @@ Axe (macOS) follows it too.
 it off at the next start. The machine's axe processes share `dir` and its
 limits (7 days, 50 MB), which are fixed. `send` is the most that may be sent,
 `off`, `basic` or `usage`, whatever a user of the machine chose; on a server
-anything but `usage` also refuses the Usage of its nodes and connected apps.
+anything but `usage` also refuses the Usage of its nodes and connected apps,
+and is the most its users can turn on in Axe (macOS).
 `endpoint` is where it goes, an `https://` address (or `http://` on this
 machine). Empty means the build's own, and no build has one, so nothing is sent.
 

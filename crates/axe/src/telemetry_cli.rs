@@ -22,7 +22,7 @@ use axe_core::version::telemetry_url;
 /// How long `axe mono` waits for an answer before it starts.
 const MONO_WAITS: Duration = Duration::from_secs(60);
 /// What an agent's draft is in a chat: Axe (macOS) shows it with a Review
-/// button (`desktop/src/shared/problem-report.ts`).
+/// button (`desktop/src/shared/privacy.ts`).
 pub const DRAFT_TYPE: &str = "application/vnd.axe.problem-report+json";
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

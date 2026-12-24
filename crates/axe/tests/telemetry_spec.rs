@@ -28,9 +28,6 @@ const BYTES: [&str; 4] = [
 
 /// Events of the logs that stay on the machine.
 const LOCAL_EVENTS: [&str; 8] = [
-    // Sent in Basic, as `usage_question`.
-    "question",
-    "question_single",
     // Counted in Basic (`critical_error`), and by the hour in Usage.
     "critical_single",
     // Kept for an hour, to look into what just happened.

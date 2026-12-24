@@ -653,7 +653,7 @@ rail has two groups:
 | Group | Sections | Saves |
 |---|---|---|
 | **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Speech-to-Text & Notification Rules at once |
-| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
+| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Privacy** (see [Step 6c](#6c-privacy-and-problem-reports)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
 for the profile shown. Picking another profile in the rail only shows its
@@ -1327,6 +1327,35 @@ axe telemetry inspect --since 10m
 What each entry means and how to turn it off (`[telemetry] enabled = false` in
 `~/.config/axe/config.toml`, or `DO_NOT_TRACK=1`, then restart Axe):
 [Local activity log](activity-log.md).
+
+## 6c. Privacy and problem reports
+
+**Settings → Privacy** shows what Axe sends and has a switch for each part:
+
+- **Version check and crash reports** and **Usage**
+  ([what they send, and how often](../../../telemetry/README.md)). A server's
+  admin can allow less than you do; the page then says so.
+- **Last sent**, and **View** for everything recorded on this Mac.
+- **See what is sent** opens the public list on GitHub, at the version you run.
+- **Problem reports**: whether agents may send reports without any text on
+  their own (off at first), and every report with its code, for 90 days.
+
+This version has no address to send to, so nothing leaves your Mac, and Axe
+says and asks nothing. In a version that has one, the setup says what Axe sends
+under its last button. If you upgraded instead, Axe tells you once, and asks
+about Usage in the same dialog: after a bot has answered, when nothing runs and
+you are not typing. Closing it is not a no; Axe asks once more after 7 days.
+
+To report a problem, use **Help → Report a Problem…**, ⌘K or the Privacy page.
+The dialog shows each part before anything is sent: your words, the app and
+system, the last hour of activity (this Mac's and the server's), error messages
+with paths, names, addresses and keys hidden, and a picture of the window. Only
+what is ticked is in the report. Error messages and the picture start unticked.
+Without an address you can keep the report as a draft or copy it. One that could
+not be sent stays a draft, with **Retry**.
+
+An agent's report opens in the same dialog, from the **Review** button in the
+chat.
 
 ## 7. Uninstall and cleanup
 
