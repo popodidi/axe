@@ -345,6 +345,7 @@ format = "text"     # or "json"
 `[telemetry]` (server and node, `crates/axe-core/src/telemetry.rs`): the local
 activity log, counts and timings of what axe did, in files on this machine
 only; nothing is sent ([Local activity log](../guides/activity-log.md)).
+Axe (macOS) follows it too.
 `enabled = false`, or `DO_NOT_TRACK` set to anything but `0` or `false`, turns
 it off at the next start. The machine's axe processes share `dir` and its
 limits (7 days, 50 MB), which are fixed.

@@ -6,6 +6,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { AxeApi } from "../shared/ipc";
 import { App } from "./app";
+import { reactErrorNote, watchWindow } from "./telemetry";
 
 declare global {
   interface Window {
@@ -16,7 +17,15 @@ declare global {
 // Before the first paint: the system theme. Settings' choice (Axe Desktop → General) applies once profiles load.
 if (matchMedia("(prefers-color-scheme: light)").matches) document.documentElement.dataset.theme = "light";
 
-createRoot(document.getElementById("root")!).render(
+// First, so no other listener hides an event from it.
+watchWindow(window.axe);
+
+createRoot(document.getElementById("root")!, {
+  onCaughtError: (e) => {
+    console.error(e);
+    window.axe.telemetry(reactErrorNote(e));
+  },
+}).render(
   <StrictMode>
     <App api={window.axe} />
   </StrictMode>,

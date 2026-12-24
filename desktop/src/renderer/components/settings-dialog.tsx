@@ -284,7 +284,7 @@ export function SettingsDialog({
               />
             </Row>
             <Row label="Connection">
-              <Button onClick={() => void test()} disabled={working}>
+              <Button data-control="settings-test-connection" onClick={() => void test()} disabled={working}>
                 Test Connection
               </Button>
             </Row>
@@ -512,7 +512,7 @@ export function SettingsDialog({
             {profileView && !isActive && (
               <div className={styles.idle} role="note">
                 <span>Idle · nothing runs for this profile until it is active.</span>
-                <Button variant="ghost" onClick={() => void api.switchProfile(p.id)} disabled={working}>
+                <Button data-control="settings-switch-profile" variant="ghost" onClick={() => void api.switchProfile(p.id)} disabled={working}>
                   Switch to this profile
                 </Button>
               </div>
@@ -569,6 +569,7 @@ export function SettingsDialog({
                       Discard
                     </Button>
                     <Button
+                      data-control="settings-save"
                       variant="primary"
                       onClick={() => {
                         if (patch.nodeEnabled === false) {
@@ -698,7 +699,7 @@ export function SettingsDialog({
 
 function RailItem({ label, current, onClick }: { label: string; current: boolean; onClick: () => void }) {
   return (
-    <button type="button" className={styles.item} aria-current={current ? "page" : undefined} onClick={onClick}>
+    <button data-control="settings-section" type="button" className={styles.item} aria-current={current ? "page" : undefined} onClick={onClick}>
       <span className={styles.itemLabel}>{label}</span>
     </button>
   );

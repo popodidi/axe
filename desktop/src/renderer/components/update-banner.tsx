@@ -62,7 +62,7 @@ export function UpdateBanner({ state }: { state: UpdateState | null }) {
       <span className={styles.wide} aria-hidden="true">
         —
       </span>
-      <button type="button" className={styles.action} onClick={act}>
+      <button data-control="update-act" type="button" className={styles.action} onClick={act}>
         {ready ? "Restart to install" : "Download DMG ↗"}
       </button>
     </div>
@@ -124,7 +124,7 @@ function SkewBanner({ state }: { state: UpdateState }) {
         <span>
           The node never upgrades itself inside the app; Axe updates it.
         </span>
-        <button type="button" className={styles.primary} onClick={() => void act()} disabled={busy}>
+        <button data-control="update-act" type="button" className={styles.primary} onClick={() => void act()} disabled={busy}>
           Update Axe
         </button>
       </div>

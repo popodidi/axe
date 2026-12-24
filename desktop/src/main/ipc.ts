@@ -24,6 +24,7 @@ import { ProfileStoreError, serverUrlOf, type Profile, type ProfileStore } from 
 import { KeyStoreUnavailable } from "./profile/secrets";
 import { allowedExternal, validSender } from "./security";
 import type { AppSettingsStore } from "./settings";
+import type { Telemetry } from "./telemetry";
 import { UpdateError, type UpdateService } from "./updater/update-service";
 import type { LocalStt, Transcriber } from "./voice/transcriber";
 import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiReply } from "../shared/rc";
@@ -97,6 +98,8 @@ export type IpcDeps = {
   focusHost?: () => void;
   /** The owner's notifications on this Mac; absent: the calls answer 404. */
   notify?: NotifyIpc;
+  /** The local activity log (`telemetry/`). */
+  telemetry?: Pick<Telemetry, "ipc" | "layout" | "note">;
   /** Every reply as it leaves Main (the IPC trace, `AXE_DESKTOP_IPC_TRACE`). */
   trace?: (channel: string, reply: unknown) => void;
   /** Remote control's window side: the renderer's answers, state changes,
@@ -155,12 +158,24 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       }
     };
   const traced = d.trace;
+  // Every channel goes through one of these two, so the activity log has all of them.
   const handle = (channel: string, fn: (e: InvokeEvent, ...args: unknown[]) => Promise<unknown>) =>
     ipc.handle(channel, async (e, ...args) => {
+      const startedAt = performance.now();
       const reply = await fn(e, ...args);
+      d.telemetry?.ipc(channel, startedAt, reply, channel === CH.hubAction ? args[0] : undefined);
       traced?.(channel, reply);
       return reply;
     });
+  const on = (channel: string, fn: (e: InvokeEvent, ...args: unknown[]) => void) =>
+    ipc.on(channel, (e, ...args) => {
+      const startedAt = performance.now();
+      fn(e, ...args);
+      d.telemetry?.ipc(channel, startedAt, undefined);
+    });
+  ipc.on(CH.telemetry, (e, note) => {
+    if (validSender(e.senderFrame, d.app)) d.telemetry?.note(note);
+  });
   const P = d.profiles;
   const key = (chat: number) => draftKey(P.activator.state.activeId ?? "none", d.bridge.state.principal, chat);
   const b = d.bridge;
@@ -180,7 +195,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       return refused(500, err instanceof Error ? err.message : "failed");
     }
   });
-  ipc.on(CH.hubUnsubscribe, (e, subId) => {
+  on(CH.hubUnsubscribe, (e, subId) => {
     if (!validSender(e.senderFrame, d.app) || !d.hub || !e.sender) return;
     try {
       const [id] = validate.hubSubId(subId);
@@ -189,7 +204,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid: dropped.
     }
   });
-  ipc.on(CH.hubSetPaused, (e, subId, paused) => {
+  on(CH.hubSetPaused, (e, subId, paused) => {
     if (!validSender(e.senderFrame, d.app) || !d.hub || !e.sender) return;
     try {
       const [id, p] = validate.hubSetPaused(subId, paused);
@@ -199,7 +214,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     }
   });
   handle(CH.getUiState, guard(() => d.uiStates?.get(P.activator.state.activeId ?? "none") ?? null));
-  ipc.on(CH.setUiState, (e, state) => {
+  on(CH.setUiState, (e, state) => {
     if (!validSender(e.senderFrame, d.app) || !d.uiStates) return;
     try {
       const [clean] = validate.uiState(state);
@@ -208,12 +223,20 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid: dropped.
     }
   });
-  handle(CH.getWorkspace, guard(() => d.workspaces?.get(P.activator.state.activeId ?? "none") ?? null));
-  ipc.on(CH.setWorkspace, (e, state) => {
+  handle(
+    CH.getWorkspace,
+    guard(() => {
+      const saved = d.workspaces?.get(P.activator.state.activeId ?? "none") ?? null;
+      d.telemetry?.layout(saved, true);
+      return saved;
+    }),
+  );
+  on(CH.setWorkspace, (e, state) => {
     if (!validSender(e.senderFrame, d.app) || !d.workspaces) return;
     try {
       const [clean] = validate.workspaceState(state);
       d.workspaces.set(P.activator.state.activeId ?? "none", clean);
+      d.telemetry?.layout(clean, false);
       if (d.browserViews || d.widgetViews) {
         const active = new Set<string>();
         let activeTabPanes: Set<string> | null = null;
@@ -262,7 +285,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     CH.browserAction,
     guard((paneId: unknown, action: unknown) => (d.browserViews ? d.browserViews.action(...validate.browserAction(paneId, action)) : noBrowser())),
   );
-  ipc.on(CH.browserSetBounds, (e, paneId, bounds, visible) => {
+  on(CH.browserSetBounds, (e, paneId, bounds, visible) => {
     if (!validSender(e.senderFrame, d.app) || !d.browserViews) return;
     try {
       d.browserViews.setBounds(...validate.browserSetBounds(paneId, bounds, visible));
@@ -274,7 +297,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     CH.browserSetZoom,
     guard((paneId: unknown, zoomFactor: unknown) => (d.browserViews ? d.browserViews.setZoom(...validate.browserSetZoom(paneId, zoomFactor)) : noBrowser())),
   );
-  ipc.on(CH.browserDestroy, (e, paneId) => {
+  on(CH.browserDestroy, (e, paneId) => {
     if (!validSender(e.senderFrame, d.app) || !d.browserViews) return;
     try {
       const [pid] = validate.browserPaneId(paneId);
@@ -283,7 +306,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid paneId dropped.
     }
   });
-  ipc.on(CH.browserSetOccluded, (e, occluded) => {
+  on(CH.browserSetOccluded, (e, occluded) => {
     if (!validSender(e.senderFrame, d.app) || !d.browserViews) return;
     try {
       const [occ] = validate.browserOccluded(occluded);
@@ -309,7 +332,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       return { ok: true, value: d.widgetViews.paneDiagnostics(pid) };
     }),
   );
-  ipc.on(CH.widgetUpdateConfig, (e, paneId, next) => {
+  on(CH.widgetUpdateConfig, (e, paneId, next) => {
     if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
     try {
       d.widgetViews.updateConfig(...validate.widgetUpdateConfig(paneId, next));
@@ -317,7 +340,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid config update dropped.
     }
   });
-  ipc.on(CH.widgetUpdateEnv, (e, paneId, patch) => {
+  on(CH.widgetUpdateEnv, (e, paneId, patch) => {
     if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
     try {
       d.widgetViews.updateEnv(...validate.widgetUpdateEnv(paneId, patch));
@@ -325,7 +348,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid env patch dropped.
     }
   });
-  ipc.on(CH.widgetSetBounds, (e, paneId, bounds, visible) => {
+  on(CH.widgetSetBounds, (e, paneId, bounds, visible) => {
     if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
     try {
       d.widgetViews.setBounds(...validate.browserSetBounds(paneId, bounds, visible));
@@ -333,7 +356,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid bounds dropped.
     }
   });
-  ipc.on(CH.widgetDestroy, (e, paneId) => {
+  on(CH.widgetDestroy, (e, paneId) => {
     if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
     try {
       const [pid] = validate.browserPaneId(paneId);
@@ -342,7 +365,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid paneId dropped.
     }
   });
-  ipc.on(CH.widgetSetOccluded, (e, occluded) => {
+  on(CH.widgetSetOccluded, (e, occluded) => {
     if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
     try {
       const [occ] = validate.browserOccluded(occluded);
@@ -351,7 +374,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid occlusion flag dropped.
     }
   });
-  ipc.on(CH.hubTouch, (e, scope, opts) => {
+  on(CH.hubTouch, (e, scope, opts) => {
     if (!validSender(e.senderFrame, d.app) || !d.hub) return;
     try {
       const [s, o] = validate.hubTouch(scope, opts);
@@ -419,7 +442,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       return b.nodeSttAction(node, "cancel", model);
     }));
   handle(CH.removeNodeStt, guard((n: unknown, m: unknown) => b.removeNodeStt(...validate.nodeSttModel(n, m))));
-  ipc.on(CH.setDraft, (e, c, t) => {
+  on(CH.setDraft, (e, c, t) => {
     if (!validSender(e.senderFrame, d.app)) return;
     try {
       const [chat, text] = validate.setDraft(c, t);
@@ -428,7 +451,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // An invalid draft is dropped.
     }
   });
-  ipc.on(CH.rcReply, (e, id, reply) => {
+  on(CH.rcReply, (e, id, reply) => {
     if (!validSender(e.senderFrame, d.app)) return;
     try {
       const [rid, r] = validate.rcReply(id, reply);
@@ -437,7 +460,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid: dropped (the request times out).
     }
   });
-  ipc.on(CH.rcState, (e, patch) => {
+  on(CH.rcState, (e, patch) => {
     if (!validSender(e.senderFrame, d.app)) return;
     try {
       const [p] = validate.rcState(patch);
@@ -446,7 +469,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid: dropped.
     }
   });
-  ipc.on(CH.rcHumanInput, (e) => {
+  on(CH.rcHumanInput, (e) => {
     if (!validSender(e.senderFrame, d.app)) return;
     d.rc?.humanInput?.();
   });
@@ -482,11 +505,11 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       return r.ok ? ok(null) : refused(409, "could not undo change");
     }),
   );
-  ipc.on(CH.focusHost, (e) => {
+  on(CH.focusHost, (e) => {
     if (!validSender(e.senderFrame, d.app)) return;
     d.focusHost?.();
   });
-  ipc.on(CH.setViewing, (e, ids) => {
+  on(CH.setViewing, (e, ids) => {
     if (!validSender(e.senderFrame, d.app)) return;
     try {
       d.notify?.setViewing(...validate.viewing(ids));

@@ -793,6 +793,11 @@ export class WidgetViewManager {
     this.deps.emit(evicted ? { type: "destroyed", paneId, evicted } : { type: "destroyed", paneId });
   }
 
+  /** Whether `contents` are a live widget's web contents. */
+  isPaneContents(contents: unknown): boolean {
+    return [...this.views.values()].some((m) => m.view.webContents === contents && !m.view.webContents.isDestroyed());
+  }
+
   /** Returns the pane ID of the currently focused visible widget child view, if any. */
   getFocusedPaneId(): string | null {
     for (const m of this.views.values()) {

@@ -501,6 +501,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
     <div className={styles.headerControls} role="toolbar" aria-label="Browser navigation">
       <div className={styles.navGroup}>
         <button
+          data-control="browser-back"
           type="button"
           className={styles.navBtn}
           aria-label="Back"
@@ -511,6 +512,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
           <BackIcon className={styles.navIcon} />
         </button>
         <button
+          data-control="browser-forward"
           type="button"
           className={styles.navBtn}
           aria-label="Forward"
@@ -521,6 +523,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
           <ForwardIcon className={styles.navIcon} />
         </button>
         <button
+          data-control="browser-reload"
           type="button"
           className={styles.navBtn}
           aria-label={browserState?.loading ? "Stop loading" : "Reload"}
@@ -542,6 +545,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
           title={addressTooltip}
         >
           <input
+            data-control="browser-address"
             ref={addressInputRef}
             type="text"
             className={styles.addressInput}
@@ -602,6 +606,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
 
   const headerExtraActions = (
     <button
+      data-control="browser-open-external"
       type="button"
       className={styles.navBtn}
       aria-label="Open in Browser"

@@ -45,7 +45,7 @@ const CROSS = "M4.5 4.5l7 7M11.5 4.5l-7 7";
 
 export function MicButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
-    <button type="button" className={styles.tool} aria-label="Start voice input" title="Voice input (hold ⌥Space)" disabled={disabled} onClick={onClick}>
+    <button data-control="voice-start" type="button" className={styles.tool} aria-label="Start voice input" title="Voice input (hold ⌥Space)" disabled={disabled} onClick={onClick}>
       <Icon d={MIC} />
     </button>
   );
@@ -67,7 +67,7 @@ export function VoiceMenu() {
   const device = prefs.deviceId && mics.some((m) => m.id === prefs.deviceId) ? prefs.deviceId : "";
   return (
     <Menu.Root onOpenChange={(open) => open && refresh()}>
-      <Menu.Trigger className={styles.chevron} aria-label="Voice input options" title="Voice input options">
+      <Menu.Trigger data-control="voice-options" className={styles.chevron} aria-label="Voice input options" title="Voice input options">
         <Icon d={CHEVRON} />
       </Menu.Trigger>
       <Menu.Portal>
@@ -183,7 +183,7 @@ export function VoiceStrip({ voice, onCancel, onDone, now }: { voice: VoicePhase
   const elapsed = recording ? elapsedText(now() - voice.started) : "";
   return (
     <div className={styles.strip} data-voice={voice.phase} data-axe-layer="" data-hud-layer="" data-testid="voice-strip">
-      <button type="button" className={styles.tool} aria-label={recording ? "Cancel voice input" : "Cancel transcription"} title="Cancel (Esc)" onClick={onCancel}>
+      <button data-control="voice-cancel" type="button" className={styles.tool} aria-label={recording ? "Cancel voice input" : "Cancel transcription"} title="Cancel (Esc)" onClick={onCancel}>
         <Icon d={CROSS} />
       </button>
       {voice.phase === "transcribing" ? (
@@ -199,7 +199,7 @@ export function VoiceStrip({ voice, onCancel, onDone, now }: { voice: VoicePhase
           </span>
           {recording && <Meter level={voice.level} />}
           <span className={styles.time}>{elapsed}</span>
-          <button ref={done} type="button" className={styles.done} aria-label="Stop and transcribe" title="Stop and transcribe (Enter)" disabled={!recording} onClick={onDone}>
+          <button data-control="voice-done" ref={done} type="button" className={styles.done} aria-label="Stop and transcribe" title="Stop and transcribe (Enter)" disabled={!recording} onClick={onDone}>
             <Icon d={CHECK} />
           </button>
         </>

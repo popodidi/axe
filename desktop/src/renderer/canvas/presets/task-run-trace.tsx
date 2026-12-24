@@ -644,7 +644,7 @@ function TaskRunTrace({
   return (
     <div className={styles.traceRoot} data-testid={`task-run-trace-${runId}`}>
       <header className={styles.traceHeader}>
-        <Button size="sm" onClick={onBack} aria-label="Back to runs">
+        <Button data-control="run-trace-back" size="sm" onClick={onBack} aria-label="Back to runs">
           ← Runs
         </Button>
         <h3 className={styles.traceTitle}>

@@ -211,6 +211,7 @@ export function LocalChatSwitcher({
     return (
       <li key={row.id} role="option" aria-selected={highlighted} className={styles.rowWrap}>
         <button
+          data-control="chat-switcher-item"
           type="button"
           className={styles.row}
           data-highlighted={highlighted || undefined}
@@ -268,6 +269,7 @@ export function LocalChatSwitcher({
     >
       <div className={styles.searchBox}>
         <input
+          data-control="chat-switcher-filter"
           ref={inputRef}
           type="text"
           className={styles.input}
@@ -437,6 +439,7 @@ export function ScopedThreadPopover({
     return (
       <li key={t.id} role="option" aria-selected={highlighted} className={styles.rowWrap}>
         <button
+          data-control="thread-switcher-item"
           type="button"
           className={styles.row}
           data-highlighted={highlighted || undefined}
@@ -486,6 +489,7 @@ export function ScopedThreadPopover({
     >
       <div className={styles.searchBox}>
         <input
+          data-control="thread-switcher-filter"
           ref={inputRef}
           type="text"
           className={styles.input}

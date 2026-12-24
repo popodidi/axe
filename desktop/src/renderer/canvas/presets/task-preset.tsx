@@ -149,6 +149,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
     () => ({
       a: ({ href, children }) => (
         <a
+          data-control="link"
           href={href}
           onClick={(e) => {
             e.preventDefault();

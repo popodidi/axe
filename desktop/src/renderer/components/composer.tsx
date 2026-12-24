@@ -197,11 +197,11 @@ export function AttachmentChip({
         body
       )}
       {file.status === "failed" && onRetry && (
-        <button type="button" className={styles.retry} onClick={onRetry}>
+        <button data-control="attachment-retry" type="button" className={styles.retry} onClick={onRetry}>
           Retry
         </button>
       )}
-      <button type="button" className={styles.remove} aria-label={`Remove ${file.name}`} onClick={onRemove}>
+      <button data-control="attachment-remove" type="button" className={styles.remove} aria-label={`Remove ${file.name}`} onClick={onRemove}>
         ×
       </button>
     </li>
@@ -806,6 +806,7 @@ export function Composer({
 
   return (
     <div
+      data-control="composer"
       className={styles.composer}
       data-variant={variant}
       onDragOver={(e) => e.dataTransfer.types.includes("Files") && e.preventDefault()}
@@ -863,7 +864,7 @@ export function Composer({
         {voice && <VoiceStrip voice={voice} now={now} onCancel={cancelVoice} onDone={() => void stopVoice()} />}
         {!voice && (
           <>
-            <button type="button" className={styles.tool} aria-label="Attach files" onClick={() => picker.current?.click()}>
+            <button data-control="composer-attach" type="button" className={styles.tool} aria-label="Attach files" onClick={() => picker.current?.click()}>
               +
             </button>
             <input

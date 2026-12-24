@@ -12,7 +12,7 @@ export default defineConfig({
       ...(profileBuild ? { sourcemap: "hidden" as const } : {}),
       // Bundled, not left in node_modules: the packaged app ships only out/
       // (electron-builder.common.yml). @axe-os/ui gives Main only the sandbox tokens.css text.
-      externalizeDeps: { exclude: ["ws", "electron-updater", "ajv", "@axe-os/api-types", "@axe-os/data-hub", "@axe-os/ui", "@axe/sealed-form"] },
+      externalizeDeps: { exclude: ["ws", "electron-updater", "ajv", "smol-toml", "@axe-os/api-types", "@axe-os/data-hub", "@axe-os/ui", "@axe/sealed-form"] },
       rollupOptions: { input: { index: resolve(import.meta.dirname, "src/main/index.ts") } },
     },
   },

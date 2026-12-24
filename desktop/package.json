@@ -35,6 +35,7 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "^10.1.0",
+    "smol-toml": "^1.9.1",
     "ws": "^8.23.2",
     "zustand": "^5.1.0"
   },

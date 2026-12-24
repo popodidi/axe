@@ -32,13 +32,14 @@ import appIcon from "../../build/icons/512x512.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { matchBrowserZoomShortcut, type BrowserEvent } from "../shared/browser";
 import { BLOB_SCHEME, CH, type AppKeyEvent, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SelectTabCommand, type SettingsSection } from "../shared/ipc";
+import type { ShortcutName } from "../shared/telemetry-note";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
 import { EDGE, STABLE, appIdentity, resolveUserDataPath, runRootsDir, stableAxeCandidates } from "./app-identity";
 import { setLocalNetworkApp } from "./local-network";
 import { declineImport, edgeHasRun, importDetail, importPlan, runImport } from "./edge-import";
 import { AppMenu, updateDialogSpec } from "./app-menu";
 import { isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
-import { CliInstaller, loginShellPath, osascriptAdmin } from "./cli/cli-installer";
+import { CliInstaller, loginShellPath, loginShellVar, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
 import { bridgeTransport } from "./hub/bridge-transport";
 import { HubIpcBridge } from "./hub/hub-ipc-bridge";
@@ -73,6 +74,7 @@ import { LaunchctlSupervisor } from "./supervisor/launchctl-supervisor";
 import { NotificationCenter } from "./notify/notification-center";
 import { OpenTargets } from "./notify/open-target";
 import { enableDefaults, muteUntil, notificationOffer } from "./notify/offer";
+import { Telemetry } from "./telemetry";
 import { AppTray } from "./tray/app-tray";
 import { trayUnreadCount } from "./tray/tray-menu";
 import { readBuildInfo, updateMode } from "./updater/build-info";
@@ -112,6 +114,22 @@ const userDataOverride = resolveUserDataPath({
 });
 if (userDataOverride) app.setPath("userData", userDataOverride);
 
+// What the app does, in a local log (telemetry/): from here on, so the start is in it.
+const telemetry = new Telemetry({
+  info: { version: app.getVersion(), commit: build.commit, edge: id.kind === "edge" },
+  env: process.env,
+  home: homedir(),
+  shellDoNotTrack: () => loginShellVar("DO_NOT_TRACK"),
+});
+telemetry.watchApp(
+  app,
+  (contents) => {
+    if (win && !win.isDestroyed() && contents === win.webContents) return "app";
+    if (browserViews?.isPaneContents(contents)) return "browser";
+    return widgetViews?.isPaneContents(contents) ? "widget" : "unknown";
+  },
+  () => (win && !win.isDestroyed() && win.isFocused() ? win : null),
+);
 
 const devServer = process.env.ELECTRON_RENDERER_URL;
 const rendererFile = join(import.meta.dirname, "../renderer/index.html");
@@ -232,6 +250,7 @@ function createWindow() {
     ...windowChromeOptions(process.platform, nativeTheme.shouldUseDarkColors),
     webPreferences: { ...WEB_PREFERENCES, preload: join(import.meta.dirname, "../preload/index.cjs") },
   });
+  telemetry.watchWindow(win);
   windowChrome = attachWindowChrome(win, {
     platform: process.platform,
     onChange: (state) => send(CH.windowState, state),
@@ -271,6 +290,7 @@ function createWindow() {
     if (zoomAction) {
       e.preventDefault();
       if (zoomAction !== "reset" || !input.isAutoRepeat) {
+        telemetry.shortcut(`zoom_${zoomAction}`, "app");
         send(CH.browserEvent, { type: "zoom_shortcut", action: zoomAction } satisfies BrowserEvent);
       }
     }
@@ -513,6 +533,7 @@ app.whenReady().then(async () => {
   };
   const dispatchCloseActivePane = (source: CloseActivePaneCommand["source"], targetPaneId?: string) => {
     if (!win || win.isDestroyed() || !win.isVisible()) return;
+    if (source !== "menu") pressed("close_pane");
     const activeProfileId = activator.state.activeId ?? store.activeId ?? null;
     const resolvedTarget =
       targetPaneId ??
@@ -525,9 +546,13 @@ app.whenReady().then(async () => {
       ...(resolvedTarget ? { targetPaneId: resolvedTarget } : {}),
     } satisfies CloseActivePaneCommand);
   };
+  // A shortcut Main acts on, and which of the window's views had the keyboard.
+  const pressed = (shortcut: ShortcutName) =>
+    telemetry.shortcut(shortcut, browserViews?.getFocusedPaneId() ? "browser" : widgetViews?.getFocusedPaneId() ? "widget" : "app");
   onCloseActivePaneShortcut = () => dispatchCloseActivePane("shortcut");
   const dispatchNewTab = (source: NewTabCommand["source"]) => {
     if (!win || win.isDestroyed() || !win.isVisible()) return;
+    if (source !== "menu") pressed("new_tab");
     const activeProfileId = activator.state.activeId ?? store.activeId ?? null;
     send(CH.newTab, {
       source,
@@ -537,11 +562,13 @@ app.whenReady().then(async () => {
   onNewTabShortcut = () => dispatchNewTab("shortcut");
   const dispatchChatShortcut = (command: ChatShortcutCommand, source: ChatShortcutEvent["source"]) => {
     if (!win || win.isDestroyed() || !win.isVisible()) return;
+    pressed(command);
     send(CH.chatShortcut, { command, source } satisfies ChatShortcutEvent);
   };
   onChatShortcut = (command) => dispatchChatShortcut(command, "shortcut");
   const dispatchSelectTab = (tab: TabNumber, source: SelectTabCommand["source"]) => {
     if (!win || win.isDestroyed() || !win.isVisible()) return;
+    pressed("select_tab");
     const profileId = activator.state.activeId ?? store.activeId ?? null;
     send(CH.selectTab, { tab, source, profileId } satisfies SelectTabCommand);
   };
@@ -722,6 +749,7 @@ app.whenReady().then(async () => {
         uploadBlob: (f) => bridge.uploadBlob(f),
       }),
     onDriveChange: (view) => send(CH.rcDrive, view),
+    onLease: (lease) => telemetry.lease(lease),
     onTakeOverChat: (bot) => {
       void (async () => {
         const paired = await bridge.pairChat(bot);
@@ -779,7 +807,10 @@ app.whenReady().then(async () => {
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
     onSelectTab: (tab) => dispatchSelectTab(tab, "child-view"),
     onAppKey: dispatchAppKey,
-    focusHost: focusMainIfActive,
+    focusHost: () => {
+      telemetry.shortcut("focus_address", "browser");
+      focusMainIfActive();
+    },
     onFocusedViewDestroyed: focusMainIfActive,
     preloadPath: join(import.meta.dirname, "../preload/browser-pane.cjs"),
   });
@@ -891,6 +922,7 @@ app.whenReady().then(async () => {
         return r;
       },
     },
+    telemetry,
     trace,
   });
   bridge.onState((s) => {

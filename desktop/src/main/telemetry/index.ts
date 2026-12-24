@@ -1,0 +1,162 @@
+/**
+ * Axe Desktop's local activity log: what the app did, in files on this Mac
+ * only, read with `axe telemetry inspect`; there is no code here, or anywhere
+ * in axe, that sends it. shared/telemetry.ts lists every event; recorder.ts
+ * counts them and store.ts writes them.
+ *
+ * It is recorded at the few places everything passes through, so a new
+ * channel, action or button needs no code of its own: the IPC boundary
+ * (`ipc`), one listener in the window (renderer/telemetry.ts, `note`), the
+ * saved canvas layout (`layout`), and the app's own window, input and crash
+ * events (`watchApp`).
+ */
+import type { App, BrowserWindow, WebContents } from "electron";
+import type { RcLeaseView } from "../../shared/rc";
+import type { ShortcutName, TelemetryNote } from "../../shared/telemetry-note";
+import { codePlace } from "../../shared/telemetry-note";
+import { doNotTrack, logPlace } from "./config";
+import { Panes } from "./panes";
+import { Presses, type PressView } from "./presses";
+import { Recorder, type ProcessInfo } from "./recorder";
+import { TelemetryStore, prune } from "./store";
+
+export type TelemetryDeps = {
+  info: ProcessInfo;
+  env: NodeJS.ProcessEnv;
+  home: string;
+  /** `DO_NOT_TRACK` of the login shell: an app started from the Finder has only the system's environment. */
+  shellDoNotTrack?: () => Promise<string | undefined>;
+};
+
+/** What an IPC reply says about how it went; nothing else of it is looked at. */
+function outcomeOf(reply: unknown): { outcome: string; status: number; error: boolean } {
+  const r = reply as { ok?: unknown; status?: unknown } | null | undefined;
+  if (!r || typeof r !== "object" || r.ok !== false) return { outcome: "ok", status: 0, error: false };
+  const status = typeof r.status === "number" ? r.status : 0;
+  const outcome = status === 0 ? "unreachable" : status < 500 ? "refused" : "failed";
+  return { outcome, status, error: true };
+}
+
+export class Telemetry {
+  private readonly recorder: Recorder;
+  private readonly presses: Presses;
+  private readonly panes: Panes;
+  private readonly leases = new Set<number>();
+
+  constructor(d: TelemetryDeps) {
+    this.recorder = new Recorder(d.info, async () => {
+      const now = Math.floor(Date.now() / 1000);
+      const place = await logPlace(d.env, d.home);
+      if (!place.enabled || doNotTrack(d.env.DO_NOT_TRACK) || doNotTrack(await d.shellDoNotTrack?.())) {
+        // What an earlier run recorded still goes after its seven days.
+        await prune(place.dir, now);
+        return null;
+      }
+      return TelemetryStore.open(place.dir, now);
+    });
+    this.presses = new Presses(this.recorder);
+    this.panes = new Panes(this.recorder);
+  }
+
+  /** One call from the window: the channel, how it went and how long it took. */
+  ipc(channel: string, startedAt: number, reply: unknown, action?: unknown) {
+    const { outcome, status, error } = outcomeOf(reply);
+    const seen = { ms: performance.now() - startedAt, error };
+    this.recorder.see("ipc", { channel: channel.replace(/^axe:/, ""), outcome }, { status }, seen);
+    if (action !== undefined) this.recorder.see("hub_action", { action: (action as { type?: unknown } | null)?.type ?? "other", outcome }, { status }, seen);
+  }
+
+  /** What the window saw. It comes from the app's own page, and is still taken as untrusted. */
+  note(v: unknown) {
+    if (!v || typeof v !== "object") return;
+    const n = v as TelemetryNote;
+    if (n.k === "press") {
+      const at = typeof n.at === "number" && Math.abs(Date.now() - n.at) < 60_000 ? n.at : Date.now();
+      if (Number.isSafeInteger(n.n)) this.presses.reported({ ...n, at });
+    } else if (n.k === "shortcut") this.shortcut(n.shortcut, "app");
+    else if (n.k === "freeze") this.recorder.see("freeze", { freeze: "busy" }, {}, { ms: n.ms });
+    else if (n.k === "slow_input") this.recorder.see("slow_input", { input: n.input }, {}, { ms: n.ms });
+    else if (n.k === "error") this.recorder.see("error", { part: "window", error: n.error, script: n.script, line: n.line, column: n.column }, {}, { error: true });
+  }
+
+  shortcut(shortcut: ShortcutName, view: PressView) {
+    this.recorder.see("shortcut", { shortcut, view });
+  }
+
+  layout(state: unknown, loaded: boolean) {
+    this.panes.layout(state, loaded);
+  }
+
+  /** A remote-control lease changed: only its start and end are kept, never the bot or what it said. */
+  lease(l: RcLeaseView) {
+    if (l.state === "ended") {
+      if (this.leases.delete(l.run)) this.recorder.see("remote_control", { change: "end", reason: l.end_reason });
+    } else if (l.state !== "pending" && !this.leases.has(l.run)) {
+      this.leases.add(l.run);
+      this.recorder.see("remote_control", { change: "start" });
+    }
+  }
+
+  /** An error nothing handled in this process. */
+  mainError(error: "error" | "rejection", e: unknown) {
+    this.recorder.see("error", { part: "main", error, ...codePlace(e instanceof Error ? e.stack : undefined) }, {}, { error: true });
+  }
+
+  /** Every press, crash and activation of the app. `viewOf` says which of the window's views some web contents are. */
+  watchApp(app: App, viewOf: (contents: WebContents) => PressView, focused: () => BrowserWindow | null) {
+    app.on("web-contents-created", (_e, contents) => {
+      contents.on("input-event", (_ev, input) => {
+        if (input.type !== "mouseDown") return;
+        const view = viewOf(contents);
+        const win = focused();
+        this.presses.received({
+          view,
+          app_active: process.platform === "darwin" ? app.isActive() : win !== null,
+          window_focused: win !== null,
+          button: (input as { button?: string }).button ?? "left",
+        });
+      });
+      contents.on("render-process-gone", (_ev, d) => {
+        if (viewOf(contents) === "app") this.crash("window", d.reason);
+      });
+    });
+    app.on("child-process-gone", (_e, d) => this.crash(d.type === "GPU" ? "gpu" : d.type === "Utility" ? "utility" : "other", d.reason));
+    app.on("did-become-active", () => this.windowChange("app_active"));
+    app.on("did-resign-active", () => this.windowChange("app_inactive"));
+    process.on("uncaughtExceptionMonitor", (e) => this.mainError("error", e));
+    // With a listener Electron no longer prints it, so this does.
+    process.on("unhandledRejection", (e) => {
+      console.error("axe-desktop: unhandled rejection:", e);
+      this.mainError("rejection", e);
+    });
+    app.on("quit", () => this.recorder.stop());
+  }
+
+  private crash(part: string, reason: string) {
+    if (reason !== "clean-exit") this.recorder.see("crash", { part, reason }, {}, { error: true });
+  }
+
+  watchWindow(win: BrowserWindow) {
+    win.on("focus", () => this.windowChange("focus"));
+    win.on("blur", () => this.windowChange("blur"));
+    for (const [event, shown] of [["show", true], ["hide", false], ["minimize", false], ["restore", true]] as const)
+      win.on(event as "show", () => {
+        this.windowChange(event);
+        this.panes.window(shown);
+      });
+    win.on("closed", () => {
+      this.windowChange("closed");
+      this.panes.layout(null, true);
+    });
+    let since = 0;
+    win.on("unresponsive", () => (since = Date.now()));
+    win.on("responsive", () => {
+      if (since) this.recorder.see("freeze", { freeze: "unresponsive" }, {}, { ms: Date.now() - since });
+      since = 0;
+    });
+  }
+
+  private windowChange(change: string) {
+    this.recorder.see("window", { change });
+  }
+}

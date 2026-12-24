@@ -316,6 +316,7 @@ version.
 | `src/main/updater/` | `UpdateService`, the GitHub release feed, the schema guard, the signed updater, build info |
 | `src/main/hub/`, `src/main/notify/`, `src/main/voice/` | The data hub, native notifications, voice input |
 | `src/main/rc/` | `RcHost` (remote control: manifest, validation, who may) and the window channel; see [Remote control](#remote-control) |
+| `src/main/telemetry/`, `src/renderer/telemetry.ts` | The [local activity log](../docs/user/guides/activity-log.md): every event is defined in `src/shared/telemetry.ts`, where a field can hold a number, yes or no, or a name from a fixed list, never text. A new channel or action is covered by itself; give a new button a `data-control` id (or `data-testid`) and refresh the lists with `AXE_BLESS=1 npx vitest run src/shared/telemetry.test.ts` (twice) |
 | `src/main/settings.ts` | App settings (`settings.json`): theme, notifications, voice model, remote control (the companion's side and width are per profile, in `profiles.json`) |
 | `src/preload/` | `index.ts` exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else; `browser-pane.ts` gives only the connected server's Control Plane page `window.axeDesktop.seal` (`src/shared/pane-seal.ts`, Main half `src/main/pane-seal.ts`); `widget-sandbox.ts` hands a generated widget its port |
 | `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, `@axe-os/data-hub` (server data), Zustand (companion state) |

@@ -198,7 +198,7 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
             {cli.manual && <span className={styles.hint}>(your own axe stays first)</span>}
           </label>
         )}
-        <Button type="submit" variant="primary" size="md" busy={busy}>
+        <Button data-control="profile-setup-submit" type="submit" variant="primary" size="md" busy={busy}>
           {mode === "local" ? "Start Local" : "Connect"}
         </Button>
       </footer>

@@ -77,6 +77,7 @@ function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
         </p>
       </div>
       <button
+        data-control="notice-open-runtimes"
         type="button"
         className={styles.noticeAction}
         onClick={(e) => {

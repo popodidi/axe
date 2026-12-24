@@ -342,11 +342,17 @@ const MARK = "__AXE_DESKTOP_PATH__";
 export function loginShellPath(env: NodeJS.ProcessEnv = process.env, timeoutMs = 4000): Promise<string[]> {
   const fallback = (env.PATH ?? "").split(delimiter).filter(Boolean);
   if (process.platform !== "darwin" || env.AXE_DESKTOP_SHELL_PATH === "0") return Promise.resolve(fallback);
+  return loginShellVar("PATH", env, timeoutMs).then((path) => (path ? path.split(delimiter).filter(Boolean) : fallback));
+}
+
+/** What the login shell sets `name` to on macOS (undefined elsewhere, when it is unset and when the shell does not answer). */
+export function loginShellVar(name: "PATH" | "DO_NOT_TRACK", env: NodeJS.ProcessEnv = process.env, timeoutMs = 4000): Promise<string | undefined> {
+  if (process.platform !== "darwin" || env.AXE_DESKTOP_SHELL_PATH === "0") return Promise.resolve(undefined);
   const shell = env.SHELL && env.SHELL.startsWith("/") ? env.SHELL : "/bin/zsh";
   return new Promise((res) => {
-    execFile(shell, ["-ilc", `printf '\\n${MARK}%s${MARK}\\n' "$PATH"`], { timeout: timeoutMs, env: { ...env, HOME: env.HOME ?? homedir() } }, (err, out) => {
+    execFile(shell, ["-ilc", `printf '\\n${MARK}%s${MARK}\\n' "$${name}"`], { timeout: timeoutMs, env: { ...env, HOME: env.HOME ?? homedir() } }, (err, out) => {
       const m = new RegExp(`${MARK}(.*)${MARK}`).exec(String(out ?? ""));
-      res(!err && m?.[1] ? m[1].split(delimiter).filter(Boolean) : fallback);
+      res((!err && m?.[1]) || undefined);
     });
   });
 }

@@ -1,6 +1,8 @@
 //! What an event is: every type, its fields and what each field may hold.
 //! `events.json` beside this file is the same list for readers outside Rust;
-//! a test keeps them equal.
+//! a test keeps them equal. Axe Desktop's events are in
+//! `desktop/src/shared/telemetry-events.json`, in the same form and with the
+//! same `limits`.
 use serde::ser::{Serialize, SerializeMap, Serializer};
 
 use super::names::{self, Code, Name};
@@ -394,6 +396,11 @@ pub fn json() -> serde_json::Value {
         .map(|(n, l)| (n.to_string(), json!(l)))
         .collect();
     json!({
+        "limits": {
+            "keep_seconds": super::store::KEEP,
+            "max_bytes": super::store::MAX_BYTES,
+            "recent_seconds": super::store::RECENT,
+        },
         "every_event": {"at": "count", "run": "count", "event": "the event's type"},
         "events": events,
         "names": lists,

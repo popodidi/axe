@@ -51,10 +51,10 @@ export function NotifyOffer({ profile }: { profile: string | null }) {
           "Escalations, bot replies and mentions, and service or routine failures. Done tasks, new tasks and bot-to-bot chats stay off; Settings changes them."}
       </span>
       <div className={styles.foot}>
-        <button type="button" className={styles.action} onClick={later}>
+        <button data-control="notify-later" type="button" className={styles.action} onClick={later}>
           Not now
         </button>
-        <button type="button" className={styles.primary} onClick={() => void enable()} disabled={busy}>
+        <button data-control="notify-enable" type="button" className={styles.primary} onClick={() => void enable()} disabled={busy}>
           Enable notifications
         </button>
       </div>

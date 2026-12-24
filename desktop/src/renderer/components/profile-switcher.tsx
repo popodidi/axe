@@ -45,7 +45,7 @@ export function ProfileSwitcher({ state, onNew, onSettings }: { state: ProfilesS
         label={`Profile: ${active}`}
         items={items}
         trigger={
-          <button type="button" className={styles.pill} data-phase={a.phase}>
+          <button data-control="profile-menu" type="button" className={styles.pill} data-phase={a.phase}>
             <span className={styles.dot} data-active={a.phase === "ready" || undefined} data-phase={a.phase} aria-hidden />
             <span className={styles.name}>{note ?? active}</span>
             <span className={styles.caret} aria-hidden>

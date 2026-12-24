@@ -56,6 +56,7 @@ export function BotPicker({
                 </span>
               </span>
               <button
+                data-control="bot-open-chat"
                 type="button"
                 className={styles.open}
                 aria-label={`Open chat with ${b.name}`}

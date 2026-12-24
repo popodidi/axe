@@ -141,13 +141,13 @@ export function UpdateSettings({ state }: { state: UpdateState | null }) {
       )}
       <Row label="Version">
         <span className={styles.version} data-testid="desktop-version">v{state?.current ?? "?"}</span>
-        <Button onClick={() => run(api.checkUpdates())} disabled={off || state?.phase === "checking"}>
+        <Button data-control="update-check" onClick={() => run(api.checkUpdates())} disabled={off || state?.phase === "checking"}>
           Check Now
         </Button>
         {state?.phase === "available" && <Button onClick={() => run(api.downloadUpdate())}>Download DMG ↗</Button>}
         {state?.phase === "moved" && <Button onClick={() => run(api.downloadUpdate())}>Download Axe Edge ↗</Button>}
         {state?.phase === "ready" && (
-          <Button variant="primary" onClick={() => run(api.installUpdate())}>
+          <Button data-control="update-install" variant="primary" onClick={() => run(api.installUpdate())}>
             Restart to install
           </Button>
         )}

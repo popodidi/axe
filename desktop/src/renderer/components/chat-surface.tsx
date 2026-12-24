@@ -646,6 +646,7 @@ const MessageList = memo(function MessageList({
       </div>
       {away && (
         <button
+          data-control="chat-to-end"
           type="button"
           className={styles.toEnd}
           data-unseen={unseen > 0 || undefined}
@@ -1164,7 +1165,7 @@ export function ChatSurface({
         >
           <header className={styles.header}>
             <div className={styles.headerLeft}>
-              <button type="button" className={styles.back} onClick={onCloseThread} aria-label={`Back to ${title}`}>
+              <button data-control="thread-back" type="button" className={styles.back} onClick={onCloseThread} aria-label={`Back to ${title}`}>
                 <span aria-hidden="true">←</span>
                 <span className={styles.backLabel}>{title}</span>
               </button>
@@ -1249,7 +1250,7 @@ export function ChatSurface({
                   <FocusGlyph focused={threadFocus} />
                 </button>
               )}
-              <button type="button" className={styles.close} onClick={onCloseThread} aria-label="Close thread" title="Close thread pane">
+              <button data-control="thread-close" type="button" className={styles.close} onClick={onCloseThread} aria-label="Close thread" title="Close thread pane">
                 ×
               </button>
             </div>

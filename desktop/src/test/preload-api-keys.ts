@@ -11,4 +11,5 @@ export const PRELOAD_API_KEYS = [
   "setViewing", "onOpenTarget", "takeOpenTarget", "onOpenSettings", "onCloseActivePane", "onNewTab", "onChatShortcut", "onSelectTab", "focusHost", "onAppKey", "notificationOffer", "enableNotifications",
   "onRcCall", "rcReply", "rcState", "getRcDrive", "onRcDrive", "rcRespondConsent", "rcTakeOver", "rcResume", "rcUndo", "rcHumanInput",
   "getNotificationRules", "setNotificationRule", "removeNotificationRule", "setNotificationSink", "openNotificationSettings",
+  "telemetry",
 ] as const;

@@ -8,6 +8,10 @@
 //! replaced whole every minute. A process that crashed leaves that file, and
 //! the next one with its slot moves it into the log. A line cut short by a
 //! crash or a full disk is skipped by readers and closed by the next write.
+//!
+//! Axe Desktop keeps the same files as `desktop` (`desktop/src/main/telemetry`)
+//! and some `<process>-<slot>-<start>.recent` beside them: its single events
+//! of the last hour, in order.
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -30,9 +34,11 @@ const MARGIN: u64 = 4 << 20;
 const PART_BYTES: u64 = 4 << 20;
 /// Processes of one kind that record at once; a further one does not.
 const SLOTS: u32 = 8;
+/// How long a line of a `.recent` file is kept.
+pub const RECENT: u64 = 3600;
 
 /// The kinds of process that record, the first part of a file name.
-pub const PROCESSES: [&str; 3] = ["server", "node", "mono"];
+pub const PROCESSES: [&str; 4] = ["server", "node", "mono", "desktop"];
 
 pub struct Store {
     dir: PathBuf,
@@ -210,8 +216,9 @@ impl Store {
     }
 }
 
-/// Deletes the days past [`KEEP`], and the open file of a process that never
-/// came back. A line is thus never older than seven days.
+/// Deletes the days past [`KEEP`], the open file of a process that never came
+/// back, and `.recent` files past [`RECENT`]. A line is thus never older than
+/// seven days.
 pub fn prune_old(dir: &Path, now: u64) {
     let today = now / DAY;
     for e in files(dir) {
@@ -219,25 +226,32 @@ pub fn prune_old(dir: &Path, now: u64) {
             let _ = std::fs::remove_file(&e.path);
         }
     }
-    for path in listed(dir, ".open") {
-        let old = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .is_some_and(|t| t.as_secs() + KEEP <= now);
-        if old {
-            let _ = std::fs::remove_file(&path);
+    for (ending, keep) in [(".open", KEEP), (".recent", RECENT)] {
+        for path in listed(dir, ending) {
+            let old = std::fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .is_some_and(|t| t.as_secs() + keep <= now);
+            if old {
+                let _ = std::fs::remove_file(&path);
+            }
         }
     }
 }
 
 /// Every line kept in `dir`, oldest first, with the process that wrote it.
+/// Desktop's lines also say the millisecond (`at_ms`), which orders them.
 /// What does not parse (a line cut short) is left out.
 pub fn read_all(dir: &Path, now: u64) -> Vec<(&'static str, Value)> {
-    let mut paths: Vec<PathBuf> = files(dir).into_iter().map(|e| e.path).collect();
-    paths.extend(listed(dir, ".open"));
+    let kept = files(dir)
+        .into_iter()
+        .map(|e| e.path)
+        .chain(listed(dir, ".open"))
+        .map(|p| (p, KEEP));
+    let recent = listed(dir, ".recent").into_iter().map(|p| (p, RECENT));
     let mut out = Vec::new();
-    for path in paths {
+    for (path, keep) in kept.chain(recent) {
         let Some(process) = process_of(&path) else {
             continue;
         };
@@ -245,18 +259,27 @@ pub fn read_all(dir: &Path, now: u64) -> Vec<(&'static str, Value)> {
         out.extend(text.lines().filter_map(|l| {
             let v: Value = serde_json::from_str(l).ok()?;
             let at = v["at"].as_u64()?;
-            (at + KEEP > now).then_some((process, v))
+            (at + keep > now).then_some((process, v))
         }));
     }
-    out.sort_by_key(|(p, v)| (v["at"].as_u64(), *p, v["run"].as_u64()));
+    out.sort_by_cached_key(|(p, v)| {
+        let ms = v["at_ms"].as_u64().unwrap_or(0);
+        (
+            v["at"].as_u64(),
+            ms,
+            *p,
+            v["run"].as_u64(),
+            v["seq"].as_u64(),
+        )
+    });
     out
 }
 
 /// The bytes the log takes in `dir`.
 pub fn size(dir: &Path) -> u64 {
-    let open: u64 = listed(dir, ".open")
+    let open: u64 = [".open", ".tmp", ".recent"]
         .iter()
-        .chain(&listed(dir, ".tmp"))
+        .flat_map(|ending| listed(dir, ending))
         .filter_map(|p| std::fs::metadata(p).ok())
         .map(|m| m.len())
         .sum();
@@ -469,6 +492,40 @@ mod tests {
         s.append(NOW, &[line(NOW, 1)], NOW).unwrap();
         assert!(notes.exists());
         assert_eq!(read_all(dir.path(), NOW).len(), 1);
+    }
+
+    /// What Desktop writes beside its day files.
+    #[test]
+    fn recent_events_are_read_in_order_for_an_hour() {
+        let dir = tempfile::tempdir().unwrap();
+        let (s, _) = open(dir.path());
+        let line = |at: u64, ms: u64, seq: u64| {
+            format!(r#"{{"at":{at},"at_ms":{ms},"seq":{seq},"run":1,"event":"press_single"}}"#)
+        };
+        // Written with the wall clock's modification time: read at that time.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let file = dir.path().join("desktop-1-1.recent");
+        let text = [
+            line(now - RECENT, 0, 1),
+            line(now - 1, 700, 4),
+            line(now - 1, 700, 3),
+            line(now - 1, 20, 2),
+        ];
+        std::fs::write(&file, text.join("\n")).unwrap();
+        let seen: Vec<_> = read_all(dir.path(), now)
+            .iter()
+            .map(|(p, v)| (*p, v["seq"].as_u64().unwrap()))
+            .collect();
+        assert_eq!(seen, [("desktop", 2), ("desktop", 3), ("desktop", 4)]);
+        assert_eq!(size(dir.path()), std::fs::metadata(&file).unwrap().len());
+        // Any axe process clears it an hour after its last line.
+        s.prune(now, 0);
+        assert!(file.exists());
+        s.prune(now + RECENT + 60, 0);
+        assert!(!file.exists());
     }
 
     #[test]

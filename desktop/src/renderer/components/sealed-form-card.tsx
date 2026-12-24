@@ -190,7 +190,7 @@ export function SealedFormCard({ card, readOnly }: { card: FormCard; readOnly: b
           <span className={styles.meta}>{meta}</span>
         </span>
         {!readOnly && state === "open" && (
-          <Button variant={open ? "ghost" : "primary"} onClick={() => setExpanded(!open)} aria-expanded={open}>
+          <Button data-control="sealed-form-open" variant={open ? "ghost" : "primary"} onClick={() => setExpanded(!open)} aria-expanded={open}>
             {open ? "Collapse" : "Fill form"}
           </Button>
         )}
@@ -237,7 +237,7 @@ export function SealedFormCard({ card, readOnly }: { card: FormCard; readOnly: b
           {state === "submitting" && !sending && <p className={styles.meta}>Sent; held until the node reconnects.</p>}
           {error && <Alert>{error}</Alert>}
           <div className={styles.actions}>
-            <Button type="submit" variant="primary" busy={state === "submitting"} disabled={state !== "open" || !!trust || !complete(fields, values)}>
+            <Button data-control="sealed-form-send" type="submit" variant="primary" busy={state === "submitting"} disabled={state !== "open" || !!trust || !complete(fields, values)}>
               Seal and send
             </Button>
           </div>

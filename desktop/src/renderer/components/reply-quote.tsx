@@ -78,7 +78,7 @@ export function ReplyChip({ original, me, onCancel }: { original: ChatMessage; m
         </span>
         <span className={styles.text}>{p.text}</span>
       </div>
-      <button type="button" className={styles.cancel} aria-label="Cancel reply" onClick={onCancel}>
+      <button data-control="reply-cancel" type="button" className={styles.cancel} aria-label="Cancel reply" onClick={onCancel}>
         ×
       </button>
     </div>

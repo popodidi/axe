@@ -504,6 +504,13 @@ enum TelemetryCmd {
         /// One JSON object per line
         #[arg(long)]
         json: bool,
+        /// Only lines from this time on: RFC 3339, or how long ago (10m, 2h).
+        /// An hour's counts carry the time the hour started
+        #[arg(long, value_name = "TIME|DURATION", value_parser = telemetry_time)]
+        since: Option<i64>,
+        /// Only lines before this time: RFC 3339, or how long ago
+        #[arg(long, value_name = "TIME|DURATION", value_parser = telemetry_time)]
+        until: Option<i64>,
     },
 }
 
@@ -9632,8 +9639,19 @@ pub fn run() -> Result<()> {
     result
 }
 
+/// Milliseconds since 1970 of `--since` and `--until`: a time, or how long ago.
+fn telemetry_time(s: &str) -> std::result::Result<i64, String> {
+    if let Ok(t) = chrono::DateTime::parse_from_rfc3339(s) {
+        return Ok(t.timestamp_millis());
+    }
+    match axe_core::bot::parse_duration(s) {
+        Ok(ago) => Ok(chrono::Utc::now().timestamp_millis() - ago * 1000),
+        Err(_) => Err("a time (2026-01-05T10:15:00Z) or how long ago (10m, 2h)".into()),
+    }
+}
+
 /// `axe telemetry inspect`: the kept lines, oldest first.
-fn print_telemetry(json: bool) -> Result<()> {
+fn print_telemetry(json: bool, since: Option<i64>, until: Option<i64>) -> Result<()> {
     use std::io::Write as _;
     let cfg = Config::load(&config::default_path()?)?.telemetry;
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
@@ -9650,6 +9668,10 @@ fn print_telemetry(json: bool) -> Result<()> {
         );
     }
     for (process, mut row) in axe_core::telemetry::read(&cfg) {
+        let at = telemetry_at(&row);
+        if since.is_some_and(|t| at < t) || until.is_some_and(|t| at >= t) {
+            continue;
+        }
         let line = if json {
             row["process"] = json!(process);
             row.to_string()
@@ -9664,16 +9686,23 @@ fn print_telemetry(json: bool) -> Result<()> {
     Ok(())
 }
 
+/// When a line was, in milliseconds since 1970.
+fn telemetry_at(row: &Value) -> i64 {
+    row["at"].as_i64().unwrap_or(0) * 1000 + row["at_ms"].as_i64().unwrap_or(0)
+}
+
 /// `2026-12-24T05:00:00Z server op op=task.add ... count=3`.
 fn telemetry_line(process: &str, row: &Value) -> String {
-    let at = row["at"]
-        .as_i64()
-        .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    let digits = match row["at_ms"].is_null() {
+        true => chrono::SecondsFormat::Secs,
+        false => chrono::SecondsFormat::Millis,
+    };
+    let at = chrono::DateTime::from_timestamp_millis(telemetry_at(row))
+        .map(|t| t.to_rfc3339_opts(digits, true))
         .unwrap_or_default();
     let mut line = format!("{at} {process} {}", row["event"].as_str().unwrap_or("?"));
     for (k, v) in row.as_object().into_iter().flatten() {
-        if !matches!(k.as_str(), "at" | "run" | "event") {
+        if !matches!(k.as_str(), "at" | "at_ms" | "run" | "seq" | "event") {
             let v = v.as_str().map_or_else(|| v.to_string(), String::from);
             line.push_str(&format!(" {k}={v}"));
         }
@@ -10379,8 +10408,8 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             }
         }
         Cmd::Telemetry {
-            command: TelemetryCmd::Inspect { json },
-        } => print_telemetry(*json)?,
+            command: TelemetryCmd::Inspect { json, since, until },
+        } => print_telemetry(*json, *since, *until)?,
         Cmd::Config => {
             let cfg_path = config::default_path()?;
             let cfg = Config::load(&cfg_path)?;

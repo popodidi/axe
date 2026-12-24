@@ -114,10 +114,10 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
       }
       footer={
         <>
-          <Button onClick={close} disabled={busy}>
+          <Button data-control="pairing-cancel" onClick={close} disabled={busy}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={() => void connect()} busy={busy} disabled={needsKey && !apiKey}>
+          <Button data-control="pairing-connect" variant="primary" onClick={() => void connect()} busy={busy} disabled={needsKey && !apiKey}>
             Connect profile
           </Button>
         </>

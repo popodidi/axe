@@ -1720,6 +1720,7 @@ export class MockApi implements AxeApi {
       return { ok: true, value: structuredClone(this.sinks[i]) };
     });
   }
+  telemetry() {}
   openNotificationSettings() {
     return this.reply("openNotificationSettings", [], () => ({ ok: true as const, value: null }));
   }

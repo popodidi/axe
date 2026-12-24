@@ -336,3 +336,64 @@ fn inspect_prints_a_line_an_event_and_where_it_is() {
         "{text}"
     );
 }
+
+/// Axe Desktop's lines (`desktop/src/main/telemetry`): in order to the
+/// millisecond with the other processes' ones, and a time range picks them.
+#[test]
+fn inspect_shows_desktop_events_in_order_and_by_time() {
+    let rig = Rig::new("");
+    std::fs::create_dir_all(rig.log()).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let press = |ago: i64, ms: u32, seq: u32, stage: &str| {
+        json!({"at": now - ago, "at_ms": ms, "seq": seq, "run": 1, "event": "press_single",
+            "stage": stage, "view": "app", "app_active": true, "press": 1})
+        .to_string()
+    };
+    let recent = [
+        press(5, 80, 3, "click"),
+        press(5, 20, 2, "pointer_down"),
+        press(1800, 999, 1, "received"),
+        press(4000, 0, 0, "pointer_up"),
+    ];
+    std::fs::write(rig.log().join("desktop-1-1.recent"), recent.join("\n")).unwrap();
+    std::fs::write(
+        rig.log().join("desktop-1.open"),
+        json!({"at": now - 600, "run": 1, "event": "press", "count": 3}).to_string(),
+    )
+    .unwrap();
+
+    let stages = |args: &[&str]| -> Vec<String> {
+        rig.inspect(&[&["--json"], args].concat(), &ON)
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .inspect(|v| assert_eq!(v["process"], "desktop"))
+            .map(|v| v["stage"].as_str().unwrap_or("count").to_string())
+            .collect()
+    };
+    // The one past an hour is gone.
+    assert_eq!(stages(&[]), ["received", "count", "pointer_down", "click"]);
+    assert_eq!(stages(&["--since", "1m"]), ["pointer_down", "click"]);
+    assert_eq!(stages(&["--until", "1m"]), ["received", "count"]);
+    let at = |ms: i64| {
+        chrono::DateTime::from_timestamp_millis((now - 5) * 1000 + ms)
+            .unwrap()
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    };
+    let (from, to) = (at(20), at(80));
+    assert_eq!(
+        stages(&["--since", &from, "--until", &to]),
+        ["pointer_down"]
+    );
+
+    let text = rig.inspect(&["--since", &from], &ON);
+    let line = text.lines().nth(1).unwrap();
+    assert_eq!(
+        line,
+        format!("{from} desktop press_single app_active=true press=1 stage=pointer_down view=app")
+    );
+    let bad = std::process::Command::new(common::BIN)
+        .args(["telemetry", "inspect", "--since", "yesterday"])
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2), "{bad:?}");
+}

@@ -19,7 +19,7 @@ export function ActivationBanner({ state, onSettings }: { state: ProfilesState; 
       <div className={styles.banner} role="status" data-testid="activation">
         <span>No active profile. Choose one:</span>
         {state.profiles.map((p) => (
-          <button key={p.id} type="button" className={styles.action} onClick={() => void api.switchProfile(p.id)}>
+          <button data-control="profile-switch" key={p.id} type="button" className={styles.action} onClick={() => void api.switchProfile(p.id)}>
             {p.name}
           </button>
         ))}
@@ -32,7 +32,7 @@ export function ActivationBanner({ state, onSettings }: { state: ProfilesState; 
     return (
       <div className={styles.banner} role="status" data-testid="core-update">
         <span title={core}>{core}</span>
-        <button type="button" className={styles.action} onClick={() => void api.restartDaemons()}>
+        <button data-control="daemons-restart" type="button" className={styles.action} onClick={() => void api.restartDaemons()}>
           Restart now
         </button>
       </div>
@@ -48,7 +48,7 @@ export function ActivationBanner({ state, onSettings }: { state: ProfilesState; 
         Copy
       </button>
       {retry && (
-        <button type="button" className={styles.action} onClick={() => void api.switchProfile(retry)}>
+        <button data-control="profile-switch" type="button" className={styles.action} onClick={() => void api.switchProfile(retry)}>
           Retry
         </button>
       )}

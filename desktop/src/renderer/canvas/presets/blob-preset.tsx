@@ -117,6 +117,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
             </>
           )}
           <Button
+            data-control="blob-download"
             size="sm"
             onClick={() => {
               if (links) void links.openLink(`blob:${sha256}`, { explicitExternal: true, download: true });

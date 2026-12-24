@@ -21,7 +21,7 @@ export function ConnStateView({ state, onSettings }: { state: ConnState; onSetti
   const [note, setNote] = useState<string | null>(null);
   const host = state.host || "the server";
   const retry = (
-    <button type="button" className={styles.action} onClick={() => void api.retry()}>
+    <button data-control="connection-retry" type="button" className={styles.action} onClick={() => void api.retry()}>
       Retry
     </button>
   );

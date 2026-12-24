@@ -42,7 +42,7 @@ function CodeBlock({ children, ...props }: ComponentProps<"pre">) {
   };
   return (
     <div className={styles.code}>
-      <button type="button" className={styles.copy} onClick={copy}>
+      <button data-control="code-copy" type="button" className={styles.copy} onClick={copy}>
         {copied ? "Copied" : "Copy"}
       </button>
       <SharedCodeBlock {...props}>{children}</SharedCodeBlock>
@@ -110,6 +110,7 @@ const components: Omit<Components, "pre" | "code" | "blockquote"> = {
     const h = useContext(HandlersContext);
     return (
       <a
+        data-control="link"
         href={href}
         onClick={(e) => {
           e.preventDefault();

@@ -19,6 +19,7 @@ import type { WidgetManifest } from "./canvas/contract";
 import type { WidgetBounds, WidgetEvent, WidgetMountOptions, WidgetPaneDiagnostics, WidgetPaneState } from "./widget-sandbox";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import type { ChatShortcutCommand, TabNumber } from "./shortcuts";
+import type { TelemetryNote } from "./telemetry-note";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
 export type { MessageEditBody, Result };
@@ -283,6 +284,8 @@ export type AxeApi = {
   setNotificationSink(change: SinkChange): Promise<Result<NotificationSink>>;
   /** macOS System Settings → Notifications (allow, banners, Focus). */
   openNotificationSettings(): Promise<Result<null>>;
+  /** One thing the window saw, for the local activity log (`telemetry.ts`). */
+  telemetry(note: TelemetryNote): void;
 };
 
 /** A section in Settings (`settings-dialog.tsx`). */
@@ -460,6 +463,7 @@ export const CH = {
   removeNotificationRule: "axe:remove-notification-rule",
   setNotificationSink: "axe:set-notification-sink",
   openNotificationSettings: "axe:open-notification-settings",
+  telemetry: "axe:telemetry",
 } as const;
 
 /** Events a notification rule may name (task, chat, service, routine). */

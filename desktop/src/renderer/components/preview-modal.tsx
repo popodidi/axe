@@ -690,7 +690,7 @@ export function PreviewModal({
                     Actual
                   </button>
                   {item.download !== false && item.src && (
-                    <a className={styles.actionLink} href={item.src} download={item.name}>
+                    <a data-control="preview-download" className={styles.actionLink} href={item.src} download={item.name}>
                       Download
                     </a>
                   )}

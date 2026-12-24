@@ -380,6 +380,7 @@ function PaneBox({
               {hasExtraActions && <span className={styles.actionDivider} aria-hidden="true" />}
               {isDocPane && (
                 <button
+                  data-control="pane-reading-mode"
                   type="button"
                   className={styles.actionBtn}
                   data-reading-mode-toggle=""
@@ -400,6 +401,7 @@ function PaneBox({
               {compactActions ? (
                 <div ref={overflowRef} className={styles.overflowWrap}>
                   <button
+                    data-control="pane-more"
                     type="button"
                     className={styles.actionBtn}
                     aria-label={`More actions for ${label}`}
@@ -414,6 +416,7 @@ function PaneBox({
                   {effectiveOverflowOpen && (
                     <div className={styles.overflowMenu} role="menu" aria-label={`Pane actions for ${label}`}>
                       <button
+                        data-control="pane-split-right"
                         type="button"
                         role="menuitem"
                         className={styles.overflowItem}
@@ -428,6 +431,7 @@ function PaneBox({
                         <kbd className={styles.overflowHint}>⌘D</kbd>
                       </button>
                       <button
+                        data-control="pane-split-down"
                         type="button"
                         role="menuitem"
                         className={styles.overflowItem}
@@ -442,6 +446,7 @@ function PaneBox({
                         <kbd className={styles.overflowHint}>⌘⇧D</kbd>
                       </button>
                       <button
+                        data-control="pane-zoom"
                         type="button"
                         role="menuitem"
                         className={styles.overflowItem}
@@ -464,6 +469,7 @@ function PaneBox({
               ) : (
                 <>
                   <button
+                    data-control="pane-split-right"
                     type="button"
                     className={styles.actionBtn}
                     data-split-trigger=""
@@ -479,6 +485,7 @@ function PaneBox({
                     <SplitRightIcon className={styles.actionIcon} />
                   </button>
                   <button
+                    data-control="pane-split-down"
                     type="button"
                     className={styles.actionBtn}
                     data-split-trigger=""
@@ -494,6 +501,7 @@ function PaneBox({
                     <SplitDownIcon className={styles.actionIcon} />
                   </button>
                   <button
+                    data-control="pane-zoom"
                     type="button"
                     className={styles.actionBtn}
                     aria-label={zoomed ? `Exit zoom for ${label}` : `Zoom ${label}`}
@@ -510,6 +518,7 @@ function PaneBox({
                 </>
               )}
               <button
+                data-control="pane-close"
                 type="button"
                 className={styles.actionBtn}
                 aria-label={`Close ${label}`}

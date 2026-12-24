@@ -1331,6 +1331,7 @@ function ChatThreadSublayer({
                 <>
                   <div className={styles.threadRowWrap} data-has-actions={canManage || undefined}>
                     <button
+                      data-control="sidebar-thread"
                       type="button"
                       className={styles.threadItem}
                       aria-current={selected ? "true" : undefined}
@@ -1587,7 +1588,7 @@ function SidebarThreadsPage({
           <span>Back</span>
         </button>
         {overlay && onClose && (
-          <button type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
+          <button data-control="sidebar-close" type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
             ×
           </button>
         )}
@@ -1642,6 +1643,7 @@ function SidebarThreadsPage({
                 return (
                   <li key={t.id} data-reorder-key={`t${t.id}`} className={styles.row}>
                     <button
+                      data-control="sidebar-thread"
                       type="button"
                       className={styles.threadItem}
                       aria-current={selected ? "true" : undefined}
@@ -2034,6 +2036,7 @@ export function ChatRail({
       return (
         <li key={item.id} data-reorder-key={item.id} className={styles.row}>
           <button
+            data-control="sidebar-archived-chat"
             type="button"
             className={styles.roItem}
             aria-current={selected ? "true" : undefined}
@@ -2078,6 +2081,7 @@ export function ChatRail({
           data-selection-radius="primary"
         >
           <button
+            data-control="sidebar-chat"
             type="button"
             className={styles.item}
             aria-current={selected ? "true" : undefined}
@@ -2176,7 +2180,7 @@ export function ChatRail({
             <span className={styles.headerRight}>
               <span className={styles.count}>{writable.length}</span>
               {overlay && onClose && (
-                <button type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
+                <button data-control="sidebar-close" type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
                   ×
                 </button>
               )}

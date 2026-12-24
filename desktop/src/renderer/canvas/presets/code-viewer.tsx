@@ -120,6 +120,7 @@ export function CodeViewer({ source, path, contentType, mode, wrap, onWrapChange
             Wrap
           </button>
           <button
+            data-control="code-copy"
             type="button"
             className={cx(styles.btn, styles.copyBtn)}
             aria-label={`Copy ${path || "source"}`}

@@ -1002,6 +1002,7 @@ export function Cmdk({
               </span>
             )}
             <input
+              data-control="cmdk-input"
               ref={input}
               className={styles.input}
               role="combobox"
@@ -1124,6 +1125,7 @@ export function Cmdk({
                 key={i.id}
                 id={`cmdk-${i.id}`}
                 role="option"
+                data-control="cmdk-item"
                 aria-selected={n === activeIndex}
                 data-kind={i.kind}
                 data-resource-ref={i.resource?.ref}

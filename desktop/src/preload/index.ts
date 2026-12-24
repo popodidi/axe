@@ -144,6 +144,7 @@ const api: AxeApi = {
   removeNotificationRule: (target) => ipcRenderer.invoke(CH.removeNotificationRule, target),
   setNotificationSink: (change) => ipcRenderer.invoke(CH.setNotificationSink, change),
   openNotificationSettings: () => ipcRenderer.invoke(CH.openNotificationSettings),
+  telemetry: (note) => ipcRenderer.send(CH.telemetry, note),
 };
 
 contextBridge.exposeInMainWorld("axe", api);

@@ -123,6 +123,8 @@ export type RcHostDeps = {
   /** Main-process scoped screenshot capture (`workspace.screenshot`). */
   screenshot?: (args: Record<string, unknown>) => Promise<RcResult>;
   onDriveChange?: (view: RcDriveView) => void;
+  /** Every change of a bot's lease, its end too. */
+  onLease?: (lease: RcLeaseView) => void;
   onTakeOverChat?: (bot: string) => void;
   timers?: RcTimers;
   now?: () => number;
@@ -1509,6 +1511,7 @@ export class RcHost {
   }
 
   private emitLeaseEvent(lease: RcLeaseView): void {
+    this.deps.onLease?.(lease);
     for (const w of this.watches.values()) {
       if (!w.ready) continue;
       if (w.actorKind === "owner" || w.run === lease.run) {

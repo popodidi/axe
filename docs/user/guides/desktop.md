@@ -1309,6 +1309,22 @@ from the release list already fetched. Axe Edge ignores ranges.
   a banner shows **Core update ready** with a **Restart now** button
   (`desktop/src/renderer/components/activation-banner.tsx`).
 
+## 6b. Local activity log
+
+Axe counts what it does, how long it takes and what fails, in files on this Mac
+only; nothing is sent. For the last hour it also keeps single events in order:
+which button a click reached, shortcuts, panes, window focus and remote control.
+It never records text, titles, URLs, positions or anything inside a web page or
+a store widget. After something went wrong, look with:
+
+```sh
+axe telemetry inspect --since 10m
+```
+
+What each entry means and how to turn it off (`[telemetry] enabled = false` in
+`~/.config/axe/config.toml`, or `DO_NOT_TRACK=1`, then restart Axe):
+[Local activity log](activity-log.md).
+
 ## 7. Uninstall and cleanup
 
 To remove Axe and all local state from a Mac:

@@ -3,9 +3,10 @@ title: "Local activity log"
 description: "What axe records about itself on your machine, where it is, how to read it and how to turn it off. Nothing is sent."
 ---
 
-`axe server`, `axe node` and `axe mono` keep a small log of their own work:
-how often each operation ran, how long it took and what failed. It helps you,
-or an agent you ask, find out why something was slow or broke.
+`axe server`, `axe node`, `axe mono` and [Axe (macOS)](desktop.md) keep a small
+log of their own work: how often each operation ran, how long it took and what
+failed. It helps you, or an agent you ask, find out why something was slow or
+broke.
 
 **It stays on your machine.** axe has no code that sends it anywhere.
 
@@ -14,11 +15,14 @@ or an agent you ask, find out why something was slow or broke.
 ```sh
 axe telemetry inspect          # one line per entry, oldest first
 axe telemetry inspect --json   # one JSON object per line
+axe telemetry inspect --since 10m                     # the last ten minutes
+axe telemetry inspect --since 2026-12-24T05:10:00Z --until 2026-12-24T05:15:00Z
 ```
 
 Run it on the machine whose log you want: the server and each node keep their
 own. The first line says whether recording is on and where the files are. The
-counts are per hour and include the current hour so far, up to a minute late.
+counts are per hour, carry the time the hour started, and include the current
+hour so far, up to a minute late.
 
 ```text
 2026-12-24T05:00:00Z server op caller=owner count=12 cpu_ms=9.1 max_ms=4.2 ms=14.8 op=task.list outcome=ok under_10ms=12
@@ -40,15 +44,55 @@ counts are per hour and include the current hour so far, up to a minute late.
 | `log`, `panic` | Warnings, errors and crashes, by the line of axe's source code that raised them |
 | `process` | axe's version and commit, uptime, CPU time and peak memory |
 
+Axe (macOS), shown as `desktop`, records:
+
+| Entry | What it counts |
+|---|---|
+| `ipc` | Calls from the window to the app's core, by channel |
+| `hub_action` | What you did to the data the window shows, by type (`sendMessage`, `markRead`) |
+| `press` | Mouse presses, by how far each got (below) |
+| `shortcut` | Key chords the app acted on, by name (`search`, `new_tab`). No other key is looked at |
+| `window` | The app became active or inactive; its window got or lost focus, was shown, hidden, minimized or closed |
+| `remote_control` | [Remote control](desktop.md#5e-remote-control) that started and ended, and why |
+| `pane` | Panes opened, closed, shown and hidden, by type, and how long each was visible. A store widget is only ever `custom` |
+| `freeze`, `slow_input` | The window stood still for 100 ms or more; input that took 200 ms or more to show |
+| `error`, `crash` | Errors nothing handled, by their place in the app's own scripts, and processes of the app that ended by themselves |
+
 Each has one entry per hour. An error, or a call slower than 500 ms, also gets
 an entry of its own (`op_single`, `http_single` and so on), at most 60 a
 minute.
+
+### The last hour in Axe (macOS)
+
+Axe (macOS) also keeps its single events in order for **one hour**, at most
+2 MB of them: every press, shortcut, action, pane, window and remote-control
+change, with its time to the millisecond. So "I clicked and nothing happened"
+can be looked up right after:
+
+```text
+2026-12-24T05:12:41.120Z desktop press_single app_active=true button=left control=none press=7 stage=received view=app window_focused=true
+2026-12-24T05:12:41.121Z desktop press_single app_active=true button=left control=sidebar-chat press=7 stage=pointer_down view=app window_focused=true
+2026-12-24T05:12:41.196Z desktop press_single app_active=true button=left control=sidebar-chat press=7 stage=pointer_up view=app window_focused=true
+2026-12-24T05:12:41.196Z desktop press_single app_active=true button=left control=sidebar-chat press=7 stage=click view=app window_focused=true
+```
+
+`press` numbers the presses. The last `stage` a press has is where it stopped:
+`received` (a view of the window got it), `pointer_down`, `pointer_up`,
+`click`. `control` is the fixed id of the button at or around that place,
+`unknown` when it has none. The button's text and the pointer's position are
+not recorded.
+
+`view` is what got the press: the `app` itself, a `browser` pane or a store
+`widget`. Of a press inside a web page or a store widget only that is recorded,
+and nothing else that happens in there. A press that macOS never hands to Axe,
+such as the one that only brings its window to the front, leaves no entry.
 
 An entry holds only numbers, yes or no, and names from fixed lists in axe's
 code. A name that is not on its list is recorded as `other`. Prompts, messages,
 error text, file paths, URLs, commands and the names of your bots, tasks and
 repos are never in it: no field could hold them. Every field and list is in
-`crates/axe-core/src/telemetry/events.json`.
+`crates/axe-core/src/telemetry/events.json`, and Axe (macOS)'s in
+`desktop/src/shared/telemetry-events.json`.
 
 ## Where it is, and for how long
 
@@ -72,7 +116,12 @@ Either one is enough, on each machine:
   ```
 
 - `DO_NOT_TRACK=1` in the environment of `axe server`, `axe node` or
-  `axe mono`.
+  `axe mono`. Axe (macOS) also takes it from your login shell (`~/.zshrc`).
+
+Axe (macOS) reads the same config file for its own log. The local server and
+node it runs for a profile have a config file each, in the profile's folder
+([Axe (macOS)](desktop.md#5-menu-bar-tray-and-launchd-daemons)): set it there
+too.
 
 Restart axe after the change. What is already there stays readable until it is
 7 days old; delete the folder to remove it at once.

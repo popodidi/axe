@@ -96,6 +96,7 @@ function Attachments({ list }: { list: Attachment[] }) {
         <div className={styles.images} data-count={Math.min(images.length, 4)}>
           {images.map((a) => (
             <button
+              data-control="attachment-image"
               key={a.sha256}
               type="button"
               className={styles.thumb}
@@ -123,6 +124,7 @@ function Attachments({ list }: { list: Attachment[] }) {
           ) : (
             <div key={a.sha256} className={styles.file}>
               <button
+                data-control="attachment-file"
                 type="button"
                 className={styles.fileOpen}
                 aria-label={`Open file ${a.name}`}
@@ -136,7 +138,7 @@ function Attachments({ list }: { list: Attachment[] }) {
                   {[a.mime, size(a.size)].filter(Boolean).join(" · ")}
                 </span>
               </button>
-              <a className={styles.fileAction} href={api.blobUrl(a.sha256)} download={a.name}>
+              <a data-control="attachment-download" className={styles.fileAction} href={api.blobUrl(a.sha256)} download={a.name}>
                 Download
               </a>
             </div>
@@ -185,6 +187,7 @@ function Buttons({ chatId, m, readOnly, decided }: { chatId: number; m: ChatMess
         const mine = chosen?.data === data;
         return (
           <button
+            data-control="message-button"
             key={data}
             type="button"
             className={styles.botButton}
@@ -220,6 +223,7 @@ function Reactions({ chatId, m, me, readOnly }: { chatId: number; m: ChatMessage
     <div className={styles.reactions}>
       {[...counts].map(([emoji, n]) => (
         <button
+          data-control="message-reaction"
           key={emoji}
           type="button"
           className={styles.reaction}
@@ -783,6 +787,7 @@ export const MessageView = memo(function MessageView({
   else if (editing !== null)
     body = (
       <textarea
+        data-control="message-edit"
         className={styles.editor}
         aria-label="Edit message"
         value={editing}
@@ -873,7 +878,7 @@ export const MessageView = memo(function MessageView({
         {!f.deleted && <Buttons chatId={chatId} m={m} readOnly={readOnly} decided={decided} />}
         {!f.deleted && <Reactions chatId={chatId} m={m} me={me} readOnly={readOnly} />}
         {!inThread && m.thread && m.thread.reply_count > 0 && (
-          <button type="button" className={styles.threadPill} onClick={(e) => onOpenThread(m, e.currentTarget)}>
+          <button data-control="message-open-thread" type="button" className={styles.threadPill} onClick={(e) => onOpenThread(m, e.currentTarget)}>
             ↳ {m.thread.reply_count} {m.thread.reply_count === 1 ? "reply" : "replies"}
           </button>
         )}
@@ -888,6 +893,7 @@ export const MessageView = memo(function MessageView({
               <>
                 {QUICK_REACTIONS.map((e) => (
                   <button
+                    data-control="message-react"
                     key={e}
                     type="button"
                     className={styles.barButton}
@@ -900,29 +906,30 @@ export const MessageView = memo(function MessageView({
                     {e}
                   </button>
                 ))}
-                <button type="button" className={styles.barButton} aria-label="Close reactions" onClick={() => setPicker(false)}>
+                <button data-control="message-react-close" type="button" className={styles.barButton} aria-label="Close reactions" onClick={() => setPicker(false)}>
                   ×
                 </button>
               </>
             ) : (
               <>
                 {!readOnly && (
-                  <BarButton label="React" onClick={() => setPicker(true)}>
+                  <BarButton data-control="message-react" label="React" onClick={() => setPicker(true)}>
                     <Icon name="react" />
                   </BarButton>
                 )}
                 {onShowInChat && (
-                  <BarButton label="Show in chat" onClick={onShowInChat}>
+                  <BarButton data-control="message-show-in-chat" label="Show in chat" onClick={onShowInChat}>
                     <Icon name="show" />
                   </BarButton>
                 )}
                 {showReplyAction && (
-                  <BarButton label="Reply" onClick={() => replyTo(chatId, m)}>
+                  <BarButton data-control="message-reply" label="Reply" onClick={() => replyTo(chatId, m)}>
                     <Icon name="reply" />
                   </BarButton>
                 )}
                 {showThreadAction && (
                   <BarButton
+                    data-control="message-reply-in-thread"
                     label="Reply in thread"
                     tip={canThread ? "Reply in thread" : "This server does not support threads"}
                     disabled={!canThread}
@@ -932,7 +939,7 @@ export const MessageView = memo(function MessageView({
                   </BarButton>
                 )}
                 {m.text && (
-                  <BarButton label={copied ? "Copied" : "Copy"} onClick={copy}>
+                  <BarButton data-control="message-copy" label={copied ? "Copied" : "Copy"} onClick={copy}>
                     <Icon name={copied ? "check" : "copy"} />
                   </BarButton>
                 )}
@@ -941,7 +948,7 @@ export const MessageView = memo(function MessageView({
                     label="More actions"
                     items={more}
                     trigger={
-                      <button type="button" className={styles.barButton}>
+                      <button data-control="message-more" type="button" className={styles.barButton}>
                         <Icon name="more" />
                       </button>
                     }

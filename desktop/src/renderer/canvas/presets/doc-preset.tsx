@@ -194,6 +194,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       h3: ({ children }) => <h3 id={nextHeadingId(children)}>{children}</h3>,
       a: ({ href, download, children }) => (
         <a
+          data-control="link"
           href={href}
           onClick={(e) => {
             e.preventDefault();
