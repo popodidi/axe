@@ -83,8 +83,8 @@ pub(super) fn unoffered(v: &Value) -> bool {
 }
 
 /// `req` asks for something this server does not have. From a node below the
-/// minimum: it is outdated from here on. Its link is dropped, so that it
-/// registers again and learns so, and it gets the 426.
+/// minimum: its link is dropped, so that it registers again and learns that
+/// it is outdated, and it gets the 426.
 pub(super) fn unknown(st: &State, req: &Request) -> Option<Response> {
     let id = sender(req)?;
     let level = level(req);
