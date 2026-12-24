@@ -590,10 +590,6 @@ pub fn operation_to(
             }
             json!(result)
         }
-        "rule_import" => {
-            let rules: Vec<crate::rule::NewRule> = serde_json::from_value(b["rules"].clone())?;
-            crate::rule::import(&tx, &actor, &rules, field(b, "source")?)?
-        }
         // The stored runtime config layers of a task or a bot
         // (`runtime_config`); the node resolves and applies health.
         // Stage 2 on the asking node (`node=` / `node-label=` rules).

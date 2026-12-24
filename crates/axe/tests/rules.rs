@@ -1,4 +1,4 @@
-//! Selection rules end to end: a v0.16 node's one-time import, specificity
+//! Selection rules end to end: specificity
 //! and priority at claim, fallback down a rule's `use` list, the model and
 //! effort arguments, the runtime label, and the edit log.
 mod common;
@@ -67,41 +67,6 @@ fn rules(s: &Server) -> Vec<Value> {
 
 fn log(s: &Server) -> Vec<Value> {
     serde_json::from_str(&s.ok(&["rule", "log", "--json"])).unwrap()
-}
-
-/// A v0.16 node still sends its config's agent lists once at every start
-/// (`rule_import`): the server stores them the first time only.
-#[test]
-fn a_v016_nodes_rule_import_is_taken_once() {
-    let d = tempfile::tempdir().unwrap();
-    let cfg = config(d.path(), &[], AGENTS);
-    let s = Server::start_with(d.path(), &cfg, Some(TOKEN), &[], &[]);
-    let post = |path: &str, body: Value| -> Value {
-        ureq::post(&format!("{}{path}", s.url))
-            .set("Authorization", &format!("Bearer {TOKEN}"))
-            .send_json(body)
-            .unwrap()
-            .into_json()
-            .unwrap()
-    };
-    let reg = post(
-        "/api/dispatcher/register",
-        json!({"protocol": axe::version::PROTOCOL, "id": "n1", "generation": ""}),
-    );
-    let import = |id: &str| {
-        post(
-            "/api/dispatcher/operation",
-            json!({"dispatcher": "n1", "generation": reg["generation"], "operation_id": id,
-                "op": "rule_import", "body": {"source": "config", "rules": [
-                    {"match": {}, "use": [{"harness": "claude-code"}], "priority": 0},
-                    {"match": {"label": "b"}, "use": [{"harness": "codex"}], "priority": 1}]}}),
-        )
-    };
-    import("first");
-    assert_eq!(rules(&s).len(), 2);
-    import("second");
-    let kinds: Vec<Value> = log(&s).iter().map(|e| e["kind"].clone()).collect();
-    assert_eq!(kinds, ["import", "imported", "imported"]);
 }
 
 #[test]
