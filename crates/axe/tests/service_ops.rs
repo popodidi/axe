@@ -411,7 +411,6 @@ const UNMIGRATED: &[&str] = &[
     "POST /api/nodes/join",
     // Internal node / dispatcher protocol adapters.
     "GET /api/dispatcher",
-    "POST /api/claim",
     "POST /api/dispatcher/admission",
     "POST /api/dispatcher/adopt-logs",
     "POST /api/dispatcher/log-catalog",

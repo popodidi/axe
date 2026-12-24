@@ -337,7 +337,7 @@ and `stale` flags an old report. A node that cannot run a pick says so with
 its id and runtimes (`unknown agent X: node b has …`, `Dispatcher::missing`
 in `crates/axe-node/src/dispatch.rs`). A node's
 `claim` and `bot_claim` operations (each at the fence of the server's offer),
-`POST /api/claim` with a node key, the services it is handed over its link
+the services it is handed over its link
 and the service tokens it may mint cover only work bound to it (a bot allowed
 on the node, a task on its pinned or requested node, else its owner's allowed
 nodes, `node_bind::task_nodes`; a service on its node), so a
@@ -866,7 +866,7 @@ unauthenticated credential exchanges (`POST /api/tokens/pairing/redeem`,
 `POST /api/nodes/join`), binary transfers (`/api/blobs`,
 `/api/bots/{name}/tg/send-file`, `/api/bots/{name}/tg/file/{id}`,
 `/api/bots/{name}/wakes/{id}/voice`, `/api/backup`) and the internal
-node/dispatcher protocol (`/api/dispatcher*`, `POST /api/claim`).
+node/dispatcher protocol (`/api/dispatcher*`).
 
 ## Remote control
 

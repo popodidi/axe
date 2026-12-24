@@ -21,7 +21,7 @@ use crate::blob;
 use crate::bot;
 use crate::channel;
 use crate::config::Config;
-use crate::db::{self, Actor, Claim, RunFilter};
+use crate::db::{self, Actor, RunFilter};
 use crate::doc;
 use crate::form;
 use crate::goal;
@@ -3202,9 +3202,7 @@ fn write_topics(st: &State, req: &Request, resp: &Response) -> Option<Topics> {
         ["api", "nodes", _, "migrate"] => Topics::of([Topic::Node, Topic::Bots]),
         ["api", "nodes", ..] => Topics::of([Topic::Node]),
         ["api", "runtimes", ..] => Topics::of([Topic::Runtimes]),
-        ["api", "tasks", ..] | ["api", "claim"] | ["api", "routines", ..] => {
-            Topics::of([Topic::Tasks])
-        }
+        ["api", "tasks", ..] | ["api", "routines", ..] => Topics::of([Topic::Tasks]),
         ["api", "goals", ..] => Topics::of([Topic::Goals]),
         ["api", "docs", ..] => Topics::of([Topic::Docs]),
         ["api", "blobs", ..] => Topics::of([Topic::Blobs]),
@@ -3754,11 +3752,6 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
     if let Some(why) = access::cite_mismatch(st, req.auth(st), req) {
         observe(403);
         return Ok(write_response(w, &error(403, &why), None)?);
-    }
-    // Owned work: a bot or task run changes only its own (or audits it).
-    if let Some(r) = access::work_gate(st, req) {
-        observe(r.status);
-        return Ok(write_response(w, &r, None)?);
     }
     // Node identity: a node key speaks only for its own node (or audits it).
     if let Some(r) = access::node_gate(st, req) {
@@ -4599,13 +4592,6 @@ fn watch_pause(st: &State, node: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
-struct ClaimBody {
-    by: String,
-    #[serde(flatten)]
-    who: Who,
-}
-
 fn task_id(s: &str) -> Result<i64> {
     s.parse()
         .map_err(|_| HttpError(400, format!("invalid task id {s:?}")).into())
@@ -4974,21 +4960,6 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
         ("POST", ["api", "dispatcher", "runtime-alert"]) => {
             let b: serde_json::Value = req.json()?;
             ok(200, &runtime_alert(st, &b)?)
-        }
-        ("POST", ["api", "claim"]) => {
-            let b: ClaimBody = req.json()?;
-            // A node's credential takes only work bound to its node.
-            let claimed = if access::node_caller(req, st) {
-                let scope = access::node_scope(st, req, "default")?;
-                node_bind::claim(&mut st.conn(), &b.who.actor(), &b.by, &scope)?
-            } else {
-                db::claim(&mut st.conn(), &b.who.actor(), &b.by, None)?
-            };
-            let task = match claimed {
-                Claim::Claimed(t) => Some(t),
-                _ => None,
-            };
-            ok(200, &json!({ "task": task }))
         }
         _ => {
             if let Some(r) = node_gate::unknown(st, req) {

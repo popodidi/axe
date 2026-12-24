@@ -358,7 +358,6 @@ fn writes_and_reads_require_the_token() {
             post(&url("/api/tasks/1/artifacts"), auth, r#"{"value":"x"}"#),
             401
         );
-        assert_eq!(post(&url("/api/claim"), auth, r#"{"by":"x"}"#), 401);
         let patch = ureq::request("PATCH", &url("/api/tasks/1"));
         let patch = match auth {
             Some(a) => patch.set("Authorization", a),
@@ -538,7 +537,7 @@ fn non_loopback_listen_needs_no_token_file_and_refuses_anonymous_requests() {
 }
 
 #[test]
-fn concurrent_cli_claims_have_one_winner() {
+fn concurrent_claims_have_one_winner() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     srv.ok(&[
@@ -553,8 +552,8 @@ fn concurrent_cli_claims_have_one_winner() {
     ]);
     let claims: Vec<_> = (0..12)
         .map(|i| {
-            let url = srv.url.clone();
-            std::thread::spawn(move || common::claim(&url, &format!("c{i}")))
+            let db = srv.db.clone();
+            std::thread::spawn(move || common::claim(&db, &format!("c{i}")))
         })
         .collect();
     let winners = claims.into_iter().filter_map(|c| c.join().unwrap()).count();

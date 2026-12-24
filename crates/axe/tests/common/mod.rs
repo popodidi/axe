@@ -481,15 +481,14 @@ pub fn server_cmd(db: &Path, config: &Path, token_file: &Path, args: &[&str]) ->
     c
 }
 
-/// Claims the oldest ready task at server `url` ([`Server::claim`]).
-pub fn claim(url: &str, by: &str) -> Option<i64> {
-    let v: serde_json::Value = ureq::post(&format!("{url}/api/claim"))
-        .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(serde_json::json!({ "by": by, "actor": "human" }))
-        .unwrap()
-        .into_json()
-        .unwrap();
-    v["task"]["id"].as_i64()
+/// Claims the oldest ready task in `db` ([`Server::claim`]).
+pub fn claim(db: &Path, by: &str) -> Option<i64> {
+    let mut c = axe::db::open(db).unwrap();
+    let human = axe::db::Actor::new("human");
+    match axe::db::claim(&mut c, &human, by, None).unwrap() {
+        axe::db::Claim::Claimed(t) => Some(t.id),
+        _ => None,
+    }
 }
 
 impl Server {
@@ -699,9 +698,9 @@ impl Server {
         self.request(path).call().unwrap().into_json().unwrap()
     }
 
-    /// Claims the oldest ready task for `by` as `human` (`POST /api/claim`).
+    /// Claims the oldest ready task for `by` as `human`.
     pub fn claim(&self, by: &str) -> Option<i64> {
-        claim(&self.url, by)
+        claim(&self.db, by)
     }
 
     /// The owner's chat with the paused fixture bot ([`OWNER`]), created on
