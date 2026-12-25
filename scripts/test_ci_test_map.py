@@ -113,10 +113,10 @@ class RecordTest(unittest.TestCase):
         self.assertEqual({'crates/a/src/x.rs': True, 'crates/a/src/y.rs': False}, got)
 
     def test_the_binaries_come_from_cargos_messages(self):
-        messages = '\n'.join(['not json', *(json.dumps({'reason': 'compiler-artifact', 'executable': e, 'target': {
+        messages = '\n'.join(['not json', *(json.dumps({'reason': 'compiler-artifact', 'executable': e, 'manifest_path': '/r/c/Cargo.toml', 'target': {
             'kind': [k], 'name': n}}) for e, k, n in (
                 ('/t/axe', 'bin', 'axe'), ('/t/forms-1', 'test', 'forms'), (None, 'lib', 'axe')))])
-        self.assertEqual(('/t/axe', {'test:forms': '/t/forms-1'}), ci_test_map.executables(messages))
+        self.assertEqual(('/t/axe', {'test:forms': ('/t/forms-1', '/r/c')}), ci_test_map.executables(messages))
 
 
 if __name__ == '__main__':

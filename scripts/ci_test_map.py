@@ -54,14 +54,15 @@ def llvm_tool(name):
 
 
 def executables(messages):
-    """The `axe` binary and each test program's, from cargo's JSON messages."""
+    """The `axe` binary, and each test program's with its package's folder,
+    from cargo's JSON messages."""
     axe, tests = None, {}
     for line in messages.splitlines():
         m = json.loads(line) if line.startswith('{') else {}
         if m.get('reason') != 'compiler-artifact' or not m.get('executable'):
             continue
         if m['target']['kind'] == ['test']:
-            tests[f'test:{m["target"]["name"]}'] = m['executable']
+            tests[f'test:{m["target"]["name"]}'] = (m['executable'], os.path.dirname(m['manifest_path']))
         elif m['target']['kind'] == ['bin'] and m['target']['name'] == 'axe':
             axe = m['executable']
     return axe, tests
@@ -78,7 +79,9 @@ def covered(export, root):
     return out
 
 
-def files_run(profiles, binaries, root=ROOT):
+def files_run(profiles, binaries, own, root=ROOT):
+    """The crates' sources and whether the program ran each. `own` is its test
+    file: a program that did not run even that was read wrong."""
     data = f'{profiles}.profdata'
     raw = sorted(str(p) for p in Path(profiles).iterdir())
     if not raw:
@@ -87,7 +90,10 @@ def files_run(profiles, binaries, root=ROOT):
     out = subprocess.run([llvm_tool('llvm-cov'), 'export', '--summary-only', f'--instr-profile={data}', binaries[0],
                           *(a for b in binaries[1:] for a in ('--object', b))],
                          check=True, stdout=subprocess.PIPE, text=True).stdout
-    return covered(json.loads(out), root)
+    files = covered(json.loads(out), root)
+    if not files.get(own):
+        raise ValueError(f'it did not run {own}')
+    return {f: ran for f, ran in files.items() if '/tests/' not in f}
 
 
 def compact(ran, commit, now):
@@ -100,7 +106,6 @@ def compact(ran, commit, now):
 
 def record(path, only=()):
     ws = ci_rust.Workspace.load()
-    cargo = ['cargo', 'test', '--locked', '--workspace']
     with tempfile.TemporaryDirectory(prefix='test-map-') as tmp:
         wrapper = Path(tmp) / 'rustc-coverage'
         wrapper.write_text(WRAPPER)
@@ -109,9 +114,11 @@ def record(path, only=()):
         env = {**os.environ, 'RUSTC_WORKSPACE_WRAPPER': str(wrapper), 'LLVM_PROFILE_FILE': '/dev/null'}
         names = sorted(p for p in ws.programs() if p.startswith('test:') and (not only or p in only))
         flags = [a for p in names for a in ('--test', p.removeprefix('test:'))]
-        built = subprocess.run(cargo + flags + ['--no-run', '--message-format=json-render-diagnostics'],
+        built = subprocess.run(['cargo', 'test', '--locked', '--workspace', '--no-run',
+                                '--message-format=json-render-diagnostics', *flags],
                                cwd=ROOT, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout
         axe, tests = executables(built)
+        own = {program: path for path, program in ws.files.items()}
         runs = {}
 
         def run(p):
@@ -121,11 +128,14 @@ def record(path, only=()):
             cases = ci_rust.mbt_cases(p, ws)
             mine = {**env, 'LLVM_PROFILE_FILE': f'{profiles}/%m%c.profraw',
                     **({'AXE_MBT_CASES': str(cases)} if cases else {})}
+            # The binary itself, in its package's folder as cargo does: `cargo
+            # test` of one program can link another binary than of them all.
+            binary, folder = tests[p]
             start = time.monotonic()
             with open(f'{profiles}.log', 'w+') as out:
                 try:
-                    code = subprocess.run(cargo + ['--no-fail-fast', '--test', p.removeprefix('test:')], cwd=ROOT,
-                                          env=mine, stdout=out, stderr=out, timeout=PROGRAM_TIMEOUT).returncode
+                    code = subprocess.run([binary], cwd=folder, env={**mine, 'CARGO_MANIFEST_DIR': folder},
+                                          stdout=out, stderr=out, timeout=PROGRAM_TIMEOUT).returncode
                 except subprocess.TimeoutExpired:
                     code = 'timeout'
                 out.seek(0)
@@ -148,7 +158,7 @@ def record(path, only=()):
 
         def read(p):
             try:
-                return p, files_run(runs[p], [tests[p], axe])
+                return p, files_run(runs[p], [tests[p][0], axe], own[p])
             except Exception as e:
                 print(f'::warning::{p}: no coverage read ({e}); the map leaves it out')
                 return p, None
@@ -185,7 +195,7 @@ def pick(ws, paths, the_map):
             return ws.everything(), ws.everything()
         selected |= needs
         ran = the_map['files'].get(path)
-        if ran is not None and '/tests/' not in path:
+        if ran is not None:
             needs = needs - (known - {the_map['programs'][i] for i in ran})
         kept |= needs
     return selected, kept
