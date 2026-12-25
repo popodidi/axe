@@ -12,6 +12,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 
 const axe = new LocalAxe();
 let fixture: Server;
@@ -114,7 +115,7 @@ test("closing the window with a widget and a browser pane open throws nothing in
       a.removeAllListeners("window-all-closed");
       a.on("window-all-closed", () => {});
     }, errorLog);
-    await page.getByRole("button", { name: "Not now" }).click();
+    await dismissOffer(app);
 
     await axe.api("POST", `/api/chats/${chatId}/messages`, {
       text: `The page is at [Fixture page](${fixtureUrl}/page).`,

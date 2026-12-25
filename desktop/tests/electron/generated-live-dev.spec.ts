@@ -17,6 +17,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { axeBinary, LocalAxe } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 import { sandboxEval } from "./sandbox";
 
 const axe = new LocalAxe();
@@ -151,7 +152,7 @@ test("hot-remounts a store widget on a new bundle and reports sandbox diagnostic
     await expect.poll(() => rc("list").out, { timeout: 30_000 }).toContain(hostname());
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setBounds({ x: 0, y: 0, width: 1280, height: 800 }));
     expect(rc("set", "companion.form=hidden", "settings.theme=dark").ok).toBe(true);
-    await page.getByRole("button", { name: "Not now" }).click();
+    await dismissOffer(app);
 
     const opened = rc("do", "workspace.pane.open", "widget=live-pulse", `manifest=${MANIFEST_REF}`, "waitReady=true", "--json");
     expect(opened.ok, opened.err).toBe(true);

@@ -18,6 +18,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 
 const axe = new LocalAxe();
 let fixtureServer: Server;
@@ -134,7 +135,7 @@ test("Cmd/Ctrl+1..9 switch canvas tabs from the composer and from a focused brow
   try {
     const page = await app.firstWindow();
     await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId("notify-offer").getByRole("button", { name: "Not now" }).click();
+    await dismissOffer(app);
 
     // 1. One tab, rail hidden: Cmd+1 / Cmd+2 / Cmd+9 are clean no-ops.
     await expect(tabs(page)).toHaveCount(0);

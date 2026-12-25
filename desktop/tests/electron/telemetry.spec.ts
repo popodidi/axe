@@ -13,6 +13,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe, axeBinary } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 import events from "../../src/shared/telemetry-events.json" with { type: "json" };
 
 const MARK = "zq7marker";
@@ -83,7 +84,7 @@ async function launch(home: string, more: Record<string, string> = {}): Promise<
   });
   const page = await app.firstWindow();
   await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Not now" }).click();
+  await dismissOffer(app);
   return { app, page };
 }
 

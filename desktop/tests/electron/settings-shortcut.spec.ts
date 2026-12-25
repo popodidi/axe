@@ -14,6 +14,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 
 const axe = new LocalAxe();
 let fixture: Server;
@@ -113,7 +114,7 @@ test("Settings… and Cmd/Ctrl+, open Settings from a focused pane and without a
       a.removeAllListeners("window-all-closed");
       a.on("window-all-closed", () => {});
     });
-    await page.getByTestId("notify-offer").getByRole("button", { name: "Not now" }).click();
+    await dismissOffer(app);
     const items = await app.evaluate(() => (globalThis as unknown as { __axeDesktop: MenuHooks }).__axeDesktop.appMenu.items());
     const ids = items.map((i) => i.id);
     expect(ids[ids.indexOf("check-for-updates") + 1]).toBe("settings");

@@ -16,6 +16,7 @@ import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { axeBinary, LocalAxe } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 
 const SECS = Number(process.env.AXE_TRAFFIC_SECS || 10);
 const axe = new LocalAxe();
@@ -129,7 +130,7 @@ test("a background tab's widgets load nothing until it is shown", async () => {
     await expect(page.getByText("change 0").first()).toBeVisible();
 
     // The notifications offer covers the second tab.
-    await page.getByTestId("notify-offer").getByRole("button", { name: "Not now" }).click();
+    await dismissOffer(app);
     await page.locator('[role="tab"][data-tab-id]').nth(1).click();
     await expect(pulse.getByText("change 0").first()).toBeVisible();
   } finally {

@@ -15,6 +15,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 
 const axe = new LocalAxe();
 let fixture: Server;
@@ -116,7 +117,7 @@ test("a browser pane remounts after the client reconnects and stays attached und
     });
     await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
     // First-run notification offer is a real overlay over the canvas: dismiss it.
-    await page.getByRole("button", { name: "Not now" }).click();
+    await dismissOffer(app);
 
     await axe.api("POST", `/api/chats/${chatId}/messages`, {
       text: `The page is at [Fixture page](${fixtureUrl}/page).`,
