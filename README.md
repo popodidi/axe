@@ -52,6 +52,12 @@ published at https://axe-os.io/docs. Design notes are in
 [docs/design/](docs/design/); reporting and the threat model are in
 [SECURITY.md](SECURITY.md).
 
+## Telemetry
+
+axe sends us its version once a day, and crashes, without an id. How you use it
+is sent only if you say yes; prompts, names, paths and keys never are.
+[What is sent, and how to turn it off](telemetry/README.md).
+
 ## Licence
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or

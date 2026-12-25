@@ -2,7 +2,7 @@
 //! `axe server`, `axe node` and `axe mono` did, how long it took and what
 //! failed, as counts. It stays in files on this machine. What of it may be
 //! sent, and only when the user was asked, is the list in `telemetry/` at the
-//! top of the repository; [`send`] does it, and no build has a destination.
+//! top of the repository; [`send`] does it.
 //!
 //! It is recorded at the few places everything passes through, so a new
 //! operation, route or warning is covered without code of its own:

@@ -38,7 +38,8 @@ export class LocalAxe {
     this.url = `http://127.0.0.1:${port}`;
     const home = join(this.dir, "home");
     mkdirSync(home, { recursive: true });
-    this.env = { HOME: home, PATH: "/usr/bin:/bin", AXE_SERVER: this.url };
+    // A release build would be counted as an install.
+    this.env = { HOME: home, PATH: "/usr/bin:/bin", AXE_SERVER: this.url, DO_NOT_TRACK: "1" };
     // Its log, for checks that nothing secret is logged.
     const log = openSync(join(this.dir, "mono.log"), "a");
     this.proc = spawn(axeBinary(), ["mono", "--listen", `127.0.0.1:${port}`], { env: this.env, stdio: ["ignore", log, log] });

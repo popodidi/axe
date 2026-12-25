@@ -1346,10 +1346,11 @@ older server publishes none and bounds nothing
 (`desktop/src/shared/desktop-compat.ts`). Switching profiles decides again
 from the release list already fetched. Axe Edge ignores ranges.
 
-This version asks only GitHub for the newest release. A version with a
-telemetry destination asks our server first, also with telemetry off:
-[Update checks](../../../telemetry/README.md#update-checks) says what that
-request holds and what is counted.
+Axe asks our server (`telemetry.axe-os.io`) for the newest version first, also
+with telemetry off, and GitHub for the release itself:
+[Update checks](../../../telemetry/README.md#update-checks) says what the
+request holds and what is counted. When our server does not answer, Axe asks
+GitHub alone.
 
 1. Open **Settings** from the profile menu → **Updates**
    (`desktop/src/renderer/components/update-settings.tsx`).
@@ -1429,9 +1430,8 @@ What each entry means and how to turn it off (`[telemetry] enabled = false` in
 - **Problem reports**: whether agents may send reports without any text on
   their own (off at first), and every report with its code, for 90 days.
 
-This version has no address to send to, so nothing leaves your Mac, and Axe
-says and asks nothing. In a version that has one, the setup says what Axe sends
-under its last button. If you upgraded instead, Axe tells you once, and asks
+The setup says what Axe sends under its last button, and nothing goes out before
+that. If you upgraded instead, Axe tells you once, and asks
 about Usage in the same dialog: after a bot has answered, when nothing runs and
 you are not typing. Closing it is not a no; Axe asks once more after 7 days.
 
@@ -1440,8 +1440,7 @@ The dialog shows each part before anything is sent: your words, the app and
 system, the last hour of activity (this Mac's and the server's), error messages
 with paths, names, addresses and keys hidden, and a picture of the window. Only
 what is ticked is in the report. Error messages and the picture start unticked.
-Without an address you can keep the report as a draft or copy it. One that could
-not be sent stays a draft, with **Retry**.
+One that could not be sent stays a draft, with **Retry**.
 
 An agent's report opens in the same dialog, from the **Review** button in the
 chat. Its error messages start ticked, unless Axe could not look up the names to

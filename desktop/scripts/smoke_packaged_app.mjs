@@ -330,6 +330,9 @@ export async function runPackagedSmoke(opts) {
   mkdirSync(homeDir, { recursive: true, mode: 0o700 });
   mkdirSync(userDataDir, { recursive: true, mode: 0o700 });
   mkdirSync(tmpSubDir, { recursive: true, mode: 0o700 });
+  // Its uploads and update checks would be counted as an install.
+  mkdirSync(join(homeDir, ".config", "axe"), { recursive: true });
+  writeFileSync(join(homeDir, ".config", "axe", "config.toml"), '[telemetry]\nendpoint = "http://127.0.0.1:9"\n');
   const expectedUserDataDir = realpathSync(userDataDir);
 
   const stdoutBuf = createLogBuffer();

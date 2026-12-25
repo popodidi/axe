@@ -714,6 +714,10 @@
   gap: 0;
   min-height: var(--control-height-compact);
 }
+/* The words of the last text button end where the switches and values do; its hover area reaches into the card's padding. */
+.evenRows .textAction:last-child {
+  margin-right: calc(-1 * var(--space-12px));
+}
 /* Notification Rules: the subscriptions the section does not edit. */
 .ruleList {
   display: flex;

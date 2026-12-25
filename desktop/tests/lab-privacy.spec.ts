@@ -115,7 +115,26 @@ for (const scheme of ["light", "dark"] as const) {
           const tops = await row.getByRole("button").evaluateAll((all) => all.map((b) => b.getBoundingClientRect().top));
           expect(tops.length).toBeGreaterThan(1);
           expect(new Set(tops).size).toBe(1);
-          expect(await row.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+          expect(await row.evaluate((e) => e.firstElementChild!.scrollWidth - e.firstElementChild!.clientWidth)).toBeLessThanOrEqual(1);
+        }
+        // The words of the buttons, the switches and "Last sent" end on one line, and the buttons stay in the card.
+        const edges = await d.getByRole("region", { name: /^(What Axe sends|Problem reports)$/ }).evaluateAll((cards) =>
+          cards.flatMap((card) => {
+            const inside = card.getBoundingClientRect().right;
+            return [...card.querySelectorAll(':scope > [class*="ow"] > :last-child')].map((cell) => {
+              const last = cell.lastElementChild ?? cell;
+              const words = document.createRange();
+              words.selectNodeContents(last);
+              const box = last.getBoundingClientRect().right;
+              const plain = last.matches("input") || last.getAttribute("data-control") === "report-problem";
+              return { end: plain ? box : words.getBoundingClientRect().right, box, inside };
+            });
+          }),
+        );
+        expect(edges.length).toBeGreaterThan(9);
+        for (const e of edges) {
+          expect(Math.abs(e.end - edges[0].end)).toBeLessThanOrEqual(1);
+          expect(e.box).toBeLessThan(e.inside);
         }
         for (const name of ["Version check and crash reports", "Usage", "Agents can send sanitized reports"]) {
           const [title, control] = await Promise.all([d.getByText(name, { exact: true }), d.getByRole("switch", { name })].map(async (l) => (await l.boundingBox())!));

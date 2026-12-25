@@ -2,9 +2,10 @@
 
 What Axe can send about itself, and when.
 
-**Today it sends nothing.** No build has a place to send to. The code and the
-list are here first, so you can read them before anything is switched on; the
-[changelog](../CHANGELOG.md) will say when that is.
+**From v0.18 on, Axe sends Basic unless you turn it off, and Usage only if you
+say yes.** Both go to `https://telemetry.axe-os.io`, a server of our own, not to
+an analytics company. Older versions send nothing, and neither does a
+development build (`cargo run`, or Axe (macOS) run from its source).
 
 - [`events.proto`](events.proto) is the whole list: every event and every
   field, with a comment on each. If it is not there, it is not sent.
@@ -34,6 +35,12 @@ To see what one version can send, open this folder at that version's tag.
   answer, Usage stays off.
 - Durations, sizes and shares are rounded to about 3%.
 
+**On Axe Cloud, Basic is always on** for the server and the node that we run for
+you: that is how we see that a machine of ours is out of date or crashes. It is
+the same Basic as anywhere else, without an id. Usage is off there too, until
+you say yes. Axe on your Mac and nodes on your own machines follow your own
+switches.
+
 ## Never collected
 
 Prompts, messages, titles, error text, file names and paths, URLs, commands,
@@ -47,9 +54,8 @@ its list is sent as `other`. CI refuses a field for text.
 ## Problem reports
 
 You can write us a report when something is wrong: **Report a problem** in Axe
-(macOS), or `axe report new`. No version has a place to send one to yet, so for
-now you can keep or copy it. What it can have, each part only if you leave it
-ticked:
+(macOS), or `axe report new`. Nothing of it leaves your machine before you press
+**Send**. What it can have, each part only if you leave it ticked:
 
 - what you wrote;
 - the version of Axe and the system;
@@ -109,9 +115,8 @@ Restart Axe after a change of the last three. Uploads that still wait are then d
 ### Update checks
 
 **Update checks are separate, and go on when telemetry is off.** Axe (macOS)
-has to ask for the newest version to update itself. A version that has a place
-to send to asks us first; the request is the same with telemetry on, off or
-`DO_NOT_TRACK=1`:
+has to ask for the newest version to update itself. It asks us first; the
+request is the same with telemetry on, off or `DO_NOT_TRACK=1`:
 
 - **What it says:** the version of Axe, its channel (release or edge) and the
   system (such as macOS on arm64). No id and no cookie.
@@ -124,8 +129,8 @@ to send to asks us first; the request is the same with telemetry on, off or
   GitHub at least once a day whatever we say, and each time you check for
   updates yourself.
 
-A version with no place to send to asks only GitHub. To count nothing at all,
-block our address: updates still work. The code is
+To count nothing at all, block `telemetry.axe-os.io`: updates still work. The
+code is
 [`newest-version.ts`](../desktop/src/main/updater/newest-version.ts).
 
 **On a shared server** its `send` is the most its users can allow: their apps
@@ -143,7 +148,9 @@ never waits for telemetry.
 These two happen on our private server. You cannot check them in this code, so
 they are a promise:
 
-- **IP addresses are dropped** where the upload arrives, and never stored.
+- **IP addresses are dropped** where the upload arrives, and never stored or
+  logged. They only pick a counter, in memory and for a minute at most, that
+  keeps one sender from flooding us.
 - **Uploads and problem reports are deleted after 90 days.** Sums made from them, with no ids, are
   kept.
 

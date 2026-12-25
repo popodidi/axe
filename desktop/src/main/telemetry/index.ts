@@ -3,7 +3,7 @@
  * read with `axe telemetry inspect`. shared/telemetry.ts lists every event;
  * recorder.ts counts them and store.ts writes them. What of it may be sent,
  * and only when the user was asked, is the list in `telemetry/` at the top of
- * the repository; send/ does it, and no build has a destination.
+ * the repository; send/ does it.
  *
  * It is recorded at the few places everything passes through, so a new
  * channel, action or button needs no code of its own: the IPC boundary
@@ -30,6 +30,8 @@ export type TelemetryDeps = {
   info: ProcessInfo;
   env: NodeJS.ProcessEnv;
   home: string;
+  /** Where this build sends to; empty: nowhere. */
+  destination?: string;
   /** `DO_NOT_TRACK` of the login shell: an app started from the Finder has only the system's environment. null: the shell did not say. */
   shellDoNotTrack?: () => Promise<string | undefined | null>;
   /** Hands Usage to the connected axe server. */
@@ -102,16 +104,16 @@ export class Telemetry {
   /** What the login shell said. It takes seconds, so it is asked once; again only if it did not say. */
   private shell: Promise<string | undefined | null> | undefined;
   private async place(): Promise<LogPlace & { doNotTrack: boolean | null }> {
-    const { env, home, shellDoNotTrack } = this.d;
+    const { env, home, destination: own, shellDoNotTrack } = this.d;
     this.shell ??= shellDoNotTrack?.() ?? Promise.resolve(undefined);
     const said = await this.shell;
     if (said === null) this.shell = undefined;
-    return { ...(await logPlace(env, home)), doNotTrack: doNotTrack(env.DO_NOT_TRACK) || (said === null ? null : doNotTrack(said)) };
+    return { ...(await logPlace(env, home, own)), doNotTrack: doNotTrack(env.DO_NOT_TRACK) || (said === null ? null : doNotTrack(said)) };
   }
 
   /** Where to ask for the newest version, and all a request says about this install. The same whatever the switches say: Axe asks to update itself. Null: this build has no destination. */
   async updateHost(): Promise<UpdateHost | null> {
-    const to = address(await logPlace(this.d.env, this.d.home));
+    const to = address(await logPlace(this.d.env, this.d.home, this.d.destination));
     const { version, release: channel, os, arch } = this.from();
     return to ? { to, install: { version, channel, os, arch } } : null;
   }

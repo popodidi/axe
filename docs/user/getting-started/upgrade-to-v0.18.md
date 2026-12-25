@@ -23,6 +23,22 @@ of every node, and look for the old routes in your scripts.
 | Node operation `rule_import` (between node and server) | None: a v0.17 node no longer sends it; add rules with `axe rule add` |
 | Portal path `/runtimes` | `/settings?section=runtimes` |
 
+## New: a daily version check
+
+v0.18 is the first version that sends us something: once a day the version and
+the system, and crashes, without an id and only after a notice. A server or node
+that runs as a service writes the notice to its log. To send nothing from the
+first start on, set `DO_NOT_TRACK=1` in the environment of the server and of
+every node. To keep the local activity log and only send nothing, use the config
+instead, once v0.17 is stopped (it refuses the key):
+
+```toml
+[telemetry]
+send = "off"
+```
+
+[What is sent](../../../telemetry/README.md) has every field.
+
 ## Nodes of protocol 3
 
 A node below protocol 4 gets no work from the moment it registers. v0.17 made

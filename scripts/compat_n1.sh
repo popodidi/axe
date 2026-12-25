@@ -50,12 +50,12 @@ fail() { echo "FAIL: $*" >&2; for f in "$work"/*.log; do [ -f "$f" ] && { echo "
 # with <old|new> <args...>: that release's `axe` in a clean environment.
 with() {
   local which=$1; shift
-  env -i HOME="$work/home" PATH="$work/$which:/usr/bin:/bin" AXE_SERVER="$url" axe "$@"
+  env -i DO_NOT_TRACK=1 HOME="$work/home" PATH="$work/$which:/usr/bin:/bin" AXE_SERVER="$url" axe "$@"
 }
 serve() {
   local which=$1
   # env execs axe, so $! is the server itself.
-  env -i HOME="$work/home" PATH="$work/$which:/usr/bin:/bin" \
+  env -i DO_NOT_TRACK=1 HOME="$work/home" PATH="$work/$which:/usr/bin:/bin" \
     "$work/$which/axe" server --no-auth --listen "127.0.0.1:$port" > "$work/server-$which.log" 2>&1 &
   pid=$!
   for _ in $(seq 60); do
@@ -76,7 +76,7 @@ add_stub() {
 }
 # daemon <old|new>: that release's node, running until stop_node.
 daemon() {
-  env -i HOME="$work/home" PATH="$work/$1:/usr/bin:/bin" AXE_SERVER="$url" \
+  env -i DO_NOT_TRACK=1 HOME="$work/home" PATH="$work/$1:/usr/bin:/bin" AXE_SERVER="$url" \
     "$work/$1/axe" node > "$work/daemon-$1.log" 2>&1 &
   node=$!
 }

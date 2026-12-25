@@ -149,7 +149,7 @@ function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => voi
               <span className={styles.who}>{parts.by ?? "An agent"}</span> prepared this report.{" "}
             </>
           )}
-          {canSend || !privacy ? `Nothing is sent until you press ${failed ? "Retry" : "Send"}.` : "This version of Axe has no address to send reports to yet. You can keep or copy it."}
+          {canSend || !privacy ? `Nothing is sent until you press ${failed ? "Retry" : "Send"}.` : "This copy of Axe has no address to send reports to. You can keep or copy it."}
         </>
       }
       footer={

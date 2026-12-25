@@ -40,8 +40,11 @@ let remoteId = "";
 
 const note = (line: string) => writeFileSync(evidence, `${new Date().toISOString()} ${line}\n`, { flag: "a" });
 
-/** The stub agent: a run long enough to quit Desktop under it. */
-const STUB = `[agents.stub]
+/** The stub agent: a run long enough to quit Desktop under it. The release build must not be counted as an install. */
+const STUB = `[telemetry]
+send = "off"
+
+[agents.stub]
 cmd = ["sh", "-c", "sleep 20; axe task set \\"$AXE_TASK\\" --state done"]
 session = "none"
 `;
