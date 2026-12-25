@@ -77,11 +77,56 @@ def _make_api_jobs(*, skip_name: str | None = None) -> list[dict]:
     jobs = []
     for name in rge.REQUIRED_API_JOB_PREFIXES:
         conclusion = "skipped" if name == skip_name else "success"
-        jobs.append({"name": name, "status": "completed", "conclusion": conclusion})
+        jobs.append({"name": name, "status": "completed", "conclusion": conclusion, "head_sha": SHA_A})
     return jobs
 
 
-def _make_passing_evidence(sha: str = SHA_A, *, run_id: int = 1001, run_attempt: int = 1, token: str = "tok123") -> dict:
+# Every job of a real gate run, as the API names them.
+GATE_JOBS = (
+    "candidate-meta", "ci / rust", "ci / docs", "ci / form-page", "ci / web", "ci / desktop", "mbt-fresh-seed", "electron-e2e", "macos-probe",
+    "perf-gate", "compat-n1", "gate-verdict",
+)
+
+
+def _make_attempt(
+    previous: list[dict] | None = None, *, failed: tuple = (), no_runner: tuple = (), sha: str = SHA_A, prefix: str = ""
+) -> list[dict]:
+    """One attempt's jobs as GitHub lists them. With `previous` it is "re-run failed jobs": a job that
+    passed there keeps its runner and start time. The verdict fails with any other job."""
+    broken = set(failed) | set(no_runner)
+    if broken:
+        broken.add("gate-verdict")
+    old = {j["name"]: j for j in previous or []}
+    clock = len(old) and 1 + max(j["tick"] for j in old.values())
+    jobs = []
+    for i, name in enumerate(GATE_JOBS):
+        kept = old.get(prefix + name)
+        if kept and kept["conclusion"] == "success":
+            jobs.append(dict(kept, id=1000 * clock + i))
+            continue
+        missed = name in no_runner
+        ok = name not in broken
+        jobs.append(
+            {
+                "id": 1000 * clock + i,
+                "tick": clock,
+                "name": prefix + name,
+                "status": "completed",
+                "conclusion": "cancelled" if missed else "success" if ok else "failure",
+                "runner_id": 0 if missed else 100 * clock + i + 1,
+                "started_at": f"2026-01-01T0{clock}:00:00Z",
+                "head_sha": sha,
+                "html_url": f"https://example.invalid/job/{1000 * clock + i}",
+                "steps": []
+                if missed
+                else [{"name": "Set up job", "conclusion": "success"}]
+                + ([] if ok else [{"name": f"Run {name}", "conclusion": "failure"}]),
+            }
+        )
+    return jobs
+
+
+def _make_passing_evidence(sha: str = SHA_A, *, run_id: int = 1001, run_attempt: int = 1, token: str = "tok123", reruns: list | None = None) -> dict:
     ev, errs = rge.build_evidence(
         identity=_make_identity(sha),
         github_sha=sha,
@@ -94,6 +139,7 @@ def _make_passing_evidence(sha: str = SHA_A, *, run_id: int = 1001, run_attempt:
         web_verdict=_make_perf_verdict(sha),
         desktop_verdict=_make_perf_verdict(sha),
         macos_capability=_make_macos_cap(sha),
+        reruns=reruns if reruns is not None else [],
     )
     assert not errs, f"unexpected build_evidence errors: {errs}"
     return ev
@@ -341,6 +387,165 @@ class ReleaseGateEvidenceTests(unittest.TestCase):
         )
         self.assertFalse(bad["reusable"])
         self.assertTrue(any("electron-e2e" in r for r in bad["rejections"]))
+
+
+class RerunTests(unittest.TestCase):
+    def _history(self, *attempts: list[dict], sha: str = SHA_A) -> tuple[list[dict], list[str]]:
+        return rge.rerun_history(list(attempts), candidate_sha=sha)
+
+    def _check_reuse(self, attempts: list[list[dict]], reruns: list[dict]) -> dict:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            evidence = _make_passing_evidence(SHA_A, run_id=555, run_attempt=len(attempts), reruns=reruns)
+            zf.writestr("release-gate-evidence.json", json.dumps(evidence))
+
+        def fetch(url: str, _token: str, **_kw) -> bytes:
+            if "/runs?" in url:
+                run = {"id": 555, "run_attempt": len(attempts), "conclusion": "success", "head_sha": SHA_A}
+                return json.dumps({"workflow_runs": [run]}).encode()
+            if "/artifacts" in url:
+                art = {"name": "release-gate-evidence", "expired": False, "archive_download_url": "https://dl.invalid"}
+                return json.dumps({"artifacts": [art]}).encode()
+            if url == "https://dl.invalid":
+                return buf.getvalue()
+            number = int(url.split("/attempts/")[1].split("/")[0])
+            return json.dumps({"jobs": attempts[number - 1]}).encode()
+
+        return rge.check_reuse(
+            repo="popodidi/axe",
+            workflow_file="release-gate.yml",
+            expected_identity=_make_identity(SHA_A),
+            token="dummy",
+            fetch_fn=fetch,
+        )
+
+    def test_first_attempt_has_no_reruns(self) -> None:
+        self.assertEqual(self._history(_make_attempt()), ([], []))
+        self.assertEqual(self._history(_make_attempt(failed=("ci / web",))), ([], []))
+
+    def test_pass_on_the_rerun_names_the_job_and_its_first_failure(self) -> None:
+        one = _make_attempt(failed=("ci / web",))
+        two = _make_attempt(one)
+        reruns, errs = self._history(one, two)
+        self.assertEqual(errs, [])
+        self.assertEqual(len(reruns), 1)
+        self.assertEqual(
+            {k: reruns[0][k] for k in ("job", "attempt", "reason", "conclusion", "failed_step")},
+            {"job": "ci / web", "attempt": 1, "reason": "failed", "conclusion": "failure", "failed_step": "Run ci / web"},
+        )
+        self.assertTrue(reruns[0]["url"])
+
+        got = self._check_reuse([one, two], reruns)
+        self.assertTrue(got["reusable"], got)
+        # Evidence that hides the rerun is refused.
+        self.assertFalse(self._check_reuse([one, two], [])["reusable"])
+
+    def test_summary_job_failure_is_not_counted_with_its_cause(self) -> None:
+        one = _make_attempt(failed=("ci / rust", "ci / web"))
+        two = _make_attempt(one, no_runner=("ci / rust",))
+        three = _make_attempt(two)
+        reruns, errs = self._history(one, two, three)
+        self.assertEqual(errs, [])
+        # `ci / rust` runs the tests here, so its own failure counts beside another job's.
+        self.assertEqual(
+            [(r["job"], r["attempt"], r["reason"]) for r in reruns],
+            [("ci / rust", 1, "failed"), ("ci / web", 1, "failed"), ("ci / rust", 2, "no_runner")],
+        )
+
+    def test_summary_job_failing_by_itself_counts(self) -> None:
+        one = _make_attempt(failed=("gate-verdict",))
+        two = _make_attempt(one, failed=("gate-verdict",))
+        reruns, errs = self._history(one, two)
+        self.assertEqual([r["job"] for r in reruns], ["gate-verdict"])
+        self.assertTrue(any("gate-verdict" in e and "more than once" in e for e in errs))
+
+    def test_second_failure_is_refused_even_if_a_third_run_passes(self) -> None:
+        one = _make_attempt(failed=("ci / web",))
+        two = _make_attempt(one, failed=("ci / web",))
+        three = _make_attempt(two)
+        reruns, errs = self._history(one, two, three)
+        self.assertEqual(len(reruns), 2)
+        self.assertEqual(len([e for e in errs if "'ci / web' ran and failed more than once" in e]), 1)
+        self.assertFalse(self._check_reuse([one, two, three], reruns)["reusable"])
+
+    def test_two_jobs_may_each_rerun_once(self) -> None:
+        one = _make_attempt(failed=("ci / web",))
+        two = _make_attempt(one)
+        two = [dict(j, conclusion="failure") if j["name"] == "gate-verdict" else j for j in two]
+        three = _make_attempt(two)
+        reruns, errs = self._history(one, two, three)
+        self.assertEqual(errs, [])
+        self.assertEqual([(r["job"], r["attempt"]) for r in reruns], [("ci / web", 1), ("gate-verdict", 2)])
+
+    def test_job_without_a_runner_may_rerun_until_it_gets_one(self) -> None:
+        attempts = [_make_attempt(no_runner=("macos-probe",))]
+        for _ in range(3):
+            attempts.append(_make_attempt(attempts[-1], no_runner=("macos-probe",)))
+        attempts.append(_make_attempt(attempts[-1]))
+        reruns, errs = self._history(*attempts)
+        self.assertEqual(errs, [])
+        self.assertEqual({(r["job"], r["reason"]) for r in reruns}, {("macos-probe", "no_runner")})
+        self.assertEqual(len(reruns), 4)
+
+    def test_job_cancelled_while_running_counts_as_a_failure(self) -> None:
+        one = _make_attempt(failed=("macos-probe",))
+        for job in one:
+            if job["name"] == "macos-probe":
+                job["conclusion"] = "cancelled"  # its timeout
+        two = _make_attempt(one, failed=("macos-probe",))
+        self.assertTrue(self._history(one, two)[1])
+
+    def test_kept_failure_is_counted_once(self) -> None:
+        # Rerunning one job by hand keeps the other failed one, with its runner and start time.
+        one = _make_attempt(failed=("ci / web", "perf-gate"))
+        two = _make_attempt(one, failed=("perf-gate",))
+        kept = next(j for j in one if j["name"] == "perf-gate")
+        two = [dict(kept, id=j["id"]) if j["name"] == "perf-gate" else j for j in two]
+        self.assertEqual(self._history(one, two)[1], [])
+
+    def test_rerun_at_another_commit_is_refused(self) -> None:
+        one = _make_attempt(failed=("ci / web",), sha=SHA_B)
+        two = _make_attempt(_make_attempt(failed=("ci / web",)))
+        reruns, errs = self._history(one, two)
+        self.assertTrue(any("not " + repr(SHA_A) in e for e in errs))
+        self.assertFalse(self._check_reuse([one, two], reruns)["reusable"])
+
+    def test_gate_inside_the_release_workflow_ignores_the_other_jobs(self) -> None:
+        def with_own(attempt: list[dict], conclusion: str) -> list[dict]:
+            return attempt + [dict(attempt[0], name="macos / build", conclusion=conclusion, head_sha=SHA_B)]
+
+        one = _make_attempt(failed=("ci / web",), prefix="gate / ")
+        two = _make_attempt(one, prefix="gate / ")
+        reruns, errs = self._history(with_own(one, "failure"), with_own(two, "failure"))
+        self.assertEqual(errs, [])
+        self.assertEqual([r["job"] for r in reruns], ["ci / web"])
+
+    def _build(self, **kw) -> tuple[dict, list[str]]:
+        args = dict(
+            identity=_make_identity(),
+            github_sha=SHA_A,
+            run_id=10,
+            run_attempt=2,
+            event_name="schedule",
+            workflow_ref="ref",
+            dispatch_token="",
+            jobs={k: "success" for k in rge.REQUIRED_GATE_JOBS},
+            web_verdict=_make_perf_verdict(),
+            desktop_verdict=_make_perf_verdict(),
+            macos_capability=_make_macos_cap(),
+        )
+        return rge.build_evidence(**{**args, **kw})
+
+    def test_build_evidence_for_a_rerun(self) -> None:
+        reruns, errs = self._history(one := _make_attempt(failed=("ci / web",)), _make_attempt(one))
+        evidence, got = self._build(reruns=reruns, rerun_errors=errs)
+        self.assertEqual((evidence["overall_verdict"], got), ("pass", []))
+        self.assertEqual(evidence["reruns"], reruns)
+        # No history, a refused history and a missing artifact of a kept job all fail.
+        self.assertTrue(any("history" in e for e in self._build()[1]))
+        self.assertEqual(self._build(reruns=[], rerun_errors=["refused"])[0]["overall_verdict"], "fail")
+        for missing in ("web_verdict", "macos_capability"):
+            self.assertTrue(any("missing" in e for e in self._build(reruns=reruns, **{missing: None})[1]))
 
 
 class ArtifactDownloadRedirectTests(unittest.TestCase):

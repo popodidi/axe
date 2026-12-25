@@ -107,6 +107,13 @@ or publishing any release assets (rolling `edge` / `sha-*` builds in
 `.github/workflows/image.yml` remain unchanged). Every tag runs the whole
 gate, weekly minors and daily patches alike:
 
+- **Reruns** (`rerun_history` in `scripts/release_gate_evidence.py`): *Re-run
+  failed jobs* repeats only the jobs that did not pass, at the same commit;
+  passed jobs keep their result. A job that ran and failed may run once more. A
+  job that never got a runner may run until it gets one. A second failure fails
+  the gate for good: fix the cause and gate the new commit. The evidence lists
+  each rerun job under `reruns`, with the attempt, the reason and the step that
+  failed.
 - **Release branches** (`scripts/release_branch.py`): a minor `vX.Y.0` is cut
   from `main` as `release/vX.Y`, and its patches `vX.Y.Z` are cherry-picks on
   that branch. A tag must be on its `release/vX.Y` (until the first
