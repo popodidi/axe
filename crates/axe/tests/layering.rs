@@ -456,6 +456,7 @@ const TWINS: &[(&str, &str)] = &[
         r#"("POST", ["api", "runtimes", name, "retry"])"#,
     ),
     ("view", r#"("GET", ["api", "views", view])"#),
+    ("node_view", r#"("GET", ["api", "views", view])"#),
     ("task_exists", r#"("GET", ["api", "tasks", id])"#),
 ];
 

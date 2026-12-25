@@ -872,19 +872,6 @@ pub fn prune(conn: &Connection, now: i64, cfg: &Cfg) -> Result<(usize, usize)> {
     Ok((raw, rolled))
 }
 
-/// The newest stored sample of any node (Telegram's `/node`).
-pub fn latest_any(conn: &Connection) -> Result<Option<Sample>> {
-    let row: Option<String> = conn
-        .query_row(
-            "SELECT sample FROM node_samples ORDER BY at DESC LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
-    row.map(|s| serde_json::from_str(&s).context("stored node sample"))
-        .transpose()
-}
-
 /// The newest stored sample of node `node`.
 pub fn latest(conn: &Connection, node: &str) -> Result<Option<Sample>> {
     let row: Option<String> = conn

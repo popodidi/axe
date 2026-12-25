@@ -173,15 +173,16 @@ test("discovers, mounts, previews and removes store widgets", async () => {
     expect(rc("set", "settings.theme=dark", "companion.form=side").ok).toBe(true);
     await hideRcToasts(page);
 
-    // ⌘K widget: lists the store's widgets by title.
+    // ⌘K widget: lists the bundled views, then the store's widgets by title.
     const box = await openWidgetSearch(page);
-    const labels = page.locator('#cmdk-list [role="option"] [data-label]');
+    const labels = page.locator('#cmdk-list [role="option"][data-kind="widget"] [data-label]');
     await expect(labels).toHaveText(["Deploy Board", "Ops Pulse", "Release Train"], { timeout: 15_000 });
+    await expect(page.locator('#cmdk-list [role="option"][data-kind="fleet"]')).toContainText("Built-in");
     await page.waitForTimeout(400);
     shot("01-dark-cmdk-widgets");
 
     // Picking one mounts it.
-    await box.fill("pulse");
+    await box.fill("ops-pulse");
     await expect(labels).toHaveText(["Ops Pulse"]);
     await box.press("Enter");
     await expect.poll(() => sandboxTitles(app), { timeout: 20_000 }).toEqual(["Ops Pulse"]);

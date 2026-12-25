@@ -27,7 +27,7 @@ import { AxeContext } from "./api";
 import { App } from "./app";
 import { GeneratedWidgetPane } from "./canvas/presets/generated-widget-pane";
 import { storeWidgetFromDoc } from "./canvas/store-widgets";
-import { cmdkWidgetItems, Cmdk, type CmdkItem } from "./components/cmdk";
+import { CMDK_OVERVIEWS, cmdkWidgetItems, Cmdk, type CmdkItem } from "./components/cmdk";
 import { PreviewModal } from "./components/preview-modal";
 import { createHud, HudContext } from "./hud-store";
 import { dispatchAppLink } from "./link-router";
@@ -131,9 +131,21 @@ describe("store widget convention", () => {
 
 describe("⌘K widget: filter", () => {
   const optionLabels = () => screen.queryAllByRole("option").map((o) => o.querySelector("[data-label]")?.textContent ?? "");
-  const optionKinds = () => screen.queryAllByRole("option").map((o) => o.getAttribute("data-kind"));
+  const optionHints = () => screen.queryAllByRole("option").map((o) => o.querySelector("[data-hint]")?.textContent ?? "");
+  const bundled = CMDK_OVERVIEWS.map((v) => v.label);
+  const openWidgetFilter = async (api: MockApi) => {
+    render(
+      <AxeContext.Provider value={api}>
+        <Cmdk me="owner" onPick={() => {}} onClose={() => {}} />
+      </AxeContext.Provider>,
+    );
+    await flush();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "widget:" } });
+    await flush();
+  };
+  const type = (value: string) => fireEvent.change(screen.getByRole("combobox"), { target: { value } });
 
-  it("lists the store's valid widgets, filters them by text, and offers them in unfiltered search", async () => {
+  it("lists the bundled views, then the store's valid widgets, filters them by text, and offers them in unfiltered search", async () => {
     const api = seededApi();
     const picks: CmdkItem[] = [];
     render(
@@ -145,13 +157,18 @@ describe("⌘K widget: filter", () => {
     const box = screen.getByRole("combobox");
 
     fireEvent.change(box, { target: { value: "widgets:" } });
-    await eventually(() => expect(optionLabels()).toEqual(["Deploy Board", "Ops Pulse"]));
+    await eventually(() => expect(optionLabels()).toEqual([...bundled, "Deploy Board", "Ops Pulse"]));
     expect(screen.getByTestId("cmdk-active-filter").getAttribute("data-filter")).toBe("widget");
-    expect(optionKinds()).toEqual(["widget", "widget"]);
-    expect(box.getAttribute("placeholder")).toBe("Search store widgets…");
+    expect(optionHints()).toEqual([...CMDK_OVERVIEWS.map((v) => `Built-in · ${v.hint}`), "Widget · deploy-board", "Widget · ops-pulse"]);
+    expect(box.getAttribute("placeholder")).toBe("Search widgets…");
     expect(api.resourceReads.get("docs.list:widgets")).toBe(1);
 
-    fireEvent.change(box, { target: { value: "pulse" } });
+    fireEvent.change(box, { target: { value: "fleet" } });
+    await eventually(() => expect(optionLabels()).toEqual(["Fleet"]));
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(picks.at(-1)).toMatchObject({ overview: "axe.fleet" });
+
+    fireEvent.change(box, { target: { value: "ops-pulse" } });
     await eventually(() => expect(optionLabels()).toEqual(["Ops Pulse"]));
     fireEvent.keyDown(box, { key: "Enter" });
     expect(picks.at(-1)?.resource?.ref).toBe("widget:ops-pulse");
@@ -177,19 +194,49 @@ describe("⌘K widget: filter", () => {
     const item = screen.getByRole("menuitemradio", { name: /Widgets/ });
     expect(item.textContent).toContain("widget:");
     fireEvent.click(item);
-    await eventually(() => expect(optionLabels()).toEqual(["Deploy Board", "Ops Pulse"]));
+    await eventually(() => expect(optionLabels()).toEqual([...bundled, "Deploy Board", "Ops Pulse"]));
   });
 
-  it("shows a calm empty state when the store has no widgets", async () => {
-    const api = new MockApi(new Map(), false);
-    render(
-      <AxeContext.Provider value={api}>
-        <Cmdk me="owner" onPick={() => {}} onClose={() => {}} />
-      </AxeContext.Provider>,
-    );
-    await flush();
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "widget:" } });
-    await eventually(() => expect(screen.getByTestId("cmdk-empty").textContent).toContain("No widgets in the store"));
+  it("narrows both kinds from the first letters, by name and id", async () => {
+    await openWidgetFilter(seededApi());
+    await eventually(() => expect(optionLabels()).toContain("Ops Pulse"));
+    type("att");
+    expect(optionLabels()).toEqual(["Attention"]);
+    type("axe.cost");
+    expect(optionLabels()).toEqual(["Cost & Usage"]);
+    type("board");
+    expect(optionLabels()).toEqual(expect.arrayContaining(["Tasks", "Deploy Board"]));
+    expect(optionLabels()).not.toContain("Fleet");
+  });
+
+  it("offers the bundled views when the store has no widgets", async () => {
+    await openWidgetFilter(new MockApi(new Map(), false));
+    await eventually(() => expect(screen.getByRole("listbox").getAttribute("aria-busy")).toBe("false"));
+    expect(optionLabels()).toEqual(bundled);
+    type("nothing-like-it");
+    expect(screen.getByTestId("cmdk-empty").textContent).toContain("No widgets matching “nothing-like-it”");
+  });
+
+  it("offers the bundled views while the store list is loading", async () => {
+    const api = seededApi();
+    api.docsListReply = new Promise(() => {});
+    await openWidgetFilter(api);
+    expect(optionLabels()).toEqual(bundled);
+    expect(screen.getByRole("status").textContent).toBe("Loading store widgets…");
+    type("fleet");
+    expect(optionLabels()).toEqual(["Fleet"]);
+    // Not "No widgets": the store may still have a match.
+    type("ops");
+    expect(optionLabels()).toEqual([]);
+    expect(screen.getByRole("status").textContent).toBe("Loading…");
+  });
+
+  it("offers the bundled views beside the error when the store list fails", async () => {
+    const api = seededApi();
+    api.docsListReply = Promise.resolve({ ok: false, status: 500, error: "store down" });
+    await openWidgetFilter(api);
+    await eventually(() => expect(screen.getByTestId("cmdk-widget-error").textContent).toContain("store down"));
+    expect(optionLabels()).toEqual(bundled);
   });
 });
 

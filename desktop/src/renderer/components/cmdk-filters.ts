@@ -3,7 +3,7 @@
  *
  * Every entry corresponds to an actually searchable primitive backed by the
  * existing DataHub views (`chats.search`, `search.resources`, or the
- * `widgets/` doc listing for store widgets). No speculative kinds.
+ * bundled overviews plus the `widgets/` doc listing for widgets). No speculative kinds.
  */
 import type { ChatSearchKind, SearchKind } from "../../shared/api-types";
 
@@ -103,8 +103,8 @@ export const CMDK_FILTERS: readonly CmdkFilterDef[] = [
     aliases: ["widget", "widgets"],
     tier: "more",
     source: "widget",
-    placeholder: "Search store widgets…",
-    emptyMessage: (q) => (q ? `No widgets matching “${q}”` : "No widgets in the store"),
+    placeholder: "Search widgets…",
+    emptyMessage: (q) => (q ? `No widgets matching “${q}”` : "No widgets found"),
   },
 ] as const;
 

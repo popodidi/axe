@@ -628,15 +628,18 @@ fn status_shows_a_wake_held_by_a_limited_runtime() {
 fn node_view_without_a_fresh_sample() {
     let (_d, c) = setup();
     let server = axe::version::version().version;
-    let empty = owner_views::node(&c, Some(WEB), now()).unwrap();
+    let empty = owner_views::node(&c, "a", "", Some(WEB), now())
+        .unwrap()
+        .text;
     assert_eq!(
         empty,
         format!(
             "<b>Node · no samples yet</b>\nThe node reports every <code>[node_metrics] sample_seconds</code>.\n\
              Server <code>{server}</code> · node <code>?</code> · CLI <code>?</code>\n\
-             <a href=\"http://axe.example/node\">Open node</a>"
+             <a href=\"http://axe.example/stats/node\">Open node</a>"
         )
     );
+    enroll(&c, "n1");
     let s = axe::node_metrics::Sample {
         cpu_percent: Some(5.0),
         node_version: Some("0.5.4 (5437bf3602b8)".into()),
@@ -649,11 +652,11 @@ fn node_view_without_a_fresh_sample() {
     };
     let at = now() - 3 * 3600;
     axe::node_metrics::record(&c, "n1", at, s, &Default::default()).unwrap();
-    let stale = owner_views::node(&c, None, now()).unwrap();
+    let stale = owner_views::node(&c, "a", "", None, now()).unwrap().text;
     assert_eq!(
         stale,
         format!(
-            "<b>Node · stale, last sample 3h ago</b>\n\
+            "<b>Node n1 · stale, last sample 3h ago</b>\n\
              <code>CPU  ▓░░░░░░░░░   5%</code>\n\
              <code>Mem  ░░░░░░░░░░    ?</code>\n\
              <code>Disk ░░░░░░░░░░    ?</code>\n\
@@ -684,10 +687,13 @@ fn node_view_idle_with_one_version() {
         cli_version: Some(server.clone()),
         ..Default::default()
     };
+    enroll(&c, "n1");
     axe::node_metrics::record(&c, "n1", now() - 12, s, &Default::default()).unwrap();
-    let out = owner_views::node(&c, Some(WEB), now()).unwrap();
+    let out = owner_views::node(&c, "a", "", Some(WEB), now())
+        .unwrap()
+        .text;
     let head = out.lines().next().unwrap();
-    assert!(head.starts_with("<b>Node · idle</b> · 1"), "{out}");
+    assert!(head.starts_with("<b>Node n1 · idle</b> · 1"), "{out}");
     assert!(head.ends_with("s ago"), "{out}");
     let rest: Vec<&str> = out.lines().skip(1).collect();
     assert_eq!(
@@ -697,9 +703,160 @@ fn node_view_idle_with_one_version() {
             "<code>Mem  ▓░░░░░░░░░   5%  1.0/20.0 GiB</code>",
             "<code>Disk ▓▓▓▓▓▓▓▓░░  78%  112.0/144.0 GiB</code>",
             &format!("Version <code>{server}</code>"),
-            "<a href=\"http://axe.example/node\">Open node</a>",
+            "<a href=\"http://axe.example/stats/node?node=n1\">Open node</a>",
         ]
     );
+}
+
+/// Adds node `id`, never connected.
+fn enroll(c: &Connection, id: &str) {
+    c.execute(
+        "INSERT INTO nodes(name, state, created_at) VALUES(?1, 'active', ?2)",
+        params![id, ts(now())],
+    )
+    .unwrap();
+}
+
+/// A sample of node `id` with `runs` bot runs, `ago` seconds old.
+fn sample(c: &Connection, id: &str, runs: u32, ago: i64) {
+    let s = axe::node_metrics::Sample {
+        node_version: Some(format!("1.0 ({id})")),
+        runs: axe::node_metrics::Runs {
+            bot: [("a".to_string(), runs)].into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    axe::node_metrics::record(c, id, now() - ago, s, &Default::default()).unwrap();
+}
+
+fn head(v: &owner_views::NodeView) -> &str {
+    v.text.lines().next().unwrap()
+}
+
+/// `/node` shows one node's own sample, with a button per registered node
+/// when there are several: offline ones and ones without samples too.
+#[test]
+fn node_view_switches_between_the_registered_nodes() {
+    let (_d, c) = setup();
+    let node = |arg: &str| owner_views::node(&c, "a", arg, None, now()).unwrap();
+    let pairs = |v: &[(&str, &str)]| -> Vec<(String, String)> {
+        v.iter()
+            .map(|(l, k)| (l.to_string(), k.to_string()))
+            .collect()
+    };
+    enroll(&c, "one");
+    sample(&c, "one", 1, 40);
+    let v = node("");
+    assert!(
+        head(&v).starts_with("<b>Node one · 1 running</b> · "),
+        "{}",
+        v.text
+    );
+    assert!(v.buttons.is_empty() && !v.gone);
+
+    enroll(&c, "off");
+    sample(&c, "off", 7, 3 * 3600);
+    enroll(&c, "two");
+    sample(&c, "two", 2, 5);
+    enroll(&c, "new");
+    // Bot a lives on no node yet: the newest sample.
+    let v = node("");
+    assert!(
+        head(&v).starts_with("<b>Node two · 2 running</b> · "),
+        "{}",
+        v.text
+    );
+    assert!(v.text.contains("1.0 (two)"), "{}", v.text);
+    assert_eq!(
+        v.buttons,
+        pairs(&[
+            ("new", "new"),
+            ("off", "off"),
+            ("one", "one"),
+            ("• two", "two")
+        ])
+    );
+    // Each node's own sample.
+    let v = node("one");
+    assert!(
+        head(&v).starts_with("<b>Node one · 1 running</b> · "),
+        "{}",
+        v.text
+    );
+    assert!(v.text.contains("1.0 (one)"), "{}", v.text);
+    assert_eq!(v.buttons[2].0, "• one");
+    assert_eq!(v.buttons[3].0, "two");
+    assert_eq!(
+        head(&node("off")),
+        "<b>Node off · stale, last sample 3h ago</b>"
+    );
+    assert_eq!(head(&node("new")), "<b>Node new · no samples yet</b>");
+    // Offline so long that its samples are gone.
+    c.execute(
+        "UPDATE nodes SET last_seen_at=?1 WHERE name='new'",
+        [ts(now() - 5 * DAY - 60)],
+    )
+    .unwrap();
+    let v = node("new");
+    assert_eq!(head(&v), "<b>Node new · offline, last seen 5d ago</b>");
+    assert!(v.text.contains("raw_retention_hours"), "{}", v.text);
+
+    // The bot's own node, unless it stopped reporting.
+    let home = |n: &str| {
+        c.execute(
+            "UPDATE bots SET node=?1 WHERE name='a'",
+            [format!("node:{n}")],
+        )
+        .unwrap();
+        head(&node("")).to_string()
+    };
+    assert!(home("one").starts_with("<b>Node one · "));
+    assert!(home("off").starts_with("<b>Node two · "));
+
+    // A removed node has no button, and asking for it says so.
+    c.execute("UPDATE nodes SET state='removed' WHERE name='one'", [])
+        .unwrap();
+    let v = node("one");
+    assert!(v.gone);
+    assert!(head(&v).starts_with("<b>Node two · "), "{}", v.text);
+    assert_eq!(v.buttons.len(), 3);
+    assert!(v.buttons.iter().all(|b| b.1 != "one"));
+}
+
+/// Long node ids (100 characters at most) are shortened on the button, and
+/// their callback data fits and still opens the right one.
+#[test]
+fn node_view_buttons_fit_long_ids() {
+    let (_d, c) = setup();
+    let long = |end: &str| format!("{}-{end}", "build-runner".repeat(8));
+    let ids = [
+        long("a"),
+        long("b"),
+        "9bdededb-e942-4ba2-9821-1e0082f2832b".into(),
+    ];
+    for (i, id) in ids.iter().enumerate() {
+        assert!(id.len() <= 100);
+        enroll(&c, id);
+        sample(&c, id, i as u32 + 1, 5);
+    }
+    let v = owner_views::node(&c, "a", &ids[2], None, now()).unwrap();
+    let labels: Vec<&str> = v.buttons.iter().map(|b| b.0.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["• 9bdeded…f2832b", "build-ru…unner-a", "build-ru…unner-b"]
+    );
+    assert_eq!(v.buttons[0].1, ids[2], "an id that fits is the key");
+    for ((_, key), id) in v.buttons.iter().zip([&ids[2], &ids[0], &ids[1]]) {
+        assert!(format!("node:{key}").len() <= axe::channel::CALLBACK_DATA_LIMIT);
+        let v = owner_views::node(&c, "a", key, None, now()).unwrap();
+        assert!(!v.gone);
+        assert!(
+            head(&v).starts_with(&format!("<b>Node {id} · ")),
+            "{}",
+            v.text
+        );
+    }
 }
 
 /// A run of `task`; `_label` is the task's (it carries it).
