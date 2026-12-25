@@ -30,6 +30,12 @@ run-name: release-gate ${{ inputs.candidate_sha != '' && inputs.candidate_sha ||
 # run's on main or a release/v* branch (scripts/release_branch.py; until the
 # first release branch exists, a tag from main still passes).
 #
+# "Re-run failed jobs" is supported: passed jobs keep their result, and the
+# verdict reads every attempt of the run. A job that ran and failed may run once
+# more, and one that never got a runner until it gets one; a second failure
+# fails the gate for good. The evidence names each rerun job and why. So the
+# artifacts below are named by run, not by attempt, and a rerun replaces its own.
+#
 # Stage 1 vs Stage 2 (P4) coverage boundary is emitted explicitly in the
 # sanitized release-gate-evidence.json artifact. Rolling edge (image.yml) is
 # unaffected by this workflow.
@@ -149,15 +155,17 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: candidate-identity-${{ github.run_id }}-${{ github.run_attempt }}
+          name: candidate-identity-${{ github.run_id }}
           path: ${{ runner.temp }}/candidate-identity.json
-          retention-days: 1
+          overwrite: true
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: steps.reuse.outputs.reuse_valid == 'true'
         with:
-          name: reused-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          name: reused-evidence-${{ github.run_id }}
           path: ${{ runner.temp }}/reused-evidence.json
-          retention-days: 1
+          overwrite: true
+          retention-days: 7
 
   ci:
     needs: candidate-meta
@@ -311,9 +319,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-capability-${{ github.run_id }}-${{ github.run_attempt }}
+          name: macos-capability-${{ github.run_id }}
           path: ${{ runner.temp }}/macos-capability.json
-          retention-days: 1
+          overwrite: true
+          retention-days: 7
           if-no-files-found: ignore
 
   perf-gate:
@@ -413,8 +422,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: perf-verdicts-${{ github.run_id }}-${{ github.run_attempt }}
+          name: perf-verdicts-${{ github.run_id }}
           path: ${{ runner.temp }}/perf-verdicts
+          overwrite: true
           retention-days: 7
           if-no-files-found: ignore
 
@@ -477,27 +487,30 @@ jobs:
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: candidate-identity-${{ github.run_id }}-${{ github.run_attempt }}
+          name: candidate-identity-${{ github.run_id }}
           path: ${{ runner.temp }}/gate-inputs
       - uses: actions/download-artifact@v4
         if: needs.candidate-meta.outputs.reuse_valid == 'true'
         continue-on-error: true
         with:
-          name: reused-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          name: reused-evidence-${{ github.run_id }}
           path: ${{ runner.temp }}/gate-inputs
       - uses: actions/download-artifact@v4
         if: needs.candidate-meta.outputs.reuse_valid != 'true'
         continue-on-error: true
         with:
-          name: perf-verdicts-${{ github.run_id }}-${{ github.run_attempt }}
+          name: perf-verdicts-${{ github.run_id }}
           path: ${{ runner.temp }}/gate-inputs/perf-verdicts
       - uses: actions/download-artifact@v4
         if: needs.candidate-meta.outputs.reuse_valid != 'true'
         continue-on-error: true
         with:
-          name: macos-capability-${{ github.run_id }}-${{ github.run_attempt }}
+          name: macos-capability-${{ github.run_id }}
           path: ${{ runner.temp }}/gate-inputs
       - name: Build and enforce candidate release gate evidence
+        env:
+          # Reads the jobs of a rerun's earlier attempts.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ "${{ needs.candidate-meta.result }}" != "success" ]; then
@@ -522,6 +535,7 @@ jobs:
             --github-sha "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" \
             --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --repo "$GITHUB_REPOSITORY" \
             --event-name "$GITHUB_EVENT_NAME" \
             --workflow-ref "$GITHUB_WORKFLOW_REF" \
             --dispatch-token "${{ inputs.dispatch_token }}" \
@@ -538,5 +552,6 @@ jobs:
         with:
           name: release-gate-evidence
           path: ${{ runner.temp }}/release-gate-evidence.json
+          overwrite: true
           retention-days: 14
           if-no-files-found: ignore
