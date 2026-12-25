@@ -18,7 +18,7 @@
  *   dropdown of exactly the ready ones only with more than one; the role is
  *   optional;
  * - Create & Start Chatting: exactly one `POST /api/bots` (the typed name,
- *   the chosen runtime, the trimmed role, no node), then one `POST
+ *   the chosen runtime, the trimmed role, the node online), then one `POST
  *   /api/chats/pair` with that bot, then the live chat with the composer
  *   focused;
  * - a taken name (409, or 400 "already exists" from today's servers) shows
@@ -341,7 +341,7 @@ async function create(m: Model, r: Real, label: string) {
   }
   m.error = null;
   m.bots.push({ name: m.name, archived: false });
-  expect(r.api.created.at(-1)).toEqual({ name: m.name, agent, identity: m.role.trim() });
+  expect(r.api.created.at(-1)).toEqual({ name: m.name, agent, identity: m.role.trim(), node: r.api.nodes[0].name });
   pair(m, m.name, true);
   // Create, then pair with that bot: in that order, nothing else between.
   await eventually(() => expect(r.api.calls.slice(before).filter((c) => c.method === "pairChat").length).toBe(1));

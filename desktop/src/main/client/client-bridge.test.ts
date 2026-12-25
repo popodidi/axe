@@ -221,6 +221,13 @@ describe("ClientBridge onboarding calls", () => {
     });
   });
 
+  it("asks for one node's runtimes when named", async () => {
+    const { b, seen } = recorder(() => Response.json({ runtimes: [] }));
+    await b.getRuntimes();
+    await b.getRuntimes({ node: "node a&b" });
+    expect(seen.map((s) => s.path)).toEqual(["/api/runtimes", "/api/runtimes?node=node+a%26b"]);
+  });
+
   it("forwards the attention heatmap params to the request", async () => {
     const { b, seen } = recorder(() => Response.json({ heatmap: { days: [], owner: [], runs: [] } }));
     await b.getStats("attention", { since: "14d", stepDays: 1, tz: "Europe/Berlin", bot: "cos", heatmapDays: 14 });
@@ -258,6 +265,22 @@ describe("ClientBridge onboarding calls", () => {
       { method: "POST", path: `/api/forms/${form}/submit`, body: { sealed: `sealed.v1.${form}.abc` } },
       { method: "GET", path: `/api/forms/${form}`, body: undefined },
       { method: "GET", path: `/api/forms/${"0".repeat(32)}`, body: undefined },
+    ]);
+  });
+
+  it("names the node a runtime change or a new bot is for", async () => {
+    const { b, seen } = recorder((path) => (path.startsWith("/api/bots") ? Response.json({ name: "cos", agent: "claude-1" }) : Response.json({ runtime: "claude-1" })));
+    await b.addRuntime("claude", "cloud");
+    await b.installRuntime("codex", "cloud");
+    await b.loginRuntime("claude-1", { method: "device" }, "cloud");
+    await b.createBot({ name: "cos", agent: "claude-1", identity: "", node: "cloud" });
+    await b.createBot({ name: "cos", agent: "claude-1", identity: "" });
+    expect(seen).toEqual([
+      { method: "POST", path: "/api/runtimes?node=cloud", body: { harness: "claude" } },
+      { method: "POST", path: "/api/runtimes/codex/install?node=cloud", body: {} },
+      { method: "POST", path: "/api/runtimes/claude-1/login?node=cloud", body: { method: "device", via: "web" } },
+      { method: "POST", path: "/api/bots", body: { bot: { name: "cos", agent: "claude-1" }, node: "cloud" } },
+      { method: "POST", path: "/api/bots", body: { bot: { name: "cos", agent: "claude-1" } } },
     ]);
   });
 

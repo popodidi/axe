@@ -302,6 +302,9 @@ describe("validate the services, node metrics, goals and routines views", () => 
     expect(validate.hubSubscribe({ kind: "node.metrics", node: "n1", range: "6h" })).toEqual([{ kind: "node.metrics", node: "n1", range: "6h" }]);
     expect(validate.hubSubscribe({ kind: "node.metrics" })).toEqual([{ kind: "node.metrics" }]);
     expect(() => validate.hubSubscribe({ kind: "node.metrics", range: "1y" })).toThrow(/range/);
+    expect(validate.hubSubscribe({ kind: "runtimes.list", node: "n1", extra: 1 })).toEqual([{ kind: "runtimes.list", node: "n1" }]);
+    expect(validate.hubSubscribe({ kind: "runtimes.list" })).toEqual([{ kind: "runtimes.list" }]);
+    expect(() => validate.hubSubscribe({ kind: "runtimes.list", node: 7 })).toThrow(/node/);
     expect(validate.hubSubscribe({ kind: "goals.list", state: "active", bot: "cos" })).toEqual([{ kind: "goals.list", state: "active", bot: "cos" }]);
     expect(validate.hubSubscribe({ kind: "routines.list", label: "ops" })).toEqual([{ kind: "routines.list", label: "ops" }]);
     for (const scope of ["services", "goals", "routines"] as const) {

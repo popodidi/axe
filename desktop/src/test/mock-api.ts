@@ -99,6 +99,10 @@ export class MockApi implements AxeApi {
   placements = new Map<string, unknown>();
   /** The node's runtimes: one signed in by default. */
   runtimes: RuntimeReport[] = [runtimeOf("claude", "claude-1", true)];
+  /** `GET /api/runtimes?node=` by node; a node without an entry answers `runtimes`, `null` fails. */
+  nodeRuntimes = new Map<string, RuntimeReport[] | null>();
+  /** The node each runtime change named, in order (`undefined`: none). */
+  readonly named: (string | undefined)[] = [];
   /** Harnesses whose CLI the node lacks; `installing` ones were asked for. */
   notInstalled = new Set<string>();
   installing = new Set<string>();
@@ -236,10 +240,15 @@ export class MockApi implements AxeApi {
         listBots: () => this.listBots(),
         createBot: (b) => this.createBot(b),
         listNodes: () => this.listNodes(),
-        getRuntimes: () => this.getRuntimes(),
-        addRuntime: (h) => this.addRuntime(h),
-        installRuntime: (h) => this.installRuntime(h),
-        loginRuntime: (n, how) => this.loginRuntime(n, how),
+        getRuntimes: async (q) => {
+          const own = q?.node === undefined ? undefined : this.nodeRuntimes.get(q.node);
+          if (own === null) return { ok: false, status: 503, error: "the node did not answer" };
+          const r = await this.getRuntimes();
+          return r.ok && own ? { ok: true, value: { ...r.value, runtimes: structuredClone(own) } } : r;
+        },
+        addRuntime: async (h, node) => this.unnamed(node) ?? this.addRuntime(h),
+        installRuntime: async (h, node) => this.unnamed(node) ?? this.installRuntime(h),
+        loginRuntime: async (n, how, node) => this.unnamed(node) ?? this.loginRuntime(n, how),
         getForm: (id) => this.getForm(id),
         submitForm: (id, sealed) => this.submitForm(id, sealed),
         getNodeStt: (node) => this.getNodeStt(node),
@@ -844,6 +853,12 @@ export class MockApi implements AxeApi {
           status: 400,
           error: `bot ${bot.name}: unknown runtime "${bot.agent}": no node has reported its runtimes since the server started, so only [agents.*] entries can be checked; start the node and retry`,
         };
+      if (bot.node === undefined && this.nodes.length > 1)
+        return {
+          ok: false,
+          status: 400,
+          error: `this server has ${this.nodes.length} nodes (${this.nodes.map((n) => n.name).join(", ")}): name the one the bot lives on with --node ID (\`"node"\` on POST /api/bots)`,
+        };
       if (!this.runtimes.some((r) => r.name === bot.agent)) return { ok: false, status: 400, error: `bot ${bot.name}: unknown runtime "${bot.agent}"` };
       const made = botOf(bot.name, { agent: bot.agent });
       this.bots.push(made);
@@ -871,6 +886,13 @@ export class MockApi implements AxeApi {
         value: { runtimes: structuredClone(this.runtimes), harnesses: HARNESSES.map(({ harness, display }) => ({ harness, display })), not_installed: [...this.notInstalled], clis },
       };
     });
+  }
+  /** With several nodes connected, the refusal of a change that names none, in the server's words. */
+  private unnamed(node: string | undefined): { ok: false; status: number; error: string } | null {
+    this.named.push(node);
+    const ids = this.nodes.filter((n) => n.connected).map((n) => n.name);
+    if (node !== undefined || ids.length < 2) return null;
+    return { ok: false, status: 400, error: `${ids.length} nodes are connected (${ids.join(", ")}): name the node this changes with --node ID (\`?node=\` on the API)` };
   }
   addRuntime(harness: string) {
     return this.reply("addRuntime", [harness], (): Result<{ runtime: string }> => {

@@ -87,7 +87,7 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
     case "nodes.list":
       return { kind: "nodes.list", status: "loading", nodes: [], error: null };
     case "runtimes.list":
-      return { kind: "runtimes.list", status: "loading", view: null, error: null };
+      return { ...spec, status: "loading", view: null, error: null };
     case "form.detail":
       return { kind: "form.detail", formId: spec.formId, status: "loading", form: undefined, error: null };
     case "node.stt":
@@ -817,10 +817,10 @@ export function useHubNodes(enabled = true) {
   };
 }
 
-/** Subscribes to `runtimes.list` in the Main-hosted hub. */
-export function useHubRuntimes(enabled = true) {
+/** Subscribes to `runtimes.list` in the Main-hosted hub: `node`'s, else the default node's. */
+export function useHubRuntimes(enabled = true, node?: string) {
   const api = useAxe();
-  const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "runtimes.list" } : null), [enabled]);
+  const spec = useMemo<ViewSpec | null>(() => (enabled ? { kind: "runtimes.list", ...(node !== undefined ? { node } : {}) } : null), [enabled, node]);
   const snap = useHubView(spec) as RuntimesListSnapshot | null;
   const refetch = useCallback(() => {
     api.hubTouch("runtimes", { force: true });

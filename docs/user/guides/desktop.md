@@ -127,7 +127,8 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   ready runtime is picked, a role is optional) and **Create & Start
   Chatting** opens the chat. With bots but no chat, it opens the chat (one
   bot) or shows a bot picker. Each step reads the server, so quitting midway
-  resumes where it stopped.
+  resumes where it stopped. With several nodes online, both steps happen on
+  one, which the card names: on Axe Cloud your hosted node, not this Mac.
 - Messages, docs, task specifications and run transcripts render Markdown
   like the portal, from the same renderer: Mermaid diagrams, KaTeX math,
   callouts and highlighted code ([Docs store](../concepts/docs-store.md)).

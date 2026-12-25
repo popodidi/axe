@@ -87,10 +87,12 @@ export type AxeTransport = {
   listBots?(signal?: AbortSignal): Promise<Result<BotSummary[]>>;
   createBot?(b: NewBot): Promise<Result<BotSummary>>;
   listNodes?(signal?: AbortSignal): Promise<Result<NodeSummary[]>>;
-  getRuntimes?(signal?: AbortSignal): Promise<Result<RuntimesView>>;
-  addRuntime?(harness: string): Promise<Result<{ runtime: string }>>;
-  installRuntime?(harness: string): Promise<Result<unknown>>;
-  loginRuntime?(name: string, opts: { method: string; provider?: string }): Promise<Result<WebLogin>>;
+  /** `GET /api/runtimes`: a node's runtimes, the default node's without one. */
+  getRuntimes?(q?: RuntimesQuery, signal?: AbortSignal): Promise<Result<RuntimesView>>;
+  /** `node`: the node it changes; a server with several connected refuses a change that names none. */
+  addRuntime?(harness: string, node?: string): Promise<Result<{ runtime: string }>>;
+  installRuntime?(harness: string, node?: string): Promise<Result<unknown>>;
+  loginRuntime?(name: string, opts: { method: string; provider?: string }, node?: string): Promise<Result<WebLogin>>;
   getForm?(id: string, signal?: AbortSignal): Promise<Result<FormState>>;
   submitForm?(id: string, sealed: string): Promise<Result<FormSubmitted>>;
   getNodeStt?(node: string, signal?: AbortSignal): Promise<Result<SttView>>;
@@ -153,7 +155,11 @@ export type ViewSpec =
   | { kind: "refs.batch"; refs: string[] }
   | { kind: "bots.list" }
   | { kind: "nodes.list" }
-  | { kind: "runtimes.list" }
+  | {
+      kind: "runtimes.list";
+      /** A node id; omitted: the server's default node. */
+      node?: string;
+    }
   | { kind: "form.detail"; formId: string }
   | { kind: "node.stt"; node: string }
   | { kind: "doc.detail"; path: string; version?: string }
@@ -307,6 +313,7 @@ export type NodesListSnapshot = {
 
 export type RuntimesListSnapshot = {
   kind: "runtimes.list";
+  node?: string;
   status: ViewStatus;
   view: RuntimesView | null;
   error: string | null;
@@ -465,6 +472,8 @@ export type AsksListSnapshot = {
   error: string | null;
 };
 
+/** `GET /api/runtimes` query. */
+export type RuntimesQuery = { node?: string };
 /** `GET /api/services` filters. */
 export type ServicesQuery = { owner?: string; label?: string };
 /** The ranges `GET /api/node/metrics` takes (`node_metrics::RANGES`). */
@@ -895,9 +904,9 @@ export type HubAction =
   | { type: "loadMoreThreads"; parentChatId: number; q?: string; archived?: boolean; limit?: number }
   | { type: "loadMoreResources"; q: string; kinds?: SearchKind[]; scope?: string; limit?: number }
   | { type: "createBot"; bot: NewBot }
-  | { type: "addRuntime"; harness: string }
-  | { type: "installRuntime"; harness: string }
-  | { type: "loginRuntime"; name: string; method: string; provider?: string }
+  | { type: "addRuntime"; harness: string; node?: string }
+  | { type: "installRuntime"; harness: string; node?: string }
+  | { type: "loginRuntime"; name: string; method: string; provider?: string; node?: string }
   | { type: "submitForm"; formId: string; sealed: string }
   | { type: "setNodeStt"; node: string; model: string | null }
   | { type: "installNodeStt"; node: string; model: string }

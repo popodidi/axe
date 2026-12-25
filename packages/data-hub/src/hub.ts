@@ -296,7 +296,7 @@ type CanvasResourceSpec = Extract<
   | { kind: "stats.history" }
   | { kind: "stats.attention" }
   | { kind: "stats.flow" }
->;
+> | (Extract<ViewSpec, { kind: "runtimes.list" }> & { node: string });
 
 type CanvasViewSlice = {
   key: string;
@@ -337,6 +337,9 @@ function isCanvasResourceSpec(spec: { kind: string }): spec is CanvasResourceSpe
     case "stats.attention":
     case "stats.flow":
       return true;
+    // One named node's; the default node's list has its own slice (`runtimesSlice`).
+    case "runtimes.list":
+      return "node" in spec && spec.node !== undefined;
     default:
       return false;
   }
@@ -1021,6 +1024,7 @@ export class AxeDataHub {
     }
     if (scope === "runtimes") {
       void this.fetchRuntimes(force);
+      this.refreshCanvasViews((s) => s.kind === "runtimes.list", force);
       return;
     }
     if (scope === "docs") {
@@ -1240,7 +1244,9 @@ export class AxeDataHub {
       case "nodes.list":
         return each(this.nodesList, () => this.fetchNodesList(true));
       case "runtimes.list":
-        return each(this.runtimesSlice, () => this.fetchRuntimes(true));
+        each(this.runtimesSlice, () => this.fetchRuntimes(true));
+        for (const slice of this.canvasViews.values()) if (slice.spec.kind === kind) each(slice, () => this.fetchCanvasView(slice.spec, true));
+        return;
       case "form.detail":
         for (const rec of this.forms.values()) each(rec, () => this.fetchForm(rec.formId, true));
         return;
@@ -1642,7 +1648,7 @@ export class AxeDataHub {
         if (!this.transport.addRuntime) {
           return { ok: false, status: 501, error: "addRuntime not supported" } as HubActionResult<A>;
         }
-        const res = await this.transport.addRuntime(a.harness);
+        const res = await this.transport.addRuntime(a.harness, a.node);
         if (res.ok) void this.fetchRuntimes(true);
         return res as HubActionResult<A>;
       }
@@ -1650,7 +1656,7 @@ export class AxeDataHub {
         if (!this.transport.installRuntime) {
           return { ok: false, status: 501, error: "installRuntime not supported" } as HubActionResult<A>;
         }
-        const res = await this.transport.installRuntime(a.harness);
+        const res = await this.transport.installRuntime(a.harness, a.node);
         if (res.ok) void this.fetchRuntimes(true);
         return res as HubActionResult<A>;
       }
@@ -1658,7 +1664,7 @@ export class AxeDataHub {
         if (!this.transport.loginRuntime) {
           return { ok: false, status: 501, error: "loginRuntime not supported" } as HubActionResult<A>;
         }
-        return (await this.transport.loginRuntime(a.name, { method: a.method, provider: a.provider })) as HubActionResult<A>;
+        return (await this.transport.loginRuntime(a.name, { method: a.method, provider: a.provider }, a.node)) as HubActionResult<A>;
       }
       case "submitForm": {
         if (!this.transport.submitForm) {
@@ -2327,7 +2333,7 @@ export class AxeDataHub {
     const promise = (async () => {
       let res: Result<RuntimesView>;
       try {
-        res = await this.transport.getRuntimes!(controller.signal);
+        res = await this.transport.getRuntimes!({}, controller.signal);
       } catch (e) {
         res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
       }
@@ -2902,6 +2908,12 @@ export class AxeDataHub {
   }
 
   private retainSpec(spec: ViewSpec): void {
+    if (isCanvasResourceSpec(spec)) {
+      const slice = this.ensureCanvasViewSlice(spec);
+      slice.refCount++;
+      slice.lastUnobservedAt = null;
+      return;
+    }
     switch (spec.kind) {
       case "chats.summary":
         this.chatsList.refCount++;
@@ -2965,20 +2977,23 @@ export class AxeDataHub {
         slice.lastUnobservedAt = null;
         return;
       }
-      default: {
-        if (isCanvasResourceSpec(spec)) {
-          const slice = this.ensureCanvasViewSlice(spec);
-          slice.refCount++;
-          slice.lastUnobservedAt = null;
-        }
-        return;
-      }
     }
   }
 
   /** Drops one observer of `spec`; `keepLoading` lets a run log request already sent finish. */
   private releaseSpec(spec: ViewSpec, keepLoading = false): void {
     const now = this.clock.now();
+    if (isCanvasResourceSpec(spec)) {
+      const slice = this.canvasViews.get(canvasKey(spec));
+      if (slice) {
+        slice.refCount = Math.max(0, slice.refCount - 1);
+        if (slice.refCount === 0) {
+          slice.lastUnobservedAt = now;
+          this.schedulePrune();
+        }
+      }
+      return;
+    }
     switch (spec.kind) {
       case "chats.summary":
         this.chatsList.refCount = Math.max(0, this.chatsList.refCount - 1);
@@ -3087,23 +3102,14 @@ export class AxeDataHub {
         }
         return;
       }
-      default: {
-        if (isCanvasResourceSpec(spec)) {
-          const slice = this.canvasViews.get(canvasKey(spec));
-          if (slice) {
-            slice.refCount = Math.max(0, slice.refCount - 1);
-            if (slice.refCount === 0) {
-              slice.lastUnobservedAt = now;
-              this.schedulePrune();
-            }
-          }
-        }
-        return;
-      }
     }
   }
 
   private loadForSpec(spec: ViewSpec, force: boolean): void {
+    if (isCanvasResourceSpec(spec)) {
+      void this.fetchCanvasView(spec, force);
+      return;
+    }
     switch (spec.kind) {
       case "chats.summary":
         void this.fetchChatsList(force);
@@ -3149,11 +3155,6 @@ export class AxeDataHub {
         }
         return;
       }
-      default:
-        if (isCanvasResourceSpec(spec)) {
-          void this.fetchCanvasView(spec, force);
-        }
-        return;
     }
   }
 
@@ -3546,11 +3547,12 @@ export class AxeDataHub {
         return snap;
       }
       case "runtimes.list": {
+        const slice = isCanvasResourceSpec(spec) ? this.canvasViews.get(canvasKey(spec)) : this.runtimesSlice;
         const snap: RuntimesListSnapshot = {
-          kind: "runtimes.list",
-          status: this.runtimesSlice.status,
-          view: this.runtimesSlice.data,
-          error: this.runtimesSlice.error,
+          ...spec,
+          status: slice?.status ?? "idle",
+          view: (slice?.data as RuntimesView | null | undefined) ?? null,
+          error: slice?.error ?? null,
         };
         return snap;
       }
@@ -4147,7 +4149,7 @@ export class AxeDataHub {
 
   private notifyRuntimes(): void {
     for (const sub of this.subs.values()) {
-      if (sub.spec.kind === "runtimes.list") this.emitSub(sub);
+      if (sub.spec.kind === "runtimes.list" && sub.spec.node === undefined) this.emitSub(sub);
     }
   }
 
@@ -4208,6 +4210,8 @@ export class AxeDataHub {
         return this.freshMs.tasks;
       case "node.metrics":
         return this.freshMs.nodes;
+      case "runtimes.list":
+        return this.freshMs.runtimes;
       case "tunnels.list":
       case "tunnels.detail":
         return this.freshMs.tunnels;
@@ -4384,6 +4388,8 @@ export class AxeDataHub {
                 signal,
               )
             : null;
+        case "runtimes.list":
+          return this.transport.getRuntimes ? this.transport.getRuntimes({ node: spec.node }, signal) : null;
         case "goals.list":
           return this.transport.listGoals
             ? this.transport.listGoals(

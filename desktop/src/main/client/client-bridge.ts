@@ -126,6 +126,9 @@ const realTimers: Timers = {
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
 
+/** The query that names the node a runtime route is about. */
+const onNode = (node: string | undefined) => (node ? `?${new URLSearchParams({ node }).toString()}` : "");
+
 function hostOf(url: string) {
   try {
     return new URL(url).host;
@@ -707,9 +710,9 @@ export class ClientBridge {
     return r.ok ? { ok: true, value: botsFrom(r.value) } : r;
   }
 
-  /** Creates a bot; the server places it on a node (no node is named). */
+  /** Creates a bot on `bot.node`, else where the server places it. */
   async createBot(bot: NewBot): Promise<Result<BotSummary>> {
-    const body = { bot: { name: bot.name, agent: bot.agent, ...(bot.identity.trim() ? { identity: bot.identity.trim() } : {}) } };
+    const body = { bot: { name: bot.name, agent: bot.agent, ...(bot.identity.trim() ? { identity: bot.identity.trim() } : {}) }, ...(bot.node ? { node: bot.node } : {}) };
     const r = await this.request<unknown>("POST", "/api/bots", body);
     if (!r.ok) return r;
     const [made] = botsFrom([r.value]);
@@ -753,28 +756,29 @@ export class ClientBridge {
     return r.ok ? { ok: true, value: null } : r;
   }
 
-  async getRuntimes(signal?: AbortSignal): Promise<Result<RuntimesView>> {
-    const r = await this.request<unknown>("GET", "/api/runtimes", undefined, signal);
+  /** `GET /api/runtimes`: the runtimes of `node`, else of the server's default node. */
+  async getRuntimes(q: { node?: string } = {}, signal?: AbortSignal): Promise<Result<RuntimesView>> {
+    const r = await this.request<unknown>("GET", `/api/runtimes${onNode(q.node)}`, undefined, signal);
     return r.ok ? { ok: true, value: runtimesFrom(r.value) } : r;
   }
 
-  /** Adds a runtime of `harness` on the node; answers its name. */
-  async addRuntime(harness: string): Promise<Result<{ runtime: string }>> {
-    const r = await this.request<{ runtime?: unknown }>("POST", "/api/runtimes", { harness });
+  /** Adds a runtime of `harness` on `node` (else the only one); answers its name. */
+  async addRuntime(harness: string, node?: string): Promise<Result<{ runtime: string }>> {
+    const r = await this.request<{ runtime?: unknown }>("POST", `/api/runtimes${onNode(node)}`, { harness });
     if (!r.ok) return r;
     return typeof r.value?.runtime === "string" ? { ok: true, value: { runtime: r.value.runtime } } : fail(502, "the server named no runtime");
   }
 
   /** Has the node install a harness's (or a runtime's) CLI, in the background. */
-  async installRuntime(target: string): Promise<Result<null>> {
-    const r = await this.request<unknown>("POST", `/api/runtimes/${encodeURIComponent(target)}/install`, {});
+  async installRuntime(target: string, node?: string): Promise<Result<null>> {
+    const r = await this.request<unknown>("POST", `/api/runtimes/${encodeURIComponent(target)}/install${onNode(node)}`, {});
     return r.ok ? { ok: true, value: null } : r;
   }
 
   /** Starts a web login: a device sign-in and/or the node-signed sealed form. */
-  async loginRuntime(name: string, how: { method: string; provider?: string }): Promise<Result<WebLogin>> {
+  async loginRuntime(name: string, how: { method: string; provider?: string }, node?: string): Promise<Result<WebLogin>> {
     const body = { method: how.method, ...(how.provider ? { provider: how.provider } : {}), via: "web" };
-    const r = await this.request<unknown>("POST", `/api/runtimes/${encodeURIComponent(name)}/login`, body);
+    const r = await this.request<unknown>("POST", `/api/runtimes/${encodeURIComponent(name)}/login${onNode(node)}`, body);
     if (!r.ok) return r;
     const l = webLoginFrom(r.value);
     return l ? { ok: true, value: l } : fail(502, "the server sent a malformed login");

@@ -148,9 +148,10 @@ export function threadTitleProblem(raw: string): string | null {
 }
 
 /** A new bot as `POST /api/bots` takes it (`bot::NewBot`): its name, the
- * runtime it runs on (`agent`) and an optional role (`identity`). The
- * server places it on a node itself. */
-export type NewBot = { name: string; agent: string; identity: string };
+ * runtime it runs on (`agent`), an optional role (`identity`) and the node
+ * it lives on (`node`); without one the server places it, which it refuses
+ * with several nodes. */
+export type NewBot = { name: string; agent: string; identity: string; node?: string };
 
 /** A blob already uploaded, as a message carries it. */
 export type Attachment = {
