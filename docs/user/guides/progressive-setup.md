@@ -88,6 +88,6 @@ Each surface says what it lacks where you hit it, with the one action:
 - A bot with no Telegram channel, or one in error: a line on the bot
   pointing to its **Settings** tab; the bot keeps working through the
   portal and the CLI.
-- A channel that stops (its token cannot be read) also sends the owner one
-  message through any other working bot. A runtime that needs a login
-  already does (its runtime card).
+- A channel that stops (its token cannot be read) and a runtime that needs a
+  login also send the owner one
+  [server notice](../concepts/notifications.md#server-notices).

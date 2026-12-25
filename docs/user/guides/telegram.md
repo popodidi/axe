@@ -54,7 +54,7 @@ pass `--take-over`, which deletes it so axe can poll).
 | `axe bot channel telegram status` | Owner, and each channel: state, `@handle`, chats, ops bot, options, last error |
 | `axe bot channel telegram pair cos` | A new pairing link (new phone, lost chat); same owner check |
 | `axe bot channel telegram set cos --disable` / `--enable` | Stop or start its poller; `--enable` also retries a channel in `error` |
-| `axe bot channel telegram set cos --ops` | Make it the ops bot: it sends runtime cards, the server's node alerts ([config](../reference/config.md)) and alerts for bots with no channel (default: the oldest connected channel) |
+| `axe bot channel telegram set cos --ops` | Make it the ops bot: it sends the [server notices](../concepts/notifications.md#server-notices) that go to Telegram and alerts for bots with no channel (default: the oldest connected channel) |
 | `axe bot channel telegram set cos --thinking-activity on` | The thinking status line adds what the run is doing now (see [bots](../primitives/bot.md)) |
 | `axe bot channel telegram rotate cos --token-file F` | Replace the token of the same Telegram bot; `--new-bot` switches to another Telegram bot, and you pair again |
 | `axe bot channel telegram rm cos` | Disconnect: stop the poller, delete the channel and its token; the message history stays |
@@ -63,8 +63,9 @@ A channel's state is `pairing` (waiting for the first `/start`), `active`,
 `disabled`, or `error` with the reason and the fix: an invalid or revoked
 token (replace token), another program polling the same token or a webhook
 set on it (Telegram's `getUpdates` 409: axe stops instead of fighting over
-updates; stop the other one, then `--enable`). The owner gets a message about
-a channel that stops through another channel, when one runs.
+updates; stop the other one, then `--enable`). A channel that stops sends the
+owner a [server notice](../concepts/notifications.md#server-notices); on
+Telegram it comes through another channel, when one runs.
 
 Messages sent while a channel is `disabled` or in `error` wait on Telegram
 (up to 24 hours) and arrive when it runs again. A channel in `pairing`

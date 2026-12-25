@@ -944,7 +944,7 @@ the text and send it like typed text
   system default, with a note.
 
 Transcription runs the bundled `axe transcribe --model ID` on this Mac
-(`desktop/src/main/voice/transcriber.ts:103`). The audio never leaves the
+(`desktop/src/main/voice/transcriber.ts`). The audio never leaves the
 Mac, and only the text you send is posted.
 
 **Speech models.** Settings → **Voice** lists only the models this Mac
@@ -952,7 +952,7 @@ supports (`axe stt list --local`; Apple's on-device speech on macOS 26 and
 later), each with its tradeoff and download size: **Download** fetches it
 with a progress bar and **Cancel**, the radio picks the one voice input
 uses, and **Remove** deletes one not in use
-(`desktop/src/renderer/components/speech-models.tsx:124`). Left on
+(`VoiceModels` in `desktop/src/renderer/components/speech-models.tsx`). Left on
 **Automatic**, voice input uses this Mac's node's model when that node
 runs it, else SenseVoice-Small. Models live in `~/.cache/axe/stt`, shared
 with a node on this Mac, so nothing downloads twice.
@@ -961,7 +961,7 @@ Settings → Profile → **Speech-to-Text** sets the model a node transcribes
 its bots' voice messages with, on the active profile's server: it lists
 only what that node reported, picking one it lacks downloads it there
 (progress, **Cancel**), and **Use default** goes back to SenseVoice-Small
-(`speech-models.tsx:176`; the API is
+(`NodeModels` in `speech-models.tsx`; the API is
 [Speech-to-text models](../reference/api.md#speech-to-text-models)).
 
 ## 5d. Notifications
@@ -1332,12 +1332,10 @@ older server publishes none and bounds nothing
 (`desktop/src/shared/desktop-compat.ts`). Switching profiles decides again
 from the release list already fetched. Axe Edge ignores ranges.
 
-A version with a telemetry destination asks our server for the newest version
-before GitHub, also with telemetry off or `DO_NOT_TRACK=1`. The request has
-Axe's version, its channel and the system, no id, and we count these requests
-as totals for a day ([what is counted](../../../telemetry/README.md#update-checks)).
-Updates themselves always come from GitHub, and work the same when our server
-cannot be reached. This version has no destination and asks only GitHub.
+This version asks only GitHub for the newest release. A version with a
+telemetry destination asks our server first, also with telemetry off:
+[Update checks](../../../telemetry/README.md#update-checks) says what that
+request holds and what is counted.
 
 1. Open **Settings** from the profile menu → **Updates**
    (`desktop/src/renderer/components/update-settings.tsx`).

@@ -48,7 +48,7 @@ upgrades: [Install](docs/user/getting-started/install.md).
 
 The user documentation is [docs/user/](docs/user/index.md) in this
 repository (start with the [Quickstart](docs/user/getting-started/quickstart.md)),
-published at https://axe-os.io/docs once that site is live. Design notes are in
+published at https://axe-os.io/docs. Design notes are in
 [docs/design/](docs/design/); reporting and the threat model are in
 [SECURITY.md](SECURITY.md).
 

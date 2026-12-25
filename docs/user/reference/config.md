@@ -12,14 +12,12 @@ the node uses the rest, so keep agent
 names aligned when they run on different machines. Most CLI commands read only
 `[upgrade]` (at each command, on its own: a file this binary cannot
 otherwise load still upgrades); those that work on the node host's files, such as
-`axe form send` and `axe housekeeping`, load the whole file. Unknown keys fail validation.
+`axe form send` and `axe housekeeping`, load the whole file. Unknown keys fail
+validation, removed ones included.
 Telegram is not configured here: each bot's channel (token, chats, ops bot,
 `thinking_activity`) is stored by the server and managed with
 `axe bot channel telegram` ([Telegram](../guides/telegram.md)).
-A key removed in this release (`deprecated` in `crates/axe-core/src/config.rs`)
-still loads: `axe server` and `axe node` print a warning to remove it and it
-does nothing; the next release refuses it as an unknown
-key. `[node_metrics] sample_seconds = 0` is refused.
+`[node_metrics] sample_seconds = 0` is refused.
 A `[[rule]]`'s run limits (`max_runs`, `max_resumes`) match a task by
 `match = { label = "...", owner = "..." }` (either or both): catch-all rules apply first, then
 rules by how many keys they match, each in file order, so the last most

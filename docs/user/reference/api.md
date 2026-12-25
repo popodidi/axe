@@ -118,11 +118,12 @@ an `owner_only` or `allowlist` bot, and says control stays with the owner
 for a missing `bot.control` (`Denial::hint` in
 `crates/axe-server/src/server/access.rs`). It writes a metadata-only
 `security_drop` event on that bot, for a refused read as for a refused
-write, and alerts the owner (at most every 10 minutes per caller and bot;
-an alert that could not be sent does not count) in the calling bot's
-Telegram chat, where the call came from, with the `axe bot access allow`
-that fixes it when one does; when the caller is not a bot or its channel does not reach the owner's private chat,
-the alert comes from the refusing bot (`alert_bot` in
+write, and sends the owner a
+[server notice](../concepts/notifications.md#server-notices) (at most every 10
+minutes per caller and bot; one that could not be sent does not count) with the
+`axe bot access allow` that fixes it when one does. On Telegram it comes in the
+calling bot's chat, or from the refusing bot when the caller is not a bot or
+its channel does not reach the owner's private chat (`alert_bot` in
 `crates/axe-server/src/server/access.rs`). A bot or task run citing an owner decision
 (`owner_ref`) must cite an inbound message from the owner by id
 (`msg #873`), checked server-side. An approval's `approval_ref` is not

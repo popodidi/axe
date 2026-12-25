@@ -6,8 +6,7 @@ description: "Add a runtime of any tool, install, log in (a method or a provider
 Paths in `crates/axe-server/src/` or `web/` unless noted.
 
 **The Runtimes section of Settings** (`/settings?section=runtimes`, `g u`;
-`components/dashboard/runtimes.tsx`)
-lists every runtime each node reports, grouped by node (each group headed
+`components/dashboard/runtimes.tsx`) lists every runtime each node reports, grouped by node (each group headed
 by the node's name, state and key fingerprint; each node's runtimes are
 also in its Runtimes tab in **Nodes**: [Nodes from the
 portal](nodes-from-the-portal.md); [Node

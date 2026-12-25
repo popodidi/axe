@@ -51,9 +51,9 @@ whose remote branch was deleted; the decision says `content on origin/main`
 or `content on origin/main at <commit>`), removed with `git worktree remove`
 (falling back to single `--force` only after re-checking when Git refuses a
 worktree containing submodules, while still respecting locked worktrees) and pruned, and only when the folder holds
-nothing but what axe generates, or its leftovers have expired (below) (including `.inbox`, where `axe chat file` and
-`axe tg file` save attachments; `housekeeping.rs`; `axe housekeeping
---dry-run` prints each decision). A sweep reads the state of all its tasks in
+nothing but what axe generates (`.inbox`, where `axe chat file` and
+`axe tg file` save attachments, included) or its leftovers have expired (below;
+`housekeeping.rs`; `axe housekeeping --dry-run` prints each decision). A sweep reads the state of all its tasks in
 one request (`GET /api/tasks/states`) and reads a task again right before it
 deletes anything of it. Bot run folders stay. Run logs and the
 runtimes' session transcripts go past `[housekeeping.logs]` `max_age`
