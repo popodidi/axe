@@ -4,6 +4,12 @@ User-facing changes per release, newest first. Each `## vX.Y.Z` section is
 written in the release's version-bump pull request and opens that release's
 GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
+## v0.17.3
+
+One fix for the minutes after a server restart. There is no schema, protocol or config change: from v0.17.1 or v0.17.2, upgrade the server; nodes and Axe (macOS) can follow in any order. From an earlier release, follow the steps under v0.17.1.
+
+- **A server answers at once after a restart.** Right after start the server read its whole table of node samples to drop the old ones, and no write got through meanwhile. On a slow or cold disk that took half a minute, and requests timed out. It now reads only the rows it drops, a few at a time.
+
 ## v0.17.2
 
 Fixes for the first day with Axe, above all for a Mac connected to Axe Cloud. There is no schema, protocol or config change: from v0.17.1, upgrade the server, the nodes and Axe (macOS) in any order. From an earlier release, follow the steps under v0.17.1.
