@@ -1375,6 +1375,7 @@ SourceFile.axe-core/telemetry/send/carrier.rs = 167
 SourceFile.axe-core/telemetry/send/outbox.rs = 168
 SourceFile.axe-core/telemetry/send/tests.rs = 169
 SourceFile.axe-core/telemetry/store.rs = 74
+SourceFile.axe-core/telemetry/timing.rs = 175
 SourceFile.axe-core/test_timer.rs = 75
 SourceFile.axe-core/topic.rs = 76
 SourceFile.axe-core/trace.rs = 77

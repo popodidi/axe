@@ -4,6 +4,12 @@
 //! file. The writer thread wakes every few seconds, takes what is there and
 //! writes it with no lock held. Whatever fails there (a full disk, a folder
 //! it may not write) is dropped: axe never sees it.
+//!
+//! `/metrics` reads the same totals ([`Recorder::timings`]). A scrape wants
+//! them since the process started and the log by the hour, so those events
+//! ([`since_start`]) are never reset: an hour is what came since it began.
+//! A server without a log counts them in a recorder of its own
+//! ([`Recorder::counts_only`]).
 use std::collections::HashMap;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -11,6 +17,7 @@ use std::time::{Duration, Instant};
 use super::events::{Event, Row, Value, BOUNDS_MS, BUCKETS};
 use super::names::{Code, Name, StreamKind, NONE};
 use super::store::Store;
+use super::timing::Timing;
 
 pub const HOUR: u64 = 3600;
 /// A call slower than this is also recorded on its own.
@@ -21,7 +28,7 @@ const TICK: Duration = Duration::from_secs(5);
 const CHECKPOINT: u64 = 60;
 /// Single lines a minute; more are only counted.
 const SINGLES_A_MINUTE: usize = 60;
-/// Keys an hour. The fixed lists allow more, no real process comes near.
+/// Keys at once. The fixed lists allow more, no real process comes near.
 const MAX_KEYS: usize = 5000;
 
 /// What an event is counted by.
@@ -91,36 +98,52 @@ pub struct Seen {
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Total {
-    count: u64,
-    took: Duration,
+    all: Timing,
+    /// `all` when the hour began.
+    before: Timing,
+    /// The hour's longest.
     most: Duration,
-    cpu: f64,
-    buckets: [u64; BUCKETS.len()],
+}
+
+/// Whether `/metrics` shows the event, so its totals outlive the hour.
+fn since_start(event: Event) -> bool {
+    matches!(event, Event::Http | Event::DbWait)
 }
 
 impl Total {
-    fn row(&self, at: u64, run: u64, key: &Key) -> Row {
+    /// The hour's line; none when nothing happened in it.
+    fn row(&self, at: u64, run: u64, key: &Key) -> Option<Row> {
+        let hour = self.all.since(&self.before);
+        if hour.count == 0 {
+            return None;
+        }
         let s = key.event.shape();
         let mut fields = key.fields();
-        fields.push(("count", Value::Count(self.count)));
+        fields.push(("count", Value::Count(hour.count)));
         if s.timed {
-            fields.push(("ms", ms(self.took)));
+            fields.push(("ms", ms(hour.took)));
             fields.push(("max_ms", ms(self.most)));
         }
         if s.cpu {
-            fields.push(("cpu_ms", Value::Number(self.cpu * 1000.0)));
+            fields.push(("cpu_ms", Value::Number(hour.cpu * 1000.0)));
         }
         if s.timed {
-            // A bucket that is not written is 0.
-            let filled = BUCKETS.iter().zip(self.buckets).filter(|(_, n)| *n > 0);
-            fields.extend(filled.map(|(b, n)| (*b, Value::Count(n))));
+            let within = BOUNDS_MS.iter().map(|b| hour.within_us(b * 1000));
+            let mut below = 0;
+            for (name, n) in BUCKETS.iter().zip(within.chain([hour.count])) {
+                // A bucket that is not written is 0.
+                if n > below {
+                    fields.push((*name, Value::Count(n - below)));
+                }
+                below = n;
+            }
         }
-        Row {
+        Some(Row {
             at,
             run,
             event: s.name,
             fields,
-        }
+        })
     }
 }
 
@@ -193,6 +216,9 @@ pub struct Recorder {
     run: u64,
     started: Instant,
     after_crash: bool,
+    /// Whether there is a log: without one, only what `/metrics` shows is
+    /// counted.
+    logs: bool,
     writer: Mutex<Orders>,
     wake: Condvar,
     done: Condvar,
@@ -239,28 +265,39 @@ impl Recorder {
             run: now,
             started: Instant::now(),
             after_crash,
+            logs: true,
             writer: Mutex::default(),
             wake: Condvar::new(),
             done: Condvar::new(),
         }
     }
 
+    /// One with no log: nothing is written and nothing kept but the totals
+    /// `/metrics` shows.
+    pub fn counts_only() -> Recorder {
+        Recorder {
+            logs: false,
+            ..Recorder::new(0, false)
+        }
+    }
+
+    /// `event`'s totals since the process started, by key.
+    pub fn timings(&self, event: Event) -> Vec<(Key, Timing)> {
+        debug_assert!(since_start(event));
+        let st = lock(&self.state);
+        let of = st.totals.iter().filter(|(k, _)| k.event == event);
+        of.map(|(k, t)| (*k, t.all)).collect()
+    }
+
     pub fn see(&self, s: Seen, now: impl FnOnce() -> u64) {
-        let single = s.error || (s.slow_counts && s.took > SLOW);
+        let single = self.logs && (s.error || (s.slow_counts && s.took > SLOW));
         // The clock is read only for a line of its own.
         let at = if single { now() } else { 0 };
         let mut st = lock(&self.state);
         if st.totals.len() < MAX_KEYS || st.totals.contains_key(&s.key) {
             let t = st.totals.entry(s.key).or_default();
-            t.count += 1;
-            t.took += s.took;
+            t.all.add(s.took, s.cpu);
             t.most = t.most.max(s.took);
-            t.cpu += s.cpu;
-            let bucket = BOUNDS_MS
-                .iter()
-                .position(|b| s.took <= Duration::from_millis(*b))
-                .unwrap_or(BOUNDS_MS.len());
-            t.buckets[bucket] += 1;
         }
         if single {
             if st.minute != at / 60 {
@@ -315,7 +352,11 @@ impl Recorder {
             event,
             fields,
         };
-        let mut rows: Vec<Row> = st.totals.iter().map(|(k, t)| t.row(at, run, k)).collect();
+        let mut rows: Vec<Row> = st
+            .totals
+            .iter()
+            .filter_map(|(k, t)| t.row(at, run, k))
+            .collect();
         for (kind, s) in &st.streams {
             rows.push(row(
                 "stream",
@@ -365,7 +406,10 @@ impl Recorder {
     /// Starts the next hour's totals; what is still open stays open.
     fn roll(&self, st: &mut State, now: u64) {
         st.hour = now / HOUR * HOUR;
-        st.totals = HashMap::new();
+        st.totals.retain(|k, _| since_start(k.event));
+        for t in st.totals.values_mut() {
+            (t.before, t.most) = (t.all, Duration::ZERO);
+        }
         st.streams.retain(|(_, s)| s.open > 0);
         for (_, s) in &mut st.streams {
             *s = Stream {
@@ -717,6 +761,47 @@ mod tests {
             (&streams[0]["peak_open"], &streams[0]["opened"]),
             (&1.into(), &0.into())
         );
+    }
+
+    /// `/metrics` counts from the start of the process, the log by the hour.
+    #[test]
+    fn an_hour_ends_and_metrics_count_on() {
+        let http = Key::new(Event::Http, &[Method::Get.name()]).number(200);
+        let r = Recorder::new(NOW, false);
+        r.see(seen(http, 700, false), || NOW);
+        r.see(seen(op(), 3, false), || NOW);
+        r.take(NOW + HOUR, true, false);
+        assert!(of(&rows(&r.take(NOW + HOUR, true, false)), "http").is_empty());
+        r.see(seen(http, 5, false), || NOW + HOUR);
+        let hour = rows(&r.take(NOW + HOUR, true, false));
+        assert!(of(&hour, "op").is_empty());
+        let hour = of(&hour, "http")[0];
+        assert_eq!(
+            (
+                &hour["count"],
+                &hour["ms"],
+                &hour["max_ms"],
+                &hour["cpu_ms"]
+            ),
+            (&1.into(), &5.0.into(), &5.0.into(), &1.0.into())
+        );
+        assert_eq!(hour["under_10ms"], 1);
+        assert!(hour.get("over_500ms").is_none());
+        let all = r.timings(Event::Http);
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            (all[0].1.count, all[0].1.took),
+            (2, Duration::from_millis(705))
+        );
+    }
+
+    #[test]
+    fn without_a_log_only_the_totals_are_kept() {
+        let r = Recorder::counts_only();
+        let key = Key::new(Event::DbWait, &[DbConn::Read.name()]);
+        r.see(seen(key, 900, true), || panic!("no line of its own"));
+        assert_eq!(r.timings(Event::DbWait)[0].1.count, 1);
+        assert!(lock(&r.state).singles.is_empty());
     }
 
     #[test]

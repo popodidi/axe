@@ -1495,6 +1495,7 @@
       "axe-core/telemetry/send/outbox.rs",
       "axe-core/telemetry/send/tests.rs",
       "axe-core/telemetry/store.rs",
+      "axe-core/telemetry/timing.rs",
       "axe-core/test_timer.rs",
       "axe-core/topic.rs",
       "axe-core/trace.rs",

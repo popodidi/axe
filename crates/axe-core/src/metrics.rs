@@ -1,136 +1,76 @@
 //! Bounded operational telemetry. No user-provided strings enter metric labels.
+//!
+//! Requests and database waits are counted once, by the activity log's
+//! recorder ([`crate::telemetry`]); `/metrics` renders its totals. What the
+//! log has no event for is counted here.
 use std::collections::BTreeMap;
 use std::fmt::Write;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use anyhow::Result;
 use rusqlite::Connection;
 
-const BUCKETS: [f64; 8] = [0.005, 0.01, 0.025, 0.1, 0.5, 1.0, 5.0, 30.0];
-type Key = (&'static str, &'static str, u16);
+use crate::telemetry::events::Event;
+use crate::telemetry::names::{DbConn, Name, OTHER};
+use crate::telemetry::recorder::Recorder;
+use crate::telemetry::timing::Timing;
 
-#[derive(Default)]
-struct Histogram {
-    count: u64,
-    sum: f64,
-    buckets: [u64; 8],
-    /// CPU time of the observing thread ([`thread_cpu_seconds`]).
-    cpu: f64,
-}
-
-impl Histogram {
-    fn add(&mut self, seconds: f64, cpu: f64) {
-        self.count += 1;
-        self.sum += seconds;
-        self.cpu += cpu;
-        for (i, bound) in BUCKETS.iter().enumerate() {
-            self.buckets[i] += u64::from(seconds <= *bound);
-        }
-    }
-}
+/// Bounds of the request and node operation histograms, in microseconds as
+/// all bounds here ([`Timing`] counts by them).
+const BUCKETS: [u64; 8] = [
+    5_000, 10_000, 25_000, 100_000, 500_000, 1_000_000, 5_000_000, 30_000_000,
+];
 
 /// Bounds of the server's wait and lag histograms (`axe_db_lock_wait_seconds`,
 /// `axe_blocking_wait_seconds`, `axe_runtime_lag_seconds`): finer than
 /// [`BUCKETS`], since a healthy wait is well under a millisecond.
-const WAIT_BUCKETS: [f64; 10] = [
-    0.0001, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.1, 1.0, 5.0,
+const WAIT_BUCKETS: [u64; 10] = [
+    100, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 100_000, 1_000_000, 5_000_000,
 ];
 
 /// Bounds of `axe_tunnel_open_seconds`: around the 50 ms open target
 /// (store doc axe-tokio-server.md §4, task 3263).
-const OPEN_BUCKETS: [f64; 10] = [0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1.0, 5.0];
+const OPEN_BUCKETS: [u64; 10] = [
+    1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 1_000_000, 5_000_000,
+];
 
-/// A histogram over `bounds` ([`WAIT_BUCKETS`] by default).
-struct Waits {
-    bounds: &'static [f64; 10],
-    count: u64,
-    sum: f64,
-    buckets: [u64; 10],
-}
-
-impl Default for Waits {
-    fn default() -> Self {
-        Waits::over(&WAIT_BUCKETS)
+/// The series of histogram `axe_<name>` with `labels`.
+fn histogram(out: &mut String, name: &str, labels: &str, bounds: &[u64], t: &Timing) {
+    let sep = if labels.is_empty() { "" } else { "," };
+    for us in bounds {
+        let (le, n) = (*us as f64 / 1e6, t.within_us(*us));
+        writeln!(out, "axe_{name}_bucket{{{labels}{sep}le=\"{le}\"}} {n}").unwrap();
     }
-}
-
-impl Waits {
-    fn over(bounds: &'static [f64; 10]) -> Waits {
-        Waits {
-            bounds,
-            count: 0,
-            sum: 0.0,
-            buckets: [0; 10],
-        }
-    }
-
-    fn add(&mut self, seconds: f64) {
-        self.count += 1;
-        self.sum += seconds;
-        for (i, bound) in self.bounds.iter().enumerate() {
-            self.buckets[i] += u64::from(seconds <= *bound);
-        }
-    }
-
-    fn render(&self, out: &mut String, name: &str, labels: &str) {
-        let sep = if labels.is_empty() { "" } else { "," };
-        for (i, bound) in self.bounds.iter().enumerate() {
-            writeln!(
-                out,
-                "axe_{name}_bucket{{{labels}{sep}le=\"{bound}\"}} {}",
-                self.buckets[i]
-            )
-            .unwrap();
-        }
-        let braces = |l: &str| {
-            if l.is_empty() {
-                String::new()
-            } else {
-                format!("{{{l}}}")
-            }
-        };
-        writeln!(
-            out,
-            "axe_{name}_bucket{{{labels}{sep}le=\"+Inf\"}} {}\naxe_{name}_count{} {}\naxe_{name}_sum{} {}",
-            self.count,
-            braces(labels),
-            self.count,
-            braces(labels),
-            self.sum
-        )
-        .unwrap();
-    }
+    let braces = match labels {
+        "" => String::new(),
+        l => format!("{{{l}}}"),
+    };
+    writeln!(
+        out,
+        "axe_{name}_bucket{{{labels}{sep}le=\"+Inf\"}} {}\naxe_{name}_count{braces} {}\naxe_{name}_sum{braces} {}",
+        t.count,
+        t.count,
+        t.took.as_secs_f64()
+    )
+    .unwrap();
 }
 
 /// The server's async runtime as `/metrics` reports it (`axe_runtime_*`,
 /// `axe_blocking_*`): set by the server, read by the scrape.
+#[derive(Clone, Copy, Default)]
 struct Runtime {
     /// Lateness of the runtime's 100 ms canary tick.
-    lag: Waits,
+    lag: Timing,
     /// A tunnel connection's open: the relay to the node and its dial-back.
-    tunnel_open: Waits,
+    tunnel_open: Timing,
     /// Time a request waited for a blocking-pool permit.
-    blocking_wait: Waits,
+    blocking_wait: Timing,
     /// Requests answered 503 because no permit came in time.
     blocking_rejected: u64,
     alive_tasks: u64,
     global_queue_depth: u64,
     workers: u64,
-}
-
-impl Default for Runtime {
-    fn default() -> Self {
-        Runtime {
-            lag: Waits::default(),
-            tunnel_open: Waits::over(&OPEN_BUCKETS),
-            blocking_wait: Waits::default(),
-            blocking_rejected: 0,
-            alive_tasks: 0,
-            global_queue_depth: 0,
-            workers: 0,
-        }
-    }
 }
 
 /// CPU time the calling thread has used so far, in seconds (0 where the
@@ -243,21 +183,15 @@ pub fn op_label(op: &str) -> &'static str {
 /// no owner reports as (`unowned`), or every owner is summed into (`all`).
 pub const RESERVED: [&str; 3] = ["other", "all", "unowned"];
 
-#[derive(Default)]
 pub struct Metrics {
     /// Owners with their own `owner` value (`[metrics] owners`).
     owners: Vec<String>,
     /// Labels with `axe_label_*` series (`[metrics] labels`).
     labels: Vec<String>,
-    http: Mutex<BTreeMap<Key, Histogram>>,
+    /// Requests and waits for a database connection.
+    recorder: Arc<Recorder>,
     /// Node operations by `op` ([`op_label`]).
-    ops: Mutex<BTreeMap<&'static str, Histogram>>,
-    /// Time spent waiting for the database lock, in nanoseconds, and how
-    /// often it was taken.
-    db_wait_ns: std::sync::atomic::AtomicU64,
-    db_locks: std::sync::atomic::AtomicU64,
-    /// Lock waits by connection kind (`write`, `read`, [`Metrics::db_lock_on`]).
-    db_waits: Mutex<BTreeMap<&'static str, Waits>>,
+    ops: Mutex<BTreeMap<&'static str, Timing>>,
     /// Requests running on the server's blocking pool now.
     blocking_in_flight: std::sync::atomic::AtomicU64,
     runtime: Mutex<Runtime>,
@@ -546,6 +480,12 @@ impl Series {
     }
 }
 
+impl Default for Metrics {
+    fn default() -> Metrics {
+        Metrics::new(&[], &[])
+    }
+}
+
 impl Metrics {
     /// Metrics that report `owners` by name (every other owner `other`)
     /// and, per label in `labels`, the label series.
@@ -553,7 +493,16 @@ impl Metrics {
         Metrics {
             owners: owners.to_vec(),
             labels: labels.to_vec(),
-            ..Default::default()
+            recorder: crate::telemetry::counts(),
+            ops: Mutex::default(),
+            blocking_in_flight: Default::default(),
+            runtime: Mutex::default(),
+            snapshot: Mutex::default(),
+            tunnel_in: Default::default(),
+            tunnel_out: Default::default(),
+            connections_rejected: Default::default(),
+            board_passes: Mutex::default(),
+            node_state: Mutex::default(),
         }
     }
 
@@ -594,31 +543,15 @@ impl Metrics {
         start: Instant,
         cpu: f64,
     ) {
-        let method = match method {
-            "GET" => "GET",
-            "POST" => "POST",
-            "PATCH" => "PATCH",
-            "PUT" => "PUT",
-            "DELETE" => "DELETE",
-            "HEAD" => "HEAD",
-            "OPTIONS" => "OPTIONS",
-            _ => "OTHER",
-        };
-        let took = start.elapsed();
-        crate::telemetry::http(method, route, status, took, cpu);
-        let seconds = took.as_secs_f64();
-        let mut http = self.http.lock().unwrap_or_else(|e| e.into_inner());
-        http.entry((method, route, status))
-            .or_default()
-            .add(seconds, cpu);
+        crate::telemetry::http(&self.recorder, method, route, status, start.elapsed(), cpu);
     }
 
     /// One node operation `op` that started at `start` and used `cpu`
     /// seconds of CPU.
     pub fn observe_op(&self, op: &str, start: Instant, cpu: f64) {
-        let seconds = start.elapsed().as_secs_f64();
+        let took = start.elapsed();
         let mut ops = self.ops.lock().unwrap_or_else(|e| e.into_inner());
-        ops.entry(op_label(op)).or_default().add(seconds, cpu);
+        ops.entry(op_label(op)).or_default().add(took, cpu);
     }
 
     /// The database lock was taken after waiting `waited`.
@@ -629,24 +562,11 @@ impl Metrics {
     /// A database connection of `kind` (`write`: the writer, `read`: a
     /// read-only one) was taken after waiting `waited`.
     pub fn db_lock_on(&self, kind: &'static str, waited: std::time::Duration) {
-        use crate::telemetry::names::DbConn;
-        use std::sync::atomic::Ordering::Relaxed;
         let conn = match kind {
             "read" => DbConn::Read,
             _ => DbConn::Write,
         };
-        crate::telemetry::db_wait(conn, waited);
-        self.db_waits
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(kind)
-            .or_default()
-            .add(waited.as_secs_f64());
-        self.db_wait_ns.fetch_add(
-            u64::try_from(waited.as_nanos()).unwrap_or(u64::MAX),
-            Relaxed,
-        );
-        self.db_locks.fetch_add(1, Relaxed);
+        crate::telemetry::db_wait(&self.recorder, conn, waited);
     }
 
     /// Keep all gauges on one committed snapshot without holding the writer.
@@ -779,7 +699,7 @@ impl Metrics {
     /// up and was answered 503).
     pub fn blocking_wait(&self, waited: std::time::Duration, got: bool) {
         let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
-        rt.blocking_wait.add(waited.as_secs_f64());
+        rt.blocking_wait.add(waited, 0.0);
         if !got {
             rt.blocking_rejected += 1;
         }
@@ -789,7 +709,7 @@ impl Metrics {
     /// was asked of the node.
     pub fn tunnel_open(&self, took: std::time::Duration) {
         let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
-        rt.tunnel_open.add(took.as_secs_f64());
+        rt.tunnel_open.add(took, 0.0);
     }
 
     /// A request started (`true`) or finished on the blocking pool.
@@ -812,7 +732,7 @@ impl Metrics {
         workers: usize,
     ) {
         let mut rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
-        rt.lag.add(lag.as_secs_f64());
+        rt.lag.add(lag, 0.0);
         rt.alive_tasks = alive_tasks as u64;
         rt.global_queue_depth = global_queue_depth as u64;
         rt.workers = workers as u64;
@@ -846,6 +766,25 @@ impl Metrics {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|n, _| keep.contains(n));
+    }
+
+    /// Requests by their labels, in label order. A method or route the log
+    /// calls `other` keeps the name it has here.
+    fn http(&self) -> Vec<(String, Timing)> {
+        let named = |n: Name, other: &'static str| if n == OTHER { other } else { n.text() };
+        let mut all = self.recorder.timings(Event::Http);
+        let key = |k: &crate::telemetry::recorder::Key| {
+            let [method, route, ..] = k.names;
+            (named(method, "OTHER"), named(route, "unknown"), k.number)
+        };
+        all.sort_by_key(|(k, _)| key(k));
+        all.iter()
+            .map(|(k, t)| {
+                let (method, route, status) = key(k);
+                let labels = format!("method=\"{method}\",route=\"{route}\",status=\"{status}\"");
+                (labels, *t)
+            })
+            .collect()
     }
 
     pub fn render(&self, connections: usize, tunnel_connections: usize) -> String {
@@ -934,19 +873,16 @@ impl Metrics {
             "HTTP responses selected; streams counted at response headers.",
         );
         header(&mut out, "http_request_duration_seconds", "histogram", "Time to response selection including request read; excludes stream lifetime and response transfer.");
-        let http = self.http.lock().unwrap_or_else(|e| e.into_inner());
-        for ((method, route, status), h) in http.iter() {
-            let labels = format!("method=\"{method}\",route=\"{route}\",status=\"{status}\"");
-            writeln!(out, "axe_http_requests_total{{{labels}}} {}", h.count).unwrap();
-            for (i, bound) in BUCKETS.iter().enumerate() {
-                writeln!(
-                    out,
-                    "axe_http_request_duration_seconds_bucket{{{labels},le=\"{bound}\"}} {}",
-                    h.buckets[i]
-                )
-                .unwrap();
-            }
-            writeln!(out, "axe_http_request_duration_seconds_bucket{{{labels},le=\"+Inf\"}} {}\naxe_http_request_duration_seconds_count{{{labels}}} {}\naxe_http_request_duration_seconds_sum{{{labels}}} {}",h.count,h.count,h.sum).unwrap();
+        let http = self.http();
+        for (labels, t) in &http {
+            writeln!(out, "axe_http_requests_total{{{labels}}} {}", t.count).unwrap();
+            histogram(
+                &mut out,
+                "http_request_duration_seconds",
+                labels,
+                &BUCKETS,
+                t,
+            );
         }
         header(
             &mut out,
@@ -954,10 +890,10 @@ impl Metrics {
             "counter",
             "CPU time the request's own work used up to response selection (0 for its async parts).",
         );
-        for ((method, route, status), h) in http.iter() {
-            writeln!(out, "axe_http_request_cpu_seconds_total{{method=\"{method}\",route=\"{route}\",status=\"{status}\"}} {}", h.cpu).unwrap();
+        for (labels, t) in &http {
+            let cpu = t.cpu;
+            writeln!(out, "axe_http_request_cpu_seconds_total{{{labels}}} {cpu}").unwrap();
         }
-        drop(http);
         header(
             &mut out,
             "dispatcher_operation_duration_seconds",
@@ -965,11 +901,14 @@ impl Metrics {
             "Node operations (POST /api/dispatcher/operation) by op, handler time.",
         );
         let ops = self.ops.lock().unwrap_or_else(|e| e.into_inner());
-        for (op, h) in ops.iter() {
-            for (i, bound) in BUCKETS.iter().enumerate() {
-                writeln!(out, "axe_dispatcher_operation_duration_seconds_bucket{{op=\"{op}\",le=\"{bound}\"}} {}", h.buckets[i]).unwrap();
-            }
-            writeln!(out, "axe_dispatcher_operation_duration_seconds_bucket{{op=\"{op}\",le=\"+Inf\"}} {}\naxe_dispatcher_operation_duration_seconds_count{{op=\"{op}\"}} {}\naxe_dispatcher_operation_duration_seconds_sum{{op=\"{op}\"}} {}", h.count, h.count, h.sum).unwrap();
+        for (op, t) in ops.iter() {
+            histogram(
+                &mut out,
+                "dispatcher_operation_duration_seconds",
+                &format!("op=\"{op}\""),
+                &BUCKETS,
+                t,
+            );
         }
         header(
             &mut out,
@@ -987,6 +926,10 @@ impl Metrics {
         }
         drop(ops);
         use std::sync::atomic::Ordering::Relaxed;
+        let mut waits = self.recorder.timings(Event::DbWait);
+        waits.sort_by_key(|(k, _)| k.names[0].text());
+        let mut all = Timing::default();
+        waits.iter().for_each(|(_, t)| all.merge(t));
         header(
             &mut out,
             "db_lock_wait_seconds_total",
@@ -996,7 +939,7 @@ impl Metrics {
         writeln!(
             out,
             "axe_db_lock_wait_seconds_total {}",
-            self.db_wait_ns.load(Relaxed) as f64 / 1e9
+            all.took.as_secs_f64()
         )
         .unwrap();
         header(
@@ -1005,31 +948,18 @@ impl Metrics {
             "counter",
             "Times the server's database lock was taken.",
         );
-        writeln!(
-            out,
-            "axe_db_lock_acquisitions_total {}",
-            self.db_locks.load(Relaxed)
-        )
-        .unwrap();
+        writeln!(out, "axe_db_lock_acquisitions_total {}", all.count).unwrap();
         header(
             &mut out,
             "db_lock_wait_seconds",
             "histogram",
             "Wait for a database connection by kind: the writer (write) or a read-only one (read).",
         );
-        for (kind, w) in self
-            .db_waits
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-        {
-            w.render(
-                &mut out,
-                "db_lock_wait_seconds",
-                &format!("conn=\"{kind}\""),
-            );
+        for (key, t) in &waits {
+            let conn = format!("conn=\"{}\"", key.names[0].text());
+            histogram(&mut out, "db_lock_wait_seconds", &conn, &WAIT_BUCKETS, t);
         }
-        let rt = self.runtime.lock().unwrap_or_else(|e| e.into_inner());
+        let rt = *self.runtime.lock().unwrap_or_else(|e| e.into_inner());
         header(
             &mut out,
             "blocking_in_flight",
@@ -1048,8 +978,13 @@ impl Metrics {
             "histogram",
             "Wait for a blocking-pool permit before a request runs.",
         );
-        rt.blocking_wait
-            .render(&mut out, "blocking_wait_seconds", "");
+        histogram(
+            &mut out,
+            "blocking_wait_seconds",
+            "",
+            &WAIT_BUCKETS,
+            &rt.blocking_wait,
+        );
         header(
             &mut out,
             "blocking_rejected_total",
@@ -1063,14 +998,20 @@ impl Metrics {
             "histogram",
             "Lateness of the async runtime's 100 ms canary tick (a blocked worker shows here).",
         );
-        rt.lag.render(&mut out, "runtime_lag_seconds", "");
+        histogram(&mut out, "runtime_lag_seconds", "", &WAIT_BUCKETS, &rt.lag);
         header(
             &mut out,
             "tunnel_open_seconds",
             "histogram",
             "From asking the node to open a tunnel connection to its dial-back.",
         );
-        rt.tunnel_open.render(&mut out, "tunnel_open_seconds", "");
+        histogram(
+            &mut out,
+            "tunnel_open_seconds",
+            "",
+            &OPEN_BUCKETS,
+            &rt.tunnel_open,
+        );
         header(
             &mut out,
             "runtime_alive_tasks",
