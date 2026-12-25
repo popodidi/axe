@@ -5862,6 +5862,32 @@ fn expire_replays(st: &State) {
     }
 }
 
+/// Drops node samples and rollups past their retention, giving the writer up
+/// between batches: it first runs right after start, when the disk is cold.
+fn prune_node_metrics(st: &State) {
+    let now = remote::epoch();
+    let (mut raw, mut rolled) = (0, 0);
+    while !st.stop.load(Ordering::SeqCst) {
+        let batch = node_metrics::PRUNE_BATCH;
+        match node_metrics::prune(&st.conn(), now, &st.cfg.node_metrics, batch) {
+            Ok((r, l)) => {
+                raw += r;
+                rolled += l;
+                if r < batch && l < batch {
+                    break;
+                }
+            }
+            Err(e) => {
+                axe_core::warn!("node metrics prune: {e:#}");
+                break;
+            }
+        }
+    }
+    if raw + rolled > 0 {
+        axe_core::info!("axe server: pruned {raw} node samples and {rolled} rollups");
+    }
+}
+
 fn housekeeping_loop(st: &State) {
     let mut last_metrics = Instant::now();
     let mut last_idle: Option<Instant> = None;
@@ -5915,13 +5941,7 @@ fn housekeeping_loop(st: &State) {
         }
         let prune_every = Duration::from_secs(st.cfg.node_metrics.prune_seconds);
         if last_prune.is_none_or(|t| t.elapsed() >= prune_every) {
-            match node_metrics::prune(&st.conn(), remote::epoch(), &st.cfg.node_metrics) {
-                Ok((0, 0)) => {}
-                Ok((raw, rolled)) => {
-                    axe_core::info!("axe server: pruned {raw} node samples and {rolled} rollups")
-                }
-                Err(e) => axe_core::warn!("node metrics prune: {e:#}"),
-            }
+            prune_node_metrics(st);
             last_prune = Some(Instant::now());
         }
         std::thread::sleep(Duration::from_secs(1).saturating_sub(started.elapsed()));
