@@ -288,6 +288,13 @@ fn the_switches_hold_and_say_what_overrides_them() {
     let said = m.ok(&["telemetry", "set", "usage", "on"]);
     assert!(said.contains("usage    on"), "{said}");
     assert!(said.contains("Last sent: never"), "{said}");
+    // An upload of Axe (macOS), whose file has a shape of its own, counts too.
+    let app = m.file("send/desktop");
+    std::fs::create_dir_all(&app).unwrap();
+    let state = json!({ "failing": { "basic": false, "usage": false }, "sent_at": now() });
+    std::fs::write(app.join("state.json"), state.to_string()).unwrap();
+    let said = m.ok(&["telemetry", "status"]);
+    assert!(said.contains("Last sent: 2"), "{said}");
     let said = m.ok(&["telemetry", "set", "basic", "off"]);
     assert!(
         said.contains("basic    off") && said.contains("usage    off"),
