@@ -5104,7 +5104,7 @@ fn node_command_shows_the_reported_sample() {
     assert_eq!(sent["parse_mode"], "HTML");
     let reply = sent["text"].as_str().unwrap();
     let (head, body) = reply.split_once('\n').unwrap();
-    assert!(head.starts_with("<b>Node · 5 running</b> · "), "{reply}");
+    assert!(head.starts_with("<b>Node d1 · 5 running</b> · "), "{reply}");
     assert!(head.ends_with("s ago"), "{reply}");
     assert!(
         body.starts_with(&format!(
@@ -5123,10 +5123,128 @@ fn node_command_shows_the_reported_sample() {
     // Which bot runs and its services are that bot's /status, not /node.
     assert!(!reply.contains("cos"), "{reply}");
     assert!(
-        reply.ends_with(&format!("<a href=\"{WEB}/node\">Open node</a>")),
+        reply.ends_with(&format!(
+            "<a href=\"{WEB}/stats/node?node=d1\">Open node</a>"
+        )),
         "{reply}"
     );
     assert!(rig.message_wakes().is_empty(), "the command wakes no bot");
+    assert_eq!(
+        sent["reply_markup"]["inline_keyboard"],
+        json!([[{"text": "Done", "callback_data": "rtdone"}]]),
+        "one node: Done alone"
+    );
+}
+
+/// With several nodes `/node` has a button for each, two a row, then Done.
+/// A press edits that reply to the node, with no bot wake; one for a node
+/// removed since says so and shows the opening view; Done takes the
+/// keyboard away as on `/cost`; a press by anyone else does nothing.
+#[test]
+fn node_buttons_edit_the_reply_in_place_and_done_clears_them() {
+    let rig = Rig::new();
+    let report = |id: &str, runs: u32| {
+        let g = post(
+            &rig,
+            "/api/dispatcher/register",
+            json!({"protocol":axe::version::PROTOCOL,"id": id, "generation": ""}),
+        );
+        post(
+            &rig,
+            "/api/dispatcher/admission",
+            json!({"id": id, "generation": g["generation"], "admission": {},
+                "sample": {"cpu_percent": 42.4, "node_version": "1.0 (abc)",
+                    "cli_version": "1.0 (abc)", "runs": {"bot": {"cos": runs}}}}),
+        );
+    };
+    // The first node to register is where bot cos lives: `/node` opens there.
+    report("d1", 1);
+    report("d2", 2);
+    report("d3", 3);
+    let cb = |label: &str, data: &str| json!({"text": label, "callback_data": data});
+    let done = json!([cb("Done", "rtdone")]);
+    rig.stub.push(text_msg(500, 600, OWNER, OWNER, "/node"));
+    wait_for("/node reply", 20, || rig.sent_to(OWNER).len() == 1);
+    let sent = rig.sent_to(OWNER).remove(0);
+    let starts = |p: &Value, head: &str| {
+        assert!(p["text"].as_str().unwrap().starts_with(head), "{p}");
+    };
+    starts(&sent, "<b>Node d1 · 1 running</b> · ");
+    assert_eq!(
+        sent["reply_markup"]["inline_keyboard"],
+        json!([
+            [cb("• d1", "node:d1"), cb("d2", "node:d2")],
+            [cb("d3", "node:d3")],
+            done
+        ])
+    );
+    let stored = || {
+        let sql = "SELECT message_id FROM bot_messages WHERE direction='out'";
+        rig.db().query_row(sql, [], |r| r.get::<_, i64>(0)).ok()
+    };
+    wait_for("the stored reply", 20, || stored().is_some());
+    let tg = stored().unwrap();
+    let edits = || rig.stub.calls("editMessageText").len();
+
+    rig.stub.push(press(501, tg, "node:d2"));
+    wait_for("d2", 20, || edits() == 1);
+    let e = last_edit(&rig, tg).unwrap();
+    starts(&e, "<b>Node d2 · 2 running</b> · ");
+    assert_eq!(e["parse_mode"], "HTML");
+    assert_eq!(
+        e["reply_markup"]["inline_keyboard"],
+        json!([
+            [cb("d1", "node:d1"), cb("• d2", "node:d2")],
+            [cb("d3", "node:d3")],
+            done
+        ])
+    );
+
+    // Not the owner's press.
+    let mut other = press(502, tg, "node:d3");
+    other["callback_query"]["from"]["id"] = json!(OWNER + 1);
+    rig.stub.push(other);
+    rig.stub.wait_confirmed(502);
+    assert_eq!(edits(), 1);
+
+    // d3 goes before its button is pressed.
+    rig.db()
+        .execute("UPDATE nodes SET state='removed' WHERE name='d3'", [])
+        .unwrap();
+    rig.stub.push(press(503, tg, "node:d3"));
+    wait_for("the opening view", 20, || edits() == 2);
+    let e = last_edit(&rig, tg).unwrap();
+    starts(&e, "<b>Node d1 · 1 running</b> · ");
+    assert_eq!(
+        e["reply_markup"]["inline_keyboard"],
+        json!([[cb("• d1", "node:d1"), cb("d2", "node:d2")], done])
+    );
+
+    rig.stub.push(press(504, tg, "rtdone"));
+    wait_for("done", 20, || {
+        rig.stub
+            .calls("editMessageReplyMarkup")
+            .iter()
+            .any(|c| c.params["message_id"] == tg)
+    });
+    rig.stub.wait_confirmed(504);
+    assert_eq!(edits(), 2, "Done edits no text");
+    let toasts: Vec<Value> = rig
+        .stub
+        .calls("answerCallbackQuery")
+        .iter()
+        .map(|c| c.params["text"].clone())
+        .collect();
+    assert_eq!(
+        toasts,
+        [Value::Null, json!("That node was removed."), Value::Null]
+    );
+    // Edits, no new messages but the notice of the stranger's press.
+    let sent = rig.sent_to(OWNER);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    let notice = sent[1]["text"].as_str().unwrap();
+    assert!(notice.contains("sender is not the owner"), "{notice}");
+    assert!(rig.inbound().is_empty() && rig.message_wakes().is_empty());
 }
 
 /// With two nodes, a bot's `/runtimes` shows the runtimes of the node it
