@@ -1201,7 +1201,8 @@ test("Pulse gives each node's runtimes a column under the node cards, which keep
         }),
       ["pulse-node-mac", "pulse-node-vm", "pulse-runtimes", "pulse-runtimes-mac", "pulse-runtimes-vm"],
     );
-  for (const width of [820, 1440, 1800]) {
+  // At 1060 the pane is just too narrow for two node cards beside each other.
+  for (const width of [820, 1060, 1440, 1800]) {
     const before = (await boxes())[2]!.width;
     await page.setViewportSize({ width, height: 900 });
     await expect(async () => {
