@@ -5145,7 +5145,11 @@ fn node_buttons_edit_the_reply_in_place_and_done_clears_them() {
         toasts,
         [Value::Null, json!("That node was removed."), Value::Null]
     );
-    assert_eq!(rig.sent_to(OWNER).len(), 1, "edits, no new messages");
+    // Edits, no new messages but the notice of the stranger's press.
+    let sent = rig.sent_to(OWNER);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    let notice = sent[1]["text"].as_str().unwrap();
+    assert!(notice.contains("sender is not the owner"), "{notice}");
     assert!(rig.inbound().is_empty() && rig.message_wakes().is_empty());
 }
 
