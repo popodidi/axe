@@ -9,6 +9,16 @@
   gap: var(--space-1);
   cursor: pointer;
 }
+/* Centered on the label's first line. */
+.check input {
+  flex: none;
+  margin: var(--space-4px) 0 0;
+}
+.checkText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2px);
+}
 .field {
   display: flex;
   flex-direction: column;

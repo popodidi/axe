@@ -9,6 +9,9 @@
  *    field is the only place the renderer ever holds it), plus a collapsed
  *    "Also run a local node on this Mac" toggle.
  *
+ * Under the two, a line for Axe Cloud users, who have no URL or key to type:
+ * their instance's Connect Axe Desktop opens the pairing dialog here.
+ *
  * Footer: "Install `axe` command in PATH", checked unless an `axe` of the
  * user's own is found (then Desktop leaves the shell alone; Settings can
  * switch later). It installs before the profile is saved, and never over
@@ -31,6 +34,9 @@ import { RELEASES } from "./conn-state";
 import styles from "./profile-setup.module.css";
 
 type Mode = "local" | "remote";
+
+/** The Axe Cloud console, where an instance has Connect Axe Desktop. */
+export const CLOUD_CONSOLE = "https://cloud.axe-os.io";
 
 /** Shown under a plain `http:` URL to a non-LAN host; Connect still works. */
 export const PLAIN_HTTP_WARNING = "Plain http:// to a host outside this Mac or a LAN: the API key and all traffic travel unencrypted";
@@ -141,6 +147,12 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
           <span className={styles.choiceSub}>axe on another machine or in the cloud</span>
         </label>
       </div>
+      <p className={styles.cloud}>
+        Using Axe Cloud? Open your instance and click <b>Connect Axe Desktop</b>.{" "}
+        <Button variant="link" onClick={() => void api.openExternal(CLOUD_CONSOLE)}>
+          Open Axe Cloud
+        </Button>
+      </p>
       {mode === "remote" && (
         <div className={styles.fields}>
           <label className={styles.field}>

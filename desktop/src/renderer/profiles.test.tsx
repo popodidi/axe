@@ -41,6 +41,19 @@ describe("First-Run picker", () => {
     expect(screen.getByRole("button", { name: "Profile: This Mac" })).toBeTruthy();
   });
 
+  it("tells an Axe Cloud user where to connect from, in both modes", async () => {
+    const api = new MockApi().noProfiles();
+    const { user } = mountApp(api);
+    const line = "Using Axe Cloud? Open your instance and click Connect Axe Desktop.";
+    await eventually(() => expect(screen.getByTestId("profile-setup").textContent).toContain(line));
+    await user.click(screen.getByRole("radio", { name: /Remote Server/ }));
+    expect(screen.getByTestId("profile-setup").textContent).toContain(line);
+    await user.click(screen.getByRole("button", { name: "Open Axe Cloud" }));
+    expect(api.calls.find((c) => c.method === "openExternal")?.args).toEqual(["https://cloud.axe-os.io"]);
+    // It only opens the browser: nothing is saved.
+    expect(api.calls.map((c) => c.method)).not.toContain("createProfile");
+  });
+
   it("tests a remote server before saving, and never shows the key again", async () => {
     const api = new MockApi().noProfiles();
     const { user } = mountApp(api);
