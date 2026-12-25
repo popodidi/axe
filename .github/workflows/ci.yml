@@ -78,6 +78,34 @@ jobs:
           FULL: ${{ inputs.full }}
         run: python3 scripts/ci_rust.py plan
 
+  # Trial, log only: which of the selected test programs a map of the source
+  # files each one really runs would have left out (scripts/ci_test_map.py).
+  # Nothing needs this job, and no step can fail it.
+  test-map-trial:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          # The pull_request merge commit and its base parent, for ci_scope.py.
+          fetch-depth: 2
+      # The newest map release-gate.yml saved on main. A pull request can read
+      # that cache but not write it; it saves none itself.
+      - uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: rust-test-map.json
+          key: rust-test-map-newest
+          restore-keys: rust-test-map-
+      - name: Log what the map would leave out
+        continue-on-error: true
+        timeout-minutes: 2
+        run: python3 scripts/ci_test_map.py log rust-test-map.json
+
   rust-tests:
     name: rust-tests (${{ matrix.shard }})
     needs: rust-scope
