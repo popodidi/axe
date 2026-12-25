@@ -34,6 +34,12 @@
 //! can differ until the node restarts (`$PATH`, else `~/.local/bin/axe`; read
 //! every [`CLI_VERSION_EVERY`]). The server adds its own ([`Series::server_version`]).
 //!
+//! The activity log's hourly `machine` line comes from the same samples
+//! ([`crate::telemetry::machine`]). The charts keep their own tables: the log
+//! holds an hour's average and peak in percent, for 7 days, on the node's
+//! disk, and can be off; they show every node by the sample or five minutes,
+//! in cores and bytes, for up to 90 days.
+//!
 //! Running runs ([`Runs`]) follow the node's own pools: task runs (agent
 //! sessions and routine pre-checks) per task owner (`unowned` for none),
 //! bot runs per bot, and the

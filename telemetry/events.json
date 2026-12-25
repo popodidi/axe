@@ -2580,6 +2580,7 @@
       "axe-core/telemetry/send/outbox.rs": 168,
       "axe-core/telemetry/send/tests.rs": 169,
       "axe-core/telemetry/store.rs": 74,
+      "axe-core/telemetry/timing.rs": 175,
       "axe-core/test_timer.rs": 75,
       "axe-core/topic.rs": 76,
       "axe-core/trace.rs": 77,

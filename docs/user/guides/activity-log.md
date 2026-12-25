@@ -184,6 +184,10 @@ Either one stops the log and all sending but
 - `DO_NOT_TRACK=1` in the environment of `axe server`, `axe node` or
   `axe mono`. Axe (macOS) also takes it from your login shell (`~/.zshrc`).
 
+The request and database counts on the server's [`/metrics`](../reference/config.md)
+come from the same recording. They stay in memory and go on when the log is
+off: `[metrics] enabled = false` is their switch.
+
 Axe (macOS) reads the same config file for its own log. The local server and
 node it runs for a profile have a config file each, in the profile's folder
 ([Axe (macOS)](desktop.md#5-menu-bar-tray-and-launchd-daemons)): set it there

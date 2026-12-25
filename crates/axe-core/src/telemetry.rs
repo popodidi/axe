@@ -8,7 +8,7 @@
 //! operation, route or warning is covered without code of its own:
 //!
 //! - the server: `axe_service::Service::dispatch`, `metrics::Metrics`
-//!   (HTTP requests, database waits), long-lived connections ([`stream`])
+//!   (HTTP requests, database waits, which `/metrics` shows from here), long-lived connections ([`stream`])
 //!   and background jobs ([`job`]);
 //! - the node: each call to its server (`client.rs`), every child process
 //!   ([`child`]) and the machine samples (`node_metrics.rs`);
@@ -24,14 +24,15 @@ pub mod child;
 pub mod choices;
 pub mod events;
 pub mod names;
-mod recorder;
+pub(crate) mod recorder;
 pub mod report;
 pub mod send;
 pub mod store;
+pub(crate) mod timing;
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::config::{expand_tilde, Telemetry};
@@ -47,7 +48,7 @@ use recorder::{Key, Recorder, Seen};
 pub const DO_NOT_TRACK: &str = "DO_NOT_TRACK";
 
 static ON: AtomicBool = AtomicBool::new(false);
-static RECORDER: OnceLock<Recorder> = OnceLock::new();
+static RECORDER: OnceLock<Arc<Recorder>> = OnceLock::new();
 
 /// Why nothing is recorded, if so.
 pub fn off_because(cfg: &Telemetry) -> Option<&'static str> {
@@ -87,7 +88,10 @@ pub fn start(cfg: &Telemetry, process: &'static str) -> Running {
         }
     };
     let first = store.first();
-    if RECORDER.set(Recorder::new(now(), crashed)).is_err() {
+    if RECORDER
+        .set(Arc::new(Recorder::new(now(), crashed)))
+        .is_err()
+    {
         return Running;
     }
     let writer = std::thread::Builder::new()
@@ -134,7 +138,15 @@ fn on() -> Option<&'static Recorder> {
     if !ON.load(Ordering::Acquire) {
         return None;
     }
-    RECORDER.get()
+    RECORDER.get().map(Arc::as_ref)
+}
+
+/// Where a server counts its requests and database waits, for the log and
+/// `/metrics` alike: this process's log, or a recorder of the server's own
+/// that only counts when there is none.
+pub(crate) fn counts() -> Arc<Recorder> {
+    let log = RECORDER.get().map(Arc::clone);
+    log.unwrap_or_else(|| Arc::new(Recorder::counts_only()))
 }
 
 /// Whether this process records.
@@ -270,39 +282,42 @@ pub fn op<T>(op: &str, caller: CallerKind, run: impl FnOnce() -> T, status: fn(&
 /// One HTTP request, seen on the thread that answered it; `route` is its
 /// template (`metrics::route`). One slow or failed call is one line: where
 /// its operation has one, the request gets none.
-pub(crate) fn http(method: &str, route: &'static str, status: u16, took: Duration, cpu: f64) {
-    if let Some(r) = on() {
-        let error = status >= 500;
-        let told = SINGLE_OP
-            .take()
-            .is_some_and(|(began, op_error)| began.elapsed() <= took && (op_error || !error));
-        r.see(
-            Seen {
-                key: Key::new(Event::Http, &[Method::of(method).name(), ROUTES.get(route)])
-                    .number(status.into()),
-                took,
-                cpu,
-                error: error && !told,
-                slow_counts: !told,
-                extra: 0,
-            },
-            now,
-        );
-    }
+pub(crate) fn http(
+    r: &Recorder,
+    method: &str,
+    route: &'static str,
+    status: u16,
+    took: Duration,
+    cpu: f64,
+) {
+    let error = status >= 500;
+    let told = SINGLE_OP
+        .take()
+        .is_some_and(|(began, op_error)| began.elapsed() <= took && (op_error || !error));
+    r.see(
+        Seen {
+            key: Key::new(Event::Http, &[Method::of(method).name(), ROUTES.get(route)])
+                .number(status.into()),
+            took,
+            cpu,
+            error: error && !told,
+            slow_counts: !told,
+            extra: 0,
+        },
+        now,
+    );
 }
 
 /// A wait for a database connection.
-pub(crate) fn db_wait(conn: DbConn, took: Duration) {
-    if let Some(r) = on() {
-        r.see(
-            Seen {
-                slow_counts: true,
-                took,
-                ..moment(Key::new(Event::DbWait, &[conn.name()]), false)
-            },
-            now,
-        );
-    }
+pub(crate) fn db_wait(r: &Recorder, conn: DbConn, took: Duration) {
+    r.see(
+        Seen {
+            slow_counts: true,
+            took,
+            ..moment(Key::new(Event::DbWait, &[conn.name()]), false)
+        },
+        now,
+    );
 }
 
 /// One attempt of a call to the server. `path` only picks the route's
