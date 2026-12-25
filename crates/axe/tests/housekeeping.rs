@@ -255,25 +255,68 @@ fn calm(path: &Path) -> String {
 /// one against a server without the batch read decide the same: every test
 /// below also covers the older server.
 fn keeper(cfg: &Config, url: &str, apply: bool, dir: &Path) -> Keeper {
-    let dry = |url: &str| -> Vec<String> {
-        let tick = plain_keeper(cfg, url, false, dir).tick(None, &AtomicBool::new(false));
-        let lines = tick.lines.iter().filter(|l| l["event"] != "pressure");
-        // Seconds pass between the two, and only the messages of a failed
-        // lookup differ.
-        lines
-            .map(|l| match l["reason"].as_str() {
-                Some(r) if r.starts_with("task lookup failed") => {
-                    format!("{} {} no task", l["path"], l["decision"])
-                }
-                _ => l
-                    .to_string()
-                    .replace(OLDER, "")
-                    .replace(|c: char| c.is_ascii_digit(), ""),
-            })
-            .collect()
-    };
-    assert_eq!(dry(url), dry(&format!("{url}{OLDER}")));
+    let older = format!("{url}{OLDER}");
+    assert_eq!(decisions(cfg, url, dir), decisions(cfg, &older, dir));
     plain_keeper(cfg, url, apply, dir)
+}
+
+/// What a dry run on the server at `url` decides, in a form two runs share:
+/// seconds pass between them, and only the messages of a failed lookup and
+/// of a server that cannot be reached differ.
+fn decisions(cfg: &Config, url: &str, dir: &Path) -> Vec<String> {
+    let mut tick = plain_keeper(cfg, url, false, dir).tick(None, &AtomicBool::new(false));
+    for line in &mut tick.lines {
+        for why in line["skipped"].as_array_mut().into_iter().flatten() {
+            // What follows is the system's error, which may be "reset" once
+            // and "refused" the next time.
+            let text = why.as_str().unwrap();
+            if let Some((what, _)) = text.split_once(UNREACHABLE) {
+                *why = json!(format!("{what}{UNREACHABLE}"));
+            }
+        }
+    }
+    let lines = tick.lines.iter().filter(|l| l["event"] != "pressure");
+    lines
+        .map(|l| match l["reason"].as_str() {
+            Some(r) if r.starts_with("task lookup failed") => {
+                format!("{} {} no task", l["path"], l["decision"])
+            }
+            _ => l
+                .to_string()
+                .replace(OLDER, "")
+                .replace(|c: char| c.is_ascii_digit(), ""),
+        })
+        .collect()
+}
+
+/// How the client's error starts when the server does not answer.
+const UNREACHABLE: &str = "cannot reach axe server at ";
+
+/// A closed port may reset one connection and refuse the next: both are the
+/// same outage, and the decisions are the same.
+#[test]
+fn a_reset_and_a_refused_connection_decide_the_same() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tmp = tmp.path().canonicalize().unwrap();
+    let workspace = tmp.join("workspace");
+    fs::create_dir_all(workspace.join(".runs/task-7")).unwrap();
+    let cfg = config(&workspace, "");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let resets = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            // Closing with the rest of the request unread resets it.
+            let _ = stream.unwrap().read(&mut [0]);
+        }
+    });
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let reset = decisions(&cfg, &resets, &tmp);
+    assert_eq!(reset, decisions(&cfg, &format!("http://{closed}"), &tmp));
+    let skipped = format!("sessions: {UNREACHABLE}");
+    assert!(reset.iter().any(|l| l.contains(&skipped)), "{reset:?}");
 }
 
 fn plain_keeper(cfg: &Config, url: &str, apply: bool, dir: &Path) -> Keeper {

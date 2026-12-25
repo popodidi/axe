@@ -309,6 +309,52 @@ fn either_switch_turns_it_off() {
     }
 }
 
+/// The count of `name{labels}` on `/metrics`.
+fn shown(srv: &Server, series: &str) -> u64 {
+    let body = ureq::get(&format!("{}/metrics", srv.url)).call().unwrap();
+    let body = body.into_string().unwrap();
+    let line = body.lines().find_map(|l| l.strip_prefix(series));
+    line.map_or(0, |n| n.trim().parse().unwrap())
+}
+
+/// Requests are counted once: `/metrics` and the log show the same numbers,
+/// and `/metrics` has them without a log too.
+#[test]
+fn metrics_and_the_log_count_the_same_requests() {
+    const VERSION: &str =
+        "axe_http_requests_total{method=\"GET\",route=\"/api/version\",status=\"200\"}";
+    const UNKNOWN: &str =
+        "axe_http_requests_total{method=\"OTHER\",route=\"unknown\",status=\"404\"}";
+    for env in [ON, [("DO_NOT_TRACK", "1"), ON[1]]] {
+        let rig = Rig::new("");
+        let srv = rig.server(&env);
+        let before = shown(&srv, VERSION);
+        for _ in 0..7 {
+            srv.get("/api/version");
+        }
+        // The log calls both the method and the route `other`.
+        let odd = ureq::request("BREW", &format!("{}/coffee", srv.url)).call();
+        let status = odd.unwrap_err().into_response().unwrap().status();
+        let unknown = UNKNOWN.replace("404", &status.to_string());
+        let (version, odd) = (shown(&srv, VERSION), shown(&srv, &unknown));
+        assert_eq!((version - before, odd), (7, 1), "{env:?}");
+        srv.wait_stop();
+        if env != ON {
+            assert!(!rig.log().exists());
+            continue;
+        }
+        let logged = |method: &str, route: &str| -> u64 {
+            let rows = rig.rows();
+            let of = rows
+                .iter()
+                .filter(|r| r["event"] == "http" && r["method"] == method && r["route"] == route);
+            of.map(|r| r["count"].as_u64().unwrap()).sum()
+        };
+        assert_eq!(logged("GET", "/api/version"), version);
+        assert_eq!(logged("other", "other"), 1);
+    }
+}
+
 /// A folder that cannot be written changes nothing else.
 #[test]
 fn a_log_that_cannot_be_written_does_not_stop_axe() {

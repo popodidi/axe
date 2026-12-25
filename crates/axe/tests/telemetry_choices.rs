@@ -203,6 +203,12 @@ fn the_question_takes_yes_and_no_alike_and_an_empty_line_is_neither() {
 #[test]
 fn mono_says_and_asks_once_after_an_upgrade_and_once_more_after_7_days() {
     let m = Machine::sends();
+    // Today's version check has gone out: the next one, at a random second,
+    // would take the counted answers with it.
+    let send = m.file("send/mono");
+    std::fs::create_dir_all(&send).unwrap();
+    let sent = json!({ "checked_at": now() }).to_string();
+    std::fs::write(send.join("state.json"), sent).unwrap();
     let mono = ["mono", "--listen", "127.0.0.1:0"];
     let up = "listening on";
     let said = m.on_terminal(&mono, "\n", up);
@@ -282,6 +288,13 @@ fn the_switches_hold_and_say_what_overrides_them() {
     let said = m.ok(&["telemetry", "set", "usage", "on"]);
     assert!(said.contains("usage    on"), "{said}");
     assert!(said.contains("Last sent: never"), "{said}");
+    // An upload of Axe (macOS), whose file has a shape of its own, counts too.
+    let app = m.file("send/desktop");
+    std::fs::create_dir_all(&app).unwrap();
+    let state = json!({ "failing": { "basic": false, "usage": false }, "sent_at": now() });
+    std::fs::write(app.join("state.json"), state.to_string()).unwrap();
+    let said = m.ok(&["telemetry", "status"]);
+    assert!(said.contains("Last sent: 2"), "{said}");
     let said = m.ok(&["telemetry", "set", "basic", "off"]);
     assert!(
         said.contains("basic    off") && said.contains("usage    off"),
