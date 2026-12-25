@@ -38,6 +38,11 @@ async function launch(label, { endpoint, url, env = {} } = {}) {
 /** Hosted Macs leave a new window behind others: it then draws nothing, and no click lands. */
 const front = (a) => a.app.evaluate(({ app, BrowserWindow }) => { app.focus({ steal: true }); for (const w of BrowserWindow.getAllWindows()) if (w.isVisible()) { w.show(); w.moveTop(); } return BrowserWindow.getAllWindows().map((w) => [w.isVisible(), w.isFocused(), w.isMinimized()].join()).join(" "); }).catch(String);
 const seen = (a) => a.page.evaluate(async () => ({ visible: document.visibilityState, focus: document.hasFocus(), frame: await Promise.race([new Promise((r) => requestAnimationFrame(() => r(true))), new Promise((r) => setTimeout(() => r(false), 1000))]), text: document.body.innerText.slice(0, 700) })).catch(String);
+const facts = async (a) => {
+  console.log(a.label, "state", JSON.stringify(await a.page.evaluate(() => window.axe.privacy.state()).catch(String)));
+  console.log(spawnSync("sh", ["-c", `ls -laR "${a.home}/.local/state/axe" | head -60; cd "${a.home}/.local/state/axe/telemetry" && for f in *.json send/*/state.json; do echo "== $f"; head -c 600 "$f"; echo; done`], { encoding: "utf8" }).stdout);
+  for (const env of [{ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: a.home }, process.env]) { const t = Date.now(), r = spawnSync(env.SHELL ?? "/bin/zsh", ["-ilc", "printf 'M%sM' \"$DO_NOT_TRACK\""], { env, encoding: "utf8", timeout: 20_000 }); console.log("login shell", Date.now() - t, "ms", JSON.stringify([r.status, r.signal, r.stdout, r.stderr].map((x) => String(x).slice(0, 400)))); }
+};
 /** Not now, wherever the offer is, until it is gone; then the question. */
 async function question(a) {
   let clicked = 0, clear = 0;
@@ -46,8 +51,8 @@ async function question(a) {
     for (const p of a.app.windows()) { const b = p.getByTestId("notify-offer").getByRole("button", { name: "Not now" }); if (await b.isVisible().catch(() => false)) { clear = 0; await b.click({ timeout: 2000 }).then(() => clicked++, (e) => console.log(a.label, String(e).slice(0, 300))); return false; } }
     return ++clear > (clicked ? 2 : 15);
   }, 60_000).catch(() => console.log(`${a.label}: the notifications offer stays`));
-  const q = a.page.getByTestId("usage-question");
-  await until("question", () => q.isVisible().catch(() => false), 90_000).catch(async (e) => { console.log(a.label, await front(a), JSON.stringify(await seen(a))); spawnSync("screencapture", ["-x", join(SHOTS, `${a.label}-screen.png`)]); await a.shot("no-question"); throw e; });
+  const q = a.page.getByTestId("usage-question"); await facts(a);
+  await until("question", () => q.isVisible().catch(() => false), 90_000).catch(async (e) => { console.log(a.label, await front(a), JSON.stringify(await seen(a))); await facts(a); spawnSync("screencapture", ["-x", join(SHOTS, `${a.label}-screen.png`)]); await a.shot("no-question"); throw e; });
   return a.page.getByRole("dialog").filter({ has: q });
 }
 const print = (f) => { for (const g of f.got) console.log(JSON.stringify({ ...g, at: new Date(g.at).toISOString() })); };
