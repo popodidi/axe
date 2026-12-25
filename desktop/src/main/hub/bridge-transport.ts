@@ -23,7 +23,7 @@ export function bridgeTransport(bridge: ClientBridge): AxeTransport {
     listBots: (signal) => bridge.listBots(signal),
     createBot: (b) => bridge.createBot(b),
     listNodes: (signal) => bridge.listNodes(signal),
-    getRuntimes: (signal) => bridge.getRuntimes(signal),
+    getRuntimes: (q, signal) => bridge.getRuntimes(q, signal),
     addRuntime: (harness) => bridge.addRuntime(harness),
     installRuntime: (harness) => bridge.installRuntime(harness),
     loginRuntime: (name, how) => bridge.loginRuntime(name, how),

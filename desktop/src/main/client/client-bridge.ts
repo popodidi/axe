@@ -753,8 +753,10 @@ export class ClientBridge {
     return r.ok ? { ok: true, value: null } : r;
   }
 
-  async getRuntimes(signal?: AbortSignal): Promise<Result<RuntimesView>> {
-    const r = await this.request<unknown>("GET", "/api/runtimes", undefined, signal);
+  /** `GET /api/runtimes`: the runtimes of `node`, else of the server's default node. */
+  async getRuntimes(q: { node?: string } = {}, signal?: AbortSignal): Promise<Result<RuntimesView>> {
+    const path = q.node ? `/api/runtimes?${new URLSearchParams({ node: q.node }).toString()}` : "/api/runtimes";
+    const r = await this.request<unknown>("GET", path, undefined, signal);
     return r.ok ? { ok: true, value: runtimesFrom(r.value) } : r;
   }
 
