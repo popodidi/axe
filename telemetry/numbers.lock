@@ -84,6 +84,7 @@ Channel.browser-set-zoom = 22
 Channel.cancel-local-stt = 64
 Channel.cancel-node-stt = 69
 Channel.cancel-transcribe = 60
+Channel.cards-place = 140
 Channel.chat-shortcut = 105
 Channel.check-updates = 96
 Channel.close-active-pane = 103

@@ -725,6 +725,7 @@ enum Channel {
   CHANNEL_REMOVE_REPORT = 137 [(name) = "remove-report"];
   CHANNEL_REPORT_ERROR = 138 [(name) = "report-error"];
   CHANNEL_REPORT = 139;
+  CHANNEL_CARDS_PLACE = 140 [(name) = "cards-place"];
 }
 
 // What you did to the data the window shows.

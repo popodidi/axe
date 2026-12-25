@@ -1446,6 +1446,7 @@
       "cancel-local-stt": 64,
       "cancel-node-stt": 69,
       "cancel-transcribe": 60,
+      "cards-place": 140,
       "chat-shortcut": 105,
       "check-updates": 96,
       "close-active-pane": 103,
