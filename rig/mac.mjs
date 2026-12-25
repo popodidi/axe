@@ -23,6 +23,7 @@ async function server(label, endpoint) {
   spawnSync(AXE, ["bot", "pause", "cos"], { env: { HOME: home, PATH: "/usr/bin:/bin", AXE_SERVER: url } });
   const chat = await api("POST", "/api/chats/pair", { with: "cos" });
   await api("POST", `/api/chats/${chat.id}/messages`, { text: "Hello, I am here.", client: "rig", actor: "bot:cos" });
+  console.log("chat", JSON.stringify(await api("GET", `/api/chats/${chat.id}/messages`)).slice(0, 400));
   return url;
 }
 async function launch(label, { endpoint, url, env = {} } = {}) {
@@ -34,11 +35,19 @@ async function launch(label, { endpoint, url, env = {} } = {}) {
   const shot = (n) => page.screenshot({ path: join(SHOTS, `${label}-${n}.png`) }).catch(() => {});
   return { label, home, app, page, shot, status: () => spawnSync(AXE, ["telemetry", "status"], { env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8" }).stdout };
 }
-/** Not now, wherever the offer is; then the question. */
+/** Hosted Macs leave a new window behind others: it then draws nothing, and no click lands. */
+const front = (a) => a.app.evaluate(({ app, BrowserWindow }) => { app.focus({ steal: true }); for (const w of BrowserWindow.getAllWindows()) if (w.isVisible()) { w.show(); w.moveTop(); } return BrowserWindow.getAllWindows().map((w) => [w.isVisible(), w.isFocused(), w.isMinimized()].join()).join(" "); }).catch(String);
+const seen = (a) => a.page.evaluate(async () => ({ visible: document.visibilityState, focus: document.hasFocus(), frame: await Promise.race([new Promise((r) => requestAnimationFrame(() => r(true))), new Promise((r) => setTimeout(() => r(false), 1000))]), text: document.body.innerText.slice(0, 700) })).catch(String);
+/** Not now, wherever the offer is, until it is gone; then the question. */
 async function question(a) {
-  await until("offer", async () => { for (const p of a.app.windows()) { const b = p.getByTestId("notify-offer").getByRole("button", { name: "Not now" }); if (await b.isVisible().catch(() => false)) { await b.click({ timeout: 1000 }).catch(() => {}); return true; } } return false; }, 40_000).catch(() => console.log(`${a.label}: no notifications offer`));
+  let clicked = 0, clear = 0;
+  await until("offer", async () => {
+    await front(a);
+    for (const p of a.app.windows()) { const b = p.getByTestId("notify-offer").getByRole("button", { name: "Not now" }); if (await b.isVisible().catch(() => false)) { clear = 0; await b.click({ timeout: 2000 }).then(() => clicked++, (e) => console.log(a.label, String(e).slice(0, 300))); return false; } }
+    return ++clear > (clicked ? 2 : 15);
+  }, 60_000).catch(() => console.log(`${a.label}: the notifications offer stays`));
   const q = a.page.getByTestId("usage-question");
-  await until("question", () => q.isVisible().catch(() => false), 90_000).catch(async (e) => { await a.shot("no-question"); throw e; });
+  await until("question", () => q.isVisible().catch(() => false), 90_000).catch(async (e) => { console.log(a.label, await front(a), JSON.stringify(await seen(a))); spawnSync("screencapture", ["-x", join(SHOTS, `${a.label}-screen.png`)]); await a.shot("no-question"); throw e; });
   return a.page.getByRole("dialog").filter({ has: q });
 }
 const print = (f) => { for (const g of f.got) console.log(JSON.stringify({ ...g, at: new Date(g.at).toISOString() })); };
