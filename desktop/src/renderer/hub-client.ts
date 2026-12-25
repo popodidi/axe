@@ -87,7 +87,7 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
     case "nodes.list":
       return { kind: "nodes.list", status: "loading", nodes: [], error: null };
     case "runtimes.list":
-      return { kind: "runtimes.list", status: "loading", view: null, error: null };
+      return { ...spec, status: "loading", view: null, error: null };
     case "form.detail":
       return { kind: "form.detail", formId: spec.formId, status: "loading", form: undefined, error: null };
     case "node.stt":
