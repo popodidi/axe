@@ -1,0 +1,109 @@
+// The packaged Axe.app with clean profiles. node rig/mac.mjs <Axe.app>
+import { _electron as electron } from "playwright-core";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { check, far, finish, proxy, sleep, until } from "./net.mjs";
+const APP = process.argv[2], AXE = join(APP, "Contents/Resources/bin/axe"), SHOTS = "shots";
+mkdirSync(SHOTS, { recursive: true });
+const clean = (l) => mkdtempSync(join(tmpdir(), `rig-${l}-`));
+const config = (home, text) => { mkdirSync(join(home, ".config/axe"), { recursive: true }); writeFileSync(join(home, ".config/axe/config.toml"), text); };
+let port = 18900;
+/** A server somebody else runs: the app's own uploads and the server's are apart. */
+async function server(label, endpoint) {
+  const home = clean(`${label}-server`), url = `http://127.0.0.1:${++port}`;
+  config(home, `[telemetry]\nendpoint = "${endpoint}"\n`);
+  const log = openSync(join(home, "log"), "a");
+  spawn(AXE, ["mono", "--listen", url.slice(7)], { env: { HOME: home, PATH: "/usr/bin:/bin" }, stdio: ["ignore", log, log] });
+  await until("server", async () => (await fetch(`${url}/healthz`).catch(() => null))?.ok, 60_000);
+  const api = async (m, p, b) => { const r = await fetch(url + p, { method: m, headers: { "content-type": "application/json" }, body: b && JSON.stringify(b) }); if (!r.ok) throw new Error(`${m} ${p} ${r.status} ${await r.text()}`); return r.json(); };
+  const cli = spawnSync(AXE, ["bot", "add", "cos"], { env: { HOME: home, PATH: "/usr/bin:/bin", AXE_SERVER: url }, encoding: "utf8" });
+  if (cli.status) throw new Error(cli.stderr);
+  spawnSync(AXE, ["bot", "pause", "cos"], { env: { HOME: home, PATH: "/usr/bin:/bin", AXE_SERVER: url } });
+  const chat = await api("POST", "/api/chats/pair", { with: "cos" });
+  await api("POST", `/api/chats/${chat.id}/messages`, { text: "Hello, I am here.", client: "rig", actor: "bot:cos" });
+  return url;
+}
+async function launch(label, { endpoint, url, env = {} } = {}) {
+  const home = clean(label);
+  if (endpoint) config(home, `[telemetry]\nendpoint = "${endpoint}"\n`);
+  const app = await electron.launch({ executablePath: join(APP, "Contents/MacOS/Axe"), args: [], env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: clean("tmp"), AXE_DESKTOP_USER_DATA: join(home, "user-data"), AXE_DESKTOP_SUPERVISOR: "none", AXE_DESKTOP_TEST_HOOKS: "1", ...(url && { AXE_SERVER: url, AXE_TOKEN_FILE: join(home, "no-token") }), ...env }, timeout: 60_000 });
+  await app.evaluate(({ shell }) => { globalThis.__opened = []; shell.openExternal = async (u) => void globalThis.__opened.push(u); });
+  const page = await app.firstWindow();
+  const shot = (n) => page.screenshot({ path: join(SHOTS, `${label}-${n}.png`) }).catch(() => {});
+  return { label, home, app, page, shot, status: () => spawnSync(AXE, ["telemetry", "status"], { env: { HOME: home, PATH: "/usr/bin:/bin" }, encoding: "utf8" }).stdout };
+}
+/** Not now, wherever the offer is; then the question. */
+async function question(a) {
+  await until("offer", async () => { for (const p of a.app.windows()) { const b = p.getByTestId("notify-offer").getByRole("button", { name: "Not now" }); if (await b.isVisible().catch(() => false)) { await b.click({ timeout: 1000 }).catch(() => {}); return true; } } return false; }, 40_000).catch(() => console.log(`${a.label}: no notifications offer`));
+  const q = a.page.getByTestId("usage-question");
+  await until("question", () => q.isVisible().catch(() => false), 90_000).catch(async (e) => { await a.shot("no-question"); throw e; });
+  return a.page.getByRole("dialog").filter({ has: q });
+}
+const print = (f) => { for (const g of f.got) console.log(JSON.stringify({ ...g, at: new Date(g.at).toISOString() })); };
+const updates = (f) => f.got.filter((g) => g.url.startsWith("/v1/updates"));
+
+// Yes: needs up to an hour for Usage, so it starts first and runs beside the rest.
+const theirs = await far("server"), url = await server("shared", theirs.url);
+const yes = await far("yes"), y = await launch("yes", { endpoint: yes.url, url });
+const dy = await question(y);
+check("yes: before the notice only update checks", yes.posts().length === 0 && updates(yes).length > 0, JSON.stringify(yes.got.map((g) => g.url)));
+await y.shot("question"); await dy.getByRole("button", { name: "Share usage" }).click();
+const usageBegan = Date.now();
+
+const only = async (label, body) => { try { await body(); } catch (e) { check(label, false, String(e).slice(0, 400)); } };
+await only("first run", async () => {
+  const f = await far("first run"), a = await launch("first", { endpoint: f.url });
+  await a.page.getByText("Welcome to Axe").first().waitFor({ timeout: 60_000 });
+  await sleep(170_000); await a.shot("welcome"); print(f);
+  check("a new profile at the first screen, no notice yet: only update checks, for 170 s", f.posts().length === 0 && updates(f).length > 0);
+  await a.app.close();
+});
+await only("no", async () => {
+  const f = await far("no"), a = await launch("no", { endpoint: f.url, url });
+  const d = await question(a);
+  check("no: before the notice only update checks", f.posts().length === 0);
+  await d.getByRole("button", { name: "No thanks" }).click();
+  await until("Basic", () => f.posts().length > 0, 180_000);
+  await sleep(20_000); print(f); console.log(a.status());
+  check("no: Basic goes out after the notice, stored, and never Usage", f.levels().join() === "basic" && f.posts().every((p) => p.status === 200));
+  check("the no is told", f.posts().some((p) => Object.keys(p.events).includes("usage_question:no")));
+  await a.page.getByRole("button", { name: /^Profile: / }).click();
+  await a.page.getByRole("menuitem", { name: "Settings" }).click();
+  await a.page.getByRole("button", { name: "Privacy", exact: true }).click();
+  await a.page.getByRole("button", { name: /See what is sent/ }).click();
+  const [link] = await a.app.evaluate(() => globalThis.__opened);
+  check("See what is sent opens the tag of this version", link === `https://github.com/popodidi/axe/tree/v${await a.app.evaluate(({ app }) => app.getVersion())}/telemetry`, link);
+  await a.shot("privacy"); await a.app.close();
+});
+await only("off", async () => {
+  const f = await far("off"), a = await launch("off", { endpoint: f.url, url });
+  const d = await question(a);
+  await d.getByRole("button", { name: "Change" }).click();
+  const sw = a.page.getByRole("switch", { name: "Version check and crash reports" });
+  await sw.waitFor(); await sw.click(); await sleep(170_000); await a.shot("off"); print(f); console.log(a.status());
+  check("switched off in the window: only update checks, for 170 s", f.posts().length === 0 && updates(f).length > 0);
+  await a.app.close();
+});
+await only("dnt", async () => {
+  const f = await far("dnt"), a = await launch("dnt", { endpoint: f.url, url, env: { DO_NOT_TRACK: "1" } });
+  await sleep(170_000); await a.shot("dnt"); print(f);
+  check("DO_NOT_TRACK=1: no question, only update checks, for 170 s", f.posts().length === 0 && updates(f).length > 0 && !(await a.page.getByTestId("usage-question").isVisible()));
+  await a.app.close();
+});
+await only("real", async () => {
+  const p = await proxy(), a = await launch("real", { url, env: { HTTPS_PROXY: p.url, NO_PROXY: "127.0.0.1" } });
+  await (await question(a)).getByRole("button", { name: "No thanks" }).click();
+  await until("last sent", () => /Last sent: 2/.test(a.status()), 180_000, 3000);
+  console.log(a.status(), [...new Set(p.asked.map((x) => x.host))]);
+  check("without any config Axe.app sends to telemetry.axe-os.io, and it is confirmed", p.asked.some((x) => x.host === "telemetry.axe-os.io:443"));
+  await a.app.close();
+});
+await until("Usage", () => theirs.posts().some((p) => p.level === "usage" && p.app === "desktop"), 125 * 60_000 - (Date.now() - usageBegan), 5000).catch((e) => console.log(String(e)));
+console.log("== yes, the app itself"); print(yes); console.log("== through its server"); print(theirs);
+check("yes: Basic from the app, Usage of the app through its server", yes.levels().join() === "basic" && theirs.posts().some((p) => p.level === "usage" && p.app === "desktop" && p.status === 200));
+check("the yes is told", yes.posts().some((p) => Object.keys(p.events).includes("usage_question:yes")));
+check("the server, never asked, sends no Usage of its own", !theirs.posts().some((p) => p.level === "usage" && p.app !== "desktop"));
+await y.app.close().catch(() => {});
+finish();
