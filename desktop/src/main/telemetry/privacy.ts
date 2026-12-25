@@ -173,8 +173,9 @@ export class Privacy {
     if (r === undefined) return false;
     // A server that is too old to say has no maximum.
     const max = r === null ? "usage" : LEVELS.includes(r.max as Level) ? (r.max as Level) : "off";
-    const { dir, enabled } = await this.d.place();
-    if (!enabled) return true;
+    const { dir, enabled, doNotTrack } = await this.d.place();
+    // Turned off outside the app: no file of it is made.
+    if (!enabled || doNotTrack) return true;
     const before = await this.servers(dir);
     const next = { ...Object.fromEntries(Object.entries(before ?? {}).filter(([p]) => all.includes(p))), [active]: max };
     if (JSON.stringify(next) !== JSON.stringify(before)) await writeWhole(join(dir, this.d.servers), JSON.stringify(next));
