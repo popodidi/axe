@@ -90,6 +90,7 @@ pub const COMPRESSED: &[&str] = &[
     "task.list",
     "task.log",
     "task.show",
+    "task.states",
     "usage.catalog",
 ];
 

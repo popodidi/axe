@@ -131,6 +131,33 @@ fn a_listed_read_is_gzipped_only_for_a_client_that_takes_it() {
     assert_eq!(r.all("vary"), ["Accept-Encoding"]);
 }
 
+/// The batch read of a node's cleanup, with the ids of many tasks.
+#[test]
+fn task_states_are_gzipped_only_for_a_client_that_takes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    for _ in 0..10 {
+        srv.ok(&["task", "add", "--owner", common::OWNER, "--title", "t"]);
+    }
+    let path = "/api/tasks/states?ids=1,2,3,4,5,6,7,8,9,10,11";
+    let plain = get(&srv, path, "");
+    assert_eq!(plain.status, 200);
+    assert!(plain.all("content-encoding").is_empty());
+    let small = get(&srv, path, GZIP);
+    assert_eq!(small.status, 200);
+    assert!(small.unzipped() == plain.body, "other bytes");
+    assert!(small.body.len() < plain.body.len());
+
+    // The node's client reads the same from it.
+    let want: Value = serde_json::from_slice(&plain.body).unwrap();
+    assert_eq!(want["tasks"].as_array().unwrap().len(), 10);
+    let client = Client::at(srv.url.clone(), "test".into()).with_token(TOKEN);
+    let read: Value = client
+        .get("/api/tasks/states", &[("ids", "1,2,3,4,5,6,7,8,9,10,11")])
+        .unwrap();
+    assert_eq!(read, want);
+}
+
 #[test]
 fn short_replies_and_errors_stay_plain() {
     let dir = tempfile::tempdir().unwrap();
