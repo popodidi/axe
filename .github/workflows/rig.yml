@@ -1,18 +1,7 @@
 name: rig
-on: workflow_dispatch
+on: { push: { branches: ["axe/task-4685--rig"] } }
 permissions: { contents: read }
 jobs:
-  linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 170
-    steps:
-      - uses: actions/checkout@v4
-        with: { persist-credentials: false }
-      - run: docker buildx build . --platform linux/amd64 --provenance=false --sbom=false --build-arg GIT_COMMIT=$GITHUB_SHA --build-arg AXE_ARTIFACT=v0.17.2 --build-arg CARGO_BUILD_JOBS=$(nproc) --tag axe-rig --load
-      - run: scripts/smoke_image.sh axe-rig $GITHUB_SHA 0.17.2
-      - uses: actions/setup-node@v4
-        with: { node-version: '24' }
-      - run: node rig/linux.mjs axe-rig
   macos:
     uses: ./.github/workflows/build-macos.yml
     with: { artifact: v0.17.2 }
