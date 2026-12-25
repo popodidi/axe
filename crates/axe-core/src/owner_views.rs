@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use anyhow::Result;
 use rusqlite::Connection;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
 use chrono::TimeZone;
@@ -838,17 +839,146 @@ fn node_gauges(s: &crate::node_metrics::Sample) -> String {
     )
 }
 
-/// `/node`, HTML for a phone, about the machine only (the bot's own runs,
-/// services and schedules are `/status`): a bold headline with how many runs
-/// the node has and the sample's age, CPU, memory and disk as bars
+/// Most node buttons under a `/node` reply: Telegram takes 100 in all.
+const NODE_BUTTONS: usize = 60;
+/// Longest node button label: longer ones are cut on a phone.
+const NODE_LABEL: usize = 16;
+/// Longest [`node_key`], so that a prefix and the key fit callback data.
+const NODE_KEY: usize = 56;
+
+/// A `/node` reply: its text and the nodes its buttons open.
+pub struct NodeView {
+    pub text: String,
+    /// (label, [`node_key`]) per node by name, the one shown marked; empty
+    /// with fewer than two nodes.
+    pub buttons: Vec<(String, String)>,
+    /// The node asked for is not registered (any more): this is the
+    /// opening view instead.
+    pub gone: bool,
+}
+
+/// What a button calls node `id`: the id, or `~` (in no node id) and a hash
+/// of an id too long for callback data.
+fn node_key(id: &str) -> String {
+    if id.len() <= NODE_KEY {
+        return id.to_string();
+    }
+    let hash = Sha256::digest(id.as_bytes());
+    let hex: String = hash[..12].iter().map(|b| format!("{b:02x}")).collect();
+    format!("~{hex}")
+}
+
+/// Node `id` on a button, `• ` before the one shown. A long id keeps its
+/// start and its end, where names of one fleet differ.
+fn node_label(id: &str, shown: bool) -> String {
+    let mark = if shown { "• " } else { "" };
+    let room = NODE_LABEL - mark.chars().count();
+    let chars: Vec<char> = id.chars().collect();
+    if chars.len() <= room {
+        return format!("{mark}{id}");
+    }
+    let tail = (room - 1) / 2;
+    let head: String = chars[..room - 1 - tail].iter().collect();
+    let tail: String = chars[chars.len() - tail..].iter().collect();
+    format!("{mark}{head}…{tail}")
+}
+
+/// The node `/node` opens on: the one bot `bot` lives on, as `/runtimes`
+/// does, while its samples are fresh; else the one with the newest sample,
+/// else the first. With several nodes online the newest sample alone would
+/// open on a different one each time.
+fn opening_node<'a>(
+    conn: &Connection,
+    bot: &str,
+    nodes: &'a [String],
+    now: i64,
+) -> Result<Option<&'a String>> {
+    let home = crate::node_bind::bot_node(conn, bot)?;
+    let home = crate::node_bind::dispatcher_of(&home);
+    let mut newest: Option<(&String, i64)> = None;
+    for n in nodes {
+        let Some(s) = crate::node_metrics::latest(conn, n)? else {
+            continue;
+        };
+        if home == Some(n.as_str()) && now - s.at <= NODE_STALE_SECONDS {
+            return Ok(Some(n));
+        }
+        if newest.is_none_or(|(_, at)| s.at > at) {
+            newest = Some((n, s.at));
+        }
+    }
+    Ok(newest.map(|(n, _)| n).or(nodes.first()))
+}
+
+/// `/node` in bot `bot`'s chat: node `arg` (its id or [`node_key`]; empty:
+/// [`opening_node`]) and a button per node, every one not removed.
+pub fn node(
+    conn: &Connection,
+    bot: &str,
+    arg: &str,
+    web: Option<&str>,
+    now: i64,
+) -> Result<NodeView> {
+    let nodes = crate::node_bind::placed(conn)?;
+    let asked = nodes.iter().find(|n| *n == arg || node_key(n) == arg);
+    let shown = match asked {
+        Some(n) => Some(n),
+        None => opening_node(conn, bot, &nodes, now)?,
+    };
+    let buttons = if nodes.len() < 2 {
+        Vec::new()
+    } else {
+        nodes
+            .iter()
+            .take(NODE_BUTTONS)
+            .map(|n| (node_label(n, Some(n) == shown), node_key(n)))
+            .collect()
+    };
+    Ok(NodeView {
+        text: node_text(conn, shown.map(String::as_str), web, now)?,
+        buttons,
+        gone: asked.is_none() && !arg.is_empty(),
+    })
+}
+
+/// Node `id`'s view, HTML for a phone, about the machine only (the bot's own runs,
+/// services and schedules are `/status`): a bold headline with its name, how
+/// many runs it has and the sample's age, CPU, memory and disk as bars
 /// ([`node_gauges`]), the running runs by kind (task runs by owner; bot,
 /// service and scheduled runs as counts), then the versions
-/// ([`node_versions`]). From the node's newest sample (`node_metrics.rs`).
-pub fn node(conn: &Connection, web: Option<&str>, now: i64) -> Result<String> {
-    let link = view_link(web, "node", "Open node");
-    let Some(s) = crate::node_metrics::latest_any(conn)? else {
+/// ([`node_versions`]). From the node's newest sample (`node_metrics.rs`);
+/// without one, when it was last seen if it is offline.
+fn node_text(conn: &Connection, id: Option<&str>, web: Option<&str>, now: i64) -> Result<String> {
+    let path = match id {
+        Some(id) => format!("stats/node?node={}", encode(id)),
+        None => "stats/node".to_string(),
+    };
+    let link = view_link(web, &path, "Open node");
+    let name = id.map_or("Node".to_string(), |id| format!("Node {}", escape(id)));
+    let sample = match id {
+        Some(id) => crate::node_metrics::latest(conn, id)?,
+        None => None,
+    };
+    let Some(s) = sample else {
+        // Raw samples go after a while, so an offline node may have had some.
+        let seen = match id {
+            Some(id) => Some(crate::node_bind::get(conn, id)?)
+                .filter(|n| !n.leased)
+                .and_then(|n| bot::epoch_of(&n.last_seen_at?)),
+            None => None,
+        };
+        let (state, why) = match seen {
+            Some(at) => (
+                format!("offline, last seen {}", relative(at.min(now - 1), now)),
+                "No samples: the server keeps them for <code>[node_metrics] raw_retention_hours</code>.",
+            ),
+            None => (
+                "no samples yet".to_string(),
+                "The node reports every <code>[node_metrics] sample_seconds</code>.",
+            ),
+        };
         return Ok(format!(
-            "<b>Node · no samples yet</b>\nThe node reports every <code>[node_metrics] sample_seconds</code>.\n{}{link}",
+            "<b>{name} · {state}</b>\n{why}\n{}{link}",
             node_versions(None)
         ));
     };
@@ -857,14 +987,14 @@ pub fn node(conn: &Connection, web: Option<&str>, now: i64) -> Result<String> {
     let running = task + bots + services + scheduled;
     let mut out = if age > NODE_STALE_SECONDS {
         format!(
-            "<b>Node · stale, last sample {} ago</b>",
+            "<b>{name} · stale, last sample {} ago</b>",
             crate::board::age(age)
         )
     } else {
         let head = if running == 0 {
-            "<b>Node · idle</b>".to_string()
+            format!("<b>{name} · idle</b>")
         } else {
-            format!("<b>Node · {running} running</b>")
+            format!("<b>{name} · {running} running</b>")
         };
         format!("{head} · {} ago", crate::board::age(age))
     };

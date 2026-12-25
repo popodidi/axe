@@ -324,9 +324,14 @@ pub trait Axe: Send + Sync + 'static {
             channel::open_runtime_cards(conn, name)
         })
     }
+    /// The `/node` view with its buttons, in bot `bot`'s chat
+    /// ([`owner_views::node`]).
+    fn node_view(&self, bot: &str, arg: &str, web: Option<&str>) -> Result<owner_views::NodeView> {
+        owner_views::node(&self.db(), bot, arg, web, now())
+    }
     /// One read-only owner view ([`VIEWS`]) for bot `bot`, in HTML; `arg`
-    /// is the bot of `cost` (empty: the whole install), `web` the public URL
-    /// for links.
+    /// is the bot of `cost` (empty: the whole install) or the node of `node`
+    /// (empty: [`owner_views::node`] picks), `web` the public URL for links.
     fn view(&self, view: &str, bot: &str, arg: &str, web: Option<&str>) -> Result<String> {
         // Before the database: the server's runtime view reads it too.
         let runtimes = match view {
@@ -336,7 +341,11 @@ pub trait Axe: Send + Sync + 'static {
         let conn = self.db();
         match view {
             "status" => owner_views::status(&conn, bot, now(), &runtimes),
-            "node" => owner_views::node(&conn, web, now()),
+            "node" => {
+                let v = owner_views::node(&conn, bot, arg, web, now())?;
+                anyhow::ensure!(!v.gone, "node {arg:?} not found");
+                Ok(v.text)
+            }
             "cost" => owner_views::cost(&conn, arg, now()),
             "goals" => owner_views::goals(&conn, bot, web),
             "services" => owner_views::services(&conn, bot, web, now()),

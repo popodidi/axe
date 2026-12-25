@@ -236,6 +236,13 @@ Telegram owner commands (`/status`, `/node`, `/cost`, `/runtimes`,
 `/board`, ...) are answered by the server without waking the bot. Each one is
 recorded in `axe bot log NAME` as a `command` event with the command name
 only, never its argument.
+`/node` shows one node: its load, runs and versions from its newest sample.
+It opens on the node this bot lives on, or on the node with the newest sample
+when that one has not reported for two minutes; `/node ID` names one. With
+several nodes there is a button for each one that is not removed, offline ones
+too, and a press shows that node in the same message. **Done** removes the
+buttons, as on `/cost`. `GET /api/views/node?bot=NAME&arg=ID` renders the same
+text.
 `/status` shows a wake held because no runtime of its rule is healthy
 as "Wake held until <time> (runtime limited)", not due now; the portal's bot
 reads carry the same hold as `wake_hold` (`runtime::wake_hold`).

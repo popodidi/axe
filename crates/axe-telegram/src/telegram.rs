@@ -136,7 +136,7 @@ pub const OWNER_COMMANDS: [(&str, &str); 11] = [
     ),
     (
         "node",
-        "The machine: CPU, memory, disk, runs by kind, versions",
+        "A node's CPU, memory, disk, runs, versions; buttons switch nodes",
     ),
     (
         "cost",
@@ -222,6 +222,14 @@ const CARD_CLOSED_TOAST: &str = "This card is closed: /runtimes lists your runti
 /// shows that breakdown ([`crate::owner_views::COST_SPLITS`]), `cost:` the daily
 /// bars again.
 const COST_BUTTON: &str = "cost:";
+/// Callback data prefix of the `/node` reply's buttons: `node:<key>` shows
+/// that node ([`crate::owner_views::NodeView`]).
+const NODE_BUTTON: &str = "node:";
+/// The toast of a press for a node removed since: the reply then shows the
+/// node `/node` opens on.
+const NODE_GONE_TOAST: &str = "That node was removed.";
+/// Node buttons per row.
+const NODE_ROW: usize = 2;
 
 /// A press on a `/runtimes` screen's or runtime card's button, by its
 /// callback data.
@@ -2530,7 +2538,7 @@ impl Gateway {
                     return Ok(());
                 }
             }
-            if self.cost_press(b, store, chat, t, &data, q)? {
+            if self.view_press(b, store, chat, t, &data, q)? {
                 return Ok(());
             }
             if self.resume_press(b, store, &actor, chat, t, &data, q)? {
@@ -2646,11 +2654,12 @@ impl Gateway {
         })
     }
 
-    /// A press on a `/cost` reply's button ([`COST_BUTTON`]): the reply is
-    /// edited in place to that breakdown, or back to the daily bars, with
-    /// no bot wake; Done ([`DONE_BUTTON`]) removes the keyboard. False when
-    /// the message is not a `/cost` reply.
-    fn cost_press(
+    /// A press on a button of a `/cost` ([`COST_BUTTON`]) or `/node`
+    /// ([`NODE_BUTTON`]) reply: the reply is edited in place to that
+    /// breakdown (or back to the daily bars) or node, with no bot wake; Done
+    /// ([`DONE_BUTTON`]) removes the keyboard. False when the message is not
+    /// such a reply or the button not its own.
+    fn view_press(
         &self,
         b: &TgBot,
         store: &dyn Axe,
@@ -2659,47 +2668,65 @@ impl Gateway {
         data: &str,
         query: Option<&str>,
     ) -> Result<bool> {
-        let split = data.strip_prefix(COST_BUTTON);
-        if split.is_none() && data != DONE_BUTTON {
+        let (split, node) = (
+            data.strip_prefix(COST_BUTTON),
+            data.strip_prefix(NODE_BUTTON),
+        );
+        if split.is_none() && node.is_none() && data != DONE_BUTTON {
             return Ok(false);
         }
         let Some(m) = store.message_at(&b.name(), chat, tg_msg)? else {
             return Ok(false);
         };
-        let Some(bot) = m.flags["cost"].as_str() else {
-            return Ok(false);
-        };
+        let cost = m.flags["cost"].as_str();
+        let is_node = m.flags["node_view"] == true;
         // Done, as on a `/runtimes` screen: the keyboard goes, nothing is sent.
-        let Some(split) = split else {
+        if data == DONE_BUTTON && (cost.is_some() || is_node) {
             self.clear_buttons(b, chat, tg_msg);
             self.toast_quiet(b, query);
             return Ok(true);
+        }
+        let web = b.web.as_deref();
+        let (cmd, view) = match (cost, split, node) {
+            (Some(bot), Some(split), _) => {
+                let arg = match split {
+                    "" => bot.to_string(),
+                    s => format!("{bot} by={s}").trim().to_string(),
+                };
+                let text = store.view("cost", &b.name(), &arg, web);
+                ("cost", text.map(|t| (t, cost_keyboard(&arg), None)))
+            }
+            (_, _, Some(node)) if is_node => {
+                let view = store.node_view(&b.name(), node, web);
+                let view = view.map(|v| {
+                    let keyboard = node_keyboard(&v.buttons);
+                    (v.text, keyboard, v.gone.then_some(NODE_GONE_TOAST))
+                });
+                ("node", view)
+            }
+            _ => return Ok(false),
         };
-        let arg = match split {
-            "" => bot.to_string(),
-            s => format!("{bot} by={s}").trim().to_string(),
-        };
-        let r = store
-            .view("cost", &b.name(), &arg, b.web.as_deref())
-            .and_then(|text| {
-                let mut p = json!({"chat_id": m.chat_id, "message_id": m.message_id,
-                    "text": text, "parse_mode": "HTML",
-                    "link_preview_options": {"is_disabled": true},
-                    "reply_markup": cost_keyboard(&arg)});
-                if let Some(t) = m.thread_id {
-                    p["message_thread_id"] = json!(t);
-                }
-                match b.paced(store, m.chat_id, || b.api.call("editMessageText", &p)) {
-                    Ok(_) => {}
-                    // A second press on the same button.
-                    Err(e) if e.description.contains("message is not modified") => {}
-                    Err(e) => return Err(e.into()),
-                }
-                store.set_text_edited(m.id, &text)
-            });
+        let r = view.and_then(|(text, keyboard, toast)| {
+            let mut p = json!({"chat_id": m.chat_id, "message_id": m.message_id,
+                "text": text, "parse_mode": "HTML",
+                "link_preview_options": {"is_disabled": true},
+                "reply_markup": keyboard});
+            if let Some(t) = m.thread_id {
+                p["message_thread_id"] = json!(t);
+            }
+            match b.paced(store, m.chat_id, || b.api.call("editMessageText", &p)) {
+                Ok(_) => {}
+                // A second press on the same button.
+                Err(e) if e.description.contains("message is not modified") => {}
+                Err(e) => return Err(e.into()),
+            }
+            store.set_text_edited(m.id, &text)?;
+            Ok(toast)
+        });
         match r {
-            Ok(()) => self.toast_quiet(b, query),
-            Err(e) => self.toast(b, query, &format!("/cost: {e:#}")),
+            Ok(None) => self.toast_quiet(b, query),
+            Ok(Some(toast)) => self.toast(b, query, toast),
+            Err(e) => self.toast(b, query, &format!("/{cmd}: {e:#}")),
         }
         Ok(true)
     }
@@ -3811,9 +3838,16 @@ impl Gateway {
         // their links, bold headlines and `<code>` commands.
         let view = crate::core::VIEWS.contains(&cmd);
         let html = view || cmd == "board";
+        // `/node`'s keyboard, from the same read as its text.
+        let mut nodes = None;
         let reply = {
             let web = b.web.as_deref();
             let r = match cmd {
+                "node" => store.node_view(&b.name(), arg, web).and_then(|v| {
+                    anyhow::ensure!(!v.gone, "node {arg:?} not found");
+                    nodes = Some(node_keyboard(&v.buttons));
+                    Ok(v.text)
+                }),
                 v if view => store.view(v, &b.name(), arg, web),
                 "runtimes" => Ok(crate::runtime_views::render(&store.runtimes(None))),
                 // `/stop` is the hidden alias (typed by habit).
@@ -3886,6 +3920,10 @@ impl Gateway {
                     flags["cost"] = json!(bot.unwrap_or(""));
                 }
             }
+        }
+        if let Some(keyboard) = nodes {
+            params["reply_markup"] = keyboard;
+            flags["node_view"] = json!(true);
         }
         // The command already committed: a failed reply must not make the
         // update redeliver and repeat it.
@@ -5269,8 +5307,24 @@ fn cost_keyboard(arg: &str) -> Value {
     for (key, label) in crate::owner_views::cost_buttons(arg) {
         row.push(json!({"text": label, "callback_data": format!("{COST_BUTTON}{key}")}));
     }
-    let done = json!({"text": "Done", "callback_data": DONE_BUTTON});
-    json!({ "inline_keyboard": [row, [done]] })
+    with_done(vec![row])
+}
+
+/// The keyboard under a `/node` reply: `buttons`
+/// (`owner_views::NodeView::buttons`), [`NODE_ROW`] a row, then Done.
+fn node_keyboard(buttons: &[(String, String)]) -> Value {
+    let rows = buttons.chunks(NODE_ROW).map(|row| {
+        row.iter()
+            .map(|(label, key)| json!({"text": label, "callback_data": format!("{NODE_BUTTON}{key}")}))
+            .collect()
+    });
+    with_done(rows.collect())
+}
+
+/// An owner view's keyboard: `rows`, then Done on its own row.
+fn with_done(mut rows: Vec<Vec<Value>>) -> Value {
+    rows.push(vec![json!({"text": "Done", "callback_data": DONE_BUTTON})]);
+    json!({ "inline_keyboard": rows })
 }
 
 fn button_label(flags: &Value, data: &str) -> String {
