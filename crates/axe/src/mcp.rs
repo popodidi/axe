@@ -273,3 +273,4 @@ fn rpc_error(id: Value, code: i64, message: impl Into<String>) -> Value {
         }
     })
 }
+// scratch
