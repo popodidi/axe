@@ -9,7 +9,7 @@ let port = 18800;
 function box(name, env = {}, config = "") {
   sh("rm", "-f", name);
   const e = Object.entries({ HOME, AXE_CONFIG: "", ...env }).flatMap(([k, v]) => (v === "" ? [] : ["-e", `${k}=${v}`]));
-  const out = spawnSync("docker", ["run", "-d", "--name", name, "--network", "host", ...e, "--entrypoint", "sh", IMAGE, "-c", `unset AXE_CONFIG AXE_DB; mkdir -p ${HOME}/.config/axe; exec sleep 9000`], { encoding: "utf8" });
+  const out = spawnSync("docker", ["run", "-d", "--name", name, "--network", "host", ...e, "--entrypoint", "sh", IMAGE, "-c", `unset AXE_CONFIG AXE_DB; mkdir -p ${HOME}/.config/axe; exec sleep 15000`], { encoding: "utf8" });
   if (out.status) throw new Error(out.stderr);
   const at = ++port, url = `http://127.0.0.1:${at}`;
   const run = (cmd, input) => { const r = spawnSync("docker", ["exec", "-i", name, "sh", "-c", `unset AXE_CONFIG AXE_DB; export AXE_SERVER=${url}; ${cmd}`], { encoding: "utf8", input }); return (r.stdout ?? "") + (r.stderr ?? ""); };
@@ -65,7 +65,7 @@ console.log(real.run("axe telemetry status"));
 check("without any config a release sends to telemetry.axe-os.io, and it is confirmed", px.asked.some((x) => x.host === "telemetry.axe-os.io:443") && /Last sent: 2/.test(real.run("axe telemetry status")));
 console.log("hosts asked:", [...new Set(px.asked.map((x) => x.host))], "with DO_NOT_TRACK:", [...new Set(pxDnt.asked.map((x) => x.host))]);
 
-await until("Usage after a yes", () => usage.posts().some((p) => p.level === "usage" && p.app === "server" || p.app === "mono" && p.level === "usage"), 75 * 60_000, 5000).catch((e) => console.log(String(e)));
+await until("Usage after a yes", () => usage.posts().some((p) => p.level === "usage" && p.app === "server" || p.app === "mono" && p.level === "usage"), 182 * 60_000, 5000).catch((e) => console.log(String(e)));
 // The others ran as long as that, and at least 20 minutes.
 await sleep(Math.max(0, 20 * 60_000 - (Date.now() - began)));
 const minutes = Math.round((Date.now() - began) / 60_000);

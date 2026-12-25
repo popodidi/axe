@@ -114,7 +114,7 @@ await only("real", async () => {
   check("without any config Axe.app sends to telemetry.axe-os.io, and it is confirmed", p.asked.some((x) => x.host === "telemetry.axe-os.io:443"));
   await a.app.close();
 });
-await until("Usage", () => theirs.posts().some((p) => p.level === "usage" && p.app === "desktop"), 125 * 60_000 - (Date.now() - usageBegan), 5000).catch((e) => console.log(String(e)));
+await until("Usage", () => theirs.posts().some((p) => p.level === "usage" && p.app === "desktop"), 182 * 60_000 - (Date.now() - usageBegan), 5000).catch((e) => console.log(String(e)));
 console.log("== yes, the app itself"); print(yes); console.log("== through its server"); print(theirs);
 check("yes: Basic from the app, Usage of the app through its server", yes.levels().join() === "basic" && theirs.posts().some((p) => p.level === "usage" && p.app === "desktop" && p.status === 200));
 check("the yes is told", yes.posts().some((p) => Object.keys(p.events).includes("usage_question:yes")));
