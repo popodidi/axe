@@ -24,7 +24,7 @@
 
 use crate::telemetry::child::Start as _;
 use crate::telemetry::names::Program;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -365,8 +365,58 @@ pub struct Store {
     /// Every doc at one commit ([`Store::list`] with no prefix), kept until
     /// the branch moves; a later commit updates it from the commits since.
     list_cache: Mutex<Option<(String, Arc<Vec<Entry>>)>>,
+    /// Current docs and folders already read ([`Store::get`]).
+    reads: Mutex<Reads>,
+    /// Held while [`Store::get`] runs git: a burst of reads runs one git
+    /// process at a time, and reads of one current doc run it once.
+    reading: Mutex<()>,
     /// When [`Store::maintain`] last packed the repository.
     last_maintain: Mutex<Option<Instant>>,
+}
+
+/// Most bytes of docs [`Reads`] keeps.
+const READS_BYTES: usize = 16 * 1024 * 1024;
+
+/// What [`Store::get`] read at the branch head, by path: emptied when the
+/// branch moves, so a read after a write never sees the old version.
+#[derive(Default)]
+struct Reads {
+    head: String,
+    bytes: usize,
+    docs: HashMap<String, Arc<Got>>,
+}
+
+impl Reads {
+    fn get(&self, head: &str, path: &str) -> Option<Arc<Got>> {
+        self.docs.get(path).filter(|_| self.head == head).cloned()
+    }
+
+    /// Keeps `got`, read at `head`. Past [`READS_BYTES`] it starts over; a
+    /// folder over a quarter of that is not kept.
+    fn put(&mut self, head: &str, got: &Arc<Got>) {
+        // The rest of an entry: its ids, the map's slot, allocations.
+        let files = got.files.iter().flatten();
+        let size = 512
+            + got.path.len()
+            + got.content.as_ref().map_or(0, String::len)
+            + files
+                .map(|f| 64 + f.path.len() + f.content.len())
+                .sum::<usize>();
+        if self.head != head || self.bytes + size > READS_BYTES {
+            *self = Reads {
+                head: head.to_string(),
+                ..Reads::default()
+            };
+        }
+        if size <= READS_BYTES / 4
+            && self
+                .docs
+                .insert(got.path.clone(), Arc::clone(got))
+                .is_none()
+        {
+            self.bytes += size;
+        }
+    }
 }
 
 /// How often [`Store::maintain`] packs the repository.
@@ -405,6 +455,8 @@ impl Store {
             git_dir,
             write: Mutex::new(()),
             list_cache: Mutex::new(None),
+            reads: Mutex::default(),
+            reading: Mutex::new(()),
             last_maintain: Mutex::new(None),
         };
         store.git(&["symbolic-ref", "HEAD", BRANCH], None)?;
@@ -453,6 +505,14 @@ impl Store {
 
     /// The branch head, or `None` before the first write.
     fn head(&self) -> Result<Option<String>> {
+        // Git replaces this file whole when the branch moves. After it packed
+        // its refs (`gc`) there is none until the next write: ask git then.
+        if let Ok(id) = std::fs::read_to_string(self.git_dir.join(BRANCH)) {
+            let id = id.trim();
+            if id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Ok(Some(id.to_string()));
+            }
+        }
         let out = self
             .cmd(&["rev-parse", "--verify", "--quiet", BRANCH])
             .output_as(Program::Git)
@@ -699,17 +759,44 @@ impl Store {
         Ok(Some(commit))
     }
 
-    /// A doc or folder at `version` (default: the current one).
+    /// A doc or folder at `version` (default: the current one, which costs no
+    /// git process once read, until the next write).
     pub fn get(&self, path: &str, version: Option<&str>) -> Result<Got> {
         let path = check_path(path)?;
+        if let Some(v) = version {
+            let _one = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+            return self.get_at(path, &self.resolve(v)?);
+        }
+        let head = || {
+            self.head()?
+                .ok_or_else(|| anyhow::anyhow!("doc {path} not found"))
+        };
+        let kept = |at: &str| {
+            let reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
+            reads.get(at, &path)
+        };
+        if let Some(got) = kept(&head()?) {
+            return Ok(got.as_ref().clone());
+        }
+        let _one = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+        // Another read may have done it, or a write moved the branch.
+        let at = head()?;
+        if let Some(got) = kept(&at) {
+            return Ok(got.as_ref().clone());
+        }
+        let got = Arc::new(self.get_at(path.clone(), &at)?);
+        let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
+        reads.put(&at, &got);
+        drop(reads);
+        Ok(Arc::unwrap_or_clone(got))
+    }
+
+    /// The doc or folder `path` (checked) at commit `at`, from git.
+    fn get_at(&self, path: String, at: &str) -> Result<Got> {
         let tp = format!("docs/{path}");
         let not_found = || anyhow::anyhow!("doc {path} not found");
-        let at = match version {
-            Some(v) => self.resolve(v)?,
-            None => self.head()?.ok_or_else(not_found)?,
-        };
-        let (kind, object) = self.object_at(&at, &tp)?.ok_or_else(not_found)?;
-        let ver = self.last_change(&at, &tp)?.ok_or_else(not_found)?;
+        let (kind, object) = self.object_at(at, &tp)?.ok_or_else(not_found)?;
+        let ver = self.last_change(at, &tp)?.ok_or_else(not_found)?;
         if kind == "doc" {
             let content = self.git(&["show", &format!("{at}:{tp}")], None)?;
             return Ok(Got {
@@ -721,16 +808,21 @@ impl Store {
                 files: None,
             });
         }
-        let list = self.git(
-            &["ls-tree", "-r", "-z", "--name-only", &at, "--", &tp],
-            None,
-        )?;
-        let mut files = Vec::new();
-        for f in list.split('\0').filter(|f| !f.is_empty()) {
-            let content = self.git(&["show", &format!("{at}:{f}")], None)?;
-            let rel = f.strip_prefix(&format!("{tp}/")).unwrap_or(f).to_string();
-            files.push(File { path: rel, content });
-        }
+        let list = self.git(&["ls-tree", "-r", "-z", "--name-only", at, "--", &tp], None)?;
+        let names: Vec<String> = list
+            .split('\0')
+            .filter_map(|f| f.strip_prefix("docs/"))
+            .map(String::from)
+            .collect();
+        let dir = format!("{path}/");
+        let files = self
+            .read_prefixes_at(at, &names, usize::MAX)?
+            .into_iter()
+            .map(|(f, content)| File {
+                path: f.strip_prefix(&dir).unwrap_or(&f).to_string(),
+                content,
+            })
+            .collect();
         Ok(Got {
             path,
             version: ver,
@@ -1846,6 +1938,83 @@ mod tests {
         // `f` is a folder, `f/b` neither a doc nor a folder.
         assert!(s.list(Some("f/b")).unwrap().is_empty());
         assert_eq!(s.list(Some("g/x.md")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_read_is_kept_until_the_next_write() {
+        let (_d, s) = store();
+        let put = |p: &str, b: Body| s.put(p, &b, None, "a", "").unwrap().version;
+        assert!(s.get("a.md", None).is_err());
+        let v1 = put("a.md", Body::Doc("one\n".into()));
+        put(
+            "k",
+            folder(&[("SKILL.md", "s\n"), ("x/y.md", "é"), ("z", "")]),
+        );
+        let one = s.get("a.md", None).unwrap();
+        assert_eq!((one.content.as_deref(), &one.version), (Some("one\n"), &v1));
+        let k = s.get("k", None).unwrap();
+        assert_eq!(
+            k.files.as_deref().unwrap(),
+            [("SKILL.md", "s\n"), ("x/y.md", "é"), ("z", "")].map(|(p, c)| File {
+                path: p.into(),
+                content: c.into()
+            })
+        );
+        // Read again with no objects to read: nothing asks git.
+        let (objects, away) = (s.git_dir.join("objects"), s.git_dir.join("away"));
+        std::fs::rename(&objects, &away).unwrap();
+        assert_eq!(s.get("a.md", None).unwrap(), one);
+        assert_eq!(s.get("k", None).unwrap(), k);
+        std::fs::rename(&away, &objects).unwrap();
+        // Every kind of write shows in the next read; old versions stay.
+        let v2 = put("a.md", Body::Doc("two\n".into()));
+        let two = s.get("a.md", None).unwrap();
+        assert_eq!((two.content.as_deref(), &two.version), (Some("two\n"), &v2));
+        assert_eq!(s.get("a.md", Some(&v1)).unwrap(), one);
+        assert_eq!(s.get("k", None).unwrap(), k);
+        // The same content again is a new version.
+        let v3 = put("a.md", Body::Doc("one\n".into()));
+        assert_eq!(s.get("a.md", None).unwrap().version, v3);
+        // Git packed the branch's ref, so its file is gone.
+        s.git(&["pack-refs", "--all"], None).unwrap();
+        assert!(!s.git_dir.join(BRANCH).exists());
+        assert_eq!(s.get("a.md", None).unwrap().version, v3);
+        s.remove("a.md", false, "a").unwrap();
+        assert!(s.get("a.md", None).is_err());
+    }
+
+    #[test]
+    fn kept_reads_stay_within_their_size() {
+        let mut r = Reads::default();
+        let got = |path: String, len: usize| {
+            Arc::new(Got {
+                path,
+                version: String::new(),
+                object: String::new(),
+                kind: "doc",
+                content: Some("x".repeat(len)),
+                files: None,
+            })
+        };
+        let held = |r: &Reads| -> usize {
+            let docs = r.docs.values();
+            docs.map(|g| g.content.as_ref().unwrap().len()).sum()
+        };
+        for i in 0..100 {
+            r.put("h", &got(i.to_string(), MAX_DOC_BYTES));
+            assert!(r.get("h", &i.to_string()).is_some());
+            assert!(held(&r) <= r.bytes && r.bytes <= READS_BYTES);
+        }
+        // Reading one again counts it once.
+        let bytes = r.bytes;
+        r.put("h", &got("99".into(), MAX_DOC_BYTES));
+        assert_eq!(r.bytes, bytes);
+        r.put("h", &got("big".into(), READS_BYTES / 4));
+        assert!(r.get("h", "big").is_none());
+        // The branch moved: nothing of the old commit stays.
+        r.put("i", &got("a".into(), 1));
+        assert_eq!(r.docs.len(), 1);
+        assert!(r.get("h", "a").is_none() && r.get("h", "99").is_none());
     }
 
     #[test]
