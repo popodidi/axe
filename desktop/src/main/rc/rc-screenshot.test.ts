@@ -40,6 +40,16 @@ describe("rc-screenshot compositing & redaction", () => {
     expect(dest[maskedOffset + 3]).toBe(255); // opaque alpha
   });
 
+  it("blends a translucent view over what is under it", () => {
+    const dest = Buffer.alloc(3 * 4, 200);
+    // Premultiplied BGRA: clear, half black, opaque.
+    const card = Buffer.from([0, 0, 0, 0, 0, 0, 0, 128, 10, 20, 30, 255]);
+    blitBgra(dest, 3, 1, card, 3, 1, 0, 0, true);
+    expect([...dest.subarray(0, 4)]).toEqual([200, 200, 200, 200]);
+    expect(dest[4]).toBe(100);
+    expect([...dest.subarray(8)]).toEqual([10, 20, 30, 255]);
+  });
+
   it("captures composite target, masks sealed forms, uploads private blob, and enforces 8 MiB cap", async () => {
     const uploads: { name: string; mime: string; bytes: Uint8Array }[] = [];
     const makeFakeImg = (w: number, h: number, fill: number) => {

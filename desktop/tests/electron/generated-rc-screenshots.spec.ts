@@ -25,6 +25,7 @@ import { createServer, type Server } from "node:http";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { axeBinary, LocalAxe } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 
 const axe = new LocalAxe();
 let exfilHits = 0;
@@ -323,10 +324,7 @@ test("runs generated widgets in isolated WebContentsViews, drives workspace via 
     await expect(page.locator("[data-form='side']").first()).toBeVisible();
 
     // Dismiss notification offer banner if visible so screenshots are clean
-    const notNow = page.getByRole("button", { name: "Not now" });
-    if (await notNow.isVisible().catch(() => false)) {
-      await notNow.click();
-    }
+    await dismissOffer(app);
 
     // 1. Atomic RC batch: mount bundled axe.doc + generated ops-pulse + generated ext-snapshot
     const batchRes = rc(

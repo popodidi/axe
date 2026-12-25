@@ -28,6 +28,8 @@ export type MeasuredScreenshotTarget = {
 export type ChildViewCaptureSource = {
   paneId: string;
   bounds: ScreenshotRect;
+  /** Drawn with its alpha (the cards' view: rounded, with a shadow); a pane is opaque. */
+  translucent?: boolean;
   capturePage: () => Promise<NativeImage>;
 };
 
@@ -49,6 +51,7 @@ export function blitBgra(
   srcH: number,
   dx: number,
   dy: number,
+  translucent = false,
 ): void {
   const startX = Math.max(0, dx);
   const startY = Math.max(0, dy);
@@ -61,6 +64,14 @@ export function blitBgra(
     const destRowOffset = (y * destW + startX) * 4;
     const srcRowOffset = (sy * srcW + (startX - dx)) * 4;
     const rowBytes = (endX - startX) * 4;
+    if (translucent) {
+      // Bitmaps hold premultiplied colors.
+      for (let i = 0; i < rowBytes; i += 4) {
+        const under = 1 - src[srcRowOffset + i + 3] / 255;
+        for (let c = 0; c < 4; c++) dest[destRowOffset + i + c] = Math.min(255, Math.round(src[srcRowOffset + i + c] + dest[destRowOffset + i + c] * under));
+      }
+      continue;
+    }
     src.copy(dest, destRowOffset, srcRowOffset, srcRowOffset + rowBytes);
   }
 }
@@ -162,7 +173,7 @@ export async function captureScopedScreenshot(
       const sSize = scaled.getSize();
       const dx = Math.round((cb.x - rect.x) * pxPerDipX);
       const dy = Math.round((cb.y - rect.y) * pxPerDipY);
-      blitBgra(buf, baseSize.width, baseSize.height, scaled.toBitmap(), sSize.width, sSize.height, dx, dy);
+      blitBgra(buf, baseSize.width, baseSize.height, scaled.toBitmap(), sSize.width, sSize.height, dx, dy, child.translucent);
     } catch {
       // Child view destroyed mid-capture; leave base surface intact.
     }

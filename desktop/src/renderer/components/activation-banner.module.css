@@ -3,7 +3,8 @@
 /* The banners. One-line pills (activation, the axe link, an update) sit
    in the chrome strip between its two groups (title-bar.tsx `middle`),
    side by side; cards (the 426 required update, the notifications offer)
-   stack at the top centre of the workspace. Neither cuts into the strip's
+   stack at the top centre of the window, over the canvas and the chat
+   (card-stack.tsx). Neither cuts into the strip's
    drag region: a pill drags the window like a title, only its buttons cut
    themselves out (title-bar.module.css). */
 .stack {
@@ -11,14 +12,29 @@
   top: calc(var(--titlebar-height) + var(--space-12px));
   right: calc(var(--frame) + var(--space-2));
   left: calc(var(--frame) + var(--space-2));
+  z-index: calc(var(--z-sticky) + 1);
+  pointer-events: none;
+}
+/* The chat's own popovers are on its layer: they come first. */
+.stack[data-under] {
   z-index: var(--z-sticky);
+}
+/* The cards' place and width, also while they are in their own view. */
+.slot {
+  width: min(var(--hud-compact-width), 100%);
+  margin: 0 auto;
+}
+.box,
+.cards {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--space-6px);
-  pointer-events: none;
 }
-.stack:empty {
+.cards {
+  width: 100%;
+}
+.cards:empty {
   display: none;
 }
 .pills {
@@ -107,7 +123,7 @@
   background: var(--surface-hover);
 }
 /* A required update (the local node's 426) or the notifications offer: a
-   card in the workspace stack, not a pill. */
+   card in the stack, not a pill. */
 .notice {
   display: flex;
   flex-direction: column;

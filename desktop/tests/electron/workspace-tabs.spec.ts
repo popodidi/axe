@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 
 const axe = new LocalAxe();
 let fixtureServer: Server;
@@ -268,10 +269,7 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await expect(page.getByRole("button", { name: /Architecture Overview|notes\/alpha\.md/ }).first()).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: /Architecture Overview|notes\/alpha\.md/ }).first().click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-widget-id="axe.doc"]')).toBeVisible({ timeout: 15_000 });
-    const notifyOffer = page.getByTestId("notify-offer");
-    if (await notifyOffer.isVisible().catch(() => false)) {
-      await notifyOffer.getByRole("button", { name: /Not now|Dismiss/i }).click();
-    }
+    await dismissOffer(app);
 
     await page.getByRole("link", { name: fixtureUrl }).first().click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-widget-id="axe.browser"]')).toBeVisible({ timeout: 15_000 });

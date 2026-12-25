@@ -19,6 +19,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 
 const axe = new LocalAxe();
 let fixtureServer: Server;
@@ -145,8 +146,7 @@ test("Cmd/Ctrl+K and Cmd/Ctrl+L work while a canvas web page has focus", async (
   try {
     const page = await app.firstWindow();
     await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
-    const notNow = page.getByTestId("notify-offer").getByRole("button", { name: "Not now" });
-    if (await notNow.isVisible().catch(() => false)) await notNow.click();
+    await dismissOffer(app);
 
     // Open the fixture in a canvas web pane and put the keyboard in the page.
     await axe.api("POST", `/api/chats/${chatId}/messages`, { text: `Open ${fixtureUrl}/fixture`, client: "test", actor: "bot:cos" });

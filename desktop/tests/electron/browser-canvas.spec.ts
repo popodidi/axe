@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 
 const axe = new LocalAxe();
 let fixtureServer: Server;
@@ -203,6 +204,7 @@ async function launchElectron(userData: string): Promise<{ app: ElectronApplicat
   });
   const page = await app.firstWindow();
   await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
+  await dismissOffer(app);
   return { app, page };
 }
 
@@ -262,10 +264,6 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
     await expect(composer).toHaveText("keep my draft intact");
     await expect(page.locator('[data-widget-id="axe.browser"]')).toHaveCount(1);
-    const notNow = page.getByTestId("notify-offer").getByRole("button", { name: "Not now" });
-    if (await notNow.isVisible().catch(() => false)) {
-      await notNow.click();
-    }
 
     // Wait for real WebContentsView to attach and finish loading the X-Frame-Options: DENY page.
     await expect

@@ -27,33 +27,38 @@ function rendered(el: Element): boolean {
   return r.width > 0 && r.height > 0;
 }
 
-/** True when a rendered dialog or menu overlaps the canvas. */
-export function overlayCoversCanvas(doc: Document = document): boolean {
-  const overlays = doc.querySelectorAll(OVERLAY_SELECTOR);
-  if (overlays.length === 0) return false;
-  const view = doc.defaultView;
-  const canvas: Box = doc.querySelector(CANVAS_SELECTOR)?.getBoundingClientRect() ?? {
+const canvasBox = (doc: Document): Box =>
+  doc.querySelector(CANVAS_SELECTOR)?.getBoundingClientRect() ?? {
     left: 0,
     top: 0,
-    right: view?.innerWidth ?? 0,
-    bottom: view?.innerHeight ?? 0,
+    right: doc.defaultView?.innerWidth ?? 0,
+    bottom: doc.defaultView?.innerHeight ?? 0,
   };
+
+/** True when a rendered dialog or menu overlaps the canvas (or another `area`). */
+export function overlayCoversCanvas(doc: Document = document, area: (doc: Document) => Box = canvasBox): boolean {
+  const overlays = doc.querySelectorAll(OVERLAY_SELECTOR);
+  if (overlays.length === 0) return false;
+  const box = area(doc);
   for (const el of overlays) {
-    if (rendered(el) && overlaps(el.getBoundingClientRect(), canvas)) return true;
+    if (rendered(el) && overlaps(el.getBoundingClientRect(), box)) return true;
   }
   return false;
 }
 
-/** Tracks `overlayCoversCanvas` while `enabled` (a native pane is mounted):
+/** Tracks `overlayCoversCanvas` while `enabled` (a native pane is mounted). */
+export const useOverlayCoversCanvas = (enabled: boolean): boolean => useOverlayCovers(enabled, canvasBox);
+
+/** Whether a dialog or menu covers `area` (a stable function), while `enabled`:
  * re-checks on DOM, attribute and window-size changes, once per microtask. */
-export function useOverlayCoversCanvas(enabled: boolean): boolean {
+export function useOverlayCovers(enabled: boolean, area: (doc: Document) => Box): boolean {
   const [covered, setCovered] = useState(false);
   useEffect(() => {
     if (!enabled || typeof document === "undefined" || typeof MutationObserver === "undefined") return;
     let queued = false;
     const check = () => {
       queued = false;
-      setCovered(overlayCoversCanvas(document));
+      setCovered(overlayCoversCanvas(document, area));
     };
     const schedule = () => {
       if (queued) return;
@@ -69,6 +74,6 @@ export function useOverlayCoversCanvas(enabled: boolean): boolean {
       window.removeEventListener("resize", schedule);
       setCovered(false);
     };
-  }, [enabled]);
+  }, [enabled, area]);
   return covered;
 }
