@@ -66,6 +66,14 @@ async function far(status = 200) {
 }
 
 describe("the notice and the question", () => {
+  it("are due on the very first start, when the server answers before the folder is there", async () => {
+    const { p, dir } = rig({ heard: false });
+    rmSync(dir, { recursive: true });
+    await p.connected();
+    expect(await p.state()).toMatchObject({ notice: true, question: { again: false } });
+    expect(await p.serverMax(dir)).toBe("usage");
+  });
+
   it("are due once to someone who upgrades, and again once 7 days after it was closed", async () => {
     const { p, clock, choices, counted } = rig();
     const first = await p.state();
