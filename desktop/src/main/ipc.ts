@@ -18,6 +18,7 @@ import { draftKey } from "./drafts";
 import type { ProfileStateStore } from "./profile-state-store";
 import type { BrowserViewManager } from "./browser-views";
 import type { WidgetViewManager } from "./widget-views";
+import type { CardsView } from "./cards-view";
 import type { HubIpcBridge, WebContentsLike } from "./hub/hub-ipc-bridge";
 import type { ProfileActivator } from "./profile/profile-activator";
 import { ProfileStoreError, serverUrlOf, type Profile, type ProfileStore } from "./profile/profile-store";
@@ -83,6 +84,8 @@ export type IpcDeps = {
   browserViews?: BrowserViewManager;
   /** Main-managed isolated WebContentsView manager for Tier-2 generated widgets. */
   widgetViews?: WidgetViewManager;
+  /** The native view of the cards at the top of the window. */
+  cardsView?: Pick<CardsView, "place">;
   profiles: ProfileDeps;
   /** The `axe` command in PATH; absent: the CLI calls answer 404. */
   cli?: CliDeps;
@@ -370,6 +373,14 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       d.widgetViews.destroy(pid);
     } catch {
       // Invalid paneId dropped.
+    }
+  });
+  on(CH.cardsPlace, (e, bounds) => {
+    if (!validSender(e.senderFrame, d.app) || !d.cardsView) return;
+    try {
+      d.cardsView.place(...validate.cardsPlace(bounds));
+    } catch {
+      // Invalid bounds dropped.
     }
   });
   on(CH.widgetSetOccluded, (e, occluded) => {

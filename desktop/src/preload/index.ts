@@ -51,6 +51,7 @@ const api: AxeApi = {
   widgetSetBounds: (paneId, bounds, visible) => ipcRenderer.send(CH.widgetSetBounds, paneId, bounds, visible),
   widgetDestroy: (paneId) => ipcRenderer.send(CH.widgetDestroy, paneId),
   widgetSetOccluded: (occluded) => ipcRenderer.send(CH.widgetSetOccluded, occluded),
+  cardsPlace: (bounds) => ipcRenderer.send(CH.cardsPlace, bounds),
   onWidgetEvent: (cb) => listen<WidgetEvent>(CH.widgetEvent, cb),
   retry: () => ipcRenderer.invoke(CH.retry),
   listChats: () => ipcRenderer.invoke(CH.listChats),

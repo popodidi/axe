@@ -317,6 +317,7 @@
       "widget-set-bounds",
       "widget-destroy",
       "widget-set-occluded",
+      "cards-place",
       "widget-event",
       "retry",
       "list-chats",

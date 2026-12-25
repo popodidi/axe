@@ -172,8 +172,7 @@ test("a click previews over the canvas and âŒ˜ opens a pane, from the canvas, âŒ
   };
   const panes = page.locator("[data-pane-id][data-widget-id]");
   try {
-    const notNow = page.getByTestId("notify-offer").getByRole("button", { name: "Not now" });
-    if (await notNow.isVisible().catch(() => false)) await notNow.click();
+    await page.getByTestId("notify-offer").getByRole("button", { name: "Not now" }).click();
     await openPane(page, "tasks", /^Tasks/);
     await expect(panes).toHaveCount(1);
     for (const theme of ["dark", "light"] as const) {
@@ -253,8 +252,7 @@ test("a notification click opens its item in the app once, whatever the window i
   const { app, page } = await launch();
   const modal = page.getByTestId("preview-modal");
   try {
-    const notNow = page.getByTestId("notify-offer").getByRole("button", { name: "Not now" });
-    if (await notNow.isVisible().catch(() => false)) await notNow.click();
+    await page.getByTestId("notify-offer").getByRole("button", { name: "Not now" }).click();
     await openPane(page, "tasks", /^Tasks/);
     for (const [i, theme] of (["dark", "light"] as const).entries()) {
       await page.evaluate((t) => (window as unknown as { axe: { setAppSettings(p: unknown): Promise<unknown> } }).axe.setAppSettings({ theme: t }), theme);

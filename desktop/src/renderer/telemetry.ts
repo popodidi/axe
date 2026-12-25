@@ -11,7 +11,8 @@ import { codePlace, controlName, type ShortcutName, type TelemetryNote } from ".
 
 /** The nearest registered control around `target`. */
 export function controlOf(target: EventTarget | null): string {
-  for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
+  // By node type: an element of the cards' window has another `Element`.
+  for (let el = (target as Node | null)?.nodeType === 1 ? (target as Element) : null; el; el = el.parentElement) {
     const name = controlName(el.getAttribute("data-control")) ?? controlName(el.getAttribute("data-testid"));
     if (name) return name;
   }
@@ -51,8 +52,16 @@ export function keepError(api: { privacy?: Pick<AxeApi["privacy"], "error"> }, e
   }
 }
 
-/** Starts it, before anything else listens on `win`. Returns the cleanup. */
-export function watchWindow(api: Pick<AxeApi, "telemetry"> & Partial<Pick<AxeApi, "privacy">>, win: Window & typeof globalThis = window): () => void {
+/** The mouse presses counted so far, over all windows. */
+let presses = 0;
+
+/** Starts it, before anything else listens on `win`. Returns the cleanup.
+ * `freezes: false`: a second window of this process, whose freezes the first one reports. */
+export function watchWindow(
+  api: Pick<AxeApi, "telemetry"> & Partial<Pick<AxeApi, "privacy">>,
+  win: Window & typeof globalThis = window,
+  { freezes = true } = {},
+): () => void {
   const send = (n: TelemetryNote) => {
     try {
       api.telemetry?.(n);
@@ -61,8 +70,7 @@ export function watchWindow(api: Pick<AxeApi, "telemetry"> & Partial<Pick<AxeApi
     }
   };
   // Event times count from the page's start; the clock may have been set since.
-  const at = (e: Event) => Math.round(Date.now() - (performance.now() - e.timeStamp));
-  let presses = 0;
+  const at = (e: Event) => Math.round(Date.now() - (win.performance.now() - e.timeStamp));
   let current = 0;
   const pointer = (stage: "pointer_down" | "pointer_up" | "pointer_cancel") => (e: Event) => {
     if (!e.isTrusted || (e as PointerEvent).pointerType !== "mouse") return;
@@ -110,7 +118,7 @@ export function watchWindow(api: Pick<AxeApi, "telemetry"> & Partial<Pick<AxeApi
     ob.observe(o);
     observers.push(ob);
   };
-  observe({ type: "longtask", buffered: true }, (e) => e.duration >= FREEZE_MS && send({ k: "freeze", ms: e.duration }));
+  if (freezes) observe({ type: "longtask", buffered: true }, (e) => e.duration >= FREEZE_MS && send({ k: "freeze", ms: e.duration }));
   // One input makes several events of the same interaction: the first says it.
   let interaction = 0;
   observe({ type: "event", durationThreshold: SLOW_INPUT_MS }, (e) => {

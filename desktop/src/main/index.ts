@@ -43,7 +43,7 @@ import { APPEARANCE_CHANGED, DockIcon, systemDark } from "./app-icon";
 import { setLocalNetworkApp } from "./local-network";
 import { declineImport, edgeHasRun, importDetail, importPlan, runImport } from "./edge-import";
 import { AppMenu, updateDialogSpec } from "./app-menu";
-import { isClosePaneShortcut, isNewTabShortcut, isSettingsShortcut, type BeforeInputLike } from "./close-pane-shortcut";
+import { isChildViewAppKey, isClosePaneShortcut, isNewTabShortcut, isSettingsShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { CliInstaller, loginShellPath, loginShellAnswer, osascriptAdmin } from "./cli/cli-installer";
 import { ClientBridge, type WsLike } from "./client/client-bridge";
 import { bridgeTransport } from "./hub/bridge-transport";
@@ -54,6 +54,7 @@ import { probeServer } from "./client/probe";
 import { envProfile } from "./config";
 import { DraftStore } from "./drafts";
 import { MAX_UI_STATE_BYTES, ProfileStateStore } from "./profile-state-store";
+import { CardsView } from "./cards-view";
 import { BrowserViewManager } from "./browser-views";
 import { registerPaneSeal } from "./pane-seal";
 import { WidgetViewManager } from "./widget-views";
@@ -171,7 +172,7 @@ async function namesToHide(): Promise<{ names: string[]; all: boolean }> {
 telemetry.watchApp(
   app,
   (contents) => {
-    if (win && !win.isDestroyed() && contents === win.webContents) return "app";
+    if (win && !win.isDestroyed() && (contents === win.webContents || cardsView?.isContents(contents))) return "app";
     if (browserViews?.isPaneContents(contents)) return "browser";
     return widgetViews?.isPaneContents(contents) ? "widget" : "unknown";
   },
@@ -207,12 +208,14 @@ let hub: AxeDataHub;
 let hubBridge: HubIpcBridge;
 let trayHubUnsub: (() => void) | null = null;
 let win: BrowserWindow | null = null;
+let cardsView: CardsView | null = null;
 let windowChrome: WindowChromeHandle | null = null;
 let appMenu: AppMenu | null = null;
 let tray: AppTray | null = null;
 let localStt: LocalStt | undefined;
 let onCloseActivePaneShortcut: (() => void) | null = null;
 let onNewTabShortcut: (() => void) | null = null;
+let onCardAppKey: ((input: BeforeInputLike) => void) | null = null;
 let onSettingsShortcut: (() => void) | null = null;
 let onChatShortcut: ((command: ChatShortcutCommand) => void) | null = null;
 let onSelectTabShortcut: ((tab: TabNumber) => void) | null = null;
@@ -304,12 +307,25 @@ function createWindow() {
     onChange: (state) => send(CH.windowState, state),
   });
   const contents = win.webContents;
-  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  const cards = new CardsView(win, {
+    // Focus in a card is focus in the window: the same keys.
+    onContents: (c) => c.on("before-input-event", (e, input) => {
+      if (isChildViewAppKey(input)) {
+        e.preventDefault();
+        onCardAppKey?.(input);
+      } else onWindowKey(e, input);
+    }),
+    onFocusedViewHidden: () => {
+      if (win && !win.isDestroyed() && win.isFocused()) win.webContents.focus();
+    },
+  });
+  cardsView = cards;
+  contents.setWindowOpenHandler((details) => cards.open(details));
   contents.on("will-navigate", (e, url) => {
     if (!isAppUrl(url, appRef)) e.preventDefault();
   });
   contents.on("will-attach-webview", (e) => e.preventDefault());
-  contents.on("before-input-event", (e, input) => {
+  const onWindowKey = (e: Electron.Event, input: Electron.Input) => {
     if (isClosePaneShortcut(input)) {
       e.preventDefault();
       if (!input.isAutoRepeat) onCloseActivePaneShortcut?.();
@@ -347,7 +363,8 @@ function createWindow() {
         send(CH.browserEvent, { type: "zoom_shortcut", action: zoomAction } satisfies BrowserEvent);
       }
     }
-  });
+  };
+  contents.on("before-input-event", onWindowKey);
   win.once("ready-to-show", () => win?.show());
   if (devServer) void win.loadURL(devServer);
   else void win.loadFile(rendererFile);
@@ -362,6 +379,7 @@ function createWindow() {
     // First: tearing the views down emits events, and the window is already
     // destroyed (Restart to install closes it before the app quits).
     win = null;
+    cardsView = null;
     windowChrome = null;
     browserViews?.attachWindow(null);
     browserViews?.destroyAll();
@@ -371,8 +389,8 @@ function createWindow() {
   // Back at the window: a chat socket that died meanwhile is found now.
   win.on("focus", () => bridge.wake());
   hubBridge.attachWindow(contents.id, win);
-  browserViews?.attachWindow(win);
-  widgetViews?.attachWindow(win);
+  browserViews?.attachWindow(cards.host);
+  widgetViews?.attachWindow(cards.host);
 }
 
 app.whenReady().then(async () => {
@@ -677,6 +695,7 @@ app.whenReady().then(async () => {
       repeat: !!input.isAutoRepeat,
     } satisfies AppKeyEvent);
   };
+  onCardAppKey = dispatchAppKey;
   const updateAppMenu = () => {
     appMenu?.update({
       appName: id.name,
@@ -845,7 +864,7 @@ app.whenReady().then(async () => {
           if (!win || win.isDestroyed()) return null;
           return win.webContents.capturePage(rect);
         },
-        getChildViews: () => [...(browserViews?.getVisibleViews() ?? []), ...(widgetViews?.getVisibleViews() ?? [])],
+        getChildViews: () => [...(browserViews?.getVisibleViews() ?? []), ...(widgetViews?.getVisibleViews() ?? []), ...(cardsView?.capture() ?? [])],
         uploadBlob: (f) => bridge.uploadBlob(f),
       }),
     onDriveChange: (view) => send(CH.rcDrive, view),
@@ -950,6 +969,7 @@ app.whenReady().then(async () => {
     hub: hubBridge,
     browserViews,
     widgetViews,
+    cardsView: { place: (bounds) => cardsView?.place(bounds) },
     focusHost: focusMainIfActive,
     rc: {
       reply: (id, r) => rcUi.reply(id, r),

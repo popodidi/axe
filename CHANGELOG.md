@@ -35,6 +35,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **An upgrade waits for Litestream.** A server that moves its database to a new schema on start exited with "database is locked" when Litestream, or any other program, wrote at the same moment, and needed a restart or two. It now waits up to 30 seconds for the lock.
 - **Choose a light or dark app icon.** **Settings → General → App icon** in Axe (macOS) has **Light**, **Dark** and **Auto**, which follows macOS. The Dock icon changes at once and stays chosen after a restart; until you choose, nothing changes. `axe rc set settings.appIcon=dark` does the same. See [App icon](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md#app-icon).
 - **A server answers at once after a restart.** Right after start the server read its whole table of node samples to drop the old ones, and no write got through meanwhile. On a slow or cold disk that took half a minute, and requests timed out. It now reads only the rows it drops, a few at a time.
+- **The notifications card is no longer cut off.** In Axe (macOS) a store widget or web page covered the **Turn on notifications** card and its buttons. The card now sits at the top center of the window, above every pane and the chat, and the pane under it keeps running. The **Update Axe required** card had the same problem and has the same fix. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
 
 ## v0.17.2
 

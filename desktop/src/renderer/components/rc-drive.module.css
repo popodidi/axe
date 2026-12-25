@@ -122,15 +122,11 @@
   }
 }
 
+/* In the stack at the top of the window (card-stack.tsx). */
 .attributionWrap {
-  position: fixed;
-  top: calc(var(--titlebar-height) + var(--space-12px));
-  right: calc(var(--frame) + var(--space-2));
-  left: calc(var(--frame) + var(--space-2));
-  z-index: var(--z-sticky);
   display: flex;
   justify-content: center;
-  pointer-events: none;
+  width: 100%;
 }
 
 .attribution {

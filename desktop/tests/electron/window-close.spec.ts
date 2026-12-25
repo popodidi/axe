@@ -114,8 +114,7 @@ test("closing the window with a widget and a browser pane open throws nothing in
       a.removeAllListeners("window-all-closed");
       a.on("window-all-closed", () => {});
     }, errorLog);
-    const notNow = page.getByRole("button", { name: "Not now" });
-    if (await notNow.isVisible().catch(() => false)) await notNow.click();
+    await page.getByRole("button", { name: "Not now" }).click();
 
     await axe.api("POST", `/api/chats/${chatId}/messages`, {
       text: `The page is at [Fixture page](${fixtureUrl}/page).`,

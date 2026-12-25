@@ -203,6 +203,8 @@ async function launchElectron(userData: string): Promise<{ app: ElectronApplicat
   });
   const page = await app.firstWindow();
   await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
+  // The offer lies over the canvas and the chat until it is answered.
+  await page.getByTestId("notify-offer").getByRole("button", { name: "Not now" }).click();
   return { app, page };
 }
 

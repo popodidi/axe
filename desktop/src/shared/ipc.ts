@@ -116,6 +116,8 @@ export type AxeApi = {
   widgetSetBounds?(paneId: string, bounds: WidgetBounds, visible: boolean): void;
   widgetDestroy?(paneId: string): void;
   widgetSetOccluded?(occluded: boolean): void;
+  /** Where the cards' own view (main/cards-view.ts) lies in the window; null hides it. */
+  cardsPlace?(bounds: BrowserBounds | null): void;
   onWidgetEvent?(cb: (event: WidgetEvent) => void): () => void;
   retry(): Promise<Result<null>>;
   listChats(): Promise<Result<Chat[]>>;
@@ -341,6 +343,9 @@ export type ChatShortcutEvent = {
 /** A delivery subscriber change: Desktop on or off; Telegram's bot and delay. */
 export type SinkChange = { sink: "desktop" | "telegram"; enabled?: boolean; config?: NotificationSink["config"] };
 
+/** The `window.open` name of the cards' own view (main/cards-view.ts), the only window the renderer may open. */
+export const CARDS_FRAME = "axe-cards";
+
 export const CH = {
   getState: "axe:get-state",
   state: "axe:state",
@@ -374,6 +379,7 @@ export const CH = {
   widgetSetBounds: "axe:widget-set-bounds",
   widgetDestroy: "axe:widget-destroy",
   widgetSetOccluded: "axe:widget-set-occluded",
+  cardsPlace: "axe:cards-place",
   widgetEvent: "axe:widget-event",
   retry: "axe:retry",
   listChats: "axe:list-chats",
@@ -1207,6 +1213,9 @@ export const validate = {
       throw new InvalidPayload("zoomFactor: number between 0.5 and 2.0");
     }
     return [pid, zoomFactor] as const;
+  },
+  cardsPlace(bounds: unknown): readonly [BrowserBounds | null] {
+    return [bounds === null ? null : validate.browserBounds(bounds)] as const;
   },
   browserOccluded(occluded: unknown): readonly [boolean] {
     if (typeof occluded !== "boolean") throw new InvalidPayload("occluded: boolean");

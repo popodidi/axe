@@ -83,8 +83,7 @@ async function launch(home: string, more: Record<string, string> = {}): Promise<
   });
   const page = await app.firstWindow();
   await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
-  const notNow = page.getByRole("button", { name: "Not now" });
-  if (await notNow.isVisible().catch(() => false)) await notNow.click();
+  await page.getByRole("button", { name: "Not now" }).click();
   return { app, page };
 }
 

@@ -116,8 +116,7 @@ test("a browser pane remounts after the client reconnects and stays attached und
     });
     await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
     // First-run notification offer is a real overlay over the canvas: dismiss it.
-    const notNow = page.getByRole("button", { name: "Not now" });
-    if (await notNow.isVisible().catch(() => false)) await notNow.click();
+    await page.getByRole("button", { name: "Not now" }).click();
 
     await axe.api("POST", `/api/chats/${chatId}/messages`, {
       text: `The page is at [Fixture page](${fixtureUrl}/page).`,
