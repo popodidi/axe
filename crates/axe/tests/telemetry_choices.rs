@@ -203,6 +203,12 @@ fn the_question_takes_yes_and_no_alike_and_an_empty_line_is_neither() {
 #[test]
 fn mono_says_and_asks_once_after_an_upgrade_and_once_more_after_7_days() {
     let m = Machine::sends();
+    // Today's version check has gone out: the next one, at a random second,
+    // would take the counted answers with it.
+    let send = m.file("send/mono");
+    std::fs::create_dir_all(&send).unwrap();
+    let sent = json!({ "checked_at": now() }).to_string();
+    std::fs::write(send.join("state.json"), sent).unwrap();
     let mono = ["mono", "--listen", "127.0.0.1:0"];
     let up = "listening on";
     let said = m.on_terminal(&mono, "\n", up);
