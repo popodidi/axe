@@ -1,6 +1,6 @@
 [package]
 name = "axe-telemetry"
-version = "0.17.1"
+version = "0.17.2"
 edition.workspace = true
 rust-version.workspace = true
 description = "What Axe's telemetry can send (events.proto), and the code that writes, checks and reads it"
