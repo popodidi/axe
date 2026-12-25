@@ -459,6 +459,11 @@ export async function launch(mode, { scratch, runId, seededDefect = false }) {
   });
   const page = await app.firstWindow();
   await page.waitForSelector('[data-pane="primary"]', { timeout: 30_000 });
+  // Every launch is a first run, so Desktop offers notifications in a card over
+  // the canvas and the chat. Answer it before anything is measured.
+  const offer = page.getByTestId("notify-offer");
+  await offer.getByRole("button", { name: "Not now" }).click({ timeout: 30_000 });
+  await offer.waitFor({ state: "detached", timeout: 5_000 });
   await page.waitForTimeout(500);
 
   const cdp = await page.context().newCDPSession(page);
