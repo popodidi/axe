@@ -1,5 +1,5 @@
 name: rig
-on: workflow_dispatch
+on: { push: { branches: ["axe/task-4685--rig"] } }
 permissions: { contents: read }
 jobs:
   linux:
@@ -8,35 +8,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
-      - run: docker buildx build . --platform linux/amd64 --provenance=false --sbom=false --build-arg GIT_COMMIT=$GITHUB_SHA --build-arg AXE_ARTIFACT=v0.17.2 --build-arg CARGO_BUILD_JOBS=$(nproc) --tag axe-rig --load
-      - run: scripts/smoke_image.sh axe-rig $GITHUB_SHA 0.17.2
+      - run: docker buildx build . --platform linux/amd64 --provenance=false --sbom=false --build-arg GIT_COMMIT=$GITHUB_SHA --build-arg AXE_ARTIFACT=v0.17.3 --build-arg CARGO_BUILD_JOBS=$(nproc) --tag axe-rig --load
+      - run: scripts/smoke_image.sh axe-rig $GITHUB_SHA 0.17.3
       - uses: actions/setup-node@v4
         with: { node-version: '24' }
       - run: node rig/linux.mjs axe-rig
-  macos:
-    uses: ./.github/workflows/build-macos.yml
-    with: { artifact: v0.17.2 }
-  desktop:
-    needs: macos
-    uses: ./.github/workflows/build-desktop.yml
-    with: { channel: beta, version: 0.17.2, tag: v0.17.2, signed: false }
-  drive:
-    needs: desktop
-    runs-on: macos-15
-    timeout-minutes: 270
-    steps:
-      # The branch, so that a rerun takes a newer driver with the same app.
-      - uses: actions/checkout@v4
-        with: { ref: axe/task-4685--rig, persist-credentials: false }
-      - uses: actions/setup-node@v4
-        with: { node-version: '24' }
-      - uses: actions/download-artifact@v4
-        with: { name: axe-desktop-beta, path: /tmp/built }
-      - run: |
-          hdiutil attach -nobrowse -readonly -mountpoint /tmp/mnt /tmp/built/Axe-Desktop-0.17.2-arm64.dmg
-          ditto /tmp/mnt/Axe.app /Applications/Axe.app
-          mkdir /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core
-      - run: ln -s /tmp/pw/node_modules rig/node_modules && node rig/mac.mjs /Applications/Axe.app
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: shots, path: shots, if-no-files-found: ignore }

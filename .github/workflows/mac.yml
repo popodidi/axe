@@ -4,11 +4,11 @@ permissions: { contents: read }
 jobs:
   macos:
     uses: ./.github/workflows/build-macos.yml
-    with: { artifact: v0.17.2 }
+    with: { artifact: v0.17.3 }
   desktop:
     needs: macos
     uses: ./.github/workflows/build-desktop.yml
-    with: { channel: beta, version: 0.17.2, tag: v0.17.2, signed: false }
+    with: { channel: beta, version: 0.17.3, tag: v0.17.3, signed: false }
   drive:
     needs: desktop
     runs-on: macos-15
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: axe-desktop-beta, path: /tmp/built }
       - run: |
-          hdiutil attach -nobrowse -readonly -mountpoint /tmp/mnt /tmp/built/Axe-Desktop-0.17.2-arm64.dmg
+          hdiutil attach -nobrowse -readonly -mountpoint /tmp/mnt /tmp/built/Axe-Desktop-0.17.3-arm64.dmg
           ditto /tmp/mnt/Axe.app /Applications/Axe.app
           mkdir /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i --no-audit --no-fund playwright-core
       - run: ln -s /tmp/pw/node_modules rig/node_modules && node rig/mac.mjs /Applications/Axe.app
