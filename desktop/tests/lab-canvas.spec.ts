@@ -1191,13 +1191,27 @@ test("Pulse gives each node's runtimes a column under the node cards, which keep
   await expect(page.getByTestId("pulse-runtimes-mac").getByText("claude-1")).toBeVisible();
   await expect(page.getByTestId("pulse-runtimes-vm").getByText("claude-1")).toBeVisible();
   await expect(page.getByTestId("pulse-runtimes-pi-lab")).toContainText("Offline");
+  // All five in one read: read apart, they can come from either side of a relayout.
+  const boxes = () =>
+    page.evaluate(
+      (ids) =>
+        ids.map((id) => {
+          const { y, width, height } = document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();
+          return { y, width, height };
+        }),
+      ["pulse-node-mac", "pulse-node-vm", "pulse-runtimes", "pulse-runtimes-mac", "pulse-runtimes-vm"],
+    );
   for (const width of [820, 1440, 1800]) {
+    const before = (await boxes())[2]!.width;
     await page.setViewportSize({ width, height: 900 });
-    const boxes = await Promise.all(["pulse-node-mac", "pulse-node-vm", "pulse-runtimes", "pulse-runtimes-mac", "pulse-runtimes-vm"].map((id) => page.getByTestId(id).boundingBox()));
-    const [mac, vm, all, onMac, onVm] = boxes.map((b) => b!);
-    expect(all!.y).toBeGreaterThanOrEqual(vm!.y + vm!.height);
-    expect(all!.width).toBeGreaterThanOrEqual(mac!.width);
-    // Beside each other exactly where the node cards are.
-    expect(onMac!.y === onVm!.y).toBe(mac!.y === vm!.y);
+    await expect(async () => {
+      const [mac, vm, all, onMac, onVm] = await boxes();
+      // The panes follow the window a moment later; until then this is the last width's layout.
+      expect(all!.width).not.toBe(before);
+      expect(all!.y).toBeGreaterThanOrEqual(vm!.y + vm!.height);
+      expect(all!.width).toBeGreaterThanOrEqual(mac!.width);
+      // Beside each other exactly where the node cards are.
+      expect(onMac!.y === onVm!.y).toBe(mac!.y === vm!.y);
+    }).toPass({ timeout: 5_000 });
   }
 });
