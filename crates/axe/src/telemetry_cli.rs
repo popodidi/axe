@@ -189,7 +189,7 @@ fn say_and_ask(cfg: &Telemetry, at: At) -> Result<()> {
         }
         Choices::change(&dir, |c| {
             c.noticed(now());
-            c.notice_logged = at == At::Daemon;
+            c.notice_logged = at == At::Daemon || !somebody();
         })?;
     }
     let again = match at {
