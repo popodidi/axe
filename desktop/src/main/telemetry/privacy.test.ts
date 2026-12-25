@@ -74,6 +74,16 @@ describe("the notice and the question", () => {
     expect(await p.serverMax(dir)).toBe("usage");
   });
 
+  it("leave no file with DO_NOT_TRACK or a config that turns the log off", async () => {
+    for (const over of [{ doNotTrack: true }, { config: "enabled = false" }]) {
+      const { p, dir } = rig({ heard: false, ...over });
+      rmSync(dir, { recursive: true });
+      await p.connected();
+      expect(await p.state()).toMatchObject({ notice: false, question: null });
+      expect(existsSync(dir)).toBe(false);
+    }
+  });
+
   it("are due once to someone who upgrades, and again once 7 days after it was closed", async () => {
     const { p, clock, choices, counted } = rig();
     const first = await p.state();
