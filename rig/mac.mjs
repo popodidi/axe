@@ -26,8 +26,8 @@ async function server(label, endpoint) {
   console.log("chat", JSON.stringify(await api("GET", `/api/chats/${chat.id}/messages`)).slice(0, 400));
   return url;
 }
-async function launch(label, { endpoint, url, env = {} } = {}) {
-  const home = clean(label);
+async function launch(label, { endpoint, url, env = {}, before } = {}) {
+  const home = clean(label); before?.(home);
   if (endpoint) config(home, `[telemetry]\nendpoint = "${endpoint}"\n`);
   const app = await electron.launch({ executablePath: join(APP, "Contents/MacOS/Axe"), args: [], env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: clean("tmp"), AXE_DESKTOP_USER_DATA: join(home, "user-data"), AXE_DESKTOP_SUPERVISOR: "none", AXE_DESKTOP_TEST_HOOKS: "1", ...(url && { AXE_SERVER: url, AXE_TOKEN_FILE: join(home, "no-token") }), ...env }, timeout: 60_000 });
   await app.evaluate(({ shell }) => { globalThis.__opened = []; shell.openExternal = async (u) => void globalThis.__opened.push(u); });
@@ -55,6 +55,12 @@ async function question(a) {
   await until("question", () => q.isVisible().catch(() => false), 90_000).catch(async (e) => { console.log(a.label, await front(a), JSON.stringify(await seen(a))); await facts(a); spawnSync("screencapture", ["-x", join(SHOTS, `${a.label}-screen.png`)]); await a.shot("no-question"); throw e; });
   return a.page.getByRole("dialog").filter({ has: q });
 }
+const sent = async (a, server) => {
+  const sh = (c) => spawnSync("sh", ["-c", c], { encoding: "utf8" }).stdout;
+  console.log(new Date().toISOString(), a.label, "app answers:", await Promise.race([a.app.evaluate(({ app }) => app.getVersion()).catch(String), sleep(5000).then(() => "no")]), "connection:", await Promise.race([a.page.evaluate(() => window.axe.connection?.state?.() ?? document.body.innerText.slice(0, 80)).catch(String), sleep(5000).then(() => "no")]));
+  console.log(sh(`cd "${a.home}/.local/state/axe/telemetry"; ls -la . send/desktop; cat choices.json; echo; sed 's/"secret":"[^"]*",//' send/desktop/state.json; echo; cut -c1-160 desktop-1-*.jsonl | tail -8`));
+  console.log(sh(`cd "$(ls -d ${tmpdir()}/rig-${server}-* | tail -1)"; ls -la .local/state/axe/telemetry/send/mono; tail -5 log`));
+};
 const print = (f) => { for (const g of f.got) console.log(JSON.stringify({ ...g, at: new Date(g.at).toISOString() })); };
 const updates = (f) => f.got.filter((g) => g.url.startsWith("/v1/updates"));
 
@@ -67,9 +73,23 @@ await y.shot("question"); await dy.getByRole("button", { name: "Share usage" }).
 const usageBegan = Date.now();
 
 const only = async (label, body) => { try { await body(); } catch (e) { check(label, false, String(e).slice(0, 400)); } };
+await only("usage soon", async () => {
+  // Yes two hours ago, and a finished hour in the log: it goes out at the first moment of the hour that is allowed.
+  const f = await far("soon"), s = await far("soon-server"), u = await server("soon", s.url), now = Math.floor(Date.now() / 1000), hour = Math.floor(now / 3600) * 3600;
+  const a = await launch("soon", { endpoint: f.url, url: u, before: (home) => {
+    const dir = join(home, ".local/state/axe/telemetry"); mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, "choices.json"), JSON.stringify({ notice_at: now - 10800, usage: true, usage_at: now - 10800, asked: [now - 10800], wording: 1 }));
+    writeFileSync(join(dir, `desktop-1-${new Date((hour - 3600) * 1000).toISOString().slice(0, 10).replaceAll("-", "")}-1.jsonl`), JSON.stringify({ at: hour - 3600, run: "0123456789abcdef", event: "ipc", channel: "send-message", outcome: "ok", count: 4, ms: 12.3, max_ms: 4 }) + "\n");
+  } });
+  await a.app.evaluate(() => { Math.random = () => 0; });
+  await until("Usage", () => s.posts().some((p) => p.level === "usage" && p.app === "desktop"), 360_000).catch((e) => console.log(String(e)));
+  print(f); print(s); await sent(a, "soon-server");
+  check("after a yes: the app's Usage of a finished hour, through its server, stored; Basic from the app", f.levels().join() === "basic" && s.posts().some((p) => p.level === "usage" && p.app === "desktop" && p.status === 200));
+  await a.app.close();
+});
 await only("first run", async () => {
   const f = await far("first run"), a = await launch("first", { endpoint: f.url });
-  await a.page.getByText("Welcome to Axe").first().waitFor({ timeout: 60_000 });
+  await until("the first screen", async () => { await front(a); return a.page.getByRole("heading", { name: "Welcome to Axe" }).isVisible().catch(() => false); }, 60_000).catch(async (e) => { console.log(JSON.stringify(await seen(a))); await a.shot("none"); throw e; });
   await sleep(170_000); await a.shot("welcome"); print(f);
   check("a new profile at the first screen, no notice yet: only update checks, for 170 s", f.posts().length === 0 && updates(f).length > 0);
   await a.app.close();
@@ -114,8 +134,9 @@ await only("real", async () => {
   check("without any config Axe.app sends to telemetry.axe-os.io, and it is confirmed", p.asked.some((x) => x.host === "telemetry.axe-os.io:443"));
   await a.app.close();
 });
+const looks = setInterval(() => void sent(y, "shared-server"), 30 * 60_000);
 await until("Usage", () => theirs.posts().some((p) => p.level === "usage" && p.app === "desktop"), 182 * 60_000 - (Date.now() - usageBegan), 5000).catch((e) => console.log(String(e)));
-console.log("== yes, the app itself"); print(yes); console.log("== through its server"); print(theirs);
+clearInterval(looks); await sent(y, "shared-server"); console.log("== yes, the app itself"); print(yes); console.log("== through its server"); print(theirs);
 check("yes: Basic from the app, Usage of the app through its server", yes.levels().join() === "basic" && theirs.posts().some((p) => p.level === "usage" && p.app === "desktop" && p.status === 200));
 check("the yes is told", yes.posts().some((p) => Object.keys(p.events).includes("usage_question:yes")));
 check("the server, never asked, sends no Usage of its own", !theirs.posts().some((p) => p.level === "usage" && p.app !== "desktop"));
