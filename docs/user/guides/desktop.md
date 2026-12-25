@@ -671,7 +671,7 @@ shown last, also when the window was closed or a web page or widget has focus.
 | Group | Sections | Saves |
 |---|---|---|
 | **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Speech-to-Text & Notification Rules at once |
-| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly — and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Privacy** (see [Step 6c](#6c-privacy-and-problem-reports)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
+| **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly; **App icon**, see [App icon](#app-icon); and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Privacy** (see [Step 6c](#6c-privacy-and-problem-reports)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
 for the profile shown. Picking another profile in the rail only shows its
@@ -679,6 +679,17 @@ settings: it stays **Idle** until you click **Switch to this profile** (or
 switch from the profile menu or the menu bar), and **Open Portal ↗** works for the
 active profile only. Picking another profile or closing Settings with unsaved
 edits asks **Discard unsaved changes?** first.
+
+#### App icon
+
+**Settings → General → App icon** picks the icon in the Dock and **⌘Tab**:
+**Light**, **Dark**, or **Auto**, which follows macOS's own light or dark
+appearance, also when **Theme** is set to the other one. It changes at once and
+stays after a restart. Until you choose, Axe is light and Axe Edge is dark; Axe
+Edge has its **EDGE** label in both.
+
+While Axe is not running, the Dock shows the icon it was installed with, and
+Finder always does: changing that one would break the app's code signature.
 
 ## 4. Install axe in PATH
 
