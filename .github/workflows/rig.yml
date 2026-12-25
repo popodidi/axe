@@ -1,5 +1,5 @@
 name: rig
-on: { push: { branches: ["axe/task-4685--rig"] } }
+on: workflow_dispatch
 permissions: { contents: read }
 jobs:
   linux:
