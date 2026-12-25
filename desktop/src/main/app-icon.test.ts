@@ -6,7 +6,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { APPLE_ICON_SIZE, ART, FAVICON_SIZES, ICNS_TYPES, ICO_SIZES, PNG_SIZES, ROOT, TILE_BLADE, TILE_BODY, TILE_RIM, TRAY_LOOKS, decodePng, iconFiles } from "../../scripts/make_icons.mjs";
+import { APPEARANCE_CHANGED, DockIcon, systemDark } from "./app-icon";
+import type { AppIcon } from "../shared/profiles";
+import { APPLE_ICON_SIZE, APP_ICONS, APP_ICON_PREVIEW_SIZE, APP_ICON_SIZE, ART, FAVICON_SIZES, ICNS_TYPES, ICO_SIZES, PNG_SIZES, ROOT, TILE_BLADE, TILE_BODY, TILE_RIM, TRAY_LOOKS, decodePng, iconFiles } from "../../scripts/make_icons.mjs";
 
 const files = iconFiles();
 
@@ -53,6 +55,7 @@ describe("app icon", () => {
         "desktop/build/icon-edge.icns",
         "desktop/build/icon.ico",
         ...PNG_SIZES.map((n) => `desktop/build/icons/${n}x${n}.png`),
+        ...APP_ICONS.flatMap((n) => [`desktop/build/app-icons/${n}.png`, `desktop/build/app-icons/${n}-preview.png`]),
         "web/app/apple-icon.png",
         "web/app/favicon.ico",
         ...TRAY_LOOKS.flatMap((l) => [`desktop/src/main/tray/icons/${l}.png`, `desktop/src/main/tray/icons/${l}@2x.png`]),
@@ -103,6 +106,25 @@ describe("app icon", () => {
     expect(row.some((c) => c.every((v) => v === 0xed))).toBe(true);
   });
 
+  it("each app has a light and a dark icon to pick, its own one the bundle's art", () => {
+    const art = (name: string) => decode(files.get(`desktop/build/app-icons/${name}.png`)!);
+    for (const name of APP_ICONS) {
+      expect(art(name).size).toBe(APP_ICON_SIZE);
+      expect(decode(files.get(`desktop/build/app-icons/${name}-preview.png`)!).size).toBe(APP_ICON_PREVIEW_SIZE);
+      expect(art(name).at(10, 256)[3], name).toBe(0);
+      expect(art(name).at(256, 75)[3], name).toBe(255);
+      const body = luma(art(name).at(256, 75));
+      if (name.endsWith("light")) expect(body, name).toBeGreaterThan(0xf0);
+      else expect(body, name).toBeLessThan(0x30);
+      // The pill's glass left of the letters: Axe Edge only.
+      const pill = rgb(art(name).at(196, 418));
+      if (name.startsWith("edge")) expect(pill, name).toEqual([0x26, 0x26, 0x26]);
+      else expect(pill, name).not.toEqual([0x26, 0x26, 0x26]);
+    }
+    expect(files.get("desktop/build/app-icons/axe-light.png")!.equals(icnsEntries(files.get("desktop/build/icon.icns")!).get("ic09")!)).toBe(true);
+    expect(files.get("desktop/build/app-icons/edge-dark.png")!.equals(icnsEntries(files.get("desktop/build/icon-edge.icns")!).get("ic09")!)).toBe(true);
+  });
+
   it("small macOS sizes are the same art scaled down: Axe light with dark blades, Axe Edge dark", () => {
     const a = decode(icnsEntries(files.get("desktop/build/icon.icns")!).get("icp5")!).at;
     expect(a(0, 0)[3]).toBeLessThan(20);
@@ -137,5 +159,49 @@ describe("app icon", () => {
     expect([...at(0, 0)]).toEqual([...TILE_BODY, 255]);
     expect([...at(179, 179)]).toEqual([...TILE_BODY, 255]);
     expect(rgb(at(54, 60))).toEqual(TILE_BLADE);
+  });
+});
+
+describe("DockIcon", () => {
+  /** A Mac whose own appearance is `dark`; `shouldUseDarkColors` is Axe's forced theme and must not count. */
+  function mac(kind: "stable" | "edge", choice: AppIcon, dark = false) {
+    const m = { choice, dark, shown: [] as (string | null)[] };
+    const prefs = { getUserDefault: (key: string) => (key === "AppleInterfaceStyle" && m.dark ? "Dark" : "") };
+    const icon = new DockIcon({ kind, choice: () => m.choice, systemDark: () => systemDark(prefs), show: (t) => m.shown.push(t) });
+    return Object.assign(m, { icon });
+  }
+
+  it("leaves the bundle's icon alone until another one is chosen: Axe light, Axe Edge dark", () => {
+    for (const [kind, own] of [["stable", "light"], ["edge", "dark"]] as const)
+      for (const dark of [false, true]) {
+        const m = mac(kind, own, dark);
+        m.icon.sync();
+        expect(m.shown).toEqual([]);
+      }
+  });
+
+  it("shows each choice once, and the bundle's own again when it is chosen back", () => {
+    const axe = mac("stable", "dark");
+    axe.icon.sync();
+    axe.icon.sync();
+    axe.choice = "light";
+    axe.icon.sync();
+    expect(axe.shown).toEqual(["dark", null]);
+    const edge = mac("edge", "light");
+    edge.icon.sync();
+    edge.choice = "dark";
+    edge.icon.sync();
+    expect(edge.shown).toEqual(["light", null]);
+  });
+
+  it("Auto follows macOS's appearance as it changes", () => {
+    expect(APPEARANCE_CHANGED).toBe("AppleInterfaceThemeChangedNotification");
+    const m = mac("stable", "auto", true);
+    m.icon.sync();
+    m.dark = false;
+    m.icon.sync();
+    m.dark = true;
+    m.icon.sync();
+    expect(m.shown).toEqual(["dark", null, "dark"]);
   });
 });

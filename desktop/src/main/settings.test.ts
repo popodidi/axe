@@ -17,11 +17,31 @@ describe("AppSettingsStore", () => {
   it("defaults, saves and reloads", () => {
     const file = join(dir, "a", "settings.json");
     const s = new AppSettingsStore(file);
-    expect(s.app).toEqual({ theme: "system", notifications: N, sttModel: null, rc: R });
+    expect(s.app).toEqual({ theme: "system", appIcon: "light", notifications: N, sttModel: null, rc: R });
     expect(existsSync(file)).toBe(false);
-    expect(s.set({ theme: "dark" })).toEqual({ theme: "dark", notifications: N, sttModel: null, rc: R });
+    expect(s.set({ theme: "dark" })).toEqual({ theme: "dark", appIcon: "light", notifications: N, sttModel: null, rc: R });
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "dark", notifications: N, sttModel: null, rc: R });
     expect(new AppSettingsStore(file).app.theme).toBe("dark");
+  });
+
+  it("the app icon is the app's own until another is chosen, which stays after a restart", () => {
+    for (const [edge, own, other] of [[false, "light", "dark"], [true, "dark", "light"]] as const) {
+      const file = join(dir, `icon-${own}`, "settings.json");
+      const open = () => new AppSettingsStore(file, { edge });
+      expect(open().app.appIcon).toBe(own);
+      // An existing install: a file from before the setting.
+      open().set({ theme: "dark" });
+      expect(JSON.parse(readFileSync(file, "utf8"))).not.toHaveProperty("appIcon");
+      expect(open().app.appIcon).toBe(own);
+      for (const choice of [other, "auto", own] as const) {
+        expect(open().set({ appIcon: choice }).appIcon).toBe(choice);
+        expect(open().app).toMatchObject({ appIcon: choice, theme: "dark" });
+      }
+      // Its own is not stored: imported by Axe Edge, it stays Axe Edge's own.
+      expect(JSON.parse(readFileSync(file, "utf8"))).not.toHaveProperty("appIcon");
+      writeFileSync(file, JSON.stringify({ appIcon: "neon" }));
+      expect(open().app.appIcon).toBe(own);
+    }
   });
 
   it("AXE_DESKTOP_CHANNEL names a channel or nothing; a stored channel is not an app setting", () => {
@@ -30,7 +50,7 @@ describe("AppSettingsStore", () => {
     expect(new AppSettingsStore(file, { env: { AXE_DESKTOP_CHANNEL: "nightly" } }).envChannel).toBeNull();
     mkdirSync(join(dir, "c"));
     writeFileSync(file, JSON.stringify({ theme: "dark", updateChannel: "edge" }));
-    expect(new AppSettingsStore(file).app).toEqual({ theme: "dark", notifications: N, sttModel: null, rc: R });
+    expect(new AppSettingsStore(file).app).toEqual({ theme: "dark", appIcon: "light", notifications: N, sttModel: null, rc: R });
   });
 
   it("a stored channel is kept as the user's choice, on every write (Axe Edge's import reads it)", () => {
@@ -55,10 +75,10 @@ describe("AppSettingsStore", () => {
     const file = join(sub, "settings.json");
     new AppSettingsStore(file).set({ theme: "dark" });
     writeFileSync(file, "{nope");
-    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", notifications: N, sttModel: null, rc: R });
+    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", appIcon: "light", notifications: N, sttModel: null, rc: R });
     expect(readdirSync(sub).some((f) => f.startsWith("settings.json.unreadable-"))).toBe(true);
     writeFileSync(file, JSON.stringify({ theme: "neon", updateChannel: "stable", sttModel: "../evil" }));
-    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", notifications: N, sttModel: null, rc: R });
+    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", appIcon: "light", notifications: N, sttModel: null, rc: R });
   });
 
   it("notification prefs merge on a change; bad ones fall back one by one", () => {

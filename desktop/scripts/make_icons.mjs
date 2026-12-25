@@ -7,8 +7,9 @@
 //   grid (the padded Dock art, its body inset with a soft shadow, 1024 px).
 // - web/app/icon.svg: the double blade as a vector (the Portal's favicon).
 //
-// From them, at 1024 px (`porcelainArt`): Axe's Light Porcelain Dock art
-// and Axe Edge's Dark Porcelain Dock art with its EDGE pill.
+// From them, at 1024 px (`porcelainArt`): Light and Dark Porcelain Dock art
+// for Axe and, with its EDGE pill, for Axe Edge. Each app is built with one
+// of them (Axe light, Axe Edge dark); the user can pick the other.
 //
 // Outputs (paths from the repo root):
 // - desktop/build/icon.icns (Axe, macOS, 16-1024 px), icon.ico (Windows,
@@ -16,6 +17,9 @@
 //   and Windows, src/main/index.ts) from the Light Porcelain art.
 // - desktop/build/icon-edge.icns (Axe Edge, electron-builder.edge.yml) from
 //   the Dark Porcelain art.
+// - desktop/build/app-icons/<app>-<light|dark>.png (512 px), the running
+//   app's Dock icon (src/main/app-icon.ts), and -preview.png (64 px), its
+//   picture in Settings.
 // - web/app/favicon.ico and apple-icon.png: the flat Porcelain tile drawn
 //   from the vector (anti-aliased by 16 subsamples per pixel row, exact
 //   along x), crisp at 16 px, a hairline rim on the rounded favicon; the
@@ -58,6 +62,11 @@ export const ICNS_TYPES = [
 ];
 export const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
 export const PNG_SIZES = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
+/** The icons the user picks from (Settings → Appearance): each app in light and dark. */
+export const APP_ICONS = ["axe-light", "axe-dark", "edge-light", "edge-dark"];
+/** The running app's Dock icon (at most 128 pt), and its picture in Settings. */
+export const APP_ICON_SIZE = 512;
+export const APP_ICON_PREVIEW_SIZE = 64;
 export const FAVICON_SIZES = [16, 24, 32, 48, 64];
 export const APPLE_ICON_SIZE = 180;
 /** The flat Porcelain tile (web/app/icon.svg): blade on body, rx 112/512, a hairline rim. */
@@ -390,11 +399,12 @@ export function tilePixels(size, glyph, rounded) {
 // mark, at 1024 px. The blade layer is the art's own sculpted silver blades,
 // cut out by the vector mark (mapped onto the art, widened to keep the rim);
 // the body is the art's with the blades filled in from around them.
-// - Axe: Light Porcelain. An off-white body (light at the top, a little
+// - Light Porcelain (Axe as built). An off-white body (light at the top, a little
 //   darker at the bottom, a fine grain), a hairline rim, and the blades
 //   turned dark graphite (their shading kept) over a soft shadow.
-// - Axe Edge: Dark Porcelain. The dark body with the same grain, the
-//   blades a little smaller and higher, and a dark glass EDGE pill below.
+// - Dark Porcelain (Axe Edge as built). The dark body with the same grain.
+// - Axe Edge, in both: the blades a little smaller and higher, and a dark
+//   glass EDGE pill below.
 
 /** The art's 1024 px canvas, and where the 512 px mark sits on it. */
 const ART_SIZE = 1024;
@@ -525,7 +535,7 @@ export function edgeWord(x, y, h, track) {
   return [polys.map((p) => (area(p) < 0 ? [...p].reverse() : p)), at - x];
 }
 
-/** The two apps' 1024 px Dock art from the Dark Graphite Dock art and the mark. */
+/** The two apps' 1024 px Dock art, light and dark (`APP_ICONS`), from the Dark Graphite Dock art and the mark. */
 export function porcelainArt(dock, glyph) {
   const n = ART_SIZE;
   if (dock.w !== n || dock.h !== n) throw new Error(`Dock art: ${dock.w}x${dock.h}, not ${n} px`);
@@ -549,56 +559,82 @@ export function porcelainArt(dock, glyph) {
   const top = n / 2 - ART_BODY.a;
   const bottom = n / 2 + ART_BODY.a;
 
-  const light = new Uint8Array(n * n * 4);
-  const edge = new Uint8Array(n * n * 4);
-  const s = EDGE_BLADES.scale;
-  const pill = EDGE_PILL;
-  const capsule = rasterize(n, [roundedSquareRect(pill.cx - pill.w / 2, pill.cy - pill.h / 2, pill.w, pill.h, pill.h / 2)]);
-  const capsuleIn = rasterize(n, [roundedSquareRect(pill.cx - pill.w / 2 + pill.border, pill.cy - pill.h / 2 + pill.border, pill.w - 2 * pill.border, pill.h - 2 * pill.border, pill.h / 2 - pill.border)]);
-  const [, wordW] = edgeWord(0, 0, pill.cap, pill.track);
-  const word = rasterize(n, edgeWord(pill.cx - wordW / 2, pill.cy - pill.cap / 2, pill.cap, pill.track)[0]);
-  for (let y = 0; y < n; y++)
-    for (let x = 0; x < n; x++) {
-      const i = y * n + x;
-      const o = i * 4;
-      const g = grain(x, y);
-      // Axe: Light Porcelain over the art's soft shadow (black; at the
-      // edge of the art's body, as dark as the shadow just outside it).
-      const under = inside[i] ? 0.13 : Math.min(0.13, px[o + 3] / 255);
-      const cov = shape[i];
-      if (cov > 0) {
+  const plain = { scale: 1, lift: 0 };
+  const capsule = rasterize(n, [roundedSquareRect(EDGE_PILL.cx - EDGE_PILL.w / 2, EDGE_PILL.cy - EDGE_PILL.h / 2, EDGE_PILL.w, EDGE_PILL.h, EDGE_PILL.h / 2)]);
+  const { border } = EDGE_PILL;
+  const capsuleIn = rasterize(n, [
+    roundedSquareRect(EDGE_PILL.cx - EDGE_PILL.w / 2 + border, EDGE_PILL.cy - EDGE_PILL.h / 2 + border, EDGE_PILL.w - 2 * border, EDGE_PILL.h - 2 * border, EDGE_PILL.h / 2 - border),
+  ]);
+  const [, wordW] = edgeWord(0, 0, EDGE_PILL.cap, EDGE_PILL.track);
+  const word = rasterize(n, edgeWord(EDGE_PILL.cx - wordW / 2, EDGE_PILL.cy - EDGE_PILL.cap / 2, EDGE_PILL.cap, EDGE_PILL.track)[0]);
+  /** Channel `j` of pixel `i` with the pill over it. */
+  const pilled = (v, i, j) => {
+    const fill = PILL_LINE[j] + (PILL_FILL[j] - PILL_LINE[j]) * capsuleIn[i];
+    v = v * (1 - capsule[i]) + fill * capsule[i];
+    return v * (1 - word[i]) + PILL_TEXT[j] * word[i];
+  };
+  const byte = (v) => Math.round(Math.min(255, Math.max(0, v)));
+
+  /** Light Porcelain, over the art's soft shadow. */
+  const light = (at, pill) => {
+    const out = new Uint8Array(n * n * 4);
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++) {
+        const i = y * n + x;
+        const o = i * 4;
+        // Black; at the edge of the art's body, as dark as the shadow just outside it.
+        const under = inside[i] ? 0.13 : Math.min(0.13, px[o + 3] / 255);
+        const cov = shape[i];
+        if (cov === 0) {
+          out[o + 3] = Math.round(255 * under);
+          continue;
+        }
+        // Where this pixel is on the unmoved blades.
+        const sx = n / 2 + (x + 0.5 - n / 2) / at.scale;
+        const sy = n / 2 + (y + 0.5 - n / 2 + at.lift) / at.scale;
         const t = Math.min(1, Math.max(0, (y - top) / (bottom - top)));
-        let base = 0xfa - 0x0e * t + 1.6 * g;
+        let base = 0xfa - 0x0e * t + 1.6 * grain(x, y);
         base = base + (0xd8 - base) * (cov - rimIn[i]);
-        base *= 1 - 0.16 * sample(n, shadow, x + 0.5, y + 0.5 - 10);
-        const a = blades[i];
-        const l = (px[o] + px[o + 1] + px[o + 2]) / 3;
+        base *= 1 - 0.16 * sample(n, shadow, sx, sy - 10);
+        const a = sample(n, blades, sx, sy);
+        const l = (sample(n, px, sx, sy, 4, 0) + sample(n, px, sx, sy, 4, 1) + sample(n, px, sx, sy, 4, 2)) / 3;
         const k = Math.min(1, Math.max(0, (l - 0x48) / (0xe0 - 0x48)));
         const blade = [0x1e + 0x3c * k, 0x1e + 0x3c * k, 0x21 + 0x3c * k];
         const alpha = cov + under * (1 - cov);
-        for (let j = 0; j < 3; j++) light[o + j] = Math.round(Math.min(255, Math.max(0, ((base * (1 - a) + blade[j] * a) * cov) / alpha)));
-        light[o + 3] = Math.round(255 * alpha);
-      } else light[o + 3] = Math.round(255 * under);
-      // Axe Edge: Dark Porcelain, the blades smaller and higher, the pill.
-      if (!inside[i]) {
-        for (let j = 0; j < 4; j++) edge[o + j] = px[o + j];
-        continue;
+        for (let j = 0; j < 3; j++) {
+          const v = base * (1 - a) + blade[j] * a;
+          out[o + j] = byte(((pill ? pilled(v, i, j) : v) * cov) / alpha);
+        }
+        out[o + 3] = Math.round(255 * alpha);
       }
-      const sx = n / 2 + (x + 0.5 - n / 2) / s;
-      const sy = n / 2 + (y + 0.5 - n / 2 + EDGE_BLADES.lift) / s;
-      const ea = sample(n, halo, sx, sy);
-      const c = capsule[i];
-      for (let j = 0; j < 3; j++) {
-        let v = body[j][i] + 1.6 * g;
-        if (ea > 0) v = v * (1 - ea) + sample(n, px, sx, sy, 4, j) * ea;
-        const fill = PILL_LINE[j] + (PILL_FILL[j] - PILL_LINE[j]) * capsuleIn[i];
-        v = v * (1 - c) + fill * c;
-        v = v * (1 - word[i]) + PILL_TEXT[j] * word[i];
-        edge[o + j] = Math.round(Math.min(255, Math.max(0, v)));
+    return { w: n, h: n, px: out };
+  };
+
+  /** Dark Porcelain: the art's body, edge and shadow. */
+  const dark = (at, pill) => {
+    const out = new Uint8Array(n * n * 4);
+    for (let y = 0; y < n; y++)
+      for (let x = 0; x < n; x++) {
+        const i = y * n + x;
+        const o = i * 4;
+        if (!inside[i]) {
+          for (let j = 0; j < 4; j++) out[o + j] = px[o + j];
+          continue;
+        }
+        const g = grain(x, y);
+        const sx = n / 2 + (x + 0.5 - n / 2) / at.scale;
+        const sy = n / 2 + (y + 0.5 - n / 2 + at.lift) / at.scale;
+        const ea = sample(n, halo, sx, sy);
+        for (let j = 0; j < 3; j++) {
+          let v = body[j][i] + 1.6 * g;
+          if (ea > 0) v = v * (1 - ea) + sample(n, px, sx, sy, 4, j) * ea;
+          out[o + j] = byte(pill ? pilled(v, i, j) : v);
+        }
+        out[o + 3] = 255;
       }
-      edge[o + 3] = 255;
-    }
-  return { light: { w: n, h: n, px: light }, edge: { w: n, h: n, px: edge } };
+    return { w: n, h: n, px: out };
+  };
+  return { "axe-light": light(plain, false), "axe-dark": dark(plain, false), "edge-light": light(EDGE_BLADES, true), "edge-dark": dark(EDGE_BLADES, true) };
 }
 
 /** The menu bar icon's looks (src/main/tray/tray-menu.ts `TrayLook`) and sizes. */
@@ -643,10 +679,14 @@ export function iconFiles(svg = readFileSync(MARK_SVG, "utf8"), art = ART) {
   const cache = new Map();
   const artPng = (k, n) => cache.get(`${k}${n}`) ?? cache.set(`${k}${n}`, png(n, resample(src[k], n))).get(`${k}${n}`);
   const files = new Map();
-  files.set("desktop/build/icon.icns", icns(ICNS_TYPES.map(([type, n]) => [type, artPng("light", n)])));
-  files.set("desktop/build/icon-edge.icns", icns(ICNS_TYPES.map(([type, n]) => [type, artPng("edge", n)])));
-  files.set("desktop/build/icon.ico", ico(ICO_SIZES.map((n) => [n, artPng("light", n)])));
-  for (const n of PNG_SIZES) files.set(`desktop/build/icons/${n}x${n}.png`, artPng("light", n));
+  files.set("desktop/build/icon.icns", icns(ICNS_TYPES.map(([type, n]) => [type, artPng("axe-light", n)])));
+  files.set("desktop/build/icon-edge.icns", icns(ICNS_TYPES.map(([type, n]) => [type, artPng("edge-dark", n)])));
+  files.set("desktop/build/icon.ico", ico(ICO_SIZES.map((n) => [n, artPng("axe-light", n)])));
+  for (const n of PNG_SIZES) files.set(`desktop/build/icons/${n}x${n}.png`, artPng("axe-light", n));
+  for (const name of APP_ICONS) {
+    files.set(`desktop/build/app-icons/${name}.png`, artPng(name, APP_ICON_SIZE));
+    files.set(`desktop/build/app-icons/${name}-preview.png`, artPng(name, APP_ICON_PREVIEW_SIZE));
+  }
   files.set("web/app/favicon.ico", ico(FAVICON_SIZES.map((n) => [n, png(n, tilePixels(n, glyph, true))])));
   files.set("web/app/apple-icon.png", png(APPLE_ICON_SIZE, tilePixels(APPLE_ICON_SIZE, glyph, false)));
   for (const look of TRAY_LOOKS)

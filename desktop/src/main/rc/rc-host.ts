@@ -32,7 +32,7 @@
  */
 import { createHash } from "node:crypto";
 import Ajv, { type ValidateFunction } from "ajv";
-import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type NotificationPrefs, type RcSettings, type Theme } from "../../shared/profiles";
+import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type NotificationPrefs, type RcSettings, type AppIcon, type Theme } from "../../shared/profiles";
 import {
   nearest,
   RC_CONSENT_TIMEOUT_MAX_MS,
@@ -120,6 +120,8 @@ export type RcHostDeps = {
   info: () => RcClientInfo;
   policy?: RcPolicyStore;
   theme?: { get(): Theme; set(t: Theme): void };
+  /** The Dock icon; absent where there is no Dock. */
+  appIcon?: { get(): AppIcon; set(i: AppIcon): void };
   /** How this Mac shows notifications (`settings.notifications.*`). */
   notifications?: { get(): NotificationPrefs; set(patch: Partial<NotificationPrefs>): void };
   activeProfile?: () => string | null;
@@ -281,6 +283,7 @@ function summarizePatch(patch: Record<string, unknown>): { summary: string; targ
     if (k === "companion.side") return { summary: `moved the companion to the ${String(v)}`, target: "companion" };
     if (k === "companion.width") return { summary: `resized the companion to ${String(v)} px`, target: "companion" };
     if (k === "settings.theme") return { summary: `switched theme to ${String(v)}`, target: "window" };
+    if (k === "settings.appIcon") return { summary: `switched the app icon to ${String(v)}`, target: "window" };
     const setting = settingText(k, v);
     if (setting) return { summary: setting, target: "window" };
     return { summary: `set ${k}`, target: k.startsWith("companion.") ? "companion" : "window" };
@@ -1642,13 +1645,14 @@ export class RcHost {
   }
 
   private isMainPath(name: string): boolean {
-    return name === "rc.leases" || name === "profile.active" || name === "settings.theme" || name.startsWith(PREFS);
+    return name === "rc.leases" || name === "profile.active" || name === "settings.theme" || name === "settings.appIcon" || name.startsWith(PREFS);
   }
 
   private readMainPath(name: string): unknown {
     if (name === "rc.leases") return [...this.leases.values()].map((l) => this.leaseView(l));
     if (name === "profile.active") return this.deps.activeProfile ? this.deps.activeProfile() : (this.deps.info().profile ?? null);
     if (name === "settings.theme") return this.deps.theme ? this.deps.theme.get() : "system";
+    if (name === "settings.appIcon") return this.deps.appIcon?.get() ?? null;
     if (name.startsWith(PREFS)) return readPref(name, this.deps.notifications?.get() ?? DEFAULT_NOTIFICATIONS, this.now());
     return undefined;
   }
@@ -1671,6 +1675,7 @@ export class RcHost {
   private async applyPatch(patch: Record<string, unknown>): Promise<RcUiReply> {
     const out: Record<string, unknown> = {};
     const main = Object.keys(patch).filter((k) => this.isMainPath(k));
+    if ("settings.appIcon" in patch && !this.deps.appIcon) return { ok: false, error: rcError(409, "rc_unavailable", "the app icon can be changed only on a Mac") };
     const uiPatch = Object.fromEntries(Object.entries(patch).filter(([k]) => !main.includes(k)));
     // The window may refuse its part, so it goes first: then nothing changed.
     if (Object.keys(uiPatch).length) {
@@ -1681,6 +1686,7 @@ export class RcHost {
     const prefs: Partial<NotificationPrefs> = {};
     for (const k of main) {
       if (k === "settings.theme") this.deps.theme?.set(patch[k] as Theme);
+      else if (k === "settings.appIcon") this.deps.appIcon?.set(patch[k] as AppIcon);
       else Object.assign(prefs, prefPatch(k, patch[k], this.now()));
     }
     if (Object.keys(prefs).length) this.deps.notifications?.set(prefs);

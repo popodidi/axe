@@ -1,28 +1,34 @@
 /**
  * App-level settings, independent of the active profile:
- * `<userData>/settings.json` (theme, how notifications show on this Mac,
+ * `<userData>/settings.json` (theme, app icon, how notifications show on this Mac,
  * voice input's speech model; written atomically). An `updateChannel` earlier builds
  * stored no longer picks the channel (the app is the channel: Axe or Axe
  * Edge), but it is kept, unchanged on every write: `edge` means the user
  * chose edge builds, so Axe points at Axe Edge (update-service.ts) and Axe
  * Edge offers to import Axe's profiles (edge-import.ts).
  *
+ * The app icon is stored only when it is not the app's own (Axe light, Axe
+ * Edge dark), so importing Axe's settings leaves Axe Edge its icon.
+ *
  * `AXE_DESKTOP_CHANNEL` (`beta` or `edge`) picks the update channel of a
  * development run (index.ts).
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { BUILT_ICON } from "../shared/app-icon";
 import { MODEL_ID } from "../shared/stt";
-import { DEFAULT_APP, notificationPrefs, rcSettings, type AppSettings, type AppSettingsPatch, type UpdateChannel } from "../shared/profiles";
+import { DEFAULT_APP, notificationPrefs, rcSettings, type AppIcon, type AppSettings, type AppSettingsPatch, type UpdateChannel } from "../shared/profiles";
 
 const channelOf = (v: unknown): UpdateChannel | null => (v === "beta" || v === "edge" ? v : null);
 
-function clean(v: unknown): AppSettings {
+function clean(v: unknown, ownIcon: AppIcon): AppSettings {
   const r = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
   const theme = r.theme === "system" || r.theme === "dark" || r.theme === "light" ? r.theme : DEFAULT_APP.theme;
   const sttModel = typeof r.sttModel === "string" && MODEL_ID.test(r.sttModel) ? r.sttModel : null;
+  const appIcon = r.appIcon === "light" || r.appIcon === "dark" || r.appIcon === "auto" ? r.appIcon : ownIcon;
   return {
     theme,
+    appIcon,
     notifications: notificationPrefs(r.notifications),
     sttModel,
     rc: rcSettings(r.rc),
@@ -34,11 +40,17 @@ export class AppSettingsStore {
 
   constructor(
     private readonly file: string | null,
-    opts: { env?: NodeJS.ProcessEnv } = {},
+    opts: { env?: NodeJS.ProcessEnv; edge?: boolean } = {},
   ) {
     this.envChannel = channelOf(opts.env?.AXE_DESKTOP_CHANNEL?.trim());
+    this.edge = opts.edge === true;
+    this.ownIcon = this.edge ? BUILT_ICON.edge : BUILT_ICON.stable;
     this.data = this.load();
   }
+
+  /** These are Axe Edge's. */
+  readonly edge: boolean;
+  private readonly ownIcon: AppIcon;
 
   /** `AXE_DESKTOP_CHANNEL`, when it names a channel. */
   readonly envChannel: UpdateChannel | null;
@@ -56,14 +68,14 @@ export class AppSettingsStore {
       try {
         const raw: unknown = JSON.parse(readFileSync(f, "utf8"));
         this.chosen = channelOf((raw as Record<string, unknown> | null)?.updateChannel);
-        return clean(raw);
+        return clean(raw, this.ownIcon);
       } catch {
         // Unreadable: kept aside, defaults from here on.
         renameSync(f, `${f}.unreadable-${Date.now()}`);
-        return { ...DEFAULT_APP };
+        return { ...DEFAULT_APP, appIcon: this.ownIcon };
       }
     }
-    return { ...DEFAULT_APP };
+    return { ...DEFAULT_APP, appIcon: this.ownIcon };
   }
 
   private write(v: AppSettings) {
@@ -71,7 +83,9 @@ export class AppSettingsStore {
     if (!f) return;
     mkdirSync(dirname(f), { recursive: true, mode: 0o700 });
     const tmp = `${f}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.chosen ? { ...v, updateChannel: this.chosen } : v, null, 2) + "\n");
+    const { appIcon, ...rest } = v;
+    const stored = { ...rest, ...(appIcon === this.ownIcon ? {} : { appIcon }), ...(this.chosen ? { updateChannel: this.chosen } : {}) };
+    writeFileSync(tmp, JSON.stringify(stored, null, 2) + "\n");
     renameSync(tmp, f);
   }
 

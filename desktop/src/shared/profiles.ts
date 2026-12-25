@@ -8,6 +8,7 @@
  * typed it in, and Main encrypts it before it touches the disk.
  */
 import { botNameProblem } from "./api-types";
+import { BUILT_ICON } from "./app-icon";
 import { InvalidPayload } from "./ipc";
 import { MODEL_ID } from "./stt";
 
@@ -22,6 +23,8 @@ export const RAIL_WIDTH = { default: 248, min: 200, max: 420 } as const;
 /** Per-profile client settings: the companion's side, docked width, and full-area sidebar width. */
 export type ClientSettings = { companionSide?: CompanionSide; sideWidth?: number; railWidth?: number };
 export type Theme = "system" | "dark" | "light";
+/** The Dock icon; `auto` follows macOS's own appearance, whatever `theme` is. */
+export type AppIcon = "light" | "dark" | "auto";
 export type UpdateChannel = "beta" | "edge";
 /** How this Mac presents the owner's notifications (Settings → Axe
  * Desktop → Notifications): which ones arrive is the server's
@@ -48,6 +51,7 @@ export type RcSettings = {
 export const DEFAULT_RC: RcSettings = { enabled: true, allowedBots: [], mutedBots: [], screenshotAllowedBots: [] };
 export type AppSettings = {
   theme: Theme;
+  appIcon: AppIcon;
   notifications: NotificationPrefs;
   /** Voice input's speech model on this Mac (`null`: this Mac's node's model, else the default; `shared/stt.ts`). */
   sttModel: string | null;
@@ -58,7 +62,7 @@ export type AppSettingsPatch = Partial<Omit<AppSettings, "notifications" | "rc">
   notifications?: Partial<NotificationPrefs>;
   rc?: Partial<RcSettings>;
 };
-export const DEFAULT_APP: AppSettings = { theme: "system", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC };
+export const DEFAULT_APP: AppSettings = { theme: "system", appIcon: BUILT_ICON.stable, notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC };
 
 function cleanBotList(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
@@ -166,6 +170,8 @@ export type ProfilesState = {
   profiles: ProfileView[];
   activation: Activation;
   app: AppSettings;
+  /** This app is Axe Edge. */
+  edge: boolean;
   keyStore: KeyStore;
 };
 
@@ -440,7 +446,7 @@ export const validateProfile = {
   },
   app(v: unknown) {
     const r = record(v, "settings");
-    only(r, "settings", ["theme", "notifications", "sttModel", "rc"]);
+    only(r, "settings", ["theme", "appIcon", "notifications", "sttModel", "rc"]);
     const p: AppSettingsPatch = {};
     if (r.sttModel !== undefined) {
       if (r.sttModel !== null && (typeof r.sttModel !== "string" || !MODEL_ID.test(r.sttModel))) throw new InvalidPayload("sttModel: a speech model id or null");
@@ -449,6 +455,10 @@ export const validateProfile = {
     if (r.theme !== undefined) {
       if (r.theme !== "system" && r.theme !== "dark" && r.theme !== "light") throw new InvalidPayload("theme: system, dark or light");
       p.theme = r.theme;
+    }
+    if (r.appIcon !== undefined) {
+      if (r.appIcon !== "light" && r.appIcon !== "dark" && r.appIcon !== "auto") throw new InvalidPayload("appIcon: light, dark or auto");
+      p.appIcon = r.appIcon;
     }
     if (r.notifications !== undefined) {
       const n = record(r.notifications, "notifications");

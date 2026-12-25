@@ -147,7 +147,7 @@ request, with the caller it verified, to one of them.
   private, summary, JSON Schema) next to the state it exposes; the companion's
   and app's are in `src/shared/companion-rc.ts` (`companion.form`,
   `companion.side`, `companion.width`, `companion.messages` [private],
-  `settings.theme`, `profile.active`, `rc.leases`, `search.open`, `ui.toast`),
+  `settings.theme`, `settings.appIcon`, `profile.active`, `rc.leases`, `search.open`, `ui.toast`),
   and Settings' in `src/shared/settings-rc.ts` (`settings.open`, `settings.close`,
   and the notification panels as `settings.rules.*` and
   `settings.notifications.*`, with the text the owner reads for each change).
@@ -326,10 +326,10 @@ version.
 | `src/main/hub/`, `src/main/notify/`, `src/main/voice/` | The data hub, native notifications, voice input |
 | `src/main/rc/` | `RcHost` (remote control: manifest, validation, who may) and the window channel; see [Remote control](#remote-control) |
 | `src/main/telemetry/`, `src/renderer/telemetry.ts` | The [local activity log](../docs/user/guides/activity-log.md): every event is defined in `src/shared/telemetry.ts`, where a field can hold a number, yes or no, or a name from a fixed list, never text. A new channel or action is covered by itself; give a new button a `data-control` id (or `data-testid`) and refresh the lists with `AXE_BLESS=1 npx vitest run src/shared/telemetry.test.ts` (twice) |
-| `src/main/settings.ts` | App settings (`settings.json`): theme, notifications, voice model, remote control (the companion's side and width are per profile, in `profiles.json`) |
+| `src/main/settings.ts` | App settings (`settings.json`): theme, app icon, notifications, voice model, remote control (the companion's side and width are per profile, in `profiles.json`) |
 | `src/preload/` | `index.ts` exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else; `browser-pane.ts` gives only the connected server's Control Plane page `window.axeDesktop.seal` (`src/shared/pane-seal.ts`, Main half `src/main/pane-seal.ts`); `widget-sandbox.ts` hands a generated widget its port |
 | `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, `@axe-os/data-hub` (server data), Zustand (companion state) |
-| `build/` | The app icons: Axe in Light Porcelain (`icon.icns`, `icon.ico`, `icons/` for Linux and the window icon) and Axe Edge in Dark Porcelain with its EDGE pill (`icon-edge.icns`), drawn from the brand art in `brand/` and `web/app/icon.svg` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon); `src/main/app-icon.test.ts` fails when they drift |
+| `build/` | The app icons: Axe in Light Porcelain (`icon.icns`, `icon.ico`, `icons/` for Linux and the window icon) and Axe Edge in Dark Porcelain with its EDGE pill (`icon-edge.icns`), and both apps in both looks for the Dock icon the user picks (`app-icons/`, `src/main/app-icon.ts`), drawn from the brand art in `brand/` and `web/app/icon.svg` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon); `src/main/app-icon.test.ts` fails when they drift |
 | `src/shared/` | Wire types (from `@axe-os/api-types`), frame parsing, IPC validators, profile views and validators, protocol levels, refs |
 
 ## Checks

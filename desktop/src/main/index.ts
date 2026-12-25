@@ -29,12 +29,17 @@ import { homedir, hostname, userInfo } from "node:os";
 import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
+import axeDark from "../../build/app-icons/axe-dark.png?asset";
+import axeLight from "../../build/app-icons/axe-light.png?asset";
+import edgeDark from "../../build/app-icons/edge-dark.png?asset";
+import edgeLight from "../../build/app-icons/edge-light.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { matchBrowserZoomShortcut, type BrowserEvent } from "../shared/browser";
 import { BLOB_SCHEME, CH, type AppKeyEvent, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SelectTabCommand, type SettingsSection } from "../shared/ipc";
 import type { ShortcutName } from "../shared/telemetry-note";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
 import { EDGE, STABLE, appIdentity, resolveUserDataPath, runRootsDir, stableAxeCandidates } from "./app-identity";
+import { APPEARANCE_CHANGED, DockIcon, systemDark } from "./app-icon";
 import { setLocalNetworkApp } from "./local-network";
 import { declineImport, edgeHasRun, importDetail, importPlan, runImport } from "./edge-import";
 import { AppMenu, updateDialogSpec } from "./app-menu";
@@ -414,6 +419,7 @@ app.whenReady().then(async () => {
   // Axe Edge follows edge only (shown in Settings as set, like AXE_DESKTOP_CHANNEL).
   const settings = new AppSettingsStore(env ? null : join(userData, "settings.json"), {
     env: id.kind === "edge" ? { ...process.env, AXE_DESKTOP_CHANNEL: "edge" } : process.env,
+    edge: id.kind === "edge",
   });
   const syncNativeTheme = () => {
     const dark = applyNativeTheme(nativeTheme, settings.app.theme);
@@ -421,6 +427,19 @@ app.whenReady().then(async () => {
   };
   syncNativeTheme();
   nativeTheme.on("updated", () => windowChrome?.syncTheme(nativeTheme.shouldUseDarkColors));
+  const dockArt = id.kind === "edge" ? { light: edgeLight, dark: edgeDark } : { light: axeLight, dark: axeDark };
+  const dockIcon =
+    process.platform === "darwin"
+      ? new DockIcon({
+          kind: id.kind,
+          choice: () => settings.app.appIcon,
+          systemDark: () => systemDark(systemPreferences),
+          // null (not in Electron's types) gives the Dock tile back to the bundle's icon.
+          show: (tone) => app.dock?.setIcon(tone ? dockArt[tone] : (null as unknown as string)),
+        })
+      : null;
+  dockIcon?.sync();
+  if (dockIcon) systemPreferences.subscribeNotification(APPEARANCE_CHANGED, () => dockIcon.sync());
   // What the window shows (setViewing): banners stay quiet for it while focused.
   let viewing: number[] = [];
   const currentProfileId = () => activator?.state.activeId ?? store.activeId ?? null;
@@ -796,6 +815,16 @@ app.whenReady().then(async () => {
         notify();
       },
     },
+    ...(dockIcon && {
+      appIcon: {
+        get: () => settings.app.appIcon,
+        set: (appIcon) => {
+          settings.set({ appIcon });
+          dockIcon.sync();
+          notify();
+        },
+      },
+    }),
     notifications: {
       get: () => settings.app.notifications,
       set: (patch) => {
@@ -946,6 +975,7 @@ app.whenReady().then(async () => {
       settings,
       settingsChanged: () => {
         syncNativeTheme();
+        dockIcon?.sync();
         rcHost.onPolicyChanged();
         rcHost.onSettingsChanged();
         bridge.refreshRcHello();

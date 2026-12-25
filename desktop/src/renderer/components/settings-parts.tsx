@@ -27,16 +27,18 @@ export function Segmented<T extends string>({
 }: {
   name: string;
   value: T;
-  options: [T, string][];
+  /** Value, label and, before the label, a small picture (decorative). */
+  options: [T, string, React.ReactNode?][];
   onChange: (v: T) => void;
   disabled?: boolean;
 }) {
   const uid = useId();
   return (
     <div className={styles.segmented} role="radiogroup" aria-label={name} aria-disabled={disabled || undefined}>
-      {options.map(([v, label]) => (
+      {options.map(([v, label, picture]) => (
         <label key={v} className={styles.segment} data-checked={v === value || undefined}>
           <input type="radio" name={`${uid}-${name}`} value={v} checked={v === value} disabled={disabled} onChange={() => onChange(v)} />
+          {picture}
           {label}
         </label>
       ))}

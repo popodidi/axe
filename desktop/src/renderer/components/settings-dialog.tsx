@@ -18,7 +18,8 @@
  *   - Speech-to-Text: a node's model for its voice messages
  *     (speech-models.tsx `NodeModels`, on the active profile's server).
  *   The header holds the profile's tools: Copy Shell Env and Open Portal.
- * - Axe Desktop (this Mac): General (theme, and the active profile's
+ * - Axe Desktop (this Mac): General (theme, the Dock
+ *   icon, and the active profile's
  *   companion side: where the companion docks, saved with that profile),
  *   Voice (voice input's model, microphone and language; speech-models.tsx
  *   `VoiceModels`), CLI (the `axe` command in PATH, cli-path.tsx) and
@@ -33,11 +34,16 @@
  */
 import { AlertDialog, Alert, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip, useToast } from "@axe-os/ui";
 import { useEffect, useState } from "react";
-import { plainHttpRisk, shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type Theme, type CompanionSide } from "../../shared/profiles";
+import { plainHttpRisk, shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type AppIcon, type Theme, type CompanionSide } from "../../shared/profiles";
 import { APP_SECTIONS, PROFILE_SECTIONS, SECTION_TITLES, type SettingsSection } from "../../shared/settings-sections";
 import type { UpdateState } from "../../shared/updates";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
+import axeDark from "../../../build/app-icons/axe-dark-preview.png";
+import axeLight from "../../../build/app-icons/axe-light-preview.png";
+import edgeDark from "../../../build/app-icons/edge-dark-preview.png";
+import edgeLight from "../../../build/app-icons/edge-light-preview.png";
+import { isMacPlatform } from "../../shared/shortcuts";
 import { keyStoreText } from "../profiles";
 import { CliSettings, copiedText } from "./cli-path";
 import { PLAIN_HTTP_WARNING, probeMessage } from "./profile-setup";
@@ -390,6 +396,7 @@ export function SettingsDialog({
   );
 
   const activeProfile = state.profiles.find((x) => x.id === state.activation.activeId);
+  const icons = state.edge ? { light: edgeLight, dark: edgeDark } : { light: axeLight, dark: axeDark };
   const general = (
     <Panel aria-label="Appearance">
       <PanelHead label="Appearance" />
@@ -405,6 +412,27 @@ export function SettingsDialog({
           onChange={(theme) => void api.setAppSettings({ theme })}
         />
       </Row>
+      {isMacPlatform() && (
+        <Row label="App icon" hint="In the Dock while the app runs. Auto follows macOS.">
+          <Segmented<AppIcon>
+            name="App icon"
+            value={state.app.appIcon}
+            options={[
+              ["light", "Light", <img key="light" className={styles.iconPreview} src={icons.light} alt="" />],
+              ["dark", "Dark", <img key="dark" className={styles.iconPreview} src={icons.dark} alt="" />],
+              [
+                "auto",
+                "Auto",
+                <span key="auto" className={styles.iconPair}>
+                  <img className={styles.iconPreview} src={icons.dark} alt="" />
+                  <img className={styles.iconPreview} src={icons.light} alt="" />
+                </span>,
+              ],
+            ]}
+            onChange={(appIcon) => void api.setAppSettings({ appIcon })}
+          />
+        </Row>
+      )}
       {activeProfile && (
         <Row label="Companion side" hint={`Where the companion docks (⌘B), for ${activeProfile.name}`}>
           <Segmented<CompanionSide>

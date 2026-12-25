@@ -471,6 +471,9 @@
 }
 .segment {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
   padding: var(--space-4px) var(--space-12px);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
@@ -484,6 +487,18 @@
   position: absolute;
   opacity: 0;
   pointer-events: none;
+}
+.iconPreview {
+  display: block;
+  width: var(--settings-icon-preview);
+  height: var(--settings-icon-preview);
+}
+/* Auto: the light icon with the dark one behind it. */
+.iconPair {
+  display: inline-flex;
+}
+.iconPair > :first-child {
+  margin-right: calc(var(--settings-icon-preview) / -2);
 }
 .segmented[aria-disabled] .segment {
   cursor: default;

@@ -18,7 +18,7 @@ import { openSettings, rail } from "./settings";
 const owner = { principal: "owner", kind: "owner" as const, run: null };
 const bot = (run: number) => ({ principal: "bot:cos", kind: "bot" as const, run });
 
-async function setup(api = new MockApi()) {
+async function setup(api = new MockApi(), mac = true) {
   const channel = new RcUiChannel((id, call) => (api.emitRcCall(id, call), true));
   const setPrefs = (patch: Partial<NotificationPrefs>) => {
     const app = api.profiles.app;
@@ -28,6 +28,7 @@ async function setup(api = new MockApi()) {
     ui: (call) => channel.call(call),
     info: () => ({ client_id: "c1", name: "test-mac", app_version: "0.1.0" }),
     notifications: { get: () => api.profiles.app.notifications, set: setPrefs },
+    ...(mac && { appIcon: { get: () => api.profiles.app.appIcon, set: (appIcon) => api.setProfiles({ app: { ...api.profiles.app, appIcon } }) } }),
   });
   api.rcReply = (id, reply) => channel.reply(id, reply);
   api.rcState = (patch) => host.notify(patch);
@@ -80,6 +81,27 @@ describe("settings.open and settings.close", () => {
     await t.user.click(within(rail(dialog()!)).getByRole("button", { name: "CLI" }));
     await t.do("settings.open", { section: "connection" });
     expect(shown()).toBe("Connection");
+  });
+});
+
+describe("settings.appIcon", () => {
+  it("is set like the theme: the bot asks once, the change is told and Undo puts it back", async () => {
+    const t = await setup();
+    expect(await t.set({ "settings.appIcon": "dark" }, bot(9))).toMatchObject({ ok: false, error: { code: "rc_consent_pending" } });
+    expect(t.api.profiles.app.appIcon).toBe("light");
+    act(() => void t.host.respondConsent(t.host.driveView().prompt!.id, "allow_run"));
+    expect(await t.set({ "settings.appIcon": "dark" }, bot(9))).toMatchObject({ ok: true });
+    expect(t.api.profiles.app.appIcon).toBe("dark");
+    expect(t.said()).toBe("switched the app icon to dark");
+    await act(async () => void (await t.host.undo(t.host.driveView().lastChange!.id)));
+    expect(t.api.profiles.app.appIcon).toBe("light");
+    expect(await t.set({ "settings.appIcon": "blue" })).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
+  });
+
+  it("is refused where there is no Dock, and nothing else of the change applies", async () => {
+    const t = await setup(new MockApi(), false);
+    expect(await t.set({ "settings.notifications.sound": "subtle", "settings.appIcon": "dark" })).toMatchObject({ ok: false, error: { code: "rc_unavailable" } });
+    expect(t.api.profiles.app).toMatchObject({ appIcon: "light", notifications: { sound: "silent" } });
   });
 });
 
@@ -304,7 +326,7 @@ describe("a bot's grant", () => {
     await t.set(off, bot(4));
     await answer(t.host, "allow_run");
     const settable = rcEntries().filter((e) => e.scope === "settings" && !e.action).map((e) => e.name);
-    expect(settable.filter((n) => !/^settings\.(rules|notifications)\./.test(n))).toEqual(["companion.side", "settings.theme"]);
+    expect(settable.filter((n) => !/^settings\.(rules|notifications)\./.test(n))).toEqual(["companion.side", "settings.appIcon", "settings.theme"]);
     const rc = structuredClone(t.api.profiles.app.rc);
     for (const path of ["settings.remote.enabled", "settings.rc.allowedBots", "rc.enabled", "settings.connection.apiKey", "settings.connection.url", "settings.node.enabled", "settings.cli.path", "settings.updates.channel", "settings.notifications.offerDismissed"]) {
       expect(await t.set({ [path]: true }, bot(4)), path).toMatchObject({ ok: false, error: { code: "rc_unknown" } });

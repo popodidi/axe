@@ -1048,6 +1048,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `companion.width` | 320 to 560 | the docked width in px, saved with the profile (`view`) |
 | `companion.messages` | read-only, owner-only | visible chat/thread ids (`private`) |
 | `settings.theme` | `system`, `dark`, `light` | color theme (`settings`) |
+| `settings.appIcon` | `light`, `dark`, `auto` | the Dock icon on this Mac (`settings`) |
 | `settings.open` (action) | `section`: `connection`, `node`, `speech`, `rules`, `general`, `remote`, `voice`, `notifications`, `cli`, `privacy`, `updates` | opens Settings on that section, or moves an open one there with its unsaved edits kept (`view`) |
 | `settings.close` (action) | none | closes Settings; refused with `rc_unavailable` while you have unsaved edits there (`view`) |
 | `settings.rules.*`, `settings.notifications.*` | see [Notification settings](#notification-settings-over-remote-control) | the controls of **Notification Rules** and **Notifications** (`settings`) |
@@ -1093,7 +1094,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     request prompts again. A one-time `show` does not authorize later reads or
     writes, and a one-time `watch` covers only that read-only stream.
   - **Allow this run** — grants all supported remote-control actions (reads,
-    watch, layout/view controls, and settings: `settings.theme`,
+    watch, layout/view controls, and settings: `settings.theme`, `settings.appIcon`,
     `companion.side` and the notification settings) for that bot run without repeat prompts until the run
     ends.
   - **Always allow `<bot>`** — grants the same supported window and settings

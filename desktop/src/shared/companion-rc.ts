@@ -65,6 +65,14 @@ export const SETTINGS_THEME = defineRc({
   schema: { enum: ["system", "dark", "light"] },
 });
 
+export const SETTINGS_APP_ICON = defineRc({
+  name: "settings.appIcon",
+  kind: "write",
+  scope: "settings",
+  summary: "The app's Dock icon on this Mac (light, dark, or auto to follow macOS)",
+  schema: { enum: ["light", "dark", "auto"] },
+});
+
 export const PROFILE_ACTIVE = defineRc({
   name: "profile.active",
   kind: "read",

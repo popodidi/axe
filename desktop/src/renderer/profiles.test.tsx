@@ -255,7 +255,7 @@ describe("Settings", () => {
     await goTo(user, dialog, "General");
     await user.click(within(dialog).getByRole("radio", { name: "Light" }));
     await eventually(() => expect(document.documentElement.dataset.theme).toBe("light"));
-    expect(api.profiles.app).toEqual({ theme: "light", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC });
+    expect(api.profiles.app).toEqual({ theme: "light", appIcon: "light", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC });
     // Esc closes the dialog, not the HUD under it.
     const mode = screen.getByTestId("hud").dataset.mode;
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });

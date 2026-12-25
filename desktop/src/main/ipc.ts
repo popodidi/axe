@@ -132,7 +132,7 @@ export type NotifyIpc = {
 
 /** What the renderer knows about profiles: redacted views only. */
 export function profilesState(store: ProfileStore, activator: ProfileActivator, settings: AppSettingsStore): ProfilesState {
-  return { profiles: store.views(), activation: activator.state, app: settings.app, keyStore: store.keyStore() };
+  return { profiles: store.views(), activation: activator.state, app: settings.app, edge: settings.edge, keyStore: store.keyStore() };
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
