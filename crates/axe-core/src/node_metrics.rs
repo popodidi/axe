@@ -861,17 +861,43 @@ pub fn forget(conn: &Connection, node: &str) -> Result<usize> {
     Ok(n)
 }
 
-/// Drops raw samples and rollups past their retention at `now`; returns the
-/// rows dropped from each.
-pub fn prune(conn: &Connection, now: i64, cfg: &Cfg) -> Result<(usize, usize)> {
-    let raw = conn.execute(
-        "DELETE FROM node_samples WHERE at < ?1",
-        [now - cfg.raw_retention_hours as i64 * 3600],
-    )?;
+/// Drops at most `limit` raw samples, and as many rollups, past their retention
+/// at `now`; returns the rows dropped from each. The caller holds the server's
+/// only writer meanwhile, so it repeats a full batch with a new lock
+/// ([`PRUNE_BATCH`]).
+pub fn prune(conn: &Connection, now: i64, cfg: &Cfg, limit: usize) -> Result<(usize, usize)> {
+    let raw = now - cfg.raw_retention_hours as i64 * 3600;
     let cut = now - cfg.rollup_retention_days as i64 * 86400;
-    let rolled = conn.execute("DELETE FROM node_rollups WHERE bucket < ?1", [cut])?;
-    conn.execute("DELETE FROM node_net_rollups WHERE bucket < ?1", [cut])?;
-    Ok((raw, rolled))
+    let raw = conn.execute(&prune_sql("node_samples", "at"), params![raw, limit as i64])?;
+    let rolled = conn.execute(
+        &prune_sql("node_rollups", "bucket"),
+        params![cut, limit as i64],
+    )?;
+    let net = conn.execute(
+        &prune_sql("node_net_rollups", "bucket"),
+        params![cut, limit as i64],
+    )?;
+    Ok((raw, rolled.max(net)))
+}
+
+/// Rows of a table one [`prune`] call drops.
+pub const PRUNE_BATCH: usize = 500;
+
+/// Deletes `table`'s rows with `time` below ?1, at most ?2. Both the nodes and
+/// each node's old rows come from the `(node, time)` key: `time < ?1` alone has
+/// no index and reads the whole table, half a minute on a cold disk.
+fn prune_sql(table: &str, time: &str) -> String {
+    format!(
+        "DELETE FROM {table} WHERE rowid IN (
+          WITH RECURSIVE nodes(node) AS (
+           SELECT min(node) FROM {table}
+           UNION ALL
+           SELECT (SELECT min(t.node) FROM {table} t WHERE t.node > nodes.node)
+           FROM nodes WHERE nodes.node IS NOT NULL
+          )
+          SELECT old.rowid FROM nodes CROSS JOIN {table} old
+          WHERE old.node = nodes.node AND old.{time} < ?1 LIMIT ?2)"
+    )
 }
 
 /// The newest stored sample of node `node`.
@@ -1544,6 +1570,7 @@ mod tests {
             &c,
             t0 + cfg.rollup_retention_days as i64 * 86400 + 600,
             &cfg,
+            PRUNE_BATCH,
         )
         .unwrap();
         let left: i64 = c
@@ -1592,7 +1619,7 @@ mod tests {
         ] {
             record(&c, "n1", at, sample(1.0, 1), &cfg).unwrap();
         }
-        let (raw, rolled) = prune(&c, now, &cfg).unwrap();
+        let (raw, rolled) = prune(&c, now, &cfg, PRUNE_BATCH).unwrap();
         assert_eq!((raw, rolled), (2, 1));
         let left: Vec<i64> = c
             .prepare("SELECT at FROM node_samples ORDER BY at")
@@ -1607,7 +1634,58 @@ mod tests {
             .query_row("SELECT count(*) FROM node_rollups", [], |r| r.get(0))
             .unwrap();
         assert_eq!(buckets, 3);
-        assert_eq!(prune(&c, now, &cfg).unwrap(), (0, 0));
+        assert_eq!(prune(&c, now, &cfg, PRUNE_BATCH).unwrap(), (0, 0));
+    }
+
+    /// The server prunes right after start, on a cold disk, holding its only
+    /// writer: reading the whole table there blocks every write.
+    #[test]
+    fn prune_reads_only_old_rows() {
+        let c = db();
+        for (table, time) in [
+            ("node_samples", "at"),
+            ("node_rollups", "bucket"),
+            ("node_net_rollups", "bucket"),
+        ] {
+            let plan: Vec<String> = c
+                .prepare(&format!("EXPLAIN QUERY PLAN {}", prune_sql(table, time)))
+                .unwrap()
+                .query_map(params![0, 1], |r| r.get(3))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            let old = format!("(node=? AND {time}<?)");
+            assert!(plan.iter().any(|l| l.contains(&old)), "{table}: {plan:?}");
+            for l in &plan {
+                assert!(
+                    !l.starts_with(&format!("SCAN {table}")) && !l.starts_with("SCAN old"),
+                    "{table}: {plan:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn prune_drops_every_nodes_old_rows_in_batches() {
+        let c = db();
+        let cfg = cfg();
+        let now = 1_800_000_000;
+        let old = now - cfg.raw_retention_hours as i64 * 3600 - 60;
+        for node in ["a", "b", "c"] {
+            for at in [old - 30, old, now] {
+                record(&c, node, at, sample(1.0, 1), &cfg).unwrap();
+            }
+        }
+        let dropped: Vec<usize> = (0..3).map(|_| prune(&c, now, &cfg, 4).unwrap().0).collect();
+        assert_eq!(dropped, [4, 2, 0]);
+        let left: Vec<(String, i64)> = c
+            .prepare("SELECT node, at FROM node_samples ORDER BY node")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(left, ["a", "b", "c"].map(|n| (n.to_string(), now)));
     }
 
     #[test]

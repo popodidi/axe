@@ -34,6 +34,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **Many doc reads at once no longer take a server offline.** Every read of a doc or folder ran several `git` processes, so a burst of them could use up a small server's CPU: reads and other calls got 503, and the health check failed. The server now keeps the docs it has read, up to 16 MB, until the next write, and reads the others from `git` one at a time.
 - **An upgrade waits for Litestream.** A server that moves its database to a new schema on start exited with "database is locked" when Litestream, or any other program, wrote at the same moment, and needed a restart or two. It now waits up to 30 seconds for the lock.
 - **Choose a light or dark app icon.** **Settings → General → App icon** in Axe (macOS) has **Light**, **Dark** and **Auto**, which follows macOS. The Dock icon changes at once and stays chosen after a restart; until you choose, nothing changes. `axe rc set settings.appIcon=dark` does the same. See [App icon](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md#app-icon).
+- **A server answers at once after a restart.** Right after start the server read its whole table of node samples to drop the old ones, and no write got through meanwhile. On a slow or cold disk that took half a minute, and requests timed out. It now reads only the rows it drops, a few at a time.
 
 ## v0.17.2
 
