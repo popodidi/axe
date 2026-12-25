@@ -228,6 +228,7 @@ fn a_bot_folder_follows_the_run_root_between_runs_and_back() {
         "echo \"$PWD ${AXE_RUN_ROOT:-unset} $AXE_SECRETS_DIR\" > \"$OUT/service\"; exec sleep 300",
     ]);
     r.service_is("running");
+    let before = r.runs().len();
     node.stop();
     std::fs::remove_file(r.out.join("service")).unwrap();
 
@@ -236,6 +237,9 @@ fn a_bot_folder_follows_the_run_root_between_runs_and_back() {
     wait_for("the service", || !r.read("service").is_empty());
     let service = |at: &Path| format!("{0} unset {0}/.secrets\n", at.display());
     assert_eq!(r.read("service"), service(&old));
+    // The stop told the bot about its service, and that run comes at any
+    // time now: wait for it, or it may be the one that is held.
+    r.ran(before);
     std::fs::write(r.out.join("hold"), "").unwrap();
     let live = r.runs().len() + 1;
     r.srv.ok(&["bot", "wake", "b", "--now", "--note", "go"]);
