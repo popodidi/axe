@@ -228,7 +228,7 @@ export function MoreList<T>({ items, cap, children }: { items: readonly T[]; cap
     <>
       {(open ? items : items.slice(0, cap)).map(children)}
       {items.length > cap && (
-        <button ref={button} type="button" className={styles.more} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button data-command="pane.press" ref={button} type="button" className={styles.more} aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? "Show less" : `+${items.length - cap} more`}
         </button>
       )}

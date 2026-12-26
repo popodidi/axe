@@ -49,7 +49,7 @@ function parts(original: ChatMessage | undefined, me: string) {
 export function ReplyQuote({ original, me, onShow }: { original: ChatMessage | undefined; me: string; onShow: () => void }) {
   const p = parts(original, me);
   return (
-    <button
+    <button data-command="chat.jump"
       type="button"
       className={styles.quote}
       data-missing={p.missing || undefined}
@@ -78,7 +78,7 @@ export function ReplyChip({ original, me, onCancel }: { original: ChatMessage; m
         </span>
         <span className={styles.text}>{p.text}</span>
       </div>
-      <button data-control="reply-cancel" type="button" className={styles.cancel} aria-label="Cancel reply" onClick={onCancel}>
+      <button data-command="message.send" data-control="reply-cancel" type="button" className={styles.cancel} aria-label="Cancel reply" onClick={onCancel}>
         ×
       </button>
     </div>

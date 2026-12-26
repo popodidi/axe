@@ -92,6 +92,7 @@ export type IpcDeps = {
   workspaces?: ProfileStateStore;
   /** Per-profile companion/view state (`src/renderer/ui-state.ts`); absent: returns null. */
   uiStates?: ProfileStateStore;
+  layouts?: ProfileStateStore;
   /** Main-managed isolated WebContentsView manager for `axe.browser` panes. */
   browserViews?: BrowserViewManager;
   /** Main-managed isolated WebContentsView manager for Tier-2 generated widgets. */
@@ -263,6 +264,16 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid: dropped.
     }
   });
+  handle(CH.getLayouts, guard(() => d.layouts?.get(P.activator.state.activeId ?? "none") ?? null));
+  handle(
+    CH.setLayouts,
+    guard((state: unknown) => {
+      const [clean] = validate.layouts(state);
+      if (!d.layouts) return refused(404, "Layouts are not kept in this build");
+      d.layouts.set(P.activator.state.activeId ?? "none", clean);
+      return ok(null);
+    }),
+  );
   handle(
     CH.getWorkspace,
     guard(() => {

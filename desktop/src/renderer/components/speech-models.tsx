@@ -68,7 +68,7 @@ export function ModelList({
         return (
           <li key={m.id} className={styles.model} data-status={m.status} data-current={m.id === current || undefined}>
             <label className={styles.pick}>
-              <input
+              <input data-command="voice.model"
                 type="radio"
                 name={name}
                 value={m.id}
@@ -95,18 +95,18 @@ export function ModelList({
               {m.status === "downloading" ? (
                 <>
                   <Progress model={m} />
-                  <Button variant="ghost" onClick={() => actions.onCancel(m.id)} aria-label={`Cancel downloading ${m.label}`}>
+                  <Button data-command="voice.download" variant="ghost" onClick={() => actions.onCancel(m.id)} aria-label={`Cancel downloading ${m.label}`}>
                     Cancel
                   </Button>
                 </>
               ) : installed ? (
                 m.id !== current && (
-                  <Button variant="ghost" onClick={() => actions.onRemove(m.id)} disabled={busy} aria-label={`Remove ${m.label}`}>
+                  <Button data-command="voice.remove" variant="ghost" onClick={() => actions.onRemove(m.id)} disabled={busy} aria-label={`Remove ${m.label}`}>
                     Remove
                   </Button>
                 )
               ) : (
-                <Button onClick={() => actions.onDownload(m.id)} disabled={busy} aria-label={`${m.status === "error" ? "Retry" : "Download"} ${m.label}`}>
+                <Button data-command="voice.download" onClick={() => actions.onDownload(m.id)} disabled={busy} aria-label={`${m.status === "error" ? "Retry" : "Download"} ${m.label}`}>
                   {m.status === "error" ? "Retry" : "Download"}
                 </Button>
               )}
@@ -164,7 +164,7 @@ export function VoiceModels() {
         }}
       />
       <Row label="Automatic" hint={v.setting === null ? `In use: ${auto}` : `Use ${auto} instead of a fixed pick`}>
-        <Button variant="ghost" disabled={busy || v.setting === null} onClick={() => void run(() => unwrap(api.setAppSettings({ sttModel: null })))}>
+        <Button data-command="voice.model" variant="ghost" disabled={busy || v.setting === null} onClick={() => void run(() => unwrap(api.setAppSettings({ sttModel: null })))}>
           {v.setting === null ? "Automatic" : "Use automatic"}
         </Button>
       </Row>
@@ -203,7 +203,7 @@ export function NodeModels({ active, preferred }: { active: boolean; preferred?:
       <PanelHead label="Voice messages" meta={connected ? "Connected" : "Not connected"} />
       <Row label="Node" hint="Its bots' voice messages are transcribed on it with this model.">
         {nodes.length > 1 ? (
-          <Select ariaLabel="Node" value={node ?? ""} options={nodes.map((n) => ({ value: n.name, label: n.name }))} onChange={setPicked} />
+          <Select data-command="node.speech" ariaLabel="Node" value={node ?? ""} options={nodes.map((n) => ({ value: n.name, label: n.name }))} onChange={setPicked} />
         ) : (
           <code className={settings.mono}>{node}</code>
         )}
@@ -227,7 +227,7 @@ export function NodeModels({ active, preferred }: { active: boolean; preferred?:
           />
           {v.configured !== null && (
             <Row label="Default" hint={`Back to ${v.models.find((m) => m.id === v.default)?.label ?? v.default}, the built-in model`}>
-              <Button variant="ghost" disabled={busy} onClick={() => void run(() => unwrap(api.hubAction({ type: "setNodeStt", node, model: null })))}>
+              <Button data-command="node.speech" variant="ghost" disabled={busy} onClick={() => void run(() => unwrap(api.hubAction({ type: "setNodeStt", node, model: null })))}>
                 Use default
               </Button>
             </Row>

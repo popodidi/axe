@@ -34,9 +34,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useToast } from "@axe-os/ui";
 import { useCompanionLayout, useWindowSize } from "../companion-motion";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
-import { clampRailWidth, clampWidth, executeChatCommand, focusActiveChatComposer, overlayLayerOpen } from "../hud-store";
+import { clampRailWidth, clampWidth, executeChatCommand, FULL_RAIL_MIN_WIDTH, focusActiveChatComposer, overlayLayerOpen } from "../hud-store";
 import { chatOwnsKey, trackKeySurface } from "../key-scope";
 import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
+import type { CommandId } from "../../shared/commands";
 import type { SettingsSection } from "../../shared/ipc";
 import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
@@ -79,7 +80,7 @@ function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
           {nodeRunning ? "Your local node is running, but bots" : "Bots"} cannot execute until a runtime is logged in.
         </p>
       </div>
-      <button
+      <button data-command="portal.open"
         data-control="notice-open-runtimes"
         type="button"
         className={styles.noticeAction}
@@ -96,8 +97,6 @@ function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
 
 /** Arrow keys move the docked width this much. */
 const WIDTH_STEP = 16;
-/** Minimum window width to dock the full-area left chat list beside the conversation. */
-const FULL_RAIL_MIN_WIDTH = 760;
 /** Minimum width reserved for the main chat surface beside a docked full-area sidebar. */
 const FULL_MAIN_MIN_WIDTH = 420;
 /** Minimum breathing room kept beside a narrow overlay sidebar drawer. */
@@ -108,6 +107,7 @@ export function Hud({
   theme = "dark",
   previewOccluded = false,
   onSettings,
+  onCommand,
   onWidth,
   onRailWidth,
   local = false,
@@ -121,6 +121,8 @@ export function Hud({
   previewOccluded?: boolean;
   /** Opens Settings on a section, or on the one shown last. */
   onSettings?: (section?: SettingsSection) => void;
+  /** Runs a command picked in ⌘K. */
+  onCommand?: (id: CommandId, layout?: string) => void;
   onWidth?: (w: number) => void;
   onRailWidth?: (w: number) => void;
   local?: boolean;
@@ -154,6 +156,7 @@ export function Hud({
   const cmdk = useHud((s) => s.cmdk);
   const cmdkIntent = useHud((s) => s.cmdkIntent);
   const cmdkNewTab = useHud((s) => s.cmdkNewTab);
+  const cmdkQuery = useHud((s) => s.cmdkQuery);
   const preview = useHud((s) => s.preview);
   const jump = useHud((s) => s.jump);
   const connected = conn.status === "connected" || conn.status === "reconnecting";
@@ -638,7 +641,7 @@ export function Hud({
     body = (
       <div className={styles.empty} role="alert">
         <p>{chats.error instanceof Error ? chats.error.message : "Could not load chats"}</p>
-        <button type="button" onClick={() => void chats.refetch()}>
+        <button data-command="chat.expand" type="button" onClick={() => void chats.refetch()}>
           Retry
         </button>
       </div>
@@ -647,13 +650,13 @@ export function Hud({
     body = (
       <div className={styles.empty} role="alert">
         <p>{bots.error instanceof Error ? bots.error.message : "Could not load bots"}</p>
-        <button type="button" onClick={() => void bots.refetch()}>
+        <button data-command="chat.expand" type="button" onClick={() => void bots.refetch()}>
           Retry
         </button>
       </div>
     );
   else if (!chat && noChat && active.length > 0 && !creating)
-    body = <BotPicker bots={active} host={conn.host} pairing={pairing} error={pairError} onPick={(b) => void openBot(b)} />;
+    body = <BotPicker data-command="bot.start" bots={active} host={conn.host} pairing={pairing} error={pairError} onPick={(b) => void openBot(b)} />;
   else if (!chat && noChat && bots.data) body = profiles && <FirstRun state={profiles} embedded onCreate={createBot} />;
   else if (!chat)
     body = (
@@ -806,7 +809,7 @@ export function Hud({
                   />
                 </div>
                 {railDocked && (
-                  <div
+                  <div data-command="sidebar.width"
                     className={styles.railResizer}
                     role="separator"
                     aria-orientation="vertical"
@@ -829,7 +832,7 @@ export function Hud({
           </div>
         </div>
         {docked && (
-          <div
+          <div data-command="chat.width"
             ref={resizerRef}
             className={styles.resizer}
             role="separator"
@@ -847,12 +850,14 @@ export function Hud({
       </div>
       {renaming !== null && <RenameBot bot={renaming} onClose={() => setRenaming(null)} />}
       {cmdk && (
-        <Cmdk
+        <Cmdk data-command="search.pick"
           me={me}
           fresh={unopened}
           activeDriver={drive?.driver ?? drive?.watcher ?? null}
           splitIntent={cmdkIntent ? { position: cmdkIntent.position } : null}
           newTabIntent={!cmdkIntent && cmdkNewTab}
+          query={cmdkQuery}
+          onCommand={onCommand}
           onTakeOver={() => void api.rcTakeOver()}
           onSettings={onSettings}
           onClose={() => store.getState().setCmdk(false)}

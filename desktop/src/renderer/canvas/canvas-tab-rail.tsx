@@ -609,7 +609,7 @@ export function CanvasTabRail({
       {isVertical && (
         <div className={styles.railHeader}>
           {!isCollapsed && <span className={styles.railTitle}>Tabs</span>}
-          <button
+          <button data-command="tabs.collapse"
             type="button"
             className={styles.ctrlBtn}
             data-testid="canvas-tab-rail-collapse"
@@ -642,7 +642,7 @@ export function CanvasTabRail({
           const isEditing = editingTabId === tab.id && !isCollapsed;
 
           return (
-            <div
+            <div data-command="tab.select"
               key={tab.id}
               ref={(el) => {
                 if (el) tabRefs.current.set(tab.id, el);
@@ -679,7 +679,7 @@ export function CanvasTabRail({
               <TabKindIcon kind={primaryWidgetKind(tab)} />
               {!isCollapsed &&
                 (isEditing ? (
-                  <input
+                  <input data-command="tab.rename"
                     ref={renameInputRef}
                     type="text"
                     className={styles.renameInput}
@@ -710,7 +710,7 @@ export function CanvasTabRail({
                         {paneCount}
                       </span>
                     )}
-                    <button
+                    <button data-command="tab.close"
                       type="button"
                       tabIndex={-1}
                       className={styles.tabClose}
@@ -744,7 +744,7 @@ export function CanvasTabRail({
       </div>
 
       <div className={styles.controls}>
-        <button
+        <button data-command="tab.new"
           type="button"
           className={styles.ctrlBtn}
           data-testid="canvas-tab-new"
@@ -756,7 +756,7 @@ export function CanvasTabRail({
         </button>
 
         <div className={styles.menuAnchor}>
-          <button
+          <button data-command="tabs.place"
             ref={menuTriggerRef}
             type="button"
             className={styles.ctrlBtn}
@@ -780,7 +780,7 @@ export function CanvasTabRail({
             >
               <div className={styles.menuHeading}>Tab rail edge</div>
               {PLACEMENTS.map((opt) => (
-                <button
+                <button data-command="tabs.place"
                   key={opt.value}
                   type="button"
                   role="menuitemradio"

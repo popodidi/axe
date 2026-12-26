@@ -193,7 +193,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       h2: ({ children }) => <h2 id={nextHeadingId(children)}>{children}</h2>,
       h3: ({ children }) => <h3 id={nextHeadingId(children)}>{children}</h3>,
       a: ({ href, download, children }) => (
-        <a
+        <a data-command="link.open"
           data-control="link"
           href={href}
           onClick={(e) => {
@@ -330,7 +330,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
         railTab={railTab}
         railTop={
           <>
-            <Tabs
+            <Tabs data-command="pane.press"
               aria-label="Document inspector"
               tabs={["Info", comments.length > 0 ? `Comments (${comments.length})` : "Comments"]}
               value={railTab === "comments" ? (comments.length > 0 ? `Comments (${comments.length})` : "Comments") : "Info"}

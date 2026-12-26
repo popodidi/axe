@@ -97,7 +97,7 @@ function Attachments({ list, by, at }: { list: Attachment[]; by: string; at: str
       {images.length > 0 && (
         <div className={styles.images} data-count={Math.min(images.length, 4)}>
           {images.map((a) => (
-            <button
+            <button data-command="link.open"
               data-control="attachment-image"
               key={a.sha256}
               type="button"
@@ -127,7 +127,7 @@ function Attachments({ list, by, at }: { list: Attachment[]; by: string; at: str
             </div>
           ) : (
             <div key={a.sha256} className={styles.file}>
-              <button
+              <button data-command="link.open"
                 data-control="attachment-file"
                 type="button"
                 className={styles.fileOpen}
@@ -190,7 +190,7 @@ function Buttons({ chatId, m, readOnly, decided }: { chatId: number; m: ChatMess
       {buttons.map(([label, data], i) => {
         const mine = chosen?.data === data;
         return (
-          <button
+          <button data-command="message.press"
             data-control="message-button"
             key={data}
             type="button"
@@ -226,7 +226,7 @@ function Reactions({ chatId, m, me, readOnly }: { chatId: number; m: ChatMessage
   return (
     <div className={styles.reactions}>
       {[...counts].map(([emoji, n]) => (
-        <button
+        <button data-command="message.press"
           data-control="message-reaction"
           key={emoji}
           type="button"
@@ -671,7 +671,7 @@ function CollapsibleContent({
         {collapsible && <div className={styles.textFade} data-shown={collapsed || undefined} aria-hidden="true" data-testid="message-text-fade" />}
       </div>
       {collapsible && (
-        <button
+        <button data-command="chat.expand"
           type="button"
           className={styles.expandToggle}
           aria-expanded={expanded}
@@ -790,7 +790,7 @@ export const MessageView = memo(function MessageView({
     );
   else if (editing !== null)
     body = (
-      <textarea
+      <textarea data-command="message.press"
         data-control="message-edit"
         className={styles.editor}
         aria-label="Edit message"
@@ -882,7 +882,7 @@ export const MessageView = memo(function MessageView({
         {!f.deleted && <Buttons chatId={chatId} m={m} readOnly={readOnly} decided={decided} />}
         {!f.deleted && <Reactions chatId={chatId} m={m} me={me} readOnly={readOnly} />}
         {!inThread && m.thread && m.thread.reply_count > 0 && (
-          <button data-control="message-open-thread" type="button" className={styles.threadPill} onClick={(e) => onOpenThread(m, e.currentTarget)}>
+          <button data-command="chat.open" data-control="message-open-thread" type="button" className={styles.threadPill} onClick={(e) => onOpenThread(m, e.currentTarget)}>
             ↳ {m.thread.reply_count} {m.thread.reply_count === 1 ? "reply" : "replies"}
           </button>
         )}
@@ -896,7 +896,7 @@ export const MessageView = memo(function MessageView({
             {picker ? (
               <>
                 {QUICK_REACTIONS.map((e) => (
-                  <button
+                  <button data-command="message.press"
                     data-control="message-react"
                     key={e}
                     type="button"
@@ -910,29 +910,29 @@ export const MessageView = memo(function MessageView({
                     {e}
                   </button>
                 ))}
-                <button data-control="message-react-close" type="button" className={styles.barButton} aria-label="Close reactions" onClick={() => setPicker(false)}>
+                <button data-command="message.press" data-control="message-react-close" type="button" className={styles.barButton} aria-label="Close reactions" onClick={() => setPicker(false)}>
                   ×
                 </button>
               </>
             ) : (
               <>
                 {!readOnly && (
-                  <BarButton data-control="message-react" label="React" onClick={() => setPicker(true)}>
+                  <BarButton data-command="message.press" data-control="message-react" label="React" onClick={() => setPicker(true)}>
                     <Icon name="react" />
                   </BarButton>
                 )}
                 {onShowInChat && (
-                  <BarButton data-control="message-show-in-chat" label="Show in chat" onClick={onShowInChat}>
+                  <BarButton data-command="chat.jump" data-control="message-show-in-chat" label="Show in chat" onClick={onShowInChat}>
                     <Icon name="show" />
                   </BarButton>
                 )}
                 {showReplyAction && (
-                  <BarButton data-control="message-reply" label="Reply" onClick={() => replyTo(chatId, m)}>
+                  <BarButton data-command="message.send" data-control="message-reply" label="Reply" onClick={() => replyTo(chatId, m)}>
                     <Icon name="reply" />
                   </BarButton>
                 )}
                 {showThreadAction && (
-                  <BarButton
+                  <BarButton data-command="thread.start"
                     data-control="message-reply-in-thread"
                     label="Reply in thread"
                     tip={canThread ? "Reply in thread" : "This server does not support threads"}
@@ -943,7 +943,7 @@ export const MessageView = memo(function MessageView({
                   </BarButton>
                 )}
                 {m.text && (
-                  <BarButton data-control="message-copy" label={copied ? "Copied" : "Copy"} onClick={copy}>
+                  <BarButton data-command="clipboard.copy" data-control="message-copy" label={copied ? "Copied" : "Copy"} onClick={copy}>
                     <Icon name={copied ? "check" : "copy"} />
                   </BarButton>
                 )}
@@ -963,7 +963,7 @@ export const MessageView = memo(function MessageView({
           </div>
         )}
       </div>
-      <AlertDialog
+      <AlertDialog data-command="message.delete"
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
         title="Delete this message?"

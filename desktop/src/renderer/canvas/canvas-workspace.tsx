@@ -336,7 +336,7 @@ function PaneBox({
   return (
     <LinkDispatchProvider originPaneId={pane.paneId}>
       <PaneHeaderSlotContext.Provider value={headerSlotCtx}>
-        <section
+        <section data-command="pane.focus"
           ref={containerRef}
           className={styles.pane}
           data-testid={`canvas-pane-${pane.paneId}`}
@@ -388,7 +388,7 @@ function PaneBox({
               <div ref={setExtraActionsEl} className={styles.extraActions} hidden={!hasExtraActions} />
               {hasExtraActions && <span className={styles.actionDivider} aria-hidden="true" />}
               {isDocPane && (
-                <button
+                <button data-command="pane.settings"
                   data-control="pane-reading-mode"
                   type="button"
                   className={styles.actionBtn}
@@ -408,7 +408,7 @@ function PaneBox({
                 </button>
               )}
               {api.syncWidgetWindow && manifest && supportsWindow(manifest) && !removed && (
-                <button
+                <button data-command="pane.window"
                   type="button"
                   data-control="pane-window"
                   className={styles.actionBtn}
@@ -421,7 +421,7 @@ function PaneBox({
               )}
               {compactActions ? (
                 <div ref={overflowRef} className={styles.overflowWrap}>
-                  <button
+                  <button data-command="pane.press"
                     data-control="pane-more"
                     type="button"
                     className={styles.actionBtn}
@@ -436,7 +436,7 @@ function PaneBox({
                   </button>
                   {effectiveOverflowOpen && (
                     <div className={styles.overflowMenu} role="menu" aria-label={`Pane actions for ${label}`}>
-                      <button
+                      <button data-command="pane.split"
                         data-control="pane-split-right"
                         type="button"
                         role="menuitem"
@@ -451,7 +451,7 @@ function PaneBox({
                         <span>Split right</span>
                         <kbd className={styles.overflowHint}>⌘D</kbd>
                       </button>
-                      <button
+                      <button data-command="pane.split"
                         data-control="pane-split-down"
                         type="button"
                         role="menuitem"
@@ -466,7 +466,7 @@ function PaneBox({
                         <span>Split down</span>
                         <kbd className={styles.overflowHint}>⌘⇧D</kbd>
                       </button>
-                      <button
+                      <button data-command="pane.zoom"
                         data-control="pane-zoom"
                         type="button"
                         role="menuitem"
@@ -489,7 +489,7 @@ function PaneBox({
                 </div>
               ) : (
                 <>
-                  <button
+                  <button data-command="pane.split"
                     data-control="pane-split-right"
                     type="button"
                     className={styles.actionBtn}
@@ -505,7 +505,7 @@ function PaneBox({
                   >
                     <SplitRightIcon className={styles.actionIcon} />
                   </button>
-                  <button
+                  <button data-command="pane.split"
                     data-control="pane-split-down"
                     type="button"
                     className={styles.actionBtn}
@@ -521,7 +521,7 @@ function PaneBox({
                   >
                     <SplitDownIcon className={styles.actionIcon} />
                   </button>
-                  <button
+                  <button data-command="pane.zoom"
                     data-control="pane-zoom"
                     type="button"
                     className={styles.actionBtn}
@@ -538,7 +538,7 @@ function PaneBox({
                   </button>
                 </>
               )}
-              <button
+              <button data-command="pane.close"
                 data-control="pane-close"
                 type="button"
                 className={styles.actionBtn}
@@ -1062,7 +1062,7 @@ function CanvasTabSurface({
           {showEmptyHint && (
             <div className={styles.emptyHintLayer} data-testid="canvas-empty-hints">
               <div className={styles.emptyHintGroup} role="group" aria-label="Keyboard shortcuts">
-                <button
+                <button data-command="search.toggle"
                   type="button"
                   className={styles.emptyHint}
                   aria-label={`${SHORTCUTS.search.ariaAction} (${searchKey})`}
@@ -1075,7 +1075,7 @@ function CanvasTabSurface({
                   <span className={styles.emptyHintLabel}>{SHORTCUTS.search.hint}</span>
                 </button>
                 <div className={styles.emptyHintSecondaryRow}>
-                  <button
+                  <button data-command="chat.visibility"
                     type="button"
                     className={styles.emptyHintRow}
                     aria-label={`${SHORTCUTS.toggleChatVisibility.ariaAction} (${visibilityKey})`}
@@ -1087,7 +1087,7 @@ function CanvasTabSurface({
                     </kbd>
                     <span className={styles.emptyHintSecondaryLabel}>{SHORTCUTS.toggleChatVisibility.hint}</span>
                   </button>
-                  <button
+                  <button data-command="chat.layout"
                     type="button"
                     className={styles.emptyHintRow}
                     aria-label={`${SHORTCUTS.toggleChatLayout.ariaAction} (${layoutKey})`}
@@ -1141,7 +1141,7 @@ function CanvasTabSurface({
               const title = titles[id]?.title ?? defaultTitle(p);
               const selected = id === activePaneId;
               return (
-                <button
+                <button data-command="pane.focus"
                   key={id}
                   type="button"
                   role="tab"
@@ -1193,7 +1193,7 @@ function CanvasTabSurface({
             targetLayout.gutters.map((g) => {
               const dragging = draggingSplitId === g.id;
               return (
-                <div
+                <div data-command="pane.resize"
                   key={g.id}
                   ref={(el) => {
                     if (el) gutterRefs.current.set(g.id, el);

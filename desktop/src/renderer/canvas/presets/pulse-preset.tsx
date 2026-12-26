@@ -97,7 +97,7 @@ export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
             </div>
           </div>
           <div className={styles.heroMeta}>
-            <BotPicker bot={bot} names={bots.map((b) => b.name)} onPick={(name) => configure({ bot: name })} />
+            <BotPicker data-command="pane.settings" bot={bot} names={bots.map((b) => b.name)} onPick={(name) => configure({ bot: name })} />
             <span>
               <span className={styles.clock}>{new Date(now).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>
               {escalated > 0 && ` · ${escalated} escalated`}
@@ -195,7 +195,7 @@ function BotPicker({ bot, names, onPick }: { bot: string; names: string[]; onPic
   const list = [...new Set([...names, ...(bot ? [bot] : [])])].sort((a, b) => a.localeCompare(b));
   return (
     <span className={styles.picker} data-active={bot ? true : undefined}>
-      <select aria-label="Bot" title="Show one bot" value={bot} onChange={(e) => onPick(e.target.value)}>
+      <select data-command="pane.settings" aria-label="Bot" title="Show one bot" value={bot} onChange={(e) => onPick(e.target.value)}>
         <option value="">All bots</option>
         {list.map((name) => (
           <option key={name} value={name}>

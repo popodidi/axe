@@ -110,7 +110,7 @@ export function CodeViewer({ source, path, contentType, mode, wrap, onWrapChange
           )}
         </div>
         <div className={styles.actions}>
-          <button
+          <button data-command="pane.press"
             type="button"
             className={styles.btn}
             aria-pressed={wrap}
@@ -119,7 +119,7 @@ export function CodeViewer({ source, path, contentType, mode, wrap, onWrapChange
           >
             Wrap
           </button>
-          <button
+          <button data-command="clipboard.copy"
             data-control="code-copy"
             type="button"
             className={cx(styles.btn, styles.copyBtn)}

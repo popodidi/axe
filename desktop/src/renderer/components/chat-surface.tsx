@@ -71,6 +71,7 @@ import { COMPOSER_PLACEHOLDER } from "./slash-commands";
 import { MessageView, toggleMotion, type Decision } from "./message-view";
 import { useThreadFocusMotion } from "../thread-focus-motion";
 import { EXPAND_PATH, RESTORE_PATH } from "./title-bar";
+import { clampThreadWidth as clampWidth, setThreadWidth, THREAD_DEFAULT, THREAD_MAX, THREAD_MIN, useThreadWidth } from "../thread-width";
 import styles from "./chat-surface.module.css";
 
 /** Whether the window has focus and shows: only then does reading mark
@@ -551,7 +552,7 @@ const MessageList = memo(function MessageList({
     content = (
       <div className={styles.note} role="alert">
         <p>{q.error instanceof Error ? q.error.message : "Could not load messages"}</p>
-        <button type="button" className={styles.textButton} onClick={() => void q.refetch()}>
+        <button data-command="chat.expand" type="button" className={styles.textButton} onClick={() => void q.refetch()}>
           Retry
         </button>
       </div>
@@ -649,7 +650,7 @@ const MessageList = memo(function MessageList({
         </div>
       </div>
       {away && (
-        <button
+        <button data-command="chat.expand"
           data-control="chat-to-end"
           type="button"
           className={styles.toEnd}
@@ -686,32 +687,7 @@ function RepliesSeparator({ count }: { count: number }) {
   );
 }
 
-/** The thread pane's width range and step (px); desktop-tokens.css mirrors the range. */
-export const THREAD_MIN = 280;
-export const THREAD_MAX = 720;
-export const THREAD_DEFAULT = 400;
 const THREAD_STEP = 16;
-/** Where the chosen width lives (renderer localStorage, kept across restarts). */
-export const THREAD_WIDTH_KEY = "axe-desktop.thread-width";
-
-const clampWidth = (w: number) => Math.round(Math.min(THREAD_MAX, Math.max(THREAD_MIN, w)));
-
-function storedWidth(): number {
-  try {
-    const v = Number(localStorage.getItem(THREAD_WIDTH_KEY));
-    return Number.isFinite(v) && v > 0 ? clampWidth(v) : THREAD_DEFAULT;
-  } catch {
-    return THREAD_DEFAULT;
-  }
-}
-
-function keepWidth(w: number) {
-  try {
-    localStorage.setItem(THREAD_WIDTH_KEY, String(w));
-  } catch {
-    // Storage off: the width lasts for this session only.
-  }
-}
 
 /** The wide layout's separator: drag (frame-coalesced, follows the pointer), arrows, Home/End, double-click resets. */
 function ThreadResizer({ width, onWidth }: { width: number; onWidth: (w: number, keep: boolean) => void }) {
@@ -770,7 +746,7 @@ function ThreadResizer({ width, onWidth }: { width: number; onWidth: (w: number,
     onWidth(clampWidth(next), true);
   };
   return (
-    <div
+    <div data-command="thread.width"
       className={styles.resizer}
       role="separator"
       aria-orientation="vertical"
@@ -797,7 +773,7 @@ function ReadOnlyFooter({ chat }: { chat: Chat }) {
   return (
     <p className={styles.readOnly}>
       Read-only view of bot-to-bot conversation ·{" "}
-      <button
+      <button data-command="portal.open"
         type="button"
         className={styles.textButton}
         onClick={(e) => {
@@ -817,7 +793,7 @@ function ArchivedThreadFooter({ parentTitle, onBack }: { parentTitle: string; on
   return (
     <p className={styles.readOnly} data-testid="archived-thread-footer">
       This thread is archived and cannot receive messages.{" "}
-      <button type="button" className={styles.textButton} onClick={onBack} data-testid="archived-thread-back">
+      <button data-command="thread.close" type="button" className={styles.textButton} onClick={onBack} data-testid="archived-thread-back">
         Back to {parentTitle}
       </button>
     </p>
@@ -1050,7 +1026,7 @@ export function ChatSurface({
     }
     return created.current.id;
   };
-  const [threadWidth, setThreadWidth] = useState(storedWidth);
+  const threadWidth = useThreadWidth();
   const surface = useRef<HTMLElement>(null);
   const [focusMotion, focusCap] = useThreadFocusMotion(surface, Boolean(open && threadFocus), Boolean(open && splitSurface && onThreadFocus));
   // The chosen width as a custom property; CSS clamps it to the card.
@@ -1067,7 +1043,6 @@ export function ChatSurface({
     }
     threadEl?.style.removeProperty("--thread-chosen");
     setThreadWidth(w);
-    keepWidth(w);
   };
 
   const openThread = useCallback(
@@ -1101,7 +1076,7 @@ export function ChatSurface({
           <div className={styles.headerLeft}>
             {leading}
             <div className={styles.titleAnchor}>
-              <button
+              <button data-command="chat.switcher"
                 ref={switcherRef}
                 type="button"
                 className={styles.switcher}
@@ -1178,13 +1153,13 @@ export function ChatSurface({
         >
           <header className={styles.header}>
             <div className={styles.headerLeft}>
-              <button data-control="thread-back" type="button" className={styles.back} onClick={onCloseThread} aria-label={`Back to ${title}`}>
+              <button data-command="thread.close" data-control="thread-back" type="button" className={styles.back} onClick={onCloseThread} aria-label={`Back to ${title}`}>
                 <span aria-hidden="true">←</span>
                 <span className={styles.backLabel}>{title}</span>
               </button>
               <h2 className={styles.threadTitle} title={currentThreadTitle}>
                 {editingTitle && canManageThread ? (
-                  <input
+                  <input data-command="chat.rename"
                     ref={titleInputRef}
                     type="text"
                     className={styles.threadTitleInput}
@@ -1215,7 +1190,7 @@ export function ChatSurface({
                     }}
                   />
                 ) : canManageThread ? (
-                  <button
+                  <button data-command="chat.rename"
                     ref={titleBtnRef}
                     type="button"
                     className={styles.threadTitleBtn}
@@ -1238,7 +1213,7 @@ export function ChatSurface({
             </div>
             <div className={styles.headerRight}>
               {canManageThread && (
-                <button
+                <button data-command="chat.rename"
                   type="button"
                   className={styles.headerAction}
                   disabled={archivingThread}
@@ -1251,7 +1226,7 @@ export function ChatSurface({
                 </button>
               )}
               {onThreadFocus && open && (
-                <button
+                <button data-command="thread.focus"
                   type="button"
                   className={`${styles.headerAction} ${styles.focusAction}`}
                   onClick={() => onThreadFocus(!threadFocus)}
@@ -1263,7 +1238,7 @@ export function ChatSurface({
                   <FocusGlyph focused={threadFocus} />
                 </button>
               )}
-              <button data-control="thread-close" type="button" className={styles.close} onClick={onCloseThread} aria-label="Close thread" title="Close thread pane">
+              <button data-command="thread.close" data-control="thread-close" type="button" className={styles.close} onClick={onCloseThread} aria-label="Close thread" title="Close thread pane">
                 ×
               </button>
             </div>

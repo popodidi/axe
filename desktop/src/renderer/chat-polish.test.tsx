@@ -13,7 +13,7 @@ import { MockApi, botOf } from "../test/mock-api";
 import { composerValue, eventually, mountApp, settle } from "../test/render";
 import { botState } from "./components/bot-status";
 import { ago, cmdkItems } from "./components/cmdk";
-import { THREAD_DEFAULT, THREAD_MAX, THREAD_MIN, THREAD_WIDTH_KEY } from "./components/chat-surface";
+import { THREAD_DEFAULT, THREAD_MAX, THREAD_MIN, THREAD_WIDTH_KEY } from "./thread-width";
 
 const composer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;
 const chips = () => [...document.querySelectorAll<HTMLLIElement>('[aria-label="Attachments"] li')];

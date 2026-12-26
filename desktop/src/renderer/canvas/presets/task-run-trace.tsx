@@ -326,10 +326,10 @@ function PromptBox({
         </span>
       </summary>
       <div className={styles.promptView} role="group" aria-label={`${title} view`}>
-        <Button size="sm" aria-pressed={view === "rendered"} onClick={() => setView("rendered")}>
+        <Button data-command="pane.press" size="sm" aria-pressed={view === "rendered"} onClick={() => setView("rendered")}>
           Rendered
         </Button>
-        <Button size="sm" aria-pressed={view === "raw"} onClick={() => setView("raw")}>
+        <Button data-command="pane.press" size="sm" aria-pressed={view === "raw"} onClick={() => setView("raw")}>
           Raw
         </Button>
       </div>
@@ -644,7 +644,7 @@ function TaskRunTrace({
   return (
     <div className={styles.traceRoot} data-testid={`task-run-trace-${runId}`}>
       <header className={styles.traceHeader}>
-        <Button data-control="run-trace-back" size="sm" onClick={onBack} aria-label="Back to runs">
+        <Button data-command="pane.press" data-control="run-trace-back" size="sm" onClick={onBack} aria-label="Back to runs">
           ← Runs
         </Button>
         <h3 className={styles.traceTitle}>
@@ -671,7 +671,7 @@ function TaskRunTrace({
                 ["errors", errorCount > 0 ? `Errors (${errorCount})` : "Errors"],
               ] as const
             ).map(([k, label]) => (
-              <Button
+              <Button data-command="pane.press"
                 key={k}
                 size="sm"
                 aria-pressed={filter === k}
@@ -684,12 +684,12 @@ function TaskRunTrace({
         )}
         <span className={styles.actions}>
           {(error || unavailable) && !pruned && (
-            <Button size="sm" onClick={handleRetry}>
+            <Button data-command="pane.press" size="sm" onClick={handleRetry}>
               Retry
             </Button>
           )}
           {run && !run.ended_at && !error && !unavailable && (
-            <Button
+            <Button data-command="pane.press"
               size="sm"
               onClick={() => {
                 const next = !paused;
@@ -703,13 +703,13 @@ function TaskRunTrace({
               {paused ? "Resume" : "Pause"}
             </Button>
           )}
-          <Button size="sm" onClick={handleJumpLatest}>
+          <Button data-command="pane.press" size="sm" onClick={handleJumpLatest}>
             Jump to latest
           </Button>
-          <Button size="sm" aria-pressed={raw} onClick={() => setRaw((v) => !v)}>
+          <Button data-command="pane.press" size="sm" aria-pressed={raw} onClick={() => setRaw((v) => !v)}>
             {raw ? "Show conversation" : "Inspect raw events"}
           </Button>
-          <Button
+          <Button data-command="pane.press"
             size="sm"
             aria-expanded={showDetails}
             aria-controls={`run-details-${runId}`}
@@ -743,7 +743,7 @@ function TaskRunTrace({
           ) : (
             <>
               <div className={styles.historyBar}>
-                <Button
+                <Button data-command="pane.press"
                   size="sm"
                   busy={loadingMore}
                   disabled={!loadingMore && (beginning || loading || !ready || !!error)}
@@ -871,7 +871,7 @@ export function TaskRunsSection({
               const hint = r.log_path ? hints.get(r.log_path) : undefined;
               return (
                 <li key={r.id}>
-                  <button
+                  <button data-command="pane.press"
                     type="button"
                     className={styles.runRow}
                     data-testid={`task-run-row-${r.id}`}

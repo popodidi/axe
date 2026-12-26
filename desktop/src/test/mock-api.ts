@@ -715,6 +715,14 @@ export class MockApi implements AxeApi {
       }
     }
   }
+  layouts = new Map<string, unknown>();
+  async getLayouts(): Promise<unknown | null> {
+    return structuredClone(this.layouts.get(this.profiles.activation.activeId ?? "none") ?? null);
+  }
+  async setLayouts(state: unknown): Promise<Result<null>> {
+    this.layouts.set(this.profiles.activation.activeId ?? "none", structuredClone(state));
+    return { ok: true, value: null };
+  }
   async getUiState(): Promise<unknown | null> {
     return structuredClone(this.uiStates.get(this.profiles.activation.activeId ?? "none") ?? null);
   }

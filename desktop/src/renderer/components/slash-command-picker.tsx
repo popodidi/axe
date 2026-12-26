@@ -85,7 +85,7 @@ export function SlashCommandPicker({
   if (!open || !caret || !pos || items.length === 0) return null;
 
   const popup = (
-    <div
+    <div data-command="chat.write"
       ref={popupRef}
       id={id}
       role="listbox"
@@ -103,7 +103,7 @@ export function SlashCommandPicker({
         const active = idx === activeIndex;
         const disabled = !availability.available;
         return (
-          <div
+          <div data-command="chat.write"
             key={descriptor.name}
             id={`${id}-opt-${idx}`}
             role="option"

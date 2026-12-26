@@ -87,10 +87,12 @@ import {
   type RcWatchRequest,
   type RcWindow,
 } from "../../shared/rc";
+import "../../shared/app-rc";
 import "../../shared/companion-rc";
 import "../../shared/workspace-rc";
 import "../../shared/chat-rc";
 import { toldAction, toldPatch } from "../../shared/rc-told";
+import type { WindowControl, WindowSize } from "./window-control";
 import { parseAsk, type ParsedAsk } from "./rc-ask";
 import { fillRefs, parseSteps, stepRefs, stepText, type ParsedStep } from "./rc-steps";
 import { prefPatch, PREFS, readPref, RULES } from "../../shared/settings-rc";
@@ -147,6 +149,7 @@ export type RcHostDeps = {
   appIcon?: { get(): AppIcon; set(i: AppIcon): void };
   /** How this Mac shows notifications (`settings.notifications.*`). */
   notifications?: { get(): NotificationPrefs; set(patch: Partial<NotificationPrefs>): void };
+  window?: WindowControl;
   activeProfile?: () => string | null;
   /** Main-process scoped screenshot capture (`workspace.screenshot`). */
   screenshot?: (args: Record<string, unknown>) => Promise<RcResult>;
@@ -1435,7 +1438,7 @@ export class RcHost {
     }
   }
 
-  /** This Mac's settings changed (Settings, the menu): tells the watchers of
+  /** This Mac's settings (Settings, the menu) or the window itself changed: tells the watchers of
    * the ones read before. */
   onSettingsChanged(): void {
     this.notify(Object.fromEntries(Object.keys(this.lastState).filter((k) => this.isMainPath(k) && k !== "rc.leases").map((k) => [k, this.readMainPath(k)])));
@@ -2115,7 +2118,7 @@ export class RcHost {
   }
 
   private isMainPath(name: string): boolean {
-    return name === "rc.leases" || name === "profile.active" || name === "settings.theme" || name === "settings.appIcon" || name.startsWith(PREFS);
+    return name.startsWith("window.") || name === "rc.leases" || name === "profile.active" || name === "settings.theme" || name === "settings.appIcon" || name.startsWith(PREFS);
   }
 
   private readMainPath(name: string): unknown {
@@ -2123,6 +2126,8 @@ export class RcHost {
     if (name === "profile.active") return this.deps.activeProfile ? this.deps.activeProfile() : (this.deps.info().profile ?? null);
     if (name === "settings.theme") return this.deps.theme ? this.deps.theme.get() : "system";
     if (name === "settings.appIcon") return this.deps.appIcon?.get() ?? null;
+    if (name === "window.fullScreen") return this.deps.window?.get()?.fullScreen ?? null;
+    if (name === "window.size") return this.deps.window?.get()?.size ?? null;
     if (name.startsWith(PREFS)) return readPref(name, this.deps.notifications?.get() ?? DEFAULT_NOTIFICATIONS, this.now());
     return undefined;
   }
@@ -2146,6 +2151,11 @@ export class RcHost {
     const out: Record<string, unknown> = {};
     const main = Object.keys(patch).filter((k) => this.isMainPath(k));
     if ("settings.appIcon" in patch && !this.deps.appIcon) return { ok: false, error: rcError(409, "rc_unavailable", "the app icon can be changed only on a Mac") };
+    if (main.some((k) => k.startsWith("window."))) {
+      const now = this.deps.window?.get();
+      if (!now) return { ok: false, error: rcError(409, "rc_unavailable", "Axe has no window open", "open the window, then retry") };
+      if ("window.size" in patch && (patch["window.fullScreen"] ?? now.fullScreen)) return { ok: false, error: rcError(409, "rc_unavailable", "a full-screen window has no size of its own", "leave full screen first: window.fullScreen=false") };
+    }
     const uiPatch = Object.fromEntries(Object.entries(patch).filter(([k]) => !main.includes(k)));
     // The window may refuse its part, so it goes first: then nothing changed.
     if (Object.keys(uiPatch).length) {
@@ -2153,8 +2163,11 @@ export class RcHost {
       if (!r.ok) return r;
       if (r.value && typeof r.value === "object") Object.assign(out, r.value as Record<string, unknown>);
     }
+    if ("window.fullScreen" in patch) await this.deps.window?.setFullScreen(patch["window.fullScreen"] as boolean);
+    if ("window.size" in patch) this.deps.window?.setSize(patch["window.size"] as WindowSize);
     const prefs: Partial<NotificationPrefs> = {};
     for (const k of main) {
+      if (k.startsWith("window.")) continue;
       if (k === "settings.theme") this.deps.theme?.set(patch[k] as Theme);
       else if (k === "settings.appIcon") this.deps.appIcon?.set(patch[k] as AppIcon);
       else Object.assign(prefs, prefPatch(k, patch[k], this.now()));

@@ -363,7 +363,7 @@ function HeatCard({ data, bot, lens, onLens }: { data: PulseData; bot: string; l
         <h3>{lens === "you" ? "Your attention by hour" : "Runs started by hour"}</h3>
         <div className={styles.lens} role="radiogroup" aria-label="Show">
           {LENSES.map((l) => (
-            <button key={l.id} type="button" role="radio" aria-checked={lens === l.id} onClick={() => onLens(l.id)}>
+            <button data-command="pane.settings" key={l.id} type="button" role="radio" aria-checked={lens === l.id} onClick={() => onLens(l.id)}>
               {l.label}
             </button>
           ))}
@@ -423,13 +423,13 @@ const TaskRow = memo(function TaskRow({ task, age: when, shown, onOpen }: { task
     <div className={styles.row} data-selected={shown || undefined}>
       <TaskDot state={task.state} className={waits ? styles.waitDot : styles.taskDot} />
       <span className={styles.id}>#{task.id}</span>
-      <button type="button" className={styles.rowOpen} title={task.title} aria-current={shown ? "true" : undefined} onClick={(e) => onOpen(task.id, e)}>
+      <button data-command="link.open" type="button" className={styles.rowOpen} title={task.title} aria-current={shown ? "true" : undefined} onClick={(e) => onOpen(task.id, e)}>
         {task.title}
       </button>
       {first && (
         <span className={styles.deps}>
           <span>{waitsOn.length > 0 ? "Waits on" : "Unblocks"}</span>
-          <button type="button" title={tip(first)} onClick={(e) => onOpen(first.id, e)}>
+          <button data-command="link.open" type="button" title={tip(first)} onClick={(e) => onOpen(first.id, e)}>
             #{first.id}
           </button>
           {rest.length > 0 && <span title={rest.map(tip).join("\n")}>+{rest.length}</span>}
@@ -541,7 +541,7 @@ function routineRow(r: RoutineSummary, now: number, onOpen: OpenTask): AutoRow &
       [
         "Last task",
         r.latest_task ? (
-          <button type="button" onClick={(e) => onOpen(r.latest_task!, e)}>
+          <button data-command="link.open" type="button" onClick={(e) => onOpen(r.latest_task!, e)}>
             #{r.latest_task}
           </button>
         ) : (
@@ -597,7 +597,7 @@ function AutoLine({ row }: { row: AutoRow }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" className={styles.row} data-auto="" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button data-command="pane.press" type="button" className={styles.row} data-auto="" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className={styles.dot} data-tone={row.tone} aria-hidden="true" />
         <span className={styles.autoName} data-off={row.tone === "off" || undefined} title={row.name}>
           {row.name}

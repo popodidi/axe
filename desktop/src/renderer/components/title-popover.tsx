@@ -213,7 +213,7 @@ export function LocalChatSwitcher({
     const time = row.kind === "bot" ? "" : ago(row.at);
     return (
       <li key={row.id} role="option" aria-selected={highlighted} className={styles.rowWrap}>
-        <button
+        <button data-command="chat.open"
           data-control="chat-switcher-item"
           type="button"
           className={styles.row}
@@ -259,7 +259,7 @@ export function LocalChatSwitcher({
 
   let cursor = 0;
   return (
-    <div
+    <div data-command="chat.switcher"
       ref={rootRef}
       className={styles.popover}
       data-mode="local-chats"
@@ -271,7 +271,7 @@ export function LocalChatSwitcher({
       onKeyDown={onKeyDown}
     >
       <div className={styles.searchBox}>
-        <input
+        <input data-command="search.query"
           data-control="chat-switcher-filter"
           ref={inputRef}
           type="text"
@@ -312,7 +312,7 @@ export function LocalChatSwitcher({
         )}
       </div>
       <div className={styles.footer}>
-        <button
+        <button data-command="search.toggle"
           type="button"
           className={styles.footerAction}
           data-testid="local-switcher-global-search"
@@ -322,7 +322,7 @@ export function LocalChatSwitcher({
           <kbd className={styles.kbd}>⌘K</kbd>
         </button>
         {onRename && (
-          <button type="button" className={styles.footerAction} data-fit data-control="rename-bot" onClick={onRename}>
+          <button data-command="chat.rename" type="button" className={styles.footerAction} data-fit data-control="rename-bot" onClick={onRename}>
             Rename…
           </button>
         )}
@@ -448,7 +448,7 @@ export function ScopedThreadPopover({
     const working = botState(t.status) === "working";
     return (
       <li key={t.id} role="option" aria-selected={highlighted} className={styles.rowWrap}>
-        <button
+        <button data-command="chat.open"
           data-control="thread-switcher-item"
           type="button"
           className={styles.row}
@@ -485,7 +485,7 @@ export function ScopedThreadPopover({
   let cursor = 0;
   const placeholder = totalThreads > 0 ? `Filter ${totalThreads} threads in ${parentTitle}…` : `Filter threads in ${parentTitle}…`;
   return (
-    <div
+    <div data-command="chat.switcher"
       ref={rootRef}
       className={styles.popover}
       data-mode="scoped-threads"
@@ -498,7 +498,7 @@ export function ScopedThreadPopover({
       onKeyDown={onKeyDown}
     >
       <div className={styles.searchBox}>
-        <input
+        <input data-command="search.query"
           data-control="thread-switcher-filter"
           ref={inputRef}
           type="text"
@@ -540,7 +540,7 @@ export function ScopedThreadPopover({
               </>
             )}
             {pages.next && (
-              <button
+              <button data-command="sidebar.threads"
                 type="button"
                 className={styles.loadMore}
                 disabled={pages.loadingMore}
@@ -555,7 +555,7 @@ export function ScopedThreadPopover({
       </div>
       <div className={styles.footer}>
         <label className={styles.archiveToggle}>
-          <input
+          <input data-command="sidebar.threads"
             type="checkbox"
             checked={includeArchived}
             onChange={(e) => {
@@ -567,7 +567,7 @@ export function ScopedThreadPopover({
           <span>Include archived</span>
         </label>
         {onRename ? (
-          <button type="button" className={styles.footerAction} data-fit data-control="rename-bot" onClick={onRename}>
+          <button data-command="chat.rename" type="button" className={styles.footerAction} data-fit data-control="rename-bot" onClick={onRename}>
             Rename…
           </button>
         ) : (

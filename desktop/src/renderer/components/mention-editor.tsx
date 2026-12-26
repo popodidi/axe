@@ -1340,7 +1340,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         <div className={styles.srOnly} aria-live="polite" aria-atomic="true">
           {announcement}
         </div>
-        <SlashCommandPicker
+        <SlashCommandPicker data-command="chat.write"
           id={slashPickerId}
           open={slashPickerOpen && !hidden}
           caret={caretRect}
@@ -1351,7 +1351,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           onSelect={selectSlashItem}
           onHover={setSlashActiveIndex}
         />
-        <MentionPicker
+        <MentionPicker data-command="chat.write"
           id={pickerId}
           open={pickerOpen && !hidden}
           caret={caretRect}

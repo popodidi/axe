@@ -6,14 +6,14 @@
  */
 import type { Chat } from "../shared/api-types";
 import { encodeDraftWire } from "../shared/draft";
-import type { AxeApi } from "../shared/ipc";
+import type { AxeApi, Result } from "../shared/ipc";
 import { rcError, type RcUiReply } from "../shared/rc";
 import { draftContextKey, type DraftStoreApi } from "./draft-store";
 import { hubLoadUntil } from "./hub-client";
 import type { HudStore } from "./hud-store";
 import { showInMainChat } from "./link-router";
 
-const METHODS = ["updateProfile", "widgetLoadManifest", "widgetInspect", "browserAction", "browserNavigate", "getState", "listChats", "getDraft", "setDraft", "blobUrl"] as const;
+const METHODS = ["updateProfile", "widgetLoadManifest", "widgetInspect", "browserAction", "browserNavigate", "getState", "listChats", "getDraft", "setDraft", "blobUrl", "syncWidgetWindow", "getLayouts", "setLayouts", "getLocalStt", "installLocalStt", "cancelLocalStt", "getUpdates", "checkUpdates"] as const;
 
 /**
  * All of the app's API that remote control may use in the window. What is
@@ -24,11 +24,13 @@ const METHODS = ["updateProfile", "widgetLoadManifest", "widgetInspect", "browse
 export type RcApi = Pick<AxeApi, (typeof METHODS)[number]> & {
   /** Loads chat `chat` back to message `message`; false: it is not there. */
   loadMessage(chat: number, message: number): Promise<boolean>;
+  /** Which speech model voice input uses; null: automatic. The app's other settings stay out of reach. */
+  setVoiceModel(model: string | null): Promise<Result<unknown>>;
 };
 
 export function rcApi(api: AxeApi): RcApi {
   const own = Object.fromEntries(METHODS.filter((m) => api[m]).map((m) => [m, (...a: unknown[]) => (api[m] as (...a: unknown[]) => unknown).apply(api, a)]));
-  return { ...own, loadMessage: (chat: number, message: number) => hubLoadUntil(api, chat, message) } as unknown as RcApi;
+  return { ...own, loadMessage: (chat: number, message: number) => hubLoadUntil(api, chat, message), setVoiceModel: (sttModel: string | null) => api.setAppSettings({ sttModel }) } as unknown as RcApi;
 }
 
 /** Whose text a message box holds, in the draft store's `lastTextSourceId`. */

@@ -52,10 +52,12 @@
  */
 import { createContext, useContext } from "react";
 import type { ChatMessage } from "../shared/api-types";
+import type { SEARCH_FILTERS } from "../shared/search-filters";
 import type { ChatShortcutCommand } from "../shared/shortcuts";
 import { createStore, useStore, type StoreApi } from "zustand";
 import { RAIL_WIDTH, SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
 
+type SearchFilter = (typeof SEARCH_FILTERS)[number];
 export type Form = "hidden" | "full" | "side";
 export type ExpandedForm = "full" | "side";
 export type Layer = "preview" | "cmdk" | "recording" | "title_popover" | "reply" | "thread_focus" | "thread" | "full";
@@ -75,6 +77,10 @@ export type CmdkPlacementIntent = {
   position: "right" | "bottom";
   token: number;
 };
+
+/** Below this window width the full chat's list lies over the chat instead of beside it. */
+export const FULL_RAIL_MIN_WIDTH = 760;
+export const narrowFull = () => innerWidth < FULL_RAIL_MIN_WIDTH;
 
 export const clampWidth = (w: number) => Math.round(Math.min(SIDE_WIDTH.max, Math.max(SIDE_WIDTH.min, w)));
 export const clampRailWidth = (w: number, max: number = RAIL_WIDTH.max) => {
@@ -128,6 +134,10 @@ export type HudState = {
   /** The current ⌘K invocation is a "new tab" pick (⌘T / File → New Tab / tab rail +): the
    * picked item opens in a new canvas tab, and dismissing creates nothing. */
   cmdkNewTab: boolean;
+  /** What the current ⌘K was opened to look for (remote control's `search.open`). */
+  cmdkQuery: { text: string; filter: SearchFilter | null; n: number } | null;
+  /** The "Canvas layouts" dialog is open. */
+  layouts: boolean;
   composerFocus: number | null;
   preview: PreviewModalItem | null;
   recording: boolean;
@@ -168,6 +178,9 @@ export type HudState = {
   /** Focuses chat (or thread) `id`'s composer once it renders; null drops it. */
   focusComposer(id: number | null): void;
   setCmdk(open: boolean): void;
+  /** Opens ⌘K on `text`, typed for the owner, under `filter`. */
+  searchFor(text: string, filter: SearchFilter | null): void;
+  setLayouts(open: boolean): void;
   /** Opens global ⌘K search with a one-shot split placement intent anchored to `anchorPaneId`. */
   openCmdkForSplit(anchorPaneId: string, position: "right" | "bottom"): void;
   /** Opens global ⌘K search whose pick opens in a new canvas tab (`cmdkNewTab`). */
@@ -202,6 +215,7 @@ export function createHud(init: HudInit = {}) {
   const form = init.form ?? "side";
   const lastExpanded: ExpandedForm = init.lastExpanded ?? (form === "hidden" ? "side" : form);
   let intentToken = 0;
+  let searches = 0;
   return createStore<HudState>()((set, get) => ({
     form,
     lastExpanded,
@@ -221,6 +235,8 @@ export function createHud(init: HudInit = {}) {
     titlePopoverOpen: false,
     cmdk: false,
     cmdkIntent: null, cmdkNewTab: false,
+    cmdkQuery: null,
+    layouts: false,
     composerFocus: null,
     preview: null,
     recording: false,
@@ -275,7 +291,12 @@ export function createHud(init: HudInit = {}) {
     closeThread: () => set((s) => ({ threadId: null, threadDraft: null, threadFocus: false, ...(s.reply && s.reply.chat === s.threadId ? { reply: null } : {}) })),
     setThreadFocus: (on) => set((s) => (on && s.threadId === null && s.threadDraft === null ? {} : { threadFocus: on })),
     focusComposer: (composerFocus) => set({ composerFocus }),
-    setCmdk: (open) => set((s) => ({ cmdk: open, cmdkIntent: null, cmdkNewTab: false, ...(open && s.titlePopoverOpen ? { titlePopoverOpen: false } : {}) })),
+    searchFor: (text, filter) => {
+      get().setCmdk(true);
+      set({ cmdkQuery: { text, filter, n: ++searches } });
+    },
+    setLayouts: (layouts) => set({ layouts }),
+    setCmdk: (open) => set((s) => ({ cmdk: open, cmdkQuery: null, cmdkIntent: null, cmdkNewTab: false, ...(open && s.titlePopoverOpen ? { titlePopoverOpen: false } : {}) })),
     openCmdkForSplit: (anchorPaneId, position) =>
       set((s) => ({
         cmdk: true,
