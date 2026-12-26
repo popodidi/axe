@@ -170,6 +170,10 @@ struct State {
     /// every request needs a credential (a `tokens` row, the ops token or a
     /// browser session): there is no instance token any more.
     no_auth: bool,
+    /// An open server on a loopback address with no `[server] domain`: the
+    /// host it listens on. It answers only loopback `Host` names and this
+    /// one (`access::open_refusal`). `None`: `hosts` decides, or any host.
+    local_only: Option<String>,
     /// The change signal: event streams and the Telegram board loops wait
     /// on it.
     changes: Signal,
@@ -2479,6 +2483,8 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         db,
         ops_token,
         no_auth,
+        local_only: (no_auth && loopback && hosts.is_none())
+            .then(|| axe_core::hosts::host_name(&opts.listen)),
         changes: Signal::default(),
         stop: Arc::clone(&stop),
         connections: AtomicUsize::new(0),
