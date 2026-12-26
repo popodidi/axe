@@ -1467,8 +1467,14 @@ fn axe_rc_ask_returns_the_answer_and_what_the_button_did() {
 
     let sent = seen.lock().unwrap().len();
     for (args, why) in [
-        (vec!["--on", "x=set a=1", "--buttons", "A=a"], "no button has the id"),
-        (vec!["--on", "a=jump", "--buttons", "A=a"], "starts with set, do, show or wait"),
+        (
+            vec!["--on", "x=set a=1", "--buttons", "A=a"],
+            "no button has the id",
+        ),
+        (
+            vec!["--on", "a=jump", "--buttons", "A=a"],
+            "starts with set, do, show or wait",
+        ),
     ] {
         let out = srv.run(&[&["rc", "ask", "Q?"][..], &args].concat());
         let e = text(&out.stderr);
@@ -1503,8 +1509,7 @@ fn a_bots_unanswered_question_goes_on_in_the_chat() {
     let srv = Server::start(dir.path());
     srv.ok(&["bot", "add", "cos"]);
     let log = |chat: &str| -> Vec<Value> {
-        let v: Value =
-            serde_json::from_str(&srv.ok(&["chat", "log", chat, "--json"])).unwrap();
+        let v: Value = serde_json::from_str(&srv.ok(&["chat", "log", chat, "--json"])).unwrap();
         v["messages"].as_array().or(v.as_array()).unwrap().clone()
     };
     let token = a_bot_run(&srv, 1, None);
@@ -1549,7 +1554,9 @@ fn a_bots_unanswered_question_goes_on_in_the_chat() {
             *n += 1;
             match *n {
                 1 => Some(json!({"ok": true, "body": {"answer": null, "unanswered": true}})),
-                2 => Some(json!({"ok": true, "body": {"answer": {"button": "no", "label": "Leave it"}}})),
+                2 => Some(
+                    json!({"ok": true, "body": {"answer": {"button": "no", "label": "Leave it"}}}),
+                ),
                 _ => None,
             }
         }
@@ -1599,9 +1606,12 @@ fn a_bots_unanswered_question_goes_on_in_the_chat() {
         .unwrap()
     };
     let before = wakes();
-    let r = ureq::post(&format!("{}/api/chats/{chat}/messages/{second}/press", srv.url))
-        .set("Authorization", &format!("Bearer {TOKEN}"))
-        .send_json(json!({"data": "left", "client": "test"}));
+    let r = ureq::post(&format!(
+        "{}/api/chats/{chat}/messages/{second}/press",
+        srv.url
+    ))
+    .set("Authorization", &format!("Bearer {TOKEN}"))
+    .send_json(json!({"data": "left", "client": "test"}));
     assert!(r.is_ok(), "{r:?}");
     assert_eq!(wakes(), before + 1);
 }

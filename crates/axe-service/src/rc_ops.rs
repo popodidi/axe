@@ -263,7 +263,9 @@ pub fn move_to_chat(host: &dyn Host, actor: &Value, ask: &Value) -> Result<Value
         rc_error(
             409,
             "rc_not_moved".into(),
-            &format!("nobody answered in the window, and the question could not go to the chat: {e}"),
+            &format!(
+                "nobody answered in the window, and the question could not go to the chat: {e}"
+            ),
             Some("ask there with `axe chat send`"),
         )
     };
@@ -293,9 +295,7 @@ pub fn move_to_chat(host: &dyn Host, actor: &Value, ask: &Value) -> Result<Value
             });
         let chat = match own {
             Some(c) => c,
-            None => {
-                messaging::pair(&mut conn, sink.as_ref(), iam::OWNER, bot, remote::epoch())?.id
-            }
+            None => messaging::pair(&mut conn, sink.as_ref(), iam::OWNER, bot, remote::epoch())?.id,
         };
         let m = messaging::post_from(
             &mut conn,

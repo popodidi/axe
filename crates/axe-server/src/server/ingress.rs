@@ -1051,7 +1051,10 @@ fn rc_sse_frame(body: &serde_json::Value) -> Bytes {
 fn rc_unary_op(r: &Request) -> Option<(&'static axe_service::Op, Vec<(String, String)>)> {
     let p: Vec<&str> = r.path.iter().map(String::as_str).collect();
     let (op, params) = axe_service::route(&r.method, &p)?;
-    if !matches!(op.id, "rc.show" | "rc.set" | "rc.do" | "rc.run" | "rc.ask" | "rc.end") {
+    if !matches!(
+        op.id,
+        "rc.show" | "rc.set" | "rc.do" | "rc.run" | "rc.ask" | "rc.end"
+    ) {
         return None;
     }
     let owned = params

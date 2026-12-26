@@ -4637,9 +4637,10 @@ fn rc_too_old(e: anyhow::Error, verb: &str, instead: &str) -> anyhow::Error {
     match e.downcast_ref::<ClientError>() {
         Some(c)
             if matches!(c.code, Some(404 | 405))
-                && !c.body.as_ref().is_some_and(|b| {
-                    b["code"].as_str().is_some_and(|c| c.starts_with("rc_"))
-                }) =>
+                && !c
+                    .body
+                    .as_ref()
+                    .is_some_and(|b| b["code"].as_str().is_some_and(|c| c.starts_with("rc_"))) =>
         {
             anyhow::anyhow!(
                 "this axe server is too old for `axe rc {verb}`: upgrade it, or {instead}"
@@ -4756,8 +4757,7 @@ fn run_rc(
     // errors never duplicate writes or re-open consent prompts.
     let rc_client = c.clone().retrying(Duration::ZERO);
     let verb = if asks { "ask" } else { "" };
-    let http_timeout =
-        rc_op::overall(verb, true, consent_dur, exec_dur) + Duration::from_secs(5);
+    let http_timeout = rc_op::overall(verb, true, consent_dur, exec_dur) + Duration::from_secs(5);
     let end_http_timeout = exec_dur + Duration::from_secs(5);
     let q_with_consent = |url: String| {
         format!("{url}?timeout_ms={timeout_ms}&consent_timeout_ms={consent_timeout_ms}")
