@@ -192,8 +192,11 @@ test("run again, stopped, continued, and a bot without an AI account", async () 
   const composer = page.locator('[data-pane="primary"] [data-composer-input]');
   await composer.click();
   await page.keyboard.type("/onb");
+  // Enter ahead of the list would send the text as a message.
+  await expect(page.locator('[data-slash-option="onboard"]')).toBeVisible();
   await shot("18-onboard-command");
   await page.keyboard.press("Enter");
+  await expect(composer.locator('[data-slash-command="onboard"]')).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(card()).toContainText("What are you working on?");
   await size(560, 480);
