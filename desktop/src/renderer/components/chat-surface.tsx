@@ -55,7 +55,6 @@
 import { SlidePane, usePaneMotion } from "@axe-os/ui";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { botsOf, flagsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
-import type { RcDriveView } from "../../shared/rc";
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
@@ -70,7 +69,6 @@ import { Composer } from "./composer";
 import { FirstChat } from "./first-chat";
 import { COMPOSER_PLACEHOLDER } from "./slash-commands";
 import { MessageView, toggleMotion, type Decision } from "./message-view";
-import { RcDriveFrame } from "./rc-drive";
 import { useThreadFocusMotion } from "../thread-focus-motion";
 import { EXPAND_PATH, RESTORE_PATH } from "./title-bar";
 import styles from "./chat-surface.module.css";
@@ -884,14 +882,10 @@ export type ChatSurfaceProps = {
   threadFocus?: boolean;
   /** Shows the thread bar's focus button (Full chat): toggles `threadFocus`. */
   onThreadFocus?: (on: boolean) => void;
-  /** Remote-control drive state (framed on split full-area chat surfaces). */
-  drive?: RcDriveView;
   /** A new profile's only chat, on this Mac or elsewhere: it greets. */
   greet?: "local" | "remote";
   /** A strip under the header, above the messages. */
   notice?: ReactNode;
-  /** One-shot window touched flash for split full-area chat surfaces. */
-  flashWindow?: boolean;
 };
 
 /** What the thread pane shows: a thread, or a draft on message `root`. */
@@ -917,10 +911,8 @@ export function ChatSurface({
   splitSurface = false,
   threadFocus = false,
   onThreadFocus,
-  drive,
   greet,
   notice,
-  flashWindow = false,
 }: ChatSurfaceProps) {
   const api = useAxe();
   const [error, setError] = useState("");
@@ -1164,7 +1156,6 @@ export function ChatSurface({
             />
           )}
         </div>
-        {splitSurface && drive && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-primary" primary />}
       </div>
       {open && <ThreadResizer width={threadWidth} onWidth={resize} />}
       {focusMotion && <div ref={focusCap} className={styles.focusCap} aria-hidden="true" data-testid="thread-focus-cap" />}
@@ -1309,7 +1300,6 @@ export function ChatSurface({
               />
             )}
           </div>
-          {splitSurface && drive && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-thread" />}
         </SlidePane>
       )}
     </section>

@@ -63,11 +63,12 @@ describe("Desktop remote-control UI", () => {
     const { user, hud } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
 
-    // Watching: neutral pill and whole-window watching frame.
+    // Watching: neutral pill and one ring around the window.
     act(() =>
       api.setRcDrive({
         ...EMPTY_RC_DRIVE,
         watcher: { run: 7, bot: "cos", state: "watching", reason: "", since: "2026-12-17T00:00:00Z", changes: 0 },
+        looking: true,
       }),
     );
     const watchingPill = screen.getByTestId("rc-drive-pill");
@@ -119,7 +120,7 @@ describe("Desktop remote-control UI", () => {
     expect(screen.getByTestId("cmdk-panel").textContent).toContain("Take over from cos");
     act(() => hud.getState().setCmdk(false));
 
-    // Paused: dim frame, Resume button.
+    // Paused: dim ring, Resume button.
     act(() =>
       api.setRcDrive({
         ...EMPTY_RC_DRIVE,
@@ -182,9 +183,8 @@ describe("Desktop remote-control UI", () => {
     expect(screen.queryByTestId("rc-drive-pill")).toBeNull();
 
     // Watching activates frame + neutral pill; Stop button calls rcTakeOver.
-    act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, watcher }));
+    act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, watcher, looking: true }));
     expect(frame().getAttribute("data-state")).toBe("watching");
-    expect(document.querySelectorAll('[data-rc-frame][data-state="watching"]').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByTestId("rc-drive-pill").getAttribute("data-tone")).toBe("watching");
     await user.click(screen.getByTestId("rc-stop"));
     expect(api.calls.some((c) => c.method === "rcTakeOver")).toBe(true);
@@ -195,17 +195,17 @@ describe("Desktop remote-control UI", () => {
     expect(api.calls.some((c) => c.method === "rcTakeOver")).toBe(true);
 
     // Driving takes precedence over Watching when both are present.
-    act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, driver: driving, watcher }));
+    act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, driver: driving, watcher, looking: true }));
     expect(frame().getAttribute("data-state")).toBe("driving");
     expect(screen.getByTestId("rc-drive-pill").getAttribute("data-tone")).toBe("driving");
 
     // Paused takes precedence over Watching when both are present.
-    act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, driver: paused, watcher }));
+    act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, driver: paused, watcher, looking: true }));
     expect(frame().getAttribute("data-state")).toBe("paused");
     expect(screen.getByTestId("rc-drive-pill").getAttribute("data-tone")).toBe("paused");
 
     // Driver ends while watcher remains -> transitions cleanly back to Watching.
-    act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, watcher }));
+    act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, watcher, looking: true }));
     expect(frame().getAttribute("data-state")).toBe("watching");
     expect(screen.getByTestId("rc-drive-pill").getAttribute("data-tone")).toBe("watching");
 
@@ -243,6 +243,48 @@ describe("Desktop remote-control UI", () => {
     expect(frame().getAttribute("data-state")).toBe("idle");
     expect(screen.queryByTestId("rc-drive-pill")).toBeNull();
     expect(screen.getByTestId("rc-attribution").textContent).toContain("You (CLI) docked the companion");
+  });
+
+  it("keeps the pill when the ring rests, and lights the ring again on the next look", async () => {
+    const api = new MockApi();
+    mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const watcher = { run: 10, bot: "cos", state: "watching" as const, reason: "", since: "2026-12-19T00:00:00Z", changes: 0 };
+    for (const [looking, state] of [[true, "watching"], [false, "resting"], [true, "watching"]] as const) {
+      act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, watcher, looking }));
+      expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe(state);
+      expect(screen.getByTestId("rc-drive-pill").textContent).toContain("cos · Watching");
+    }
+  });
+
+  it("shows one ring in every chat form, and flashes the ring only for a change to the window itself", async () => {
+    const api = new MockApi();
+    const { hud } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const driver = { run: 11, bot: "ops", state: "driving" as const, reason: "", since: "2026-12-19T00:00:01Z", changes: 1 };
+    let id = 100;
+    const change = (target: "companion" | "window", paneIds?: string[]) => {
+      id += 1;
+      act(() =>
+        api.setRcDrive({
+          ...EMPTY_RC_DRIVE,
+          driver,
+          lastChange: { id, actor: "ops", isOwner: false, summary: "changed it", paths: [], at: "2026-12-19T00:00:02Z", canUndo: false, target, ...(paneIds ? { paneIds } : {}) },
+        }),
+      );
+      return {
+        ring: screen.getByTestId("rc-drive-frame").hasAttribute("data-flash"),
+        chat: screen.getByTestId("hud-card").hasAttribute("data-rc-flash"),
+      };
+    };
+    for (const form of ["side", "full", "hidden"] as const) {
+      act(() => hud.getState().setForm(form));
+      expect(screen.getAllByTestId("rc-drive-frame")).toHaveLength(1);
+      expect(change("window")).toEqual({ ring: true, chat: false });
+      expect(change("window", ["pane_1"])).toEqual({ ring: false, chat: false });
+      // Only the docked chat is one panel of several.
+      expect(change("companion")).toEqual({ ring: form !== "side", chat: form === "side" });
+    }
   });
 
   it("manages Remote Control On/Off, revocable allowed bots, and muted bots in Settings", async () => {

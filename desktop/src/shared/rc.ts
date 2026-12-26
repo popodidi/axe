@@ -151,6 +151,8 @@ export type RcDriveView = {
   leases: RcLeaseView[];
   driver: RcLeaseView | null;
   watcher: RcLeaseView | null;
+  /** The watcher looks now or did moments ago (RC_LOOK_MS): the ring shows. */
+  looking: boolean;
   prompt: RcConsentPrompt | null;
   lastChange: RcAttribution | null;
   takenOver: RcTakenOverNotice | null;
@@ -160,6 +162,7 @@ export const EMPTY_RC_DRIVE: RcDriveView = {
   leases: [],
   driver: null,
   watcher: null,
+  looking: false,
   prompt: null,
   lastChange: null,
   takenOver: null,
@@ -217,6 +220,8 @@ export const RC_UI_TIMEOUT_MS = 4000;
 export const RC_WATCH_COALESCE_MS = 50;
 /** Lease idle expiry: 2 minutes without an rc call (fallback beside R7 = B `rc_run_ended`). */
 export const RC_IDLE_TIMEOUT_MS = 120_000;
+/** How long the ring stays after a watching bot's last look; its pill stays until the lease ends. */
+export const RC_LOOK_MS = 4000;
 /** Default and max bounded consent wait in ms (C1 Option A). */
 export const RC_CONSENT_TIMEOUT_MS = 60_000;
 export const RC_CONSENT_TIMEOUT_MAX_MS = 120_000;

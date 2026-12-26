@@ -479,6 +479,7 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
       leases: [],
       driver: { run: 1, bot: "cos", state: "driving", reason: "test", since: "2026-12-18T12:00:00Z", changes: 0 },
       watcher: null,
+      looking: false,
       prompt: null,
       lastChange: null,
       takenOver: null,

@@ -57,7 +57,6 @@ import { Cmdk } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
 import { createFree, FirstRun } from "./first-run";
 import { PreviewModal } from "./preview-modal";
-import { RcDriveFrame } from "./rc-drive";
 import { RenameBot } from "./rename-bot";
 import { LocalChatSwitcher, ScopedThreadPopover } from "./title-popover";
 import styles from "./hud.module.css";
@@ -115,7 +114,6 @@ export function Hud({
   nodeRunning = false,
   drive,
   flashCompanion = false,
-  flashWindow = false,
   notice,
 }: {
   profileId?: string;
@@ -129,7 +127,6 @@ export function Hud({
   nodeRunning?: boolean;
   drive?: RcDriveView;
   flashCompanion?: boolean;
-  flashWindow?: boolean;
   /** Full chat: a strip under the chat's header. */
   notice?: React.ReactNode;
 } = {}) {
@@ -744,8 +741,6 @@ export function Hud({
         onThreadFocus={isFull ? setThreadFocus : undefined}
         greet={fresh && !second && bot ? (local ? "local" : "remote") : undefined}
         notice={isFull ? notice : undefined}
-        drive={form === "full" ? drive : undefined}
-        flashWindow={form === "full" ? flashWindow : false}
       />
     );
   }
@@ -761,13 +756,14 @@ export function Hud({
       data-rail-resizing={railResizing || undefined}
       data-testid="hud"
     >
-      <div ref={frame} className={styles.frame} data-testid="companion" data-rc-flash={flashCompanion ? "companion" : undefined} aria-hidden />
+      <div ref={frame} className={styles.frame} data-testid="companion" aria-hidden />
       <div ref={content} className={styles.content}>
         <div
           ref={card}
           className={styles.card}
           data-on={!isHidden || undefined}
           data-testid="hud-card"
+          data-rc-flash={flashCompanion ? "companion" : undefined}
           aria-hidden={isHidden}
           inert={isHidden}
           role="region"
@@ -827,10 +823,8 @@ export function Hud({
             )}
             <div className={styles.main} data-chat={showsChat || undefined}>
               {body}
-              {form === "full" && !showsChat && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-main" primary />}
             </div>
           </div>
-          {docked && <RcDriveFrame drive={drive} flash={flashCompanion} surface="companion" />}
         </div>
         {docked && (
           <div

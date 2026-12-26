@@ -42,6 +42,7 @@ import {
   RC_CONSENT_TIMEOUT_MS,
   RC_ENDED_RUNS_MAX,
   RC_IDLE_TIMEOUT_MS,
+  RC_LOOK_MS,
   RC_MAX_IN_FLIGHT_WRITES,
   RC_MAX_PENDING_CONSENT,
   RC_MUTE_AFTER_REFUSALS,
@@ -279,6 +280,8 @@ const err = (
   extra?: Pick<RcError, "retry_after_ms" | "rev" | "reason" | "driver">,
 ): RcResult => ({ ok: false, error: rcError(status, code, message, hint, extra) });
 
+const runOf = (actor: Actor): number | null => (actor.kind === "bot" ? actor.run : null);
+
 function parseActor(actor: RcActor | undefined): Actor | null {
   if (!actor || typeof actor !== "object") return null;
   if (actor.kind === "owner" && actor.principal === "owner") return { kind: "owner" };
@@ -358,6 +361,9 @@ export class RcHost {
   private rev = 0;
   /** Last observed values of declared state paths, for diffing and undo checks. */
   private lastState: Record<string, unknown> = {};
+  /** Bot runs that look at the window: their calls still being answered, and
+   * the timer of RC_LOOK_MS after the last one. An open watch looks too. */
+  private looks = new Map<number, { open: number; timer: unknown }>();
   /** Active watch subscriptions keyed by server-assigned `sid`. */
   private watches = new Map<number, WatchEntry>();
   /** Active per-run bot leases keyed by `run`. */
@@ -428,11 +434,15 @@ export class RcHost {
     const leases: RcLeaseView[] = [];
     let driver: RcLeaseView | null = null;
     let watcher: RcLeaseView | null = null;
+    let looking = false;
     for (const l of this.leases.values()) {
       const v = this.leaseView(l);
       leases.push(v);
       if (l.state === "driving" || l.state === "paused") driver = v;
-      else if (l.state === "watching" && !watcher) watcher = v;
+      else if (l.state === "watching" && (!watcher || (!looking && this.looksNow(l.run)))) {
+        watcher = v;
+        looking = this.looksNow(l.run);
+      }
     }
     if (!driver && !watcher) {
       for (const w of this.watches.values()) {
@@ -445,6 +455,7 @@ export class RcHost {
             since: w.since,
             changes: 0,
           };
+          looking = true;
           break;
         }
       }
@@ -464,6 +475,7 @@ export class RcHost {
       leases,
       driver,
       watcher: driver ? null : watcher,
+      looking: !driver && looking,
       prompt,
       lastChange: this.lastChange ? { ...this.lastChange } : null,
       takenOver: this.takenOver ? { ...this.takenOver } : null,
@@ -573,15 +585,51 @@ export class RcHost {
       }
       if (req.verb === "end") return this.endVerb(actor);
       if (req.verb === "brief") return await this.brief(actor);
-      if (req.verb === "run") return await this.runSteps(req, actor);
-      const pass = await this.admit(req, actor);
-      if (!pass.ok) return pass.result;
-      const res = await this.perform(req, actor, pass.lease);
-      if (!res.ok || !pass.sees) return res;
-      return { ok: true, body: { ...(res.body as object), ...(await this.windowPart()) } };
+      return await this.look(runOf(actor), () => this.answer(req, actor));
     } catch (e) {
       return err(400, "rc_error", e instanceof Error ? e.message : "failed");
     }
+  }
+
+  private async answer(req: RcRequest, actor: Actor): Promise<RcResult> {
+    if (req.verb === "run") return this.runSteps(req, actor);
+    const pass = await this.admit(req, actor);
+    if (!pass.ok) return pass.result;
+    const res = await this.perform(req, actor, pass.lease);
+    if (!res.ok || !pass.sees) return res;
+    return { ok: true, body: { ...(res.body as object), ...(await this.windowPart()) } };
+  }
+
+  /** Does `work` as a look of this bot run, which ends RC_LOOK_MS after it. */
+  private async look<T>(run: number | null, work: () => Promise<T>): Promise<T> {
+    if (run === null) return work();
+    const was = this.looksNow(run);
+    const l = this.looks.get(run) ?? { open: 0, timer: null };
+    this.looks.set(run, l);
+    if (l.timer !== null) this.timers.clearTimeout(l.timer);
+    l.timer = null;
+    l.open += 1;
+    if (!was) this.emitLookChange(run);
+    try {
+      return await work();
+    } finally {
+      l.open -= 1;
+      if (l.open === 0) {
+        l.timer = this.timers.setTimeout(() => {
+          this.looks.delete(run);
+          if (!this.looksNow(run)) this.emitLookChange(run);
+        }, RC_LOOK_MS);
+      }
+    }
+  }
+
+  private looksNow(run: number): boolean {
+    return this.looks.has(run) || [...this.watches.values()].some((w) => w.actorKind === "bot" && w.run === run);
+  }
+
+  /** Only a watching bot's ring comes and goes with its looks. */
+  private emitLookChange(run: number): void {
+    if (this.leases.get(run)?.state === "watching") this.emitDriveChange();
   }
 
   private whenOff(): RcResult | null {
@@ -804,6 +852,11 @@ export class RcHost {
    * initial `snapshot` (or `error`), then emits revisioned `patch` events (50 ms
    * coalesced) and real `lease` events. */
   async watch(req: RcWatchRequest, emit: (ev: RcWatchEvent) => void): Promise<void> {
+    const actor = parseActor(req.actor);
+    await this.look(actor && runOf(actor), () => this.openWatch(req, actor, emit));
+  }
+
+  private async openWatch(req: RcWatchRequest, actor: Actor | null, emit: (ev: RcWatchEvent) => void): Promise<void> {
     try {
       if (!this.policy.get().enabled) {
         emit({
@@ -812,7 +865,6 @@ export class RcHost {
         });
         return;
       }
-      const actor = parseActor(req.actor);
       if (!actor) {
         emit({
           type: "error",
@@ -923,6 +975,8 @@ export class RcHost {
     }
     if (w.timer !== null) this.timers.clearTimeout(w.timer);
     this.watches.delete(sid);
+    // A bot's watch was a look until now: its ring goes a moment later.
+    void this.look(w.run, async () => {});
     if (promptCancelled || w.oneShot) this.emitDriveChange();
   }
 
