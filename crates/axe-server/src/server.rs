@@ -6375,23 +6375,11 @@ fn runtime_login(
 /// (`codex login --device-auth`: a URL and a code; `claude auth login`: a
 /// URL only, its code comes from the page), with the whole output.
 fn device_view(output: &str) -> serde_json::Value {
-    let url = output
-        .split_whitespace()
-        .find(|w| w.starts_with("https://"))
-        .map(|w| w.trim_end_matches(['.', ',', ')', '"', '\'']));
-    // A one-time code: capitals and digits in dash-joined groups (ABCD-1234).
-    let code = output
-        .split(|c: char| c.is_whitespace() || c == ':')
-        .find(|w| {
-            let groups: Vec<&str> = w.split('-').collect();
-            groups.len() >= 2
-                && groups.iter().all(|g| {
-                    g.len() >= 4
-                        && g.chars()
-                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
-                })
-        });
-    json!({"url": url, "code": code, "output": output})
+    json!({
+        "url": crate::runtime::device_link(output),
+        "code": crate::runtime::device_code(output),
+        "output": output,
+    })
 }
 
 /// Opens a sealed form for runtime `runtime`'s `login` value (with

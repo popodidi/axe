@@ -1644,6 +1644,24 @@ export class AxeDataHub {
         }
         return res as HubActionResult<A>;
       }
+      case "renameBot": {
+        if (!this.transport.renameBot) {
+          return { ok: false, status: 501, error: "renameBot not supported" } as HubActionResult<A>;
+        }
+        const res = await this.transport.renameBot(a.bot, a.to);
+        if (res.ok) {
+          const seq = ++this.liveSeq;
+          this.bots.delete(a.bot);
+          this.bots.set(res.value.name, { data: res.value, rev: ++this.entityRev, liveRev: seq });
+          this.botsList.names = this.botsList.names.map((n) => (n === a.bot ? res.value.name : n));
+          this.botsList.rev++;
+          this.notifyBots();
+          // Its chats carry the name in their members and titles.
+          this.touch("bots", { force: true });
+          this.touch("chats", { force: true });
+        }
+        return res as HubActionResult<A>;
+      }
       case "addRuntime": {
         if (!this.transport.addRuntime) {
           return { ok: false, status: 501, error: "addRuntime not supported" } as HubActionResult<A>;

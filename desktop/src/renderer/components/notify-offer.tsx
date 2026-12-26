@@ -1,8 +1,9 @@
 /**
  * The notifications opt-in (store doc
  * harvis/docs/decisions/axe-desktop-notifications-design.md §3 step 1): a
- * calm card above the HUD once the owner is connected with a chat and has
- * no subscriptions yet (Main decides, `notificationOffer`). Enable writes
+ * calm card above the HUD once a bot has answered or a task exists and the
+ * owner has no subscriptions yet (Main decides, `notificationOffer`; asked
+ * again after each bot message or task change until then). Enable writes
  * the quiet defaults on the server and shows one banner, which makes macOS
  * ask to allow notifications; Not now hides it on this Mac.
  */
@@ -26,9 +27,26 @@ export function NotifyOffer({ profile }: { profile: string | null }) {
   useEffect(() => {
     let live = true;
     const k = `${profile}|${status}`;
-    if (status === "connected" && profile) void api.notificationOffer().then((r) => live && setAnswer({ key: k, offer: r.ok && r.value.offer }));
+    if (status !== "connected" || !profile) return;
+    let waits = false;
+    let asking = false;
+    const ask = async () => {
+      if (asking) return;
+      asking = true;
+      const r = await api.notificationOffer();
+      asking = false;
+      if (!live) return;
+      waits = r.ok && r.value.later === true;
+      setAnswer({ key: k, offer: r.ok && r.value.offer });
+    };
+    void ask();
+    const off = api.onChatEvent((e) => {
+      if (!waits) return;
+      if (e.type === "message" ? e.message.sender.startsWith("bot:") : e.type === "topics_changed" && e.topics.some((t) => t === "tasks" || t === "*")) void ask();
+    });
     return () => {
       live = false;
+      off();
     };
   }, [api, status, profile]);
   if (!offer) return null;

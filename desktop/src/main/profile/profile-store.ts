@@ -50,6 +50,8 @@ export interface Profile {
   /** `rcClientId`: this profile's remote-control client id (random, made
    * on first use, never shown to the renderer). */
   client: { lastChatId?: string; rcClientId?: string } & ClientSettings;
+  /** Made by the first run (first-run.ts), whose bot has no chat yet. */
+  setup?: true;
 }
 
 /** A node enrolled with its own key: what the server knows it as, and
@@ -204,7 +206,7 @@ export class ProfileStore {
     return dir;
   }
 
-  create(input: NewProfile): Profile {
+  create(input: NewProfile, setup = false): Profile {
     const d = this.draft();
     const name = input.name ?? (input.server.mode === "local" ? "This Mac" : new URL(input.server.url).host);
     let id = slug(name);
@@ -216,7 +218,7 @@ export class ProfileStore {
     const node: Profile["node"] = input.node.enabled
       ? { enabled: true, dir: join(this.opts.root, id, "node"), tokenRef: input.node.nodeKey ? this.seal(d, input.node.nodeKey) : undefined }
       : { enabled: false };
-    const p: Profile = { id, name, server, node, client: {} };
+    const p: Profile = { id, name, server, node, client: {}, ...(setup ? { setup: true as const } : {}) };
     if (server.mode === "local") this.dir(id, "server");
     if (node.enabled) this.dir(id, "node");
     d.profiles.push(p);
@@ -250,6 +252,16 @@ export class ProfileStore {
     if (patch.railWidth !== undefined) p.client.railWidth = patch.railWidth;
     this.save(d);
     return structuredClone(p);
+  }
+
+  /** The first run is over: its bot's chat is open. */
+  finishSetup(id: string) {
+    const d = this.draft();
+    const p = d.profiles.find((x) => x.id === id);
+    if (!p) throw new ProfileStoreError(`no profile ${id}`);
+    if (!p.setup) return;
+    delete p.setup;
+    this.save(d);
   }
 
   /** Profile `id`'s remote-control client id: made once, then kept, so a
@@ -325,6 +337,7 @@ export function view(p: Profile, has: (ref: string | undefined) => boolean): Pro
       ...(p.node.enrollment ? { enrollment: enrollmentView(p.node.enrollment) } : {}),
     } as ProfileView["node"],
     client: clientView(p.client),
+    ...(p.setup === true ? { setup: true as const } : {}),
   };
 }
 

@@ -159,10 +159,10 @@ describe("the opt-in", () => {
   const owner = { status: "connected" as const, principal: "owner" };
   it("offers only to a connected owner with no subscriptions, until dismissed", async () => {
     const list = vi.fn(async () => ({ ok: true as const, value: [] }));
-    const base = { state: () => owner, dismissed: () => false, hasChat: async () => true, listSubscriptions: list, setSubscription: vi.fn() };
+    const base = { state: () => owner, dismissed: () => false, started: async () => true, listSubscriptions: list, setSubscription: vi.fn() };
     expect(await notificationOffer(base)).toEqual({ ok: true, value: { offer: true } });
     expect(await notificationOffer({ ...base, dismissed: () => true })).toEqual({ ok: true, value: { offer: false } });
-    expect(await notificationOffer({ ...base, hasChat: async () => false })).toEqual({ ok: true, value: { offer: false } });
+    expect(await notificationOffer({ ...base, started: async () => false })).toEqual({ ok: true, value: { offer: false, later: true } });
     expect(await notificationOffer({ ...base, state: () => ({ ...owner, principal: "bot:cos" }) })).toEqual({ ok: true, value: { offer: false } });
     const some = async () => ({ ok: true as const, value: [{ target_kind: "all", target_id: "*", wake: ["escalated"] }] });
     expect(await notificationOffer({ ...base, listSubscriptions: some })).toEqual({ ok: true, value: { offer: false } });

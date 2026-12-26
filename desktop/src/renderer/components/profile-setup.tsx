@@ -1,6 +1,6 @@
 /**
- * The First-Run picker (axe-desktop-app.md §4.3), centered over the canvas
- * with no wizard steps, and the same form inside "New Profile":
+ * The form inside "New Profile" (the first run has its own screens,
+ * first-run.tsx):
  *
  * 1. This Mac (Local): a local server and node. When a server already
  *    answers on 127.0.0.1:8790 it says so: Desktop attaches without
@@ -11,11 +11,6 @@
  *
  * Under the two, a line for Axe Cloud users, who have no URL or key to type:
  * their instance's Connect Axe Desktop opens the pairing dialog here.
- *
- * Footer: "Install `axe` command in PATH", checked unless an `axe` of the
- * user's own is found (then Desktop leaves the shell alone; Settings can
- * switch later). It installs before the profile is saved, and never over
- * that manual `axe`.
  *
  * A plain `http:` URL to a host that is not loopback or a LAN shows a
  * warning that the key travels unencrypted; it does not block Connect.
@@ -29,7 +24,6 @@ import { useEffect, useId, useState } from "react";
 import { plainHttpRisk, type KeyStore, type ProbeResult } from "../../shared/profiles";
 import { unwrap, useAxe } from "../api";
 import { keyStoreText } from "../profiles";
-import { installText, useCli } from "./cli-path";
 import { RELEASES } from "./conn-state";
 import styles from "./profile-setup.module.css";
 
@@ -59,7 +53,7 @@ export function probeMessage(r: ProbeResult): string {
   }
 }
 
-export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; first: boolean; onDone?: () => void }) {
+export function ProfileSetup({ keyStore, onDone }: { keyStore: KeyStore; onDone?: () => void }) {
   const api = useAxe();
   const id = useId();
   const [mode, setMode] = useState<Mode>("local");
@@ -70,11 +64,6 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; update?: boolean } | null>(null);
   const [localRunning, setLocalRunning] = useState(false);
-  const [cli] = useCli();
-  // Unset until the user touches it: then the default follows the inspection.
-  const [installPick, setInstall] = useState<boolean | null>(null);
-  const offerCli = first && cli !== null && cli.bundled !== null && cli.installed === null && cli.owner === null;
-  const installCli = offerCli && (installPick ?? !cli.manual);
 
   useEffect(() => {
     let live = true;
@@ -91,13 +80,6 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
     setBusy(true);
     setError(null);
     try {
-      if (installCli) {
-        const r = await unwrap(api.installCli());
-        if (r.outcome === "manual_present") {
-          setError({ text: `${installText(r)}: uncheck "Install axe command in PATH" to continue, or switch later in Settings` });
-          return;
-        }
-      }
       if (mode === "local") {
         await unwrap(api.createProfile({ server: { mode: "local" }, node: { enabled: true } }, true));
       } else {
@@ -124,15 +106,7 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
   };
 
   return (
-    <form className={first ? styles.card : styles.inline} onSubmit={submit} aria-labelledby={first ? `${id}-title` : undefined} data-testid="profile-setup">
-      {first && (
-        <header className={styles.head}>
-          <h1 id={`${id}-title`} className={styles.title}>
-            Welcome to Axe
-          </h1>
-          <p className={styles.sub}>Where does your axe server run?</p>
-        </header>
-      )}
+    <form className={styles.form} onSubmit={submit} data-testid="profile-setup">
       <div className={styles.choices} role="radiogroup" aria-label="Where your axe server runs">
         <label className={styles.choice} data-checked={mode === "local" || undefined}>
           <input type="radio" name={`${id}-mode`} value="local" checked={mode === "local"} onChange={() => setMode("local")} />
@@ -203,13 +177,6 @@ export function ProfileSetup({ keyStore, first, onDone }: { keyStore: KeyStore; 
         </Alert>
       )}
       <footer className={styles.footer}>
-        {offerCli && (
-          <label className={styles.toggle} title={cli.manual ? "Your own axe was found on PATH: Desktop leaves it alone" : undefined}>
-            <input type="checkbox" checked={installCli} onChange={(e) => setInstall(e.target.checked)} />
-            Install <code>axe</code> command in PATH
-            {cli.manual && <span className={styles.hint}>(your own axe stays first)</span>}
-          </label>
-        )}
         <Button data-control="profile-setup-submit" type="submit" variant="primary" size="md" busy={busy}>
           {mode === "local" ? "Start Local" : "Connect"}
         </Button>

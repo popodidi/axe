@@ -96,6 +96,16 @@
   --chrome-lights: 84px;
   --chrome-button: 28px;
   --chrome-button-compact: 24px;
+  /* First run and the first chat: one column, plain filled rows. */
+  --first-run-width: 400px;
+  --first-run-mark: 36px;
+  --first-run-top: 21vh;
+  --first-run-account: 60px;
+  --first-run-button: 40px;
+  --first-run-fill: #303030;
+  --first-run-fill-hover: #3a3a3a;
+  --first-run-track: #3a3a3a;
+  --first-chat-width: 680px;
   /* The companion: one surface in three forms (companion-geometry.ts mirrors
      the geometry). Form changes glide on the layout clock, the faces
      cross-fade on the feedback clock, the entering one a beat late. */
@@ -313,7 +323,6 @@
   --icon-button: 30px;
   --chip-height: 22px;
   --button-row-gap: 6px;
-  --setup-width: 520px;
   /* What Axe sends: the Usage question, the report dialog and what is recorded. */
   --ask-width: 480px;
   --answer-min-width: 116px;
@@ -323,7 +332,6 @@
   --recorded-width: 760px;
   --recorded-height: min(56vh, 520px);
   --check-size: 15px;
-  --setup-radius: 20px;
   --profile-pill-height: 32px;
   --profile-pill-max: 240px;
   --settings-label-width: 132px;
@@ -358,6 +366,9 @@
 }
 
 :root[data-theme="light"] {
+  --first-run-fill: var(--surface-2);
+  --first-run-fill-hover: var(--surface-selected);
+  --first-run-track: var(--surface-3);
   --workspace-edge: 0 0 0 1px #0000000f;
   --rc-accent: #2563eb;
   --drive-ring:

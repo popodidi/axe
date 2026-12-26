@@ -27,6 +27,7 @@ import type { CardsView } from "./cards-view";
 import type { HubIpcBridge, WebContentsLike } from "./hub/hub-ipc-bridge";
 import type { ProfileActivator } from "./profile/profile-activator";
 import { ProfileStoreError, serverUrlOf, type Profile, type ProfileStore } from "./profile/profile-store";
+import { FirstRun } from "./profile/first-run";
 import { KeyStoreUnavailable } from "./profile/secrets";
 import { allowedExternal, validSender } from "./security";
 import type { AppSettingsStore } from "./settings";
@@ -47,6 +48,10 @@ type IpcMainLike = {
 export type ProfileDeps = {
   store: ProfileStore;
   activator: ProfileActivator;
+  /** The first run and every new profile; absent: one over the store and activator. */
+  firstRun?: FirstRun;
+  /** The system's folder picker; absent: `pickFolder` answers 404. */
+  pickFolder?: () => Promise<string | null>;
   /** App-level settings (`settings.json`). */
   settings: AppSettingsStore;
   /** After Settings changed the app settings (the update channel follows). */
@@ -647,6 +652,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   // ---- profiles ----------------------------------------------------------
 
   const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+  const firstRun = P.firstRun ?? new FirstRun({ store: P.store, activator: P.activator, uiStates: d.uiStates, notify: P.notify });
   const viewOf = (id: string) => {
     const v = P.store.views().find((x) => x.id === id);
     if (!v) throw new ProfileStoreError(`no profile ${id}`);
@@ -657,10 +663,10 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     CH.createProfile,
     guard((p: unknown, activate: unknown) => {
       const [input] = validateProfile.create(p);
-      const created = P.store.create(input);
+      const created = firstRun.create(input);
       if (input.node.joinCode) P.enroller?.offerCode(created.id, input.node.joinCode);
       P.notify();
-      if (activate === true) void P.activator.switchTo(created.id);
+      if (activate === true) void firstRun.replaceWith(created);
       return ok(viewOf(created.id));
     }),
   );
@@ -751,7 +757,24 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   );
   handle(CH.restartDaemons, guard(async () => ok(await P.activator.reload())));
   handle(CH.getPairing, guard(() => ok(P.pairing?.get() ?? null)));
-  handle(CH.dismissPairing, guard(() => (P.pairing?.clear(), ok(null))));
+  handle(
+    CH.dismissPairing,
+    guard(() => {
+      P.pairing?.clear();
+      // The app opened for the link: with it gone, this is a first run.
+      if (!P.store.list().length) firstRun.start();
+      return ok(null);
+    }),
+  );
+  handle(CH.startSetup, guard(() => (firstRun.start() ? ok(null) : refused(409, "Axe is already set up"))));
+  handle(
+    CH.finishSetup,
+    guard((id: unknown) => {
+      firstRun.finish(...validateProfile.id(id));
+      return ok(null);
+    }),
+  );
+  handle(CH.pickFolder, guard(async () => (P.pickFolder ? ok({ path: await P.pickFolder() }) : refused(404, "No folder picker in this build"))));
   // One step from the link: Main trades its pairing code for a key, stores
   // it like a typed one and connects. The renderer names only whether to
   // run a node: the server and code are the link Main parsed. Any refusal
@@ -769,11 +792,11 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
         server: { mode: "remote", url: req.server, apiKey },
         node: node ? { enabled: true, ...(req.code ? { joinCode: req.code } : {}) } : { enabled: false },
       });
-      const created = P.store.create(input);
+      const created = firstRun.create(input);
       if (input.node.joinCode) P.enroller?.offerCode(created.id, input.node.joinCode);
       P.pairing?.clear();
       P.notify();
-      void P.activator.switchTo(created.id);
+      void firstRun.replaceWith(created);
       return ok(viewOf(created.id));
     }),
   );

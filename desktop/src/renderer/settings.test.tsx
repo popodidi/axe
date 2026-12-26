@@ -50,7 +50,7 @@ describe("Settings sheet", () => {
   });
 
   it("acts on the active profile: Open Portal and Copy Shell Env", async () => {
-    const api = new MockApi();
+    const api = new MockApi().setCli([{ path: "/usr/local/bin/axe", kind: "manual", onPath: true }]);
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     const dialog = await openSettings(user, "Local Node");

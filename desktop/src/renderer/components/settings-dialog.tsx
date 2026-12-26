@@ -102,7 +102,8 @@ const host = (u: string) => {
   }
 };
 
-type Note = { text: string; error: boolean } | null;
+/** `cli`: no `axe` in a terminal yet, with the way to install it. */
+type Note = { text: string; error: boolean; cli?: true } | null;
 
 export function SettingsDialog({
   open,
@@ -515,7 +516,12 @@ export function SettingsDialog({
                 <>
                   <Button
                     variant="ghost"
-                    onClick={() => void write(async () => copiedText((await unwrap(api.copyShellEnv(p.id))).text))}
+                    onClick={() =>
+                      void write(async () => copiedText((await unwrap(api.copyShellEnv(p.id))).text)).then(async () => {
+                        const cli = await api.getCli();
+                        if (cli.ok && cli.value.bundled && !cli.value.active) setNote((n) => (n && !n.error ? { ...n, cli: true } : n));
+                      })
+                    }
                     disabled={working}
                   >
                     Copy Shell Env
@@ -582,6 +588,14 @@ export function SettingsDialog({
                     ) : (
                       <span className={styles.saved} role="status">
                         {note.text}
+                        {note.cli && (
+                          <>
+                            {". No axe in your terminal yet: "}
+                            <Button data-control="settings-install-cli" variant="link" onClick={() => setSection("cli")}>
+                              Install it…
+                            </Button>
+                          </>
+                        )}
                       </span>
                     )
                   ) : (

@@ -11,7 +11,8 @@ import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { FakeSupervisor, autoClock } from "../test/fake-supervisor";
-import { LAUNCHER, NodeController, journalRuns, lastError, waiting, withHint } from "./node/node-controller";
+import { lastError } from "./daemon-log";
+import { LAUNCHER, NodeController, journalRuns, waiting, withHint } from "./node/node-controller";
 import type { Profile } from "./profile/profile-store";
 import { ServerController } from "./server/server-controller";
 
@@ -119,6 +120,15 @@ describe("ServerController", () => {
     // Still Desktop's to stop (the activator does).
     await t.server.stop(p);
     expect(t.sup.loaded("server")).toBeUndefined();
+  });
+
+  it("a server that exits while starting fails at once, with the error it gave", async () => {
+    const t = setup();
+    const p = t.local("this-mac");
+    const log = join(t.dir, "this-mac", "server", "log");
+    t.sup.crashLoop = () => (mkdirSync(log, { recursive: true }), writeFileSync(join(log, "launchd.log"), "Error: listen on 127.0.0.1:8790\n\nCaused by:\n    Address already in use (os error 48)\n"), true);
+    await expect(t.server.start(p)).rejects.toThrow("axe server did not answer on 127.0.0.1:8790 (exit status 1): listen on 127.0.0.1:8790: Address already in use (os error 48)");
+    expect(t.clock.now()).toBeLessThan(500);
   });
 
   it("reports a crash, and launchd's restart", async () => {
@@ -264,6 +274,23 @@ describe("NodeController", () => {
     writeFileSync(log, `${readFileSync(log, "utf8")}2026-12-21T00:46:55.000Z INFO axe_node::node_link: axe node: sealed form key SHA256:x (y)\n`);
     expect(await t.node.failure(p)).toBeUndefined();
     expect(withHint("unauthorized")).toBe("unauthorized");
+  });
+
+  it("is started as soon as it says it runs; one that says nothing gets its whole time", async () => {
+    const t = setup();
+    const p = t.local("this-mac");
+    const log = join(t.dir, "this-mac", "node", "log");
+    mkdirSync(log, { recursive: true });
+    // An earlier run's word does not count.
+    const said = "2026-12-26T00:00:00.000Z INFO axe_node::dispatch: axe node: pool total=4\n";
+    writeFileSync(join(log, "node.log"), said);
+    await t.node.start(p, { url: "http://127.0.0.1:8790" });
+    expect(t.clock.now()).toBeGreaterThanOrEqual(3000);
+    await t.node.stop(p);
+    const at = t.clock.now();
+    t.sup.up = (s) => void (s.name === "node" && writeFileSync(join(log, "node.log"), said + said));
+    expect(await t.node.start(p, { url: "http://127.0.0.1:8790" })).toBe("running");
+    expect(t.clock.now() - at).toBeLessThan(300);
   });
 
   it("counts the journal's unfinished task and bot runs while it runs, and drains or forces", async () => {

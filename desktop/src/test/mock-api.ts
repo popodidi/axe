@@ -19,6 +19,7 @@ import type { AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, MessageEdi
 import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
+import { FRESH_UI_STATE } from "../shared/fresh-ui-state";
 import { CAP } from "../shared/protocol";
 import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
 import type { Transcribed, VoiceAudio } from "../shared/voice";
@@ -99,7 +100,7 @@ export class MockApi implements AxeApi {
   /** `GET /api/runtime-config` replies by `bot:<name>` / `task:<id>` (their `plan` and `tuples` are the placement); none: no placement. */
   placements = new Map<string, unknown>();
   /** The node's runtimes: one signed in by default. */
-  runtimes: RuntimeReport[] = [runtimeOf("claude", "claude-1", true)];
+  runtimes: RuntimeReport[] = [runtimeOf("claude-code", "claude-1", true)];
   /** `GET /api/runtimes?node=` by node; a node without an entry answers `runtimes`, `null` fails. */
   nodeRuntimes = new Map<string, RuntimeReport[] | null>();
   /** The node each runtime change named, in order (`undefined`: none). */
@@ -107,6 +108,8 @@ export class MockApi implements AxeApi {
   /** Harnesses whose CLI the node lacks; `installing` ones were asked for. */
   notInstalled = new Set<string>();
   installing = new Set<string>();
+  /** How much of a running install is here, by harness. */
+  installPercent = new Map<string, number>();
   /** A failed CLI install's error, by harness (the view's `clis`). */
   installErrors = new Map<string, string>();
   /** The next login's form: a forged signature, or already expired. */
@@ -308,6 +311,7 @@ export class MockApi implements AxeApi {
         markRead: (chatId, seq) => this.markRead(chatId, seq),
         listBots: () => this.listBots(),
         createBot: (b) => this.createBot(b),
+        renameBot: (bot, to) => this.renameBot(bot, to),
         listNodes: () => this.listNodes(),
         getRuntimes: async (q) => {
           const own = q?.node === undefined ? undefined : this.nodeRuntimes.get(q.node);
@@ -476,6 +480,30 @@ export class MockApi implements AxeApi {
   noProfiles() {
     this.setProfiles({ profiles: [], activation: { activeId: null, phase: "idle", server: "off", node: "off" } });
     return this;
+  }
+
+  /** What `pickFolder` answers. */
+  folder: string | null = "/Users/me/Projects/site";
+  /** The first run as Main starts it (main/profile/first-run.ts): "This Mac", in full chat, `setup` until its first chat opens. */
+  startSetup() {
+    return this.reply("startSetup", [], () => {
+      const all = this.profiles.profiles;
+      const p = all.find((x) => x.setup) ?? (all.length ? undefined : { ...localView("this-mac", "This Mac"), setup: true as const });
+      if (!p) return { ok: true as const, value: null };
+      if (!this.uiStates.has(p.id)) this.uiStates.set(p.id, structuredClone(FRESH_UI_STATE));
+      this.setProfiles({ profiles: all.length ? all : [p] });
+      this.activate(p.id, { server: "running", node: "running" });
+      return { ok: true as const, value: null };
+    });
+  }
+  finishSetup(id: string) {
+    return this.reply("finishSetup", [id], () => {
+      this.setProfiles({ profiles: this.profiles.profiles.map((p) => (p.id === id ? { ...p, setup: undefined } : p)) });
+      return { ok: true as const, value: null };
+    });
+  }
+  pickFolder() {
+    return this.reply("pickFolder", [], () => ({ ok: true as const, value: { path: this.folder } }));
   }
 
   setProfiles(patch: Partial<ProfilesState>) {
@@ -936,6 +964,18 @@ export class MockApi implements AxeApi {
       return { ok: true, value: structuredClone(made) };
     });
   }
+  /** As the server's: refused while the bot runs, or for a taken name; its chats follow. */
+  renameBot(bot: string, to: string) {
+    return this.reply("renameBot", [bot, to], (): Result<BotSummary> => {
+      const b = this.bots.find((x) => x.name === bot);
+      if (!b) return { ok: false, status: 404, error: `bot ${bot} not found` };
+      if (b.live_run !== null) return { ok: false, status: 400, error: `bot ${bot} is running (run #${b.live_run}): stop it or wait for the run to end, then rename` };
+      if (this.bots.some((x) => x.name === to)) return { ok: false, status: 400, error: `bot ${to} already exists; pick another name` };
+      b.name = to;
+      for (const c of this.chats) for (const m of c.members) if (m.principal === `bot:${bot}`) m.principal = `bot:${to}`;
+      return { ok: true, value: structuredClone(b) };
+    });
+  }
   // ---- onboarding: nodes, runtimes, logins ---------------------------------
 
   /** The node's key (made on first use). */
@@ -949,7 +989,7 @@ export class MockApi implements AxeApi {
   getRuntimes() {
     return this.reply("getRuntimes", [], (): Result<RuntimesView> => {
       const clis: RuntimesView["clis"] = {};
-      for (const h of this.installing) clis[h] = { state: "installing", error: null };
+      for (const h of this.installing) clis[h] = { state: "installing", error: null, ...(this.installPercent.has(h) && { percent: this.installPercent.get(h) }) };
       for (const [h, error] of this.installErrors) clis[h] = { state: "missing", error };
       return {
         ok: true as const,
@@ -969,9 +1009,10 @@ export class MockApi implements AxeApi {
       if (!HARNESSES.some((h) => h.harness === harness)) return { ok: false, status: 400, error: `unknown harness ${harness}` };
       if (this.notInstalled.has(harness)) return { ok: false, status: 400, error: `${harness}: its CLI is not installed` };
       let n = 1;
-      while (this.runtimes.some((r) => r.name === `${harness}-${n}`)) n++;
-      this.runtimes.push(runtimeOf(harness, `${harness}-${n}`, false));
-      return { ok: true, value: { runtime: `${harness}-${n}` } };
+      const prefix = harness === "claude-code" ? "claude" : harness;
+      while (this.runtimes.some((r) => r.name === `${prefix}-${n}`)) n++;
+      this.runtimes.push(runtimeOf(harness, `${prefix}-${n}`, false));
+      return { ok: true, value: { runtime: `${prefix}-${n}` } };
     });
   }
   installRuntime(target: string) {
@@ -983,6 +1024,7 @@ export class MockApi implements AxeApi {
   }
   /** The node finished installing `harness`'s CLI (or failed with `error`). */
   finishInstall(harness: string, error?: string) {
+    this.installPercent.delete(harness);
     this.installing.delete(harness);
     if (error) this.installErrors.set(harness, error);
     else this.notInstalled.delete(harness);
@@ -1467,8 +1509,13 @@ export class MockApi implements AxeApi {
                 : { enabled: false },
               client: {},
             };
+      if (!this.uiStates.has(id)) this.uiStates.set(id, structuredClone(FRESH_UI_STATE));
       this.setProfiles({ profiles: [...this.profiles.profiles, v] });
-      if (activate) this.activate(id);
+      if (activate) {
+        this.activate(id);
+        // As Main: an unfinished first run goes with the switch.
+        this.setProfiles({ profiles: this.profiles.profiles.filter((x) => !x.setup) });
+      }
       return { ok: true as const, value: v };
     }
   }
@@ -1659,6 +1706,8 @@ export class MockApi implements AxeApi {
   viewing: number[] = [];
   /** Whether Main would offer notifications (the opt-in card). */
   notifyOffer = false;
+  /** Whether a bot has answered yet: not before, but maybe later. */
+  notifyLater = false;
   /** Whether the default subscriptions were written. */
   notifyEnabled = false;
   private openTargetCbs = new Set<() => void>();
@@ -1763,7 +1812,7 @@ export class MockApi implements AxeApi {
     for (const cb of this.openTargetCbs) cb();
   }
   notificationOffer() {
-    return this.reply("notificationOffer", [], () => ({ ok: true as const, value: { offer: this.notifyOffer && !this.profiles.app.notifications.offerDismissed } }));
+    return this.reply("notificationOffer", [], () => ({ ok: true as const, value: { offer: this.notifyOffer && !this.profiles.app.notifications.offerDismissed, ...(this.notifyLater && !this.notifyOffer ? { later: true } : {}) } }));
   }
   /** The owner's subscriptions and delivery subscribers on the server. */
   subscriptions: Subscription[] = [];
@@ -1828,7 +1877,7 @@ type MockHarness = {
 };
 export const HARNESSES: MockHarness[] = [
   {
-    harness: "claude",
+    harness: "claude-code",
     display: "Claude",
     methods: [
       { method: "device", label: "web sign-in" },

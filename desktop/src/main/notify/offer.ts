@@ -1,8 +1,8 @@
 /**
  * The notifications opt-in (store doc
  * harvis/docs/decisions/axe-desktop-notifications-design.md §3 step 1): a
- * calm card once the owner is connected, past onboarding (a chat) and
- * with no subscriptions yet;
+ * calm card once a bot has answered or a task exists, and the owner has no
+ * subscriptions yet;
  * Enable writes the quiet defaults (escalations, bot replies and
  * mentions, service and routine failures; no task new/done, no bot-to-bot
  * chats) through `/api/subscriptions`, where every Mac and the CLI see them.
@@ -21,18 +21,21 @@ export const DEFAULT_RULES: Record<string, unknown>[] = [
 export type OfferDeps = {
   state(): Pick<ConnState, "status" | "principal">;
   dismissed(): boolean;
-  /** Whether the owner has a chat yet (no offer during onboarding). */
-  hasChat(): Promise<boolean>;
+  /** Whether a bot has answered in a chat, or there is a task: only then
+   * is there something to be notified of. */
+  started(): Promise<boolean>;
   listSubscriptions(): Promise<Result<Subscription[]>>;
   setSubscription(body: Record<string, unknown>): Promise<Result<unknown>>;
 };
 
-export async function notificationOffer(d: OfferDeps): Promise<Result<{ offer: boolean }>> {
+export async function notificationOffer(d: OfferDeps): Promise<Result<{ offer: boolean; later?: boolean }>> {
   const s = d.state();
   const no = { ok: true as const, value: { offer: false } };
-  if (d.dismissed() || s.status !== "connected" || s.principal !== "owner" || !(await d.hasChat())) return no;
+  if (d.dismissed() || s.status !== "connected" || s.principal !== "owner") return no;
   const r = await d.listSubscriptions();
-  return r.ok ? { ok: true, value: { offer: r.value.length === 0 } } : r;
+  if (!r.ok) return r;
+  if (r.value.length > 0) return no;
+  return (await d.started()) ? { ok: true, value: { offer: true } } : { ok: true, value: { offer: false, later: true } };
 }
 
 /** Writes the default rules; the first refusal stops and answers. */

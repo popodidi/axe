@@ -15,7 +15,6 @@ import { usePrivacy, usePrivacyActions } from "../privacy";
 import { useConnection } from "../use-connection";
 import banners from "./activation-banner.module.css";
 import { botState } from "./bot-status";
-import onboarding from "./onboarding.module.css";
 import styles from "./privacy.module.css";
 
 /** Under the last button of the setup. Shown is told: Main notes when. */
@@ -29,7 +28,7 @@ export function SetupNotice() {
   }, [api, due]);
   if (!state || state.blocked || state.serverMax === "off" || !state.basic) return null;
   return (
-    <p className={onboarding.hint} data-testid="setup-notice">
+    <p className={styles.told} data-testid="setup-notice">
       {NOTICE}{" "}
       <button data-control="privacy-change" type="button" className={`${styles.link} ${styles.inline}`} onClick={settings}>
         Change

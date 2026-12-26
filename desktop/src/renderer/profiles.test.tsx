@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The profile UI in the real renderer on a MockApi: the First-Run picker
+ * The profile UI in the real renderer on a MockApi: the New Profile dialog
  * (Local vs Remote, the collapsed local-node toggle, a connection test
  * that saves nothing on failure), the top-right Profile Switcher, the
  * three-part Settings dialog, and the recovery paths (a rejected key opens
@@ -26,29 +26,23 @@ const keyNowhere = (api: MockApi) => {
   }
 };
 
-describe("First-Run picker", () => {
-  it("starts a local profile, noting an existing local server", async () => {
-    const api = new MockApi().noProfiles();
-    api.localRunning = true;
-    const { user } = mountApp(api);
-    await eventually(() => expect(screen.getByRole("heading", { name: "Welcome to Axe" })).toBeTruthy());
-    expect(screen.queryByTestId("hud")).toBeNull();
-    await eventually(() => expect(screen.getByText("Existing local server detected — attach without restarting")).toBeTruthy());
-    expect((screen.getByRole("radio", { name: /This Mac \(Local\)/ }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.queryByLabelText("API Key")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Start Local" }));
-    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    expect(api.calls.find((c) => c.method === "createProfile")?.args).toEqual(["local", true, true]);
-    expect(screen.getByRole("button", { name: "Profile: This Mac" })).toBeTruthy();
-  });
+/** The New Profile dialog, on Remote Server. */
+async function newRemote(api: MockApi) {
+  const { user } = mountApp(api);
+  await user.click(await screen.findByRole("button", { name: /^Profile: / }));
+  await user.click(await screen.findByRole("menuitem", { name: "+ New Profile" }));
+  await user.click(await screen.findByRole("radio", { name: /Remote Server/ }));
+  return user;
+}
 
-  it("tells an Axe Cloud user where to connect from, in both modes", async () => {
-    const api = new MockApi().noProfiles();
-    const { user } = mountApp(api);
+describe("New Profile", () => {
+  it("notes an existing local server, and tells an Axe Cloud user where to connect from", async () => {
+    const api = new MockApi();
+    api.localRunning = true;
+    const user = await newRemote(api);
     const line = "Using Axe Cloud? Open your instance and click Connect Axe Desktop.";
-    await eventually(() => expect(screen.getByTestId("profile-setup").textContent).toContain(line));
-    await user.click(screen.getByRole("radio", { name: /Remote Server/ }));
     expect(screen.getByTestId("profile-setup").textContent).toContain(line);
+    await eventually(() => expect(screen.getByText("Existing local server detected — attach without restarting")).toBeTruthy());
     await user.click(screen.getByRole("button", { name: "Open Axe Cloud" }));
     expect(api.calls.find((c) => c.method === "openExternal")?.args).toEqual(["https://cloud.axe-os.io"]);
     // It only opens the browser: nothing is saved.
@@ -56,10 +50,8 @@ describe("First-Run picker", () => {
   });
 
   it("tests a remote server before saving, and never shows the key again", async () => {
-    const api = new MockApi().noProfiles();
-    const { user } = mountApp(api);
-    await eventually(() => expect(screen.getByRole("radio", { name: /Remote Server/ })).toBeTruthy());
-    await user.click(screen.getByRole("radio", { name: /Remote Server/ }));
+    const api = new MockApi();
+    const user = await newRemote(api);
     expect(screen.getByText("Stored in macOS Keychain · main process only")).toBeTruthy();
     // No CLI in the copy: where to get a key, in the Portal.
     expect((screen.getByLabelText("API Key") as HTMLInputElement).placeholder).toBe("Paste your API key");
@@ -92,17 +84,15 @@ describe("First-Run picker", () => {
     // A compatible server lacking a capability connects quietly.
     api.probe = { status: "connected", host: "axe.example.com", serverVersion: "0.12.0", serverProtocol: 2, capabilities: [CAP.chatWs], missing: [CAP.threads] };
     await user.click(screen.getByRole("button", { name: "Connect" }));
-    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    await eventually(() => expect(screen.queryByRole("dialog", { name: "New Profile" })).toBeNull());
     expect(api.calls.find((c) => c.method === "createProfile")?.args).toEqual(["remote", true, true]);
     expect(api.keysSent).toContain(KEY);
     keyNowhere(api);
   });
 
   it("warns, without blocking Connect, on plain http to a host outside a LAN", async () => {
-    const api = new MockApi().noProfiles();
-    const { user } = mountApp(api);
-    await eventually(() => expect(screen.getByRole("radio", { name: /Remote Server/ })).toBeTruthy());
-    await user.click(screen.getByRole("radio", { name: /Remote Server/ }));
+    const api = new MockApi();
+    const user = await newRemote(api);
     const warning = () => screen.queryByText(PLAIN_HTTP_WARNING);
     // https, and plain http on a LAN, say nothing.
     await user.type(screen.getByLabelText("Server URL"), "https://axe.example.com");
@@ -122,11 +112,9 @@ describe("First-Run picker", () => {
   });
 
   it("says when keys cannot be stored securely", async () => {
-    const api = new MockApi().noProfiles();
+    const api = new MockApi();
     api.setProfiles({ keyStore: "unavailable" });
-    const { user } = mountApp(api);
-    await eventually(() => expect(screen.getByRole("radio", { name: /Remote Server/ })).toBeTruthy());
-    await user.click(screen.getByRole("radio", { name: /Remote Server/ }));
+    const user = await newRemote(api);
     expect(screen.getByText("No secure key storage on this system: keys cannot be saved")).toBeTruthy();
     expect((screen.getByLabelText("API Key") as HTMLInputElement).disabled).toBe(true);
   });

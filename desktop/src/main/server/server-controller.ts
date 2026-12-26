@@ -11,8 +11,9 @@
  * already answering `GET /healthz` on the address is `external`: an `axe`
  * the user runs, attached read-only and never stopped or restarted.
  *
- * A daemon that does not answer `/healthz` within the start timeout (a
- * crash loop, a port taken by something that is not axe) fails the start;
+ * A daemon that exits while starting, or does not answer `/healthz` within
+ * the start timeout (a port taken by something that is not axe), fails the
+ * start with the last error it gave;
  * the activator then stops it, so launchd does not keep restarting it.
  *
  * Without a supervisor or a bundled `axe` (development, Linux) it only
@@ -21,6 +22,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { PartStatus } from "../../shared/profiles";
+import { lastError, logMarks } from "../daemon-log";
 import type { ServerPart } from "../profile/parts";
 import type { Profile } from "../profile/profile-store";
 import { realClock, tomlStr, writeOnce, type BaseEnv, type Clock } from "../supervisor/daemon-files";
@@ -94,12 +96,13 @@ export class ServerController implements ServerPart {
     };
   }
 
-  private async waitHealthy(url: string, ms: number) {
+  /** Until it answers; false after `ms`, or as soon as it `gaveUp`. */
+  private async waitHealthy(url: string, ms: number, gaveUp?: () => Promise<boolean>) {
     const until = this.clock.now() + ms;
     for (;;) {
       if (await healthy(this.o.fetch, url)) return true;
-      if (this.clock.now() >= until) return false;
-      await this.clock.wait(250);
+      if (this.clock.now() >= until || (await gaveUp?.())) return false;
+      await this.clock.wait(100);
     }
   }
 
@@ -131,11 +134,18 @@ export class ServerController implements ServerPart {
     mkdirSync(join(s.dir, "log"), { recursive: true, mode: 0o700 });
     writeOnce(join(s.dir, "config.toml"), serverConfig(s.dir));
     this.managed = p.id;
+    const marks = logMarks(s.dir, "server");
     await sup.start(await this.spec(p, s));
-    if (await this.waitHealthy(this.url(s), this.o.startTimeoutMs ?? 20_000)) return "running";
+    // Why it exited is known at once: launchd would only try the same again.
+    const exited = async () => {
+      const st = await sup.status("server");
+      return st.state === "exited" && !!st.lastExit;
+    };
+    if (await this.waitHealthy(this.url(s), this.o.startTimeoutMs ?? 20_000, exited)) return "running";
     const st = await sup.status("server");
+    const said = st.state === "running" ? undefined : lastError(s.dir, marks, "server");
     const why = st.state === "running" ? "still not answering" : st.lastExit !== undefined ? `exit status ${st.lastExit}` : "not running";
-    throw new Error(`axe server did not answer on ${s.listen} (${why}); see ${join(s.dir, "log")}`);
+    throw new Error(`axe server did not answer on ${s.listen} (${why})${said ? `: ${said}` : `; see ${join(s.dir, "log")}`}`);
   }
 
   /** Stops the daemon Desktop runs for this profile: the one it started or

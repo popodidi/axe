@@ -374,7 +374,8 @@ export type RuntimesView = {
   /** Harnesses whose CLI the node lacks: Add needs an install first. */
   not_installed: string[];
   /** CLI installs by harness: `state` is `ready`, `installing` or `missing`. */
-  clis: Record<string, { state: string; error: string | null }>;
+  /** `percent`: how much of a running download is here, when its size is known. */
+  clis: Record<string, { state: string; error: string | null; percent?: number }>;
 };
 
 const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
@@ -422,7 +423,7 @@ export function runtimesFrom(v: unknown): RuntimesView {
     for (const [k, c] of Object.entries(r.clis))
       if (isObject(c) && typeof c.state === "string") {
         const last = isObject(c.last) ? c.last : {};
-        clis[k] = { state: c.state, error: typeof last.error === "string" ? last.error : null };
+        clis[k] = { state: c.state, error: typeof last.error === "string" ? last.error : null, ...(typeof c.percent === "number" ? { percent: c.percent } : {}) };
       }
   return { runtimes, harnesses, not_installed: strs(r.not_installed), clis };
 }

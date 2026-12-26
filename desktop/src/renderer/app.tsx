@@ -2,8 +2,8 @@
  * the app's controls, and a thin frame), the workspace inset in it as a
  * card (the dot canvas today), and the companion of the active profile
  * above or beside the workspace (hud.tsx). ⌘K, Settings and the other app
- * dialogs come over all three. Until a profile exists the First-Run picker
- * shows over the workspace.
+ * dialogs come over all three. Until a profile is set up the first run
+ * covers the workspace and the companion (`FirstRunWindow`).
  *
  * Remote control's driving indicator (the window frame, the centered chrome
  * pill, the app-centered attribution line and the consent dialog) sits in the
@@ -18,6 +18,7 @@ import { DotCanvas } from "./components/dot-canvas";
 import { CanvasWorkspace } from "./canvas/canvas-workspace";
 import { LinkDispatchProvider } from "./canvas/link-context";
 import { createWorkspaceStore, WorkspaceContext, useWorkspace, useWorkspaceStore, type WorkspaceStoreApi } from "./workspace-store";
+import { FirstRunWindow, FoundAxe } from "./components/first-run";
 import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
@@ -268,6 +269,9 @@ function Shell() {
   useEffect(() => api.onAppKey?.((ev) => replayAppKey(ev)), [api]);
   useEffect(() => clickOnModifiedEnter(), []);
   const [adding, setAdding] = useState(false);
+  /** The first run ended on an Axe that was on this Mac already: said until dismissed. */
+  const [found, setFound] = useState(false);
+  const onFound = useCallback(() => setFound(true), []);
   /** The profile whose saved view state is applied (below). */
   const [hydratedProfileId, setHydratedProfileId] = useState<string | null>(null);
   const activeId = state?.activation.activeId;
@@ -433,11 +437,29 @@ function Shell() {
   if (!state) return <Frame>{null}</Frame>;
   const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.pair ?? pairing.code ?? ""}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;
   const reportDialog = reporting && <ReportDialog key={reporting.n} from={reporting.from} onClose={() => setReporting(null)} />;
-  if (!state.profiles.length)
+  const newProfile = (
+    <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
+      <ProfileSetup keyStore={state.keyStore} onDone={() => setAdding(false)} />
+    </Dialog>
+  );
+  const settingsDialog = (
+    <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} target={target} onSectionChange={onSectionChange} onHeld={onHeld} />
+  );
+  if (!state.profiles.length || active?.setup)
     return (
-      <Frame>
-        <ProfileSetup keyStore={state.keyStore} first />
+      <Frame
+        theme={resolvedTheme}
+        end={state.profiles.length > 1 && <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />}
+        cards={
+          <CardStack hasPanes={false} panesShown={false} below={null}>
+            <UpdateRequired state={updates} />
+          </CardStack>
+        }
+      >
+        <FirstRunWindow state={state} onFound={onFound} />
+        {active && settingsDialog}
         {pair}
+        {newProfile}
         {reportDialog}
       </Frame>
     );
@@ -516,6 +538,15 @@ function Shell() {
       cards={
         <CardStack hasPanes={hasNativeChildPane} panesShown={!nativeChildOccluded} below={<RcAttributionBar drive={drive} />}>
           <UpdateRequired state={updates} />
+          {found && (
+            <FoundAxe
+              onClose={() => setFound(false)}
+              onChange={() => {
+                setFound(false);
+                setAdding(true);
+              }}
+            />
+          )}
           <NotifyOffer profile={activeId ?? null} />
           {activeId && !workspaceLoading && <PrivacyNotice key={activeId} driven={drive.driver !== null || drive.watcher !== null || !!drive.prompt} />}
         </CardStack>
@@ -537,11 +568,9 @@ function Shell() {
           flashWindow={flashTarget === "window"}
         />
       )}
-      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} target={target} onSectionChange={onSectionChange} onHeld={onHeld} />
+      {settingsDialog}
       {pair}
-      <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
-        <ProfileSetup keyStore={state.keyStore} first={false} onDone={() => setAdding(false)} />
-      </Dialog>
+      {newProfile}
       {reportDialog}
       <RcConsentDialog drive={drive} />
     </Frame>

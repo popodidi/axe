@@ -113,6 +113,9 @@ export type HudState = {
   threadFocus: boolean;
   /** Full-area wide docked left sidebar collapsed state. */
   railCollapsed: boolean;
+  /** A new profile that has only its first chat (`shared/fresh-ui-state.ts`):
+   * that chat greets, and the list opens by itself with the second one. */
+  fresh: boolean;
   /** Full-area narrow overlay left sidebar open state. */
   narrowRailOpen: boolean;
   /** Full chat list's open thread page (null: the list's home). */
@@ -205,6 +208,7 @@ export function createHud(init: HudInit = {}) {
     threadDraft: null,
     threadFocus: false,
     railCollapsed: false,
+    fresh: false,
     narrowRailOpen: false,
     railPage: null,
     titlePopoverOpen: false,

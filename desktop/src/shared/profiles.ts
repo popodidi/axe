@@ -122,6 +122,8 @@ export type ProfileView = {
   server: ServerView;
   node: NodeView;
   client: ClientSettings;
+  /** The first run is on this profile: no bot's chat has opened yet. */
+  setup?: true;
 };
 
 /** Where the keys are kept, as the setup text names it. */

@@ -37,7 +37,8 @@
  * applies the app's permission. Run directly, the node on a LAN server
  * gets "No route to host" and no prompt (Apple TN3179; task 4199).
  *
- * A node that exits while starting fails the start with its exit status
+ * A start waits for the node's own word that it runs ([`saysItRuns`]), at
+ * most `settleMs`. A node that exits while starting fails the start with its exit status
  * and the error it gave ([`lastError`]): its own log's last `ERROR` line,
  * else what it printed (`log/launchd.log`).
  *
@@ -46,12 +47,13 @@
  * `min_node_protocol` passes the node's level ([`nodeSkew`]) the node pauses
  * and Desktop's update banner asks for a Desktop update.
  */
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ConnState } from "../../shared/ipc";
 import type { PartStatus } from "../../shared/profiles";
 import { NODE_PROTOCOL } from "../../shared/protocol";
 import type { NodeSkew } from "../../shared/updates";
+import { lastError, linesFrom, logMarks, type LogMarks } from "../daemon-log";
 import { identityFile } from "./node-enroller";
 import type { NodePart, StopHow } from "../profile/parts";
 import type { Profile } from "../profile/profile-store";
@@ -73,12 +75,15 @@ export type NodeControllerOptions = {
   /** The app's own executable, which runs the node as its child (see
    * above); without it launchd runs `axe` directly. */
   host?: string | null;
-  /** How long a started node must stay up to count as started. */
+  /** How long a node that says nothing must stay up to count as started. */
   settleMs?: number;
   /** How long a drain may take before the stop gives up (the node aborts
    * unprotected task runs after 15 min by itself). */
   drainTimeoutMs?: number;
 };
+
+/** How often a starting node is looked at. */
+const STEP_MS = 100;
 
 type Enabled = Extract<Profile["node"], { enabled: true }>;
 
@@ -145,60 +150,18 @@ export function journalRuns(file: string): number {
   }
 }
 
-/** Where the node's two logs end now (bytes), so a failure reads only what
- * this start wrote. */
-export type LogMarks = { node: number; launchd: number };
-
-const size = (f: string) => {
-  try {
-    return statSync(f).size;
-  } catch {
-    return 0;
-  }
-};
-
-/** The lines of `file` from byte `from` (at most its last 64 KiB). */
-function linesFrom(file: string, from = 0): string[] {
-  const end = size(file);
-  const start = Math.max(from > end ? 0 : from, end - 64 * 1024);
-  if (end <= start) return [];
-  const buf = Buffer.alloc(end - start);
-  const fd = openSync(file, "r");
-  try {
-    readSync(fd, buf, 0, buf.length, start);
-  } finally {
-    closeSync(fd);
-  }
-  return buf.toString("utf8").split("\n").map((l) => l.trim()).filter(Boolean);
-}
-
-export function logMarks(dir: string): LogMarks {
-  return { node: size(join(dir, "log", "node.log")), launchd: size(join(dir, "log", "launchd.log")) };
-}
-
-/** Why the node in `dir` stopped, from what it wrote since `since`: the
- * last error in its own log (`axe node: stopped: <cause>`, a panic), else
- * the last error it printed before its log opened (`Error: <cause>` in
- * launchd.log, its stderr), else stderr's last line. */
-export function lastError(dir: string, since?: LogMarks): string | undefined {
-  const logged = linesFrom(join(dir, "log", "node.log"), since?.node)
-    .map((l) => / ERROR [^ ]+: (.*)$/.exec(l)?.[1])
-    .filter((m): m is string => !!m);
-  const own = logged.at(-1);
-  if (own) return own.replace(/^axe node: stopped: /, "");
-  const printed = linesFrom(join(dir, "log", "launchd.log"), since?.launchd);
-  const at = printed.findLastIndex((l) => l.startsWith("Error: ") || l.startsWith("axe: "));
-  if (at < 0) return printed.at(-1);
-  // anyhow's report: `Error: <context>`, then `Caused by:` and the cause.
-  const cause = printed[at + 1] === "Caused by:" ? printed[at + 2] : undefined;
-  return `${printed[at].replace(/^Error: /, "")}${cause ? `: ${cause.replace(/^\d+: /, "")}` : ""}`;
-}
-
 /** Why a node that runs is not connected: its log's last line says it is
  * still trying to reach its server (`server unreachable, retrying`). */
 export function waiting(dir: string, since?: LogMarks): string | undefined {
   const last = linesFrom(join(dir, "log", "node.log"), since?.node).at(-1);
   return last ? / WARN [^ ]+: axe node: server unreachable, retrying in \d+s: (.*)$/.exec(last)?.[1] : undefined;
+}
+
+/** Whether the node said it is up since `since`: it works for its server
+ * (`pool total=`, its loop's first line), or runs and keeps trying to reach
+ * it. */
+export function saysItRuns(dir: string, since?: LogMarks): boolean {
+  return linesFrom(join(dir, "log", "node.log"), since?.node).some((l) => / (INFO|WARN) [^ ]+: axe node: (pool total=|server unreachable, retrying )/.test(l));
 }
 
 /** `reason` with what to do when it is macOS refusing a local network
@@ -282,10 +245,21 @@ export class NodeController implements NodePart {
     this.managed = p.id;
     this.marks = logMarks(n.dir);
     await sup.start(await this.spec(p, n, server));
-    await this.clock.wait(this.o.settleMs ?? 3000);
-    const now = await sup.status("node");
+    const now = await this.settled(sup, n.dir);
     if (now.state === "running") return "running";
     throw new NodeStartError(now.lastExit, lastError(n.dir, this.marks), join(n.dir, "log"));
+  }
+
+  /** The started node's status once it said it runs, it exited, or
+   * `settleMs` passed (its log may be set to say less). */
+  private async settled(sup: DaemonSupervisor, dir: string) {
+    const max = this.o.settleMs ?? 3000;
+    for (let waited = 0; ; waited += STEP_MS) {
+      const st = await sup.status("node");
+      // Exited without a status: launchd has not spawned it yet.
+      if (waited >= max || (st.state === "running" ? saysItRuns(dir, this.marks) : st.lastExit !== undefined)) return st;
+      await this.clock.wait(Math.min(STEP_MS, max));
+    }
   }
 
   /** What is wrong with this profile's node: why it failed (status and

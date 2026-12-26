@@ -1,0 +1,295 @@
+@value firstRunShort from "../styles/breakpoints.module.css";
+
+/* First run: one surface where the chat will be, one calm column in it.
+   No card on a card, no wizard strip; the words carry the hierarchy. */
+.surface {
+  position: fixed;
+  inset: var(--titlebar-height) var(--frame) var(--frame);
+  z-index: var(--z-sticky);
+  display: flex;
+  flex-direction: column;
+  border: var(--border-subtle);
+  border-radius: var(--companion-radius-full);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-docked);
+  overflow: hidden auto;
+}
+/* Inside the chat card (a connected server with no bot): the card is the surface. */
+.surface[data-embedded] {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  height: 100%;
+  border: 0;
+  border-radius: inherit;
+  box-shadow: none;
+}
+.back {
+  position: absolute;
+  top: var(--space-12px);
+  left: var(--space-12px);
+}
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(var(--first-run-width), calc(100% - 2 * var(--space-3)));
+  margin: 0 auto;
+  padding: var(--first-run-top) 0 var(--space-3);
+}
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.mark {
+  width: var(--first-run-mark);
+  height: var(--first-run-mark);
+  margin-bottom: var(--space-1);
+}
+.title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-h1);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-heading);
+  line-height: var(--lh-h1);
+}
+.lead {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  text-wrap: pretty;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+}
+/* An account: one press picks it and goes on. */
+.account {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--first-run-account);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--first-run-fill);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.account:hover:not(:disabled),
+.account:focus-visible {
+  background: var(--first-run-fill-hover);
+  outline: none;
+}
+.account:disabled {
+  color: var(--text-disabled);
+  cursor: default;
+}
+.accountText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.accountName {
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  line-height: var(--lh-body);
+}
+.accountSub {
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+}
+.account:disabled .accountSub {
+  color: inherit;
+}
+.chevron {
+  flex: none;
+  width: var(--space-2);
+  height: var(--space-2);
+  fill: none;
+  stroke: var(--text-tertiary);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.foot {
+  flex: none;
+  width: min(var(--first-run-width), calc(100% - 2 * var(--space-3)));
+  margin: auto auto 0;
+  padding: 0 0 var(--space-3);
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+/* Why it did not work, and the way on, in one place. */
+.problem {
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--status-danger-bg);
+}
+.problemTitle {
+  color: var(--status-danger);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  line-height: var(--lh-body);
+}
+.problemText {
+  margin: var(--space-2px) 0 0;
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  text-wrap: pretty;
+}
+.problemDetail {
+  margin: var(--space-1) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  overflow-wrap: anywhere;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.wide {
+  justify-content: center;
+  width: 100%;
+  height: var(--first-run-button);
+  font-size: var(--text-body);
+}
+.privacy > p {
+  text-wrap: pretty;
+}
+.meter {
+  height: var(--space-4px);
+  border-radius: var(--radius-pill);
+  background: var(--first-run-track);
+  overflow: hidden;
+}
+.meterFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--text-primary);
+}
+.meterText {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-control);
+}
+.code {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-12px) var(--space-12px) var(--space-12px) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--first-run-fill);
+}
+.codeText {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--text-h1);
+  font-weight: var(--weight-semibold);
+  line-height: var(--lh-h1);
+}
+.waiting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.waiting button {
+  margin-left: auto;
+}
+.select {
+  width: 100%;
+}
+/* A static partial ring: in progress, without perpetual motion. */
+.ring {
+  flex: none;
+  width: var(--space-12px);
+  height: var(--space-12px);
+  border: var(--space-2px) solid var(--text-secondary);
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+.sectionTitle {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  line-height: var(--lh-body);
+}
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+}
+.side {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  line-height: var(--lh-label);
+}
+.sub {
+  margin: var(--space-2px) 0 0;
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+/* The smallest window (560 x 480): the same column, closer together. */
+@media firstRunShort {
+  .column {
+    gap: var(--space-2);
+    padding: var(--space-5) 0 var(--space-1);
+  }
+  .mark {
+    display: none;
+  }
+  .account {
+    min-height: 0;
+    padding-block: var(--space-6px);
+  }
+  .stack {
+    gap: var(--space-6px);
+  }
+  .foot {
+    padding-bottom: var(--space-2);
+  }
+  .problem {
+    padding: var(--space-12px) var(--space-2);
+  }
+}

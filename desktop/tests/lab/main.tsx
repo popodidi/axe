@@ -3,10 +3,10 @@
 // what needs a real browser (container queries, focus, reduced motion).
 // `?state=d`: onboarding State (d), bots on the server but no chat yet.
 // `?state=setup`: no bot and no node online yet (a remote server; the
-// spec connects one through `window.lab.api`), then Step 1 with a mock
-// node that signs forms and opens sealed replies.
-// `?state=bot`: Step 2, a node online with one signed-in runtime and no
-// bot yet (an archived `ops` holds its name).
+// spec connects one through `window.lab.api`), then the first run in the
+// chat card, with a mock node that signs forms and opens sealed replies.
+// `?state=first`: the first run over the window, "This Mac" as Main starts
+// it, with ChatGPT's program not installed yet.
 // `?state=many`: 240 more chats (direct, threads, bot-to-bot) with long
 // titles and bot names, by staggered activity, and bots with no chat: the
 // ⌘K switcher's paging and one-line rows.
@@ -32,7 +32,7 @@ import type { Field } from "@axe/sealed-form";
 import { MockApi, botOf, chatOf, fakeRecorder, runtimeOf } from "../../src/test/mock-api";
 
 const state = new URLSearchParams(location.search).get("state");
-const api = new MockApi(new Map(), state !== "d" && state !== "setup" && state !== "bot");
+const api = new MockApi(new Map(), state !== "d" && state !== "setup" && state !== "first");
 if (state === "d") api.bots = [botOf("cos"), botOf("axe-os", { agent: "codex-1" }), botOf("ops", { state: "paused" }), botOf("old", { archived: true })];
 if (state === "setup") {
   api.setProfiles({
@@ -58,9 +58,13 @@ if (state === "many") {
   }
   api.bots.push(botOf("night-shift-incident-responder-with-a-very-long-name"), botOf("tn"));
 }
-if (state === "bot") api.bots = [botOf("ops", { archived: true })];
+if (state === "first") {
+  api.runtimes = [];
+  api.notInstalled = new Set(["codex"]);
+  void api.noProfiles().startSetup();
+}
 if (state === "multinode") {
-  api.runtimes = [runtimeOf("claude", "claude-1", false)];
+  api.runtimes = [runtimeOf("claude-code", "claude-1", false)];
   const cloud = api.enroll("https://changhao.axe-os.app");
   api.setProfiles({
     profiles: [
@@ -768,11 +772,11 @@ if (state === "canvas") {
       { name: "pi-lab", state: "active", connected: false },
     ];
     api.runtimes = [
-      runtimeOf("claude", "claude-1", true),
+      runtimeOf("claude-code", "claude-1", true),
       { ...runtimeOf("codex", "codex-1", true), state: "limited" },
-      { ...runtimeOf("claude", "claude-2", true), state: "needs_login", never_logged_in: false, last_failure: { class: "auth", message: "OAuth token expired", at: Math.floor(Date.now() / 1000) - 3600 } },
+      { ...runtimeOf("claude-code", "claude-2", true), state: "needs_login", never_logged_in: false, last_failure: { class: "auth", message: "OAuth token expired", at: Math.floor(Date.now() / 1000) - 3600 } },
     ];
-    api.nodeRuntimes.set("vm", [{ ...runtimeOf("claude", "claude-1", true), in_use: 2 }, runtimeOf("antigravity", "antigravity-1", true)]);
+    api.nodeRuntimes.set("vm", [{ ...runtimeOf("claude-code", "claude-1", true), in_use: 2 }, runtimeOf("antigravity", "antigravity-1", true)]);
   }
   const week = { since: ago(60 * 24 * 6), until: ahead(60 * 24), days: 7 };
   const budget = (spent: number, cap: number | null) => ({

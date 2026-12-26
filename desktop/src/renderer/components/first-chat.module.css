@@ -1,0 +1,100 @@
+@value firstChatNarrow from "../styles/breakpoints.module.css";
+
+.greeting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: min(100%, var(--first-chat-width));
+  margin: auto;
+}
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-h1);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-heading);
+  line-height: var(--lh-h1);
+}
+.lead {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  text-wrap: pretty;
+}
+.starters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+.starter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--first-run-fill);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.starter:hover,
+.starter:focus-visible {
+  background: var(--first-run-fill-hover);
+  outline: none;
+}
+.starterTitle {
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  line-height: var(--lh-body);
+}
+.starterText {
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  text-wrap: pretty;
+}
+.error {
+  margin: 0;
+  color: var(--status-danger);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.note {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+}
+.note button {
+  font-size: inherit;
+}
+
+@container chat-surface firstChatNarrow {
+  .greeting {
+    gap: var(--space-12px);
+  }
+  .head {
+    gap: 0;
+  }
+  .title {
+    font-size: var(--text-h2);
+    line-height: var(--lh-h2);
+  }
+  .starters {
+    grid-template-columns: 1fr;
+    gap: var(--space-6px);
+  }
+  .starter {
+    padding: var(--space-6px) var(--space-2);
+    gap: 0;
+  }
+}

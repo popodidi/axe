@@ -97,6 +97,34 @@ pub struct DeviceLogin {
     pub code: Option<CodeInput>,
 }
 
+/// Quiet time after a web login's link (and code) that ends its first
+/// output: whatever else it says belongs to the same burst.
+const DEVICE_OUTPUT_QUIET: Duration = Duration::from_millis(300);
+
+/// The sign-in link in what a web login printed.
+pub fn device_link(output: &str) -> Option<&str> {
+    output
+        .split_whitespace()
+        .find(|w| w.starts_with("https://"))
+        .map(|w| w.trim_end_matches(['.', ',', ')', '"', '\'']))
+}
+
+/// The one-time code in what a web login printed: capitals and digits in
+/// dash-joined groups (`ABCD-1234`).
+pub fn device_code(output: &str) -> Option<&str> {
+    output
+        .split(|c: char| c.is_whitespace() || c == ':')
+        .find(|w| {
+            let groups: Vec<&str> = w.split('-').collect();
+            groups.len() >= 2
+                && groups.iter().all(|g| {
+                    g.len() >= 4
+                        && g.chars()
+                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+                })
+        })
+}
+
 /// The stdin of a web login waiting for a code, and when that login is
 /// stopped.
 pub struct CodeInput {
@@ -976,8 +1004,10 @@ impl Runtime {
         }
     }
 
-    /// Starts the CLI's web login and returns what it printed in the first
-    /// `wait` (ANSI codes removed), with the login's stdin when it reads a
+    /// Starts the CLI's web login and returns what it printed first (ANSI
+    /// codes removed): until its link, and its code when it prints one, are
+    /// there and it falls quiet ([`DEVICE_OUTPUT_QUIET`]), it exits, or
+    /// `wait` passes; with the login's stdin when it reads a
     /// code there. `codex login --device-auth` prints a URL and a one-time
     /// code the owner enters on the page; `claude auth login` prints a
     /// claude.ai URL and reads the code that page shows from stdin
@@ -1049,12 +1079,22 @@ impl Runtime {
         drop(tx);
         let end = Instant::now() + wait;
         let mut lines = Vec::new();
+        // All the owner needs is printed: only the rest of its burst is left.
+        let mut complete = false;
         while let Some(left) = end.checked_duration_since(Instant::now()) {
+            let left = if complete {
+                left.min(DEVICE_OUTPUT_QUIET)
+            } else {
+                left
+            };
             match rx.recv_timeout(left) {
                 Ok(l) => {
                     let l = strip_ansi(&l);
                     if !l.trim().is_empty() && lines.len() < 20 {
                         lines.push(l.trim_end().to_string());
+                        let said = lines.join("\n");
+                        complete = device_link(&said).is_some()
+                            && (reads_code || device_code(&said).is_some());
                     }
                 }
                 Err(_) => break,
@@ -2016,6 +2056,12 @@ impl Registry {
         };
         self.nearly_out.insert(name.to_string(), window);
         Some(alert)
+    }
+
+    /// Whether something the owner may be waiting for is under way: a login
+    /// check, or a CLI install. The node then looks at it every pass.
+    pub fn busy(&self) -> bool {
+        !self.checks.is_empty() || self.clis.as_ref().is_some_and(|c| c.busy())
     }
 
     /// Lapsed limits return to ok, and the card episode ends with them. A
@@ -3682,6 +3728,40 @@ exit 2
         );
         assert!(out.code.is_none(), "Codex reads no code");
         assert!(rx.recv_timeout(Duration::from_secs(10)).unwrap());
+    }
+
+    /// The first output is over once the link and the code are there, not
+    /// when the wait is; a login that prints no link still takes the wait,
+    /// and one that dies at once does not.
+    #[test]
+    fn a_web_login_returns_as_soon_as_it_said_everything() {
+        let login = |script: &str, wait: Duration| {
+            let tmp = tempfile::tempdir().unwrap();
+            let (cfg, reg) = registry(tmp.path());
+            let rt = reg.get("codex-1").unwrap();
+            let program = &cfg.agents[&rt.agent].cmd[0];
+            crate::harness_cli::write_script(std::path::Path::new(program), script);
+            let started = Instant::now();
+            let out = rt.device_login(&cfg, wait, |_| {}).unwrap().output;
+            (out, started.elapsed())
+        };
+        let long = Duration::from_secs(20);
+        let (out, took) = login(
+            "#!/bin/sh\necho 'Open https://example.test/device'\nsleep 0.6\necho 'Code: ABCD-1234'\necho 'Never share it'\nsleep 30\n",
+            long,
+        );
+        assert_eq!(
+            out,
+            "Open https://example.test/device\nCode: ABCD-1234\nNever share it"
+        );
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        let (out, took) = login("#!/bin/sh\necho 'no network'\nexit 1\n", long);
+        assert_eq!(out, "no network");
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        let wait = Duration::from_millis(700);
+        let (out, took) = login("#!/bin/sh\necho 'please wait'\nsleep 30\n", wait);
+        assert_eq!(out, "please wait");
+        assert!(took >= wait, "{took:?}");
     }
 
     #[test]
