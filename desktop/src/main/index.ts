@@ -83,6 +83,7 @@ import { NotificationCenter } from "./notify/notification-center";
 import { OpenTargets } from "./notify/open-target";
 import { enableDefaults, muteUntil, notificationOffer } from "./notify/offer";
 import { Telemetry } from "./telemetry";
+import { DESTINATION } from "./telemetry/config";
 import { AppTray } from "./tray/app-tray";
 import { trayUnreadCount } from "./tray/tray-menu";
 import { readBuildInfo, updateMode } from "./updater/build-info";
@@ -128,6 +129,7 @@ const telemetry = new Telemetry({
   info: { version: app.getVersion(), commit: build.commit, edge: id.kind === "edge", released: app.isPackaged && id.kind !== "edge" },
   env: process.env,
   home: homedir(),
+  destination: app.isPackaged ? DESTINATION : "",
   shellDoNotTrack: () => loginShellAnswer("DO_NOT_TRACK"),
   relay: (batch) => bridge.relayTelemetry(batch),
   privacy: {

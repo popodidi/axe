@@ -47,7 +47,7 @@ runs:
         # `axe server` serves the embedded dashboard at / (and its scripts),
         # not only the API; disposable state.
         state=$(mktemp -d)
-        AXE_DB="$state/axe.db" AXE_CONFIG="$state/missing" \
+        DO_NOT_TRACK=1 AXE_DB="$state/axe.db" AXE_CONFIG="$state/missing" \
           target/release/axe server --listen 127.0.0.1:8790 > "$state/server.log" 2>&1 &
         pid=$!
         trap 'kill "$pid" 2>/dev/null || true' EXIT

@@ -9,7 +9,7 @@ trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 
 test "$(docker run --rm "$image" --version)" = "axe $version (${revision:0:12})"
 docker run -d --name "$name" --entrypoint sh "$image" -c \
-  'mkdir -p /tmp/state; AXE_DB=/tmp/state/axe.db AXE_CONFIG=/tmp/missing exec axe server --listen 0.0.0.0:8790' >/dev/null
+  'mkdir -p /tmp/state; DO_NOT_TRACK=1 AXE_DB=/tmp/state/axe.db AXE_CONFIG=/tmp/missing exec axe server --listen 0.0.0.0:8790' >/dev/null
 # Reads need a credential since pages and the API are private: an owner API
 # key, made from the ops token (there is no instance token).
 key=

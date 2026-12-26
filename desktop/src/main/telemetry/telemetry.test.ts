@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AXE_CHAT_MANIFEST, AXE_DOC_MANIFEST } from "../../shared/canvas/presets";
 import { CH } from "../../shared/ipc";
 import { Telemetry } from "./index";
-import { logPlace } from "./config";
+import { address, DESTINATION, logPlace } from "./config";
 import { Panes } from "./panes";
 import { Presses } from "./presses";
 import { Recorder } from "./recorder";
@@ -212,6 +212,21 @@ describe("the off switches", () => {
     expect(await logPlace({ AXE_CONFIG: join(h, "c.toml") }, h)).toEqual({ dir: join(h, "logs"), enabled: true, send: "usage", endpoint: "" });
   });
 
+  it("sends to its own build's address unless the file names another", async () => {
+    const at = async (toml: string | null, own?: string) => address(await logPlace({}, home(toml), own));
+    expect(DESTINATION).toBe("https://telemetry.axe-os.io");
+    expect(await at(null, DESTINATION)).toBe(DESTINATION);
+    expect(await at('[telemetry]\nendpoint = " "\n', DESTINATION)).toBe(DESTINATION);
+    expect(await at('[telemetry]\nendpoint = "https://a.example/"\n', DESTINATION)).toBe("https://a.example");
+    // One that may not be used is not replaced by ours.
+    expect(await at('[telemetry]\nendpoint = "http://a.example"\n', DESTINATION)).toBeNull();
+    // A development run.
+    expect(await at(null)).toBeNull();
+    const host = (destination?: string) => new Telemetry({ info: { version: "1.0.0", commit: null, edge: false }, privacy: NO_PRIVACY, env: {}, home: home("[telemetry]\nsend = \"off\"\n"), destination }).updateHost();
+    expect(await host()).toBeNull();
+    expect(await host(DESTINATION)).toMatchObject({ to: DESTINATION, install: { version: "1.0.0", channel: "release" } });
+  });
+
   const run = async (h: string, env: NodeJS.ProcessEnv, shell?: string) => {
     const t = new Telemetry({ info: { version: "1.0.0", commit: null, edge: false }, privacy: NO_PRIVACY, env, home: h, shellDoNotTrack: async () => shell });
     t.shortcut("search", "app");
@@ -224,6 +239,26 @@ describe("the off switches", () => {
     expect(await run(home(null), { DO_NOT_TRACK: "1" })).toBe(false);
     expect(await run(home(null), {}, "1")).toBe(false);
     expect(await run(home("[telemetry]\nenabled = false\n"), {})).toBe(false);
+  });
+
+  it.each([
+    ["another app that runs", process.ppid, true],
+    ["one that is gone", 2 ** 30, false],
+  ])("off here leaves what waits of %s: %#", async (_who, pid, kept) => {
+    for (const [toml, env] of [[null, { DO_NOT_TRACK: "1" }], ["[telemetry]\nenabled = false\n", {}]] as const) {
+      const h = home(toml);
+      const log = join(h, ".local", "state", "axe", "telemetry");
+      const send = join(log, "send", "desktop");
+      mkdirSync(send, { recursive: true });
+      const batch = join(send, `${NOW}-usage-5-${"c".repeat(32)}.batch`);
+      writeFileSync(batch, "x");
+      writeFileSync(join(send, "state.json"), JSON.stringify({ since: [5, 5] }));
+      writeFileSync(join(log, "desktop-1.lock"), `${pid} 1 x`);
+      await run(h, env);
+      expect(existsSync(batch)).toBe(kept);
+      expect(JSON.parse(readFileSync(join(send, "state.json"), "utf8")).since).toEqual(kept ? [5, 5] : [null, null]);
+      expect(names(log, ".lock")).toEqual(kept ? ["desktop-1.lock"] : []);
+    }
   });
 });
 

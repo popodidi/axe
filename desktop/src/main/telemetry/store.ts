@@ -221,6 +221,18 @@ async function takeLock(path: string, owner: string): Promise<boolean> {
   }
 }
 
+/** Runs `change` as the first app here, for one that does not record. Not while another app is the first. */
+export async function asFirst(dir: string, now: number, change: () => Promise<void>) {
+  if (!existsSync(dir)) return;
+  const lock = join(dir, "desktop-1.lock");
+  if (!(await takeLock(lock, `${process.pid} ${now} ${Math.random().toString(36).slice(2)}`))) return;
+  try {
+    await change();
+  } finally {
+    await rm(lock, { force: true });
+  }
+}
+
 function alive(pid: number) {
   try {
     process.kill(pid, 0);

@@ -203,6 +203,12 @@ fn the_question_takes_yes_and_no_alike_and_an_empty_line_is_neither() {
 #[test]
 fn mono_says_and_asks_once_after_an_upgrade_and_once_more_after_7_days() {
     let m = Machine::sends();
+    // Today's version check has gone out: the next one, at a random second,
+    // would take the counted answers with it.
+    let send = m.file("send/mono");
+    std::fs::create_dir_all(&send).unwrap();
+    let sent = json!({ "checked_at": now() }).to_string();
+    std::fs::write(send.join("state.json"), sent).unwrap();
     let mono = ["mono", "--listen", "127.0.0.1:0"];
     let up = "listening on";
     let said = m.on_terminal(&mono, "\n", up);
@@ -244,6 +250,10 @@ fn nobody_there_leaves_usage_off_and_the_notice_is_still_said() {
     assert!(m.told().is_empty());
     let why = m.fails(&["telemetry", "ask"], &[]);
     assert!(why.contains("nobody is there"), "{why}");
+    // Only the log had it, so whoever comes to a terminal is told first.
+    let said = m.on_terminal(&["telemetry", "ask"], "yes\n", "");
+    assert!(said.contains(NOTICE) && said.contains(QUESTION), "{said}");
+    assert_eq!(m.choices()["usage"], json!(true));
 }
 
 #[test]
@@ -254,7 +264,7 @@ fn no_question_when_it_could_not_matter() {
         (format!("{far}\nsend = \"basic\""), ("X", "")),
         (format!("{far}\nsend = \"off\""), ("X", "")),
         (format!("{far}\nenabled = false"), ("X", "")),
-        // A build without an address, as they are now.
+        // A development build has no address.
         (String::new(), ("X", "")),
         // Axe (macOS) runs it, and asks itself.
         (far.to_string(), ("AXE_DESKTOP_PROFILE", "this-mac")),
@@ -278,6 +288,13 @@ fn the_switches_hold_and_say_what_overrides_them() {
     let said = m.ok(&["telemetry", "set", "usage", "on"]);
     assert!(said.contains("usage    on"), "{said}");
     assert!(said.contains("Last sent: never"), "{said}");
+    // An upload of Axe (macOS), whose file has a shape of its own, counts too.
+    let app = m.file("send/desktop");
+    std::fs::create_dir_all(&app).unwrap();
+    let state = json!({ "failing": { "basic": false, "usage": false }, "sent_at": now() });
+    std::fs::write(app.join("state.json"), state.to_string()).unwrap();
+    let said = m.ok(&["telemetry", "status"]);
+    assert!(said.contains("Last sent: 2"), "{said}");
     let said = m.ok(&["telemetry", "set", "basic", "off"]);
     assert!(
         said.contains("basic    off") && said.contains("usage    off"),
