@@ -1284,6 +1284,10 @@ pub struct Registry {
     /// Of [`Registry::checks`], those of a provider key a login just stored
     /// ([`Registry::check_login`]), by runtime.
     new_keys: BTreeMap<String, &'static str>,
+    /// Why the last login of each runtime name failed its check, until the
+    /// next one starts or the name is added again: also of a runtime that
+    /// went with it, for who waits for the login. Kept in memory.
+    failed_logins: BTreeMap<String, LastFailure>,
     /// Check cards ready before their probe ran (it could not start).
     ready: Vec<Alert>,
     /// The weekly quota window each runtime last got a nearly-out card for
@@ -1409,6 +1413,7 @@ impl Registry {
             }
         }
         let name = self.create_runtime(cfg, harness, &dir, prefix)?;
+        self.failed_logins.remove(&name);
         if install {
             self.install(&name)?;
         }
@@ -1571,6 +1576,7 @@ impl Registry {
             probed: BTreeMap::new(),
             checks: Default::default(),
             credit_checks: Default::default(),
+            failed_logins: Default::default(),
             new_keys: Default::default(),
             ready: Vec::new(),
             nearly_out: BTreeMap::new(),
@@ -2232,6 +2238,7 @@ impl Registry {
             self.credit_checks.remove(name);
         }
         self.checks.insert(name.to_string());
+        self.failed_logins.remove(name);
         match provider.and_then(crate::provider::get) {
             Some(p) => self.new_keys.insert(name.to_string(), p.id),
             None => self.new_keys.remove(name),
@@ -2559,6 +2566,15 @@ impl Registry {
             "axe node: runtime {name}: login check {}",
             if ok { "passed" } else { "failed" }
         );
+        if !ok {
+            let failure = LastFailure {
+                class: LOGIN_FAILED.into(),
+                message: message.chars().take(MAX_MESSAGE).collect(),
+                at: unix_now(),
+            };
+            self.failed_logins.insert(name.to_string(), failure);
+        }
+        let rt = self.get(name)?;
         // The first login of a runtime Add made failed: Add made nothing.
         if !ok && rt.health.added_at.is_some() && rt.health.never_logged_in() {
             let harness = rt.harness.clone();
@@ -2640,7 +2656,7 @@ impl Registry {
             })
             .collect();
         json!({"managed": true, "list": list, "not_installed": self.not_installed(),
-               "clis": self.clis_report()})
+               "failed_logins": self.failed_logins, "clis": self.clis_report()})
     }
 }
 
@@ -2978,6 +2994,9 @@ pub fn view(admission: &Value) -> Value {
         "not_installed": admission["runtimes"]["not_installed"].as_array().cloned().unwrap_or_default(),
         // The node's CLI installs, by harness (`axe runtimes upgrade` waits on them).
         "clis": admission["runtimes"]["clis"].clone(),
+        // The last failed login check by runtime name, also of a runtime
+        // that was removed with it.
+        "failed_logins": admission["runtimes"]["failed_logins"].clone(),
         "runtimes": admission["runtimes"]["list"].as_array().cloned().unwrap_or_default(),
         "report_age_seconds": age,
         "stale": stale,
@@ -4586,6 +4605,17 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "{pin} (Claude Code)"\n' > "$4/bin/cl
         assert_eq!(alerts[0].provider.as_deref(), Some("deepseek"));
         assert!(reg.get("opencode-2").is_none());
         assert!(!tmp.path().join("runtimes/opencode-2").exists());
+        // Who waits for it still learns why, until the name is used again.
+        let failed = |reg: &Registry| {
+            view(&json!({"runtimes": reg.heartbeat(|_| 0, unix_now())}))["failed_logins"].clone()
+        };
+        let why = failed(&reg)["opencode-2"].clone();
+        assert_eq!(why["class"], LOGIN_FAILED);
+        assert_eq!(why["message"], alerts[0].message);
+        assert!(why["at"].as_i64().is_some());
+        assert_eq!(reg.create(&cfg, "opencode").unwrap(), "opencode-2");
+        assert!(failed(&reg)["opencode-2"].is_null());
+        reg.remove("opencode-2", 0).unwrap();
 
         // A restart rewrites the config of the version that loads it.
         std::fs::write(&config, "{}").unwrap();

@@ -376,6 +376,9 @@ export type RuntimesView = {
   /** CLI installs by harness: `state` is `ready`, `installing` or `missing`. */
   /** `percent`: how much of a running download is here, when its size is known. */
   clis: Record<string, { state: string; error: string | null; percent?: number }>;
+  /** Why the last sign-in of a runtime name failed its check, also of a
+   * runtime that was removed with it (none from a node before v0.18). */
+  failed_logins: Record<string, { message: string; at: number }>;
 };
 
 const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
@@ -425,7 +428,11 @@ export function runtimesFrom(v: unknown): RuntimesView {
         const last = isObject(c.last) ? c.last : {};
         clis[k] = { state: c.state, error: typeof last.error === "string" ? last.error : null, ...(typeof c.percent === "number" ? { percent: c.percent } : {}) };
       }
-  return { runtimes, harnesses, not_installed: strs(r.not_installed), clis };
+  const failed_logins: RuntimesView["failed_logins"] = {};
+  if (isObject(r.failed_logins))
+    for (const [k, f] of Object.entries(r.failed_logins))
+      if (isObject(f) && typeof f.at === "number") failed_logins[k] = { message: typeof f.message === "string" ? f.message : "", at: f.at };
+  return { runtimes, harnesses, not_installed: strs(r.not_installed), clis, failed_logins };
 }
 
 /** A runtime that can run work now (as the server's own check reads it). */

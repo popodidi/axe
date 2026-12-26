@@ -11,7 +11,7 @@
  * already answering `GET /healthz` on the address is `external`: an `axe`
  * the user runs, attached read-only and never stopped or restarted.
  *
- * A daemon that exits while starting, or does not answer `/healthz` within
+ * A daemon that exits while starting (in the first run), or does not answer `/healthz` within
  * the start timeout (a port taken by something that is not axe), fails the
  * start with the last error it gave;
  * the activator then stops it, so launchd does not keep restarting it.
@@ -136,12 +136,13 @@ export class ServerController implements ServerPart {
     this.managed = p.id;
     const marks = logMarks(s.dir, "server");
     await sup.start(await this.spec(p, s));
-    // Why it exited is known at once: launchd would only try the same again.
+    // In the first run why it exited shows at once. Later, launchd's restart
+    // gets its chance: a port or a database may only just be let go.
     const exited = async () => {
       const st = await sup.status("server");
       return st.state === "exited" && !!st.lastExit;
     };
-    if (await this.waitHealthy(this.url(s), this.o.startTimeoutMs ?? 20_000, exited)) return "running";
+    if (await this.waitHealthy(this.url(s), this.o.startTimeoutMs ?? 20_000, p.setup ? exited : undefined)) return "running";
     const st = await sup.status("server");
     const said = st.state === "running" ? undefined : lastError(s.dir, marks, "server");
     const why = st.state === "running" ? "still not answering" : st.lastExit !== undefined ? `exit status ${st.lastExit}` : "not running";

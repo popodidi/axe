@@ -122,12 +122,12 @@ describe("ServerController", () => {
     expect(t.sup.loaded("server")).toBeUndefined();
   });
 
-  it("a server that exits while starting fails at once, with the error it gave", async () => {
+  it("in the first run a server that exits while starting fails at once, with the error it gave", async () => {
     const t = setup();
     const p = t.local("this-mac");
     const log = join(t.dir, "this-mac", "server", "log");
     t.sup.crashLoop = () => (mkdirSync(log, { recursive: true }), writeFileSync(join(log, "launchd.log"), "Error: listen on 127.0.0.1:8790\n\nCaused by:\n    Address already in use (os error 48)\n"), true);
-    await expect(t.server.start(p)).rejects.toThrow("axe server did not answer on 127.0.0.1:8790 (exit status 1): listen on 127.0.0.1:8790: Address already in use (os error 48)");
+    await expect(t.server.start({ ...p, setup: true })).rejects.toThrow("axe server did not answer on 127.0.0.1:8790 (exit status 1): listen on 127.0.0.1:8790: Address already in use (os error 48)");
     expect(t.clock.now()).toBeLessThan(500);
   });
 

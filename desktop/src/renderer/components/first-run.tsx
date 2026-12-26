@@ -16,8 +16,9 @@
  * names (`setupNode`): a server with several refuses a call that names none.
  */
 import { Button, Input, Select } from "@axe-os/ui";
-import { useEffect, useState, type ReactNode } from "react";
-import { runtimeReady, type NewBot, type RuntimeReport, type RuntimesView, type WebLogin } from "../../shared/api-types";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { runtimeReady, type NewBot, type RuntimesView, type WebLogin } from "../../shared/api-types";
+import type { ConnState } from "../../shared/ipc";
 import { plainHttpRisk, type ProfilesState } from "../../shared/profiles";
 import { complete as allValid, openLoginForm, sealForm, type FormValue, type LoginForm } from "../../shared/sealing";
 import { unwrap, useAxe } from "../api";
@@ -46,6 +47,8 @@ const FIRST_SHOWN = 2;
 
 /** A sign-in page older than this is asked for again when pressed: providers let them lapse. */
 const LOGIN_FRESH_MS = 14 * 60_000;
+/** With nothing from this Mac's Axe for this long, say so. */
+const LATE_MS = 45_000;
 /** After Try again, an install failure reported this soon is still the last one's. */
 const REPORT_MS = 3000;
 
@@ -60,12 +63,21 @@ export function setupNode(online: readonly { name: string }[], mine: string | un
   return (online.find((n) => n.name !== mine) ?? online[0])?.name;
 }
 
-/** A sign-in that did not take: the node recorded a new failure since it
- * started (`prior`: the one it had then), by the node's own clock. */
-export const failedSince = (r: RuntimeReport | undefined, prior: number | null) => !!r && !runtimeReady(r) && !!r.last_failure && r.last_failure.at !== prior;
+/** Why a sign-in did not take, or null: the node reports a new failure since
+ * it started (`prior`: the one it had then, by the node's own clock), or the
+ * runtime that was there (`seen`) went with it. */
+export function signInFailure(view: RuntimesView | undefined, name: string, prior: number | null, seen: boolean): { message?: string } | null {
+  const r = view?.runtimes.find((x) => x.name === name);
+  if (!view || (r && runtimeReady(r))) return null;
+  const f = view.failed_logins[name] ?? r?.last_failure;
+  if (f && f.at !== prior) return { message: f.message };
+  return seen && !r ? {} : null;
+}
+/** The failure of `name` known now. */
+const failureAt = (view: RuntimesView | undefined, name: string) => (view?.failed_logins[name] ?? view?.runtimes.find((r) => r.name === name)?.last_failure)?.at ?? null;
 
 type How = { method: "device" } | { method: "api_key"; provider?: string };
-type Login = { runtime: string; login: WebLogin; form: LoginForm | null; bad: string | null; prior: number | null; at: number };
+type Login = { runtime: string; login: WebLogin; form: LoginForm | null; bad: string | null; prior: number | null; at: number; seen: boolean };
 /** Where one account's setup stands. `wait`, `install` and `provider` go on when the server's state says so. */
 type Flow =
   | { k: "wait" }
@@ -199,9 +211,11 @@ export type FirstRunProps = {
 export function FirstRun({ state, embedded = false, onCreate }: FirstRunProps) {
   const api = useAxe();
   const conn = useConnection();
-  const [elsewhere, setElsewhere] = useState(false);
+  /** Axe somewhere else: the address to begin with, or null. */
+  const [elsewhere, setElsewhere] = useState<string | null>(null);
   const [more, setMore] = useState(false);
-  const [picked, setPicked] = useState<{ account: Account; how: How } | null>(null);
+  /** `node`: where its setup happens, kept through a lost connection. */
+  const [picked, setPicked] = useState<{ account: Account; how: How; node?: string } | null>(null);
   /** Bumped by Try again: the account's setup starts over. */
   const [round, setRound] = useState(0);
   const [retrying, setRetrying] = useState(false);
@@ -211,29 +225,36 @@ export function FirstRun({ state, embedded = false, onCreate }: FirstRunProps) {
   const connected = conn.status === "connected";
   const nodes = useHubNodes(connected);
   const online = connected ? (nodes.data ?? []).filter((n) => n.connected) : [];
-  const node = setupNode(online, profile?.node.enrollment?.name);
-  const runtimes = useHubRuntimes(online.length > 0, node);
-  const view = online.length > 0 ? runtimes.data : undefined;
+  const node = picked?.node ?? setupNode(online, profile?.node.enrollment?.name);
+  if (picked && !picked.node && node) setPicked({ ...picked, node });
+  const there = online.some((n) => n.name === node);
+  const runtimes = useHubRuntimes(there, node);
+  const view = there ? runtimes.data : undefined;
   const local = !profile || profile.server.mode === "local";
-  const start = local && !!profile ? failedStart(state, conn.status) : null;
+  const start = local && !!profile ? failedStart(state, conn) : null;
   const waitsForNode = !local && connected && !!nodes.data && online.length === 0;
 
+  /** The account's setup from the start, on the node that is there then. */
+  const restart = () => {
+    setPicked((p) => p && { account: p.account, how: p.how });
+    setRound((n) => n + 1);
+  };
   const again = async () => {
     setRetrying(true);
     try {
       await (embedded ? api.restartDaemons() : api.startSetup());
-      setRound((n) => n + 1);
+      restart();
     } finally {
       setRetrying(false);
     }
   };
 
-  if (elsewhere) return <Elsewhere keyStoreOk={state.keyStore !== "unavailable"} onBack={() => setElsewhere(false)} />;
+  if (elsewhere !== null) return <Elsewhere address={elsewhere} keyStoreOk={state.keyStore !== "unavailable"} onBack={() => setElsewhere(null)} />;
 
   if (picked && !start)
     return (
       <AccountSetup
-        key={`${picked.account.harness} ${picked.how.method} ${node ?? ""} ${round}`}
+        key={`${picked.account.harness} ${picked.how.method} ${round}`}
         account={picked.account}
         how={picked.how}
         view={view}
@@ -241,7 +262,9 @@ export function FirstRun({ state, embedded = false, onCreate }: FirstRunProps) {
         where={local ? "this Mac" : (node ?? conn.host)}
         embedded={embedded}
         onHow={(how) => setPicked({ ...picked, how })}
-        onRetry={() => setRound((n) => n + 1)}
+        onRetry={restart}
+        onRestart={() => void again()}
+        trouble={a.nodeError ?? runtimes.error?.message}
         onBack={() => setPicked(null)}
         onLog={local && profile ? () => void api.revealDir(profile.id, "node") : undefined}
         onCreate={onCreate}
@@ -261,12 +284,12 @@ export function FirstRun({ state, embedded = false, onCreate }: FirstRunProps) {
   ) : a.server === "external" ? (
     <span data-testid="found-axe">
       Using the Axe already running on this Mac.{" "}
-      <Button data-control="first-run-elsewhere" variant="link" onClick={() => setElsewhere(true)}>
+      <Button data-control="first-run-elsewhere" variant="link" onClick={() => setElsewhere("")}>
         Change
       </Button>
     </span>
   ) : (
-    <Button data-control="first-run-elsewhere" variant="link" onClick={() => setElsewhere(true)}>
+    <Button data-control="first-run-elsewhere" variant="link" onClick={() => setElsewhere("")}>
       Use Axe Cloud or your own server
     </Button>
   );
@@ -284,7 +307,12 @@ export function FirstRun({ state, embedded = false, onCreate }: FirstRunProps) {
       embedded={embedded}
       foot={foot}
     >
-      {start && <Trouble problem={start.problem} busy={retrying || a.phase === "switching"} onRetry={() => void again()} onLog={profile ? () => void api.revealDir(profile.id, start.part) : undefined} />}
+      {start && <Trouble problem={start.problem} busy={retrying || a.phase === "switching"} onRetry={() => void again()} onLog={profile && start.part ? () => void api.revealDir(profile.id, start.part!) : undefined} />}
+      {start?.key && (
+        <Button data-control="first-run-key" size="md" onClick={() => setElsewhere(conn.serverUrl ?? "")}>
+          Enter its API key
+        </Button>
+      )}
       {waitsForNode && <Waiting testId="node">Waiting for a computer</Waiting>}
       <div className={styles.stack}>
         {(more || off ? shown.slice(0, off ? FIRST_SHOWN : undefined) : shown.slice(0, FIRST_SHOWN)).map((x) => (
@@ -297,13 +325,17 @@ export function FirstRun({ state, embedded = false, onCreate }: FirstRunProps) {
 }
 
 /** Why Axe on this Mac is not up, once that is settled. */
-function failedStart(state: ProfilesState, conn: string): { problem: Problem; part: "server" | "node" } | null {
+function failedStart(state: ProfilesState, conn: ConnState): { problem: Problem; part?: "server" | "node"; key?: true } | null {
   const a = state.activation;
   if (a.phase === "switching") return null;
+  // It answers, and refuses this app: an Axe that was here already.
+  if (conn.status === "unauthorized") return { problem: { title: "The Axe on this Mac needs its API key", text: "It was running here already and opens only with a key." }, key: true };
+  if (conn.status === "client_too_old" || conn.status === "server_too_old" || conn.status === "use_stable")
+    return { problem: { title: "The Axe on this Mac has another version", text: "Update it, then try again.", ...(conn.detail ? { detail: conn.detail } : {}) } };
   if (a.phase === "failed") return { problem: startProblem(a.error), part: "server" };
   if (a.node === "failed") return { problem: startProblem(a.nodeError ?? a.error), part: "node" };
   // Nothing here starts one (no bundled Axe): only one already running would do.
-  if (conn === "offline" && (a.server === "stopped" || a.server === "unmanaged")) return { problem: startProblem(a.error ?? "nothing answers on this Mac"), part: "server" };
+  if (conn.status === "offline" && (a.server === "stopped" || a.server === "unmanaged")) return { problem: startProblem(a.error ?? "nothing answers on this Mac"), part: "server" };
   return null;
 }
 
@@ -315,8 +347,10 @@ function AccountSetup({
   node,
   where,
   embedded,
+  trouble,
   onHow,
   onRetry,
+  onRestart,
   onBack,
   onLog,
   onCreate,
@@ -328,8 +362,12 @@ function AccountSetup({
   /** Where the sign-in is kept, as the key note names it. */
   where: string;
   embedded: boolean;
+  /** What stands in the way of the node, as far as it is known. */
+  trouble: string | undefined;
   onHow: (how: How) => void;
   onRetry: () => void;
+  /** Starts Axe here again, then the account's setup. */
+  onRestart: () => void;
   onBack: () => void;
   onLog?: () => void;
   onCreate: (bot: NewBot) => Promise<void>;
@@ -341,7 +379,21 @@ function AccountSetup({
   const { harness, name } = account;
   const on = node ? { node } : {};
   const reports = view?.runtimes.filter((r) => r.harness === harness) ?? [];
-  const current = flow.k === "signin" || flow.k === "checking" ? view?.runtimes.find((r) => r.name === flow.in.runtime) : undefined;
+  const login = flow.k === "signin" || flow.k === "checking" ? flow.in : null;
+  const current = login ? view?.runtimes.find((r) => r.name === login.runtime) : undefined;
+  if (login && current && !login.seen && (flow.k === "signin" || flow.k === "checking")) setFlow({ ...flow, in: { ...login, seen: true } });
+  /** The newest sign-in: an older one's late answer is dropped. */
+  const newest = useRef(0);
+  const [late, setLate] = useState(false);
+  const waits = flow.k === "wait" && !view;
+  useEffect(() => {
+    if (!waits) return;
+    const t = setTimeout(() => setLate(true), LATE_MS);
+    return () => {
+      clearTimeout(t);
+      setLate(false);
+    };
+  }, [waits]);
 
   const step = async (fn: () => Promise<void>, failed: (e: unknown) => Problem) => {
     try {
@@ -370,8 +422,9 @@ function AccountSetup({
   };
 
   /** Adds (or takes up again) the account's runtime and starts signing in to it; `open`: its page was asked for already. */
-  const signIn = (with_: string | null = provider, open = false) =>
-    step(
+  const signIn = (with_: string | null = provider, open = false) => {
+    const n = ++newest.current;
+    return step(
       async () => {
         setFlow({ k: "starting" });
         const old = reports.find((r) => !runtimeReady(r));
@@ -380,7 +433,7 @@ function AccountSetup({
           setFlow({ k: "provider", runtime });
           return;
         }
-        let prior = old?.last_failure?.at ?? null;
+        let prior = old ? failureAt(view, old.name) : null;
         const ask = () => api.hubAction({ type: "loginRuntime", name: runtime, method: how.method, ...(with_ !== null ? { provider: with_ } : {}), ...on });
         let r = await ask();
         // The node dropped the unfinished runtime meanwhile: add it again.
@@ -390,6 +443,7 @@ function AccountSetup({
           prior = null;
           r = await ask();
         }
+        if (n !== newest.current) return;
         const login = await unwrap(Promise.resolve(r));
         let form: LoginForm | null = null;
         let bad: string | null = null;
@@ -400,15 +454,17 @@ function AccountSetup({
             bad = message(e);
           }
         }
+        if (n !== newest.current) return;
         if (how.method === "device" && !login.device?.url) {
           setFlow({ k: "failed", problem: signInProblem(login.device?.output.trim() || "no sign-in page was given", name, "start") });
           return;
         }
         if (open && login.device?.url) void api.openExternal(login.device.url);
-        setFlow({ k: "signin", in: { runtime, login, form, bad, prior, at: Date.now() }, opened: open });
+        setFlow({ k: "signin", in: { runtime, login, form, bad, prior, at: Date.now(), seen: false }, opened: open });
       },
       (e) => signInProblem(message(e), name, "start"),
     );
+  };
 
   const create = (agent: string) =>
     step(
@@ -440,13 +496,16 @@ function AccountSetup({
 
   const cli = view?.clis[harness];
   if (flow.k === "installing" && flow.stale !== null && cli?.error !== flow.stale) setFlow({ ...flow, stale: null });
+  const refused = login && signInFailure(view, login.runtime, login.prior, login.seen);
   const problem: Problem | null =
-    flow.k === "failed"
+    late && waits
+      ? { title: "Axe is taking long to start", text: "Try again, or look at the log.", ...(trouble ? { detail: trouble } : {}) }
+      : flow.k === "failed"
       ? flow.problem
       : flow.k === "installing" && flow.stale === null && cli?.error && cli.state !== "installing"
         ? installProblem(cli.error, name)
-        : (flow.k === "checking" || flow.k === "signin") && failedSince(current, flow.in.prior)
-          ? signInProblem(current?.last_failure?.message, name, how.method === "api_key" ? "key" : flow.in.form ? "code" : "browser")
+        : refused
+          ? signInProblem(refused.message, name, how.method === "api_key" ? "key" : login.form ? "code" : "browser")
           : null;
 
   const screen = { embedded, onBack };
@@ -465,7 +524,7 @@ function AccountSetup({
   if (problem)
     return (
       <Screen {...screen} step="failed" title={flow.k === "checking" || flow.k === "signin" ? `Sign in to ${name}` : `Setting up ${name}`}>
-        <Trouble problem={problem} onRetry={onRetry} onLog={flow.k === "installing" ? onLog : undefined} />
+        <Trouble problem={problem} onRetry={flow.k === "wait" ? onRestart : onRetry} onLog={flow.k === "installing" || flow.k === "wait" ? onLog : undefined} />
         <div className={styles.row}>
           {flow.k !== "installing" && canKey}
           {otherAccount}
@@ -696,9 +755,9 @@ function LoginFields({ in: l, code, submit, note, onSent, onRestart }: { in: Log
 
 // ---- Axe somewhere else ------------------------------------------------------
 
-function Elsewhere({ keyStoreOk, onBack }: { keyStoreOk: boolean; onBack: () => void }) {
+function Elsewhere({ address, keyStoreOk, onBack }: { address: string; keyStoreOk: boolean; onBack: () => void }) {
   const api = useAxe();
-  const [url, setUrl] = useState("");
+  const [url, setUrl] = useState(address);
   const [apiKey, setApiKey] = useState("");
   const [node, setNode] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -803,6 +862,8 @@ export function FirstRunWindow({ state, onFound }: { state: ProfilesState; onFou
   const create = async (bot: NewBot) => {
     setCreating(true);
     try {
+      // Its bots may not be read yet: with one there, none is made.
+      if ((await unwrap(api.listBots())).some((b) => !b.archived)) return;
       const name = await createFree(api, bot);
       const chat = (await unwrap(api.hubAction({ type: "pairChat", bot: name }))).id;
       store.getState().setChat(chat);

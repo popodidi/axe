@@ -136,6 +136,8 @@ function settled(m: Model, ok: boolean) {
     m.runtimes.find((x) => x.name === m.runtime)!.ready = true;
     makeBot(m);
   } else {
+    // A first sign-in that fails takes the runtime made for it along.
+    m.runtimes = m.runtimes.filter((x) => x.name !== m.runtime);
     m.screen = "refused";
     cov.fault("sign_in_refused", true);
   }

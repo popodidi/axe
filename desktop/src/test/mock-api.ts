@@ -110,6 +110,10 @@ export class MockApi implements AxeApi {
   installing = new Set<string>();
   /** How much of a running install is here, by harness. */
   installPercent = new Map<string, number>();
+  failedLogins = new Map<string, { message: string; at: number }>();
+  private failedAt = 0;
+  /** A node before v0.18: it reports no failed logins. */
+  oldNode = false;
   /** A failed CLI install's error, by harness (the view's `clis`). */
   installErrors = new Map<string, string>();
   /** The next login's form: a forged signature, or already expired. */
@@ -993,7 +997,7 @@ export class MockApi implements AxeApi {
       for (const [h, error] of this.installErrors) clis[h] = { state: "missing", error };
       return {
         ok: true as const,
-        value: { runtimes: structuredClone(this.runtimes), harnesses: HARNESSES.map(({ harness, display }) => ({ harness, display })), not_installed: [...this.notInstalled], clis },
+        value: { runtimes: structuredClone(this.runtimes), harnesses: HARNESSES.map(({ harness, display }) => ({ harness, display })), not_installed: [...this.notInstalled], clis, failed_logins: this.oldNode ? {} : Object.fromEntries(this.failedLogins) },
       };
     });
   }
@@ -1012,6 +1016,7 @@ export class MockApi implements AxeApi {
       const prefix = harness === "claude-code" ? "claude" : harness;
       while (this.runtimes.some((r) => r.name === `${prefix}-${n}`)) n++;
       this.runtimes.push(runtimeOf(harness, `${prefix}-${n}`, false));
+      this.failedLogins.delete(`${prefix}-${n}`);
       return { ok: true, value: { runtime: `${prefix}-${n}` } };
     });
   }
@@ -1102,8 +1107,13 @@ export class MockApi implements AxeApi {
     const r = this.runtimes.find((x) => x.name === name);
     if (!r) return;
     if (ok) Object.assign(r, { state: "ok", healthy: true, pending: false, never_logged_in: false, last_failure: null });
-    // Node timestamps are seconds; keep each failure distinct in a fast test.
-    else Object.assign(r, { state: "needs_login", healthy: false, last_failure: { class: "auth", message: "invalid credentials", at: Math.max(Math.ceil(Date.now() / 1000), (r.last_failure?.at ?? 0) + 1) } });
+    else {
+      // Node timestamps are seconds; keep each failure distinct in a fast test.
+      this.failedLogins.set(name, { message: "invalid credentials", at: (this.failedAt = Math.max(Math.ceil(Date.now() / 1000), this.failedAt + 1)) });
+      // A first login that fails takes the runtime Add made with it.
+      if (r.never_logged_in) this.runtimes = this.runtimes.filter((x) => x !== r);
+      else Object.assign(r, { state: "needs_login", healthy: false });
+    }
   }
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }) {
     return this.reply("listMessages", [chatId, q], () => {

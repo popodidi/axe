@@ -6,7 +6,7 @@
  * starters, and renaming the bot.
  */
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FRESH_UI_STATE } from "../shared/fresh-ui-state";
 import { botOf, chatOf, MockApi, runtimeOf } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
@@ -114,6 +114,106 @@ describe("Axe on this Mac", () => {
     expect(api.created).toEqual([]);
     await user.click(within(card).getByRole("button", { name: "Change" }));
     expect(await screen.findByRole("dialog", { name: "New Profile" })).toBeTruthy();
+  });
+});
+
+describe("the way to the bot", () => {
+  async function picked(api: MockApi, account = /^Claude/) {
+    const app = mountApp(api);
+    await app.user.click(await screen.findByRole("button", { name: account }));
+    return app;
+  }
+  async function fresh() {
+    const api = new MockApi().noProfiles();
+    api.bots = [];
+    api.chats = [];
+    await api.startSetup();
+    return api;
+  }
+
+  it("a refused code is said also by a node that only drops the runtime", async () => {
+    const api = await fresh();
+    api.runtimes = [];
+    api.oldNode = true;
+    const { user } = await picked(api);
+    await user.click(await screen.findByRole("button", { name: "Sign in with your browser" }));
+    api.probeFails = true;
+    await user.type(await screen.findByLabelText("Code from Claude"), "wrong-code");
+    await user.click(screen.getByRole("button", { name: "Finish signing in" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Claude did not accept the code.");
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await user.click(await screen.findByRole("button", { name: "Sign in with your browser" }));
+    await user.type(await screen.findByLabelText("Code from Claude"), "right-code");
+    await user.click(screen.getByRole("button", { name: "Finish signing in" }));
+    await eventually(() => expect(screen.getByTestId("first-chat")).toBeTruthy());
+  });
+
+  it("an Axe that was here and wants a key says so, and asks for it with its address filled in", async () => {
+    const api = await fresh();
+    api.setProfiles({ activation: { ...api.profiles.activation, server: "external", node: "failed", nodeError: "401" } });
+    api.setConn({ status: "unauthorized", host: "127.0.0.1:8790", serverUrl: "http://127.0.0.1:8790" });
+    const { user } = mountApp(api);
+    expect((await screen.findByTestId("first-run-problem")).textContent).toContain("needs its API key");
+    await user.click(screen.getByRole("button", { name: "Enter its API key" }));
+    expect(screen.getByLabelText<HTMLInputElement>("Address").value).toBe("http://127.0.0.1:8790");
+  });
+
+  it("an Axe of another version says what to update instead of waiting", async () => {
+    const api = await fresh();
+    api.setProfiles({ activation: { ...api.profiles.activation, server: "external" } });
+    api.setConn({ status: "server_too_old", detail: "Update the server." });
+    mountApp(api);
+    const problem = await screen.findByTestId("first-run-problem");
+    expect(problem.textContent).toContain("has another version");
+    expect(problem.textContent).toContain("Update the server.");
+  });
+
+  it("says when nothing comes up for long, and goes on by itself once it does", async () => {
+    const api = await fresh();
+    api.nodes = [];
+    api.runtimes = [];
+    api.setProfiles({ activation: { ...api.profiles.activation, nodeError: "cannot reach the server" } });
+    const app = mountApp(api);
+    const account = await screen.findByRole("button", { name: /^Claude/ });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      act(() => account.click());
+      await act(async () => void vi.advanceTimersByTime(44_000));
+      expect(screen.queryByTestId("first-run-problem")).toBeNull();
+      await act(async () => void vi.advanceTimersByTime(2000));
+      expect(screen.getByTestId("first-run-problem").textContent).toContain("cannot reach the server");
+    } finally {
+      vi.useRealTimers();
+    }
+    api.nodes = [{ name: "mac", state: "active", connected: true }] as typeof api.nodes;
+    await act(async () => api.emit({ type: "topics_changed", seq: 1, topics: ["node", "runtimes"] }));
+    expect(await screen.findByRole("button", { name: "Sign in with your browser" })).toBeTruthy();
+    app.unmount();
+  });
+
+  it("makes no bot where one turns out to be", async () => {
+    const api = await fresh();
+    api.runtimes = [runtimeOf("claude-code", "claude-1", true)];
+    api.holding.add("listBots");
+    await picked(api);
+    await eventually(() => expect(called(api, "listBots").length).toBeGreaterThan(0));
+    api.bots = [botOf("cos")];
+    api.holding.clear();
+    act(() => api.release());
+    await eventually(() => expect(screen.queryByTestId("first-run")).toBeNull());
+    expect(api.created).toEqual([]);
+  });
+
+  it("keeps its place when the connection drops in the middle of signing in", async () => {
+    const api = await fresh();
+    api.runtimes = [];
+    const { user } = await picked(api);
+    await user.click(await screen.findByRole("button", { name: "Sign in with your browser" }));
+    await user.type(await screen.findByLabelText("Code from Claude"), "half");
+    act(() => api.setConn({ status: "reconnecting" }));
+    act(() => api.setConn({ status: "connected" }));
+    expect(screen.getByLabelText<HTMLInputElement>("Code from Claude").value).toBe("half");
+    expect(called(api, "loginRuntime")).toHaveLength(1);
   });
 });
 

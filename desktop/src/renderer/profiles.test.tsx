@@ -114,7 +114,7 @@ describe("New Profile", () => {
   it("says when keys cannot be stored securely", async () => {
     const api = new MockApi();
     api.setProfiles({ keyStore: "unavailable" });
-    const user = await newRemote(api);
+    await newRemote(api);
     expect(screen.getByText("No secure key storage on this system: keys cannot be saved")).toBeTruthy();
     expect((screen.getByLabelText("API Key") as HTMLInputElement).disabled).toBe(true);
   });
