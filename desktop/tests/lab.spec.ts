@@ -169,6 +169,10 @@ type LabApi = {
   notInstalled: Set<string>;
   installPercent: Map<string, number>;
   created: unknown[];
+  chats: { id: number }[];
+  notifyOffer: boolean;
+  notifyLater: boolean;
+  say(chat: number, sender: string, text: string): unknown;
   installing: Set<string>;
   finishInstall(harness: string, error?: string): void;
   settleLogin(name: string, ok: boolean): void;
@@ -232,6 +236,13 @@ for (const scheme of ["dark", "light"] as const)
       await expect(run.locator('[data-wait="installing"]')).toBeVisible();
       await change(page, (api) => void api.installPercent.set("codex", 42));
       await expect(run.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
+      // The bar says what the number says: the fill ends there and nothing else is painted.
+      const bar = await run.getByRole("progressbar").evaluate((el) => {
+        const svg = el.querySelector("svg")!;
+        return { share: el.querySelector("rect")!.getBoundingClientRect().width / el.getBoundingClientRect().width, behind: getComputedStyle(svg).backgroundColor };
+      });
+      expect(bar.share).toBeCloseTo(0.42, 2);
+      expect(bar.behind).toBe("rgba(0, 0, 0, 0)");
       await shot("2-install");
       await change(page, (api) => api.finishInstall("codex", "error sending request: connection reset"));
       await expect(run.getByRole("alert")).toContainText("The download stopped");
@@ -260,6 +271,7 @@ for (const scheme of ["dark", "light"] as const)
       await expect(run.getByRole("button", { name: "Connect" })).toBeDisabled();
       await run.getByLabel(/API key/).fill("sk-ant-" + "k".repeat(48));
       await shot("6-api-key", "Connect");
+      await change(page, (api) => void (api.notifyLater = true));
       await run.getByRole("button", { name: "Connect" }).click();
 
       // Full chat, the list folded, the cursor in the composer.
@@ -270,7 +282,32 @@ for (const scheme of ["dark", "light"] as const)
       await expect(greeting.locator("[data-starter]")).toHaveCount(3);
       expect(await greeting.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath("7-first-chat.png") });
+
+      // After the first answer the notifications offer lies in the chat, over no message and no control.
+      await change(page, (api) => {
+        api.notifyOffer = true;
+        const chat = api.chats[0]!.id;
+        api.say(chat, "owner", "hello");
+        api.say(chat, "bot:scout", "Hello. What can I do for you?");
+      });
+      const offer = page.getByTestId("notify-offer");
+      await expect(offer).toBeVisible();
+      await page.screenshot({ path: info.outputPath("8-first-answer.png") });
+      const o = (await offer.boundingBox())!;
+      const title = (await page.getByTestId("chat-title-trigger").boundingBox())!;
+      const first = (await page.getByText("hello", { exact: true }).boundingBox())!;
+      expect(title.y + title.height).toBeLessThanOrEqual(o.y);
+      expect(o.y + o.height).toBeLessThanOrEqual(first.y);
     });
+
+test("first run: every account fits the window of a small laptop without a scrollbar", async ({ page }) => {
+  await page.setViewportSize({ width: 1010, height: 675 });
+  await page.goto("/?state=first");
+  const run = page.getByTestId("first-run");
+  await run.getByRole("button", { name: /^More/ }).click();
+  await expect(run.locator("[data-account]")).toHaveCount(4);
+  expect(await run.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+});
 
 /** Axe that did not start, and one that was here already. */
 for (const scheme of ["dark", "light"] as const)

@@ -734,6 +734,9 @@ enum Channel {
   CHANNEL_SYNC_WIDGET_WINDOW = 142 [(name) = "sync-widget-window"];
   CHANNEL_WINDOW_WIDGET = 143 [(name) = "window-widget"];
   CHANNEL_WIDGET_REQUEST = 144 [(name) = "widget-request"];
+  CHANNEL_START_SETUP = 145 [(name) = "start-setup"];
+  CHANNEL_FINISH_SETUP = 146 [(name) = "finish-setup"];
+  CHANNEL_PICK_FOLDER = 147 [(name) = "pick-folder"];
 }
 
 // What you did to the data the window shows.
@@ -764,6 +767,7 @@ enum Action {
   ACTION_INSTALL_NODE_STT = 23 [(name) = "installNodeStt"];
   ACTION_CANCEL_NODE_STT = 24 [(name) = "cancelNodeStt"];
   ACTION_REMOVE_NODE_STT = 25 [(name) = "removeNodeStt"];
+  ACTION_RENAMEBOT = 26 [(name) = "renameBot"];
 }
 
 // A button or field of Axe (macOS), by the fixed id it has in the code. Its text is never sent.
@@ -1113,6 +1117,39 @@ enum Control {
   CONTROL_USAGE_QUESTION = 342 [(name) = "usage-question"];
   CONTROL_USAGE_YES = 343 [(name) = "usage-yes"];
   CONTROL_PANE_WINDOW = 344 [(name) = "pane-window"];
+  CONTROL_BROWSER = 345;
+  CONTROL_CODE = 346;
+  CONTROL_CREATING = 347;
+  CONTROL_FIRST_CHAT = 348 [(name) = "first-chat"];
+  CONTROL_FIRST_CHAT_CLOUD = 349 [(name) = "first-chat-cloud"];
+  CONTROL_FIRST_CHAT_STARTER = 350 [(name) = "first-chat-starter"];
+  CONTROL_FIRST_RUN = 351 [(name) = "first-run"];
+  CONTROL_FIRST_RUN_ACCOUNT = 352 [(name) = "first-run-account"];
+  CONTROL_FIRST_RUN_BACK = 353 [(name) = "first-run-back"];
+  CONTROL_FIRST_RUN_CLOUD = 354 [(name) = "first-run-cloud"];
+  CONTROL_FIRST_RUN_CONNECT = 355 [(name) = "first-run-connect"];
+  CONTROL_FIRST_RUN_COPY = 356 [(name) = "first-run-copy"];
+  CONTROL_FIRST_RUN_ELSEWHERE = 357 [(name) = "first-run-elsewhere"];
+  CONTROL_FIRST_RUN_KEY = 358 [(name) = "first-run-key"];
+  CONTROL_FIRST_RUN_LOG = 359 [(name) = "first-run-log"];
+  CONTROL_FIRST_RUN_METHOD = 360 [(name) = "first-run-method"];
+  CONTROL_FIRST_RUN_OPEN = 361 [(name) = "first-run-open"];
+  CONTROL_FIRST_RUN_OTHER = 362 [(name) = "first-run-other"];
+  CONTROL_FIRST_RUN_PROBLEM = 363 [(name) = "first-run-problem"];
+  CONTROL_FIRST_RUN_RETRY = 364 [(name) = "first-run-retry"];
+  CONTROL_FIRST_RUN_SEND = 365 [(name) = "first-run-send"];
+  CONTROL_FIRST_RUN_SIGNIN = 366 [(name) = "first-run-signin"];
+  CONTROL_FOUND_AXE = 367 [(name) = "found-axe"];
+  CONTROL_FOUND_AXE_CARD = 368 [(name) = "found-axe-card"];
+  CONTROL_FOUND_AXE_CHANGE = 369 [(name) = "found-axe-change"];
+  CONTROL_FOUND_AXE_OK = 370 [(name) = "found-axe-ok"];
+  CONTROL_NODE = 371;
+  CONTROL_PROVIDERS = 372;
+  CONTROL_RENAME_BOT = 373 [(name) = "rename-bot"];
+  CONTROL_RENAME_BOT_SAVE = 374 [(name) = "rename-bot-save"];
+  CONTROL_SETTINGS_INSTALL_CLI = 375 [(name) = "settings-install-cli"];
+  CONTROL_SIGNIN = 376;
+  CONTROL_STARTING = 377;
 }
 
 // A key chord the app acts on. No other key is looked at.

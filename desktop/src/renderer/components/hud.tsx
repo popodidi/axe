@@ -116,6 +116,7 @@ export function Hud({
   drive,
   flashCompanion = false,
   flashWindow = false,
+  notice,
 }: {
   profileId?: string;
   theme?: "dark" | "light";
@@ -129,6 +130,8 @@ export function Hud({
   drive?: RcDriveView;
   flashCompanion?: boolean;
   flashWindow?: boolean;
+  /** Full chat: a strip under the chat's header. */
+  notice?: React.ReactNode;
 } = {}) {
   const api = useAxe();
   const links = useLinkDispatch();
@@ -740,6 +743,7 @@ export function Hud({
         threadFocus={isFull && threadFocus}
         onThreadFocus={isFull ? setThreadFocus : undefined}
         greet={fresh && !second && bot ? (local ? "local" : "remote") : undefined}
+        notice={isFull ? notice : undefined}
         drive={form === "full" ? drive : undefined}
         flashWindow={form === "full" ? flashWindow : false}
       />

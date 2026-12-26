@@ -13,7 +13,11 @@ import { useAxe } from "../api";
 import { watchConnection } from "../use-connection";
 import styles from "./activation-banner.module.css";
 
-export function NotifyOffer({ profile }: { profile: string | null }) {
+export function NotifyOffer({ profile, inline = false }: {
+  profile: string | null;
+  /** In full chat: a strip under the chat's header, so it covers no message. */
+  inline?: boolean;
+}) {
   const api = useAxe();
   const [status, setStatus] = useState<ConnStatus | null>(null);
   /** The answer for one connection of one profile: a new one asks again. */
@@ -62,12 +66,14 @@ export function NotifyOffer({ profile }: { profile: string | null }) {
     void api.setAppSettings({ notifications: { offerDismissed: true } });
   };
   return (
-    <div className={styles.notice} role="status" data-testid="notify-offer">
-      <strong className={styles.calmTitle}>Turn on notifications</strong>
-      <span className={styles.detail}>
-        {error ??
-          "Escalations, bot replies and mentions, and service or routine failures. Done tasks, new tasks and bot-to-bot chats stay off; Settings changes them."}
-      </span>
+    <div className={inline ? styles.strip : styles.notice} role="status" data-testid="notify-offer">
+      <div className={styles.words}>
+        <strong className={styles.calmTitle}>Turn on notifications</strong>
+        <span className={styles.detail}>
+          {error ??
+            "Escalations, bot replies and mentions, and service or routine failures. Done tasks, new tasks and bot-to-bot chats stay off; Settings changes them."}
+        </span>
+      </div>
       <div className={styles.foot}>
         <button data-control="notify-later" type="button" className={styles.action} onClick={later}>
           Not now

@@ -557,7 +557,7 @@ function Shell() {
               }}
             />
           )}
-          <NotifyOffer profile={activeId ?? null} />
+          {!isFull && <NotifyOffer profile={activeId ?? null} />}
           {activeId && !workspaceLoading && <PrivacyNotice key={activeId} driven={drive.driver !== null || drive.watcher !== null || !!drive.prompt} />}
         </CardStack>
       }
@@ -576,6 +576,7 @@ function Shell() {
           drive={drive}
           flashCompanion={flashTarget === "companion"}
           flashWindow={flashTarget === "window"}
+          notice={<NotifyOffer profile={activeId} inline />}
         />
       )}
       {settingsDialog}

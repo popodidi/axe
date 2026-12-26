@@ -99,7 +99,7 @@
   /* First run and the first chat: one column, plain filled rows. */
   --first-run-width: 400px;
   --first-run-mark: 36px;
-  --first-run-top: 21vh;
+  --first-run-top: min(21vh, calc(50vh - 240px));
   --first-run-account: 60px;
   --first-run-button: 40px;
   --first-run-fill: #303030;

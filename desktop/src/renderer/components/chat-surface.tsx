@@ -888,6 +888,8 @@ export type ChatSurfaceProps = {
   drive?: RcDriveView;
   /** A new profile's only chat, on this Mac or elsewhere: it greets. */
   greet?: "local" | "remote";
+  /** A strip under the header, above the messages. */
+  notice?: ReactNode;
   /** One-shot window touched flash for split full-area chat surfaces. */
   flashWindow?: boolean;
 };
@@ -917,6 +919,7 @@ export function ChatSurface({
   onThreadFocus,
   drive,
   greet,
+  notice,
   flashWindow = false,
 }: ChatSurfaceProps) {
   const api = useAxe();
@@ -1119,6 +1122,7 @@ export function ChatSurface({
           </div>
           {actions && <div className={styles.headerRight}>{actions}</div>}
         </header>
+        {notice}
         {error && (
           <p role="alert" className={styles.banner}>
             {error}

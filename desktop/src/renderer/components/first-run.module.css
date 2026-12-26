@@ -184,9 +184,9 @@
 }
 .meterFill {
   display: block;
+  width: 100%;
   height: 100%;
-  border-radius: inherit;
-  background: var(--text-primary);
+  color: var(--text-primary);
 }
 .meterText {
   display: flex;

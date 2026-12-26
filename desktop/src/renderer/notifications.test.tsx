@@ -52,6 +52,17 @@ describe("notifications", () => {
     expect(screen.queryByTestId("notify-offer")).toBeNull();
   });
 
+  it("sits in the chat's own layout in full chat, over the canvas in side chat", async () => {
+    const api = new MockApi();
+    api.notifyOffer = true;
+    const { hud } = mountApp(api);
+    const card = await screen.findByTestId("notify-offer");
+    expect(card.closest('[data-testid="chat-surface"]')).toBeNull();
+    act(() => hud.getState().setForm("full"));
+    await eventually(() => expect(screen.getByTestId("notify-offer").closest('[data-testid="chat-surface"]')).toBeTruthy());
+    expect(screen.getAllByTestId("notify-offer")).toHaveLength(1);
+  });
+
   it("reports the chat it shows, none hidden; a click in Main opens the chat", async () => {
     const api = new MockApi();
     const { hud } = mountApp(api);
