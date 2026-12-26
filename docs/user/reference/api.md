@@ -22,7 +22,9 @@ wake line shows `via <client> [<version>]`.
 on `/login`, or `POST /api/session` with one; `POST /api/session-end`
 clears it (and revokes the session). Signing in on a page's login screen returns to that page. Unless it runs with `--no-auth`,
 every request but `/healthz`, `/metrics` and signed links needs a credential
-below, on any listen address. Expose it only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
+below, on any listen address. With `--no-auth` a request from a page of
+another site is refused (403), and on loopback so is a foreign `Host` (404):
+[Configuration](config.md). Expose the server only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
 `{"error": "..."}`, and `X-Axe-Request-Id` makes a write retry-safe.
 
 ## Credentials and permissions

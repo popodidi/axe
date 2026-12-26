@@ -37,8 +37,9 @@ axe node      # starts one agent session per ready task
 ```
 
 `axe mono` is the same two in one process. The split form always requires
-a sign-in, even on loopback (`axe server --no-auth` turns it off). Its first
-credential is the ops token beside the database: sign a browser in with it,
+a sign-in, even on loopback (`axe server --no-auth` turns it off; it then
+accepts browser requests only from its own address). Its first credential
+is the ops token beside the database: sign a browser in with it,
 then create the CLI's API key on the portal's **Access** page and save it
 0600 as `~/.config/axe/token` (or pass it as `$AXE_TOKEN`; `$AXE_TOKEN_FILE`
 names another file):

@@ -194,6 +194,18 @@ no-auth by default on a loopback address and requires auth elsewhere;
 `axe mono --auth` and `--no-auth` override that (`--auth` also wins over
 `no_auth`).
 
+A server without sign-in accepts browser requests only from its own address:
+one that a page of another site sends (its `Origin` or `Sec-Fetch-Site` says
+so) gets 403, reads, writes and WebSockets alike. A link on another site
+still opens a portal page, and `cors_origins` may read. On a loopback
+address with no `domain` it also answers only `localhost`, a loopback IP
+address and the host in `--listen`; any other `Host` gets 404 (except
+`/healthz` and `/metrics`). The CLI, nodes and scripts send no `Origin` and
+need no change. Behind a proxy, or to reach a loopback server by another
+name, set `domain`. An open server on another address with no `domain`
+answers on every `Host`, so set `domain` there too
+(`open_refusal` in `crates/axe-server/src/server/access.rs`).
+
 `[forms]`: [sealed forms](../concepts/sealed-forms.md). The server reads
 `page` (`auto` by default, `instance` or `public`) or `page_url` (an
 explicit page; not both) for the form page every form link opens: `auto` is

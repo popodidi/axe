@@ -284,7 +284,7 @@ pub fn ip_domain_warning(domain: &str) -> Option<String> {
 
 /// The lowercased name of a `Host` header without its port; an IPv6
 /// literal keeps no brackets.
-fn host_name(host: &str) -> String {
+pub fn host_name(host: &str) -> String {
     let host = host.trim().to_ascii_lowercase();
     if let Some(rest) = host.strip_prefix('[') {
         return rest.split(']').next().unwrap_or("").to_string();
