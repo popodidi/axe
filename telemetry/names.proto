@@ -740,6 +740,7 @@ enum Channel {
   CHANNEL_PICK_FOLDER = 147 [(name) = "pick-folder"];
   CHANNEL_RC_ANSWER = 148 [(name) = "rc-answer"];
   CHANNEL_RC_ANSWER_TYPING = 149 [(name) = "rc-answer-typing"];
+  CHANNEL_RC_TOUR = 150 [(name) = "rc-tour"];
 }
 
 // What you did to the data the window shows.
@@ -1159,6 +1160,7 @@ enum Control {
   CONTROL_RC_QUESTION_BUTTON = 381 [(name) = "rc-question-button"];
   CONTROL_RC_QUESTION_DISMISS = 382 [(name) = "rc-question-dismiss"];
   CONTROL_RC_QUESTION_TEXT = 383 [(name) = "rc-question-text"];
+  CONTROL_TOUR = 384;
 }
 
 // A key chord the app acts on. No other key is looked at.
