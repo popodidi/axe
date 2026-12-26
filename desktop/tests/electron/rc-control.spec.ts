@@ -47,10 +47,9 @@ test("searches, previews, goes back and clicks a button that has no entry", asyn
   await expect(page.locator('[data-control="cmdk-input"]')).toHaveCount(0);
   await bot("do", "ui.preview", "target=doc:notes/release.md");
   expect(await bot("do", "ui.back")).toContain("preview");
-  const title = async () => (JSON.parse(await bot("do", "ui.controls", "--json")) as { controls: { command: string; pressed?: boolean }[] }).controls.find((c) => c.command === "chat.switcher");
-  expect(await title()).toMatchObject({ pressed: false });
+  await expect.poll(() => bot("do", "ui.controls")).toContain("chat.switcher");
   await bot("do", "ui.click", "command=chat.switcher");
-  await expect.poll(title).toMatchObject({ pressed: true });
+  await expect(page.locator('[data-axe-layer="title-popover"]')).toBeVisible();
   expect(await bot("do", "ui.back")).toContain("title_popover");
   expect(await rc.refused("do", "ui.click", "command=message.send")).toContain("rc_denied");
 });
