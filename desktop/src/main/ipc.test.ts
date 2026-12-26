@@ -85,6 +85,15 @@ describe("IPC boundary", () => {
     for (const touchedPaneIds of ["pane_2", [7], Array(257).fill("p")]) expect(() => validate.rcReply(1, { ok: true, value: null, touchedPaneIds })).toThrow();
   });
 
+  it("passes on the canvas as it was, for Undo, however large next to the answer", () => {
+    const at = (n: number) => ({ schemaVersion: 1, activeTabId: "t", tabs: [{ id: "t", title: "x".repeat(n), panes: [] }] });
+    const [, reply] = validate.rcReply(1, { ok: true, value: null, undoWorkspace: at(300 * 1024) });
+    expect(reply).toEqual({ ok: true, value: null, undoWorkspace: at(300 * 1024) });
+    expect(() => validate.rcReply(1, { ok: true, value: "x".repeat(257 * 1024), undoWorkspace: at(1) })).toThrow();
+    expect(() => validate.rcReply(1, { ok: true, value: null, undoWorkspace: at(513 * 1024) })).toThrow();
+    expect(() => validate.rcReply(1, { ok: true, value: null, undoWorkspace: "all" })).toThrow();
+  });
+
   it("validates every payload before the bridge sees it", async () => {
     const { call, bridge } = setup();
     const sha = "a".repeat(64);

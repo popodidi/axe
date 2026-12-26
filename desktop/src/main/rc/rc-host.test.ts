@@ -180,14 +180,14 @@ describe("RcHost", () => {
     expect(await host.handle(req("set", {}))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(w.calls).toEqual([]);
     const r = await host.handle(req("set", { "companion.form": "side", "companion.width": 420 }));
-    expect(r).toEqual({ ok: true, body: { state: { "companion.form": "side", "companion.width": 420 }, changed: "updated companion.form, companion.width", rev: 1, window: SUMMARY } });
+    expect(r).toEqual({ ok: true, body: { state: { "companion.form": "side", "companion.width": 420 }, changed: "opened the chat at the side; made the chat 420 px wide", rev: 1, window: SUMMARY } });
     expect(w.state["companion.form"]).toBe("side");
   });
 
   it("runs an action with valid arguments only", async () => {
     const w = window();
     const host = new RcHost({ ui: w.ui, info });
-    expect(await host.handle(req("do", {}, { path: "search.open" }))).toEqual({ ok: true, body: { changed: "opened global search", rev: 0, window: SUMMARY } });
+    expect(await host.handle(req("do", {}, { path: "search.open" }))).toEqual({ ok: true, body: { changed: "opened search", rev: 0, window: SUMMARY } });
     expect(await host.handle(req("do", { query: 1 }, { path: "search.open" }))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(await host.handle(req("do", {}, { path: "search.close" }))).toMatchObject({ ok: false, error: { code: "rc_unknown", hint: expect.stringContaining("search.open") } });
     expect(w.calls).toEqual([{ op: "act", name: "search.open", args: {} }, { op: "window" }]);
@@ -291,7 +291,8 @@ describe("RcHost", () => {
     host.notify({ "companion.form": "side", "companion.width": 440 });
     // Duplicate notify of the same value does not bump rev or emit noise.
     host.notify({ "companion.form": "side", "companion.width": 440 });
-    expect(pendingTimers.filter((t) => !t.cleared).every((t) => t.ms === 50)).toBe(true);
+    // The rest ends the line in the window about this change.
+    expect(pendingTimers.filter((t) => !t.cleared && t.ms !== 50).map((t) => t.ms)).toEqual([10_000]);
     for (const t of pendingTimers.splice(0)) if (!t.cleared) t.fn();
 
     expect(allEvs[1]).toEqual({ type: "patch", rev: 2, patch: { "companion.form": "side", "companion.width": 440 } });
@@ -970,7 +971,7 @@ describe("ClientBridge remote control", () => {
     expect(srv.frames.find((f) => f.type === "rc_hello")).toEqual({ type: "rc_hello", ...info(), rc: 1 });
     srv.send({ type: "rc_req", rid: 5, actor: owner, verb: "set", body: { "companion.form": "side" } });
     await until("rc_res", () => srv.frames.some((f) => f.type === "rc_res"));
-    expect(srv.frames.find((f) => f.type === "rc_res")).toEqual({ type: "rc_res", rid: 5, ok: true, body: { state: { "companion.form": "side" }, changed: "docked the companion", rev: 1, window: SUMMARY } });
+    expect(srv.frames.find((f) => f.type === "rc_res")).toEqual({ type: "rc_res", rid: 5, ok: true, body: { state: { "companion.form": "side" }, changed: "opened the chat at the side", rev: 1, window: SUMMARY } });
     expect(w.state["companion.form"]).toBe("side");
     // A malformed request is dropped, not answered or half-applied.
     srv.send({ type: "rc_req", rid: "x", actor: owner, verb: "set", body: { "companion.form": "hidden" } });

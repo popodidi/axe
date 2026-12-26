@@ -89,10 +89,11 @@ import {
 } from "../../shared/rc";
 import "../../shared/companion-rc";
 import "../../shared/workspace-rc";
-import { targetText } from "../../shared/chat-rc";
+import "../../shared/chat-rc";
+import { toldAction, toldPatch } from "../../shared/rc-told";
 import { parseAsk, type ParsedAsk } from "./rc-ask";
 import { fillRefs, parseSteps, stepRefs, stepText, type ParsedStep } from "./rc-steps";
-import { prefPatch, PREFS, readPref, RULES, settingsActionText, settingText } from "../../shared/settings-rc";
+import { prefPatch, PREFS, readPref, RULES } from "../../shared/settings-rc";
 
 /** Who this client is, as `show` names it. */
 export type RcClientInfo = { client_id: string; name: string; profile?: string; app_version: string };
@@ -339,55 +340,6 @@ function parseActor(actor: RcActor | undefined): Actor | null {
   return null;
 }
 
-function summarizePatch(patch: Record<string, unknown>): { summary: string; target: "companion" | "window" } {
-  const keys = Object.keys(patch);
-  if (keys.length === 1) {
-    const k = keys[0];
-    const v = patch[k];
-    if (k === "companion.form") {
-      if (v === "side") return { summary: "docked the companion", target: "companion" };
-      if (v === "hidden") return { summary: "hid the companion", target: "companion" };
-      if (v === "full") return { summary: "expanded the companion to full area", target: "companion" };
-    }
-    if (k === "companion.side") return { summary: `moved the companion to the ${String(v)}`, target: "companion" };
-    if (k === "companion.width") return { summary: `resized the companion to ${String(v)} px`, target: "companion" };
-    if (k === "settings.theme") return { summary: `switched theme to ${String(v)}`, target: "window" };
-    if (k === "settings.appIcon") return { summary: `switched the app icon to ${String(v)}`, target: "window" };
-    const setting = settingText(k, v);
-    if (setting) return { summary: setting, target: "window" };
-    return { summary: `set ${k}`, target: k.startsWith("companion.") ? "companion" : "window" };
-  }
-  // A notification setting never hides in a list of names: each change is told with its value.
-  if (keys.some((k) => settingText(k, patch[k]))) {
-    return { summary: keys.map((k) => summarizePatch({ [k]: patch[k] }).summary).join("; "), target: "window" };
-  }
-  const hasCompanion = keys.some((k) => k.startsWith("companion."));
-  return { summary: `updated ${keys.join(", ")}`, target: hasCompanion ? "companion" : "window" };
-}
-
-function summarizeAction(name: string, args?: Record<string, unknown>): { summary: string; target: "companion" | "window" } {
-  const onSettings = settingsActionText(name, args);
-  if (onSettings) return { summary: onSettings, target: "window" };
-  if (name === "search.open") return { summary: "opened global search", target: "window" };
-  if (name === "chat.open") return { summary: args?.message ? "opened a message" : "opened a chat", target: "companion" };
-  if (name === "chat.draft") return { summary: "put a draft in the message box", target: "companion" };
-  if (name === "ui.highlight") return { summary: `pointed at ${targetText(String(args?.at ?? ""))}`, target: "window" };
-  if (name === "ui.toast") return { summary: "showed a toast", target: "window" };
-  if (name === "workspace.screenshot") {
-    const t = typeof args?.target === "string" ? args.target : "window";
-    return { summary: `captured screenshot of ${t}`, target: "window" };
-  }
-  if (name === "workspace.batch") return { summary: "arranged the workspace", target: "window" };
-  if (name === "workspace.pane.open") return { summary: `opened ${typeof args?.widget === "string" ? args.widget : "a pane"}`, target: "window" };
-  if (name === "workspace.pane.split") return { summary: "split a canvas pane", target: "window" };
-  if (name === "workspace.pane.close") return { summary: "closed a canvas pane", target: "window" };
-  if (name === "workspace.pane.configure") return { summary: "updated pane configuration", target: "window" };
-  if (name === "workspace.pane.navigate") return { summary: "navigated a canvas pane", target: "window" };
-  if (name === "workspace.pane.resize") return { summary: "resized canvas panes", target: "window" };
-  if (name === "workspace.pane.move") return { summary: "moved a canvas pane", target: "window" };
-  return { summary: `ran ${name}`, target: name.startsWith("companion.") ? "companion" : "window" };
-}
-
 export class RcHost {
   private readonly entries: Map<string, RcEntry>;
   private readonly checks = new Map<string, ValidateFunction>();
@@ -440,7 +392,7 @@ export class RcHost {
   private nextChangeId = 1;
   private changesById = new Map<number, ChangeRecord>();
   private lastChange: RcAttribution | null = null;
-  private oneShotChangeTimer: unknown = null;
+  private changeTimer: unknown = null;
   /** Taken-over notice + retained inverse patches for 10 s. */
   private takenOver: RcTakenOverNotice | null = null;
   private takenOverHistory: ChangeRecord[] = [];
@@ -627,9 +579,9 @@ export class RcHost {
     this.onceGrants.clear();
     this.stopStepRuns(() => true, rcError(409, "rc_offline", "the server connection dropped"));
     this.endedRuns.clear();
-    if (this.oneShotChangeTimer !== null) {
-      this.timers.clearTimeout(this.oneShotChangeTimer);
-      this.oneShotChangeTimer = null;
+    if (this.changeTimer !== null) {
+      this.timers.clearTimeout(this.changeTimer);
+      this.changeTimer = null;
     }
     this.emitDriveChange();
   }
@@ -2112,13 +2064,13 @@ export class RcHost {
     return null;
   }
 
-  private armOneShotAttributionExpiry(changeId: number): void {
-    if (this.oneShotChangeTimer !== null) {
-      this.timers.clearTimeout(this.oneShotChangeTimer);
-      this.oneShotChangeTimer = null;
+  private armAttributionExpiry(changeId: number): void {
+    if (this.changeTimer !== null) {
+      this.timers.clearTimeout(this.changeTimer);
+      this.changeTimer = null;
     }
-    this.oneShotChangeTimer = this.timers.setTimeout(() => {
-      this.oneShotChangeTimer = null;
+    this.changeTimer = this.timers.setTimeout(() => {
+      this.changeTimer = null;
       this.changesById.delete(changeId);
       if (this.lastChange?.id === changeId) {
         this.lastChange = null;
@@ -2274,7 +2226,8 @@ export class RcHost {
       ...(rec.paneIds ? { paneIds: rec.paneIds } : {}),
       ...(step && step.of > 1 ? { step: { n: step.n, of: step.of } } : {}),
     };
-    if (isOneShot) this.armOneShotAttributionExpiry(rec.id);
+    // With no bot in control nothing else would end the line.
+    if (isOneShot || rec.isOwner) this.armAttributionExpiry(rec.id);
     // An owner's CLI write also pauses any active bot driver.
     if (actor.kind === "owner" && !shot) this.pauseDriver();
     this.emitDriveChange();
@@ -2366,7 +2319,7 @@ export class RcHost {
         }
       }
       this.notify(applied);
-      const { summary, target } = summarizePatch(this.asAsked(patch, applied));
+      const { summary, target } = toldPatch(this.asAsked(patch, applied));
       this.record(actor, lease, { summary, target, paths: Object.keys(applied), inverse, applied: { ...applied } }, step);
       return r.ok ? { ok: true, body: { state: applied, changed: summary, rev: this.rev } } : { ok: false, error: r.error };
     } finally {
@@ -2397,7 +2350,7 @@ export class RcHost {
       }
       const res = await this.deps.screenshot(args as Record<string, unknown>);
       if (!res.ok) return res;
-      const { summary, target } = summarizeAction(name, args as Record<string, unknown>);
+      const { summary, target } = toldAction(name, args as Record<string, unknown>);
       this.record(actor, lease, { summary, target, paths: [name], shot: true }, step);
       return res;
     }
@@ -2429,7 +2382,7 @@ export class RcHost {
       if (isReadAction) {
         return { ok: true, body: r.value ?? {} };
       }
-      const { summary, target } = summarizeAction(name, args as Record<string, unknown>);
+      const { summary, target } = toldAction(name, args as Record<string, unknown>);
       this.record(actor, lease, { summary, target, paths: [name], undoWorkspace: r.undoWorkspace, paneIds: r.touchedPaneIds }, step);
       return { ok: true, body: { ...(r.value as object | null), changed: summary } };
     } finally {

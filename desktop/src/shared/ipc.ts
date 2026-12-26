@@ -918,11 +918,13 @@ export const validate = {
   },
   rcReply(rid: unknown, reply: unknown) {
     const r = record(reply, "reply");
-    if (JSON.stringify(r).length > 256 * 1024) throw new InvalidPayload("reply: at most 256 KiB");
+    const { undoWorkspace, ...said } = r;
+    if (JSON.stringify(said).length > 256 * 1024) throw new InvalidPayload("reply: at most 256 KiB");
     if (r.ok === true) {
+      const undo = undoWorkspace === undefined ? null : validate.workspaceState(undoWorkspace)[0];
       const touched = r.touchedPaneIds;
       if (touched !== undefined && (!Array.isArray(touched) || touched.length > 256)) throw new InvalidPayload("touchedPaneIds: at most 256 pane ids");
-      return [id(rid, "id"), { ok: true as const, value: r.value, ...(touched ? { touchedPaneIds: touched.map((p) => text(p, "paneId", 128)) } : {}) }] as const;
+      return [id(rid, "id"), { ok: true as const, value: r.value, ...(undo ? { undoWorkspace: undo } : {}), ...(touched ? { touchedPaneIds: touched.map((p) => text(p, "paneId", 128)) } : {}) }] as const;
     }
     const e = record(r.error, "error");
     const status = typeof e.status === "number" && e.status >= 400 && e.status < 500 ? e.status : 400;

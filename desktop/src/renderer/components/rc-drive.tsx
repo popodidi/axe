@@ -1,5 +1,5 @@
 /**
- * Agent-driving indicator, consent modal, touched flash, attribution line,
+ * Agent-driving indicator with the last change, consent modal, touched flash
  * and Settings > Remote Control panel (axe-desktop-shell.md §5).
  *
  * All policy and lease state live in Main's RcHost; this renders the pushed
@@ -126,47 +126,84 @@ export function RcRing({ drive, flash }: { drive: RcDriveView; flash: boolean })
   );
 }
 
-/** Chrome strip pill showing Watching, Driving, Paused, or Taken over (10 s). */
+/** The last change in the app's words, how far a run of steps is, and one Undo. */
+function Change({ drive }: { drive: RcDriveView }) {
+  const api = useAxe();
+  const ch = drive.lastChange;
+  if (!ch) return null;
+  const { id, canUndo, step } = ch;
+  return (
+    <>
+      <span className={styles.change} data-testid="rc-attribution">
+        {ch.summary}
+      </span>
+      {step && (
+        <span className={styles.step}>
+          {step.n} of {step.of}
+        </span>
+      )}
+      {canUndo && (
+        <button type="button" className={styles.pillBtn} data-testid="rc-undo-one" onClick={() => void api.rcUndo(id)}>
+          Undo
+        </button>
+      )}
+    </>
+  );
+}
+
+const who = (ch: NonNullable<RcDriveView["lastChange"]>) => (ch.isOwner ? "You (CLI)" : ch.actor);
+
+/**
+ * The one status line of remote control, in the chrome strip, where it covers
+ * nothing: who watches or drives, the last change with its Undo, or Taken over
+ * (10 s). A change nobody drives for, the owner's own `axe rc` and one allowed
+ * once, has the line to itself until RcHost ends it.
+ */
 export function RcDrivePill({ drive }: { drive: RcDriveView }) {
   const api = useAxe();
-  if (drive.driver?.state === "driving") {
+  const last = drive.lastChange;
+  if (drive.driver) {
     const bot = drive.driver.bot;
-    const last = drive.lastChange && !drive.lastChange.isOwner && drive.lastChange.actor === bot ? drive.lastChange.summary : null;
-    const detail = `${bot} is controlling this window${last ? ` · ${last}` : ""}. Click Take over or press ⌘. to stop.`;
+    const paused = drive.driver.state === "paused";
+    const did = last ? ` · ${last.isOwner || last.actor !== bot ? `${who(last)} ` : ""}${last.summary}` : "";
+    const detail = paused
+      ? `${bot} is paused while you work and goes on 2 s after your last input${did}. Click Take over or press ⌘. to stop.`
+      : `${bot} is controlling this window${did}. Click Take over or press ⌘. to stop.`;
     return (
       <div
         className={styles.pill}
         data-testid="rc-drive-pill"
-        data-tone="driving"
+        data-tone={paused ? "paused" : "driving"}
+        data-wide={last ? "" : undefined}
         data-rc-chrome=""
         role="status"
         title={detail}
         aria-label={detail}
       >
-        <span className={styles.dot} aria-hidden="true" />
-        <span className={styles.pillText}>{bot} · Driving</span>
-        <kbd className={styles.kbd} aria-hidden="true">
-          ⌘.
-        </kbd>
+        <span className={styles.dot} data-paused={paused ? "" : undefined} aria-hidden="true" />
+        <span className={styles.pillText}>{paused ? `${bot} · Paused` : last ? (last.isOwner ? who(last) : bot) : `${bot} · Driving`}</span>
+        <Change drive={drive} />
+        {paused ? (
+          <button type="button" className={styles.pillBtn} data-optional="" data-testid="rc-resume" onClick={() => void api.rcResume()}>
+            Resume
+          </button>
+        ) : (
+          <kbd className={styles.kbd} aria-hidden="true">
+            ⌘.
+          </kbd>
+        )}
         <button type="button" className={styles.pillBtn} data-primary="" data-testid="rc-take-over" onClick={() => void api.rcTakeOver()}>
           Take over
         </button>
       </div>
     );
   }
-  if (drive.driver?.state === "paused") {
-    const bot = drive.driver.bot;
-    const detail = `${bot} is paused while you work and goes on 2 s after your last input. Click Take over or press ⌘. to stop.`;
+  // Newer than what a bot that only watches is doing.
+  if (last && (last.isOwner || last.oneShot)) {
     return (
-      <div className={styles.pill} data-testid="rc-drive-pill" data-tone="paused" data-rc-chrome="" role="status" title={detail} aria-label={detail}>
-        <span className={styles.dot} data-paused="" aria-hidden="true" />
-        <span className={styles.pillText}>{bot} · Paused</span>
-        <button type="button" className={styles.pillBtn} data-optional="" data-testid="rc-resume" onClick={() => void api.rcResume()}>
-          Resume
-        </button>
-        <button type="button" className={styles.pillBtn} data-primary="" data-testid="rc-take-over" onClick={() => void api.rcTakeOver()}>
-          Take over
-        </button>
+      <div className={styles.pill} data-tone="told" data-rc-chrome="" role="status" title={`${who(last)} ${last.summary}`}>
+        <span className={styles.pillText}>{who(last)}</span>
+        <Change drive={drive} />
       </div>
     );
   }
@@ -208,35 +245,6 @@ export function RcDrivePill({ drive }: { drive: RcDriveView }) {
     );
   }
   return null;
-}
-
-/** Attribution line for the most recent remote-control change (both bot and
- * owner CLI), with single-change Undo. */
-export function RcAttributionBar({ drive }: { drive: RcDriveView }) {
-  const api = useAxe();
-  const ch = drive.lastChange;
-  if (!ch) return null;
-  // Show while driving/paused, for owner CLI writes, or for one-shot Allow once writes.
-  if (!ch.isOwner && !ch.oneShot && !drive.driver) return null;
-  return (
-    <div className={styles.attributionWrap}>
-      <div className={styles.attribution} data-testid="rc-attribution" role="status">
-        <span className={styles.attributionText}>
-          {ch.isOwner ? `You (CLI) ${ch.summary}` : `${ch.actor} ${ch.summary}`}
-        </span>
-        {ch.step && (
-          <span className={styles.attributionStep}>
-            {ch.step.n} of {ch.step.of}
-          </span>
-        )}
-        {ch.canUndo && (
-          <button type="button" className={styles.attributionBtn} data-testid="rc-undo-one" onClick={() => void api.rcUndo(ch.id)}>
-            Undo
-          </button>
-        )}
-      </div>
-    </div>
-  );
 }
 
 /** Layer-4 App Modal for bot consent with three explicit scopes:

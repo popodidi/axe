@@ -9,6 +9,7 @@ import { RcHost } from "../main/rc/rc-host";
 import { RcUiChannel } from "../main/rc/rc-ui-channel";
 import type { RcResult } from "../shared/rc";
 import { rcApi } from "../renderer/rc-chat";
+import { validate } from "../shared/ipc";
 import { beside } from "../renderer/rc-targets";
 import { MockApi } from "./mock-api";
 import { eventually, mountApp } from "./render";
@@ -31,7 +32,11 @@ async function setup(api = new MockApi()) {
     policy: { get: () => rc, set: (p) => (rc = { ...rc, ...p }) },
     onDriveChange: (v) => api.setRcDrive(v),
   });
-  api.rcReply = (id, reply) => channel.reply(id, reply);
+  // As over IPC: a copy, and only what Main lets through.
+  api.rcReply = (id, reply) => {
+    const [rid, said] = validate.rcReply(id, structuredClone(reply));
+    channel.reply(rid, said);
+  };
   api.rcState = (patch) => host.notify(patch);
   api.rcAnswer = async (id, a) => (host.answerQuestion(id, a) ? { ok: true, value: null } : { ok: false, status: 409, error: "settled" });
   api.rcAnswerTyping = (id) => host.questionTyping(id);

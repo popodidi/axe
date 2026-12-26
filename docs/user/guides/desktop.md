@@ -1213,9 +1213,12 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   While a bot looks, the ring is thin and a neutral `<bot> · Watching` pill
   (**Stop**, full detail in tooltip) is centered in the title bar. The ring
   fades 4 s after the last look; the pill stays as long as the bot may look.
-  While a bot changes things, the ring is thicker and solid, with a
-  `<bot> · Driving` pill with `⌘.` and **Take over** and an app-centered
-  attribution line with **Undo**. The pane or docked chat that changed also
+  While a bot changes things, the ring is thicker and solid, and the pill has
+  its last change, such as `cos moved the chat to the right`, with **Undo**,
+  `⌘.` and **Take over** (`<bot> · Driving` before the first change). The pill
+  is the only line about remote control and stays in the title bar, so it
+  covers no title or button; hover it for the whole text. A change you make
+  yourself with `axe rc`, or allow once, shows there for 10 s. The pane or docked chat that changed also
   flashes once (not under reduced motion). While you work, the ring is dim and
   the pill says `<bot> · Paused`. Any owner pointer/keyboard input outside the
   pill/consent modal (or owner CLI write) pauses the bot driver (`rc_user_active` with `retry_after_ms`)
@@ -1341,7 +1344,7 @@ axe rc run \
 - Every step passes the same checks as a single command. Under **Allow once**
   Desktop asks for each step, numbered; pausing, **Take over** and **Stop**
   end the run at that step.
-- You see each step as it happens: the line at the top of the window counts
+- You see each step as it happens: the line in the title bar counts
   them, such as **3 of 5**. After the run it says how many changes were made,
   and **Undo** reverts all of them.
 - `workspace.batch` is the one to use when canvas changes must all happen or
@@ -1353,7 +1356,7 @@ axe rc run \
 
 A bot you allow can change what notifies you, so it can also turn your
 notifications off. **Allow once** covers one such change; **Allow this run** and
-**Always allow** cover them without asking again. The line at the top of the window names each
+**Always allow** cover them without asking again. The line in the title bar names each
 setting with its new value and has **Undo**.
 
 | Path | Values | Control in Settings |

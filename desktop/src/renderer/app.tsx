@@ -6,8 +6,8 @@
  * covers the workspace and the companion (`FirstRunWindow`).
  *
  * Remote control's driving indicator (the window frame, the centered chrome
- * pill, the app-centered attribution line and the consent dialog) sits in the
- * chrome strip (`middle`) and over the root, fed by `useRcDrive`. */
+ * pill with the last change, and the consent dialog) sits in the chrome strip
+ * (`middle`) and over the root, fed by `useRcDrive`. */
 import { Button, Dialog, ToastProvider } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AxeApi } from "../shared/ipc";
@@ -66,7 +66,7 @@ import { companionPatch, parseUiState, pickUiState } from "./ui-state";
 import { useOverlayCoversCanvas } from "./native-occlusion";
 import { clickOnModifiedEnter, replayAppKey } from "./key-scope";
 import { useOpenTargets } from "./open-targets";
-import { RcAttributionBar, RcConsentDialog, RcDrivePill, RcRing, useRcDrive } from "./components/rc-drive";
+import { RcConsentDialog, RcDrivePill, RcRing, useRcDrive } from "./components/rc-drive";
 
 export function Providers({
   api,
@@ -470,7 +470,7 @@ function Shell() {
         theme={resolvedTheme}
         end={state.profiles.length > 1 && <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />}
         cards={
-          <CardStack hasPanes={false} panesShown={false} below={null}>
+          <CardStack hasPanes={false} panesShown={false}>
             <UpdateRequired state={updates} />
           </CardStack>
         }
@@ -555,7 +555,7 @@ function Shell() {
       }
       cards={
         <>
-        <CardStack {...panes} below={<RcAttributionBar drive={drive} />}>
+        <CardStack {...panes}>
           <UpdateRequired state={updates} />
           {found && (
             <FoundAxe
