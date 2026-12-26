@@ -4,6 +4,12 @@ User-facing changes per release, newest first. Each `## vX.Y.Z` section is
 written in the release's version-bump pull request and opens that release's
 GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
+## v0.17.4
+
+One fix for Axe (macOS). There is no schema, protocol or config change: from v0.17.1 or later, update Axe (macOS); the server and nodes can follow in any order. From an earlier release, follow the steps under v0.17.1.
+
+- **The notifications card is no longer cut off.** In Axe (macOS) a store widget or web page covered the **Turn on notifications** card and its buttons. The card now sits at the top center of the window, above every pane and the chat, and the pane under it keeps running. The **Update Axe required** card had the same problem and has the same fix. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
+
 ## v0.17.3
 
 One fix for the minutes after a server restart. There is no schema, protocol or config change: from v0.17.1 or v0.17.2, upgrade the server; nodes and Axe (macOS) can follow in any order. From an earlier release, follow the steps under v0.17.1.
