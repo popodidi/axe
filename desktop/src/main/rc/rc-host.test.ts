@@ -341,6 +341,26 @@ describe("RcHost", () => {
     expect(host.watchCount).toBe(0);
   });
 
+  it("reads a group for a bot without its private entry", async () => {
+    const w = window();
+    const host = new RcHost({ ui: w.ui, info });
+    const bot = { principal: "bot:cos", kind: "bot" as const, run: 9 };
+    // A group with a private entry in it asks like any other read.
+    expect(await host.handle({ rid: 1, actor: bot, verb: "show", body: { paths: ["companion"] } })).toMatchObject({ ok: false, error: { code: "rc_consent_pending" } });
+    expect(host.respondConsent(host.driveView().prompt!.id, "allow_run")).toBe(true);
+    const shown = await host.handle({ rid: 2, actor: bot, verb: "show", body: { paths: ["companion"] } });
+    const state = (shown as { body: { state: Record<string, unknown> } }).body.state;
+    expect(state).toHaveProperty(["companion.form"]);
+    expect(state).not.toHaveProperty(["companion.messages"]);
+    const evs: { type: string; state?: object }[] = [];
+    await host.watch({ sid: 1, actor: bot, paths: ["companion"] }, (ev) => evs.push(ev as (typeof evs)[number]));
+    expect(evs[0]).toMatchObject({ type: "snapshot" });
+    expect(evs[0].state).not.toHaveProperty(["companion.messages"]);
+    // Named, alone or beside others, it is refused.
+    for (const paths of [["companion.messages"], ["companion", "companion.messages"]])
+      expect(await host.handle({ rid: 3, actor: bot, verb: "show", body: { paths } })).toMatchObject({ ok: false, error: { code: "rc_denied", message: "companion.messages is owner-only" } });
+  });
+
   it("gates bot watch on consent, denies task watch before reading state, and rejects unknown paths", async () => {
     const w = window();
     const host = new RcHost({ ui: w.ui, info });

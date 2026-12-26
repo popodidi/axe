@@ -512,6 +512,14 @@ export class RcHost {
     return all.filter((e) => paths.some((p) => e.name === p || e.name.startsWith(`${p}.`)));
   }
 
+  /** Why a bot may not read `paths`: it names a private entry, or nothing else
+   * is under them. A group with one in it (`companion`) answers without it. */
+  private privateRead(paths: string[], entries: RcEntry[]): string | null {
+    const hidden = entries.filter((e) => e.private);
+    const e = hidden.find((h) => paths.includes(h.name)) ?? (hidden.length === entries.length ? hidden[0] : undefined);
+    return e ? `${e.name} is owner-only` : null;
+  }
+
   /** The owner started (or continued) the tour with `bot`, or it is over
    * (null): then every run that had control through it loses it for good. */
   setTour(bot: string | null): void {
@@ -1105,9 +1113,9 @@ export class RcHost {
       }
       if (actor.kind === "bot" && requested) {
         // Explicit request for a private path -> rc_denied before prompting.
-        const priv = entries.find((e) => e.private);
-        if (priv) {
-          emit({ type: "error", error: rcError(403, "rc_denied", `${priv.name} is owner-only`) });
+        const refused = this.privateRead(requested, entries);
+        if (refused) {
+          emit({ type: "error", error: rcError(403, "rc_denied", refused) });
           return;
         }
       }
@@ -1628,8 +1636,8 @@ export class RcHost {
         const entries = this.manifest(paths);
         if (paths?.length && !entries.length) return this.unknown(paths[0], false);
         if (actor.kind === "bot" && paths?.length) {
-          const priv = entries.find((e) => e.private);
-          if (priv) return err(403, "rc_denied", `${priv.name} is owner-only`);
+          const refused = this.privateRead(paths, entries);
+          if (refused) return err(403, "rc_denied", refused);
         }
         return null;
       }
@@ -2231,8 +2239,8 @@ export class RcHost {
     const entries = this.manifest(paths);
     if (paths?.length && !entries.length) return this.unknown(paths[0], false);
     if (actor.kind === "bot" && paths?.length) {
-      const priv = entries.find((e) => e.private);
-      if (priv) return err(403, "rc_denied", `${priv.name} is owner-only`);
+      const refused = this.privateRead(paths, entries);
+      if (refused) return err(403, "rc_denied", refused);
     }
     const readable = entries.filter((e) => !e.action && (actor.kind === "owner" || !e.private)).map((e) => e.name);
     const state = readable.length ? await this.readPaths(readable) : { ok: true as const, value: {} };

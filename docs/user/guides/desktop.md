@@ -1273,8 +1273,9 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   invalidates pending requests for that bot. Unanswered prompts expire cleanly
   with `rc_consent_timeout` without incrementing the refusal counter; three
   consecutive refusals mute that bot's prompts until re-enabled in Settings.
-  `private` reads (`companion.messages`) stay owner-only and `data` entries are
-  never bot-writable.
+  `private` reads (`companion.messages`) stay owner-only (a bot's
+  `axe rc show companion` answers without them) and `data` entries are never
+  bot-writable.
 - **An always-allowed bot starts with the window in its prompt:** when a run
   of such a bot starts, the server asks Desktop for the summary above and puts
   it into the prompt. Nobody is asked and no frame shows. A bot you have not
