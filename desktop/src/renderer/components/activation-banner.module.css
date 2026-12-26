@@ -160,6 +160,9 @@
 .strip .words {
   flex: 1 1 var(--first-run-width);
 }
+.strip .detail {
+  text-wrap: pretty;
+}
 .strip .foot {
   margin: 0 0 0 auto;
 }
