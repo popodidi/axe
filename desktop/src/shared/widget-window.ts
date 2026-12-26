@@ -1,0 +1,16 @@
+import type { ConfigureInput, PaneInstance, WidgetManifest } from "./canvas/contract";
+
+export type WindowWidget = {
+  pane: PaneInstance;
+  manifest: WidgetManifest;
+  theme: "light" | "dark";
+};
+
+export type WidgetRequest =
+  | { type: "link"; target: string; options?: { pane?: boolean; newTab?: boolean; altKey?: boolean; view?: { config?: Record<string, unknown>; uiState?: Record<string, unknown> } } }
+  | { type: "configure"; patch: ConfigureInput }
+  | { type: "removed" };
+
+export function supportsWindow(manifest?: WidgetManifest) {
+  return manifest?.source === "store" || /^axe\.(tasks|runs|cost|attention|services|fleet|goals|pulse)$/.test(manifest?.id ?? "");
+}

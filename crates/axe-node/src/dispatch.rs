@@ -237,6 +237,9 @@ pub(crate) fn run_provider(rt: &runtime::Runtime, with: Option<&Use>) -> Option<
 /// default (`harness::ConfigFile`). Recorded with the run's usage
 /// ([`crate::usage::Parsed::with_model`]).
 pub(crate) fn run_model(rt: &runtime::Runtime, with: Option<&Use>) -> Option<String> {
+    if rt.harness == "claude-code" {
+        return with.and_then(|u| u.model.clone());
+    }
     crate::harness::get(&rt.harness).filter(|h| h.accumulates())?;
     if let Some(m) = with.and_then(|u| u.model.clone()) {
         return Some(m);
@@ -779,7 +782,12 @@ impl Dispatcher {
     ///   (then by name); an entry naming a runtime with no model or effort
     ///   takes its harness's entry's ([`RuntimeConfig::entry_on`]); with
     ///   none left, a task [`Dispatcher::failover`]s and a bot waits.
-    fn pick(&self, c: &RuntimeConfig, bot: bool) -> std::result::Result<Pick, NoPick> {
+    fn pick(
+        &self,
+        c: &RuntimeConfig,
+        bot: bool,
+        profile: Option<&crate::routine::Profile>,
+    ) -> std::result::Result<Pick, NoPick> {
         let now = now_unix();
         // A pinned runtime takes the rule's first entry it serves, else
         // runs on its own default model.
@@ -803,7 +811,24 @@ impl Dispatcher {
                     return Err(self.missing(format!("unknown agent {name}")));
                 };
                 if rt.healthy(now) {
-                    return Ok(pick(rt, c.why.clone()));
+                    let pinned = pick(rt, c.why.clone());
+                    if let Some(l) = rt.model_hold(
+                        effective_model(pinned.with.as_ref(), profile, pinned.task_use),
+                        now,
+                    ) {
+                        // The pin inherits its first applicable entry. Walk
+                        // the list again so even another model here can win.
+                        let mut next = c.clone();
+                        next.runtime = None;
+                        return match self.pick(&next, bot, profile) {
+                            Err(NoPick::Missing(_)) => Err(NoPick::Unhealthy {
+                                until: l.resets_at.unwrap(),
+                                note: format!("{} {}", rt.name, l.describe(crate::bot::ts)),
+                            }),
+                            other => other,
+                        };
+                    }
+                    return Ok(pinned);
                 }
                 // A sibling on the same logins: a pin to a runtime on a
                 // provider key stays on that provider.
@@ -814,20 +839,42 @@ impl Dispatcher {
                     .of(harness)
                     .filter(|r| r.providers() == held && self.can_run(&r.name, bot, false))
                     .collect();
+                let mut holds = Vec::new();
                 match siblings
                     .iter()
                     .filter(|r| r.healthy(now))
+                    .filter(|r| {
+                        let with = c.with(&r.name, &r.harness, &r.providers());
+                        let model =
+                            effective_model(with.as_ref(), profile, c.is_task_use(with.as_ref()));
+                        let hold = r.model_hold(model, now);
+                        holds.extend(hold.map(|l| (r.name.as_str(), l)));
+                        hold.is_none()
+                    })
                     .min_by_key(|r| self.in_use(&r.name))
                 {
                     Some(other) => Ok(pick(other, c.why.clone())),
-                    None => Err(NoPick::Unhealthy {
-                        until: runtime::next_healthy_of(siblings.iter().copied(), now),
-                        note: format!(
-                            "{} {name}: no healthy {harness} runtime: {}",
-                            c.why,
-                            down_states(&siblings, None, now)
-                        ),
-                    }),
+                    None => {
+                        let mut out = vec![down_states(&siblings, None, now)];
+                        out.extend(
+                            (holds.iter())
+                                .map(|(name, l)| format!("{name} {}", l.describe(crate::bot::ts))),
+                        );
+                        Err(NoPick::Unhealthy {
+                            until: holds
+                                .iter()
+                                .filter_map(|(_, l)| l.resets_at)
+                                .chain([runtime::next_healthy_of(siblings.iter().copied(), now)])
+                                .min()
+                                .unwrap()
+                                .max(now + 60),
+                            note: format!(
+                                "{} {name}: no healthy {harness} runtime: {}",
+                                c.why,
+                                out.join(", ")
+                            ),
+                        })
+                    }
                 }
             }
             (None, _) => {
@@ -835,8 +882,26 @@ impl Dispatcher {
                 // Runtimes that serve an entry but cannot run it now, each
                 // with the first entry it was down for.
                 let mut down: Vec<(&runtime::Runtime, &Use)> = Vec::new();
+                let mut holds = Vec::new();
                 for u in &c.uses {
-                    let fit = self.fit(u, bot);
+                    let mut fit = self.fit(u, bot);
+                    fit.retain(|r| {
+                        if r.health.model_limits.is_empty() {
+                            return true;
+                        }
+                        let effective = c.entry_on(u, &r.name, &r.harness, &r.providers());
+                        if let Some(l) = r
+                            .model_hold(
+                                effective_model(Some(&effective), profile, c.is_task_use(Some(u))),
+                                now,
+                            )
+                            .filter(|_| r.healthy(now))
+                        {
+                            holds.push((r.name.as_str(), l));
+                            return false;
+                        }
+                        true
+                    });
                     // Among an entry's runtimes, a bot's last session
                     // runtime goes first while it can run (session first,
                     // `axe_core::placement::tuples`); a higher entry that
@@ -870,6 +935,23 @@ impl Dispatcher {
                         }
                     }
                 }
+                if !holds.is_empty() {
+                    let until = holds
+                        .iter()
+                        .filter_map(|(_, l)| l.resets_at)
+                        .chain(runtime::next_lapse_of(down.iter().map(|(r, _)| *r), now))
+                        .min()
+                        .unwrap();
+                    let why = holds
+                        .iter()
+                        .map(|(name, l)| format!("{name} {}", l.describe(crate::bot::ts)))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(NoPick::Unhealthy {
+                        until,
+                        note: format!("{key}: {why}"),
+                    });
+                }
                 let tried: Vec<String> = c.uses.iter().map(Use::to_string).collect();
                 // A bot waits for its own list: no failover to another
                 // harness.
@@ -879,7 +961,7 @@ impl Dispatcher {
                 if !down.is_empty() {
                     let rts: Vec<&runtime::Runtime> = down.iter().map(|(r, _)| *r).collect();
                     return Err(NoPick::Unhealthy {
-                        until: runtime::next_healthy_of(rts.iter().copied(), now),
+                        until: runtime::next_healthy_of(rts.iter().copied(), now).max(now + 60),
                         note: format!(
                             "{key}: no healthy runtime for any use entry ({}): {}",
                             tried.join(", "),
@@ -942,7 +1024,11 @@ impl Dispatcher {
             .runtimes
             .iter()
             .filter(|r| !r.harness.is_empty() && !listed.contains(&r.harness.as_str()))
-            .filter(|r| r.healthy(now) && self.can_run(&r.name, bot, false))
+            .filter(|r| {
+                r.healthy(now)
+                    && r.model_hold(None, now).is_none()
+                    && self.can_run(&r.name, bot, false)
+            })
             .filter_map(|r| match &providers {
                 None => Some((r, None)),
                 Some(ps) => ps
@@ -1004,7 +1090,7 @@ impl Dispatcher {
     /// Returns a claimed task to pending until `until` (Unix seconds),
     /// refunding the run: no runtime it may use is healthy now.
     fn release(&mut self, task_id: i64, claim: &str, until: i64, note: String) -> Result<()> {
-        let wait = (until - now_unix()).max(60);
+        let wait = (until - now_unix()).max(1);
         self.store.request::<bool>(
             "release",
             json!({"task":task_id,"claim":claim,"wait":wait,
@@ -1105,7 +1191,18 @@ impl Dispatcher {
                     }),
                 None => rt.map(|r| r.health.state.as_str()),
             };
-            if a.state != runtime::REMOVED && current != Some(a.state.as_str()) {
+            let model = a.quota.as_ref().and_then(|q| q["model"].as_str());
+            let stale = match model {
+                Some(m) => !rt.is_some_and(|r| {
+                    r.health.model_limits.values().any(|l| {
+                        l.model == m
+                            && l.resets_at == a.until
+                            && l.held == (a.state == runtime::LIMITED)
+                    })
+                }),
+                None => a.state != runtime::REMOVED && current != Some(a.state.as_str()),
+            };
+            if stale {
                 self.alerts.remove(i);
                 continue;
             }
@@ -1134,6 +1231,7 @@ impl Dispatcher {
                             | runtime::INSTALL_FAILED
                     ) && !a.credit_check()
                         && a.provider.is_none()
+                        && model.is_none()
                     {
                         let episode = runtime::alert_episode(&a.class, &a.state);
                         self.runtimes.alerted(&a.runtime, episode);
@@ -1160,23 +1258,38 @@ impl Dispatcher {
         &mut self,
         name: &str,
         provider: Option<&str>,
+        model: Option<&str>,
         failure: Option<&crate::failure::Failure>,
         log: &std::path::Path,
         started_at: i64,
     ) {
-        let quota = self.runtimes.get(name).and_then(|r| {
-            let h = crate::harness::get(&r.harness)?;
-            h.quota.read(log, r.login_root().as_deref())
-        });
-        // A quota the CLI reports through a command is read when it ends.
-        self.runtimes.start_usage(name);
-        if let Some(q) = quota {
-            // Nearly out: one card per runtime per quota window.
-            if let Some(alert) = self.runtimes.set_quota(name, q) {
-                self.alerts.push(alert);
+        let mut scoped = false;
+        if self
+            .runtimes
+            .get(name)
+            .is_some_and(|r| r.harness == "claude-code")
+        {
+            let (alerts, rejected) = self.runtimes.record_claude(name, log, model);
+            self.alerts.extend(alerts);
+            scoped = rejected;
+        } else {
+            let quota = self.runtimes.get(name).and_then(|r| {
+                let h = crate::harness::get(&r.harness)?;
+                h.quota.read(log, r.login_root().as_deref())
+            });
+            // A quota the CLI reports through a command is read when it ends.
+            self.runtimes.start_usage(name);
+            if let Some(q) = quota {
+                // Nearly out: one card per runtime per quota window.
+                if let Some(alert) = self.runtimes.set_quota(name, q) {
+                    self.alerts.push(alert);
+                }
             }
         }
-        let Some(f) = failure else {
+        // Keep the API error for task/bot retry, without marking every
+        // model on the login limited after a scoped rejection.
+        let Some(f) = failure.filter(|f| !scoped || f.class != crate::failure::QUOTA_EXHAUSTED)
+        else {
             return;
         };
         let backoff = crate::failure::api_backoff_seconds(1);
@@ -1921,6 +2034,7 @@ impl Dispatcher {
         let profile = self.profile(task.id);
         let now = now_unix();
         // The runtime the stored session resumes on, or why it starts fresh.
+        let config = self.runtime_config(json!({"task":task.id}), limits)?;
         let mut fallback = None;
         let resume_on = resume.as_ref().and_then(|session| {
             let rt = self.runtimes.resolve(&session.agent);
@@ -1939,11 +2053,21 @@ impl Dispatcher {
                 Some(rt) if !rt.healthy(now) => {
                     Some(format!("stored runtime {} is {}", rt.name, rt.state(now)))
                 }
-                Some(_) => None,
+                Some(rt) => {
+                    let with = config.with(&rt.name, &rt.harness, &rt.providers());
+                    rt.model_hold(
+                        effective_model(
+                            with.as_ref(),
+                            profile.as_ref(),
+                            config.is_task_use(with.as_ref()),
+                        ),
+                        now,
+                    )
+                    .map(|l| l.describe(crate::bot::ts))
+                }
             };
             rt.filter(|_| fallback.is_none()).map(|r| r.name.clone())
         });
-        let config = self.runtime_config(json!({"task":task.id}), limits)?;
         let picked = if let Some(name) = resume_on {
             // The stored session resumes on its own runtime, with the model
             // and effort the rule gives that runtime's harness.
@@ -1960,7 +2084,7 @@ impl Dispatcher {
                 profile: None,
             })
         } else {
-            self.pick(&config, false)
+            self.pick(&config, false, profile.as_ref())
         };
         let pick = match picked {
             Ok(p) => Pick { profile, ..p },
@@ -2409,24 +2533,29 @@ impl Dispatcher {
         self.note_runtime(
             &run.pick.agent.clone(),
             run.provider,
+            run.model.as_deref(),
             failure.as_ref(),
             &run.log_path,
             run.started_at,
         );
         let api_error = failure.map(|f| f.to_json());
         let subject = json!({"task": run.task_id});
+        // Re-place a model rejection immediately. If the entire list is
+        // held, normal admission records its earliest reset and retry reason.
         let quota_fallback = api_error
             .as_ref()
             .is_some_and(|error| error["class"] == crate::failure::QUOTA_EXHAUSTED)
-            && self
+            && (self.runtimes.get(&run.pick.agent).is_some_and(|rt| {
+                rt.healthy(now_unix()) && rt.model_hold(run.model.as_deref(), now_unix()).is_some()
+            }) || self
                 .store
                 .request::<Task>("task", subject.clone())
                 .and_then(|task| {
                     self.runtime_config(subject, self.limits(&task.labels, task.owner.as_deref()))
                 })
                 .ok()
-                .and_then(|config| self.pick(&config, false).ok())
-                .is_some_and(|pick| pick.agent != run.pick.agent);
+                .and_then(|config| self.pick(&config, false, run.pick.profile.as_ref()).ok())
+                .is_some_and(|pick| pick.agent != run.pick.agent));
         let retry = self.store.request::<bool>("finish", json!({
             "api_error": api_error, "quota_fallback": quota_fallback, "usage": usage,
             "run": run.run_id, "aborted": block_note == "remote abort confirmed",
@@ -2452,7 +2581,7 @@ impl Dispatcher {
                             json!({"task":task.id}),
                             self.limits(&task.labels, task.owner.as_deref()),
                         )
-                        .map(|c| self.pick(&c, false));
+                        .map(|c| self.pick(&c, false, run.pick.profile.as_ref()));
                     match picked? {
                         Ok(p) => Pick {
                             profile: run.pick.profile.clone(),
@@ -2707,15 +2836,24 @@ fn with_profile(
     Some(Use {
         node: None,
         harness: harness.to_string(),
-        model: p
-            .model
-            .clone()
-            .or_else(|| with.and_then(|u| u.model.clone())),
+        model: effective_model(with, profile, task_use).map(String::from),
         effort: p
             .effort
             .clone()
             .or_else(|| with.and_then(|u| u.effort.clone())),
     })
+}
+
+/// Use the same model for admission and for the spawned command.
+fn effective_model<'a>(
+    with: Option<&'a Use>,
+    profile: Option<&'a crate::routine::Profile>,
+    task_use: bool,
+) -> Option<&'a str> {
+    profile
+        .filter(|_| !task_use)
+        .and_then(|p| p.model.as_deref())
+        .or_else(|| with.and_then(|u| u.model.as_deref()))
 }
 
 /// The node's own credentials, which no agent run inherits once it has its
@@ -3063,7 +3201,10 @@ impl Dispatcher {
 /// Whether runtime `r` runs entry `u` at `now` ([`runtime::Runtime::runs`]);
 /// an entry naming `r`'s agent template is `r`'s when healthy.
 fn entry_runs(r: &runtime::Runtime, u: &Use, now: i64) -> bool {
-    r.runs(u, now) || (u.names_runtime() && r.agent == u.harness && r.healthy(now))
+    // The caller checked the effective (possibly inherited) model.
+    r.healthy(now)
+        && (r.serves(u) && u.provider().is_none_or(|p| r.provider_ok(p.id))
+            || (u.names_runtime() && r.agent == u.harness))
 }
 
 /// `name state` of each runtime of `rts` that is unhealthy at `now` (`until`

@@ -97,7 +97,7 @@ names (Claude Code's `resetsAt`, Antigravity's "Resets in 28h13m47s"), an hour
 when it names none; out of credit (HTTP 402) is limited with no end time
 and lasts until a login check passes (*Check* on its card), and on a
 runtime that holds several provider keys it marks only that provider's
-login (`Registry::mark_run`). A working runtime whose latest quota report
+login (`Registry::mark_run`). A working runtime whose latest account quota report
 says `rejected` with a reset still ahead is limited until that reset before
 any run fails on it (`runtime::quota_hold`, applied by `Registry::tick`; a
 retry clears that report too). A needs_login runtime is probed with `claude auth
@@ -131,12 +131,25 @@ in Axe Desktop, [Telegram](../guides/runtimes-from-telegram.md) or both. The web
 portal's Settings → Runtimes manages them without Telegram
 ([runtimes from the portal](../guides/runtimes-from-the-portal.md)).
 
+**Claude model limits.** A subscription can limit one model family separately
+from the account's five-hour and weekly windows. The node learns a limit's
+name when a run claims its scope. Other models can then report its share by
+scope ID. Unknown IDs stay hidden and never block work. A warning at 99%
+still allows runs. A rejected model window holds that family on that login
+until the reported reset, even when extra usage lets the current run finish.
+The node never stops a live run for this. A rejected account window still
+holds every model on the login.
+
+The account meter comes first, followed by each known model's share and
+reset when reported. Each model has its own nearly-out (80%) and out notices,
+once per window. The node keeps the learned names and holds across restarts.
+
 **Retrying a limited runtime.** A limit or degraded state ends by itself at its
 end time. When the owner knows it is over sooner (a quota the provider
 already lifted, or one a multi-account proxy in front of the runtime never
 really had), `axe runtimes retry <runtime>` (`POST /api/runtimes/<name>/retry`,
 *Retry now* on the runtime's screen and limited card in `/runtimes`) sets the
-runtime back to ok at once, in the node's memory and in `state.json`, and
+runtime back to ok and clears its model holds at once, in the node's memory and in `state.json`, and
 wakes the tasks held "for a healthy runtime" so they are claimed on the next
 pass. It does not run the login probe, and a runtime that needs a login is
 refused (log it in instead). The last failure stays on record, and a

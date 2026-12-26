@@ -227,6 +227,20 @@ describe("HubIpcBridge", () => {
     }
   });
 
+  it("resumes a shown background window even without a native show or focus event", () => {
+    const hub = new AxeDataHub({ transport: makeTransport() });
+    const bridge = new HubIpcBridge({ hub });
+    const win = new FakeWindow();
+    win.visible = false;
+    const shown = bridge.attachWindow(1, win);
+    expect(bridge.isSuspended(1)).toBe(true);
+    win.visible = true;
+    shown();
+    expect(bridge.isSuspended(1)).toBe(false);
+    bridge.dispose();
+    hub.dispose();
+  });
+
   it("suspends patches while hidden and recovers with a fresh snapshot + touch on show", async () => {
     const clock = new FakeClock();
     const listChats = vi.fn(async () => ({ ok: true as const, value: [makeChat(1, "idle")] }));

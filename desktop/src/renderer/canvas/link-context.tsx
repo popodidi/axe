@@ -29,7 +29,7 @@ export type LinkDispatcher = {
   originPaneId: string | null;
 };
 
-const LinkDispatchContext = createContext<LinkDispatcher | null>(null);
+export const LinkDispatchContext = createContext<LinkDispatcher | null>(null);
 
 export function LinkDispatchProvider({
   originPaneId = null,

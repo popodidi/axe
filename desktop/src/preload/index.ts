@@ -19,6 +19,9 @@ const listen = <T>(channel: string, cb: (v: T) => void) => {
 };
 
 const api: AxeApi = {
+  widgetWindows: (profile) => ipcRenderer.invoke(CH.widgetWindows, profile),
+  syncWidgetWindow: (...args) => ipcRenderer.send(CH.syncWidgetWindow, ...args),
+  onWidgetRequest: (cb) => listen(CH.widgetRequest, cb),
   getState: () => ipcRenderer.invoke(CH.getState),
   onState: (cb) => listen<ConnState>(CH.state, cb),
   getWindowState: () => ipcRenderer.invoke(CH.getWindowState),
@@ -163,4 +166,22 @@ const api: AxeApi = {
   },
 };
 
-contextBridge.exposeInMainWorld("axe", api);
+const widgetApi: Partial<AxeApi> = {
+  onWindowWidget: (cb) => listen(CH.windowWidget, cb),
+  widgetRequest: (request) => ipcRenderer.send(CH.widgetRequest, request),
+  ...(!process.argv.includes("--store-widget") && { hubTouch: api.hubTouch }),
+  hubSubscribe: api.hubSubscribe,
+  hubUnsubscribe: api.hubUnsubscribe,
+  hubSetPaused: api.hubSetPaused,
+  hubResync: api.hubResync,
+  onHubPatch: api.onHubPatch,
+  ...(process.argv.includes("--store-widget") && {
+    widgetMount: api.widgetMount,
+    widgetUpdateConfig: api.widgetUpdateConfig,
+    widgetUpdateEnv: api.widgetUpdateEnv,
+    widgetSetBounds: api.widgetSetBounds,
+    widgetDestroy: api.widgetDestroy,
+    onWidgetEvent: api.onWidgetEvent,
+  }),
+};
+contextBridge.exposeInMainWorld("axe", process.argv.includes("--widget-window") ? widgetApi : api);

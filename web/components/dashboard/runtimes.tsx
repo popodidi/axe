@@ -811,7 +811,7 @@ export function Runtimes({
                   <StatusPill state={pillState(r, row.state)}>{row.state}</StatusPill>
                 </Td>
                 <Td className={styles.quota}>
-                  <QuotaCell bar={row.bar} name={row.name} />
+                  <QuotaCell bar={row.bar} models={row.models} name={row.name} />
                 </Td>
                 {showError && <Td className={styles.error}>{row.error ?? "–"}</Td>}
                 <Td numeric>{row.running}</Td>
@@ -831,7 +831,7 @@ export function Runtimes({
             <span className={styles.cardMeta}>
               {row.tool} · {row.running} running
             </span>
-            {row.bar && <QuotaCell bar={row.bar} name={row.name} />}
+            {(row.bar || !!row.models?.length) && <QuotaCell bar={row.bar} models={row.models} name={row.name} />}
             {row.error && <span className={styles.error}>{row.error}</span>}
             {rowActions(r, { report: r, ...row })}
           </li>
@@ -1064,16 +1064,21 @@ function pressed(waiting: boolean | undefined, mine: boolean | undefined) {
  * harness last reported (share used, when it resets; full and in danger
  * while held), `–` when it reports none (task 3153). Shared with the Node view.
  */
-export function QuotaCell({ bar, name }: { bar: QuotaBar | null; name: string }) {
-  if (!bar) return <>–</>;
+export function QuotaCell({ bar, models, name }: { bar: QuotaBar | null; models?: QuotaBar[]; name: string }) {
+  if (!bar && !models?.length) return <>–</>;
   return (
-    <BudgetBar
-      name={bar.window}
-      meter={bar.meter}
-      suffix={bar.suffix ?? undefined}
-      label={`${name} quota, ${bar.window}`}
-      note={bar.note ?? undefined}
-    />
+    <div className={styles.meters}>
+      {[bar, ...(models ?? [])].map((b) => b && (
+        <BudgetBar
+          key={b.window}
+          name={b.window}
+          meter={b.meter}
+          suffix={b.suffix ?? undefined}
+          label={`${name} quota, ${b.window}`}
+          note={b.note ?? undefined}
+        />
+      ))}
+    </div>
   );
 }
 

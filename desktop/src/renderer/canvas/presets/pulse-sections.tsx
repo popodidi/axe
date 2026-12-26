@@ -220,6 +220,24 @@ function RuntimeRows({ group, list, on, now }: { group: NodeRuntimes; list: read
 
 /** A runtime's quota window, else its last failure or live runs. */
 function RuntimeUse({ r, name, now }: { r: RuntimeReport; name: string; now: number }) {
+  return (
+    <>
+      <AccountUse r={r} name={name} now={now} />
+      {r.model_limits?.map((l) => {
+        const reset = l.resets_at;
+        const when = reset && l.held && reset > now
+          ? `out until ${clock(reset * 1000)}`
+          : reset ? `resets in ${span(reset - now)}` : "";
+        const detail = joined([l.model, when]);
+        return l.utilization == null
+          ? <div key={l.model} className={styles.runtimeNote}>{detail}</div>
+          : <Meter key={l.model} name={`${name} ${l.model} quota used`} pct={l.utilization * 100} detail={detail} />;
+      })}
+    </>
+  );
+}
+
+function AccountUse({ r, name, now }: { r: RuntimeReport; name: string; now: number }) {
   const q = r.quota?.utilization != null ? r.quota : null;
   const reset = q?.resets_at ?? r.until;
   const resets = reset ? `resets in ${span(reset - now)}` : "";

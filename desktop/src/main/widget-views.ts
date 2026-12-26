@@ -502,6 +502,7 @@ export class WidgetViewManager {
   private host: WidgetContentHostLike | null = null;
   private occluded = false;
   private windowHidden = false;
+  private generation = 0;
 
   constructor(deps: WidgetViewManagerDeps) {
     this.deps = deps;
@@ -611,7 +612,9 @@ export class WidgetViewManager {
       return { ok: false, status: 403, error: "only store widgets with immutable blob entries can mount in Tier-2 sandbox" };
     }
 
+    const generation = this.generation;
     const bundleRes = await this.loadImmutableBundle(manifest.entry.ref);
+    if (generation !== this.generation) return { ok: false, status: 409, error: "widget host closed" };
     if (!bundleRes.ok) {
       return bundleRes;
     }
@@ -810,6 +813,7 @@ export class WidgetViewManager {
 
   /** `evicted`: see `destroy`; quitting or a closed window is not one. */
   destroyAll(evicted = false): void {
+    this.generation++;
     for (const paneId of [...this.views.keys()]) {
       this.destroy(paneId, evicted);
     }

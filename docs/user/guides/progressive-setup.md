@@ -5,8 +5,7 @@ description: "The setup checklist (node, runtime, bot, Telegram), its Get starte
 
 The store works on a fresh `axe mono` with nothing set up; tasks, routines
 and services each need a bot to own them. More unlocks step by step, and
-only the steps you need (store doc
-`harvis/docs/decisions/axe-channels-and-cloud-login.md` §3.6):
+only the steps you need:
 
 | Step | Unlocks | Set up in |
 |---|---|---|

@@ -133,8 +133,8 @@ left edge glides between the two on the compositor
   control prompts are never stored.
 - Tokens: `src/renderer/styles/desktop-tokens.css` (`--frame`,
   `--workspace-radius`, `--side-*`, `--shadow-companion`/`--shadow-docked`,
-  `--companion-*`, and `--drive-ring`/`--drive-flash` for the driving
-  indicator remote control shows in the chrome strip).
+  `--companion-*`, and `--drive-*` for remote control's frame, flash and
+  pill).
 
 ## Remote control
 
@@ -168,8 +168,7 @@ request, with the caller it verified, to one of them.
   takeover, and 10 s inverse-patch Undo / Undo all preserving subsequent
   human edits.
 - `src/renderer/components/rc-drive.tsx`: the Layer-4 consent dialog (above
-  global search ⌘K), full-window info-blue frame (steady cool border with subtle
-  glow while watching; crisp inset ring while driving; dimmed while paused),
+  global search ⌘K), a blue frame on the chat and canvas surfaces,
   compact chrome strip pill
   (`<bot> · Watching` + Stop / `<bot> · Driving` + Take over, with full detail in
   tooltip/aria-label; Paused; Taken over with Undo all), one-shot touched
@@ -295,7 +294,7 @@ a 6-hour check the request to GitHub, for less than a day
 ([what is counted](../telemetry/README.md#update-checks)).
 
 - Unsigned build (a dry run or a local build): "Update available (vX) — Download DMG ↗"
-  at the top of the workspace, in Settings and in the menu bar (with a `•` badge); Main
+  in the chrome strip, in Settings and in the menu bar (with a `•` badge); Main
   opens the `.dmg` in the browser. It never calls `quitAndInstall()`.
 - Signed build: electron-updater (`signed-updater.ts`) downloads the
   `.zip` in the background, then "Update ready — Restart to install"

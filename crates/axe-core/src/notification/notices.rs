@@ -83,8 +83,32 @@ pub fn runtime(conn: &mut Connection, node: &str, a: &Value, text: Option<&str>)
     if text.is_none() && !recovered {
         return Ok(false);
     }
-    let source = format!("runtime:{node}:{name}");
+    let model = a["quota"]["model"].as_str();
+    let mut source = format!("runtime:{node}:{name}");
+    if let Some(m) = model {
+        source.push_str(&format!(":model:{m}"));
+    }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let window = a["quota"]["resets_at"].as_i64().or(a["until"].as_i64());
+    // Include read rows too: dismissing a banner or restarting the node
+    // must not make the same family, class and window eligible again.
+    let kind = if nearly {
+        "server.nearly_out"
+    } else if recovered || a["state"] == runtime::REMOVED {
+        "server.runtime_result"
+    } else {
+        "server.runtime"
+    };
+    if (nearly || model.is_some())
+        && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM notifications WHERE principal=?1
+         AND kind=?2 AND source_ref=?3 AND json_extract(data,'$.window') IS ?4)",
+            params![OWNER, kind, source, window],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Ok(false);
+    }
     // Replace an earlier warning for the same login, including when
     // the node retries after the Telegram half of a dual delivery failed.
     if recovered || (text.is_some() && !nearly) {
@@ -96,42 +120,20 @@ pub fn runtime(conn: &mut Connection, node: &str, a: &Value, text: Option<&str>)
             &json!({"source":source, "provider":a["provider"]}),
         )?;
     }
-    let mut sent = false;
     if let Some(text) = text {
-        let window = a["quota"]["resets_at"].as_i64().or(a["until"].as_i64());
-        // Include read rows too: dismissing a banner or restarting the
-        // node must not make this window eligible again.
-        let duplicate = nearly
-            && tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM notifications WHERE principal=?1
-                 AND kind='server.nearly_out' AND source_ref=?2
-                 AND json_extract(data,'$.window') IS ?3)",
-                params![OWNER, source, window],
-                |r| r.get::<_, bool>(0),
+        if nearly || model.is_some() {
+            mark(
+                &tx,
+                OWNER,
+                "kind='server.nearly_out' AND source_ref=json_extract(?2,'$')",
+                &json!(source),
             )?;
-        if !duplicate {
-            let kind = if nearly {
-                mark(
-                    &tx,
-                    OWNER,
-                    "kind='server.nearly_out' AND source_ref=json_extract(?2,'$')",
-                    &json!(source),
-                )?;
-                "server.nearly_out"
-            } else if recovered || a["state"] == runtime::REMOVED {
-                "server.runtime_result"
-            } else {
-                "server.runtime"
-            };
-            let data = json!({
-                "node": node, "runtime": name, "provider": a["provider"], "window": window
-            });
-            insert(&tx, &notice(kind, source, text, data))?;
-            sent = true;
         }
+        let data = json!({"node":node,"runtime":name,"provider":a["provider"],"window":window,"model":model});
+        insert(&tx, &notice(kind, source, text, data))?;
     }
     tx.commit()?;
-    Ok(sent)
+    Ok(text.is_some())
 }
 
 /// A passing periodic probe may have no alert of its own. Only use a
@@ -157,6 +159,9 @@ pub fn reported(conn: &mut Connection, node: &str, report: &Value) -> Result<()>
         let d: Value = serde_json::from_str(&data)?;
         let resolved = match list.iter().find(|r| r["name"] == d["runtime"]) {
             None => report["managed"] == true,
+            Some(r) if d["model"].is_string() => {
+                runtime::model_notice_resolved(r, &d, kind == "server.nearly_out", remote::epoch())
+            }
             Some(r) if kind == "server.nearly_out" => d["window"].as_i64().is_some_and(|w| {
                 remote::epoch() >= w
                     || r["quota"]["resets_at"]

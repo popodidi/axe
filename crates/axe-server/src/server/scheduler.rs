@@ -776,6 +776,11 @@ fn condition(st: &State, node: &str, now: i64) -> Condition {
             continue;
         }
         healthy.insert(name.to_string());
+        for l in axe_core::runtime::listed_limits(&r) {
+            if !l.holds(None, now) {
+                healthy.insert(format!("{name}/model:{}", l.model));
+            }
+        }
         for p in r["providers"].as_array().into_iter().flatten() {
             if let (Some(id), Some("ok" | "unchecked")) = (p["id"].as_str(), p["state"].as_str()) {
                 healthy.insert(format!("{name}/{id}"));
@@ -903,6 +908,33 @@ pub(super) fn fallback(
     for t in res.tuples.iter().filter(|t| t.filtered.is_none()) {
         if !order.contains(&&t.node) {
             order.push(&t.node);
+        }
+    }
+    // A node releases held work until its local reset. Offer it to the
+    // node with the earliest usable choice across the list.
+    if order.len() > 1 {
+        let now = remote::epoch();
+        let mut resets: HashMap<&String, i64> = HashMap::new();
+        let mut model_held = false;
+        for t in res.tuples.iter().filter(|t| t.filtered.is_none()) {
+            let Some(r) = res.seen.get(&t.node).and_then(|s| t.listed(&s.view)) else {
+                continue;
+            };
+            let model = axe_core::runtime::listed_limits(r)
+                .iter()
+                .filter(|l| l.holds(t.entry.model.as_deref(), now))
+                .filter_map(|l| l.resets_at)
+                .max();
+            model_held |= model.is_some();
+            if let Some(reset) = model.max(r["until"].as_i64()).filter(|t| *t > now) {
+                resets
+                    .entry(&t.node)
+                    .and_modify(|v| *v = (*v).min(reset))
+                    .or_insert(reset);
+            }
+        }
+        if model_held {
+            order.sort_by_key(|n| resets.get(n).copied().unwrap_or(i64::MAX));
         }
     }
     if order.is_empty() {

@@ -54,6 +54,11 @@ pub struct Plan {
     /// A task's agent pin (`axe task add --agent`): goes first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// Routine defaults and the task overrides that take precedence over them.
+    #[serde(skip)]
+    pub profile_model: Option<String>,
+    #[serde(skip)]
+    pub task_uses: Vec<Use>,
     /// A bot's last session: (node, runtime). Its tuple goes first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<(String, String)>,
@@ -69,6 +74,27 @@ impl Plan {
             pin: c.runtime.clone(),
             ..Plan::default()
         }
+    }
+
+    /// The model the node would actually pass, including a bare runtime's
+    /// inherited entry and the routine profile. None for a CLI default.
+    pub fn model_on(&self, node: &str, r: &Value, entry: Option<&Use>) -> Option<String> {
+        let explicit =
+            entry.filter(|u| !u.names_runtime() || u.model.is_some() || u.effort.is_some());
+        let selected = explicit.or_else(|| {
+            self.entries.iter().find(|u| {
+                (u.node.is_none() || u.node.as_deref() == node_bind::dispatcher_of(node))
+                    && (!u.names_runtime() || u.model.is_some() || u.effort.is_some())
+                    && crate::runtime::listed_serves(r, u)
+            })
+        });
+        let task_use = entry
+            .or(selected)
+            .is_some_and(|u| self.task_uses.contains(u));
+        if !task_use && self.profile_model.is_some() {
+            return self.profile_model.clone();
+        }
+        selected.and_then(|u| u.model.clone())
     }
 
     /// Whether node `n` (`node:<id>`) is one its tuples may use.
@@ -99,6 +125,10 @@ pub fn for_task(conn: &Connection, task: i64) -> Result<Plan> {
     let allowed = node_bind::owner_nodes(conn, t.owner.as_deref())?;
     let c = RuntimeConfig::resolve(&Layers::of_task(conn, task)?, Limits::ANY);
     let mut p = Plan::new(allowed, &c);
+    p.profile_model = crate::routine::profile(conn, task)?.and_then(|p| p.model);
+    if p.profile_model.is_some() {
+        p.task_uses = c.task_uses;
+    }
     if let Some(only) = t.pinned.clone().or(t.requested.clone()) {
         let shown = node_bind::dispatcher_of(&only).unwrap_or(&only).to_string();
         p.narrowed = Some(match t.pinned.is_some() {
@@ -199,6 +229,11 @@ pub struct Tuple {
 }
 
 impl Tuple {
+    pub fn listed<'a>(&self, v: &'a NodeView) -> Option<&'a Value> {
+        let name = self.runtime.as_deref()?;
+        v.runtimes.as_ref()?.iter().find(|r| r["name"] == name)
+    }
+
     /// `node/runtime` as `axe rule explain` shows it.
     pub fn label(&self) -> String {
         let node = self.node.strip_prefix("node:").unwrap_or(&self.node);
@@ -228,14 +263,15 @@ pub fn runtimes_of<'a>(list: &'a [Value], u: &Use) -> Vec<&'a Value> {
 /// `plan`'s tuples in order, each node's runtimes from `report`
 /// (`None`: the node has not reported). Explicit tuples outside the
 /// plan's nodes stay in the list, `filtered`; a bot's session tuple goes
-/// first; a (node, runtime) pair appears once, where it first does.
+/// first. Keep distinct models on a runtime with per-model limits.
 pub fn tuples(plan: &Plan, report: &dyn Fn(&str) -> Option<Vec<Value>>) -> Vec<Tuple> {
     let mut out: Vec<Tuple> = Vec::new();
-    let push = |t: Tuple, out: &mut Vec<Tuple>| {
+    let push = |t: Tuple, split_models: bool, out: &mut Vec<Tuple>| {
         let seen = out.iter().any(|o| {
             o.node == t.node
                 && o.runtime.is_some()
                 && o.runtime == t.runtime
+                && (!split_models || o.entry.model == t.entry.model)
                 && o.filtered.is_none()
         });
         if !seen {
@@ -266,6 +302,7 @@ pub fn tuples(plan: &Plan, report: &dyn Fn(&str) -> Option<Vec<Value>>) -> Vec<T
                             filtered: Some(why),
                             session: false,
                         },
+                        false,
                         &mut out,
                     );
                     continue;
@@ -292,20 +329,28 @@ pub fn tuples(plan: &Plan, report: &dyn Fn(&str) -> Option<Vec<Value>>) -> Vec<T
                         filtered: None,
                         session: false,
                     },
+                    false,
                     &mut out,
                 );
                 continue;
             };
             for r in runtimes_of(&list, e) {
+                let mut entry = e.clone();
+                let split_models = r["model_limits"].is_array();
+                if split_models {
+                    let use_entry = (index != 0 || plan.pin.is_none()).then_some(e);
+                    entry.model = plan.model_on(&n, r, use_entry);
+                }
                 push(
                     Tuple {
                         node: n.clone(),
                         runtime: r["name"].as_str().map(String::from),
-                        entry: e.clone(),
+                        entry,
                         index,
                         filtered: None,
                         session: false,
                     },
+                    split_models,
                     &mut out,
                 );
             }
@@ -416,12 +461,13 @@ pub fn walk(
 
 /// Why tuple `t`'s runtime cannot run now by node `v`'s report, if not.
 fn runtime_out(v: &NodeView, t: &Tuple, now: i64) -> Option<String> {
-    let (Some(list), Some(name)) = (&v.runtimes, &t.runtime) else {
-        return None;
-    };
-    let r = list.iter().find(|r| r["name"].as_str() == Some(name))?;
+    let r = t.listed(v)?;
     if crate::runtime::listed_runs(r, t.entry.provider(), now) {
-        return None;
+        return crate::runtime::listed_limits(r)
+            .iter()
+            .filter(|l| l.holds(t.entry.model.as_deref(), now))
+            .max_by_key(|l| l.resets_at)
+            .map(|l| l.describe(crate::bot::ts));
     }
     Some(match r["healthy"] == true {
         true => "provider unavailable".into(),

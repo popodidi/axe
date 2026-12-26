@@ -33,6 +33,8 @@ pub struct Account {
     /// Share of the week used, when its meter is the quota window and the
     /// harness reported one.
     pub week: Option<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub model_limits: Vec<crate::runtime::ModelLimit>,
     pub resets_at: Option<i64>,
     pub running: u64,
     /// The one meter its line shows ([`crate::harness::Meter`]), from its
@@ -63,7 +65,7 @@ impl Account {
         let q = &r["quota"];
         let week = q["window"]
             .as_str()
-            .is_some_and(|w| w.starts_with("seven_day") && meter == Meter::Window)
+            .is_some_and(|w| w == "seven_day" && meter == Meter::Window)
             .then(|| q["utilization"].as_f64())
             .flatten();
         let providers = r["providers"]
@@ -88,6 +90,7 @@ impl Account {
             until: r["until"].as_i64(),
             failed_at: r["last_failure"]["at"].as_i64(),
             week,
+            model_limits: crate::runtime::listed_limits(r),
             resets_at: week.and(q["resets_at"].as_i64()),
             running: r["in_use"].as_u64().unwrap_or(0),
             meter,
@@ -96,6 +99,13 @@ impl Account {
             providers,
             install: r["install"].as_str().map(String::from),
         }
+    }
+
+    fn available(&self, model: Option<&str>) -> bool {
+        !self
+            .model_limits
+            .iter()
+            .any(|l| l.holds(model, crate::remote::epoch()))
     }
 
     /// Whether its provider `id`'s login is out of credit.
@@ -199,7 +209,10 @@ impl BotRoute {
             .collect();
         self.uses
             .iter()
-            .find(|u| u.fits_runtime(&account.name, &account.harness, &held))
+            .find(|u| {
+                u.fits_runtime(&account.name, &account.harness, &held)
+                    && account.available(u.model.as_deref())
+            })
             .filter(|u| u.model.is_some() || u.effort.is_some())
     }
 }
@@ -488,15 +501,18 @@ impl Routing {
 
     /// Where bot `b` runs now, with runtime `out` counted as down.
     fn live_without<'a>(&'a self, b: &BotRoute, out: Option<&str>) -> Live<'a> {
+        let works = |a: &Account| {
+            Self::works(a, out) && a.available(b.with_for(a).and_then(|u| u.model.as_deref()))
+        };
         let primary = self.resolve_without(&b.primary, out);
-        if let Some(p) = primary.filter(|p| Self::works(p, out)) {
+        if let Some(p) = primary.filter(|p| works(p)) {
             return Live::Primary(p);
         }
         let backup_rt = b
             .backup
             .as_deref()
             .and_then(|n| self.resolve_without(n, out));
-        if let Some(k) = backup_rt.filter(|a| Self::works(a, out)) {
+        if let Some(k) = backup_rt.filter(|a| works(a)) {
             return match primary {
                 Some(p) => Live::Backup(p, k),
                 None => Live::Primary(k),
@@ -521,10 +537,11 @@ impl Routing {
                 continue;
             }
             hop += 1;
-            if let Some(a) = fit
-                .into_iter()
-                .find(|a| Self::works(a, out) && provider.is_none_or(|p| !a.provider_out(p.id)))
-            {
+            if let Some(a) = fit.into_iter().find(|a| {
+                Self::works(a, out)
+                    && a.available(u.model.as_deref())
+                    && provider.is_none_or(|p| !a.provider_out(p.id))
+            }) {
                 return match primary {
                     Some(p) => Live::Fallback(p, a, hop),
                     None => Live::Primary(a),
@@ -541,9 +558,11 @@ impl Routing {
 
     /// Whether any working runtime (other than `out`) is of `harness`.
     fn tool_works(&self, entry: &Use, out: Option<&str>) -> bool {
-        self.accounts
-            .iter()
-            .any(|a| entry.targets(&a.name, &a.harness) && Self::works(a, out))
+        self.accounts.iter().any(|a| {
+            entry.targets(&a.name, &a.harness)
+                && Self::works(a, out)
+                && a.available(entry.model.as_deref())
+        })
     }
 
     /// The index of the `use` entry a task route runs on now (the first

@@ -449,10 +449,10 @@ fn runtime_screen(r: &Routing, a: &Account, c: &Clock) -> Screen {
     }
     if r.managed
         && !credit
-        && matches!(
+        && (matches!(
             a.state.as_str(),
             crate::runtime::LIMITED | crate::runtime::DEGRADED
-        )
+        ) || (a.healthy && a.model_limits.iter().any(|l| l.holds(None, c.now))))
     {
         rows.push(vec![button(
             "Retry now",
@@ -3384,16 +3384,25 @@ impl Gateway {
         let runtime = a["runtime"].as_str().unwrap_or_default();
         let nearly = a["class"] == crate::runtime::NEARLY_OUT;
         let window = a["quota"]["resets_at"].as_i64().or(a["until"].as_i64());
-        if nearly {
+        let model = &a["quota"]["model"];
+        if nearly || model.is_string() {
             let open = store.open_runtime_cards(&name)?;
             if open.iter().any(|m| {
                 card_runtime(m).as_deref() == Some(runtime)
                     && card_node_is(m, a)
-                    && m.flags["nearly_out"].as_i64() == window
+                    && m.flags["model"] == *model
+                    && if nearly {
+                        m.flags["nearly_out"].as_i64() == window
+                    } else {
+                        m.flags["nearly_out"].is_null() && m.flags["window"].as_i64() == window
+                    }
             }) {
-                return Ok(
-                    json!({"sent": false, "reason": "this window's nearly-out card is open"}),
-                );
+                let reason = if nearly {
+                    "this window's nearly-out card is open"
+                } else {
+                    "this window's model-out card is open"
+                };
+                return Ok(json!({"sent": false, "reason": reason}));
             }
         }
         if a["state"] == crate::runtime::OK && !nearly {
@@ -3403,7 +3412,10 @@ impl Gateway {
                     continue;
                 };
                 for m in open {
-                    if card_runtime(&m).as_deref() == Some(runtime) && card_node_is(&m, a) {
+                    if m.flags["model"].is_null()
+                        && card_runtime(&m).as_deref() == Some(runtime)
+                        && card_node_is(&m, a)
+                    {
                         close_runtime_card(&b, store, &m, runtime, Closed::Ok)?;
                     }
                 }
@@ -3438,6 +3450,10 @@ impl Gateway {
                 store.set_flag(id, "$.runtime_ready", json!(true))?;
                 store.set_flag(id, "$.runtime", json!(runtime))?;
             }
+        }
+        if model.is_string() {
+            store.set_flag(id, "$.model", model.clone())?;
+            store.set_flag(id, "$.window", json!(window))?;
         }
         if let (true, Some(w)) = (nearly, window) {
             store.set_flag(id, "$.nearly_out", json!(w))?;
@@ -4897,6 +4913,17 @@ fn runtime_cards(b: &TgBot, store: &dyn Axe) -> Result<()> {
         }
         let list = view["runtimes"].as_array().cloned().unwrap_or_default();
         let listed = list.iter().find(|r| r["name"] == name.as_str());
+        if let Some(r) = listed.filter(|_| m.flags["model"].is_string()) {
+            if crate::runtime::model_notice_resolved(
+                r,
+                &m.flags,
+                m.flags["nearly_out"].is_number(),
+                now(),
+            ) {
+                close_runtime_card(b, store, &m, &name, Closed::Ok)?;
+            }
+            continue;
+        }
         if let (Some(p), Some(r)) = (m.flags["provider"].as_str(), listed) {
             let out = r["providers"].as_array().is_some_and(|l| {
                 l.iter()
@@ -4981,6 +5008,13 @@ fn close_runtime_card(
             format!("runtime {runtime}'s quota window reset"),
             crate::runtime_views::closed_text(runtime, node, "reset"),
         ),
+    };
+    let text = match m.flags["model"].as_str() {
+        Some(model) => format!(
+            "{} · {model} quota notice closed.",
+            crate::routing::display(runtime)
+        ),
+        None => text,
     };
     let fits = utf16_len(&text) <= TEXT_LIMIT && m.flags["html"] != true;
     if !store.claim_close(m.id, if fits { &text } else { &m.text }, &reason)? {
@@ -5966,6 +6000,23 @@ mod tests {
                 crate::runtime_views::removed_text("claude-1", 6),
                 "Removed Claude 1. 6 bots have no primary: tell me which runtime they should use."
             );
+        }
+
+        /// A model limit offers Retry now only until its reset, also while
+        /// the node's last report still says `held`.
+        #[test]
+        fn a_model_limit_past_its_reset_offers_no_retry() {
+            let mut claude = rt("claude-1", "ok", Some(0.2), 0);
+            claude["model_limits"] =
+                json!([{"model": "Fable", "utilization": 1.0, "held": true, "resets_at": RESET}]);
+            let r = routing(vec![claude], &[], &[]);
+            let retry = |now: i64| {
+                let c = Clock { now, ..clock() };
+                let s = runtime_screen(&r, &r.accounts[0], &c);
+                data(&s.1).contains(&"rtretry:claude-1")
+            };
+            assert!(retry(RESET - 1));
+            assert!(!retry(RESET));
         }
 
         /// A harness whose CLI the node lacks (`agy` not on its PATH): its

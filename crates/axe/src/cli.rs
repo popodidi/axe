@@ -4279,6 +4279,12 @@ fn print_explain(v: &Value, task: Option<i64>) {
             Some(why) => format!("{status}: {why}"),
             None => status.to_string(),
         }];
+        for l in crate::runtime::listed_limits(t) {
+            let detail = l.describe(crate::bot::ts);
+            if t["why"] != detail {
+                tags.push(detail);
+            }
+        }
         if t["session"] == true {
             tags.push("session".into());
         }

@@ -138,9 +138,9 @@ The browser keeps no token: a read session may make only the control-plane
 owner writes on the server's allowlist, from the server's own pages
 (`portal_write` and `same_origin` in `crates/axe-server/src/server.rs`);
 the board presses are on it, but no page sends them. A runtime login's
-secret never reaches the portal or the server in plaintext: the view links
-the sealed form (encrypted to the node's key) and sends back the sealed
-reply the owner pastes. Every page and read needs a read session, an HttpOnly
+secret never leaves the owner's browser or Axe Desktop in plaintext: it is
+sealed to the node's key ([Sealed forms](../user/concepts/sealed-forms.md);
+where, `web/lib/seal-inline.ts`). Every page and read needs a read session, an HttpOnly
 cookie the owner gets once per browser from a one-time `axe web login-link`
 (or the token on `/login`); a browser without one gets the login page, and
 signing in there returns to the page it asked for.

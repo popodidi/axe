@@ -16,8 +16,13 @@ lint and MBT helpers); one `package-lock.json` at the root. The CI commands
 (`.github/workflows/ci.yml`, `web` job), from the repository root:
 
 ```sh
-npm ci && npm run lint && npm run typecheck && npm test && npm -w web run build
-cd web && npx playwright install chromium && npm run test:browser -- --workers=1
+npm ci
+npm run lint -w @axe-os/ui -w web
+npm run typecheck -w @axe-os/ui -w web
+npm test -w @axe-os/ui -w web
+npm -w web run build
+(cd web && npx playwright install chromium && npm run test:browser -- --workers=1)
+npm -w @axe-os/ui run test:browser -- --workers=1
 ```
 
 `npm run dev` (in `web/`) for development. Browser tests run the production build

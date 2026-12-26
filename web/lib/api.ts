@@ -2,6 +2,8 @@
 // Do not edit; regenerate with
 // AXE_BLESS=1 cargo test -p axe-os --features ts --test ts_bindings
 
+export type ModelLimit = { model: string, utilization: number | null, resets_at: number | null, held: boolean, };
+
 export type Task = { id: number, title: string, detail: string, 
 /**
  * Stored state.

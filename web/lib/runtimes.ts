@@ -4,6 +4,7 @@
 // Telegram's /runtimes list shows them, `runtime_views.rs`, drawn as a bar) and the Runtimes
 // view's actions, the same ones /runtimes offers (`runtime_screen` in
 // `telegram.rs`), sent as portal writes (task 2993).
+import type { ModelLimit } from "./api";
 import type { Meter } from "./goals";
 import { localDateTime } from "./local-time";
 
@@ -21,6 +22,7 @@ export type RuntimeReport = {
   meter?: string;
   out_of_credit?: boolean;
   spend_7d?: number;
+  model_limits?: ModelLimit[];
   quota?: {
     window?: string | null;
     utilization?: number | null;
@@ -67,6 +69,7 @@ export type RuntimeRow = {
   state: string;
   /** Its quota as a bar (task 3153); null where it shows `–`. */
   bar: QuotaBar | null;
+  models?: QuotaBar[];
   running: number;
   /** Down or out of credit: the owner's attention. */
   attention: boolean;
@@ -179,6 +182,28 @@ export function quotaBar(
   };
 }
 
+/** Whether a model is out now: a hold ends at its reset, before the next report says so. */
+const modelOut = (l: ModelLimit, now: number) => l.held && l.resets_at != null && l.resets_at > now;
+
+export function modelBars(r: RuntimeReport, at: (t: number) => string, now = Date.now() / 1000): QuotaBar[] | undefined {
+  return r.model_limits?.map((l) => {
+    const { model, utilization, resets_at: reset } = l;
+    const out = modelOut(l, now);
+    return {
+      window: model,
+      meter: {
+        text: utilization == null ? "–" : `${Math.round(utilization * 100)}%`,
+        share: utilization,
+        over: out,
+      },
+      suffix: utilization == null ? null : "used",
+      reset,
+      note: reset ? `${out ? "out until" : "resets"} ${at(reset)}` : null,
+      held: out,
+    };
+  });
+}
+
 /** The rows of the view: runtimes waiting for their first login are not runtimes yet. */
 export function runtimeRows(v: RuntimesView, at = (t: number) => localDateTime(t * 1000)): RuntimeRow[] {
   return (v.runtimes ?? [])
@@ -190,6 +215,7 @@ export function runtimeRows(v: RuntimesView, at = (t: number) => localDateTime(t
         tool: tool(v, r.harness),
         state,
         bar: quotaBar(r, at),
+        models: modelBars(r, at),
         running: r.in_use ?? 0,
         attention: state !== "working",
       };
@@ -224,7 +250,7 @@ export type RuntimeActions = {
 };
 
 /** A runtime's actions; none on a node without a runtime registry. */
-export function runtimeActions(r: RuntimeReport, managed: boolean): RuntimeActions {
+export function runtimeActions(r: RuntimeReport, managed: boolean, now = Date.now() / 1000): RuntimeActions {
   const none = { install: false, login: null, check: false, retry: false, upgrade: false, remove: false };
   if (!managed) return none;
   const credit = !!r.out_of_credit || (r.providers ?? []).some((p) => p.state === "out_of_credit");
@@ -236,7 +262,7 @@ export function runtimeActions(r: RuntimeReport, managed: boolean): RuntimeActio
     install: r.state === "not_installed",
     login: canLogin ? (r.state === "needs_login" ? "Log in" : again) : null,
     check: credit,
-    retry: !credit && (r.state === "limited" || r.state === "degraded"),
+    retry: !credit && (r.state === "limited" || r.state === "degraded" || (r.state === "ok" && !!r.model_limits?.some((l) => modelOut(l, now)))),
     // Upgrade a working CLI; a broken one is fixed by its login or install first.
     upgrade: r.state === "ok" && !r.pending,
     remove: true,
@@ -274,6 +300,7 @@ export function managedRows(v: RuntimesView, at = (t: number) => localDateTime(t
     attention: r.pending || stateText(r, at) !== "working",
     error: lastError(r, at),
     bar: quotaBar(r, at),
+    models: modelBars(r, at),
     running: r.in_use ?? 0,
     actions: runtimeActions(r, managed),
   }));

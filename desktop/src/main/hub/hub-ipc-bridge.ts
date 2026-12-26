@@ -109,7 +109,7 @@ export class HubIpcBridge {
   }
 
   /** Attaches visibility/focus lifecycle listeners for a BrowserWindow's WebContents. */
-  attachWindow(ownerId: number, win: WindowLike): void {
+  attachWindow(ownerId: number, win: WindowLike): () => void {
     if (!win.isVisible() || win.isMinimized()) {
       this.suspended.add(ownerId);
       this.onSuspended?.(ownerId, true);
@@ -162,6 +162,10 @@ export class HubIpcBridge {
       this.suspended.delete(ownerId);
       this.cleanupOwner(ownerId);
     });
+    // macOS can show a background window without delivering show or focus.
+    return () => {
+      if (win.isVisible() && !win.isMinimized()) resume(false);
+    };
   }
 
   /** Registers a bounded view subscription owned by `sender`. */

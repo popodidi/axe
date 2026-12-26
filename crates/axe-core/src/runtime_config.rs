@@ -217,9 +217,8 @@ pub struct RuntimeConfig {
 /// The arguments a bot run on a runtime of `harness` driven by agent
 /// template `agent` splices in before its prompt: the harness default
 /// (`harness::Harness::bot_args`), overridden whole by the agent's
-/// `bot_args`. `None`: neither, so the runtime cannot run bots. The one
-/// source of bot arguments; [`RuntimeConfig::bot_args`] adds the rule's
-/// model and effort.
+/// `bot_args`. `None`: neither, so the runtime cannot run bots. The node
+/// adds the selected entry's model and effort.
 pub fn bot_args(harness: Option<&str>, agent: &Agent) -> Option<Vec<String>> {
     if let Some(a) = &agent.bot_args {
         return Some(a.clone());
@@ -312,24 +311,6 @@ impl RuntimeConfig {
     /// than a routine template's `model`/`effort` profile).
     pub fn is_task_use(&self, u: Option<&Use>) -> bool {
         u.is_some_and(|e| self.task_uses.contains(e))
-    }
-
-    /// What a bot run on a runtime of `harness` holding `providers` driven
-    /// by `agent` splices in: its [`bot_args`], then the matched rule's model
-    /// and effort for that runtime ([`RuntimeConfig::with`]). `None`: the
-    /// runtime cannot run bots.
-    pub fn bot_args(
-        &self,
-        name: &str,
-        harness: &str,
-        providers: &[&str],
-        agent: &Agent,
-    ) -> Option<Vec<String>> {
-        let mut args = bot_args(Some(harness), agent)?;
-        if let Some(u) = self.with(name, harness, providers) {
-            args.extend(u.args());
-        }
-        Some(args)
     }
 }
 

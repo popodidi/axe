@@ -75,8 +75,7 @@ and blobs may publish one, `axe doc log` keeps each version, and
 Back the repository up with git (`git clone --mirror`); `axe backup` covers
 the database only.
 
-**Comments.** A doc's page takes comments (`doc_comment.rs`; store doc
-harvis/docs/decisions/axe-doc-comments.md). On a Markdown doc select text
+**Comments.** A doc's page takes comments (`doc_comment.rs`). On a Markdown doc select text
 and press **Comment** for a comment on that text; any doc, Markdown or not,
 takes comments on the whole doc (an HTML doc takes no inline comments, so
 nothing is added to its sandboxed frame). Every comment is in one

@@ -82,7 +82,7 @@ async function mockRuntimes(
   const installing: Rt[] = [];
   const calls: { method: string; path: string; body: unknown }[] = [];
   const list: Rt[] = [
-    { name: "claude-1", harness: "claude-code", state: "ok", healthy: true, in_use: 1, meter: "window", quota: { window: "seven_day", utilization: 0.47, resets_at: Math.floor(Date.now() / 1000) + 86400 }, logins: claudeLogins, login_providers: claudeProviders },
+    { name: "claude-1", harness: "claude-code", state: "ok", healthy: true, in_use: 1, meter: "window", quota: { window: "seven_day", utilization: 0.47, resets_at: Math.floor(Date.now() / 1000) + 86400 }, model_limits: [{ model: "Fable", utilization: 1, resets_at: Math.floor(Date.now() / 1000) + 172800, held: true }], logins: claudeLogins, login_providers: claudeProviders },
     {
       name: "claude-2",
       harness: "claude-code",
@@ -266,10 +266,12 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(row("Claude 1").locator("[data-state]")).toHaveAttribute("data-state", "done");
     await expect(row("Codex 1")).toContainText("waiting for its first login");
     await expect(row("Claude 1").getByRole("button", { name: "Re-login" })).toBeVisible();
-    await expect(row("Claude 1").getByRole("button", { name: "Retry" })).toHaveCount(0);
+    await expect(row("Claude 1").getByRole("button", { name: "Retry" })).toBeVisible();
+    await expect(row("Claude 1")).toContainText(/Fable 100% used\s*out until/);
+    await expect(row("Claude 1").getByRole("meter", { name: "Claude 1 quota, Fable" })).toHaveAttribute("aria-valuenow", "100");
     // No CLI hint or config key anywhere on the page (owner pref #5412).
     await expect(page.locator("main")).not.toContainText(/\[runtimes\]|\[agents|axe runtimes|axe node/);
-    await page.screenshot({ path: info.outputPath(`runtimes-${theme}-${width}.png`), fullPage: true });
+    await section.screenshot({ path: info.outputPath(`runtimes-${theme}-${width}.png`) });
 
     // Add Codex: the dialog's second stage signs it in.
     await addRuntime(page, "Codex");

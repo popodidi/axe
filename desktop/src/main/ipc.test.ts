@@ -51,13 +51,20 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
   const drafts = new DraftStore(join(mkdtempSync(join(tmpdir(), "axe-ipc-")), "drafts.json"));
   registerIpc(
     { handle: (c, fn) => void handlers.set(c, fn), on: (c, fn) => void listeners.set(c, fn) },
-    { bridge, drafts, profiles: { activator: { state: { activeId: "p1" } } } as unknown as ProfileDeps, app: { rendererFile }, openExternal: async (u) => void opened.push(u), copy: (t) => void copied.push(t) },
+    { mainSender: () => 1, bridge, drafts, profiles: { activator: { state: { activeId: "p1" } } } as unknown as ProfileDeps, app: { rendererFile }, openExternal: async (u) => void opened.push(u), copy: (t) => void copied.push(t) },
   );
-  const call = (ch: string, frame: unknown, ...args: unknown[]) => handlers.get(ch)!({ senderFrame: frame } as never, ...args);
-  return { call, listeners, bridge, opened, copied, drafts };
+  const call = (ch: string, frame: unknown, ...args: unknown[]) => handlers.get(ch)!({ sender: { id: 1 }, senderFrame: frame } as never, ...args);
+  return { call, handlers, listeners, bridge, opened, copied, drafts };
 }
 
 describe("IPC boundary", () => {
+  it("rejects the right frame URL from an unregistered window", async () => {
+    const { handlers, bridge } = setup();
+    const reply = await handlers.get(CH.listChats)!({ sender: { id: 2 }, senderFrame: APP } as never);
+    expect(reply).toMatchObject({ ok: false, status: 403 });
+    expect(bridge.listChats).not.toHaveBeenCalled();
+  });
+
   it("answers only the app's own top-level renderer frame", async () => {
     const { call, bridge } = setup();
     expect(await call(CH.listChats, APP)).toEqual({ ok: true, value: "called" });
@@ -236,7 +243,7 @@ describe("IPC boundary", () => {
 
   it("keeps drafts per profile, principal and chat, ignoring other senders", async () => {
     const { call, listeners, drafts } = setup();
-    const set = (f: unknown, ...a: unknown[]) => listeners.get(CH.setDraft)!({ senderFrame: f } as never, ...a);
+    const set = (f: unknown, ...a: unknown[]) => listeners.get(CH.setDraft)!({ sender: { id: 1 }, senderFrame: f } as never, ...a);
     set(APP, 7, "hello");
     set({ url: "https://evil.example/" }, 7, "pwned");
     set(APP, "7", "bad id");

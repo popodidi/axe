@@ -582,6 +582,7 @@ enum SourceFile {
   SOURCE_FILE_AXE_SERVER_SERVER_COMPRESS_RS = 173 [(name) = "axe-server/server/compress.rs"];
   SOURCE_FILE_AXE_CORE_NOTIFICATION_NOTICES_RS = 174 [(name) = "axe-core/notification/notices.rs"];
   SOURCE_FILE_AXE_CORE_TELEMETRY_TIMING_RS = 175 [(name) = "axe-core/telemetry/timing.rs"];
+  SOURCE_FILE_AXE_CORE_RUNTIME_CLAUDE_RS = 176 [(name) = "axe-core/runtime/claude.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.
@@ -727,6 +728,10 @@ enum Channel {
   CHANNEL_REPORT_ERROR = 138 [(name) = "report-error"];
   CHANNEL_REPORT = 139;
   CHANNEL_CARDS_PLACE = 140 [(name) = "cards-place"];
+  CHANNEL_WIDGET_WINDOWS = 141 [(name) = "widget-windows"];
+  CHANNEL_SYNC_WIDGET_WINDOW = 142 [(name) = "sync-widget-window"];
+  CHANNEL_WINDOW_WIDGET = 143 [(name) = "window-widget"];
+  CHANNEL_WIDGET_REQUEST = 144 [(name) = "widget-request"];
 }
 
 // What you did to the data the window shows.
@@ -1105,6 +1110,7 @@ enum Control {
   CONTROL_USAGE_NO = 341 [(name) = "usage-no"];
   CONTROL_USAGE_QUESTION = 342 [(name) = "usage-question"];
   CONTROL_USAGE_YES = 343 [(name) = "usage-yes"];
+  CONTROL_PANE_WINDOW = 344 [(name) = "pane-window"];
 }
 
 // A key chord the app acts on. No other key is looked at.

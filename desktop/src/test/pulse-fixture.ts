@@ -253,7 +253,7 @@ export function pulseRespond(over: Record<string, unknown> = {}) {
       ),
     },
     "runtimes.list:studio": pulseRuntimes([
-      runtime("claude-1", "claude", { quota: quota(0.62, "seven_day"), in_use: 4 }),
+      runtime("claude-1", "claude", { quota: quota(0.62, "seven_day"), model_limits: [{ model: "Fable", utilization: 1, resets_at: Date.now() / 1000 + 86400, held: true }], in_use: 4 }),
       runtime("codex-1", "codex", { quota: quota(0.94, "five_hour"), in_use: 2 }),
       runtime("gemini-1", "gemini", { state: "needs_login", healthy: false, last_failure: { class: "auth", message: "Sign-in expired", at: Date.now() / 1000 - 5400 } }),
     ]),

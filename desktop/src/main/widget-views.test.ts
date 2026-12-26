@@ -287,6 +287,44 @@ describe("WidgetViewManager", () => {
     hub.dispose();
   });
 
+  it("isolates each window’s reconciliation, suspension and teardown", async () => {
+    const hub = makeHub();
+    const code = "export default function mount(root, host) { host.setReadiness('ready'); }";
+    async function mount(paneId: string) {
+      const attached = new Set<unknown>();
+      const manager = new WidgetViewManager({
+        hub,
+        fetchDoc: async () => ({ ok: false, status: 404, error: "unused" }),
+        fetchBlobBytes: async () => ({ ok: true, value: Buffer.from(code) }),
+        preloadPath: "/fake/widget-sandbox.cjs",
+        emit: () => {},
+        createView: () => new FakeView(),
+        configurePartition: () => {},
+        createChannel: () => ({ port1: new FakePort(), port2: {} }),
+      });
+      manager.attachWindow({ addChildView: (v) => void attached.add(v), removeChildView: (v) => void attached.delete(v) });
+      const result = await manager.mount(paneId, {
+        manifest: makeManifest(code), configRev: 1, config: {}, bindings: {},
+        theme: "dark", reducedMotion: false, focused: true, visible: true,
+        bounds: { x: 0, y: 0, width: 400, height: 300 },
+      });
+      expect(result.ok).toBe(true);
+      expect(attached.size).toBe(1);
+      return { manager, attached };
+    }
+
+    const main = await mount("pane_1");
+    const other = await mount("window_1");
+    main.manager.hideInactivePanes(new Set());
+    main.manager.setWindowHidden(true);
+    main.manager.reconcilePanes(new Set());
+    main.manager.destroyAll();
+    expect(other.attached.size).toBe(1);
+    other.manager.destroyAll();
+    expect(other.attached.size).toBe(0);
+    hub.dispose();
+  });
+
   it("shows a Preview Modal (overlay) view over modal occlusion, hides canvas views under it, and maps Esc to escape", async () => {
     const hub = makeHub();
     const code = "export default function mount(root, host) { host.setReadiness('ready'); }";

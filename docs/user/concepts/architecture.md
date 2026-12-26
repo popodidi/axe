@@ -110,6 +110,17 @@ naming the node it left; every run has `$AXE_NODE`. The chosen node gets the
 list projected onto it (`Layers::on` in `runtime_config.rs`) and applies
 runtime health once more (`Dispatcher::pick`). When no tuple is usable, the
 first live node with room holds the work until one is.
+
+A [Claude model limit](runtimes.md) applies to one family on one login.
+For example, if Fable is out, a later Fable version on that login also
+waits, while an explicit Opus entry there can run. Both the scheduler and
+the node skip held choices, including pins and saved sessions. An entry
+that inherits a model uses that model. When the CLI would choose the model,
+axe skips the login while any model is held because the default could incur
+extra usage. A bot stays on its own list. If every choice is held, a task
+waits for the earliest reset. The task log gives the reason and
+`axe rule explain --task 42` shows the model and reset for each skipped choice.
+
 `axe rule explain --task N | --bot
 NAME` prints the one list: each tuple with its status (`live`, `offline`,
 `full`, `out`, `filtered`, and why) and the chosen one. With none chosen it
@@ -193,7 +204,7 @@ its run refunded and the class named in its note (`failure.rs`, read by the
 harness row's log parser, `log_format.rs`).
 On quota exhaustion, if normal runtime selection finds a healthy alternative
 allowed by the task's rules and pin, the task is eligible immediately instead
-of waiting for reset. The exhausted runtime stays limited. Admission checks
+of waiting for reset. The exhausted account or model stays limited. Admission checks
 still apply, and a different runtime starts a fresh session in the same worktree.
 A run that exits cleanly after its own timed wait (`axe task wait --until`
 or `--for`) is refunded too, so a task that waits daily never reaches

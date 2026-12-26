@@ -85,6 +85,9 @@ pub fn render(v: &Value) -> String {
                 when(&q["resets_at"])
             ));
         }
+        for l in crate::runtime::listed_limits(r) {
+            line.push_str(&format!(", {}", l.describe(crate::bot::ts)));
+        }
         let uses: Vec<&str> = r["uses"]
             .as_array()
             .map(|u| u.iter().filter_map(Value::as_str).collect())
@@ -266,6 +269,7 @@ pub fn runtimes_text(r: &Routing, c: &Clock) -> String {
                 n => format!("{n} running"),
             });
         }
+        parts.extend(a.model_limits.iter().map(|l| l.describe(|t| c.at(t))));
         out.push(format!(
             "{:width$}   {}",
             display(&a.name),
@@ -314,6 +318,7 @@ pub fn runtime_text(a: &Account, c: &Clock) -> String {
         line.push_str(" Top up, then tap Check.");
     }
     out.push(line);
+    out.extend(a.model_limits.iter().map(|l| l.describe(|t| c.at(t))));
     if a.state == NOT_INSTALLED {
         if let Some(i) = a.install.as_deref().filter(|i| !i.is_empty()) {
             out.push(format!("Why: {i}."));
@@ -695,6 +700,15 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
     let live = !r.stale;
     let active = r.bots.iter().filter(|b| !b.paused).count();
     if live {
+        for a in &r.accounts {
+            for l in &a.model_limits {
+                out.push(format!(
+                    "{} · {}",
+                    display(&a.name),
+                    l.describe(|t| c.at(t))
+                ));
+            }
+        }
         for a in r.accounts.iter().filter(|a| a.down()) {
             if let Some(b) = banner(a, c) {
                 out.push(b);
@@ -1227,6 +1241,21 @@ pub fn alert_text(a: &Value, r: &Routing, me: Option<&str>, c: &Clock) -> String
     let on = a["node"]
         .as_str()
         .map_or(String::new(), |id| format!(" on {id}"));
+    if let Some(model) = a["quota"]["model"].as_str() {
+        let q = &a["quota"];
+        let share = q["utilization"]
+            .as_f64()
+            .map(|u| format!(" ({}% used)", pct(u)))
+            .unwrap_or_default();
+        let when = q["resets_at"].as_i64().map(|t| c.at(t)).unwrap_or_default();
+        return if a["class"] == NEARLY_OUT {
+            format!("{n}{on} · {model} nearly out{share}, resets {when}.")
+        } else {
+            format!(
+                "{n}{on} · {model} out until {when}{share}.\nOther models keep their own limits."
+            )
+        };
+    }
     match (a["class"].as_str(), a["state"].as_str()) {
         (Some(NEARLY_OUT), _) => {
             let q = &a["quota"];
@@ -1366,6 +1395,27 @@ pub fn closed_text(name: &str, node: Option<&str>, why: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn model_quota_follows_the_account_meter_while_the_runtime_is_working() {
+        let v = json!({"managed":true,"stale":false,"report_age_seconds":1,"runtimes":[
+            {"name":"claude-1","harness":"claude-code","state":"ok","healthy":true,"meter":"window",
+            "quota":{"window":"seven_day","utilization":0.35},
+            "model_limits":[{"model":"Fable","utilization":1,"held":true,"resets_at":4000000000i64}]}]});
+        let r = Routing::build(&v, &[], &[]);
+        let clock = Clock::new("UTC", 3999999000);
+        for text in [
+            render(&v),
+            runtimes_text(&r, &clock),
+            runtime_text(r.account("claude-1").unwrap(), &clock),
+        ] {
+            assert!(
+                text.find("35%").unwrap() < text.find("Fable out until").unwrap(),
+                "{text}"
+            );
+            assert!(text.contains("100% used"), "{text}");
+        }
+    }
 
     /// `axe runtimes list`: a runtime whose CLI the node lacks says so,
     /// with why (task 2734); one installing says that; a ready one shows

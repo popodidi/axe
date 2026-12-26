@@ -10,7 +10,7 @@ node with its own logins: one for Claude and Codex, one per provider for a
 tool that takes the provider table. Telegram calls it by its display name (`claude-1` is *Claude 1*,
 `routing::display`). `/runtimes` lists every
 logged-in runtime on one line: its state (working, needs login, nearly out,
-out until a time, out of credit, failing, not installed), its one meter and its live runs,
+out until a time, out of credit, failing, not installed), its account meter, model limits and live runs,
 with an `!` line on top for the first runtime that needs you
 (`runtime_views::runtimes_text`). The meter comes from the login
 (`Runtime::meter`, `harness::Meter`): a subscription login (Claude web
@@ -37,7 +37,7 @@ current chat's bot when recovering from an exhausted runtime.
 
 - **A runtime** shows its state, its week or spend and live runs (and, on
   a runtime that holds several provider keys, one line per provider), with
-  *Log in* when it needs one, *Check* when it is out of credit, *Retry now* when it is limited or degraded (clears the limit and wakes held tasks), *Remove…*,
+  *Log in* when it needs one, *Check* when it is out of credit, *Retry now* when it is limited, degraded or has a held model (clears the limits and wakes held tasks), *Remove…*,
   *Back* and *Done* (`telegram::runtime_screen`). A runtime whose CLI is not
   installed on the node shows "Not installed." and why, with *Install* (the
   node installs axe's pinned version; then its card offers *Log in*) and no
@@ -132,6 +132,11 @@ that node too (`Axe::on_bot_node`): *Retry now* on the card of `mac` asks
 `mac`, and the card stays open when `mac` is offline or refuses. *Add runtime*
 there adds one to that node and leaves the runtimes of a bot on another node as
 they are. `/runtimes` itself shows the node its bot lives on.
+Claude model limits follow the account meter. For example, *Fable out until
+Sat 05:00 (100% used)* leaves the login working for Opus. Each model gets
+its own nearly-out and out cards once per window. *Retry now* clears the
+login's model holds as well.
+
 A weekly quota at or above 80% (`routing::NEARLY_OUT`) sends one *nearly out*
 card per runtime per quota window: the node raises it once per window
 (`runtime::nearly_out_window`, `Registry::set_quota`) and the server skips it

@@ -326,6 +326,7 @@ export type RuntimeReport = {
   login_providers: LoginProvider[];
   /** Its latest quota report (`runtime::quota_from_log`, `codex_quota`, `quota_from_agy_usage`); `null` when none. */
   quota: RuntimeQuota | null;
+  model_limits?: ModelLimit[];
   /** Runs it has live now. */
   in_use: number;
   /** While unhealthy: when it is expected back (Unix seconds); `null` when unknown or healthy. */
@@ -347,6 +348,13 @@ export type RuntimeQuota = {
   status: string | null;
   /** The model group whose window it is (Antigravity: `Gemini Models`). */
   group: string | null;
+};
+
+export type ModelLimit = {
+  model: string;
+  utilization: number | null;
+  resets_at: number | null;
+  held: boolean;
 };
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -395,6 +403,13 @@ export function runtimesFrom(v: unknown): RuntimesView {
         .filter((p): p is Record<string, unknown> => isObject(p) && typeof p.id === "string")
         .map((p) => ({ id: p.id as string, label: typeof p.label === "string" ? p.label : (p.id as string), custom: p.custom === true })),
       quota: quotaFrom(x.quota),
+      ...(Array.isArray(x.model_limits) && {
+        model_limits: x.model_limits.flatMap((l): ModelLimit[] =>
+          isObject(l) && typeof l.model === "string"
+            ? [{ model: l.model, utilization: num(l.utilization), resets_at: num(l.resets_at), held: l.held === true }]
+            : [],
+        ),
+      }),
       in_use: typeof x.in_use === "number" && Number.isSafeInteger(x.in_use) && x.in_use > 0 ? x.in_use : 0,
       until: num(x.until),
     });

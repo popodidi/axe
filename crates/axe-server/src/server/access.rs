@@ -23,6 +23,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{ok, HttpError, Request, Response, State};
+use crate::hosts::HostKind;
 use crate::iam;
 use crate::node_bind;
 use crate::node_identity;
@@ -608,6 +609,98 @@ fn ops_ctx() -> iam::Ctx {
         role_override: None,
         task: None,
     }
+}
+
+/// Why an open server (`--no-auth`) does not serve a request at all,
+/// checked before every route (`ingress`). With no credential to ask for,
+/// what is left is where a request comes from: a client that is no browser
+/// page (the CLI, a node, a script) sends neither `Origin` nor
+/// `Sec-Fetch-Site` and passes, and a page passes from the server's own
+/// address only.
+///
+/// - `Host`: on loopback with no `[server] domain`, only loopback names and
+///   the one it listens on ([`State::local_only`]; 404, as `Hosts` answers
+///   an unknown host).
+/// - `Origin`: the address the request was sent to, or the domain's. The
+///   origins of `[server] cors_origins` may read.
+/// - `Sec-Fetch-Site`: `same-origin` or `none` (typed, or not from a page).
+///   From elsewhere a link may still open a page of the portal in a tab.
+///
+/// Open to any page as on every server: probes, signed `/b/` links, the
+/// form page, and the blob and tunnel hosts, which are sites of their own.
+pub(super) fn open_refusal(
+    st: &State,
+    method: &http::Method,
+    uri: &http::Uri,
+    headers: &http::HeaderMap,
+) -> Option<Response> {
+    if !st.no_auth {
+        return None;
+    }
+    // A value that is not text matches nothing.
+    let header = |name: &str| headers.get(name).map(|v| v.to_str().unwrap_or(""));
+    let host = header("host");
+    let kind = st.hosts.as_ref().map(|h| h.classify(host));
+    if matches!(kind, Some(HostKind::Blob))
+        || (st.tunnels_on && matches!(kind, Some(HostKind::Tunnel(_))))
+    {
+        return None;
+    }
+    let read = matches!(*method, http::Method::GET | http::Method::HEAD);
+    let path = super::parse_target(uri.path()).0;
+    if read && super::probe_path(st, &path) {
+        return None;
+    }
+    if let (Some(listen), Some(host)) = (&st.local_only, host) {
+        if !local_name(&axe_core::hosts::host_name(host), listen) {
+            return Some(super::error(
+                404,
+                "unknown host: without sign-in this server answers on its loopback address \
+                 only (set [server] domain to give it a name)",
+            ));
+        }
+    }
+    let link = path.first().is_some_and(|p| p == "b");
+    if read && (link || crate::form_page::answer(uri.path()).is_some()) {
+        return None;
+    }
+    let origin = header("origin");
+    let reader = (read || *method == http::Method::OPTIONS)
+        && origin.is_some_and(|o| st.cfg.server.cors_origins.iter().any(|c| c == o));
+    if reader {
+        return None;
+    }
+    let own = |o: &str| {
+        let sent_to = host.is_some_and(|h| super::origin_matches(o, h, None));
+        sent_to || st.hosts.as_ref().is_some_and(|h| h.portal_url() == o)
+    };
+    let opens_page = || {
+        read && super::is_page(&path)
+            && header("sec-fetch-mode") == Some("navigate")
+            && header("sec-fetch-dest") == Some("document")
+    };
+    let from_here = origin.is_none_or(own)
+        && match header("sec-fetch-site") {
+            None | Some("same-origin" | "none") => true,
+            Some(_) => opens_page(),
+        };
+    (!from_here).then(|| {
+        super::error(
+            403,
+            "this server runs without sign-in and accepts browser requests only from its own \
+             address",
+        )
+    })
+}
+
+/// Whether `name` (a `Host` without its port) is this machine's: a loopback
+/// address, `localhost`, or `listen`, the host of `--listen`.
+fn local_name(name: &str, listen: &str) -> bool {
+    name == "localhost"
+        || name == listen
+        || name
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// The bearer half of the sign-in gate: the request's own credential and

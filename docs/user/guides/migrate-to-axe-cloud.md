@@ -372,8 +372,8 @@ Axe Cloud since the cutover stays there):
 If you later want a cloud-hosted Linux node next to your own machine, switch
 the instance's plan to **Scout** (or **Dev** / **Pro**) in
 `https://cloud.axe-os.io` → your instance → **Plan**. Axe Cloud then adds a
-node named `cloud`; add and sign in a runtime on it from the portal's
-**Runtimes** view, and move a bot there with
+node named `cloud`; add and sign in a runtime on it in the portal's
+**Settings** → **Runtimes**, and move a bot there with
 `new_axe bot set <bot> --node cloud --why "..."`. Its run folders and secrets
 do not follow it from your machine.
 

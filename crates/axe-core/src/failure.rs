@@ -196,10 +196,8 @@ fn claude_result(
         return None;
     };
     let retry_at = (class == QUOTA_EXHAUSTED)
-        .then(|| rate_limit?["resetsAt"].as_i64())
-        .flatten()
-        // Seconds in the stream; accept milliseconds too.
-        .map(|t| if t > 100_000_000_000 { t / 1000 } else { t });
+        .then(|| crate::runtime::claude::retry_at(rate_limit?))
+        .flatten();
     Some(Failure {
         class,
         status,

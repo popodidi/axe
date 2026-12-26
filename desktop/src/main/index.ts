@@ -1,5 +1,5 @@
 /**
- * Main: one sandboxed window over the canvas, the profiles (ProfileStore,
+ * Main: the sandboxed canvas window, optional widget windows, the profiles (ProfileStore,
  * ProfileActivator: one active at a time), the `ClientBridge` to the active
  * profile's server, the draft store, the IPC boundary and the `axe-blob:`
  * protocol that streams blobs with the token attached, the `CliInstaller`
@@ -57,7 +57,9 @@ import { MAX_UI_STATE_BYTES, ProfileStateStore } from "./profile-state-store";
 import { CardsView } from "./cards-view";
 import { BrowserViewManager } from "./browser-views";
 import { registerPaneSeal } from "./pane-seal";
-import { WidgetViewManager } from "./widget-views";
+import { WidgetWindows } from "./widget-windows";
+import { closeFocusedWidget } from "./widget-window-state";
+import { WidgetViewManager, type WidgetViewManagerDeps } from "./widget-views";
 import { applyNativeTheme, attachWindowChrome, computeWindowState, windowChromeOptions, type WindowChromeHandle } from "./window-chrome";
 import { profilesState, registerIpc } from "./ipc";
 import { RcHost } from "./rc/rc-host";
@@ -176,7 +178,11 @@ telemetry.watchApp(
   (contents) => {
     if (win && !win.isDestroyed() && (contents === win.webContents || cardsView?.isContents(contents))) return "app";
     if (browserViews?.isPaneContents(contents)) return "browser";
-    return widgetViews?.isPaneContents(contents) ? "widget" : "unknown";
+    if (widgetViews?.isPaneContents(contents)) return "widget";
+    for (const entry of widgetWindows?.entries.values() ?? []) {
+      if (entry.win.webContents === contents || entry.views.isPaneContents(contents)) return "widget";
+    }
+    return "unknown";
   },
   () => (win && !win.isDestroyed() && win.isFocused() ? win : null),
 );
@@ -204,11 +210,13 @@ let drafts: DraftStore;
 let workspaces: ProfileStateStore;
 let uiStates: ProfileStateStore;
 let browserViews: BrowserViewManager;
+let widgetWindows: WidgetWindows;
 let widgetViews: WidgetViewManager;
 let activator: ProfileActivator;
 let hub: AxeDataHub;
 let hubBridge: HubIpcBridge;
 let trayHubUnsub: (() => void) | null = null;
+let resumeMain: (() => void) | undefined;
 let win: BrowserWindow | null = null;
 let cardsView: CardsView | null = null;
 let windowChrome: WindowChromeHandle | null = null;
@@ -259,6 +267,7 @@ function showWindow() {
   else {
     if (win.isMinimized()) win.restore();
     win.show();
+    resumeMain?.();
     win.focus();
   }
 }
@@ -367,7 +376,10 @@ function createWindow() {
     }
   };
   contents.on("before-input-event", onWindowKey);
-  win.once("ready-to-show", () => win?.show());
+  win.once("ready-to-show", () => {
+    win?.show();
+    resumeMain?.();
+  });
   if (devServer) void win.loadURL(devServer);
   else void win.loadFile(rendererFile);
   // On macOS closing the window hides it: the menu bar item stays.
@@ -381,6 +393,8 @@ function createWindow() {
     // First: tearing the views down emits events, and the window is already
     // destroyed (Restart to install closes it before the app quits).
     win = null;
+    widgetWindows?.mainClosed();
+    resumeMain = undefined;
     cardsView = null;
     windowChrome = null;
     browserViews?.attachWindow(null);
@@ -390,7 +404,7 @@ function createWindow() {
   });
   // Back at the window: a chat socket that died meanwhile is found now.
   win.on("focus", () => bridge.wake());
-  hubBridge.attachWindow(contents.id, win);
+  resumeMain = hubBridge.attachWindow(contents.id, win);
   browserViews?.attachWindow(cards.host);
   widgetViews?.attachWindow(cards.host);
 }
@@ -409,6 +423,7 @@ app.whenReady().then(async () => {
     trace,
     onSuspended: (ownerId, hidden) => {
       if (win && !win.isDestroyed() && win.webContents.id === ownerId) widgetViews?.setWindowHidden(hidden);
+      else widgetWindows?.entries.get(ownerId)?.views.setWindowHidden(hidden);
     },
   });
   // AXE_SERVER (development, the Electron end-to-end test): one profile
@@ -632,6 +647,7 @@ app.whenReady().then(async () => {
   };
   onSettingsShortcut = openLastSettings;
   const dispatchCloseActivePane = (source: CloseActivePaneCommand["source"], targetPaneId?: string) => {
+    if (widgetWindows && closeFocusedWidget(widgetWindows.entries.values(), BrowserWindow.getFocusedWindow())) return;
     if (!win || win.isDestroyed() || !win.isVisible()) return;
     if (source !== "menu") pressed("close_pane");
     const activeProfileId = activator.state.activeId ?? store.activeId ?? null;
@@ -761,6 +777,7 @@ app.whenReady().then(async () => {
   const checkSkew = () =>
     void coreOf().then((version) => updates.setNodeSkew(activator.state.phase === "ready" ? nodeSkew(activator.state.node, bridge.state, version) : null));
   activator.onChange(() => {
+    widgetWindows?.switchProfile(activator.state.activeId);
     browserViews?.setActiveProfile(activator.state.activeId ?? store.activeId ?? null);
     notify();
     checkSkew();
@@ -772,7 +789,7 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) => {
     // The microphone, for voice input; nothing else (no camera).
     const media = details as { mediaTypes?: string[] };
-    const ok = permission === "media" && isAppUrl(details.requestingUrl, appRef) && !(media.mediaTypes ?? []).includes("video");
+    const ok = _wc === win?.webContents && permission === "media" && isAppUrl(details.requestingUrl, appRef) && !(media.mediaTypes ?? []).includes("video");
     if (!ok || process.platform !== "darwin") return cb(ok);
     // macOS asks once (NSMicrophoneUsageDescription); a refusal there
     // would otherwise record silence.
@@ -936,7 +953,7 @@ app.whenReady().then(async () => {
     preloadPath: join(import.meta.dirname, "../preload/browser-pane.cjs"),
   });
   registerPaneSeal(ipcMain, { isPane: (sender) => browserViews.isPaneContents(sender), getServerUrl: () => bridge.serverUrl });
-  widgetViews = new WidgetViewManager({
+  const viewDeps: Pick<WidgetViewManagerDeps, "hub" | "fetchDoc" | "fetchBlobBytes" | "preloadPath"> = {
     hub,
     fetchDoc: async (path, version) => {
       const r = await bridge.getDoc(path, version);
@@ -953,6 +970,15 @@ app.whenReady().then(async () => {
       }
     },
     preloadPath: join(import.meta.dirname, "../preload/widget-sandbox.cjs"),
+  };
+  widgetWindows = new WidgetWindows({
+    userData, app: appRef, hub: hubBridge, views: viewDeps,
+    profile: () => bridge.state.status === "unauthorized" ? null : activator.state.activeId,
+    showMain: showWindow,
+    dispatch: (profile, paneId, request) => send(CH.widgetRequest, { profile, paneId, request }),
+  });
+  widgetViews = new WidgetViewManager({
+    ...viewDeps,
     emit: (event) => send(CH.widgetEvent, event),
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
     onNewTab: () => dispatchNewTab("child-view"),
@@ -966,6 +992,8 @@ app.whenReady().then(async () => {
     hooks.widgetViews = widgetViews;
   }
   registerIpc(ipcMain, {
+    mainSender: () => win?.webContents.id,
+    widgetWindows,
     bridge,
     windowState: () => windowChrome?.getState() ?? computeWindowState(process.platform, false),
     hub: hubBridge,
@@ -1058,6 +1086,7 @@ app.whenReady().then(async () => {
     servedBy = now;
     const pid = currentProfileId();
     if (pid && s.serverVersion && ranges.record(pid, s.host, s.desktopCompat ?? null)) updates.serverChanged();
+    if (s.status === "unauthorized") widgetWindows?.switchProfile(null);
     hub.setPrincipal(s.principal);
     hub.setConnected(s.status === "connected" || s.status === "reconnecting");
     send(CH.state, s);
@@ -1147,6 +1176,7 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
   quitting = true;
+  widgetWindows?.switchProfile(null);
   // A download in progress stops cleanly (no partial files).
   localStt?.stop();
   drafts?.flush();

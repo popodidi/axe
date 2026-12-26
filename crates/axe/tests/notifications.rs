@@ -929,3 +929,32 @@ fn repeated_node_notices_keep_one_unread_status_per_node() {
         ]
     );
 }
+
+#[test]
+fn model_notices_are_independent_of_account_health_and_each_other() {
+    use notification::notices;
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = db::open(&dir.path().join("test.db")).unwrap();
+    let end = epoch() + 86400;
+    for (state, class) in [("ok", "nearly_out"), ("limited", "quota_exhausted")] {
+        let a = json!({"runtime":"claude-1","state":state,"class":class,
+            "quota":{"model":"Fable","utilization":0.95,"resets_at":end}});
+        let text = axe::runtime_views::alert_text(
+            &a,
+            &Default::default(),
+            None,
+            &axe::runtime_views::Clock::new("", epoch()),
+        );
+        assert!(text.contains("Fable"));
+        assert!(notices::runtime(&mut c, "one", &a, Some(&text)).unwrap());
+        assert!(!notices::runtime(&mut c, "one", &a, Some(&text)).unwrap());
+    }
+    let report = |held: bool| {
+        json!({"list":[{"name":"claude-1","state":"ok",
+        "model_limits":[{"model":"Fable","held":held,"resets_at":end}]}]})
+    };
+    notices::reported(&mut c, "one", &report(true)).unwrap();
+    assert_eq!(notification::cursor(&c, "owner").unwrap().unread, 1);
+    notices::reported(&mut c, "one", &report(false)).unwrap();
+    assert_eq!(notification::cursor(&c, "owner").unwrap().unread, 0);
+}
