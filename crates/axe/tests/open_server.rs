@@ -298,14 +298,12 @@ fn an_open_server_on_the_network_answers_by_name_and_address() {
                 .set("Host", &format!("{name}:{port}"))
                 .set("Origin", &origin)
                 .send_json(serde_json::json!({"bot": {"name": bot}}))
-                .map(|r| r.status())
+                .map_or_else(|e| e.into_response().unwrap().status(), |r| r.status())
         };
         let own = post(format!("lan{n}"), format!("http://{name}:{port}"));
-        assert_eq!(own.unwrap(), 201);
-        assert!(matches!(
-            post(format!("other{n}"), "http://other.example".into()),
-            Err(ureq::Error::Status(403, _))
-        ));
+        assert_eq!(own, 201);
+        let other = post(format!("other{n}"), "http://other.example".into());
+        assert_eq!(other, 403);
     }
     let _ = child.kill();
     let _ = child.wait();
