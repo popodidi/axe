@@ -240,6 +240,26 @@ describe("the off switches", () => {
     expect(await run(home(null), {}, "1")).toBe(false);
     expect(await run(home("[telemetry]\nenabled = false\n"), {})).toBe(false);
   });
+
+  it.each([
+    ["another app that runs", process.ppid, true],
+    ["one that is gone", 2 ** 30, false],
+  ])("off here leaves what waits of %s: %#", async (_who, pid, kept) => {
+    for (const [toml, env] of [[null, { DO_NOT_TRACK: "1" }], ["[telemetry]\nenabled = false\n", {}]] as const) {
+      const h = home(toml);
+      const log = join(h, ".local", "state", "axe", "telemetry");
+      const send = join(log, "send", "desktop");
+      mkdirSync(send, { recursive: true });
+      const batch = join(send, `${NOW}-usage-5-${"c".repeat(32)}.batch`);
+      writeFileSync(batch, "x");
+      writeFileSync(join(send, "state.json"), JSON.stringify({ since: [5, 5] }));
+      writeFileSync(join(log, "desktop-1.lock"), `${pid} 1 x`);
+      await run(h, env);
+      expect(existsSync(batch)).toBe(kept);
+      expect(JSON.parse(readFileSync(join(send, "state.json"), "utf8")).since).toEqual(kept ? [5, 5] : [null, null]);
+      expect(names(log, ".lock")).toEqual(kept ? ["desktop-1.lock"] : []);
+    }
+  });
 });
 
 describe("presses", () => {
