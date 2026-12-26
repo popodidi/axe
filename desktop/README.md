@@ -356,6 +356,10 @@ xvfb-run -a npm -w desktop run test:electron   # needs target/debug/axe (or AXE_
 cargo build --release --locked -p axe-os && npm -w desktop run dist:mac   # on an Apple Silicon Mac: dist/Axe-Desktop-<version>-arm64.dmg (Axe.app) and -arm64-mac.zip, ad-hoc signed (scripts/dist_mac.mjs); `-- --edge`: Axe Edge, dist/Axe-Edge-<version>-arm64.dmg
 ```
 
+Each run of `npm test` and `test:electron` has its own temp folder, removed when
+the run ends (`src/test/temp-root.ts`): tests need not remove what they `mkdtemp`.
+Traces and screenshots go to `test-results/` and stay.
+
 `npm test` runs the model-based suites (`*.mbt.test.ts[x]`, `@axe-os/ui/testing`:
 `AXE_MBT_CASES`, `AXE_MBT_SEED`, `AXE_MBT_PATH`, `AXE_MBT_REPLAY`,
 `AXE_MBT_REPORT`) and the real-seam tests (IPC, drafts, `profiles.json`,

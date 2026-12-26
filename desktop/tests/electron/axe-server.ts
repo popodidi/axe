@@ -38,7 +38,7 @@ export class LocalAxe {
     this.url = `http://127.0.0.1:${port}`;
     const home = join(this.dir, "home");
     mkdirSync(home, { recursive: true });
-    this.env = { HOME: home, PATH: "/usr/bin:/bin", AXE_SERVER: this.url };
+    this.env = { HOME: home, PATH: "/usr/bin:/bin", TMPDIR: tmpdir(), AXE_SERVER: this.url };
     // Its log, for checks that nothing secret is logged.
     const log = openSync(join(this.dir, "mono.log"), "a");
     this.proc = spawn(axeBinary(), ["mono", "--listen", `127.0.0.1:${port}`], { env: this.env, stdio: ["ignore", log, log] });

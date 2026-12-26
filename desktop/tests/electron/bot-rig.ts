@@ -43,7 +43,7 @@ export class BotRig {
     });
     this.url = `http://127.0.0.1:${port}`;
     this.mono = spawn(axeBinary(), ["mono", "--listen", `127.0.0.1:${port}`, "--auth"], {
-      env: { HOME: home, PATH: "/usr/bin:/bin", AXE_SERVER: this.url },
+      env: { HOME: home, PATH: "/usr/bin:/bin", TMPDIR: tmpdir(), AXE_SERVER: this.url },
       stdio: "ignore",
     });
     await expect

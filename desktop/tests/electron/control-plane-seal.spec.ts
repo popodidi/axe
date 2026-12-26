@@ -151,7 +151,7 @@ test("Control Plane runtime sign-in seals through Desktop on a plain-http server
   const log = join(dir, "mono.log");
   const fd = openSync(log, "a");
   const mono: ChildProcess = spawn(axeBinary(), ["mono", "--listen", `0.0.0.0:${port}`], {
-    env: { HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin", AXE_KEY_CHECK_BASE: mock.url },
+    env: { HOME: home, PATH: process.env.PATH ?? "/usr/bin:/bin", TMPDIR: tmpdir(), AXE_KEY_CHECK_BASE: mock.url },
     stdio: ["ignore", fd, fd],
   });
   let app: ElectronApplication | null = null;
