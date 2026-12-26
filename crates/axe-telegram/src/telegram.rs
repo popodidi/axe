@@ -452,7 +452,7 @@ fn runtime_screen(r: &Routing, a: &Account, c: &Clock) -> Screen {
         && (matches!(
             a.state.as_str(),
             crate::runtime::LIMITED | crate::runtime::DEGRADED
-        ) || (a.healthy && a.model_limits.iter().any(|l| l.held)))
+        ) || (a.healthy && a.model_limits.iter().any(|l| l.holds(None, c.now))))
     {
         rows.push(vec![button(
             "Retry now",
@@ -6000,6 +6000,23 @@ mod tests {
                 crate::runtime_views::removed_text("claude-1", 6),
                 "Removed Claude 1. 6 bots have no primary: tell me which runtime they should use."
             );
+        }
+
+        /// A model limit offers Retry now only until its reset, also while
+        /// the node's last report still says `held`.
+        #[test]
+        fn a_model_limit_past_its_reset_offers_no_retry() {
+            let mut claude = rt("claude-1", "ok", Some(0.2), 0);
+            claude["model_limits"] =
+                json!([{"model": "Fable", "utilization": 1.0, "held": true, "resets_at": RESET}]);
+            let r = routing(vec![claude], &[], &[]);
+            let retry = |now: i64| {
+                let c = Clock { now, ..clock() };
+                let s = runtime_screen(&r, &r.accounts[0], &c);
+                data(&s.1).contains(&"rtretry:claude-1")
+            };
+            assert!(retry(RESET - 1));
+            assert!(!retry(RESET));
         }
 
         /// A harness whose CLI the node lacks (`agy` not on its PATH): its

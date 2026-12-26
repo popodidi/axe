@@ -618,6 +618,15 @@ fn a_bot_changes_its_own_things_and_an_owner_ref_is_a_record() {
     assert_eq!(srv.get("/api/goals/g2")["labels"], json!(["new"]));
 }
 
+/// A goal without its budget window's ends, which move with the clock.
+fn still(mut goal: Value) -> Value {
+    let window = goal["budget"]["window"].as_object_mut().unwrap();
+    for end in ["since", "until"] {
+        assert!(window.remove(end).is_some(), "no {end}: {window:?}");
+    }
+    goal
+}
+
 /// With or without an `owner_ref`, a bot or task run does not change another
 /// bot's goal, name or settings, nor put another bot on a goal or take it
 /// off, its own goal included; the owner does, and so does a bot that holds
@@ -686,7 +695,7 @@ fn a_bot_does_not_change_another_bots_things_whatever_it_cites() {
     );
     assert_eq!(before.0["bots"], json!(["a", "b"]));
     assert_eq!(before.0["bots"], after.0["bots"]);
-    assert_eq!(before.1, after.1);
+    assert_eq!(still(before.1), still(after.1));
     assert_eq!(before.2["name"], after.2["name"]);
     assert_eq!(before.2["retro"], after.2["retro"]);
     assert_eq!(srv.get("/api/goals").as_array().unwrap().len(), 2);
