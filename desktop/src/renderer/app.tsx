@@ -15,7 +15,7 @@ import { AxeContext } from "./api";
 import { ActivationBanner } from "./components/activation-banner";
 import { CliBanner } from "./components/cli-path";
 import { DotCanvas } from "./components/dot-canvas";
-import { CanvasWorkspace } from "./canvas/canvas-workspace";
+import { CanvasWorkspace, notifyCanvasBounds } from "./canvas/canvas-workspace";
 import { LinkDispatchProvider } from "./canvas/link-context";
 import { createWorkspaceStore, WorkspaceContext, useWorkspace, useWorkspaceStore, type WorkspaceStoreApi } from "./workspace-store";
 import { Hud } from "./components/hud";
@@ -187,7 +187,16 @@ function Frame({
         fullscreen={windowState.fullscreen}
         trafficLightsInset={windowState.trafficLightsInset}
       />
-      <main ref={workspaceRef} className={shell.workspace} data-testid="workspace" aria-label="Workspace">
+      <main
+        ref={workspaceRef}
+        className={shell.workspace}
+        data-testid="workspace"
+        aria-label="Workspace"
+        // The chat on the other side moves the canvas without a new size: its native panes follow.
+        onTransitionEnd={(e) => {
+          if (e.target === e.currentTarget) notifyCanvasBounds();
+        }}
+      >
         {showCanvas ? <CanvasWorkspace theme={theme} profileId={profileId} flashedPaneIds={flashedPaneIds} loading={canvasLoading} /> : <DotCanvas />}
       </main>
       {cards}

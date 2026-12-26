@@ -30,7 +30,7 @@
   border: 1px solid var(--drive-pill-border);
   border-radius: var(--radius-md);
   background: var(--drive-pill-bg);
-  box-shadow: var(--shadow-pill);
+  box-shadow: var(--shadow-docked);
   color: var(--text-primary);
   font-size: var(--text-control);
   line-height: var(--lh-control);

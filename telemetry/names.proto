@@ -276,6 +276,7 @@ enum Operation {
   OPERATION_TELEMETRY_MAX = 256 [(name) = "telemetry.max"];
   OPERATION_TASK_STATES = 257 [(name) = "task.states"];
   OPERATION_RC_RUN = 258 [(name) = "rc.run"];
+  OPERATION_RC_ASK = 259 [(name) = "rc.ask"];
 }
 
 // The kind of address a request went to. `:id` stands for whatever was there; the real value is never sent.
@@ -734,6 +735,8 @@ enum Channel {
   CHANNEL_SYNC_WIDGET_WINDOW = 142 [(name) = "sync-widget-window"];
   CHANNEL_WINDOW_WIDGET = 143 [(name) = "window-widget"];
   CHANNEL_WIDGET_REQUEST = 144 [(name) = "widget-request"];
+  CHANNEL_RC_ANSWER = 145 [(name) = "rc-answer"];
+  CHANNEL_RC_ANSWER_TYPING = 146 [(name) = "rc-answer-typing"];
 }
 
 // What you did to the data the window shows.
@@ -1113,6 +1116,12 @@ enum Control {
   CONTROL_USAGE_QUESTION = 342 [(name) = "usage-question"];
   CONTROL_USAGE_YES = 343 [(name) = "usage-yes"];
   CONTROL_PANE_WINDOW = 344 [(name) = "pane-window"];
+  CONTROL_RC_HIGHLIGHT = 345 [(name) = "rc-highlight"];
+  CONTROL_RC_HIGHLIGHT_CAPTION = 346 [(name) = "rc-highlight-caption"];
+  CONTROL_RC_QUESTION = 347 [(name) = "rc-question"];
+  CONTROL_RC_QUESTION_BUTTON = 348 [(name) = "rc-question-button"];
+  CONTROL_RC_QUESTION_DISMISS = 349 [(name) = "rc-question-dismiss"];
+  CONTROL_RC_QUESTION_TEXT = 350 [(name) = "rc-question-text"];
 }
 
 // A key chord the app acts on. No other key is looked at.

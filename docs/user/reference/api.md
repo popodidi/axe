@@ -624,6 +624,7 @@ CLI and the registry against each other.
 | `rc.set` | Write | `PATCH /api/rc/clients/{client}/state` | | `axe rc set` | `rc.drive` | Collaboration |
 | `rc.do` | Write | `POST /api/rc/clients/{client}/actions/{action}` | | `axe rc do` | `rc.drive` | Collaboration |
 | `rc.run` | Write | `POST /api/rc/clients/{client}/run` | | `axe rc run` | `rc.drive` | Collaboration |
+| `rc.ask` | Write | `POST /api/rc/clients/{client}/ask` | | `axe rc ask` | `rc.drive` | Collaboration |
 | `rc.end` | Write | `POST /api/rc/clients/{client}/lease/end` | | `axe rc end` | `rc.read` | Collaboration |
 | `doc.list` | Read | `GET /api/docs` | | `axe doc list` | `doc.rw` | |
 | `doc.show` | Read | `GET /api/docs/file` | | `axe doc show` | `doc.rw` | |
@@ -917,7 +918,21 @@ restart forgets the list until the clients reconnect.
   before it stay done. A list the client refuses before step 1 is a 4xx, and
   nothing was changed. `?timeout_ms=` covers all steps together (default
   15000, at most 30000).
-- Answers of `rc.show`, `rc.set`, `rc.do` and `rc.run` have `window`, the
+- `rc.ask` takes `{"question", "buttons"?: [{"id", "label", "steps"?}],
+  "text"?: {"placeholder"?}, "at"?, "reason"?}`: at most 240 characters, up to
+  four buttons, a text field, or both. `steps` are those of `rc.run`, checked
+  before the question shows and run by the client when the button is pressed.
+  `at` is a target of `ui.highlight`; without it the question is in a corner.
+  It waits `?timeout_ms=` (default and at most 60000) after consent and returns
+  one of:
+  - `{"answer": {"button"?, "label"?, "text"?}}`, with `steps` (what `rc.run`
+    returns, `failed` included) when the button had some.
+  - `{"answer": null, "dismissed": true}`: the owner closed it.
+  - `{"answer": null, "moved": {"chat", "message"}}`: nobody answered a bot, or
+    the client went away. The question is now a message of the bot with the
+    same buttons; a press there wakes the bot and runs no steps. Any other
+    caller gets `{"answer": null, "timed_out": true}`.
+- Answers of `rc.show`, `rc.set`, `rc.do`, `rc.run` and `rc.ask` have `window`, the
   window after the call: `{"chat": {"form", "side", "width", "open",
   "thread"}, "canvas": {"tab", "tabs", "panes": [{"id", "widget", "shows"?,
   "state"}], "focus", "zoom"} | null, "over"}` (`over`: what covers it, such as
@@ -927,14 +942,14 @@ restart forgets the list until the clients reconnect.
   same run; an owner's takeover is final) and returns
   `{"ended": true|false, "reason": "ended"}`.
 - `GET /api/rc/clients/{client}/watch` (`axe rc watch [PATH…]`, `?paths=a,b`, `?reason=`, `?timeout_ms=`, `?consent_timeout_ms=`, perm `rc.read`) is an SSE stream adapter (not a unary Op): for a bot run it waits up to `consent_timeout_ms + timeout_ms` for consent and the client's initial `snapshot` (or a client `error` such as `rc_denied` / `rc_consent_pending` / `rc_consent_timeout` / `rc_unknown` / `rc_unavailable` as a 4xx JSON reply before sending 200 headers), then streams `event: snapshot`, `event: patch` (coalesced at 50 ms on the client), `event: lease` (`pending` / `watching` / `driving` / `paused` / `ended`), `: keepalive`, and ends with `event: offline` when the client disconnects or `event: error` (`rc_slow` or `rc_ended`) if the subscriber falls behind or its lease ends.
-- Every other call takes `?timeout_ms=` (default 5000, at most 30000) for UI execution after consent. Bot `show`, `set`, `do`, `run` and `watch` calls also take `?consent_timeout_ms=` (default 60000, at most 120000; `0` or `--no-wait` disables waiting and returns `rc_consent_pending` immediately). Unary `rc.*` relays run asynchronously on the server without holding blocking-pool threads; `axe rc` disables generic HTTP retries on relay calls so transport failures do not duplicate writes.
+- Every other call takes `?timeout_ms=` (default 5000, at most 30000) for UI execution after consent. Bot `show`, `set`, `do`, `run`, `ask` and `watch` calls also take `?consent_timeout_ms=` (default 60000, at most 120000; `0` or `--no-wait` disables waiting and returns `rc_consent_pending` immediately). Unary `rc.*` relays run asynchronously on the server without holding blocking-pool threads; `axe rc` disables generic HTTP retries on relay calls so transport failures do not duplicate writes.
 
 A client connects `GET /api/chat/ws?rc=1` (the user stream; the owner's
 credential only, else 403) on a server with capability `rc`. After the
 server's `hello` it sends `{"type": "rc_hello", "client_id", "name",
 "profile", "rc": 1, "app_version", "enabled": true|false, "features": [...]}`
 (`enabled` defaults to `false` for older clients, failing closed for bot
-injection; `features` names the later verbs it answers, `run` and `brief`, and
+injection; `features` names the later verbs it answers, `run`, `ask` and `brief`, and
 the server refuses one it does not name with `rc_unsupported`);
 re-sending `rc_hello` on the same connection updates its metadata in place,
 a second connection with the same `client_id` replaces the first (closing
@@ -942,7 +957,7 @@ its open watch streams with `offline`), and a malformed hello gets
 `{"type": "rc_error", "error"}`.
 For each unary call the server sends
 `{"type": "rc_req", "rid", "actor", "verb", "path", "body", "if_rev"?, "reason"?, "timeout_ms"?, "consent_timeout_ms"?}`:
-`verb` is `show`, `set`, `do`, `run`, `brief` or `end`, `path` the action of a
+`verb` is `show`, `set`, `do`, `run`, `ask`, `brief` or `end`, `path` the action of a
 `do`, and
 `actor` the verified caller (`{"principal", "kind": "owner" | "bot" |
 "task" | "other", "run"}`, `run` from a run credential). The client answers
@@ -973,7 +988,8 @@ Errors carry `code` and, from a client, `hint`; `error` reads
 | `rc_ambiguous` | 409 | Several clients and none named, or several with that name |
 | `rc_busy` | 429 | 16 requests already wait on the client, or 32 watch streams are open |
 | `rc_timeout` | 408 | No answer in time |
-| `rc_unsupported` | 409 | The client is from before this call (`rc.run`): update it |
+| `rc_unsupported` | 409 | The client is from before this call (`rc.run`, `rc.ask`): update it |
+| `rc_not_moved` | 409 | Nobody answered `rc.ask`, and the question could not go to the chat |
 | `forbidden` | 403 | The caller lacks `rc.read` or `rc.drive` |
 
 A client's error passes through with its `code` (an `rc_` name, else
@@ -991,7 +1007,9 @@ for this run; includes `reason`), `rc_conflict` (`if_rev` stale; includes
 current `rev`), `rc_busy` (rate limit 20 writes/s, 4 writes in flight, or
 4 pending consent prompts),
 `rc_not_ready` (a `wait` step's pane was not ready in time, or shows an error),
-and `rc_unavailable` (no window to apply it to). `axe_rc_clients`,
+`rc_question_open` (this bot's question, or three others, are still open),
+`rc_occluded` (what to point at is not on screen), `rc_draft_taken` (the owner
+has something in the message box) and `rc_unavailable` (no window to apply it to). `axe_rc_clients`,
 `axe_rc_in_flight` and `axe_rc_watches` on `/metrics` count them
 (`crates/axe-server/src/server/rc_hub.rs`).
 

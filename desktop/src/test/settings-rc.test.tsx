@@ -329,8 +329,10 @@ describe("a bot's grant", () => {
     expect(settable.filter((n) => !/^settings\.(rules|notifications)\./.test(n))).toEqual(["companion.side", "settings.appIcon", "settings.theme"]);
     const rc = structuredClone(t.api.profiles.app.rc);
     for (const path of ["settings.remote.enabled", "settings.rc.allowedBots", "rc.enabled", "settings.connection.apiKey", "settings.connection.url", "settings.node.enabled", "settings.cli.path", "settings.updates.channel", "settings.notifications.offerDismissed"]) {
-      expect(await t.set({ [path]: true }, bot(4)), path).toMatchObject({ ok: false, error: { code: "rc_unknown" } });
-      expect(await t.show([path], bot(4)), path).toMatchObject({ ok: false, error: { code: "rc_unknown" } });
+      // The owner's own things say so; the rest are just not there.
+      const code = /^(settings\.(remote|rc)|rc)\./.test(path) ? "rc_denied" : "rc_unknown";
+      expect(await t.set({ [path]: true }, bot(4)), path).toMatchObject({ ok: false, error: { code } });
+      expect(await t.show([path], bot(4)), path).toMatchObject({ ok: false, error: { code } });
     }
     expect(await t.set({ "rc.leases": [] }, bot(4))).toMatchObject({ ok: false, error: { code: "rc_denied" } });
     expect(t.api.profiles.app.rc).toEqual(rc);

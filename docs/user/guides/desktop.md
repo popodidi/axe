@@ -1059,6 +1059,9 @@ axe rc do search.open
 axe rc do settings.open section=rules          # Settings on Notification Rules
 axe rc set settings.rules.telegram=false      # a notification setting
 axe rc run 'set companion.form=side' 'do workspace.pane.open widget=axe.pulse' 'wait @2.paneId'
+axe rc ask 'Which side for the chat?' --buttons "Left=left,Leave it=no" --on left='set companion.side=left' --at chat
+axe rc do ui.highlight at=message-box caption="Write to me here"
+axe rc do chat.open chat=12 message=340       # a chat or thread, at a message
 axe rc end                                   # end the active remote-control lease
 axe rc watch                                 # stream snapshot, coalesced patches and lease events
 axe rc watch companion.form --json           # NDJSON stream for one path
@@ -1078,6 +1081,9 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `profile.active` | read-only | active profile name (`view`) |
 | `rc.leases` | read-only | active per-run bot leases (`view`) |
 | `search.open` (action) | none | opens ⌘K search (`view`) |
+| `chat.open` (action) | `chat`, optional `message` | shows that chat, or thread (its own id is enough), and scrolls to the message (`view`) |
+| `chat.draft` (action) | `text` (≤ 8000 chars) | puts text in the open chat's message box for you to send; refused with `rc_draft_taken` while you have something there (`view`) |
+| `ui.highlight` (action) | `at`: `search`, `chat`, `chat-title`, `chat-list`, `message-box`, `thread`, `chat-layout`, `chat-hide`, `profile`, `theme`, `canvas` or `pane:<paneId>`; optional `caption` (≤ 120 chars), `seconds` (1 to 30, default 8) | a ring around that control with the caption beside it, until the time is up or you use it; refused with `rc_occluded` when it is not on screen (`view`) |
 | `ui.toast` (action) | `text` (≤ 200 chars) | shows a short status toast (`view`) |
 | `workspace.layout` | read-only | workspace tabs (`tabs`, `activeTabId`, `tabRail`) plus active tab split tree, pane summaries (browser URL query/fragment redacted), focus, zoom, and readiness (`view`) |
 | `workspace.focus` | `paneId` or `null` | focused canvas pane in the active tab (`view`) |
@@ -1110,6 +1116,25 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 - A value Desktop's schema refuses fails with `rc_invalid` and the allowed
   values; an unknown path with `rc_unknown` and the nearest names; an unknown
   `widget` with `rc_invalid` and the ids of the bundled widgets.
+- **A bot can ask you something in the window.** `axe rc ask` shows a small
+  card with the bot's name, up to four buttons and an optional text field, next
+  to what it is about (`--at`) or in the corner away from the chat. The command
+  waits, so the bot goes on with your answer in the same run.
+  - **×** or Esc closes it, and the bot is told. A bot has one question at a
+    time.
+  - After a minute without an answer the question moves to the chat as a normal
+    message with the same buttons; a press there wakes the bot. While you type
+    in its text field it waits up to 30 seconds longer. Only one answer counts.
+  - A button can carry steps (`--on`). They are checked against the bot's
+    permission before you see the question, and Axe runs them when you press.
+    With **Allow once**, or when the permission is gone by then, they do not
+    run. A press in the chat never runs them.
+  - Take over, **Stop**, **Revoke** and Remote control off close the question.
+- **Always yours.** No permission lets a bot do these through remote control:
+  send a message as you, fill in a password or a sealed form, change the remote
+  control permissions or your privacy choices, delete something, install an
+  update or switch the profile. Their names cannot be added to the list above
+  (`RC_OWNER_ONLY` in `desktop/src/shared/rc.ts`).
 - **Owner calls** apply immediately without a lease (no window frame,
   attribution line only) and pause any active bot driver. Task runs and
   non-run credentials are refused with `rc_denied`.

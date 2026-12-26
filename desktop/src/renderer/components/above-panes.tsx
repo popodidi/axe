@@ -12,8 +12,8 @@ import { useAxe } from "../api";
 import { useOverlayCovers } from "../native-occlusion";
 import { watchWindow } from "../telemetry";
 
-/** Room in the view for the shadow (--shadow-pill). Above it ends at the chrome strip, which stays the window's to drag. */
-const ROOM = { top: 12, side: 32, bottom: 44 };
+/** Room in the view for the shadow (--shadow-pill, --shadow-docked). Above the cards it ends at the chrome strip, which stays the window's to drag. */
+const ROOM = { cards: 12, top: 16, side: 32, bottom: 44 };
 
 type OwnWindow = Window & typeof globalThis;
 
@@ -114,7 +114,7 @@ export function useAbovePanes({ frame, filled, hasPanes, panesShown, home, slot,
     const place = () => {
       const r = slot.current!.getBoundingClientRect();
       const x = Math.max(0, Math.floor(r.left - ROOM.side));
-      const y = Math.max(0, Math.floor(r.top - ROOM.top));
+      const y = Math.max(0, Math.floor(r.top - (frame === "axe-cards" ? ROOM.cards : ROOM.top)));
       Object.assign(box.style, { boxSizing: "content-box", width: `${r.width}px`, padding: `${r.top - y}px 0 ${ROOM.bottom}px ${r.left - x}px` });
       const width = Math.min(window.innerWidth, Math.ceil(r.right + ROOM.side)) - x;
       api.cardsPlace!(frame, { x, y, width, height: Math.ceil(box.getBoundingClientRect().height) });
