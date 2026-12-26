@@ -1039,6 +1039,18 @@ export function createWorkspaceStore(registry: WidgetRegistry = createDefaultReg
       });
     },
 
+    restore(raw) {
+      const before = get();
+      before.hydrate(raw);
+      const stay = (id: string) => {
+        const was = before.tabs.find((t) => id in t.panes)?.panes[id];
+        const now = get().tabs.find((t) => id in t.panes)?.panes[id];
+        return !!was && !!now && was.widgetId === now.widgetId && was.version === now.version && was.entryRef === now.entryRef;
+      };
+      const kept = <T>(of: Record<string, T>) => Object.fromEntries(Object.entries(of).filter(([id]) => stay(id)));
+      set({ readiness: kept(before.readiness), titles: kept(before.titles), removedWidgets: before.removedWidgets });
+    },
+
     reset() {
       silently(() => blank());
       set({ history: { undo: [], redo: [] } });
