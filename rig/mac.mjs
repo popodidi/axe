@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+setTimeout(() => { console.log("FAIL the driver did not end in 45 min"); process.exit(1); }, 45 * 60_000).unref();
 import { check, far, finish, proxy, sleep, until } from "./net.mjs";
 const APP = process.argv[2], AXE = join(APP, "Contents/Resources/bin/axe"), SHOTS = "shots";
 mkdirSync(SHOTS, { recursive: true });
@@ -29,7 +30,7 @@ async function server(label, endpoint) {
 async function launch(label, { endpoint, url, env = {}, before } = {}) {
   const home = clean(label); before?.(home);
   if (endpoint) config(home, `[telemetry]\nendpoint = "${endpoint}"\n`);
-  const app = await electron.launch({ executablePath: join(APP, "Contents/MacOS/Axe"), args: [], env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: clean("tmp"), AXE_DESKTOP_USER_DATA: join(home, "user-data"), AXE_DESKTOP_SUPERVISOR: "none", AXE_DESKTOP_TEST_HOOKS: "1", ...(url && { AXE_SERVER: url, AXE_TOKEN_FILE: join(home, "no-token") }), ...env }, timeout: 60_000 });
+  const app = await electron.launch({ executablePath: join(APP, "Contents/MacOS/Axe"), args: ["--use-mock-keychain"], env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: home, TMPDIR: clean("tmp"), AXE_DESKTOP_USER_DATA: join(home, "user-data"), AXE_DESKTOP_SUPERVISOR: "none", AXE_DESKTOP_TEST_HOOKS: "1", ...(url && { AXE_SERVER: url, AXE_TOKEN_FILE: join(home, "no-token") }), ...env }, timeout: 60_000 });
   await app.evaluate(({ shell }) => { globalThis.__opened = []; shell.openExternal = async (u) => void globalThis.__opened.push(u); });
   const page = await app.firstWindow();
   const shot = (n) => page.screenshot({ path: join(SHOTS, `${label}-${n}.png`) }).catch(() => {});
@@ -75,7 +76,7 @@ check("yes: before the notice only update checks", yes.posts().length === 0 && u
 await y.shot("question"); await dy.getByRole("button", { name: "Share usage" }).click();
 const usageBegan = Date.now();
 
-const only = async (label, body) => { try { await body(); } catch (e) { check(label, false, String(e).slice(0, 400)); } };
+const only = async (label, body) => { try { await Promise.race([body(), sleep(12 * 60_000).then(() => { throw new Error("no end after 12 min"); })]); } catch (e) { check(label, false, String(e).slice(0, 400)); } };
 await only("usage soon", async () => {
   // Yes two hours ago, and a finished hour in the log: it goes out at the first moment of the hour that is allowed.
   const f = await far("soon"), s = await far("soon-server"), u = await server("soon", s.url), now = Math.floor(Date.now() / 1000), hour = Math.floor(now / 3600) * 3600;
