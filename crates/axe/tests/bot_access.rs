@@ -556,8 +556,19 @@ fn a_bot_changes_its_own_things_and_an_owner_ref_is_a_record() {
 
     // Its name: not while a run of it is live, so by its task.
     let rename = json!({"to": "a2", "why": "w", "owner_ref": odd});
-    c.execute("UPDATE bot_runs SET ended_at=started_at", [])
-        .unwrap();
+    c.execute_batch(
+        "UPDATE bot_runs SET ended_at=started_at;
+         INSERT INTO tunnels(id, owner, target, host_header, expires_at, created_by, created_at, state)
+          VALUES('t', 'bot:a', 'http://127.0.0.1:3000', 'target', '2099-01-01T00:00:00Z',
+                 'bot:a', '2026-12-12T00:00:00Z', 'open');
+         INSERT INTO notification_sinks(principal, sink, enabled, config, updated_at)
+          VALUES('owner', 'telegram', 1, '{\"bot\":\"bot:a\"}', '2026-12-12T00:00:00Z');
+         INSERT INTO notifications(id, principal, kind, source_ref, title, created_at)
+          VALUES(900, 'owner', 'test', 'test:1', 'n', '2026-12-12T00:00:00Z');
+         INSERT INTO notification_deliveries(notification_id, sink, due_at)
+          VALUES(900, 'telegram', '2026-12-12T00:00:00Z');",
+    )
+    .unwrap();
     let (s, v) = call(&srv, "POST", "/api/bots/a/rename", &run, Some(rename));
     assert_eq!(s, 200, "{v}");
     let body: String = c
@@ -569,7 +580,14 @@ fn a_bot_changes_its_own_things_and_an_owner_ref_is_a_record() {
         .unwrap();
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["owner_ref"], odd, "{body}");
-    // Its goals follow it.
+    // Its goals and tunnels follow it, and so do notifications sent through it.
+    let tunnel: String = c
+        .query_row("SELECT owner FROM tunnels WHERE id='t'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(tunnel, "bot:a2");
+    let due = axe::notification::due_telegram(&c, axe::remote::epoch()).unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].bot, "a2");
     assert_eq!(srv.get("/api/goals/g2")["owner"], "bot:a2");
     assert_eq!(goal_refs(&srv, "g2", "owner").len(), 1);
     let (s, v) = call(
@@ -753,6 +771,14 @@ fn a_bots_rename_changes_no_access() {
         let (s, v) = call(&srv, method, path, node, Some(body));
         assert_eq!(s, 403, "{method} {path}: {v}");
     }
+    // A bot that only its tasks have acted for has no principal yet: its
+    // default role is no gain.
+    srv.ok(&["bot", "add", "quiet"]);
+    srv.ok(&["task", "add", "--owner", "bot:quiet", "--title", "t"]);
+    let run = task_run(&c, 1);
+    let body = json!({"to": "calm", "why": "w"});
+    let (s, v) = call(&srv, "POST", "/api/bots/quiet/rename", &run, Some(body));
+    assert_eq!(s, 200, "{v}");
     srv.ok(&["bot", "rename", "b", "fresh", "--why", "w"]);
     srv.ok(&["bot", "rename", "a", "planned", "--why", "w"]);
 }

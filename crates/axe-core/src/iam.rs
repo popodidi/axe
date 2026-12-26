@@ -302,20 +302,25 @@ pub fn grants(conn: &Connection, principal: &str) -> Result<Vec<Grant>> {
 /// role), who holds access on `to`, and who loses access on `from` (but not
 /// `local_bots`' `bot.reach`: the bot only gets more closed).
 pub fn rename_access(conn: &Connection, from: &str, to: &str) -> Result<Vec<String>> {
-    let mut next = grants(conn, to)?;
-    let known: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM principals WHERE id=?1)",
-        [to],
-        |r| r.get(0),
-    )?;
-    if let Some(role) = default_role(kind_of(to)).filter(|_| !known) {
-        next.push(Grant {
-            role: true,
-            name: role.into(),
-            resource: "*".into(),
-        });
-    }
-    let held = grants(conn, from)?;
+    // A name's grants, or a new principal's default role when it has no row.
+    let holds = |name: &str| -> Result<Vec<Grant>> {
+        let mut all = grants(conn, name)?;
+        let known: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM principals WHERE id=?1)",
+            [name],
+            |r| r.get(0),
+        )?;
+        if let Some(role) = default_role(kind_of(name)).filter(|_| !known) {
+            all.push(Grant {
+                role: true,
+                name: role.into(),
+                resource: "*".into(),
+            });
+        }
+        Ok(all)
+    };
+    let mut next = holds(to)?;
+    let held = holds(from)?;
     next.retain(|g| !held.contains(g));
     let mut out: Vec<String> = next
         .iter()

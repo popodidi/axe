@@ -218,7 +218,8 @@ On top of the route table (`check_bot_exec_fields` in
 - rename a bot, itself included, when that changes who holds access to what:
   bindings are by name and do not move, so not to a name with bindings of its
   own, and not a bot another principal holds access on (`local_bots`'
-  `bot.reach` aside: the renamed bot is owner-only);
+  `bot.reach` aside: the renamed bot is owner-only). Access the owner granted
+  the bot on other bots stays with the old name.
 - ask for a [sealed form](../concepts/sealed-forms.md) for anything but its
   own bot's or task's secrets (a task run: its own task, or its task owner
   bot's) or the owner's reply key: never another bot's, a git credential
@@ -227,6 +228,8 @@ On top of the route table (`check_bot_exec_fields` in
 
 Each refusal at this extra security check is a 403 `{"error", "missing_perm": "iam.admin"}` and an
 `iam_events` row of kind `deny` (no owner alert).
+
+A node key changes no bot's name or retro settings either (403).
 
 The node mints a token for each run it starts (`AXE_TOKEN` in the agent's
 environment, in place of the node's own) and the token dies when the run
