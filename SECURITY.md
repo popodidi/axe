@@ -24,6 +24,14 @@ Only the latest release receives security fixes.
   login-link` codes or an owner API key on `/login`) lasts 30 days and is
   revoked with `axe token revoke`. Plain HTTP carries the cookie and keys in
   the clear, so keep the server on a trusted network.
+- A server started with `--no-auth`, `axe mono` on loopback and the local
+  profile of Axe (macOS) ask for no credential: every program that can reach
+  the address may read and write. Browsers on the same machine reach it too,
+  so it accepts browser requests only from its own address: a page of
+  another site is refused by its `Origin` or `Sec-Fetch-Site`, and on
+  loopback a foreign `Host` name is refused (`open_refusal` in
+  `crates/axe-server/src/server/access.rs`). On another listen address, set
+  `[server] domain` so that foreign names are refused there as well.
 - The node runs coding agents with the permissions you configure in
   `[agents]` (the built-in Claude Code command bypasses its permission
   prompts). Treat every task spec as code that will run on the node

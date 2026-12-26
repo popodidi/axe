@@ -23,6 +23,9 @@ wake line shows `via <client> [<version>]`.
 `crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), an owner API key
 on `/login`, or `POST /api/session` with one; `POST /api/session-end`
 clears it (and revokes the session). Signing in on a page's login screen returns to that page.
+With `--no-auth` there is no credential to check, so a request from a page of
+another site is refused (403), and on loopback so is a foreign `Host` (404):
+[Configuration](config.md).
 Expose the server only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
 `{"error": "..."}`, and `X-Axe-Request-Id` makes a write retry-safe.
 

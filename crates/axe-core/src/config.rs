@@ -1365,7 +1365,8 @@ pub struct ServerConfig {
     /// links, signed blob links on `b{host_sep}D`, tunnels on
     /// `t-<id>{host_sep}D`) derives from it, and any other `Host` gets 404
     /// (but for `/healthz`, `/metrics` and loopback hosts). Unset: no such
-    /// links anywhere, no tunnels, and every host is the portal.
+    /// links anywhere, no tunnels, and every host is the portal (on an open
+    /// loopback server, only this machine's names).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub domain: Option<String>,
     /// `"."` (default: `b.axe.example`) or `"-"` (`b-axe.example`, one

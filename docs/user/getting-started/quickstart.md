@@ -33,7 +33,9 @@ unless you set one), so doc pages, blob links (`b.localhost:8790`) and
 tunnels (`t-<id>.localhost:8790`) work in this machine's browser.
 
 On `127.0.0.1` there is no sign-in and no token: the portal and the API
-are open to anyone on this machine. For another address, a sign-in, or the
+are open to every program on this machine. A web page of another site is
+refused: the server accepts browser requests only from its own address
+([Configuration](../reference/config.md)). For another address, a sign-in, or the
 server and node as separate processes, see [Split server and
 node](split-server-and-node.md).
 
