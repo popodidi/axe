@@ -13,13 +13,20 @@
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { axeBinary } from "./axe-server";
 
+/** Each holds a copy of the axe binary: removed after its test. */
+const roots: string[] = [];
+test.afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
 function scratch() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "axe-desktop-cli-")));
+  roots.push(root);
   const home = join(root, "home");
   const sys = join(root, "usr-local-bin");
   const brew = join(root, "brew-bin");
@@ -53,6 +60,8 @@ async function launch(s: ReturnType<typeof scratch>, path: string[]): Promise<{ 
   await page.evaluate(() =>
     (window as unknown as { axe: { createProfile(p: object, activate: boolean): Promise<unknown> } }).axe.createProfile({ server: { mode: "local" }, node: { enabled: true } }, true),
   );
+  // The first run's own profile is active until the switch is through, then deleted: Settings opened on it would start over.
+  await expect(page.locator('[data-testid="first-run"]:not([data-embedded])')).toBeHidden({ timeout: 30_000 });
   await page.getByRole("button", { name: /^Profile:/ }).click({ timeout: 30_000 });
   await page.getByRole("menuitem", { name: "Settings" }).click();
   return { app, page };
