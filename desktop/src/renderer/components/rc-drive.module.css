@@ -1,34 +1,38 @@
-@value stripCompact from "../styles/breakpoints.module.css";
+@value stripCompact, titleBarNarrow from "../styles/breakpoints.module.css";
 
-/* Agent watching/driving indicator (axe-desktop-shell.md §5): inner rounded
-   content-surface blue frame, chrome strip pill, touched flash, attribution
-   line, and consent dialog. Uses Desktop/Quiet tokens only; no pulsing,
-   breathing, or spinning. */
+/* Remote control's indicators (axe-desktop-shell.md §5): one ring around the
+   whole window, the chrome strip pill, the touched flash, the attribution line
+   and the consent dialog. Desktop/Quiet tokens only; nothing pulses,
+   breathes or spins. */
 
-.frame {
-  position: absolute;
-  inset: 0;
-  z-index: var(--drive-frame-z);
-  border-radius: inherit;
-  box-shadow: var(--drive-ring);
+/* In the frame outside every panel, above dialogs: always the one ring. */
+.ring {
+  position: fixed;
+  inset: var(--rc-ring-inset);
+  z-index: var(--rc-ring-z);
+  border-radius: var(--rc-ring-radius);
+  box-shadow: inset 0 0 0 var(--rc-ring-width) var(--rc-accent);
   opacity: 0;
   pointer-events: none;
   transition:
     opacity var(--duration-disclosure) var(--ease-standard),
     box-shadow var(--duration-disclosure) var(--ease-standard);
 }
-.frame[data-state="watching"] {
-  box-shadow: var(--watch-ring);
+.ring[data-state="watching"] {
+  opacity: var(--rc-ring-watching-opacity);
+}
+.ring[data-state="resting"] {
+  transition-duration: var(--rc-ring-fade);
+}
+.ring[data-state="driving"] {
+  box-shadow: inset 0 0 0 var(--rc-ring-width-driving) var(--rc-accent);
   opacity: 1;
 }
-.frame[data-state="driving"] {
-  opacity: 1;
+.ring[data-state="paused"] {
+  opacity: var(--rc-paused-opacity);
 }
-.frame[data-state="paused"] {
-  opacity: var(--drive-paused-opacity);
-}
-.frame[data-flash] {
-  animation: rc-touch-flash var(--drive-flash-duration) var(--ease-standard) 1;
+.ring[data-flash] {
+  box-shadow: inset 0 0 0 var(--rc-ring-width-flash) var(--rc-accent);
 }
 
 .pill {
@@ -45,7 +49,7 @@
   background: var(--surface-overlay);
   color: var(--text-primary);
   font-size: var(--text-label);
-  line-height: 1;
+  line-height: var(--lh-label);
   white-space: nowrap;
   overflow: hidden;
   -webkit-app-region: no-drag;
@@ -72,7 +76,7 @@
   background: transparent;
 }
 .dot[data-paused] {
-  opacity: var(--drive-paused-opacity);
+  opacity: var(--rc-paused-opacity);
 }
 
 .pillText {
@@ -118,6 +122,13 @@
     padding: 0 var(--space-1);
   }
   .kbd {
+    display: none;
+  }
+}
+
+/* Control resumes by itself: the narrowest strip keeps only Take over. */
+@media titleBarNarrow {
+  .pillBtn[data-optional] {
     display: none;
   }
 }
@@ -290,44 +301,34 @@
   }
 }
 
-@keyframes rc-touch-flash {
-  0% {
-    box-shadow: var(--drive-ring);
-  }
-  18% {
-    box-shadow: var(--drive-ring), var(--drive-flash);
-  }
-  100% {
-    box-shadow: var(--drive-ring);
-  }
-}
-
-/* Companion touched flash: applied via data-rc-flash on the companion frame. */
-:global([data-rc-flash="companion"]) {
+/* The docked chat's touched flash, over its content and its edge. */
+:global([data-rc-flash="companion"])::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: var(--z-popover);
+  border-radius: inherit;
+  box-shadow: var(--drive-touch);
+  opacity: 0;
+  pointer-events: none;
   animation: rc-companion-flash var(--drive-flash-duration) var(--ease-standard) 1;
 }
 
 @keyframes rc-companion-flash {
-  0% {
-    box-shadow: var(--shadow-companion);
-  }
-  18% {
-    box-shadow: var(--drive-flash), var(--shadow-companion);
-  }
-  100% {
-    box-shadow: var(--shadow-companion);
+  18%,
+  70% {
+    opacity: 1;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .frame {
+  .ring {
     transition: none;
   }
   .pill {
     animation: none;
   }
-  .frame[data-flash],
-  :global([data-rc-flash="companion"]) {
+  :global([data-rc-flash="companion"])::after {
     animation: none;
   }
 }

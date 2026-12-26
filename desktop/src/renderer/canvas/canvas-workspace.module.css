@@ -181,13 +181,14 @@
     box-shadow var(--transition-hover);
 }
 
-.pane[data-rc-touched] {
-  box-shadow: var(--drive-ring);
-}
-
 .pane[data-focused] {
   background: var(--canvas-pane-bg-focused);
   box-shadow: var(--canvas-pane-edge-focused);
+}
+
+/* A bot just changed this pane: after focus, so a focused pane shows it too. */
+.pane[data-rc-touched] {
+  box-shadow: var(--drive-touch);
 }
 
 .pane[data-drop-target] {

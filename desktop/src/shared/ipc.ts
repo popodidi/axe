@@ -896,7 +896,11 @@ export const validate = {
   rcReply(rid: unknown, reply: unknown) {
     const r = record(reply, "reply");
     if (JSON.stringify(r).length > 256 * 1024) throw new InvalidPayload("reply: at most 256 KiB");
-    if (r.ok === true) return [id(rid, "id"), { ok: true as const, value: r.value }] as const;
+    if (r.ok === true) {
+      const touched = r.touchedPaneIds;
+      if (touched !== undefined && (!Array.isArray(touched) || touched.length > 256)) throw new InvalidPayload("touchedPaneIds: at most 256 pane ids");
+      return [id(rid, "id"), { ok: true as const, value: r.value, ...(touched ? { touchedPaneIds: touched.map((p) => text(p, "paneId", 128)) } : {}) }] as const;
+    }
     const e = record(r.error, "error");
     const status = typeof e.status === "number" && e.status >= 400 && e.status < 500 ? e.status : 400;
     const error: RcError = { status, code: text(e.code, "code", 40), message: text(e.message, "message", 500) };

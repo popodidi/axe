@@ -242,7 +242,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await expect(page.getByTestId("cmdk-panel")).toBeHidden();
 
     await expect(shell).toHaveAttribute("data-form", "side");
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
+    await expect(page.getByTestId("rc-ring")).toHaveAttribute("data-state", "idle");
     await expect(page.getByTestId("rc-drive-pill")).toBeHidden();
     await expect(page.getByTestId("rc-attribution")).toBeVisible();
     await expect(page.getByTestId("rc-undo-one")).toBeVisible();
@@ -256,7 +256,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     expect(lightRes.ok, lightRes.err).toBe(true);
 
     // Under Allow this run, the bot is now Driving AND subsequent settings (theme dark) + show need NO extra prompt!
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
+    await expect(page.getByTestId("rc-ring")).toHaveAttribute("data-state", "driving");
     const drivingPill = page.getByTestId("rc-drive-pill");
     await expect(drivingPill).toHaveAttribute("data-tone", "driving");
     await expect(drivingPill).toContainText("cos · Driving");
@@ -269,6 +269,14 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
     if (galleryDir) await page.screenshot({ path: join(galleryDir, "02-driving-after-allow-run.png") });
 
+    // The pane a bot changes flashes, though it is the focused one; the ring around the window stays one.
+    const opened = spawnCliWith(run1.token, "bot:cos", "rc", "do", "workspace.pane.open", "widget=axe.tasks");
+    await expect(page.locator("[data-rc-touched][data-focused]")).toHaveCount(1, { timeout: 5_000 });
+    await expect(page.getByTestId("rc-ring")).toHaveCount(1);
+    const openedRes = await opened.done;
+    expect(openedRes.ok, openedRes.err).toBe(true);
+    await expect(page.locator("[data-rc-touched]")).toHaveCount(0);
+
     // Private read is denied to bot; subsequent read in same run needs no prompt.
     const priv = cliWith(run1.token, "bot:cos", "rc", "show", "companion.messages");
     expect(priv.ok).toBe(false);
@@ -278,18 +286,18 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
 
     // Human input on workspace pauses driver (frame dim, Paused pill, bot write gets rc_user_active).
     await page.getByTestId("workspace").click({ position: { x: 120, y: 160 } });
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "paused");
+    await expect(page.getByTestId("rc-ring")).toHaveAttribute("data-state", "paused");
     await expect(page.getByTestId("rc-drive-pill")).toHaveAttribute("data-tone", "paused");
     const whilePaused = cliWith(run1.token, "bot:cos", "rc", "set", "companion.width=440");
     expect(whilePaused.ok).toBe(false);
     expect(whilePaused.err).toContain("rc_user_active");
     await page.getByTestId("rc-resume").click();
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
+    await expect(page.getByTestId("rc-ring")).toHaveAttribute("data-state", "driving");
 
     // Take over via ⌘. -> Taken over pill with Undo all, bot run ended permanently.
     await page.keyboard.press(process.platform === "darwin" ? "Meta+." : "Control+.");
     await expect(page.getByTestId("rc-drive-pill")).toHaveAttribute("data-tone", "taken_over");
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
+    await expect(page.getByTestId("rc-ring")).toHaveAttribute("data-state", "idle");
     const afterTakeOver = cliWith(run1.token, "bot:cos", "rc", "show");
     expect(afterTakeOver.ok).toBe(false);
     expect(afterTakeOver.err).toContain("rc_ended");
@@ -311,12 +319,17 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await expect(watchingPill).toHaveAttribute("data-tone", "watching");
     await expect(watchingPill).toContainText("cos · Watching");
     await expect(watchingPill).toHaveAttribute("title", /cos can see this window \(read only\)/);
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "watching");
+    await expect(page.getByTestId("rc-ring")).toHaveAttribute("data-state", "watching");
+
+    // A moment after the look the ring rests, the pill stays.
+    await expect(page.getByTestId("rc-ring")).toHaveAttribute("data-state", "resting", { timeout: 8_000 });
+    await expect(page.getByTestId("rc-ring")).toHaveCSS("opacity", "0");
+    await expect(watchingPill).toBeVisible();
 
     // Finish run2 -> Watching pill and frame disappear immediately (R7 = B), no taken_over banner!
     await rig.finish(run2);
     await expect(page.getByTestId("rc-drive-pill")).toBeHidden({ timeout: 5_000 });
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
+    await expect(page.getByTestId("rc-ring")).toHaveAttribute("data-state", "idle");
 
     // Run3: backgrounded waiting CLI while run is alive, then bot_finish terminates the run ->
     // modal closes immediately and CLI fails cleanly without extending permission!
@@ -339,7 +352,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await page.getByTestId("rc-consent-always").click();
     expect((await pendingAlways.done).ok).toBe(true);
     await expect(shell).toHaveAttribute("data-form", "full");
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
+    await expect(page.getByTestId("rc-ring")).toHaveAttribute("data-state", "driving");
     await page.emulateMedia({ reducedMotion: "no-preference" });
 
     // Finish run4 and start run5: Always allow grants view + settings.theme across runs with ZERO prompts!
@@ -435,9 +448,9 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
 
     // `axe rc end` lets go; the same run takes control again without a prompt.
     bot5("end");
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
+    await expect(page.getByTestId("rc-ring")).toHaveAttribute("data-state", "idle");
     bot5("set", "companion.form=full");
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
+    await expect(page.getByTestId("rc-ring")).toHaveAttribute("data-state", "driving");
     await expect(page.getByTestId("rc-consent-dialog")).toBeHidden();
     await page.setViewportSize({ width: 540, height: 760 });
 

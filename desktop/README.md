@@ -168,8 +168,8 @@ request, with the caller it verified, to one of them.
   takeover, and 10 s inverse-patch Undo / Undo all preserving subsequent
   human edits.
 - `src/renderer/components/rc-drive.tsx`: the Layer-4 consent dialog (above
-  global search ⌘K), a blue frame on the chat and canvas surfaces,
-  compact chrome strip pill
+  global search ⌘K), one blue ring around the whole window (it rests 4 s
+  after a watching bot's last look; the pill stays), compact chrome strip pill
   (`<bot> · Watching` + Stop / `<bot> · Driving` + Take over, with full detail in
   tooltip/aria-label; Paused; Taken over with Undo all), one-shot touched
   flash (off under reduced motion), attribution line with Undo, `⌘.` takeover

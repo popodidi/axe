@@ -55,7 +55,6 @@ import { Cmdk } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
 import { Onboarding } from "./onboarding";
 import { PreviewModal } from "./preview-modal";
-import { RcDriveFrame } from "./rc-drive";
 import { LocalChatSwitcher, ScopedThreadPopover } from "./title-popover";
 import styles from "./hud.module.css";
 
@@ -112,7 +111,6 @@ export function Hud({
   nodeRunning = false,
   drive,
   flashCompanion = false,
-  flashWindow = false,
 }: {
   profileId?: string;
   theme?: "dark" | "light";
@@ -125,7 +123,6 @@ export function Hud({
   nodeRunning?: boolean;
   drive?: RcDriveView;
   flashCompanion?: boolean;
-  flashWindow?: boolean;
 } = {}) {
   const api = useAxe();
   const links = useLinkDispatch();
@@ -718,8 +715,6 @@ export function Hud({
         splitSurface={isFull}
         threadFocus={isFull && threadFocus}
         onThreadFocus={isFull ? setThreadFocus : undefined}
-        drive={form === "full" ? drive : undefined}
-        flashWindow={form === "full" ? flashWindow : false}
       />
     );
   }
@@ -735,13 +730,14 @@ export function Hud({
       data-rail-resizing={railResizing || undefined}
       data-testid="hud"
     >
-      <div ref={frame} className={styles.frame} data-testid="companion" data-rc-flash={flashCompanion ? "companion" : undefined} aria-hidden />
+      <div ref={frame} className={styles.frame} data-testid="companion" aria-hidden />
       <div ref={content} className={styles.content}>
         <div
           ref={card}
           className={styles.card}
           data-on={!isHidden || undefined}
           data-testid="hud-card"
+          data-rc-flash={flashCompanion ? "companion" : undefined}
           aria-hidden={isHidden}
           inert={isHidden}
           role="region"
@@ -801,10 +797,8 @@ export function Hud({
             )}
             <div className={styles.main} data-chat={showsChat || undefined}>
               {body}
-              {form === "full" && !showsChat && <RcDriveFrame drive={drive} flash={flashWindow} surface="chat-main" primary />}
             </div>
           </div>
-          {docked && <RcDriveFrame drive={drive} flash={flashCompanion} surface="companion" />}
         </div>
         {docked && (
           <div

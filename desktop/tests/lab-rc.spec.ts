@@ -146,7 +146,8 @@ for (const width of [560, 640]) {
           ...DRIVING_STATE,
           driver: { ...DRIVING_STATE.driver!, state: "paused" },
         },
-        buttons: ["rc-resume", "rc-take-over"],
+        // Resume leaves the narrowest strip: control resumes by itself.
+        buttons: ["rc-take-over"],
       },
       {
         name: "watching",
@@ -202,6 +203,7 @@ test("RC pill preserves title-bar drag region and Take over / Undo interactions"
 const WATCHING_STATE: RcDriveView = {
   ...EMPTY_RC_DRIVE,
   watcher: { run: 9, bot: "cos", state: "watching", reason: "", since: "2026-12-19T00:00:00Z", changes: 0 },
+  looking: true,
 };
 
 const PAUSED_STATE: RcDriveView = {
@@ -209,182 +211,148 @@ const PAUSED_STATE: RcDriveView = {
   driver: { ...DRIVING_STATE.driver!, state: "paused" },
 };
 
-/** Parses the first rgb/rgba color from a computed CSS box-shadow string. */
-function parseFirstRgb(boxShadow: string): [number, number, number] | null {
-  const m = boxShadow.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-}
+/** The ring as drawn, and whether anything else in the window has a blue line like it. */
+const readRing = (page: Page) =>
+  page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>('[data-testid="rc-ring"]')!;
+    const cs = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--rc-accent").trim();
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = accent;
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    const others = [...document.querySelectorAll<HTMLElement>("body *")].filter(
+      (e) => e !== el && !e.closest("[data-rc-chrome]") && getComputedStyle(e).boxShadow.includes(`${color} 0px 0px 0px`),
+    );
+    return {
+      state: el.dataset.state,
+      opacity: Number(cs.opacity),
+      blue: cs.boxShadow.startsWith(color),
+      width: Number(/0px 0px 0px (\d+(?:\.\d+)?)px inset/.exec(cs.boxShadow)?.[1]),
+      gap: [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom],
+      pointerEvents: cs.pointerEvents,
+      others: others.map((e) => e.dataset.testid ?? e.className),
+      overflow: document.documentElement.scrollWidth > innerWidth,
+    };
+  });
 
 for (const scheme of ["dark", "light"] as const) {
-  test(`RC inner rounded surface frames distinguish Watching, Driving, Paused, and Idle across modes without intercepting input (${scheme})`, async ({ page }) => {
+  test(`one ring on the window's edge in every layout, and none at rest (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto("/");
     await page.getByTestId("hud-card").waitFor();
 
-    const inspectSurfaceFrames = () =>
-      page.evaluate(() => {
-        const frames = [...document.querySelectorAll<HTMLElement>("[data-rc-frame]")].map((el) => {
-          const cs = getComputedStyle(el);
-          const r = el.getBoundingClientRect();
-          const parent = el.parentElement;
-          const pr = parent?.getBoundingClientRect();
-          const pcs = parent ? getComputedStyle(parent) : null;
-          return {
-            surface: el.getAttribute("data-rc-frame"),
-            primary: el.getAttribute("data-testid") === "rc-drive-frame",
-            state: el.getAttribute("data-state"),
-            opacity: parseFloat(cs.opacity),
-            boxShadow: cs.boxShadow,
-            borderRadius: cs.borderRadius,
-            parentBorderRadius: pcs?.borderRadius ?? "",
-            pointerEvents: cs.pointerEvents,
-            animationName: cs.animationName,
-            rect: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) },
-            parentRect: pr
-              ? { x: Math.round(pr.x), y: Math.round(pr.y), width: Math.round(pr.width), height: Math.round(pr.height) }
-              : null,
-          };
-        });
-        return {
-          frames,
-          scrollOverflow: document.documentElement.scrollWidth > window.innerWidth,
-        };
-      });
-
-    // Side chat + Canvas mode: frames both inner rounded workspace (12px) and side chat (16px), not the outer window/title bar.
-    await setCompanion(page, { form: "side", side: "right", width: 420 });
-    const frame = page.getByTestId("rc-drive-frame");
-
-    // Idle: hidden, click-through, zero overflow.
-    await setDrive(page, EMPTY_RC_DRIVE);
-    await expect(frame).toHaveAttribute("data-state", "idle");
-    await settled(page);
-    const idle = await inspectSurfaceFrames();
-    expect(idle.scrollOverflow).toBe(false);
-    expect(idle.frames.map((f) => f.surface)).toEqual(["workspace", "companion"]);
-    for (const f of idle.frames) {
-      expect(f.state).toBe("idle");
-      expect(f.opacity).toBe(0);
-      expect(f.pointerEvents).toBe("none");
-      expect(f.rect.y).toBeGreaterThanOrEqual(40);
+    const EDGE = { blue: true, gap: [2, 2, 2, 2], pointerEvents: "none", others: [], overflow: false };
+    for (const [width, height] of [[1280, 860], [560, 480]] as const) {
+      await page.setViewportSize({ width, height });
+      for (const form of ["side", "full", "hidden"] as const) {
+        await setCompanion(page, { form, side: "right", width: 420 });
+        await setDrive(page, WATCHING_STATE);
+        expect(await readRing(page), `${form} ${width}`).toEqual({ ...EDGE, state: "watching", opacity: 0.75, width: 2 });
+        await setDrive(page, DRIVING_STATE);
+        await expect(page.locator("[data-rc-flash], [data-rc-touched], [data-flash]")).toHaveCount(0);
+        await settled(page);
+        expect(await readRing(page), `${form} ${width}`).toEqual({ ...EDGE, state: "driving", opacity: 1, width: 3 });
+        if (width < 1280) continue;
+        await setDrive(page, PAUSED_STATE);
+        expect(await readRing(page), `${form} ${width}`).toEqual({ ...EDGE, state: "paused", opacity: 0.45, width: 2 });
+        await setDrive(page, { ...WATCHING_STATE, looking: false });
+        await expect(page.getByTestId("rc-drive-pill")).toBeVisible();
+        expect(await readRing(page), `${form} ${width}`).toMatchObject({ state: "resting", opacity: 0 });
+        await setDrive(page, EMPTY_RC_DRIVE);
+        expect(await readRing(page), `${form} ${width}`).toMatchObject({ state: "idle", opacity: 0 });
+      }
     }
-
-    // Watching: visible steady blue border + inner glow hugging workspace & side chat, click-through, Stop works.
-    await setDrive(page, WATCHING_STATE);
-    await expect(frame).toHaveAttribute("data-state", "watching");
-    await settled(page);
-    const watching = await inspectSurfaceFrames();
-    expect(watching.scrollOverflow).toBe(false);
-    const wsWatch = watching.frames.find((f) => f.surface === "workspace")!;
-    const sideWatch = watching.frames.find((f) => f.surface === "companion")!;
-    expect(wsWatch.primary).toBe(true);
-    expect(wsWatch.opacity).toBe(1);
-    expect(wsWatch.pointerEvents).toBe("none");
-    expect(wsWatch.animationName).toBe("none");
-    expect(wsWatch.borderRadius).toBe("12px");
-    expect(wsWatch.rect).toEqual(wsWatch.parentRect);
-    expect(wsWatch.rect.y).toBe(40);
-    expect(sideWatch.opacity).toBe(1);
-    expect(sideWatch.pointerEvents).toBe("none");
-    expect(sideWatch.animationName).toBe("none");
-    expect(sideWatch.borderRadius).toBe("16px");
-    expect(Math.abs(sideWatch.rect.x - sideWatch.parentRect!.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(sideWatch.rect.y - sideWatch.parentRect!.y)).toBeLessThanOrEqual(1);
-
-    // Clearly visible blue hue (not muted gray) in both light and dark themes.
-    const watchRgb = parseFirstRgb(wsWatch.boxShadow);
-    expect(watchRgb).not.toBeNull();
-    expect(watchRgb![2] - watchRgb![0]).toBeGreaterThan(100);
-
-    // Stop button and title-bar drag region remain unobstructed.
-    const watchRegions = await page.evaluate(() => ({
-      bar: getComputedStyle(document.querySelector('[data-testid="title-bar"]')!).getPropertyValue("-webkit-app-region"),
-      pill: getComputedStyle(document.querySelector('[data-testid="rc-drive-pill"]')!).getPropertyValue("-webkit-app-region"),
-      hitCenter: document.elementFromPoint(400, 430)?.getAttribute("data-rc-frame") === null,
-    }));
-    expect(watchRegions).toEqual({ bar: "drag", pill: "no-drag", hitCenter: true });
-    await page.getByTestId("rc-stop").click();
-    const methods = await page.evaluate(() => (window as unknown as LabWindow).lab.api.calls.map((c) => c.method));
-    expect(methods).toContain("rcTakeOver");
-
-    // Driving: sharper solid blue ring, distinct box-shadow from Watching.
-    await setDrive(page, DRIVING_STATE);
-    await expect(frame).toHaveAttribute("data-state", "driving");
-    await settled(page);
-    const driving = await inspectSurfaceFrames();
-    const wsDrive = driving.frames.find((f) => f.surface === "workspace")!;
-    expect(wsDrive.state).toBe("driving");
-    expect(wsDrive.opacity).toBe(1);
-    expect(wsDrive.boxShadow).not.toBe(wsWatch.boxShadow);
-    expect(driving.scrollOverflow).toBe(false);
-    const driveRgb = parseFirstRgb(wsDrive.boxShadow);
-    expect(driveRgb).not.toBeNull();
-    expect(driveRgb![2] - driveRgb![0]).toBeGreaterThan(100);
-
-    // Paused: dimmed driving ring.
-    await setDrive(page, PAUSED_STATE);
-    await expect(frame).toHaveAttribute("data-state", "paused");
-    await settled(page);
-    const paused = await inspectSurfaceFrames();
-    const wsPaused = paused.frames.find((f) => f.surface === "workspace")!;
-    expect(wsPaused.state).toBe("paused");
-    expect(wsPaused.opacity).toBeCloseTo(0.35, 2);
-    expect(wsPaused.boxShadow).toBe(wsDrive.boxShadow);
-
-    // Full-area chat mode: frames inner rounded chat surface beside the left chat rail (not the rail or title bar).
-    await setDrive(page, WATCHING_STATE);
-    await setCompanion(page, { form: "full" });
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-rc-frame", "chat-primary");
-    const full = await inspectSurfaceFrames();
-    const chatPrimary = full.frames.find((f) => f.surface === "chat-primary")!;
-    expect(chatPrimary.primary).toBe(true);
-    expect(chatPrimary.opacity).toBe(1);
-    expect(chatPrimary.borderRadius).toBe("16px");
-    expect(chatPrimary.rect.x).toBeGreaterThan(200);
-    expect(chatPrimary.rect.y).toBeGreaterThanOrEqual(40);
-    expect(full.scrollOverflow).toBe(false);
-
-    // Hidden chat (canvas-only) mode: frames only the rounded canvas workspace surface.
-    await setCompanion(page, { form: "hidden" });
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-rc-frame", "workspace");
-    const hidden = await inspectSurfaceFrames();
-    expect(hidden.frames.map((f) => f.surface)).toEqual(["workspace"]);
-    expect(hidden.frames[0].rect).toEqual({ x: 8, y: 40, width: 1264, height: 812 });
-    expect(hidden.frames[0].borderRadius).toBe("12px");
-
-    // Cleanup back to Idle leaves no stale frame.
-    await setDrive(page, EMPTY_RC_DRIVE);
-    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
-    await settled(page);
-    const afterEnd = await inspectSurfaceFrames();
-    expect(afterEnd.frames[0].state).toBe("idle");
-    expect(afterEnd.frames[0].opacity).toBe(0);
   });
 }
 
-test("RC frame respects prefers-reduced-motion: reduce with immediate steady state", async ({ page }) => {
+test("the ring lies in the frame outside the panels, and over an open dialog", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto("/");
+  await page.getByTestId("hud-card").waitFor();
+  await setDrive(page, DRIVING_STATE);
+  await setCompanion(page, { form: "side", side: "right", width: 420 });
+  // 2 px off the edge, at most 5 px wide: inside the 8 px frame, so on no panel or web page.
+  for (const id of ["workspace", "companion"]) {
+    const r = await rect(page.getByTestId(id));
+    expect(Math.min(r.x, r.y, 1280 - r.x - r.width, 860 - r.y - r.height), id).toBeGreaterThanOrEqual(7);
+  }
+
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(page.getByTestId("cmdk-panel")).toBeVisible();
+  await settled(page);
+  // The ring takes no clicks, so ask for the topmost of all with it made clickable.
+  const top = await page.evaluate(() => {
+    const ring = document.querySelector<HTMLElement>('[data-testid="rc-ring"]')!;
+    ring.style.pointerEvents = "auto";
+    const hit = document.elementFromPoint(640, 856) === ring;
+    ring.style.pointerEvents = "";
+    return hit;
+  });
+  expect(top).toBe(true);
+});
+
+test("the pill's text is not cut off, below the line or at the end", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("hud-card").waitFor();
+  // A long profile name gives way: the pill stays centred beside it.
+  await page.evaluate(() => {
+    const api = (window as unknown as { lab: { api: { profiles: { profiles: { name: string }[] }; setProfiles: (p: unknown) => void } } }).lab.api;
+    api.setProfiles({ profiles: api.profiles.profiles.map((p) => ({ ...p, name: "Production environment" })) });
+  });
+  for (const width of [560, 640, 1280]) {
+    await page.setViewportSize({ width, height: 820 });
+    for (const drive of [WATCHING_STATE, DRIVING_STATE, PAUSED_STATE]) {
+      await setDrive(page, drive);
+      const pill = page.getByTestId("rc-drive-pill");
+      const text = await pill.locator("span").nth(1).evaluate((el) => {
+        const style = getComputedStyle(el);
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        ctx.font = style.font;
+        const m = ctx.measureText("g");
+        return {
+          wide: el.scrollWidth - el.clientWidth,
+          // Font box: what the line must hold for "g" and "p" to show whole.
+          room: el.clientHeight - (m.actualBoundingBoxDescent + ctx.measureText("W").actualBoundingBoxAscent),
+          line: parseFloat(style.lineHeight) - parseFloat(style.fontSize),
+        };
+      });
+      expect(text.wide, `${width} ${drive.driver?.state ?? "watching"}`).toBeLessThanOrEqual(0);
+      expect(text.room).toBeGreaterThan(0);
+      expect(text.line).toBeGreaterThan(0);
+      expect(Math.abs(mid(await rect(pill)) - width / 2)).toBeLessThanOrEqual(2);
+    }
+  }
+});
+
+test("a pane a bot changed shows it while it is the focused one", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("hud-card").waitFor();
+  const shadow = await page.evaluate(() => {
+    const pane = [...document.styleSheets].flatMap((s) => [...s.cssRules]).find((r) => r instanceof CSSStyleRule && /\[data-rc-touched\]/.test(r.selectorText)) as CSSStyleRule;
+    const el = document.body.appendChild(document.createElement("div"));
+    el.className = /\.([\w-]+)\[data-rc-touched\]/.exec(pane.selectorText)![1];
+    el.dataset.focused = "";
+    const focused = getComputedStyle(el).boxShadow;
+    el.dataset.rcTouched = "";
+    el.style.transition = "none";
+    const touched = getComputedStyle(el).boxShadow;
+    el.remove();
+    return { focused, touched };
+  });
+  expect(shadow.touched).not.toBe(shadow.focused);
+});
+
+test("the ring appears and goes without a fade under reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 560, height: 820 });
   await page.goto("/");
   await page.getByTestId("hud-card").waitFor();
-
-  await setDrive(page, WATCHING_STATE);
-  const frameStyle = await page.getByTestId("rc-drive-frame").evaluate((el) => {
-    const cs = getComputedStyle(el);
-    return {
-      state: el.getAttribute("data-state"),
-      opacity: parseFloat(cs.opacity),
-      transitionProperty: cs.transitionProperty,
-      transitionDuration: cs.transitionDuration,
-      animationName: cs.animationName,
-    };
-  });
-  expect(frameStyle).toEqual({
-    state: "watching",
-    opacity: 1,
-    transitionProperty: "none",
-    transitionDuration: "0s",
-    animationName: "none",
-  });
+  for (const [looking, opacity] of [[true, "0.75"], [false, "0"]] as const) {
+    await page.evaluate((v) => (window as unknown as LabWindow).lab.api.setRcDrive(v), { ...WATCHING_STATE, looking });
+    await expect(page.getByTestId("rc-ring")).toHaveCSS("opacity", opacity);
+    await expect(page.getByTestId("rc-ring")).toHaveCSS("transition-property", "none");
+  }
 });

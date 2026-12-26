@@ -104,42 +104,21 @@ export function useRcDrive(): { drive: RcDriveView; flashTarget: "companion" | "
   return { drive, flashTarget, flashedPaneIds };
 }
 
-export type RcFrameState = "idle" | "watching" | "driving" | "paused";
-export type RcFrameSurface = "workspace" | "companion" | "chat-primary" | "chat-thread" | "chat-main";
+export type RcRingState = "idle" | "resting" | "watching" | "driving" | "paused";
 
-export function rcDriveState(drive?: RcDriveView): RcFrameState {
-  if (!drive) return "idle";
-  if (drive.driver?.state === "driving") return "driving";
-  if (drive.driver?.state === "paused") return "paused";
-  if (drive.watcher) return "watching";
+/** `resting`: a bot may look, but has not for a moment. */
+export function rcRingState(drive: RcDriveView): RcRingState {
+  if (drive.driver) return drive.driver.state === "paused" ? "paused" : "driving";
+  if (drive.watcher) return drive.looking ? "watching" : "resting";
   return "idle";
 }
 
-/** Surface-scoped blue frame hugging an inner rounded chat or canvas surface
- * while a bot watches (blue border + soft inner light) or drives (crisp solid
- * blue ring; 35% opacity when paused; hidden for Taken over and owner CLI). */
-export function RcDriveFrame({
-  drive,
-  flash = false,
-  surface = "workspace",
-  primary = false,
-}: {
-  drive?: RcDriveView;
-  flash?: boolean;
-  surface?: RcFrameSurface;
-  primary?: boolean;
-}) {
-  const state = rcDriveState(drive);
-  return (
-    <div
-      className={styles.frame}
-      data-testid={primary ? "rc-drive-frame" : undefined}
-      data-rc-frame={surface}
-      data-state={state}
-      data-flash={flash || undefined}
-      aria-hidden="true"
-    />
-  );
+/** The one ring around the whole window while a bot looks at it, drives it or
+ * is paused. It lies in the thin frame outside every panel, so it covers no
+ * content and no web page covers it. `flash`: a change to the window as a
+ * whole; a change to one panel flashes that panel. */
+export function RcRing({ drive, flash }: { drive: RcDriveView; flash: boolean }) {
+  return <div className={styles.ring} data-testid="rc-ring" data-state={rcRingState(drive)} data-flash={flash || undefined} aria-hidden="true" />;
 }
 
 /** Chrome strip pill showing Watching, Driving, Paused, or Taken over (10 s). */
@@ -172,11 +151,12 @@ export function RcDrivePill({ drive }: { drive: RcDriveView }) {
   }
   if (drive.driver?.state === "paused") {
     const bot = drive.driver.bot;
+    const detail = `${bot} is paused while you work and goes on 2 s after your last input. Click Take over or press ⌘. to stop.`;
     return (
-      <div className={styles.pill} data-testid="rc-drive-pill" data-tone="paused" data-rc-chrome="" role="status">
+      <div className={styles.pill} data-testid="rc-drive-pill" data-tone="paused" data-rc-chrome="" role="status" title={detail} aria-label={detail}>
         <span className={styles.dot} data-paused="" aria-hidden="true" />
-        <span className={styles.pillText}>Paused while you work · {bot} waits</span>
-        <button type="button" className={styles.pillBtn} data-testid="rc-resume" onClick={() => void api.rcResume()}>
+        <span className={styles.pillText}>{bot} · Paused</span>
+        <button type="button" className={styles.pillBtn} data-optional="" data-testid="rc-resume" onClick={() => void api.rcResume()}>
           Resume
         </button>
         <button type="button" className={styles.pillBtn} data-primary="" data-testid="rc-take-over" onClick={() => void api.rcTakeOver()}>
