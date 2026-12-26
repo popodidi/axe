@@ -110,8 +110,7 @@ query without an index) before you consider the number.
 
 Tagged `v*` releases (`.github/workflows/release.yml`) run the reusable
 Stage 1 candidate gate (`.github/workflows/release-gate.yml`) before building
-or publishing any release assets (rolling `edge` / `sha-*` builds in
-`.github/workflows/image.yml` remain unchanged). Every tag runs the whole
+or publishing any release assets. Every tag runs the whole
 gate, weekly minors and daily patches alike.
 
 The same gate also runs every night on the newest commit of `main`,
@@ -139,11 +138,9 @@ wait for it.
   evidence to code, lockfiles, workflow, and profiling config hashes, and
   reuses a verified pre-tag run only when invoked via `workflow_call` with
   `allow_evidence_reuse: true` and every binding and job conclusion matches
-  within 24 hours (failing closed to a full inline gate otherwise). Because
-  unchanged `ci.yml` checks out `GITHUB_SHA`, `workflow_dispatch` on `main`
-  intentionally fails closed if newer commits land on `main` before dispatch
-  (`GITHUB_SHA != candidate_sha`); never silently validate newer `main` —
-  either dispatch against a clean candidate ref or re-anchor on the new SHA.
+  within 24 hours (failing closed to a full inline gate otherwise). A
+  manual run on `main` fails when `main` has moved past the candidate: dispatch
+  it again with the new SHA.
 - **Behavioral checks**: `.github/workflows/ci.yml` with `full: true` and a
   reproducible fresh seed for the model-based tests: `PROPTEST_RNG_SEED` for
   every Rust `*_mbt` program, `AXE_MBT_SEED` for `@axe-os/ui`,

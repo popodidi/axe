@@ -285,6 +285,10 @@
   },
   "names": {
     "channel": [
+      "widget-windows",
+      "sync-widget-window",
+      "window-widget",
+      "widget-request",
       "get-state",
       "state",
       "get-window-state",
@@ -657,6 +661,7 @@
       "pane-reading-mode",
       "pane-split-down",
       "pane-split-right",
+      "pane-window",
       "pane-zoom",
       "preview-close",
       "preview-download",

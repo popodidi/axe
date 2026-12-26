@@ -192,6 +192,18 @@ no-auth by default on a loopback address and requires auth elsewhere;
 `axe mono --auth` and `--no-auth` override that (`--auth` also wins over
 `no_auth`).
 
+A server without sign-in accepts browser requests only from its own address:
+one that a page of another site sends (its `Origin` or `Sec-Fetch-Site` says
+so) gets 403, reads, writes and WebSockets alike. A link on another site
+still opens a portal page, and `cors_origins` may read. On a loopback
+address with no `domain` it also answers only `localhost`, a loopback IP
+address and the host in `--listen`; any other `Host` gets 404 (except
+`/healthz` and `/metrics`). The CLI, nodes and scripts send no `Origin` and
+need no change. Behind a proxy, or to reach a loopback server by another
+name, set `domain`. An open server on another address with no `domain`
+answers on every `Host`, so set `domain` there too
+(`open_refusal` in `crates/axe-server/src/server/access.rs`).
+
 `[forms]`: [sealed forms](../concepts/sealed-forms.md). The server reads
 `page` (`auto` by default, `instance` or `public`) or `page_url` (an
 explicit page; not both) for the form page every form link opens: `auto` is
@@ -328,7 +340,7 @@ retention = "6h"
 
 `[log]` (`crates/axe-core/src/log.rs`): `output` is `"stderr"` (default),
 `"stdout"` or `"file"`. On a stream, `format = "text"` (default) writes each
-message alone, as before, and the collector stamps it. `"file"` writes
+message alone, and the collector stamps it. `"file"` writes
 `<dir>/server.log`, `node.log` or `mono.log` (one file for both halves of
 `axe mono`) with each line starting with its UTC time, level (`INFO`, `WARN`,
 `ERROR`) and source module; at `max_size` the file is renamed `.1` (older ones
@@ -337,11 +349,10 @@ move up to `.2`, ...), and rotated files older than `keep` or numbered past
 process logs. `format = "json"` writes one object per line with `time`,
 `severity` (`INFO`, `WARNING`, `ERROR`), `process`, `target` and `message`,
 the fields Cloud Logging reads and Loki can parse. The node's housekeeping
-lines (JSON objects, now in this output rather than stdout) report removals,
+lines (JSON objects) report removals,
 failures and disk pressure only, not kept files, pressure checks with room to
 spare or log sweeps that deleted nothing (`axe housekeeping --dry-run` still
-prints every decision). With `output = "file"`, `axe mono` needs no
-`nohup ... > mono.log` redirect.
+prints every decision).
 
 ```toml
 [log]

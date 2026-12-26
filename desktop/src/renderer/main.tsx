@@ -5,6 +5,7 @@ import "./styles/desktop-tokens.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { AxeApi } from "../shared/ipc";
+import { renderWidgetWindow } from "./canvas/widget-window";
 import { App } from "./app";
 import { keepError, reactErrorNote, watchWindow } from "./telemetry";
 
@@ -18,15 +19,18 @@ declare global {
 if (matchMedia("(prefers-color-scheme: light)").matches) document.documentElement.dataset.theme = "light";
 
 // First, so no other listener hides an event from it.
-watchWindow(window.axe);
+if (!window.axe.onWindowWidget) watchWindow(window.axe);
 
-createRoot(document.getElementById("root")!, {
+const root = createRoot(document.getElementById("root")!, {
   onCaughtError: (e) => {
     console.error(e);
+    if (window.axe.onWindowWidget) return;
     window.axe.telemetry(reactErrorNote(e));
     keepError(window.axe, e);
   },
-}).render(
+});
+if (window.axe.onWindowWidget) renderWidgetWindow(root, window.axe);
+else root.render(
   <StrictMode>
     <App api={window.axe} />
   </StrictMode>,

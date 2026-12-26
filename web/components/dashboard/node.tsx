@@ -121,7 +121,7 @@ function Runtimes({ base, node }: { base: string; node: string | null }) {
                 <Td>{r.tool}</Td>
                 <Td>{r.attention ? <strong>{r.state}</strong> : r.state}</Td>
                 <Td className={styles.quota}>
-                  <QuotaCell bar={r.bar} name={r.name} />
+                  <QuotaCell bar={r.bar} models={r.models} name={r.name} />
                 </Td>
                 <Td numeric>{r.running}</Td>
               </tr>

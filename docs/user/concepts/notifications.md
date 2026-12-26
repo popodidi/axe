@@ -80,7 +80,8 @@ to the owner on this server, independently of chat and work subscriptions.
   bot is needed. Open a runtime notice to go to **Runtimes** and log in or
   retry. When the runtime recovers, the server marks the warning read and
   Desktop closes its banner. A nearly-out warning appears once per runtime,
-  node and quota window. Repeated node status reports leave one unread
+  node and quota window. Claude model limits have separate nearly-out and out
+  notices for each family and reset. Repeated node status reports leave one unread
   notice per node.
 - **Telegram** keeps the existing messages and interactive runtime cards.
   **Both** sends to each destination immediately. The unread fallback below
@@ -121,8 +122,7 @@ Telegram is never sent back there. Each delivery's outcome (`sent`, `read`,
 
 ## Access
 
-Subscriptions, notifications and delivery subscribers are owned work
-(store doc harvis/docs/decisions/axe-desktop-notifications-design.md §1):
+Subscriptions, notifications and delivery subscribers are owned work:
 the owner reads and changes every principal's; a bot (or a task run, as its
 task's owner bot) only its own, or another bot's with `bot.control` on it,
 and never the owner's (403).

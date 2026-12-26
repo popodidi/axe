@@ -177,6 +177,8 @@ describe("axe.pulse runtimes by node", () => {
     expect(on("cloud").textContent).toContain("3 running");
     const meters = within(card()).getAllByRole("meter").map((m) => m.getAttribute("aria-label"));
     expect(meters).toContain("claude-1 on studio quota used");
+    expect(meters).toContain("claude-1 on studio Fable quota used");
+    expect(on("studio").textContent).toContain("Fable · out until");
     expect(meters).toContain("claude-1 on cloud quota used");
     expect(new Set(meters).size).toBe(meters.length);
     expect(within(card()).getByTitle("gemini-1 on studio: Sign-in expired")).toBeTruthy();

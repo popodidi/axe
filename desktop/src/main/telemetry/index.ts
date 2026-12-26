@@ -24,7 +24,7 @@ import { Privacy, type PrivacyDeps } from "./privacy";
 import { Presses, type PressView } from "./presses";
 import { Recorder, type ProcessInfo } from "./recorder";
 import type { Relay } from "./send";
-import { TelemetryStore, prune } from "./store";
+import { TelemetryStore, asFirst, prune } from "./store";
 
 export type TelemetryDeps = {
   info: ProcessInfo;
@@ -76,7 +76,8 @@ export class Telemetry {
       if (!place.enabled || place.doNotTrack) {
         // What an earlier run recorded still goes after its seven days.
         await prune(place.dir, now);
-        await dropWaiting(place.dir);
+        // Axe and Axe Edge share the folder: what waits may be the other's, which runs.
+        await asFirst(place.dir, now, () => dropWaiting(place.dir));
         return null;
       }
       const opened = await TelemetryStore.open(place.dir, now);

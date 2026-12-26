@@ -327,3 +327,33 @@ fn a_dropped_or_retyped_field_is_a_gap() {
     );
     assert!(out.is_empty(), "{out:?}");
 }
+
+#[test]
+fn optional_model_limits_preserve_old_runtime_reports() {
+    use axe::runtime::Health;
+    let old = json!({"state":"ok","quota":{"window":"seven_day","utilization":0.35}});
+    let health: Health = serde_json::from_value(old.clone()).unwrap();
+    assert!(health.model_limits.is_empty());
+    assert_eq!(serde_json::to_value(health).unwrap(), old);
+    let mut new = old.clone();
+    new["model_limits"] =
+        json!([{"model":"Fable","utilization":1.0,"held":true,"resets_at":4000000000i64}]);
+    #[derive(serde::Deserialize)]
+    struct Legacy {
+        state: String,
+        quota: Value,
+    }
+    let view = |r: Value| {
+        axe::runtime::view(&json!({"report_age_seconds":0,"runtimes":{"managed":true,"list":[r]}}))
+            ["runtimes"][0]
+            .clone()
+    };
+    assert!(axe::runtime::listed_limits(&view(old.clone())).is_empty());
+    assert_eq!(
+        axe::runtime::listed_limits(&view(new.clone()))[0].model,
+        "Fable"
+    );
+    let legacy: Legacy = serde_json::from_value(view(new)).unwrap();
+    assert_eq!(legacy.state, "ok");
+    assert_eq!(legacy.quota, old["quota"]);
+}

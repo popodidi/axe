@@ -7,6 +7,7 @@ import {
   display,
   lastError,
   managedRows,
+  modelBars,
   quotaBar,
   resetsIn,
   windowName,
@@ -163,6 +164,18 @@ describe("runtimes view", () => {
     expect(rows.map((r) => r.tool)).toEqual(["Codex", "Claude", "Claude", "Pi"]);
     expect(rows.map((r) => r.bar)).toEqual([null, null, null, null]);
     expect(lastError(rt({ state: "ok", last_failure: { class: "overloaded", at: 7 } }), at)).toBe(null);
+  });
+
+  it("keeps a model warning, hold and reset separate from the account", () => {
+    const limit = { model: "Fable", utilization: 0.99, held: false, resets_at: 200 };
+    const report = rt({ model_limits: [limit], quota: { window: "seven_day", utilization: 0.35 } });
+    expect(modelBars(report, at, 10)?.[0]).toMatchObject({ held: false, note: "resets t200", meter: { text: "99%" } });
+    limit.held = true;
+    expect(modelBars(report, at, 10)?.[0]).toMatchObject({ held: true, note: "out until t200" });
+    expect(runtimeActions(report, true, 10).retry).toBe(true);
+    expect(modelBars(report, at, 201)?.[0].held).toBe(false);
+    expect(runtimeActions(report, true, 201).retry).toBe(false);
+    expect(quotaBar(report, at)?.meter.text).toBe("35%");
   });
 
   it("draws the quota as a bar with its reset where the harness reports one", () => {

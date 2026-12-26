@@ -35,6 +35,9 @@ use serde_json::{json, Value};
 use crate::config::{expand_tilde, Config};
 use crate::failure::{Failure, AUTH_INVALID, OUT_OF_CREDIT, PROVIDER_UNAVAILABLE, QUOTA_EXHAUSTED};
 
+pub(crate) mod claude;
+pub use claude::{listed_limits, model_notice_resolved, quota_from_log, ModelLimit};
+
 pub const OK: &str = "ok";
 pub const LIMITED: &str = "limited";
 pub const NEEDS_LOGIN: &str = "needs_login";
@@ -185,6 +188,12 @@ pub struct Health {
     /// The harness's latest quota report (Claude Code `rate_limit_event`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quota: Option<Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_limits: BTreeMap<String, ModelLimit>,
+    /// Last reset notified per family and severity. Retry clears the hold,
+    /// but must not repeat a notice for the same window.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    model_notices: BTreeMap<String, i64>,
     /// The state the owner was last sent a card for; cleared back at `ok`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alerted: Option<String>,
@@ -233,6 +242,8 @@ impl Default for Health {
             until: None,
             last_failure: None,
             quota: None,
+            model_limits: BTreeMap::new(),
+            model_notices: BTreeMap::new(),
             alerted: None,
             login_at: None,
             added_at: None,
@@ -332,10 +343,7 @@ pub const NEARLY_OUT: &str = "nearly_out";
 /// window the owner already got a card for) is that window. A report of
 /// another window (five hours) never counts.
 pub fn nearly_out_window(q: &Value, alerted: Option<i64>) -> Option<i64> {
-    if !q["window"]
-        .as_str()
-        .is_some_and(|w| w.starts_with("seven_day"))
-    {
+    if q["window"] != "seven_day" {
         return None;
     }
     let used = q["utilization"].as_f64()?;
@@ -348,7 +356,7 @@ pub fn nearly_out_window(q: &Value, alerted: Option<i64>) -> Option<i64> {
 /// refused until then, so the runtime is limited before one fails
 /// ([`Registry::tick`]).
 pub fn quota_hold(q: &Value, now: i64) -> Option<i64> {
-    if q["status"] != "rejected" {
+    if q["window"] == claude::MODEL_WINDOW || q["status"] != "rejected" {
         return None;
     }
     // Seconds in the stream; accept milliseconds too.
@@ -768,7 +776,10 @@ impl Runtime {
     /// and the login for its model's provider passed its last key check
     /// (or was not checked yet).
     pub fn runs(&self, u: &crate::rule::Use, now: i64) -> bool {
-        self.healthy(now) && self.serves(u) && u.provider().is_none_or(|p| self.provider_ok(p.id))
+        self.healthy(now)
+            && self.model_hold(u.model.as_deref(), now).is_none()
+            && self.serves(u)
+            && u.provider().is_none_or(|p| self.provider_ok(p.id))
     }
 
     /// Whether this runtime's login for provider `id` did not fail its last
@@ -1923,10 +1934,11 @@ impl Registry {
             .filter(|(_, s)| matches!(s.as_str(), OUT_OF_CREDIT | DEGRADED))
             .map(|(p, _)| p.clone())
             .collect();
+        let model_held = rt.model_hold(None, unix_now()).is_some();
         match rt.health.state.as_str() {
             LIMITED | DEGRADED => {}
             NEEDS_LOGIN => bail!("runtime {name} needs a login; a retry cannot fix that"),
-            _ if !stuck.is_empty() => {}
+            _ if !stuck.is_empty() || model_held => {}
             s => return Ok(format!("runtime {name} is already {s}")),
         }
         let was = rt.health.state.clone();
@@ -1946,11 +1958,17 @@ impl Registry {
                 rt.health.quota = None;
             }
         }
+        for l in rt.health.model_limits.values_mut() {
+            l.held = false;
+        }
         for p in stuck {
             rt.health.providers.insert(p, OK.into());
         }
         rt.save()?;
         self.credit_checks.remove(name);
+        if was == OK && model_held {
+            return Ok(format!("runtime {name} holds cleared"));
+        }
         Ok(format!("runtime {name} cleared from {was} to ok"))
     }
 
@@ -2023,6 +2041,13 @@ impl Registry {
         // A working runtime whose latest quota report is rejected is limited
         // until its reset: the next run would fail on it (task 3126).
         for rt in &mut self.runtimes {
+            for l in rt.health.model_limits.values_mut() {
+                if l.resets_at.is_some_and(|t| t <= now) {
+                    l.held = false;
+                    l.utilization = None;
+                    l.resets_at = None;
+                }
+            }
             let Some(until) = rt.health.quota.as_ref().and_then(|q| quota_hold(q, now)) else {
                 continue;
             };
@@ -2556,6 +2581,9 @@ impl Registry {
                     })).collect::<Vec<_>>(),
                     "in_use": in_use(&r.name),
                 });
+                if !r.health.model_limits.is_empty() {
+                    v["model_limits"] = json!(r.health.model_limits.values().collect::<Vec<_>>());
+                }
                 if let CliState::Missing(why) = &cli {
                     v["install"] = json!(why);
                 }
@@ -2746,38 +2774,6 @@ fn strip_ansi(s: &str) -> String {
         out.push(c);
     }
     out
-}
-
-/// The latest quota window a Claude Code run reported (its last
-/// `rate_limit_event`): status, window type, utilization (0-1) and reset.
-pub fn quota_from_log(path: &Path) -> Option<Value> {
-    use std::io::{BufRead, BufReader};
-    let reader = BufReader::new(std::fs::File::open(path).ok()?);
-    let mut last = None;
-    for line in reader.split(b'\n') {
-        let Ok(line) = line else { break };
-        let text = String::from_utf8_lossy(&line);
-        if !text.contains("\"type\":\"rate_limit_event\"") {
-            continue;
-        }
-        let Ok(v) = serde_json::from_str::<Value>(text.trim()) else {
-            continue;
-        };
-        if v["type"] == "rate_limit_event" {
-            last = Some(v["rate_limit_info"].clone());
-        }
-    }
-    let info = last.filter(Value::is_object)?;
-    let kind = info["rateLimitType"].as_str();
-    let utilization = kind
-        .and_then(|k| info["unifiedWindows"][k]["utilization"].as_f64())
-        .or_else(|| info["utilization"].as_f64());
-    Some(json!({
-        "status": info["status"],
-        "window": kind,
-        "utilization": utilization,
-        "resets_at": info["resetsAt"],
-    }))
 }
 
 /// A quota window's name from its length: `five_hour`, `seven_day` (what
@@ -2995,24 +2991,27 @@ pub fn wake_hold(
     };
     let mut pins = vec![primary];
     pins.extend(backup);
-    let candidates = candidates(list, &pins, rule_uses);
+    let candidates = candidates(list, &pins, rule_uses, now);
     if candidates.is_empty() {
         return None;
     }
     if candidates
         .iter()
-        .any(|(r, p)| candidate_healthy(r, *p, now))
+        .any(|(r, p, hold)| hold.is_none() && candidate_healthy(r, *p, now))
     {
         return None;
     }
     let earliest_until = candidates
         .iter()
-        .filter(|(r, _)| {
-            r["state"] != DISABLED
-                && (r["state"] == LIMITED || r["state"] == DEGRADED)
-                && r["out_of_credit"] != true
+        .filter_map(|(r, p, hold)| {
+            if candidate_healthy(r, *p, now) {
+                return *hold;
+            }
+            if (r["state"] == LIMITED || r["state"] == DEGRADED) && r["out_of_credit"] != true {
+                return r["until"].as_i64().max(*hold);
+            }
+            None
         })
-        .filter_map(|(r, _)| r["until"].as_i64())
         .filter(|&u| u > now)
         .min();
     if earliest_until.is_some() {
@@ -3021,7 +3020,7 @@ pub fn wake_hold(
             why: "runtime limited",
         });
     }
-    let out_of_credit = candidates.iter().any(|(r, p)| {
+    let out_of_credit = candidates.iter().any(|(r, p, _)| {
         r["out_of_credit"] == true
             || (r["state"] == LIMITED && r["until"].as_i64().is_none())
             || p.is_some_and(|p| provider_state(r, p) == Some("out_of_credit"))
@@ -3035,7 +3034,11 @@ pub fn wake_hold(
     None
 }
 
-type Candidate<'a> = (&'a Value, Option<&'static crate::provider::Provider>);
+type Candidate<'a> = (
+    &'a Value,
+    Option<&'static crate::provider::Provider>,
+    Option<i64>,
+);
 
 /// The listed runtimes a run may use: each of `pins` (a runtime or agent
 /// name, [`resolve_listed`]), then each runtime serving one of `uses`.
@@ -3043,17 +3046,25 @@ fn candidates<'a>(
     list: &'a [Value],
     pins: &[&str],
     uses: &[crate::rule::Use],
+    now: i64,
 ) -> Vec<Candidate<'a>> {
+    let hold = |r: &Value, model: Option<&str>| {
+        listed_limits(r)
+            .into_iter()
+            .filter(|l| l.holds(model, now))
+            .filter_map(|l| l.resets_at)
+            .max()
+    };
     let mut out: Vec<Candidate<'a>> = Vec::new();
     for p in pins {
         if let Some(rt) = resolve_listed(list, p) {
-            out.push((rt, None));
+            out.push((rt, None, hold(rt, None)));
         }
     }
     for u in uses {
         let provider = u.provider();
         for r in crate::placement::runtimes_of(list, u) {
-            out.push((r, provider));
+            out.push((r, provider, hold(r, u.model.as_deref())));
         }
     }
     out
@@ -3088,11 +3099,14 @@ fn candidate_healthy(r: &Value, p: Option<&crate::provider::Provider>, now: i64)
 /// at `now`. `None`: none of them is listed there (the node says what it
 /// lacks when it runs).
 pub fn can_run(list: &[Value], pins: &[&str], uses: &[crate::rule::Use], now: i64) -> Option<bool> {
-    let c = candidates(list, pins, uses);
+    let c = candidates(list, pins, uses, now);
     if c.is_empty() {
         return None;
     }
-    Some(c.iter().any(|(r, p)| candidate_healthy(r, *p, now)))
+    Some(
+        c.iter()
+            .any(|(r, p, hold)| hold.is_none() && candidate_healthy(r, *p, now)),
+    )
 }
 
 /// Report-side equivalent of [`Runtime::serves`].
@@ -3255,6 +3269,154 @@ exit 2
         .unwrap();
         let r = Registry::load(&cfg).unwrap();
         (cfg, r)
+    }
+
+    #[test]
+    fn claude_scopes_follow_the_claiming_model_and_only_rejection_holds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (cfg, mut reg) = registry(tmp.path());
+        let name = "claude-1";
+        let now = unix_now();
+        let end = now + 86400;
+        let path = tmp.path().join("events");
+        reg.get_mut(name).unwrap().health.state = OK.into();
+        let report = |reg: &mut Registry, model: &str, info: Value| {
+            std::fs::write(
+                &path,
+                json!({"type":"rate_limit_event","rate_limit_info":info}).to_string(),
+            )
+            .unwrap();
+            reg.record_claude(name, &path, Some(model))
+        };
+        let other = json!({"status":"allowed","rateLimitType":"seven_day",
+            "unifiedWindows":{"seven_day":{"utilization":0.35,"status":"allowed"}},
+            "usageScopes":{"others":{"scope":{"utilization":0.18,"at_limit":false}}}});
+        report(&mut reg, "opus", other.clone());
+        assert!(reg.get(name).unwrap().health.model_limits.is_empty());
+        let mut info = json!({"status":"allowed_warning","rateLimitType":"seven_day_overage_included","resetsAt":end,
+            "unifiedWindows":{"seven_day":{"utilization":0.71,"status":"allowed"},
+                "seven_day_overage_included":{"utilization":0.99,"status":"allowed_warning"}},
+            "usageScopes":{"claimed":{"usage_scope":"scope","utilization":0.99,"at_limit":true},"others":{}}});
+        let (alerts, scoped) = report(&mut reg, "claude-fable-5", info.clone());
+        assert!(!scoped);
+        assert_eq!(alerts[0].class, NEARLY_OUT);
+        assert!(report(&mut reg, "fable", info.clone()).0.is_empty());
+        let rt = reg.get(name).unwrap();
+        assert!(rt.model_hold(Some("fable"), now).is_none());
+        assert_eq!(rt.health.quota.as_ref().unwrap()["utilization"], 0.71);
+        info["status"] = json!("rejected");
+        info["isUsingOverage"] = json!(true);
+        info["unifiedWindows"]["seven_day_overage_included"] =
+            json!({"status":"rejected","utilization":1});
+        info["usageScopes"]["claimed"]["utilization"] = json!(1);
+        let (alerts, scoped) = report(&mut reg, "fable", info.clone());
+        assert!(scoped);
+        assert_eq!(alerts.len(), 1);
+        assert!(report(&mut reg, "fable", info.clone()).0.is_empty());
+        reg.tick(now);
+        let mut reg = Registry::load(&cfg).unwrap();
+        report(&mut reg, "opus", other);
+        report(
+            &mut reg,
+            "opus",
+            json!({"status":"allowed","rateLimitType":"seven_day"}),
+        );
+        let rt = reg.get(name).unwrap();
+        assert!(rt.healthy(now));
+        assert_eq!(
+            rt.model_hold(Some("claude-fable-6"), now)
+                .unwrap()
+                .utilization,
+            Some(0.18)
+        );
+        assert!(rt.model_hold(None, now).is_some());
+        assert!(rt.model_hold(Some("opus"), now).is_none());
+        assert!(rt.model_hold(Some("fable"), end).is_none());
+        let hb = reg.heartbeat(|_| 0, now);
+        let list = hb["list"].as_array().unwrap();
+        let mut plan = crate::placement::Plan {
+            nodes: vec!["node:test".into()],
+            ..Default::default()
+        };
+        for m in ["fable", "opus"] {
+            plan.entries.push(crate::rule::Use {
+                node: None,
+                harness: name.into(),
+                model: Some(m.into()),
+                effort: None,
+            });
+        }
+        assert_eq!(
+            wake_hold(list, name, None, &plan.entries[..1], now)
+                .unwrap()
+                .until,
+            Some(end)
+        );
+        assert!(wake_hold(list, name, None, &plan.entries, now).is_none());
+        let tuples = crate::placement::tuples(&plan, &|_| Some(list.clone()));
+        let (status, chosen) = crate::placement::walk(
+            &tuples,
+            &|_| crate::placement::NodeView {
+                live: true,
+                room: true,
+                runtimes: Some(list.clone()),
+            },
+            now,
+        );
+        assert_eq!(chosen, Some(1));
+        assert!(matches!(&status[0],crate::placement::Status::Out(why) if why.contains("Fable")));
+        // A second node without the new report fields remains eligible.
+        plan.nodes.push("node:second".into());
+        let by_node = |n: &str| {
+            let mut reports = list.clone();
+            if n == "node:second" {
+                for r in &mut reports {
+                    r.as_object_mut().unwrap().remove("model_limits");
+                }
+            }
+            Some(reports)
+        };
+        let tuples = crate::placement::tuples(&plan, &by_node);
+        let (_, chosen) = crate::placement::walk(
+            &tuples,
+            &|n| crate::placement::NodeView {
+                live: true,
+                room: true,
+                runtimes: by_node(n),
+            },
+            now,
+        );
+        let chosen = &tuples[chosen.unwrap()];
+        assert_eq!(chosen.node, "node:second");
+        assert_eq!(chosen.entry.model.as_deref(), Some("fable"));
+        plan.profile_model = Some("opus".into());
+        assert_eq!(
+            plan.model_on("node:test", &list[0], Some(&plan.entries[0]))
+                .as_deref(),
+            Some("opus")
+        );
+        plan.task_uses = plan.entries.clone();
+        assert_eq!(
+            plan.model_on("node:test", &list[0], Some(&plan.entries[0]))
+                .as_deref(),
+            Some("fable")
+        );
+        reg.retry(name).unwrap();
+        assert!(Registry::load(&cfg)
+            .unwrap()
+            .get(name)
+            .unwrap()
+            .model_hold(None, now)
+            .is_none());
+        assert!(report(&mut reg, "fable", info.clone()).0.is_empty());
+        reg.tick(end);
+        let limit = &reg.get(name).unwrap().health.model_limits["scope:scope"];
+        assert!(!limit.held && limit.utilization.is_none());
+        assert_eq!(limit.model, "Fable");
+        info["rateLimitType"] = json!("five_hour");
+        assert!(!report(&mut reg, "fable", info).1);
+        reg.tick(now);
+        assert!(!reg.get(name).unwrap().healthy(now));
     }
 
     /// `agy usage --json` on agy 1.5.22 (hlab, 2026-12-10), trimmed.

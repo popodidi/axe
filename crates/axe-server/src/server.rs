@@ -170,6 +170,10 @@ struct State {
     /// every request needs a credential (a `tokens` row, the ops token or a
     /// browser session): there is no instance token any more.
     no_auth: bool,
+    /// An open server on a loopback address with no `[server] domain`: the
+    /// host it listens on. It answers only loopback `Host` names and this
+    /// one (`access::open_refusal`). `None`: `hosts` decides, or any host.
+    local_only: Option<String>,
     /// The change signal: event streams and the Telegram board loops wait
     /// on it.
     changes: Signal,
@@ -1107,6 +1111,12 @@ fn runtime_config_view(
                     v[k] = x;
                 }
             }
+            if let Some(limits) = seen
+                .and_then(|s| t.listed(&s.view))
+                .and_then(|r| r.get("model_limits"))
+            {
+                v["model_limits"] = limits.clone();
+            }
             if t.session {
                 v["session"] = json!(true);
             }
@@ -1235,7 +1245,12 @@ fn unplaced(
     let runtime = session.and_then(|s| {
         let list = seen.view.runtimes.as_deref().unwrap_or_default();
         crate::runtime::resolve_listed(list, &s.agent)
-            .filter(|r| crate::runtime::listed_runs(r, None, now))
+            .filter(|r| {
+                crate::runtime::listed_runs(r, None, now)
+                    && !crate::runtime::listed_limits(r)
+                        .iter()
+                        .any(|l| l.holds(plan.model_on(node, r, None).as_deref(), now))
+            })
             .and_then(|r| r["name"].as_str().map(String::from))
     });
     if let Some(r) = runtime {
@@ -2468,6 +2483,8 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         db,
         ops_token,
         no_auth,
+        local_only: (no_auth && loopback && hosts.is_none())
+            .then(|| axe_core::hosts::host_name(&opts.listen)),
         changes: Signal::default(),
         stop: Arc::clone(&stop),
         connections: AtomicUsize::new(0),

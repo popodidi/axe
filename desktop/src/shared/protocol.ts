@@ -10,7 +10,7 @@ export const DESKTOP_PROTOCOL = 2;
  * server whose `min_node_protocol` is above it pauses the node (HTTP 426) until
  * Desktop updates. The node never replaces its own binary inside the app
  * (crates/axe-node/src/self_upgrade.rs `desktop_managed`). */
-export const NODE_PROTOCOL = 4;
+export const NODE_PROTOCOL = 5;
 /** The oldest server protocol Desktop talks to. */
 export const DESKTOP_MIN_SERVER_PROTOCOL = 2;
 export const PROTOCOL_HEADER = "x-axe-protocol";

@@ -145,6 +145,9 @@ harness = "codex"
     /// that provider in that state (its last key check).
     fn health(&self, name: &str, state: &str) {
         let body = match state.split_once('=') {
+            _ if state == "model_hold" => {
+                json!({"state":"ok","model_limits":{"scope:one":{"model":"Fable","held":true,"resets_at":4_000_000_000i64}}})
+            }
             _ if state == "limited" => json!({"state": state, "until": 4_000_000_000i64}),
             Some((p, s)) => json!({"state": "ok", "providers": {p: s}}),
             None => json!({"state": state}),
@@ -586,6 +589,37 @@ struct BotCase {
 }
 
 const BOT_CASES: &[BotCase] = &[
+    BotCase {
+        name: "a bot spawns the next model on its own runtime",
+        primary: "claude-1",
+        backup: None,
+        rules: &[&[
+            "--match",
+            "bot=b",
+            "--use",
+            "claude-code:fable",
+            "--use",
+            "claude-code:opus",
+        ]],
+        health: &[("claude-1", "model_hold"), ("claude-2", "model_hold")],
+        want: Some(("claude-1", "(bot=b)", &["--model", "opus"])),
+    },
+    BotCase {
+        name: "a bot on the CLI default waits for its own held login",
+        primary: "claude-1",
+        backup: None,
+        rules: &[],
+        health: &[("claude-1", "model_hold")],
+        want: None,
+    },
+    BotCase {
+        name: "a bot on the CLI default takes its own backup",
+        primary: "claude-1",
+        backup: Some("claude-2"),
+        rules: &[],
+        health: &[("claude-1", "model_hold")],
+        want: Some(("claude-2", "(bot=b)", &[])),
+    },
     BotCase {
         name: "the primary runs it",
         primary: "claude-1",
@@ -1302,4 +1336,44 @@ fn a_polling_node_picks_each_context_by_its_channel() {
         at("(bot=b,channel=telegram)").starts_with("codex-"),
         "{picks:?}"
     );
+}
+
+#[test]
+fn claude_model_hold_survives_a_restart_and_skips_only_that_family() {
+    let rig = Rig::new();
+    rig.dispatch_once();
+    let cli = rig.dir().join("bin/claude");
+    let report = r#"echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"seven_day_overage_included","resetsAt":4000000000,"isUsingOverage":true,"unifiedWindows":{"seven_day":{"utilization":0.71,"status":"allowed"}},"usageScopes":{"claimed":{"usage_scope":"one","utilization":1,"at_limit":true}}}}'"#;
+    std::fs::write(
+        &cli,
+        FAKE.replace("for a in", &format!("{report}\nfor a in")),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let mut a = vec!["task", "add", "--owner", common::OWNER, "--title", "test"];
+        a.extend_from_slice(args);
+        let id = rig.ok(&a).trim().parse().unwrap();
+        rig.dispatch_once();
+        rig.task_pick(id).unwrap()
+    };
+    assert_eq!(run(&["--use", "claude-code:claude-fable-5"]).0, "claude-1");
+    std::fs::write(&cli, FAKE).unwrap();
+    assert_eq!(run(&["--use", "claude-code:fable-6"]).0, "claude-2");
+    assert_eq!(run(&["--use", "claude-code:opus"]).0, "claude-1");
+    assert_eq!(
+        run(&["--agent", "claude-1", "--use", "claude-code:fable"]).0,
+        "claude-2"
+    );
+    rig.ok(&[
+        "rule",
+        "add",
+        "--default",
+        "--use",
+        "claude-1:fable",
+        "--use",
+        "claude-1:opus",
+    ]);
+    let (rt, _, args) = run(&[]);
+    assert_eq!(rt, "claude-1");
+    assert_eq!(args, ["--model", "opus"]);
 }

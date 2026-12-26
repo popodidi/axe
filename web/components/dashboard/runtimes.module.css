@@ -73,6 +73,11 @@
 
 /* A runtime's quota bar (QuotaCell, task 3153): wide enough to read the
    share at a glance, never so wide it crowds the other columns. */
+.meters {
+  display: grid;
+  gap: var(--space-1);
+}
+
 .quota {
   min-width: 10rem;
   width: 14rem;

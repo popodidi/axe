@@ -136,7 +136,7 @@ export function useCanvasBoxHost({
       get paneId() {
         return paneId;
       },
-      windowId: "main",
+      windowId: api.widgetRequest ? paneId : "main",
       get theme() {
         return stateRef.current.theme;
       },
@@ -167,7 +167,7 @@ export function useCanvasBoxHost({
         touch(scope: TouchScope, opts?: { force?: boolean }) {
           api.hubTouch(scope, opts);
         },
-        ...(trustTier === 1
+        ...(trustTier === 1 && !api.widgetRequest
           ? {
               action<A extends HubAction>(a: A): Promise<HubActionResult<A>> {
                 return api.hubAction(a);
@@ -208,7 +208,8 @@ export function useCanvasBoxHost({
         return () => void configListenersRef.current.delete(fn);
       },
       configurePane(patch) {
-        workspace.getState().configurePane(paneId, patch);
+        if (api.widgetRequest) api.widgetRequest({ type: "configure", patch });
+        else workspace.getState().configurePane(paneId, patch);
       },
       getState<T>() {
         return workspace.getState().panes[paneId]?.uiState as T | undefined;

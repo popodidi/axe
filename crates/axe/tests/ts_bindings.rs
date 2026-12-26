@@ -15,6 +15,7 @@ fn bindings() -> String {
     // The API serialises integers as JSON numbers, and ids stay far below 2^53.
     let cfg = Config::new().with_large_int("number");
     let decls = [
+        axe::runtime::ModelLimit::decl(&cfg),
         db::Task::decl(&cfg),
         db::TaskSummary::decl(&cfg),
         db::TaskList::decl(&cfg),

@@ -260,7 +260,8 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
 
     // A node of an old release (its level is also Axe Desktop's) waits for its upgrade: Desktop connects all the same.
     const old = await apiCall("POST", "/api/dispatcher/register", ownerToken, { id: "old-node", generation: "", protocol: 2 });
-    expect(old.json.server).toMatchObject({ min_protocol: NODE_PROTOCOL });
+    // `MIN_NODE_PROTOCOL` (crates/axe-core/src/version.rs), which may stay below the current level.
+    expect(old.json.server).toMatchObject({ min_protocol: 4 });
 
     // Register a dedicated test node so the local mono node never runs our fixture bot's wakes.
     const reg = await apiCall("POST", "/api/dispatcher/register", ownerToken, { id: "e2e-node", generation: "", protocol: NODE_PROTOCOL, relay_ids: true });

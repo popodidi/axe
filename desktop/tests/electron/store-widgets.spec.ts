@@ -53,8 +53,8 @@ async function uploadBundle(code: string): Promise<string> {
   return `blob:${((await res.json()) as { sha256: string }).sha256}`;
 }
 
-async function publish(id: string, title: string, version: string, rows: [string, string][]) {
-  const entryRef = await uploadBundle(bundle(title, rows));
+async function publish(id: string, title: string, version: string, rows: [string, string][], live = false) {
+  const entryRef = await uploadBundle(bundle(title, rows, live));
   const f = join(axe.dir, `${id}.json`);
   writeFileSync(
     f,
@@ -66,7 +66,7 @@ async function publish(id: string, title: string, version: string, rows: [string
       title,
       entry: { kind: "blob", ref: entryRef },
       sizing: { minWidth: 320, minHeight: 220 },
-      requestedCapabilities: [],
+      requestedCapabilities: live ? [{ view: "tasks.list", access: "read" }] : [],
       configSchema: { type: "object", additionalProperties: false, properties: {} },
       bindingsSchema: { type: "object", additionalProperties: false, properties: {} },
       defaults: {},
@@ -76,7 +76,7 @@ async function publish(id: string, title: string, version: string, rows: [string
 }
 
 // Styled only with the sandbox's Quiet tokens: no colors of its own.
-const bundle = (title: string, rows: [string, string][]) => `
+const bundle = (title: string, rows: [string, string][], live: boolean) => `
 export default function mount(root, host) {
   root.innerHTML = \`
     <style>
@@ -91,6 +91,9 @@ export default function mount(root, host) {
       <div class="title">${title}</div>
       <div class="card">${rows.map(([k, v]) => `<div class="row"><span>${k}</span><b>${v}</b></div>`).join("")}</div>
     </div>\`;
+  ${live ? `host.hub.subscribe({ kind: "tasks.list" }, (snapshot) => {
+    root.querySelector(".title").textContent = snapshot.tasks.length + " tasks";
+  });` : ""}
   host.setReadiness("ready");
 }
 `;
@@ -135,7 +138,7 @@ async function launch(userData: string): Promise<{ app: ElectronApplication; pag
   });
   const page = await app.firstWindow();
   await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setBounds({ x: 0, y: 0, width: 1280, height: 800 }));
+  await (await app.browserWindow(page)).evaluate((w) => w.setBounds({ x: 0, y: 0, width: 1280, height: 800 }));
   await dismissOffer(app);
   return { app, page };
 }
@@ -246,6 +249,167 @@ test("discovers, mounts, previews and removes store widgets", async () => {
     await expect(page.locator('[data-testid^="generated-removed-"]')).toHaveCount(0);
     await page.waitForTimeout(600);
     shot("09-light-after-restart");
+  } finally {
+    await app.close();
+  }
+});
+
+test("widget windows share live data, close independently and restore on launch", async () => {
+  test.setTimeout(150_000);
+  await publish("daily-board", "Daily board", "1.0.0", [["Ready", "12"], ["In review", "4"]], true);
+  const userData = mkdtempSync(join(tmpdir(), "axe-widget-windows-"));
+  let { app, page } = await launch(userData);
+  const action = () => page.getByRole("button", { name: "Open in new window" });
+  const open = async (button: ReturnType<typeof action>) => {
+    const next = app.waitForEvent("window", { timeout: 10000 });
+    await button.focus();
+    await button.press("Enter");
+    return next;
+  };
+  const capture = async (target: Page, name: string) => {
+    const dir = process.env.AXE_LIVE_DEV_SHOTS_DIR;
+    if (dir) {
+      await target.waitForTimeout(500);
+      await target.screenshot({
+        path: join(dir, name + ".png"), animations: "disabled",
+        style: '[aria-label="Chat"], [class*="_owner_"] { visibility: hidden !important }',
+      });
+    }
+  };
+  try {
+    await expect.poll(() => rc("list").ok, { timeout: 30_000 }).toBe(true);
+    expect(rc("set", "settings.theme=dark", "companion.form=side").ok).toBe(true);
+    const owner = await page.evaluate(async () => {
+      const bots = await window.axe.listBots();
+      if (!bots.ok) throw new Error(bots.error);
+      return `bot:${bots.value[0].name}`;
+    });
+    for (const title of ["Review release notes", "Update the test plan", "Check the weekly report"]) {
+      axe.cli("task", "add", "--title", title, "--owner", owner);
+    }
+    expect(rc("do", "workspace.pane.open", "widget=axe.tasks").ok).toBe(true);
+    await expect(page.getByText("Review release notes")).toBeVisible();
+    await hideRcToasts(page);
+    await page.getByTestId("chrome-chat-hide").click();
+    await action().hover();
+    await action().focus();
+    await capture(page, "action-dark");
+    const tasks = await open(action());
+    await expect(tasks.getByText("Review release notes")).toBeVisible();
+    expect(await tasks.evaluate(() => typeof window.axe.setWorkspace)).toBe("undefined");
+    const main = await app.browserWindow(page);
+    const child = await app.browserWindow(tasks);
+    await child.evaluate((w) => w.setSize(480, 600));
+    await expect.poll(() => tasks.evaluate(() => window.innerWidth)).toBe(480);
+    await capture(tasks, "small-dark");
+    await tasks.getByRole("radio", { name: "All", exact: true }).click();
+    await expect(page.getByRole("radio", { name: "All", exact: true })).toHaveAttribute("aria-checked", "true");
+    await capture(page, "canvas-dark");
+    await main.evaluate((w) => w.hide());
+    axe.cli("task", "add", "--title", "Check the dashboard", "--owner", owner);
+    await expect(tasks.getByText("Check the dashboard")).toBeVisible({ timeout: 15000 });
+    await tasks.getByText("Check the dashboard").click();
+    await expect.poll(() => main.evaluate((w) => w.isVisible())).toBe(true);
+    await page.keyboard.press("Escape");
+    await page.getByTestId("chrome-theme").click();
+    await expect(tasks.locator("html")).toHaveAttribute("data-theme", "light");
+    await action().focus();
+    await capture(page, "canvas-light");
+    await capture(tasks, "small-light");
+    const before = await tasks.locator('[data-testid^="tasks-preset-"]').elementHandle();
+    await child.evaluate((w) => { w.show(); w.setSize(1500, 900); });
+    await expect.poll(() => tasks.evaluate(() => window.innerWidth)).toBeGreaterThan(1000);
+    // Native Spaces transitions require an interactive macOS login session.
+    const native = process.platform === "darwin" && await child.evaluate((w) => w.isFocused());
+    if (!native) test.info().annotations.push({ type: "coverage", description: "No foreground macOS window for native Spaces" });
+    if (native) await child.evaluate((w) => new Promise<void>((resolve) => {
+      w.once("enter-full-screen", () => resolve());
+      w.setFullScreen(true);
+    }));
+    await capture(tasks, "large-light");
+    if (native) await child.evaluate((w) => new Promise<void>((resolve) => {
+      w.once("leave-full-screen", () => resolve());
+      w.setFullScreen(false);
+    }));
+    expect(await before?.evaluate((node) => node.isConnected)).toBe(true);
+    await child.evaluate((w) => {
+      w.webContents.focus();
+      w.webContents.sendInputEvent({ type: "keyDown", keyCode: "W", modifiers: [process.platform === "darwin" ? "meta" : "control"] });
+    });
+    await expect.poll(() => tasks.isClosed()).toBe(true);
+    await expect(page.getByText("Review release notes")).toBeVisible();
+    const restored = await open(action());
+    expect(rc("do", "workspace.pane.open", "widget=daily-board", "manifest=doc:widgets/daily-board/manifest.json").ok).toBe(true);
+    await expect.poll(() => sandboxTitles(app)).toEqual(["Daily board"]);
+    const board = await open(page.locator('[data-widget-id="daily-board"]').getByRole("button", { name: "Open in new window" }));
+    await expect.poll(() => sandboxTitles(app)).toEqual(["Daily board", "Daily board"]);
+    await expect(board.locator('[data-testid^="generated-widget-"]')).toBeVisible();
+    const boardWindow = await app.browserWindow(board);
+    const boardTheme = () => boardWindow.evaluate((w) => {
+      const view = w.contentView.children[0] as Electron.WebContentsView;
+      return view?.webContents.executeJavaScript("document.documentElement.dataset.theme");
+    });
+    await expect.poll(boardTheme).toBe("light");
+    await page.getByTestId("chrome-theme").click();
+    await expect.poll(boardTheme).toBe("dark");
+    await expect(board.locator("html")).not.toHaveAttribute("data-theme", "light");
+    const sandboxData = () => app.evaluate(async ({ webContents }) => Promise.all(webContents.getAllWebContents()
+      .filter((wc) => wc.getURL().startsWith("axe-widget://sandbox/"))
+      .map((wc) => wc.executeJavaScript('document.querySelector(".title")?.textContent'))));
+    await expect.poll(sandboxData).toEqual(["4 tasks", "4 tasks"]);
+    axe.cli("task", "add", "--title", "Prepare a demo", "--owner", owner);
+    await expect.poll(sandboxData).toEqual(["5 tasks", "5 tasks"]);
+    const widget = await app.browserWindow(restored);
+    await widget.evaluate((w) => { w.show(); w.setSize(1100, 700); });
+    await expect.poll(() => restored.evaluate(() => window.innerWidth)).toBe(1100);
+    if (native) await widget.evaluate((w) => new Promise<void>((resolve) => {
+      w.once("enter-full-screen", () => resolve());
+      w.setFullScreen(true);
+    }));
+    await capture(restored, "large-dark");
+    await page.getByTestId("chrome-chat-show").click();
+    await app.close();
+    ({ app, page } = await launch(userData));
+    await expect.poll(() => sandboxTitles(app), { timeout: 20000 }).toEqual(["Daily board", "Daily board"]);
+    const fullScreen = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.getTitle() === "Tasks")?.isFullScreen());
+    await expect.poll(fullScreen).toBe(native);
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+      .find((w) => w.getTitle() === "Tasks")?.getNormalBounds().width)).toBe(1100);
+    axe.cli("doc", "rm", "widgets/daily-board");
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.getTitle() === "Daily board"))).toBe(false);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a link in a widget window opens in the main window that was closed", async () => {
+  test.skip(process.platform === "darwin", "macOS hides the main window instead of closing it");
+  const userData = mkdtempSync(join(tmpdir(), "axe-widget-link-"));
+  const { app, page } = await launch(userData);
+  try {
+    await expect.poll(() => rc("list").ok, { timeout: 30_000 }).toBe(true);
+    const owner = await page.evaluate(async () => {
+      const bots = await window.axe.listBots();
+      if (!bots.ok) throw new Error(bots.error);
+      return `bot:${bots.value[0].name}`;
+    });
+    axe.cli("task", "add", "--title", "Plan the next sprint", "--owner", owner);
+    expect(rc("do", "workspace.pane.open", "widget=axe.tasks").ok).toBe(true);
+    await expect(page.getByText("Plan the next sprint")).toBeVisible();
+    const opened = app.waitForEvent("window", { timeout: 10_000 });
+    const action = page.getByRole("button", { name: "Open in new window" });
+    await action.focus();
+    await action.press("Enter");
+    const tasks = await opened;
+    await expect(tasks.getByText("Plan the next sprint")).toBeVisible();
+    // The canvas is saved a moment after a change.
+    await page.waitForTimeout(1000);
+    await (await app.browserWindow(page)).evaluate((w) => w.close());
+    await expect.poll(() => page.isClosed()).toBe(true);
+    const reopened = app.waitForEvent("window", { timeout: 30_000 });
+    await tasks.getByText("Plan the next sprint").click();
+    const main = await reopened;
+    await expect(main.getByRole("dialog").getByText("Plan the next sprint")).toBeVisible({ timeout: 30_000 });
   } finally {
     await app.close();
   }

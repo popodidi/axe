@@ -3,10 +3,12 @@ title: "HTTP API"
 description: "Authentication, sessions and where the route table lives."
 ---
 
-With a token, every request needs `Authorization: Bearer <token>` or, for
-reads, a browser read session; `/healthz`, `/metrics` and signed `/b/` links
-are open, and a page without either gets the login page (`allowed` and
-`login_route` in `crates/axe-server/src/server.rs`). The session is an HttpOnly
+Unless the server runs with `--no-auth`, every request on any listen address
+needs `Authorization: Bearer <token>` or, for reads, a browser read session.
+Open are `/healthz`, `/metrics`, signed `/b/` links, the sealed form page and
+the two calls whose code is the credential (`POST /api/nodes/join`,
+`POST /api/tokens/pairing/redeem`). A page without either gets the login page
+(`gate` and `login_route` in `crates/axe-server/src/server.rs`). The session is an HttpOnly
 cookie that makes reads for 30 days, except Telegram message content, asks
 and forms, which stay token-only (`private_read`); it also reads the store
 (blobs, docs) and service logs (`store_read`). Its only writes are the owner's
@@ -20,9 +22,11 @@ wake line shows `via <client> [<version>]`.
 ([What to set up next](../guides/progressive-setup.md)). A browser gets one from `axe web login-link` (a one-time code,
 `crates/axe-server/src/login.rs`; `--next board` lands on the bot's board, `/bots/<name>?tab=board`), an owner API key
 on `/login`, or `POST /api/session` with one; `POST /api/session-end`
-clears it (and revokes the session). Signing in on a page's login screen returns to that page. Unless it runs with `--no-auth`,
-every request but `/healthz`, `/metrics` and signed links needs a credential
-below, on any listen address. Expose it only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
+clears it (and revokes the session). Signing in on a page's login screen returns to that page.
+With `--no-auth` there is no credential to check, so a request from a page of
+another site is refused (403), and on loopback so is a foreign `Host` (404):
+[Configuration](config.md).
+Expose the server only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
 `{"error": "..."}`, and `X-Axe-Request-Id` makes a write retry-safe.
 
 ## Credentials and permissions
@@ -104,12 +108,12 @@ server computes them with the same rule as each request's check
 subscriptions, inbox, Telegram and control) and `bot.read` (reads), but no
 `bot.reach` or `bot.control` on any other bot. Bots reach each other
 through a per-bot binding instead: `axe bot add` grants `group:local_bots`
-`bot.reach` on `bot:<name>`, so every local bot may wake and message the
+`bot.reach` on `bot:<name>`, so every local bot may message the
 new one; `axe bot add --owner-only` skips it, and `axe bot access deny
 <bot> local_bots` removes it later, leaving that bot owner-only (no binding
-on `*` that would open every bot at once). On another bot, a wake (`POST /api/bots/<name>/wakes`) needs `bot.reach`
-and general control needs `bot.control` (`effective_perm` in
-`crates/axe-core/src/iam.rs`); a task run acts as the bot that owns its
+on `*` that would open every bot at once). General control of another bot needs `bot.control` (`effective_perm` in
+`crates/axe-core/src/iam.rs`), and no binding lets one bot wake another
+([Asking another bot](../guides/axe-chat.md#asking-another-bot)); a task run acts as the bot that owns its
 task, with that bot's bindings. Only that bot's own run token takes its inbox (`inbox --take`, the
 hooks). A refused call on another bot is a 403 whose body adds
 `missing_perm`, `blocked_by` (`bot:<name>`) and that bot's reach `policy`;
@@ -137,8 +141,7 @@ binding (a role or one permission, on `*` or `bot:<name>`), e.g.
 `GET/POST/DELETE /api/iam/bindings` and `/api/bots/<name>/access`; changes
 need `iam.admin` (the owner), are recorded in `iam_events` and send the
 owner one notice. `axe bot access audit-wakes --days 30`
-(`GET /api/iam/audit-wakes`) lists the cross-bot wakes of the last days with
-the `allow` that would keep each working, for the owner to pick.
+(`GET /api/iam/audit-wakes`) lists the cross-bot wakes of the last days.
 
 ### Delegating runtime selection
 
@@ -421,7 +424,7 @@ instead of replacing it; each conflict is told to the owner once.
 
 Each node has its own speech-to-text model, the one its bots' voice messages
 are transcribed with: `nodes.stt_model`, unset for the built-in
-`sensevoice-small` (store doc harvis/docs/decisions/axe-stt-model-choice.md).
+`sensevoice-small`.
 A node reports the models its OS and CPU support on register and with each
 admission report (`crates/axe-node/src/stt.rs`), and `GET /api/nodes` and
 `GET /api/nodes/<id>` show them as `stt`: `configured` (the setting, `null`
@@ -465,13 +468,7 @@ is downloaded twice.
 Telegram's `/stt` (`GET /api/views/stt`) shows each node's model, read
 only (`owner_views::stt`).
 
-Only the owner changes a bot's allowed nodes: with one, its work waits while
-that node is offline. The owner moves it with `axe bot set NAME --node ID --why …` (to an active node
-that has its runtimes; refused while it runs unless `--stop`), or binds a new
-one with `axe bot add --file F --node ID`. A move resets its sessions (a run still
-ending on the old node keeps none), closes its tunnels, has the old node
-stop its services and the new one start them, and queues a wake that tells
-the bot it moved with a fresh session and workspace.
+### Chats, forms, refs and search
 
 `/api/chats` and its sub-routes serve
 [axe_chat](../guides/axe-chat.md) (`chat.member`: each call is checked
@@ -1001,9 +998,10 @@ no `ETag` and are `no-store`, so none is ever a 304.
 
 Which reads is a fixed list, `COMPRESSED` in
 `crates/axe-service/src/catalog.rs`: tasks, goals, routines, runs, docs, the
-blob list, stats and the like. All else stays plain, because the length of a
+blob list, stats and the like; the node's run catalog
+(`POST /api/dispatcher/log-catalog`) is compressed too. All else stays plain, because the length of a
 compressed reply tells something about its content: tokens, sealed forms,
-runtime logins, chats, logs, services and tunnels. So do errors, files,
+runtime logins, chats, logs, services and tunnel lists. So do errors, files,
 blobs, ranges, streams and what a tunnel carries. The CLI and the node refuse
 a JSON reply over 256 MiB, counted after decompression.
 
@@ -1050,6 +1048,9 @@ string and the optional selection preview in `GET /api/runtime-config`.
 Older nodes skip exact runtime entries. Upgrade nodes before relying on them.
 Protocol 4 is the node that never asks for work: `min_node_protocol` is 4,
 while CLIs of any level are served.
+Protocol 5 adds optional `model_limits` to runtime reports and rule
+explanations. Older nodes omit them and older servers can ignore them.
+Both minimums stay the same.
 The node, the CLI and Axe Desktop send their level on every request and
 WebSocket upgrade as
 `x-axe-protocol: N` (`crates/axe-core/src/version.rs`); a request without it

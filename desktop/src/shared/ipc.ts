@@ -15,6 +15,7 @@ import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, 
 import type { UpdateState } from "./updates";
 import type { DesktopRange } from "./desktop-compat";
 import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
+import type { WindowWidget, WidgetRequest } from "./widget-window";
 import type { WidgetManifest } from "./canvas/contract";
 import type { WidgetBounds, WidgetEvent, WidgetMountOptions, WidgetPaneDiagnostics, WidgetPaneState } from "./widget-sandbox";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
@@ -79,6 +80,11 @@ export type ChatTarget = { chatId: number; threadId: number | null };
 export type OpenTarget = ({ kind: "chat" } & ChatTarget) | { kind: "ref"; ref: string };
 
 export type AxeApi = {
+  widgetWindows?(profile: string): Promise<string[]>;
+  syncWidgetWindow?(profile: string, paneId: string, widget: WindowWidget | null, open: boolean): void;
+  onWidgetRequest?(cb: (event: { profile: string; paneId: string; request: WidgetRequest }) => void): () => void;
+  onWindowWidget?(cb: (widget: WindowWidget) => void): () => void;
+  widgetRequest?(request: WidgetRequest): void;
   getState(): Promise<ConnState>;
   onState(cb: (s: ConnState) => void): () => void;
   getWindowState?(): Promise<WindowState>;
@@ -347,6 +353,10 @@ export type SinkChange = { sink: "desktop" | "telegram"; enabled?: boolean; conf
 export const CARDS_FRAME = "axe-cards";
 
 export const CH = {
+  widgetWindows: "axe:widget-windows",
+  syncWidgetWindow: "axe:sync-widget-window",
+  windowWidget: "axe:window-widget",
+  widgetRequest: "axe:widget-request",
   getState: "axe:get-state",
   state: "axe:state",
   getWindowState: "axe:get-window-state",

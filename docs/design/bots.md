@@ -39,7 +39,7 @@ routines. Nothing in code or in the dashboard is specific to one kind of bot.
 
 | Concept | Meaning |
 |---|---|
-| bot | Name, labels, repos, agent, identity, conduct, notes, active or paused, and its stored session |
+| bot | Name, labels, repos, agent, identity, conduct, notes, active or paused |
 | wake | A queued reason to run (self or owner wake, message, button, schedule, subscription batch), with a due time |
 | bot run | One spawned agent process. At most one live run per context, up to `max_concurrent_runs` contexts at once |
 | bot event | Append-only audit: identity, conduct and notes diffs, lifecycle, renames, run start and end, security drops |
@@ -62,10 +62,10 @@ again. A bot open to `local_bots` is owner-only under its new name, and what
 the owner granted the bot itself (access to another bot) stays with the old
 one. A node key changes no bot's name or retro settings. Everything keyed by the bot's
 id stays as it is: session, identity, conduct, notes, wakes, schedules,
-subscriptions and watches, goal links, runs, messages, cards and pins. The
+goal links, runs, messages, cards and pins. The
 references that hold the name as text move in one transaction: the owner of
 its tasks (`bot:OLD`, so asks and their ratings follow), goals, routines,
-services and tunnels, and rules matching `bot=OLD` or `owner=bot:OLD`. The server then moves the docs attached
+services and tunnels, its subscriptions and watches, and rules matching `bot=OLD` or `owner=bot:OLD`. The server then moves the docs attached
 to `owner:bot:OLD` to `owner:bot:NEW` in one doc commit; a failure there is a
 warning, not a rollback. Past actor strings stay as written; the `rename`
 bot event records old and new name, actor, `why` and `owner_ref`, so history
@@ -267,15 +267,15 @@ read-only slice of the dashboard for when the owner has no web access
 breakdown: by bot, its own runs plus runs of the tasks it owns with the rest
 under `no bot`, or by label (rows overlap), model or runtime, top 5 plus "others";
 `/cost <bot>`: that bot's own runs only; owner msg #5744, task 2230), its
-goals as their pins show them, its services, and the routines it owns, each
+open goals, its services, and the routines it owns, each
 one message linking to the web page (`/cost` has no web link,
 owner msg #5756). `/status` is a phone-sized summary: a
 bold headline with the bot's state and live run, wakes and the last run as a
 Taipei clock plus how far off, then its services and schedules, cron in words
 where it can (`cron_words`). An empty `/goals`, `/services` or `/routines`
 says in plain words what the primitive is and to just ask the bot, with no
-commands. `/node` is the node's latest sample, the same for every bot
-(`owner_views::node`): only the machine (CPU, memory and disk as
+commands. `/node` is one node's latest sample
+(`owner_views::node`; [which node](../user/primitives/bot.md)): only the machine (CPU, memory and disk as
 budget-style bars, runs by kind, one versions line; no quote block). Which bot runs and its services
 and schedules stay in that bot's `/status`, so the two never repeat.
 `/web` replies in the owner's private chat with a one-time web login link, only when `[server] domain` is set (`Gateway::web_reply` in `telegram.rs`); the same gates every other portal link Telegram shows.
@@ -336,7 +336,7 @@ is its home chat: the server asks for task cards only when it has one.
 A bot works through worktrees and PRs, creates tasks and routines and resumes
 holds, focused by its conduct. The server limits it to its own work and its
 role (`BOT_PERMS` in `crates/axe-core/src/iam.rs`, the owned-work gate in
-`crates/axe-server/src/server/access.rs`; [API](../user/reference/api.md#owned-work)).
+`crates/axe-service/src/host.rs`; [API](../user/reference/api.md#owned-work)).
 A bot approval passes `--approval-ref`, the owner message or press it acts on
 and `--owner-ref` on a goal, bot or label change the one behind it: both are
 recorded as given, never verified.

@@ -28,6 +28,9 @@ import {
   computeMinCanvasSize,
   DEFAULT_SPLIT_RATIO,
 } from "../../shared/canvas/split-tree";
+import { useWidgetWindows } from "./widget-window";
+import { supportsWindow } from "../../shared/widget-window";
+import { useProfileId } from "../draft-store";
 import { useAxe } from "../api";
 import { HubActiveContext } from "../hub-client";
 import { DotCanvas, reducedMotion as systemReducedMotion } from "../components/dot-canvas";
@@ -58,6 +61,7 @@ import {
 } from "./close-active-pane";
 import {
   CloseIcon,
+  ExternalOpenIcon,
   MoreIcon,
   ReadingModeIcon,
   SplitDownIcon,
@@ -225,6 +229,10 @@ function PaneBox({
 }) {
   const store = useWorkspaceStore();
   const hudStore = useContext(HudContext);
+  const api = useAxe();
+  const profile = useProfileId();
+  const manifest = store.getState().registry.get(pane.widgetId)?.manifest;
+  const removed = useWorkspace((s) => s.removedWidgets[pane.widgetId]);
   const titleInfo = useWorkspace((s) => s.titles[pane.paneId]);
   const readiness = useWorkspace((s) => s.readiness[pane.paneId]);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -396,6 +404,18 @@ function PaneBox({
                   }
                 >
                   <ReadingModeIcon className={styles.actionIcon} />
+                </button>
+              )}
+              {api.syncWidgetWindow && manifest && supportsWindow(manifest) && !removed && (
+                <button
+                  type="button"
+                  data-control="pane-window"
+                  className={styles.actionBtn}
+                  aria-label="Open in new window"
+                  title="Open in new window"
+                  onClick={() => api.syncWidgetWindow?.(profile, pane.paneId, { pane, manifest, theme }, true)}
+                >
+                  <ExternalOpenIcon className={styles.actionIcon} />
                 </button>
               )}
               {compactActions ? (
@@ -1215,6 +1235,7 @@ export function CanvasWorkspace({
   profileId?: string | null;
 }) {
   const api = useAxe();
+  useWidgetWindows(loading ? null : profileId, theme);
   const links = useLinkDispatch();
   const store = useWorkspaceStore();
   const hudStore = useContext(HudContext);

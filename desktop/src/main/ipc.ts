@@ -17,6 +17,11 @@ import type { DraftStore } from "./drafts";
 import { draftKey } from "./drafts";
 import type { ProfileStateStore } from "./profile-state-store";
 import type { BrowserViewManager } from "./browser-views";
+import { isTouchScopeAuthorized } from "../shared/widget-sandbox";
+import { storeManifestDocPath } from "../shared/canvas/contract";
+import type { WidgetWindows } from "./widget-windows";
+import { allowsWidgetIpc } from "./widget-window-state";
+import type { WindowWidget, WidgetRequest } from "../shared/widget-window";
 import type { WidgetViewManager } from "./widget-views";
 import type { CardsView } from "./cards-view";
 import type { HubIpcBridge, WebContentsLike } from "./hub/hub-ipc-bridge";
@@ -70,6 +75,8 @@ export type CliDeps = {
 };
 
 export type IpcDeps = {
+  mainSender?: () => number | undefined;
+  widgetWindows?: WidgetWindows;
   bridge: ClientBridge;
   /** Current native window chrome/fullscreen state; absent defaults to windowed without inset. */
   windowState?: () => WindowState;
@@ -164,10 +171,14 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
         return refused(500, err instanceof Error ? err.message : "failed");
       }
     };
+  const owner = (e: InvokeEvent) => e.sender && d.widgetWindows?.entries.get(e.sender.id);
+  const allowed = (e: InvokeEvent, channel: string, args: unknown[]) =>
+    !d.mainSender || (!!e.sender && (e.sender.id === d.mainSender() || allowsWidgetIpc(owner(e), channel, args)));
   const traced = d.trace;
   // Every channel goes through one of these two, so the activity log has all of them.
   const handle = (channel: string, fn: (e: InvokeEvent, ...args: unknown[]) => Promise<unknown>) =>
     ipc.handle(channel, async (e, ...args) => {
+      if (!allowed(e, channel, args)) return refused(403, "unexpected window");
       const startedAt = performance.now();
       const reply = await fn(e, ...args);
       const failed = reply as { ok?: unknown; error?: unknown } | null | undefined;
@@ -178,12 +189,13 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     });
   const on = (channel: string, fn: (e: InvokeEvent, ...args: unknown[]) => void) =>
     ipc.on(channel, (e, ...args) => {
+      if (!allowed(e, channel, args)) return;
       const startedAt = performance.now();
       fn(e, ...args);
       d.telemetry?.ipc(channel, startedAt, undefined);
     });
   ipc.on(CH.telemetry, (e, note) => {
-    if (validSender(e.senderFrame, d.app)) d.telemetry?.note(note);
+    if (allowed(e, CH.telemetry, []) && validSender(e.senderFrame, d.app)) d.telemetry?.note(note);
   });
   if (d.privacy) registerPrivacy({ handle, on, guard, valid: (e) => validSender(e.senderFrame, d.app) }, d.privacy);
   const P = d.profiles;
@@ -199,6 +211,17 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     if (!e.sender) return refused(400, "missing sender");
     try {
       const [spec] = validate.hubSubscribe(view);
+      const entry = owner(e);
+      if (entry) {
+        const { manifest, pane } = entry.widget;
+        const path = storeManifestDocPath(pane.manifestRef);
+        // The store host watches its own manifest. The sandbox itself still
+        // subscribes exclusively through WidgetViewManager's capability gate.
+        const authorized = entry.store
+          ? path && ((spec.kind === "doc.detail" && spec.path === path) || (spec.kind === "docs.list" && spec.prefix === path))
+          : manifest.requestedCapabilities.some((c) => c.view === spec.kind) || (manifest.id === "axe.runs" && spec.kind === "refs.batch");
+        if (!authorized) return refused(403, "view unavailable to this widget");
+      }
       return d.hub.subscribe(e.sender, spec);
     } catch (err) {
       if (err instanceof InvalidPayload) return refused(400, err.message);
@@ -325,6 +348,15 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid occlusion flag dropped.
     }
   });
+  handle(CH.widgetWindows, guard((profile: string) => d.widgetWindows?.ids(profile) ?? []));
+  on(CH.syncWidgetWindow, (e, profile, paneId, widget, open) => {
+    if (!validSender(e.senderFrame, d.app) || typeof profile !== "string" || typeof paneId !== "string" || typeof open !== "boolean") return;
+    d.widgetWindows?.sync(profile, paneId, widget as WindowWidget | null, open);
+  });
+  on(CH.widgetRequest, (e, request) => {
+    if (validSender(e.senderFrame, d.app) && e.sender) d.widgetWindows?.request(e.sender.id, request as WidgetRequest);
+  });
+  const viewsFor = (e: InvokeEvent) => owner(e)?.views ?? d.widgetViews;
   const noWidget = () => refused(404, "Generated widgets are not available in this build");
   handle(
     CH.widgetLoadManifest,
@@ -332,7 +364,13 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   );
   handle(
     CH.widgetMount,
-    guard((paneId: unknown, opts: unknown) => (d.widgetViews ? d.widgetViews.mount(...validate.widgetMount(paneId, opts)) : noWidget())),
+    (e, ...args) => guard((paneId: unknown, opts: unknown) => {
+      const views = viewsFor(e);
+      const [id, mount] = validate.widgetMount(paneId, opts);
+      const entry = owner(e);
+      if (entry) mount.manifest = entry.widget.manifest;
+      return views ? views.mount(id, mount) : noWidget();
+    })(e, ...args),
   );
   handle(
     CH.widgetInspect,
@@ -343,34 +381,38 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     }),
   );
   on(CH.widgetUpdateConfig, (e, paneId, next) => {
-    if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
+    const views = viewsFor(e);
+    if (!validSender(e.senderFrame, d.app) || !views) return;
     try {
-      d.widgetViews.updateConfig(...validate.widgetUpdateConfig(paneId, next));
+      views.updateConfig(...validate.widgetUpdateConfig(paneId, next));
     } catch {
       // Invalid config update dropped.
     }
   });
   on(CH.widgetUpdateEnv, (e, paneId, patch) => {
-    if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
+    const views = viewsFor(e);
+    if (!validSender(e.senderFrame, d.app) || !views) return;
     try {
-      d.widgetViews.updateEnv(...validate.widgetUpdateEnv(paneId, patch));
+      views.updateEnv(...validate.widgetUpdateEnv(paneId, patch));
     } catch {
       // Invalid env patch dropped.
     }
   });
   on(CH.widgetSetBounds, (e, paneId, bounds, visible) => {
-    if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
+    const views = viewsFor(e);
+    if (!validSender(e.senderFrame, d.app) || !views) return;
     try {
-      d.widgetViews.setBounds(...validate.browserSetBounds(paneId, bounds, visible));
+      views.setBounds(...validate.browserSetBounds(paneId, bounds, visible));
     } catch {
       // Invalid bounds dropped.
     }
   });
   on(CH.widgetDestroy, (e, paneId) => {
-    if (!validSender(e.senderFrame, d.app) || !d.widgetViews) return;
+    const views = viewsFor(e);
+    if (!validSender(e.senderFrame, d.app) || !views) return;
     try {
       const [pid] = validate.browserPaneId(paneId);
-      d.widgetViews.destroy(pid);
+      views.destroy(pid);
     } catch {
       // Invalid paneId dropped.
     }
@@ -396,6 +438,11 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     if (!validSender(e.senderFrame, d.app) || !d.hub) return;
     try {
       const [s, o] = validate.hubTouch(scope, opts);
+      const entry = owner(e);
+      if (entry) {
+        const views = new Set(entry.widget.manifest.requestedCapabilities.map((cap) => cap.view));
+        if (!isTouchScopeAuthorized(s, views) && !(s === "runs" && views.has("runs.list")) && !(s === "asks" && views.has("asks.list"))) return;
+      }
       d.hub.touch(s, o);
     } catch {
       // Invalid: dropped.

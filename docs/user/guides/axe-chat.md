@@ -5,8 +5,7 @@ description: "axe's own chat channel: direct chats and one-layer threads with yo
 
 Paths in `crates/axe-core/src/`, `crates/axe-server/src/` or `crates/axe/src/` (a file is in one) unless noted.
 
-`axe_chat` is a chat channel inside axe (store doc
-harvis/docs/decisions/axe-chat-channel.md). A chat is a first-class entity:
+`axe_chat` is a chat channel inside axe. A chat is a first-class entity:
 its members (you, and bots), its messages and a read cursor per member
 (`messaging.rs`). It is a second channel next to [Telegram](telegram.md),
 never a mirror of it: a bot answers where the message came from, and both
@@ -14,11 +13,10 @@ channels share the bot's one brain (notes, board, goals).
 
 ## Chats and wakes
 
-It is always on. Chats are how bots talk to each other
-(store doc harvis/docs/decisions/axe-chat-model.md). Telegram stays your channel: a
+It is always on. Chats are how bots talk to each other. Telegram stays your channel: a
 new bot gets no chat of its own, its home context stays Telegram, and the
 setup checklist's channel step still needs Telegram. A bot cannot wake
-another bot any more: `axe bot wake <other>` (`POST /api/bots/<other>/wakes`
+another bot: `axe bot wake <other>` (`POST /api/bots/<other>/wakes`
 from a bot) is refused (403) with the way to ask instead, `axe chat send
 <other> '<request>'`. A bot still wakes itself in any of its contexts, a task
 run wakes only the bot that owns its task, and you wake any bot.
@@ -197,12 +195,7 @@ A widget's `url` (and its Telegram link) is its manifest's doc page: the
 portal is read only and never runs a widget. A chat resolves only for its members and the
 owner.
 
-Axe Desktop shows them with the shared `@axe-os/ui` ref components
-(`packages/ui/src/components/ref-chip.tsx`): a ref the text names is an
-inline chip (state dot, id, title), the others sit under the text as one or
-two compact cards or, past two, as chips (the first four, then **+N more**);
-hovering a chip for 400 ms shows its preview card
-([Desktop](desktop.md)).
+Axe Desktop shows them as chips and cards ([Desktop](desktop.md)).
 
 ## API
 

@@ -1162,7 +1162,7 @@ proptest! {
         }
         let v = version::server_version(min, max_blob);
         prop_assert_eq!(v.protocol, version::PROTOCOL);
-        prop_assert_eq!(version::PROTOCOL, 4);
+        prop_assert_eq!(version::PROTOCOL, 5);
         prop_assert_eq!(v.min_protocol, min);
         prop_assert_eq!(v.min_node_protocol, min.max(version::MIN_NODE_PROTOCOL));
         for c in version::CAPABILITIES {

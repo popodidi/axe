@@ -65,6 +65,7 @@ describe("preload bundle", () => {
     const mod = { exports: {} };
     vm.runInNewContext(byFile.get("index.cjs")!, {
       require: sandboxRequire,
+      process: { argv: [] },
       module: mod,
       exports: mod.exports,
     });

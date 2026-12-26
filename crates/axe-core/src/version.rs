@@ -19,7 +19,8 @@ pub const VERSION: &str = env!("AXE_VERSION");
 /// node that only takes work the server pushes and asks for none.
 /// Optional features are named in [`CAPABILITIES`] instead, so a client
 /// degrades on what a server lacks rather than refusing it.
-pub const PROTOCOL: u32 = 4;
+/// 5 adds optional model limits to runtime reports.
+pub const PROTOCOL: u32 = 5;
 
 /// What this server offers beyond its protocol level, for a client to
 /// check before using it (`GET /api/version` `capabilities`, plus
