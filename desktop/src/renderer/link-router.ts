@@ -447,7 +447,7 @@ async function openStoreWidget(
 
 /** Uncovers a pane just opened: closes the preview it was opened from, and switches Full-Area
  *  Chat (`form: "full"`) to Side Chat (`form: "side"`) while preserving chat/draft/scroll. */
-function revealCanvas(hud: HudStore): void {
+export function revealCanvas(hud: HudStore): void {
   const s = hud.getState();
   if (s.preview) s.setPreview(null);
   if (s.form === "full") {

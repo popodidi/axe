@@ -184,7 +184,7 @@ export function MentionPicker({
   const kindLabel = kindFilter ? `${kindFilter}s` : "resources";
 
   const content = (
-    <div
+    <div data-command="chat.write"
       ref={listRef}
       id={id}
       role="listbox"
@@ -201,7 +201,7 @@ export function MentionPicker({
         <div className={styles.quiet} role="status">
           <span>Search unavailable</span>
           {onRetry && (
-            <button type="button" className={styles.retry} onClick={onRetry}>
+            <button data-command="chat.write" type="button" className={styles.retry} onClick={onRetry}>
               Retry
             </button>
           )}
@@ -233,7 +233,7 @@ export function MentionPicker({
             const active = idx === activeIndex;
             const optionId = `${id}-opt-${idx}`;
             return (
-              <div
+              <div data-command="chat.write"
                 key={item.ref}
                 id={optionId}
                 role="option"
@@ -255,7 +255,7 @@ export function MentionPicker({
             <div className={styles.quiet} role="status">
               <span>Some results unavailable</span>
               {onRetry && (
-                <button type="button" className={styles.retry} onClick={onRetry}>
+                <button data-command="chat.write" type="button" className={styles.retry} onClick={onRetry}>
                   Retry
                 </button>
               )}

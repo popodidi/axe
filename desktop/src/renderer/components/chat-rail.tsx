@@ -1291,7 +1291,7 @@ function ChatThreadSublayer({
             <li key={t.id} data-reorder-key={`t${t.id}`} className={styles.row}>
               {isEditing ? (
                 <div className={styles.threadEditWrap}>
-                  <input
+                  <input data-command="chat.rename"
                     ref={editInputRef}
                     type="text"
                     className={styles.threadEditInput}
@@ -1330,7 +1330,7 @@ function ChatThreadSublayer({
               ) : (
                 <>
                   <div className={styles.threadRowWrap} data-has-actions={canManage || undefined}>
-                    <button
+                    <button data-command="chat.open"
                       data-control="sidebar-thread"
                       type="button"
                       className={styles.threadItem}
@@ -1376,7 +1376,7 @@ function ChatThreadSublayer({
                     </button>
                     {canManage && (
                       <div className={styles.threadRowActions}>
-                        <button
+                        <button data-command="chat.rename"
                           type="button"
                           className={styles.threadActionBtn}
                           aria-label={`Rename thread ${title}`}
@@ -1389,7 +1389,7 @@ function ChatThreadSublayer({
                         >
                           <RenameMiniGlyph />
                         </button>
-                        <button
+                        <button data-command="chat.rename"
                           type="button"
                           className={styles.threadActionBtn}
                           disabled={archivingId === t.id}
@@ -1418,7 +1418,7 @@ function ChatThreadSublayer({
         })}
       </ul>
       {count > 0 && (
-        <button
+        <button data-command="sidebar.threads"
           type="button"
           className={styles.allThreads}
           data-chat-rail-item=""
@@ -1566,7 +1566,7 @@ function SidebarThreadsPage({
   const displayCount = Math.max(totalThreads, threads.length);
 
   return (
-    <div
+    <div data-command="sidebar.threads"
       className={styles.pageThreads}
       data-phase={phase}
       data-testid="sidebar-threads-page"
@@ -1577,7 +1577,7 @@ function SidebarThreadsPage({
       onKeyDown={onPageKeyDown}
     >
       <div className={styles.pageHeader}>
-        <button
+        <button data-command="sidebar.threads"
           type="button"
           className={styles.backBtn}
           data-testid="sidebar-threads-back"
@@ -1588,7 +1588,7 @@ function SidebarThreadsPage({
           <span>Back</span>
         </button>
         {overlay && onClose && (
-          <button data-control="sidebar-close" type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
+          <button data-command="sidebar.toggle" data-control="sidebar-close" type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
             ×
           </button>
         )}
@@ -1603,7 +1603,7 @@ function SidebarThreadsPage({
         </span>
       </div>
       <div className={styles.pageSearchBox}>
-        <input
+        <input data-command="sidebar.threads"
           ref={inputRef}
           type="text"
           className={styles.pageSearchInput}
@@ -1642,7 +1642,7 @@ function SidebarThreadsPage({
                 const time = ago(t.updated_at);
                 return (
                   <li key={t.id} data-reorder-key={`t${t.id}`} className={styles.row}>
-                    <button
+                    <button data-command="chat.open"
                       data-control="sidebar-thread"
                       type="button"
                       className={styles.threadItem}
@@ -1681,7 +1681,7 @@ function SidebarThreadsPage({
               })}
             </ul>
             {pages.next && (
-              <button
+              <button data-command="sidebar.threads"
                 type="button"
                 className={styles.loadMore}
                 disabled={pages.loadingMore}
@@ -1696,7 +1696,7 @@ function SidebarThreadsPage({
       </div>
       <div className={styles.pageFooter}>
         <label className={styles.archiveToggle}>
-          <input
+          <input data-command="sidebar.threads"
             type="checkbox"
             checked={includeArchived}
             onChange={(e) => onFilter({ includeArchived: e.target.checked })}
@@ -2035,7 +2035,7 @@ export function ChatRail({
     if (item.readOnly) {
       return (
         <li key={item.id} data-reorder-key={item.id} className={styles.row}>
-          <button
+          <button data-command="chat.open"
             data-control="sidebar-archived-chat"
             type="button"
             className={styles.roItem}
@@ -2080,7 +2080,7 @@ export function ChatRail({
           data-selection-target={selected && item.chatId !== null ? `c:${item.chatId}` : undefined}
           data-selection-radius="primary"
         >
-          <button
+          <button data-command="chat.open"
             data-control="sidebar-chat"
             type="button"
             className={styles.item}
@@ -2123,7 +2123,7 @@ export function ChatRail({
             </span>
           </button>
           {hasThreads && item.chatId !== null && (
-            <button
+            <button data-command="chat.expand"
               type="button"
               className={styles.expandBtn}
               aria-label={isExpanded ? `Collapse threads for ${item.label}` : `Expand threads for ${item.label}`}
@@ -2159,7 +2159,7 @@ export function ChatRail({
   };
 
   const rail = (
-    <nav
+    <nav data-command="chat.open"
       ref={navRef}
       className={styles.rail}
       data-overlay={overlay || undefined}
@@ -2180,7 +2180,7 @@ export function ChatRail({
             <span className={styles.headerRight}>
               <span className={styles.count}>{writable.length}</span>
               {overlay && onClose && (
-                <button data-control="sidebar-close" type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
+                <button data-command="sidebar.toggle" data-control="sidebar-close" type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
                   ×
                 </button>
               )}
@@ -2228,7 +2228,7 @@ export function ChatRail({
 
   if (!overlay) return rail;
   return (
-    <div
+    <div data-command="sidebar.toggle"
       className={styles.scrim}
       data-testid="chat-rail-scrim"
       onMouseDown={(e) => {

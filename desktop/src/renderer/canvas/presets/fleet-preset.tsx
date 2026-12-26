@@ -145,7 +145,7 @@ export function FleetPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
         ) : nodes.status === "error" ? (
           <div className={styles.stateBox}>
             <Alert>Unable to load nodes: {nodes.error ?? "unknown error"}</Alert>
-            <Button size="sm" onClick={() => host.hub.touch("nodes", { force: true })}>
+            <Button data-command="pane.press" size="sm" onClick={() => host.hub.touch("nodes", { force: true })}>
               Retry
             </Button>
           </div>
@@ -179,7 +179,7 @@ export function FleetPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
         ) : groups.every((g) => g.state === "failed") ? (
           <div className={styles.stateBox}>
             <Alert>Unable to load runtimes: {groups[0]?.error ?? "unknown error"}</Alert>
-            <Button size="sm" onClick={() => host.hub.touch("runtimes", { force: true })}>
+            <Button data-command="pane.press" size="sm" onClick={() => host.hub.touch("runtimes", { force: true })}>
               Retry
             </Button>
           </div>

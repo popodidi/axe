@@ -326,12 +326,12 @@ describe("a bot's grant", () => {
     expect(t.host.driveView()).toMatchObject({ prompt: null, driver: { bot: "cos", changes: 6 } });
   });
 
-  it("reaches no other setting: remote control, connection, keys, node, CLI and updates have no path", async () => {
+  it("reaches no other setting: remote control, connection, keys, node, CLI and installing updates have no path", async () => {
     const t = await setup();
     await t.set(off, bot(4));
     await answer(t.host, "allow_run");
-    const settable = rcEntries().filter((e) => e.scope === "settings" && !e.action).map((e) => e.name);
-    expect(settable.filter((n) => !/^settings\.(rules|notifications)\./.test(n))).toEqual(["companion.side", "settings.appIcon", "settings.theme"]);
+    const settable = rcEntries().filter((e) => e.scope === "settings" && !e.action && e.kind !== "read").map((e) => e.name);
+    expect(settable.filter((n) => !/^settings\.(rules|notifications)\./.test(n))).toEqual(["companion.side", "settings.appIcon", "settings.theme", "settings.voice.language", "settings.voice.microphone", "settings.voice.model"]);
     const rc = structuredClone(t.api.profiles.app.rc);
     for (const path of ["settings.remote.enabled", "settings.rc.allowedBots", "rc.enabled", "settings.connection.apiKey", "settings.connection.url", "settings.node.enabled", "settings.cli.path", "settings.updates.channel", "settings.notifications.offerDismissed"]) {
       // The owner's own things say so; the rest are just not there.

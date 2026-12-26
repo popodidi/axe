@@ -441,6 +441,12 @@
   color: var(--text-tertiary);
 }
 
+.menuRule {
+  height: 1px;
+  margin: var(--space-4px) var(--space-1);
+  background: var(--border-subtle);
+}
+
 .menuItem {
   display: flex;
   align-items: center;

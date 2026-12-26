@@ -26,7 +26,7 @@
 import { appendFileSync, existsSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { homedir, hostname, userInfo } from "node:os";
-import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, session, shell, systemPreferences } from "electron";
+import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
 import appIcon from "../../build/icons/512x512.png?asset";
 import axeDark from "../../build/app-icons/axe-dark.png?asset";
@@ -65,6 +65,8 @@ import { profilesState, registerIpc } from "./ipc";
 import { RcHost } from "./rc/rc-host";
 import { captureScopedScreenshot, type MeasuredScreenshotTarget } from "./rc/rc-screenshot";
 import { RcUiChannel } from "./rc/rc-ui-channel";
+import { windowControl } from "./rc/window-control";
+import { WINDOW_MIN } from "../shared/app-rc";
 import { RC_FEATURES, RC_LEVEL } from "../shared/rc";
 import { NodeController, nodeSkew } from "./node/node-controller";
 import { NodeEnroller } from "./node/node-enroller";
@@ -208,6 +210,7 @@ const trace = traceFile ? (channel: string, v: unknown) => appendFileSync(traceF
 let drafts: DraftStore;
 let workspaces: ProfileStateStore;
 let uiStates: ProfileStateStore;
+let layouts: ProfileStateStore;
 let browserViews: BrowserViewManager;
 let widgetWindows: WidgetWindows;
 let widgetViews: WidgetViewManager;
@@ -227,6 +230,8 @@ let onNewTabShortcut: (() => void) | null = null;
 let onCardAppKey: ((input: BeforeInputLike) => void) | null = null;
 let onSettingsShortcut: (() => void) | null = null;
 let onChatShortcut: ((command: ChatShortcutCommand) => void) | null = null;
+/** The window was resized, or went in or out of full screen. */
+let onWindowMoved: (() => void) | null = null;
 let onSelectTabShortcut: ((tab: TabNumber) => void) | null = null;
 /** Set once Desktop is really quitting: closing the window then closes it. */
 let quitting = false;
@@ -302,8 +307,8 @@ function createWindow() {
     title: id.name,
     width: 1280,
     height: 860,
-    minWidth: 560,
-    minHeight: 480,
+    minWidth: WINDOW_MIN.width,
+    minHeight: WINDOW_MIN.height,
     show: false,
     // Linux and Windows take the window's icon from here (taskbar, window
     // switcher); macOS from the bundle's icon.icns (scripts/make_icons.mjs).
@@ -314,8 +319,12 @@ function createWindow() {
   telemetry.watchWindow(win);
   windowChrome = attachWindowChrome(win, {
     platform: process.platform,
-    onChange: (state) => send(CH.windowState, state),
+    onChange: (state) => {
+      send(CH.windowState, state);
+      onWindowMoved?.();
+    },
   });
+  win.on("resize", () => onWindowMoved?.());
   const contents = win.webContents;
   const cards = new CardsView(win, {
     // Focus in a card is focus in the window: the same keys.
@@ -416,6 +425,7 @@ app.whenReady().then(async () => {
   drafts = new DraftStore(join(userData, "drafts.json"));
   workspaces = new ProfileStateStore(join(userData, "workspaces.json"));
   uiStates = new ProfileStateStore(join(userData, "ui-state.json"), MAX_UI_STATE_BYTES);
+  layouts = new ProfileStateStore(join(userData, "layouts.json"));
   hub = new AxeDataHub({ transport: bridgeTransport(bridge), connected: false });
   hubBridge = new HubIpcBridge({
     hub,
@@ -869,6 +879,7 @@ app.whenReady().then(async () => {
         notify();
       },
     },
+    window: windowControl(() => win, (w) => screen.getDisplayMatching(w.getBounds()).workArea),
     activeProfile: () => (store.activeId ? (store.get(store.activeId)?.name ?? null) : null),
     screenshot: (args) =>
       captureScopedScreenshot(args, {
@@ -900,6 +911,7 @@ app.whenReady().then(async () => {
       })();
     },
   });
+  onWindowMoved = () => rcHost.onSettingsChanged();
   bridge.setRc({
     hello: () => ({ ...rcInfo(), rc: RC_LEVEL, features: RC_FEATURES, enabled: rcHost.enabled }),
     handle: (req) => rcHost.handle(req),
@@ -1017,6 +1029,7 @@ app.whenReady().then(async () => {
     drafts,
     workspaces,
     uiStates,
+    layouts,
     copy: (t) => clipboard.writeText(t),
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
     updates,
@@ -1203,6 +1216,7 @@ app.on("before-quit", () => {
   drafts?.flush();
   workspaces?.flush();
   uiStates?.flush();
+  layouts?.flush();
   browserViews?.destroyAll();
   widgetViews?.destroyAll();
   trayHubUnsub?.();

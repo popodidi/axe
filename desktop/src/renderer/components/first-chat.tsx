@@ -58,7 +58,7 @@ export function FirstChat({ chat, bot, me, local }: { chat: Chat; bot: string; m
       </header>
       <div className={styles.starters}>
         {starters.map((s) => (
-          <button key={s.id} type="button" className={styles.starter} data-control="first-chat-starter" data-starter={s.id} disabled={busy} onClick={s.go}>
+          <button data-command="message.send" key={s.id} type="button" className={styles.starter} data-control="first-chat-starter" data-starter={s.id} disabled={busy} onClick={s.go}>
             <span className={styles.starterTitle}>{s.title}</span>
             <span className={styles.starterText}>{s.text}</span>
           </button>
@@ -72,7 +72,7 @@ export function FirstChat({ chat, bot, me, local }: { chat: Chat; bot: string; m
       {local && (
         <p className={styles.note}>
           I work while this Mac is awake.{" "}
-          <Button data-control="first-chat-cloud" variant="link" onClick={() => void api.openExternal(CLOUD_CONSOLE)}>
+          <Button data-command="app.leave" data-control="first-chat-cloud" variant="link" onClick={() => void api.openExternal(CLOUD_CONSOLE)}>
             Axe Cloud
           </Button>{" "}
           keeps bots working when it sleeps.

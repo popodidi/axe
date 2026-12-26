@@ -173,7 +173,7 @@ export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: Canv
       <div className={styles.controls}>
         <div className={styles.pills} role="radiogroup" aria-label="Asks from the last">
           {RANGES.map((r) => (
-            <button
+            <button data-command="pane.settings"
               key={r.id}
               type="button"
               role="radio"
@@ -195,7 +195,7 @@ export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: Canv
       ) : tasksSnap.status === "error" ? (
         <div className={styles.stateBox}>
           <Alert>Unable to load escalated tasks: {tasksSnap.error ?? "unknown error"}</Alert>
-          <Button size="sm" onClick={retry}>
+          <Button data-command="pane.press" size="sm" onClick={retry}>
             Retry
           </Button>
         </div>
@@ -214,7 +214,7 @@ export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: Canv
               <ul className={styles.list} data-testid={`attention-escalated-${pane.paneId}`}>
                 {escalated.map(({ task, ask, since }) => (
                   <li key={task.id}>
-                    <button
+                    <button data-command="link.open"
                       type="button"
                       className={styles.row}
                       data-selected={shownTaskId === task.id || undefined}
@@ -261,7 +261,7 @@ export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: Canv
             ) : asksSnap.status === "error" ? (
               <div className={styles.stateBox}>
                 <Alert>Unable to load asks: {asksSnap.error ?? "unknown error"}</Alert>
-                <Button size="sm" onClick={retry}>
+                <Button data-command="pane.press" size="sm" onClick={retry}>
                   Retry
                 </Button>
               </div>
@@ -273,7 +273,7 @@ export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: Canv
               <ul className={styles.list} data-testid={`attention-cards-${pane.paneId}`}>
                 {cards.map((c) => (
                   <li key={c.id}>
-                    <button
+                    <button data-command="link.open"
                       type="button"
                       className={styles.row}
                       data-testid={`attention-card-${c.id}`}

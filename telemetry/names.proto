@@ -740,7 +740,9 @@ enum Channel {
   CHANNEL_PICK_FOLDER = 147 [(name) = "pick-folder"];
   CHANNEL_RC_ANSWER = 148 [(name) = "rc-answer"];
   CHANNEL_RC_ANSWER_TYPING = 149 [(name) = "rc-answer-typing"];
-  CHANNEL_RC_TOUR = 150 [(name) = "rc-tour"];
+  CHANNEL_GET_LAYOUTS = 150 [(name) = "get-layouts"];
+  CHANNEL_SET_LAYOUTS = 151 [(name) = "set-layouts"];
+  CHANNEL_RC_TOUR = 152 [(name) = "rc-tour"];
 }
 
 // What you did to the data the window shows.

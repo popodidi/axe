@@ -246,7 +246,7 @@ export function TourCard({ tour, chat, thread, bot, local, drive, onThread, onCo
     });
 
   const press = (label: string, go: (e: MouseEvent<HTMLButtonElement>) => void, variant: "primary" | "secondary" | "ghost" = "secondary") => (
-    <Button data-control={CONTROL} variant={variant} size="md" disabled={busy} onClick={go}>
+    <Button data-command="tour.take" data-control={CONTROL} variant={variant} size="md" disabled={busy} onClick={go}>
       {label}
     </Button>
   );
@@ -295,19 +295,19 @@ export function TourCard({ tour, chat, thread, bot, local, drive, onThread, onCo
     const picked = KINDS.find((k) => k.kind === kind);
     step = picked ? (
       <Step title={picked.ask} error={error}>
-        <form
+        <form data-command="tour.take"
           className={styles.form}
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
             if (about.trim()) void start(picked.kind, about.trim());
           }}
         >
-          <Input className={styles.input} aria-label={picked.ask} placeholder={picked.hint} value={about} maxLength={1000} autoFocus onChange={(e) => setAbout(e.target.value)} />
-          <Button data-control={CONTROL} type="submit" variant="primary" size="md" busy={busy} disabled={!about.trim()}>
+          <Input data-command="tour.take" className={styles.input} aria-label={picked.ask} placeholder={picked.hint} value={about} maxLength={1000} autoFocus onChange={(e) => setAbout(e.target.value)} />
+          <Button data-command="tour.take" data-control={CONTROL} type="submit" variant="primary" size="md" busy={busy} disabled={!about.trim()}>
             Start
           </Button>
           <Button
-            data-control={CONTROL}
+            data-command="tour.take" data-control={CONTROL}
             variant="ghost"
             size="md"
             disabled={busy}
@@ -324,7 +324,7 @@ export function TourCard({ tour, chat, thread, bot, local, drive, onThread, onCo
       <Step title="What are you working on?" text="Pick one and I write you a first page about it." error={error}>
         <div className={styles.kinds}>
           {KINDS.map((k) => (
-            <button key={k.kind} type="button" className={styles.kind} data-control={CONTROL} disabled={busy} onClick={() => pick(k.kind)}>
+            <button key={k.kind} type="button" className={styles.kind} data-command="tour.take" data-control={CONTROL} disabled={busy} onClick={() => pick(k.kind)}>
               <span className={styles.kindTitle}>{k.title}</span>
               <span className={styles.kindText}>{k.text}</span>
             </button>
@@ -412,7 +412,7 @@ export function TourCard({ tour, chat, thread, bot, local, drive, onThread, onCo
     const problem = typed === bot ? null : typed ? botNameProblem(typed) : null;
     step = (
       <Step title="Want to give me another name?" error={problem ?? error}>
-        <form
+        <form data-command="tour.take"
           className={styles.form}
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
@@ -424,7 +424,7 @@ export function TourCard({ tour, chat, thread, bot, local, drive, onThread, onCo
             });
           }}
         >
-          <Input
+          <Input data-command="tour.take"
             className={styles.input}
             aria-label="Name"
             aria-invalid={problem ? true : undefined}
@@ -437,10 +437,10 @@ export function TourCard({ tour, chat, thread, bot, local, drive, onThread, onCo
               setError(null);
             }}
           />
-          <Button data-control={CONTROL} type="submit" variant="primary" size="md" busy={busy} disabled={!typed || typed === bot || !!problem}>
+          <Button data-command="tour.take" data-control={CONTROL} type="submit" variant="primary" size="md" busy={busy} disabled={!typed || typed === bot || !!problem}>
             Rename
           </Button>
-          <Button data-control={CONTROL} variant="ghost" size="md" disabled={busy} onClick={next}>
+          <Button data-command="tour.take" data-control={CONTROL} variant="ghost" size="md" disabled={busy} onClick={next}>
             Keep {bot}
           </Button>
         </form>
@@ -452,7 +452,7 @@ export function TourCard({ tour, chat, thread, bot, local, drive, onThread, onCo
       <Step title="That is the tour" text="More, whenever you want it:" error={error}>
         {row(
           <Button
-            data-control={CONTROL}
+            data-command="tour.take" data-control={CONTROL}
             size="md"
             aria-expanded={keys}
             onClick={() => {
@@ -494,7 +494,7 @@ export function TourCard({ tour, chat, thread, bot, local, drive, onThread, onCo
       {!stopped && tour.step !== "menu" && (
         <header className={styles.head}>
           <span className={styles.count}>{n <= COUNTED ? `Step ${n} of ${COUNTED}${mayControl && n > 1 ? " · I can control this window" : ""}` : "One more thing"}</span>
-          <Button data-control={CONTROL} variant="ghost" onClick={() => set({ ...tour, on: false })}>
+          <Button data-command="tour.take" data-control={CONTROL} variant="ghost" onClick={() => set({ ...tour, on: false })}>
             Stop tour
           </Button>
         </header>

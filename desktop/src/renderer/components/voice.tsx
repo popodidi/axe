@@ -15,7 +15,7 @@ import { Alert, Button, Panel, PanelHead, Select, Spinner } from "@axe-os/ui";
 import { megabytes, type LocalStt } from "../../shared/stt";
 import { VOICE_LANGUAGES, type VoiceLanguage } from "../../shared/voice";
 import { unwrap, useAxe } from "../api";
-import { useRecorder, type Microphone } from "../recorder";
+import { micLabels, useRecorder, type Microphone } from "../recorder";
 import { refreshLocalStt, requestVoiceSettings, useLocalStt } from "../stt";
 import { setVoicePrefs, useVoicePrefs } from "../voice-prefs";
 import { Progress } from "./speech-models";
@@ -45,14 +45,11 @@ const CROSS = "M4.5 4.5l7 7M11.5 4.5l-7 7";
 
 export function MicButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
-    <button data-control="voice-start" type="button" className={styles.tool} aria-label="Start voice input" title="Voice input (hold ⌥Space)" disabled={disabled} onClick={onClick}>
+    <button data-command="voice.record" data-control="voice-start" type="button" className={styles.tool} aria-label="Start voice input" title="Voice input (hold ⌥Space)" disabled={disabled} onClick={onClick}>
       <Icon d={MIC} />
     </button>
   );
 }
-
-/** The microphones as the menu lists them: a missing label gets a number. */
-export const micLabels = (list: Microphone[]) => list.map((m, i) => ({ id: m.id, label: m.label || `Microphone ${i + 1}` }));
 
 export function VoiceMenu() {
   const api = useAxe();
@@ -78,7 +75,7 @@ export function VoiceMenu() {
                 <Menu.Group>
                   <Menu.GroupLabel className={styles.label}>Model</Menu.GroupLabel>
                   {installed.length > 0 && (
-                    <Menu.RadioGroup value={stt.data.voiceModel} onValueChange={(v: string) => void api.setAppSettings({ sttModel: v })}>
+                    <Menu.RadioGroup data-command="voice.model" value={stt.data.voiceModel} onValueChange={(v: string) => void api.setAppSettings({ sttModel: v })}>
                       {installed.map((m) => (
                         <Menu.RadioItem key={m.id} className={styles.item} value={m.id} closeOnClick>
                           <Menu.RadioItemIndicator className={styles.check} keepMounted>
@@ -89,7 +86,7 @@ export function VoiceMenu() {
                       ))}
                     </Menu.RadioGroup>
                   )}
-                  <Menu.Item className={styles.item} onClick={requestVoiceSettings}>
+                  <Menu.Item data-command="settings.open" className={styles.item} onClick={requestVoiceSettings}>
                     <span className={styles.check} />
                     Manage models…
                   </Menu.Item>
@@ -99,7 +96,7 @@ export function VoiceMenu() {
             )}
             <Menu.Group>
               <Menu.GroupLabel className={styles.label}>Microphone</Menu.GroupLabel>
-              <Menu.RadioGroup value={device} onValueChange={(v: string) => setVoicePrefs({ deviceId: v || null })}>
+              <Menu.RadioGroup data-command="voice.microphone" value={device} onValueChange={(v: string) => setVoicePrefs({ deviceId: v || null })}>
                 <Menu.RadioItem className={styles.item} value="" closeOnClick>
                   <Menu.RadioItemIndicator className={styles.check} keepMounted>
                     <Icon d={CHECK} />
@@ -120,7 +117,7 @@ export function VoiceMenu() {
             <Menu.Separator className={styles.separator} />
             <Menu.Group>
               <Menu.GroupLabel className={styles.label}>Language</Menu.GroupLabel>
-              <Menu.RadioGroup value={prefs.language} onValueChange={(v: VoiceLanguage) => setVoicePrefs({ language: v })}>
+              <Menu.RadioGroup data-command="voice.language" value={prefs.language} onValueChange={(v: VoiceLanguage) => setVoicePrefs({ language: v })}>
                 {VOICE_LANGUAGES.map((l) => (
                   <Menu.RadioItem key={l.id} className={styles.item} value={l.id} closeOnClick>
                     <Menu.RadioItemIndicator className={styles.check} keepMounted>
@@ -183,7 +180,7 @@ export function VoiceStrip({ voice, onCancel, onDone, now }: { voice: VoicePhase
   const elapsed = recording ? elapsedText(now() - voice.started) : "";
   return (
     <div className={styles.strip} data-voice={voice.phase} data-axe-layer="" data-hud-layer="" data-testid="voice-strip">
-      <button data-control="voice-cancel" type="button" className={styles.tool} aria-label={recording ? "Cancel voice input" : "Cancel transcription"} title="Cancel (Esc)" onClick={onCancel}>
+      <button data-command="voice.record" data-control="voice-cancel" type="button" className={styles.tool} aria-label={recording ? "Cancel voice input" : "Cancel transcription"} title="Cancel (Esc)" onClick={onCancel}>
         <Icon d={CROSS} />
       </button>
       {voice.phase === "transcribing" ? (
@@ -199,7 +196,7 @@ export function VoiceStrip({ voice, onCancel, onDone, now }: { voice: VoicePhase
           </span>
           {recording && <Meter level={voice.level} />}
           <span className={styles.time}>{elapsed}</span>
-          <button data-control="voice-done" ref={done} type="button" className={styles.done} aria-label="Stop and transcribe" title="Stop and transcribe (Enter)" disabled={!recording} onClick={onDone}>
+          <button data-command="voice.record" data-control="voice-done" ref={done} type="button" className={styles.done} aria-label="Stop and transcribe" title="Stop and transcribe (Enter)" disabled={!recording} onClick={onDone}>
             <Icon d={CHECK} />
           </button>
         </>
@@ -223,7 +220,7 @@ export function VoiceDefaults() {
     <Panel aria-label="Voice input">
       <PanelHead label="Voice input" />
       <Row label="Microphone">
-        <Select
+        <Select data-command="voice.microphone"
           ariaLabel="Microphone"
           value={device}
           options={[{ value: "", label: "System default" }, ...micLabels(mics).map((m) => ({ value: m.id, label: m.label }))]}
@@ -231,7 +228,7 @@ export function VoiceDefaults() {
         />
       </Row>
       <Row label="Language" hint="Detect automatically works for most speech">
-        <Select
+        <Select data-command="voice.language"
           ariaLabel="Language"
           value={prefs.language}
           options={VOICE_LANGUAGES.map((l) => ({ value: l.id, label: l.label }))}
@@ -297,7 +294,7 @@ export function FirstUsePicker({ onClose }: { onClose: (ready: boolean) => void 
           {v.models.map((x) => (
             <li key={x.id}>
               <label className={styles.choice}>
-                <input type="radio" name="stt-first-use" value={x.id} checked={x.id === picked} disabled={busy} onChange={() => setChoice(x.id)} />
+                <input data-command="voice.model" type="radio" name="stt-first-use" value={x.id} checked={x.id === picked} disabled={busy} onChange={() => setChoice(x.id)} />
                 <span className={styles.choiceText}>
                   <span>
                     {x.label}
@@ -318,10 +315,10 @@ export function FirstUsePicker({ onClose }: { onClose: (ready: boolean) => void 
       {(error ?? failed) && <Alert>{error ?? failed}</Alert>}
       <div className={styles.pickerActions}>
         {m?.status === "downloading" && <Progress model={m} />}
-        <Button variant="ghost" onClick={() => void cancel()}>
+        <Button data-command="voice.download" variant="ghost" onClick={() => void cancel()}>
           Cancel
         </Button>
-        <Button variant="primary" onClick={() => void start()} disabled={!m || busy || m.status === "downloading"} busy={busy && m?.status !== "downloading" && m?.status !== "error"}>
+        <Button data-command="voice.download" variant="primary" onClick={() => void start()} disabled={!m || busy || m.status === "downloading"} busy={busy && m?.status !== "downloading" && m?.status !== "error"}>
           {m?.status === "downloading" ? "Downloading…" : "Download & use"}
         </Button>
       </div>

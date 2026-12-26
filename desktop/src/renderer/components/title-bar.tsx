@@ -6,6 +6,7 @@
  * in the middle (activation-banner.module.css). On every screen, First-Run
  * (no controls) and the main window alike.
  */
+import type { CommandId } from "../../shared/commands";
 import styles from "./title-bar.module.css";
 
 export function TitleBar({
@@ -43,6 +44,7 @@ export function ChromeButton({
   onClick,
   children,
   testId,
+  command,
 }: {
   label: string;
   pressed?: boolean;
@@ -50,9 +52,11 @@ export function ChromeButton({
   onClick: () => void;
   children: React.ReactNode;
   testId?: string;
+  command: CommandId;
 }) {
   return (
     <button
+      data-command={command}
       type="button"
       className={styles.button}
       aria-label={label}

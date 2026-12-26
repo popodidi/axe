@@ -103,6 +103,9 @@ export type AxeApi = {
   /** Per-profile companion/view state (`src/renderer/ui-state.ts`), kept by Main across reload and relaunch. */
   getUiState?(): Promise<unknown | null>;
   setUiState?(state: unknown | null): void;
+  /** The active profile's saved canvas layouts (renderer/layouts.ts owns their shape). */
+  getLayouts?(): Promise<unknown | null>;
+  setLayouts?(state: unknown): Promise<Result<null>>;
   // Main-managed isolated WebContentsView browser panes (`axe.browser`, Phase 2).
   browserMount?(paneId: string, opts: BrowserMountOptions): Promise<Result<BrowserPaneState>>;
   browserNavigate?(paneId: string, target: BrowserNavigateTarget): Promise<Result<BrowserPaneState>>;
@@ -389,6 +392,8 @@ export const CH = {
   setWorkspace: "axe:set-workspace",
   getUiState: "axe:get-ui-state",
   setUiState: "axe:set-ui-state",
+  getLayouts: "axe:get-layouts",
+  setLayouts: "axe:set-layouts",
   browserMount: "axe:browser-mount",
   browserNavigate: "axe:browser-navigate",
   browserAction: "axe:browser-action",
@@ -1196,6 +1201,11 @@ export const validate = {
     if (state === null || state === undefined) return [null] as const;
     const r = record(state, "uiState");
     if (JSON.stringify(r).length > 16 * 1024) throw new InvalidPayload("uiState: at most 16 KiB");
+    return [r] as const;
+  },
+  layouts(state: unknown): readonly [Record<string, unknown>] {
+    const r = record(state, "layouts");
+    if (JSON.stringify(r).length > 512 * 1024) throw new InvalidPayload("Saved layouts can take 512 KiB in all: delete one first");
     return [r] as const;
   },
   browserPaneId(paneId: unknown): readonly [string] {

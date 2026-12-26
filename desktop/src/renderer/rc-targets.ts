@@ -24,8 +24,17 @@ const SELECTORS: Record<RcTarget, string[]> = {
 
 export type Box = { left: number; top: number; right: number; bottom: number };
 
+const gone = (el: Element) => !!el.closest('[inert], [hidden], [aria-hidden="true"]') || getComputedStyle(el).visibility === "hidden";
+
+/** Whether the owner can get to `el`, by scrolling if need be. */
+export function onScreen(el: Element): boolean {
+  if (gone(el)) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+}
+
 const boxOf = (el: Element): Box | null => {
-  if (el.closest('[inert], [hidden], [aria-hidden="true"]') || getComputedStyle(el).visibility === "hidden") return null;
+  if (gone(el)) return null;
   const r = el.getBoundingClientRect();
   const box = { left: Math.max(0, r.left), top: Math.max(0, r.top), right: Math.min(innerWidth, r.right), bottom: Math.min(innerHeight, r.bottom) };
   return box.right - box.left >= 1 && box.bottom - box.top >= 1 ? box : null;

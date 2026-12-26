@@ -153,7 +153,7 @@ export function CostPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   return (
     <div className={styles.root} data-testid={`cost-preset-${pane.paneId}`}>
       <div className={styles.controls}>
-        <Segmented label="Range" options={RANGES} value={range} onChange={(id) => configure({ range: id })} />
+        <Segmented data-command="pane.settings" label="Range" options={RANGES} value={range} onChange={(id) => configure({ range: id })} />
       </div>
 
       {loading ? (
@@ -163,7 +163,7 @@ export function CostPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
       ) : snap.status === "error" || !view ? (
         <div className={styles.stateBox}>
           <Alert>Unable to load cost: {snap.error ?? "no data"}</Alert>
-          <Button size="sm" onClick={() => host.hub.touch("stats", { force: true })}>
+          <Button data-command="pane.press" size="sm" onClick={() => host.hub.touch("stats", { force: true })}>
             Retry
           </Button>
         </div>
@@ -204,7 +204,7 @@ export function CostPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
           <section className={styles.group} aria-label="Breakdown">
             <div className={styles.groupHead}>
               <h3 className={styles.groupTitle}>By {BREAKDOWNS.find((b) => b.id === breakdown)?.label.toLowerCase()}</h3>
-              <Segmented label="Breakdown" options={BREAKDOWNS} value={breakdown} onChange={(id) => configure({ breakdown: id })} />
+              <Segmented data-command="pane.settings" label="Breakdown" options={BREAKDOWNS} value={breakdown} onChange={(id) => configure({ breakdown: id })} />
             </div>
             {rows.length === 0 ? (
               <p className={styles.empty}>No runs in this period.</p>
@@ -276,7 +276,7 @@ function Segmented<T extends string>({
   return (
     <div className={styles.segmented} role="radiogroup" aria-label={label}>
       {options.map((o) => (
-        <button
+        <button data-command="pane.settings"
           key={o.id}
           type="button"
           role="radio"

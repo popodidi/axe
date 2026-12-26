@@ -5,7 +5,9 @@
  */
 import { BUNDLED_PRESETS } from "./canvas/presets";
 import { targetText } from "./chat-rc";
+import { commandOf } from "./commands";
 import { settingsActionText, settingText } from "./settings-rc";
+import { VOICE_LANGUAGES } from "./voice";
 
 export type Told = { summary: string; target: "companion" | "window" };
 
@@ -37,6 +39,26 @@ function valueText(path: string, v: unknown): string {
       return `moved the canvas tabs to the ${String(v)}`;
     case "workspace.tabRail.collapsed":
       return v ? "collapsed the canvas tabs" : "expanded the canvas tabs";
+    case "window.fullScreen":
+      return v ? "made the window full screen" : "left full screen";
+    case "window.size": {
+      const { width, height } = v as { width: number; height: number };
+      return `made the window ${width} x ${height}`;
+    }
+    case "sidebar.open":
+      return v ? "showed the chat list" : "hid the chat list";
+    case "sidebar.width":
+      return `made the chat list ${String(v)} px wide`;
+    case "chat.threadFocus":
+      return v ? "gave the thread the whole chat" : "put the thread beside the chat";
+    case "chat.threadWidth":
+      return `made the thread ${String(v)} px wide`;
+    case "settings.voice.model":
+      return v === "auto" ? "set the speech model to automatic" : `set the speech model to ${String(v)}`;
+    case "settings.voice.language":
+      return v === "auto" ? "set voice input to detect the language" : `set voice input to ${VOICE_LANGUAGES.find((l) => l.id === v)?.label ?? String(v)}`;
+    case "settings.voice.microphone":
+      return v === "default" ? "set voice input to the default microphone" : `set voice input to ${String(v)}`;
     default:
       return settingText(path, v) ?? "changed the window";
   }
@@ -61,6 +83,13 @@ const ACTIONS: Record<string, string> = {
   "workspace.pane.navigate": "went to another page in a pane",
   "workspace.pane.resize": "resized the panes",
   "workspace.pane.move": "moved a pane",
+  "ui.back": "went back",
+  "ui.preview": "opened a preview",
+  "settings.updates.check": "checked for updates",
+  "workspace.undo": "undid a canvas change",
+  "workspace.redo": "redid a canvas change",
+  "workspace.pane.window": "opened a pane in its own window",
+  "workspace.tab.move": "moved a canvas tab",
   "workspace.tab.create": "opened a canvas tab",
   "workspace.tab.select": "switched the canvas tab",
   "workspace.tab.close": "closed a canvas tab",
@@ -72,6 +101,11 @@ export function toldAction(name: string, args: Record<string, unknown> = {}): To
   if (name === "chat.open") return { summary: args.message ? "opened a message" : "opened a chat", target: "companion" };
   if (name === "chat.draft") return { summary: "put a draft in the message box", target: "companion" };
   const summary = () => {
+    if (name === "search.open" && args.query) return `searched for "${String(args.query)}"`;
+    if (name === "ui.click") return `clicked ${args.label ? `"${String(args.label)}"` : `"${commandOf(String(args.command))?.title ?? "a button"}"`}`;
+    if (name === "workspace.layouts.save") return `saved the canvas as "${String(args.name)}"`;
+    if (name === "workspace.layouts.open") return `opened the layout "${String(args.name)}"`;
+    if (name === "settings.voice.download") return args.stop ? "stopped a speech model's download" : "started downloading a speech model";
     if (name === "ui.highlight") return `pointed at ${targetText(String(args.at ?? ""))}`;
     if (name === "workspace.pane.open") return `opened ${widgetText(args.widget)}`;
     if (name === "workspace.screenshot") {

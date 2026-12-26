@@ -21,7 +21,7 @@ import { FakeMic, MockApi } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
 import { App } from "./app";
 import { FRAME } from "./companion-geometry";
-import { THREAD_DEFAULT, THREAD_WIDTH_KEY } from "./components/chat-surface";
+import { THREAD_DEFAULT, THREAD_WIDTH_KEY } from "./thread-width";
 import { createHud, type HudStore } from "./hud-store";
 import { endResizeDrag, isResizeDragging } from "./resize-drag";
 import { createWorkspaceStore, type WorkspaceStoreApi } from "./workspace-store";

@@ -115,6 +115,91 @@ export const WORKSPACE_TAB_RENAME = defineRc({
   },
 });
 
+export const WORKSPACE_TAB_MOVE = defineRc({
+  name: "workspace.tab.move",
+  action: true,
+  kind: "write",
+  scope: "view",
+  summary: "Move a canvas workspace tab to a place in the row (index 0 is the first)",
+  schema: {
+    type: "object",
+    properties: {
+      tabId: { type: "string", minLength: 1, maxLength: 64 },
+      index: { type: "integer", minimum: 0, maximum: 200 },
+    },
+    required: ["tabId", "index"],
+    additionalProperties: false,
+  },
+});
+
+const NO_ARGS = { type: "object", properties: {}, additionalProperties: false } as const;
+
+export const WORKSPACE_UNDO = defineRc({
+  name: "workspace.undo",
+  action: true,
+  kind: "write",
+  scope: "view",
+  summary: "Take the last canvas change back (panes, tabs, sizes), whoever made it",
+  schema: NO_ARGS,
+});
+
+export const WORKSPACE_REDO = defineRc({
+  name: "workspace.redo",
+  action: true,
+  kind: "write",
+  scope: "view",
+  summary: "Make the canvas change again that workspace.undo took back",
+  schema: NO_ARGS,
+});
+
+export const LAYOUT_NAME_MAX = 60;
+const LAYOUT_NAME = {
+  type: "object",
+  properties: { name: { type: "string", minLength: 1, maxLength: LAYOUT_NAME_MAX } },
+  required: ["name"],
+  additionalProperties: false,
+} as const;
+
+export const WORKSPACE_LAYOUTS = defineRc({
+  name: "workspace.layouts",
+  kind: "read",
+  scope: "view",
+  summary: "The saved canvas layouts of this profile, newest first",
+  schema: { type: "array" },
+});
+
+export const WORKSPACE_LAYOUTS_SAVE = defineRc({
+  name: "workspace.layouts.save",
+  action: true,
+  kind: "write",
+  scope: "view",
+  summary: "Save the canvas (tabs, panes, sizes) as a layout under a new name",
+  schema: LAYOUT_NAME,
+});
+
+export const WORKSPACE_LAYOUTS_OPEN = defineRc({
+  name: "workspace.layouts.open",
+  action: true,
+  kind: "write",
+  scope: "view",
+  summary: "Put a saved layout on the canvas; workspace.undo brings the canvas before it back",
+  schema: LAYOUT_NAME,
+});
+
+export const WORKSPACE_PANE_WINDOW = defineRc({
+  name: "workspace.pane.window",
+  action: true,
+  kind: "write",
+  scope: "view",
+  summary: "Open a pane's widget in a window of its own",
+  schema: {
+    type: "object",
+    properties: { paneId: { type: "string", minLength: 1, maxLength: 64 } },
+    required: ["paneId"],
+    additionalProperties: false,
+  },
+});
+
 export const WORKSPACE_PANE_OPEN = defineRc({
   name: "workspace.pane.open",
   action: true,
@@ -232,13 +317,14 @@ export const WORKSPACE_PANE_CONFIGURE = defineRc({
   action: true,
   kind: "write",
   scope: "view",
-  summary: "Live-patch or replace a pane's config/bindings (or remount on version/manifest change)",
+  summary: "Live-patch or replace a pane's config/bindings, or set its uiState (or remount on version/manifest change)",
   schema: {
     type: "object",
     properties: {
       paneId: { type: "string", minLength: 1, maxLength: 64 },
       mode: { enum: ["patch", "replace"] },
       ifConfigRev: { type: "integer", minimum: 1 },
+      uiState: { type: "object" },
       config: { type: "object" },
       bindings: { type: "object" },
       manifest: { type: "string", minLength: 1, maxLength: 512 },
@@ -313,6 +399,7 @@ export const WORKSPACE_BATCH = defineRc({
                 "tab.select",
                 "tab.close",
                 "tab.rename",
+                "tab.move",
                 "tabRail.set",
               ],
             },

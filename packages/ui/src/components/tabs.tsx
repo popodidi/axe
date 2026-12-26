@@ -12,12 +12,15 @@ export function Tabs({
   onChange,
   className,
   "aria-label": label,
+  "data-command": command,
 }: {
   tabs: string[];
   value: string;
   onChange: (tab: string) => void;
   className?: string;
   "aria-label"?: string;
+  /** What the tabs do, for the app that lists its controls. */
+  "data-command"?: string;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const indicator = useRef<HTMLSpanElement>(null);
@@ -53,7 +56,7 @@ export function Tabs({
     return () => observer.disconnect();
   }, [value]);
   return (
-    <div ref={list} role="tablist" aria-label={label} className={cx(styles.tabs, className)}>
+    <div ref={list} role="tablist" data-command={command} aria-label={label} className={cx(styles.tabs, className)}>
       {tabs.map((t) => (
         <Tab key={t} selected={value === t} onClick={() => onChange(t)}>
           {t}

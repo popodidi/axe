@@ -502,7 +502,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
   const headerPrimary = (
     <div className={styles.headerControls} role="toolbar" aria-label="Browser navigation">
       <div className={styles.navGroup}>
-        <button
+        <button data-command="pane.navigate"
           data-control="browser-back"
           type="button"
           className={styles.navBtn}
@@ -513,7 +513,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
         >
           <BackIcon className={styles.navIcon} />
         </button>
-        <button
+        <button data-command="pane.navigate"
           data-control="browser-forward"
           type="button"
           className={styles.navBtn}
@@ -524,7 +524,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
         >
           <ForwardIcon className={styles.navIcon} />
         </button>
-        <button
+        <button data-command="pane.navigate"
           data-control="browser-reload"
           type="button"
           className={styles.navBtn}
@@ -540,13 +540,13 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
         </button>
       </div>
 
-      <form className={styles.addressForm} onSubmit={submitAddress}>
+      <form data-command="pane.navigate" className={styles.addressForm} onSubmit={submitAddress}>
         <div
           className={styles.addressField}
           data-focused={addressFocused ? "" : undefined}
           title={addressTooltip}
         >
-          <input
+          <input data-command="pane.navigate"
             data-control="browser-address"
             ref={addressInputRef}
             type="text"
@@ -607,7 +607,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
   );
 
   const headerExtraActions = (
-    <button
+    <button data-command="app.leave"
       data-control="browser-open-external"
       type="button"
       className={styles.navBtn}
@@ -655,7 +655,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
               ? controlPlaneAuth.error || "Could not sign in to Control Plane with the active profile."
               : "Control Plane is signed out."}
           </span>
-          <button
+          <button data-command="pane.signIn"
             type="button"
             className={styles.authBtn}
             onClick={() => void api.browserAction?.(pane.paneId, "authenticate")}
@@ -669,7 +669,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
       {blockedMessage && (
         <div className={styles.blockedBar} role="status" data-testid={`browser-blocked-${pane.paneId}`}>
           <span>{blockedMessage}</span>
-          <button
+          <button data-command="pane.press"
             type="button"
             className={styles.dismissBtn}
             aria-label="Dismiss notice"
@@ -694,7 +694,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
               Hosted POC <code>t-{effectiveTunnelId}</code> is no longer open. Read-only view — reopen or recreate the tunnel from the node/CLI if needed.
             </p>
             <div className={styles.stateActions}>
-              <button type="button" className={styles.stateBtn} onClick={openExternal}>
+              <button data-command="app.leave" type="button" className={styles.stateBtn} onClick={openExternal}>
                 Open in Browser ↗
               </button>
             </div>
@@ -706,10 +706,10 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
               {browserState.error.description} ({browserState.error.url})
             </p>
             <div className={styles.stateActions}>
-              <button type="button" className={styles.stateBtn} onClick={retryLoad}>
+              <button data-command="pane.press" type="button" className={styles.stateBtn} onClick={retryLoad}>
                 Retry
               </button>
-              <button type="button" className={styles.stateBtn} onClick={openExternal}>
+              <button data-command="app.leave" type="button" className={styles.stateBtn} onClick={openExternal}>
                 Open in Browser ↗
               </button>
             </div>
@@ -718,7 +718,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
           <div className={styles.fallbackPreview} data-testid={`browser-fallback-${pane.paneId}`}>
             <span>Isolated Electron WebContentsView host</span>
             <span className={styles.fallbackUrl}>{currentUrl || (effectiveTunnelId ? `tunnel:${effectiveTunnelId}` : "")}</span>
-            <button type="button" className={styles.stateBtn} onClick={openExternal}>
+            <button data-command="app.leave" type="button" className={styles.stateBtn} onClick={openExternal}>
               Open in Browser ↗
             </button>
           </div>

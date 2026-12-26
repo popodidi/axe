@@ -42,7 +42,7 @@ function CodeBlock({ children, ...props }: ComponentProps<"pre">) {
   };
   return (
     <div className={styles.code}>
-      <button data-control="code-copy" type="button" className={styles.copy} onClick={copy}>
+      <button data-command="clipboard.copy" data-control="code-copy" type="button" className={styles.copy} onClick={copy}>
         {copied ? "Copied" : "Copy"}
       </button>
       <SharedCodeBlock {...props}>{children}</SharedCodeBlock>
@@ -109,7 +109,7 @@ const components: Omit<Components, "pre" | "code" | "blockquote"> = {
   a: function MarkdownLink({ href, download, children }) {
     const h = useContext(HandlersContext);
     return (
-      <a
+      <a data-command="link.open"
         data-control="link"
         href={href}
         onClick={(e) => {
@@ -125,7 +125,7 @@ const components: Omit<Components, "pre" | "code" | "blockquote"> = {
     const h = useContext(HandlersContext);
     const url = typeof src === "string" ? src : undefined;
     return (
-      <a
+      <a data-command="link.open"
         href={url}
         onClick={(e) => {
           e.preventDefault();

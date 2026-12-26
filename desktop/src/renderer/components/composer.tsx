@@ -119,7 +119,7 @@ export function AttachmentChip({
         </span>
         <div className={styles.textBody}>
           {onPreview && file.status === "ready" && !!file.att?.sha256 ? (
-            <button
+            <button data-command="chat.write"
               type="button"
               className={styles.textTitleBtn}
               title={title}
@@ -138,7 +138,7 @@ export function AttachmentChip({
           )}
           <div className={styles.textActions}>
             {onRestore && (
-              <button type="button" className={styles.restore} onClick={onRestore}>
+              <button data-command="chat.write" type="button" className={styles.restore} onClick={onRestore}>
                 <span className={styles.restoreLabel}>Show in text field</span>
                 <span aria-hidden="true">›</span>
               </button>
@@ -148,7 +148,7 @@ export function AttachmentChip({
               <>
                 <span className={styles.fileStatus}>{file.error}</span>
                 {onRetry && (
-                  <button type="button" className={styles.retry} onClick={onRetry}>
+                  <button data-command="message.send" type="button" className={styles.retry} onClick={onRetry}>
                     Retry
                   </button>
                 )}
@@ -156,7 +156,7 @@ export function AttachmentChip({
             )}
           </div>
         </div>
-        <button type="button" className={styles.remove} aria-label={`Remove ${title}`} onClick={onRemove}>
+        <button data-command="message.send" type="button" className={styles.remove} aria-label={`Remove ${title}`} onClick={onRemove}>
           ×
         </button>
       </li>
@@ -182,7 +182,7 @@ export function AttachmentChip({
   return (
     <li className={styles.file} data-status={file.status} data-kind={isImage ? "image" : "file"}>
       {onPreview && (isImage || (file.status === "ready" && !!file.att?.sha256)) ? (
-        <button
+        <button data-command="message.send"
           type="button"
           className={styles.preview}
           aria-label={isImage ? `Preview ${file.name}` : `Open ${file.name}`}
@@ -198,11 +198,11 @@ export function AttachmentChip({
         body
       )}
       {file.status === "failed" && onRetry && (
-        <button data-control="attachment-retry" type="button" className={styles.retry} onClick={onRetry}>
+        <button data-command="message.send" data-control="attachment-retry" type="button" className={styles.retry} onClick={onRetry}>
           Retry
         </button>
       )}
-      <button data-control="attachment-remove" type="button" className={styles.remove} aria-label={`Remove ${file.name}`} onClick={onRemove}>
+      <button data-command="message.send" data-control="attachment-remove" type="button" className={styles.remove} aria-label={`Remove ${file.name}`} onClick={onRemove}>
         ×
       </button>
     </li>
@@ -868,10 +868,10 @@ export function Composer({
         {voice && <VoiceStrip voice={voice} now={now} onCancel={cancelVoice} onDone={() => void stopVoice()} />}
         {!voice && (
           <>
-            <button data-control="composer-attach" type="button" className={styles.tool} aria-label="Attach files" onClick={() => picker.current?.click()}>
+            <button data-command="message.send" data-control="composer-attach" type="button" className={styles.tool} aria-label="Attach files" onClick={() => picker.current?.click()}>
               +
             </button>
-            <input
+            <input data-command="message.send"
               ref={picker}
               type="file"
               multiple
@@ -883,7 +883,7 @@ export function Composer({
             />
           </>
         )}
-        <MentionEditor
+        <MentionEditor data-command="chat.write"
           ref={editor}
           variant={variant}
           chatId={chatId}
@@ -903,7 +903,7 @@ export function Composer({
         />
         {!voice && (
           <>
-            <MicButton onClick={() => void startVoice()} />
+            <MicButton data-command="voice.record" onClick={() => void startVoice()} />
             <VoiceMenu />
           </>
         )}

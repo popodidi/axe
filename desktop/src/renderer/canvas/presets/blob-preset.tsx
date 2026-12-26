@@ -108,15 +108,15 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
         <div className={styles.controls}>
           {kind === "image" && (
             <>
-              <Button size="sm" aria-pressed={fitMode === "fit"} onClick={() => setFitMode("fit")}>
+              <Button data-command="preview.fit" size="sm" aria-pressed={fitMode === "fit"} onClick={() => setFitMode("fit")}>
                 Fit
               </Button>
-              <Button size="sm" aria-pressed={fitMode === "actual"} onClick={() => setFitMode("actual")}>
+              <Button data-command="preview.fit" size="sm" aria-pressed={fitMode === "actual"} onClick={() => setFitMode("actual")}>
                 Actual
               </Button>
             </>
           )}
-          <Button
+          <Button data-command="app.leave"
             data-control="blob-download"
             size="sm"
             onClick={() => {

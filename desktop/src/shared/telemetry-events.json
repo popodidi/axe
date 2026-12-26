@@ -305,6 +305,8 @@
       "set-workspace",
       "get-ui-state",
       "set-ui-state",
+      "get-layouts",
+      "set-layouts",
       "browser-mount",
       "browser-navigate",
       "browser-action",
