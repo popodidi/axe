@@ -10,16 +10,16 @@
  * Needs a display: on headless Linux run it under `xvfb-run -a`.
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { BotRig, type BotRun } from "./bot-rig";
 import { dismissOffer } from "./dismiss-offer";
+import { gallery, galleryArgs } from "./gallery";
 
 const PAGE = `<!doctype html><title>Status</title><body style="font:16px sans-serif;margin:24px;background:#f4f1ea;color:#222"><h1>Status page</h1><p>All systems normal.</p>`;
-const gallery = process.env.AXE_RC_GALLERY_DIR;
 
 let site: Server;
 let siteUrl = "";
@@ -104,28 +104,7 @@ async function press(label: string) {
   await click(await shown(BUTTON, label));
 }
 
-/** The whole window with its native views, in both themes. */
-async function shot(name: string) {
-  if (!gallery) return;
-  for (const theme of ["light", "dark"] as const) {
-    await page.evaluate((t) => (window as unknown as { axe: { setAppSettings(s: unknown): Promise<unknown> } }).axe.setAppSettings({ theme: t }), theme);
-    await page.waitForTimeout(1200);
-    const png = await app.evaluate(async ({ BrowserWindow }) => {
-      const win = BrowserWindow.getAllWindows()[0];
-      const one = async (wc: Electron.WebContents) => (await wc.capturePage()).toDataURL();
-      const layers = [{ src: await one(win.webContents), x: 0, y: 0, width: win.getContentBounds().width, height: win.getContentBounds().height }];
-      for (const v of win.contentView.children as Electron.WebContentsView[]) if (v.webContents && v.webContents !== win.webContents && v.getVisible()) layers.push({ src: await one(v.webContents), ...v.getBounds() });
-      const canvas = (await win.webContents.executeJavaScript(`(async () => {
-        const layers = ${JSON.stringify(layers)};
-        const c = document.createElement("canvas"); const g = c.getContext("2d");
-        for (const l of layers) { const i = new Image(); i.src = l.src; await i.decode(); if (l === layers[0]) { c.width = i.width; c.height = i.height; } const k = c.width / layers[0].width; g.drawImage(i, l.x * k, l.y * k, l.width * k, l.height * k); }
-        return c.toDataURL("image/png");
-      })()`)) as string;
-      return canvas;
-    });
-    writeFileSync(join(gallery, `${name}-${theme}.png`), Buffer.from(png.split(",")[1], "base64"));
-  }
-}
+const shot = (name: string) => gallery(app, page, name);
 
 test.describe.configure({ mode: "serial" });
 
@@ -136,7 +115,7 @@ test.beforeAll(async () => {
   await rig.start();
   await owner("chat", "send", "cos", "Can you set up my window for the release?");
   app = await electron.launch({
-    args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox", "--disable-lcd-text"] : []), ...(gallery ? ["--force-device-scale-factor=2"] : [])],
+    args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox", "--disable-lcd-text"] : []), ...galleryArgs],
     env: {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
       HOME: join(rig.dir, "desktop-home"),

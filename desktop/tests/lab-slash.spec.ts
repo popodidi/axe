@@ -33,12 +33,14 @@ test.describe("slash-command picker and /thread", () => {
     await page.keyboard.type("/");
     const picker = page.locator('[data-slash-picker="true"]');
     await expect(picker).toBeVisible();
-    await expect(picker.locator('[role="option"]')).toHaveCount(1);
+    await expect(picker.locator('[role="option"]')).toHaveCount(2);
+    await expect(picker.locator('[data-slash-option="onboard"]')).toBeVisible();
     await expect(picker.locator('[data-slash-option="thread"]')).toBeVisible();
 
     await shot(page, "02-slash-picker-light.png");
 
     // Select `/thread` with Enter -> inserts `/thread` pill, keeps focus, sends nothing.
+    await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect(picker).toHaveCount(0);
     await expect(primary).toBeFocused();
@@ -104,6 +106,7 @@ test.describe("slash-command picker and /thread", () => {
     await expect(page.locator('[data-slash-picker="true"]')).toBeVisible();
     await shot(page, "06-slash-picker-dark.png");
 
+    await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await expect(primary.locator('[data-slash-command="thread"]')).toBeVisible();
     await shot(page, "07-thread-pill-empty-dark.png");

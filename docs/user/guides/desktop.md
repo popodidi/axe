@@ -93,8 +93,8 @@ app's data folder, `profiles/<id>/`.
 Axe then creates your first bot, **scout**, and opens its chat in
 **Full** with a greeting and three ways to start:
 
-- **Show me around** asks the bot what it can do for you, with one small
-  result.
+- **Show me around** starts [the tour](#the-tour): a few minutes to one real
+  result about your own work.
 - **Work on a folder** lets you pick a folder on this Mac and puts its path in
   the message box.
 - **Just chat** puts the cursor there.
@@ -106,6 +106,39 @@ name at the top of the chat, then **Rename…**; its chats, tasks and routines
 keep it. Your bots work while this Mac is awake; on
 [Axe Cloud](https://cloud.axe-os.io) or your own server they go on while it
 sleeps.
+
+#### The tour
+
+**Show me around**, or `/onboard` in your chat with any bot at any time, opens
+a thread named **Getting started** and takes four steps. Every step can be
+declined, and the tour goes on:
+
+1. **What are you working on?** Name a code project (on this Mac you pick its
+   folder), a topic to research or something else. The bot writes one page
+   about it, as a doc under `getting-started/`. A code project is only read.
+2. **The result:** when the page is ready, **Show it** opens it on the canvas,
+   beside the chat.
+3. **A task:** on your yes the bot starts one for the next useful step, which
+   goes on in the background.
+4. **A routine:** on your yes the bot looks at your work again every morning
+   at 9:00.
+
+Then you may give the bot another name, and a menu leads to the shortcuts,
+another bot, Telegram, [Axe Cloud](https://cloud.axe-os.io) and Settings.
+
+**While the tour runs, that bot may control this window** without asking
+([Remote control](#5e-remote-control)), for example to show you the task it
+started. The button that starts the tour says so. Screenshots are not
+included. The permission ends with the fourth step, with **Stop tour**, when
+you take over (**⌘.**), when you leave the thread, when you quit Axe, and after
+an hour at the latest. It changes nothing in **Settings → Remote Control**, and
+with Remote control off there is none.
+
+A stopped tour keeps its place: **Continue** in its thread, **Show me around**
+or `/onboard` goes on there. After **End tour** or **Done**, `/onboard` starts a
+new one. The steps, buttons and menu come with the app and need no AI. When the
+bot is slow, stops without an answer, has no AI account that works or the
+connection is gone, the tour says which, and **Go on without it** moves on.
 
 Quitting midway resumes where you were. A profile you had before stays as it
 is and never shows these screens.
@@ -1193,6 +1226,9 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     ends.
   - **Always allow `<bot>`** — grants the same supported window and settings
     controls for that bot across runs on this Mac until revoked.
+  - **The tour** — while [the tour](#the-tour) runs, its bot has the same
+    controls without a prompt, but no screenshots. Pressing the button that
+    starts the tour, or sending `/onboard`, grants it.
   **Settings → Remote Control** has a master **Allow remote control** on/off
   switch (turning it on does not automatically grant permission to bots; turning
   it off ends all active control and pending requests) and the

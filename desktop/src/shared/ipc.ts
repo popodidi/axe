@@ -285,6 +285,9 @@ export type AxeApi = {
   onRcDrive(cb: (view: RcDriveView) => void): () => void;
   rcRespondConsent(id: string, decision: RcConsentDecision): Promise<Result<null>>;
   rcTakeOver(): Promise<Result<null>>;
+  /** The owner started or continued the tour: `bot` may control the window
+   * until it is over (`null`), at most an hour. Screenshots are not included. */
+  rcTour(bot: string | null): Promise<Result<null>>;
   rcResume(): Promise<Result<null>>;
   rcUndo(changeId?: number): Promise<Result<null>>;
   rcHumanInput(): void;
@@ -488,6 +491,7 @@ export const CH = {
   rcDrive: "axe:rc-drive",
   rcRespondConsent: "axe:rc-respond-consent",
   rcTakeOver: "axe:rc-take-over",
+  rcTour: "axe:rc-tour",
   rcResume: "axe:rc-resume",
   rcUndo: "axe:rc-undo",
   rcHumanInput: "axe:rc-human-input",
@@ -954,6 +958,12 @@ export const validate = {
     if (r.button !== undefined) out.button = text(r.button, "button", 64);
     if (r.text !== undefined) out.text = text(r.text, "text", 8000);
     return [qid, out as RcAnswer] as const;
+  },
+  rcTour(bot: unknown) {
+    if (bot === null) return [null] as const;
+    const name = text(bot, "bot", 40);
+    if (botNameProblem(name)) throw new InvalidPayload("bot: a bot's name");
+    return [name] as const;
   },
   rcUndo(changeId: unknown) {
     return [optId(changeId, "changeId")] as const;

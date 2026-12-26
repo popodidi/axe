@@ -313,6 +313,8 @@ function Shell() {
   const fullExit = useFullExit(form);
   const side = useHud((s) => s.side);
   const cmdk = useHud((s) => s.cmdk);
+  /** While the tour runs, no offer comes between. */
+  const touring = useHud((s) => !!s.tour?.on);
   const railCollapsed = useHud((s) => s.railCollapsed);
   const narrowRailOpen = useHud((s) => s.narrowRailOpen);
   const win = useWindowSize();
@@ -328,7 +330,7 @@ function Shell() {
     if (before === activeId) return;
     lastActive.current = activeId;
     if (!before) return;
-    store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, cmdkIntent: null, cmdkNewTab: false, preview: null });
+    store.setState({ chatId: null, threadId: null, threadDraft: null, tour: null, cmdk: false, cmdkIntent: null, cmdkNewTab: false, preview: null });
   }, [activeId, store]);
 
   // Hydrate and persist per-profile canvas layout/config/UI state and the
@@ -566,7 +568,7 @@ function Shell() {
               }}
             />
           )}
-          {!isFull && <NotifyOffer profile={activeId ?? null} />}
+          {!isFull && !touring && <NotifyOffer profile={activeId ?? null} />}
           {activeId && !workspaceLoading && <PrivacyNotice key={activeId} driven={drive.driver !== null || drive.watcher !== null || !!drive.prompt} />}
         </CardStack>
         <RcPointer {...panes} stopped={!!drive.takenOver || !state.app.rc.enabled} />
@@ -587,7 +589,7 @@ function Shell() {
           onRailWidth={(w) => void api.updateProfile(activeId, { railWidth: w })}
           drive={drive}
           flashCompanion={flashTarget === "companion" && form === "side"}
-          notice={<NotifyOffer profile={activeId} inline />}
+          notice={!touring && <NotifyOffer profile={activeId} inline />}
         />
       )}
       {settingsDialog}

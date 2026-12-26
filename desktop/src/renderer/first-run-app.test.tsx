@@ -10,7 +10,6 @@ import { describe, expect, it, vi } from "vitest";
 import { FRESH_UI_STATE } from "../shared/fresh-ui-state";
 import { botOf, chatOf, MockApi, runtimeOf } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
-import { TOUR_MESSAGE } from "./components/first-chat";
 import { PLAIN_HTTP_WARNING } from "./components/profile-setup";
 
 const KEY = "axe_v1_api_SECRETkey";
@@ -244,22 +243,13 @@ describe("the first chat", () => {
     expect(greeting.textContent).not.toContain("awake");
   });
 
-  it("Show me around asks the bot, and the greeting is done", async () => {
-    const { api, user } = await chat();
-    await user.click(starter(/^Show me around/));
-    await eventually(() => expect(called(api, "sendMessage")).toHaveLength(1));
-    expect(JSON.stringify(called(api, "sendMessage")[0]!.args)).toContain(TOUR_MESSAGE);
-    await eventually(() => expect(screen.queryByTestId("first-chat")).toBeNull());
-  });
-
-  it("a refused message keeps the starters and says why", async () => {
+  it("Show me around opens the tour, asks nothing yet, and says what it allows", async () => {
     const { api, user, greeting } = await chat();
-    api.failing.set("sendMessage", { status: 503, error: "Not connected" });
+    expect(within(greeting).getByText("A short tour with a real result. Lets scout control this window until it ends.")).toBeTruthy();
     await user.click(starter(/^Show me around/));
-    expect((await within(greeting).findByRole("alert")).textContent).toBe("Not connected");
-    api.failing.clear();
-    await user.click(starter(/^Show me around/));
-    await eventually(() => expect(screen.queryByTestId("first-chat")).toBeNull());
+    expect((await screen.findByTestId("tour")).textContent).toContain("What are you working on?");
+    expect(called(api, "sendMessage")).toEqual([]);
+    expect(called(api, "startThread")).toEqual([]);
   });
 
   it("Work on a folder puts the picked one in the composer; nothing when none is picked", async () => {

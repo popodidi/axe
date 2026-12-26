@@ -23,6 +23,8 @@ export interface SlashCommandContext {
   canThread: boolean;
   /** Whether the composer is inside an existing or draft thread. */
   inThread: boolean;
+  /** Whether the tour can run from here (the main chat with a bot). */
+  canTour?: boolean;
 }
 
 export type SlashCommandAvailability =
@@ -46,6 +48,7 @@ export interface SlashCommandRuntime {
   chatId: number | null;
   api: AxeApi;
   onThreadStarted?: (thread: Chat) => void;
+  startTour?: (() => void) | null;
   showNote: (message: string) => void;
   focusEditor: () => void;
   ensureCommandPrefix: (name: string) => void;
@@ -305,7 +308,22 @@ export const THREAD_SLASH_COMMAND: SlashCommandDescriptor = {
   },
 };
 
-/** Default production registry: supports ONLY `/thread` initially. */
+/** Built-in `/onboard` command: the tour (tour.ts), as Show me around starts it. */
+export const ONBOARD_SLASH_COMMAND: SlashCommandDescriptor = {
+  name: "onboard",
+  usage: "/onboard",
+  description: "A short tour; the bot can control this window until it ends",
+  keywords: ["tour", "help", "start", "around"],
+  availability: (ctx) => (ctx.canTour ? { available: true } : { available: false, reason: "The tour starts from your chat with a bot" }),
+  async execute(_payload, runtime) {
+    if (!runtime.startTour) return { outcome: "unavailable", error: "The tour starts from your chat with a bot" };
+    runtime.startTour();
+    return { outcome: "sent" };
+  },
+};
+
+/** The commands every composer offers. */
 export const DEFAULT_SLASH_COMMANDS: SlashCommandRegistry = createSlashCommandRegistry([
   THREAD_SLASH_COMMAND,
+  ONBOARD_SLASH_COMMAND,
 ]);

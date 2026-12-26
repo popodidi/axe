@@ -121,7 +121,7 @@ export function SlashCommandPicker({
               <span className={styles.command}>
                 /<HighlightedCommand text={descriptor.name} needle={query} />
               </span>
-              <span className={styles.usage}>{descriptor.usage}</span>
+              {descriptor.usage !== `/${descriptor.name}` && <span className={styles.usage}>{descriptor.usage}</span>}
             </div>
             <span className={disabled ? styles.reason : styles.description}>
               {disabled ? availability.reason : descriptor.description}

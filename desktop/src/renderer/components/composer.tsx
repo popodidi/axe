@@ -28,7 +28,7 @@
  * field reads "Replying to <name>" with the original's first line; × or
  * Esc cancels it, and a send clears it (a failed send keeps it).
  */
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import type { Chat } from "../../shared/api-types";
 import { MentionEditor, type MentionEditorHandle } from "./mention-editor";
 import type { SerializedComposer } from "./mention-schema";
@@ -67,6 +67,7 @@ import {
 import { ReplyChip } from "./reply-quote";
 import { FirstUsePicker, MicButton, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
 import { getLocalSttCached, setLocalSttCached } from "../stt";
+import { TourContext } from "./tour";
 
 export { previewOf };
 
@@ -240,6 +241,7 @@ export function Composer({
 }) {
   const api = useAxe();
   const links = useLinkDispatch();
+  const startTour = useContext(TourContext);
   const recorder = useRecorder();
   const hud = useHudStore();
   const drafts = useDraftStore();
@@ -563,6 +565,7 @@ export function Composer({
     chatKind,
     canThread,
     inThread: variant === "thread" || chatKind === "thread",
+    canTour: variant === "primary" && startTour !== null,
   };
 
   const send = async () => {
@@ -617,6 +620,7 @@ export function Composer({
             chatId,
             api,
             onThreadStarted,
+            startTour,
             showNote: (m) => setNote(m),
             focusEditor: () => editor.current?.focus(),
             ensureCommandPrefix: (name) => editor.current?.ensureCommandPrefix(name),

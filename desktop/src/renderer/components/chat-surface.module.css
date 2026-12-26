@@ -195,6 +195,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Where the title button will have it, once the tour's thread is there. */
+.threadTitleText[data-tour] {
+  padding-left: calc(var(--space-1) + 1px);
+}
 .threadTitleBtn {
   display: inline-flex;
   align-items: center;
@@ -317,8 +321,24 @@
   flex-shrink: 0;
   background: var(--surface-overlay);
 }
+/* The tour's card gives way in a short window, nothing else here does. */
+.dock[data-tour] {
+  flex-shrink: 1;
+  min-height: 0;
+}
+.dock[data-tour] > :not([data-testid="tour"]) {
+  flex-shrink: 0;
+}
 .dock > [data-testid="bot-status"] {
   margin: 0 calc(var(--composer-inset) + var(--composer-optical-indent));
+}
+/* The tour's card before its thread: in the middle, scrolled when too tall. */
+.tourAlone {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-2);
+  overflow-y: auto;
 }
 /* Scrolled up: back to the latest, with a count of what arrived meanwhile. */
 .toEnd {

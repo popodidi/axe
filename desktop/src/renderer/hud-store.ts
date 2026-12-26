@@ -27,6 +27,9 @@
  * and after ⌘K has closed (its focus return runs first). Opening another
  * chat drops it.
  *
+ * `threadDraft` is `"tour"` while the tour (tour.ts) has asked nothing yet: its
+ * pane shows the tour's card alone, and the first message makes the thread.
+ *
  * `reply` is the message a chat's (or thread's) composer is replying to,
  * from a message's Reply action: one at a time, dropped on send, on Esc or
  * ×, on opening another chat, and with its thread when that closes.
@@ -55,6 +58,7 @@ import type { ChatMessage } from "../shared/api-types";
 import type { ChatShortcutCommand } from "../shared/shortcuts";
 import { createStore, useStore, type StoreApi } from "zustand";
 import { RAIL_WIDTH, SIDE_WIDTH, type CompanionSide } from "../shared/profiles";
+import type { Tour } from "./tour";
 
 export type Form = "hidden" | "full" | "side";
 export type ExpandedForm = "full" | "side";
@@ -106,8 +110,9 @@ export type HudState = {
   railResizing: boolean;
   chatId: number | null;
   threadId: number | null;
-  /** The root message (in chat `chatId`) of a thread being drafted. */
-  threadDraft: number | null;
+  /** The root message (in chat `chatId`) of a thread being drafted; `"tour"`:
+   * the tour's, which has no message yet. */
+  threadDraft: number | "tour" | null;
   /** Full: the open thread takes the whole chat area, the main chat hidden
    * (kept mounted). Ends when the thread closes or the chat changes. */
   threadFocus: boolean;
@@ -136,7 +141,9 @@ export type HudState = {
   /** Scroll chat (or thread) `chat` to a message, as remote control asked. */
   jump: { chat: number; id: number; n: number } | null;
   /** What remote control points at (components/rc-point.tsx). */
-  pointer: { at: string; caption: string | null; seconds: number; n: number } | null;
+  pointer: { at: string; caption: string | null; seconds: number; n: number; own?: boolean } | null;
+  /** The tour (`/onboard`, tour.ts), running or stopped; kept over a restart. */
+  tour: Tour | null;
   /** Bumped when Esc cancels a recording. */
   cancelRecording: number;
   /** From `hidden`: reveal chat in `lastExpanded` (default `"side"`). Visible forms stay. */
@@ -161,7 +168,8 @@ export type HudState = {
   setChat(id: number | null): void;
   openThread(id: number): void;
   /** Opens a draft thread on message `root` of the current chat: nothing stored yet. */
-  draftThread(root: number): void;
+  draftThread(root: number | "tour"): void;
+  setTour(tour: Tour | null): void;
   closeThread(): void;
   /** Full only: the open thread takes the whole chat area (true) or sits beside the main chat. */
   setThreadFocus(on: boolean): void;
@@ -187,8 +195,8 @@ export type HudState = {
   /** Replies to `message` in its chat `chat` (and focuses that composer); null cancels. */
   replyTo(chat: number, message: ChatMessage | null): void;
   jumpTo(chat: number, id: number): void;
-  /** Points at a control for `seconds`; null ends it. */
-  pointAt(p: { at: string; caption: string | null; seconds: number } | null): void;
+  /** Points at a control for `seconds`; null ends it. `own`: the app does, not a bot. */
+  pointAt(p: { at: string; caption: string | null; seconds: number; own?: boolean } | null): void;
   /** Closes the topmost layer; which one, or null when there is none. */
   escape(): Layer | null;
 };
@@ -227,6 +235,7 @@ export function createHud(init: HudInit = {}) {
     reply: null,
     jump: null,
     pointer: null,
+    tour: null,
     cancelRecording: 0,
     open: () =>
       set((s) =>
@@ -272,6 +281,7 @@ export function createHud(init: HudInit = {}) {
       set((s) => (s.chatId === id ? {} : { chatId: id, threadId: null, threadDraft: null, threadFocus: false, composerFocus: null, reply: null, titlePopoverOpen: false })),
     openThread: (id) => set({ threadId: id, threadDraft: null, titlePopoverOpen: false }),
     draftThread: (root) => set({ threadId: null, threadDraft: root, titlePopoverOpen: false }),
+    setTour: (tour) => set({ tour }),
     closeThread: () => set((s) => ({ threadId: null, threadDraft: null, threadFocus: false, ...(s.reply && s.reply.chat === s.threadId ? { reply: null } : {}) })),
     setThreadFocus: (on) => set((s) => (on && s.threadId === null && s.threadDraft === null ? {} : { threadFocus: on })),
     focusComposer: (composerFocus) => set({ composerFocus }),

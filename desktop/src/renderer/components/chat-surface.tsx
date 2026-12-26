@@ -71,6 +71,7 @@ import { COMPOSER_PLACEHOLDER } from "./slash-commands";
 import { MessageView, toggleMotion, type Decision } from "./message-view";
 import { useThreadFocusMotion } from "../thread-focus-motion";
 import { EXPAND_PATH, RESTORE_PATH } from "./title-bar";
+import { TOUR_TITLE } from "../tour";
 import styles from "./chat-surface.module.css";
 
 /** Whether the window has focus and shows: only then does reading mark
@@ -290,6 +291,8 @@ const MessageList = memo(function MessageList({
   const firstUnseen = useRef<number | null>(null);
   /** The last scroll offset seen: a smaller one is the user scrolling up. */
   const lastTop = useRef(0);
+  /** The lane's height as last followed (null: nothing watches it). */
+  const laneHeight = useRef<number | null>(null);
   const [away, setAway] = useState(false);
   const [unseen, setUnseen] = useState(0);
   /** Ids already on screen: only messages after the first load are new. */
@@ -490,6 +493,7 @@ const MessageList = memo(function MessageList({
     const el = box.current;
     if (!el || typeof ResizeObserver !== "function") return;
     const ro = new ResizeObserver(() => {
+      laneHeight.current = el.clientHeight;
       if (atEnd.current && glide.current === null) scrollLane(el, "end", false);
     });
     ro.observe(el);
@@ -618,6 +622,9 @@ const MessageList = memo(function MessageList({
             stopGlide();
             burst.current = null;
           }
+          // Something under the lane has just grown (the tour's card), and the
+          // observer above has yet to follow: nobody scrolled away.
+          if (atEnd.current && !end && laneHeight.current !== null && laneHeight.current !== el.clientHeight) return;
           atEnd.current = end;
           setAway(!end);
           if (end) {
@@ -870,8 +877,11 @@ export type ChatSurfaceProps = {
   switcherRef?: React.RefObject<HTMLButtonElement | null>;
   /** Anchored local chat/thread popover rendered directly under the title trigger. */
   titlePopover?: React.ReactNode;
-  /** The root message of a draft thread (nothing stored yet) in `chat`. */
-  draft?: number | null;
+  /** The root message of a draft thread (nothing stored yet) in `chat`; `"tour"`:
+   * the tour's pane, which shows only its card until its first message. */
+  draft?: number | "tour" | null;
+  /** The tour's card: above its thread's message box, or alone in its draft. */
+  tour?: { thread: number | null; card: ReactNode };
   onOpenThread: (thread: Chat, opener: HTMLElement | null) => void;
   /** Reply in thread on a message without a thread: a draft on it. */
   onDraftThread: (root: number, opener: HTMLElement) => void;
@@ -916,6 +926,7 @@ export function ChatSurface({
   jumpTo = null,
   greet,
   notice,
+  tour,
 }: ChatSurfaceProps) {
   const api = useAxe();
   const [error, setError] = useState("");
@@ -925,7 +936,7 @@ export function ChatSurface({
   const open: Pane | null = thread
     ? { key: String(thread.id), chat: thread.parent_chat_id ?? chat.id, thread, root: thread.root_message_id ?? null }
     : draft !== null
-      ? { key: `draft:${draft}`, chat: chat.id, thread: null, root: draft }
+      ? { key: `draft:${draft}`, chat: chat.id, thread: null, root: draft === "tour" ? null : draft }
       : null;
   // A closing pane keeps showing its thread until its motion ends; the
   // first send turns a draft into its thread in place (no close and open).
@@ -956,10 +967,12 @@ export function ChatSurface({
     else if (threadFocus) onThreadFocus?.(false);
     setJump((j) => ({ id, n: (j?.n ?? 0) + 1, chat: chat.id }));
   };
+  /** The tour's pane before its thread: its card alone. */
+  const tourAlone = !!shown && !shown.thread && shown.root === null;
   const threadArchived = Boolean(shown?.thread?.archived_at);
   const threadReadOnly = threadArchived || (shown?.thread ? isReadOnly(shown.thread, me) : readOnly);
   const canManageThread = Boolean(shown?.thread && !threadReadOnly && !threadArchived);
-  const currentThreadTitle = shown?.thread?.title ? cleanDisplayTitle(shown.thread.title) : "Thread";
+  const currentThreadTitle = shown?.thread?.title ? cleanDisplayTitle(shown.thread.title) : shown && shown.root === null ? TOUR_TITLE : "Thread";
   const [editingTitleFor, setEditingTitleFor] = useState<number | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
   const [titleSaving, setTitleSaving] = useState(false);
@@ -1227,7 +1240,7 @@ export function ChatSurface({
                     <PencilGlyph />
                   </button>
                 ) : (
-                  <span className={styles.threadTitleText}>{currentThreadTitle}</span>
+                  <span className={styles.threadTitleText} data-tour={tourAlone || undefined}>{currentThreadTitle}</span>
                 )}
               </h2>
               {threadArchived && (
@@ -1273,42 +1286,49 @@ export function ChatSurface({
               {threadError}
             </p>
           )}
-          <MessageList
-            key={shown.key}
-            chat={shown.thread ?? chat}
-            draft={!shown.thread}
-            me={me}
-            inThread
-            readOnly={threadReadOnly}
-            canThread={false}
-            onOpenThread={() => {}}
-            empty="No replies yet"
-            root={root && { chat, m: root, readOnly, quoted: parent.data?.find((m) => m.id === root.reply_to) }}
-            onShowInChat={showInChat}
-            jump={shown.thread && jump?.chat === shown.thread.id ? jump : null}
-          />
-          <div className={styles.dock} data-variant="thread">
-            {!threadReadOnly && shown.thread && <StatusLine chat={shown.thread} bot={title} />}
-            {threadArchived ? (
-              <ArchivedThreadFooter parentTitle={title} onBack={onCloseThread} />
-            ) : threadReadOnly ? (
-              <ReadOnlyFooter chat={shown.thread ?? chat} />
-            ) : (
-              <Composer
-                chatId={shown.thread?.id ?? null}
-                create={shown.thread ? undefined : createThread}
-                onCreated={() => created.current && onOpenThread(created.current, null)}
+          {tourAlone ? (
+            <div className={styles.tourAlone}>{tour?.card}</div>
+          ) : (
+            <>
+              <MessageList
+                key={shown.key}
+                chat={shown.thread ?? chat}
+                draft={!shown.thread}
                 me={me}
-                variant="thread"
-                placeholder={COMPOSER_PLACEHOLDER}
-                ariaLabel="Reply in thread"
-                ariaDescription={shown.thread ? `Reply in thread ${currentThreadTitle}` : `Reply in thread on ${title}`}
-                composerContext={shown.thread ? currentThreadTitle : title}
-                chatKind="thread"
+                inThread
+                readOnly={threadReadOnly}
                 canThread={false}
+                onOpenThread={() => {}}
+                empty="No replies yet"
+                root={root && { chat, m: root, readOnly, quoted: parent.data?.find((m) => m.id === root.reply_to) }}
+                onShowInChat={showInChat}
+                jump={shown.thread && jump?.chat === shown.thread.id ? jump : null}
               />
-            )}
-          </div>
+              <div className={styles.dock} data-variant="thread" data-tour={(tour && shown.thread?.id === tour.thread) || undefined}>
+                {tour && shown.thread?.id === tour.thread && tour.card}
+                {!threadReadOnly && shown.thread && <StatusLine chat={shown.thread} bot={title} />}
+                {threadArchived ? (
+                  <ArchivedThreadFooter parentTitle={title} onBack={onCloseThread} />
+                ) : threadReadOnly ? (
+                  <ReadOnlyFooter chat={shown.thread ?? chat} />
+                ) : (
+                  <Composer
+                    chatId={shown.thread?.id ?? null}
+                    create={shown.thread ? undefined : createThread}
+                    onCreated={() => created.current && onOpenThread(created.current, null)}
+                    me={me}
+                    variant="thread"
+                    placeholder={COMPOSER_PLACEHOLDER}
+                    ariaLabel="Reply in thread"
+                    ariaDescription={shown.thread ? `Reply in thread ${currentThreadTitle}` : `Reply in thread on ${title}`}
+                    composerContext={shown.thread ? currentThreadTitle : title}
+                    chatKind="thread"
+                    canThread={false}
+                  />
+                )}
+              </div>
+            </>
+          )}
         </SlidePane>
       )}
     </section>

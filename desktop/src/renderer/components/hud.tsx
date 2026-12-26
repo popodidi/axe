@@ -59,6 +59,8 @@ import { createFree, FirstRun } from "./first-run";
 import { PreviewModal } from "./preview-modal";
 import { RenameBot } from "./rename-bot";
 import { LocalChatSwitcher, ScopedThreadPopover } from "./title-popover";
+import { canResume, newTour, tourControls } from "../tour";
+import { TourCard, TourContext } from "./tour";
 import styles from "./hud.module.css";
 
 /** The chat to show first: the newest the owner can write in. */
@@ -320,9 +322,36 @@ export function Hud({
   }, [chatId, list, me, store]);
 
   const second = list.filter((c) => !isReadOnly(c, me) && !c.archived_at && (!isThread(c) || c.last_message != null)).length > 1;
+  const tour = useHud((s) => s.tour);
+  const touring = !!tour?.on;
+  // The tour is a thread, so a second one: the list waits until it is over.
   useEffect(() => {
-    if (fresh && second) store.setState({ fresh: false, railCollapsed: false });
-  }, [fresh, second, store]);
+    if (fresh && second && !touring) store.setState({ fresh: false, railCollapsed: false });
+  }, [fresh, second, touring, store]);
+
+  const tourBot = chat && !isThread(chat) && !chat.archived_at && !isReadOnly(chat, me) && botsOf(chat).length === 1 ? botsOf(chat)[0] : null;
+  /** Show me around, `/onboard` and Continue: the owner's press, which also
+   * lets the bot control the window (Main keeps that, `rcTour`). */
+  const startTour = () => {
+    const s = store.getState();
+    if (!tourBot || s.chatId === null) return;
+    const next = canResume(s.tour, s.chatId, list) ? { ...s.tour, on: true } : newTour(s.chatId);
+    if (tourControls(next)) void api.rcTour(tourBot);
+    s.setTitlePopoverOpen(false);
+    store.setState({ tour: next, threadId: next.thread, threadDraft: next.thread === null ? "tour" : null, threadFocus: s.form === "full" });
+  };
+  // The permission ends with the four steps, on stop, and with this window's
+  // state (a reload, another profile): nothing has it that shows no tour.
+  const controls = tourControls(tour);
+  useEffect(() => {
+    if (!controls) void api.rcTour(null);
+  }, [api, controls]);
+  useEffect(() => () => void api.rcTour(null), [api]);
+  // Out of sight (its thread closed, another chat), the tour pauses.
+  const tourShows = !!tour && tour.chat === chatId && (tour.thread === null ? threadDraft === "tour" : threadId === tour.thread);
+  useEffect(() => {
+    if (tour?.on && !tourShows) store.getState().setTour({ ...tour, on: false });
+  }, [tour, tourShows, store]);
 
   // Main keeps notification banners quiet for what the window shows; hidden
   // chat shows no chat.
@@ -743,6 +772,32 @@ export function Hud({
         jumpTo={jump}
         greet={fresh && !second && bot ? (local ? "local" : "remote") : undefined}
         notice={isFull ? notice : undefined}
+        tour={
+          tour && tourBot && tour.chat === chat.id
+            ? {
+                thread: tour.thread,
+                card: (
+                  <TourCard
+                    key={tourBot}
+                    tour={tour}
+                    chat={chat}
+                    thread={activeThreadObj?.id === tour.thread ? activeThreadObj : null}
+                    bot={tourBot}
+                    local={local}
+                    drive={drive}
+                    onThread={(t, next) => {
+                      setPickedThread(t);
+                      const s = store.getState();
+                      // Shown still: its thread takes the pane. Closed meanwhile: it stays closed.
+                      store.setState({ tour: next, ...(s.threadDraft === "tour" ? { threadId: t.id, threadDraft: null } : {}) });
+                    }}
+                    onContinue={startTour}
+                    onSettings={onSettings}
+                  />
+                ),
+              }
+            : undefined
+        }
       />
     );
   }
@@ -824,7 +879,7 @@ export function Hud({
               </>
             )}
             <div className={styles.main} data-chat={showsChat || undefined}>
-              {body}
+              <TourContext.Provider value={tourBot ? startTour : null}>{body}</TourContext.Provider>
             </div>
           </div>
         </div>

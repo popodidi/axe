@@ -42,8 +42,8 @@ const sendMessages = (api: MockApi) =>
     .map((c) => c.args[0] as { chatId: number; text: string; refs?: string[] });
 
 describe("slash-command registry & parser", () => {
-  it("ships ONLY /thread in DEFAULT_SLASH_COMMANDS", () => {
-    expect(DEFAULT_SLASH_COMMANDS.commands.map((c) => c.name)).toEqual(["thread"]);
+  it("ships /thread and /onboard in DEFAULT_SLASH_COMMANDS", () => {
+    expect(DEFAULT_SLASH_COMMANDS.commands.map((c) => c.name)).toEqual(["thread", "onboard"]);
   });
 
   it("parses leading /command tokens and leaves paths, URLs, comments, and mid-text literals untouched", () => {
@@ -153,8 +153,8 @@ describe("slash-command registry & parser", () => {
       canThread: true,
       inThread: false,
     });
-    expect(matches).toHaveLength(1);
-    expect(matches[0]?.descriptor.name).toBe("thread");
+    // "/onboard" only mentions it ("th"e bot).
+    expect(matches.map((m) => m.descriptor.name)).toEqual(["thread", "onboard"]);
     expect(matches[0]?.availability).toEqual({ available: true });
 
     const inThreadMatches = matchSlashCommands(DEFAULT_SLASH_COMMANDS, "", {
@@ -162,7 +162,7 @@ describe("slash-command registry & parser", () => {
       canThread: false,
       inThread: true,
     });
-    expect(inThreadMatches[0]?.availability).toEqual({
+    expect(inThreadMatches.find((m) => m.descriptor.name === "thread")?.availability).toEqual({
       available: false,
       reason: "Already in a thread — threads are single-level",
     });
@@ -187,15 +187,14 @@ describe("composer /thread workflow, placeholder, and error recovery", () => {
     expect(descId).toBeTruthy();
     expect(document.getElementById(descId!)?.textContent).toBe("Message cos");
 
-    // Typing `/` opens picker with ONLY `/thread`; selecting `/thread` inserts `/thread ` and sends nothing empty.
+    // Typing `/` opens the picker; selecting `/thread` inserts `/thread ` and sends nothing empty.
     await app.user.click(primaryComposer());
     await app.user.type(primaryComposer(), "/");
     await eventually(() => {
       const opts = document.querySelectorAll('[data-slash-picker="true"] [role="option"]');
-      expect(opts.length).toBe(1);
-      expect(opts[0]?.getAttribute("data-slash-option")).toBe("thread");
+      expect([...opts].map((o) => o.getAttribute("data-slash-option"))).toEqual(["onboard", "thread"]);
     });
-    await app.user.keyboard("{Enter}");
+    await app.user.keyboard("{ArrowDown}{Enter}");
     await eventually(() => expect(document.querySelector('[data-slash-picker="true"]')).toBeNull());
     expect(primaryComposer().querySelector('[data-slash-command="thread"]')).toBeTruthy();
     expect(primaryComposer().querySelector('[data-slash-command="thread"] svg')).toBeTruthy();

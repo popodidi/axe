@@ -542,6 +542,8 @@ export type OpenControlPlaneOptions = {
    *  the click rule, so it previews unless a place is given. Without it the whole Control
    *  Plane opens, a workspace that is always a pane or tab. */
   ref?: string;
+  /** A `path` that is one item too: it previews as a `ref` does. */
+  preview?: boolean;
   pane?: boolean;
   originPaneId?: string | null;
   splitPlacement?: SplitPlacementOverride;
@@ -571,8 +573,8 @@ export async function openControlPlane(
   const targetUrl = `${origin}${safePath}`;
   const explicitTarget = Boolean(opts.path || opts.ref);
 
-  if (opts.ref && !opts.pane && !opts.newTab && !opts.splitPlacement) {
-    ctx.hud.getState().setPreview({ kind: "browser", url: targetUrl, target: opts.ref });
+  if ((opts.ref || opts.preview) && !opts.pane && !opts.newTab && !opts.splitPlacement) {
+    ctx.hud.getState().setPreview({ kind: "browser", url: targetUrl, target: opts.ref ?? targetUrl });
     return { ok: true, action: "preview", kind: "browser" };
   }
 

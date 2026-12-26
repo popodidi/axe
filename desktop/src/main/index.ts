@@ -1007,6 +1007,7 @@ app.whenReady().then(async () => {
       drive: () => rcHost.driveView(),
       respondConsent: (id, dec) => rcHost.respondConsent(id, dec),
       takeOver: () => rcHost.takeOver(),
+      tour: (bot) => rcHost.setTour(bot),
       resume: () => rcHost.resumeDriver(),
       undo: (cid) => rcHost.undo(cid),
       humanInput: () => rcHost.noteHumanInput(),

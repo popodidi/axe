@@ -11,12 +11,15 @@
  *   - Owner calls apply directly without a lease (attribution only, no frame),
  *     and pause any active bot driver.
  *   - Task runs and non-run credentials get `rc_denied`.
- *   - Bot runs use three explicit consent scopes:
+ *   - Bot runs use explicit consent scopes:
  *     - Allow once: one exact action/request (bound to verb/path/payload),
  *       consumed once without creating a run lease.
  *     - Allow this run: a per-run lease keyed by `actor.run` covering all
  *       supported RC controls (reads, watch, view and settings) until the run
  *       ends.
+ *     - The tour (`setTour`): what Allow this run covers, for every run of the
+ *       tour's bot, from the owner's press on the tour until it is over. Kept
+ *       in memory only.
  *     - Always allow: local revocable per-bot rule (`allowedBots`, matching
  *       Settings) covering all supported RC controls across runs until revoked.
  *   - `private` reads are owner-only; `data` is never bot-writable;
@@ -57,6 +60,7 @@ import {
   RC_MUTE_AFTER_REFUSALS,
   RC_PAUSE_RESUME_MS,
   RC_RATE_LIMIT_PER_SEC,
+  RC_TOUR_MS,
   RC_UNDO_WINDOW_MS,
   RC_WATCH_COALESCE_MS,
   RC_RUN_TIMEOUT_MS,
@@ -249,6 +253,8 @@ type LeaseRecord = {
   writeTimes: number[];
   history: ChangeRecord[];
   grants: Set<RcCapability>;
+  /** Given by the tour: ends with it. */
+  tour: boolean;
   endReason?: RcLeaseEndReason;
 };
 
@@ -428,7 +434,9 @@ export class RcHost {
   /** Consecutive consent refusals per bot (3 -> muted). */
   private refusals = new Map<string, number>();
   /** Runs whose bot ended control itself, with what the owner had allowed: they may take it again. */
-  private resumable = new Map<number, { bot: string; reason: string; grants: Set<RcCapability> }>();
+  private resumable = new Map<number, { bot: string; reason: string; grants: Set<RcCapability>; tour: boolean }>();
+  /** The bot of the running tour, the profile it runs in and its latest end. */
+  private tour: { bot: string; client: string; timer: unknown } | null = null;
   /** Runs of steps in progress. */
   private stepRuns = new Set<StepRun>();
   /** Questions on screen, by id; at most one per bot. */
@@ -538,6 +546,7 @@ export class RcHost {
           toChat: q.bot !== null,
         }),
       ),
+      tour: this.tour && this.tour.client === this.deps.info().client_id ? this.tour.bot : null,
     };
   }
 
@@ -546,6 +555,33 @@ export class RcHost {
     const all = [...this.entries.values()];
     if (!paths?.length) return all;
     return all.filter((e) => paths.some((p) => e.name === p || e.name.startsWith(`${p}.`)));
+  }
+
+  /** The owner started (or continued) the tour with `bot`, or it is over
+   * (null): then every run that had control through it loses it for good. */
+  setTour(bot: string | null): void {
+    const goesOn = bot !== null && this.tourOf(bot);
+    const was = this.dropTour();
+    if (was && !goesOn) {
+      for (const l of [...this.leases.values()]) if (l.tour) this.endLease(l.run, "ended", false);
+      for (const [run, r] of [...this.resumable.entries()]) if (r.tour) this.markEndedRun(run, "ended");
+    }
+    if (bot !== null && this.enabled) {
+      this.tour = { bot, client: this.deps.info().client_id, timer: this.timers.setTimeout(() => this.setTour(null), RC_TOUR_MS) };
+    }
+    if (was || this.tour) this.emitDriveChange();
+  }
+
+  /** No new run gets control through the tour; true: one could until now. */
+  private dropTour(): boolean {
+    if (!this.tour) return false;
+    this.timers.clearTimeout(this.tour.timer);
+    this.tour = null;
+    return true;
+  }
+
+  private tourOf(bot: string): boolean {
+    return this.tour?.bot === bot && this.tour.client === this.deps.info().client_id;
   }
 
   /** Called when Settings updates Remote control policy (Off ends all active
@@ -558,6 +594,7 @@ export class RcHost {
     this.allowedBotsSnapshot = nextAllowed;
 
     if (!p.enabled) {
+      this.setTour(null);
       this.cancelAllPrompts("disabled");
       this.endAllLeases("disabled", false);
       this.closeAllBotWatches("disabled");
@@ -758,10 +795,10 @@ export class RcHost {
   }
 
   /** The window's summary for the prompt of a bot's new run. Only a bot the
-   * owner always allows gets it; nobody is asked, and no lease starts. */
+   * owner always allows, or the tour's, gets it; nobody is asked, and no lease starts. */
   private async brief(actor: Actor): Promise<RcResult> {
-    if (actor.kind !== "bot" || !this.policy.get().allowedBots.includes(actor.bot) || this.endedRuns.has(actor.run)) {
-      return err(403, "rc_denied", "only a bot the owner always allows is told what the window shows");
+    if (actor.kind !== "bot" || !(this.policy.get().allowedBots.includes(actor.bot) || this.tourOf(actor.bot)) || this.endedRuns.has(actor.run)) {
+      return err(403, "rc_denied", "only a bot the owner allows is told what the window shows");
     }
     return { ok: true, body: await this.windowPart() };
   }
@@ -1330,6 +1367,8 @@ export class RcHost {
 
   /** Owner pressed ⌘., clicked Take over / Stop, or chose Take over in ⌘K. */
   takeOver(): boolean {
+    // Taking control back is the end of the tour's permission too.
+    if (this.dropTour()) this.emitDriveChange();
     const active = [...this.leases.values()].filter((l) => l.state !== "pending");
     const oneShotWatch = [...this.watches.values()].find((w) => w.actorKind === "bot" && w.oneShot && w.ready);
     if (!active.length && !oneShotWatch) return false;
@@ -1517,6 +1556,7 @@ export class RcHost {
   }
 
   private invalidateBot(bot: string, reason: RcLeaseEndReason): void {
+    if (this.tour?.bot === bot) this.dropTour();
     for (const [pid, p] of [...this.prompts.entries()]) {
       if (p.bot === bot) {
         this.resolvePrompt(pid, { status: "cancelled", reason });
@@ -1595,10 +1635,12 @@ export class RcHost {
     return undefined;
   }
 
-  private createRunLease(actor: { bot: string; run: number; principal: string }, reason: string): LeaseRecord {
+  private createRunLease(actor: { bot: string; run: number; principal: string }, reason: string, tour = false): LeaseRecord {
     const existing = this.leases.get(actor.run);
     if (existing) {
       existing.lastActivityAt = this.now();
+      // Allowed by the owner in its own right meanwhile: it outlives the tour.
+      if (!tour) existing.tour = false;
       this.armIdle(existing);
       return existing;
     }
@@ -1615,6 +1657,7 @@ export class RcHost {
       writeTimes: [],
       history: [],
       grants: new Set<RcCapability>(),
+      tour,
     };
     this.leases.set(actor.run, lease);
     this.armIdle(lease);
@@ -1721,7 +1764,7 @@ export class RcHost {
     if (resume) {
       // It ended control itself: what the owner allowed for this run still holds.
       this.resumable.delete(actor.run);
-      const lease = this.createRunLease(actor, opts.reason?.trim() || resume.reason);
+      const lease = this.createRunLease(actor, opts.reason?.trim() || resume.reason, resume.tour);
       for (const g of resume.grants) lease.grants.add(g);
       this.emitDriveChange();
     }
@@ -1756,6 +1799,11 @@ export class RcHost {
         existing.lastActivityAt = this.now();
         this.armIdle(existing);
         return { ok: true, mode: "run", lease: existing };
+      }
+      if (this.tourOf(actor.bot) && !pol.allowedBots.includes(actor.bot)) {
+        const lease = this.createRunLease(actor, opts.reason?.trim() || "", true);
+        this.emitDriveChange();
+        return { ok: true, mode: "run", lease };
       }
       if (pol.mutedBots.includes(actor.bot)) {
         return {
@@ -1966,7 +2014,7 @@ export class RcHost {
       lease.idleTimer = null;
     }
     this.leases.delete(run);
-    if (mayReturn) this.resumable.set(run, { bot: lease.bot, reason: lease.reason, grants: lease.grants });
+    if (mayReturn) this.resumable.set(run, { bot: lease.bot, reason: lease.reason, grants: lease.grants, tour: lease.tour });
     else this.markEndedRun(run, reason);
     this.stopStepRuns(
       (r) => r.run === run,

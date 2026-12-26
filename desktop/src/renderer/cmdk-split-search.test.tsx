@@ -484,6 +484,7 @@ describe("Empty canvas ⌘K hint and split-to-⌘K placement lifecycle", () => {
       lastChange: null,
       takenOver: null,
       questions: [],
+      tour: null,
     });
     fireEvent.keyDown(window, { key: "d", ctrlKey: true });
     expect(app.hud.getState().cmdkIntent).toMatchObject({ anchorPaneId: pane4, position: "right" });

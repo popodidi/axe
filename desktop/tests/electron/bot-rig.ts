@@ -19,11 +19,15 @@ export class BotRig {
   dir = mkdtempSync(join(tmpdir(), "axe-rc-bot-e2e-"));
   url = "";
   ownerToken = "";
+  /** The bot, by the name it has now. */
+  bot = "cos";
   /** The test node's generation. */
   gen = "";
   private mono: ChildProcess | null = null;
   private link!: WebSocket;
-  private onOffer: ((fence: number) => void) | null = null;
+  private onOffer: ((offer: { fence: number; context: string }) => void) | null = null;
+  /** The context (its start) the node takes a run of. */
+  private wants = "background";
   private wakeSeq = 0;
 
   async start() {
@@ -70,12 +74,12 @@ export class BotRig {
     });
     this.link.on("message", (data) => {
       const q = JSON.parse(String(data)) as { kind?: string; rid?: unknown; fence_token?: number; work?: { bot?: string; context?: string } };
-      const take = q.kind === "dispatch_bot" && q.work?.bot === "cos" && q.work.context === "background" ? this.onOffer : null;
+      const take = q.kind === "dispatch_bot" && q.work?.bot === this.bot && q.work.context?.startsWith(this.wants) ? this.onOffer : null;
       const answer = take ? { status: "accepted" } : q.kind?.startsWith("dispatch_") ? { status: "busy" } : { ok: true };
       this.link.send(JSON.stringify({ ...answer, ...(q.rid === undefined ? {} : { rid: q.rid }) }));
       if (take) {
         this.onOffer = null;
-        take(q.fence_token as number);
+        take({ fence: q.fence_token as number, context: q.work!.context! });
       }
     });
     await new Promise<void>((ok, fail) => this.link.once("open", ok).once("error", fail));
@@ -132,17 +136,28 @@ export class BotRig {
     this.wakeSeq += 1;
     const at = `2020-01-01T00:00:${String(this.wakeSeq).padStart(2, "0")}Z`;
     expect(this.cliWith(this.ownerToken, null, "bot", "wake", "cos", "--at", at, "--note", opId).ok).toBe(true);
-    const offered = new Promise<number>((ok) => (this.onOffer = ok));
+    return this.claim(opId, "background");
+  };
+
+  /** Claims the run a chat message woke `cos` for; its chat too. */
+  chatRun = async (opId: string): Promise<BotRun & { chat: string }> => {
+    const run = await this.claim(opId, "axe_chat:");
+    return { ...run, chat: run.context.slice("axe_chat:".length) };
+  };
+
+  private async claim(opId: string, wants: string): Promise<BotRun & { context: string }> {
+    this.wants = wants;
+    const offered = new Promise<{ fence: number; context: string }>((ok) => (this.onOffer = ok));
     this.room(1);
-    const fence = await offered;
+    const { fence, context } = await offered;
     this.room(0);
-    const claim = await this.node("bot_claim", opId, { bot: "cos", context: "background", claim: opId, fence });
+    const claim = await this.node("bot_claim", opId, { bot: this.bot, context, claim: opId, fence });
     expect(claim.status).toBe(200);
     const run = claim.json.run as number;
     const tok = await this.node("run_token", `${opId}-tok`, { run, fence });
     expect(tok.status).toBe(200);
-    return { run, fence, token: tok.json.token as string, rcClients: claim.json.rc_clients };
-  };
+    return { run, fence, token: tok.json.token as string, rcClients: claim.json.rc_clients, context };
+  }
 
   /** Ends a run, as the node reports it. */
   finish = async (r: BotRun) => {

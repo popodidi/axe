@@ -187,6 +187,8 @@ export type RcDriveView = {
   takenOver: RcTakenOverNotice | null;
   /** Open questions, oldest first; at most one per bot. */
   questions: RcQuestionView[];
+  /** The bot that may control the window while the tour runs (renderer/tour.ts). */
+  tour: string | null;
 };
 
 export const EMPTY_RC_DRIVE: RcDriveView = {
@@ -198,6 +200,7 @@ export const EMPTY_RC_DRIVE: RcDriveView = {
   lastChange: null,
   takenOver: null,
   questions: [],
+  tour: null,
 };
 
 export type RcWatchEvent =
@@ -265,6 +268,8 @@ export const RC_WATCH_COALESCE_MS = 50;
 export const RC_IDLE_TIMEOUT_MS = 120_000;
 /** How long the ring stays after a watching bot's last look; its pill stays until the lease ends. */
 export const RC_LOOK_MS = 4000;
+/** The tour's permission ends after this long, however far the tour is. */
+export const RC_TOUR_MS = 3_600_000;
 /** Default and max bounded consent wait in ms (C1 Option A). */
 export const RC_CONSENT_TIMEOUT_MS = 60_000;
 export const RC_CONSENT_TIMEOUT_MAX_MS = 120_000;

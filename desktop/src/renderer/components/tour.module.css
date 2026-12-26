@@ -1,0 +1,153 @@
+@value firstChatNarrow from "../styles/breakpoints.module.css";
+
+/* The tour's card, above the message box; alone in the pane before the
+   first message. The first chat's rows and the chat's own buttons. */
+.card {
+  /* In a short window the card scrolls; the message box keeps its place. */
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+  margin: 0 var(--composer-inset) var(--space-1);
+  padding: var(--space-12px) var(--space-2) var(--space-2);
+  border: var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  outline: none;
+}
+.card > * {
+  flex-shrink: 0;
+}
+.card[data-alone] {
+  flex-shrink: 0;
+  width: min(100%, var(--first-chat-width));
+  box-sizing: border-box;
+  margin: auto;
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  /* The button's words line up with the card's inner edge. */
+  margin: 0 calc(-1 * var(--space-1)) calc(-1 * var(--space-4px)) 0;
+}
+.count {
+  color: var(--text-tertiary);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+}
+.words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+}
+.title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  line-height: var(--lh-body);
+  overflow-wrap: anywhere;
+}
+.text {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: var(--lh-control);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+.kind {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  padding: var(--space-12px);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--first-run-fill);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.kind:is(:hover, :focus-visible) {
+  background: var(--first-run-fill-hover);
+  outline: none;
+}
+.kindTitle {
+  font-weight: var(--weight-semibold);
+  line-height: var(--lh-control);
+}
+.kindText {
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+}
+.actions,
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.action {
+  display: contents;
+}
+.input {
+  flex: 1 1 calc(var(--space-8) * 2);
+  min-width: 0;
+}
+.keys {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4px) var(--space-3);
+  margin: 0;
+}
+.key {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-1);
+  color: var(--text-secondary);
+}
+.key dd {
+  margin: 0;
+  color: var(--text-primary);
+}
+.hint {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.error {
+  margin: 0;
+  color: var(--status-danger);
+  line-height: var(--lh-control);
+}
+
+@container chat-surface firstChatNarrow {
+  .keys {
+    grid-template-columns: 1fr;
+  }
+  .kinds {
+    grid-template-columns: 1fr;
+    gap: var(--space-6px);
+  }
+  .kind {
+    gap: 0;
+    padding: var(--space-6px) var(--space-12px);
+  }
+}

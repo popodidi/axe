@@ -141,6 +141,7 @@ const api: AxeApi = {
   onRcDrive: (cb) => listen<RcDriveView>(CH.rcDrive, cb),
   rcRespondConsent: (id, decision) => ipcRenderer.invoke(CH.rcRespondConsent, id, decision),
   rcTakeOver: () => ipcRenderer.invoke(CH.rcTakeOver),
+  rcTour: (bot) => ipcRenderer.invoke(CH.rcTour, bot),
   rcResume: () => ipcRenderer.invoke(CH.rcResume),
   rcUndo: (changeId) => ipcRenderer.invoke(CH.rcUndo, changeId),
   rcHumanInput: () => ipcRenderer.send(CH.rcHumanInput),

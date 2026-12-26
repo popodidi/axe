@@ -70,8 +70,7 @@ export function NotifyOffer({ profile, inline = false }: {
       <div className={styles.words}>
         <strong className={styles.calmTitle}>Turn on notifications</strong>
         <span className={styles.detail}>
-          {error ??
-            "Escalations, bot replies and mentions, and service or routine failures. Done tasks, new tasks and bot-to-bot chats stay off; Settings changes them."}
+          {error ?? "Axe tells you when a bot replies, needs you or something fails. Change this in Settings."}
         </span>
       </div>
       <div className={styles.foot}>
