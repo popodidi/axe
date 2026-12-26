@@ -3,17 +3,17 @@
 //! CLI; tasks link to one through a `goal` task event and wakes through a
 //! `[goal NAME]` label. Design: `docs/design/goals.md`.
 //!
-//! Bots propose goals; the owner activates them and changes their intent,
-//! budget and deadline. A non-`human` actor needs an owner reference
-//! (`--owner-ref`) for those, recorded on the event and not verified by the
-//! server, like bot approvals.
+//! Bots propose goals; the owner decides their activation, intent, budget
+//! and deadline. A bot doing so on the owner's word may name it
+//! (`--owner-ref`): recorded on the event as given, never needed or checked.
+//! Whose goal a bot may change is the server's owned-work gate.
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::bot::{self, ts};
-use crate::db::{Actor, Forbidden};
+use crate::db::{owner_ref, Actor};
 
 /// Goal tables (`bot_schedules.goal_id` links a schedule to one).
 pub const SCHEMA: &str = "
@@ -349,20 +349,6 @@ fn actor_bot(actor: &Actor) -> Option<&str> {
     actor.name.strip_prefix("bot:").filter(|b| !b.is_empty())
 }
 
-/// The trimmed owner reference; required for a non-`human` actor doing an
-/// owner decision (`what`).
-fn owner_ref<'a>(actor: &Actor, owner_ref: Option<&'a str>, what: &str) -> Result<Option<&'a str>> {
-    let r = owner_ref.map(str::trim).filter(|r| !r.is_empty());
-    if r.is_none() && actor.name != "human" {
-        return Err(Forbidden(format!(
-            "{what} is an owner decision: actor {} needs --owner-ref (e.g. \"msg #873\")",
-            actor.name
-        ))
-        .into());
-    }
-    Ok(r)
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn event(
     conn: &Connection,
@@ -468,7 +454,6 @@ pub struct NewGoal {
 }
 
 /// Creates a `proposed` goal and attaches the proposing bot and `bots`.
-/// Attaching a bot other than the proposer needs an owner reference.
 pub fn propose(
     conn: &mut Connection,
     actor: &Actor,
@@ -489,11 +474,7 @@ pub fn propose(
             bots.push(b.clone());
         }
     }
-    let owner = if bots.iter().any(|b| Some(b.as_str()) != me) {
-        owner_ref(actor, owner, "attaching another bot")?
-    } else {
-        owner.map(str::trim).filter(|r| !r.is_empty())
-    };
+    let owner = owner_ref(owner);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM goals WHERE name=?1)",
@@ -579,7 +560,7 @@ fn show<T: ToString>(v: &Option<T>) -> String {
     v.as_ref().map_or(NONE.into(), T::to_string)
 }
 
-/// Applies an edit (an owner decision); each changed field is one event.
+/// Applies an edit; each changed field is one event.
 pub fn edit(
     conn: &mut Connection,
     actor: &Actor,
@@ -598,7 +579,7 @@ pub fn edit(
     {
         bail!("nothing to edit: give --intent-file, --deadline, a budget, --label or --unlabel");
     }
-    let owner = owner_ref(actor, owner, "editing a goal")?;
+    let owner = owner_ref(owner);
     if let Some(i) = &e.intent {
         check_cap("intent", i, INTENT_CAP)?;
     }
@@ -727,7 +708,7 @@ pub fn rename(
 ) -> Result<Goal> {
     check_why(why)?;
     check_name(new)?;
-    let owner = owner_ref(actor, owner, "renaming a goal")?;
+    let owner = owner_ref(owner);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let g = get(&tx, name)?;
     if g.name == new {
@@ -783,8 +764,8 @@ fn transition(action: &str) -> Result<(&'static str, &'static [&'static str])> {
     })
 }
 
-/// `activate`, `pause`, `resume`, `done` or `drop`. Activation is an owner
-/// decision. Repeating the current state changes nothing.
+/// `activate`, `pause`, `resume`, `done` or `drop`. Repeating the current
+/// state changes nothing.
 pub fn change(
     conn: &mut Connection,
     actor: &Actor,
@@ -795,11 +776,7 @@ pub fn change(
 ) -> Result<Goal> {
     check_why(why)?;
     let (to, from) = transition(action)?;
-    let owner = if action == "activate" {
-        owner_ref(actor, owner, "activating a goal")?
-    } else {
-        owner.map(str::trim).filter(|r| !r.is_empty())
-    };
+    let owner = owner_ref(owner);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let g = get(&tx, name)?;
     if g.state == to {
@@ -1059,9 +1036,9 @@ pub fn idle_tick(conn: &mut Connection, now: i64) -> Result<usize> {
     Ok(woken)
 }
 
-/// `join` or `leave`: attaches or detaches a bot. A bot may join or leave
-/// itself; anything else from a non-`human` actor needs an owner reference.
-/// Leaving keeps every event.
+/// `join` or `leave`: attaches or detaches a bot. Leaving keeps every event.
+/// Which bot a bot may name is the server's owned-work gate (its own, or one
+/// it holds `bot.control` on).
 pub fn membership(
     conn: &mut Connection,
     actor: &Actor,
@@ -1075,11 +1052,7 @@ pub fn membership(
     if !matches!(action, "join" | "leave") {
         bail!("invalid goal action {action:?}");
     }
-    let owner = if actor_bot(actor) == Some(bot_name) {
-        owner.map(str::trim).filter(|r| !r.is_empty())
-    } else {
-        owner_ref(actor, owner, &format!("{action} for another bot"))?
-    };
+    let owner = owner_ref(owner);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let g = get(&tx, name)?;
     let at = ts(crate::remote::epoch());

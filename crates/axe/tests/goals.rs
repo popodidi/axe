@@ -3,7 +3,7 @@
 mod common;
 
 use axe::bot::{self, NewBot};
-use axe::db::{self, Actor, Changes, Forbidden, NewTask};
+use axe::db::{self, Actor, Changes, NewTask};
 use axe::goal::{self, Edit, NewGoal};
 use axe::schedule::{self, NewSchedule};
 use rusqlite::Connection;
@@ -51,10 +51,6 @@ fn kinds(c: &Connection, name: &str) -> Vec<String> {
         .into_iter()
         .map(|e| e.kind)
         .collect()
-}
-
-fn forbidden(e: anyhow::Error) -> bool {
-    e.downcast_ref::<Forbidden>().is_some()
 }
 
 #[test]
@@ -105,7 +101,7 @@ fn lifecycle_writes_an_audit_event_per_transition() {
 }
 
 #[test]
-fn owner_decisions_need_an_owner_ref_from_non_humans() {
+fn an_owner_ref_is_optional_and_recorded_as_given() {
     let (_d, mut c) = setup();
     for (i, who) in ["bot:a", "agent"].into_iter().enumerate() {
         let actor = Actor::new(who);
@@ -114,8 +110,6 @@ fn owner_decisions_need_an_owner_ref_from_non_humans() {
         let g = common::propose_goal(&mut c, &actor, &new_goal(&name), None, T0).unwrap();
         assert_eq!(g.bots, if who == "bot:a" { vec!["a"] } else { vec![] });
 
-        let err = goal::change(&mut c, &actor, &name, "activate", "w", None).unwrap_err();
-        assert!(forbidden(err));
         let edits = [
             Edit {
                 intent: Some("new\n".into()),
@@ -134,21 +128,6 @@ fn owner_decisions_need_an_owner_ref_from_non_humans() {
                 ..Default::default()
             },
         ];
-        for e in &edits {
-            let err = goal::edit(&mut c, &actor, &name, e, "w", None).unwrap_err();
-            assert!(forbidden(err), "{e:?}");
-            // A blank reference is no reference.
-            let err = goal::edit(&mut c, &actor, &name, e, "w", Some("  ")).unwrap_err();
-            assert!(forbidden(err), "{e:?}");
-        }
-        for action in ["join", "leave"] {
-            let err = goal::membership(&mut c, &actor, &name, action, "b", "w", None).unwrap_err();
-            assert!(forbidden(err), "{action}");
-        }
-        // Nothing changed before the references were given.
-        assert_eq!(goal::get(&c, &name).unwrap().state, "proposed");
-        assert_eq!(goal::get(&c, &name).unwrap().intent, "ship it\n");
-
         let r = Some("msg #873");
         goal::change(&mut c, &actor, &name, "activate", "w", r).unwrap();
         for e in &edits {
@@ -183,21 +162,26 @@ fn owner_decisions_need_an_owner_ref_from_non_humans() {
         assert!(intent.body.contains("-ship it\n+new"), "{}", intent.body);
     }
 
-    // A bot may join and leave itself without a reference.
+    // None is needed, and a blank one is none.
     let a = Actor::new("bot:a");
+    for blank in [None, Some("  ")] {
+        let e = Edit {
+            budget_attention_week: Some(if blank.is_none() { "4" } else { "5" }.into()),
+            ..Default::default()
+        };
+        goal::edit(&mut c, &a, "g1", &e, "w", blank).unwrap();
+        let last = &goal::events(&c, "g1", 1, false).unwrap()[0];
+        assert_eq!((last.kind.as_str(), &last.owner_ref), ("budget", &None));
+    }
     goal::membership(&mut c, &a, "g1", "join", "a", "w", None).unwrap();
     goal::membership(&mut c, &a, "g1", "leave", "a", "w", None).unwrap();
     assert!(goal::get(&c, "g1").unwrap().bots.is_empty());
-    // Attaching another bot at proposal is also an owner decision.
     let mut other = new_goal("g9");
     other.bots = vec!["b".into()];
-    assert!(forbidden(
-        common::propose_goal(&mut c, &a, &other, None, T0).unwrap_err()
-    ));
     let g = common::propose_goal(&mut c, &a, &other, Some("plan 2026-11-11"), T0).unwrap();
     assert_eq!(g.bots, ["a", "b"]);
 
-    // Humans need no reference; clearing an optional value uses "none".
+    // Clearing an optional value uses "none".
     let clear = Edit {
         deadline: Some("none".into()),
         budget_cost_week: Some("none".into()),
@@ -459,21 +443,23 @@ fn cli_drives_goals_through_the_api() {
         c.output().unwrap()
     };
     let gf = goal_file.to_str().unwrap();
-    let out = as_bot(&["goal", "add", "--file", gf]);
+    // A bot proposes a goal for itself; another bot on it is not its call.
+    let out = as_bot(&["goal", "add", "--file", gf, "--owner-ref", "msg #1"]);
     assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("--owner-ref"),
-        "{out:?}"
-    );
-    common::owner_message(&srv.db, 1);
-    common::owner_message(&srv.db, 2);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("ask b in chat"), "{err}");
+    std::fs::write(
+        &goal_file,
+        r#"{"name":"g","labels":["p"],"intent":"grow\n","budget_cost_week":20}"#,
+    )
+    .unwrap();
     let out = as_bot(&["goal", "add", "--file", gf, "--owner-ref", "msg #1"]);
     assert!(out.status.success(), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stdout).starts_with("g  proposed  labels=p  bots=a,b"));
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("g  proposed  labels=p  bots=a"));
+    srv.ok(&["goal", "join", "g", "--bot", "b", "--why", "both"]);
 
     let out = as_bot(&["goal", "activate", "g", "--why", "go"]);
-    assert!(!out.status.success(), "{out:?}");
-    srv.ok(&["goal", "activate", "g", "--why", "go"]);
+    assert!(out.status.success(), "{out:?}");
     let out = as_bot(&["goal", "record", "g", "--kind", "hypothesis", "H1"]);
     assert!(out.status.success(), "{out:?}");
 
@@ -585,9 +571,7 @@ fn cli_drives_goals_through_the_api() {
     assert!(log.contains("activated: proposed -> active"), "{log}");
     assert!(log.contains(r#"owner_ref="msg #1""#), "{log}");
 
-    // Rename: an owner decision; the goal, its wakes and links move along.
-    let out = as_bot(&["goal", "rename", "g", "g2", "--why", "scope"]);
-    assert!(!out.status.success(), "{out:?}");
+    // Rename: the goal, its wakes and links move along.
     let out = srv.run(&["goal", "rename", "g", "g", "--why", "same"]);
     assert!(!out.status.success(), "{out:?}");
     let out = as_bot(&[

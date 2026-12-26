@@ -2534,6 +2534,12 @@ pub fn append(conn: &mut Connection, actor: &Actor, id: i64, kind: &str, body: &
     Ok(())
 }
 
+/// The owner decision a change names (`--owner-ref`): a record for later
+/// readers, kept as given and never checked; a blank one is none.
+pub fn owner_ref(given: Option<&str>) -> Option<&str> {
+    given.filter(|r| !r.trim().is_empty())
+}
+
 /// An approval refused because the caller is a live node session.
 #[derive(Debug)]
 pub struct Forbidden(pub String);

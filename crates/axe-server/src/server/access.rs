@@ -178,33 +178,6 @@ pub(super) fn actor_mismatch(auth: &Auth, req: &Request) -> Option<String> {
     })
 }
 
-/// A write by a bot or task run credential that records an owner
-/// decision but does not cite one of the owner's messages: the error (403).
-/// Covers every body `owner_ref` (bot and label renames, goal and bot
-/// edits). The cited ids must be inbound messages from the owner
-/// (`iam::verify_owner_cite`), checked here, server-side. An approval's
-/// `approval_ref` is not a citation: recorded as given, never checked.
-pub(super) fn cite_mismatch(st: &State, auth: &Auth, req: &Request) -> Option<String> {
-    let Cred::Token { t, enforce: true } = &auth.cred else {
-        return None;
-    };
-    if iam::kind_of(&t.principal) == "owner" || req.method == "GET" || req.body.is_empty() {
-        return None;
-    }
-    let v: serde_json::Value = serde_json::from_slice(&req.body).ok()?;
-    let cite = match v.get("owner_ref").and_then(|r| r.as_str()) {
-        Some(r) if !r.trim().is_empty() => r.to_string(),
-        _ => return None,
-    };
-    let checked = super::reading(|| iam::verify_owner_cite(&st.conn(), &cite));
-    checked.err().map(|e| {
-        format!(
-            "{} cites an owner decision it cannot show: {e:#}",
-            t.principal
-        )
-    })
-}
-
 /// Whether a credential may take bot `bot`'s inbox (`inbox --take`, the
 /// hooks): only that bot's own live run token, for its own run. An open
 /// server takes as before.

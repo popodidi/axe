@@ -124,10 +124,9 @@ minutes per caller and bot; one that could not be sent does not count) with the
 `axe bot access allow` that fixes it when one does. On Telegram it comes in the
 calling bot's chat, or from the refusing bot when the caller is not a bot or
 its channel does not reach the owner's private chat (`alert_bot` in
-`crates/axe-server/src/server/access.rs`). A bot or task run citing an owner decision
-(`owner_ref`) must cite an inbound message from the owner by id
-(`msg #873`), checked server-side. An approval's `approval_ref` is not
-such a citation: it is recorded, not checked.
+`crates/axe-server/src/server/access.rs`). The owner decision a goal, bot or label change
+names (`owner_ref`, e.g. `msg #873`) and an approval's `approval_ref` are
+records: optional, stored as given and never checked. They open nothing.
 
 The owner opens a bot with IAM bindings: `axe bot access allow <bot>
 bot:<other>` (or `local_bots`, every local bot; `agent`, task runs) grants
@@ -186,7 +185,8 @@ service command, start, stop, removal; tunnel extend, close) is refused
 with 403 `{"error", "missing_perm": "bot.control", "owner",
 "blocked_by"}`; the error names how to ask the owner bot in chat. A goal's
 other linked bots still record progress, and a bot joins or leaves a goal
-itself. A new service with no owner gets the calling bot's (a task run's
+itself; naming another bot in `goal.join`, `goal.leave` or a new goal's `bots`
+needs `bot.control` on that bot, on the caller's own goal too. A new service with no owner gets the calling bot's (a task run's
 task owner). `[server] owned_work = "enforce"` (default) refuses them and
 records an `iam_events` row of kind `deny` (target, owner, route);
 `"audit"` lets them through and records `would_deny` instead. Owner, node and ops credentials are not checked.
@@ -215,6 +215,8 @@ On top of the route table (`check_bot_exec_fields` in
 - change a primary runtime or another bot's backup without
   [`bot.runtime`](#delegating-runtime-selection), even with `bot.control`,
 - change a bot's channels (`/api/bots/<name>/channels/...`);
+- rename a bot, itself included, to a name that holds access the bot does not
+  have (bindings are by name and do not move);
 - ask for a [sealed form](../concepts/sealed-forms.md) for anything but its
   own bot's or task's secrets (a task run: its own task, or its task owner
   bot's) or the owner's reply key: never another bot's, a git credential

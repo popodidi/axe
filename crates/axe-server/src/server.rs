@@ -3806,11 +3806,6 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         observe(400);
         return Ok(write_response(w, &error(400, &why), None)?);
     }
-    // An owner decision a bot or task run cites must cite the owner.
-    if let Some(why) = access::cite_mismatch(st, req.auth(st), req) {
-        observe(403);
-        return Ok(write_response(w, &error(403, &why), None)?);
-    }
     // Node identity: a node key speaks only for its own node (or audits it).
     if let Some(r) = access::node_gate(st, req) {
         observe(r.status);

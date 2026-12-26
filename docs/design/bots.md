@@ -53,8 +53,11 @@ with several objectives is bad for focus (2026-11-09).
 
 ### Renaming a bot
 
-`axe bot rename OLD NEW --why W` (task 1523, 2026-11-23) is an owner
-decision: a non-human actor needs `--owner-ref`. Everything keyed by the bot's
+`axe bot rename OLD NEW --why W` (task 1523, 2026-11-23): a bot may rename
+itself, and another only with `bot.control` on it. IAM bindings are by name
+and do not move, so a bot's rename is refused when the new name would hold
+access the old one does not (`iam::gained_by_rename`). Everything keyed by the
+bot's
 id stays as it is: session, identity, conduct, notes, wakes, schedules,
 subscriptions and watches, goal links, runs, messages, cards and pins. The
 references that hold the name as text move in one transaction: task owners
@@ -332,8 +335,8 @@ holds, focused by its conduct. The server limits it to its own work and its
 role (`BOT_PERMS` in `crates/axe-core/src/iam.rs`, the owned-work gate in
 `crates/axe-server/src/server/access.rs`; [API](../user/reference/api.md#owned-work)).
 A bot approval passes `--approval-ref`, the owner message or press it acts on
-(recorded, not verified); an `owner_ref` is checked against the owner's
-inbound messages (`access::cite_mismatch`).
+and `--owner-ref` on a goal, bot or label change the one behind it: both are
+recorded as given, never verified.
 
 **Responsiveness.** A context runs one wake at a time, so a long run delays
 every new message in that context. The protocol's Responsiveness section

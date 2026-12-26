@@ -98,6 +98,29 @@ fn check_bot_exec_fields(
     Ok(Some((why, target)))
 }
 
+/// A rename by a bot never gives the renamed bot access it does not have
+/// ([`iam::gained_by_rename`]): that is the owner's to grant.
+fn check_rename(
+    conn: &Connection,
+    ctx: &iam::Ctx,
+    req: &Request,
+) -> anyhow::Result<Option<(String, String)>> {
+    let Some(to) = req.body.get("to").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let (from, to) = (bot_resource(req), format!("bot:{}", to.trim()));
+    let gained = iam::gained_by_rename(conn, &from, &to)?;
+    Ok((!gained.is_empty()).then(|| {
+        let names: Vec<&str> = gained.iter().map(|g| g.name.as_str()).collect();
+        let why = format!(
+            "{} may not rename {from} to {to}: that name holds access {from} does not ({}); pick another name or ask the owner to rename it",
+            ctx.principal,
+            names.join(", ")
+        );
+        (why, from.clone())
+    }))
+}
+
 fn check_channel_security(
     _conn: &Connection,
     ctx: &iam::Ctx,
@@ -467,7 +490,7 @@ pub static RENAME: Op = Op {
     resource_of: Some(bot_resource),
     class: Some(Class::Work),
     work_of: Some(work_bot),
-    security_check: None,
+    security_check: Some(check_rename),
     handler: rename,
 };
 

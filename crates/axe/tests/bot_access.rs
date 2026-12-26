@@ -7,8 +7,8 @@
 //! harvis/docs/decisions/axe-chat-model.md §3, change 1); B cannot change
 //! bindings; `axe bot access allow` is audited and takes effect at once, as
 //! does granting B more. A task run acts as the bot that owns its
-//! task; only a bot's own run token takes its inbox; a cited owner decision
-//! must cite the owner's message, and a bot approves only its own work.
+//! task; only a bot's own run token takes its inbox; an `owner_ref` is a record
+//! that opens nothing, and a bot approves only its own work.
 mod common;
 use common::{Server, TOKEN};
 use serde_json::{json, Value};
@@ -432,38 +432,283 @@ fn bot_add_opens_a_bot_to_local_bots_unless_owner_only() {
     assert_eq!(s, 403, "{v}");
 }
 
-/// An owner decision a bot cites (`owner_ref`) must cite an inbound message
-/// from the owner, checked by the server. An approval's ref is not checked;
-/// a bot approves only work it may change.
-#[test]
-fn a_cited_owner_decision_must_be_the_owners() {
-    let dir = tempfile::tempdir().unwrap();
-    let srv = Server::start(dir.path());
-    let (c, _a, b) = two_bots(&srv);
-    c.execute_batch(
-        "INSERT INTO owner_identities(kind, external_user_id, verified_at)
-          VALUES('telegram','42','2026-12-11T00:00:00Z');
-         INSERT INTO bot_messages(id, bot_id, direction, chat_id, message_id, from_id, kind, text, at)
-          VALUES(873, 2, 'in', 42, 1, 42, 'text', 'go ahead', '2026-12-11T00:00:00Z'),
-                (874, 2, 'out', 42, 2, 7, 'text', 'done', '2026-12-11T00:00:00Z'),
-                (875, 2, 'in', 99, 3, 99, 'text', 'not the owner', '2026-12-11T00:00:00Z');",
+/// The token of a new live run of task `task`.
+fn task_run(c: &rusqlite::Connection, task: i64) -> String {
+    c.execute(
+        "INSERT INTO runs(task_id, agent, mode, claim, started_at, log_path)
+         VALUES(?1,'x','fresh','c','2026-12-11T00:00:00Z','/dev/null')",
+        [task],
     )
     .unwrap();
-    let rename = |cite: &str| {
-        call(
-            &srv,
-            "POST",
-            "/api/labels/x/rename",
-            &b,
-            Some(json!({"to": "y", "why": "w", "owner_ref": cite, "dry_run": true})),
-        )
+    axe::iam::mint_run(c, c.last_insert_rowid(), Some(task), axe::remote::epoch()).unwrap()
+}
+
+/// The `owner_ref`s of goal `name`'s events of kind `kind`, oldest first.
+fn goal_refs(srv: &Server, name: &str, kind: &str) -> Vec<Value> {
+    srv.get(&format!("/api/goals/{name}/events"))
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == kind)
+        .map(|e| e["owner_ref"].clone())
+        .collect()
+}
+
+/// A bot changes its own goals, settings and name with no `owner_ref`; one
+/// it gives is a record, stored as sent and never checked: here a message
+/// the owner sent in an axe chat, with no Telegram linked.
+#[test]
+fn a_bot_changes_its_own_things_and_an_owner_ref_is_a_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let (c, a, _b) = two_bots(&srv);
+    let as_a = |method: &str, path: &str, body: Value| {
+        let (s, v) = call(&srv, method, path, &a, Some(body.clone()));
+        assert!(s == 200 || s == 201, "{method} {path} {body}: {s} {v}");
+        v
     };
-    for cite in ["the owner said so", "msg #874", "msg #875", "msg #9999"] {
-        let (s, v) = rename(cite);
-        assert_eq!(s, 403, "{cite}: {v}");
+    let v = as_a(
+        "POST",
+        "/api/goals",
+        json!({"goal": {"name": "g", "intent": "old"}}),
+    );
+    assert_eq!(v["owner"], "bot:a", "{v}");
+    as_a(
+        "PATCH",
+        "/api/goals/g",
+        json!({"intent": "new", "why": "w"}),
+    );
+
+    let (s, v) = call(&srv, "POST", CHATS, TOKEN, Some(chat_with("bot:a")));
+    assert_eq!(s, 201, "{v}");
+    let (s, v) = call(
+        &srv,
+        "POST",
+        &format!("{CHATS}/{}/messages", v["id"]),
+        TOKEN,
+        Some(json!({"text": "make it newer", "client": "axe_desktop_app"})),
+    );
+    assert_eq!(s, 201, "{v}");
+    let cite = format!("chat msg #{}", v["id"]);
+    as_a(
+        "PATCH",
+        "/api/goals/g",
+        json!({"intent": "newer", "why": "w", "owner_ref": cite}),
+    );
+    assert_eq!(srv.get("/api/goals/g")["intent"], "newer");
+    // Whatever it says, as it was sent; a blank one is none.
+    let odd = "  the owner said so, #9999 ";
+    for (intent, given) in [("a", odd), ("b", "  ")] {
+        as_a(
+            "PATCH",
+            "/api/goals/g",
+            json!({"intent": intent, "why": "w", "owner_ref": given}),
+        );
     }
-    let (s, v) = rename("msg #873");
-    assert_ne!(s, 403, "{v}");
+    assert_eq!(
+        goal_refs(&srv, "g", "intent"),
+        [Value::Null, json!(cite), json!(odd), Value::Null]
+    );
+
+    as_a("POST", "/api/goals/g/activate", json!({"why": "w"}));
+    as_a(
+        "POST",
+        "/api/goals/g/rename",
+        json!({"to": "g2", "why": "w"}),
+    );
+    as_a(
+        "POST",
+        "/api/goals/g2/leave",
+        json!({"bot": "a", "why": "w"}),
+    );
+    as_a(
+        "POST",
+        "/api/goals/g2/join",
+        json!({"bot": "a", "why": "w"}),
+    );
+    assert_eq!(srv.get("/api/goals/g2")["state"], "active");
+
+    as_a(
+        "PATCH",
+        "/api/bots/a",
+        json!({"retro": {"on": false}, "why": "w"}),
+    );
+    as_a(
+        "PATCH",
+        "/api/bots/a",
+        json!({"retro": {"size": 9}, "why": "w", "owner_ref": odd}),
+    );
+    let v = srv.get("/api/bots/a");
+    assert_eq!(v["retro"]["on"], false, "{v}");
+    assert_eq!(v["retro"]["size"], 9, "{v}");
+
+    // A task run acts for the bot that owns its task.
+    srv.ok(&["task", "add", "--owner", "bot:a", "--title", "t"]);
+    let run = task_run(&c, 1);
+    let (s, v) = call(
+        &srv,
+        "PATCH",
+        "/api/goals/g2",
+        &run,
+        Some(json!({"intent": "by its task", "why": "w"})),
+    );
+    assert_eq!(s, 200, "{v}");
+
+    // Its name: not while a run of it is live, so by its task.
+    let rename = json!({"to": "a2", "why": "w", "owner_ref": odd});
+    c.execute("UPDATE bot_runs SET ended_at=started_at", [])
+        .unwrap();
+    let (s, v) = call(&srv, "POST", "/api/bots/a/rename", &run, Some(rename));
+    assert_eq!(s, 200, "{v}");
+    let body: String = c
+        .query_row(
+            "SELECT body FROM bot_events WHERE kind='rename' ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["owner_ref"], odd, "{body}");
+}
+
+/// With or without an `owner_ref`, a bot or task run does not change another
+/// bot's goal, name or settings, nor put another bot on a goal or take it
+/// off, its own goal included; the owner does, and so does a bot that holds
+/// `bot.control` on it.
+#[test]
+fn a_bot_does_not_change_another_bots_things_whatever_it_cites() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let (c, a, b) = two_bots(&srv);
+    for (token, name) in [(&a, "ga"), (&b, "gb")] {
+        let goal = json!({"goal": {"name": name, "intent": "old"}});
+        let (s, v) = call(&srv, "POST", "/api/goals", token, Some(goal));
+        assert_eq!(s, 201, "{v}");
+    }
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/goals/ga/join",
+        &b,
+        Some(json!({"bot": "b", "why": "helping"})),
+    );
+    assert_eq!(s, 200, "a bot joins by itself: {v}");
+    srv.ok(&["task", "add", "--owner", "bot:a", "--title", "t"]);
+    let run = task_run(&c, 1);
+
+    let before = (
+        srv.get("/api/goals/ga"),
+        srv.get("/api/goals/gb"),
+        srv.get("/api/bots/b"),
+    );
+    let refused = [
+        ("PATCH", "/api/goals/gb", json!({"intent": "x"})),
+        ("PATCH", "/api/goals/gb", json!({"budget_cost_week": "9"})),
+        ("POST", "/api/goals/gb/activate", json!({})),
+        ("POST", "/api/goals/gb/rename", json!({"to": "gc"})),
+        ("DELETE", "/api/goals/gb", json!({})),
+        ("POST", "/api/goals/gb/leave", json!({"bot": "b"})),
+        // Its own goal, another bot.
+        ("POST", "/api/goals/ga/join", json!({"bot": "b"})),
+        ("POST", "/api/goals/ga/join", json!({"bot": " b "})),
+        ("POST", "/api/goals/ga/leave", json!({"bot": "b"})),
+        (
+            "POST",
+            "/api/goals",
+            json!({"goal": {"name": "gn", "intent": "i", "bots": ["a", "b"]}}),
+        ),
+        ("POST", "/api/bots/b/rename", json!({"to": "c"})),
+        ("PATCH", "/api/bots/b", json!({"retro": {"on": false}})),
+    ];
+    for token in [&a, &run] {
+        for (method, path, body) in &refused {
+            for cite in [Value::Null, json!("msg #873")] {
+                let mut body = body.clone();
+                body["why"] = json!("w");
+                body["owner_ref"] = cite;
+                let (s, v) = call(&srv, method, path, token, Some(body.clone()));
+                assert_eq!(s, 403, "{method} {path} {body}: {v}");
+                assert_eq!(v["missing_perm"], "bot.control", "{path} {body}: {v}");
+            }
+        }
+    }
+    let after = (
+        srv.get("/api/goals/ga"),
+        srv.get("/api/goals/gb"),
+        srv.get("/api/bots/b"),
+    );
+    assert_eq!(before.0["bots"], json!(["a", "b"]));
+    assert_eq!(before.0["bots"], after.0["bots"]);
+    assert_eq!(before.1, after.1);
+    assert_eq!(before.2["name"], after.2["name"]);
+    assert_eq!(before.2["retro"], after.2["retro"]);
+    assert_eq!(srv.get("/api/goals").as_array().unwrap().len(), 2);
+
+    // The owner, then a bot the owner gave control of the other.
+    srv.ok(&["goal", "leave", "ga", "--bot", "b", "--why", "w"]);
+    srv.ok(&[
+        "iam",
+        "grant",
+        "bot:a",
+        "--perm",
+        "bot.control",
+        "--on",
+        "bot:b",
+    ]);
+    let join = json!({"bot": "b", "why": "w"});
+    let (s, v) = call(&srv, "POST", "/api/goals/ga/join", &a, Some(join));
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["bots"], json!(["a", "b"]), "{v}");
+}
+
+/// A bot that renames itself (or that a bot renames) gains no access: not
+/// what the owner granted to a name no bot has yet, nor the default role the
+/// owner took from it. The owner renames as before.
+#[test]
+fn a_bot_gains_no_access_by_a_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let (c, a, b) = two_bots(&srv);
+    srv.ok(&[
+        "iam",
+        "grant",
+        "bot:planned",
+        "--perm",
+        "bot.control",
+        "--on",
+        "bot:b",
+    ]);
+    // `b` keeps `bot.self` only.
+    c.execute_batch(
+        "DELETE FROM iam_bindings WHERE principal='bot:b';
+         INSERT INTO iam_bindings(principal, grant_kind, grant_name, resource, created_by, created_at)
+          VALUES('bot:b','perm','bot.self','*','owner',1);",
+    )
+    .unwrap();
+    for (token, from, to, gained) in [
+        (&a, "a", "planned", "bot.control"),
+        (&a, "a", " planned ", "bot.control"),
+        (&b, "b", "fresh", "roles/bot.default"),
+    ] {
+        let path = format!("/api/bots/{from}/rename");
+        let body = json!({"to": to, "why": "w"});
+        let (s, v) = call(&srv, "POST", &path, token, Some(body));
+        assert_eq!(s, 403, "{to:?}: {v}");
+        assert_eq!(v["missing_perm"], "iam.admin", "{v}");
+        assert!(v["error"].as_str().unwrap().contains(gained), "{v}");
+    }
+    c.execute("UPDATE bot_runs SET ended_at=started_at", [])
+        .unwrap();
+    srv.ok(&["bot", "rename", "b", "fresh", "--why", "w"]);
+    srv.ok(&["bot", "rename", "a", "planned", "--why", "w"]);
+}
+
+/// A bot approves only work it may change, whatever ref it gives.
+#[test]
+fn a_bot_does_not_approve_the_owners_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let (_c, _a, b) = two_bots(&srv);
     // Not on the owner's own task, even with a ref (the owned-work gate;
     // `node_isolation.rs` covers approvals in full).
     srv.ok(&["task", "add", "--owner", common::OWNER, "--title", "t"]);

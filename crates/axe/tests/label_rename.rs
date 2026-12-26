@@ -306,7 +306,6 @@ fn rename_refusals_change_nothing() {
     assert!(err(req("old", "old", false), &human).contains("already has that name"));
     assert!(err(req("nope", "new", false), &human).contains("label nope not found"));
     assert!(err(req("old", "bad name", false), &human).contains("invalid label"));
-    assert!(err(req("old", "new", false), &Actor::new("bot:b")).contains("--owner-ref"));
     let mut no_why = req("old", "new", false);
     no_why.why = " ";
     assert!(err(no_why, &human).contains("--why"));

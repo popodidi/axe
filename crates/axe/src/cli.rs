@@ -47,7 +47,7 @@ enum LabelCmd {
         new_name: String,
         #[arg(long)]
         why: String,
-        /// Owner decision this rests on (e.g. "msg #873"); required unless human
+        /// Owner decision this rests on (e.g. "msg #873"); recorded as given, not checked
         #[arg(long)]
         owner_ref: Option<String>,
         /// Print what would move (rows per table, doc paths) and change nothing
@@ -161,7 +161,7 @@ enum Cmd {
     },
     /// Goals: durable outcomes (intent, budget, trajectory) bots share
     ///
-    /// Bots propose; the owner activates and edits (non-human actors need --owner-ref)
+    /// Bots propose; the owner decides activation, intent, budget and deadline
     Goal {
         #[command(subcommand)]
         command: GoalCmd,
@@ -5802,8 +5802,7 @@ enum BotCmd {
         /// Clear the repo list: runs get a run folder with no repos
         #[arg(long)]
         no_repos: bool,
-        /// Turn the bot's retro card on or off (the owner's attention budget:
-        /// a bot needs --owner-ref)
+        /// Turn the bot's retro card on or off (the owner's attention budget)
         #[arg(long, value_parser = PossibleValuesParser::new(["on", "off"]))]
         retro: Option<String>,
         /// Retro interval in whole days (1d-28d, e.g. 7d or 14d); the card
@@ -5817,7 +5816,7 @@ enum BotCmd {
         /// Most asks on the retro card (1-1000)
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=crate::ask::RETRO_ITEMS as i64))]
         retro_size: Option<u32>,
-        /// Owner decision a retro change rests on (e.g. "msg #873"); required unless human
+        /// Owner decision this rests on (e.g. "msg #873"); recorded as given, not checked
         #[arg(long)]
         owner_ref: Option<String>,
         /// Context size at which a cleanly exited run retires the session
@@ -5868,7 +5867,7 @@ enum BotCmd {
         new_name: String,
         #[arg(long)]
         why: String,
-        /// Owner decision this rests on (e.g. "msg #873"); required unless human
+        /// Owner decision this rests on (e.g. "msg #873"); recorded as given, not checked
         #[arg(long)]
         owner_ref: Option<String>,
     },
@@ -6744,7 +6743,7 @@ enum GoalCmd {
         /// The owning bot, bot:<name> (over the file's owner)
         #[arg(long)]
         owner: Option<String>,
-        /// Owner decision this rests on, needed to attach another bot
+        /// Owner decision this rests on (e.g. "msg #873"); recorded as given, not checked
         #[arg(long)]
         owner_ref: Option<String>,
         /// Labels after the file's (repeat or comma-separate)
@@ -6804,7 +6803,7 @@ enum GoalCmd {
         budget_attention_week: Option<String>,
         #[arg(long)]
         why: String,
-        /// Owner decision this rests on (e.g. "msg #873"); required unless human
+        /// Owner decision this rests on (e.g. "msg #873"); recorded as given, not checked
         #[arg(long)]
         owner_ref: Option<String>,
     },
@@ -6854,29 +6853,29 @@ enum GoalCmd {
         new_name: String,
         #[arg(long)]
         why: String,
-        /// Owner decision this rests on (e.g. "msg #873"); required unless human
+        /// Owner decision this rests on (e.g. "msg #873"); recorded as given, not checked
         #[arg(long)]
         owner_ref: Option<String>,
     },
-    /// Attach a bot to the goal
+    /// Attach a bot to the goal (a bot attaches only itself)
     Join {
         name: String,
         #[arg(long)]
         bot: String,
         #[arg(long)]
         why: String,
-        /// Required unless human or the bot itself
+        /// Owner decision this rests on (e.g. "msg #873"); recorded as given, not checked
         #[arg(long)]
         owner_ref: Option<String>,
     },
-    /// Detach a bot; its events stay
+    /// Detach a bot (a bot detaches only itself); its events stay
     Leave {
         name: String,
         #[arg(long)]
         bot: String,
         #[arg(long)]
         why: String,
-        /// Required unless human or the bot itself
+        /// Owner decision this rests on (e.g. "msg #873"); recorded as given, not checked
         #[arg(long)]
         owner_ref: Option<String>,
     },

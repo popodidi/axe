@@ -851,7 +851,7 @@ pub struct Renamed {
     pub routines: usize,
 }
 
-/// Renames a bot (an owner decision; a non-human actor needs `owner_ref`).
+/// Renames a bot. `owner_ref` is recorded on the event ([`crate::db::owner_ref`]).
 /// The id, session, identity, conduct, notes, wakes, schedules,
 /// subscriptions and watches, goal links, runs, messages, cards and pins are
 /// keyed by the id and stay; the name references stored as text move in one
@@ -872,14 +872,7 @@ pub fn rename(
         bail!("--why must not be empty");
     }
     check_name(new)?;
-    let owner_ref = owner_ref.map(str::trim).filter(|r| !r.is_empty());
-    if owner_ref.is_none() && actor.name != "human" {
-        return Err(crate::db::Forbidden(format!(
-            "renaming a bot is an owner decision: actor {} needs --owner-ref (e.g. \"msg #873\")",
-            actor.name
-        ))
-        .into());
-    }
+    let owner_ref = crate::db::owner_ref(owner_ref);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = get(&tx, name)?;
     if b.name == new {
@@ -964,12 +957,12 @@ pub struct Edit {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remove_labels: Vec<String>,
     /// Changes the retro card settings; unset fields keep their value. The
-    /// retro is the owner's attention budget: an actor other than `human`
-    /// needs `owner_ref`.
+    /// retro is the owner's attention budget: a bot changes its own on the
+    /// owner's word.
     #[serde(default)]
     pub retro: Option<RetroEdit>,
-    /// The owner decision a retro change rests on (`msg #N`); recorded on its
-    /// event.
+    /// The owner decision the change rests on (`msg #N`); recorded on its
+    /// event ([`crate::db::owner_ref`]).
     #[serde(default)]
     pub owner_ref: Option<String>,
     /// Changes the session rotation settings; unset fields keep their value.
@@ -1169,19 +1162,8 @@ pub fn edit(
         bail!("--why must not be empty");
     }
     check_runtimes(conn, name, e, runtime_ok)?;
-    let owner_ref = e
-        .owner_ref
-        .as_deref()
-        .map(str::trim)
-        .filter(|r| !r.is_empty());
+    let owner_ref = crate::db::owner_ref(e.owner_ref.as_deref());
     let retro_edit = e.retro.as_ref().filter(|r| **r != RetroEdit::default());
-    if retro_edit.is_some() && owner_ref.is_none() && actor.name != "human" {
-        return Err(crate::db::Forbidden(format!(
-            "a bot's retro is the owner's attention budget: actor {} needs --owner-ref citing the owner's message (e.g. \"msg #873\")",
-            actor.name
-        ))
-        .into());
-    }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let b = get(&tx, name)?;
     let mut changed = false;

@@ -151,8 +151,8 @@ routine events use the same commands: `axe bot subscribe --service NAME
 fired,failed` (`--all-services`, `--all-routines`; `unsubscribe` takes the
 same flags); a new service or bot-owned routine starts subscribed to its
 failures. To rename a bot
-and keep everything it has: `axe bot rename OLD NEW --why "..." --owner-ref
-"msg #N"` (an owner decision; refused while it runs). The old name stays
+and keep everything it has: `axe bot rename OLD NEW --why "..."` (refused
+while it runs, so a bot renames itself, and only itself, from one of its tasks). The old name stays
 reserved, and the Telegram bot keeps talking for it without a config change.
 To retire a bot and keep all its data: `axe bot archive NAME` (refused while
 it owns open work, which the error lists; `--transfer-to bot:OTHER` gives it
@@ -162,8 +162,8 @@ it, its schedules and Telegram channel, and hides it from `axe bot list`;
 `axe bot unarchive NAME` turns back on only what archiving turned off.
 To rename a label everywhere (tasks, bots, goals, services, routines,
 subscriptions, rules, and the `OLD/` docs and `label:OLD` attachments at
-once): `axe label rename OLD NEW --why "..." --owner-ref "msg #N" --dry-run`
-first, then without `--dry-run` (an owner decision; refused while a task
+once): `axe label rename OLD NEW --why "..." --dry-run`
+first, then without `--dry-run` (labels are shared; refused while a task
 carrying it runs). The old name is not kept as an alias.
 
 Bots pursuing goals: see [references/goals.md](references/goals.md).
@@ -230,8 +230,9 @@ A run controls only its own bot (a task run: the bot that owns its task).
 It may wake and message another bot that is open to local bots (the `axe
 bot add` default); an owner-only bot (`--owner-only`) takes neither. A 403
 naming `missing_perm` on another bot is that bot's policy, not a fault: ask
-the owner for `axe bot access allow <bot> <you>` instead of retrying. An `--owner-ref`
-must cite the owner's message id (`msg #873`). Approvals, login links,
+the owner for `axe bot access allow <bot> <you>` instead of retrying. `--owner-ref "msg #873"`
+on a goal, bot or label change names the owner's message behind it: optional and
+recorded as given, never checked. Approvals, login links,
 backups and `axe bot add` are the owner's alone: a run gets 403. A run
 whose own token cannot be minted does not start; services and `pre_check`
 get no `AXE_TOKEN*`.
