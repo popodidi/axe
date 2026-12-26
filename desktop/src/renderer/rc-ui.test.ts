@@ -51,6 +51,54 @@ describe("applyRc", () => {
     expect(saved).toEqual([]);
   });
 
+  it("sums the window up: chat, panes in reading order, and what covers it, without a page's address or title", async () => {
+    const { store, api } = setup({ form: "side", side: "left", width: 400 });
+    const ws = createWorkspaceStore();
+    const open = async (args: Record<string, unknown>) => {
+      const r = await applyRc({ op: "act", name: "workspace.pane.open", args }, store, api, "p1", undefined, ws);
+      return ((r as { value: unknown }).value as { paneId: string }).paneId;
+    };
+    const doc = await open({ widget: "axe.doc", bindings: { path: "notes/plan.md" } });
+    const web = await open({ widget: "axe.browser", bindings: { url: "https://example.com/private?token=1" } });
+    ws.getState().setPaneReadiness(doc, "ready");
+    store.getState().setCmdk(true);
+    const r = await applyRc({ op: "window" }, store, api, "p1", undefined, ws);
+    expect(r).toMatchObject({
+      ok: true,
+      value: {
+        chat: { form: "side", side: "left", width: 400, open: null, thread: null },
+        canvas: {
+          tabs: 1,
+          panes: [
+            { id: doc, widget: "axe.doc", shows: "notes/plan.md", state: "ready" },
+            { id: web, widget: "axe.browser", shows: "https://example.com", state: "loading" },
+          ],
+        },
+        over: "search",
+      },
+    });
+    expect(JSON.stringify(r)).not.toContain("token");
+  });
+
+  it("waits for a pane until it is ready, its time is up or it is closed", async () => {
+    const { store, api } = setup();
+    const ws = createWorkspaceStore();
+    const wait = (paneId: string, timeoutMs: number) => applyRc({ op: "wait_pane", paneId, timeoutMs }, store, api, "p1", undefined, ws);
+    const opened = await applyRc({ op: "act", name: "workspace.pane.open", args: { widget: "axe.pulse" } }, store, api, "p1", undefined, ws);
+    const { paneId } = (opened as { value: unknown }).value as { paneId: string };
+    expect(await wait(paneId, 100)).toMatchObject({ ok: true, value: { paneId, state: "loading" } });
+    const ready = wait(paneId, 5000);
+    ws.getState().setPaneReadiness(paneId, "ready");
+    expect(await ready).toEqual({ ok: true, value: { paneId, state: "ready" } });
+    ws.getState().setPaneReadiness(paneId, "loading");
+    const gone = wait(paneId, 5000);
+    const began = Date.now();
+    await applyRc({ op: "act", name: "workspace.pane.close", args: { paneId } }, store, api, "p1", undefined, ws);
+    expect(await gone).toMatchObject({ ok: false, error: { code: "rc_not_ready" } });
+    expect(Date.now() - began).toBeLessThan(2000);
+    expect(await wait("nope", 100)).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
+  });
+
   it("workspace.pane.open accepts the axe.tasks and axe.cost overviews, with config and without bindings", async () => {
     const store = createHud({ form: "side" });
     const ws = createWorkspaceStore();

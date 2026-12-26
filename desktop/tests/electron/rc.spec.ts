@@ -9,12 +9,11 @@
  */
 import { _electron as electron, expect, test } from "@playwright/test";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import WebSocket from "ws";
-import { NODE_PROTOCOL } from "../../src/shared/protocol";
 import { axeBinary, LocalAxe } from "./axe-server";
+import { BotRig } from "./bot-rig";
 
 const axe = new LocalAxe();
 const userData = mkdtempSync(join(tmpdir(), "axe-desktop-userdata-"));
@@ -175,145 +174,12 @@ test("axe rc lists the app, reads and moves its companion, and fails fast once i
 });
 
 test("bot per-run consent, watching, driving, human-input pause, takeover, undo, settings and reduced motion", async () => {
-  // Start an isolated auth-enabled axe mono so we can mint real bot run tokens via the API.
-  const authDir = mkdtempSync(join(tmpdir(), "axe-rc-p3-e2e-"));
-  const authHome = join(authDir, "home");
+  // An isolated axe with sign-in on, which mints real bot run tokens.
+  const rig = new BotRig();
   const authUserData = mkdtempSync(join(tmpdir(), "axe-rc-p3-userdata-"));
-  mkdirSync(authHome, { recursive: true });
-
-  // Pick a free loopback port.
-  const { createServer } = await import("node:net");
-  const port = await new Promise<number>((res, rej) => {
-    const s = createServer();
-    s.listen(0, "127.0.0.1", () => {
-      const p = (s.address() as { port: number }).port;
-      s.close(() => res(p));
-    });
-    s.on("error", rej);
-  });
-  const url = `http://127.0.0.1:${port}`;
-  const mono = spawn(axeBinary(), ["mono", "--listen", `127.0.0.1:${port}`, "--auth"], {
-    env: { HOME: authHome, PATH: "/usr/bin:/bin", AXE_SERVER: url },
-    stdio: "ignore",
-  });
-  const tokenFile = join(authHome, ".config", "axe", "token");
   try {
-    await expect
-      .poll(
-        async () => {
-          try {
-            return (await fetch(`${url}/healthz`)).ok;
-          } catch {
-            return false;
-          }
-        },
-        { timeout: 30_000 },
-      )
-      .toBe(true);
-    const ownerToken = readFileSync(tokenFile, "utf8").trim();
-    const apiCall = async (method: string, path: string, token: string, body?: unknown) => {
-      const res = await fetch(`${url}${path}`, {
-        method,
-        headers: {
-          authorization: `Bearer ${token}`,
-          "x-axe-protocol": "2",
-          ...(body !== undefined ? { "content-type": "application/json" } : {}),
-        },
-        body: body !== undefined ? JSON.stringify(body) : undefined,
-      });
-      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      return { status: res.status, json };
-    };
-    const cliWith = (token: string, actor: string | null, ...args: string[]) => {
-      const env: Record<string, string> = {
-        HOME: authHome,
-        PATH: "/usr/bin:/bin",
-        AXE_SERVER: url,
-        AXE_TOKEN: token,
-        AXE_RETRY_SECS: "0",
-      };
-      if (actor) env.AXE_ACTOR = actor;
-      const r = spawnSync(axeBinary(), args, { env, encoding: "utf8" });
-      return { ok: r.status === 0, out: r.stdout, err: r.stderr };
-    };
-    const spawnCliWith = (token: string, actor: string | null, ...args: string[]) => {
-      const env: Record<string, string> = {
-        HOME: authHome,
-        PATH: "/usr/bin:/bin",
-        AXE_SERVER: url,
-        AXE_TOKEN: token,
-        AXE_RETRY_SECS: "0",
-      };
-      if (actor) env.AXE_ACTOR = actor;
-      const child = spawn(axeBinary(), args, { env });
-      let out = "";
-      let err = "";
-      child.stdout.setEncoding("utf8");
-      child.stdout.on("data", (d: string) => (out += d));
-      child.stderr.setEncoding("utf8");
-      child.stderr.on("data", (d: string) => (err += d));
-      const done = new Promise<{ ok: boolean; out: string; err: string }>((res) =>
-        child.on("close", (code) => res({ ok: code === 0, out, err })),
-      );
-      return { child, done };
-    };
-
-    // A node of an old release (its level is also Axe Desktop's) waits for its upgrade: Desktop connects all the same.
-    const old = await apiCall("POST", "/api/dispatcher/register", ownerToken, { id: "old-node", generation: "", protocol: 2 });
-    // `MIN_NODE_PROTOCOL` (crates/axe-core/src/version.rs), which may stay below the current level.
-    expect(old.json.server).toMatchObject({ min_protocol: 4 });
-
-    // Register a dedicated test node so the local mono node never runs our fixture bot's wakes.
-    const reg = await apiCall("POST", "/api/dispatcher/register", ownerToken, { id: "e2e-node", generation: "", protocol: NODE_PROTOCOL, relay_ids: true });
-    expect(reg.status).toBe(200);
-    const gen = reg.json.generation as string;
-    // Its link: the server pushes work there. It has no room until a test run is minted.
-    const link = new WebSocket(`${url.replace("http", "ws")}/api/dispatcher/connect?id=e2e-node&generation=${gen}`, { headers: { authorization: `Bearer ${ownerToken}` } });
-    let onOffer: ((fence: number) => void) | null = null;
-    link.on("message", (data) => {
-      const q = JSON.parse(String(data)) as { kind?: string; rid?: unknown; fence_token?: number; work?: { bot?: string; context?: string } };
-      const take = q.kind === "dispatch_bot" && q.work?.bot === "cos" && q.work.context === "background" ? onOffer : null;
-      const answer = take ? { status: "accepted" } : q.kind?.startsWith("dispatch_") ? { status: "busy" } : { ok: true };
-      link.send(JSON.stringify({ ...answer, ...(q.rid === undefined ? {} : { rid: q.rid }) }));
-      if (take) {
-        onOffer = null;
-        take(q.fence_token as number);
-      }
-    });
-    await new Promise<void>((ok, fail) => link.once("open", ok).once("error", fail));
-    const room = (bots: number) => link.send(JSON.stringify({ kind: "node_telemetry", telemetry: { tasks_free: 0, bots_free: bots, tasks: false, bots: bots > 0 } }));
-    room(0);
-    const addBot = cliWith(ownerToken, null, "bot", "add", "cos", "--node", "e2e-node");
-    expect(addBot.ok, addBot.err).toBe(true);
-
-    let wakeSeq = 0;
-    const mintBotRun = async (opId: string) => {
-      wakeSeq += 1;
-      const at = `2020-01-01T00:00:${String(wakeSeq).padStart(2, "0")}Z`;
-      expect(cliWith(ownerToken, null, "bot", "wake", "cos", "--at", at, "--note", opId).ok).toBe(true);
-      const offered = new Promise<number>((ok) => (onOffer = ok));
-      room(1);
-      const fence = await offered;
-      room(0);
-      const claim = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
-        op: "bot_claim",
-        operation_id: opId,
-        dispatcher: "e2e-node",
-        generation: gen,
-        body: { bot: "cos", context: "background", claim: opId, fence },
-      });
-      expect(claim.status).toBe(200);
-      const run = claim.json.run as number;
-      const tok = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
-        op: "run_token",
-        operation_id: `${opId}-tok`,
-        dispatcher: "e2e-node",
-        generation: gen,
-        body: { run, fence },
-      });
-      expect(tok.status).toBe(200);
-      return { run, fence, token: tok.json.token as string, rcClients: claim.json.rc_clients };
-    };
+    await rig.start();
+    const { url, ownerToken, apiCall, cliWith, spawnCliWith, mintBotRun } = rig;
 
     const galleryDir = process.env.AXE_RC_GALLERY_DIR;
     const recordVideo = galleryDir ? { dir: galleryDir, size: { width: 1280, height: 800 } } : undefined;
@@ -321,7 +187,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
       args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
       env: {
         PATH: process.env.PATH ?? "/usr/bin:/bin",
-        HOME: join(authDir, "desktop-home"),
+        HOME: join(rig.dir, "desktop-home"),
         DISPLAY: process.env.DISPLAY ?? "",
         XAUTHORITY: process.env.XAUTHORITY ?? "",
         AXE_SERVER: url,
@@ -432,14 +298,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await page.getByTestId("rc-undo-all").click();
 
     // Finish run1 on the server so cos's context can claim a fresh run2.
-    const fin = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
-      op: "bot_finish",
-      operation_id: "rc-e2e-1-fin",
-      dispatcher: "e2e-node",
-      generation: gen,
-      body: { run: run1.run, code: 0, reason: "exit", fence: run1.fence },
-    });
-    expect(fin.status).toBe(200);
+    await rig.finish(run1);
 
     // Run2: Allow this run on read -> compact Watching pill (`cos · Watching` + Stop), then
     // bot_finish -> rc_run_ended clears Watching pill immediately with no "You took over" banner!
@@ -455,14 +314,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "watching");
 
     // Finish run2 -> Watching pill and frame disappear immediately (R7 = B), no taken_over banner!
-    const fin2 = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
-      op: "bot_finish",
-      operation_id: "rc-e2e-2-fin",
-      dispatcher: "e2e-node",
-      generation: gen,
-      body: { run: run2.run, code: 0, reason: "exit", fence: run2.fence },
-    });
-    expect(fin2.status).toBe(200);
+    await rig.finish(run2);
     await expect(page.getByTestId("rc-drive-pill")).toBeHidden({ timeout: 5_000 });
     await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
 
@@ -471,14 +323,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     const run3 = await mintBotRun("rc-e2e-3");
     const bgWait = spawnCliWith(run3.token, "bot:cos", "rc", "set", "companion.form=hidden");
     await expect(page.getByTestId("rc-consent-dialog")).toBeVisible({ timeout: 10_000 });
-    const fin3 = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
-      op: "bot_finish",
-      operation_id: "rc-e2e-3-fin",
-      dispatcher: "e2e-node",
-      generation: gen,
-      body: { run: run3.run, code: 0, reason: "exit", fence: run3.fence },
-    });
-    expect(fin3.status).toBe(200);
+    await rig.finish(run3);
     await expect(page.getByTestId("rc-consent-dialog")).toBeHidden({ timeout: 5_000 });
     const bgRes = await bgWait.done;
     expect(bgRes.ok).toBe(false);
@@ -498,14 +343,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await page.emulateMedia({ reducedMotion: "no-preference" });
 
     // Finish run4 and start run5: Always allow grants view + settings.theme across runs with ZERO prompts!
-    const fin4 = await apiCall("POST", "/api/dispatcher/operation", ownerToken, {
-      op: "bot_finish",
-      operation_id: "rc-e2e-4-fin",
-      dispatcher: "e2e-node",
-      generation: gen,
-      body: { run: run4.run, code: 0, reason: "exit", fence: run4.fence },
-    });
-    expect(fin4.status).toBe(200);
+    await rig.finish(run4);
     const run5 = await mintBotRun("rc-e2e-5");
     expect(cliWith(run5.token, "bot:cos", "rc", "set", "settings.theme=dark").ok).toBe(true);
     expect(cliWith(run5.token, "bot:cos", "rc", "set", "settings.theme=light").ok).toBe(true);
@@ -564,6 +402,43 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     bot5("set", "settings.notifications.mute=off");
     bot5("do", "settings.close");
     await expect(settings).toBeHidden();
+
+    // An always-allowed bot's claim carries what the window shows; run1's, before any grant, did not.
+    expect((run1.rcClients as { window?: unknown }[])[0].window).toBeUndefined();
+    expect((run5.rcClients as { window?: { chat: unknown; canvas: unknown } }[])[0].window).toMatchObject({ chat: { form: "full" } });
+
+    // A five-step layout change is one command: later steps use earlier results, and it ends with the window.
+    const began = Date.now();
+    const laidOut = bot5(
+      "run",
+      "set companion.form=side companion.side=left",
+      "do workspace.pane.open widget=axe.pulse",
+      "do workspace.pane.split widget=axe.tasks position=right targetPaneId=@2.paneId",
+      "do workspace.pane.resize paneId=@2.paneId axis=horizontal ratio=0.6",
+      "set workspace.focus=@3.paneId",
+    );
+    test.info().annotations.push({ type: "axe rc run", description: `${laidOut.trim()} (${Date.now() - began} ms)` });
+    const [, tasksPane] = /^3 do workspace\.pane\.split: .*"paneId":"([^"]+)"/m.exec(laidOut)!;
+    expect(laidOut).toMatch(/window: chat side \(left, \d+ px\)/);
+    expect(laidOut).toContain(`focus ${tasksPane}`);
+    await expect(page.getByTestId("rc-attribution")).toContainText("cos made 5 changes");
+    expect(bot5("run", `wait ${tasksPane} timeout=10`)).toContain(`1 wait ${tasksPane}: `);
+
+    // A failed step is named, what came before it stays, and one Undo reverts that.
+    const halfway = cliWith(run5.token, "bot:cos", "rc", "run", "set companion.side=right", "wait no-such-pane timeout=1", "set companion.side=left");
+    expect(halfway.ok).toBe(false);
+    expect(halfway.err).toContain("step 2 of 3 (wait no-such-pane) failed");
+    expect(halfway.err).toContain("step 1 was done and stays");
+    await expect(shell).toHaveAttribute("data-side", "right");
+    await page.getByTestId("rc-undo-one").click();
+    await expect(shell).toHaveAttribute("data-side", "left");
+
+    // `axe rc end` lets go; the same run takes control again without a prompt.
+    bot5("end");
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
+    bot5("set", "companion.form=full");
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
+    await expect(page.getByTestId("rc-consent-dialog")).toBeHidden();
     await page.setViewportSize({ width: 540, height: 760 });
 
     // Settings > Remote Control in light+narrow and dark+wide; Revoke invalidates active run5 immediately!
@@ -591,6 +466,6 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
 
     await app.close();
   } finally {
-    mono.kill("SIGINT");
+    rig.stop();
   }
 });

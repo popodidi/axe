@@ -151,7 +151,7 @@ export function parseFrame(text: string): Frame | null {
         : null;
     case "rc_req": {
       const a = v.actor;
-      const verbs = ["show", "set", "do", "end"];
+      const verbs = ["show", "set", "do", "end", "run", "brief"];
       if (!num(v.rid) || !str(v.verb) || !verbs.includes(v.verb) || !obj(a) || !str(a.principal) || !str(a.kind)) return null;
       if (v.path !== undefined && v.path !== null && !str(v.path)) return null;
       if (v.if_rev !== undefined && v.if_rev !== null && !num(v.if_rev)) return null;

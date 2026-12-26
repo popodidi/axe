@@ -623,6 +623,7 @@ CLI and the registry against each other.
 | `rc.show` | Read | `GET /api/rc/clients/{client}` | | `axe rc show` | `rc.read` | |
 | `rc.set` | Write | `PATCH /api/rc/clients/{client}/state` | | `axe rc set` | `rc.drive` | Collaboration |
 | `rc.do` | Write | `POST /api/rc/clients/{client}/actions/{action}` | | `axe rc do` | `rc.drive` | Collaboration |
+| `rc.run` | Write | `POST /api/rc/clients/{client}/run` | | `axe rc run` | `rc.drive` | Collaboration |
 | `rc.end` | Write | `POST /api/rc/clients/{client}/lease/end` | | `axe rc end` | `rc.read` | Collaboration |
 | `doc.list` | Read | `GET /api/docs` | | `axe doc list` | `doc.rw` | |
 | `doc.show` | Read | `GET /api/docs/file` | | `axe doc show` | `doc.rw` | |
@@ -895,38 +896,61 @@ restart forgets the list until the clients reconnect.
 - `{client}` is a client's id or name from `rc.list`; `-` is the only
   connected client (several: `rc_ambiguous`).
 - `rc.list` returns `{"clients": [{"client_id", "kind", "name", "profile",
-  "app_version", "rc", "enabled", "connected_at", "active_at"}]}`.
+  "app_version", "rc", "enabled", "features", "connected_at", "active_at"}]}`;
+  `features` are the verbs it answers beyond the first ones (`run`, `brief`).
 - `rc.show` (`?paths=a,b`, `?reason=`, each a path, action or prefix) returns the
   client's `{"client", "schema_rev", "rev", "manifest", "state"}`; each manifest
   entry has `name`, `action` (true for an action), `kind` (`read`, `write`
   or `destructive`), `scope` (`view`, `settings` or `data`), `private`
   (owner-only read), `summary` and a JSON Schema `schema`.
 - `rc.set` takes `{"state": {"<path>": value}, "if_rev"?: N, "reason"?: "..."}`
-  (a merge of desired values) and returns the client's `{"state", "rev"}`.
+  (a merge of desired values) and returns the client's `{"state", "changed", "rev"}`.
 - `rc.do` takes `{"args": {...}, "if_rev"?: N, "reason"?: "..."}` and returns
-  what the action returns.
+  what the action returns, with `changed` when it changed the window.
+- `rc.run` takes `{"steps": [...], "reason"?: "..."}`, 1 to 20 steps of
+  `{"set": {"<path>": value}}`, `{"do": "<action>", "args"?: {...}}`,
+  `{"show": ["<path>"]}` or `{"wait": "<pane id>", "timeout_ms"?: N}`
+  (default 5000, at most 20000), run in order. A string value `"@N.field"` is
+  that field of step N's result. It returns `{"done", "of", "steps": [{"step",
+  "what", "result"}], "rev"}`. When a step fails the reply is still 200, with
+  `failed`: `{"step", "what", "status", "code", "message", ...}`; the steps
+  before it stay done. A list the client refuses before step 1 is a 4xx, and
+  nothing was changed. `?timeout_ms=` covers all steps together (default
+  15000, at most 30000).
+- Answers of `rc.show`, `rc.set`, `rc.do` and `rc.run` have `window`, the
+  window after the call: `{"chat": {"form", "side", "width", "open",
+  "thread"}, "canvas": {"tab", "tabs", "panes": [{"id", "widget", "shows"?,
+  "state"}], "focus", "zoom"} | null, "over"}` (`over`: what covers it, such as
+  `settings:rules`). It is left out for a request the owner allowed once.
 - `rc.end` (`POST /api/rc/clients/{client}/lease/end`, perm `rc.read`) ends the
-  caller's active lease on the client (final for that run) and returns
+  caller's active lease on the client (a bot may take control again in the
+  same run; an owner's takeover is final) and returns
   `{"ended": true|false, "reason": "ended"}`.
 - `GET /api/rc/clients/{client}/watch` (`axe rc watch [PATH…]`, `?paths=a,b`, `?reason=`, `?timeout_ms=`, `?consent_timeout_ms=`, perm `rc.read`) is an SSE stream adapter (not a unary Op): for a bot run it waits up to `consent_timeout_ms + timeout_ms` for consent and the client's initial `snapshot` (or a client `error` such as `rc_denied` / `rc_consent_pending` / `rc_consent_timeout` / `rc_unknown` / `rc_unavailable` as a 4xx JSON reply before sending 200 headers), then streams `event: snapshot`, `event: patch` (coalesced at 50 ms on the client), `event: lease` (`pending` / `watching` / `driving` / `paused` / `ended`), `: keepalive`, and ends with `event: offline` when the client disconnects or `event: error` (`rc_slow` or `rc_ended`) if the subscriber falls behind or its lease ends.
-- Every call takes `?timeout_ms=` (default 5000, at most 30000) for UI execution after consent. Bot `show`, `set`, `do` and `watch` calls also take `?consent_timeout_ms=` (default 60000, at most 120000; `0` or `--no-wait` disables waiting and returns `rc_consent_pending` immediately). Unary `rc.*` relays run asynchronously on the server without holding blocking-pool threads; `axe rc` disables generic HTTP retries on relay calls so transport failures do not duplicate writes.
+- Every other call takes `?timeout_ms=` (default 5000, at most 30000) for UI execution after consent. Bot `show`, `set`, `do`, `run` and `watch` calls also take `?consent_timeout_ms=` (default 60000, at most 120000; `0` or `--no-wait` disables waiting and returns `rc_consent_pending` immediately). Unary `rc.*` relays run asynchronously on the server without holding blocking-pool threads; `axe rc` disables generic HTTP retries on relay calls so transport failures do not duplicate writes.
 
 A client connects `GET /api/chat/ws?rc=1` (the user stream; the owner's
 credential only, else 403) on a server with capability `rc`. After the
 server's `hello` it sends `{"type": "rc_hello", "client_id", "name",
-"profile", "rc": 1, "app_version", "enabled": true|false}` (`enabled`
-defaults to `false` for older clients, failing closed for bot injection);
+"profile", "rc": 1, "app_version", "enabled": true|false, "features": [...]}`
+(`enabled` defaults to `false` for older clients, failing closed for bot
+injection; `features` names the later verbs it answers, `run` and `brief`, and
+the server refuses one it does not name with `rc_unsupported`);
 re-sending `rc_hello` on the same connection updates its metadata in place,
 a second connection with the same `client_id` replaces the first (closing
 its open watch streams with `offline`), and a malformed hello gets
 `{"type": "rc_error", "error"}`.
 For each unary call the server sends
 `{"type": "rc_req", "rid", "actor", "verb", "path", "body", "if_rev"?, "reason"?, "timeout_ms"?, "consent_timeout_ms"?}`:
-`verb` is `show`, `set`, `do` or `end`, `path` the action of a `do`, and
+`verb` is `show`, `set`, `do`, `run`, `brief` or `end`, `path` the action of a
+`do`, and
 `actor` the verified caller (`{"principal", "kind": "owner" | "bot" |
 "task" | "other", "run"}`, `run` from a run credential). The client answers
 `{"type": "rc_res", "rid", "ok": true, "body"}` or `{"type": "rc_res",
 "rid", "ok": false, "error": {"status", "code", "message", "hint", ...}}`.
+The server itself sends `brief` when a bot run is claimed: the client answers
+`{"window"}` for a bot its owner always allows and refuses any other, without
+asking anyone. All clients together have 300 ms.
 If the caller disconnects or times out before the client answers, the
 server sends `{"type": "rc_cancel", "rid"}` so the client dismisses any
 waiting consent prompt. When a bot run finishes (`bot_finish`), the server
@@ -949,6 +973,7 @@ Errors carry `code` and, from a client, `hint`; `error` reads
 | `rc_ambiguous` | 409 | Several clients and none named, or several with that name |
 | `rc_busy` | 429 | 16 requests already wait on the client, or 32 watch streams are open |
 | `rc_timeout` | 408 | No answer in time |
+| `rc_unsupported` | 409 | The client is from before this call (`rc.run`): update it |
 | `forbidden` | 403 | The caller lacks `rc.read` or `rc.drive` |
 
 A client's error passes through with its `code` (an `rc_` name, else
@@ -965,6 +990,7 @@ the refusal mute counter), `rc_in_use` (another bot run is driving), `rc_user_ac
 for this run; includes `reason`), `rc_conflict` (`if_rev` stale; includes
 current `rev`), `rc_busy` (rate limit 20 writes/s, 4 writes in flight, or
 4 pending consent prompts),
+`rc_not_ready` (a `wait` step's pane was not ready in time, or shows an error),
 and `rc_unavailable` (no window to apply it to). `axe_rc_clients`,
 `axe_rc_in_flight` and `axe_rc_watches` on `/metrics` count them
 (`crates/axe-server/src/server/rc_hub.rs`).

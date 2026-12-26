@@ -1018,3 +1018,313 @@ fn rc_consent_continuation_cancel_run_ended_and_at_most_once() {
 
     let _ = raw_b.shutdown(std::net::Shutdown::Both);
 }
+
+/// A fake Desktop that sends `hello` and answers each `rc_req` with what
+/// `answer` returns for it (`None`: it stays silent).
+fn answering_client(
+    srv: &Server,
+    hello: Value,
+    answer: impl Fn(&Value) -> Option<Value> + Send + 'static,
+) -> (Seen, std::thread::JoinHandle<()>, TcpStream) {
+    let mut ws = socket(srv, "rc=1", TOKEN).unwrap();
+    let _ = frame(&mut ws);
+    let mut hello = hello;
+    hello["type"] = json!("rc_hello");
+    hello["rc"] = json!(1);
+    ws.send(tungstenite::Message::text(hello.to_string()))
+        .unwrap();
+    let raw = ws.get_ref().try_clone().unwrap();
+    let seen: Seen = Arc::default();
+    let log = Arc::clone(&seen);
+    let t = std::thread::spawn(move || {
+        while let Ok(m) = ws.read() {
+            let Ok(q) = serde_json::from_str::<Value>(m.to_text().unwrap_or_default()) else {
+                continue;
+            };
+            if q["type"] != "rc_req" {
+                continue;
+            }
+            log.lock().unwrap().push(q.clone());
+            if let Some(mut res) = answer(&q) {
+                res["type"] = json!("rc_res");
+                res["rid"] = q["rid"].clone();
+                if ws
+                    .send(tungstenite::Message::text(res.to_string()))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }
+    });
+    (seen, t, raw)
+}
+
+fn a_window() -> Value {
+    json!({
+        "chat": {"form": "side", "side": "right", "width": 380, "open": null, "thread": null},
+        "canvas": {"tab": "tab_1", "tabs": 1, "focus": "pane_1", "zoom": null,
+            "panes": [{"id": "pane_1", "widget": "axe.pulse", "state": "ready"}]},
+        "over": null,
+    })
+}
+
+/// `axe rc run`: one request with every step in it, its results and window
+/// printed, exit 1 naming a failed step and what stays, and an immediate
+/// refusal by a client from before it.
+#[test]
+fn axe_rc_run_sends_every_step_in_one_request_and_reports_the_one_that_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let hello = json!({"client_id": "c-1", "name": "new-mac", "app_version": "9.9.9",
+        "enabled": true, "features": ["run", "brief", "made-up"]});
+    let (seen, client, raw) = answering_client(&srv, hello, |q| {
+        let first = json!({"step": 1, "what": "do workspace.pane.open", "result":
+            {"paneId": "pane_1", "changed": "opened a pane", "rev": 4}});
+        let n = q["body"]["steps"].as_array().unwrap().len();
+        let body = if n == 2 {
+            json!({"done": 2, "of": 2, "steps": [first,
+                {"step": 2, "what": "wait pane_1", "result": {"paneId": "pane_1", "state": "ready"}}],
+                "rev": 4, "window": a_window()})
+        } else {
+            json!({"done": 1, "of": 3, "steps": [first], "rev": 4, "window": a_window(),
+                "failed": {"step": 2, "what": "set companion.form", "status": 400,
+                    "code": "rc_invalid", "message": "companion.form: must be one of pill, card"}})
+        };
+        Some(json!({"ok": true, "body": body}))
+    });
+    wait_listed(&srv, "new-mac");
+    let v: Value = serde_json::from_str(&srv.ok(&["rc", "list", "--json"])).unwrap();
+    assert_eq!(v["clients"][0]["features"], json!(["run", "brief"]));
+
+    let open = "do workspace.pane.open widget=axe.doc bindings={\"path\": \"a b.md\"}";
+    let out = srv.ok(&["rc", "run", open, "wait @1.paneId timeout=2.5"]);
+    assert_eq!(
+        out,
+        "1 do workspace.pane.open: {\"paneId\":\"pane_1\"}\n\
+         2 wait pane_1: {\"paneId\":\"pane_1\",\"state\":\"ready\"}\n\
+         window: chat side (right, 380 px)\n  \
+         canvas: tab tab_1, 1 pane, focus pane_1\n  \
+         pane_1: axe.pulse, ready\n"
+    );
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "one request for the whole list");
+        assert_eq!(seen[0]["verb"], "run");
+        assert_eq!(seen[0]["timeout_ms"], 15_000);
+        assert_eq!(
+            seen[0]["body"]["steps"],
+            json!([
+                {"do": "workspace.pane.open",
+                 "args": {"widget": "axe.doc", "bindings": {"path": "a b.md"}}},
+                {"wait": "@1.paneId", "timeout_ms": 2500}
+            ])
+        );
+    }
+
+    let out = srv.run(&[
+        "rc",
+        "run",
+        "do workspace.pane.open widget=axe.pulse",
+        "set companion.form=sideways",
+        "show canvas.state",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    let (o, e) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(
+        o.contains("1 do workspace.pane.open") && o.contains("window: chat side"),
+        "{o}"
+    );
+    assert!(
+        e.contains(
+            "step 2 of 3 (set companion.form) failed: rc_invalid: companion.form: must be one of \
+             pill, card; step 1 was done and stays"
+        ),
+        "{e}"
+    );
+
+    // From a file, with --json: the client's answer as it is, still exit 1.
+    let file = dir.path().join("steps.json");
+    std::fs::write(
+        &file,
+        r#"[{"set": {"a": 1}}, {"set": {"b": 2}}, {"show": ["a"]}]"#,
+    )
+    .unwrap();
+    let out = srv.run(&["rc", "run", "--json", "--file", file.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["failed"]["step"], 2);
+
+    // A step that cannot be read is named, and nothing is sent.
+    let sent = seen.lock().unwrap().len();
+    for (step, why) in [
+        ("open axe.pulse", "starts with set, do, show or wait"),
+        ("set", "set what?"),
+        ("wait pane_1 timeout=soon", "a number of seconds above 0"),
+        ("wait pane_1 for=5", "wait takes timeout=SECONDS"),
+    ] {
+        let out = srv.run(&["rc", "run", "show companion.form", step]);
+        let e = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && e.contains("step 2 (") && e.contains(why),
+            "{e}"
+        );
+    }
+    assert_eq!(seen.lock().unwrap().len(), sent);
+    raw.shutdown(std::net::Shutdown::Both).unwrap();
+    client.join().unwrap();
+
+    // An app from before `run` drops an unknown verb unanswered: refused here.
+    let hello = json!({"client_id": "c-0", "name": "old-mac", "app_version": "0.17.3"});
+    let (seen, client, raw) = answering_client(&srv, hello, |_| None);
+    wait_listed(&srv, "old-mac");
+    let t = Instant::now();
+    let out = srv.run(&[
+        "rc",
+        "--client",
+        "old-mac",
+        "run",
+        "set companion.form=side",
+    ]);
+    let e = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        e.contains("rc_unsupported: Axe 0.17.3 on old-mac is too old for `axe rc run`")
+            && e.contains("update Axe there"),
+        "{e}"
+    );
+    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    assert!(seen.lock().unwrap().is_empty());
+    raw.shutdown(std::net::Shutdown::Both).unwrap();
+    client.join().unwrap();
+}
+
+/// A server from before `rc.run` has no such route: said as that, at once.
+#[test]
+fn axe_rc_run_says_when_the_server_is_too_old() {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let mut s = s.unwrap();
+            let _ = s.read(&mut [0; 4096]);
+            let body = r#"{"error":"not found"}"#;
+            let _ = write!(
+                s,
+                "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_axe"))
+        .args(["rc", "run", "set companion.form=side"])
+        .env("AXE_SERVER", &url)
+        .env("AXE_TOKEN", TOKEN)
+        .output()
+        .unwrap();
+    let e = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        e.contains("this axe server is too old for `axe rc run`"),
+        "{e}"
+    );
+}
+
+/// A bot's claim asks each client for its window: only one that answers has
+/// it in the prompt; a refusing, silent or old one is still listed, and the
+/// claim does not wait for it.
+#[test]
+fn a_bot_starts_with_the_window_only_where_the_client_gives_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    srv.ok(&["bot", "add", "cos"]);
+    let hello = |id: &str, features: Value| {
+        json!({"client_id": id, "name": id, "app_version": "1.0.0", "enabled": true,
+            "features": features})
+    };
+    let gives = answering_client(&srv, hello("a-gives", json!(["run", "brief"])), |_| {
+        Some(json!({"ok": true, "body": {"window": a_window()}}))
+    });
+    let refuses = answering_client(&srv, hello("b-refuses", json!(["run", "brief"])), |_| {
+        Some(
+            json!({"ok": false, "error": {"status": 403, "code": "rc_consent_required",
+            "message": "not always allowed"}}),
+        )
+    });
+    let old = answering_client(&srv, hello("c-old", json!([])), |_| None);
+    let silent = answering_client(&srv, hello("d-silent", json!(["brief"])), |_| None);
+    for c in ["a-gives", "b-refuses", "c-old", "d-silent"] {
+        wait_listed(&srv, c);
+    }
+    let post = |path: &str, body: Value| -> Value {
+        ureq::post(&format!("{}{path}", srv.url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .send_json(body)
+            .unwrap()
+            .into_json()
+            .unwrap()
+    };
+    let reg = post(
+        "/api/dispatcher/register",
+        json!({"protocol": axe::version::PROTOCOL, "id": "brief-node", "generation": ""}),
+    );
+    let at = "2020-01-01T00:00:00Z";
+    srv.ok(&["bot", "wake", "cos", "--at", at, "--note", "look"]);
+    let body = common::dispatched_at(
+        &srv.db,
+        "brief-node",
+        "bot_claim",
+        json!({"bot": "cos", "claim": "b-1"}),
+    );
+    let t = Instant::now();
+    let claim = post(
+        "/api/dispatcher/operation",
+        json!({"op": "bot_claim", "operation_id": "claim-b-1", "dispatcher": "brief-node",
+            "generation": reg["generation"], "body": body}),
+    );
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    let listed: Vec<(&str, bool)> = claim["rc_clients"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["name"].as_str().unwrap(), c["window"].is_object()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("a-gives", true),
+            ("b-refuses", false),
+            ("c-old", false),
+            ("d-silent", false)
+        ]
+    );
+    {
+        let asked = gives.0.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["verb"], "brief");
+        assert_eq!(
+            asked[0]["actor"],
+            json!({"principal": "bot:cos", "kind": "bot", "run": claim["run"]})
+        );
+    }
+    assert!(old.0.lock().unwrap().is_empty());
+
+    let claimed: axe::bot::Claimed = serde_json::from_value(claim).unwrap();
+    let prompt = axe::bot::render_prompt(&claimed, false);
+    assert!(
+        prompt.contains(
+            "The owner's Axe window (a-gives) as this run starts, from `axe rc`:\n\
+             window: chat side (right, 380 px)\n"
+        ),
+        "{prompt}"
+    );
+    assert_eq!(prompt.matches("The owner's Axe window (").count(), 1);
+    for (_, t, raw) in [gives, refuses, old, silent] {
+        raw.shutdown(std::net::Shutdown::Both).unwrap();
+        t.join().unwrap();
+    }
+}

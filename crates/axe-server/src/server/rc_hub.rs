@@ -30,6 +30,13 @@ pub(super) const WATCH_BUFFER: usize = 64;
 /// Outbound WebSocket queue capacity for one client (`rc_req`, `rc_cancel`,
 /// `rc_run_ended`, `rc_watch`, `rc_unwatch`).
 pub(super) const OUTBOUND_CAP: usize = IN_FLIGHT * 2 + WATCH_MAX * 2 + 32;
+/// Verbs a client must say it answers: an app without them drops the frame
+/// unanswered, so they are refused here at once.
+const FEATURES: [&str; 2] = ["run", "brief"];
+/// How long a bot's claim waits, over all clients, for the windows' summaries.
+const BRIEF_TIMEOUT: Duration = Duration::from_millis(300);
+/// The longest window summary a bot's prompt takes, as JSON.
+const MAX_WINDOW: usize = 4096;
 /// The longest client id and name a client may register.
 const MAX_ID: usize = 64;
 const MAX_NAME: usize = 128;
@@ -52,6 +59,9 @@ pub(super) struct ClientInfo {
     /// Defaults to `false` (fail closed for older clients that omit it).
     #[serde(default)]
     pub enabled: bool,
+    /// The verbs it answers beyond `show`, `set`, `do` and `end`
+    /// ([`FEATURES`]); none: an app from before them.
+    pub features: Vec<String>,
     pub connected_at: String,
     /// The last request it was sent, else when it connected.
     pub active_at: String,
@@ -201,6 +211,15 @@ impl RcHub {
             return Err(format!("rc_hello: rc level {rc} is not served (1 is)"));
         }
         let enabled = hello["enabled"].as_bool().unwrap_or(false);
+        let features: Vec<String> = FEATURES
+            .iter()
+            .filter(|f| {
+                hello["features"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|x| x == *f))
+            })
+            .map(|f| f.to_string())
+            .collect();
         let now = axe_core::db::now();
         let mut g = self.lock();
         // Same connection updating its own registration (e.g. Remote control
@@ -213,6 +232,7 @@ impl RcHub {
             existing.info.app_version = app_version;
             existing.info.rc = rc;
             existing.info.enabled = enabled;
+            existing.info.features = features;
             existing.info.active_at = now;
             return Ok(existing.info.clone());
         }
@@ -224,6 +244,7 @@ impl RcHub {
             app_version,
             rc,
             enabled,
+            features,
             connected_at: now.clone(),
             active_at: now,
         };
@@ -425,10 +446,43 @@ impl RcHub {
             .map(|c| axe_core::bot::RcClientSummary {
                 client_id: c.info.client_id.clone(),
                 name: c.info.name.clone(),
+                window: None,
             })
             .collect();
         v.sort_by(|a, b| (&a.name, &a.client_id).cmp(&(&b.name, &b.client_id)));
         v
+    }
+
+    /// [`Self::eligible`] for run `run` of `bot`, each with what its window
+    /// shows where its owner always allows that bot. The client decides
+    /// (`brief`, which asks nobody); one that refuses, is too old or does not
+    /// answer in time is listed without it.
+    pub(super) fn briefed(
+        self: &Arc<Self>,
+        bot: &str,
+        run: i64,
+    ) -> Vec<axe_core::bot::RcClientSummary> {
+        let mut clients = self.eligible();
+        let end = std::time::Instant::now() + BRIEF_TIMEOUT;
+        for c in &mut clients {
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            let req = json!({
+                "verb": "brief",
+                "actor": {"principal": format!("bot:{bot}"), "kind": "bot", "run": run},
+                "body": {},
+                "timeout_ms": left.as_millis() as u64,
+            });
+            c.window = self
+                .request(&c.client_id, req, left)
+                .ok()
+                .filter(|r| r["ok"].as_bool() == Some(true))
+                .map(|r| r["body"]["window"].clone())
+                .filter(|w| w.is_object() && w.to_string().len() <= MAX_WINDOW);
+        }
+        clients
     }
 
     /// The client `target` names: its id, else its name; [`ONLY`]: the only
@@ -497,6 +551,20 @@ impl RcHub {
             g.next_rid += 1;
             let rid = g.next_rid;
             let c = Self::pick(&mut g.clients, target)?;
+            if let Some(verb) = FEATURES
+                .iter()
+                .find(|f| req["verb"] == **f && !c.info.features.iter().any(|x| x == *f))
+            {
+                return Err(rc_error(
+                    409,
+                    "rc_unsupported".into(),
+                    &format!(
+                        "Axe {} on {} is too old for `axe rc {verb}`",
+                        c.info.app_version, c.info.name
+                    ),
+                    Some("update Axe there, or send the steps one by one with `axe rc set` and `axe rc do`"),
+                ));
+            }
             if c.pending.len() >= IN_FLIGHT {
                 return Err(rc_error(
                     429,

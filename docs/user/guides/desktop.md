@@ -1058,6 +1058,7 @@ axe rc set companion.form=full --if-rev 3    # optimistic revision check
 axe rc do search.open
 axe rc do settings.open section=rules          # Settings on Notification Rules
 axe rc set settings.rules.telegram=false      # a notification setting
+axe rc run 'set companion.form=side' 'do workspace.pane.open widget=axe.pulse' 'wait @2.paneId'
 axe rc end                                   # end the active remote-control lease
 axe rc watch                                 # stream snapshot, coalesced patches and lease events
 axe rc watch companion.form --json           # NDJSON stream for one path
@@ -1098,6 +1099,12 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.batch` (action) | `ops` (1–8 workspace pane/tab/rail ops, `$0`..`$7` back-references), `atomic` | applies a bounded batch atomically as a single Undo entry (`view`) |
 | `workspace.screenshot` (action) | `target` (`app`\|`canvas`\|`companion`\|`pane:<id>`), `format`, `scale`, `maxWidth`, `maxHeight`, `waitReady` | captures a composite screenshot (main + child views) of the active visible tab to a private `axe blob` with sealed-form masking (returns `rc_occluded` for panes in inactive tabs); requires a separate explicit `screenshot` grant (`view`, `screenshot`) |
 
+- **Every answer ends with the window as it is now:** the chat's form and the
+  open chat, the canvas tab, its panes with id, widget and readiness, and what
+  has the focus. With `--json` it is `window`, beside `changed` (what the call
+  did, in words) and `rev`. An answer to a request you allowed **once** leaves
+  it out: you allowed that request, not a look at the window. Page and tab
+  titles are never in it, and a web pane shows only its site.
 - With several Macs connected, name one: `axe rc show --client NAME` (its
   name or id from `axe rc list`, or `$AXE_RC_CLIENT`).
 - A value Desktop's schema refuses fails with `rc_invalid` and the allowed
@@ -1131,6 +1138,11 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   consecutive refusals mute that bot's prompts until re-enabled in Settings.
   `private` reads (`companion.messages`) stay owner-only and `data` entries are
   never bot-writable.
+- **An always-allowed bot starts with the window in its prompt:** when a run
+  of such a bot starts, the server asks Desktop for the summary above and puts
+  it into the prompt. Nobody is asked and no frame shows. A bot you have not
+  always allowed gets nothing, and a Desktop that does not answer within 0.3 s
+  is left out.
 - **Watching/driving indicator, pause, takeover and undo:** a reading/watching
   bot frames the inner rounded chat and canvas surfaces with a steady cool blue
   border and soft blue inner light (in both light and dark themes) alongside a
@@ -1146,8 +1158,10 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   permanently for that run, posts a short notice in the bot's chat, and
   offers **Undo all** for 10 s (preserving any path you edited afterward).
   Leases and pending prompts also clear immediately when the bot run ends,
-  on `axe rc end`, on disconnect, after 2 min without an rc call, when
-  **Settings → Remote Control** is turned Off, or when Desktop restarts.
+  on disconnect, after 2 min without an rc call, when
+  **Settings → Remote Control** is turned Off, or when Desktop restarts. A bot
+  that ends its own lease with `axe rc end` may take control again later in
+  the same run, with the permission you gave that run.
 - Each call waits up to 5 s (`--timeout`, at most 30 s) for Desktop to execute
   after consent, plus up to 60 s (`--consent-timeout`, at most 120 s; or
   `--no-wait`) for a bot consent prompt; with the window closed it fails with
@@ -1220,6 +1234,54 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   revisioned `patch` events coalesced at 50 ms on Desktop and `lease`
   lifecycle events, ending with `offline` if Desktop disconnects or
   `rc_ended` if the watcher's lease ends.
+
+### Many steps in one command
+
+`axe rc run` takes a list of steps, in order, across the whole app. Each step
+is a command without `axe rc`, in quotes:
+
+```sh
+axe rc run \
+  'set companion.form=side companion.side=left' \
+  'do workspace.pane.open widget=axe.pulse' \
+  'do workspace.pane.split widget=axe.tasks position=right targetPaneId=@2.paneId' \
+  'wait @3.paneId timeout=5' \
+  'set workspace.focus=@3.paneId'
+```
+
+| Step | What it does |
+|---|---|
+| `set PATH=VALUE…` | as `axe rc set` |
+| `do ACTION KEY=VALUE…` | as `axe rc do` |
+| `show PATH…` | the current values, without the manifest |
+| `wait PANE [timeout=SECONDS]` | waits until that pane is ready (default 5 s, at most 20 s) |
+
+- `@N.field` as a whole value is that field of step N's result, such as
+  `@2.paneId`; a later step can use it, also inside a JSON object. Write a
+  value with spaces in double quotes.
+- `--file FILE` (`-`: stdin) reads the steps as JSON instead:
+  `[{"set": {"companion.form": "side"}}, {"do": "workspace.pane.open", "args": {"widget": "axe.pulse"}}, {"wait": "@2.paneId", "timeout_ms": 5000}]`.
+- The whole list is checked before step 1: a step with an unknown path, a
+  value its schema refuses or a reference to a later step fails the command
+  with nothing changed.
+- The first step that fails ends the run. What the steps before it changed
+  stays, the error names the step and its reason, and the command exits 1:
+  `step 3 of 5 (wait pane_2) failed: rc_not_ready: …; steps 1-2 were done and stay`.
+  The window's summary is printed too, so the caller can go on from there.
+- A `wait` fails with `rc_not_ready` when its time is up, or at once when the
+  pane shows an error.
+- At most 20 steps, in 15 s together (`--timeout`, at most 30 s); the time you
+  take to answer a prompt does not count.
+- Every step passes the same checks as a single command. Under **Allow once**
+  Desktop asks for each step, numbered; pausing, **Take over** and **Stop**
+  end the run at that step.
+- You see each step as it happens: the line at the top of the window counts
+  them, such as **3 of 5**. After the run it says how many changes were made,
+  and **Undo** reverts all of them.
+- `workspace.batch` is the one to use when canvas changes must all happen or
+  none.
+- An Axe from before this command refuses it at once with `rc_unsupported`,
+  and `axe rc run` says so when the server is the older one.
 
 ### Notification settings over remote control
 

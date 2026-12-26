@@ -56,12 +56,12 @@ describe("settings.open and settings.close", () => {
   it("opens every section the dialog has, also over an open one, and closes", async () => {
     const t = await setup();
     for (const [section, title] of SETTINGS_SECTIONS) {
-      expect(await t.do("settings.open", { section })).toEqual({ ok: true, body: {} });
+      expect(await t.do("settings.open", { section })).toMatchObject({ ok: true, body: { changed: `opened Settings on ${title}`, window: { over: `settings:${section}` } } });
       expect(shown()).toBe(title);
       expect(t.said()).toBe(`opened Settings on ${title}`);
     }
     expect(within(rail(dialog()!)).getAllByRole("button").map((b) => b.textContent)).toEqual(SETTINGS_SECTIONS.map(([, title]) => title));
-    expect(await t.do("settings.close")).toEqual({ ok: true, body: {} });
+    expect(await t.do("settings.close")).toMatchObject({ ok: true, body: { window: { over: null } } });
     await eventually(() => expect(dialog()).toBeNull());
     expect(await t.do("settings.open", { section: "keys" })).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(await t.do("settings.open")).toMatchObject({ ok: false, error: { code: "rc_invalid" } });

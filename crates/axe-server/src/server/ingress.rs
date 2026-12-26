@@ -1051,7 +1051,7 @@ fn rc_sse_frame(body: &serde_json::Value) -> Bytes {
 fn rc_unary_op(r: &Request) -> Option<(&'static axe_service::Op, Vec<(String, String)>)> {
     let p: Vec<&str> = r.path.iter().map(String::as_str).collect();
     let (op, params) = axe_service::route(&r.method, &p)?;
-    if !matches!(op.id, "rc.show" | "rc.set" | "rc.do" | "rc.end") {
+    if !matches!(op.id, "rc.show" | "rc.set" | "rc.do" | "rc.run" | "rc.end") {
         return None;
     }
     let owned = params
@@ -1097,7 +1097,7 @@ fn rc_http_error(
     rc_json_response(st, method, path, err.status, start, cors, &err.body())
 }
 
-/// Async unary remote-control relay (`rc.show`, `rc.set`, `rc.do`, `rc.end`).
+/// Async unary remote-control relay (`rc.show`, `rc.set`, `rc.do`, `rc.run`, `rc.end`).
 /// Runs on Tokio without holding a blocking-pool thread while waiting on
 /// consent or Desktop UI execution, and sends `rc_cancel { rid }` immediately
 /// if the HTTP client disconnects (`gone(peer)`), the server stops, or the
@@ -1125,7 +1125,10 @@ async fn rc_unary(
             .map(|(_, v)| v.clone())
             .unwrap_or_default()
     };
-    let timeout = match rc_op::parse_timeout(req.query.get("timeout_ms").map(String::as_str)) {
+    let timeout = match rc_op::parse_timeout(
+        req.query.get("timeout_ms").map(String::as_str),
+        op.id.strip_prefix("rc.").unwrap_or_default(),
+    ) {
         Ok(t) => t,
         Err(e) => return fail(e, cors),
     };
@@ -1208,6 +1211,26 @@ async fn rc_unary(
                 Err(e) => return fail(e, cors),
             };
             ("do", Some(param("action")), args, if_rev, reason)
+        }
+        "rc.run" => {
+            let parsed: serde_json::Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(e) => {
+                    return fail(
+                        axe_service::ServiceError::bad_request(format!("invalid json: {e}")),
+                        cors,
+                    );
+                }
+            };
+            let steps = match rc_op::parse_steps(&parsed) {
+                Ok(s) => s,
+                Err(e) => return fail(e, cors),
+            };
+            let reason = match rc_op::parse_reason_val(parsed.get("reason")) {
+                Ok(r) => r,
+                Err(e) => return fail(e, cors),
+            };
+            ("run", None, steps, None, reason)
         }
         "rc.end" => ("end", None, serde_json::json!({}), None, None),
         _ => return internal("unexpected rc route"),
@@ -1320,6 +1343,7 @@ async fn rc_watch(
 ) -> axum::response::Response {
     let timeout = match axe_service::ops::rc::parse_timeout(
         req.query.get("timeout_ms").map(String::as_str),
+        "watch",
     ) {
         Ok(t) => t,
         Err(e) => return rc_watch_error(&st, &req.path, start, cors, e),

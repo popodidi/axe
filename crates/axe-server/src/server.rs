@@ -5030,7 +5030,12 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
             // in-memory connection list (no server policy logic, never for tasks).
             if op == "bot_claim" {
                 if let Some(obj) = result.as_object_mut() {
-                    let eligible = st.rc.eligible();
+                    let run = obj.get("run").and_then(serde_json::Value::as_i64);
+                    let bot = obj.get("bot").and_then(|b| b["name"].as_str());
+                    let eligible = match (bot, run) {
+                        (Some(bot), Some(run)) => st.rc.briefed(bot, run),
+                        _ => st.rc.eligible(),
+                    };
                     if !eligible.is_empty() {
                         obj.insert("rc_clients".into(), json!(eligible));
                     }

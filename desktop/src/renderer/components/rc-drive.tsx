@@ -239,6 +239,11 @@ export function RcAttributionBar({ drive }: { drive: RcDriveView }) {
         <span className={styles.attributionText}>
           {ch.isOwner ? `You (CLI) ${ch.summary}` : `${ch.actor} ${ch.summary}`}
         </span>
+        {ch.step && (
+          <span className={styles.attributionStep}>
+            {ch.step.n} of {ch.step.of}
+          </span>
+        )}
         {ch.canUndo && (
           <button type="button" className={styles.attributionBtn} data-testid="rc-undo-one" onClick={() => void api.rcUndo(ch.id)}>
             Undo
@@ -348,7 +353,7 @@ export function RcConsentDialog({ drive }: { drive: RcDriveView }) {
                 <span className={styles.consentChoiceDesc}>
                   {isScreenshot
                     ? "Allow scoped screenshots across runs, until revoked. Sealed forms stay masked."
-                    : "All window and settings controls across runs, until revoked."}
+                    : "All window and settings controls across runs, until revoked. Each run starts with a short summary of this window."}
                 </span>
               </button>
             </>
@@ -398,7 +403,7 @@ export function RcSettingsPanel({ rc }: { rc: RcSettings }) {
         <PanelHead label="Always-allowed bots" meta={`${rc.allowedBots.length}`} />
         <Row
           label="Allowed on this Mac"
-          hint="Same as Always allow: grants all supported window and settings controls across runs until revoked."
+          hint="All window and settings controls, until revoked. Each run starts with a short summary of this window."
           wide
         >
           {rc.allowedBots.length === 0 ? (

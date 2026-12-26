@@ -132,6 +132,7 @@ pub static OPS: &[&Op] = &[
     &rc_ops::SHOW,
     &rc_ops::SET,
     &rc_ops::DO,
+    &rc_ops::RUN,
     &rc_ops::END,
     &doc_ops::LIST,
     &doc_ops::SHOW,
@@ -349,8 +350,9 @@ pub mod ops {
     pub mod rc {
         pub use crate::rc_ops::{
             actor, client_error, parse_consent_timeout, parse_if_rev, parse_reason,
-            parse_reason_val, parse_timeout, rc_error, CONSENT_TIMEOUT, CONSENT_TIMEOUT_MAX, DO,
-            END, LIST, ONLY, SET, SHOW, TIMEOUT, TIMEOUT_MAX,
+            parse_reason_val, parse_steps, parse_timeout, rc_error, CONSENT_TIMEOUT,
+            CONSENT_TIMEOUT_MAX, DO, END, LIST, ONLY, RUN, RUN_TIMEOUT, SET, SHOW, TIMEOUT,
+            TIMEOUT_MAX,
         };
     }
     pub mod routine {

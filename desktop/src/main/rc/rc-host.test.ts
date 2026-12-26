@@ -17,6 +17,8 @@ import { RcUiChannel } from "./rc-ui-channel";
 const owner = { principal: "owner", kind: "owner" as const, run: null };
 const info = () => ({ client_id: "c1", name: "test-mac", profile: "Home", app_version: "0.1.0" });
 
+const SUMMARY = { chat: { form: "full" }, canvas: null, over: null };
+
 /** A window holding the companion's state, answering like renderer/rc-ui.ts. */
 function window() {
   const state: Record<string, unknown> = {
@@ -28,6 +30,7 @@ function window() {
   const calls: RcUiCall[] = [];
   const ui = async (call: RcUiCall): Promise<RcUiReply> => {
     calls.push(call);
+    if (call.op === "window") return { ok: true, value: SUMMARY };
     if (call.op === "read") return { ok: true, value: Object.fromEntries(call.paths.map((p) => [p, state[p]])) };
     if (call.op === "apply") {
       Object.assign(state, call.patch);
@@ -174,17 +177,17 @@ describe("RcHost", () => {
     expect(await host.handle(req("set", {}))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(w.calls).toEqual([]);
     const r = await host.handle(req("set", { "companion.form": "side", "companion.width": 420 }));
-    expect(r).toEqual({ ok: true, body: { state: { "companion.form": "side", "companion.width": 420 }, rev: 1 } });
+    expect(r).toEqual({ ok: true, body: { state: { "companion.form": "side", "companion.width": 420 }, changed: "updated companion.form, companion.width", rev: 1, window: SUMMARY } });
     expect(w.state["companion.form"]).toBe("side");
   });
 
   it("runs an action with valid arguments only", async () => {
     const w = window();
     const host = new RcHost({ ui: w.ui, info });
-    expect(await host.handle(req("do", {}, { path: "search.open" }))).toEqual({ ok: true, body: {} });
+    expect(await host.handle(req("do", {}, { path: "search.open" }))).toEqual({ ok: true, body: { changed: "opened global search", rev: 0, window: SUMMARY } });
     expect(await host.handle(req("do", { query: 1 }, { path: "search.open" }))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(await host.handle(req("do", {}, { path: "search.close" }))).toMatchObject({ ok: false, error: { code: "rc_unknown", hint: expect.stringContaining("search.open") } });
-    expect(w.calls).toEqual([{ op: "act", name: "search.open", args: {} }]);
+    expect(w.calls).toEqual([{ op: "act", name: "search.open", args: {} }, { op: "window" }]);
   });
 
   it("denies task, other and non-run bot credentials; prompts consented bot runs without leaking state", async () => {
@@ -370,6 +373,8 @@ describe("RcHost", () => {
     expect(host.driveView().leases).toEqual([]);
     const shown = await host.handle({ rid: 3, actor: cosRun1, verb: "show", body: {} });
     expect(shown.ok).toBe(true);
+    // Allow once covers that request, not the window's summary beside it.
+    expect((shown as { body: object }).body).not.toHaveProperty("window");
     // Private path omitted from wildcard show and denied on explicit read.
     const state = (shown as { body: { state: Record<string, unknown> } }).body.state;
     expect(state).not.toHaveProperty("companion.messages");
@@ -395,9 +400,14 @@ describe("RcHost", () => {
     expect(theme).toBe("dark");
     expect(host.driveView().prompt).toBeNull();
 
-    // End run 101 -> final, cannot reacquire.
+    // Run 101 lets go of control, and may take it again without another prompt.
     expect(await host.handle({ rid: 8, actor: cosRun1, verb: "end", body: {} })).toEqual({ ok: true, body: { ended: true, reason: "ended" } });
-    expect(await host.handle({ rid: 9, actor: cosRun1, verb: "show", body: {} })).toMatchObject({
+    expect(host.driveView().leases).toEqual([]);
+    expect(await host.handle({ rid: 9, actor: cosRun1, verb: "show", body: {} })).toMatchObject({ ok: true, body: { window: SUMMARY } });
+    // The owner's `axe rc end` is final, also for a run that had just let go.
+    await host.handle({ rid: 91, actor: cosRun1, verb: "end", body: {} });
+    await host.handle({ rid: 92, actor: owner, verb: "end", body: {} });
+    expect(await host.handle({ rid: 93, actor: cosRun1, verb: "show", body: {} })).toMatchObject({
       ok: false,
       error: { status: 403, code: "rc_ended", reason: "ended" },
     });
@@ -858,7 +868,7 @@ describe("ClientBridge remote control", () => {
     expect(srv.frames.find((f) => f.type === "rc_hello")).toEqual({ type: "rc_hello", ...info(), rc: 1 });
     srv.send({ type: "rc_req", rid: 5, actor: owner, verb: "set", body: { "companion.form": "side" } });
     await until("rc_res", () => srv.frames.some((f) => f.type === "rc_res"));
-    expect(srv.frames.find((f) => f.type === "rc_res")).toEqual({ type: "rc_res", rid: 5, ok: true, body: { state: { "companion.form": "side" }, rev: 1 } });
+    expect(srv.frames.find((f) => f.type === "rc_res")).toEqual({ type: "rc_res", rid: 5, ok: true, body: { state: { "companion.form": "side" }, changed: "docked the companion", rev: 1, window: SUMMARY } });
     expect(w.state["companion.form"]).toBe("side");
     // A malformed request is dropped, not answered or half-applied.
     srv.send({ type: "rc_req", rid: "x", actor: owner, verb: "set", body: { "companion.form": "hidden" } });

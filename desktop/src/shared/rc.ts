@@ -40,7 +40,33 @@ export type RcEntry = {
 /** The caller the server verified, as `rc_req` carries it. */
 export type RcActor = { principal: string; kind: "owner" | "bot" | "task" | "other"; run?: number | null };
 
-export type RcVerb = "show" | "set" | "do" | "end";
+/** `run`: a list of steps (`RcStep`); `brief`: the window's summary for a
+ * bot's prompt, answered only for an always-allowed bot. */
+export type RcVerb = "show" | "set" | "do" | "end" | "run" | "brief";
+
+/** One step of `axe rc run`: a single command, or a wait until a pane is
+ * ready. Any string value may be `@N.field`, a field of step N's result. */
+export type RcStep =
+  | { set: Record<string, unknown> }
+  | { do: string; args?: Record<string, unknown> }
+  | { show: string[] }
+  | { wait: string; timeout_ms?: number };
+
+/** What the window shows, in short: part of every answer to a caller that
+ * may read the window. No page or tab titles (they can be anyone's text). */
+export type RcWindow = {
+  chat: { form: string; side: string; width: number; open: number | null; thread: number | null };
+  canvas: {
+    tab: string;
+    tabs: number;
+    /** In reading order. */
+    panes: { id: string; widget: string; shows?: string; state: string }[];
+    focus: string | null;
+    zoom: string | null;
+  } | null;
+  /** What covers the window: `preview`, `search` or `settings:<section>`. */
+  over: string | null;
+};
 export type RcRequest = {
   rid: number;
   actor: RcActor;
@@ -108,6 +134,8 @@ export type RcAttribution = {
   target: "companion" | "window";
   /** Canvas paneIds touched by this RC change (for per-pane 900ms highlight flash). */
   paneIds?: string[];
+  /** Where a run of steps is, while it runs. */
+  step?: { n: number; of: number };
 };
 
 export type RcTakenOverNotice = {
@@ -164,6 +192,8 @@ export type RcUiCall =
   | { op: "apply"; patch: Record<string, unknown> }
   | { op: "act"; name: string; args: Record<string, unknown> }
   | { op: "restore_workspace"; snapshot: unknown }
+  | { op: "window" }
+  | { op: "wait_pane"; paneId: string; timeoutMs: number }
   | { op: "screenshot_measure"; target: string; waitReady: boolean; timeoutMs: number };
 export type RcUiReply =
   | { ok: true; value: unknown; undoWorkspace?: unknown; touchedPaneIds?: string[] }
@@ -171,6 +201,16 @@ export type RcUiReply =
 
 /** The rc envelope level Desktop speaks (`rc_hello`'s `rc`). */
 export const RC_LEVEL = 1;
+/** Verbs beyond level 1's that this app answers (`rc_hello`'s `features`):
+ * the server refuses the others at once, as an older app drops them. */
+export const RC_FEATURES = ["run", "brief"] as const;
+/** Steps in one `axe rc run`. */
+export const RC_RUN_MAX_STEPS = 20;
+/** How long a run may take after consent when the request does not say. */
+export const RC_RUN_TIMEOUT_MS = 15_000;
+/** How long a step waits for a pane, by default and at most. */
+export const RC_WAIT_MS = 5_000;
+export const RC_WAIT_MAX_MS = 20_000;
 /** How long the renderer has to apply a request (the server waits 5 s). */
 export const RC_UI_TIMEOUT_MS = 4000;
 /** Watch patch coalescing window in ms. */
