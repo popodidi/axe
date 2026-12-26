@@ -4,7 +4,7 @@
  *
  * A control in the renderer names its command with `data-command="<id>"`;
  * `rc` says how `axe rc` does the same, `owner` why it never may. A command
- * has one of the two. `src/renderer/commands.test.ts` reads every component
+ * has one of the two. `src/test/commands.test.ts` reads every component
  * and fails for a control without a command, a command without an entry or a
  * reason, and an entry that does not exist: so what a click can do, a bot can
  * do, or this file says why not.

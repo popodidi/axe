@@ -88,6 +88,13 @@ export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
   const now = useNow();
 
   const [q, setQState] = useState(() => str(host.getState<TasksUiState>()?.q));
+  // Set from outside (remote control's `uiState`): the box follows.
+  const savedQ = str((pane.uiState as TasksUiState | undefined)?.q);
+  const [lastSavedQ, setLastSavedQ] = useState(savedQ);
+  if (savedQ !== lastSavedQ) {
+    setLastSavedQ(savedQ);
+    if (savedQ !== q) setQState(savedQ);
+  }
   const [debouncedQ, setDebouncedQ] = useState(q);
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q), SEARCH_DEBOUNCE_MS);

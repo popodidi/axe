@@ -22,7 +22,7 @@
  * the next as the list nears its end, and a new search ~200 ms after typing
  * stops (stale replies dropped).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   botsOf,
   isReadOnly,
@@ -38,7 +38,7 @@ import { matchesStoreWidget, type StoreWidgetSummary } from "../../shared/canvas
 import { commandList, type CommandId } from "../../shared/commands";
 import { commandOff, isRunnable } from "../commands";
 import { useLayouts } from "../layouts";
-import { useWorkspaceStore } from "../workspace-store";
+import { WorkspaceContext } from "../workspace-store";
 import type { SettingsSection } from "../../shared/ipc";
 import { shortcutKeycap } from "../../shared/shortcuts";
 import { useStoreWidgets } from "../canvas/store-widgets";
@@ -783,7 +783,7 @@ export function Cmdk({
   const widgetsEnabled = isWidgetFilter || (activeFilter === null && q.trim().length > 0);
   const store = useStoreWidgets(widgetsEnabled);
 
-  const workspace = useWorkspaceStore();
+  const workspace = useContext(WorkspaceContext);
   const layouts = useLayouts(!!onCommand && activeFilter === null && q.trim().length >= 3);
 
   const settledChatFilter = chatEnabled ? filterFromChatKind(pages.chatKind) : null;
@@ -842,7 +842,7 @@ export function Cmdk({
     }
     if (activeFilter === null && settledChatFilter === null && !browserTarget) {
       if (onSettings) items.unshift(...cmdkSettingsItems(q));
-      if (onCommand && !splitIntent && !newTabIntent) {
+      if (onCommand && workspace && !splitIntent && !newTabIntent) {
         const found = cmdkCommandItems(q, layouts ?? [], (id) => isRunnable(id) && commandOff(id, { workspace }));
         items.unshift(...found.first);
         items.push(...found.last);

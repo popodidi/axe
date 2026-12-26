@@ -287,6 +287,7 @@ export function CanvasTabRail({
   onMoveTab,
   onSetPlacement,
   onToggleCollapsed,
+  onLayouts,
 }: {
   tabs: WorkspaceTab[];
   activeTabId: string;
@@ -301,6 +302,8 @@ export function CanvasTabRail({
   onMoveTab: (tabId: string, toIndex: number) => void;
   onSetPlacement: (placement: TabRailPlacement) => void;
   onToggleCollapsed: () => void;
+  /** Opens "Canvas layouts…". */
+  onLayouts: () => void;
 }) {
   const isVertical = placement === "left" || placement === "right";
   const isCollapsed = isVertical && collapsed;
@@ -797,6 +800,19 @@ export function CanvasTabRail({
                   {placement === opt.value && <span aria-hidden="true">✓</span>}
                 </button>
               ))}
+              <div className={styles.menuRule} role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.menuItem}
+                data-command="layouts.show"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onLayouts();
+                }}
+              >
+                <span>Canvas layouts…</span>
+              </button>
             </div>
           )}
         </div>

@@ -949,6 +949,7 @@ export const MessageView = memo(function MessageView({
                 )}
                 {more.length > 0 && (
                   <ActionMenu
+                    data-command="message.press"
                     label="More actions"
                     items={more}
                     trigger={

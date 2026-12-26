@@ -583,6 +583,7 @@ function Shell() {
           <UpdateRequired state={updates} />
           {found && (
             <FoundAxe
+              data-command="setup.finish"
               onClose={() => setFound(false)}
               onChange={() => {
                 setFound(false);

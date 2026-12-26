@@ -2126,8 +2126,8 @@ export class RcHost {
     if (name === "profile.active") return this.deps.activeProfile ? this.deps.activeProfile() : (this.deps.info().profile ?? null);
     if (name === "settings.theme") return this.deps.theme ? this.deps.theme.get() : "system";
     if (name === "settings.appIcon") return this.deps.appIcon?.get() ?? null;
-    if (name === "window.fullScreen") return this.deps.window?.get()?.fullScreen ?? null;
-    if (name === "window.size") return this.deps.window?.get()?.size ?? null;
+    if (name === "window.fullScreen") return this.deps.window?.get()?.fullScreen;
+    if (name === "window.size") return this.deps.window?.get()?.size;
     if (name.startsWith(PREFS)) return readPref(name, this.deps.notifications?.get() ?? DEFAULT_NOTIFICATIONS, this.now());
     return undefined;
   }

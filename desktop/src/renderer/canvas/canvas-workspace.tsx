@@ -1473,6 +1473,7 @@ export function CanvasWorkspace({
           onMoveTab={(id, toIndex) => store.getState().moveTab(id, toIndex)}
           onSetPlacement={(p) => store.getState().setTabRailPlacement(p)}
           onToggleCollapsed={() => store.getState().toggleTabRailCollapsed()}
+          onLayouts={() => hudStore?.getState().setLayouts(true)}
         />
       )}
       <div className={styles.tabViewport}>

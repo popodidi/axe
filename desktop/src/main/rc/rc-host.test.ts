@@ -31,7 +31,7 @@ function window() {
   const ui = async (call: RcUiCall): Promise<RcUiReply> => {
     calls.push(call);
     if (call.op === "window") return { ok: true, value: SUMMARY };
-    if (call.op === "read") return { ok: true, value: Object.fromEntries(call.paths.map((p) => [p, state[p]])) };
+    if (call.op === "read") return { ok: true, value: Object.fromEntries(call.paths.filter((p) => p in state).map((p) => [p, state[p]])) };
     if (call.op === "apply") {
       Object.assign(state, call.patch);
       return { ok: true, value: Object.fromEntries(Object.keys(call.patch).map((p) => [p, state[p]])) };
@@ -81,6 +81,8 @@ describe("RcHost", () => {
     expect(body.manifest.map((e) => e.name)).toEqual([
       "chat.draft",
       "chat.open",
+      "chat.threadFocus",
+      "chat.threadWidth",
       "companion.form",
       "companion.messages",
       "companion.side",
@@ -110,11 +112,29 @@ describe("RcHost", () => {
       "settings.rules.telegramBot",
       "settings.rules.telegramDelay",
       "settings.theme",
+      "settings.updates",
+      "settings.updates.check",
+      "settings.voice.download",
+      "settings.voice.language",
+      "settings.voice.microphone",
+      "settings.voice.model",
+      "settings.voice.models",
+      "sidebar.open",
+      "sidebar.width",
+      "ui.back",
+      "ui.click",
+      "ui.controls",
       "ui.highlight",
+      "ui.preview",
       "ui.toast",
+      "window.fullScreen",
+      "window.size",
       "workspace.batch",
       "workspace.focus",
       "workspace.layout",
+      "workspace.layouts",
+      "workspace.layouts.open",
+      "workspace.layouts.save",
       "workspace.pane.close",
       "workspace.pane.configure",
       "workspace.pane.inspect",
@@ -123,13 +143,17 @@ describe("RcHost", () => {
       "workspace.pane.open",
       "workspace.pane.resize",
       "workspace.pane.split",
+      "workspace.pane.window",
+      "workspace.redo",
       "workspace.screenshot",
       "workspace.tab.close",
       "workspace.tab.create",
+      "workspace.tab.move",
       "workspace.tab.rename",
       "workspace.tab.select",
       "workspace.tabRail.collapsed",
       "workspace.tabRail.placement",
+      "workspace.undo",
       "workspace.zoom",
     ]);
     expect(body.state).toEqual({
