@@ -47,7 +47,7 @@ async function chatId() {
   return (Array.isArray(chats) ? chats : chats.chats)[0].id;
 }
 
-type Found = { native: boolean; x: number; y: number; width: number; height: number };
+type Found = { native: boolean; onTop: boolean; x: number; y: number; width: number; height: number };
 /** An element as the window shows it, in its page or in a native view over the panes. */
 const find = (selector: string, text = ""): Promise<Found | null> =>
   app.evaluate(
@@ -57,7 +57,7 @@ const find = (selector: string, text = ""): Promise<Found | null> =>
       for (const v of win.contentView.children as Electron.WebContentsView[]) if (v.webContents && v.webContents !== win.webContents && v.getVisible()) views.push({ wc: v.webContents, ...v.getBounds() });
       for (const { wc, x, y } of views) {
         const r = (await wc
-          .executeJavaScript(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(q.selector)})].find((e) => e.textContent.includes(${JSON.stringify(q.text)})); if (!el || getComputedStyle(el).visibility === "hidden") return null; const r = el.getBoundingClientRect(); return { x: r.x + ${x}, y: r.y + ${y}, width: r.width, height: r.height }; })()`)
+          .executeJavaScript(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(q.selector)})].find((e) => e.textContent.includes(${JSON.stringify(q.text)})); if (!el || getComputedStyle(el).visibility === "hidden") return null; const r = el.getBoundingClientRect(); return { x: r.x + ${x}, y: r.y + ${y}, width: r.width, height: r.height, onTop: getComputedStyle(el).pointerEvents === "none" || el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) }; })()`)
           .catch(() => null)) as Omit<Found, "native"> | null;
         if (r) return { native: wc !== win.webContents, ...r };
       }
@@ -91,7 +91,14 @@ const BUTTON = '[data-testid="rc-question-button"]';
 async function shown(selector = QUESTION, text = "") {
   await expect.poll(() => find(selector, text), { timeout: 10_000 }).not.toBeNull();
   await page.waitForTimeout(700);
-  return (await find(selector, text))!;
+  const at = (await find(selector, text))!;
+  // All of it is in the window, wherever it is drawn.
+  expect(at.onTop).toBe(true);
+  expect(at.x).toBeGreaterThanOrEqual(0);
+  expect(at.y).toBeGreaterThanOrEqual(0);
+  expect(at.x + at.width).toBeLessThanOrEqual(1280);
+  expect(at.y + at.height).toBeLessThanOrEqual(800);
+  return at;
 }
 async function press(label: string) {
   await click(await shown(BUTTON, label));
@@ -102,7 +109,7 @@ async function shot(name: string) {
   if (!gallery) return;
   for (const theme of ["light", "dark"] as const) {
     await page.evaluate((t) => (window as unknown as { axe: { setAppSettings(s: unknown): Promise<unknown> } }).axe.setAppSettings({ theme: t }), theme);
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(1200);
     const png = await app.evaluate(async ({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows()[0];
       const one = async (wc: Electron.WebContents) => (await wc.capturePage()).toDataURL();
@@ -201,6 +208,24 @@ test("dismissed is an answer too", async () => {
   await shown();
   await click((await find('[data-testid="rc-question-dismiss"]'))!);
   expect((await asked.done).out).toContain("dismissed");
+});
+
+test("four long buttons fit beside the full chat and in the smallest window", async () => {
+  const resize = (width: number, height: number) => app.evaluate(({ BrowserWindow }, b) => BrowserWindow.getAllWindows()[0].setContentBounds({ x: 0, y: 0, ...b }), { width, height });
+  await bot("set", "companion.form=full");
+  const asked = start("ask", "The build is green and the notes are written. What should I do with the release now?", "--buttons", "Publish it now=now,Publish it tomorrow morning=morning,Show me the notes first=notes,Leave it to me=me");
+  await shown();
+  const box = (await find('[data-testid="hud-card"] [data-composer-row]'))!;
+  const q = (await find(QUESTION))!;
+  expect(q.y + q.height).toBeLessThanOrEqual(box.y);
+  await shot("8-full-chat");
+  await resize(560, 480);
+  await expect.poll(async () => { const s = (await find(QUESTION))!; return s.x >= 0 && s.y >= 0 && s.x + s.width <= 560 && s.y + s.height <= 480; }).toBe(true);
+  await shot("9-smallest-window");
+  await click((await find('[data-testid="rc-question-dismiss"]'))!);
+  await asked.done;
+  await resize(1280, 800);
+  await bot("set", "companion.form=side");
 });
 
 test("unanswered, it goes on in the chat with its buttons", async () => {

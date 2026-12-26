@@ -147,14 +147,6 @@ export function RcQuestions({ questions, ...panes }: PanesState & { questions: R
     addEventListener("resize", on);
     return () => removeEventListener("resize", on);
   }, []);
-  useLayoutEffect(() => {
-    if (typeof ResizeObserver === "undefined") return;
-    const inner = box.firstElementChild;
-    if (!inner) return;
-    const ro = new ResizeObserver(() => setHeight((inner as HTMLElement).offsetHeight));
-    ro.observe(inner);
-    return () => ro.disconnect();
-  }, [box, questions.length]);
 
   const width = Math.min(WIDTH, win.width - 2 * EDGE);
   const next = target && height ? beside(target, { width, height }, win) : null;
@@ -164,7 +156,7 @@ export function RcQuestions({ questions, ...panes }: PanesState & { questions: R
   };
   const { left, top } = next ?? corner;
   useLayoutEffect(() => putAt(home.current, { left, top, width }), [left, top, width]);
-  useAbovePanes({ frame: "axe-question", filled: questions.length > 0, ...panes, home, slot, box, at: `${left},${top},${width}` });
+  useAbovePanes({ frame: "axe-question", filled: questions.length > 0, ...panes, home, slot, box, at: `${left},${top},${width}`, onHeight: setHeight });
 
   return (
     <div ref={home} className={styles.layer} data-placed={height > 0 || undefined}>

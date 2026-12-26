@@ -2,7 +2,8 @@
    chat's own bot buttons (message-view.module.css). */
 .layer {
   position: fixed;
-  z-index: var(--z-sticky);
+  /* Above the chat (hud.module.css), under menus and dialogs. */
+  z-index: calc(var(--z-sticky) + 1);
   pointer-events: none;
 }
 .layer:not([data-placed]) {

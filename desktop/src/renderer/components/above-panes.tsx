@@ -61,13 +61,15 @@ export type PanesState = {
  * `slot`, whose place and width it takes. `at` changes when `slot` moves.
  * Returns whether a menu or popover covers it.
  */
-export function useAbovePanes({ frame, filled, hasPanes, panesShown, home, slot, box, at = "" }: PanesState & {
+export function useAbovePanes({ frame, filled, hasPanes, panesShown, home, slot, box, at = "", onHeight }: PanesState & {
   frame: CardsFrame;
   filled: boolean;
   home: RefObject<HTMLElement | null>;
   slot: RefObject<HTMLElement | null>;
   box: HTMLDivElement;
   at?: string;
+  /** What is in `box` has a new height, in the page or above the panes. Stable. */
+  onHeight?: (height: number) => void;
 }): boolean {
   const api = useAxe();
   const [win, setWin] = useState<OwnWindow | null>(null);
@@ -128,6 +130,21 @@ export function useAbovePanes({ frame, filled, hasPanes, panesShown, home, slot,
       window.removeEventListener("resize", place);
     };
   }, [above, api, at, box, frame, slot]);
+
+  useLayoutEffect(() => {
+    const inner = box.firstElementChild as HTMLElement | null;
+    if (!onHeight || !filled || !inner) return;
+    const measure = () => {
+      if (inner.offsetHeight) onHeight(inner.offsetHeight);
+    };
+    measure();
+    // Of the window it is in: another one's never fires.
+    const Observer = (above ?? window).ResizeObserver;
+    if (!Observer) return;
+    const ro = new Observer(measure);
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, [above, box, filled, onHeight]);
 
   return covered;
 }

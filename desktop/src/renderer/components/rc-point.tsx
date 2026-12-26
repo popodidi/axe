@@ -12,6 +12,8 @@ import styles from "./rc-point.module.css";
 
 /** Between the control and the ring; the canvas and the chat have the window's gutter there. */
 const OUT = 4;
+/** `--radius-md`. */
+const MIN_RADIUS = 12;
 const CAPTION_WIDTH = 260;
 /** Two lines (`--rc-caption-height`). */
 const CAPTION_HEIGHT = 56;
@@ -23,6 +25,7 @@ export function RcPointer({ stopped, ...panes }: PanesState & {
   const store = useHudStore();
   const pointer = useHud((s) => s.pointer);
   const target = useTargetBox(pointer?.at ?? null);
+  const at = pointer?.at ?? "";
   const home = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLDivElement>(null);
   const ring = useRef<HTMLDivElement>(null);
@@ -55,7 +58,11 @@ export function RcPointer({ stopped, ...panes }: PanesState & {
     if (!target) return;
     const [x, y] = [Math.max(2, target.left - OUT), Math.max(2, target.top - OUT)];
     putAt(ring.current, { left: x, top: y, width: Math.min(innerWidth - 2, target.right + OUT) - x, height: Math.min(innerHeight - 2, target.bottom + OUT) - y });
-  }, [left, top, target]);
+    // The control's own shape, a step out.
+    const el = findTarget(at)?.el;
+    const radius = el ? parseFloat(getComputedStyle(el).borderTopLeftRadius) : 0;
+    ring.current?.style.setProperty("border-radius", `${Math.max(MIN_RADIUS, (radius || 0) + OUT)}px`);
+  }, [left, top, target, at]);
   useAbovePanes({ frame: "axe-point", filled: !!caption, ...panes, home, slot, box, at: `${left},${top}` });
   const above = !!target && top < target.top;
 
