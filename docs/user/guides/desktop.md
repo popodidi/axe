@@ -67,49 +67,96 @@ An earlier build is unsigned, and macOS Gatekeeper blocks its first launch:
    → **Privacy & Security**, scroll to the Security section, and click
    **Open Anyway** next to the Axe notice, then authenticate.
 
-**What you should see:** Axe opens its main window over the canvas, a
-template icon appears in the macOS menu bar, and the first-run picker shows
-**Welcome to Axe** (`desktop/src/renderer/components/profile-setup.tsx`).
+**What you should see:** a template icon appears in the macOS menu bar and the
+window asks you to **Connect your AI account**
+(`desktop/src/renderer/components/first-run.tsx`).
 
-## 3. First-run profile picker
+## 3. First run
 
-The picker asks **Where does your axe server run?** and offers two modes
-(`desktop/src/renderer/components/profile-setup.tsx`,
-`desktop/src/main/profile/profile-store.ts`):
+Two decisions come before the first message: which AI account your bots use,
+and signing in to it. Meanwhile Axe starts on this Mac: a local
+`axe server` (on the app's local server port, see
+[Install](#1-download-and-install-the-dmg)) and a local `axe node` under
+`launchd`, saved as the profile **This Mac**
+(`desktop/src/main/profile/first-run.ts`), each in its own directory under the
+app's data folder, `profiles/<id>/`.
 
-- **This Mac (Local):** starts a local `axe server` (on the app's local
-  server port, see [Install](#1-download-and-install-the-dmg)) and local `axe node` under `launchd`,
-  each in its own directory under the app's data folder, `profiles/<id>/`.
-  - If an `axe` server is already answering `/healthz` on that port, the
-    card says **Existing local server detected — attach without restarting**;
-    Desktop attaches read-only and never stops or restarts it.
-  - Otherwise it says **A server and a node on this Mac**.
-- **Remote Server:** enter **Server URL** and **API Key** (from
-  `axe token create`), or skip both with a pairing link (`axe token pair`,
-  see [Connect from a link](#5b-a-local-node-on-a-remote-server)). Keys are encrypted via Electron `safeStorage` (the field
-  hint reads **Stored in macOS Keychain · main process only**). Optionally
-  check **Also run a local node on this Mac**: leave **Node key (optional)**
-  empty and the node enrolls itself (see [Step 5b](#5b-a-local-node-on-a-remote-server)).
-  The URL may be `https://` or plain `http://` on any host, for example a
-  server whose `[server] domain` is a name that resolves to a private address
-  (a wildcard-DNS name such as `10-0-0-5.nip.io`). Plain `http://` to a host
-  that is not this Mac or a LAN name or address shows a note under the field
-  that the API key and all traffic travel unencrypted; Connect still works.
+1. **Connect your AI account:** choose **Claude** or **ChatGPT**, or **More**
+   for **Google** and **Another provider** (OpenRouter and others, with an API
+   key). What the account needs is downloaded the first time, with its
+   progress.
+2. **Sign in:** **Sign in with your browser** opens the provider's page. It
+   either gives a code to paste into Axe or asks for the code Axe shows. For
+   Claude and ChatGPT, **Use an API key instead** takes a key. An account that
+   is signed in already skips this step.
 
-On Axe Cloud you need neither a URL nor a key: open your instance on
-`https://cloud.axe-os.io` (**Open Axe Cloud** under the two modes goes there)
-and click **Connect Axe Desktop**, then **Connect Axe**, **Create link** and
-**Open in Axe**. Axe asks once and connects
-(see [Connect from a link](#5b-a-local-node-on-a-remote-server)).
+Axe then creates your first bot, **scout**, and opens its chat in
+**Full** with a greeting and three ways to start:
 
-Choose a mode, decide whether to leave **Install `axe` command in PATH** checked
-in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
-(or **Connect** for a remote server; Desktop probes the server before saving).
+- **Show me around** asks the bot what it can do for you, with one small
+  result.
+- **Work on a folder** lets you pick a folder on this Mac and puts its path in
+  the message box.
+- **Just chat** puts the cursor there.
+
+The greeting stays until your first message. The chat list opens by itself
+once you have a second chat, and **Turn on notifications** is offered after the
+first answer ([Notifications](#5d-notifications)). To rename the bot, click its
+name at the top of the chat, then **Rename…**; its chats, tasks and routines
+keep it. Your bots work while this Mac is awake; on
+[Axe Cloud](https://cloud.axe-os.io) or your own server they go on while it
+sleeps.
+
+Quitting midway resumes where you were. A profile you had before stays as it
+is and never shows these screens.
+
+**If something fails,** the screen says why, with **Try again**:
+
+- **Axe could not start on this Mac:** often another program uses its port.
+  **Show log** opens the log folder.
+- **The download stopped:** check the connection. **Choose another account**
+  goes back.
+- **That did not work:** the provider refused the code or key. Codes expire
+  after a few minutes; **Try again** gives a new one.
+
+**If an `axe` server already runs on this Mac** (it answers `/healthz` on that
+port), Axe uses it, says so in one line, and never stops or restarts it.
+**Change** leads to another server. If it has bots, their chats open at once.
+
+### Axe Cloud or your own server
+
+**Use Axe Cloud or your own server**, at the bottom of the first screen,
+connects to Axe somewhere else instead:
+
+- **Axe Cloud** needs neither an address nor a key: **Open Axe Cloud**, open
+  your instance and click **Connect Axe Desktop**, then **Connect Axe**,
+  **Create link** and **Open in Axe**. Axe asks once and connects (see
+  [Connect from a link](#5b-a-local-node-on-a-remote-server)). A link opened
+  before the app was set up skips these screens.
+- **Your own server:** enter **Address** and **API key** (from
+  `axe token create`), or skip both with a pairing link (`axe token pair`). Axe
+  tests the server before it saves anything. Keys are encrypted via Electron
+  `safeStorage` (the macOS Keychain) and stay in the main process. Check **Let
+  its bots use this Mac too** to also run a local node, which enrolls itself
+  (see [Step 5b](#5b-a-local-node-on-a-remote-server)).
+
+The address may be `https://` or plain `http://` on any host, for example a
+server whose `[server] domain` is a name that resolves to a private address
+(a wildcard-DNS name such as `10-0-0-5.nip.io`). Plain `http://` to a host
+that is not this Mac or a LAN name or address shows a note under the field
+that the API key and all traffic travel unencrypted; Connect still works.
+
+A connected server that has no bot yet shows the same steps inside its chat.
+They happen on one node: on Axe Cloud your hosted node, not this Mac.
+
+**+ New Profile** in the profile menu adds another profile later
+(`desktop/src/renderer/components/profile-setup.tsx`): **This Mac (Local)**, or
+**Remote Server** with an optional **Node key** for its local node.
 
 **What you should see:**
-- The picker closes and the profile menu in the top-right of the chrome strip shows the active
+- The profile menu in the top-right of the chrome strip shows the active
   profile name with an active indicator (`desktop/src/renderer/components/profile-switcher.tsx`).
-- For **This Mac (Local)**, opening **Settings** from the profile menu shows
+- For **This Mac**, opening **Settings** from the profile menu shows
   **Connection** → **Server** → **Status**: **Running** (or **Running (started
   outside Desktop, which never stops it)** if attached to an external server),
   and **Local Node** → **Status**: **Connected** with its count of active runs.
@@ -126,20 +173,13 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Local Network**, naming Axe Edge in Axe Edge;
   `desktop/src/main/local-network.ts`) or **(net::ERR_NAME_NOT_RESOLVED)**
   (the name does not resolve on this Mac).
-- With no chat yet, the chat window shows a **Set up** card that walks you to
-  the first one (`desktop/src/renderer/components/hud.tsx`, `onboarding.tsx`):
-  it waits for a node to come online, then **Sign in to a runtime** (step 1),
-  then **Create your first bot** (step 2: the name `cos` is filled in, the
-  ready runtime is picked, a role is optional) and **Create & Start
-  Chatting** opens the chat. With bots but no chat, it opens the chat (one
-  bot) or shows a bot picker. Each step reads the server, so quitting midway
-  resumes where it stopped. With several nodes online, both steps happen on
-  one, which the card names: on Axe Cloud your hosted node, not this Mac.
-  On this Mac, Claude, Codex, OpenCode and Antigravity install by themselves,
-  with nothing to add first. Pi needs [Node.js](https://nodejs.org), which
-  macOS does not come with. Without it the card says **The Pi CLI did not
-  install: Pi needs Node.js**: install Node.js, then **Try again**. On a remote
-  server's hosted node nothing is needed on your Mac.
+- With bots but no chat, Axe opens the chat (one bot) or shows a bot picker
+  (`desktop/src/renderer/components/hud.tsx`).
+- On this Mac, Claude, Codex (ChatGPT), OpenCode (Another provider) and
+  Antigravity (Google) install by themselves, with nothing to add first. Pi,
+  added later in the Control Plane, needs [Node.js](https://nodejs.org), which
+  macOS does not come with. On a remote server's hosted node nothing is needed
+  on your Mac.
 - Messages, docs, task specifications and run transcripts render Markdown
   like the portal, from the same renderer: Mermaid diagrams, KaTeX math,
   callouts and highlighted code ([Docs store](../concepts/docs-store.md)).
@@ -303,7 +343,7 @@ Main whether the page may seal; only the main frame of the connected
 server's Control Plane origin gets `window.axeDesktop.seal`, and Main checks
 the sender again on every call (`desktop/src/main/pane-seal.ts`). Main
 verifies the form's signed spec and seals the values with the same code as
-first-run setup (`desktop/src/shared/sealing.ts`); only the sealed reply goes
+the first run (`desktop/src/shared/sealing.ts`); only the sealed reply goes
 back to the page, which sends it to the server. Other pages get nothing.
 
 ### Keep a widget on another display
@@ -550,8 +590,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 
 | Form | What it is | Get there |
 |---|---|---|
-| **Side** | the chat docked full height on the companion side; the workspace makes room (first-run default) | **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Side was last active (focuses composer); **⌘⇧B** (**Ctrl+Shift+B**) or **Side chat** from Full; opening a canvas pane or tab from Full (e.g., **⌘-clicking** a link or ref) |
-| **Full** | the padded rounded full-area chat inset below the title bar with an animated left chat sidebar | **⌘⇧B** (**Ctrl+Shift+B**) or **Full-area chat** from Side or Hidden; **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Full was last active |
+| **Side** | the chat docked full height on the companion side; the workspace makes room | **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Side was last active (focuses composer); **⌘⇧B** (**Ctrl+Shift+B**) or **Side chat** from Full; opening a canvas pane or tab from Full (e.g., **⌘-clicking** a link or ref) |
+| **Full** | the padded rounded full-area chat inset below the title bar with an animated left chat sidebar; a new profile starts here | **⌘⇧B** (**Ctrl+Shift+B**) or **Full-area chat** from Side or Hidden; **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Full was last active |
 | **Hidden** | chat truly hidden with no floating HUD bar, canvas gutter, or hit region; preserves active chat, thread, unsent draft, attachments, scroll position, `lastExpanded`, and side width | **⌘B** (**Ctrl+B**) or **Hide chat** from Side or Full |
 
 - **Reload and relaunch:** a reload (**⌘R**) or quitting and reopening Axe
@@ -708,10 +748,10 @@ first, falling back to `~/.local/bin/axe` when `/usr/local/bin` is not writable
 if `~/.local/bin` is not on your login shell's `PATH`, it displays the
 `export PATH=…` line with a **Copy** button.
 
-- **During first run:** leave **Install `axe` command in PATH** checked. If an
-  existing `axe` is already on your `PATH`, the checkbox starts unchecked
-  (**(your own axe stays first)**) so Desktop does not overwrite it.
-- **After first run:** open **Settings** from the profile menu →
+- The first run does not ask about it: bots run Axe's own `axe` without it.
+  **Copy Shell Env** offers it when a terminal has no `axe` yet (**Install
+  it…**).
+- Open **Settings** from the profile menu →
   **CLI** (`desktop/src/renderer/components/cli-path.tsx`):
   - Click **Install axe in PATH** when no link is installed.
   - If your own `axe` is active, click **Use Desktop's axe…** and confirm
@@ -993,8 +1033,8 @@ stops at **⌘Q**. The owner's subscriptions and
 [server notice setting](../concepts/notifications.md#server-notices) decide
 which notifications reach Desktop. Desktop presents them (`desktop/src/main/notify/notification-center.ts`).
 
-1. Once you are connected and have a chat, a card at the top center of the
-   window, over the canvas and the chat, offers **Turn on notifications**. It
+1. After a bot's first answer, or with the first task, a card at the top
+   center of the window, over the canvas and the chat, offers **Turn on notifications**. It
    stays above web pages and store widgets, which keep running under it
    (`desktop/src/renderer/components/card-stack.tsx`). **Enable
    notifications** subscribes the owner to escalated tasks, bot replies and

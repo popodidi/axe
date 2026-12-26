@@ -1729,6 +1729,49 @@ esac
     /// A manifest release: the pinned archive for a fresh install (its
     /// sha512 checked), the manifest's release for an upgrade when it is
     /// in the line, else nothing newer.
+    /// The report of a running install says how much of the download is
+    /// here, once its size is known, and forgets it when it ends.
+    #[test]
+    fn a_running_install_reports_its_percent() {
+        if platform().is_none() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let h = crate::harness::get("antigravity").unwrap();
+        let (step, steps) = std::sync::mpsc::channel::<Option<(u64, u64)>>();
+        let steps = Mutex::new(steps);
+        let mut store = Store::new(tmp.path().join("clis"));
+        store.get = Arc::new(move |url: &str, _: &Path, _, progress: &Progress| {
+            while let Some((done, total)) = steps.lock().unwrap().recv().unwrap() {
+                progress.set(done, total);
+            }
+            bail!("download {url}: connection reset")
+        });
+        let c = Clis::with_path(store, tmp.path().join("empty"));
+        c.start(h, "install", None).unwrap();
+        let running = c.report(h);
+        assert_eq!(running["state"], "installing");
+        assert!(running.get("percent").is_none(), "{running}");
+        // A size of 0 says nothing.
+        for (said, percent) in [
+            ((0, 0), None),
+            ((0, 200), Some(0)),
+            ((85, 200), Some(42)),
+            ((200, 200), Some(100)),
+        ] {
+            step.send(Some(said)).unwrap();
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while c.report(h).get("percent").and_then(Value::as_u64) != percent {
+                assert!(std::time::Instant::now() < end, "{said:?}: {}", c.report(h));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        step.send(None).unwrap();
+        let o = wait(&c, h);
+        assert!(o.error.unwrap().contains("connection reset"));
+        assert!(c.report(h).get("percent").is_none());
+    }
+
     #[test]
     fn manifest_releases_install_from_the_pinned_archive_and_upgrade_from_the_manifest() {
         let Some(p) = platform() else { return };
