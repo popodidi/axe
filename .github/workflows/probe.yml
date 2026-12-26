@@ -1,0 +1,25 @@
+name: window-probe
+on: { push: { branches: [scratch/window-ring-probe] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-26] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p axebin shots
+          gh release download edge -p axe-edge-macos-aarch64.tar.gz -D axebin
+          tar xzf axebin/*.tar.gz -C axebin
+          echo "AXE_BIN=$(find "$PWD/axebin" -type f -name axe -perm +111 | head -1)" >> "$GITHUB_ENV"
+          echo "SHOTS=$PWD/shots" >> "$GITHUB_ENV"
+      - run: npm -w desktop run build
+      - run: cd desktop && npx playwright test --config playwright.electron.config.ts tests/electron/zz-mac.spec.ts --timeout 180000
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "shots-${{ matrix.os }}", path: shots, retention-days: 1 }
