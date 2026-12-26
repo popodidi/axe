@@ -1159,6 +1159,12 @@ impl Dispatcher {
         }
     }
 
+    /// Whether a runtime change was asked for, or one the owner may be
+    /// waiting for is under way: a login being checked, a CLI installing.
+    fn runtimes_due(&self) -> bool {
+        self.store.runtimes_asked() || self.runtimes.busy()
+    }
+
     /// Lapses limits, probes logins and sends pending runtime cards.
     fn runtime_tick(&mut self) {
         self.runtime_jobs();
@@ -1765,8 +1771,9 @@ impl Dispatcher {
             }
             self.reap()?;
             self.reap_bots()?;
-            // Run logs and runtime logins keep the general tick's pace, not
-            // the bot tick's (a single pass runs them every step, as before).
+            // Run logs keep the general tick's pace, not the bot tick's (a
+            // single pass runs them every step, as before); so do the
+            // runtimes, unless the owner is waiting for one.
             let slow = once || Instant::now() >= next_slow;
             if slow {
                 next_slow = Instant::now() + TICK;
@@ -1776,8 +1783,10 @@ impl Dispatcher {
                 self.services_tick();
             }
             let reopened = self.gate.as_mut().is_some_and(|g| g.tick());
-            if slow {
+            if slow || self.runtimes_due() {
                 self.runtime_tick();
+            }
+            if slow {
                 // A single pass (`--once`) never pauses or upgrades: it
                 // reports a skew as the error it is.
                 if !once {
@@ -1870,8 +1879,8 @@ impl Dispatcher {
         }
     }
 
-    /// Sleeps `d`, or less: until a stop, or until the server pushes work
-    /// or a cancel.
+    /// Sleeps `d`, or less: until a stop, or until the server pushes work,
+    /// a cancel or a runtime change.
     fn nap(&self, d: Duration, stop: &AtomicBool) {
         let end = Instant::now() + d;
         while !stop.load(Ordering::SeqCst) && Instant::now() < end {
@@ -1880,6 +1889,7 @@ impl Dispatcher {
                 || !self.store.push.fenced.lock().unwrap().is_empty()
                 || self.store.push.services.lock().unwrap().is_some()
                 || !self.store.push.voices.lock().unwrap().is_empty()
+                || self.store.runtimes_asked()
             {
                 return;
             }

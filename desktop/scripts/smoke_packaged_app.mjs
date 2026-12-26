@@ -18,10 +18,11 @@
  *   2. No preload errors, uncaught main/renderer exceptions, console errors,
  *      or renderer crashes.
  *   3. `window.axe` is exposed with core IPC methods and live IPC works
- *      (`window.axe.getProfiles()` returns an empty profile list on the clean
- *      temp profile, `window.axe.getState()` succeeds).
- *   4. The window is non-blank and reaches the usable First-Run picker
- *      ("Welcome to Axe" heading + `profile-setup` form + "Remote Server").
+ *      (`window.axe.getProfiles()` returns only the first run's profile on the
+ *      clean temp profile, `window.axe.getState()` succeeds).
+ *   4. The window is non-blank and reaches the usable first run
+ *      ("Connect your AI account" heading + the way to another server).
+ *      Nothing is started on this Mac (`AXE_DESKTOP_SUPERVISOR=none`).
  *   5. Always cleans up the Electron process (graceful close, then SIGTERM /
  *      SIGKILL), removes the temporary profile directory, and detaches any
  *      mounted DMG. Captures safe diagnostic logs on failure.
@@ -179,7 +180,7 @@ export function evaluateSmokeObservations(obs) {
       failures.push(`zero-size #root bounding box: ${String(r.rootWidth ?? 0)}x${String(r.rootHeight ?? 0)}`);
     }
     if (!r.firstScreenVisible) {
-      failures.push("first screen (Welcome to Axe / profile-setup) did not become visible");
+      failures.push("first screen (Connect your AI account) did not become visible");
     }
     if (r.ipcProfilesOk !== true) {
       failures.push(`window.axe.getProfiles() IPC check failed: ${String(r.ipcProfilesError ?? "unexpected result")}`);
@@ -468,9 +469,9 @@ export async function runPackagedSmoke(opts) {
       await Promise.race([
         (async () => {
           await page.waitForLoadState("domcontentloaded", { timeout: remainingMs() });
-          await page.getByRole("heading", { name: "Welcome to Axe" }).waitFor({ state: "visible", timeout: remainingMs() });
-          await page.getByTestId("profile-setup").waitFor({ state: "visible", timeout: remainingMs() });
-          await page.getByText("Remote Server", { exact: true }).waitFor({ state: "visible", timeout: remainingMs() });
+          await page.getByRole("heading", { name: "Connect your AI account" }).waitFor({ state: "visible", timeout: remainingMs() });
+          await page.getByTestId("first-run").waitFor({ state: "visible", timeout: remainingMs() });
+          await page.getByRole("button", { name: "Use Axe Cloud or your own server" }).waitFor({ state: "visible", timeout: remainingMs() });
           firstScreenVisible = true;
         })(),
         fastFailPromise.then((reason) => {
@@ -504,7 +505,7 @@ export async function runPackagedSmoke(opts) {
           if (axe && typeof axe.getProfiles === "function") {
             try {
               const res = await axe.getProfiles();
-              ipcProfilesOk = Boolean(res && Array.isArray(res.profiles) && res.profiles.length === 0);
+              ipcProfilesOk = Boolean(res && Array.isArray(res.profiles) && res.profiles.length === 1 && res.profiles[0].setup === true);
               if (!ipcProfilesOk) ipcProfilesError = `unexpected profiles payload: ${JSON.stringify(res)}`;
             } catch (e) {
               ipcProfilesError = e instanceof Error ? e.message : String(e);

@@ -739,6 +739,14 @@ export class ClientBridge {
     return made ? { ok: true, value: made } : fail(502, "the server sent a malformed bot");
   }
 
+  /** Renames a bot; its chats, tasks and notes stay. */
+  async renameBot(bot: string, to: string): Promise<Result<BotSummary>> {
+    const r = await this.request<{ bot?: unknown }>("POST", `/api/bots/${encodeURIComponent(bot)}/rename`, { to, why: "renamed in Axe Desktop" });
+    if (!r.ok) return r;
+    const [made] = botsFrom([r.value?.bot]);
+    return made ? { ok: true, value: made } : fail(502, "the server sent a malformed bot");
+  }
+
   // ---- onboarding: nodes, runtimes, their logins -------------------------
 
   async listNodes(signal?: AbortSignal): Promise<Result<NodeSummary[]>> {

@@ -86,6 +86,7 @@ export type AxeTransport = {
   markRead(chatId: number, seq: number): Promise<Result<null>>;
   listBots?(signal?: AbortSignal): Promise<Result<BotSummary[]>>;
   createBot?(b: NewBot): Promise<Result<BotSummary>>;
+  renameBot?(bot: string, to: string): Promise<Result<BotSummary>>;
   listNodes?(signal?: AbortSignal): Promise<Result<NodeSummary[]>>;
   /** `GET /api/runtimes`: a node's runtimes, the default node's without one. */
   getRuntimes?(q?: RuntimesQuery, signal?: AbortSignal): Promise<Result<RuntimesView>>;
@@ -904,6 +905,7 @@ export type HubAction =
   | { type: "loadMoreThreads"; parentChatId: number; q?: string; archived?: boolean; limit?: number }
   | { type: "loadMoreResources"; q: string; kinds?: SearchKind[]; scope?: string; limit?: number }
   | { type: "createBot"; bot: NewBot }
+  | { type: "renameBot"; bot: string; to: string }
   | { type: "addRuntime"; harness: string; node?: string }
   | { type: "installRuntime"; harness: string; node?: string }
   | { type: "loginRuntime"; name: string; method: string; provider?: string; node?: string }
@@ -942,7 +944,7 @@ export type HubActionResult<A extends HubAction = HubAction> =
                     ? Result<{ loaded: number; next: string | null }>
                     : A extends { type: "loadMoreResources" }
                       ? Result<{ loaded: number; hasMore: boolean }>
-                    : A extends { type: "createBot" }
+                    : A extends { type: "createBot" | "renameBot" }
                       ? Result<BotSummary>
                       : A extends { type: "addRuntime" }
                         ? Result<{ runtime: string }>

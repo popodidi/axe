@@ -444,7 +444,7 @@ describe("AxeDataHub (MBT)", () => {
                 resolve: () =>
                   res({
                     ok: true,
-                    value: { runtimes: [], harnesses: [{ harness: `p${p}-h`, display: `P${p}` }], not_installed: [], clis: {} },
+                    value: { runtimes: [], harnesses: [{ harness: `p${p}-h`, display: `P${p}` }], not_installed: [], failed_logins: {}, clis: {} },
                   }),
               });
             });

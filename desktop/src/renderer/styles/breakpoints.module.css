@@ -18,3 +18,7 @@
 @value pulseNarrow: (max-width: 640px);
 @value pulseSlim: (max-width: 620px);
 @value pulseTiny: (max-width: 480px);
+/* First run: a short window (560 x 480) draws its column closer together. */
+@value firstRunShort: (max-height: 620px);
+/* The first chat's three starters stack in a narrow lane. */
+@value firstChatNarrow: (max-width: 640px);

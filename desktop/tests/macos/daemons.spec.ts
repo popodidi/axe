@@ -4,7 +4,7 @@
  * release build), driven like a user would through `window.axe`, the menu
  * bar item and ⌘Q, checked with `launchctl print`:
  *
- * 1. Local Server + Local Node: a task run in flight survives ⌘Q and
+ * 1. A first open starts "This Mac". Local Server + Local Node: a task run in flight survives ⌘Q and
  *    finishes; a relaunch adopts both daemons (same pids).
  * 2. Remote Server + Local Node: switching there stops the old profile's
  *    daemons before the new node starts (never both); its run survives ⌘Q.
@@ -181,6 +181,14 @@ test.afterAll(() => {
 
 test("Local Server + Local Node: a run survives ⌘Q, a relaunch adopts both daemons", async () => {
   let { app, page } = await launch();
+  // A first open starts "This Mac" by itself, behind the first screen.
+  await expect(page.getByRole("heading", { name: "Connect your AI account" })).toBeVisible({ timeout: 30_000 });
+  await ready(page, "running", "running");
+  const [first] = (await state(page)).profiles;
+  expect(first).toMatchObject({ name: "This Mac", setup: true });
+  expect([job("server").profile, job("node").profile]).toEqual([first!.id, first!.id]);
+  await expect(page.getByRole("button", { name: /^Claude/ })).toBeEnabled();
+  note("first open: This Mac's server and node are up behind the first screen");
   const p = await createProfile(page, { name: "Local Mac", server: { mode: "local", listen: `127.0.0.1:${LOCAL_PORT}` }, node: { enabled: true } });
   localId = p.id;
   seed(p);

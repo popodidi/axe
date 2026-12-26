@@ -218,8 +218,27 @@ impl Plan {
     }
 }
 
-/// Fetches a URL into a file, at most `max` bytes.
-pub type Get = Arc<dyn Fn(&str, &Path, u64) -> Result<()> + Send + Sync>;
+/// Fetches a URL into a file, at most `max` bytes, saying how far it is.
+pub type Get = Arc<dyn Fn(&str, &Path, u64, &Progress) -> Result<()> + Send + Sync>;
+
+/// How much of an install's download is here, in whole percent; nothing
+/// until the size is known (npm says nothing, a server may not).
+#[derive(Debug, Default)]
+pub struct Progress(std::sync::atomic::AtomicU64);
+
+impl Progress {
+    pub fn set(&self, done: u64, total: u64) {
+        if let Some(p) = (done.min(total) * 100).checked_div(total) {
+            self.0.store(p + 1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    pub fn percent(&self) -> Option<u64> {
+        self.0
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .checked_sub(1)
+    }
+}
 
 /// The largest download accepted (a release archive is about 100 MB).
 const MAX_ARCHIVE_BYTES: u64 = 1 << 30;
@@ -236,7 +255,7 @@ const NPM_TIMEOUT: Duration = Duration::from_secs(900);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Streams `url` into `to` over HTTPS ([`Get`]), redirects included.
-pub fn http_get(url: &str, to: &Path, max: u64) -> Result<()> {
+pub fn http_get(url: &str, to: &Path, max: u64, progress: &Progress) -> Result<()> {
     let mut req = crate::proxy::agent_builder(url)
         .https_only(true)
         .timeout_connect(Duration::from_secs(30))
@@ -251,9 +270,25 @@ pub fn http_get(url: &str, to: &Path, max: u64) -> Result<()> {
         );
     }
     let resp = req.call().with_context(|| format!("download {url}"))?;
+    let total: Option<u64> = resp.header("Content-Length").and_then(|l| l.parse().ok());
     let mut reader = resp.into_reader().take(max + 1);
     let mut out = std::fs::File::create(to).with_context(|| format!("create {}", to.display()))?;
-    let n = std::io::copy(&mut reader, &mut out).with_context(|| format!("download {url}"))?;
+    let mut n = 0;
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let got = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(got) => got,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e).with_context(|| format!("download {url}")),
+        };
+        out.write_all(&buf[..got])
+            .with_context(|| format!("write {}", to.display()))?;
+        n += got as u64;
+        if let Some(total) = total {
+            progress.set(n, total);
+        }
+    }
     if n > max {
         bail!("{url} is larger than {max} bytes");
     }
@@ -295,6 +330,8 @@ pub struct Store {
     /// The npm program (`npm`, found on the node's `PATH`).
     pub npm: OsString,
     pub get: Get,
+    /// Of the program being downloaded.
+    pub progress: Arc<Progress>,
 }
 
 impl Store {
@@ -303,6 +340,7 @@ impl Store {
             dir,
             npm: "npm".into(),
             get: Arc::new(http_get),
+            progress: Arc::default(),
         }
     }
 
@@ -351,7 +389,8 @@ impl Store {
 
     /// The JSON document at `url`, read through the file `tmp`.
     fn json(&self, url: &str, tmp: &Path, max: u64) -> Result<Value> {
-        let r = (self.get)(url, tmp, max).and_then(|()| Ok(std::fs::read(tmp)?));
+        let r =
+            (self.get)(url, tmp, max, &Progress::default()).and_then(|()| Ok(std::fs::read(tmp)?));
         let _ = std::fs::remove_file(tmp);
         serde_json::from_slice(&r?).with_context(|| format!("{url}: not JSON"))
     }
@@ -359,7 +398,7 @@ impl Store {
     /// Downloads `url` into `to` and refuses it unless its sha512 is `want`,
     /// which `whose` gave.
     fn download(&self, url: &str, to: &Path, want: &str, whose: &str) -> Result<()> {
-        (self.get)(url, to, MAX_ARCHIVE_BYTES)?;
+        (self.get)(url, to, MAX_ARCHIVE_BYTES, &self.progress)?;
         let got = sha512_of(to)?;
         if got != want {
             bail!("{url}: sha512 {got} does not match the {whose} {want}");
@@ -819,6 +858,7 @@ enum Job {
     Running {
         op: &'static str,
         version: Option<Version>,
+        progress: Arc<Progress>,
     },
     Done(Outcome),
 }
@@ -964,31 +1004,36 @@ impl Clis {
         let pinned = (op == "install")
             .then(|| self.store.pinned(h).ok())
             .flatten();
+        let store = Store {
+            progress: Arc::default(),
+            ..self.store.clone()
+        };
         self.jobs.lock().unwrap().insert(
             h.name,
             Job::Running {
                 op,
                 version: pinned.as_ref().map(Plan::version),
+                progress: Arc::clone(&store.progress),
             },
         );
         let me = Arc::clone(self);
         std::thread::spawn(move || {
             let r = (|| -> Result<Option<Version>> {
                 let plan = match op {
-                    "upgrade" => me.store.latest(h)?,
-                    _ => me.store.pinned(h)?,
+                    "upgrade" => store.latest(h)?,
+                    _ => store.pinned(h)?,
                 };
                 let v = plan.version();
                 // An upgrade to what runs already, or an install of what is
                 // there already: nothing to do.
-                let managed = me.store.current(h);
+                let managed = store.current(h);
                 if op == "upgrade" && from.is_some_and(|f| f >= v) {
                     return Ok(from);
                 }
                 if op == "install" && managed == Some(v) {
                     return Ok(Some(v));
                 }
-                me.store.install(h, &plan)?;
+                store.install(h, &plan)?;
                 Ok(Some(v))
             })();
             let outcome = Outcome {
@@ -1019,6 +1064,12 @@ impl Clis {
         Ok(self.status(h))
     }
 
+    /// Whether one is being installed, or is done and not yet taken up.
+    pub fn busy(&self) -> bool {
+        let running = |j: &Job| matches!(j, Job::Running { .. });
+        self.jobs.lock().unwrap().values().any(running) || !self.finished.lock().unwrap().is_empty()
+    }
+
     /// Installs and upgrades finished since the last call.
     pub fn take_finished(&self) -> Vec<(&'static str, Outcome)> {
         std::mem::take(&mut *self.finished.lock().unwrap())
@@ -1046,11 +1097,15 @@ impl Clis {
             } => json!({"state": "ready", "version": version.map(|v| v.to_string()),
                         "managed": managed, "path": path.display().to_string()}),
             Status::Installing { version } => {
-                let op = match self.jobs.lock().unwrap().get(h.name) {
-                    Some(Job::Running { op, .. }) => *op,
-                    _ => "install",
+                let (op, percent) = match self.jobs.lock().unwrap().get(h.name) {
+                    Some(Job::Running { op, progress, .. }) => (*op, progress.percent()),
+                    _ => ("install", None),
                 };
-                json!({"state": "installing", "op": op, "version": version.map(|v| v.to_string())})
+                let mut v = json!({"state": "installing", "op": op, "version": version.map(|v| v.to_string())});
+                if let Some(p) = percent {
+                    v["percent"] = json!(p);
+                }
+                v
             }
             Status::Missing { reason } => json!({"state": "missing", "reason": reason}),
         };
@@ -1318,7 +1373,7 @@ esac
     impl Registry {
         fn get(&self) -> Get {
             let me = self.clone();
-            Arc::new(move |url: &str, to: &Path, _| {
+            Arc::new(move |url: &str, to: &Path, _, progress: &Progress| {
                 me.asked.lock().unwrap().push(url.into());
                 let files = me.files.lock().unwrap();
                 let b = files
@@ -1326,6 +1381,7 @@ esac
                     .with_context(|| format!("download {url}: 404"))?;
                 if me.cut.lock().unwrap().as_deref() == Some(url) {
                     std::fs::write(to, &b[..b.len() / 2])?;
+                    progress.set(b.len() as u64 / 2, b.len() as u64);
                     bail!("download {url}: connection reset");
                 }
                 std::fs::write(to, b)?;
@@ -1673,6 +1729,49 @@ esac
     /// A manifest release: the pinned archive for a fresh install (its
     /// sha512 checked), the manifest's release for an upgrade when it is
     /// in the line, else nothing newer.
+    /// The report of a running install says how much of the download is
+    /// here, once its size is known, and forgets it when it ends.
+    #[test]
+    fn a_running_install_reports_its_percent() {
+        if platform().is_none() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let h = crate::harness::get("antigravity").unwrap();
+        let (step, steps) = std::sync::mpsc::channel::<Option<(u64, u64)>>();
+        let steps = Mutex::new(steps);
+        let mut store = Store::new(tmp.path().join("clis"));
+        store.get = Arc::new(move |url: &str, _: &Path, _, progress: &Progress| {
+            while let Some((done, total)) = steps.lock().unwrap().recv().unwrap() {
+                progress.set(done, total);
+            }
+            bail!("download {url}: connection reset")
+        });
+        let c = Clis::with_path(store, tmp.path().join("empty"));
+        c.start(h, "install", None).unwrap();
+        let running = c.report(h);
+        assert_eq!(running["state"], "installing");
+        assert!(running.get("percent").is_none(), "{running}");
+        // A size of 0 says nothing.
+        for (said, percent) in [
+            ((0, 0), None),
+            ((0, 200), Some(0)),
+            ((85, 200), Some(42)),
+            ((200, 200), Some(100)),
+        ] {
+            step.send(Some(said)).unwrap();
+            let end = std::time::Instant::now() + Duration::from_secs(10);
+            while c.report(h).get("percent").and_then(Value::as_u64) != percent {
+                assert!(std::time::Instant::now() < end, "{said:?}: {}", c.report(h));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        step.send(None).unwrap();
+        let o = wait(&c, h);
+        assert!(o.error.unwrap().contains("connection reset"));
+        assert!(c.report(h).get("percent").is_none());
+    }
+
     #[test]
     fn manifest_releases_install_from_the_pinned_archive_and_upgrade_from_the_manifest() {
         let Some(p) = platform() else { return };
@@ -1710,13 +1809,14 @@ esac
             .insert("https://example.test/agy-1.5.30.tgz".into(), new);
         let f2 = Arc::clone(&files);
         let mut store = Store::new(tmp.path().join("clis"));
-        store.get = Arc::new(move |url: &str, to: &Path, _| {
+        store.get = Arc::new(move |url: &str, to: &Path, _, progress: &Progress| {
             let b = f2
                 .lock()
                 .unwrap()
                 .get(url)
                 .cloned()
                 .with_context(|| format!("download {url}: 404"))?;
+            progress.set(b.len() as u64, b.len() as u64);
             std::fs::write(to, b)?;
             Ok(())
         });

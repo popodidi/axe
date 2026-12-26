@@ -218,6 +218,10 @@
   font-size: var(--text-label);
   cursor: pointer;
 }
+.footerAction[data-fit] {
+  flex: none;
+  width: auto;
+}
 .footerAction:hover {
   background: var(--surface-hover);
   color: var(--text-primary);

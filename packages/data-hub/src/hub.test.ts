@@ -588,7 +588,7 @@ describe("AxeDataHub", () => {
       .mockResolvedValue({ ok: true as const, value: [{ name: "new-node", state: "active", connected: true }] });
     const getRuntimes = vi.fn(async () => ({
       ok: true as const,
-      value: { runtimes: [], harnesses: [{ harness: "claude", display: "Claude" }], not_installed: [], clis: {} },
+      value: { runtimes: [], harnesses: [{ harness: "claude", display: "Claude" }], not_installed: [], failed_logins: {}, clis: {} },
     }));
     const getForm = vi.fn().mockImplementationOnce(() => formDef.promise).mockResolvedValue({ ok: true as const, value: null });
     const submitForm = vi.fn(async () => ({ ok: true as const, value: { state: "delivered", error: null } }));
@@ -700,7 +700,7 @@ describe("AxeDataHub", () => {
     }));
     const getRuntimes = vi.fn(async () => ({
       ok: true as const,
-      value: { runtimes: [], harnesses: [], not_installed: [], clis: {} },
+      value: { runtimes: [], harnesses: [], not_installed: [], failed_logins: {}, clis: {} },
     }));
     const getForm = vi.fn(async () => ({
       ok: true as const,

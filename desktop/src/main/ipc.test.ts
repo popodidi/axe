@@ -289,6 +289,7 @@ describe("IPC boundary: profiles", () => {
           detectLocal: async (l) => l === "127.0.0.1:8790",
           reveal: (d) => void revealed.push(d),
           notify: () => {},
+          pickFolder: async () => "/Users/me/site",
         },
         app: { rendererFile },
         openExternal: async () => {},
@@ -392,6 +393,24 @@ describe("IPC boundary: profiles", () => {
     const s = (await call(CH.getProfiles, APP)) as { profiles: { id: string }[]; app: { theme: string } };
     expect(s.profiles.map((p) => p.id)).toEqual([local.value.id]);
     expect(s.app.theme).toBe("light");
+  });
+
+  it("starts the first run, finishes it for a known profile only, and drops it for another server", async () => {
+    const { call, store, activator } = profiles();
+    for (const ch of [CH.startSetup, CH.finishSetup, CH.pickFolder]) expect(await call(ch, { url: "https://evil.example/" }, "this-mac"), ch).toMatchObject({ ok: false, status: 403 });
+    expect(store.list()).toEqual([]);
+    expect(await call(CH.startSetup, APP)).toEqual({ ok: true, value: null });
+    expect(store.list()).toMatchObject([{ id: "this-mac", setup: true }]);
+    expect(await call(CH.finishSetup, APP, "../x")).toMatchObject({ ok: false, status: 400 });
+    expect(await call(CH.finishSetup, APP, "nope")).toMatchObject({ ok: false });
+    expect(await call(CH.pickFolder, APP)).toEqual({ ok: true, value: { path: "/Users/me/site" } });
+
+    // Connected elsewhere midway: the unfinished one goes.
+    await call(CH.createProfile, APP, { server: { mode: "remote", url: "https://a.example", apiKey: KEY }, node: { enabled: false } }, true);
+    await activator.whenIdle();
+    await vi.waitFor(() => expect(store.list().map((p) => p.server.mode)).toEqual(["remote"]));
+    // There is a profile now: no first run over it.
+    expect(await call(CH.startSetup, APP)).toMatchObject({ ok: false, status: 409 });
   });
 
   it("returns window chrome state only to the app's renderer frame", async () => {

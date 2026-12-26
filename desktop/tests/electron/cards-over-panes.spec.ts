@@ -45,6 +45,8 @@ test.beforeAll(async () => {
   await axe.start();
   axe.cli("bot", "add", "cos");
   await axe.api("POST", "/api/chats/pair", { with: "cos" });
+  // The notifications offer waits for a bot's answer or a task.
+  axe.cli("task", "add", "--title", "Something to hear about", "--owner", "bot:cos", "--state", "blocked");
   const res = await fetch(`${axe.url}/api/blobs`, { method: "POST", headers: { "content-type": "text/javascript" }, body: WIDGET });
   const { sha256 } = (await res.json()) as { sha256: string };
   const f = join(axe.dir, "ops-pulse.json");

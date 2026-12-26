@@ -1486,7 +1486,7 @@ fn push_login(
     }
 }
 
-/// How long a device login's first output is collected for the owner.
+/// The longest a device login may take to print its link.
 pub const DEVICE_OUTPUT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl Desk {

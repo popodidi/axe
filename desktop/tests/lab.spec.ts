@@ -164,130 +164,162 @@ test("State (d): the Bot Picker sits in the HUD card and opens a chat with the c
   await expect(page.getByRole("option").filter({ hasText: "Start a chat" })).toHaveCount(2);
 });
 
+type LabApi = {
+  nodes: unknown[];
+  notInstalled: Set<string>;
+  installPercent: Map<string, number>;
+  created: unknown[];
+  installing: Set<string>;
+  finishInstall(harness: string, error?: string): void;
+  settleLogin(name: string, ok: boolean): void;
+  setProfiles(p: object): void;
+  noProfiles(): void;
+  emit(e: object): void;
+  profiles: { activation: object };
+};
+/** Changes the mock server and tells the page which topics did. */
+const change = (page: Page, fn: (api: LabApi) => void) =>
+  page.evaluate(
+    ([body]) => {
+      const api = (window as unknown as { lab: { api: LabApi } }).lab.api;
+      (new Function("api", `(${body})(api)`) as (a: LabApi) => void)(api);
+      const w = window as unknown as { seq?: number };
+      api.emit({ type: "topics_changed", seq: (w.seq = (w.seq ?? 1000) + 1), topics: ["node", "runtimes", "bots"] });
+    },
+    [fn.toString()],
+  );
+
 /**
- * Onboarding before the first bot, in Dark and Light: the calm Waiting-for-
- * node card, the harness picker once a node connects, and the three sign-in
- * shapes (browser code, device code, masked key with its format check).
- * Each stays inside the HUD card with no sideways scroll; the screenshots
- * are the visual check (`test-results/`).
+ * The first run over the window (components/first-run.tsx), in Dark and
+ * Light, at the standard size and the smallest window: every screen fits
+ * its width, keeps its main button in reach, and is a picture to look at
+ * (`test-results/`). It ends in full chat with the greeting.
  */
-for (const scheme of ["dark", "light"] as const) {
-  test(`onboarding: waiting for a node, then Step 1 sign-in shapes (${scheme})`, async ({ page }, info) => {
+for (const scheme of ["dark", "light"] as const)
+  for (const [w, h] of [
+    [1440, 900],
+    [560, 480],
+  ] as const)
+    test(`first run: two decisions, then the first chat (${scheme}, ${w}x${h})`, async ({ page }, info) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await page.goto("/?state=first");
+      const run = page.getByTestId("first-run");
+      const shot = async (name: string, main?: string) => {
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        expect(await run.evaluateAll((els) => els.every((e) => e.scrollWidth <= e.clientWidth))).toBe(true);
+        if (main) {
+          const button = page.getByRole("button", { name: main, exact: true });
+          await button.scrollIntoViewIfNeeded();
+          const b = (await button.boundingBox())!;
+          expect(b.y).toBeGreaterThanOrEqual(0);
+          expect(b.y + b.height).toBeLessThanOrEqual(h);
+        }
+        await page.screenshot({ path: info.outputPath(`${name}.png`) });
+      };
+      await expect(run.getByRole("heading", { name: "Connect your AI account" })).toBeVisible();
+      await shot("1-connect");
+      await run.getByRole("button", { name: /^More/ }).click();
+      await expect(run.locator("[data-account]")).toHaveCount(4);
+      await shot("1b-more");
+      await run.getByRole("button", { name: "Use Axe Cloud or your own server" }).click();
+      await expect(run.getByLabel("Address")).toBeVisible();
+      await shot("1c-elsewhere", "Connect");
+      await run.getByRole("button", { name: "← Back" }).click();
+
+      // Its program is not on this Mac yet: progress, a failure, then again.
+      await run.getByRole("button", { name: /^ChatGPT/ }).click();
+      await expect(run.locator('[data-wait="installing"]')).toBeVisible();
+      await change(page, (api) => void api.installPercent.set("codex", 42));
+      await expect(run.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "42");
+      await shot("2-install");
+      await change(page, (api) => api.finishInstall("codex", "error sending request: connection reset"));
+      await expect(run.getByRole("alert")).toContainText("The download stopped");
+      await shot("2b-install-failed", "Try again");
+      await run.getByRole("button", { name: "Try again" }).click();
+      await expect(run.locator('[data-wait="installing"]')).toBeVisible();
+      await change(page, (api) => api.finishInstall("codex"));
+
+      const signIn = run.getByRole("button", { name: "Sign in with your browser" });
+      await expect(signIn).toHaveAttribute("data-ready", "true");
+      await shot("3-signin", "Sign in with your browser");
+      await signIn.click();
+      await expect(run.getByTestId("device-code")).toHaveText("WDXJ-9K4P");
+      await shot("4-device-code", "Copy code");
+      await run.getByRole("button", { name: "← Back" }).click();
+
+      await run.getByRole("button", { name: /^Claude/ }).click();
+      await signIn.click();
+      await run.getByLabel("Code from Claude").fill("authcode-123#state");
+      await shot("5-paste-code", "Finish signing in");
+      await run.getByRole("button", { name: "← Back" }).click();
+      await run.getByRole("button", { name: /^Claude/ }).click();
+      await run.getByRole("button", { name: "Use an API key instead" }).click();
+      await run.getByLabel(/API key/).fill("sk-ant-api03 wrapped");
+      await expect(run.getByTestId("format-problem")).toHaveText("API key contains 1 space: likely a wrapped line");
+      await expect(run.getByRole("button", { name: "Connect" })).toBeDisabled();
+      await run.getByLabel(/API key/).fill("sk-ant-" + "k".repeat(48));
+      await shot("6-api-key", "Connect");
+      await run.getByRole("button", { name: "Connect" }).click();
+
+      // Full chat, the list folded, the cursor in the composer.
+      const greeting = page.getByTestId("first-chat");
+      await expect(greeting.getByRole("heading", { name: "Hi, I'm scout." })).toBeVisible();
+      await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "full");
+      await expect(page.locator('[data-pane="primary"] [data-composer="primary"]')).toBeFocused();
+      await expect(greeting.locator("[data-starter]")).toHaveCount(3);
+      expect(await greeting.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath("7-first-chat.png") });
+    });
+
+/** Axe that did not start, and one that was here already. */
+for (const scheme of ["dark", "light"] as const)
+  test(`first run: a failed start, and an Axe already on this Mac (${scheme})`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/?state=first");
+    const run = page.getByTestId("first-run");
+    await expect(run.getByRole("button", { name: /^Claude/ })).toBeEnabled();
+    await change(page, (api) => api.setProfiles({ activation: { ...api.profiles.activation, phase: "failed", server: "failed", node: "off", error: "Server: Address already in use (os error 48)" } }));
+    await expect(run.getByRole("alert")).toContainText("Another program uses the port Axe needs");
+    await expect(run.getByRole("button", { name: /^Claude/ })).toBeDisabled();
+    await page.screenshot({ path: info.outputPath("start-failed.png") });
+    await run.getByRole("button", { name: "Try again" }).click();
+    await expect(run.getByRole("button", { name: /^Claude/ })).toBeEnabled();
+    await change(page, (api) => api.setProfiles({ activation: { ...api.profiles.activation, server: "external" } }));
+    await expect(run.getByTestId("found-axe")).toContainText("Using the Axe already running on this Mac.");
+    await page.screenshot({ path: info.outputPath("found-axe.png") });
+  });
+
+/** The same on a connected server without a bot, inside the chat card, which it never overflows. */
+for (const scheme of ["dark", "light"] as const)
+  test(`first run in the chat card: waits for a computer, signs in, starts the chat (${scheme})`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto("/?state=setup");
     const card = page.locator('[data-testid="hud-card"]');
-    const ob = card.locator('[data-testid="onboarding"]');
+    const run = card.getByTestId("first-run");
     const shot = async (name: string) => {
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const c = (await card.boundingBox())!;
-      const o = (await ob.boundingBox())!;
+      const o = (await run.boundingBox())!;
       expect(o.x).toBeGreaterThanOrEqual(c.x - 1);
       expect(o.x + o.width).toBeLessThanOrEqual(c.x + c.width + 1);
-      await page.screenshot({ path: info.outputPath(`${scheme}-${name}.png`) });
+      await page.screenshot({ path: info.outputPath(`${name}.png`) });
     };
-    if (scheme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    else await expect(page.locator("html")).not.toHaveAttribute("data-theme", /./);
-    await expect(ob.getByRole("heading", { name: "No node is online on this server yet" })).toBeVisible();
-    await expect(ob.locator('[data-testid="waiting-for-node"]')).toBeVisible();
+    await expect(run.locator('[data-wait="node"]')).toBeVisible();
     await shot("1-waiting");
-    // A node connects: the change feed says so, and it moves on by itself.
-    await page.evaluate(() => {
-      const api = (window as unknown as { lab: { api: { nodes: unknown[]; emit(e: object): void } } }).lab.api;
-      api.nodes = [{ name: "mac", state: "active", connected: true }];
-      api.emit({ type: "topics_changed", seq: 1001, topics: ["node"] });
-    });
-    await expect(ob.getByRole("radiogroup", { name: "Runtime" })).toBeVisible({ timeout: 8000 });
-    await expect(ob.getByRole("list", { name: "Setup steps" })).toContainText("Runtime");
-    await shot("2-picker");
-    // Shape 1: browser sign-in, code pasted back, sealed here.
-    await ob.getByRole("button", { name: "Continue" }).click();
-    await ob.getByRole("button", { name: "Web sign-in" }).click();
-    await expect(ob.getByRole("button", { name: "Open Sign-In ↗" })).toBeVisible();
-    await expect(ob.getByTestId("sealed-note")).toContainText("SHA256:");
-    await ob.getByPlaceholder("Paste the code from your browser…").fill("authcode-123#state");
-    await expect(ob.getByRole("button", { name: "Finish sign-in" })).toBeEnabled();
-    await shot("3-browser-code");
-    // Shape 2: a device code to enter in the browser.
-    await ob.getByRole("button", { name: "Back to runtimes" }).click();
-    await ob.getByRole("radio", { name: /^Codex/ }).check({ force: true });
-    await ob.getByRole("button", { name: "Continue" }).click();
-    await ob.getByRole("button", { name: "Device code" }).click();
-    await expect(ob.getByTestId("device-code")).toHaveText("WDXJ-9K4P");
-    await shot("4-device-code");
-    // Shape 3: a masked key with a live format check.
-    await ob.getByRole("button", { name: "Back to runtimes" }).click();
-    await ob.getByRole("radio", { name: /^Claude/ }).check({ force: true });
-    await ob.getByRole("button", { name: "Continue" }).click();
-    await ob.getByRole("button", { name: "API key" }).click();
-    await ob.getByLabel("API key").fill("sk-ant-api03 wrapped");
-    await expect(ob.getByTestId("format-problem")).toHaveText("API key contains 1 space: likely a wrapped line");
-    await expect(ob.getByRole("button", { name: "Seal and send" })).toBeDisabled();
-    await shot("5-api-key");
-    await ob.getByLabel("API key").fill("sk-ant-" + "k".repeat(48));
-    await ob.getByRole("button", { name: "Seal and send" }).click();
-    // Sealed, sent, checked: Step 2.
-    await expect(ob.getByRole("heading", { name: "Create your first bot" })).toBeVisible();
-    await shot("6-first-bot");
+    await change(page, (api) => void (api.nodes = [{ name: "mac", state: "active", connected: true }]));
+    await expect(run.getByRole("button", { name: /^Claude/ })).toBeEnabled({ timeout: 8000 });
+    await shot("2-connect");
+    await run.getByRole("button", { name: /^Claude/ }).click();
+    await run.getByRole("button", { name: "Sign in with your browser" }).click();
+    await run.getByLabel("Code from Claude").fill("authcode-123#state");
+    await shot("3-code");
+    await run.getByRole("button", { name: "Finish signing in" }).click();
+    await expect(run).toHaveCount(0);
+    await expect(card.locator('[data-pane="primary"] [data-composer="primary"]')).toBeFocused();
+    await expect(page.getByRole("button", { name: /^Switch chat/ })).toContainText("scout");
+    const created = await page.evaluate(() => (window as unknown as { lab: { api: LabApi } }).lab.api.created);
+    expect(created).toEqual([{ name: "scout", agent: "claude-1", identity: "", node: "mac" }]);
   });
-}
-
-/**
- * Step 2 in Dark and Light: the pre-filled `cos`, the one ready runtime as
- * a badge (a dropdown once a second one is ready), no node picker, a taken
- * name on the field with the inputs kept, then Create & Start Chatting
- * lands in the live chat with the composer focused.
- */
-for (const scheme of ["dark", "light"] as const) {
-  test(`onboarding: Step 2, create the first bot and start chatting (${scheme})`, async ({ page }, info) => {
-    await page.emulateMedia({ colorScheme: scheme });
-    await page.goto("/?state=bot");
-    const card = page.locator('[data-testid="hud-card"]');
-    const ob = card.locator('[data-testid="onboarding"]');
-    const shot = async (name: string) => {
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      const c = (await card.boundingBox())!;
-      const o = (await ob.boundingBox())!;
-      expect(o.x).toBeGreaterThanOrEqual(c.x - 1);
-      expect(o.x + o.width).toBeLessThanOrEqual(c.x + c.width + 1);
-      await page.screenshot({ path: info.outputPath(`${scheme}-${name}.png`) });
-    };
-    await expect(ob.getByRole("heading", { name: "Create your first bot" })).toBeVisible();
-    await expect(ob.getByLabel("Name")).toHaveValue("cos");
-    await expect(ob.getByTestId("runtime-badge")).toHaveText("Claude claude-1");
-    await expect(ob.getByRole("combobox")).toHaveCount(0);
-    await expect(ob.getByLabel(/node/i)).toHaveCount(0);
-    await shot("7-first-bot");
-    // A taken name: on the field, nothing cleared.
-    await ob.getByLabel("Name").fill("ops");
-    await ob.getByLabel("Role (optional)").fill("Chief of staff");
-    await ob.getByRole("button", { name: "Create & Start Chatting" }).click();
-    await expect(ob.getByTestId("name-problem")).toHaveText("A bot named ops already exists. Pick another name.");
-    await expect(ob.getByLabel("Role (optional)")).toHaveValue("Chief of staff");
-    await expect(ob.getByRole("button", { name: "Create & Start Chatting" })).toBeDisabled();
-    await shot("8-name-taken");
-    // A second ready runtime: the dropdown, on the next change.
-    await page.evaluate(() => {
-      const api = (window as unknown as { lab: { api: { runtimes: unknown[]; emit(e: object): void } } }).lab.api;
-      api.runtimes = [...api.runtimes, { name: "codex-1", harness: "codex", state: "ok", pending: false, healthy: true, never_logged_in: false, last_failure: null, logins: [], login_providers: [] }];
-      api.emit({ type: "topics_changed", seq: 1002, topics: ["runtimes"] });
-    });
-    await expect(ob.getByRole("combobox", { name: "Runtime" })).toBeVisible({ timeout: 8000 });
-    await ob.getByRole("combobox", { name: "Runtime" }).click();
-    await page.getByRole("option", { name: "Codex · codex-1" }).click();
-    await expect(ob.getByRole("combobox", { name: "Runtime" })).toHaveAttribute("data-value", "codex-1");
-    await ob.getByLabel("Name").fill("cos");
-    await expect(ob.getByRole("button", { name: "Create & Start Chatting" })).toBeEnabled();
-    await shot("9-two-runtimes");
-    await ob.getByRole("button", { name: "Create & Start Chatting" }).click();
-    await expect(ob).toHaveCount(0);
-    const composer = card.locator('[data-pane="primary"] [data-composer="primary"]');
-    await expect(composer).toBeFocused();
-    await expect(page.getByRole("button", { name: /^Switch chat/ })).toContainText("cos");
-    const created = await page.evaluate(() => (window as unknown as { lab: { api: { created: unknown[] } } }).lab.api.created);
-    expect(created).toEqual([{ name: "cos", agent: "codex-1", identity: "Chief of staff", node: "mac" }]);
-    await page.screenshot({ path: info.outputPath(`${scheme}-10-chat.png`) });
-  });
-}
 
 /** Each element's `-webkit-app-region` (Chromium computes it; Electron drags by it). */
 const regions = (page: Page, sels: string[]) =>
@@ -308,16 +340,14 @@ test("title bar: the top strip drags the window, its controls do not (main windo
   await expect(page.getByRole("menu")).toBeVisible();
 });
 
-test("title bar: First-Run drags by the top strip too, the card does not", async ({ page }) => {
-  await page.goto("/");
-  await page.evaluate(() => (window as unknown as { lab: { api: { noProfiles(): void } } }).lab.api.noProfiles());
-  await page.getByTestId("profile-setup").waitFor();
-  expect(await regions(page, ['[data-testid="title-bar"]', '[data-testid="profile-setup"]', '[data-testid="profile-setup"] input'])).toEqual([
-    "drag",
-    "no-drag",
-    "no-drag",
-  ]);
-  expect((await page.getByTestId("title-bar").boundingBox())!.y).toBe(0);
+test("title bar: the first run drags by the top strip too, its surface lies below it", async ({ page }) => {
+  await page.goto("/?state=first");
+  const surface = page.getByTestId("first-run");
+  await surface.waitFor();
+  expect(await regions(page, ['[data-testid="title-bar"]'])).toEqual(["drag"]);
+  const bar = (await page.getByTestId("title-bar").boundingBox())!;
+  expect(bar.y).toBe(0);
+  expect((await surface.boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height);
 });
 
 /**
@@ -409,7 +439,7 @@ const SCREENS: [string, (page: Page) => Promise<void>][] = [
     "onboarding",
     async (page) => {
       await page.evaluate(() => (window as unknown as { lab: { api: { noProfiles(): void } } }).lab.api.noProfiles());
-      await page.getByTestId("profile-setup").waitFor();
+      await page.getByTestId("first-run").waitFor();
     },
   ],
 ];

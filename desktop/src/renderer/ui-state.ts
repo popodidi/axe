@@ -12,6 +12,8 @@
  * - `companion.threadFocus`: the open thread fills the Full chat area (only
  *   with a stored thread; missing in older saves reads as false);
  * - `companion.railCollapsed`: the Full chat list collapsed;
+ * - `companion.fresh`: a new profile with only its first chat (Main seeds it,
+ *   `shared/fresh-ui-state.ts`; stored only while true);
  * - `settingsSection`: the Settings section shown last (Settings itself
  *   opens closed).
  *
@@ -37,11 +39,12 @@ export type UiState = {
     threadId: number | null;
     threadFocus: boolean;
     railCollapsed: boolean;
+    fresh: boolean;
   };
   settingsSection: SettingsSection | null;
 };
 
-export type PersistedUiState = { version: typeof UI_STATE_VERSION } & UiState;
+export type PersistedUiState = { version: typeof UI_STATE_VERSION } & Omit<UiState, "companion"> & { companion: Omit<UiState["companion"], "fresh"> & { fresh?: true } };
 
 const SECTIONS: ReadonlySet<string> = new Set(SETTINGS_SECTIONS.map(([section]) => section));
 
@@ -60,6 +63,7 @@ export function pickUiState(s: HudState, settingsSection: SettingsSection | null
       threadId,
       threadFocus: threadId !== null && s.threadFocus,
       railCollapsed: s.railCollapsed,
+      ...(s.fresh ? { fresh: true as const } : {}),
     },
     settingsSection,
   };
@@ -84,6 +88,7 @@ export function parseUiState(raw: unknown): UiState | null {
       threadId,
       threadFocus: threadId !== null && c.threadFocus === true,
       railCollapsed: c.railCollapsed === true,
+      fresh: c.fresh === true,
     },
     settingsSection: typeof r.settingsSection === "string" && SECTIONS.has(r.settingsSection) ? (r.settingsSection as SettingsSection) : null,
   };

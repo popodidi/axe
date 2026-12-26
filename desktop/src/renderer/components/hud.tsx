@@ -21,9 +21,10 @@
  * more it shows the Bot Picker. ⌘K also lists bots without a chat (the
  * bot list is reread when ⌘K opens or the window takes focus, at most
  * every 30 s through Main's `AxeDataHub`). With
- * no bot at all the card shows first-run onboarding (`Onboarding`): wait
- * for a node, sign in to a runtime, then create the first bot, which opens
- * its chat with the composer focused.
+ * no bot at all the card shows the first run (`FirstRun`): pick an AI
+ * account and sign in to it; the first bot is then made and its chat opens
+ * with the composer focused. A new profile's only chat greets (`fresh`);
+ * the chat list opens by itself with the second one.
  *
  * On a local profile (`local`), past onboarding, a server whose node has
  * no runtime that can run work shows "No runtime connected on this Mac"
@@ -35,7 +36,7 @@ import { useCompanionLayout, useWindowSize } from "../companion-motion";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
 import { clampRailWidth, clampWidth, executeChatCommand, focusActiveChatComposer, overlayLayerOpen } from "../hud-store";
 import { chatOwnsKey, trackKeySurface } from "../key-scope";
-import { isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
+import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import type { SettingsSection } from "../../shared/ipc";
 import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
@@ -47,15 +48,17 @@ import { RAIL_WIDTH, SIDE_WIDTH } from "../../shared/profiles";
 import type { RcDriveView } from "../../shared/rc";
 import { FRAME as FRAME_PX } from "../companion-geometry";
 import { useHud, useHudStore } from "../hud-store";
+import { useProfiles } from "../profiles";
 import { useConnection } from "../use-connection";
 import { BotPicker } from "./bot-picker";
 import { ChatRail } from "./chat-rail";
 import { chatTitle, ChatSurface } from "./chat-surface";
 import { Cmdk } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
-import { Onboarding } from "./onboarding";
+import { createFree, FirstRun } from "./first-run";
 import { PreviewModal } from "./preview-modal";
 import { RcDriveFrame } from "./rc-drive";
+import { RenameBot } from "./rename-bot";
 import { LocalChatSwitcher, ScopedThreadPopover } from "./title-popover";
 import styles from "./hud.module.css";
 
@@ -144,6 +147,8 @@ export function Hud({
   const threadDraft = useHud((s) => s.threadDraft);
   const threadFocus = useHud((s) => s.threadFocus);
   const railCollapsed = useHud((s) => s.railCollapsed);
+  /** A new profile that has only its first chat. */
+  const fresh = useHud((s) => s.fresh);
   const narrowRailOpen = useHud((s) => s.narrowRailOpen);
   const titlePopoverOpen = useHud((s) => s.titlePopoverOpen);
   const cmdk = useHud((s) => s.cmdk);
@@ -207,13 +212,15 @@ export function Hud({
   const noChat = !!chats.data && pickDefault(list, me) === null;
   const bots = useHubBots(conn.status === "connected");
   const active = useMemo(() => (bots.data ?? []).filter((b) => !b.archived), [bots.data]);
-  const fresh = useMemo(() => unchatted(bots.data ?? [], list, me), [bots.data, list, me]);
+  const unopened = useMemo(() => unchatted(bots.data ?? [], list, me), [bots.data, list, me]);
   const [pairing, setPairing] = useState<string | null>(null);
   const [pairError, setPairError] = useState<string | null>(null);
   const autoPaired = useRef<string | null>(null);
-  /** Onboarding Step 2 is creating the first bot: neither the picker nor
+  /** The first run is creating the first bot: neither the picker nor
    * the auto-pair takes over while it does. */
   const [creating, setCreating] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const profiles = useProfiles();
   // A local profile in a chat: is there a runtime to run its bots?
   const runtimes = useHubRuntimes(local && conn.status === "connected" && !!chat);
   const noRuntime = local && !!chat && !!runtimes.data && !runtimes.data.runtimes.some(runtimeReady);
@@ -267,16 +274,16 @@ export function Hud({
     [api, store],
   );
 
-  /** Step 2: creates the first bot (`POST /api/bots`), then opens its
-   * chat like a pick. A refused create throws for the step to show; a
+  /** Creates the first bot (`POST /api/bots`), then opens its
+   * chat like a pick. A refused create throws for the first run to show; a
    * failed pair leaves the bot in the picker with the error. */
   const createBot = useCallback(
     async (b: NewBot) => {
       setCreating(true);
       try {
-        const made = await unwrap(api.hubAction({ type: "createBot", bot: b }));
-        autoPaired.current = made.name;
-        await openBot(made.name);
+        const name = await createFree(api, b);
+        autoPaired.current = name;
+        await openBot(name);
       } finally {
         setCreating(false);
       }
@@ -310,6 +317,11 @@ export function Hud({
   useEffect(() => {
     if (chatId === null && list.length) store.getState().setChat(pickDefault(list, me));
   }, [chatId, list, me, store]);
+
+  const second = list.filter((c) => !isReadOnly(c, me) && !c.archived_at && (!isThread(c) || c.last_message != null)).length > 1;
+  useEffect(() => {
+    if (fresh && second) store.setState({ fresh: false, railCollapsed: false });
+  }, [fresh, second, store]);
 
   // Main keeps notification banners quiet for what the window shows; hidden
   // chat shows no chat.
@@ -641,7 +653,7 @@ export function Hud({
     );
   else if (!chat && noChat && active.length > 0 && !creating)
     body = <BotPicker bots={active} host={conn.host} pairing={pairing} error={pairError} onPick={(b) => void openBot(b)} />;
-  else if (!chat && noChat && bots.data) body = <Onboarding onCreate={createBot} />;
+  else if (!chat && noChat && bots.data) body = profiles && <FirstRun state={profiles} embedded onCreate={createBot} />;
   else if (!chat)
     body = (
       <div className={styles.empty}>
@@ -654,6 +666,13 @@ export function Hud({
       chat.thread_summary?.total ??
       list.filter((c) => isThread(c) && c.parent_chat_id === chat.id && !c.archived_at && c.last_message != null).length;
     const activeThreadObj = thread && !isThread(chat) && thread.parent_chat_id === chat.id ? thread : null;
+    const bot = botsOf(chat).length === 1 && !isReadOnly(chat, me) ? botsOf(chat)[0] : null;
+    const onRename = bot
+      ? () => {
+          closeTitlePopover(false);
+          setRenaming(bot);
+        }
+      : undefined;
     const titlePopover = titlePopoverOpen ? (
       isFull ? (
         <ScopedThreadPopover
@@ -667,12 +686,13 @@ export function Hud({
             closeTitlePopover(false);
             selectThread(t);
           }}
+          onRename={onRename}
           onClose={() => closeTitlePopover(true)}
         />
       ) : (
         <LocalChatSwitcher
           chats={list}
-          fresh={fresh}
+          fresh={unopened}
           me={me}
           activeChatId={chatId}
           activeThread={activeThreadObj}
@@ -695,6 +715,7 @@ export function Hud({
             closeTitlePopover(false);
             store.getState().setCmdk(true);
           }}
+          onRename={onRename}
           onClose={() => closeTitlePopover(true)}
         />
       )
@@ -718,6 +739,7 @@ export function Hud({
         splitSurface={isFull}
         threadFocus={isFull && threadFocus}
         onThreadFocus={isFull ? setThreadFocus : undefined}
+        greet={fresh && !second && bot ? (local ? "local" : "remote") : undefined}
         drive={form === "full" ? drive : undefined}
         flashWindow={form === "full" ? flashWindow : false}
       />
@@ -761,7 +783,7 @@ export function Hud({
                 >
                   <ChatRail
                     chats={list}
-                    fresh={fresh}
+                    fresh={unopened}
                     me={me}
                     profileId={profileId}
                     activeChatId={chatId}
@@ -823,10 +845,11 @@ export function Hud({
           />
         )}
       </div>
+      {renaming !== null && <RenameBot bot={renaming} onClose={() => setRenaming(null)} />}
       {cmdk && (
         <Cmdk
           me={me}
-          fresh={fresh}
+          fresh={unopened}
           activeDriver={drive?.driver ?? drive?.watcher ?? null}
           splitIntent={cmdkIntent ? { position: cmdkIntent.position } : null}
           newTabIntent={!cmdkIntent && cmdkNewTab}

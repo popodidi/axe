@@ -1,5 +1,5 @@
 /**
- * No CLI command text in the five places that used to show one (onboarding
+ * No CLI command text in the first run, nor in the five places that used to show one (onboarding
  * §4): the HUD's empty state, the API key placeholder, Settings' daemon
  * status and both "server too old" details. Comments may name commands;
  * code may not.
@@ -18,6 +18,10 @@ describe("CLI-free copy", () => {
   it.each([
     "renderer/components/hud.tsx",
     "renderer/components/profile-setup.tsx",
+    "renderer/components/first-run.tsx",
+    "renderer/components/first-chat.tsx",
+    "renderer/components/rename-bot.tsx",
+    "renderer/first-run-words.ts",
     "renderer/components/settings-dialog.tsx",
     "main/client/probe.ts",
     "main/client/client-bridge.ts",

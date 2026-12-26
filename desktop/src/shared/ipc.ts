@@ -197,6 +197,13 @@ export type AxeApi = {
   onProfiles(cb: (s: ProfilesState) => void): () => void;
   /** Saves a profile (its keys encrypted in Main) and, with `activate`, switches to it. */
   createProfile(p: NewProfile, activate: boolean): Promise<Result<ProfileView>>;
+  /** The first run (`main/profile/first-run.ts`): starts Axe on this Mac, or
+   * again after it failed. */
+  startSetup(): Promise<Result<null>>;
+  /** The first run of profile `id` is over. */
+  finishSetup(id: string): Promise<Result<null>>;
+  /** The system's folder picker: the folder's path, or null when closed. */
+  pickFolder(): Promise<Result<{ path: string | null }>>;
   updateProfile(id: string, patch: ProfilePatch): Promise<Result<ProfileView>>;
   /** Deletes a profile; its enrolled local node stays enrolled on the
    * server unless `removeNode`. */
@@ -283,7 +290,8 @@ export type AxeApi = {
   rcHumanInput(): void;
   /** Whether to offer notifications: the owner, connected, with no
    * subscriptions yet and the card not dismissed on this Mac. */
-  notificationOffer(): Promise<Result<{ offer: boolean }>>;
+  /** `later`: not yet, ask again after a bot's answer or a task. */
+  notificationOffer(): Promise<Result<{ offer: boolean; later?: boolean }>>;
   /** Writes the quiet default subscriptions and shows one confirming
    * banner (macOS then asks to allow notifications). */
   enableNotifications(): Promise<Result<null>>;
@@ -433,6 +441,9 @@ export const CH = {
   getProfiles: "axe:get-profiles",
   profiles: "axe:profiles",
   createProfile: "axe:create-profile",
+  startSetup: "axe:start-setup",
+  finishSetup: "axe:finish-setup",
+  pickFolder: "axe:pick-folder",
   updateProfile: "axe:update-profile",
   deleteProfile: "axe:delete-profile",
   switchProfile: "axe:switch-profile",
@@ -780,6 +791,11 @@ export const validate = {
     if (botNameProblem(n)) throw new InvalidPayload("name: a bot name");
     const identity = r.identity === undefined ? "" : text(r.identity, "identity", ROLE_CAP);
     return [{ name: n, agent: name(r.agent, "agent"), identity, ...onNode(r.node) }] as const;
+  },
+  renameBot(bot: unknown, to: unknown) {
+    const names = [text(bot, "bot", 40), text(to, "to", 40)] as const;
+    for (const n of names) if (botNameProblem(n)) throw new InvalidPayload("renameBot: a bot name");
+    return names;
   },
   harness(h: unknown) {
     return [name(h, "harness")] as const;
@@ -1556,6 +1572,10 @@ const hubActionValidators: HubActionValidators = {
   createBot(r) {
     const [bot] = validate.createBot(r.bot);
     return { type: "createBot", bot };
+  },
+  renameBot(r) {
+    const [bot, to] = validate.renameBot(r.bot, r.to);
+    return { type: "renameBot", bot, to };
   },
   addRuntime(r) {
     const [harness] = validate.harness(r.harness);

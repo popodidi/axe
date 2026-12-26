@@ -182,6 +182,7 @@ describe("ClientBridge onboarding calls", () => {
         harnesses: [{ harness: "claude", display: "Claude" }],
         not_installed: ["codex", 3],
         clis: { codex: { state: "missing", last: { error: "no network" } } },
+        failed_logins: { "claude-2": { class: "login_failed", message: "HTTP 401", at: 1800000000 }, bad: { message: "no time" } },
       }),
     );
     const r = await b.getRuntimes();
@@ -220,6 +221,7 @@ describe("ClientBridge onboarding calls", () => {
       harnesses: [{ harness: "claude", display: "Claude" }],
       not_installed: ["codex"],
       clis: { codex: { state: "missing", error: "no network" } },
+      failed_logins: { "claude-2": { message: "HTTP 401", at: 1800000000 } },
     });
   });
 

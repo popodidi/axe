@@ -1,7 +1,7 @@
 /**
  * Profiles end to end: the built app with no `AXE_SERVER`, a real axe
  * behind HTTPS (a test CA trusted only in the app's scratch HOME). The
- * First-Run picker connects a Remote profile with a real API key, the
+ * first run connects a Remote profile with a real API key, the
  * chat works over the TLS socket, `profiles.json` is 0600 and holds only
  * ciphertext; a second (local) profile becomes the only active one (the
  * remote socket closes); switching back reconnects; a restart comes back on
@@ -93,11 +93,11 @@ async function noLeak(page: Page) {
 
 test("first run over HTTPS, one active profile, switch and restart, no key leaks", async () => {
   let { app, page } = await launch();
-  await expect(page.getByRole("heading", { name: "Welcome to Axe" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Connect your AI account" })).toBeVisible({ timeout: 30_000 });
 
-  await page.getByText("Remote Server", { exact: true }).click();
-  await page.getByLabel("Server URL").fill(proxy.url);
-  await page.getByLabel("API Key").fill(key);
+  await page.getByRole("button", { name: "Use Axe Cloud or your own server" }).click();
+  await page.getByLabel("Address").fill(proxy.url);
+  await page.getByLabel("API key").fill(key);
   await page.getByRole("button", { name: "Connect" }).click();
   await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("button", { name: /^Profile: localhost:/ })).toBeVisible();
@@ -153,7 +153,7 @@ test("first run over HTTPS, one active profile, switch and restart, no key leaks
   await expect.poll(() => proxy.upgrades.size).toBe(0);
   ({ app, page } = await launch());
   await expect(page.getByRole("button", { name: "Switch chat (current: cos)" })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole("heading", { name: "Welcome to Axe" })).toHaveCount(0);
+  await expect(page.getByTestId("first-run")).toHaveCount(0);
   if (wantLight) await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   else await expect(page.locator("html")).not.toHaveAttribute("data-theme", /./);
   const savedSettings = JSON.parse(readFileSync(join(userData, "settings.json"), "utf8")) as { theme: string };

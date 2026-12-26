@@ -67,7 +67,7 @@ function setup(opts: { nodesError?: string; nodes?: typeof NODES; failing?: stri
       const snap: RuntimesListSnapshot = {
         ...spec,
         status: "ready",
-        view: { runtimes: spec.node === "macbook" ? MACBOOK : RUNTIMES, harnesses: [], not_installed: [], clis: {} },
+        view: { runtimes: spec.node === "macbook" ? MACBOOK : RUNTIMES, harnesses: [], not_installed: [], clis: {}, failed_logins: {} },
         error: null,
       };
       return snap;

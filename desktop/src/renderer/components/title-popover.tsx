@@ -61,6 +61,7 @@ export function LocalChatSwitcher({
   onSelectBot,
   onSelectThread,
   onOpenCmdk,
+  onRename,
   onClose,
 }: {
   chats: Chat[];
@@ -73,6 +74,8 @@ export function LocalChatSwitcher({
   onSelectBot: (botName: string) => void;
   onSelectThread: (thread: Chat) => void;
   onOpenCmdk: () => void;
+  /** Renames the active chat's bot (absent: it has none to rename). */
+  onRename?: () => void;
   onClose: () => void;
 }) {
   const [q, setQ] = useState("");
@@ -318,6 +321,11 @@ export function LocalChatSwitcher({
           <span>Global search…</span>
           <kbd className={styles.kbd}>⌘K</kbd>
         </button>
+        {onRename && (
+          <button type="button" className={styles.footerAction} data-fit data-control="rename-bot" onClick={onRename}>
+            Rename…
+          </button>
+        )}
       </div>
     </div>
   );
@@ -332,6 +340,7 @@ export function ScopedThreadPopover({
   anchorRef,
   align = "header",
   onSelectThread,
+  onRename,
   onClose,
 }: {
   parentChatId: number;
@@ -342,6 +351,7 @@ export function ScopedThreadPopover({
   anchorRef?: React.RefObject<HTMLElement | null>;
   align?: "header" | "sidebar";
   onSelectThread: (thread: Chat) => void;
+  onRename?: () => void;
   onClose: () => void;
 }) {
   const [q, setQ] = useState("");
@@ -556,7 +566,13 @@ export function ScopedThreadPopover({
           />
           <span>Include archived</span>
         </label>
-        <span className={styles.footerHint}>Esc to close</span>
+        {onRename ? (
+          <button type="button" className={styles.footerAction} data-fit data-control="rename-bot" onClick={onRename}>
+            Rename…
+          </button>
+        ) : (
+          <span className={styles.footerHint}>Esc to close</span>
+        )}
       </div>
     </div>
   );

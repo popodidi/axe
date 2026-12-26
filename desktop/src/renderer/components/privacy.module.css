@@ -8,6 +8,13 @@
 .wideList {
   width: min(100%, var(--recorded-width));
 }
+.told {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  text-wrap: pretty;
+}
 .stack {
   display: grid;
   gap: var(--space-2);
