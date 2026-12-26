@@ -50,6 +50,8 @@ import {
   type SplitPosition,
 } from "../shared/canvas/split-tree";
 
+import { isResizeDragging, onResizeDragEnd } from "./resize-drag";
+
 export type TabRailPlacement = "top" | "left" | "right" | "bottom";
 
 export type TabRailConfig = {
@@ -200,6 +202,15 @@ export type WorkspaceState = {
   toggleZoom(paneId?: string | null): void;
   setZoom(paneId: string | null): void;
 
+  /** The canvas before each change of its layout (panes, tabs, sizes), oldest first, and those undone. */
+  history: { undo: readonly PersistedWorkspace[]; redo: readonly PersistedWorkspace[] };
+  /** Counts the changes `history` knows, undone ones too: two equal counts, the same canvas. */
+  revision: number;
+  /** Takes the last canvas change back; false: there is none. */
+  undo(): boolean;
+  redo(): boolean;
+  /** Makes everything changed since `history.undo` was `depth` long one step. */
+  asOneStep(depth: number): void;
   serialize(): PersistedWorkspace;
   hydrate(raw: unknown): void;
   /** Puts back an earlier `serialize()` of this window: the panes that stay mounted keep their readiness and title. */
@@ -385,9 +396,50 @@ function hydrateTabFields(
   };
 }
 
+const UNDO_STEPS = 50;
+
+/** Whether two canvases have the same tabs, panes and sizes. Focus, zoom and what a pane shows by itself (a page it went to) are no layout. */
+function sameLayout(a: readonly WorkspaceTab[], b: readonly WorkspaceTab[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((t, i) => {
+      const u = b[i];
+      if (t === u) return true;
+      const ids = Object.keys(t.panes);
+      return (
+        t.id === u.id &&
+        t.title === u.title &&
+        t.root === u.root &&
+        ids.length === Object.keys(u.panes).length &&
+        ids.every((id) => t.panes[id].widgetId === u.panes[id]?.widgetId)
+      );
+    })
+  );
+}
+
+/** `to`, with the panes that are still open as they are now. */
+function withLivePanes(to: PersistedWorkspace, now: PersistedWorkspace): PersistedWorkspace {
+  const live = Object.assign({}, ...now.tabs.map((t) => t.panes)) as Record<string, PaneInstance>;
+  return { ...to, tabs: to.tabs.map((t) => ({ ...t, panes: Object.fromEntries(Object.entries(t.panes).map(([id, p]) => [id, live[id]?.widgetId === p.widgetId ? live[id] : p])) })) };
+}
+
 export function createWorkspaceStore(registry: WidgetRegistry = createDefaultRegistry()) {
   const initialTab = makeEmptyTab("tab_1");
-  return createStore<WorkspaceState>()((set, get) => ({
+  /** Undo, redo and a profile's saved canvas are no change of their own. */
+  let silent = false;
+  const silently = (fn: () => void) => {
+    silent = true;
+    try {
+      fn();
+    } finally {
+      silent = false;
+    }
+  };
+  /** The split being resized: a drag is one change. */
+  let resizing: string | null = null;
+  let lastDrag: string | null = null;
+  onResizeDragEnd(() => (lastDrag = null));
+  const store = createStore<WorkspaceState>()((set, get) => ({
     registry,
     tabs: [initialTab],
     activeTabId: initialTab.id,
@@ -396,6 +448,33 @@ export function createWorkspaceStore(registry: WidgetRegistry = createDefaultReg
     readiness: {},
     titles: {},
     removedWidgets: {},
+    history: { undo: [], redo: [] },
+    revision: 0,
+
+    undo() {
+      const { undo, redo } = get().history;
+      const to = undo[undo.length - 1];
+      if (!to) return false;
+      const now = get().serialize();
+      get().restore(withLivePanes(to, now));
+      set({ history: { undo: undo.slice(0, -1), redo: [...redo, now] } });
+      return true;
+    },
+
+    redo() {
+      const { undo, redo } = get().history;
+      const to = redo[redo.length - 1];
+      if (!to) return false;
+      const now = get().serialize();
+      get().restore(withLivePanes(to, now));
+      set({ history: { undo: [...undo, now], redo: redo.slice(0, -1) } });
+      return true;
+    },
+
+    asOneStep(depth) {
+      const { undo } = get().history;
+      if (undo.length > depth + 1) set({ history: { undo: undo.slice(0, depth + 1), redo: [] } });
+    },
 
     setStoreWidgetRemoved(widgetId, removed) {
       const cur = get().removedWidgets;
@@ -847,6 +926,7 @@ export function createWorkspaceStore(registry: WidgetRegistry = createDefaultReg
     },
 
     resizeSplit(splitId, ratio) {
+      resizing = isResizeDragging() ? splitId : null;
       set((s) => {
         const active = getActiveTab(s.tabs, s.activeTabId);
         const nextRoot = resizeTreeSplit(active.root, splitId, ratio);
@@ -936,117 +1016,148 @@ export function createWorkspaceStore(registry: WidgetRegistry = createDefaultReg
     },
 
     hydrate(raw) {
-      const s = get();
-      if (!raw || typeof raw !== "object") {
-        s.reset();
-        return;
-      }
-      const r = raw as Record<string, unknown>;
-      if (Array.isArray(r.storeManifests)) {
-        for (const m of r.storeManifests) {
-          s.registry.registerStore(m);
-        }
-      }
-
-      // Lossless migration from v1 single-canvas persisted workspace -> initial tab_1.
-      if (r.version === 1) {
-        if (!r.panes || typeof r.panes !== "object") {
-          s.reset();
-          return;
-        }
-        const usedPaneIds = new Set<string>();
-        const tab = hydrateTabFields(s.registry, r, "tab_1", null, usedPaneIds);
-        set({
-          tabs: [tab],
-          activeTabId: tab.id,
-          tabRail: { ...DEFAULT_TAB_RAIL },
-          ...mirrorActiveTab(tab),
-          readiness: {},
-          titles: {},
-          removedWidgets: {},
-        });
-        return;
-      }
-
-      if (r.version !== 2 || !Array.isArray(r.tabs)) {
-        s.reset();
-        return;
-      }
-
-      const usedTabIds = new Set<string>();
-      const usedPaneIds = new Set<string>();
-      const loadedTabs: WorkspaceTab[] = [];
-
-      for (const rawTab of r.tabs) {
-        if (!rawTab || typeof rawTab !== "object") continue;
-        const t = rawTab as Record<string, unknown>;
-        const candidateId = typeof t.id === "string" && t.id.trim() ? t.id.trim() : nextId("tab", usedTabIds);
-        const tabId = usedTabIds.has(candidateId) ? nextId("tab", usedTabIds) : candidateId;
-        usedTabIds.add(tabId);
-        loadedTabs.push(hydrateTabFields(s.registry, t, tabId, normalizeTabTitle(t.title), usedPaneIds));
-      }
-
-      // Drop empty tabs (saved empty, or every pane gone) unless nothing else is left;
-      // a dropped active tab hands over to its neighbour, as on close.
-      const cleanTabs = loadedTabs.filter((t) => !isEmptyTab(t));
-      const rawActiveIdx = loadedTabs.findIndex((t) => t.id === r.activeTabId);
-      let activeTabId: string;
-      if (cleanTabs.length === 0) {
-        const kept = loadedTabs[Math.max(rawActiveIdx, 0)] ?? makeEmptyTab("tab_1");
-        cleanTabs.push(kept);
-        activeTabId = kept.id;
-      } else if (rawActiveIdx < 0) {
-        activeTabId = cleanTabs[0].id;
-      } else {
-        const nonEmptyBefore = loadedTabs.slice(0, rawActiveIdx).filter((t) => !isEmptyTab(t)).length;
-        activeTabId = isEmptyTab(loadedTabs[rawActiveIdx])
-          ? cleanTabs[Math.min(nonEmptyBefore, cleanTabs.length - 1)].id
-          : loadedTabs[rawActiveIdx].id;
-      }
-
-      const rawRail = r.tabRail && typeof r.tabRail === "object" ? (r.tabRail as Record<string, unknown>) : {};
-      const tabRail: TabRailConfig = {
-        placement: isValidPlacement(rawRail.placement) ? rawRail.placement : DEFAULT_TAB_RAIL.placement,
-        collapsed: typeof rawRail.collapsed === "boolean" ? rawRail.collapsed : DEFAULT_TAB_RAIL.collapsed,
-      };
-
-      const active = getActiveTab(cleanTabs, activeTabId);
-      set({
-        tabs: cleanTabs,
-        activeTabId: active.id,
-        tabRail,
-        ...mirrorActiveTab(active),
-        readiness: {},
-        titles: {},
-        removedWidgets: {},
-      });
+      silently(() => load(raw));
+      set({ history: { undo: [], redo: [] } });
     },
 
     restore(raw) {
       const before = get();
-      before.hydrate(raw);
+      const was = before.serialize();
+      silently(() => load(raw));
       const stay = (id: string) => {
-        const was = before.tabs.find((t) => id in t.panes)?.panes[id];
+        const old = before.tabs.find((t) => id in t.panes)?.panes[id];
         const now = get().tabs.find((t) => id in t.panes)?.panes[id];
-        return !!was && !!now && was.widgetId === now.widgetId && was.version === now.version && was.entryRef === now.entryRef;
+        return !!old && !!now && old.widgetId === now.widgetId && old.version === now.version && old.entryRef === now.entryRef;
       };
       const kept = <T>(of: Record<string, T>) => Object.fromEntries(Object.entries(of).filter(([id]) => stay(id)));
-      set({ readiness: kept(before.readiness), titles: kept(before.titles), removedWidgets: before.removedWidgets });
+      set({
+        readiness: kept(before.readiness),
+        titles: kept(before.titles),
+        removedWidgets: before.removedWidgets,
+        history: { undo: [...before.history.undo, was].slice(-UNDO_STEPS), redo: [] },
+        revision: before.revision + 1,
+      });
     },
 
     reset() {
-      const fresh = makeEmptyTab("tab_1");
+      silently(() => blank());
+      set({ history: { undo: [], redo: [] } });
+    },
+  }));
+  const blank = () => {
+    const fresh = makeEmptyTab("tab_1");
+    store.setState({
+      tabs: [fresh],
+      activeTabId: fresh.id,
+      tabRail: { ...DEFAULT_TAB_RAIL },
+      ...mirrorActiveTab(fresh),
+      readiness: {},
+      titles: {},
+      removedWidgets: {},
+    });
+  };
+  const load = (raw: unknown) => {
+    const { getState: get, setState: set } = store;
+    const s = get();
+    if (!raw || typeof raw !== "object") {
+      blank();
+      return;
+    }
+    const r = raw as Record<string, unknown>;
+    if (Array.isArray(r.storeManifests)) {
+      for (const m of r.storeManifests) {
+        s.registry.registerStore(m);
+      }
+    }
+
+    // Lossless migration from v1 single-canvas persisted workspace -> initial tab_1.
+    if (r.version === 1) {
+      if (!r.panes || typeof r.panes !== "object") {
+        blank();
+        return;
+      }
+      const usedPaneIds = new Set<string>();
+      const tab = hydrateTabFields(s.registry, r, "tab_1", null, usedPaneIds);
       set({
-        tabs: [fresh],
-        activeTabId: fresh.id,
+        tabs: [tab],
+        activeTabId: tab.id,
         tabRail: { ...DEFAULT_TAB_RAIL },
-        ...mirrorActiveTab(fresh),
+        ...mirrorActiveTab(tab),
         readiness: {},
         titles: {},
         removedWidgets: {},
       });
-    },
-  }));
+      return;
+    }
+
+    if (r.version !== 2 || !Array.isArray(r.tabs)) {
+      blank();
+      return;
+    }
+
+    const usedTabIds = new Set<string>();
+    const usedPaneIds = new Set<string>();
+    const loadedTabs: WorkspaceTab[] = [];
+
+    for (const rawTab of r.tabs) {
+      if (!rawTab || typeof rawTab !== "object") continue;
+      const t = rawTab as Record<string, unknown>;
+      const candidateId = typeof t.id === "string" && t.id.trim() ? t.id.trim() : nextId("tab", usedTabIds);
+      const tabId = usedTabIds.has(candidateId) ? nextId("tab", usedTabIds) : candidateId;
+      usedTabIds.add(tabId);
+      loadedTabs.push(hydrateTabFields(s.registry, t, tabId, normalizeTabTitle(t.title), usedPaneIds));
+    }
+
+    // Drop empty tabs (saved empty, or every pane gone) unless nothing else is left;
+    // a dropped active tab hands over to its neighbour, as on close.
+    const cleanTabs = loadedTabs.filter((t) => !isEmptyTab(t));
+    const rawActiveIdx = loadedTabs.findIndex((t) => t.id === r.activeTabId);
+    let activeTabId: string;
+    if (cleanTabs.length === 0) {
+      const kept = loadedTabs[Math.max(rawActiveIdx, 0)] ?? makeEmptyTab("tab_1");
+      cleanTabs.push(kept);
+      activeTabId = kept.id;
+    } else if (rawActiveIdx < 0) {
+      activeTabId = cleanTabs[0].id;
+    } else {
+      const nonEmptyBefore = loadedTabs.slice(0, rawActiveIdx).filter((t) => !isEmptyTab(t)).length;
+      activeTabId = isEmptyTab(loadedTabs[rawActiveIdx])
+        ? cleanTabs[Math.min(nonEmptyBefore, cleanTabs.length - 1)].id
+        : loadedTabs[rawActiveIdx].id;
+    }
+
+    const rawRail = r.tabRail && typeof r.tabRail === "object" ? (r.tabRail as Record<string, unknown>) : {};
+    const tabRail: TabRailConfig = {
+      placement: isValidPlacement(rawRail.placement) ? rawRail.placement : DEFAULT_TAB_RAIL.placement,
+      collapsed: typeof rawRail.collapsed === "boolean" ? rawRail.collapsed : DEFAULT_TAB_RAIL.collapsed,
+    };
+
+    const active = getActiveTab(cleanTabs, activeTabId);
+    set({
+      tabs: cleanTabs,
+      activeTabId: active.id,
+      tabRail,
+      ...mirrorActiveTab(active),
+      readiness: {},
+      titles: {},
+      removedWidgets: {},
+    });
+  };
+  store.subscribe((cur, prev) => {
+    if (silent || (cur.tabs === prev.tabs && cur.tabRail === prev.tabRail)) return;
+    if (cur.tabRail === prev.tabRail && sameLayout(cur.tabs, prev.tabs)) return;
+    const { undo } = prev.history;
+    const drag = resizing;
+    resizing = null;
+    if (drag !== null && drag === lastDrag && undo.length) {
+      store.setState({ revision: prev.revision + 1 });
+      return;
+    }
+    lastDrag = drag;
+    const before: PersistedWorkspace = { ...cur.serialize(), tabs: prev.tabs, activeTabId: prev.activeTabId, tabRail: prev.tabRail };
+    store.setState({ history: { undo: [...undo, before].slice(-UNDO_STEPS), redo: [] }, revision: prev.revision + 1 });
+  });
+  return store;
 }
 
 export type WorkspaceStoreApi = StoreApi<WorkspaceState>;
