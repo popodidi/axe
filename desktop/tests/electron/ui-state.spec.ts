@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 
 const axe = new LocalAxe();
 const userData = mkdtempSync(join(tmpdir(), "axe-desktop-ui-state-"));
@@ -118,8 +119,7 @@ test("Full chat and a 2-tab canvas with a 2-pane split survive reload and relaun
     await expect(page.locator('[data-testid="canvas-workspace"] [data-widget-id="axe.doc"]')).toHaveCount(1, { timeout: 15_000 });
     await beta.click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-testid="canvas-workspace"] [data-widget-id="axe.doc"]')).toHaveCount(2, { timeout: 15_000 });
-    const offer = page.getByTestId("notify-offer");
-    if (await offer.isVisible().catch(() => false)) await offer.getByRole("button", { name: /Not now|Dismiss/i }).click();
+    await dismissOffer(app);
 
     // Tab 2 (⌘T picks first in ⌘K), with a third doc; then back to Tab 1 so the active tab is not the last made.
     await page.keyboard.press(`${PRIMARY_MOD}+t`);

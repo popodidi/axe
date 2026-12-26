@@ -41,6 +41,7 @@ import { useFullExit, useWindowSize } from "./companion-motion";
 import shell from "./components/shell.module.css";
 import { workspaceInsets } from "./companion-geometry";
 import { emitWorkspaceWidthDelta, isResizeDragging, onResizeDragEnd } from "./resize-drag";
+import { CardStack } from "./components/card-stack";
 import { NotifyOffer } from "./components/notify-offer";
 import { UpdateBanner, UpdateRequired, useUpdates } from "./components/update-banner";
 import banners from "./components/activation-banner.module.css";
@@ -99,7 +100,7 @@ function Frame({
   start,
   middle,
   end,
-  banner,
+  cards,
   theme = "dark",
   showCanvas = false,
   profileId = null,
@@ -111,7 +112,7 @@ function Frame({
   start?: React.ReactNode;
   middle?: React.ReactNode;
   end?: React.ReactNode;
-  banner?: React.ReactNode;
+  cards?: React.ReactNode;
   theme?: "dark" | "light";
   showCanvas?: boolean;
   profileId?: string | null;
@@ -126,7 +127,6 @@ function Frame({
   const resizing = useHud((s) => s.resizing);
   const windowState = useWindowState();
   const workspaceRef = useRef<HTMLElement>(null);
-  const bannerStackRef = useRef<HTMLDivElement>(null);
   const lastInsetsRef = useRef<{ left: number; right: number } | null>(null);
 
   useLayoutEffect(() => {
@@ -138,11 +138,6 @@ function Frame({
       if (ws) {
         ws.style.left = `${i.left}px`;
         ws.style.right = `${i.right}px`;
-      }
-      const stack = bannerStackRef.current;
-      if (stack) {
-        stack.style.left = `calc(${i.left}px + var(--space-2))`;
-        stack.style.right = `calc(${i.right}px + var(--space-2))`;
       }
       if (notifyDelta && prev && form === "side") {
         const deltaW = prev.left + prev.right - (i.left + i.right);
@@ -178,11 +173,7 @@ function Frame({
         {showCanvas ? <CanvasWorkspace theme={theme} profileId={profileId} flashedPaneIds={flashedPaneIds} loading={canvasLoading} /> : <DotCanvas />}
         {rcFrame}
       </main>
-      {banner && (
-        <div ref={bannerStackRef} className={banners.stack}>
-          {banner}
-        </div>
-      )}
+      {cards}
       {children}
     </div>
   );
@@ -462,11 +453,11 @@ function Shell() {
           )}
         </>
       }
-      banner={
-        <>
+      cards={
+        <CardStack hasPanes={hasNativeChildPane} panesShown={!nativeChildOccluded} below={<RcAttributionBar drive={drive} />}>
           <UpdateRequired state={updates} />
           <NotifyOffer profile={activeId ?? null} />
-        </>
+        </CardStack>
       }
     >
       {activeId && !workspaceLoading && (
@@ -485,7 +476,6 @@ function Shell() {
           flashWindow={flashTarget === "window"}
         />
       )}
-      <RcAttributionBar drive={drive} />
       <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} section={section} onSectionChange={onSectionChange} />
       {pair}
       <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">

@@ -20,6 +20,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
+import { dismissOffer } from "./dismiss-offer";
 
 const axe = new LocalAxe();
 let fixtureServer: Server;
@@ -246,10 +247,7 @@ test("Cmd/Ctrl-W and native File -> Close Pane close active panes (including chi
     await saveShot(app, page, "02-after-child-browser-closed");
 
     // Dismiss notification offer banner if shown so screenshots and pane headers are unobstructed.
-    const notNow = page.getByTestId("notify-offer").getByRole("button", { name: "Not now" });
-    if (await notNow.isVisible().catch(() => false)) {
-      await notNow.click();
-    }
+    await dismissOffer(app);
 
     // 6. Zoom the focused pane (also verifies host focus returned after closing child view), then dispatch native File -> Close Pane.
     await page.keyboard.press(`${PRIMARY_MOD}+Shift+z`);

@@ -960,12 +960,14 @@ stops at **⌘Q**. Which ones exist is decided on the server by the owner's
 subscriptions ([Notifications](../concepts/notifications.md)); Desktop only
 presents them (`desktop/src/main/notify/notification-center.ts`).
 
-1. Once you are connected and have a chat, a card above the companion offers
-   **Turn on notifications**. **Enable notifications** subscribes the owner
-   to escalated tasks, bot replies and mentions, and failed services and
-   routines (`desktop/src/main/notify/offer.ts`), then shows one banner, which
-   makes macOS ask to allow notifications. **Not now** hides the card on
-   this Mac.
+1. Once you are connected and have a chat, a card at the top center of the
+   window, over the canvas and the chat, offers **Turn on notifications**. It
+   stays above web pages and store widgets, which keep running under it
+   (`desktop/src/renderer/components/card-stack.tsx`). **Enable
+   notifications** subscribes the owner to escalated tasks, bot replies and
+   mentions, and failed services and routines
+   (`desktop/src/main/notify/offer.ts`), then shows one banner, which makes
+   macOS ask to allow notifications. **Not now** hides the card on this Mac.
 2. A banner per chat collects a burst of messages (2.5 seconds) into one.
    None shows for the chat the focused window is showing, or while muted.
 3. Clicking a chat banner opens that chat (a thread over its parent);
