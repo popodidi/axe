@@ -134,7 +134,7 @@ describe("commands in ⌘K", () => {
 
   it("finds a command by its words and a layout by its name", () => {
     expect(ids("undo").first).toEqual(["canvas.undo"]);
-    expect(ids("layouts").first).toEqual(["layouts.show"]);
+    for (const q of ["layout", "layouts"]) expect(ids(q).first).toEqual(["layouts.show"]);
     expect(ids("morning").first).toEqual(["layouts.open:Morning review"]);
     expect(ids("theme").first).toEqual(["theme.toggle"]);
   });

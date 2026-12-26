@@ -703,10 +703,23 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     clears the intent without altering the layout.
   - Type `settings`, or the name of a section such as `voice`, `remote
     control` or `notification rules`, to open [Settings](#settings) there.
+  - Type what you want to do, such as `undo`, `theme`, `sidebar`, `layouts` or
+    `updates`, to run that command, or the name of a saved
+    [layout](#canvas-layouts-and-undo) to open it.
 - **⌘,** (**Ctrl+,**) opens [Settings](#settings).
 - **⌘.** takes control back from a bot driving the window
   ([Remote control](#5e-remote-control)).
 - With **Reduce motion** on in macOS, forms change at once.
+
+### Canvas layouts and undo
+
+- **Undo canvas change** and **Redo canvas change** in **⌘K** take back and
+  repeat what happened to the canvas: panes and tabs opened, closed, moved or
+  resized, by you or by a bot (up to 50 steps, until Axe restarts).
+- **Canvas layouts…**, in **⌘K** and in the tab rail's menu, keeps the canvas
+  with its tabs, panes and sizes under a name (up to 30 for each profile, on
+  this Mac). Opening one replaces what is on the canvas; **Undo canvas change**
+  brings that back. With a name that exists, **Save** becomes **Replace**.
 
 ### Settings
 
@@ -1120,7 +1133,21 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `settings.rules.*`, `settings.notifications.*` | see [Notification settings](#notification-settings-over-remote-control) | the controls of **Notification Rules** and **Notifications** (`settings`) |
 | `profile.active` | read-only | active profile name (`view`) |
 | `rc.leases` | read-only | active per-run bot leases (`view`) |
-| `search.open` (action) | none | opens ⌘K search (`view`) |
+| `window.fullScreen` | `true` \| `false` | full screen; the answer comes when the window is there (`view`) |
+| `window.size` | `{"width": …, "height": …}` | the window's size in px, at least 560 × 480 and at most the screen; refused with `rc_unavailable` in full screen (`view`) |
+| `sidebar.open`, `sidebar.width` | `true` \| `false`; px | the chat list of the full chat; opening it needs `companion.form=full` (`view`) |
+| `chat.threadFocus`, `chat.threadWidth` | `true` \| `false`; px | whether the open thread takes the whole full chat, and its width beside it (`view`) |
+| `search.open` (action) | optional `query`, `filter` (`bot`, `thread`, `task`, `doc`, `blob`, `widget`) | opens ⌘K search, with that text and filter filled in (`view`) |
+| `ui.preview` (action) | `target`: `doc:<path>`, `task:<id>`, `blob:<sha256>`, `widget:<id>`, `tunnel:<id>` or a web address | previews that item, as a click on it does (`view`) |
+| `ui.back` (action) | none | closes the topmost layer, as Esc does: Settings, a preview, search, the open thread, the full chat. Leaves unsaved Settings, a voice message, a reply and a new thread of yours alone (`view`) |
+| `ui.controls` (action) | none | lists the small buttons on screen that `ui.click` can click: command, label, pane and whether each is on (`view`) |
+| `ui.click` (action) | `command`, optional `pane`, `label` | clicks one of them, such as a section of a pane, **Retry** or **Show more** (`view`) |
+| `settings.voice.model` | `auto` or an installed model's id | the speech model of [voice input](#5c-voice-input) (`settings`) |
+| `settings.voice.language`, `settings.voice.microphone` | a language; `default` or a microphone's name | what voice input expects and records with (`settings`) |
+| `settings.voice.models` | read-only | the speech models this Mac can use, and which are installed (`settings`) |
+| `settings.voice.download` (action) | `model`, optional `stop` | downloads a speech model, or stops the download; removing one is yours (`settings`) |
+| `settings.updates` | read-only | this app's version, and whether a newer one is out (`settings`) |
+| `settings.updates.check` (action) | none | looks for an update now; it never downloads or installs one (`settings`) |
 | `chat.open` (action) | `chat`, optional `message` | shows that chat, or thread (its own id is enough), and scrolls to the message (`view`) |
 | `chat.draft` (action) | `text` (≤ 8000 chars) | puts text in the open chat's message box for you to send; refused with `rc_draft_taken` while you have something there (`view`) |
 | `ui.highlight` (action) | `at`: `search`, `chat`, `chat-title`, `chat-list`, `message-box`, `thread`, `chat-layout`, `chat-hide`, `profile`, `theme`, `canvas` or `pane:<paneId>`; optional `caption` (≤ 120 chars), `seconds` (1 to 30, default 8) | a ring around that control with the caption beside it, until the time is up or you use it; refused with `rc_occluded` when it is not on screen (`view`) |
@@ -1133,14 +1160,19 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.tab.create` (action) | optional `title`, `activate` | creates a fresh blank canvas workspace tab for the agent to fill; closing its last pane closes it again, and a new-tab pick or restart drops it if still empty (`view`) |
 | `workspace.tab.select` (action) | `tabId` | switches to an existing canvas workspace tab (`view`) |
 | `workspace.tab.rename` (action) | `tabId`, `title` (string or `null`) | renames a tab or resets to its auto-derived title (`view`) |
+| `workspace.tab.move` (action) | `tabId`, `index` (0 is the first) | moves a tab to that place in the row (`view`) |
+| `workspace.undo`, `workspace.redo` (actions) | none | takes the last canvas change back, whoever made it, or makes it again (`view`) |
+| `workspace.layouts` | read-only | the saved [canvas layouts](#canvas-layouts-and-undo), newest first (`view`) |
+| `workspace.layouts.save`, `workspace.layouts.open` (actions) | `name` | saves the canvas under a new name, or opens a saved one. Replacing and deleting a layout are yours (`view`) |
 | `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |
 | `workspace.pane.open` (action) | `widget`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including the overviews `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals` and `axe.pulse`, which take no bindings) or store-hosted `canvas.widget.v1` generated widget in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
 | `workspace.pane.split` (action) | `position`, `widget`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in the active tab in a chosen direction (`view`) |
 | `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
 | `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |
 | `workspace.pane.navigate` (action) | `paneId` + resource binding or browser `action` | navigates a pane or browser history (`view`) |
-| `workspace.pane.configure` (action) | `paneId`, `mode` (`patch`\|`replace`), optional `ifConfigRev`, `config`, `bindings`, `manifest`, `version` | live-updates config/bindings, or remounts when the version or the manifest's bundle (`entry.ref`) changes, so republishing a bundle at the same semver hot-remounts the pane; returns `applied` (`live`\|`remount`) and the pane's `entryRef`; rolls back on invalid config (`view`) |
+| `workspace.pane.configure` (action) | `paneId`, `mode` (`patch`\|`replace`), optional `ifConfigRev`, `config`, `bindings`, `uiState`, `manifest`, `version` | live-updates config/bindings, sets what the pane shows (`uiState`, such as its filters), or remounts when the version or the manifest's bundle (`entry.ref`) changes, so republishing a bundle at the same semver hot-remounts the pane; returns `applied` (`live`\|`remount`) and the pane's `entryRef`; rolls back on invalid config (`view`) |
 | `workspace.pane.inspect` (action) | `paneId` | read-only inspection of manifest metadata, `configRev`, authorized capabilities, and readiness; store (Tier-2) panes add sandbox diagnostics: `status` (`loading`, `ready`, `error`, `crashed`, or `unmounted` when no sandbox runs for the pane), `error` (load or runtime error text), `entryRef` (the running `blob:<sha256>` bundle) and `blockedEvents` (the newest 10 blocked network, navigation, popup or capability attempts) (`view`) |
+| `workspace.pane.window` (action) | `paneId` | opens the pane's widget in a window of its own (`view`) |
 | `workspace.pane.close` (action) | `paneId` | closes the pane UI view only (never deletes server resources) (`view`) |
 | `workspace.batch` (action) | `ops` (1–8 workspace pane/tab/rail ops, `$0`..`$7` back-references), `atomic` | applies a bounded batch atomically as a single Undo entry (`view`) |
 | `workspace.screenshot` (action) | `target` (`app`\|`canvas`\|`companion`\|`pane:<id>`), `format`, `scale`, `maxWidth`, `maxHeight`, `waitReady` | captures a composite screenshot (main + child views) of the active visible tab to a private `axe blob` with sealed-form masking (returns `rc_occluded` for panes in inactive tabs); requires a separate explicit `screenshot` grant (`view`, `screenshot`) |
@@ -1175,6 +1207,10 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   control permissions or your privacy choices, delete something, install an
   update or switch the profile. Their names cannot be added to the list above
   (`RC_OWNER_ONLY` in `desktop/src/shared/rc.ts`).
+- **Everything else you can do with a click, a bot can do too.** Buttons, ⌘K,
+  the menus and `axe rc` share one list of commands
+  (`desktop/src/shared/commands.ts`). Each one names its entry above or says why
+  it is only yours; see [What a bot can and cannot do](#what-a-bot-can-and-cannot-do).
 - **Owner calls** apply immediately without a lease (no window frame,
   attribution line only) and pause any active bot driver. Task runs and
   non-run credentials are refused with `rc_denied`.
@@ -1303,6 +1339,35 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   revisioned `patch` events coalesced at 50 ms on Desktop and `lease`
   lifecycle events, ending with `offline` if Desktop disconnects or
   `rc_ended` if the watcher's lease ends.
+
+### What a bot can and cannot do
+
+With your permission, a bot can do this in the window:
+
+| Area | With `axe rc` |
+|---|---|
+| Window | full screen, size, theme, going back |
+| Chat | show, hide, dock and size it; open a chat, a thread or a message; the chat list; thread width and focus; put a draft in the message box |
+| Canvas | open, select, rename, move and close tabs; place and collapse the tab rail; undo and redo; save and open layouts |
+| Panes | open, split, close, select, zoom, resize, move, configure, navigate, open in a window, and use a pane's own buttons |
+| Search and previews | search with a query and a filter, open a result, preview an item, open it in a pane |
+| Settings | open any section; theme, app icon, notifications, voice, checking for updates |
+
+These stay yours, and a bot that tries is told so (`rc_denied`):
+
+| Only you | Why |
+|---|---|
+| Send, reply, react, start a thread, attach a file, press a message's button | it speaks as you |
+| Sign in to a page, fill in a password or a sealed form | passwords and sealed forms |
+| Allow, pause or stop a bot, answer its question | remote control's own permissions |
+| Settings → Privacy, reporting a problem | privacy choices |
+| Delete a message, a speech model or a layout, or replace a layout | deleting |
+| Download or install an update, install the `axe` command | installing software |
+| Switch, add or delete a profile; server address, keys, the local node, first run | who and what this Mac connects to |
+| Record with the microphone, copy to the clipboard, let macOS show notifications | they reach past the window |
+| Open something in another app, or the Portal signed in as you | they leave Axe |
+| Rename or archive a chat or a bot, start a chat with a bot, a node's speech model | it changes the server; a bot has its own `axe` commands for that, with its own rights |
+| Close the window | it is where you see what a bot does |
 
 ### Many steps in one command
 

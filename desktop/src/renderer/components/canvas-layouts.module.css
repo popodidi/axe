@@ -24,7 +24,7 @@
   flex-direction: column;
   gap: var(--space-2px);
   overflow-y: auto;
-  max-height: 320px;
+  max-height: 40vh;
   margin: var(--space-12px) 0 0;
   padding: 0;
   list-style: none;

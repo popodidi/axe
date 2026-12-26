@@ -45,7 +45,7 @@ export const COMMANDS = {
 
   // The chat
   "chat.visibility": { area: "Chat", title: "Show or hide the chat", keys: "toggleChatVisibility", rc: ["companion.form"], words: "show hide chat" },
-  "chat.layout": { area: "Chat", title: "Switch between side and full chat", keys: "toggleChatLayout", rc: ["companion.form"], words: "side full chat layout" },
+  "chat.layout": { area: "Chat", title: "Switch between side and full chat", keys: "toggleChatLayout", rc: ["companion.form"], words: "side full chat" },
   "chat.side": { area: "Chat", title: "Dock the chat left or right", rc: ["companion.side"] },
   "chat.width": { area: "Chat", title: "Resize the chat", rc: ["companion.width"] },
   "chat.open": { area: "Chat", title: "Open a chat or a thread", rc: ["chat.open"] },
@@ -68,8 +68,8 @@ export const COMMANDS = {
   "tab.close": { area: "Canvas", title: "Close a canvas tab", rc: ["workspace.tab.close"] },
   "tabs.place": { area: "Canvas", title: "Move the canvas tabs to another edge", rc: ["workspace.tabRail.placement"] },
   "tabs.collapse": { area: "Canvas", title: "Collapse the canvas tabs", rc: ["workspace.tabRail.collapsed"] },
-  "canvas.undo": { area: "Canvas", title: "Undo canvas change", rc: ["workspace.undo"], words: "undo canvas change layout" },
-  "canvas.redo": { area: "Canvas", title: "Redo canvas change", rc: ["workspace.redo"], words: "redo canvas change layout" },
+  "canvas.undo": { area: "Canvas", title: "Undo canvas change", rc: ["workspace.undo"], words: "undo canvas change" },
+  "canvas.redo": { area: "Canvas", title: "Redo canvas change", rc: ["workspace.redo"], words: "redo canvas change" },
   "layouts.show": { area: "Canvas", title: "Canvas layouts…", rc: ["workspace.layouts"], words: "canvas layouts save layout open saved" },
   "layouts.open": { area: "Canvas", title: "Open a saved layout", rc: ["workspace.layouts.open"] },
   "layouts.save": { area: "Canvas", title: "Save the canvas as a layout", rc: ["workspace.layouts.save"] },
