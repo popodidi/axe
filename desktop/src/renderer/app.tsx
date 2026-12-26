@@ -486,24 +486,10 @@ function Shell() {
   const settingsDialog = (
     <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} target={target} onSectionChange={onSectionChange} onHeld={onHeld} />
   );
-  if (!state.profiles.length || active?.setup)
-    return (
-      <Frame
-        theme={resolvedTheme}
-        end={state.profiles.length > 1 && <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />}
-        cards={
-          <CardStack hasPanes={false} panesShown={false}>
-            <UpdateRequired state={updates} />
-          </CardStack>
-        }
-      >
-        <FirstRunWindow state={state} onFound={onFound} />
-        {active && settingsDialog}
-        {pair}
-        {newProfile}
-        {reportDialog}
-      </Frame>
-    );
+  // One tree for the first run and the workspace: what is open over them
+  // (Settings, a report, the profile menu) stays as it is, typed text too,
+  // when a first run ends or gives way to another profile.
+  const firstRun = !state.profiles.length || !!active?.setup;
   const isFull = form === "full";
   const isHidden = form === "hidden";
   const searchKey = shortcutKeycap("search");
@@ -513,19 +499,22 @@ function Shell() {
     <ProfileIdContext.Provider value={activeProfileKey}>
       <Frame
       theme={resolvedTheme}
-      showCanvas={!!activeId}
-      profileId={activeId ?? null}
+      showCanvas={!firstRun && !!activeId}
+      profileId={firstRun ? null : (activeId ?? null)}
       flashedPaneIds={flashedPaneIds}
       canvasLoading={workspaceLoading}
       middle={
-        <div className={banners.pills}>
-          <RcDrivePill drive={drive} />
-          <ActivationBanner state={state} onSettings={openSettings} />
-          {!state.activation.error && <CliBanner />}
-          <UpdateBanner state={updates} />
-        </div>
+        !firstRun && (
+          <div className={banners.pills}>
+            <RcDrivePill drive={drive} />
+            <ActivationBanner state={state} onSettings={openSettings} />
+            {!state.activation.error && <CliBanner />}
+            <UpdateBanner state={updates} />
+          </div>
+        )
       }
       start={
+        !firstRun &&
         activeId && (
           <>
             {isFull && (
@@ -547,16 +536,18 @@ function Shell() {
       }
       end={
         <>
-          <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />
-          <ChromeButton
-            label={resolvedTheme === "light" ? "Switch to dark theme" : "Switch to light theme"}
-            onClick={() => command("theme.toggle")}
-            command="theme.toggle"
-            testId="chrome-theme"
-          >
-            {resolvedTheme === "light" ? <MoonGlyph /> : <SunGlyph />}
-          </ChromeButton>
-          {activeId && (
+          {(!firstRun || state.profiles.length > 1) && <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />}
+          {!firstRun && (
+            <ChromeButton
+              label={resolvedTheme === "light" ? "Switch to dark theme" : "Switch to light theme"}
+              onClick={() => command("theme.toggle")}
+              command="theme.toggle"
+              testId="chrome-theme"
+            >
+              {resolvedTheme === "light" ? <MoonGlyph /> : <SunGlyph />}
+            </ChromeButton>
+          )}
+          {!firstRun && activeId && (
             <>
               <ChromeDivider />
               <ChromeButton
@@ -581,9 +572,9 @@ function Shell() {
       }
       cards={
         <>
-        <CardStack {...panes}>
+        <CardStack hasPanes={!firstRun && panes.hasPanes} panesShown={!firstRun && panes.panesShown}>
           <UpdateRequired state={updates} />
-          {found && (
+          {!firstRun && found && (
             <FoundAxe
               data-command="setup.finish"
               onClose={() => setFound(false)}
@@ -593,15 +584,16 @@ function Shell() {
               }}
             />
           )}
-          {!isFull && !touring && <NotifyOffer profile={activeId ?? null} />}
-          {activeId && !workspaceLoading && <PrivacyNotice key={activeId} driven={drive.driver !== null || drive.watcher !== null || !!drive.prompt} />}
+          {!firstRun && !isFull && !touring && <NotifyOffer profile={activeId ?? null} />}
+          {!firstRun && activeId && !workspaceLoading && <PrivacyNotice key={activeId} driven={drive.driver !== null || drive.watcher !== null || !!drive.prompt} />}
         </CardStack>
-        <RcPointer {...panes} stopped={!!drive.takenOver || !state.app.rc.enabled} />
-        <RcQuestions {...panes} questions={drive.questions} />
+        {!firstRun && <RcPointer {...panes} stopped={!!drive.takenOver || !state.app.rc.enabled} />}
+        {!firstRun && <RcQuestions {...panes} questions={drive.questions} />}
         </>
       }
     >
-      {activeId && !workspaceLoading && (
+      {firstRun && <FirstRunWindow state={state} onFound={onFound} />}
+      {!firstRun && activeId && !workspaceLoading && (
         <Hud
           key={activeId}
           profileId={activeId}
@@ -618,14 +610,14 @@ function Shell() {
           notice={!touring && <NotifyOffer profile={activeId} inline />}
         />
       )}
-      {activeId && <CanvasLayouts />}
+      {!firstRun && activeId && <CanvasLayouts />}
       {settingsDialog}
       {pair}
       {newProfile}
       {reportDialog}
-      <RcConsentDialog drive={drive} />
+      {!firstRun && <RcConsentDialog drive={drive} />}
       {/* The docked chat and a pane flash by themselves; any other change is the window's. */}
-      <RcRing drive={drive} flash={flashTarget === "companion" ? form !== "side" : flashTarget === "window" && !flashedPaneIds.size} />
+      {!firstRun && <RcRing drive={drive} flash={flashTarget === "companion" ? form !== "side" : flashTarget === "window" && !flashedPaneIds.size} />}
     </Frame>
     </ProfileIdContext.Provider>
   );
