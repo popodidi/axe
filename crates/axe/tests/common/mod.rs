@@ -356,23 +356,6 @@ pub fn key_for(db: &Path, principal: &str) -> String {
     secret
 }
 
-/// Message `id`: an inbound Telegram message from the (verified) owner, on
-/// the first bot's chat, so a bot's `--owner-ref "msg #<id>"` cites a real
-/// owner decision (`iam::verify_owner_cite`).
-pub fn owner_message(db: &Path, id: i64) {
-    let conn = rusqlite::Connection::open(db).unwrap();
-    conn.busy_timeout(std::time::Duration::from_secs(10))
-        .unwrap();
-    conn.execute_batch(&format!(
-        "INSERT OR IGNORE INTO owner_identities(kind, external_user_id, verified_at)
-          VALUES('telegram','42','2026-12-11T00:00:00Z');
-         INSERT INTO bot_messages(id, bot_id, direction, chat_id, message_id, from_id, kind, text, at)
-          VALUES({id}, (SELECT min(id) FROM bots), 'in', 42, {id}, 42, 'text', 'go ahead',
-                 '2026-12-11T00:00:00Z');"
-    ))
-    .unwrap();
-}
-
 /// The owner's key `token` (when it has an API key's shape) in a started
 /// server's database.
 pub fn seed_keys(db: &Path, token: Option<&str>) {

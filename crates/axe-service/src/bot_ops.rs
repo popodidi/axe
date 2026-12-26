@@ -98,6 +98,39 @@ fn check_bot_exec_fields(
     Ok(Some((why, target)))
 }
 
+/// A bot's rename never changes who holds access to what
+/// ([`iam::rename_access`]): that is the owner's to set.
+fn check_rename(
+    conn: &Connection,
+    ctx: &iam::Ctx,
+    req: &Request,
+) -> anyhow::Result<Option<(String, String)>> {
+    let Some(to) = req.body.get("to").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let (from, to) = (bot_resource(req), format!("bot:{}", to.trim()));
+    let changed = iam::rename_access(conn, &from, &to)?;
+    Ok((!changed.is_empty()).then(|| {
+        let why = format!(
+            "{} may not rename {from} to {to}: access is by name, and the rename would change it ({}); ask the owner to rename it",
+            ctx.principal,
+            changed.join(", ")
+        );
+        (why, from.clone())
+    }))
+}
+
+/// A node holds `bot.control` to run every bot, not to change what the owner
+/// decides about one (its name, its retro settings).
+fn not_a_node(c: &Call, what: &str) -> Result<(), ServiceError> {
+    if c.caller.node {
+        return Err(ServiceError::forbidden(format!(
+            "a node may not change a bot's {what}: the owner or the bot does"
+        )));
+    }
+    Ok(())
+}
+
 fn check_channel_security(
     _conn: &Connection,
     ctx: &iam::Ctx,
@@ -467,7 +500,7 @@ pub static RENAME: Op = Op {
     resource_of: Some(bot_resource),
     class: Some(Class::Work),
     work_of: Some(work_bot),
-    security_check: None,
+    security_check: Some(check_rename),
     handler: rename,
 };
 
@@ -1503,6 +1536,9 @@ fn set(c: &Call) -> Result<Reply, ServiceError> {
     }
     let name = c.req.param("name");
     let b: Body = c.req.json()?;
+    if b.edit.retro.is_some() {
+        not_a_node(c, "retro settings")?;
+    }
     let mut actor = c.caller.writer(b.who.actor, b.who.session);
     if b.edit.agent.is_some() || b.edit.backup.is_some() {
         let owner = c.caller.acts_as(&c.host.conn(true))?;
@@ -1604,6 +1640,7 @@ fn rename(c: &Call) -> Result<Reply, ServiceError> {
         #[serde(flatten)]
         who: Who,
     }
+    not_a_node(c, "name")?;
     let name = c.req.param("name");
     let b: Body = c.req.json()?;
     let actor = c.caller.actor(b.who.actor, b.who.session);

@@ -244,7 +244,8 @@ pub fn due_telegram(conn: &Connection, now: i64) -> Result<Vec<Due>> {
         }) {
             Some(bot) => out.push(Due {
                 delivery,
-                bot,
+                // The sink names a bot, which may have been renamed since.
+                bot: crate::bot::bound_name(conn, &bot)?.unwrap_or(bot),
                 notification: n,
             }),
             None => settle(conn, delivery, "disabled")?,

@@ -666,10 +666,7 @@ fn rename_keeps_id_cost_trajectory_and_links() {
     let spent = budget(&c, "g").cost_spent;
     assert!((spent - 3.5).abs() < 1e-9, "{spent}");
 
-    // An owner decision: a bot needs an owner reference.
     let bot_a = Actor::new("bot:a");
-    let e = goal::rename(&mut c, &bot_a, "g", "live", "w", None).unwrap_err();
-    assert!(e.to_string().contains("--owner-ref"), "{e}");
     // Onto an existing name is refused, a dropped goal's included, until that
     // goal is renamed out of the way.
     fails(

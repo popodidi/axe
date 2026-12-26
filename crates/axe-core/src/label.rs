@@ -181,8 +181,8 @@ fn renamed(list: &[String], from: &str, to: &str) -> Vec<String> {
     out
 }
 
-/// Renames label `req.from` to `req.to` (an owner decision; a non-human
-/// actor needs `owner_ref`). Refused when `to` is in use (as a label or a
+/// Renames label `req.from` to `req.to`. `req.owner_ref` is recorded
+/// ([`db::owner_ref`]). Refused when `to` is in use (as a label or a
 /// doc folder), when a task carrying `from` is in progress, or while a run
 /// of such a task or of a bot carrying it is live. With `dry_run`, reports
 /// the same counts and changes nothing. `docs` is the server's doc store.
@@ -200,14 +200,7 @@ pub fn rename(
     if from == to {
         bail!("label {from} already has that name");
     }
-    let owner_ref = req.owner_ref.map(str::trim).filter(|r| !r.is_empty());
-    if owner_ref.is_none() && actor.name != "human" {
-        return Err(db::Forbidden(format!(
-            "renaming a label is an owner decision: actor {} needs --owner-ref (e.g. \"msg #873\")",
-            actor.name
-        ))
-        .into());
-    }
+    let owner_ref = db::owner_ref(req.owner_ref);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let taken = uses(&tx, to)?;
     if !taken.is_empty() {

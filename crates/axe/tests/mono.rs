@@ -34,6 +34,10 @@ fn mono(home: &Path, args: &[&str]) -> Mono {
         .current_dir(home)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Where a coverage build counts (scripts/ci_test_map.py).
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        cmd.env("LLVM_PROFILE_FILE", profile);
+    }
     die_with_parent(&mut cmd);
     let mut child = ChildGuard::new(cmd.spawn().unwrap());
     let mut out = BufReader::new(child.stdout.take().unwrap());

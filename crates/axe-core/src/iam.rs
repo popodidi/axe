@@ -295,6 +295,53 @@ pub fn grants(conn: &Connection, principal: &str) -> Result<Vec<Grant>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The access a rename of `from` to `to` (both `bot:<name>`) would change
+/// past what the owner set, one phrase each: bindings are by name and stay
+/// behind, so the new name brings its own. It counts what `to` would hold
+/// that `from` does not (made for it beforehand, or a new principal's default
+/// role), who holds access on `to`, and who loses access on `from` (but not
+/// `local_bots`' `bot.reach`: the bot only gets more closed).
+pub fn rename_access(conn: &Connection, from: &str, to: &str) -> Result<Vec<String>> {
+    // A name's grants, or a new principal's default role when it has no row.
+    let holds = |name: &str| -> Result<Vec<Grant>> {
+        let mut all = grants(conn, name)?;
+        let known: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM principals WHERE id=?1)",
+            [name],
+            |r| r.get(0),
+        )?;
+        if let Some(role) = default_role(kind_of(name)).filter(|_| !known) {
+            all.push(Grant {
+                role: true,
+                name: role.into(),
+                resource: "*".into(),
+            });
+        }
+        Ok(all)
+    };
+    let mut next = holds(to)?;
+    let held = holds(from)?;
+    next.retain(|g| !held.contains(g));
+    let mut out: Vec<String> = next
+        .iter()
+        .map(|g| format!("{to} holds {} on {}", g.name, g.resource))
+        .collect();
+    let mut stmt = conn.prepare(
+        "SELECT principal || ' holds ' || grant_name || ' on ' || resource FROM iam_bindings
+         WHERE resource=?2 OR (resource=?1 AND principal!=?1
+           AND NOT (principal=?3 AND grant_name='bot.reach'))
+         ORDER BY id",
+    )?;
+    let on = stmt.query_map(params![from, to, LOCAL_BOTS], |r| r.get::<_, String>(0))?;
+    for line in on {
+        let line = line?;
+        if !out.contains(&line) {
+            out.push(line);
+        }
+    }
+    Ok(out)
+}
+
 /// Whether a write by `principal`'s credential may name `actor` in its body
 /// (`None`: omitted, which takes the principal's own). The owner may write
 /// as `human` or `owner`; a node as its own actors; a bot or task run only
@@ -725,60 +772,6 @@ pub fn audit_wakes(conn: &Connection, days: i64, now: i64) -> Result<Vec<WakeLin
         });
     }
     Ok(out)
-}
-
-/// The message ids (`#N`, a `bot_messages` id as `axe tg log` shows
-/// them) that `text` cites.
-pub fn cited_ids(text: &str) -> Vec<i64> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(i) = rest.find('#') {
-        rest = &rest[i + 1..];
-        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-        if let Ok(n) = digits.parse() {
-            if !out.contains(&n) {
-                out.push(n);
-            }
-        }
-    }
-    out
-}
-
-/// Checks an owner decision a bot or task run cites (`--owner-ref "msg
-/// #873"`): it names at least one message id, and every
-/// one is an inbound message from the owner (their verified Telegram user,
-/// `owner_identities`). Returns the ids.
-pub fn verify_owner_cite(conn: &Connection, text: &str) -> Result<Vec<i64>> {
-    let ids = cited_ids(text);
-    if ids.is_empty() {
-        bail!(
-            "an owner decision cites the owner's message: name its id, e.g. \"msg #873\" (axe tg log)"
-        );
-    }
-    let owner: Option<String> = conn
-        .query_row(
-            "SELECT external_user_id FROM owner_identities WHERE kind='telegram'",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
-    for id in &ids {
-        let from: Option<(String, Option<i64>)> = conn
-            .query_row(
-                "SELECT direction, from_id FROM bot_messages WHERE id=?1",
-                [id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        let from_owner = match (&from, &owner) {
-            (Some((dir, Some(f))), Some(o)) => dir == "in" && f.to_string() == *o,
-            _ => false,
-        };
-        if !from_owner {
-            bail!("message #{id} is not a message from the owner, so it authorizes nothing");
-        }
-    }
-    Ok(ids)
 }
 
 /// A token as the API shows it: never its secret or hash.
@@ -1836,32 +1829,6 @@ mod tests {
             .map(|b| b.principal)
             .collect();
         assert_eq!(reach, [OWNER, "bot:a", AGENT, "node:x", OPS, LOCAL_BOTS]);
-    }
-
-    #[test]
-    fn an_owner_cite_names_the_owners_inbound_messages() {
-        assert_eq!(cited_ids("owner msg #12 and #7, #12; #x"), [12, 7]);
-        let conn = db();
-        conn.execute_batch(
-            "INSERT INTO bots(name, state, created_at, updated_at, node)
-              VALUES('a','active','t','t','node:default');
-             INSERT INTO bot_messages(id, bot_id, direction, chat_id, message_id, from_id, kind, at)
-              VALUES(1,1,'in',5,1,5,'text','t'), (2,1,'out',5,2,9,'text','t'), (3,1,'in',6,3,6,'text','t');",
-        )
-        .unwrap();
-        assert!(
-            verify_owner_cite(&conn, "msg #1").is_err(),
-            "no owner identity yet"
-        );
-        conn.execute(
-            "INSERT INTO owner_identities(kind, external_user_id, verified_at) VALUES('telegram','5','t')",
-            [],
-        )
-        .unwrap();
-        assert_eq!(verify_owner_cite(&conn, "msg #1").unwrap(), [1]);
-        for bad in ["no id", "msg #2", "msg #3", "#1 and #4"] {
-            assert!(verify_owner_cite(&conn, bad).is_err(), "{bad}");
-        }
     }
 
     #[test]
