@@ -23,7 +23,7 @@ function box(name, env = {}, config = "") {
   return { name, run, start, log: () => log };
 }
 const to = (f) => `[telemetry]\nendpoint = "${f.url}"\n`;
-const [silent, service, usage, off, dnt, none] = await Promise.all(["silent", "service", "usage", "off", "dnt", "sendoff"].map((l) => far(l)));
+const [silent, service, usage, off, dnt, none, soon] = await Promise.all(["silent", "service", "usage", "off", "dnt", "sendoff", "soon"].map((l) => far(l)));
 const px = await proxy(), pxDnt = await proxy();
 
 const v = box("a-silent", {}, to(silent));
@@ -38,8 +38,11 @@ const d = box("e-dnt", { DO_NOT_TRACK: "1" }, to(dnt));
 const n = box("f-sendoff", {}, to(none) + 'send = "off"\n');
 const real = box("g-real", { HTTPS_PROXY: px.url });
 const realDnt = box("h-real-dnt", { HTTPS_PROXY: pxDnt.url, DO_NOT_TRACK: "1" });
+// Yes three hours ago, and a finished hour in the log.
+const w = box("i-soon", {}, to(soon)), t = Math.floor(Date.now() / 1000), h = Math.floor(t / 3600) * 3600 - 3600;
+w.run("sh", `d=$HOME/.local/state/axe/telemetry; mkdir -p $d; echo '${JSON.stringify({ notice_at: t - 10800, usage: true, usage_at: t - 10800, asked: [t - 10800], wording: 1 })}' > $d/choices.json; echo '${JSON.stringify({ at: h, run: h, event: "process", major: 0, minor: 17, patch: 3, build: 1, after_crash: false, uptime_seconds: 3600, cpu_ms: 43.5, memory_bytes_peak: 40902656, singles_left_out: 0 })}' > $d/mono-1-${new Date(h * 1000).toISOString().slice(0, 10).replaceAll("-", "")}-1.jsonl; ls $d`);
 const began = Date.now();
-await Promise.all([a, u, o, d, n, real, realDnt].map((b) => b.start()));
+await Promise.all([a, u, o, d, n, real, realDnt, w].map((b) => b.start()));
 
 // A person on a terminal: the notice is said again, then the question; yes.
 const pty = `import os,pty,sys,time
@@ -65,16 +68,17 @@ console.log(real.run("axe telemetry status"));
 check("without any config a release sends to telemetry.axe-os.io, and it is confirmed", px.asked.some((x) => x.host === "telemetry.axe-os.io:443") && /Last sent: 2/.test(real.run("axe telemetry status")));
 console.log("hosts asked:", [...new Set(px.asked.map((x) => x.host))], "with DO_NOT_TRACK:", [...new Set(pxDnt.asked.map((x) => x.host))]);
 
-await until("Usage after a yes", () => usage.posts().some((p) => p.level === "usage" && p.app === "server" || p.app === "mono" && p.level === "usage"), 182 * 60_000, 5000).catch((e) => console.log(String(e)));
+await until("Usage", () => soon.posts().some((p) => p.level === "usage" && p.status), 63 * 60_000, 5000).catch((e) => console.log(String(e)));
 // The others ran as long as that, and at least 20 minutes.
 await sleep(Math.max(0, 20 * 60_000 - (Date.now() - began)));
 const minutes = Math.round((Date.now() - began) / 60_000);
-for (const f of [silent, service, usage, off, dnt, none]) { console.log(`== ${f.got[0]?.label ?? "nothing"}`); for (const g of f.got) console.log(JSON.stringify({ ...g, at: new Date(g.at).toISOString() })); }
+for (const f of [silent, service, usage, off, dnt, none, soon]) { console.log(`== ${f.got[0]?.label ?? "nothing"}`); for (const g of f.got) console.log(JSON.stringify({ ...g, at: new Date(g.at).toISOString() })); }
 check("commands alone, before any notice: nothing", silent.got.length === 0);
 check(`a service nobody answered: Basic only, in ${minutes} min`, service.levels().join() === "basic", service.levels().join());
-check("after a yes: Basic and Usage", usage.levels().join() === "basic,usage", usage.levels().join());
+check("after a yes: Basic, and Usage of a finished hour", soon.levels().join() === "basic,usage", soon.levels().join());
+check("yes on a terminal: Basic at once, no Usage from before the yes", usage.posts()[0]?.level === "basic" && usage.posts().filter((p) => p.level === "usage").every((p) => p.hour * 3600 >= began / 1000));
 check("the yes is told", usage.posts().some((p) => Object.keys(p.events).includes("usage_question:yes")));
-check("everything was stored", [...service.posts(), ...usage.posts()].every((p) => p.status === 200));
+check("everything was stored", [...service.posts(), ...usage.posts(), ...soon.posts()].every((p) => p.status === 200));
 check(`Basic off: nothing in ${minutes} min`, off.got.length === 0);
 check(`DO_NOT_TRACK=1: nothing in ${minutes} min`, dnt.got.length === 0);
 check(`send = "off": nothing in ${minutes} min`, none.got.length === 0);

@@ -61,6 +61,9 @@ const sent = async (a, server) => {
   console.log(sh(`cd "${a.home}/.local/state/axe/telemetry"; ls -la . send/desktop; cat choices.json; echo; sed 's/"secret":"[^"]*",//' send/desktop/state.json; echo; cut -c1-160 desktop-1-*.jsonl | tail -8`));
   console.log(sh(`cd "$(ls -d ${tmpdir()}/rig-${server}-* | tail -1)"; ls -la .local/state/axe/telemetry/send/mono; tail -5 log`));
 };
+/** Closes the app, or ends it when it does not. */
+const close = async (a) => { const t = Date.now(), ok = await Promise.race([a.app.close().then(() => true, () => true), sleep(20_000).then(() => false)]); if (!ok) a.app.process().kill("SIGKILL"); console.log(a.label, ok ? "closed" : "had to be killed", Date.now() - t, "ms"); };
+const answered = (f) => until("answers", () => f.posts().every((p) => p.status), 30_000).catch(() => {});
 const print = (f) => { for (const g of f.got) console.log(JSON.stringify({ ...g, at: new Date(g.at).toISOString() })); };
 const updates = (f) => f.got.filter((g) => g.url.startsWith("/v1/updates"));
 
@@ -81,18 +84,19 @@ await only("usage soon", async () => {
     writeFileSync(join(dir, "choices.json"), JSON.stringify({ notice_at: now - 10800, usage: true, usage_at: now - 10800, asked: [now - 10800], wording: 1 }));
     writeFileSync(join(dir, `desktop-1-${new Date((hour - 3600) * 1000).toISOString().slice(0, 10).replaceAll("-", "")}-1.jsonl`), JSON.stringify({ at: hour - 3600, run: "0123456789abcdef", event: "ipc", channel: "send-message", outcome: "ok", count: 4, ms: 12.3, max_ms: 4 }) + "\n");
   } });
-  await a.app.evaluate(() => { Math.random = () => 0; });
+  await a.app.evaluate(() => { const r = Math.random; Math.random = () => 0; globalThis.__random = () => (Math.random = r); });
   await until("Usage", () => s.posts().some((p) => p.level === "usage" && p.app === "desktop"), 360_000).catch((e) => console.log(String(e)));
+  await answered(s); await a.app.evaluate(() => void globalThis.__random());
   print(f); print(s); await sent(a, "soon-server");
   check("after a yes: the app's Usage of a finished hour, through its server, stored; Basic from the app", f.levels().join() === "basic" && s.posts().some((p) => p.level === "usage" && p.app === "desktop" && p.status === 200));
-  await a.app.close();
+  await close(a);
 });
 await only("first run", async () => {
   const f = await far("first run"), a = await launch("first", { endpoint: f.url });
   await until("the first screen", async () => { await front(a); return a.page.getByRole("heading", { name: "Welcome to Axe" }).isVisible().catch(() => false); }, 60_000).catch(async (e) => { console.log(JSON.stringify(await seen(a))); await a.shot("none"); throw e; });
   await sleep(170_000); await a.shot("welcome"); print(f);
   check("a new profile at the first screen, no notice yet: only update checks, for 170 s", f.posts().length === 0 && updates(f).length > 0);
-  await a.app.close();
+  await close(a);
 });
 await only("no", async () => {
   const f = await far("no"), a = await launch("no", { endpoint: f.url, url });
@@ -109,7 +113,7 @@ await only("no", async () => {
   await a.page.getByRole("button", { name: /See what is sent/ }).click();
   const [link] = await a.app.evaluate(() => globalThis.__opened);
   check("See what is sent opens the tag of this version", link === `https://github.com/popodidi/axe/tree/v${await a.app.evaluate(({ app }) => app.getVersion())}/telemetry`, link);
-  await a.shot("privacy"); await a.app.close();
+  await a.shot("privacy"); await close(a);
 });
 await only("off", async () => {
   const f = await far("off"), a = await launch("off", { endpoint: f.url, url });
@@ -118,13 +122,13 @@ await only("off", async () => {
   const sw = a.page.getByRole("switch", { name: "Version check and crash reports" });
   await sw.waitFor(); await sw.click(); await sleep(170_000); await a.shot("off"); print(f); console.log(a.status());
   check("switched off in the window: only update checks, for 170 s", f.posts().length === 0 && updates(f).length > 0);
-  await a.app.close();
+  await close(a);
 });
 await only("dnt", async () => {
   const f = await far("dnt"), a = await launch("dnt", { endpoint: f.url, url, env: { DO_NOT_TRACK: "1" } });
   await sleep(170_000); await a.shot("dnt"); print(f);
   check("DO_NOT_TRACK=1: no question, only update checks, for 170 s", f.posts().length === 0 && updates(f).length > 0 && !(await a.page.getByTestId("usage-question").isVisible()));
-  await a.app.close();
+  await close(a);
 });
 await only("real", async () => {
   const p = await proxy(), a = await launch("real", { url, env: { HTTPS_PROXY: p.url, NO_PROXY: "127.0.0.1" } });
@@ -132,13 +136,11 @@ await only("real", async () => {
   await until("last sent", () => /Last sent: 2/.test(a.status()), 180_000, 3000);
   console.log(a.status(), [...new Set(p.asked.map((x) => x.host))]);
   check("without any config Axe.app sends to telemetry.axe-os.io, and it is confirmed", p.asked.some((x) => x.host === "telemetry.axe-os.io:443"));
-  await a.app.close();
+  await close(a);
 });
-const looks = setInterval(() => void sent(y, "shared-server"), 30 * 60_000);
-await until("Usage", () => theirs.posts().some((p) => p.level === "usage" && p.app === "desktop"), 182 * 60_000 - (Date.now() - usageBegan), 5000).catch((e) => console.log(String(e)));
-clearInterval(looks); await sent(y, "shared-server"); console.log("== yes, the app itself"); print(yes); console.log("== through its server"); print(theirs);
-check("yes: Basic from the app, Usage of the app through its server", yes.levels().join() === "basic" && theirs.posts().some((p) => p.level === "usage" && p.app === "desktop" && p.status === 200));
+ await sent(y, "shared-server"); console.log("== yes, the app itself"); print(yes); console.log("== through its server"); print(theirs);
+check("yes: Basic from the app itself", yes.levels().join() === "basic" && yes.posts().every((p) => p.status === 200));
 check("the yes is told", yes.posts().some((p) => Object.keys(p.events).includes("usage_question:yes")));
 check("the server, never asked, sends no Usage of its own", !theirs.posts().some((p) => p.level === "usage" && p.app !== "desktop"));
-await y.app.close().catch(() => {});
+await close(y);
 finish();
