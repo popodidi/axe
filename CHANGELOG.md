@@ -6,9 +6,10 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ## v0.17.4
 
-One fix for Axe (macOS). There is no schema, protocol or config change: from v0.17.1 or later, update Axe (macOS); the server and nodes can follow in any order. From an earlier release, follow the steps under v0.17.1.
+Two fixes: one for Axe (macOS), one for servers without sign-in. There is no schema or protocol change: from v0.17.1 or later, upgrade the server, the nodes and Axe (macOS) in any order. From an earlier release, follow the steps under v0.17.1. **Before you upgrade a server without sign-in that listens on a loopback address and is reached through a proxy or by another name than `localhost`, set `[server] domain`**: without it, requests by that name now get 404.
 
 - **The notifications card is no longer cut off.** In Axe (macOS) a store widget or web page covered the **Turn on notifications** card and its buttons. The card now sits at the top center of the window, above every pane and the chat, and the pane under it keeps running. The **Update Axe required** card had the same problem and has the same fix. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
+- **A server without sign-in accepts browser requests only from its own address.** This covers `axe mono` on loopback, `axe server --no-auth` and **This Mac** in Axe (macOS). Requests from a page of another site are refused, and on a loopback address with no `[server] domain` so is a `Host` other than `localhost`, a loopback IP address or the host in `--listen`. The CLI, nodes, scripts, the portal and Axe (macOS) work as before. If a proxy or another name leads to such a server, set `[server] domain`. See [Configuration](https://github.com/popodidi/axe/blob/main/docs/user/reference/config.md).
 
 ## v0.17.3
 

@@ -115,7 +115,7 @@ Without `"via"`, the login is sent through Telegram from `bot` as before
 (`axe runtimes login <runtime> --method <m> --bot <b>`).
 
 **Portal writes.** `axe mono` on loopback has no sign-in: every request may
-read and write. Elsewhere the portal signs in with a read session (`axe web
+read and write, except one from a page of another site. Elsewhere the portal signs in with a read session (`axe web
 login-link`) and its writes follow the rules in
 [Portal writes](bots-from-the-portal.md#portal-writes). A standalone dashboard build on
 another origin (`?server=`) can read but not write.
