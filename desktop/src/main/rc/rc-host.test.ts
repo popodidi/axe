@@ -79,6 +79,8 @@ describe("RcHost", () => {
     expect(r.ok).toBe(true);
     const body = (r as { body: { manifest: { name: string }[]; state: Record<string, unknown>; schema_rev: string; client: unknown } }).body;
     expect(body.manifest.map((e) => e.name)).toEqual([
+      "chat.draft",
+      "chat.open",
       "companion.form",
       "companion.messages",
       "companion.side",
@@ -108,6 +110,7 @@ describe("RcHost", () => {
       "settings.rules.telegramBot",
       "settings.rules.telegramDelay",
       "settings.theme",
+      "ui.highlight",
       "ui.toast",
       "workspace.batch",
       "workspace.focus",

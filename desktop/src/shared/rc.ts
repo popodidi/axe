@@ -40,9 +40,10 @@ export type RcEntry = {
 /** The caller the server verified, as `rc_req` carries it. */
 export type RcActor = { principal: string; kind: "owner" | "bot" | "task" | "other"; run?: number | null };
 
-/** `run`: a list of steps (`RcStep`); `brief`: the window's summary for a
- * bot's prompt, answered only for an always-allowed bot. */
-export type RcVerb = "show" | "set" | "do" | "end" | "run" | "brief";
+/** `run`: a list of steps (`RcStep`); `ask`: a question with buttons
+ * (`RcAsk`); `brief`: the window's summary for a bot's prompt, answered only
+ * for an always-allowed bot. */
+export type RcVerb = "show" | "set" | "do" | "end" | "run" | "ask" | "brief";
 
 /** One step of `axe rc run`: a single command, or a wait until a pane is
  * ready. Any string value may be `@N.field`, a field of step N's result. */
@@ -51,6 +52,34 @@ export type RcStep =
   | { do: string; args?: Record<string, unknown> }
   | { show: string[] }
   | { wait: string; timeout_ms?: number };
+
+/** `axe rc ask`: a question shown in the window, with buttons, a text field or
+ * both. `at` names what it is about (`RC_TARGETS`, `pane:<id>`); none: a
+ * corner. A button's `steps` are run by the app when it is pressed. */
+export type RcAsk = {
+  question: string;
+  buttons?: { id: string; label: string; steps?: RcStep[] }[];
+  text?: { placeholder?: string };
+  at?: string;
+};
+
+/** A question on screen. `running`: answered, and its button's steps are being carried out. */
+export type RcQuestionView = {
+  id: string;
+  /** null: asked by the owner's own `axe rc ask`. */
+  bot: string | null;
+  question: string;
+  buttons: { id: string; label: string }[];
+  text: { placeholder: string } | null;
+  at: string | null;
+  state: "open" | "running";
+  pressed: string | null;
+  /** Unanswered, it goes on in the chat. */
+  toChat: boolean;
+};
+
+/** What the owner did with a question; null: dismissed it. */
+export type RcAnswer = { button?: string; text?: string } | null;
 
 /** What the window shows, in short: part of every answer to a caller that
  * may read the window. No page or tab titles (they can be anyone's text). */
@@ -156,6 +185,8 @@ export type RcDriveView = {
   prompt: RcConsentPrompt | null;
   lastChange: RcAttribution | null;
   takenOver: RcTakenOverNotice | null;
+  /** Open questions, oldest first; at most one per bot. */
+  questions: RcQuestionView[];
 };
 
 export const EMPTY_RC_DRIVE: RcDriveView = {
@@ -166,6 +197,7 @@ export const EMPTY_RC_DRIVE: RcDriveView = {
   prompt: null,
   lastChange: null,
   takenOver: null,
+  questions: [],
 };
 
 export type RcWatchEvent =
@@ -196,6 +228,8 @@ export type RcUiCall =
   | { op: "act"; name: string; args: Record<string, unknown> }
   | { op: "restore_workspace"; snapshot: unknown }
   | { op: "window" }
+  /** Whether a question or a highlight can be placed at `at` now. */
+  | { op: "point"; at: string }
   | { op: "wait_pane"; paneId: string; timeoutMs: number }
   | { op: "screenshot_measure"; target: string; waitReady: boolean; timeoutMs: number };
 export type RcUiReply =
@@ -206,11 +240,20 @@ export type RcUiReply =
 export const RC_LEVEL = 1;
 /** Verbs beyond level 1's that this app answers (`rc_hello`'s `features`):
  * the server refuses the others at once, as an older app drops them. */
-export const RC_FEATURES = ["run", "brief"] as const;
+export const RC_FEATURES = ["run", "ask", "brief"] as const;
 /** Steps in one `axe rc run`. */
 export const RC_RUN_MAX_STEPS = 20;
 /** How long a run may take after consent when the request does not say. */
 export const RC_RUN_TIMEOUT_MS = 15_000;
+/** How long a question waits in the window for an answer, by default and at most. */
+export const RC_ASK_MS = 60_000;
+/** Typing in a question's text field keeps it open this long after the last key, and this much longer in all. */
+export const RC_ASK_TYPING_MS = 20_000;
+export const RC_ASK_GRACE_MS = 30_000;
+export const RC_ASK_MAX_BUTTONS = 4;
+export const RC_ASK_TEXT_MAX = 2000;
+/** Questions on screen at once, over all bots. */
+export const RC_ASK_MAX_OPEN = 3;
 /** How long a step waits for a pane, by default and at most. */
 export const RC_WAIT_MS = 5_000;
 export const RC_WAIT_MAX_MS = 20_000;
@@ -239,12 +282,33 @@ export const RC_MAX_IN_FLIGHT_WRITES = 4;
 /** Three consecutive consent refusals mute that bot until re-enabled in Settings. */
 export const RC_MUTE_AFTER_REFUSALS = 3;
 
+/**
+ * What stays the owner's alone: no path or action may ever do it, for any
+ * caller. `defineRc` refuses a name that matches, RcHost answers a call to
+ * one with the reason, and the renderer's rc code only has the API methods
+ * in renderer/rc-api.ts, which has none of these.
+ */
+export const RC_OWNER_ONLY: readonly { what: string; name: RegExp }[] = [
+  { what: "sending a message as the owner", name: /(^|\.)(send|submit|press|reply)([A-Z]|\.|$)/ },
+  { what: "passwords and sealed forms", name: /(^|\.)(password|secret|seal|sealed|token|credential)s?([A-Z]|\.|$)/ },
+  { what: "remote control's own permissions", name: /^(rc\.(?!leases$)|settings\.(rc|remote))/ },
+  { what: "privacy choices", name: /(^|\.)(privacy|telemetry)([A-Z]|\.|$)/ },
+  { what: "deleting", name: /(^|\.)(delete|remove|archive|clear)([A-Z]|\.|$)/ },
+  { what: "installing updates", name: /(^|\.)(install|updates?\.(download|install|restart|apply|now))([A-Z]|\.|$)/ },
+  { what: "switching the profile", name: /^profiles?\.(?!active$)/ },
+];
+
+/** Which of the owner's own things `name` would be; null: none. */
+export const ownerOnly = (name: string): string | null => RC_OWNER_ONLY.find((o) => o.name.test(name))?.what ?? null;
+
 const registry = new Map<string, RcEntry>();
 
 /** Declares one path or action. A name is declared once. */
 export function defineRc(entry: RcEntry): RcEntry {
   if (registry.has(entry.name)) throw new Error(`rc: ${entry.name} is declared twice`);
   if (!/^[a-z][a-z0-9]*(\.[a-z][a-zA-Z0-9]*)+$/.test(entry.name)) throw new Error(`rc: bad name ${entry.name}`);
+  const owners = ownerOnly(entry.name) ?? (entry.name === "profile.active" && entry.kind !== "read" ? "switching the profile" : null);
+  if (owners) throw new Error(`rc: ${entry.name}: ${owners} is always the owner's`);
   registry.set(entry.name, entry);
   return entry;
 }

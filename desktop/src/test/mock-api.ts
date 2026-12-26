@@ -14,7 +14,7 @@ import { HubIpcBridge, type WebContentsLike } from "../main/hub/hub-ipc-bridge";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
-import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
+import { EMPTY_RC_DRIVE, type RcAnswer, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
 import type { AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, NewTabCommand, OpenTarget, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
@@ -1749,6 +1749,13 @@ export class MockApi implements AxeApi {
   }
   rcUndo(changeId?: number) {
     return this.reply("rcUndo", [changeId], () => ({ ok: true as const, value: null }));
+  }
+  async rcAnswer(id: string, answer: RcAnswer) {
+    return this.reply("rcAnswer", [id, answer], () => ({ ok: true as const, value: null }));
+  }
+  rcTyping: string[] = [];
+  rcAnswerTyping(id: string) {
+    this.rcTyping.push(id);
   }
   rcHumanInput() {
     this.rcHumanInputs += 1;

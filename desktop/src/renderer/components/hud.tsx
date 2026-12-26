@@ -147,6 +147,7 @@ export function Hud({
   const cmdkIntent = useHud((s) => s.cmdkIntent);
   const cmdkNewTab = useHud((s) => s.cmdkNewTab);
   const preview = useHud((s) => s.preview);
+  const jump = useHud((s) => s.jump);
   const connected = conn.status === "connected" || conn.status === "reconnecting";
   const chats = useHubChats();
   const list = useMemo(() => chats.data ?? [], [chats.data]);
@@ -715,6 +716,7 @@ export function Hud({
         splitSurface={isFull}
         threadFocus={isFull && threadFocus}
         onThreadFocus={isFull ? setThreadFocus : undefined}
+        jumpTo={jump}
       />
     );
   }

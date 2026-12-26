@@ -372,6 +372,7 @@ describe("Entry-point x resource unified canvas routing matrix", () => {
       prompt: null,
       lastChange: null,
       takenOver: null,
+      questions: [],
     });
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     await eventually(() => expect(screen.getByTestId("cmdk")).toBeTruthy());

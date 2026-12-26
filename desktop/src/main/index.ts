@@ -997,7 +997,7 @@ app.whenReady().then(async () => {
     hub: hubBridge,
     browserViews,
     widgetViews,
-    cardsView: { place: (bounds) => cardsView?.place(bounds) },
+    cardsView: { place: (frame, bounds) => cardsView?.place(frame, bounds) },
     focusHost: focusMainIfActive,
     rc: {
       reply: (id, r) => rcUi.reply(id, r),
@@ -1008,6 +1008,8 @@ app.whenReady().then(async () => {
       resume: () => rcHost.resumeDriver(),
       undo: (cid) => rcHost.undo(cid),
       humanInput: () => rcHost.noteHumanInput(),
+      answer: (id, answer) => rcHost.answerQuestion(id, answer),
+      answerTyping: (id) => rcHost.questionTyping(id),
     },
     drafts,
     workspaces,

@@ -30,6 +30,11 @@ export const timerAllowlist = [
     why: "the tail of a run log a view has open: no topic says a log grew; it stops when the run ends",
   },
   {
+    file: "desktop/src/renderer/rc-targets.ts",
+    in: "useTargetBox",
+    why: "follows where a control lies in the window while a bot points at it; it reads no API",
+  },
+  {
     file: "desktop/src/main/index.ts",
     in: "readCli",
     why: "looks for the axe CLI on this machine; it asks no server",

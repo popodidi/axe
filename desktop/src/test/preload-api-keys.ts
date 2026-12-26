@@ -10,7 +10,7 @@ export const PRELOAD_API_KEYS = [
   "getCli", "installCli", "repairCli", "copyShellEnv", "copyPathLine",
   "getUpdates", "onUpdates", "checkUpdates", "downloadUpdate", "installUpdate",
   "setViewing", "onOpenTarget", "takeOpenTarget", "onOpenSettings", "onCloseActivePane", "onNewTab", "onChatShortcut", "onSelectTab", "focusHost", "onAppKey", "notificationOffer", "enableNotifications",
-  "onRcCall", "rcReply", "rcState", "getRcDrive", "onRcDrive", "rcRespondConsent", "rcTakeOver", "rcResume", "rcUndo", "rcHumanInput",
+  "onRcCall", "rcReply", "rcState", "getRcDrive", "onRcDrive", "rcRespondConsent", "rcTakeOver", "rcResume", "rcUndo", "rcHumanInput", "rcAnswer", "rcAnswerTyping",
   "getNotificationRules", "setNotificationRule", "removeNotificationRule", "setNotificationSink", "openNotificationSettings",
   "telemetry",
 ] as const;

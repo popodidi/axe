@@ -18,6 +18,10 @@ import type { SettingsSection } from "../shared/settings-sections";
 import { collectPaneIds, findEnclosingSplit, hasPane, type SplitPosition } from "../shared/canvas/split-tree";
 import { clampWidth, type Form, type HudStore } from "./hud-store";
 import { changeRules, loadRules, onRulesChanged, type RulePatch } from "./notification-rules";
+import { HIGHLIGHT_S } from "../shared/chat-rc";
+import type { DraftStoreApi } from "./draft-store";
+import { draftMessage, openChat, rcApi, type RcApi } from "./rc-chat";
+import { targetHidden } from "./rc-targets";
 import type { TabRailPlacement, WorkspaceStoreApi } from "./workspace-store";
 
 function redactBrowserUrl(raw: unknown): unknown {
@@ -693,6 +697,7 @@ export async function applyRc(
   toast?: (text: string) => void,
   workspace?: WorkspaceStoreApi,
   settings?: RcSettingsUi,
+  chats?: { api: RcApi; drafts: DraftStoreApi },
 ): Promise<RcUiReply> {
   const s = store.getState();
   switch (call.op) {
@@ -768,6 +773,10 @@ export async function applyRc(
     }
     case "window":
       return { ok: true, value: windowSummary(store, workspace, settings) };
+    case "point": {
+      const hidden = targetHidden(call.at);
+      return hidden ? { ok: false, error: hidden } : { ok: true, value: {} };
+    }
     case "wait_pane": {
       if (!workspace || !paneOpen(workspace.getState(), call.paneId)) return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${call.paneId}`) };
       const state = await waitForPaneReady(workspace, call.paneId, call.timeoutMs, RC_WAIT_MAX_MS);
@@ -795,6 +804,16 @@ export async function applyRc(
         toast?.(text);
         return { ok: true, value: {} };
       }
+      if (call.name === "ui.highlight") {
+        const at = String(call.args.at);
+        const hidden = targetHidden(at);
+        if (hidden) return { ok: false, error: hidden };
+        const seconds = typeof call.args.seconds === "number" ? call.args.seconds : HIGHLIGHT_S.default;
+        s.pointAt({ at, caption: typeof call.args.caption === "string" ? call.args.caption : null, seconds });
+        return { ok: true, value: { at, seconds } };
+      }
+      if (chats && call.name === "chat.open") return openChat(chats.api, store, call.args.chat as number, call.args.message as number | undefined);
+      if (chats && call.name === "chat.draft") return draftMessage(chats.api, store, chats.drafts, profile ?? "none", call.args.text as string);
       if (!workspace) {
         return { ok: false, error: rcError(404, "rc_unknown", `no action ${call.name} in this window`) };
       }
@@ -883,12 +902,13 @@ export async function applyRc(
 
 /** Answers Main's remote-control calls and reports companion + workspace state changes
  * (from `axe rc set` or local UI interactions) while the shell is mounted. */
-export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefined, workspace?: WorkspaceStoreApi, dialog?: Pick<RcSettingsUi, "open" | "close" | "current">) {
+export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefined, workspace?: WorkspaceStoreApi, dialog?: Pick<RcSettingsUi, "open" | "close" | "current">, drafts?: DraftStoreApi) {
   const toast = useToast();
   useEffect(() => {
     const settings = dialog && { ...dialog, loadRules: () => loadRules(api), changeRules: (patch: RulePatch) => changeRules(api, patch) };
+    const own = rcApi(api);
     const offCall = api.onRcCall((id, call) => {
-      void applyRc(call, store, api, profile, (t) => toast.info(t), workspace, settings)
+      void applyRc(call, store, own, profile, (t) => toast.info(t), workspace, settings, drafts && { api: own, drafts })
         .catch((e: unknown) => ({ ok: false as const, error: rcError(400, "rc_error", e instanceof Error ? e.message : "failed") }))
         .then((reply) => api.rcReply(id, reply));
     });
@@ -926,5 +946,5 @@ export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefine
       offStore();
       offWorkspace?.();
     };
-  }, [api, store, profile, toast, workspace, dialog]);
+  }, [api, store, profile, toast, workspace, dialog, drafts]);
 }

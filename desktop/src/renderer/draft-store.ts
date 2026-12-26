@@ -114,12 +114,15 @@ export function releaseOwnedPreviews(list: PendingAttachment[], hud?: HudStore):
   }
 }
 
+/** What the text of a draft needs of the app. */
+type DraftApi = Pick<AxeApi, "setDraft" | "blobUrl">;
+
 export type DraftStoreState = {
   activeProfileId: string;
   entries: Record<string, ChatDraftEntry>;
   setActiveProfile(profileId: string): void;
-  hydrateFromDisk(key: string, profileId: string, rawDiskWire: string, api: AxeApi, chatId: number): void;
-  setText(key: string, profileId: string, textWire: string, api: AxeApi, chatId: number, sourceId: string): void;
+  hydrateFromDisk(key: string, profileId: string, rawDiskWire: string, api: DraftApi, chatId: number): void;
+  setText(key: string, profileId: string, textWire: string, api: DraftApi, chatId: number, sourceId: string): void;
   uploadFiles(key: string, profileId: string, list: File[], api: AxeApi, chatId: number): Promise<void>;
   attachLongPaste(key: string, profileId: string, raw: string, api: AxeApi, chatId: number): void;
   retryAttachment(key: string, profileId: string, id: string, api: AxeApi, chatId: number): void;
@@ -147,7 +150,7 @@ export function createDraftStore(initialProfileId = "default") {
       });
     };
 
-    const persistEntry = (key: string, profileId: string, api: AxeApi, chatId: number) => {
+    const persistEntry = (key: string, profileId: string, api: DraftApi, chatId: number) => {
       const state = get();
       const entry = state.entries[key] ?? EMPTY_CHAT_DRAFT;
       // Guard against cross-profile leakage: Main's setDraft keys by the active profile.
@@ -225,7 +228,7 @@ export function createDraftStore(initialProfileId = "default") {
         set((s) => (s.activeProfileId === profileId ? s : { activeProfileId: profileId }));
       },
 
-      hydrateFromDisk(key: string, profileId: string, rawDiskWire: string, api: AxeApi, chatId: number) {
+      hydrateFromDisk(key: string, profileId: string, rawDiskWire: string, api: DraftApi, chatId: number) {
         const cur = entryOf(key);
         if (cur.touched) {
           if (cur.dirtyDisk) {
@@ -258,7 +261,7 @@ export function createDraftStore(initialProfileId = "default") {
         }));
       },
 
-      setText(key: string, profileId: string, textWire: string, api: AxeApi, chatId: number, sourceId: string) {
+      setText(key: string, profileId: string, textWire: string, api: DraftApi, chatId: number, sourceId: string) {
         patchEntry(key, (e) => ({
           ...e,
           textWire,

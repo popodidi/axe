@@ -130,6 +130,10 @@ export type HudState = {
   recording: boolean;
   /** The message chat `chat`'s composer replies to. */
   reply: { chat: number; message: ChatMessage } | null;
+  /** Scroll chat (or thread) `chat` to a message, as remote control asked. */
+  jump: { chat: number; id: number; n: number } | null;
+  /** What remote control points at (components/rc-point.tsx). */
+  pointer: { at: string; caption: string | null; seconds: number; n: number } | null;
   /** Bumped when Esc cancels a recording. */
   cancelRecording: number;
   /** From `hidden`: reveal chat in `lastExpanded` (default `"side"`). Visible forms stay. */
@@ -179,6 +183,9 @@ export type HudState = {
   setRecording(on: boolean): void;
   /** Replies to `message` in its chat `chat` (and focuses that composer); null cancels. */
   replyTo(chat: number, message: ChatMessage | null): void;
+  jumpTo(chat: number, id: number): void;
+  /** Points at a control for `seconds`; null ends it. */
+  pointAt(p: { at: string; caption: string | null; seconds: number } | null): void;
   /** Closes the topmost layer; which one, or null when there is none. */
   escape(): Layer | null;
 };
@@ -214,6 +221,8 @@ export function createHud(init: HudInit = {}) {
     preview: null,
     recording: false,
     reply: null,
+    jump: null,
+    pointer: null,
     cancelRecording: 0,
     open: () =>
       set((s) =>
@@ -291,6 +300,8 @@ export function createHud(init: HudInit = {}) {
       if (message) set({ reply: { chat, message }, composerFocus: chat });
       else set((s) => (s.reply?.chat === chat ? { reply: null } : {}));
     },
+    jumpTo: (chat, id) => set((s) => ({ jump: { chat, id, n: (s.jump?.n ?? 0) + 1 } })),
+    pointAt: (p) => set((s) => ({ pointer: p && { ...p, n: (s.pointer?.n ?? 0) + 1 } })),
     escape: () => {
       const s = get();
       if (s.preview) return set({ preview: null }), "preview";

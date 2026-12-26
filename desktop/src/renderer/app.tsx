@@ -58,6 +58,8 @@ import { RAIL_WIDTH, SIDE_WIDTH, type ProfileView } from "../shared/profiles";
 import { useProfiles, useTheme } from "./profiles";
 import { useWindowState } from "./window-state";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
+import { RcPointer } from "./components/rc-point";
+import { RcQuestions } from "./components/rc-question";
 import { useRcUi } from "./rc-ui";
 import { companionPatch, parseUiState, pickUiState } from "./ui-state";
 import { useOverlayCoversCanvas } from "./native-occlusion";
@@ -401,7 +403,7 @@ function Shell() {
   useOpenTargets(activeId && !workspaceLoading ? activeId : null, useCallback(() => setSettings(false), []));
   const resolvedTheme = useTheme(state?.app.theme);
   useClientSettings(active);
-  useRcUi(api, store, activeId ?? undefined, workspace, rcSettings);
+  useRcUi(api, store, activeId ?? undefined, workspace, rcSettings, draftStore);
   const { drive, flashTarget, flashedPaneIds } = useRcDrive();
   // Layer-3/4 modal & floating-overlay occlusion guard for native `WebContentsView`s:
   // Native Electron views paint above DOM, so hide them whenever a modal dialog,
@@ -437,6 +439,7 @@ function Shell() {
     api.browserSetOccluded?.(nativeChildOccluded);
     api.widgetSetOccluded?.(nativeChildOccluded);
   }, [api, nativeChildOccluded]);
+  const panes = { hasPanes: hasNativeChildPane, panesShown: !nativeChildOccluded };
   if (!state) return <Frame>{null}</Frame>;
   const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.pair ?? pairing.code ?? ""}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;
   const reportDialog = reporting && <ReportDialog key={reporting.n} from={reporting.from} onClose={() => setReporting(null)} />;
@@ -520,11 +523,15 @@ function Shell() {
         </>
       }
       cards={
-        <CardStack hasPanes={hasNativeChildPane} panesShown={!nativeChildOccluded} below={<RcAttributionBar drive={drive} />}>
+        <>
+        <CardStack {...panes} below={<RcAttributionBar drive={drive} />}>
           <UpdateRequired state={updates} />
           <NotifyOffer profile={activeId ?? null} />
           {activeId && !workspaceLoading && <PrivacyNotice key={activeId} driven={drive.driver !== null || drive.watcher !== null || !!drive.prompt} />}
         </CardStack>
+        <RcPointer {...panes} stopped={!!drive.takenOver || !state.app.rc.enabled} />
+        <RcQuestions {...panes} questions={drive.questions} />
+        </>
       }
     >
       {activeId && !workspaceLoading && (

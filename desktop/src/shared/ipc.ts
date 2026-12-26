@@ -10,7 +10,7 @@ import type { HubAction, HubActionResult, TouchScope, ViewPatch, ViewSnapshot, V
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { RuleBody, RuleTarget } from "./notify-rules";
-import type { RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
+import type { RcAnswer, RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
 import type { DesktopRange } from "./desktop-compat";
@@ -122,8 +122,8 @@ export type AxeApi = {
   widgetSetBounds?(paneId: string, bounds: WidgetBounds, visible: boolean): void;
   widgetDestroy?(paneId: string): void;
   widgetSetOccluded?(occluded: boolean): void;
-  /** Where the cards' own view (main/cards-view.ts) lies in the window; null hides it. */
-  cardsPlace?(bounds: BrowserBounds | null): void;
+  /** Where a view above the panes (main/cards-view.ts) lies in the window; null hides it. */
+  cardsPlace?(frame: CardsFrame, bounds: BrowserBounds | null): void;
   onWidgetEvent?(cb: (event: WidgetEvent) => void): () => void;
   retry(): Promise<Result<null>>;
   listChats(): Promise<Result<Chat[]>>;
@@ -281,6 +281,10 @@ export type AxeApi = {
   rcResume(): Promise<Result<null>>;
   rcUndo(changeId?: number): Promise<Result<null>>;
   rcHumanInput(): void;
+  /** Answers a question of `axe rc ask`, or dismisses it (null). 409: it was settled before. */
+  rcAnswer(id: string, answer: RcAnswer): Promise<Result<null>>;
+  /** The owner types in a question's text field. */
+  rcAnswerTyping(id: string): void;
   /** Whether to offer notifications: the owner, connected, with no
    * subscriptions yet and the card not dismissed on this Mac. */
   notificationOffer(): Promise<Result<{ offer: boolean }>>;
@@ -349,8 +353,9 @@ export type ChatShortcutEvent = {
 /** A delivery subscriber change: Desktop on or off; Telegram's bot and delay. */
 export type SinkChange = { sink: "desktop" | "telegram"; enabled?: boolean; config?: NotificationSink["config"] };
 
-/** The `window.open` name of the cards' own view (main/cards-view.ts), the only window the renderer may open. */
-export const CARDS_FRAME = "axe-cards";
+/** The `window.open` names of the views above the native panes (main/cards-view.ts), lowest first; the only windows the renderer may open. */
+export const CARDS_FRAMES = ["axe-point", "axe-question", "axe-cards"] as const;
+export type CardsFrame = (typeof CARDS_FRAMES)[number];
 
 export const CH = {
   widgetWindows: "axe:widget-windows",
@@ -475,6 +480,8 @@ export const CH = {
   rcResume: "axe:rc-resume",
   rcUndo: "axe:rc-undo",
   rcHumanInput: "axe:rc-human-input",
+  rcAnswer: "axe:rc-answer",
+  rcAnswerTyping: "axe:rc-answer-typing",
   notificationOffer: "axe:notification-offer",
   enableNotifications: "axe:enable-notifications",
   getNotificationRules: "axe:get-notification-rules",
@@ -923,6 +930,15 @@ export const validate = {
     }
     return [pid, decision as RcConsentDecision] as const;
   },
+  rcAnswer(id: unknown, answer: unknown) {
+    const qid = text(id, "id", 64);
+    if (answer === null) return [qid, null] as const;
+    const r = record(answer, "answer");
+    const out: { button?: string; text?: string } = {};
+    if (r.button !== undefined) out.button = text(r.button, "button", 64);
+    if (r.text !== undefined) out.text = text(r.text, "text", 8000);
+    return [qid, out as RcAnswer] as const;
+  },
   rcUndo(changeId: unknown) {
     return [optId(changeId, "changeId")] as const;
   },
@@ -1228,8 +1244,9 @@ export const validate = {
     }
     return [pid, zoomFactor] as const;
   },
-  cardsPlace(bounds: unknown): readonly [BrowserBounds | null] {
-    return [bounds === null ? null : validate.browserBounds(bounds)] as const;
+  cardsPlace(frame: unknown, bounds: unknown): readonly [CardsFrame, BrowserBounds | null] {
+    if (!CARDS_FRAMES.includes(frame as CardsFrame)) throw new InvalidPayload("frame: unknown");
+    return [frame as CardsFrame, bounds === null ? null : validate.browserBounds(bounds)] as const;
   },
   browserOccluded(occluded: unknown): readonly [boolean] {
     if (typeof occluded !== "boolean") throw new InvalidPayload("occluded: boolean");

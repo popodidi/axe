@@ -35,7 +35,7 @@ import type { Privacy } from "./telemetry/privacy";
 import { registerPrivacy } from "./telemetry/privacy-ipc";
 import { UpdateError, type UpdateService } from "./updater/update-service";
 import type { LocalStt, Transcriber } from "./voice/transcriber";
-import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView, type RcUiReply } from "../shared/rc";
+import { EMPTY_RC_DRIVE, type RcAnswer, type RcConsentDecision, type RcDriveView, type RcUiReply } from "../shared/rc";
 
 type Frame = { url: string; parent?: unknown } | null | undefined;
 export type InvokeEvent = { senderFrame: Frame; sender?: WebContentsLike };
@@ -127,6 +127,8 @@ export type IpcDeps = {
     resume?(): boolean;
     undo?(changeId?: number): Promise<{ ok: boolean; reverted: number }>;
     humanInput?(): void;
+    answer?(id: string, answer: RcAnswer): boolean;
+    answerTyping?(id: string): void;
   };
 };
 
@@ -417,10 +419,10 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid paneId dropped.
     }
   });
-  on(CH.cardsPlace, (e, bounds) => {
+  on(CH.cardsPlace, (e, frame, bounds) => {
     if (!validSender(e.senderFrame, d.app) || !d.cardsView) return;
     try {
-      d.cardsView.place(...validate.cardsPlace(bounds));
+      d.cardsView.place(...validate.cardsPlace(frame, bounds));
     } catch {
       // Invalid bounds dropped.
     }
@@ -537,6 +539,17 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   on(CH.rcHumanInput, (e) => {
     if (!validSender(e.senderFrame, d.app)) return;
     d.rc?.humanInput?.();
+  });
+  handle(
+    CH.rcAnswer,
+    guard((id: unknown, answer: unknown) => {
+      const [qid, a] = validate.rcAnswer(id, answer);
+      return d.rc?.answer?.(qid, a) ? ok(null) : refused(409, "the question was settled before");
+    }),
+  );
+  on(CH.rcAnswerTyping, (e, id) => {
+    if (!validSender(e.senderFrame, d.app)) return;
+    if (typeof id === "string") d.rc?.answerTyping?.(id);
   });
   handle(CH.rcGetDrive, guard(() => d.rc?.drive?.() ?? EMPTY_RC_DRIVE));
   handle(

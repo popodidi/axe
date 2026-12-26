@@ -855,7 +855,8 @@ fn load(conn: &Connection, who: &str, id: i64) -> Result<Chat> {
     Ok(c)
 }
 
-fn is_member(conn: &Connection, chat: i64, who: &str) -> Result<bool> {
+/// Whether `who` is a member of chat (or thread) `chat` now.
+pub fn is_member(conn: &Connection, chat: i64, who: &str) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM chat_members WHERE chat_id=?1 AND principal=?2
            AND left_at IS NULL)",
