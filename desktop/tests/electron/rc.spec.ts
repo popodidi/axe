@@ -402,6 +402,43 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     bot5("set", "settings.notifications.mute=off");
     bot5("do", "settings.close");
     await expect(settings).toBeHidden();
+
+    // An always-allowed bot's claim carries what the window shows; run1's, before any grant, did not.
+    expect((run1.rcClients as { window?: unknown }[])[0].window).toBeUndefined();
+    expect((run5.rcClients as { window?: { chat: unknown; canvas: unknown } }[])[0].window).toMatchObject({ chat: { form: "full" } });
+
+    // A five-step layout change is one command: later steps use earlier results, and it ends with the window.
+    const began = Date.now();
+    const laidOut = bot5(
+      "run",
+      "set companion.form=side companion.side=left",
+      "do workspace.pane.open widget=axe.pulse",
+      "do workspace.pane.split widget=axe.tasks position=right targetPaneId=@2.paneId",
+      "do workspace.pane.resize paneId=@2.paneId axis=horizontal ratio=0.6",
+      "set workspace.focus=@3.paneId",
+    );
+    test.info().annotations.push({ type: "axe rc run", description: `${laidOut.trim()} (${Date.now() - began} ms)` });
+    const [, tasksPane] = /^3 do workspace\.pane\.split: .*"paneId":"([^"]+)"/m.exec(laidOut)!;
+    expect(laidOut).toMatch(/window: chat side \(left, \d+ px\)/);
+    expect(laidOut).toContain(`focus ${tasksPane}`);
+    await expect(page.getByTestId("rc-attribution")).toContainText("cos made 5 changes");
+    expect(bot5("run", `wait ${tasksPane} timeout=10`)).toContain(`1 wait ${tasksPane}: `);
+
+    // A failed step is named, what came before it stays, and one Undo reverts that.
+    const halfway = cliWith(run5.token, "bot:cos", "rc", "run", "set companion.side=right", "wait no-such-pane timeout=1", "set companion.side=left");
+    expect(halfway.ok).toBe(false);
+    expect(halfway.err).toContain("step 2 of 3 (wait no-such-pane) failed");
+    expect(halfway.err).toContain("step 1 was done and stays");
+    await expect(shell).toHaveAttribute("data-side", "right");
+    await page.getByTestId("rc-undo-one").click();
+    await expect(shell).toHaveAttribute("data-side", "left");
+
+    // `axe rc end` lets go; the same run takes control again without a prompt.
+    bot5("end");
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "idle");
+    bot5("set", "companion.form=full");
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
+    await expect(page.getByTestId("rc-consent-dialog")).toBeHidden();
     await page.setViewportSize({ width: 540, height: 760 });
 
     // Settings > Remote Control in light+narrow and dark+wide; Revoke invalidates active run5 immediately!

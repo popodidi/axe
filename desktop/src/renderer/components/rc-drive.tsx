@@ -403,7 +403,7 @@ export function RcSettingsPanel({ rc }: { rc: RcSettings }) {
         <PanelHead label="Always-allowed bots" meta={`${rc.allowedBots.length}`} />
         <Row
           label="Allowed on this Mac"
-          hint="Same as Always allow: grants all supported window and settings controls across runs until revoked. Each run starts with a short summary of this window."
+          hint="All window and settings controls, until revoked. Each run starts with a short summary of this window."
           wide
         >
           {rc.allowedBots.length === 0 ? (

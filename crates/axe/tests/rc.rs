@@ -1083,11 +1083,11 @@ fn axe_rc_run_sends_every_step_in_one_request_and_reports_the_one_that_failed() 
             {"paneId": "pane_1", "changed": "opened a pane", "rev": 4}});
         let n = q["body"]["steps"].as_array().unwrap().len();
         let body = if n == 2 {
-            json!({"of": 2, "steps": [first,
+            json!({"done": 2, "of": 2, "steps": [first,
                 {"step": 2, "what": "wait pane_1", "result": {"paneId": "pane_1", "state": "ready"}}],
-                "changed": "opened a pane", "rev": 4, "window": a_window()})
+                "rev": 4, "window": a_window()})
         } else {
-            json!({"of": 3, "steps": [first], "rev": 4, "window": a_window(),
+            json!({"done": 1, "of": 3, "steps": [first], "rev": 4, "window": a_window(),
                 "failed": {"step": 2, "what": "set companion.form", "status": 400,
                     "code": "rc_invalid", "message": "companion.form: must be one of pill, card"}})
         };

@@ -159,6 +159,12 @@ function normalizePosition(raw: unknown): SplitPosition | "replace" | "auto" {
   }
 }
 
+/** Whether a pane is still open, in any tab. */
+function paneOpen(s: ReturnType<WorkspaceStoreApi["getState"]>, paneId: string): boolean {
+  return paneId in s.panes || s.tabs.some((t) => t.id !== s.activeTabId && paneId in t.panes);
+}
+
+/** Resolves once the pane settles, is closed, or the time is up. */
 async function waitForPaneReady(ws: WorkspaceStoreApi, paneId: string, timeoutMs: number, maxMs = 5000): Promise<ReadinessState> {
   const capped = Math.min(Math.max(100, timeoutMs), maxMs);
   const current = ws.getState().readiness[paneId]?.state;
@@ -175,6 +181,7 @@ async function waitForPaneReady(ws: WorkspaceStoreApi, paneId: string, timeoutMs
     const unsub = ws.subscribe((s) => {
       const st = s.readiness[paneId]?.state;
       if (st === "ready" || st === "error" || st === "stale") finish(st);
+      else if (!paneOpen(s, paneId)) finish("loading");
     });
     const timer = setTimeout(() => {
       finish(ws.getState().readiness[paneId]?.state ?? "loading");
@@ -762,10 +769,9 @@ export async function applyRc(
     case "window":
       return { ok: true, value: windowSummary(store, workspace, settings) };
     case "wait_pane": {
-      const known = () => !!workspace?.getState().tabs.some((t) => call.paneId in t.panes) || !!workspace?.getState().panes[call.paneId];
-      if (!workspace || !known()) return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${call.paneId}`) };
+      if (!workspace || !paneOpen(workspace.getState(), call.paneId)) return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${call.paneId}`) };
       const state = await waitForPaneReady(workspace, call.paneId, call.timeoutMs, RC_WAIT_MAX_MS);
-      if (!known()) return { ok: false, error: rcError(409, "rc_not_ready", `pane ${call.paneId} was closed`) };
+      if (!paneOpen(workspace.getState(), call.paneId)) return { ok: false, error: rcError(409, "rc_not_ready", `pane ${call.paneId} was closed`) };
       const detail = workspace.getState().readiness[call.paneId]?.detail;
       return { ok: true, value: { paneId: call.paneId, state, ...(detail ? { detail } : {}) } };
     }
