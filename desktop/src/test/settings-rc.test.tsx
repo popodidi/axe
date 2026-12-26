@@ -8,6 +8,7 @@ import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { RcHost } from "../main/rc/rc-host";
 import { RcUiChannel } from "../main/rc/rc-ui-channel";
+import { validate } from "../shared/ipc";
 import type { NotificationPrefs } from "../shared/profiles";
 import { rcEntries, type RcResult, type RcWatchEvent } from "../shared/rc";
 import { SETTINGS_SECTIONS } from "../shared/settings-sections";
@@ -30,7 +31,11 @@ async function setup(api = new MockApi(), mac = true) {
     notifications: { get: () => api.profiles.app.notifications, set: setPrefs },
     ...(mac && { appIcon: { get: () => api.profiles.app.appIcon, set: (appIcon) => api.setProfiles({ app: { ...api.profiles.app, appIcon } }) } }),
   });
-  api.rcReply = (id, reply) => channel.reply(id, reply);
+  // As over IPC: a copy, and only what Main lets through.
+  api.rcReply = (id, reply) => {
+    const [rid, said] = validate.rcReply(id, structuredClone(reply));
+    channel.reply(rid, said);
+  };
   api.rcState = (patch) => host.notify(patch);
   const app = mountApp(api);
   await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
@@ -92,7 +97,7 @@ describe("settings.appIcon", () => {
     act(() => void t.host.respondConsent(t.host.driveView().prompt!.id, "allow_run"));
     expect(await t.set({ "settings.appIcon": "dark" }, bot(9))).toMatchObject({ ok: true });
     expect(t.api.profiles.app.appIcon).toBe("dark");
-    expect(t.said()).toBe("switched the app icon to dark");
+    expect(t.said()).toBe("switched to the dark app icon");
     await act(async () => void (await t.host.undo(t.host.driveView().lastChange!.id)));
     expect(t.api.profiles.app.appIcon).toBe("light");
     expect(await t.set({ "settings.appIcon": "blue" })).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
@@ -329,8 +334,10 @@ describe("a bot's grant", () => {
     expect(settable.filter((n) => !/^settings\.(rules|notifications)\./.test(n))).toEqual(["companion.side", "settings.appIcon", "settings.theme"]);
     const rc = structuredClone(t.api.profiles.app.rc);
     for (const path of ["settings.remote.enabled", "settings.rc.allowedBots", "rc.enabled", "settings.connection.apiKey", "settings.connection.url", "settings.node.enabled", "settings.cli.path", "settings.updates.channel", "settings.notifications.offerDismissed"]) {
-      expect(await t.set({ [path]: true }, bot(4)), path).toMatchObject({ ok: false, error: { code: "rc_unknown" } });
-      expect(await t.show([path], bot(4)), path).toMatchObject({ ok: false, error: { code: "rc_unknown" } });
+      // The owner's own things say so; the rest are just not there.
+      const code = /^(settings\.(remote|rc)|rc)\./.test(path) ? "rc_denied" : "rc_unknown";
+      expect(await t.set({ [path]: true }, bot(4)), path).toMatchObject({ ok: false, error: { code } });
+      expect(await t.show([path], bot(4)), path).toMatchObject({ ok: false, error: { code } });
     }
     expect(await t.set({ "rc.leases": [] }, bot(4))).toMatchObject({ ok: false, error: { code: "rc_denied" } });
     expect(t.api.profiles.app.rc).toEqual(rc);

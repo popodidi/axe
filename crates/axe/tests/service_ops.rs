@@ -294,7 +294,7 @@ fn the_rc_ops_take_their_own_perms() {
         .collect();
     assert_eq!(
         ids,
-        ["rc.list", "rc.show", "rc.set", "rc.do", "rc.run", "rc.end"]
+        ["rc.list", "rc.show", "rc.set", "rc.do", "rc.run", "rc.ask", "rc.end"]
     );
     for op in OPS.iter().filter(|op| op.id.starts_with("rc.")) {
         let (perm, class) = match (op.id, op.kind) {

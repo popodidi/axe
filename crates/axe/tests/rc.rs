@@ -1328,3 +1328,290 @@ fn a_bot_starts_with_the_window_only_where_the_client_gives_it() {
         t.join().unwrap();
     }
 }
+
+/// A run of bot `cos` in context `context` (its own when none), and its credential.
+fn a_bot_run(srv: &Server, n: u32, context: Option<&str>) -> String {
+    let post = |path: &str, body: Value| -> Value {
+        ureq::post(&format!("{}{path}", srv.url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .send_json(body)
+            .unwrap()
+            .into_json()
+            .unwrap()
+    };
+    let node = "ask-node";
+    let reg = post(
+        "/api/dispatcher/register",
+        json!({"protocol": axe::version::PROTOCOL, "id": node, "generation": ""}),
+    );
+    if context.is_none() {
+        let at = "2020-01-01T00:00:00Z";
+        srv.ok(&["bot", "wake", "cos", "--at", at, "--note", "ask"]);
+    }
+    let mut claim = json!({"bot": "cos", "claim": format!("ask-{n}")});
+    if let Some(c) = context {
+        claim["context"] = json!(c);
+    }
+    let run = post(
+        "/api/dispatcher/operation",
+        json!({
+            "op": "bot_claim",
+            "operation_id": format!("claim-ask-{n}"),
+            "dispatcher": node,
+            "generation": reg["generation"],
+            "body": common::dispatched_at(&srv.db, node, "bot_claim", claim),
+        }),
+    )["run"]
+        .as_i64()
+        .unwrap();
+    let conn = axe::db::open(&srv.db).unwrap();
+    axe::iam::mint_run(&conn, run, None, axe::remote::epoch()).unwrap()
+}
+
+fn as_bot(srv: &Server, token: &str, args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_axe"))
+        .args(args)
+        .env("AXE_ACTOR", "bot:cos")
+        .env("AXE_SERVER", &srv.url)
+        .env("AXE_TOKEN", token)
+        .output()
+        .unwrap()
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+const ASKER: [&str; 3] = ["run", "ask", "brief"];
+
+/// `axe rc ask`: the question goes to the client as written, the answer and
+/// a pressed button's steps come back in the same call, exit 1 when a step
+/// failed; an app from before it is refused at once.
+#[test]
+fn axe_rc_ask_returns_the_answer_and_what_the_button_did() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let hello = json!({"client_id": "c-1", "name": "mac", "app_version": "9.9.9",
+        "enabled": true, "features": ASKER});
+    let (seen, client, raw) = answering_client(&srv, hello, |q| {
+        let left = json!({"button": "left", "label": "Left"});
+        let done = json!({"step": 1, "what": "set companion.side",
+            "result": {"state": {"companion.side": "left"}}});
+        let body = match q["body"]["question"].as_str().unwrap() {
+            "Which side?" => json!({"answer": left, "window": a_window(),
+                "steps": {"done": 1, "of": 1, "steps": [done]}}),
+            "Failing?" => json!({"answer": left, "steps": {"done": 0, "of": 1, "steps": [],
+                "failed": {"step": 1, "what": "set companion.side", "code": "rc_ended",
+                    "message": "the bot's control had ended"}}}),
+            "Name?" => json!({"answer": {"text": "Ops"}}),
+            "Close?" => json!({"answer": null, "dismissed": true}),
+            _ => json!({"answer": null, "unanswered": true}),
+        };
+        Some(json!({"ok": true, "body": body}))
+    });
+    wait_listed(&srv, "mac");
+
+    let out = srv.ok(&[
+        "rc",
+        "ask",
+        "Which side?",
+        "--buttons",
+        "Left=left,Leave it=no",
+        "--on",
+        "left=set companion.side=left",
+        "--on",
+        "left=wait pane_1",
+        "--at",
+        "chat",
+    ]);
+    assert!(
+        out.starts_with("pressed: left (Left)\n1 set companion.side: companion.side = ")
+            && out.contains("window: chat side"),
+        "{out}"
+    );
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(
+            (&seen[0]["verb"], &seen[0]["timeout_ms"]),
+            (&json!("ask"), &json!(60_000))
+        );
+        assert_eq!(
+            seen[0]["body"],
+            json!({"question": "Which side?", "at": "chat", "buttons": [
+                {"label": "Left", "id": "left",
+                 "steps": [{"set": {"companion.side": "left"}}, {"wait": "pane_1"}]},
+                {"label": "Leave it", "id": "no"}
+            ]})
+        );
+    }
+    let out = srv.run(&["rc", "ask", "Failing?", "--buttons", "Left=left"]);
+    let e = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stdout).contains("pressed: left") && e.contains("rc_ended"),
+        "{e}"
+    );
+    assert_eq!(
+        srv.ok(&["rc", "ask", "Name?", "--text", "A name"]),
+        "text: Ops\n"
+    );
+    assert_eq!(
+        seen.lock().unwrap().last().unwrap()["body"]["text"],
+        json!({"placeholder": "A name"})
+    );
+    assert!(srv
+        .ok(&["rc", "ask", "Close?", "--text"])
+        .starts_with("dismissed"));
+    // The owner's own question has no chat to go to.
+    assert_eq!(srv.ok(&["rc", "ask", "Later?", "--text"]), "no answer\n");
+
+    let sent = seen.lock().unwrap().len();
+    for (args, why) in [
+        (
+            vec!["--on", "x=set a=1", "--buttons", "A=a"],
+            "no button has the id",
+        ),
+        (
+            vec!["--on", "a=jump", "--buttons", "A=a"],
+            "starts with set, do, show or wait",
+        ),
+    ] {
+        let out = srv.run(&[&["rc", "ask", "Q?"][..], &args].concat());
+        let e = text(&out.stderr);
+        assert!(!out.status.success() && e.contains(why), "{e}");
+    }
+    assert_eq!(seen.lock().unwrap().len(), sent);
+    raw.shutdown(std::net::Shutdown::Both).unwrap();
+    client.join().unwrap();
+
+    let hello =
+        json!({"client_id": "c-0", "name": "old", "app_version": "0.17.3", "features": ["run"]});
+    let (seen, client, raw) = answering_client(&srv, hello, |_| None);
+    wait_listed(&srv, "old");
+    let e = text(&srv.run(&["rc", "ask", "Q?", "--text"]).stderr);
+    assert!(
+        e.contains("rc_unsupported: Axe 0.17.3 on old is too old for `axe rc ask`")
+            && e.contains("axe chat send --buttons"),
+        "{e}"
+    );
+    assert!(seen.lock().unwrap().is_empty());
+    raw.shutdown(std::net::Shutdown::Both).unwrap();
+    client.join().unwrap();
+}
+
+/// A bot's question that nobody answers becomes one message of the bot with
+/// the same buttons, in the chat its run works for, else in its chat with
+/// the owner; also when the app goes away or is not open. A press there
+/// wakes the bot. An answer in the window posts nothing.
+#[test]
+fn a_bots_unanswered_question_goes_on_in_the_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    srv.ok(&["bot", "add", "cos"]);
+    let log = |chat: &str| -> Vec<Value> {
+        let v: Value = serde_json::from_str(&srv.ok(&["chat", "log", chat, "--json"])).unwrap();
+        v["messages"].as_array().or(v.as_array()).unwrap().clone()
+    };
+    let token = a_bot_run(&srv, 1, None);
+    let ask = [
+        "rc",
+        "ask",
+        "Which side?",
+        "--buttons",
+        "Left=left,Leave it=no",
+        "--on",
+        "left=set companion.side=left",
+        "--json",
+    ];
+    let moved = |out: std::process::Output| -> (String, i64) {
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(v["answer"].is_null(), "{v}");
+        (
+            v["moved"]["chat"].to_string(),
+            v["moved"]["message"].as_i64().unwrap(),
+        )
+    };
+
+    // The app is not open.
+    let (chat, first) = moved(as_bot(&srv, &token, &ask));
+    let m = log(&chat).pop().unwrap();
+    assert_eq!((&m["id"], &m["sender"]), (&json!(first), &json!("bot:cos")));
+    assert_eq!(m["text"], "Which side?");
+    assert_eq!(
+        m["flags"]["buttons"],
+        json!([["Left", "left"], ["Leave it", "no"]])
+    );
+
+    // It says the minute is up; then it answers; then it goes away.
+    let hello = json!({"client_id": "c-1", "name": "mac", "app_version": "9.9.9",
+        "enabled": true, "features": ASKER});
+    let turn = Arc::new(Mutex::new(0));
+    let (seen, client, raw) = answering_client(&srv, hello, {
+        let turn = Arc::clone(&turn);
+        move |_| {
+            let mut n = turn.lock().unwrap();
+            *n += 1;
+            match *n {
+                1 => Some(json!({"ok": true, "body": {"answer": null, "unanswered": true}})),
+                2 => Some(
+                    json!({"ok": true, "body": {"answer": {"button": "no", "label": "Leave it"}}}),
+                ),
+                _ => None,
+            }
+        }
+    });
+    wait_listed(&srv, "mac");
+    let (again, second) = moved(as_bot(&srv, &token, &ask));
+    assert_eq!(again, chat);
+    assert!(second > first);
+    let v: Value = serde_json::from_slice(&as_bot(&srv, &token, &ask).stdout).unwrap();
+    assert_eq!(v["answer"]["button"], "no");
+    assert_eq!(log(&chat).last().unwrap()["id"], json!(second));
+
+    let (url, tok) = (srv.url.clone(), token.clone());
+    let gone = std::thread::spawn(move || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_axe"))
+            .args(["rc", "ask", "Still there?", "--text"])
+            .env("AXE_ACTOR", "bot:cos")
+            .env("AXE_SERVER", url)
+            .env("AXE_TOKEN", tok)
+            .output()
+            .unwrap()
+    });
+    let start = Instant::now();
+    while *turn.lock().unwrap() < 3 {
+        assert!(start.elapsed() < Duration::from_secs(10), "not asked");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(seen.lock().unwrap()[2]["actor"]["principal"], "bot:cos");
+    raw.shutdown(std::net::Shutdown::Both).unwrap();
+    client.join().unwrap();
+    let out = text(&gone.join().unwrap().stdout);
+    assert!(
+        out.contains("the question is now message") && out.contains(&format!("of chat {chat}")),
+        "{out}"
+    );
+    let last = log(&chat).pop().unwrap();
+    assert_eq!(last["text"], "Still there?");
+
+    // The press in the chat is the answer now, and wakes the bot.
+    let conn = axe::db::open(&srv.db).unwrap();
+    let wakes = || -> i64 {
+        conn.query_row(
+            "SELECT count(*) FROM bot_wakes WHERE run_id IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let before = wakes();
+    let r = ureq::post(&format!(
+        "{}/api/chats/{chat}/messages/{second}/press",
+        srv.url
+    ))
+    .set("Authorization", &format!("Bearer {TOKEN}"))
+    .send_json(json!({"data": "left", "client": "test"}));
+    assert!(r.is_ok(), "{r:?}");
+    assert_eq!(wakes(), before + 1);
+}

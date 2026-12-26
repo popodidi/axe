@@ -43,7 +43,8 @@ for (const scheme of ["light", "dark"] as const) {
     };
 
     test("the setup's line", async ({ page }) => {
-      await page.goto("/?state=bot&privacy=1");
+      await page.goto("/?state=first&privacy=1");
+      await page.getByRole("button", { name: /^Claude/ }).click();
       await page.getByTestId("setup-notice").waitFor();
       await shot(page, "setup");
       await page.getByTestId("setup-notice").getByRole("button", { name: "Change" }).click();

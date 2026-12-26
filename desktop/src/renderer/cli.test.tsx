@@ -19,48 +19,6 @@ const BREW = "/opt/homebrew/bin/axe";
 const APPBIN = "/Applications/Axe Desktop.app/Contents/Resources/bin/axe";
 const manual = (path: string): CliEntry => ({ path, kind: "manual", onPath: true });
 
-describe("First run: Install axe command in PATH", () => {
-  it("is checked with no axe of the user's own, and installs before saving the profile", async () => {
-    const api = new MockApi().noProfiles();
-    const { user } = mountApp(api);
-    const box = (await screen.findByRole("checkbox", { name: /Install axe command in PATH/ })) as HTMLInputElement;
-    expect(box.checked).toBe(true);
-    await user.click(screen.getByRole("button", { name: "Start Local" }));
-    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const order = api.calls.map((c) => c.method).filter((m) => m === "installCli" || m === "createProfile");
-    expect(order).toEqual(["installCli", "createProfile"]);
-  });
-
-  it("starts unchecked when a manual axe exists, and then leaves the shell alone", async () => {
-    const api = new MockApi().noProfiles().setCli([manual(BREW)]);
-    const { user } = mountApp(api);
-    const box = (await screen.findByRole("checkbox", { name: /Install axe command in PATH/ })) as HTMLInputElement;
-    expect(box.checked).toBe(false);
-    expect(screen.getByText("(your own axe stays first)")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Start Local" }));
-    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    expect(api.calls.some((c) => c.method === "installCli")).toBe(false);
-  });
-
-  it("stops with a message when both spots hold the user's own axe and they ticked the box", async () => {
-    const api = new MockApi().noProfiles().setCli([manual(SYS), manual(USER)]);
-    const { user } = mountApp(api);
-    const box = (await screen.findByRole("checkbox", { name: /Install axe command in PATH/ })) as HTMLInputElement;
-    await user.click(box);
-    await user.click(screen.getByRole("button", { name: "Start Local" }));
-    await eventually(() => expect(screen.getByRole("alert").textContent).toContain(`Left your own axe at ${SYS} as it is`));
-    expect(api.calls.some((c) => c.method === "createProfile")).toBe(false);
-  });
-
-  it("is not offered once Desktop's axe is linked, or without a bundled axe", async () => {
-    const api = new MockApi().noProfiles().setCli([{ path: SYS, kind: "bundled", target: APPBIN, onPath: true }]);
-    mountApp(api);
-    await screen.findByRole("button", { name: "Start Local" });
-    await eventually(() => expect(api.calls.some((c) => c.method === "getCli")).toBe(true));
-    expect(screen.queryByRole("checkbox", { name: /Install axe command in PATH/ })).toBeNull();
-  });
-});
-
 describe("Settings: CLI PATH", () => {
   it("keeps a manual axe by default and switches only after confirming", async () => {
     const api = new MockApi().setCli([manual(SYS)]);
@@ -99,6 +57,16 @@ describe("Settings: CLI PATH", () => {
     await user.click(within(dialog).getByRole("button", { name: "Copy Shell Env" }));
     await eventually(() => expect(within(dialog).getByRole("status").textContent).toBe("Copied AXE_SERVER, AXE_CONFIG: paste it in a terminal to point axe at this profile"));
     expect(api.calls.find((c) => c.method === "copyShellEnv")?.args).toEqual(["this-mac"]);
+  });
+
+  it("offers the install where a terminal is first wanted: after Copy Shell Env, with no axe there", async () => {
+    const api = new MockApi();
+    const { user } = mountApp(api);
+    const dialog = await openSettings(user, "Connection");
+    await user.click(within(dialog).getByRole("button", { name: "Copy Shell Env" }));
+    await user.click(await within(dialog).findByRole("button", { name: "Install it…" }));
+    await user.click(await within(dialog).findByRole("button", { name: "Install axe in PATH" }));
+    await eventually(() => expect(within(dialog).getByTestId("cli").textContent).toBe(`Desktop's axe (${SYS})`));
   });
 });
 

@@ -1,0 +1,51 @@
+.ring {
+  position: fixed;
+  z-index: calc(var(--z-sticky) + 1);
+  box-sizing: border-box;
+  border: var(--rc-ring-width) solid var(--rc-accent);
+  border-radius: var(--radius-md);
+  pointer-events: none;
+  animation: point-in var(--duration-disclosure) var(--ease-standard);
+}
+.layer {
+  position: fixed;
+  z-index: calc(var(--z-sticky) + 1);
+  pointer-events: none;
+}
+.slot {
+  width: 100%;
+}
+.captionRow {
+  display: flex;
+  justify-content: center;
+  min-height: var(--rc-caption-height);
+  align-items: flex-start;
+}
+.captionRow[data-above] {
+  align-items: flex-end;
+}
+.caption {
+  margin: 0;
+  padding: var(--space-6px) var(--space-12px);
+  border: 1px solid var(--drive-pill-border);
+  border-radius: var(--radius-md);
+  background: var(--drive-pill-bg);
+  box-shadow: var(--shadow-docked);
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  text-align: center;
+  overflow-wrap: anywhere;
+  animation: point-in var(--duration-disclosure) var(--ease-standard);
+}
+@keyframes point-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ring,
+  .caption {
+    animation: none;
+  }
+}

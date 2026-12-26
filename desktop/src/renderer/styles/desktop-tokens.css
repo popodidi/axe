@@ -96,6 +96,16 @@
   --chrome-lights: 84px;
   --chrome-button: 28px;
   --chrome-button-compact: 24px;
+  /* First run and the first chat: one column, plain filled rows. */
+  --first-run-width: 400px;
+  --first-run-mark: 36px;
+  --first-run-top: min(21vh, calc(50vh - 240px));
+  --first-run-account: 60px;
+  --first-run-button: 40px;
+  --first-run-fill: #303030;
+  --first-run-fill-hover: #3a3a3a;
+  --first-run-track: #3a3a3a;
+  --first-chat-width: 680px;
   /* The companion: one surface in three forms (companion-geometry.ts mirrors
      the geometry). Form changes glide on the layout clock, the faces
      cross-fade on the feedback clock, the entering one a beat late. */
@@ -164,24 +174,25 @@
   --shadow-companion: 0 24px 64px #00000094, 0 2px 12px #0000005c;
   /* Docked, it no longer floats over work: a lighter shadow. */
   --shadow-docked: 0 8px 24px #00000059, 0 1px 3px #00000047;
-  /* The agent watching/driving indicator (axe-desktop-shell.md §5): inner
-     rounded content surface frame (cool blue border + soft blue inner light
-     while watching; sharper solid blue ring while driving), chrome pill drop,
-     paused dim, and touched flash. Dedicated light/dark blue tokens keep day
+  /* Remote control's indicators (axe-desktop-shell.md §5): one ring around
+     the whole window, in the frame outside every panel, the touched flash of
+     one panel, and the chrome pill. Dedicated light/dark blues keep the day
      theme unmistakably blue rather than muted gray. */
-  --drive-frame-z: 10;
   --rc-accent: #60a5fa;
-  --drive-ring:
-    inset 0 0 0 2.5px var(--rc-accent),
-    inset 0 0 12px 1px rgba(96, 165, 250, 0.28);
-  --watch-ring:
-    inset 0 0 0 1.5px rgba(96, 165, 250, 0.78),
-    inset 0 0 18px 2px rgba(96, 165, 250, 0.26),
-    inset 0 0 6px 0 rgba(125, 185, 255, 0.16);
-  --drive-flash: inset 0 0 0 3px var(--rc-accent);
+  --rc-ring-z: 60;
+  --rc-ring-inset: 2px;
+  --rc-ring-radius: 14px;
+  --rc-ring-width: 2px;
+  --rc-ring-width-driving: 3px;
+  --rc-ring-width-flash: 5px;
+  --rc-ring-watching-opacity: 0.75;
+  --rc-ring-fade: 600ms;
+  --rc-caption-height: 56px;
+  --rc-pill-width: 520px;
+  --rc-paused-opacity: 0.45;
+  --drive-touch: inset 0 0 0 2px var(--rc-accent), inset 0 0 0 999px rgba(96, 165, 250, 0.1);
   --drive-pill-drop: 4px;
   --drive-flash-duration: 900ms;
-  --drive-paused-opacity: 0.35;
   --drive-dot-size: 7px;
   --drive-dot-border: 1.5px solid var(--rc-accent);
   --drive-pill-height: 28px;
@@ -313,7 +324,6 @@
   --icon-button: 30px;
   --chip-height: 22px;
   --button-row-gap: 6px;
-  --setup-width: 520px;
   /* What Axe sends: the Usage question, the report dialog and what is recorded. */
   --ask-width: 480px;
   --answer-min-width: 116px;
@@ -323,9 +333,9 @@
   --recorded-width: 760px;
   --recorded-height: min(56vh, 520px);
   --check-size: 15px;
-  --setup-radius: 20px;
   --profile-pill-height: 32px;
-  --profile-pill-max: 240px;
+  /* A narrow window: the strip keeps its middle for the pill. */
+  --profile-pill-max: min(240px, calc(50vw - 180px));
   --settings-label-width: 132px;
   /* Settings (option A, axe-desktop-settings-design.md): a fixed sheet, a
      grouped rail on the left, inputs and selects sharing one control family. */
@@ -358,15 +368,12 @@
 }
 
 :root[data-theme="light"] {
+  --first-run-fill: var(--surface-2);
+  --first-run-fill-hover: var(--surface-selected);
+  --first-run-track: var(--surface-3);
   --workspace-edge: 0 0 0 1px #0000000f;
   --rc-accent: #2563eb;
-  --drive-ring:
-    inset 0 0 0 2.5px var(--rc-accent),
-    inset 0 0 12px 1px rgba(37, 99, 235, 0.26);
-  --watch-ring:
-    inset 0 0 0 2px rgba(47, 124, 246, 0.8),
-    inset 0 0 18px 2px rgba(59, 130, 246, 0.24),
-    inset 0 0 6px 0 rgba(59, 130, 246, 0.16);
+  --drive-touch: inset 0 0 0 2px var(--rc-accent), inset 0 0 0 999px rgba(37, 99, 235, 0.07);
   --drive-pill-bg: color-mix(in srgb, var(--rc-accent) 10%, var(--surface-overlay));
   --drive-pill-border: color-mix(in srgb, var(--rc-accent) 40%, transparent);
   --canvas-bg: var(--surface-2);
@@ -433,8 +440,8 @@
   :root {
     --preview-modal-blur: 0px;
     --rc-accent: #93c5fd;
-    --watch-ring: inset 0 0 0 2px var(--rc-accent);
-    --drive-ring: inset 0 0 0 2.5px var(--rc-accent);
+    --rc-ring-watching-opacity: 1;
+    --rc-paused-opacity: 0.7;
     --pill-selected-bg: #2b2b2d;
     --pill-selected-border: 1.5px solid var(--border-control-color);
     --pill-selected-highlight: inset 0 0 0 0 transparent;
@@ -447,8 +454,6 @@
   }
   :root[data-theme="light"] {
     --rc-accent: #1d4ed8;
-    --watch-ring: inset 0 0 0 2px var(--rc-accent);
-    --drive-ring: inset 0 0 0 2.5px var(--rc-accent);
     --pill-selected-bg: #ffffff;
     --pill-selected-border: 1.5px solid var(--border-control-color);
     --pill-selected-highlight: inset 0 0 0 0 transparent;

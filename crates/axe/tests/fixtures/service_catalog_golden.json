@@ -3793,6 +3793,65 @@
       }
     },
     {
+      "id": "rc.ask",
+      "kind": "write",
+      "summary": "Ask the owner a question on a client and wait for the answer; unanswered, a bot's goes on in the chat (`{\"question\": \"...\", \"buttons\": [...]}`)",
+      "http": {
+        "method": "POST",
+        "path": "/api/rc/clients/{client}/ask"
+      },
+      "cli": [
+        "rc",
+        "ask"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "path_params": [
+        "client"
+      ],
+      "query_params": [
+        "timeout_ms",
+        "reason"
+      ],
+      "mcp_name": "rc_ask",
+      "annotations": {
+        "title": "rc.ask",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "client": {
+            "description": "Path parameter `client`",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Query parameter `reason`",
+            "type": "string"
+          },
+          "timeout_ms": {
+            "description": "Query parameter `timeout_ms`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
       "id": "rc.end",
       "kind": "write",
       "summary": "End the caller's remote-control lease on a client",

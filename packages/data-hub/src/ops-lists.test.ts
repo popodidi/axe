@@ -235,7 +235,7 @@ describe("AxeDataHub operations views", () => {
   it("reads each node's runtimes on its own, and all of them again on the runtimes topic", async () => {
     const down = new Set<string>();
     const getRuntimes = vi.fn(async (q?: { node?: string }) =>
-      down.has(q?.node ?? "") ? { ok: false as const, status: 503, error: "no answer" } : { ok: true as const, value: { runtimes: [{ name: q?.node ?? "default" }], harnesses: [], not_installed: [], clis: {} } as unknown as RuntimesView },
+      down.has(q?.node ?? "") ? { ok: false as const, status: 503, error: "no answer" } : { ok: true as const, value: { runtimes: [{ name: q?.node ?? "default" }], harnesses: [], not_installed: [], failed_logins: {}, clis: {} } as unknown as RuntimesView },
     );
     const clock = fakeClock();
     const hub = new AxeDataHub({ transport: makeTransport({ getRuntimes }), clock, coalesceMs: 0 });

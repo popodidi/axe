@@ -32,7 +32,7 @@ pub(super) const WATCH_BUFFER: usize = 64;
 pub(super) const OUTBOUND_CAP: usize = IN_FLIGHT * 2 + WATCH_MAX * 2 + 32;
 /// Verbs a client must say it answers: an app without them drops the frame
 /// unanswered, so they are refused here at once.
-const FEATURES: [&str; 2] = ["run", "brief"];
+const FEATURES: [&str; 3] = ["run", "ask", "brief"];
 /// How long a bot's claim waits, over all clients, for the windows' summaries.
 const BRIEF_TIMEOUT: Duration = Duration::from_millis(300);
 /// The longest window summary a bot's prompt takes, as JSON.
@@ -562,7 +562,10 @@ impl RcHub {
                         "Axe {} on {} is too old for `axe rc {verb}`",
                         c.info.app_version, c.info.name
                     ),
-                    Some("update Axe there, or send the steps one by one with `axe rc set` and `axe rc do`"),
+                    Some(match *verb {
+                        "ask" => "update Axe there, or ask in the chat: `axe chat send --buttons`",
+                        _ => "update Axe there, or send the steps one by one with `axe rc set` and `axe rc do`",
+                    }),
                 ));
             }
             if c.pending.len() >= IN_FLIGHT {

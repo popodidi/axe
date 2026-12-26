@@ -10,7 +10,7 @@ import type { HubAction, HubActionResult, TouchScope, ViewPatch, ViewSnapshot, V
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { RuleBody, RuleTarget } from "./notify-rules";
-import type { RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
+import type { RcAnswer, RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
 import type { DesktopRange } from "./desktop-compat";
@@ -122,8 +122,8 @@ export type AxeApi = {
   widgetSetBounds?(paneId: string, bounds: WidgetBounds, visible: boolean): void;
   widgetDestroy?(paneId: string): void;
   widgetSetOccluded?(occluded: boolean): void;
-  /** Where the cards' own view (main/cards-view.ts) lies in the window; null hides it. */
-  cardsPlace?(bounds: BrowserBounds | null): void;
+  /** Where a view above the panes (main/cards-view.ts) lies in the window; null hides it. */
+  cardsPlace?(frame: CardsFrame, bounds: BrowserBounds | null): void;
   onWidgetEvent?(cb: (event: WidgetEvent) => void): () => void;
   retry(): Promise<Result<null>>;
   listChats(): Promise<Result<Chat[]>>;
@@ -197,6 +197,13 @@ export type AxeApi = {
   onProfiles(cb: (s: ProfilesState) => void): () => void;
   /** Saves a profile (its keys encrypted in Main) and, with `activate`, switches to it. */
   createProfile(p: NewProfile, activate: boolean): Promise<Result<ProfileView>>;
+  /** The first run (`main/profile/first-run.ts`): starts Axe on this Mac, or
+   * again after it failed. */
+  startSetup(): Promise<Result<null>>;
+  /** The first run of profile `id` is over. */
+  finishSetup(id: string): Promise<Result<null>>;
+  /** The system's folder picker: the folder's path, or null when closed. */
+  pickFolder(): Promise<Result<{ path: string | null }>>;
   updateProfile(id: string, patch: ProfilePatch): Promise<Result<ProfileView>>;
   /** Deletes a profile; its enrolled local node stays enrolled on the
    * server unless `removeNode`. */
@@ -281,9 +288,14 @@ export type AxeApi = {
   rcResume(): Promise<Result<null>>;
   rcUndo(changeId?: number): Promise<Result<null>>;
   rcHumanInput(): void;
+  /** Answers a question of `axe rc ask`, or dismisses it (null). 409: it was settled before. */
+  rcAnswer(id: string, answer: RcAnswer): Promise<Result<null>>;
+  /** The owner types in a question's text field. */
+  rcAnswerTyping(id: string): void;
   /** Whether to offer notifications: the owner, connected, with no
    * subscriptions yet and the card not dismissed on this Mac. */
-  notificationOffer(): Promise<Result<{ offer: boolean }>>;
+  /** `later`: not yet, ask again after a bot's answer or a task. */
+  notificationOffer(): Promise<Result<{ offer: boolean; later?: boolean }>>;
   /** Writes the quiet default subscriptions and shows one confirming
    * banner (macOS then asks to allow notifications). */
   enableNotifications(): Promise<Result<null>>;
@@ -349,8 +361,9 @@ export type ChatShortcutEvent = {
 /** A delivery subscriber change: Desktop on or off; Telegram's bot and delay. */
 export type SinkChange = { sink: "desktop" | "telegram"; enabled?: boolean; config?: NotificationSink["config"] };
 
-/** The `window.open` name of the cards' own view (main/cards-view.ts), the only window the renderer may open. */
-export const CARDS_FRAME = "axe-cards";
+/** The `window.open` names of the views above the native panes (main/cards-view.ts), lowest first; the only windows the renderer may open. */
+export const CARDS_FRAMES = ["axe-point", "axe-question", "axe-cards"] as const;
+export type CardsFrame = (typeof CARDS_FRAMES)[number];
 
 export const CH = {
   widgetWindows: "axe:widget-windows",
@@ -433,6 +446,9 @@ export const CH = {
   getProfiles: "axe:get-profiles",
   profiles: "axe:profiles",
   createProfile: "axe:create-profile",
+  startSetup: "axe:start-setup",
+  finishSetup: "axe:finish-setup",
+  pickFolder: "axe:pick-folder",
   updateProfile: "axe:update-profile",
   deleteProfile: "axe:delete-profile",
   switchProfile: "axe:switch-profile",
@@ -475,6 +491,8 @@ export const CH = {
   rcResume: "axe:rc-resume",
   rcUndo: "axe:rc-undo",
   rcHumanInput: "axe:rc-human-input",
+  rcAnswer: "axe:rc-answer",
+  rcAnswerTyping: "axe:rc-answer-typing",
   notificationOffer: "axe:notification-offer",
   enableNotifications: "axe:enable-notifications",
   getNotificationRules: "axe:get-notification-rules",
@@ -781,6 +799,11 @@ export const validate = {
     const identity = r.identity === undefined ? "" : text(r.identity, "identity", ROLE_CAP);
     return [{ name: n, agent: name(r.agent, "agent"), identity, ...onNode(r.node) }] as const;
   },
+  renameBot(bot: unknown, to: unknown) {
+    const names = [text(bot, "bot", 40), text(to, "to", 40)] as const;
+    for (const n of names) if (botNameProblem(n)) throw new InvalidPayload("renameBot: a bot name");
+    return names;
+  },
   harness(h: unknown) {
     return [name(h, "harness")] as const;
   },
@@ -895,8 +918,14 @@ export const validate = {
   },
   rcReply(rid: unknown, reply: unknown) {
     const r = record(reply, "reply");
-    if (JSON.stringify(r).length > 256 * 1024) throw new InvalidPayload("reply: at most 256 KiB");
-    if (r.ok === true) return [id(rid, "id"), { ok: true as const, value: r.value }] as const;
+    const { undoWorkspace, ...said } = r;
+    if (JSON.stringify(said).length > 256 * 1024) throw new InvalidPayload("reply: at most 256 KiB");
+    if (r.ok === true) {
+      const undo = undoWorkspace === undefined ? null : validate.workspaceState(undoWorkspace)[0];
+      const touched = r.touchedPaneIds;
+      if (touched !== undefined && (!Array.isArray(touched) || touched.length > 256)) throw new InvalidPayload("touchedPaneIds: at most 256 pane ids");
+      return [id(rid, "id"), { ok: true as const, value: r.value, ...(undo ? { undoWorkspace: undo } : {}), ...(touched ? { touchedPaneIds: touched.map((p) => text(p, "paneId", 128)) } : {}) }] as const;
+    }
     const e = record(r.error, "error");
     const status = typeof e.status === "number" && e.status >= 400 && e.status < 500 ? e.status : 400;
     const error: RcError = { status, code: text(e.code, "code", 40), message: text(e.message, "message", 500) };
@@ -918,6 +947,15 @@ export const validate = {
       throw new InvalidPayload("decision: allow_once, allow_run, always_allow or deny");
     }
     return [pid, decision as RcConsentDecision] as const;
+  },
+  rcAnswer(id: unknown, answer: unknown) {
+    const qid = text(id, "id", 64);
+    if (answer === null) return [qid, null] as const;
+    const r = record(answer, "answer");
+    const out: { button?: string; text?: string } = {};
+    if (r.button !== undefined) out.button = text(r.button, "button", 64);
+    if (r.text !== undefined) out.text = text(r.text, "text", 8000);
+    return [qid, out as RcAnswer] as const;
   },
   rcUndo(changeId: unknown) {
     return [optId(changeId, "changeId")] as const;
@@ -1224,8 +1262,9 @@ export const validate = {
     }
     return [pid, zoomFactor] as const;
   },
-  cardsPlace(bounds: unknown): readonly [BrowserBounds | null] {
-    return [bounds === null ? null : validate.browserBounds(bounds)] as const;
+  cardsPlace(frame: unknown, bounds: unknown): readonly [CardsFrame, BrowserBounds | null] {
+    if (!CARDS_FRAMES.includes(frame as CardsFrame)) throw new InvalidPayload("frame: unknown");
+    return [frame as CardsFrame, bounds === null ? null : validate.browserBounds(bounds)] as const;
   },
   browserOccluded(occluded: unknown): readonly [boolean] {
     if (typeof occluded !== "boolean") throw new InvalidPayload("occluded: boolean");
@@ -1556,6 +1595,10 @@ const hubActionValidators: HubActionValidators = {
   createBot(r) {
     const [bot] = validate.createBot(r.bot);
     return { type: "createBot", bot };
+  },
+  renameBot(r) {
+    const [bot, to] = validate.renameBot(r.bot, r.to);
+    return { type: "renameBot", bot, to };
   },
   addRuntime(r) {
     const [harness] = validate.harness(r.harness);

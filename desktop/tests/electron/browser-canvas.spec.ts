@@ -742,6 +742,7 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
         },
         lastChange: null,
         takenOver: null,
+        questions: [],
       });
     });
     await expect(page.getByTestId("rc-consent-dialog")).toBeVisible();
@@ -771,6 +772,7 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
         prompt: null,
         lastChange: null,
         takenOver: null,
+        questions: [],
       });
     });
     await expect(page.getByTestId("rc-consent-dialog")).toBeHidden();

@@ -193,6 +193,8 @@ describe("the setup", () => {
     const api = new MockApi(new Map(), false);
     api.privacyState = { ...api.privacyState, blocked: null, canSend: true, notice: true, question: { wording: 2, again: false } };
     const { user } = mountApp(api);
+    // On the screen with the button that starts the sign-in.
+    await user.click(await screen.findByRole("button", { name: /^ChatGPT/ }));
     const line = await screen.findByTestId("setup-notice");
     expect(line.textContent).toContain(NOTICE);
     await waitFor(() => expect(told(api)).toEqual(["notice"]));

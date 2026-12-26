@@ -1051,7 +1051,10 @@ fn rc_sse_frame(body: &serde_json::Value) -> Bytes {
 fn rc_unary_op(r: &Request) -> Option<(&'static axe_service::Op, Vec<(String, String)>)> {
     let p: Vec<&str> = r.path.iter().map(String::as_str).collect();
     let (op, params) = axe_service::route(&r.method, &p)?;
-    if !matches!(op.id, "rc.show" | "rc.set" | "rc.do" | "rc.run" | "rc.end") {
+    if !matches!(
+        op.id,
+        "rc.show" | "rc.set" | "rc.do" | "rc.run" | "rc.ask" | "rc.end"
+    ) {
         return None;
     }
     let owned = params
@@ -1097,7 +1100,8 @@ fn rc_http_error(
     rc_json_response(st, method, path, err.status, start, cors, &err.body())
 }
 
-/// Async unary remote-control relay (`rc.show`, `rc.set`, `rc.do`, `rc.run`, `rc.end`).
+/// Async unary remote-control relay (`rc.show`, `rc.set`, `rc.do`, `rc.run`, `rc.ask`,
+/// `rc.end`).
 /// Runs on Tokio without holding a blocking-pool thread while waiting on
 /// consent or Desktop UI execution, and sends `rc_cancel { rid }` immediately
 /// if the HTTP client disconnects (`gone(peer)`), the server stops, or the
@@ -1212,7 +1216,7 @@ async fn rc_unary(
             };
             ("do", Some(param("action")), args, if_rev, reason)
         }
-        "rc.run" => {
+        "rc.run" | "rc.ask" => {
             let parsed: serde_json::Value = match serde_json::from_slice(&req.body) {
                 Ok(v) => v,
                 Err(e) => {
@@ -1222,15 +1226,19 @@ async fn rc_unary(
                     );
                 }
             };
-            let steps = match rc_op::parse_steps(&parsed) {
-                Ok(s) => s,
+            let (verb, body) = match op.id {
+                "rc.ask" => ("ask", rc_op::parse_ask(&parsed)),
+                _ => ("run", rc_op::parse_steps(&parsed)),
+            };
+            let body = match body {
+                Ok(b) => b,
                 Err(e) => return fail(e, cors),
             };
             let reason = match rc_op::parse_reason_val(parsed.get("reason")) {
                 Ok(r) => r,
                 Err(e) => return fail(e, cors),
             };
-            ("run", None, steps, None, reason)
+            (verb, None, body, None, reason)
         }
         "rc.end" => ("end", None, serde_json::json!({}), None, None),
         _ => return internal("unexpected rc route"),
@@ -1271,51 +1279,56 @@ async fn rc_unary(
     if let Some(r) = reason {
         rc_req["reason"] = serde_json::json!(r);
     }
-    let overall = if is_bot && verb != "end" {
-        consent_timeout + timeout
-    } else {
-        timeout
-    };
-    let mut pending = match st.rc.start_request(&target, rc_req) {
-        Ok(p) => p,
-        Err(e) => return fail(e, cors),
-    };
-    let mut left: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(gone(peer));
-    let reply = tokio::select! {
-        _ = &mut left => {
-            return fail(axe_service::ServiceError::new(499, "client closed"), cors);
-        }
-        _ = stopped(&mut stop) => {
-            return fail(axe_service::ServiceError::new(503, "server stopping"), cors);
-        }
-        res = pending.recv() => match res {
-            Some(v) => {
-                pending.finish();
-                v
+    let overall = rc_op::overall(verb, is_bot, consent_timeout, timeout);
+    let asked = (verb == "ask").then(|| (rc_req["actor"].clone(), rc_req["body"].clone()));
+    let answer = match st.rc.start_request(&target, rc_req) {
+        Err(e) => Err(e),
+        Ok(mut pending) => {
+            let mut left: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(gone(peer));
+            tokio::select! {
+                _ = &mut left => {
+                    return fail(axe_service::ServiceError::new(499, "client closed"), cors);
+                }
+                _ = stopped(&mut stop) => {
+                    return fail(axe_service::ServiceError::new(503, "server stopping"), cors);
+                }
+                res = pending.recv() => {
+                    pending.finish();
+                    match res {
+                        Some(r) if r["ok"].as_bool() == Some(true) => {
+                            Ok(r.get("body").cloned().unwrap_or(serde_json::Value::Null))
+                        }
+                        Some(r) => Err(rc_op::client_error(&r["error"])),
+                        None => Err(super::rc_hub::offline(&format!("rc client {target} disconnected"))),
+                    }
+                }
+                _ = tokio::time::sleep(overall) => Err(rc_op::rc_error(
+                    408,
+                    "rc_timeout".into(),
+                    &format!("no answer from rc client {target} in {} ms", overall.as_millis()),
+                    Some("retry, or give a longer --timeout"),
+                )),
             }
-            None => {
-                pending.finish();
-                return fail(super::rc_hub::offline(&format!("rc client {target} disconnected")), cors);
-            }
-        },
-        _ = tokio::time::sleep(overall) => {
-            let e = rc_op::rc_error(
-                408,
-                "rc_timeout".into(),
-                &format!("no answer from rc client {target} in {} ms", overall.as_millis()),
-                Some("retry, or give a longer --timeout"),
-            );
-            return fail(e, cors);
         }
     };
-    if reply["ok"].as_bool() == Some(true) {
-        let body = reply
-            .get("body")
-            .cloned()
-            .unwrap_or(serde_json::Value::Null);
-        return rc_json_response(&st, &method, &path_for_metrics, 200, start, cors, &body);
+    // Dropping the request above has closed the question there first.
+    let answer = match asked {
+        None => answer,
+        Some((actor, ask)) => {
+            let host = Arc::clone(&st);
+            let settled = tokio::task::spawn_blocking(move || {
+                rc_op::settle_ask(host.as_ref(), &actor, &ask, answer)
+            });
+            match settled.await {
+                Ok(a) => a,
+                Err(_) => return internal("posting the question failed"),
+            }
+        }
+    };
+    match answer {
+        Ok(body) => rc_json_response(&st, &method, &path_for_metrics, 200, start, cors, &body),
+        Err(e) => fail(e, cors),
     }
-    fail(rc_op::client_error(&reply["error"]), cors)
 }
 
 fn rc_watch_error(

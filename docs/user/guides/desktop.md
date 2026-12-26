@@ -67,49 +67,96 @@ An earlier build is unsigned, and macOS Gatekeeper blocks its first launch:
    → **Privacy & Security**, scroll to the Security section, and click
    **Open Anyway** next to the Axe notice, then authenticate.
 
-**What you should see:** Axe opens its main window over the canvas, a
-template icon appears in the macOS menu bar, and the first-run picker shows
-**Welcome to Axe** (`desktop/src/renderer/components/profile-setup.tsx`).
+**What you should see:** a template icon appears in the macOS menu bar and the
+window asks you to **Connect your AI account**
+(`desktop/src/renderer/components/first-run.tsx`).
 
-## 3. First-run profile picker
+## 3. First run
 
-The picker asks **Where does your axe server run?** and offers two modes
-(`desktop/src/renderer/components/profile-setup.tsx`,
-`desktop/src/main/profile/profile-store.ts`):
+Two decisions come before the first message: which AI account your bots use,
+and signing in to it. Meanwhile Axe starts on this Mac: a local
+`axe server` (on the app's local server port, see
+[Install](#1-download-and-install-the-dmg)) and a local `axe node` under
+`launchd`, saved as the profile **This Mac**
+(`desktop/src/main/profile/first-run.ts`), each in its own directory under the
+app's data folder, `profiles/<id>/`.
 
-- **This Mac (Local):** starts a local `axe server` (on the app's local
-  server port, see [Install](#1-download-and-install-the-dmg)) and local `axe node` under `launchd`,
-  each in its own directory under the app's data folder, `profiles/<id>/`.
-  - If an `axe` server is already answering `/healthz` on that port, the
-    card says **Existing local server detected — attach without restarting**;
-    Desktop attaches read-only and never stops or restarts it.
-  - Otherwise it says **A server and a node on this Mac**.
-- **Remote Server:** enter **Server URL** and **API Key** (from
-  `axe token create`), or skip both with a pairing link (`axe token pair`,
-  see [Connect from a link](#5b-a-local-node-on-a-remote-server)). Keys are encrypted via Electron `safeStorage` (the field
-  hint reads **Stored in macOS Keychain · main process only**). Optionally
-  check **Also run a local node on this Mac**: leave **Node key (optional)**
-  empty and the node enrolls itself (see [Step 5b](#5b-a-local-node-on-a-remote-server)).
-  The URL may be `https://` or plain `http://` on any host, for example a
-  server whose `[server] domain` is a name that resolves to a private address
-  (a wildcard-DNS name such as `10-0-0-5.nip.io`). Plain `http://` to a host
-  that is not this Mac or a LAN name or address shows a note under the field
-  that the API key and all traffic travel unencrypted; Connect still works.
+1. **Connect your AI account:** choose **Claude** or **ChatGPT**, or **More**
+   for **Google** and **Another provider** (OpenRouter and others, with an API
+   key). What the account needs is downloaded the first time, with its
+   progress.
+2. **Sign in:** **Sign in with your browser** opens the provider's page. It
+   either gives a code to paste into Axe or asks for the code Axe shows. For
+   Claude and ChatGPT, **Use an API key instead** takes a key. An account that
+   is signed in already skips this step.
 
-On Axe Cloud you need neither a URL nor a key: open your instance on
-`https://cloud.axe-os.io` (**Open Axe Cloud** under the two modes goes there)
-and click **Connect Axe Desktop**, then **Connect Axe**, **Create link** and
-**Open in Axe**. Axe asks once and connects
-(see [Connect from a link](#5b-a-local-node-on-a-remote-server)).
+Axe then creates your first bot, **scout**, and opens its chat in
+**Full** with a greeting and three ways to start:
 
-Choose a mode, decide whether to leave **Install `axe` command in PATH** checked
-in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
-(or **Connect** for a remote server; Desktop probes the server before saving).
+- **Show me around** asks the bot what it can do for you, with one small
+  result.
+- **Work on a folder** lets you pick a folder on this Mac and puts its path in
+  the message box.
+- **Just chat** puts the cursor there.
+
+The greeting stays until your first message. The chat list opens by itself
+once you have a second chat, and **Turn on notifications** is offered after the
+first answer ([Notifications](#5d-notifications)). To rename the bot, click its
+name at the top of the chat, then **Rename…**; its chats, tasks and routines
+keep it. Your bots work while this Mac is awake; on
+[Axe Cloud](https://cloud.axe-os.io) or your own server they go on while it
+sleeps.
+
+Quitting midway resumes where you were. A profile you had before stays as it
+is and never shows these screens.
+
+**If something fails,** the screen says why, with **Try again**:
+
+- **Axe could not start on this Mac:** often another program uses its port.
+  **Show log** opens the log folder.
+- **The download stopped:** check the connection. **Choose another account**
+  goes back.
+- **That did not work:** the provider refused the code or key. Codes expire
+  after a few minutes; **Try again** gives a new one.
+
+**If an `axe` server already runs on this Mac** (it answers `/healthz` on that
+port), Axe uses it, says so in one line, and never stops or restarts it.
+**Change** leads to another server. If it has bots, their chats open at once.
+
+### Axe Cloud or your own server
+
+**Use Axe Cloud or your own server**, at the bottom of the first screen,
+connects to Axe somewhere else instead:
+
+- **Axe Cloud** needs neither an address nor a key: **Open Axe Cloud**, open
+  your instance and click **Connect Axe Desktop**, then **Connect Axe**,
+  **Create link** and **Open in Axe**. Axe asks once and connects (see
+  [Connect from a link](#5b-a-local-node-on-a-remote-server)). A link opened
+  before the app was set up skips these screens.
+- **Your own server:** enter **Address** and **API key** (from
+  `axe token create`), or skip both with a pairing link (`axe token pair`). Axe
+  tests the server before it saves anything. Keys are encrypted via Electron
+  `safeStorage` (the macOS Keychain) and stay in the main process. Check **Let
+  its bots use this Mac too** to also run a local node, which enrolls itself
+  (see [Step 5b](#5b-a-local-node-on-a-remote-server)).
+
+The address may be `https://` or plain `http://` on any host, for example a
+server whose `[server] domain` is a name that resolves to a private address
+(a wildcard-DNS name such as `10-0-0-5.nip.io`). Plain `http://` to a host
+that is not this Mac or a LAN name or address shows a note under the field
+that the API key and all traffic travel unencrypted; Connect still works.
+
+A connected server that has no bot yet shows the same steps inside its chat.
+They happen on one node: on Axe Cloud your hosted node, not this Mac.
+
+**+ New Profile** in the profile menu adds another profile later
+(`desktop/src/renderer/components/profile-setup.tsx`): **This Mac (Local)**, or
+**Remote Server** with an optional **Node key** for its local node.
 
 **What you should see:**
-- The picker closes and the profile menu in the top-right of the chrome strip shows the active
+- The profile menu in the top-right of the chrome strip shows the active
   profile name with an active indicator (`desktop/src/renderer/components/profile-switcher.tsx`).
-- For **This Mac (Local)**, opening **Settings** from the profile menu shows
+- For **This Mac**, opening **Settings** from the profile menu shows
   **Connection** → **Server** → **Status**: **Running** (or **Running (started
   outside Desktop, which never stops it)** if attached to an external server),
   and **Local Node** → **Status**: **Connected** with its count of active runs.
@@ -126,20 +173,13 @@ in the footer (see [Step 4](#4-install-axe-in-path)), and click **Start Local**
   Local Network**, naming Axe Edge in Axe Edge;
   `desktop/src/main/local-network.ts`) or **(net::ERR_NAME_NOT_RESOLVED)**
   (the name does not resolve on this Mac).
-- With no chat yet, the chat window shows a **Set up** card that walks you to
-  the first one (`desktop/src/renderer/components/hud.tsx`, `onboarding.tsx`):
-  it waits for a node to come online, then **Sign in to a runtime** (step 1),
-  then **Create your first bot** (step 2: the name `cos` is filled in, the
-  ready runtime is picked, a role is optional) and **Create & Start
-  Chatting** opens the chat. With bots but no chat, it opens the chat (one
-  bot) or shows a bot picker. Each step reads the server, so quitting midway
-  resumes where it stopped. With several nodes online, both steps happen on
-  one, which the card names: on Axe Cloud your hosted node, not this Mac.
-  On this Mac, Claude, Codex, OpenCode and Antigravity install by themselves,
-  with nothing to add first. Pi needs [Node.js](https://nodejs.org), which
-  macOS does not come with. Without it the card says **The Pi CLI did not
-  install: Pi needs Node.js**: install Node.js, then **Try again**. On a remote
-  server's hosted node nothing is needed on your Mac.
+- With bots but no chat, Axe opens the chat (one bot) or shows a bot picker
+  (`desktop/src/renderer/components/hud.tsx`).
+- On this Mac, Claude, Codex (ChatGPT), OpenCode (Another provider) and
+  Antigravity (Google) install by themselves, with nothing to add first. Pi,
+  added later in the Control Plane, needs [Node.js](https://nodejs.org), which
+  macOS does not come with. On a remote server's hosted node nothing is needed
+  on your Mac.
 - Messages, docs, task specifications and run transcripts render Markdown
   like the portal, from the same renderer: Mermaid diagrams, KaTeX math,
   callouts and highlighted code ([Docs store](../concepts/docs-store.md)).
@@ -303,7 +343,7 @@ Main whether the page may seal; only the main frame of the connected
 server's Control Plane origin gets `window.axeDesktop.seal`, and Main checks
 the sender again on every call (`desktop/src/main/pane-seal.ts`). Main
 verifies the form's signed spec and seals the values with the same code as
-first-run setup (`desktop/src/shared/sealing.ts`); only the sealed reply goes
+the first run (`desktop/src/shared/sealing.ts`); only the sealed reply goes
 back to the page, which sends it to the server. Other pages get nothing.
 
 ### Keep a widget on another display
@@ -550,8 +590,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 
 | Form | What it is | Get there |
 |---|---|---|
-| **Side** | the chat docked full height on the companion side; the workspace makes room (first-run default) | **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Side was last active (focuses composer); **⌘⇧B** (**Ctrl+Shift+B**) or **Side chat** from Full; opening a canvas pane or tab from Full (e.g., **⌘-clicking** a link or ref) |
-| **Full** | the padded rounded full-area chat inset below the title bar with an animated left chat sidebar | **⌘⇧B** (**Ctrl+Shift+B**) or **Full-area chat** from Side or Hidden; **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Full was last active |
+| **Side** | the chat docked full height on the companion side; the workspace makes room | **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Side was last active (focuses composer); **⌘⇧B** (**Ctrl+Shift+B**) or **Side chat** from Full; opening a canvas pane or tab from Full (e.g., **⌘-clicking** a link or ref) |
+| **Full** | the padded rounded full-area chat inset below the title bar with an animated left chat sidebar; a new profile starts here | **⌘⇧B** (**Ctrl+Shift+B**) or **Full-area chat** from Side or Hidden; **⌘B** (**Ctrl+B**) or **Show chat** from Hidden when Full was last active |
 | **Hidden** | chat truly hidden with no floating HUD bar, canvas gutter, or hit region; preserves active chat, thread, unsent draft, attachments, scroll position, `lastExpanded`, and side width | **⌘B** (**Ctrl+B**) or **Hide chat** from Side or Full |
 
 - **Reload and relaunch:** a reload (**⌘R**) or quitting and reopening Axe
@@ -708,10 +748,10 @@ first, falling back to `~/.local/bin/axe` when `/usr/local/bin` is not writable
 if `~/.local/bin` is not on your login shell's `PATH`, it displays the
 `export PATH=…` line with a **Copy** button.
 
-- **During first run:** leave **Install `axe` command in PATH** checked. If an
-  existing `axe` is already on your `PATH`, the checkbox starts unchecked
-  (**(your own axe stays first)**) so Desktop does not overwrite it.
-- **After first run:** open **Settings** from the profile menu →
+- The first run does not ask about it: bots run Axe's own `axe` without it.
+  **Copy Shell Env** offers it when a terminal has no `axe` yet (**Install
+  it…**).
+- Open **Settings** from the profile menu →
   **CLI** (`desktop/src/renderer/components/cli-path.tsx`):
   - Click **Install axe in PATH** when no link is installed.
   - If your own `axe` is active, click **Use Desktop's axe…** and confirm
@@ -993,8 +1033,8 @@ stops at **⌘Q**. The owner's subscriptions and
 [server notice setting](../concepts/notifications.md#server-notices) decide
 which notifications reach Desktop. Desktop presents them (`desktop/src/main/notify/notification-center.ts`).
 
-1. Once you are connected and have a chat, a card at the top center of the
-   window, over the canvas and the chat, offers **Turn on notifications**. It
+1. After a bot's first answer, or with the first task, a card at the top
+   center of the window, over the canvas and the chat, offers **Turn on notifications**. It
    stays above web pages and store widgets, which keep running under it
    (`desktop/src/renderer/components/card-stack.tsx`). **Enable
    notifications** subscribes the owner to escalated tasks, bot replies and
@@ -1059,6 +1099,9 @@ axe rc do search.open
 axe rc do settings.open section=rules          # Settings on Notification Rules
 axe rc set settings.rules.telegram=false      # a notification setting
 axe rc run 'set companion.form=side' 'do workspace.pane.open widget=axe.pulse' 'wait @2.paneId'
+axe rc ask 'Which side for the chat?' --buttons "Left=left,Leave it=no" --on left='set companion.side=left' --at chat
+axe rc do ui.highlight at=message-box caption="Write to me here"
+axe rc do chat.open chat=12 message=340       # a chat or thread, at a message
 axe rc end                                   # end the active remote-control lease
 axe rc watch                                 # stream snapshot, coalesced patches and lease events
 axe rc watch companion.form --json           # NDJSON stream for one path
@@ -1078,6 +1121,9 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `profile.active` | read-only | active profile name (`view`) |
 | `rc.leases` | read-only | active per-run bot leases (`view`) |
 | `search.open` (action) | none | opens ⌘K search (`view`) |
+| `chat.open` (action) | `chat`, optional `message` | shows that chat, or thread (its own id is enough), and scrolls to the message (`view`) |
+| `chat.draft` (action) | `text` (≤ 8000 chars) | puts text in the open chat's message box for you to send; refused with `rc_draft_taken` while you have something there (`view`) |
+| `ui.highlight` (action) | `at`: `search`, `chat`, `chat-title`, `chat-list`, `message-box`, `thread`, `chat-layout`, `chat-hide`, `profile`, `theme`, `canvas` or `pane:<paneId>`; optional `caption` (≤ 120 chars), `seconds` (1 to 30, default 8) | a ring around that control with the caption beside it, until the time is up or you use it; refused with `rc_occluded` when it is not on screen (`view`) |
 | `ui.toast` (action) | `text` (≤ 200 chars) | shows a short status toast (`view`) |
 | `workspace.layout` | read-only | workspace tabs (`tabs`, `activeTabId`, `tabRail`) plus active tab split tree, pane summaries (browser URL query/fragment redacted), focus, zoom, and readiness (`view`) |
 | `workspace.focus` | `paneId` or `null` | focused canvas pane in the active tab (`view`) |
@@ -1110,6 +1156,25 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 - A value Desktop's schema refuses fails with `rc_invalid` and the allowed
   values; an unknown path with `rc_unknown` and the nearest names; an unknown
   `widget` with `rc_invalid` and the ids of the bundled widgets.
+- **A bot can ask you something in the window.** `axe rc ask` shows a small
+  card with the bot's name, up to four buttons and an optional text field, next
+  to what it is about (`--at`) or in the corner away from the chat. The command
+  waits, so the bot goes on with your answer in the same run.
+  - **×** or Esc closes it, and the bot is told. A bot has one question at a
+    time.
+  - After a minute without an answer the question moves to the chat as a normal
+    message with the same buttons; a press there wakes the bot. While you type
+    in its text field it waits up to 30 seconds longer. Only one answer counts.
+  - A button can carry steps (`--on`). They are checked against the bot's
+    permission before you see the question, and Axe runs them when you press.
+    With **Allow once**, or when the permission is gone by then, they do not
+    run. A press in the chat never runs them.
+  - Take over, **Stop**, **Revoke** and Remote control off close the question.
+- **Always yours.** No permission lets a bot do these through remote control:
+  send a message as you, fill in a password or a sealed form, change the remote
+  control permissions or your privacy choices, delete something, install an
+  update or switch the profile. Their names cannot be added to the list above
+  (`RC_OWNER_ONLY` in `desktop/src/shared/rc.ts`).
 - **Owner calls** apply immediately without a lease (no window frame,
   attribution line only) and pause any active bot driver. Task runs and
   non-run credentials are refused with `rc_denied`.
@@ -1143,16 +1208,20 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   it into the prompt. Nobody is asked and no frame shows. A bot you have not
   always allowed gets nothing, and a Desktop that does not answer within 0.3 s
   is left out.
-- **Watching/driving indicator, pause, takeover and undo:** a reading/watching
-  bot frames the inner rounded chat and canvas surfaces with a steady cool blue
-  border and soft blue inner light (in both light and dark themes) alongside a
-  compact neutral `<bot> · Watching` pill (**Stop**, full detail in tooltip)
-  centered in the title bar; a writing bot shows a sharper solid blue ring on
-  those surfaces, a compact `<bot> · Driving` pill with `⌘.` and **Take over**
-  (full detail in tooltip) centered across the window, a one-shot touched flash
-  (disabled under reduced motion), and an app-centered attribution line with
-  **Undo**. Any owner pointer/keyboard input outside the pill/consent modal
-  (or owner CLI write) pauses the bot driver (`rc_user_active` with `retry_after_ms`)
+- **Watching/driving indicator, pause, takeover and undo:** one blue ring
+  around the whole window says that a bot is there, the same in every layout.
+  While a bot looks, the ring is thin and a neutral `<bot> · Watching` pill
+  (**Stop**, full detail in tooltip) is centered in the title bar. The ring
+  fades 4 s after the last look; the pill stays as long as the bot may look.
+  While a bot changes things, the ring is thicker and solid, and the pill has
+  its last change, such as `cos moved the chat to the right`, with **Undo**,
+  `⌘.` and **Take over** (`<bot> · Driving` before the first change). The pill
+  is the only line about remote control and stays in the title bar, so it
+  covers no title or button; hover it for the whole text. A change you make
+  yourself with `axe rc`, or allow once, shows there for 10 s. The pane or docked chat that changed also
+  flashes once (not under reduced motion). While you work, the ring is dim and
+  the pill says `<bot> · Paused`. Any owner pointer/keyboard input outside the
+  pill/consent modal (or owner CLI write) pauses the bot driver (`rc_user_active` with `retry_after_ms`)
   until 2 s after the last input or **Resume**. Pressing **⌘.**, clicking **Take
   over**/**Stop**, or choosing **Take over** in ⌘K ends the lease
   permanently for that run, posts a short notice in the bot's chat, and
@@ -1275,7 +1344,7 @@ axe rc run \
 - Every step passes the same checks as a single command. Under **Allow once**
   Desktop asks for each step, numbered; pausing, **Take over** and **Stop**
   end the run at that step.
-- You see each step as it happens: the line at the top of the window counts
+- You see each step as it happens: the line in the title bar counts
   them, such as **3 of 5**. After the run it says how many changes were made,
   and **Undo** reverts all of them.
 - `workspace.batch` is the one to use when canvas changes must all happen or
@@ -1287,7 +1356,7 @@ axe rc run \
 
 A bot you allow can change what notifies you, so it can also turn your
 notifications off. **Allow once** covers one such change; **Allow this run** and
-**Always allow** cover them without asking again. The line at the top of the window names each
+**Always allow** cover them without asking again. The line in the title bar names each
 setting with its new value and has **Undo**.
 
 | Path | Values | Control in Settings |

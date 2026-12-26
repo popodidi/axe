@@ -318,6 +318,12 @@ revocation, disconnect, 2 min idle, Remote control Off, or Desktop restart)
 clears prompts and indicators immediately and is final for that run. After its
 own `axe rc end` a bot may take control again in the same run.
 
+With `axe rc ask` a bot asks a short question in the window and goes on with the
+answer in the same run. Unanswered after a minute, it becomes a message with
+buttons in the chat the run works for (else the bot's own chat with the owner),
+and a press there wakes the bot as any [chat button](../guides/axe-chat.md)
+does. See [Remote control](../guides/desktop.md#5e-remote-control).
+
 ## Voice notes
 
 A Telegram voice note, or an [axe_chat](../guides/axe-chat.md) message with

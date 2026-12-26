@@ -190,7 +190,8 @@ function applyGutterRect(el: HTMLElement | null, rect: Rect) {
   el.style.height = `${roundPx(Math.max(0, rect.h))}px`;
 }
 
-function notifyCanvasBounds() {
+/** Native panes measure their place again. */
+export function notifyCanvasBounds() {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("axe:canvas-bounds"));
   }

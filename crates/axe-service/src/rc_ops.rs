@@ -8,7 +8,9 @@
 //! beyond its envelope, and nothing is stored.
 use std::time::Duration;
 
-use axe_core::iam;
+use axe_core::messaging::{self, Chain, Post};
+use axe_core::topic::{Topic, Topics};
+use axe_core::{iam, remote};
 use serde_json::{json, Value};
 
 use crate::op::{Call, Reply};
@@ -105,6 +107,25 @@ pub static RUN: Op = Op {
     handler: run,
 };
 
+pub static ASK: Op = Op {
+    id: "rc.ask",
+    kind: OpKind::Write,
+    summary: "Ask the owner a question on a client and wait for the answer; unanswered, a bot's \
+              goes on in the chat (`{\"question\": \"...\", \"buttons\": [...]}`)",
+    http: Route {
+        method: "POST",
+        path: "/api/rc/clients/{client}/ask",
+    },
+    legacy: &[],
+    cli: Some(["rc", "ask"]),
+    perm: "rc.drive",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: ask,
+};
+
 pub static END: Op = Op {
     id: "rc.end",
     kind: OpKind::Write,
@@ -133,6 +154,12 @@ pub const TIMEOUT_MAX: Duration = Duration::from_secs(30);
 
 /// How long a run of steps has, by default (at most [`TIMEOUT_MAX`]).
 pub const RUN_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How long a question waits on the client for its answer, by default and at
+/// most, and what may come on top there: the owner is typing (30 s), then the
+/// pressed button's steps (15 s), and the way back.
+pub const ASK_TIMEOUT: Duration = Duration::from_secs(60);
+pub const ASK_EXTRA: Duration = Duration::from_secs(50);
 
 /// How long a client may hold a bot consent prompt open, by default and at
 /// most (`?consent_timeout_ms=`; `0` means no wait / immediate `rc_consent_pending`).
@@ -192,6 +219,109 @@ pub fn parse_steps(body: &Value) -> Result<Value, ServiceError> {
     }
 }
 
+fn ask(c: &Call) -> Result<Reply, ServiceError> {
+    let ask = parse_ask(&c.req.body)?;
+    let reason = parse_reason_val(c.req.body.get("reason"))?;
+    relay(c, "ask", None, ask, None, reason)
+}
+
+/// The question of `rc.ask`, as the client gets it; it checks all of it.
+pub fn parse_ask(body: &Value) -> Result<Value, ServiceError> {
+    if !body["question"]
+        .as_str()
+        .is_some_and(|q| !q.trim().is_empty())
+    {
+        return Err(ServiceError::bad_request(
+            "give `question`, and `buttons` ([{\"id\": \"yes\", \"label\": \"Yes\"}]) or `text` ({})",
+        ));
+    }
+    let mut ask = body.clone();
+    if let Some(o) = ask.as_object_mut() {
+        // What every body of the CLI and the envelope carry beside it.
+        for k in ["reason", "actor", "session"] {
+            o.remove(k);
+        }
+    }
+    Ok(ask)
+}
+
+/// Whether a question that ended with this error on the client goes on in the
+/// chat: the window is not there (any more). Any other error is an answer.
+pub fn goes_to_chat(e: &ServiceError) -> bool {
+    matches!(
+        e.code.as_ref(),
+        "rc_offline" | "rc_unavailable" | "rc_timeout"
+    )
+}
+
+/// Posts `actor`'s unanswered question as an ordinary message of the bot, its
+/// buttons as chat buttons: a later press wakes the bot. In the chat the run
+/// works for when the owner is in it, else in the bot's own chat with the
+/// owner. The caller's answer then names the message.
+pub fn move_to_chat(host: &dyn Host, actor: &Value, ask: &Value) -> Result<Value, ServiceError> {
+    let failed = |e: &str| {
+        rc_error(
+            409,
+            "rc_not_moved".into(),
+            &format!(
+                "nobody answered in the window, and the question could not go to the chat: {e}"
+            ),
+            Some("ask there with `axe chat send`"),
+        )
+    };
+    let who = actor["principal"].as_str().unwrap_or_default();
+    let (Some(bot), Some(run)) = (who.strip_prefix("bot:"), actor["run"].as_i64()) else {
+        return Err(failed("only a bot run has a chat"));
+    };
+    let buttons = ask["buttons"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let post = Post {
+        text: ask["question"].as_str().unwrap_or_default().trim().into(),
+        buttons: buttons
+            .iter()
+            .filter_map(|b| Some((b["label"].as_str()?.into(), b["id"].as_str()?.into())))
+            .collect(),
+        client: "headless_cli".into(),
+        ..Post::default()
+    };
+    let sink = host.chat_sink();
+    let mut conn = host.conn(false);
+    let mut send = || -> anyhow::Result<(i64, i64)> {
+        let own = axe_core::bot_context::of_run(&conn, run)?
+            .and_then(|(_, k)| messaging::chat_of_key(&k))
+            .filter(|&c| {
+                [who, iam::OWNER]
+                    .iter()
+                    .all(|p| messaging::is_member(&conn, c, p).unwrap_or(false))
+            });
+        let chat = match own {
+            Some(c) => c,
+            None => messaging::pair(&mut conn, sink.as_ref(), iam::OWNER, bot, remote::epoch())?.id,
+        };
+        let m = messaging::post_from(
+            &mut conn,
+            sink.as_ref(),
+            who,
+            chat,
+            &post,
+            remote::epoch_ms(),
+            Chain::Run(run),
+        )?;
+        Ok((chat, m.id))
+    };
+    let (chat, message) = send().map_err(|e| failed(&format!("{e:#}")))?;
+    drop(conn);
+    host.changed_on(&Topics::of([Topic::Chats]));
+    Ok(json!({"answer": null, "moved": {"chat": chat, "message": message}}))
+}
+
+/// What the caller of a question that nobody answered gets.
+pub fn unanswered(host: &dyn Host, actor: &Value, ask: &Value) -> Result<Value, ServiceError> {
+    if actor["kind"] == "bot" {
+        return move_to_chat(host, actor, ask);
+    }
+    Ok(json!({"answer": null, "timed_out": true}))
+}
+
 fn end(c: &Call) -> Result<Reply, ServiceError> {
     relay(c, "end", None, json!({}), None, None)
 }
@@ -229,16 +359,22 @@ pub fn parse_reason_val(raw: Option<&Value>) -> Result<Option<String>, ServiceEr
 }
 
 /// Parses `?timeout_ms=`, clamping to `[100 ms, TIMEOUT_MAX]` (default
-/// [`TIMEOUT`], a run of steps [`RUN_TIMEOUT`]).
+/// [`TIMEOUT`], a run of steps [`RUN_TIMEOUT`]); a question 1 s to
+/// [`ASK_TIMEOUT`], its default.
 pub fn parse_timeout(raw: Option<&str>, verb: &str) -> Result<Duration, ServiceError> {
+    let (least, most) = match verb {
+        "ask" => (Duration::from_secs(1), ASK_TIMEOUT),
+        _ => (Duration::from_millis(100), TIMEOUT_MAX),
+    };
     match raw {
+        None if verb == "ask" => Ok(ASK_TIMEOUT),
         None if verb == "run" => Ok(RUN_TIMEOUT),
         None => Ok(TIMEOUT),
         Some(t) => Ok(t
             .parse::<u64>()
             .map(Duration::from_millis)
             .map_err(|_| ServiceError::bad_request(format!("invalid timeout_ms {t:?}")))?
-            .clamp(Duration::from_millis(100), TIMEOUT_MAX)),
+            .clamp(least, most)),
     }
 }
 
@@ -292,16 +428,47 @@ fn relay(
     if let Some(reason) = reason {
         req["reason"] = json!(reason);
     }
-    let overall = if is_bot && verb != "end" {
-        consent_timeout + timeout
-    } else {
-        timeout
+    let overall = overall(verb, is_bot, consent_timeout, timeout);
+    let asked = (verb == "ask").then(|| (req["actor"].clone(), req["body"].clone()));
+    let answer = match c.host.rc_request(c.req.param("client"), req, overall) {
+        Ok(r) if r["ok"].as_bool() == Some(true) => {
+            Ok(r.get("body").cloned().unwrap_or(Value::Null))
+        }
+        Ok(r) => Err(client_error(&r["error"])),
+        Err(e) => Err(e),
     };
-    let reply = c.host.rc_request(c.req.param("client"), req, overall)?;
-    if reply["ok"].as_bool() == Some(true) {
-        return Reply::ok(reply.get("body").cloned().unwrap_or(Value::Null));
+    match asked {
+        Some((actor, ask)) => Reply::ok(settle_ask(c.host, &actor, &ask, answer)?),
+        None => Reply::ok(answer?),
     }
-    Err(client_error(&reply["error"]))
+}
+
+/// How long the server waits for the client's answer to `verb`.
+pub fn overall(verb: &str, is_bot: bool, consent: Duration, timeout: Duration) -> Duration {
+    let work = match verb {
+        "ask" => timeout + ASK_EXTRA,
+        _ => timeout,
+    };
+    if is_bot && verb != "end" {
+        consent + work
+    } else {
+        work
+    }
+}
+
+/// The caller's answer from the client's: an unanswered question, and a bot's
+/// whose window is gone, goes on in the chat.
+pub fn settle_ask(
+    host: &dyn Host,
+    actor: &Value,
+    ask: &Value,
+    answer: Result<Value, ServiceError>,
+) -> Result<Value, ServiceError> {
+    match answer {
+        Ok(b) if b["unanswered"] == true => unanswered(host, actor, ask),
+        Err(e) if actor["kind"] == "bot" && goes_to_chat(&e) => move_to_chat(host, actor, ask),
+        other => other,
+    }
 }
 
 /// Who calls, as the client is told: the principal, its kind (`owner`,

@@ -146,6 +146,11 @@ fn unresolved_journal(path: &Path, server: Option<&axe_core::version::Version>) 
 }
 
 impl Store {
+    /// Whether a registry change or a new login waits for the node loop.
+    pub fn runtimes_asked(&self) -> bool {
+        !self.runtime_jobs.lock().unwrap().is_empty() || !self.logins.lock().unwrap().is_empty()
+    }
+
     pub fn open(
         cfg: &crate::config::Config,
         stop: Arc<AtomicBool>,
