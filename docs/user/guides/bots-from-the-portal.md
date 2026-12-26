@@ -6,8 +6,7 @@ description: "Create a bot, edit its basics, connect its Telegram channel and re
 Paths in `web/` unless noted.
 
 The web portal creates bots and manages each bot's Telegram channel with no
-CLI and no config edit (store doc
-`harvis/docs/decisions/axe-channels-and-cloud-login.md` §3.4.1, §3.4.8).
+CLI and no config edit.
 `axe mono` on loopback needs no sign-in; otherwise sign in once per browser
 with `axe web login-link`.
 

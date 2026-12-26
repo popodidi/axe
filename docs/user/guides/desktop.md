@@ -334,10 +334,6 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     shown it catches up with at most one load per view. Generated widgets
     follow the same rule. Unread counts and notifications stay live. A window
     merely covered by another app still counts as shown.
-  - **One visual system:** every preset and the preview modal use the Quiet
-    tokens: rounded, padded, borderless surfaces (task metadata, run rows, run
-    details, blob previews, version history), status as a tinted pill, a dot or
-    text tone, and never a colored left border on a row, card or callout.
   - **Read-only viewers, browser/POC panes & preserved chat:** `axe.doc` (with
     the left `Contents` rail on wide panes and a collapsible `Contents`
     disclosure on narrow panes for Markdown docs, plus `Info | Comments`,
@@ -592,11 +588,6 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   pressed in a canvas pane (a web page, its address bar, or any other pane) it
   stays with that pane and never changes the chat; click into the chat to use
   it there.
-- **⌘B** (**Ctrl+B**), **⌘⇧B** (**Ctrl+Shift+B**) and **⌘1**–**⌘9**
-  (**Ctrl+1**–**Ctrl+9**, canvas tabs) are app-scoped
-  (never system-global) and work consistently from focused composers, popovers,
-  and embedded browser panes (`WebContentsView`) while preserving browser text
-  input and other browser shortcuts.
 - **⌘K** opens global search, always centered across the full window (whether the
   companion is full-area, docked left/right, hidden, or resized) over a scrim;
   selecting a normal chat, thread, or bot reveals chat when hidden (while canvas
@@ -708,10 +699,10 @@ if `~/.local/bin` is not on your login shell's `PATH`, it displays the
   - If your own `axe` is active, click **Use Desktop's axe…** and confirm
     **Use Desktop's axe** to move your existing `/usr/local/bin/axe` or
     `~/.local/bin/axe` to `axe.bak` and link Desktop's binary.
-  - If the app moved or was replaced, click **Repair** on the top banner or
+  - If the app moved or was replaced, click **Repair** in the title bar or
     **Repair Link** in Settings.
-  - Click **Copy Shell Env** at the top of **Settings** → **Connection** (or
-    **Local Node**) to copy `export AXE_SERVER=…`, `AXE_CONFIG=…`, and
+  - Click **Copy Shell Env** in the header of a **Profile** section of
+    Settings to copy `export AXE_SERVER=…`, `AXE_CONFIG=…`, and
     `AXE_TOKEN_FILE=…` for the profile shown (`desktop/src/main/cli/shell-env.ts`;
     the key is written to a `0600` file, never copied to the clipboard).
 
@@ -879,7 +870,7 @@ stay up, so `launchctl print` then reports no `io.axe-os.node` service.
 **When the server is newer than this Desktop:** the bundled `axe` never
 replaces itself inside the app (`crates/axe-node/src/self_upgrade.rs`). When
 the server needs a newer protocol than the local node speaks (HTTP 426), the
-node pauses and a banner says **Update Axe required (426)**; its
+node pauses and a card says **Update Axe required (426)**; its
 **Update Axe** button checks, downloads or installs the Desktop
 update, and the menu bar shows `Local node paused: <host> needs protocol N — update Axe`.
 
@@ -1370,7 +1361,7 @@ request holds and what is counted.
     launch offers to import your profiles. It shows until Axe Edge has run.
   - **Update available**, on an unsigned build (before v0.17: install the newer `.dmg` once by
     hand, and later updates install themselves), with a **Download DMG ↗** button in Settings, an
-    **Update available (v…)** — **Download DMG ↗** banner at the top of the workspace, a `•`
+    **Update available (v…)** — **Download DMG ↗** pill in the title bar, a `•`
     badge beside the menu bar icon, and **Update Available (v…) — Download DMG ↗**
     in the menu bar. Clicking it opens the `.dmg` download in your browser.
   - **Update ready** on a signed build, which downloads

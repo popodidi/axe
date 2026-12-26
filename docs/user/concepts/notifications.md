@@ -121,8 +121,7 @@ Telegram is never sent back there. Each delivery's outcome (`sent`, `read`,
 
 ## Access
 
-Subscriptions, notifications and delivery subscribers are owned work
-(store doc harvis/docs/decisions/axe-desktop-notifications-design.md §1):
+Subscriptions, notifications and delivery subscribers are owned work:
 the owner reads and changes every principal's; a bot (or a task run, as its
 task's owner bot) only its own, or another bot's with `bot.control` on it,
 and never the owner's (403).

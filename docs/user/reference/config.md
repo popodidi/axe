@@ -328,7 +328,7 @@ retention = "6h"
 
 `[log]` (`crates/axe-core/src/log.rs`): `output` is `"stderr"` (default),
 `"stdout"` or `"file"`. On a stream, `format = "text"` (default) writes each
-message alone, as before, and the collector stamps it. `"file"` writes
+message alone, and the collector stamps it. `"file"` writes
 `<dir>/server.log`, `node.log` or `mono.log` (one file for both halves of
 `axe mono`) with each line starting with its UTC time, level (`INFO`, `WARN`,
 `ERROR`) and source module; at `max_size` the file is renamed `.1` (older ones
@@ -337,11 +337,10 @@ move up to `.2`, ...), and rotated files older than `keep` or numbered past
 process logs. `format = "json"` writes one object per line with `time`,
 `severity` (`INFO`, `WARNING`, `ERROR`), `process`, `target` and `message`,
 the fields Cloud Logging reads and Loki can parse. The node's housekeeping
-lines (JSON objects, now in this output rather than stdout) report removals,
+lines (JSON objects) report removals,
 failures and disk pressure only, not kept files, pressure checks with room to
 spare or log sweeps that deleted nothing (`axe housekeeping --dry-run` still
-prints every decision). With `output = "file"`, `axe mono` needs no
-`nohup ... > mono.log` redirect.
+prints every decision).
 
 ```toml
 [log]

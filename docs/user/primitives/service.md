@@ -65,11 +65,6 @@ such a service `api-token`. See
 In a bot, `axe service list` shows the bot's own services; `--all` shows
 every one.
 
-Upgrading to a release with server-unique names renames a service whose name
-another bot's service also had: the oldest keeps the name, each other becomes
-`<bot>-<name>` (or `<name>-<id>` when that is taken), recorded in its bot's
-events. Its subscriptions stay.
-
 ## Which node runs it
 
 A service runs on one node, recorded on the service (`node` in `axe service
