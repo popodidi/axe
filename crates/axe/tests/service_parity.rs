@@ -1783,8 +1783,7 @@ fn s4b_runtimes_setup_owner_label_runs_meta_parity() {
         assert_eq!(h.1["missing_perm"], perm, "{m} {p}");
     }
 
-    // Bots hold `label.rename` and `usage.rw` (`Class::Collaboration`), while
-    // `label.rename` still requires `--owner-ref` for non-human actors.
+    // Bots hold `label.rename` and `usage.rw` (`Class::Collaboration`).
     assert_eq!(
         http(
             &srv,
@@ -1810,7 +1809,7 @@ fn s4b_runtimes_setup_owner_label_runs_meta_parity() {
         no_ref.clone(),
     );
     let d_lbl = dispatch(&host, &bot_caller, "POST", "/api/labels/old/rename", no_ref);
-    assert_eq!(h_lbl.0, 403, "{h_lbl:?}");
+    assert_eq!(h_lbl.1["error"], "label old not found", "{h_lbl:?}");
     assert_eq!(h_lbl, d_lbl);
 }
 

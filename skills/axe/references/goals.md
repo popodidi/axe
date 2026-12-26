@@ -36,12 +36,13 @@ Intent sections:
 - **Stop conditions**: when to stop and report (see 5).
 
 Budgets are weekly: `budget_cost_week` in USD, `budget_attention_week` in
-owner interventions. `bots` lists other bots to attach (needs `--owner-ref`);
-you are attached automatically.
+owner interventions. You are attached automatically; another bot joins by itself
+(`axe goal join G --bot <itself>`) or the owner attaches it.
 
 Run `axe goal add --file goal.json`, then send the owner one Go card.
 Only the owner activates (`axe goal activate`); never activate or edit intent,
-deadline or budget without the owner's explicit word, cited with `--owner-ref`.
+deadline or budget without the owner's explicit word. Name the message with
+`--owner-ref "msg #N"` (Telegram or axe chat): a record, not checked by the server.
 
 ## 2. Hypothesis -> Test -> Verdict
 
@@ -143,8 +144,8 @@ owner's word: `axe goal done G --why "..." --owner-ref "msg #N"`, or
 `axe goal pause G` likewise.
 
 To give a goal a better name, keep it rather than closing it and proposing a
-duplicate: `axe goal rename G NEW --why "..." --owner-ref "msg #N"` (an owner
-decision). Its id, history, cost, linked tasks, wakes, schedules and pin stay.
+duplicate: `axe goal rename G NEW --why "..."`. Its id, history, cost, linked
+tasks, wakes, schedules and pin stay.
 A name in use, a dropped goal's included, is refused; rename that goal first.
 
 ## 6. Several bots on one goal

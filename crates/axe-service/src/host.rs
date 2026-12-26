@@ -818,7 +818,8 @@ fn field(v: &Value, k: &str) -> Option<String> {
 
 /// [`work_denial`] for tasks, goals and routines: `ctx` changes its own,
 /// or another bot's with `bot.control` on that bot; work it makes for (or
-/// moves to) another bot is that bot's call. `None` for the other items.
+/// moves to) another bot, and putting another bot on a goal or taking it off,
+/// is that bot's call. `None` for the other items.
 fn item_denial(
     conn: &Connection,
     ctx: &iam::Ctx,
@@ -899,10 +900,18 @@ fn item_denial(
                 None
             }
         }
-        Work::NewGoal => give(
-            body.get("goal").and_then(|g| field(g, "owner")),
-            "propose a goal",
-        )?,
+        Work::NewGoal => {
+            let goal = body.get("goal");
+            let mut no = give(goal.and_then(|g| field(g, "owner")), "propose a goal")?;
+            // The bots it attaches: itself, else as `join` below.
+            let bots = goal.and_then(|g| g.get("bots")).and_then(Value::as_array);
+            for b in bots.into_iter().flatten().filter_map(Value::as_str) {
+                if no.is_none() {
+                    no = give(Some(format!("bot:{}", b.trim())), "propose a goal")?;
+                }
+            }
+            no
+        }
         Work::Goal(name) => {
             let Some((id, owner)) = axe_core::goal::owner_of(conn, name)? else {
                 return Ok(None);
@@ -914,13 +923,23 @@ fn item_denial(
                 ("join" | "leave", Some(m)) => field(body, "bot").as_deref() == Some(m),
                 _ => false,
             };
-            (!shared && !may(&owner)?).then(|| {
-                refuse(
+            if shared {
+                None
+            } else if !may(&owner)? {
+                Some(refuse(
                     owner,
                     format!("goal {name}"),
                     format!("{action} goal {name}"),
-                )
-            })
+                ))
+            } else if matches!(action, "join" | "leave") {
+                // Its own goal, another bot: that bot's call.
+                give(
+                    field(body, "bot").map(|b| format!("bot:{b}")),
+                    &format!("{action} goal {name}"),
+                )?
+            } else {
+                None
+            }
         }
         Work::NewRoutine => give(
             body.get("template").and_then(|t| field(t, "owner")),

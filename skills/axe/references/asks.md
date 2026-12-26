@@ -16,7 +16,7 @@ slots, and only when it has unrated asks. The settings are on the bot and
 shown by `axe bot show`: by default on, every 7d from `mon 01:00` UTC, 5 asks.
 The owner changes them with `axe bot set <bot> --retro on|off --retro-every 14d
 --retro-at "mon 01:00" --retro-size 5 --why W`. A bot does so only on an owner
-message, adding `--owner-ref "msg #N"`.
+message, and names it for the record: `--owner-ref "msg #N"`.
 
 The card holds the bot's most useful unrated asks of the last interval: one
 per task or card (the latest); first those the owner had to act on (decision

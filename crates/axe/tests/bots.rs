@@ -3523,25 +3523,18 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
     srv.ok(&["rule", "add", "--match", "bot=b", "--use", "claude-code"]);
     let before = rig.bot();
 
-    // Refusals: a bot actor without an owner ref, an existing name, the same name.
-    let fail = |args: &[&str], actor: Option<&str>| {
-        let mut c = srv.cli(args);
-        if let Some(a) = actor {
-            c.env("AXE_ACTOR", a)
-                .env("AXE_TOKEN", common::key_for(&srv.db, a));
-        }
-        let out = c.output().unwrap();
+    // Refusals: an existing name, the same name.
+    let fail = |args: &[&str]| {
+        let out = srv.cli(args).output().unwrap();
         assert!(!out.status.success(), "{args:?}: {out:?}");
         String::from_utf8_lossy(&out.stderr).into_owned()
     };
-    let err = fail(&["bot", "rename", "b", "b2", "--why", "w"], Some("bot:b"));
-    assert!(err.contains("--owner-ref"), "{err}");
     let other = rig.out.join("other.json");
     std::fs::write(&other, r#"{"name":"c","labels":["a"],"agent":"fake"}"#).unwrap();
     srv.ok(&["bot", "add", "--file", other.to_str().unwrap()]);
-    let err = fail(&["bot", "rename", "b", "c", "--why", "w"], None);
+    let err = fail(&["bot", "rename", "b", "c", "--why", "w"]);
     assert!(err.contains("bot c already exists"), "{err}");
-    let err = fail(&["bot", "rename", "b", "b", "--why", "w"], None);
+    let err = fail(&["bot", "rename", "b", "b", "--why", "w"]);
     assert!(err.contains("already has that name"), "{err}");
 
     let mut c = srv.cli(&[
@@ -3554,8 +3547,7 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
         "--owner-ref",
         "msg #9",
     ]);
-    // The bot itself, citing a real owner message (owner_ref is checked).
-    common::owner_message(&srv.db, 9);
+    // The bot itself; the ref is a record.
     c.env("AXE_TOKEN", common::key_for(&srv.db, "bot:b"))
         .env("AXE_ACTOR", "bot:b");
     let out = c.output().unwrap();
@@ -3587,7 +3579,7 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
         assert_eq!(after[k], before[k], "{k}");
     }
     assert_eq!(after["home"], "b");
-    let err = fail(&["bot", "show", "b"], None);
+    let err = fail(&["bot", "show", "b"]);
     assert!(
         err.contains("bot b not found: it was renamed to b2"),
         "{err}"
@@ -3622,9 +3614,9 @@ fn rename_keeps_the_bot_and_moves_what_names_it() {
     // The old name stays reserved.
     let again = rig.out.join("again.json");
     std::fs::write(&again, r#"{"name":"b","labels":["a"],"agent":"fake"}"#).unwrap();
-    let err = fail(&["bot", "add", "--file", again.to_str().unwrap()], None);
+    let err = fail(&["bot", "add", "--file", again.to_str().unwrap()]);
     assert!(err.contains("was once called b"), "{err}");
-    let err = fail(&["bot", "rename", "c", "b", "--why", "w"], None);
+    let err = fail(&["bot", "rename", "c", "b", "--why", "w"]);
     assert!(err.contains("was once called b"), "{err}");
 
     // The schedule and the wake fire for b2, resuming its session in its folder.
@@ -3830,7 +3822,7 @@ fn local_bot_workspace_matches_its_run_folder_and_writes_its_system_prompt() {
 }
 
 #[test]
-fn bot_retro_is_set_shown_validated_and_logged_and_a_bot_needs_an_owner_ref() {
+fn bot_retro_is_set_shown_validated_and_logged() {
     let rig = Rig::new(1);
     rig.create(json!({}));
     // Defaults until set: on, every 7 days from Monday 01:00Z, 5 asks.
@@ -3843,7 +3835,7 @@ fn bot_retro_is_set_shown_validated_and_logged_and_a_bot_needs_an_owner_ref() {
         show.contains("\nretro: on, every 7d from mon 01:00Z, 5 asks, next "),
         "{show}"
     );
-    // The owner (human) sets it without an owner reference.
+    // The owner sets it.
     rig.srv.ok(&[
         "bot",
         "set",
@@ -3882,24 +3874,24 @@ fn bot_retro_is_set_shown_validated_and_logged_and_a_bot_needs_an_owner_ref() {
         assert!(!out.status.success(), "{bad:?}");
     }
     assert_eq!(rig.bot()["retro"]["every"], "14d");
-    // A bot changing a retro (its own included) needs the owner's message.
-    let as_bot = |extra: &[&str]| {
-        let mut args = vec!["bot", "set", "b", "--retro", "off", "--why", "owner asked"];
-        args.extend_from_slice(extra);
-        rig.srv
-            .cli(&args)
-            .env("AXE_TOKEN", common::key_for(&rig.srv.db, "bot:b"))
-            .env("AXE_ACTOR", "bot:b")
-            .output()
-            .unwrap()
-    };
-    let out = as_bot(&[]);
-    assert!(!out.status.success());
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("needs --owner-ref"), "{err}");
-    assert_eq!(rig.bot()["retro"]["on"], true);
-    common::owner_message(&rig.srv.db, 873);
-    let out = as_bot(&["--owner-ref", "msg #873"]);
+    // The bot sets its own; the owner's message is a record.
+    let out = rig
+        .srv
+        .cli(&[
+            "bot",
+            "set",
+            "b",
+            "--retro",
+            "off",
+            "--why",
+            "owner asked",
+            "--owner-ref",
+            "msg #873",
+        ])
+        .env("AXE_TOKEN", common::key_for(&rig.srv.db, "bot:b"))
+        .env("AXE_ACTOR", "bot:b")
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(rig.bot()["retro"]["on"], false);
     let show = rig.srv.ok(&["bot", "show", "b"]);
@@ -3907,7 +3899,6 @@ fn bot_retro_is_set_shown_validated_and_logged_and_a_bot_needs_an_owner_ref() {
         show.contains("\nretro: off (every 14d from wed 09:30Z, 25 asks)\n"),
         "{show}"
     );
-    // Other edits by a bot need no owner reference.
     let out = rig
         .srv
         .cli(&["bot", "set", "b", "--nudge-after", "20m", "--why", "slow"])

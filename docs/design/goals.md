@@ -38,18 +38,23 @@ branches in task code beyond an event kind.
 ## Authority
 
 A goal moves `proposed` -> `active` <-> `paused` -> `done`, and any open goal
-can be dropped. Activation and edits to intent, deadline or budget are owner
-decisions, as is attaching or detaching a bot other than the actor itself.
-An owner decision by a non-human actor must cite the owner's instruction
-(`--owner-ref`); the server checks that the cited ids are the owner's
-inbound messages (`access::cite_mismatch`).
+can be dropped. Activation and edits to intent, deadline or budget are the
+owner's decisions. The bot that owns the goal carries them out on the owner's
+word (its protocol says so) and may name the message (`--owner-ref`): a record
+on the event, stored as given, never required and never checked
+(2026-12-26; the server used to demand an owner message id, which proved only
+that the owner had once written something). What the server enforces is whose
+goal it is: the owned-work gate (`item_denial` in
+`crates/axe-service/src/host.rs`) refuses a change to another bot's goal, and
+putting another bot on a goal or taking it off, the caller's own goal
+included, unless the caller holds `bot.control` on that bot.
 
 Tasks link to a goal through a task event (latest wins), not a task column,
 and wakes and schedules carry a `[goal NAME]` label in their body, so neither
 needed a change to task or wake storage.
 
-Renaming a goal (`axe goal rename`, task 1415 on 2026-11-21) is an owner
-decision too. Because links and labels hold the name as text, a rename
+A goal can be renamed (`axe goal rename`, task 1415 on 2026-11-21). Because
+links and labels hold the name as text, a rename
 rewrites them in one transaction: the task `goal` events and every
 `[goal NAME]` wake body, delivered or pending, so linked tasks, next wakes and
 cost and attention history follow the goal. The id, bots, schedules, pins and

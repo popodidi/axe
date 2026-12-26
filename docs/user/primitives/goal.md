@@ -16,15 +16,18 @@ of what was tried and learned). Several bots can share one goal.
 - When you want to cap what an effort may spend. While either weekly budget
   is spent, linking more tasks to the goal is refused until you raise it.
 
-Bots propose goals; you activate them, and only you change the intent,
-deadline or budget.
+Bots propose goals; activating one and changing its intent, deadline or
+budget are your decisions. Tell the bot that owns the goal and it makes the
+change, on your word: `--owner-ref "msg #N"` records which message it acted
+on, and `axe goal log` shows it. The server does not check that record.
 
 Every goal is owned by an active bot (`axe goal show` prints `owner=`): the
 bot that proposed it, else `--owner bot:<name>` (or `"owner"` in the JSON),
 required when you propose one from a shell. Only its owner bot or you change
 or stop it; another linked
 bot records progress (`axe goal record`), and a bot joins or leaves a goal
-itself. Another bot that wants it changed asks the owner bot in chat (see
+itself (you can also attach one: `axe goal join NAME --bot BOT --why TEXT`).
+Another bot that wants it changed asks the owner bot in chat (see
 [owned work](task.md#owned-work)).
 
 ## Main commands
