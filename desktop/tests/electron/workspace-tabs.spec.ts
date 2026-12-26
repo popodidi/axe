@@ -270,6 +270,8 @@ test("workspace tabs, four-edge rails, native Cmd-T/Cmd-W, child view hiding wit
     await page.getByRole("button", { name: /Architecture Overview|notes\/alpha\.md/ }).first().click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-widget-id="axe.doc"]')).toBeVisible({ timeout: 15_000 });
     await dismissOffer(app);
+    // Off the last chip: its hover preview would lie over the link.
+    await page.mouse.move(2, 2);
 
     await page.getByRole("link", { name: fixtureUrl }).first().click({ modifiers: [PRIMARY_MOD] });
     await expect(page.locator('[data-widget-id="axe.browser"]')).toBeVisible({ timeout: 15_000 });

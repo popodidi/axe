@@ -69,8 +69,8 @@ without a bundled `axe`, a local profile only attaches to an `axe
 server`/`axe mono` already on its listen address and a local node is
 reported as not run by Desktop.
 
-With no profile saved, the window opens on the First-Run picker (This Mac,
-or Remote Server with an optional local node). The profile menu in the
+With no profile saved, Main makes "This Mac", starts it and the window opens
+on the [first run](#first-run). The profile menu in the
 chrome strip switches profiles and opens Settings
 (`src/renderer/components/settings-dialog.tsx`).
 
@@ -86,8 +86,7 @@ that server alone (a profile kept in memory, never saved), with a key from
 
 `src/renderer/hud-store.ts` is the companion store: one surface in one of
 three forms, `hidden` (truly hidden with no floating HUD or canvas gutter),
-`side` (docked on the profile's companion side, `width` 320-560 px, first-run
-default) and `full` (padded rounded full-area chat), with `lastExpanded`
+`side` (docked on the profile's companion side, `width` 320-560 px, the default of a profile that saved nothing) and `full` (padded rounded full-area chat), with `lastExpanded`
 (default `side`) and the layers over it (Preview Modal, ⌘K, recording, thread).
 App-scoped shortcuts live in `src/shared/shortcuts.ts` (shared across Main
 `before-input-event` on the host window and child `WebContentsView`s,
@@ -195,15 +194,28 @@ request, with the caller it verified, to one of them.
 
 ## First run
 
-With no chat and no bot on the server, the companion card guides setup
-(`src/renderer/components/onboarding.tsx`, design: store doc
-`harvis/docs/decisions/axe-desktop-onboarding.md`), every step derived from
-the server and reread as it changes: wait for a node to come online (a local
-node's failure shows its reason, Retry and View Logs), then sign in to a
-runtime. A runtime login's form is verified and its secret sealed to the
-node's key in the renderer with the shared `@axe/sealed-form` module
-(`packages/sealed-form`, `src/shared/sealing.ts`); only the sealed reply
-crosses IPC (`validate.submitForm`). With bots but no chat, the companion opens one
+With no profile saved, Main makes "This Mac" with the marker `setup` and starts
+its server and node while the window opens (`src/main/profile/first-run.ts`;
+not with a pairing link, which names another server). Over the window,
+`src/renderer/components/first-run.tsx` asks which AI account to use and signs
+in to it: one press waits for the node, installs the account's CLI (progress
+from the node's report), adds its runtime and starts the login. Every step is
+derived from the server and reread as it changes, and a failure shows its reason
+(`first-run-words.ts`) and Try again. The bot is then made with a default name
+and `setup` ends; connecting elsewhere instead drops that profile. The same
+component shows inside the chat card for a connected server without a bot.
+
+A login's form is verified and its secret sealed to the node's key in the
+renderer with the shared `@axe/sealed-form` module (`packages/sealed-form`,
+`src/shared/sealing.ts`); only the sealed reply crosses IPC
+(`validate.submitForm`).
+
+Every new profile starts from `src/shared/fresh-ui-state.ts`: Full chat, the
+list folded, and `fresh`, under which the only chat greets
+(`src/renderer/components/first-chat.tsx`) until the owner writes in it. A
+saved layout has no `fresh`, so an existing profile keeps what it had.
+
+With bots but no chat, the companion opens one
 (one bot) or shows the Bot Picker.
 
 ## Axe and Axe Edge
@@ -233,14 +245,13 @@ the node it starts puts that directory first on every agent run's `PATH`
 Axe's: Axe Edge links one only while Axe is not installed
 (`AXE_DESKTOP_STABLE_AXE` overrides where it looks), and there is no
 `axe-edge`.
-`CliInstaller` (`src/main/cli/cli-installer.ts`) links it into PATH from the
-First-Run footer ("Install `axe` command in PATH") or Settings → CLI:
+`CliInstaller` (`src/main/cli/cli-installer.ts`) links it into PATH from
+Settings → CLI (Copy Shell Env points there when a terminal has none):
 `/usr/local/bin/axe`, else `~/.local/bin/axe` when that is not writable (or as administrator on request); Desktop never edits a shell
 profile, it hands over the `export PATH=…` line instead. It inspects every
 `axe` on the login shell's PATH (`which -a axe`) first: a manual `axe` (a
 file, a Homebrew or cargo link) is never changed unless the user confirms
-"Use Desktop's axe" (it is kept as `axe.bak`), the checkbox starts unchecked
-when one exists, and an `axe` earlier on PATH than Desktop's link shows a
+"Use Desktop's axe" (it is kept as `axe.bak`), and an `axe` earlier on PATH than Desktop's link shows a
 shadowing warning. A link into an app bundle that is gone or another copy is
 stale: a banner on launch repairs it. "Copy Shell Env" puts the profile's
 `AXE_SERVER`, `AXE_CONFIG` and `AXE_TOKEN_FILE` exports on the clipboard
@@ -355,8 +366,8 @@ in unsigned and signed builds, switching profiles, against a migrating
 local schema. The `CliInstaller` suite runs on a real
 temporary filesystem (real symlinks, a `chmod 0555` `/usr/local/bin`, the
 administrator script under `/bin/sh`). `test:electron` runs the app against a real
-`axe mono`: from the environment (`app.spec.ts`), and through the First-Run
-picker over HTTPS with a test CA trusted only in its scratch HOME
+`axe mono`: from the environment (`app.spec.ts`), and through the first
+run over HTTPS with a test CA trusted only in its scratch HOME
 (`profiles.spec.ts`, which also checks no key reaches the renderer or the
 IPC trace), and a bot's sealed form card filled in, sealed in the app and
 delivered to the task's secrets folder with no plaintext anywhere else

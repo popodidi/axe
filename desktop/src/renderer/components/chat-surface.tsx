@@ -66,6 +66,7 @@ import { StatusLine } from "./bot-status";
 import { BotPlacement } from "./bot-placement";
 import { cleanDisplayTitle } from "./cmdk";
 import { Composer } from "./composer";
+import { FirstChat } from "./first-chat";
 import { COMPOSER_PLACEHOLDER } from "./slash-commands";
 import { MessageView, toggleMotion, type Decision } from "./message-view";
 import { useThreadFocusMotion } from "../thread-focus-motion";
@@ -255,6 +256,7 @@ const MessageList = memo(function MessageList({
   draft = false,
   jump = null,
   onShowInChat,
+  greet,
 }: {
   chat: Chat;
   me: string;
@@ -271,6 +273,8 @@ const MessageList = memo(function MessageList({
   jump?: Jump | null;
   /** The root's Show in chat. */
   onShowInChat?: (id: number) => void;
+  /** A new profile's first chat: the greeting, until the owner has written. */
+  greet?: "local" | "remote";
 }) {
   const api = useAxe();
   const q = useMessages(draft ? null : chat.id);
@@ -579,6 +583,7 @@ const MessageList = memo(function MessageList({
       );
     });
   }
+  const greets = greet && list && !q.hasMore && !list.some((m) => m.sender === me) ? greet : null;
   return (
     <div className={styles.lane}>
       <div
@@ -621,7 +626,7 @@ const MessageList = memo(function MessageList({
           }
         }}
       >
-        <div ref={column} className={styles.column}>
+        <div ref={column} className={styles.column} data-greeting={(greets && !list?.length) || undefined}>
           {root && (
             <MessageView
               chatId={root.chat.id}
@@ -638,8 +643,9 @@ const MessageList = memo(function MessageList({
               onOpenThread={() => {}}
             />
           )}
+          {greets && <FirstChat chat={chat} bot={chatTitle(chat, me)} me={me} local={greets === "local"} />}
           {root && !!list?.length && <RepliesSeparator count={list.length} />}
-          {content}
+          {greets && !list?.length ? null : content}
         </div>
       </div>
       {away && (
@@ -878,6 +884,10 @@ export type ChatSurfaceProps = {
   onThreadFocus?: (on: boolean) => void;
   /** A message of the chat or its open thread to scroll to; a new object is a new jump. */
   jumpTo?: { chat: number; id: number; n: number } | null;
+  /** A new profile's only chat, on this Mac or elsewhere: it greets. */
+  greet?: "local" | "remote";
+  /** A strip under the header, above the messages. */
+  notice?: ReactNode;
 };
 
 /** What the thread pane shows: a thread, or a draft on message `root`. */
@@ -904,6 +914,8 @@ export function ChatSurface({
   threadFocus = false,
   onThreadFocus,
   jumpTo = null,
+  greet,
+  notice,
 }: ChatSurfaceProps) {
   const api = useAxe();
   const [error, setError] = useState("");
@@ -1110,6 +1122,7 @@ export function ChatSurface({
           </div>
           {actions && <div className={styles.headerRight}>{actions}</div>}
         </header>
+        {notice}
         {error && (
           <p role="alert" className={styles.banner}>
             {error}
@@ -1128,6 +1141,7 @@ export function ChatSurface({
           onOpenThread={handlePrimaryOpenThread}
           empty={readOnly ? "No messages yet" : `Start a conversation with ${title}`}
           jump={jump?.chat === chat.id ? jump : null}
+          greet={readOnly ? undefined : greet}
         />
         <div className={styles.dock} data-variant="primary">
           {!readOnly && (
@@ -1140,7 +1154,7 @@ export function ChatSurface({
               chatId={chat.id}
               me={me}
               variant="primary"
-              placeholder={COMPOSER_PLACEHOLDER}
+              placeholder={greet ? `Message ${title}` : COMPOSER_PLACEHOLDER}
               ariaLabel="Message"
               ariaDescription={`Message ${title}`}
               composerContext={title}

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FRESH_UI_STATE } from "../shared/fresh-ui-state";
 import { createHud } from "./hud-store";
 import { companionPatch, parseUiState, pickUiState, UI_STATE_VERSION } from "./ui-state";
 
@@ -12,7 +13,7 @@ describe("ui-state (persisted companion and view state)", () => {
     const saved = JSON.parse(JSON.stringify(pickUiState(a.getState(), "general")));
     const parsed = parseUiState(saved);
     expect(parsed).toEqual({
-      companion: { form: "full", lastExpanded: "full", chatId: 7, threadId: 9, threadFocus: true, railCollapsed: true },
+      companion: { form: "full", lastExpanded: "full", chatId: 7, threadId: 9, threadFocus: true, railCollapsed: true, fresh: false },
       settingsSection: "general",
     });
     const b = createHud();
@@ -44,6 +45,15 @@ describe("ui-state (persisted companion and view state)", () => {
     expect(JSON.stringify(saved)).not.toMatch(/cmdk|preview|popover|narrow|reply|recording|resizing/i);
   });
 
+  it("reads what Main seeds a new profile with, and stores the mark only while it holds", () => {
+    const hud = createHud();
+    hud.setState(companionPatch(parseUiState(FRESH_UI_STATE)!));
+    expect(hud.getState()).toMatchObject({ form: "full", railCollapsed: true, fresh: true, chatId: null });
+    expect(pickUiState(hud.getState(), null)).toEqual(FRESH_UI_STATE);
+    hud.setState({ fresh: false });
+    expect(pickUiState(hud.getState(), null).companion).not.toHaveProperty("fresh");
+  });
+
   it("ignores another schema version", () => {
     const saved = { ...pickUiState(createHud({ form: "full" }).getState(), null), version: UI_STATE_VERSION + 1 };
     expect(parseUiState(saved)).toBeNull();
@@ -59,7 +69,7 @@ describe("ui-state (persisted companion and view state)", () => {
         settingsSection: "nope",
       }),
     ).toEqual({
-      companion: { form: "side", lastExpanded: "side", chatId: null, threadId: null, threadFocus: false, railCollapsed: false },
+      companion: { form: "side", lastExpanded: "side", chatId: null, threadId: null, threadFocus: false, railCollapsed: false, fresh: false },
       settingsSection: null,
     });
     // A save from before thread focus (task 4197) reads as not focused.

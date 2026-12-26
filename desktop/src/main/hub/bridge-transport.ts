@@ -22,6 +22,7 @@ export function bridgeTransport(bridge: ClientBridge): AxeTransport {
     markRead: (chatId, seq) => bridge.markRead(chatId, seq),
     listBots: (signal) => bridge.listBots(signal),
     createBot: (b) => bridge.createBot(b),
+    renameBot: (bot, to) => bridge.renameBot(bot, to),
     listNodes: (signal) => bridge.listNodes(signal),
     getRuntimes: (q, signal) => bridge.getRuntimes(q, signal),
     addRuntime: (harness, node) => bridge.addRuntime(harness, node),

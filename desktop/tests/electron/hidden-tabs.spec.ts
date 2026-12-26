@@ -106,6 +106,8 @@ test("a background tab's widgets load nothing until it is shown", async () => {
     await expect(pulse).toBeVisible();
     await expect.poll(() => counts["/api/stats/history"] ?? 0, { timeout: 15_000 }).toBeGreaterThan(0);
 
+    // The notifications offer looks for a first task itself, once.
+    await dismissOffer(app);
     await run("workspace.tab.create", "title=front");
     await expect(charts).toBeHidden();
     await expect(pulse).toBeHidden();
@@ -129,8 +131,6 @@ test("a background tab's widgets load nothing until it is shown", async () => {
     expect.soft(counts["/api/tasks"]).toBeGreaterThan(0);
     await expect(page.getByText("change 0").first()).toBeVisible();
 
-    // The notifications offer covers the second tab.
-    await dismissOffer(app);
     await page.locator('[role="tab"][data-tab-id]').nth(1).click();
     await expect(pulse.getByText("change 0").first()).toBeVisible();
   } finally {

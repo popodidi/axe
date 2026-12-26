@@ -3,11 +3,10 @@
  * (`AXE_DESKTOP_BUNDLED_AXE`, as `Contents/Resources/bin/axe` in the
  * package) and a scratch "/usr/local/bin" (`AXE_DESKTOP_CLI_SYSTEM_DIR`).
  *
- * - No axe on PATH: the First-Run checkbox is checked; Start Local links
+ * - No axe on PATH: Copy Shell Env offers the install, and Settings links
  *   the bundled axe, which then runs through the link and refuses
  *   `axe upgrade` (Desktop-managed).
- * - A manual axe on PATH: the checkbox starts unchecked, Start Local leaves
- *   the shell alone, and Settings names the user's own axe and copies the
+ * - A manual axe on PATH: nothing is offered, and Settings names the user's own axe and copies the
  *   profile's shell env (no key on the clipboard).
  *
  * Needs a display: on a headless Linux run it under `xvfb-run -a`.
@@ -49,17 +48,25 @@ async function launch(s: ReturnType<typeof scratch>, path: string[]): Promise<{ 
     },
   });
   const page = await app.firstWindow();
-  await expect(page.getByRole("heading", { name: "Welcome to Axe" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("first-run")).toBeVisible({ timeout: 30_000 });
+  // A saved profile, past the first run (nothing starts a server here).
+  await page.evaluate(() =>
+    (window as unknown as { axe: { createProfile(p: object, activate: boolean): Promise<unknown> } }).axe.createProfile({ server: { mode: "local" }, node: { enabled: true } }, true),
+  );
+  await page.getByRole("button", { name: /^Profile:/ }).click({ timeout: 30_000 });
+  await page.getByRole("menuitem", { name: "Settings" }).click();
   return { app, page };
 }
 
-test("no axe on PATH: the checkbox is on, Start Local links the bundled axe", async () => {
+test("no axe on PATH: Copy Shell Env offers it, Settings links the bundled axe", async () => {
   const s = scratch();
   const { app, page } = await launch(s, [s.sys, s.brew]);
-  const box = page.getByRole("checkbox", { name: /Install axe command in PATH/ });
-  await expect(box).toBeChecked();
-  await page.getByRole("button", { name: "Start Local" }).click();
-  await expect(page.getByRole("button", { name: /^Profile:/ })).toBeVisible({ timeout: 30_000 });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Connection" }).click();
+  await dialog.getByRole("button", { name: "Copy Shell Env" }).click();
+  await dialog.getByRole("button", { name: "Install it…" }).click();
+  await dialog.getByRole("button", { name: "Install axe in PATH" }).click();
+  await expect(dialog.getByTestId("cli")).toContainText("Desktop's axe");
   const link = join(s.sys, "axe");
   expect(lstatSync(link).isSymbolicLink()).toBe(true);
   expect(readlinkSync(link)).toBe(s.bundled);
@@ -75,16 +82,11 @@ test("no axe on PATH: the checkbox is on, Start Local links the bundled axe", as
   expect(out).toContain("axe is managed by Axe; update via Axe → Check for Updates");
 });
 
-test("a manual axe on PATH: the checkbox starts off and Settings keeps it", async () => {
+test("a manual axe on PATH: Settings names it and leaves it alone", async () => {
   const s = scratch();
   const manual = join(s.brew, "axe");
   writeFileSync(manual, "#!/bin/sh\necho manual\n", { mode: 0o755 });
   const { app, page } = await launch(s, [s.brew, s.sys]);
-  const box = page.getByRole("checkbox", { name: /Install axe command in PATH/ });
-  await expect(box).not.toBeChecked();
-  await page.getByRole("button", { name: "Start Local" }).click();
-  await page.getByRole("button", { name: /^Profile:/ }).click({ timeout: 30_000 });
-  await page.getByRole("menuitem", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   const rail = dialog.getByRole("navigation", { name: "Settings sections" });
   await rail.getByRole("button", { name: "CLI" }).click();

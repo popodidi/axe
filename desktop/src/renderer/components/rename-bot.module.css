@@ -1,0 +1,16 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+}
+.problem {
+  margin: 0;
+  color: var(--status-danger);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
