@@ -188,7 +188,8 @@ export function parseLeadingSlashCommand(text: string): ParsedLeadingSlashComman
 
 /**
  * Filters and ranks registered commands for `query` in `ctx`.
- * Prefix matches on `name` rank ahead of substring/keyword matches.
+ * Prefix matches on `name` rank ahead of substring/keyword matches; equals keep
+ * the registry's order.
  */
 export function matchSlashCommands(
   registry: SlashCommandRegistry,
@@ -221,7 +222,7 @@ export function matchSlashCommands(
       });
     }
   }
-  ranked.sort((a, b) => b.score - a.score || a.item.descriptor.name.localeCompare(b.item.descriptor.name));
+  ranked.sort((a, b) => b.score - a.score);
   return ranked.map((r) => r.item);
 }
 
@@ -322,7 +323,7 @@ export const ONBOARD_SLASH_COMMAND: SlashCommandDescriptor = {
   },
 };
 
-/** The commands every composer offers. */
+/** The commands every composer offers, the everyday one first: `/` and Enter picks it. */
 export const DEFAULT_SLASH_COMMANDS: SlashCommandRegistry = createSlashCommandRegistry([
   THREAD_SLASH_COMMAND,
   ONBOARD_SLASH_COMMAND,

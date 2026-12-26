@@ -187,14 +187,14 @@ describe("composer /thread workflow, placeholder, and error recovery", () => {
     expect(descId).toBeTruthy();
     expect(document.getElementById(descId!)?.textContent).toBe("Message cos");
 
-    // Typing `/` opens the picker; selecting `/thread` inserts `/thread ` and sends nothing empty.
+    // Typing `/` opens the picker; Enter picks `/thread`, inserts `/thread ` and sends nothing empty.
     await app.user.click(primaryComposer());
     await app.user.type(primaryComposer(), "/");
     await eventually(() => {
       const opts = document.querySelectorAll('[data-slash-picker="true"] [role="option"]');
-      expect([...opts].map((o) => o.getAttribute("data-slash-option"))).toEqual(["onboard", "thread"]);
+      expect([...opts].map((o) => o.getAttribute("data-slash-option"))).toEqual(["thread", "onboard"]);
     });
-    await app.user.keyboard("{ArrowDown}{Enter}");
+    await app.user.keyboard("{Enter}");
     await eventually(() => expect(document.querySelector('[data-slash-picker="true"]')).toBeNull());
     expect(primaryComposer().querySelector('[data-slash-command="thread"]')).toBeTruthy();
     expect(primaryComposer().querySelector('[data-slash-command="thread"] svg')).toBeTruthy();
