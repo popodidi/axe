@@ -5,7 +5,7 @@
  */
 import { randomInt } from "node:crypto";
 import { appendFile, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Switch } from "../../shared/privacy";
 
 const WEEK = 7 * 86_400;
@@ -66,6 +66,8 @@ async function locked<T>(dir: string, change: () => Promise<T>): Promise<T> {
 /** Writes `text` as `path`: whole, or not at all. */
 export async function writeWhole(path: string, text: string) {
   const part = `${path}.${process.pid}-${randomInt(2 ** 40).toString(36)}.new`;
+  // On the very first start the server can answer before the log has made the folder.
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   try {
     const f = await open(part, "wx", 0o600);
     try {

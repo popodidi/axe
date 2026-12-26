@@ -76,7 +76,10 @@ pub fn start(cfg: &Telemetry, process: &'static str) -> Running {
     if let Some(why) = off_because(cfg) {
         // What an earlier run recorded still goes after its seven days.
         store::prune_old(&dir, now());
-        send::start(cfg, process, true);
+        // Another process of this kind may be on, and what waits is its own.
+        if let Some(_first) = store::take_first(&dir, process) {
+            send::start(cfg, process, true);
+        }
         crate::info!("axe {process}: local activity log off: {why}");
         return Running;
     }

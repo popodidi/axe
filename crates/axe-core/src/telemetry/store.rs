@@ -221,6 +221,16 @@ impl Store {
     }
 }
 
+/// The lock on the first slot of `process`, for one that does not record.
+/// `None` while another process has it, or if none ever did.
+pub fn take_first(dir: &Path, process: &str) -> Option<File> {
+    let lock = private()
+        .write(true)
+        .open(dir.join(format!("{process}-1.lock")))
+        .ok()?;
+    lock.try_lock_exclusive().is_ok().then_some(lock)
+}
+
 /// Deletes the days past [`KEEP`], the open file of a process that never came
 /// back, and `.recent` files past [`RECENT`]. A line is thus never older than
 /// seven days.
