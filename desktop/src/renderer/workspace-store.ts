@@ -202,6 +202,8 @@ export type WorkspaceState = {
 
   serialize(): PersistedWorkspace;
   hydrate(raw: unknown): void;
+  /** Puts back an earlier `serialize()` of this window: the panes that stay mounted keep their readiness and title. */
+  restore(raw: unknown): void;
   reset(): void;
 };
 
@@ -1018,6 +1020,18 @@ export function createWorkspaceStore(registry: WidgetRegistry = createDefaultReg
         titles: {},
         removedWidgets: {},
       });
+    },
+
+    restore(raw) {
+      const before = get();
+      before.hydrate(raw);
+      const stay = (id: string) => {
+        const was = before.tabs.find((t) => id in t.panes)?.panes[id];
+        const now = get().tabs.find((t) => id in t.panes)?.panes[id];
+        return !!was && !!now && was.widgetId === now.widgetId && was.version === now.version && was.entryRef === now.entryRef;
+      };
+      const kept = <T>(of: Record<string, T>) => Object.fromEntries(Object.entries(of).filter(([id]) => stay(id)));
+      set({ readiness: kept(before.readiness), titles: kept(before.titles), removedWidgets: before.removedWidgets });
     },
 
     reset() {

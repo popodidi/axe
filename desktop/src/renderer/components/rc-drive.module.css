@@ -64,6 +64,32 @@
   background: var(--surface-overlay);
 }
 
+/* With a change in it the pill keeps one width, so its buttons stay under the
+   pointer while a bot goes from step to step. */
+.pill[data-wide] {
+  width: var(--rc-pill-width);
+}
+.change {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+}
+.pill[data-tone="told"] .change {
+  flex: 0 1 auto;
+}
+/* A short name: the change gives way before it. */
+.pill:is([data-wide], [data-tone="told"]) .pillText {
+  flex: none;
+}
+.step {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
 .dot {
   flex: none;
   width: var(--drive-dot-size);
@@ -126,56 +152,17 @@
   }
 }
 
-/* Control resumes by itself: the narrowest strip keeps only Take over. */
+/* Control resumes by itself: the narrowest strip keeps only Take over. The
+   room goes to who and what; the tooltip has the rest. */
 @media titleBarNarrow {
-  .pillBtn[data-optional] {
+  .pillBtn[data-optional],
+  .step,
+  .pill[data-tone="paused"] .change {
     display: none;
   }
-}
-
-/* In the stack at the top of the window (card-stack.tsx). */
-.attributionWrap {
-  display: flex;
-  justify-content: center;
-  width: 100%;
-}
-
-.attribution {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  max-width: 100%;
-  padding: var(--space-4px) var(--space-12px);
-  border: var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-overlay);
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
-  overflow: hidden;
-  pointer-events: auto;
-}
-.attributionText {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.attributionStep {
-  flex: none;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-.attributionBtn {
-  flex: none;
-  padding: 0 var(--space-4px);
-  border: 0;
-  background: transparent;
-  color: var(--rc-accent);
-  font: inherit;
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-.attributionBtn:hover {
-  text-decoration: underline;
+  .pill[data-tone="paused"] .pillText {
+    flex: 1 1 auto;
+  }
 }
 
 .consentBody {

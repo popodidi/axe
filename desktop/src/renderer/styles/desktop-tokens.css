@@ -188,6 +188,7 @@
   --rc-ring-watching-opacity: 0.75;
   --rc-ring-fade: 600ms;
   --rc-caption-height: 56px;
+  --rc-pill-width: 520px;
   --rc-paused-opacity: 0.45;
   --drive-touch: inset 0 0 0 2px var(--rc-accent), inset 0 0 0 999px rgba(96, 165, 250, 0.1);
   --drive-pill-drop: 4px;

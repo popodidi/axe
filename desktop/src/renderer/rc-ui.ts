@@ -761,7 +761,7 @@ export async function applyRc(
     }
     case "restore_workspace": {
       if (!workspace) return { ok: false, error: rcError(409, "rc_unavailable", "no workspace store in this window") };
-      workspace.getState().hydrate(call.snapshot);
+      workspace.getState().restore(call.snapshot);
       return {
         ok: true,
         value: read(
@@ -868,7 +868,7 @@ export async function applyRc(
           const r = await runWorkspaceOp(opName, item, workspace, api, createdIds);
           if (!r.ok) {
             if (atomic) {
-              workspace.getState().hydrate(preSnapshot);
+              workspace.getState().restore(preSnapshot);
             }
             return { ok: false, error: rcError(r.error.status, r.error.code, `batch op[${i}] (${opName}): ${r.error.message}`, r.error.hint) };
           }

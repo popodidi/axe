@@ -87,7 +87,7 @@ describe("Desktop remote-control UI", () => {
           id: 11,
           actor: "cos",
           isOwner: false,
-          summary: "docked the companion",
+          summary: "opened the chat at the side",
           paths: ["companion.form"],
           at: "2026-12-17T00:00:01Z",
           canUndo: true,
@@ -97,10 +97,10 @@ describe("Desktop remote-control UI", () => {
     );
     expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe("driving");
     const drivingPill = screen.getByTestId("rc-drive-pill");
-    expect(drivingPill.textContent).toContain("cos · Driving");
-    expect(drivingPill.getAttribute("title")).toContain("cos is controlling this window · docked the companion");
-    expect(drivingPill.getAttribute("aria-label")).toContain("cos is controlling this window · docked the companion");
-    expect(screen.getByTestId("rc-attribution").textContent).toContain("cos docked the companion");
+    expect(drivingPill.textContent).toMatch(/^cos/);
+    expect(drivingPill.getAttribute("title")).toContain("cos is controlling this window · opened the chat at the side");
+    expect(drivingPill.getAttribute("aria-label")).toContain("cos is controlling this window · opened the chat at the side");
+    expect(screen.getByTestId("rc-attribution").textContent).toBe("opened the chat at the side");
 
     // Clicking Allow once on a prompt while driving must NOT fire rcHumanInput().
     act(() =>
@@ -155,7 +155,7 @@ describe("Desktop remote-control UI", () => {
           actor: "cos",
           isOwner: false,
           oneShot: true,
-          summary: "switched theme to light",
+          summary: "switched to the light theme",
           paths: ["settings.theme"],
           at: "2026-12-17T00:00:02Z",
           canUndo: true,
@@ -163,7 +163,8 @@ describe("Desktop remote-control UI", () => {
         },
       }),
     );
-    expect(screen.getByTestId("rc-attribution").textContent).toContain("cos switched theme to light");
+    expect(screen.getByTestId("rc-attribution").textContent).toBe("switched to the light theme");
+    expect(screen.getByTestId("rc-attribution").parentElement!.title).toBe("cos switched to the light theme");
     expect(screen.getByTestId("rc-undo-one")).toBeTruthy();
     expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe("idle");
   });
@@ -232,7 +233,7 @@ describe("Desktop remote-control UI", () => {
           id: 21,
           actor: "owner",
           isOwner: true,
-          summary: "docked the companion",
+          summary: "opened the chat at the side",
           paths: ["companion.form"],
           at: "2026-12-19T00:00:02Z",
           canUndo: true,
@@ -242,7 +243,8 @@ describe("Desktop remote-control UI", () => {
     );
     expect(frame().getAttribute("data-state")).toBe("idle");
     expect(screen.queryByTestId("rc-drive-pill")).toBeNull();
-    expect(screen.getByTestId("rc-attribution").textContent).toContain("You (CLI) docked the companion");
+    expect(screen.getByTestId("rc-attribution").textContent).toBe("opened the chat at the side");
+    expect(screen.getByTestId("rc-attribution").parentElement!.title).toBe("You (CLI) opened the chat at the side");
   });
 
   it("keeps the pill when the ring rests, and lights the ring again on the next look", async () => {

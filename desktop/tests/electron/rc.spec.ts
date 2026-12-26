@@ -259,7 +259,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "driving");
     const drivingPill = page.getByTestId("rc-drive-pill");
     await expect(drivingPill).toHaveAttribute("data-tone", "driving");
-    await expect(drivingPill).toContainText("cos · Driving");
+    await expect(drivingPill).toContainText("switched to the light theme");
     await expect(drivingPill).toHaveAttribute("title", /cos is controlling this window/);
 
     // Capture consent dialog in light theme + narrow viewport on a separate bot? We'll capture light theme settings/consent cleanly below.
@@ -384,7 +384,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     }
     expect(bot5("set", "settings.rules.telegram=true", "settings.rules.telegramDelay=900")).toContain("settings.rules.telegram = true");
     await expect(fallback).toBeChecked();
-    await expect(page.getByTestId("rc-attribution")).toContainText("cos turned the Telegram fallback on; set the Telegram fallback to send after 15 min unread");
+    await expect(page.getByTestId("rc-attribution")).toContainText("turned the Telegram fallback on; set the Telegram fallback to send after 15 min unread");
     expect(await telegramSink()).toMatchObject({ enabled: true, config: { bot: "cos", delay_seconds: 900 } });
     await fallback.scrollIntoViewIfNeeded();
     if (galleryDir) {
@@ -434,7 +434,7 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     const [, tasksPane] = /^3 do workspace\.pane\.split: .*"paneId":"([^"]+)"/m.exec(laidOut)!;
     expect(laidOut).toMatch(/window: chat side \(left, \d+ px\)/);
     expect(laidOut).toContain(`focus ${tasksPane}`);
-    await expect(page.getByTestId("rc-attribution")).toContainText("cos made 5 changes");
+    await expect(page.getByTestId("rc-attribution")).toContainText("made 5 changes");
     expect(bot5("run", `wait ${tasksPane} timeout=10`)).toContain(`1 wait ${tasksPane}: `);
 
     // A failed step is named, what came before it stays, and one Undo reverts that.

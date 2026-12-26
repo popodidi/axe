@@ -68,7 +68,7 @@ describe("a run of steps", () => {
   it("tells each step in the window as it runs, then all of them in one line with one Undo", async () => {
     const t = setup(["cos"]);
     await t.body([{ set: { "companion.side": "left" } }, open, { set: { "companion.width": 420 } }], bot(1));
-    expect(t.lines.filter((l, i) => l && l !== t.lines[i - 1])).toEqual(["moved the companion to the left 1/3", "opened axe.pulse 2/3", "resized the companion to 420 px 3/3", "made 3 changes"]);
+    expect(t.lines.filter((l, i) => l && l !== t.lines[i - 1])).toEqual(["moved the chat to the left 1/3", "opened Pulse 2/3", "made the chat 420 px wide 3/3", "made 3 changes"]);
     const last = t.host.driveView().lastChange!;
     expect(last).toMatchObject({ canUndo: true });
     expect(await t.host.undo(last.id)).toEqual({ ok: true, reverted: 3 });
