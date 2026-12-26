@@ -117,10 +117,24 @@ resumes on every wake there.
   | Focus, zoom | `set workspace.focus=P`, `set workspace.zoom=P` (`null` ends it) |
   | Canvas tabs | `do workspace.tab.create title=T`, `do workspace.tab.select tabId=T`, `do workspace.tab.rename tabId=T title=N`, `do workspace.tab.close tabId=T` |
   | Settings, search | `do settings.open section=rules`, `do settings.close`, `set settings.theme=dark`, `do search.open` |
+  | Chats | `do chat.open chat=ID message=ID` (a thread's id is enough), `do chat.draft text="..."`: the owner sends it; refused while they have something there |
+  | Point | `do ui.highlight at=message-box caption="Type here"`; `at`: `chat`, `chat-title`, `chat-list`, `message-box`, `thread`, `search`, `chat-layout`, `chat-hide`, `profile`, `theme`, `canvas`, `pane:P` |
   | See the window | `do workspace.screenshot target=app` (its own permission) |
 
   Anything else: `axe rc show PREFIX` (such as `workspace.pane`) lists it with
   its values; the bare `axe rc show` is long.
+- A short choice you need now, while the owner is at the window: ask there and
+  act on the answer in this run.
+
+      axe rc ask 'Which side for the chat?' --buttons "Left=left,Leave it=no" \
+        --on left='set companion.side=left' --at chat
+
+  Up to four buttons, a text field (`--text HINT`) or both; `--on` steps run at
+  the press, without you. One question at a time; dismissed means no. After a
+  minute it moves to the chat by itself: finish your turn, the press wakes you
+  (and runs no steps). Anything long or not urgent: ask in the chat.
+- Always the owner's, never possible here: sending as them, passwords and
+  sealed forms, these permissions, privacy, deleting, updates, switching profile.
 - When permission is needed, Desktop asks the owner and `axe rc` waits, up to
   `--consent-timeout` (default 60 s, max 120 s; `--no-wait` returns at once):
   **Allow once** covers that one request or step, **Allow this run** the rest
