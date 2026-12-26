@@ -790,7 +790,11 @@ pub fn describe(cfg: &Telemetry) -> String {
 /// When any part of Axe on this machine last had an upload stored.
 pub fn last_sent(cfg: &Telemetry) -> Option<u64> {
     let dir = expand_tilde(&cfg.dir);
-    let of = |p: &&str| State::read(&Outbox::new(&dir, p).dir, now()).ok()?.sent_at;
+    // Only that field: Axe (macOS) keeps the others in its own shape.
+    let of = |p: &&str| {
+        let state = std::fs::read(Outbox::new(&dir, p).dir.join("state.json")).ok()?;
+        serde_json::from_slice::<serde_json::Value>(&state).ok()?["sent_at"].as_u64()
+    };
     store::PROCESSES.iter().filter_map(of).max()
 }
 

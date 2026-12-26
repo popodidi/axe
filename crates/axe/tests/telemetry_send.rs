@@ -251,6 +251,41 @@ fn nothing_leaves_without_a_clear_yes() {
     });
 }
 
+/// A second node with the log off (a test, another config) leaves what the
+/// running one keeps alone. Once that one is gone, it is turned off.
+#[test]
+fn off_in_a_second_process_does_not_turn_off_the_first() {
+    use fs2::FileExt as _;
+    for (more, dnt) in [("", "1"), ("\nenabled = false", "0")] {
+        let far = Far::new();
+        let rig = Rig::new(&format!("endpoint = \"{}\"{more}", far.url));
+        rig.choose(true);
+        let send = rig.log().join("send/node");
+        std::fs::create_dir_all(&send).unwrap();
+        let state = send.join("state.json");
+        let since = now() - 3 * 3600;
+        std::fs::write(&state, json!({"since": [since, since]}).to_string()).unwrap();
+        let batch = send.join(format!("{}.1-usage-5-{}.batch", now(), "c".repeat(32)));
+        std::fs::write(&batch, "x").unwrap();
+        let running = std::fs::File::create(rig.log().join("node-1.lock")).unwrap();
+        running.try_lock_exclusive().unwrap();
+
+        let env = [("DO_NOT_TRACK", dnt), ON[1]];
+        let srv = rig.server(&env);
+        let on = || {
+            let node = srv.dispatcher(&["--once"], &env).wait();
+            assert!(node.status.success(), "{node:?}");
+            let s: Value = serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+            (batch.exists(), s["since"][1].is_u64())
+        };
+        assert_eq!(on(), (true, true), "{more} {dnt}: another one runs");
+        drop(running);
+        assert_eq!(on(), (false, false), "{more} {dnt}: none runs");
+        srv.wait_stop();
+        assert_eq!(far.requests(), 0);
+    }
+}
+
 /// Basic comes from each process itself, Usage of the node through the
 /// server, and each batch holds only what its level's list has.
 #[test]
