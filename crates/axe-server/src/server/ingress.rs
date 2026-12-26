@@ -58,12 +58,12 @@ use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
 use crate::blob;
 use crate::hosts::HostKind;
 
+use super::{access, chat_hub, node_link, tunnel_proxy};
 use super::{
     allowed, bearer_credential, body_limit, error, error_response, parse_target, private_read,
     protocol_gate, serve, write_head, write_response, Request, State, IO_TIMEOUT, KEEPALIVE,
     MAX_HEADER_BYTES,
 };
-use super::{chat_hub, node_link, tunnel_proxy};
 
 /// Threads of the blocking pool, and requests that may run on it at once.
 const BLOCKING_THREADS: usize = 64;
@@ -274,11 +274,19 @@ async fn connection(
         let st = Arc::clone(&st);
         let stop = tunnels.clone();
         async move {
-            let mut resp = match tunnel_proxy::route(&st, &req) {
-                Some(route) => tunnel_proxy::serve(st, req, route, stop).await,
-                None if node_link::is_link(&st, &req) => node_link::serve(st, req, stop).await,
-                None if chat_hub::is_chat(&st, &req) => chat_hub::serve(st, req, stop).await,
-                None => tower::ServiceExt::oneshot(app, req).await?,
+            let refused = access::open_refusal(&st, req.method(), req.uri(), req.headers());
+            let mut resp = if let Some(resp) = refused {
+                let start = Instant::now();
+                st.metrics
+                    .observe("OTHER", "unknown", resp.status, start, 0.0);
+                buffered(move |w| write_response(w, &resp, None)).await
+            } else {
+                match tunnel_proxy::route(&st, &req) {
+                    Some(route) => tunnel_proxy::serve(st, req, route, stop).await,
+                    None if node_link::is_link(&st, &req) => node_link::serve(st, req, stop).await,
+                    None if chat_hub::is_chat(&st, &req) => chat_hub::serve(st, req, stop).await,
+                    None => tower::ServiceExt::oneshot(app, req).await?,
+                }
             };
             if close && resp.status() != http::StatusCode::SWITCHING_PROTOCOLS {
                 resp.headers_mut().insert(
