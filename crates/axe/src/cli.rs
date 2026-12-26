@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -113,7 +113,8 @@ enum Cmd {
         /// The client: its name or id (`axe rc list`); default the only one
         #[arg(long, env = "AXE_RC_CLIENT", global = true)]
         client: Option<String>,
-        /// How long the client has to answer after consent, in seconds (default 5, at most 30)
+        /// How long the client has to answer after consent, in seconds (default 5, at most 30;
+        /// `ask`: how long the question waits, default and at most 60)
         #[arg(long, global = true)]
         timeout: Option<f64>,
         /// How long to wait for the owner's consent prompt, in seconds (default 60, at most 120; 0 for immediate rc_consent_pending)
@@ -4415,7 +4416,61 @@ enum RcCmd {
         #[arg(long)]
         json: bool,
     },
-    /// End the caller's remote-control lease on the client
+    /// Run a list of steps in one call, each as its own command would run
+    ///
+    /// A STEP is a command without `axe rc`, in quotes: 'set PATH=VALUE...',
+    /// 'do ACTION KEY=VALUE...', 'show PATH...' or 'wait PANE [timeout=SECONDS]'
+    /// (until that pane is ready; default 5, at most 20). `@N.field` as a value
+    /// is that field of step N's result: 'do workspace.pane.open widget=axe.pulse'
+    /// then 'wait @1.paneId'. Write a value with spaces in double quotes. The
+    /// list is checked before step 1; the first step that fails ends the run,
+    /// what the earlier ones changed stays, and the command exits 1. At most
+    /// 20 steps, in 15 s (--timeout, at most 30)
+    Run {
+        #[arg(value_name = "STEP", required_unless_present = "file")]
+        steps: Vec<String>,
+        /// Read the steps from a JSON file (`-`: stdin): [{"set": {PATH: VALUE}},
+        /// {"do": ACTION, "args": {}}, {"show": [PATH]}, {"wait": PANE, "timeout_ms": 5000}]
+        #[arg(long, conflicts_with = "steps")]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask the owner a question in the window and wait for the answer
+    ///
+    /// Up to four --buttons, a --text field, or both. A button may carry
+    /// steps (--on), written as for `axe rc run`: they are checked now, and
+    /// the app runs them when the button is pressed, only while the bot's
+    /// permission still holds. With no answer within a minute (--timeout, at
+    /// most 60) a bot's question goes on in the chat as a message with the
+    /// same buttons, whose press wakes the bot and runs no steps; do not wait
+    /// for it. One question at a time per bot
+    Ask {
+        /// One line, at most 240 characters
+        #[arg(required_unless_present = "file")]
+        question: Option<String>,
+        /// "Left=left,Right=right": each label and the answer it gives, the first one solid
+        #[arg(long, value_name = "LABEL=ID,...")]
+        buttons: Option<String>,
+        /// A step for button ID (repeatable, in order): --on left='set companion.side=left'
+        #[arg(long, value_name = "ID=STEP", requires = "buttons")]
+        on: Vec<String>,
+        /// A text field, with this hint in it
+        #[arg(long, value_name = "HINT", num_args = 0..=1, default_missing_value = "")]
+        text: Option<String>,
+        /// Next to this: message-box, chat, chat-title, search, canvas, pane:ID, ...
+        /// (`axe rc show ui.highlight` lists them); without it, in a corner
+        #[arg(long, value_name = "TARGET")]
+        at: Option<String>,
+        /// Read the question from a JSON file (`-`: stdin): {"question": "...",
+        /// "buttons": [{"id": "left", "label": "Left", "steps": [...]}], "text": {"placeholder": "..."}, "at": "..."}
+        #[arg(long, conflicts_with_all = ["question", "buttons", "text", "at"])]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// End the caller's remote-control lease on the client; a bot may take
+    /// control again later in the same run
     End {
         #[arg(long)]
         json: bool,
@@ -4444,6 +4499,219 @@ fn rc_pairs(pairs: &[String]) -> Result<serde_json::Map<String, Value>> {
     Ok(out)
 }
 
+/// A step's words: split at spaces outside double quotes, braces and
+/// brackets, so `title="My tab"` and `bindings={"path": "a b"}` stay whole.
+fn rc_words(step: &str) -> Vec<String> {
+    let (mut out, mut word) = (Vec::new(), String::new());
+    let (mut depth, mut quoted, mut escaped) = (0i32, false, false);
+    for ch in step.chars() {
+        if ch.is_whitespace() && !quoted && depth <= 0 {
+            if !word.is_empty() {
+                out.push(std::mem::take(&mut word));
+            }
+            continue;
+        }
+        word.push(ch);
+        match ch {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '{' | '[' if !quoted => depth += 1,
+            '}' | ']' if !quoted => depth -= 1,
+            _ => {}
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+/// A step written as its command, as the client takes it.
+fn rc_step(step: &str) -> Result<Value> {
+    let words = rc_words(step);
+    let (verb, rest) = words.split_first().context("an empty step")?;
+    let pairs = |w: &[String]| {
+        rc_pairs(w).context("write each as KEY=VALUE, a value with spaces in double quotes")
+    };
+    Ok(match (verb.as_str(), rest) {
+        ("set", [_, ..]) => json!({"set": pairs(rest)?}),
+        ("do", [action, args @ ..]) => json!({"do": action, "args": pairs(args)?}),
+        ("show", [_, ..]) => json!({"show": rest}),
+        ("wait", [pane, args @ ..]) => {
+            let mut s = json!({"wait": pane});
+            for (k, v) in pairs(args)? {
+                match (k.as_str(), v.as_f64()) {
+                    ("timeout", Some(t)) if t > 0.0 => {
+                        s["timeout_ms"] = json!((t * 1000.0).round() as u64)
+                    }
+                    ("timeout", _) => anyhow::bail!("timeout={v}: a number of seconds above 0"),
+                    _ => anyhow::bail!("wait takes timeout=SECONDS, not {k}"),
+                }
+            }
+            s
+        }
+        ("set" | "do" | "show" | "wait", _) => anyhow::bail!("{verb} what?"),
+        _ => anyhow::bail!("starts with set, do, show or wait, not {verb:?}"),
+    })
+}
+
+/// The question of `axe rc ask` from its flags.
+fn rc_question(
+    question: &str,
+    buttons: Option<&str>,
+    on: &[String],
+    text: Option<&str>,
+    at: Option<&str>,
+) -> Result<Value> {
+    let mut rows: Vec<Value> = Vec::new();
+    for (label, id) in buttons
+        .map(parse_buttons)
+        .transpose()?
+        .unwrap_or_default()
+        .0
+    {
+        rows.push(json!({"label": label, "id": id}));
+    }
+    for o in on {
+        let (id, step) = o
+            .split_once('=')
+            .with_context(|| format!("--on {o:?}: write it as ID='set PATH=VALUE'"))?;
+        let b = rows
+            .iter_mut()
+            .find(|b| b["id"] == id)
+            .with_context(|| format!("--on {o:?}: no button has the id {id:?}"))?;
+        let step = rc_step(step).with_context(|| format!("--on {o:?}"))?;
+        match b["steps"].as_array_mut() {
+            Some(s) => s.push(step),
+            None => b["steps"] = json!([step]),
+        }
+    }
+    let mut ask = json!({"question": question});
+    if !rows.is_empty() {
+        ask["buttons"] = json!(rows);
+    }
+    if let Some(hint) = text {
+        ask["text"] = match hint {
+            "" => json!({}),
+            h => json!({"placeholder": h}),
+        };
+    }
+    if let Some(at) = at {
+        ask["at"] = json!(at);
+    }
+    Ok(ask)
+}
+
+/// What came of a question, and an error when a pressed button's steps failed.
+fn rc_answer(v: &Value) -> Result<()> {
+    let a = &v["answer"];
+    if let Some(m) = v["moved"].as_object() {
+        println!(
+            "no answer in the window: the question is now message {} of chat {}. An answer \
+             there wakes you; do not wait for it",
+            m["message"], m["chat"]
+        );
+    } else if v["dismissed"] == true {
+        println!("dismissed: the owner closed the question without an answer");
+    } else if a.is_null() {
+        println!("no answer");
+    }
+    if let Some(id) = a["button"].as_str() {
+        println!("pressed: {id} ({})", a["label"].as_str().unwrap_or("-"));
+    }
+    if let Some(t) = a["text"].as_str() {
+        println!("text: {t}");
+    }
+    if v["steps"].is_object() {
+        let mut steps = v["steps"].clone();
+        steps["window"] = v["window"].clone();
+        return rc_report(&steps);
+    }
+    rc_window(v);
+    Ok(())
+}
+
+/// `e`, or that the server is from before `axe rc <verb>` and has no such route.
+fn rc_too_old(e: anyhow::Error, verb: &str, instead: &str) -> anyhow::Error {
+    match e.downcast_ref::<ClientError>() {
+        Some(c)
+            if matches!(c.code, Some(404 | 405))
+                && !c
+                    .body
+                    .as_ref()
+                    .is_some_and(|b| b["code"].as_str().is_some_and(|c| c.starts_with("rc_"))) =>
+        {
+            anyhow::anyhow!(
+                "this axe server is too old for `axe rc {verb}`: upgrade it, or {instead}"
+            )
+        }
+        _ => e,
+    }
+}
+
+/// The JSON of `--file` (`-`: stdin).
+fn rc_file(f: &Path, what: &'static str) -> Result<Value> {
+    let raw = match f.to_str() {
+        Some("-") => std::io::read_to_string(std::io::stdin())?,
+        _ => std::fs::read_to_string(f).with_context(|| format!("read {}", f.display()))?,
+    };
+    serde_json::from_str(&raw).context(what)
+}
+
+/// A run's steps as they went, its window, and an error when one failed.
+fn rc_report(v: &Value) -> Result<()> {
+    for s in v["steps"].as_array().into_iter().flatten() {
+        let mut r = s["result"].clone();
+        if let Some(o) = r.as_object_mut() {
+            o.remove("changed");
+            o.remove("rev");
+        }
+        let got = match (r["state"].as_object(), r.as_object()) {
+            (Some(st), _) if s["what"].as_str().is_some_and(|w| !w.starts_with("wait ")) => st
+                .iter()
+                .map(|(k, x)| format!("{k} = {x}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            (_, Some(o)) if o.is_empty() => "done".into(),
+            _ => r.to_string(),
+        };
+        println!("{} {}: {got}", s["step"], s["what"].as_str().unwrap_or("-"));
+    }
+    rc_window(v);
+    let f = &v["failed"];
+    if f.is_null() {
+        return Ok(());
+    }
+    let (n, of) = (
+        f["step"].as_u64().unwrap_or(0),
+        v["of"].as_u64().unwrap_or(0),
+    );
+    let hint = f["hint"]
+        .as_str()
+        .map(|h| format!(" ({h})"))
+        .unwrap_or_default();
+    let kept = match n {
+        0 | 1 => "nothing was done".to_string(),
+        2 => "step 1 was done and stays".to_string(),
+        n => format!("steps 1-{} were done and stay", n - 1),
+    };
+    anyhow::bail!(
+        "step {n} of {of} ({}) failed: {}: {}{hint}; {kept}",
+        f["what"].as_str().unwrap_or("-"),
+        f["code"].as_str().unwrap_or("rc_error"),
+        f["message"].as_str().unwrap_or("refused"),
+    )
+}
+
+/// The window's summary an answer carries (none from an older Desktop, or
+/// for a call the owner allowed once).
+fn rc_window(v: &Value) {
+    if v["window"].is_object() {
+        println!("{}", axe_core::rc_window::text(&v["window"]));
+    }
+}
+
 fn run_rc(
     c: &Client,
     target: Option<&str>,
@@ -4457,10 +4725,18 @@ fn run_rc(
     use std::time::Duration;
     let target = target.filter(|t| !t.is_empty()).unwrap_or(rc_op::ONLY);
     let reason = reason.map(str::trim).filter(|s| !s.is_empty());
+    let asks = matches!(command, RcCmd::Ask { .. });
+    let most = if asks {
+        rc_op::ASK_TIMEOUT
+    } else {
+        rc_op::TIMEOUT_MAX
+    };
     let exec_dur = match timeout {
         Some(t) if t.is_finite() && t > 0.0 => Duration::from_millis((t * 1000.0).round() as u64)
-            .clamp(Duration::from_millis(100), rc_op::TIMEOUT_MAX),
+            .clamp(Duration::from_millis(100), most),
         Some(t) => anyhow::bail!("--timeout {t}: a number of seconds above 0"),
+        None if asks => rc_op::ASK_TIMEOUT,
+        None if matches!(command, RcCmd::Run { .. }) => rc_op::RUN_TIMEOUT,
         None => rc_op::TIMEOUT,
     };
     let consent_dur = if no_wait {
@@ -4480,7 +4756,8 @@ fn run_rc(
     // aborts early, and retries are disabled on rc relay calls so transport
     // errors never duplicate writes or re-open consent prompts.
     let rc_client = c.clone().retrying(Duration::ZERO);
-    let http_timeout = consent_dur + exec_dur + Duration::from_secs(5);
+    let verb = if asks { "ask" } else { "" };
+    let http_timeout = rc_op::overall(verb, true, consent_dur, exec_dur) + Duration::from_secs(5);
     let end_http_timeout = exec_dur + Duration::from_secs(5);
     let q_with_consent = |url: String| {
         format!("{url}?timeout_ms={timeout_ms}&consent_timeout_ms={consent_timeout_ms}")
@@ -4530,6 +4807,7 @@ fn run_rc(
                 return print(&v);
             }
             rc_render(&v);
+            rc_window(&v);
         }
         RcCmd::Set {
             pairs,
@@ -4561,6 +4839,7 @@ fn run_rc(
                 }
                 None => print(&v)?,
             }
+            rc_window(&v);
         }
         RcCmd::Do {
             action,
@@ -4576,7 +4855,7 @@ fn run_rc(
             if let Some(r) = reason {
                 body["reason"] = json!(r);
             }
-            let v: Value = rc_client.send_timeout(
+            let mut v: Value = rc_client.send_timeout(
                 rc_op::DO.method(),
                 &q_with_consent(rc_op::DO.url(&[target, &action])),
                 body,
@@ -4585,10 +4864,95 @@ fn run_rc(
             if json {
                 return print(&v);
             }
+            let window = json!({"window": v["window"].take()});
+            if let Some(o) = v.as_object_mut() {
+                o.retain(|k, _| !matches!(k.as_str(), "window" | "changed" | "rev"));
+            }
             match v.as_object().filter(|o| o.is_empty()) {
                 Some(_) => println!("{action}: done"),
                 None => print(&v)?,
             }
+            rc_window(&window);
+        }
+        RcCmd::Run { steps, file, json } => {
+            let steps: Value = match file {
+                Some(f) => rc_file(&f, "the steps are a JSON list")?,
+                None => steps
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| rc_step(s).with_context(|| format!("step {} ({s})", i + 1)))
+                    .collect::<Result<_>>()?,
+            };
+            let mut body = json!({"steps": steps});
+            if let Some(r) = reason {
+                body["reason"] = json!(r);
+            }
+            let v: Value = rc_client
+                .send_timeout(
+                    rc_op::RUN.method(),
+                    &q_with_consent(rc_op::RUN.url(&[target])),
+                    body,
+                    Some(http_timeout),
+                )
+                .map_err(|e| {
+                    rc_too_old(
+                        e,
+                        "run",
+                        "send the steps one by one with `axe rc set` and `axe rc do`",
+                    )
+                })?;
+            if json {
+                print(&v)?;
+                if v["failed"].is_object() {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+            rc_report(&v)?;
+        }
+        RcCmd::Ask {
+            question,
+            buttons,
+            on,
+            text,
+            at,
+            file,
+            json,
+        } => {
+            let mut body = match file {
+                Some(f) => rc_file(&f, "the question is a JSON object")?,
+                None => rc_question(
+                    question.as_deref().unwrap_or_default(),
+                    buttons.as_deref(),
+                    &on,
+                    text.as_deref(),
+                    at.as_deref(),
+                )?,
+            };
+            if !body.is_object() {
+                anyhow::bail!("the question is a JSON object");
+            }
+            if let Some(r) = reason {
+                body["reason"] = json!(r);
+            }
+            let v: Value = rc_client
+                .send_timeout(
+                    rc_op::ASK.method(),
+                    &q_with_consent(rc_op::ASK.url(&[target])),
+                    body,
+                    Some(http_timeout),
+                )
+                .map_err(|e| {
+                    rc_too_old(e, "ask", "ask in the chat with `axe chat send --buttons`")
+                })?;
+            if json {
+                print(&v)?;
+                if v["steps"]["failed"].is_object() {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+            rc_answer(&v)?;
         }
         RcCmd::End { json } => {
             let v: Value = rc_client.send_timeout(

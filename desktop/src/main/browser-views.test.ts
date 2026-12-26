@@ -341,6 +341,10 @@ describe("BrowserViewManager", () => {
       "http://t-7a2.axe.lan/__axe_tunnel_auth?code=one-time-code&next=%2F",
     ]);
 
+    // A pane opened on a page never says "not loading" before its load began: `axe rc run` waits on that.
+    const first = events.find((e) => e.type === "state");
+    expect(first).toMatchObject({ state: { loading: true } });
+
     // Unsafe navigate is denied and emits blocked notice.
     const badNav = await mgr.navigate("pane_1", { url: "file:///etc/passwd" });
     expect(badNav.ok).toBe(false);

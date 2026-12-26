@@ -23,8 +23,15 @@
  *     `destructive` (if ever declared) always asks per action.
  *   - One driver at a time (`rc_in_use`); human input or owner CLI pauses the
  *     driver and resumes 2 s after last input (`rc_user_active` with
- *     `retry_after_ms`); `rc end`, takeover, Off, restart, or 2 min idle end
- *     the lease permanently for that run (`rc_ended`).
+ *     `retry_after_ms`); takeover, Off, revocation, the owner's `rc end`, or
+ *     2 min idle end the lease permanently for that run (`rc_ended`). A bot
+ *     that ends its own lease may take control again, with what it was allowed.
+ *   - A run of steps (`run`, rc-steps.ts) is the same single commands in a
+ *     row: each step passes every check above by itself.
+ *   - A question (`ask`, rc-ask.ts) waits here for the owner, one per bot.
+ *     Exactly one thing settles it: a press, the ×, its time, or the end of
+ *     the bot's control. A pressed button's steps need the same live lease.
+ *   - What is always the owner's (`RC_OWNER_ONLY`) is refused by name.
  *   - Optimistic revision checks (`if_rev` -> `rc_conflict`) and bounded
  *     writes (20/s, 4 in flight -> `rc_busy`).
  *   - Inverse patches kept in memory for 10 s after takeover/end for Undo and
@@ -35,10 +42,16 @@ import Ajv, { type ValidateFunction } from "ajv";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type NotificationPrefs, type RcSettings, type AppIcon, type Theme } from "../../shared/profiles";
 import {
   nearest,
+  ownerOnly,
+  RC_ASK_GRACE_MS,
+  RC_ASK_MAX_OPEN,
+  RC_ASK_MS,
+  RC_ASK_TYPING_MS,
   RC_CONSENT_TIMEOUT_MAX_MS,
   RC_CONSENT_TIMEOUT_MS,
   RC_ENDED_RUNS_MAX,
   RC_IDLE_TIMEOUT_MS,
+  RC_LOOK_MS,
   RC_MAX_IN_FLIGHT_WRITES,
   RC_MAX_PENDING_CONSENT,
   RC_MUTE_AFTER_REFUSALS,
@@ -46,9 +59,13 @@ import {
   RC_RATE_LIMIT_PER_SEC,
   RC_UNDO_WINDOW_MS,
   RC_WATCH_COALESCE_MS,
+  RC_RUN_TIMEOUT_MS,
+  RC_ASK_TEXT_MAX,
+  RC_WAIT_MS,
   rcEntries,
   rcError,
   type RcActor,
+  type RcAnswer,
   type RcAttribution,
   type RcCapability,
   type RcConsentDecision,
@@ -60,6 +77,7 @@ import {
   type RcLeaseEndReason,
   type RcLeaseState,
   type RcLeaseView,
+  type RcQuestionView,
   type RcRequest,
   type RcResult,
   type RcTakenOverNotice,
@@ -67,9 +85,13 @@ import {
   type RcUiReply,
   type RcWatchEvent,
   type RcWatchRequest,
+  type RcWindow,
 } from "../../shared/rc";
 import "../../shared/companion-rc";
 import "../../shared/workspace-rc";
+import { targetText } from "../../shared/chat-rc";
+import { parseAsk, type ParsedAsk } from "./rc-ask";
+import { fillRefs, parseSteps, stepRefs, stepText, type ParsedStep } from "./rc-steps";
 import { prefPatch, PREFS, readPref, RULES, settingsActionText, settingText } from "../../shared/settings-rc";
 
 /** Who this client is, as `show` names it. */
@@ -169,7 +191,50 @@ type ChangeRecord = {
   undoWorkspace?: unknown;
   paneIds?: string[];
   undone: boolean;
+  /** The last change of a run of steps: every change of that run, so one Undo takes them all back. */
+  run_changes?: ChangeRecord[];
 };
+
+type Actor = { kind: "owner" } | { kind: "bot"; bot: string; run: number; principal: string };
+
+/** A relayed request, or a step of one: `wait` exists only as a step. */
+type Call = Omit<RcRequest, "verb"> & { verb: RcRequest["verb"] | "wait" };
+
+/** What a list of steps came to, as the caller reads it. */
+type StepsTold = {
+  done: number;
+  of: number;
+  steps: { step: number; what: string; result: unknown }[];
+  failed?: { step: number; what: string } & RcError;
+};
+
+/** A run of steps in progress. */
+type StepRun = {
+  rid: number;
+  run: number | null;
+  of: number;
+  n: number;
+  changes: ChangeRecord[];
+  /** Ends it now with this error: no later step runs. */
+  stop: (error: RcError) => void;
+};
+
+/** A question on screen. `settle` counts once: what comes after it is refused. */
+type Question = {
+  id: string;
+  rid: number;
+  run: number | null;
+  bot: string | null;
+  ask: ParsedAsk;
+  state: "open" | "running" | "closed";
+  pressed: string | null;
+  /** When it goes to the chat, and how far typing may move that. */
+  deadline: number;
+  latest: number;
+  timer: unknown;
+  settle: (outcome: AskOutcome) => boolean;
+};
+type AskOutcome = { how: "answered"; answer: { button?: string; text?: string } } | { how: "dismissed" } | { how: "unanswered" } | { how: "ended"; error: RcError };
 
 type LeaseRecord = {
   run: number;
@@ -212,7 +277,7 @@ function canonicalJson(value: unknown): string {
 
 const same = (a: unknown, b: unknown): boolean => Object.is(a, b) || (typeof a === "object" && typeof b === "object" && canonicalJson(a) === canonicalJson(b));
 
-function requestFingerprint(verb: "show" | "set" | "do" | "watch", path: string | undefined, body: unknown): string {
+function requestFingerprint(verb: Call["verb"] | "watch", path: string | undefined, body: unknown): string {
   if (verb === "show") {
     const raw = (body as { paths?: unknown } | null)?.paths;
     const paths = Array.isArray(raw) ? [...raw.filter((p): p is string => typeof p === "string")].sort() : null;
@@ -225,7 +290,7 @@ function requestFingerprint(verb: "show" | "set" | "do" | "watch", path: string 
   return canonicalJson({ verb, path: path ?? null, body: body ?? null });
 }
 
-function requestDetail(verb: "show" | "set" | "do" | "watch", path: string | undefined, body: unknown): string {
+function requestDetail(verb: Call["verb"] | "watch", path: string | undefined, body: unknown): string {
   if (verb === "set" && body && typeof body === "object" && !Array.isArray(body)) {
     return Object.entries(body as Record<string, unknown>)
       .map(([k, v]) => `${k} = ${JSON.stringify(v)}`)
@@ -241,6 +306,8 @@ function requestDetail(verb: "show" | "set" | "do" | "watch", path: string | und
     const paths = Array.isArray(raw) ? raw.filter((p): p is string => typeof p === "string") : [];
     return paths.length ? `Read ${paths.join(", ")}` : "Read window state";
   }
+  if (verb === "ask") return `Ask you: ${String((body as { question?: unknown } | null)?.question ?? "")}`;
+  if (verb === "wait") return `Wait until pane ${path ?? ""} is ready`;
   const paths = Array.isArray(body) ? body.filter((p): p is string => typeof p === "string") : [];
   return paths.length ? `Watch ${paths.join(", ")}` : "Watch window state";
 }
@@ -253,7 +320,9 @@ const err = (
   extra?: Pick<RcError, "retry_after_ms" | "rev" | "reason" | "driver">,
 ): RcResult => ({ ok: false, error: rcError(status, code, message, hint, extra) });
 
-function parseActor(actor: RcActor | undefined): { kind: "owner" } | { kind: "bot"; bot: string; run: number; principal: string } | null {
+const runOf = (actor: Actor): number | null => (actor.kind === "bot" ? actor.run : null);
+
+function parseActor(actor: RcActor | undefined): Actor | null {
   if (!actor || typeof actor !== "object") return null;
   if (actor.kind === "owner" && actor.principal === "owner") return { kind: "owner" };
   if (
@@ -300,6 +369,9 @@ function summarizeAction(name: string, args?: Record<string, unknown>): { summar
   const onSettings = settingsActionText(name, args);
   if (onSettings) return { summary: onSettings, target: "window" };
   if (name === "search.open") return { summary: "opened global search", target: "window" };
+  if (name === "chat.open") return { summary: args?.message ? "opened a message" : "opened a chat", target: "companion" };
+  if (name === "chat.draft") return { summary: "put a draft in the message box", target: "companion" };
+  if (name === "ui.highlight") return { summary: `pointed at ${targetText(String(args?.at ?? ""))}`, target: "window" };
   if (name === "ui.toast") return { summary: "showed a toast", target: "window" };
   if (name === "workspace.screenshot") {
     const t = typeof args?.target === "string" ? args.target : "window";
@@ -332,6 +404,9 @@ export class RcHost {
   private rev = 0;
   /** Last observed values of declared state paths, for diffing and undo checks. */
   private lastState: Record<string, unknown> = {};
+  /** Bot runs that look at the window: their calls still being answered, and
+   * the timer of RC_LOOK_MS after the last one. An open watch looks too. */
+  private looks = new Map<number, { open: number; timer: unknown }>();
   /** Active watch subscriptions keyed by server-assigned `sid`. */
   private watches = new Map<number, WatchEntry>();
   /** Active per-run bot leases keyed by `run`. */
@@ -352,6 +427,13 @@ export class RcHost {
   private allowedBotsSnapshot = new Set<string>();
   /** Consecutive consent refusals per bot (3 -> muted). */
   private refusals = new Map<string, number>();
+  /** Runs whose bot ended control itself, with what the owner had allowed: they may take it again. */
+  private resumable = new Map<number, { bot: string; reason: string; grants: Set<RcCapability> }>();
+  /** Runs of steps in progress. */
+  private stepRuns = new Set<StepRun>();
+  /** Questions on screen, by id; at most one per bot. */
+  private questions = new Map<string, Question>();
+  private nextQuestionId = 1;
   /** In-flight bot writes (bounded to RC_MAX_IN_FLIGHT_WRITES). */
   private inFlightWrites = 0;
   /** Change history for attribution and undo. */
@@ -398,11 +480,15 @@ export class RcHost {
     const leases: RcLeaseView[] = [];
     let driver: RcLeaseView | null = null;
     let watcher: RcLeaseView | null = null;
+    let looking = false;
     for (const l of this.leases.values()) {
       const v = this.leaseView(l);
       leases.push(v);
       if (l.state === "driving" || l.state === "paused") driver = v;
-      else if (l.state === "watching" && !watcher) watcher = v;
+      else if (l.state === "watching" && (!watcher || (!looking && this.looksNow(l.run)))) {
+        watcher = v;
+        looking = this.looksNow(l.run);
+      }
     }
     if (!driver && !watcher) {
       for (const w of this.watches.values()) {
@@ -415,6 +501,7 @@ export class RcHost {
             since: w.since,
             changes: 0,
           };
+          looking = true;
           break;
         }
       }
@@ -434,9 +521,23 @@ export class RcHost {
       leases,
       driver,
       watcher: driver ? null : watcher,
+      looking: !driver && looking,
       prompt,
       lastChange: this.lastChange ? { ...this.lastChange } : null,
       takenOver: this.takenOver ? { ...this.takenOver } : null,
+      questions: [...this.questions.values()].map(
+        (q): RcQuestionView => ({
+          id: q.id,
+          bot: q.bot,
+          question: q.ask.question,
+          buttons: q.ask.buttons.map(({ id, label }) => ({ id, label })),
+          text: q.ask.text,
+          at: q.ask.at,
+          state: q.state === "running" ? "running" : "open",
+          pressed: q.pressed,
+          toChat: q.bot !== null,
+        }),
+      ),
     };
   }
 
@@ -460,6 +561,7 @@ export class RcHost {
       this.cancelAllPrompts("disabled");
       this.endAllLeases("disabled", false);
       this.closeAllBotWatches("disabled");
+      this.stopStepRuns((r) => r.run !== null, rcError(403, "rc_ended", "Remote control was turned off", undefined, { reason: "disabled" }));
       this.onceGrants.clear();
       this.emitDriveChange();
       return;
@@ -482,6 +584,7 @@ export class RcHost {
 
   /** Cancels a pending consent request whose caller disconnected or timed out (`rc_cancel`). */
   cancelRequest(rid: number): boolean {
+    if (this.stopStepRuns((r) => r.rid === rid, rcError(408, "rc_timeout", "the caller went away"))) this.emitDriveChange();
     for (const [pid, p] of [...this.prompts.entries()]) {
       if (p.rid === rid) {
         this.resolvePrompt(pid, { status: "cancelled", reason: "cancelled" });
@@ -498,6 +601,7 @@ export class RcHost {
   onRunEnded(run: number): void {
     if (!Number.isSafeInteger(run) || run <= 0) return;
     this.markEndedRun(run, "run_ended");
+    this.stopStepRuns((r) => r.run === run, rcError(403, "rc_ended", "the bot run ended", undefined, { reason: "run_ended" }));
     this.onceGrants.delete(run);
     let changed = false;
     for (const [pid, p] of [...this.prompts.entries()]) {
@@ -521,6 +625,7 @@ export class RcHost {
     this.unwatchAll();
     this.endAllLeases("disconnected", false);
     this.onceGrants.clear();
+    this.stopStepRuns(() => true, rcError(409, "rc_offline", "the server connection dropped"));
     this.endedRuns.clear();
     if (this.oneShotChangeTimer !== null) {
       this.timers.clearTimeout(this.oneShotChangeTimer);
@@ -532,64 +637,447 @@ export class RcHost {
   /** Answers one relayed request. Never throws. */
   async handle(req: RcRequest): Promise<RcResult> {
     try {
-      if (!this.policy.get().enabled) {
-        return err(403, "rc_denied", "Remote control is turned off in Settings", "enable Remote control in Settings > Remote control");
-      }
+      const off = this.whenOff();
+      if (off) return off;
       const actor = parseActor(req.actor);
       if (!actor) {
         return err(403, "rc_denied", `${req.actor?.principal ?? "this caller"} may not control this window`, "only the owner or a bot run may call axe rc");
       }
-      if (req.verb === "end") {
-        return this.endVerb(actor);
-      }
-      // Pre-consent validation: reject unknown paths/actions, invalid schemas,
-      // read-only, private reads, and data writes BEFORE opening any prompt.
-      const preErr = this.validateBeforeConsent(req, actor);
-      if (preErr) return preErr;
-
-      // Bot consent / grant gate (Allow once, Allow this run, Always allow).
-      let lease: LeaseRecord | null = null;
-      if (actor.kind === "bot") {
-        const isDestructive = this.requestIsDestructive(req);
-        const requiredCapability = this.requestCapability(req);
-        const fp = requestFingerprint(req.verb, req.path, req.body);
-        const detail = requestDetail(req.verb, req.path, req.body);
-        const gate = await this.authorizeBotRequest(actor, {
-          reason: req.reason,
-          detail,
-          fingerprint: fp,
-          isDestructive,
-          requiredCapability,
-          consentTimeoutMs: req.consent_timeout_ms,
-          rid: req.rid,
-        });
-        if (!gate.ok) return gate.result;
-        lease = gate.lease;
-        if (!this.policy.get().enabled) {
-          return err(403, "rc_denied", "Remote control is turned off in Settings", "enable Remote control in Settings > Remote control");
-        }
-        if (this.endedRuns.has(actor.run)) {
-          const endR = this.endedRuns.get(actor.run) ?? "ended";
-          return err(403, "rc_ended", `lease ended (${endR})`, undefined, { reason: endR });
-        }
-        if (gate.mode === "run" && !this.leases.has(actor.run)) {
-          const endR = this.endedRuns.get(actor.run) ?? "ended";
-          return err(403, "rc_ended", `lease ended (${endR})`, undefined, { reason: endR });
-        }
-      }
-      switch (req.verb) {
-        case "show":
-          return await this.show(req.body, actor);
-        case "set":
-          return await this.set(req.body, actor, lease, req.if_rev);
-        case "do":
-          return await this.act(req.path ?? "", req.body, actor, lease, req.if_rev);
-        default:
-          return err(400, "rc_unknown", `unknown verb ${String(req.verb)}`, "show, set, do or end");
-      }
+      if (req.verb === "end") return this.endVerb(actor);
+      if (req.verb === "brief") return await this.brief(actor);
+      // The minute a question waits is no look at the window.
+      if (req.verb === "ask") return await this.ask(req, actor);
+      return await this.look(runOf(actor), () => this.answer(req, actor));
     } catch (e) {
       return err(400, "rc_error", e instanceof Error ? e.message : "failed");
     }
+  }
+
+  private async answer(req: RcRequest, actor: Actor): Promise<RcResult> {
+    if (req.verb === "run") return this.runSteps(req, actor);
+    const pass = await this.admit(req, actor);
+    if (!pass.ok) return pass.result;
+    const res = await this.perform(req, actor, pass.lease);
+    if (!res.ok || !pass.sees) return res;
+    return { ok: true, body: { ...(res.body as object), ...(await this.windowPart()) } };
+  }
+
+  /** Does `work` as a look of this bot run, which ends RC_LOOK_MS after it. */
+  private async look<T>(run: number | null, work: () => Promise<T>): Promise<T> {
+    if (run === null) return work();
+    const was = this.looksNow(run);
+    const l = this.looks.get(run) ?? { open: 0, timer: null };
+    this.looks.set(run, l);
+    if (l.timer !== null) this.timers.clearTimeout(l.timer);
+    l.timer = null;
+    l.open += 1;
+    if (!was) this.emitLookChange(run);
+    try {
+      return await work();
+    } finally {
+      l.open -= 1;
+      if (l.open === 0) {
+        l.timer = this.timers.setTimeout(() => {
+          this.looks.delete(run);
+          if (!this.looksNow(run)) this.emitLookChange(run);
+        }, RC_LOOK_MS);
+      }
+    }
+  }
+
+  private looksNow(run: number): boolean {
+    return this.looks.has(run) || [...this.watches.values()].some((w) => w.actorKind === "bot" && w.run === run);
+  }
+
+  /** Only a watching bot's ring comes and goes with its looks. */
+  private emitLookChange(run: number): void {
+    if (this.leases.get(run)?.state === "watching") this.emitDriveChange();
+  }
+
+  private whenOff(): RcResult | null {
+    if (this.policy.get().enabled) return null;
+    return err(403, "rc_denied", "Remote control is turned off in Settings", "enable Remote control in Settings > Remote control");
+  }
+
+  /** Every check before one request (or one step) is carried out: that it is
+   * valid, then a bot's permission, which may wait for the owner. `sees`: the
+   * caller may read the window too, which Allow once does not cover. */
+  private async admit(
+    req: Call,
+    actor: Actor,
+    step?: StepRun,
+  ): Promise<{ ok: true; lease: LeaseRecord | null; sees: boolean } | { ok: false; result: RcResult & { ok: false } }> {
+    const no = (result: RcResult) => ({ ok: false as const, result: result as RcResult & { ok: false } });
+    // Unknown paths/actions, invalid values, read-only and private paths and
+    // data writes are refused BEFORE opening any prompt.
+    const bad = this.validateBeforeConsent(req, actor);
+    if (bad) return no(bad);
+    if (actor.kind === "owner") return { ok: true, lease: null, sees: true };
+    const detail = requestDetail(req.verb, req.path, req.body);
+    const gate = await this.authorizeBotRequest(actor, {
+      reason: req.reason,
+      detail: step ? `Step ${step.n} of ${step.of}: ${detail}` : detail,
+      fingerprint: requestFingerprint(req.verb, req.path, req.body),
+      isDestructive: this.requestIsDestructive(req),
+      requiredCapability: this.requestCapability(req),
+      consentTimeoutMs: req.consent_timeout_ms,
+      rid: req.rid,
+    });
+    if (!gate.ok) return no(gate.result);
+    // The owner may have changed their mind while the prompt was open.
+    const off = this.whenOff();
+    if (off) return no(off);
+    const live = this.leases.has(actor.run);
+    if (this.endedRuns.has(actor.run) || (gate.mode === "run" && !live)) {
+      const endR = this.endedRuns.get(actor.run) ?? "ended";
+      return no(err(403, "rc_ended", `lease ended (${endR})`, undefined, { reason: endR }));
+    }
+    return { ok: true, lease: gate.lease, sees: live };
+  }
+
+  /** Carries out one admitted request or step. */
+  private async perform(req: Call, actor: Actor, lease: LeaseRecord | null, step?: StepRun): Promise<RcResult> {
+    switch (req.verb) {
+      case "show":
+        return this.show(req.body, actor);
+      case "set":
+        return this.set(req.body, actor, lease, req.if_rev, step);
+      case "do":
+        return this.act(req.path ?? "", req.body, actor, lease, req.if_rev, step);
+      case "wait":
+        return this.waitForPane(req.path ?? "", req.timeout_ms ?? RC_WAIT_MS);
+      default:
+        return err(400, "rc_unknown", `unknown verb ${String(req.verb)}`, "show, set, do, run, ask or end");
+    }
+  }
+
+  /** The `rev` and `window` of an answer; nothing when the window does not say. */
+  private async windowPart(): Promise<{ rev: number; window?: RcWindow }> {
+    const r = await this.ui({ op: "window" });
+    return { rev: this.rev, ...(r.ok ? { window: r.value as RcWindow } : {}) };
+  }
+
+  /** The window's summary for the prompt of a bot's new run. Only a bot the
+   * owner always allows gets it; nobody is asked, and no lease starts. */
+  private async brief(actor: Actor): Promise<RcResult> {
+    if (actor.kind !== "bot" || !this.policy.get().allowedBots.includes(actor.bot) || this.endedRuns.has(actor.run)) {
+      return err(403, "rc_denied", "only a bot the owner always allows is told what the window shows");
+    }
+    return { ok: true, body: await this.windowPart() };
+  }
+
+  private async waitForPane(paneId: string, timeoutMs: number): Promise<RcResult> {
+    const r = await this.ui({ op: "wait_pane", paneId, timeoutMs });
+    if (!r.ok) return { ok: false, error: r.error };
+    const v = r.value as { state: string; detail?: string };
+    if (v.state === "loading") return err(409, "rc_not_ready", `pane ${paneId} was still loading after ${Math.round(timeoutMs / 100) / 10} s`, "wait longer with timeout=SECONDS");
+    if (v.state === "error") return err(409, "rc_not_ready", `pane ${paneId} failed to load${v.detail ? `: ${v.detail}` : ""}`);
+    return { ok: true, body: r.value };
+  }
+
+  /** Carries out a list of steps, each as a single command of its own: same
+   * checks, permission, limits and attribution. The whole list is checked
+   * before the first step; the first step that fails ends it, and what the
+   * steps before it changed stays. */
+  private async runSteps(req: RcRequest, actor: Actor): Promise<RcResult> {
+    const parsed = parseSteps(req.body);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    const steps = parsed.steps;
+    for (const [i, s] of steps.entries()) {
+      const bad = this.checkStep(s, actor);
+      if (bad && !bad.ok) return { ok: false, error: { ...bad.error, message: `step ${i + 1} (${stepText(s)}): ${bad.error.message}; nothing was changed` } };
+    }
+    const { sees, ...told } = await this.carryOut(steps, req, actor, req.timeout_ms ?? RC_RUN_TIMEOUT_MS);
+    return { ok: true, body: { ...told, ...(sees ? await this.windowPart() : { rev: this.rev }) } };
+  }
+
+  /** The steps of a run or of a pressed button, in `allowed` ms. `sees`: the caller may read the window. */
+  private async carryOut(steps: ParsedStep[], req: RcRequest, actor: Actor, allowed: number): Promise<StepsTold & { sees: boolean }> {
+    let stop!: (error: RcError) => void;
+    const stopped = new Promise<RcResult & { ok: false }>((resolve) => (stop = (error) => resolve({ ok: false, error })));
+    const run: StepRun = { rid: req.rid, run: actor.kind === "bot" ? actor.run : null, of: steps.length, n: 0, changes: [], stop };
+    this.stepRuns.add(run);
+    // Answers before the server gives up on it, so the caller learns where it stopped.
+    let left = allowed - Math.min(250, allowed / 10);
+    let consent = this.normalizeConsentTimeout(req.consent_timeout_ms);
+    const results: unknown[] = [];
+    const answered: StepsTold["steps"] = [];
+    let failed: StepsTold["failed"];
+    let sees = actor.kind === "owner";
+    try {
+      for (const [i, s] of steps.entries()) {
+        run.n = i + 1;
+        const one = async (): Promise<RcResult> => {
+          const asked = this.now();
+          const pass = await this.admitStep(s, req, actor, run, results, consent);
+          consent = Math.max(0, consent - (this.now() - asked));
+          if (!pass.ok) return pass.result;
+          sees = pass.sees;
+          const { call, lease } = pass;
+          if (call.verb === "wait") call.timeout_ms = Math.max(100, Math.min(call.timeout_ms ?? RC_WAIT_MS, left));
+          const began = this.now();
+          const res = await this.within(left, this.perform(call, actor, lease, run), allowed);
+          left -= this.now() - began;
+          return res;
+        };
+        const r = await Promise.race([stopped, one()]);
+        const what = stepText(s);
+        if (!r.ok) {
+          failed = { step: run.n, what, ...r.error };
+          break;
+        }
+        // The manifest of a `show` is the 10 KB a run is there to save.
+        const result = s.verb === "show" ? { state: (r.body as { state: unknown }).state } : r.body;
+        results.push(result);
+        answered.push({ step: run.n, what, result });
+      }
+    } finally {
+      this.stepRuns.delete(run);
+      this.closeStepRun(run);
+    }
+    if (actor.kind === "bot") sees = sees && this.leases.has(actor.run);
+    return { done: answered.length, of: steps.length, steps: answered, ...(failed ? { failed } : {}), sees };
+  }
+
+  /** Shows a question and waits for the owner. Its buttons' steps are checked
+   * now, before anyone is asked anything, and run when one is pressed. */
+  private async ask(req: RcRequest, actor: Actor): Promise<RcResult> {
+    const parsed = parseAsk(req.body);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    const ask = parsed.ask;
+    for (const b of ask.buttons) {
+      for (const [i, s] of (b.steps ?? []).entries()) {
+        const call = this.stepCall(s, req);
+        const bad = this.requestIsDestructive(call)
+          ? err(403, "rc_denied", "it asks the owner each time, so no button can carry it")
+          : this.checkStep(s, actor);
+        if (bad && !bad.ok) return { ok: false, error: { ...bad.error, message: `button ${b.label}: step ${i + 1} (${stepText(s)}): ${bad.error.message}; nothing was asked` } };
+      }
+    }
+    const bot = actor.kind === "bot" ? actor.bot : null;
+    const busy = (): RcResult | null => {
+      const open = [...this.questions.values()];
+      if (open.some((q) => q.bot === bot)) return err(409, "rc_question_open", `${bot ?? "the owner"} already has a question open`, "wait for its answer, then ask");
+      if (open.length >= RC_ASK_MAX_OPEN) return err(429, "rc_busy", `${RC_ASK_MAX_OPEN} questions are open already`, "retry after one is answered");
+      return null;
+    };
+    const full = busy();
+    if (full) return full;
+    const pass = await this.admitAsk(req, actor);
+    if (!pass.ok) return pass.result;
+    if (actor.kind === "bot" && pass.lease) {
+      const missing = this.stepsNotGranted(ask, pass.lease);
+      if (missing) return missing;
+    }
+    const seen = await this.ui(ask.at ? { op: "point", at: ask.at } : { op: "window" });
+    if (!seen.ok) return { ok: false, error: seen.error };
+    // Things may have changed while the owner or the window was asked.
+    const gone = this.whenOff() ?? busy();
+    if (gone) return gone;
+    if (actor.kind === "bot" && (this.endedRuns.has(actor.run) || (pass.lease && this.leases.get(actor.run) !== pass.lease))) {
+      const reason = this.endedRuns.get(actor.run) ?? "ended";
+      return err(403, "rc_ended", `lease ended (${reason})`, undefined, { reason });
+    }
+
+    const wait = Math.max(1000, Math.min(req.timeout_ms ?? RC_ASK_MS, RC_ASK_MS));
+    let resolve!: (o: AskOutcome) => void;
+    const settled = new Promise<AskOutcome>((r) => (resolve = r));
+    const q: Question = {
+      id: `rcq-${this.nextQuestionId++}`,
+      rid: req.rid,
+      run: runOf(actor),
+      bot,
+      ask,
+      state: "open",
+      pressed: null,
+      deadline: this.now() + wait,
+      latest: this.now() + wait + RC_ASK_GRACE_MS,
+      timer: null,
+      settle: (o) => {
+        if (q.state !== "open") return false;
+        if (q.timer !== null) this.timers.clearTimeout(q.timer);
+        q.timer = null;
+        q.pressed = o.how === "answered" ? (o.answer.button ?? null) : null;
+        q.state = q.pressed !== null && ask.buttons.find((b) => b.id === q.pressed)?.steps ? "running" : "closed";
+        if (q.state === "closed") this.questions.delete(q.id);
+        resolve(o);
+        return true;
+      },
+    };
+    this.questions.set(q.id, q);
+    this.armQuestion(q);
+    this.emitDriveChange();
+    const outcome = await settled;
+    try {
+      if (outcome.how === "ended") return { ok: false, error: outcome.error };
+      if (outcome.how === "unanswered") return { ok: true, body: { answer: null, unanswered: true } };
+      const lease = q.run === null ? null : (this.leases.get(q.run) ?? null);
+      if (lease) {
+        lease.lastActivityAt = this.now();
+        this.armIdle(lease);
+      }
+      const part = async () => (actor.kind === "owner" || lease ? await this.windowPart() : { rev: this.rev });
+      if (outcome.how === "dismissed") return { ok: true, body: { answer: null, dismissed: true, ...(await part()) } };
+      const { button: id, text } = outcome.answer;
+      const button = ask.buttons.find((b) => b.id === id);
+      const answer = { ...(button ? { button: button.id, label: button.label } : {}), ...(text !== undefined ? { text } : {}) };
+      if (!button?.steps) return { ok: true, body: { answer, ...(await part()) } };
+      const steps = await this.pressedSteps(button.steps, ask, req, actor, pass.lease);
+      if (steps.failed) {
+        void this.ui({ op: "act", name: "ui.toast", args: { text: `${button.label}: ${steps.done ? `stopped after ${steps.done} of ${steps.of}` : "nothing was changed"}. ${bot ?? "Axe"} was told why.` } });
+      }
+      return { ok: true, body: { answer, steps, ...(await part()) } };
+    } finally {
+      this.questions.delete(q.id);
+      q.state = "closed";
+      this.emitDriveChange();
+    }
+  }
+
+  private async admitAsk(req: RcRequest, actor: Actor): Promise<{ ok: true; lease: LeaseRecord | null } | { ok: false; result: RcResult }> {
+    if (actor.kind === "owner") return { ok: true, lease: null };
+    const gate = await this.authorizeBotRequest(actor, {
+      reason: req.reason,
+      detail: requestDetail("ask", undefined, req.body),
+      fingerprint: requestFingerprint("ask", undefined, req.body),
+      isDestructive: false,
+      consentTimeoutMs: req.consent_timeout_ms,
+      rid: req.rid,
+    });
+    return gate.ok ? { ok: true, lease: gate.lease } : { ok: false, result: gate.result };
+  }
+
+  /** A button's step that needs a permission of its own, which this bot does not have. */
+  private stepsNotGranted(ask: ParsedAsk, lease: LeaseRecord): RcResult | null {
+    for (const b of ask.buttons) {
+      for (const s of b.steps ?? []) {
+        const cap = this.requestCapability({ ...s, rid: 0 } as unknown as Call);
+        if (cap && !lease.grants.has(cap)) return err(403, "rc_denied", `button ${b.label}: ${stepText(s)} needs the ${cap} permission first; nothing was asked`);
+      }
+    }
+    return null;
+  }
+
+  /** Runs the pressed button's steps: only under the lease the question was
+   * asked with, and with nobody to answer a prompt. */
+  private async pressedSteps(steps: ParsedStep[], ask: ParsedAsk, req: RcRequest, actor: Actor, asked: LeaseRecord | null): Promise<StepsTold> {
+    const refused = (r: RcResult): StepsTold => ({ done: 0, of: steps.length, steps: [], failed: { step: 1, what: stepText(steps[0]), ...(r as { error: RcError }).error } });
+    if (actor.kind === "bot") {
+      if (!asked) return refused(err(403, "rc_denied", "the owner allowed the question once, not what its buttons do", "do it with axe rc run, which asks the owner"));
+      if (this.leases.get(actor.run) !== asked) return refused(err(403, "rc_ended", "the bot's control had ended", undefined, { reason: this.endedRuns.get(actor.run) ?? "ended" }));
+      const missing = this.stepsNotGranted(ask, asked);
+      if (missing) return refused(missing);
+      // The press is the owner's word to go on now.
+      if (this.driverRun === actor.run) this.resumeDriver();
+    }
+    const { sees: _sees, ...told } = await this.carryOut(steps, { ...req, consent_timeout_ms: 0 }, actor, RC_RUN_TIMEOUT_MS);
+    return told;
+  }
+
+  private armQuestion(q: Question): void {
+    if (q.timer !== null) this.timers.clearTimeout(q.timer);
+    q.timer = this.timers.setTimeout(() => {
+      q.settle({ how: "unanswered" });
+      this.emitDriveChange();
+    }, Math.max(0, q.deadline - this.now()));
+  }
+
+  /** The owner pressed a button, sent the text or closed the question (null).
+   * false: it was settled before, so this does not count. */
+  answerQuestion(id: string, answer: RcAnswer): boolean {
+    const q = this.questions.get(id);
+    if (!q) return false;
+    if (!answer) {
+      // While its steps run the × only takes the card away.
+      if (q.state === "running") this.questions.delete(id);
+      else q.settle({ how: "dismissed" });
+      this.emitDriveChange();
+      return true;
+    }
+    const text = q.ask.text && typeof answer.text === "string" && answer.text.trim() ? answer.text.trim().slice(0, RC_ASK_TEXT_MAX) : undefined;
+    if (answer.button !== undefined ? !q.ask.buttons.some((b) => b.id === answer.button) : text === undefined) return false;
+    const counted = q.settle({ how: "answered", answer: { ...(answer.button !== undefined ? { button: answer.button } : {}), ...(text !== undefined ? { text } : {}) } });
+    this.emitDriveChange();
+    return counted;
+  }
+
+  /** The owner is typing an answer: the question stays a little longer. */
+  questionTyping(id: string): void {
+    const q = this.questions.get(id);
+    if (!q || q.state !== "open") return;
+    const until = Math.min(q.latest, this.now() + RC_ASK_TYPING_MS);
+    if (until <= q.deadline) return;
+    q.deadline = until;
+    this.armQuestion(q);
+  }
+
+  /** What can be told of a step before the run: with references to earlier
+   * results, its name; the values once they are known. */
+  private checkStep(s: ParsedStep, actor: Actor): RcResult | null {
+    const call = this.stepCall(s, { rid: 0, body: null } as RcRequest);
+    if (!stepRefs(s).length) return this.validateBeforeConsent(call, actor);
+    if (call.verb === "do") {
+      return this.entries.get(call.path ?? "")?.action ? null : this.unknown(call.path ?? "", true);
+    }
+    if (call.verb !== "set") return null;
+    const known = Object.fromEntries(Object.entries(call.body as Record<string, unknown>).filter(([, v]) => !stepRefs({ verb: "set", body: { v } }).length));
+    const unknown = Object.keys(call.body as object).find((k) => !this.entries.has(k) || this.entries.get(k)!.action);
+    if (unknown) return this.unknown(unknown, false);
+    return Object.keys(known).length ? this.validateBeforeConsent({ ...call, body: known }, actor) : null;
+  }
+
+  private stepCall(s: ParsedStep, req: RcRequest): Call {
+    return { rid: req.rid, actor: req.actor, verb: s.verb, path: s.path, body: s.body, reason: req.reason, ...(s.timeoutMs !== undefined ? { timeout_ms: s.timeoutMs } : {}) };
+  }
+
+  private async admitStep(
+    s: ParsedStep,
+    req: RcRequest,
+    actor: Actor,
+    run: StepRun,
+    results: unknown[],
+    consent: number,
+  ): Promise<{ ok: true; call: Call; lease: LeaseRecord | null; sees: boolean } | { ok: false; result: RcResult & { ok: false } }> {
+    const off = this.whenOff();
+    if (off && !off.ok) return { ok: false, result: off };
+    const filled = fillRefs(s, results);
+    if (!filled.ok) return { ok: false, result: filled };
+    const call: Call = { ...this.stepCall(filled.step, req), consent_timeout_ms: consent };
+    const pass = await this.admit(call, actor, run);
+    return pass.ok ? { ...pass, call } : pass;
+  }
+
+  /** `work`, or a refusal once the run's time is up. */
+  private within(ms: number, work: Promise<RcResult>, allowed: number): Promise<RcResult> {
+    return new Promise<RcResult>((resolve, reject) => {
+      const timer = this.timers.setTimeout(
+        () => resolve(err(408, "rc_timeout", `the run's ${allowed / 1000} s were up`, "give a longer --timeout, or fewer steps")),
+        Math.max(0, ms),
+      );
+      work.then(resolve, reject).finally(() => this.timers.clearTimeout(timer));
+    });
+  }
+
+  /** Ends the runs of steps and the questions of `which`; true when a question closed. */
+  private stopStepRuns(which: (r: { rid: number; run: number | null }) => boolean, error: RcError): boolean {
+    for (const r of this.stepRuns) if (which(r)) r.stop(error);
+    let closed = false;
+    for (const q of [...this.questions.values()]) if (which(q)) closed = q.settle({ how: "ended", error }) || closed;
+    return closed;
+  }
+
+  /** The attribution line of a finished run: all its changes, with one Undo. */
+  private closeStepRun(run: StepRun): void {
+    const last = run.changes.at(-1);
+    if (!last || this.lastChange?.id !== last.id) return;
+    const { step: _step, ...line } = this.lastChange;
+    if (run.changes.length > 1) {
+      last.run_changes = run.changes;
+      line.summary = `made ${run.changes.length} changes`;
+      line.canUndo = run.changes.some((c) => c.undoWorkspace !== undefined || Object.keys(c.inverse).length > 0);
+    }
+    this.lastChange = line;
+    this.emitDriveChange();
   }
 
   /** Starts a watch stream (`rc_watch`): enforces access, pre-consent validation,
@@ -597,6 +1085,11 @@ export class RcHost {
    * initial `snapshot` (or `error`), then emits revisioned `patch` events (50 ms
    * coalesced) and real `lease` events. */
   async watch(req: RcWatchRequest, emit: (ev: RcWatchEvent) => void): Promise<void> {
+    const actor = parseActor(req.actor);
+    await this.look(actor && runOf(actor), () => this.openWatch(req, actor, emit));
+  }
+
+  private async openWatch(req: RcWatchRequest, actor: Actor | null, emit: (ev: RcWatchEvent) => void): Promise<void> {
     try {
       if (!this.policy.get().enabled) {
         emit({
@@ -605,7 +1098,6 @@ export class RcHost {
         });
         return;
       }
-      const actor = parseActor(req.actor);
       if (!actor) {
         emit({
           type: "error",
@@ -716,6 +1208,8 @@ export class RcHost {
     }
     if (w.timer !== null) this.timers.clearTimeout(w.timer);
     this.watches.delete(sid);
+    // A bot's watch was a look until now: its ring goes a moment later.
+    void this.look(w.run, async () => {});
     if (promptCancelled || w.oneShot) this.emitDriveChange();
   }
 
@@ -887,7 +1381,7 @@ export class RcHost {
     const list: ChangeRecord[] = [];
     if (changeId !== undefined) {
       const rec = this.changesById.get(changeId);
-      if (rec && !rec.undone) list.push(rec);
+      if (rec) list.push(...(rec.run_changes ?? [rec]).filter((r) => !r.undone).reverse());
     } else {
       const src =
         this.takenOverHistory.length > 0
@@ -998,6 +1492,7 @@ export class RcHost {
   // ---- internal lease & policy helpers -----------------------------------
 
   private markEndedRun(run: number, reason: RcLeaseEndReason): void {
+    this.resumable.delete(run);
     this.endedRuns.delete(run);
     this.endedRuns.set(run, reason);
     while (this.endedRuns.size > RC_ENDED_RUNS_MAX) {
@@ -1035,6 +1530,9 @@ export class RcHost {
         this.endLease(run, reason, false);
       }
     }
+    const asking = [...this.questions.values()].filter((q) => q.bot === bot).map((q) => q.rid);
+    this.stopStepRuns((r) => asking.includes(r.rid), rcError(403, "rc_ended", `lease ended (${reason})`, undefined, { reason }));
+    for (const [run, r] of [...this.resumable.entries()]) if (r.bot === bot) this.markEndedRun(run, reason);
     for (const [sid, w] of [...this.watches.entries()]) {
       if (w.actorKind === "bot" && w.bot === bot) {
         if (w.timer !== null) this.timers.clearTimeout(w.timer);
@@ -1080,7 +1578,7 @@ export class RcHost {
     return closed;
   }
 
-  private requestIsDestructive(req: RcRequest): boolean {
+  private requestIsDestructive(req: Call): boolean {
     if (req.verb === "set" && req.body && typeof req.body === "object" && !Array.isArray(req.body)) {
       return Object.keys(req.body as Record<string, unknown>).some((k) => this.entries.get(k)?.kind === "destructive");
     }
@@ -1090,7 +1588,7 @@ export class RcHost {
     return false;
   }
 
-  private requestCapability(req: RcRequest): RcCapability | undefined {
+  private requestCapability(req: Call): RcCapability | undefined {
     if (req.verb === "do" && req.path) {
       return this.entries.get(req.path)?.capability;
     }
@@ -1124,10 +1622,7 @@ export class RcHost {
     return lease;
   }
 
-  private validateBeforeConsent(
-    req: RcRequest,
-    actor: { kind: "owner" } | { kind: "bot"; bot: string; run: number; principal: string },
-  ): RcResult | null {
+  private validateBeforeConsent(req: Call, actor: Actor): RcResult | null {
     switch (req.verb) {
       case "show": {
         const raw = (req.body as { paths?: unknown } | null)?.paths;
@@ -1170,8 +1665,10 @@ export class RcHost {
         }
         return null;
       }
+      case "wait":
+        return null;
       default:
-        return err(400, "rc_unknown", `unknown verb ${String(req.verb)}`, "show, set, do or end");
+        return err(400, "rc_unknown", `unknown verb ${String(req.verb)}`, "show, set, do, run or end");
     }
   }
 
@@ -1220,6 +1717,14 @@ export class RcHost {
       };
     }
 
+    const resume = this.resumable.get(actor.run);
+    if (resume) {
+      // It ended control itself: what the owner allowed for this run still holds.
+      this.resumable.delete(actor.run);
+      const lease = this.createRunLease(actor, opts.reason?.trim() || resume.reason);
+      for (const g of resume.grants) lease.grants.add(g);
+      this.emitDriveChange();
+    }
     const existing = this.leases.get(actor.run);
     const pol = this.policy.get();
     if (opts.requiredCapability === "screenshot") {
@@ -1452,7 +1957,8 @@ export class RcHost {
     }
   }
 
-  private endLease(run: number, reason: RcLeaseEndReason, showTakenOver: boolean): boolean {
+  /** Ends run `run`'s lease: for good, unless the bot let go of it itself (`mayReturn`). */
+  private endLease(run: number, reason: RcLeaseEndReason, showTakenOver: boolean, mayReturn = false): boolean {
     const lease = this.leases.get(run);
     if (!lease) return false;
     if (lease.idleTimer !== null) {
@@ -1460,7 +1966,12 @@ export class RcHost {
       lease.idleTimer = null;
     }
     this.leases.delete(run);
-    this.markEndedRun(run, reason);
+    if (mayReturn) this.resumable.set(run, { bot: lease.bot, reason: lease.reason, grants: lease.grants });
+    else this.markEndedRun(run, reason);
+    this.stopStepRuns(
+      (r) => r.run === run,
+      rcError(403, "rc_ended", reason === "taken_over" ? "the owner took over" : `lease ended (${reason})`, undefined, { reason }),
+    );
     this.onceGrants.delete(run);
     for (const [pid, p] of [...this.prompts.entries()]) {
       if (p.run === run) {
@@ -1496,6 +2007,9 @@ export class RcHost {
   }
 
   private endAllLeases(reason: RcLeaseEndReason, showTakenOver: boolean, primary?: LeaseRecord): void {
+    // A question allowed once has no lease, and ends with the others.
+    this.stopStepRuns((r) => r.run !== null && !this.leases.has(r.run), rcError(403, "rc_ended", `lease ended (${reason})`, undefined, { reason }));
+    for (const run of [...this.resumable.keys()]) this.markEndedRun(run, reason);
     const runs = [...this.leases.keys()];
     for (const run of runs) {
       this.endLease(run, reason, showTakenOver && primary?.run === run);
@@ -1546,15 +2060,17 @@ export class RcHost {
     this.deps.onDriveChange?.(this.driveView());
   }
 
-  private endVerb(actor: { kind: "owner" } | { kind: "bot"; bot: string; run: number }): RcResult {
+  private endVerb(actor: Actor): RcResult {
     if (actor.kind === "bot") {
+      // The bot lets go: unless the owner ended it before, it may take control again.
       this.onceGrants.delete(actor.run);
-      const closedWatch = this.closeRunWatches(actor.run, "ended");
-      const ended = this.endLease(actor.run, "ended", false);
-      if (!ended) {
-        this.markEndedRun(actor.run, "ended");
-        if (closedWatch) this.emitDriveChange();
+      this.stopStepRuns((r) => r.run === actor.run, rcError(403, "rc_ended", "lease ended (ended)", undefined, { reason: "ended" }));
+      for (const [pid, p] of [...this.prompts.entries()]) {
+        if (p.run === actor.run) this.resolvePrompt(pid, { status: "cancelled", reason: "ended" });
       }
+      const closedWatch = this.closeRunWatches(actor.run, "ended");
+      const ended = this.endLease(actor.run, "ended", false, true);
+      if (!ended) this.emitDriveChange();
       return { ok: true, body: { ended: ended || closedWatch, reason: "ended" } };
     }
     // Owner `axe rc end`: ends active bot lease(s) and bot watch streams.
@@ -1621,6 +2137,8 @@ export class RcHost {
   }
 
   private unknownError(name: string, action: boolean): RcError {
+    const owners = ownerOnly(name);
+    if (owners) return rcError(403, "rc_denied", `${name}: ${owners} is always the owner's`, "ask the owner to do it in the window");
     const names = [...this.entries.values()].filter((e) => !!e.action === action).map((e) => e.name);
     return rcError(404, "rc_unknown", `no ${action ? "action" : "path"} ${name}`, `nearest: ${nearest(name, names).join(", ")}`);
   }
@@ -1694,7 +2212,7 @@ export class RcHost {
     return { ok: true, value: out };
   }
 
-  private async show(body: unknown, actor: { kind: "owner" } | { kind: "bot"; bot: string; run: number }): Promise<RcResult> {
+  private async show(body: unknown, actor: Actor): Promise<RcResult> {
     const raw = (body as { paths?: unknown } | null)?.paths;
     const paths = Array.isArray(raw) ? raw.filter((p): p is string => typeof p === "string") : undefined;
     const entries = this.manifest(paths);
@@ -1712,6 +2230,56 @@ export class RcHost {
     return { ok: true, body: { client: this.deps.info(), schema_rev: this.schemaRev, rev: this.rev, manifest: entries, state: state.value } };
   }
 
+  /** Attributes one change: the line and flash in the window, and Undo. A
+   * screenshot (`shot`) is told but is no change. */
+  private record(
+    actor: Actor,
+    lease: LeaseRecord | null,
+    c: Pick<ChangeRecord, "summary" | "target" | "paths" | "undoWorkspace" | "paneIds"> & Partial<Pick<ChangeRecord, "inverse" | "applied">> & { shot?: boolean },
+    step?: StepRun,
+  ): void {
+    const { shot, undoWorkspace, paneIds, ...what } = c;
+    const rec: ChangeRecord = {
+      inverse: {},
+      applied: {},
+      ...what,
+      id: this.nextChangeId++,
+      run: actor.kind === "bot" ? actor.run : null,
+      actor: actor.kind === "bot" ? actor.bot : "owner",
+      isOwner: actor.kind === "owner",
+      at: new Date(this.now()).toISOString(),
+      ...(undoWorkspace !== undefined ? { undoWorkspace } : {}),
+      ...(paneIds?.length ? { paneIds } : {}),
+      undone: false,
+    };
+    const isOneShot = actor.kind === "bot" && !lease;
+    if (!shot) {
+      this.changesById.set(rec.id, rec);
+      step?.changes.push(rec);
+      if (lease && this.leases.has(lease.run)) {
+        lease.changes += 1;
+        lease.history.push(rec);
+      }
+    }
+    this.lastChange = {
+      id: rec.id,
+      actor: rec.actor,
+      isOwner: rec.isOwner,
+      summary: rec.summary,
+      paths: rec.paths,
+      at: rec.at,
+      canUndo: undoWorkspace !== undefined || Object.keys(rec.inverse).length > 0,
+      ...(isOneShot ? { oneShot: true } : {}),
+      target: rec.target,
+      ...(rec.paneIds ? { paneIds: rec.paneIds } : {}),
+      ...(step && step.of > 1 ? { step: { n: step.n, of: step.of } } : {}),
+    };
+    if (isOneShot) this.armOneShotAttributionExpiry(rec.id);
+    // An owner's CLI write also pauses any active bot driver.
+    if (actor.kind === "owner" && !shot) this.pauseDriver();
+    this.emitDriveChange();
+  }
+
   /** `applied` with a map of bots cut to the bots the change named. */
   private asAsked(patch: Record<string, unknown>, applied: Record<string, unknown>): Record<string, unknown> {
     const key = `${RULES}bots`;
@@ -1722,9 +2290,10 @@ export class RcHost {
 
   private async set(
     body: unknown,
-    actor: { kind: "owner" } | { kind: "bot"; bot: string; run: number },
+    actor: Actor,
     lease: LeaseRecord | null,
     ifRev?: number,
+    step?: StepRun,
   ): Promise<RcResult> {
     if (typeof body !== "object" || body === null || Array.isArray(body) || !Object.keys(body).length) {
       return err(400, "rc_invalid", "set takes an object of path -> value");
@@ -1798,45 +2367,8 @@ export class RcHost {
       }
       this.notify(applied);
       const { summary, target } = summarizePatch(this.asAsked(patch, applied));
-      const isOneShot = actor.kind === "bot" && !lease;
-      const rec: ChangeRecord = {
-        id: this.nextChangeId++,
-        run: actor.kind === "bot" ? actor.run : null,
-        actor: actor.kind === "bot" ? actor.bot : "owner",
-        isOwner: actor.kind === "owner",
-        summary,
-        paths: Object.keys(applied),
-        at: new Date(this.now()).toISOString(),
-        target,
-        inverse,
-        applied: { ...applied },
-        undone: false,
-      };
-      this.changesById.set(rec.id, rec);
-      if (actor.kind === "bot" && lease && this.leases.has(lease.run)) {
-        lease.changes += 1;
-        lease.history.push(rec);
-      }
-      this.lastChange = {
-        id: rec.id,
-        actor: rec.actor,
-        isOwner: rec.isOwner,
-        summary: rec.summary,
-        paths: rec.paths,
-        at: rec.at,
-        canUndo: Object.keys(inverse).length > 0,
-        ...(isOneShot ? { oneShot: true } : {}),
-        target: rec.target,
-      };
-      if (isOneShot) {
-        this.armOneShotAttributionExpiry(rec.id);
-      }
-      if (actor.kind === "owner") {
-        // Owner CLI write also pauses any active bot driver.
-        this.pauseDriver();
-      }
-      this.emitDriveChange();
-      return r.ok ? { ok: true, body: { state: applied, rev: this.rev } } : { ok: false, error: r.error };
+      this.record(actor, lease, { summary, target, paths: Object.keys(applied), inverse, applied: { ...applied } }, step);
+      return r.ok ? { ok: true, body: { state: applied, changed: summary, rev: this.rev } } : { ok: false, error: r.error };
     } finally {
       if (actor.kind === "bot") this.inFlightWrites = Math.max(0, this.inFlightWrites - 1);
     }
@@ -1845,9 +2377,10 @@ export class RcHost {
   private async act(
     name: string,
     body: unknown,
-    actor: { kind: "owner" } | { kind: "bot"; bot: string; run: number },
+    actor: Actor,
     lease: LeaseRecord | null,
     ifRev?: number,
+    step?: StepRun,
   ): Promise<RcResult> {
     const e = this.entries.get(name);
     if (!e?.action) return this.unknown(name, true);
@@ -1865,33 +2398,7 @@ export class RcHost {
       const res = await this.deps.screenshot(args as Record<string, unknown>);
       if (!res.ok) return res;
       const { summary, target } = summarizeAction(name, args as Record<string, unknown>);
-      const isOneShot = actor.kind === "bot" && !lease;
-      const rec: ChangeRecord = {
-        id: this.nextChangeId++,
-        run: actor.kind === "bot" ? actor.run : null,
-        actor: actor.kind === "bot" ? actor.bot : "owner",
-        isOwner: actor.kind === "owner",
-        summary,
-        paths: [name],
-        at: new Date(this.now()).toISOString(),
-        target,
-        inverse: {},
-        applied: {},
-        undone: false,
-      };
-      this.lastChange = {
-        id: rec.id,
-        actor: rec.actor,
-        isOwner: rec.isOwner,
-        summary: rec.summary,
-        paths: rec.paths,
-        at: rec.at,
-        canUndo: false,
-        ...(isOneShot ? { oneShot: true } : {}),
-        target: rec.target,
-      };
-      if (isOneShot) this.armOneShotAttributionExpiry(rec.id);
-      this.emitDriveChange();
+      this.record(actor, lease, { summary, target, paths: [name], shot: true }, step);
       return res;
     }
     if (!isReadAction && actor.kind === "bot") {
@@ -1923,49 +2430,8 @@ export class RcHost {
         return { ok: true, body: r.value ?? {} };
       }
       const { summary, target } = summarizeAction(name, args as Record<string, unknown>);
-      const isOneShot = actor.kind === "bot" && !lease;
-      const canUndo = r.undoWorkspace !== undefined;
-      const paneIds = r.touchedPaneIds && r.touchedPaneIds.length > 0 ? r.touchedPaneIds : undefined;
-      const rec: ChangeRecord = {
-        id: this.nextChangeId++,
-        run: actor.kind === "bot" ? actor.run : null,
-        actor: actor.kind === "bot" ? actor.bot : "owner",
-        isOwner: actor.kind === "owner",
-        summary,
-        paths: [name],
-        at: new Date(this.now()).toISOString(),
-        target,
-        inverse: {},
-        applied: {},
-        ...(canUndo ? { undoWorkspace: r.undoWorkspace } : {}),
-        ...(paneIds ? { paneIds } : {}),
-        undone: false,
-      };
-      this.changesById.set(rec.id, rec);
-      if (actor.kind === "bot" && lease && this.leases.has(lease.run)) {
-        lease.changes += 1;
-        lease.history.push(rec);
-      }
-      this.lastChange = {
-        id: rec.id,
-        actor: rec.actor,
-        isOwner: rec.isOwner,
-        summary: rec.summary,
-        paths: rec.paths,
-        at: rec.at,
-        canUndo,
-        ...(isOneShot ? { oneShot: true } : {}),
-        target: rec.target,
-        ...(paneIds ? { paneIds } : {}),
-      };
-      if (isOneShot) {
-        this.armOneShotAttributionExpiry(rec.id);
-      }
-      if (actor.kind === "owner") {
-        this.pauseDriver();
-      }
-      this.emitDriveChange();
-      return { ok: true, body: r.value ?? {} };
+      this.record(actor, lease, { summary, target, paths: [name], undoWorkspace: r.undoWorkspace, paneIds: r.touchedPaneIds }, step);
+      return { ok: true, body: { ...(r.value as object | null), changed: summary } };
     } finally {
       if (!isReadAction && actor.kind === "bot") this.inFlightWrites = Math.max(0, this.inFlightWrites - 1);
     }

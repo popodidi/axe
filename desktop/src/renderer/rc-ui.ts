@@ -12,12 +12,16 @@ import type { PaneInstance, ReadinessState, WidgetRegistry } from "../shared/can
 import type { AxeApi, Result } from "../shared/ipc";
 import { ruleSettings, type RuleData } from "../shared/notify-rules";
 import type { CompanionSide } from "../shared/profiles";
-import { rcError, type RcUiCall, type RcUiReply } from "../shared/rc";
+import { RC_WAIT_MAX_MS, rcError, type RcUiCall, type RcUiReply, type RcWindow } from "../shared/rc";
 import { RULES, SETTINGS_CLOSE, SETTINGS_OPEN } from "../shared/settings-rc";
 import type { SettingsSection } from "../shared/settings-sections";
 import { collectPaneIds, findEnclosingSplit, hasPane, type SplitPosition } from "../shared/canvas/split-tree";
 import { clampWidth, type Form, type HudStore } from "./hud-store";
 import { changeRules, loadRules, onRulesChanged, type RulePatch } from "./notification-rules";
+import { HIGHLIGHT_S } from "../shared/chat-rc";
+import type { DraftStoreApi } from "./draft-store";
+import { draftMessage, openChat, rcApi, type RcApi } from "./rc-chat";
+import { targetHidden } from "./rc-targets";
 import type { TabRailPlacement, WorkspaceStoreApi } from "./workspace-store";
 
 function redactBrowserUrl(raw: unknown): unknown {
@@ -70,11 +74,49 @@ function summarizeWorkspaceLayout(ws: WorkspaceStoreApi): Record<string, unknown
   };
 }
 
+/** Which resource a pane shows, from its bindings: never a page's own title. */
+function paneShows({ bindings: b }: PaneInstance): string | undefined {
+  if (typeof b.path === "string") return b.path;
+  if (typeof b.url === "string") return URL.canParse(b.url) ? new URL(b.url).origin : undefined;
+  if (typeof b.tunnelId === "string") return `tunnel ${b.tunnelId}`;
+  if (typeof b.taskId === "number") return `task ${b.taskId}`;
+  if (typeof b.chatId === "number") return `chat ${b.chatId}`;
+  if (typeof b.sha256 === "string") return `blob ${b.sha256.slice(0, 8)}`;
+  return undefined;
+}
+
+/** The window in short, as every remote-control answer carries it. */
+export function windowSummary(store: HudStore, workspace?: WorkspaceStoreApi, settings?: Pick<RcSettingsUi, "current">): RcWindow {
+  const s = store.getState();
+  const ws = workspace?.getState();
+  const section = settings?.current?.();
+  return {
+    chat: { form: s.form, side: s.side, width: s.width, open: s.chatId, thread: s.threadId },
+    canvas: ws
+      ? {
+          tab: ws.activeTabId,
+          tabs: ws.tabs.length,
+          panes: collectPaneIds(ws.root).flatMap((id) => {
+            const pane = ws.panes[id];
+            if (!pane) return [];
+            const shows = paneShows(pane);
+            return [{ id, widget: pane.widgetId, ...(shows ? { shows } : {}), state: ws.readiness[id]?.state ?? "loading" }];
+          }),
+          focus: ws.focusedPaneId,
+          zoom: ws.zoomedPaneId,
+        }
+      : null,
+    over: s.preview ? "preview" : section !== undefined && section !== null ? `settings:${section}` : section === undefined && settings?.current ? "settings" : s.cmdk ? "search" : null,
+  };
+}
+
 /** Settings as remote control reaches it: the dialog, and the notification rules on the server. */
 export type RcSettingsUi = {
   open(section: SettingsSection): void;
   /** False: the owner has unsaved edits there. */
   close(): boolean;
+  /** The section shown; undefined: open, not on one yet; null: Settings is closed. */
+  current?(): SettingsSection | null | undefined;
   loadRules(): Promise<Result<RuleData>>;
   changeRules(patch: RulePatch): Promise<Result<RuleData>>;
 };
@@ -121,8 +163,14 @@ function normalizePosition(raw: unknown): SplitPosition | "replace" | "auto" {
   }
 }
 
-async function waitForPaneReady(ws: WorkspaceStoreApi, paneId: string, timeoutMs: number): Promise<ReadinessState> {
-  const capped = Math.min(Math.max(100, timeoutMs), 5000);
+/** Whether a pane is still open, in any tab. */
+function paneOpen(s: ReturnType<WorkspaceStoreApi["getState"]>, paneId: string): boolean {
+  return paneId in s.panes || s.tabs.some((t) => t.id !== s.activeTabId && paneId in t.panes);
+}
+
+/** Resolves once the pane settles, is closed, or the time is up. */
+async function waitForPaneReady(ws: WorkspaceStoreApi, paneId: string, timeoutMs: number, maxMs = 5000): Promise<ReadinessState> {
+  const capped = Math.min(Math.max(100, timeoutMs), maxMs);
   const current = ws.getState().readiness[paneId]?.state;
   if (current === "ready" || current === "error" || current === "stale") return current;
   return new Promise<ReadinessState>((resolve) => {
@@ -137,6 +185,7 @@ async function waitForPaneReady(ws: WorkspaceStoreApi, paneId: string, timeoutMs
     const unsub = ws.subscribe((s) => {
       const st = s.readiness[paneId]?.state;
       if (st === "ready" || st === "error" || st === "stale") finish(st);
+      else if (!paneOpen(s, paneId)) finish("loading");
     });
     const timer = setTimeout(() => {
       finish(ws.getState().readiness[paneId]?.state ?? "loading");
@@ -648,6 +697,7 @@ export async function applyRc(
   toast?: (text: string) => void,
   workspace?: WorkspaceStoreApi,
   settings?: RcSettingsUi,
+  chats?: { api: RcApi; drafts: DraftStoreApi },
 ): Promise<RcUiReply> {
   const s = store.getState();
   switch (call.op) {
@@ -721,6 +771,19 @@ export async function applyRc(
         ),
       };
     }
+    case "window":
+      return { ok: true, value: windowSummary(store, workspace, settings) };
+    case "point": {
+      const hidden = targetHidden(call.at);
+      return hidden ? { ok: false, error: hidden } : { ok: true, value: {} };
+    }
+    case "wait_pane": {
+      if (!workspace || !paneOpen(workspace.getState(), call.paneId)) return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${call.paneId}`) };
+      const state = await waitForPaneReady(workspace, call.paneId, call.timeoutMs, RC_WAIT_MAX_MS);
+      if (!paneOpen(workspace.getState(), call.paneId)) return { ok: false, error: rcError(409, "rc_not_ready", `pane ${call.paneId} was closed`) };
+      const detail = workspace.getState().readiness[call.paneId]?.detail;
+      return { ok: true, value: { paneId: call.paneId, state, ...(detail ? { detail } : {}) } };
+    }
     case "screenshot_measure":
       return measureScreenshotTarget(call.target, call.waitReady, call.timeoutMs, store, workspace);
     case "act": {
@@ -741,6 +804,16 @@ export async function applyRc(
         toast?.(text);
         return { ok: true, value: {} };
       }
+      if (call.name === "ui.highlight") {
+        const at = String(call.args.at);
+        const hidden = targetHidden(at);
+        if (hidden) return { ok: false, error: hidden };
+        const seconds = typeof call.args.seconds === "number" ? call.args.seconds : HIGHLIGHT_S.default;
+        s.pointAt({ at, caption: typeof call.args.caption === "string" ? call.args.caption : null, seconds });
+        return { ok: true, value: { at, seconds } };
+      }
+      if (chats && call.name === "chat.open") return openChat(chats.api, store, call.args.chat as number, call.args.message as number | undefined);
+      if (chats && call.name === "chat.draft") return draftMessage(chats.api, store, chats.drafts, profile ?? "none", call.args.text as string);
       if (!workspace) {
         return { ok: false, error: rcError(404, "rc_unknown", `no action ${call.name} in this window`) };
       }
@@ -829,12 +902,13 @@ export async function applyRc(
 
 /** Answers Main's remote-control calls and reports companion + workspace state changes
  * (from `axe rc set` or local UI interactions) while the shell is mounted. */
-export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefined, workspace?: WorkspaceStoreApi, dialog?: Pick<RcSettingsUi, "open" | "close">) {
+export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefined, workspace?: WorkspaceStoreApi, dialog?: Pick<RcSettingsUi, "open" | "close" | "current">, drafts?: DraftStoreApi) {
   const toast = useToast();
   useEffect(() => {
     const settings = dialog && { ...dialog, loadRules: () => loadRules(api), changeRules: (patch: RulePatch) => changeRules(api, patch) };
+    const own = rcApi(api);
     const offCall = api.onRcCall((id, call) => {
-      void applyRc(call, store, api, profile, (t) => toast.info(t), workspace, settings)
+      void applyRc(call, store, own, profile, (t) => toast.info(t), workspace, settings, drafts && { api: own, drafts })
         .catch((e: unknown) => ({ ok: false as const, error: rcError(400, "rc_error", e instanceof Error ? e.message : "failed") }))
         .then((reply) => api.rcReply(id, reply));
     });
@@ -872,5 +946,5 @@ export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefine
       offStore();
       offWorkspace?.();
     };
-  }, [api, store, profile, toast, workspace, dialog]);
+  }, [api, store, profile, toast, workspace, dialog, drafts]);
 }

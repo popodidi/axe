@@ -272,6 +272,8 @@ pub static OPS: List = List::new(&[
     "rc.show",
     "rc.set",
     "rc.do",
+    "rc.run",
+    "rc.ask",
     "rc.end",
     "doc.list",
     "doc.show",

@@ -456,7 +456,8 @@ export class BrowserViewManager {
           paneId,
           url: opts.url ?? "",
           title: "",
-          loading: false,
+          // A pane opened on a page is loading from the start, not ready until its load begins.
+          loading: Boolean(opts.tunnelId || opts.url),
           canGoBack: false,
           canGoForward: false,
           zoomFactor,
@@ -524,6 +525,7 @@ export class BrowserViewManager {
       if (!checked.ok) {
         managed.state = {
           ...managed.state,
+          loading: false,
           blocked: { kind: "scheme", url: target.url, reason: checked.reason, at: this.now() },
         };
         this.emitState(managed);

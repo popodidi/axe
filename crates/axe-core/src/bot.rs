@@ -2757,6 +2757,10 @@ pub struct Session {
 pub struct RcClientSummary {
     pub client_id: String,
     pub name: String,
+    /// What its window shows ([`crate::rc_window`]), when its owner always
+    /// allows this bot; none otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<Value>,
 }
 
 /// What a claim hands the node. A replayed claim returns the same payload.
@@ -4245,6 +4249,17 @@ pub fn render_prompt(c: &Claimed, resumed: bool) -> String {
         s.push_str("\n- (none)");
     }
     s.push_str(&open_cards_text(&c.open_cards));
+    for client in &c.rc_clients {
+        // In the run's own prompt, never the system prompt: it is of this
+        // moment, and a changed system prompt costs a resumed session its cache.
+        if let Some(w) = &client.window {
+            s.push_str(&format!(
+                "\nThe owner's Axe window ({}) as this run starts, from `axe rc`:\n{}",
+                crate::rc_window::plain(&client.name),
+                crate::rc_window::text(w)
+            ));
+        }
+    }
     if let Some(t) = in_thread_untitled(c) {
         s.push_str(&format!(
             "\nUntitled thread {t}: name it in 2-5 words with `axe chat set {t} --title '...'`."

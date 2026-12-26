@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { CH, MAX_COPY } from "../shared/ipc";
+import { CH, MAX_COPY, validate } from "../shared/ipc";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC } from "../shared/profiles";
 import type { ClientBridge } from "./client/client-bridge";
 import { DraftStore } from "./drafts";
@@ -76,6 +76,13 @@ describe("IPC boundary", () => {
     ])
       expect(await call(CH.listChats, frame)).toMatchObject({ ok: false, status: 403 });
     expect(bridge.listChats).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes on which panes an rc action touched, for their flash", () => {
+    const [, reply] = validate.rcReply(1, { ok: true, value: { paneId: "pane_2" }, touchedPaneIds: ["pane_2"] });
+    expect(reply).toEqual({ ok: true, value: { paneId: "pane_2" }, touchedPaneIds: ["pane_2"] });
+    expect(validate.rcReply(1, { ok: true, value: null })[1]).toEqual({ ok: true, value: null });
+    for (const touchedPaneIds of ["pane_2", [7], Array(257).fill("p")]) expect(() => validate.rcReply(1, { ok: true, value: null, touchedPaneIds })).toThrow();
   });
 
   it("validates every payload before the bridge sees it", async () => {
@@ -289,6 +296,7 @@ describe("IPC boundary: profiles", () => {
           detectLocal: async (l) => l === "127.0.0.1:8790",
           reveal: (d) => void revealed.push(d),
           notify: () => {},
+          pickFolder: async () => "/Users/me/site",
         },
         app: { rendererFile },
         openExternal: async () => {},
@@ -392,6 +400,24 @@ describe("IPC boundary: profiles", () => {
     const s = (await call(CH.getProfiles, APP)) as { profiles: { id: string }[]; app: { theme: string } };
     expect(s.profiles.map((p) => p.id)).toEqual([local.value.id]);
     expect(s.app.theme).toBe("light");
+  });
+
+  it("starts the first run, finishes it for a known profile only, and drops it for another server", async () => {
+    const { call, store, activator } = profiles();
+    for (const ch of [CH.startSetup, CH.finishSetup, CH.pickFolder]) expect(await call(ch, { url: "https://evil.example/" }, "this-mac"), ch).toMatchObject({ ok: false, status: 403 });
+    expect(store.list()).toEqual([]);
+    expect(await call(CH.startSetup, APP)).toEqual({ ok: true, value: null });
+    expect(store.list()).toMatchObject([{ id: "this-mac", setup: true }]);
+    expect(await call(CH.finishSetup, APP, "../x")).toMatchObject({ ok: false, status: 400 });
+    expect(await call(CH.finishSetup, APP, "nope")).toMatchObject({ ok: false });
+    expect(await call(CH.pickFolder, APP)).toEqual({ ok: true, value: { path: "/Users/me/site" } });
+
+    // Connected elsewhere midway: the unfinished one goes.
+    await call(CH.createProfile, APP, { server: { mode: "remote", url: "https://a.example", apiKey: KEY }, node: { enabled: false } }, true);
+    await activator.whenIdle();
+    await vi.waitFor(() => expect(store.list().map((p) => p.server.mode)).toEqual(["remote"]));
+    // There is a profile now: no first run over it.
+    expect(await call(CH.startSetup, APP)).toMatchObject({ ok: false, status: 409 });
   });
 
   it("returns window chrome state only to the app's renderer frame", async () => {

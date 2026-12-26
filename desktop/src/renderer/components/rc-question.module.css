@@ -1,0 +1,183 @@
+/* A bot's question over the window: the cards' surface and shadow, the
+   chat's own bot buttons (message-view.module.css). */
+.layer {
+  position: fixed;
+  /* Above the chat (hud.module.css), under menus and dialogs. */
+  z-index: calc(var(--z-sticky) + 1);
+  pointer-events: none;
+}
+.layer:not([data-placed]) {
+  visibility: hidden;
+}
+.slot {
+  width: 100%;
+}
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+  padding: var(--space-12px) var(--space-2) var(--space-2);
+  border: var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-overlay);
+  box-shadow: var(--shadow-docked);
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  pointer-events: auto;
+  animation: question-in var(--duration-disclosure) var(--ease-standard);
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  /* The × lines up with the card's inner edge. */
+  margin-right: calc(-1 * var(--space-6px));
+}
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.close {
+  display: grid;
+  flex: none;
+  width: var(--control-height-compact);
+  height: var(--control-height-compact);
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.close:is(:hover, :focus-visible) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+.close svg {
+  width: var(--space-2);
+  height: var(--space-2);
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-width: 1.5;
+}
+.question {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  overflow-wrap: anywhere;
+}
+.answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+}
+.input {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--control-height-default);
+  padding: 0 var(--space-12px);
+  border: var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font: inherit;
+}
+.input::placeholder {
+  color: var(--text-tertiary);
+}
+.input:focus-visible {
+  border-color: var(--status-info);
+  outline: none;
+}
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6px);
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--control-height-default);
+  padding: var(--space-4px) var(--space-12px);
+  border: var(--border-control);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  line-height: var(--lh-control);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.button:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--surface-3);
+}
+.button[data-primary] {
+  border-color: var(--action-bg);
+  background: var(--action-bg);
+  color: var(--action-fg);
+}
+.button[data-primary]:is(:hover, :focus-visible):not(:disabled) {
+  border-color: var(--action-hover);
+  background: var(--action-hover);
+}
+.button:disabled {
+  border-color: var(--border-color);
+  background: transparent;
+  color: var(--text-disabled);
+  cursor: default;
+}
+.button[aria-pressed="true"] {
+  border-color: var(--border-control-color);
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+.spinner {
+  flex-shrink: 0;
+  width: var(--space-2);
+  height: var(--space-2);
+  border: 1px solid currentcolor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: question-spin calc(var(--duration-layout) * 3) linear infinite;
+}
+.hint {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}
+@keyframes question-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--space-4px));
+  }
+}
+@keyframes question-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .spinner {
+    animation: none;
+  }
+}

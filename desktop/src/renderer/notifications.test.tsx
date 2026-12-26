@@ -23,6 +23,22 @@ describe("notifications", () => {
     await eventually(() => expect(screen.queryByTestId("notify-offer")).toBeNull());
   });
 
+  it("waits for the first answer: a bot's message asks Main again, the owner's does not", async () => {
+    const api = new MockApi();
+    api.notifyLater = true;
+    mountApp(api);
+    const asked = () => api.calls.filter((c) => c.method === "notificationOffer").length;
+    await eventually(() => expect(asked()).toBeGreaterThan(0));
+    const before = asked();
+    await act(async () => void api.say(1, "owner", "hello"));
+    expect(asked()).toBe(before);
+    expect(screen.queryByTestId("notify-offer")).toBeNull();
+    api.notifyOffer = true;
+    await act(async () => void api.say(1, "bot:cos", "Hello."));
+    expect(await screen.findByTestId("notify-offer")).toBeTruthy();
+    expect(asked()).toBe(before + 1);
+  });
+
   it("Not now hides it on this Mac", async () => {
     const api = new MockApi();
     api.notifyOffer = true;
@@ -34,6 +50,17 @@ describe("notifications", () => {
     mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     expect(screen.queryByTestId("notify-offer")).toBeNull();
+  });
+
+  it("sits in the chat's own layout in full chat, over the canvas in side chat", async () => {
+    const api = new MockApi();
+    api.notifyOffer = true;
+    const { hud } = mountApp(api);
+    const card = await screen.findByTestId("notify-offer");
+    expect(card.closest('[data-testid="chat-surface"]')).toBeNull();
+    act(() => hud.getState().setForm("full"));
+    await eventually(() => expect(screen.getByTestId("notify-offer").closest('[data-testid="chat-surface"]')).toBeTruthy());
+    expect(screen.getAllByTestId("notify-offer")).toHaveLength(1);
   });
 
   it("reports the chat it shows, none hidden; a click in Main opens the chat", async () => {

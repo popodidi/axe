@@ -434,8 +434,10 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
       bindings.url ||
       (effectiveTunnelId ? `Tunnel ${effectiveTunnelId}` : "Browser");
     host.setTitle(pageTitle, headerBadge);
-    host.setReadiness(browserState?.loading ? "loading" : "ready");
-  }, [bindings.url, browserState, effectiveTunnelId, headerBadge, host, isTunnelExpiredOrClosed, tunnel]);
+    // No state yet: Main has not answered the mount.
+    const opening = !browserState && !localBlocked && !!api.browserMount && !!(bindings.url || bindings.tunnelId);
+    host.setReadiness(opening || browserState?.loading ? "loading" : "ready");
+  }, [api, bindings.tunnelId, bindings.url, localBlocked, browserState, effectiveTunnelId, headerBadge, host, isTunnelExpiredOrClosed, tunnel]);
   const blockedMessage = localBlocked ?? browserState?.blocked?.reason ?? null;
   const pageTitle = browserState?.title || tunnel?.name || "";
   const addressTooltip = pageTitle && quietUrl.displayUrl

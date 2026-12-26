@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Model-based test of onboarding State (d): a connected server with bots
+ * Model-based test of the bot picker: a connected server with bots
  * but no chat. The real App on a mock server API whose bots (0 to 4, some
  * archived or paused) and pairing faults the runs generate. A reference
  * model predicts, after every step:
@@ -10,7 +10,7 @@
  * - more: the Bot Picker inside the HUD card lists exactly the unarchived
  *   bots; a click pairs and opens that bot's chat, composer focused; a
  *   failed pair shows an alert and stays on the picker;
- * - none: Step 2, Create your first bot, no picker;
+ * - none: the first run, no picker;
  * - ⌘K lists every unarchived bot without a chat ("Start a chat"); picking
  *   one pairs and opens it, picking a bot whose chat exists only switches;
  * - the pair calls are exactly the model's; no CLI command text shows.
@@ -38,7 +38,7 @@ type Model = {
 type Real = { api: MockApi; app: ReturnType<typeof mountApp> };
 
 const config = mbtConfig({ cases: 60, seed: SEED });
-const cov = new Coverage("onboarding-state-d", {
+const cov = new Coverage("bot-picker", {
   states: ["picker", "auto_paired", "no_bots", "chat", "cmdk"],
   transitions: ["pick", "cmdk", "cmdk_pick_new", "cmdk_pick_chat", "fail_next"],
   guards: ["picker:needs_a_bot"],
@@ -77,7 +77,7 @@ async function check(m: Model, r: Real) {
     expect(screen.getByTestId("hud-card").contains(picker)).toBe(true);
     cov.invariant("picker_lists_active");
   } else {
-    await eventually(() => expect(screen.getByRole("heading", { name: "Create your first bot" })).toBeTruthy());
+    await eventually(() => expect(screen.getByRole("heading", { name: "Connect your AI account" })).toBeTruthy());
     expect(screen.queryByTestId("bot-picker")).toBeNull();
   }
   if (m.cmdk) {
@@ -222,7 +222,7 @@ const botsArb = fc.uniqueArray(
   { selector: (b) => b.name, maxLength: 4 },
 );
 
-describe("Onboarding State (d): bots, no chat (MBT)", () => {
+describe("Bots, no chat (MBT)", () => {
   it(
     "matches the model over generated sequences",
     async () => {

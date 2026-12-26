@@ -24,6 +24,8 @@ export class RcUiChannel {
     let effectiveTimeout = this.timeoutMs;
     if (call.op === "screenshot_measure" && call.waitReady) {
       effectiveTimeout = Math.max(this.timeoutMs, Math.min(call.timeoutMs, 5000) + 1500);
+    } else if (call.op === "wait_pane") {
+      effectiveTimeout = Math.max(this.timeoutMs, call.timeoutMs + 1500);
     } else if (call.op === "act" && call.args?.waitReady === true) {
       const t = typeof call.args.timeoutMs === "number" ? Math.min(call.args.timeoutMs, 5000) : 3000;
       effectiveTimeout = Math.max(this.timeoutMs, t + 1500);

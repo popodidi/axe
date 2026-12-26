@@ -2,8 +2,8 @@
  * the app's controls, and a thin frame), the workspace inset in it as a
  * card (the dot canvas today), and the companion of the active profile
  * above or beside the workspace (hud.tsx). ⌘K, Settings and the other app
- * dialogs come over all three. Until a profile exists the First-Run picker
- * shows over the workspace.
+ * dialogs come over all three. Until a profile is set up the first run
+ * covers the workspace and the companion (`FirstRunWindow`).
  *
  * Remote control's driving indicator (the window frame, the centered chrome
  * pill, the app-centered attribution line and the consent dialog) sits in the
@@ -15,9 +15,10 @@ import { AxeContext } from "./api";
 import { ActivationBanner } from "./components/activation-banner";
 import { CliBanner } from "./components/cli-path";
 import { DotCanvas } from "./components/dot-canvas";
-import { CanvasWorkspace } from "./canvas/canvas-workspace";
+import { CanvasWorkspace, notifyCanvasBounds } from "./canvas/canvas-workspace";
 import { LinkDispatchProvider } from "./canvas/link-context";
 import { createWorkspaceStore, WorkspaceContext, useWorkspace, useWorkspaceStore, type WorkspaceStoreApi } from "./workspace-store";
+import { FirstRunWindow, FoundAxe } from "./components/first-run";
 import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
@@ -58,12 +59,14 @@ import { RAIL_WIDTH, SIDE_WIDTH, type ProfileView } from "../shared/profiles";
 import { useProfiles, useTheme } from "./profiles";
 import { useWindowState } from "./window-state";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
+import { RcPointer } from "./components/rc-point";
+import { RcQuestions } from "./components/rc-question";
 import { useRcUi } from "./rc-ui";
 import { companionPatch, parseUiState, pickUiState } from "./ui-state";
 import { useOverlayCoversCanvas } from "./native-occlusion";
 import { clickOnModifiedEnter, replayAppKey } from "./key-scope";
 import { useOpenTargets } from "./open-targets";
-import { RcAttributionBar, RcConsentDialog, RcDriveFrame, RcDrivePill, useRcDrive } from "./components/rc-drive";
+import { RcAttributionBar, RcConsentDialog, RcDrivePill, RcRing, useRcDrive } from "./components/rc-drive";
 
 export function Providers({
   api,
@@ -124,7 +127,6 @@ function Frame({
   profileId = null,
   flashedPaneIds,
   canvasLoading = false,
-  rcFrame,
   children,
 }: {
   start?: React.ReactNode;
@@ -136,7 +138,6 @@ function Frame({
   profileId?: string | null;
   flashedPaneIds?: ReadonlySet<string>;
   canvasLoading?: boolean;
-  rcFrame?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const store = useHudStore();
@@ -187,9 +188,17 @@ function Frame({
         fullscreen={windowState.fullscreen}
         trafficLightsInset={windowState.trafficLightsInset}
       />
-      <main ref={workspaceRef} className={shell.workspace} data-testid="workspace" aria-label="Workspace">
+      <main
+        ref={workspaceRef}
+        className={shell.workspace}
+        data-testid="workspace"
+        aria-label="Workspace"
+        // The chat on the other side moves the canvas without a new size: its native panes follow.
+        onTransitionEnd={(e) => {
+          if (e.target === e.currentTarget) notifyCanvasBounds();
+        }}
+      >
         {showCanvas ? <CanvasWorkspace theme={theme} profileId={profileId} flashedPaneIds={flashedPaneIds} loading={canvasLoading} /> : <DotCanvas />}
-        {rcFrame}
       </main>
       {cards}
       {children}
@@ -232,15 +241,22 @@ function Shell() {
   }, [store]);
   const heldRef = useRef(false);
   const onHeld = useCallback((held: boolean) => void (heldRef.current = held), []);
+  /** The Settings section on screen (undefined: open, not on one yet; null: closed). */
+  const shownSectionRef = useRef<SettingsSection | null | undefined>(null);
   /** Settings for remote control: `close` is refused while the owner has unsaved edits there. */
   const rcSettings = useMemo(
     () => ({
-      open: openAt,
+      open: (at: SettingsSection) => {
+        shownSectionRef.current = at;
+        openAt(at);
+      },
       close: () => {
         if (heldRef.current) return false;
+        shownSectionRef.current = null;
         setSettings(false);
         return true;
       },
+      current: () => shownSectionRef.current,
     }),
     [openAt],
   );
@@ -251,6 +267,9 @@ function Shell() {
     lastSectionRef.current = at;
     setLastSection(at);
   }, []);
+  useEffect(() => {
+    shownSectionRef.current = settings ? (lastSectionRef.current ?? undefined) : null;
+  }, [settings, lastSection]);
   const [reporting, setReporting] = useState<{ from: ReportFrom; n: number } | null>(null);
   const report = useCallback((from: ReportFrom) => {
     // Over Settings the dialog would be a second one: it takes its place.
@@ -268,6 +287,9 @@ function Shell() {
   useEffect(() => api.onAppKey?.((ev) => replayAppKey(ev)), [api]);
   useEffect(() => clickOnModifiedEnter(), []);
   const [adding, setAdding] = useState(false);
+  /** The first run ended on an Axe that was on this Mac already: said until dismissed. */
+  const [found, setFound] = useState(false);
+  const onFound = useCallback(() => setFound(true), []);
   /** The profile whose saved view state is applied (below). */
   const [hydratedProfileId, setHydratedProfileId] = useState<string | null>(null);
   const activeId = state?.activation.activeId;
@@ -394,7 +416,7 @@ function Shell() {
   useOpenTargets(activeId && !workspaceLoading ? activeId : null, useCallback(() => setSettings(false), []));
   const resolvedTheme = useTheme(state?.app.theme);
   useClientSettings(active);
-  useRcUi(api, store, activeId ?? undefined, workspace, rcSettings);
+  useRcUi(api, store, activeId ?? undefined, workspace, rcSettings, draftStore);
   const { drive, flashTarget, flashedPaneIds } = useRcDrive();
   // Layer-3/4 modal & floating-overlay occlusion guard for native `WebContentsView`s:
   // Native Electron views paint above DOM, so hide them whenever a modal dialog,
@@ -430,14 +452,33 @@ function Shell() {
     api.browserSetOccluded?.(nativeChildOccluded);
     api.widgetSetOccluded?.(nativeChildOccluded);
   }, [api, nativeChildOccluded]);
+  const panes = { hasPanes: hasNativeChildPane, panesShown: !nativeChildOccluded };
   if (!state) return <Frame>{null}</Frame>;
   const pair = pairing && <PairingDialog key={`${pairing.server} ${pairing.pair ?? pairing.code ?? ""}`} req={pairing} keyStore={state.keyStore} onDone={donePairing} />;
   const reportDialog = reporting && <ReportDialog key={reporting.n} from={reporting.from} onClose={() => setReporting(null)} />;
-  if (!state.profiles.length)
+  const newProfile = (
+    <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
+      <ProfileSetup keyStore={state.keyStore} onDone={() => setAdding(false)} />
+    </Dialog>
+  );
+  const settingsDialog = (
+    <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} target={target} onSectionChange={onSectionChange} onHeld={onHeld} />
+  );
+  if (!state.profiles.length || active?.setup)
     return (
-      <Frame>
-        <ProfileSetup keyStore={state.keyStore} first />
+      <Frame
+        theme={resolvedTheme}
+        end={state.profiles.length > 1 && <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />}
+        cards={
+          <CardStack hasPanes={false} panesShown={false} below={null}>
+            <UpdateRequired state={updates} />
+          </CardStack>
+        }
+      >
+        <FirstRunWindow state={state} onFound={onFound} />
+        {active && settingsDialog}
         {pair}
+        {newProfile}
         {reportDialog}
       </Frame>
     );
@@ -454,7 +495,6 @@ function Shell() {
       profileId={activeId ?? null}
       flashedPaneIds={flashedPaneIds}
       canvasLoading={workspaceLoading}
-      rcFrame={<RcDriveFrame drive={drive} flash={flashTarget === "window"} surface="workspace" primary={form !== "full" || !activeId} />}
       middle={
         <div className={banners.pills}>
           <RcDrivePill drive={drive} />
@@ -514,11 +554,24 @@ function Shell() {
         </>
       }
       cards={
-        <CardStack hasPanes={hasNativeChildPane} panesShown={!nativeChildOccluded} below={<RcAttributionBar drive={drive} />}>
+        <>
+        <CardStack {...panes} below={<RcAttributionBar drive={drive} />}>
           <UpdateRequired state={updates} />
-          <NotifyOffer profile={activeId ?? null} />
+          {found && (
+            <FoundAxe
+              onClose={() => setFound(false)}
+              onChange={() => {
+                setFound(false);
+                setAdding(true);
+              }}
+            />
+          )}
+          {!isFull && <NotifyOffer profile={activeId ?? null} />}
           {activeId && !workspaceLoading && <PrivacyNotice key={activeId} driven={drive.driver !== null || drive.watcher !== null || !!drive.prompt} />}
         </CardStack>
+        <RcPointer {...panes} stopped={!!drive.takenOver || !state.app.rc.enabled} />
+        <RcQuestions {...panes} questions={drive.questions} />
+        </>
       }
     >
       {activeId && !workspaceLoading && (
@@ -533,17 +586,17 @@ function Shell() {
           onWidth={(w) => void api.updateProfile(activeId, { sideWidth: w })}
           onRailWidth={(w) => void api.updateProfile(activeId, { railWidth: w })}
           drive={drive}
-          flashCompanion={flashTarget === "companion"}
-          flashWindow={flashTarget === "window"}
+          flashCompanion={flashTarget === "companion" && form === "side"}
+          notice={<NotifyOffer profile={activeId} inline />}
         />
       )}
-      <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} target={target} onSectionChange={onSectionChange} onHeld={onHeld} />
+      {settingsDialog}
       {pair}
-      <Dialog open={adding} onOpenChange={setAdding} title="New Profile" description="It becomes the active profile; the current one stops.">
-        <ProfileSetup keyStore={state.keyStore} first={false} onDone={() => setAdding(false)} />
-      </Dialog>
+      {newProfile}
       {reportDialog}
       <RcConsentDialog drive={drive} />
+      {/* The docked chat and a pane flash by themselves; any other change is the window's. */}
+      <RcRing drive={drive} flash={flashTarget === "companion" ? form !== "side" : flashTarget === "window" && !flashedPaneIds.size} />
     </Frame>
     </ProfileIdContext.Provider>
   );

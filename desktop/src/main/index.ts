@@ -65,10 +65,11 @@ import { profilesState, registerIpc } from "./ipc";
 import { RcHost } from "./rc/rc-host";
 import { captureScopedScreenshot, type MeasuredScreenshotTarget } from "./rc/rc-screenshot";
 import { RcUiChannel } from "./rc/rc-ui-channel";
-import { RC_LEVEL } from "../shared/rc";
+import { RC_FEATURES, RC_LEVEL } from "../shared/rc";
 import { NodeController, nodeSkew } from "./node/node-controller";
 import { NodeEnroller } from "./node/node-enroller";
 import type { StopHow } from "./profile/parts";
+import { FirstRun } from "./profile/first-run";
 import { filePointers } from "./profile/pointers";
 import { ProfileActivator, type DrainAction, type DrainQuestion } from "./profile/profile-activator";
 import { ProfileStore } from "./profile/profile-store";
@@ -902,7 +903,7 @@ app.whenReady().then(async () => {
     },
   });
   bridge.setRc({
-    hello: () => ({ ...rcInfo(), rc: RC_LEVEL, enabled: rcHost.enabled }),
+    hello: () => ({ ...rcInfo(), rc: RC_LEVEL, features: RC_FEATURES, enabled: rcHost.enabled }),
     handle: (req) => rcHost.handle(req),
     cancel: (rid) => rcHost.cancelRequest(rid),
     runEnded: (run) => rcHost.onRunEnded(run),
@@ -991,6 +992,7 @@ app.whenReady().then(async () => {
     hooks.browserViews = browserViews;
     hooks.widgetViews = widgetViews;
   }
+  const firstRun = new FirstRun({ store, activator, uiStates, notify });
   registerIpc(ipcMain, {
     mainSender: () => win?.webContents.id,
     widgetWindows,
@@ -999,7 +1001,7 @@ app.whenReady().then(async () => {
     hub: hubBridge,
     browserViews,
     widgetViews,
-    cardsView: { place: (bounds) => cardsView?.place(bounds) },
+    cardsView: { place: (frame, bounds) => cardsView?.place(frame, bounds) },
     focusHost: focusMainIfActive,
     rc: {
       reply: (id, r) => rcUi.reply(id, r),
@@ -1010,6 +1012,8 @@ app.whenReady().then(async () => {
       resume: () => rcHost.resumeDriver(),
       undo: (cid) => rcHost.undo(cid),
       humanInput: () => rcHost.noteHumanInput(),
+      answer: (id, answer) => rcHost.answerQuestion(id, answer),
+      answerTyping: (id) => rcHost.questionTyping(id),
     },
     drafts,
     workspaces,
@@ -1022,6 +1026,12 @@ app.whenReady().then(async () => {
     profiles: {
       store,
       activator,
+      firstRun,
+      pickFolder: async () => {
+        const opts = { properties: ["openDirectory" as const, "createDirectory" as const], buttonLabel: "Choose" };
+        const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+        return r.canceled ? null : (r.filePaths[0] ?? null);
+      },
       settings,
       settingsChanged: () => {
         syncNativeTheme();
@@ -1050,10 +1060,19 @@ app.whenReady().then(async () => {
         notificationOffer({
           state: () => bridge.state,
           dismissed: () => settings.app.notifications.offerDismissed,
-          hasChat: async () => {
-            if (hub.getChats().length > 0) return true;
-            const r = await bridge.listChats();
-            return r.ok && r.value.length > 0;
+          started: async () => {
+            const tasks = await bridge.request<unknown>("GET", "/api/tasks?limit=1");
+            if (tasks.ok && Array.isArray(tasks.value) && tasks.value.length > 0) return true;
+            const chats = await bridge.listChats();
+            if (!chats.ok) return false;
+            const me = bridge.state.principal;
+            for (const c of chats.value.filter((x) => x.last_message !== null && x.members.some((m) => m.principal === me)).slice(0, 5)) {
+              const m = await bridge.listMessages(c.id, { limit: 50 });
+              if (!m.ok) continue;
+              const asked = m.value.findIndex((x) => x.sender === me);
+              if (asked >= 0 && m.value.slice(asked).some((x) => x.sender.startsWith("bot:"))) return true;
+            }
+            return false;
           },
           listSubscriptions: () => bridge.listSubscriptions(),
           setSubscription: (b) => bridge.setSubscription(b),
@@ -1169,6 +1188,9 @@ app.whenReady().then(async () => {
 
   createWindow();
   if (store.activeId) void activator.switchTo(store.activeId).then(() => activator.refresh());
+  // Nothing saved: this Mac starts while the window opens. A pairing link
+  // that opened the app names another server: nothing starts here.
+  else if (!pairing) firstRun.start();
   // On launch, then every 6 hours.
   updates.start();
   app.on("activate", showWindow);

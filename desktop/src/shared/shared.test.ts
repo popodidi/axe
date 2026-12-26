@@ -292,6 +292,7 @@ describe("hubAction validation", () => {
       loadMoreThreads: { type: "loadMoreThreads", parentChatId: 1, limit: 20 },
       loadMoreResources: { type: "loadMoreResources", q: "doc", limit: 10 },
       createBot: { type: "createBot", bot: { name: "helper", agent: "claude-1", identity: "" } },
+      renameBot: { type: "renameBot", bot: "helper", to: "aide" },
       addRuntime: { type: "addRuntime", harness: "claude-code" },
       installRuntime: { type: "installRuntime", harness: "claude-code" },
       loginRuntime: { type: "loginRuntime", name: "claude-1", method: "oauth" },

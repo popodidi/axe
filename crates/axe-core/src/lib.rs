@@ -47,6 +47,7 @@ pub mod owner_views;
 pub mod placement;
 pub mod provider;
 pub mod proxy;
+pub mod rc_window;
 pub mod refs;
 pub mod remote;
 pub mod repo;
