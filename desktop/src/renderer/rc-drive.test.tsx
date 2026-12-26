@@ -76,7 +76,7 @@ describe("Desktop remote-control UI", () => {
     expect(watchingPill.textContent).toContain("cos · Watching");
     expect(watchingPill.getAttribute("title")).toContain("cos can see this window (read only)");
     expect(watchingPill.getAttribute("aria-label")).toContain("cos can see this window (read only)");
-    expect(screen.getByTestId("rc-ring").getAttribute("data-state")).toBe("watching");
+    expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe("watching");
 
     // Driving: active frame, compact driving pill with detail in tooltip/aria-label, attribution bar with Undo.
     act(() =>
@@ -95,7 +95,7 @@ describe("Desktop remote-control UI", () => {
         },
       }),
     );
-    expect(screen.getByTestId("rc-ring").getAttribute("data-state")).toBe("driving");
+    expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe("driving");
     const drivingPill = screen.getByTestId("rc-drive-pill");
     expect(drivingPill.textContent).toContain("cos · Driving");
     expect(drivingPill.getAttribute("title")).toContain("cos is controlling this window · docked the companion");
@@ -127,7 +127,7 @@ describe("Desktop remote-control UI", () => {
         driver: { run: 7, bot: "cos", state: "paused", reason: "", since: "2026-12-17T00:00:00Z", changes: 1 },
       }),
     );
-    expect(screen.getByTestId("rc-ring").getAttribute("data-state")).toBe("paused");
+    expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe("paused");
     await user.click(screen.getByTestId("rc-resume"));
     expect(api.calls.some((c) => c.method === "rcResume")).toBe(true);
 
@@ -165,7 +165,7 @@ describe("Desktop remote-control UI", () => {
     );
     expect(screen.getByTestId("rc-attribution").textContent).toContain("cos switched theme to light");
     expect(screen.getByTestId("rc-undo-one")).toBeTruthy();
-    expect(screen.getByTestId("rc-ring").getAttribute("data-state")).toBe("idle");
+    expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe("idle");
   });
 
   it("handles Watching frame precedence, transitions, Stop/⌘. cleanup, and owner CLI semantics", async () => {
@@ -173,7 +173,7 @@ describe("Desktop remote-control UI", () => {
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
 
-    const frame = () => screen.getByTestId("rc-ring");
+    const frame = () => screen.getByTestId("rc-drive-frame");
     const watcher = { run: 10, bot: "cos", state: "watching" as const, reason: "", since: "2026-12-19T00:00:00Z", changes: 0 };
     const driving = { run: 11, bot: "ops", state: "driving" as const, reason: "", since: "2026-12-19T00:00:01Z", changes: 1 };
     const paused = { ...driving, state: "paused" as const };
@@ -252,7 +252,7 @@ describe("Desktop remote-control UI", () => {
     const watcher = { run: 10, bot: "cos", state: "watching" as const, reason: "", since: "2026-12-19T00:00:00Z", changes: 0 };
     for (const [looking, state] of [[true, "watching"], [false, "resting"], [true, "watching"]] as const) {
       act(() => api.setRcDrive({ ...EMPTY_RC_DRIVE, watcher, looking }));
-      expect(screen.getByTestId("rc-ring").getAttribute("data-state")).toBe(state);
+      expect(screen.getByTestId("rc-drive-frame").getAttribute("data-state")).toBe(state);
       expect(screen.getByTestId("rc-drive-pill").textContent).toContain("cos · Watching");
     }
   });
@@ -273,13 +273,13 @@ describe("Desktop remote-control UI", () => {
         }),
       );
       return {
-        ring: screen.getByTestId("rc-ring").hasAttribute("data-flash"),
+        ring: screen.getByTestId("rc-drive-frame").hasAttribute("data-flash"),
         chat: screen.getByTestId("hud-card").hasAttribute("data-rc-flash"),
       };
     };
     for (const form of ["side", "full", "hidden"] as const) {
       act(() => hud.getState().setForm(form));
-      expect(screen.getAllByTestId("rc-ring")).toHaveLength(1);
+      expect(screen.getAllByTestId("rc-drive-frame")).toHaveLength(1);
       expect(change("window")).toEqual({ ring: true, chat: false });
       expect(change("window", ["pane_1"])).toEqual({ ring: false, chat: false });
       // Only the docked chat is one panel of several.

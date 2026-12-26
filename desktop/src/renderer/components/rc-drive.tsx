@@ -8,6 +8,7 @@
  */
 import { Button, Dialog, Panel, PanelHead } from "@axe-os/ui";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { RcSettings } from "../../shared/profiles";
 import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView } from "../../shared/rc";
 import { useAxe } from "../api";
@@ -115,10 +116,14 @@ export function rcRingState(drive: RcDriveView): RcRingState {
 
 /** The one ring around the whole window while a bot looks at it, drives it or
  * is paused. It lies in the thin frame outside every panel, so it covers no
- * content and no web page covers it. `flash`: a change to the window as a
+ * content and no web page covers it; in the body, as the dialogs are, so their
+ * scrim does not dim it. `flash`: a change to the window as a
  * whole; a change to one panel flashes that panel. */
 export function RcRing({ drive, flash }: { drive: RcDriveView; flash: boolean }) {
-  return <div className={styles.ring} data-testid="rc-ring" data-state={rcRingState(drive)} data-flash={flash || undefined} aria-hidden="true" />;
+  return createPortal(
+    <div className={styles.ring} data-testid="rc-drive-frame" data-state={rcRingState(drive)} data-flash={flash || undefined} aria-hidden="true" />,
+    document.body,
+  );
 }
 
 /** Chrome strip pill showing Watching, Driving, Paused, or Taken over (10 s). */

@@ -214,7 +214,7 @@ const PAUSED_STATE: RcDriveView = {
 /** The ring as drawn, and whether anything else in the window has a blue line like it. */
 const readRing = (page: Page) =>
   page.evaluate(() => {
-    const el = document.querySelector<HTMLElement>('[data-testid="rc-ring"]')!;
+    const el = document.querySelector<HTMLElement>('[data-testid="rc-drive-frame"]')!;
     const cs = getComputedStyle(el);
     const r = el.getBoundingClientRect();
     const accent = getComputedStyle(document.documentElement).getPropertyValue("--rc-accent").trim();
@@ -280,18 +280,31 @@ test("the ring lies in the frame outside the panels, and over an open dialog", a
     expect(Math.min(r.x, r.y, 1280 - r.x - r.width, 860 - r.y - r.height), id).toBeGreaterThanOrEqual(7);
   }
 
-  await page.keyboard.press("ControlOrMeta+k");
-  await expect(page.getByTestId("cmdk-panel")).toBeVisible();
-  await settled(page);
-  // The ring takes no clicks, so ask for the topmost of all with it made clickable.
-  const top = await page.evaluate(() => {
-    const ring = document.querySelector<HTMLElement>('[data-testid="rc-ring"]')!;
-    ring.style.pointerEvents = "auto";
-    const hit = document.elementFromPoint(640, 856) === ring;
-    ring.style.pointerEvents = "";
-    return hit;
-  });
-  expect(top).toBe(true);
+  // Over ⌘K (in the shell) and a dialog (in the body, with a scrim).
+  const search = async () => {
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByTestId("cmdk-panel").waitFor();
+  };
+  const settings = async () => {
+    await page.getByRole("button", { name: /^Profile: / }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+    await page.getByRole("dialog", { name: "Settings" }).waitFor();
+  };
+  for (const open of [search, settings]) {
+    await open();
+    await settled(page);
+    // The ring takes no clicks, so ask for the topmost of all with it made clickable.
+    const top = await page.evaluate(() => {
+      const ring = document.querySelector<HTMLElement>('[data-testid="rc-drive-frame"]')!;
+      ring.style.pointerEvents = "auto";
+      const hit = document.elementFromPoint(640, 856) === ring;
+      ring.style.pointerEvents = "";
+      return hit;
+    });
+    expect(top, open.name).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  }
 });
 
 test("the pill's text is not cut off, below the line or at the end", async ({ page }) => {
@@ -352,7 +365,7 @@ test("the ring appears and goes without a fade under reduced motion", async ({ p
   await page.getByTestId("hud-card").waitFor();
   for (const [looking, opacity] of [[true, "0.75"], [false, "0"]] as const) {
     await page.evaluate((v) => (window as unknown as LabWindow).lab.api.setRcDrive(v), { ...WATCHING_STATE, looking });
-    await expect(page.getByTestId("rc-ring")).toHaveCSS("opacity", opacity);
-    await expect(page.getByTestId("rc-ring")).toHaveCSS("transition-property", "none");
+    await expect(page.getByTestId("rc-drive-frame")).toHaveCSS("opacity", opacity);
+    await expect(page.getByTestId("rc-drive-frame")).toHaveCSS("transition-property", "none");
   }
 });
