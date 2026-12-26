@@ -65,7 +65,7 @@ import { profilesState, registerIpc } from "./ipc";
 import { RcHost } from "./rc/rc-host";
 import { captureScopedScreenshot, type MeasuredScreenshotTarget } from "./rc/rc-screenshot";
 import { RcUiChannel } from "./rc/rc-ui-channel";
-import { RC_LEVEL } from "../shared/rc";
+import { RC_FEATURES, RC_LEVEL } from "../shared/rc";
 import { NodeController, nodeSkew } from "./node/node-controller";
 import { NodeEnroller } from "./node/node-enroller";
 import type { StopHow } from "./profile/parts";
@@ -900,7 +900,7 @@ app.whenReady().then(async () => {
     },
   });
   bridge.setRc({
-    hello: () => ({ ...rcInfo(), rc: RC_LEVEL, enabled: rcHost.enabled }),
+    hello: () => ({ ...rcInfo(), rc: RC_LEVEL, features: RC_FEATURES, enabled: rcHost.enabled }),
     handle: (req) => rcHost.handle(req),
     cancel: (rid) => rcHost.cancelRequest(rid),
     runEnded: (run) => rcHost.onRunEnded(run),

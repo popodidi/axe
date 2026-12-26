@@ -232,15 +232,22 @@ function Shell() {
   }, [store]);
   const heldRef = useRef(false);
   const onHeld = useCallback((held: boolean) => void (heldRef.current = held), []);
+  /** The Settings section on screen (undefined: open, not on one yet; null: closed). */
+  const shownSectionRef = useRef<SettingsSection | null | undefined>(null);
   /** Settings for remote control: `close` is refused while the owner has unsaved edits there. */
   const rcSettings = useMemo(
     () => ({
-      open: openAt,
+      open: (at: SettingsSection) => {
+        shownSectionRef.current = at;
+        openAt(at);
+      },
       close: () => {
         if (heldRef.current) return false;
+        shownSectionRef.current = null;
         setSettings(false);
         return true;
       },
+      current: () => shownSectionRef.current,
     }),
     [openAt],
   );
@@ -251,6 +258,9 @@ function Shell() {
     lastSectionRef.current = at;
     setLastSection(at);
   }, []);
+  useEffect(() => {
+    shownSectionRef.current = settings ? (lastSectionRef.current ?? undefined) : null;
+  }, [settings, lastSection]);
   const [reporting, setReporting] = useState<{ from: ReportFrom; n: number } | null>(null);
   const report = useCallback((from: ReportFrom) => {
     // Over Settings the dialog would be a second one: it takes its place.

@@ -86,6 +86,25 @@ pub static DO: Op = Op {
     handler: act,
 };
 
+pub static RUN: Op = Op {
+    id: "rc.run",
+    kind: OpKind::Write,
+    summary:
+        "Run a list of steps on a client, each as one request of its own (`{\"steps\": [...]}`)",
+    http: Route {
+        method: "POST",
+        path: "/api/rc/clients/{client}/run",
+    },
+    legacy: &[],
+    cli: Some(["rc", "run"]),
+    perm: "rc.drive",
+    resource_of: None,
+    class: Some(Class::Collaboration),
+    work_of: None,
+    security_check: None,
+    handler: run,
+};
+
 pub static END: Op = Op {
     id: "rc.end",
     kind: OpKind::Write,
@@ -111,6 +130,9 @@ pub const ONLY: &str = "-";
 /// by default and at most (`?timeout_ms=`).
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 pub const TIMEOUT_MAX: Duration = Duration::from_secs(30);
+
+/// How long a run of steps has, by default (at most [`TIMEOUT_MAX`]).
+pub const RUN_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How long a client may hold a bot consent prompt open, by default and at
 /// most (`?consent_timeout_ms=`; `0` means no wait / immediate `rc_consent_pending`).
@@ -154,6 +176,22 @@ fn act(c: &Call) -> Result<Reply, ServiceError> {
     relay(c, "do", Some(c.req.param("action")), args, if_rev, reason)
 }
 
+fn run(c: &Call) -> Result<Reply, ServiceError> {
+    let steps = parse_steps(&c.req.body)?;
+    let reason = parse_reason_val(c.req.body.get("reason"))?;
+    relay(c, "run", None, steps, None, reason)
+}
+
+/// The `steps` of a run, as the client gets them; it checks each one.
+pub fn parse_steps(body: &Value) -> Result<Value, ServiceError> {
+    match body.get("steps") {
+        Some(s) if s.as_array().is_some_and(|a| !a.is_empty()) => Ok(json!({"steps": s})),
+        _ => Err(ServiceError::bad_request(
+            "give `steps`: a list such as [{\"set\": {\"companion.form\": \"side\"}}]",
+        )),
+    }
+}
+
 fn end(c: &Call) -> Result<Reply, ServiceError> {
     relay(c, "end", None, json!({}), None, None)
 }
@@ -190,9 +228,11 @@ pub fn parse_reason_val(raw: Option<&Value>) -> Result<Option<String>, ServiceEr
     }
 }
 
-/// Parses `?timeout_ms=`, clamping to `[100 ms, TIMEOUT_MAX]` (default [`TIMEOUT`]).
-pub fn parse_timeout(raw: Option<&str>) -> Result<Duration, ServiceError> {
+/// Parses `?timeout_ms=`, clamping to `[100 ms, TIMEOUT_MAX]` (default
+/// [`TIMEOUT`], a run of steps [`RUN_TIMEOUT`]).
+pub fn parse_timeout(raw: Option<&str>, verb: &str) -> Result<Duration, ServiceError> {
     match raw {
+        None if verb == "run" => Ok(RUN_TIMEOUT),
         None => Ok(TIMEOUT),
         Some(t) => Ok(t
             .parse::<u64>()
@@ -226,7 +266,7 @@ fn relay(
     if_rev: Option<u64>,
     reason: Option<String>,
 ) -> Result<Reply, ServiceError> {
-    let timeout = parse_timeout(c.req.query("timeout_ms"))?;
+    let timeout = parse_timeout(c.req.query("timeout_ms"), verb)?;
     let consent_timeout = if verb == "end" {
         Duration::ZERO
     } else {

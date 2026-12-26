@@ -238,7 +238,7 @@ pub fn query_params_of(op: &Op) -> &'static [&'static str] {
         "stt.rm" => &["force"],
         "doc.rm" => &["detach"],
         "doc.comment_rm" => &["reply"],
-        "rc.set" | "rc.do" => &["timeout_ms", "reason"],
+        "rc.set" | "rc.do" | "rc.run" => &["timeout_ms", "reason"],
         // GET operations with well-known query parameters.
         "meta.ops" => &["outlet"],
         "telemetry.max" => &["activity"],

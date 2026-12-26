@@ -4415,7 +4415,28 @@ enum RcCmd {
         #[arg(long)]
         json: bool,
     },
-    /// End the caller's remote-control lease on the client
+    /// Run a list of steps in one call, each as its own command would run
+    ///
+    /// A STEP is a command without `axe rc`, in quotes: 'set PATH=VALUE...',
+    /// 'do ACTION KEY=VALUE...', 'show PATH...' or 'wait PANE [timeout=SECONDS]'
+    /// (until that pane is ready; default 5, at most 20). `@N.field` as a value
+    /// is that field of step N's result: 'do workspace.pane.open widget=axe.pulse'
+    /// then 'wait @1.paneId'. Write a value with spaces in double quotes. The
+    /// list is checked before step 1; the first step that fails ends the run,
+    /// what the earlier ones changed stays, and the command exits 1. At most
+    /// 20 steps, in 15 s (--timeout, at most 30)
+    Run {
+        #[arg(value_name = "STEP", required_unless_present = "file")]
+        steps: Vec<String>,
+        /// Read the steps from a JSON file (`-`: stdin): [{"set": {PATH: VALUE}},
+        /// {"do": ACTION, "args": {}}, {"show": [PATH]}, {"wait": PANE, "timeout_ms": 5000}]
+        #[arg(long, conflicts_with = "steps")]
+        file: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// End the caller's remote-control lease on the client; a bot may take
+    /// control again later in the same run
     End {
         #[arg(long)]
         json: bool,
@@ -4444,6 +4465,116 @@ fn rc_pairs(pairs: &[String]) -> Result<serde_json::Map<String, Value>> {
     Ok(out)
 }
 
+/// A step's words: split at spaces outside double quotes, braces and
+/// brackets, so `title="My tab"` and `bindings={"path": "a b"}` stay whole.
+fn rc_words(step: &str) -> Vec<String> {
+    let (mut out, mut word) = (Vec::new(), String::new());
+    let (mut depth, mut quoted, mut escaped) = (0i32, false, false);
+    for ch in step.chars() {
+        if ch.is_whitespace() && !quoted && depth <= 0 {
+            if !word.is_empty() {
+                out.push(std::mem::take(&mut word));
+            }
+            continue;
+        }
+        word.push(ch);
+        match ch {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '{' | '[' if !quoted => depth += 1,
+            '}' | ']' if !quoted => depth -= 1,
+            _ => {}
+        }
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+
+/// A step written as its command, as the client takes it.
+fn rc_step(step: &str) -> Result<Value> {
+    let words = rc_words(step);
+    let (verb, rest) = words.split_first().context("an empty step")?;
+    let pairs = |w: &[String]| {
+        rc_pairs(w).context("write each as KEY=VALUE, a value with spaces in double quotes")
+    };
+    Ok(match (verb.as_str(), rest) {
+        ("set", [_, ..]) => json!({"set": pairs(rest)?}),
+        ("do", [action, args @ ..]) => json!({"do": action, "args": pairs(args)?}),
+        ("show", [_, ..]) => json!({"show": rest}),
+        ("wait", [pane, args @ ..]) => {
+            let mut s = json!({"wait": pane});
+            for (k, v) in pairs(args)? {
+                match (k.as_str(), v.as_f64()) {
+                    ("timeout", Some(t)) if t > 0.0 => {
+                        s["timeout_ms"] = json!((t * 1000.0).round() as u64)
+                    }
+                    ("timeout", _) => anyhow::bail!("timeout={v}: a number of seconds above 0"),
+                    _ => anyhow::bail!("wait takes timeout=SECONDS, not {k}"),
+                }
+            }
+            s
+        }
+        ("set" | "do" | "show" | "wait", _) => anyhow::bail!("{verb} what?"),
+        _ => anyhow::bail!("starts with set, do, show or wait, not {verb:?}"),
+    })
+}
+
+/// A run's steps as they went, its window, and an error when one failed.
+fn rc_report(v: &Value) -> Result<()> {
+    for s in v["steps"].as_array().into_iter().flatten() {
+        let mut r = s["result"].clone();
+        if let Some(o) = r.as_object_mut() {
+            o.remove("changed");
+            o.remove("rev");
+        }
+        let got = match (r["state"].as_object(), r.as_object()) {
+            (Some(st), _) if s["what"].as_str().is_some_and(|w| !w.starts_with("wait ")) => st
+                .iter()
+                .map(|(k, x)| format!("{k} = {x}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+            (_, Some(o)) if o.is_empty() => "done".into(),
+            _ => r.to_string(),
+        };
+        println!("{} {}: {got}", s["step"], s["what"].as_str().unwrap_or("-"));
+    }
+    rc_window(v);
+    let f = &v["failed"];
+    if f.is_null() {
+        return Ok(());
+    }
+    let (n, of) = (
+        f["step"].as_u64().unwrap_or(0),
+        v["of"].as_u64().unwrap_or(0),
+    );
+    let hint = f["hint"]
+        .as_str()
+        .map(|h| format!(" ({h})"))
+        .unwrap_or_default();
+    let kept = match n {
+        0 | 1 => "nothing was done".to_string(),
+        2 => "step 1 was done and stays".to_string(),
+        n => format!("steps 1-{} were done and stay", n - 1),
+    };
+    anyhow::bail!(
+        "step {n} of {of} ({}) failed: {}: {}{hint}; {kept}",
+        f["what"].as_str().unwrap_or("-"),
+        f["code"].as_str().unwrap_or("rc_error"),
+        f["message"].as_str().unwrap_or("refused"),
+    )
+}
+
+/// The window's summary an answer carries (none from an older Desktop, or
+/// for a call the owner allowed once).
+fn rc_window(v: &Value) {
+    if v["window"].is_object() {
+        println!("{}", axe_core::rc_window::text(&v["window"]));
+    }
+}
+
 fn run_rc(
     c: &Client,
     target: Option<&str>,
@@ -4461,6 +4592,7 @@ fn run_rc(
         Some(t) if t.is_finite() && t > 0.0 => Duration::from_millis((t * 1000.0).round() as u64)
             .clamp(Duration::from_millis(100), rc_op::TIMEOUT_MAX),
         Some(t) => anyhow::bail!("--timeout {t}: a number of seconds above 0"),
+        None if matches!(command, RcCmd::Run { .. }) => rc_op::RUN_TIMEOUT,
         None => rc_op::TIMEOUT,
     };
     let consent_dur = if no_wait {
@@ -4530,6 +4662,7 @@ fn run_rc(
                 return print(&v);
             }
             rc_render(&v);
+            rc_window(&v);
         }
         RcCmd::Set {
             pairs,
@@ -4561,6 +4694,7 @@ fn run_rc(
                 }
                 None => print(&v)?,
             }
+            rc_window(&v);
         }
         RcCmd::Do {
             action,
@@ -4576,7 +4710,7 @@ fn run_rc(
             if let Some(r) = reason {
                 body["reason"] = json!(r);
             }
-            let v: Value = rc_client.send_timeout(
+            let mut v: Value = rc_client.send_timeout(
                 rc_op::DO.method(),
                 &q_with_consent(rc_op::DO.url(&[target, &action])),
                 body,
@@ -4585,10 +4719,68 @@ fn run_rc(
             if json {
                 return print(&v);
             }
+            let window = json!({"window": v["window"].take()});
+            if let Some(o) = v.as_object_mut() {
+                o.retain(|k, _| !matches!(k.as_str(), "window" | "changed" | "rev"));
+            }
             match v.as_object().filter(|o| o.is_empty()) {
                 Some(_) => println!("{action}: done"),
                 None => print(&v)?,
             }
+            rc_window(&window);
+        }
+        RcCmd::Run { steps, file, json } => {
+            let steps: Value = match file {
+                Some(f) => {
+                    let raw = match f.to_str() {
+                        Some("-") => std::io::read_to_string(std::io::stdin())?,
+                        _ => std::fs::read_to_string(&f)
+                            .with_context(|| format!("read {}", f.display()))?,
+                    };
+                    serde_json::from_str(&raw).context("the steps are a JSON list")?
+                }
+                None => steps
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| rc_step(s).with_context(|| format!("step {} ({s})", i + 1)))
+                    .collect::<Result<_>>()?,
+            };
+            let mut body = json!({"steps": steps});
+            if let Some(r) = reason {
+                body["reason"] = json!(r);
+            }
+            let v: Value = rc_client
+                .send_timeout(
+                    rc_op::RUN.method(),
+                    &q_with_consent(rc_op::RUN.url(&[target])),
+                    body,
+                    Some(http_timeout),
+                )
+                .map_err(|e| {
+                    // A server from before `rc.run` has no such route.
+                    match e.downcast_ref::<ClientError>() {
+                        Some(c)
+                            if matches!(c.code, Some(404 | 405))
+                                && !c.body.as_ref().is_some_and(|b| {
+                                    b["code"].as_str().is_some_and(|c| c.starts_with("rc_"))
+                                }) =>
+                        {
+                            anyhow::anyhow!(
+                                "this axe server is too old for `axe rc run`: upgrade it, or \
+                                 send the steps one by one with `axe rc set` and `axe rc do`"
+                            )
+                        }
+                        _ => e,
+                    }
+                })?;
+            if json {
+                print(&v)?;
+                if v["failed"].is_object() {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
+            rc_report(&v)?;
         }
         RcCmd::End { json } => {
             let v: Value = rc_client.send_timeout(
