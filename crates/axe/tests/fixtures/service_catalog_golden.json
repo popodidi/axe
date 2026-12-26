@@ -3734,6 +3734,65 @@
       }
     },
     {
+      "id": "rc.run",
+      "kind": "write",
+      "summary": "Run a list of steps on a client, each as one request of its own (`{\"steps\": [...]}`)",
+      "http": {
+        "method": "POST",
+        "path": "/api/rc/clients/{client}/run"
+      },
+      "cli": [
+        "rc",
+        "run"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "path_params": [
+        "client"
+      ],
+      "query_params": [
+        "timeout_ms",
+        "reason"
+      ],
+      "mcp_name": "rc_run",
+      "annotations": {
+        "title": "rc.run",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "client": {
+            "description": "Path parameter `client`",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Query parameter `reason`",
+            "type": "string"
+          },
+          "timeout_ms": {
+            "description": "Query parameter `timeout_ms`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
       "id": "rc.end",
       "kind": "write",
       "summary": "End the caller's remote-control lease on a client",

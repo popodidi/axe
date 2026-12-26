@@ -275,6 +275,7 @@ enum Operation {
   OPERATION_STORE_STATS = 255 [(name) = "store.stats"];
   OPERATION_TELEMETRY_MAX = 256 [(name) = "telemetry.max"];
   OPERATION_TASK_STATES = 257 [(name) = "task.states"];
+  OPERATION_RC_RUN = 258 [(name) = "rc.run"];
 }
 
 // The kind of address a request went to. `:id` stands for whatever was there; the real value is never sent.
@@ -583,6 +584,7 @@ enum SourceFile {
   SOURCE_FILE_AXE_CORE_NOTIFICATION_NOTICES_RS = 174 [(name) = "axe-core/notification/notices.rs"];
   SOURCE_FILE_AXE_CORE_TELEMETRY_TIMING_RS = 175 [(name) = "axe-core/telemetry/timing.rs"];
   SOURCE_FILE_AXE_CORE_RUNTIME_CLAUDE_RS = 176 [(name) = "axe-core/runtime/claude.rs"];
+  SOURCE_FILE_AXE_CORE_RC_WINDOW_RS = 177 [(name) = "axe-core/rc_window.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.
