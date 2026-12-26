@@ -855,7 +855,8 @@ pub struct Renamed {
 /// The id, session, identity, conduct, notes, wakes, schedules,
 /// subscriptions and watches, goal links, runs, messages, cards and pins are
 /// keyed by the id and stay; the name references stored as text move in one
-/// transaction: task owners, rules and routine owners. Past actor strings
+/// transaction: the owner of its tasks, goals, routines, services and
+/// tunnels, and rules. Past actor strings
 /// stay as written; the `rename` event records the old name, which stays
 /// reserved, resolves to the bot for the server config's Telegram binding,
 /// and keys the bot's folders ([`Bot::home`]). Refused while a run is live:
@@ -905,9 +906,18 @@ pub fn rename(
         &format!("bot:{}", b.name),
         &format!("bot:{new}"),
     )?;
-    tx.execute(
-        "UPDATE services SET owner=?2 WHERE owner=?1",
-        params![format!("bot:{}", b.name), format!("bot:{new}")],
+    for table in ["services", "tunnels"] {
+        tx.execute(
+            &format!("UPDATE {table} SET owner=?2 WHERE owner=?1"),
+            params![format!("bot:{}", b.name), format!("bot:{new}")],
+        )?;
+    }
+    crate::goal::rename_owner(
+        &tx,
+        actor,
+        &format!("bot:{}", b.name),
+        &format!("bot:{new}"),
+        &at,
     )?;
     // Subscriptions are keyed by principal; an owner's `bot` rule names the bot.
     tx.execute(

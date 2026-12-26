@@ -152,7 +152,8 @@ fired,failed` (`--all-services`, `--all-routines`; `unsubscribe` takes the
 same flags); a new service or bot-owned routine starts subscribed to its
 failures. To rename a bot
 and keep everything it has: `axe bot rename OLD NEW --why "..."` (refused
-while it runs, so a bot renames itself, and only itself, from one of its tasks). The old name stays
+while it runs, so a bot renames itself from one of its tasks; afterwards it is
+owner-only until the owner allows others again). The old name stays
 reserved, and the Telegram bot keeps talking for it without a config change.
 To retire a bot and keep all its data: `axe bot archive NAME` (refused while
 it owns open work, which the error lists; `--transfer-to bot:OTHER` gives it

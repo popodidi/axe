@@ -1121,6 +1121,26 @@ pub fn owner_of(conn: &Connection, name: &str) -> Result<Option<(i64, String)>> 
         .optional()?)
 }
 
+/// After a bot rename: its goals follow it, each with an `owner` event.
+pub(crate) fn rename_owner(
+    conn: &Connection,
+    actor: &Actor,
+    from: &str,
+    to: &str,
+    at: &str,
+) -> Result<()> {
+    let ids: Vec<i64> = conn
+        .prepare("SELECT id FROM goals WHERE owner=?1 ORDER BY id")?
+        .query_map([from], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let body = json!({"from": from, "to": to, "why": "bot renamed"}).to_string();
+    for id in ids {
+        conn.execute("UPDATE goals SET owner=?2 WHERE id=?1", params![id, to])?;
+        event(conn, id, actor, "owner", None, None, &body, at)?;
+    }
+    Ok(())
+}
+
 /// Whether bot `bot` (its bare name) is linked to goal `id`.
 pub fn linked(conn: &Connection, id: i64, bot: &str) -> Result<bool> {
     Ok(conn.query_row(

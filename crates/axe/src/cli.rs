@@ -5858,10 +5858,10 @@ enum BotCmd {
         #[arg(long)]
         why: String,
     },
-    /// Rename a bot (an owner decision; refused while it runs). Its id,
-    /// session, notes, wakes, schedules, subscriptions, goals, cards and
-    /// Telegram bot stay; task owners, rules and attached docs move to the
-    /// new name. The old name stays reserved and keys the bot's folders.
+    /// Rename a bot (refused while it runs). Its id, session, notes, wakes,
+    /// schedules, subscriptions, cards and Telegram bot stay; the tasks,
+    /// goals, routines, services and tunnels it owns, its rules and attached
+    /// docs move to the new name. The old name stays reserved and keys the bot's folders.
     Rename {
         name: String,
         new_name: String,

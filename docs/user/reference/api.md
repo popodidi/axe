@@ -133,7 +133,7 @@ bot:<other>` (or `local_bots`, every local bot; `agent`, task runs) grants
 `bot.reach` on it, `axe bot access deny` takes it back and `axe bot access
 show <bot>` lists who may reach it. `axe iam list|grant|revoke` manage any
 binding (a role or one permission, on `*` or `bot:<name>`), e.g.
-`axe iam grant bot:hlab-admin --perm bot.control --on bot:tn-cos`. Both are
+`axe iam grant bot:ops --perm bot.control --on bot:worker`. Both are
 `GET/POST/DELETE /api/iam/bindings` and `/api/bots/<name>/access`; changes
 need `iam.admin` (the owner), are recorded in `iam_events` and send the
 owner one notice. `axe bot access audit-wakes --days 30`
@@ -215,8 +215,10 @@ On top of the route table (`check_bot_exec_fields` in
 - change a primary runtime or another bot's backup without
   [`bot.runtime`](#delegating-runtime-selection), even with `bot.control`,
 - change a bot's channels (`/api/bots/<name>/channels/...`);
-- rename a bot, itself included, to a name that holds access the bot does not
-  have (bindings are by name and do not move);
+- rename a bot, itself included, when that changes who holds access to what:
+  bindings are by name and do not move, so not to a name with bindings of its
+  own, and not a bot another principal holds access on (`local_bots`'
+  `bot.reach` aside: the renamed bot is owner-only);
 - ask for a [sealed form](../concepts/sealed-forms.md) for anything but its
   own bot's or task's secrets (a task run: its own task, or its task owner
   bot's) or the owner's reply key: never another bot's, a git credential

@@ -569,6 +569,35 @@ fn a_bot_changes_its_own_things_and_an_owner_ref_is_a_record() {
         .unwrap();
     let body: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(body["owner_ref"], odd, "{body}");
+    // Its goals follow it.
+    assert_eq!(srv.get("/api/goals/g2")["owner"], "bot:a2");
+    assert_eq!(goal_refs(&srv, "g2", "owner").len(), 1);
+    let (s, v) = call(
+        &srv,
+        "PATCH",
+        "/api/goals/g2",
+        &run,
+        Some(json!({"intent": "still its own", "why": "w"})),
+    );
+    assert_eq!(s, 200, "{v}");
+    // A label is shared: `label.rename`, which bots hold, is its only gate.
+    let (s, v) = call(
+        &srv,
+        "PATCH",
+        "/api/goals/g2",
+        &run,
+        Some(json!({"add_labels": ["old"], "why": "w"})),
+    );
+    assert_eq!(s, 200, "{v}");
+    let (s, v) = call(
+        &srv,
+        "POST",
+        "/api/labels/old/rename",
+        &run,
+        Some(json!({"to": "new", "why": "w"})),
+    );
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(srv.get("/api/goals/g2")["labels"], json!(["new"]));
 }
 
 /// With or without an `owner_ref`, a bot or task run does not change another
@@ -661,11 +690,12 @@ fn a_bot_does_not_change_another_bots_things_whatever_it_cites() {
     assert_eq!(v["bots"], json!(["a", "b"]), "{v}");
 }
 
-/// A bot that renames itself (or that a bot renames) gains no access: not
-/// what the owner granted to a name no bot has yet, nor the default role the
-/// owner took from it. The owner renames as before.
+/// A bot's rename changes no access: not what the owner granted to, or on, a
+/// name no bot has yet, nor the default role the owner took from it, nor
+/// what the owner gave another bot on it. The owner renames as before; a
+/// node, which holds `bot.control` to run bots, does not.
 #[test]
-fn a_bot_gains_no_access_by_a_rename() {
+fn a_bots_rename_changes_no_access() {
     let dir = tempfile::tempdir().unwrap();
     let srv = Server::start(dir.path());
     let (c, a, b) = two_bots(&srv);
@@ -678,6 +708,15 @@ fn a_bot_gains_no_access_by_a_rename() {
         "--on",
         "bot:b",
     ]);
+    srv.ok(&[
+        "iam",
+        "grant",
+        "group:local_bots",
+        "--perm",
+        "bot.runtime",
+        "--on",
+        "bot:chooser",
+    ]);
     // `b` keeps `bot.self` only.
     c.execute_batch(
         "DELETE FROM iam_bindings WHERE principal='bot:b';
@@ -688,7 +727,10 @@ fn a_bot_gains_no_access_by_a_rename() {
     for (token, from, to, gained) in [
         (&a, "a", "planned", "bot.control"),
         (&a, "a", " planned ", "bot.control"),
+        (&a, "a", "chooser", "bot.runtime"),
         (&b, "b", "fresh", "roles/bot.default"),
+        // `planned` would lose its control of `b`.
+        (&b, "b", "fresh", "bot:planned holds bot.control on bot:b"),
     ] {
         let path = format!("/api/bots/{from}/rename");
         let body = json!({"to": to, "why": "w"});
@@ -699,6 +741,18 @@ fn a_bot_gains_no_access_by_a_rename() {
     }
     c.execute("UPDATE bot_runs SET ended_at=started_at", [])
         .unwrap();
+    let node = srv.node_key();
+    for (method, path, body) in [
+        ("POST", "/api/bots/a/rename", json!({"to": "n", "why": "w"})),
+        (
+            "PATCH",
+            "/api/bots/a",
+            json!({"retro": {"on": false}, "why": "w"}),
+        ),
+    ] {
+        let (s, v) = call(&srv, method, path, node, Some(body));
+        assert_eq!(s, 403, "{method} {path}: {v}");
+    }
     srv.ok(&["bot", "rename", "b", "fresh", "--why", "w"]);
     srv.ok(&["bot", "rename", "a", "planned", "--why", "w"]);
 }

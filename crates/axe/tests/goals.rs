@@ -455,7 +455,7 @@ fn cli_drives_goals_through_the_api() {
     .unwrap();
     let out = as_bot(&["goal", "add", "--file", gf, "--owner-ref", "msg #1"]);
     assert!(out.status.success(), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stdout).starts_with("g  proposed  labels=p  bots=a"));
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("g  proposed  labels=p  bots=a  "));
     srv.ok(&["goal", "join", "g", "--bot", "b", "--why", "both"]);
 
     let out = as_bot(&["goal", "activate", "g", "--why", "go"]);

@@ -55,14 +55,15 @@ with several objectives is bad for focus (2026-11-09).
 
 `axe bot rename OLD NEW --why W` (task 1523, 2026-11-23): a bot may rename
 itself, and another only with `bot.control` on it. IAM bindings are by name
-and do not move, so a bot's rename is refused when the new name would hold
-access the old one does not (`iam::gained_by_rename`). Everything keyed by the
-bot's
+and do not move, so a bot's rename is refused when it would change who holds
+access to what (`iam::rename_access`); the owner renames it then, and sets the
+access again. A bot open to `local_bots` is owner-only under its new name. A
+node key renames none. Everything keyed by the bot's
 id stays as it is: session, identity, conduct, notes, wakes, schedules,
 subscriptions and watches, goal links, runs, messages, cards and pins. The
-references that hold the name as text move in one transaction: task owners
-(`bot:OLD`, so asks and their ratings follow), rules matching `bot=OLD` or
-`owner=bot:OLD`, and routine owners. The server then moves the docs attached
+references that hold the name as text move in one transaction: the owner of
+its tasks (`bot:OLD`, so asks and their ratings follow), goals, routines,
+services and tunnels, and rules matching `bot=OLD` or `owner=bot:OLD`. The server then moves the docs attached
 to `owner:bot:OLD` to `owner:bot:NEW` in one doc commit; a failure there is a
 warning, not a rollback. Past actor strings stay as written; the `rename`
 bot event records old and new name, actor, `why` and `owner_ref`, so history

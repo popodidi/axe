@@ -295,11 +295,13 @@ pub fn grants(conn: &Connection, principal: &str) -> Result<Vec<Grant>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// What `to` would hold that `from` does not, if bot `from` took the name
-/// `to` (both `bot:<name>`): bindings are by name and stay behind in a
-/// rename, so the new name brings its own (made for it beforehand, or a new
-/// principal's default role).
-pub fn gained_by_rename(conn: &Connection, from: &str, to: &str) -> Result<Vec<Grant>> {
+/// The access a rename of `from` to `to` (both `bot:<name>`) would change
+/// past what the owner set, one phrase each: bindings are by name and stay
+/// behind, so the new name brings its own. It counts what `to` would hold
+/// that `from` does not (made for it beforehand, or a new principal's default
+/// role), who holds access on `to`, and who loses access on `from` (but not
+/// `local_bots`' `bot.reach`: the bot only gets more closed).
+pub fn rename_access(conn: &Connection, from: &str, to: &str) -> Result<Vec<String>> {
     let mut next = grants(conn, to)?;
     let known: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM principals WHERE id=?1)",
@@ -315,7 +317,24 @@ pub fn gained_by_rename(conn: &Connection, from: &str, to: &str) -> Result<Vec<G
     }
     let held = grants(conn, from)?;
     next.retain(|g| !held.contains(g));
-    Ok(next)
+    let mut out: Vec<String> = next
+        .iter()
+        .map(|g| format!("{to} holds {} on {}", g.name, g.resource))
+        .collect();
+    let mut stmt = conn.prepare(
+        "SELECT principal || ' holds ' || grant_name || ' on ' || resource FROM iam_bindings
+         WHERE resource=?2 OR (resource=?1 AND principal!=?1
+           AND NOT (principal=?3 AND grant_name='bot.reach'))
+         ORDER BY id",
+    )?;
+    let on = stmt.query_map(params![from, to, LOCAL_BOTS], |r| r.get::<_, String>(0))?;
+    for line in on {
+        let line = line?;
+        if !out.contains(&line) {
+            out.push(line);
+        }
+    }
+    Ok(out)
 }
 
 /// Whether a write by `principal`'s credential may name `actor` in its body
