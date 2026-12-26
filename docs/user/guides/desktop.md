@@ -1143,16 +1143,17 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   it into the prompt. Nobody is asked and no frame shows. A bot you have not
   always allowed gets nothing, and a Desktop that does not answer within 0.3 s
   is left out.
-- **Watching/driving indicator, pause, takeover and undo:** a reading/watching
-  bot frames the inner rounded chat and canvas surfaces with a steady cool blue
-  border and soft blue inner light (in both light and dark themes) alongside a
-  compact neutral `<bot> · Watching` pill (**Stop**, full detail in tooltip)
-  centered in the title bar; a writing bot shows a sharper solid blue ring on
-  those surfaces, a compact `<bot> · Driving` pill with `⌘.` and **Take over**
-  (full detail in tooltip) centered across the window, a one-shot touched flash
-  (disabled under reduced motion), and an app-centered attribution line with
-  **Undo**. Any owner pointer/keyboard input outside the pill/consent modal
-  (or owner CLI write) pauses the bot driver (`rc_user_active` with `retry_after_ms`)
+- **Watching/driving indicator, pause, takeover and undo:** one blue ring
+  around the whole window says that a bot is there, the same in every layout.
+  While a bot looks, the ring is thin and a neutral `<bot> · Watching` pill
+  (**Stop**, full detail in tooltip) is centered in the title bar. The ring
+  fades 4 s after the last look; the pill stays as long as the bot may look.
+  While a bot changes things, the ring is thicker and solid, with a
+  `<bot> · Driving` pill with `⌘.` and **Take over** and an app-centered
+  attribution line with **Undo**. The pane or docked chat that changed also
+  flashes once (not under reduced motion). While you work, the ring is dim and
+  the pill says `<bot> · Paused`. Any owner pointer/keyboard input outside the
+  pill/consent modal (or owner CLI write) pauses the bot driver (`rc_user_active` with `retry_after_ms`)
   until 2 s after the last input or **Resume**. Pressing **⌘.**, clicking **Take
   over**/**Stop**, or choosing **Take over** in ⌘K ends the lease
   permanently for that run, posts a short notice in the bot's chat, and

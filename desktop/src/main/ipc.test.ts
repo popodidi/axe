@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { CH, MAX_COPY } from "../shared/ipc";
+import { CH, MAX_COPY, validate } from "../shared/ipc";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC } from "../shared/profiles";
 import type { ClientBridge } from "./client/client-bridge";
 import { DraftStore } from "./drafts";
@@ -76,6 +76,13 @@ describe("IPC boundary", () => {
     ])
       expect(await call(CH.listChats, frame)).toMatchObject({ ok: false, status: 403 });
     expect(bridge.listChats).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes on which panes an rc action touched, for their flash", () => {
+    const [, reply] = validate.rcReply(1, { ok: true, value: { paneId: "pane_2" }, touchedPaneIds: ["pane_2"] });
+    expect(reply).toEqual({ ok: true, value: { paneId: "pane_2" }, touchedPaneIds: ["pane_2"] });
+    expect(validate.rcReply(1, { ok: true, value: null })[1]).toEqual({ ok: true, value: null });
+    for (const touchedPaneIds of ["pane_2", [7], Array(257).fill("p")]) expect(() => validate.rcReply(1, { ok: true, value: null, touchedPaneIds })).toThrow();
   });
 
   it("validates every payload before the bridge sees it", async () => {

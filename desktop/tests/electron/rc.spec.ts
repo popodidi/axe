@@ -269,6 +269,14 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
     if (galleryDir) await page.screenshot({ path: join(galleryDir, "02-driving-after-allow-run.png") });
 
+    // The pane a bot changes flashes, though it is the focused one; the ring around the window stays one.
+    const opened = spawnCliWith(run1.token, "bot:cos", "rc", "do", "workspace.pane.open", "widget=axe.tasks");
+    await expect(page.locator("[data-rc-touched][data-focused]")).toHaveCount(1, { timeout: 5_000 });
+    await expect(page.getByTestId("rc-drive-frame")).toHaveCount(1);
+    const openedRes = await opened.done;
+    expect(openedRes.ok, openedRes.err).toBe(true);
+    await expect(page.locator("[data-rc-touched]")).toHaveCount(0);
+
     // Private read is denied to bot; subsequent read in same run needs no prompt.
     const priv = cliWith(run1.token, "bot:cos", "rc", "show", "companion.messages");
     expect(priv.ok).toBe(false);
@@ -312,6 +320,11 @@ test("bot per-run consent, watching, driving, human-input pause, takeover, undo,
     await expect(watchingPill).toContainText("cos · Watching");
     await expect(watchingPill).toHaveAttribute("title", /cos can see this window \(read only\)/);
     await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "watching");
+
+    // A moment after the look the ring rests, the pill stays.
+    await expect(page.getByTestId("rc-drive-frame")).toHaveAttribute("data-state", "resting", { timeout: 8_000 });
+    await expect(page.getByTestId("rc-drive-frame")).toHaveCSS("opacity", "0");
+    await expect(watchingPill).toBeVisible();
 
     // Finish run2 -> Watching pill and frame disappear immediately (R7 = B), no taken_over banner!
     await rig.finish(run2);
