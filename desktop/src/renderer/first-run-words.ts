@@ -27,13 +27,13 @@ export function installProblem(raw: string, account: string): Problem {
   return { title: `${account} could not be set up`, text: "Try again, or choose another account.", detail: raw };
 }
 
-/** The sign-in was refused, or could not start. */
-export function signInProblem(raw: string | undefined, account: string, how: "code" | "browser" | "key" | "start"): Problem {
+/** The sign-in was refused, or could not start; `other`: the way in this account has besides the one that was tried. */
+export function signInProblem(raw: string | undefined, account: string, how: "code" | "browser" | "key" | "start", other: "key" | "browser" | null = null): Problem {
   const text = {
     code: `${account} did not accept the code. Codes expire after a few minutes, so try again with a new one.`,
     browser: `${account} did not confirm the sign-in. Try again with a new code.`,
     key: `${account} did not accept this API key. Check it, then try again.`,
-    start: `The sign-in to ${account} could not start. Try again, or use an API key.`,
+    start: `The sign-in to ${account} could not start. Try again, or ${other === "key" ? "use an API key" : other === "browser" ? "sign in with your browser" : "choose another account"}.`,
   }[how];
   return { title: "That did not work", text, ...(raw ? { detail: raw } : {}) };
 }

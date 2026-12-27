@@ -1,15 +1,15 @@
 /**
- * Desktop's own update, a pill in the chrome strip (axe-desktop-app.md §3.7):
+ * The app's own update, a pill in the chrome strip (`UpdateBanner`):
  *
  * - unsigned build: "Update available (vX) — Download DMG ↗" (Main opens
  *   the `.dmg` in the browser; the user drags the new app over the old);
  * - signed build: "Update ready (vX) — Restart to install".
  *
  * When the server paused the local node below its `min_node_protocol` (HTTP
- * 426, `nodeSkew`), the update is required: "Update Axe Desktop required
- * (426)" with "Update Axe Desktop", which installs a ready update,
- * downloads an offered one, or checks first. The bundled node never
- * upgrades itself inside the app.
+ * 426, `nodeSkew`), the update is required: a card above the panes
+ * (`UpdateRequired`) instead of the pill, "Update Axe required (426)" with
+ * "Update Axe", which installs a ready update, downloads an offered one, or
+ * checks first. The bundled node never upgrades itself inside the app.
  *
  * Otherwise nothing shows while checking, downloading, up to date or after a failed
  * check (Settings → Updates says why). `useUpdates` follows Main's state.

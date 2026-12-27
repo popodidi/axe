@@ -231,8 +231,8 @@ export type AxeApi = {
   /** Whether an axe server already answers on a loopback address. */
   detectLocalServer(listen?: string): Promise<Result<{ running: boolean }>>;
   setAppSettings(patch: AppSettingsPatch): Promise<Result<AppSettings>>;
-  /** Shows a profile's allocated server or node directory in the file manager. */
-  revealDir(id: string, part: "server" | "node"): Promise<Result<null>>;
+  /** Shows a profile's allocated server or node directory in the file manager; `log`: the folder with its log. */
+  revealDir(id: string, part: "server" | "node", what?: "log"): Promise<Result<null>>;
 
   // The `axe` command in PATH (shared/cli.ts).
   /** Every `axe` the shell sees, classified; read again on each call. */

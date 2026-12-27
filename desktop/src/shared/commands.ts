@@ -120,7 +120,7 @@ export const COMMANDS = {
   "message.press": { area: "You only", title: "Press a message's button, react, edit a message", owner: WRITES_AS_YOU },
   "message.delete": { area: "You only", title: "Delete a message", owner: DELETING },
   "thread.start": { area: "You only", title: "Start a thread", owner: WRITES_AS_YOU },
-  "chat.rename": { area: "You only", title: "Rename or archive a chat, a thread or a bot", owner: SERVER },
+  "chat.rename": { area: "You only", title: "Rename or archive a chat, a thread or a bot", owner: `renaming in the window: ${SERVER}` },
   "bot.start": { area: "You only", title: "Start a chat with a bot", owner: SERVER },
   "node.speech": { area: "You only", title: "Choose a node's speech model", owner: SERVER },
   "voice.record": { area: "You only", title: "Record with the microphone", owner: "recording with the microphone" },

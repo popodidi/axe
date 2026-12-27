@@ -89,6 +89,10 @@ describe("the words for a failure", () => {
 
   it("says what to do about a refused sign-in, per way in", () => {
     for (const [how, text] of [["code", /did not accept the code/], ["browser", /did not confirm/], ["key", /did not accept this API key/], ["start", /could not start/]] as const) expect(signInProblem("401", "Claude", how).text).toMatch(text);
+    // Only what the account has: Google takes no key, and another provider nothing else.
+    expect(signInProblem("x", "ChatGPT", "start", "key").text).toBe("The sign-in to ChatGPT could not start. Try again, or use an API key.");
+    expect(signInProblem("x", "ChatGPT", "start", "browser").text).toBe("The sign-in to ChatGPT could not start. Try again, or sign in with your browser.");
+    expect(signInProblem("x", "Google", "start").text).toBe("The sign-in to Google could not start. Try again, or choose another account.");
   });
 
   it("words a refused rename without the server's command hints", () => {

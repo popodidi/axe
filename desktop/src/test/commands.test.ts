@@ -83,8 +83,9 @@ describe("the shared command list", () => {
   });
 
   it("covers every reason remote control refuses for", () => {
-    const reasons = new Set(commandList().flatMap(([, c]) => (c.owner ? [c.owner] : [])));
-    expect(RC_OWNER_ONLY.map((o) => o.what).filter((w) => !reasons.has(w))).toEqual([]);
+    // An entry's reason may go on to say why ("closing the window, which is …").
+    const reasons = commandList().flatMap(([, c]) => (c.owner ? [c.owner] : []));
+    expect(RC_OWNER_ONLY.map((o) => o.what).filter((w) => !reasons.some((r) => r === w || r.startsWith(`${w},`) || r.startsWith(`${w}:`)))).toEqual([]);
   });
 
   it("reaches every entry that changes something from a command", () => {

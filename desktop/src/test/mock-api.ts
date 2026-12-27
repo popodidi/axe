@@ -1644,8 +1644,8 @@ export class MockApi implements AxeApi {
       return { ok: true as const, value: this.profiles.app };
     });
   }
-  revealDir(id: string, part: "server" | "node") {
-    return this.reply("revealDir", [id, part], () => ({ ok: true as const, value: null }));
+  revealDir(id: string, part: "server" | "node", what?: "log") {
+    return this.reply("revealDir", what ? [id, part, what] : [id, part], () => ({ ok: true as const, value: null }));
   }
 
   // ---- the axe command ------------------------------------------------------

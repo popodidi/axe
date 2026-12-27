@@ -511,8 +511,9 @@ export const validateProfile = {
     if (r.removeNode !== undefined && typeof r.removeNode !== "boolean") throw new InvalidPayload("removeNode: a boolean");
     return [{ removeNode: r.removeNode === true } as NodeLeave] as const;
   },
-  part(id: unknown, part: unknown) {
+  part(id: unknown, part: unknown, what?: unknown) {
     if (part !== "server" && part !== "node") throw new InvalidPayload("part: server or node");
-    return [profileId(id), part] as const;
+    if (what !== undefined && what !== "log") throw new InvalidPayload("what: log");
+    return [profileId(id), part, what] as const;
   },
 };

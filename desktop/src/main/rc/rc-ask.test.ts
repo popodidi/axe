@@ -268,6 +268,8 @@ describe("always the owner's", () => {
     ["chat.archive", "deleting"],
     ["settings.updates.install", "installing updates"],
     ["profile.switch", "switching the profile"],
+    ["window.close", "closing the window"],
+    ["chat.rename", "renaming in the window"],
   ];
   it.each(OWNERS)("refuses %s by name, to a bot and in steps, and it cannot be declared", async (name, what) => {
     expect(ownerOnly(name)).toBe(what);

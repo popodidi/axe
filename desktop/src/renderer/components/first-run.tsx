@@ -266,7 +266,7 @@ export function FirstRun({ state, embedded = false, onCreate }: FirstRunProps) {
         onRestart={() => void again()}
         trouble={a.nodeError ?? runtimes.error?.message}
         onBack={() => setPicked(null)}
-        onLog={local && profile ? () => void api.revealDir(profile.id, "node") : undefined}
+        onLog={local && profile ? () => void api.revealDir(profile.id, "node", "log") : undefined}
         onCreate={onCreate}
       />
     );
@@ -307,7 +307,7 @@ export function FirstRun({ state, embedded = false, onCreate }: FirstRunProps) {
       embedded={embedded}
       foot={foot}
     >
-      {start && <Trouble problem={start.problem} busy={retrying || a.phase === "switching"} onRetry={() => void again()} onLog={profile && start.part ? () => void api.revealDir(profile.id, start.part!) : undefined} />}
+      {start && <Trouble problem={start.problem} busy={retrying || a.phase === "switching"} onRetry={() => void again()} onLog={profile && start.part ? () => void api.revealDir(profile.id, start.part!, "log") : undefined} />}
       {start?.key && (
         <Button data-control="first-run-key" size="md" onClick={() => setElsewhere(conn.serverUrl ?? "")}>
           Enter its API key
@@ -377,6 +377,8 @@ function AccountSetup({
   const [flow, setFlow] = useState<Flow>({ k: "wait" });
   const [provider, setProvider] = useState<string | null>(null);
   const { harness, name } = account;
+  /** The account's other way in: Google has no key, and another provider has nothing else. */
+  const other = !account.site || harness === "antigravity" ? null : how.method === "device" ? "key" : "browser";
   const on = node ? { node } : {};
   const reports = view?.runtimes.filter((r) => r.harness === harness) ?? [];
   const login = flow.k === "signin" || flow.k === "checking" ? flow.in : null;
@@ -456,13 +458,13 @@ function AccountSetup({
         }
         if (n !== newest.current) return;
         if (how.method === "device" && !login.device?.url) {
-          setFlow({ k: "failed", problem: signInProblem(login.device?.output.trim() || "no sign-in page was given", name, "start") });
+          setFlow({ k: "failed", problem: signInProblem(login.device?.output.trim() || "no sign-in page was given", name, "start", other) });
           return;
         }
         if (open && login.device?.url) void api.openExternal(login.device.url);
         setFlow({ k: "signin", in: { runtime, login, form, bad, prior, at: Date.now(), seen: false }, opened: open });
       },
-      (e) => signInProblem(message(e), name, "start"),
+      (e) => signInProblem(message(e), name, "start", other),
     );
   };
 
@@ -509,12 +511,11 @@ function AccountSetup({
           : null;
 
   const screen = { embedded, onBack };
-  const byKey = account.site ? (
-    <Button data-control="first-run-method" variant="link" onClick={() => onHow(how.method === "device" ? { method: "api_key" } : { method: "device" })}>
-      {how.method === "device" ? "Use an API key instead" : "Sign in with your browser instead"}
+  const otherWay = other ? (
+    <Button data-control="first-run-method" variant="link" onClick={() => onHow({ method: other === "key" ? "api_key" : "device" })}>
+      {other === "key" ? "Use an API key instead" : "Sign in with your browser instead"}
     </Button>
   ) : null;
-  const canKey = harness !== "antigravity" ? byKey : null;
   const otherAccount = (
     <Button data-control="first-run-other" variant="link" onClick={onBack}>
       Choose another account
@@ -526,7 +527,7 @@ function AccountSetup({
       <Screen {...screen} step="failed" title={flow.k === "checking" || flow.k === "signin" ? `Sign in to ${name}` : `Setting up ${name}`}>
         <Trouble problem={problem} onRetry={flow.k === "wait" ? onRestart : onRetry} onLog={flow.k === "installing" || flow.k === "wait" ? onLog : undefined} />
         <div className={styles.row}>
-          {flow.k !== "installing" && canKey}
+          {flow.k !== "installing" && otherWay}
           {otherAccount}
         </div>
       </Screen>
@@ -589,7 +590,7 @@ function AccountSetup({
           {flow.k === "checking" && <Waiting testId="checking">Checking the key</Waiting>}
           <Privacy />
         </div>
-        <div className={styles.row}>{byKey}</div>
+        <div className={styles.row}>{otherWay}</div>
       </Screen>
     );
   }
@@ -637,7 +638,7 @@ function AccountSetup({
       name={name}
       site={account.site ?? ""}
       login={flow.k === "signin" ? flow.in : null}
-      other={canKey}
+      other={otherWay}
       onOpen={(l) => {
         if (Date.now() - l.at > LOGIN_FRESH_MS) return void signIn(null, true);
         void api.openExternal(l.login.device!.url!);

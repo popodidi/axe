@@ -1,8 +1,7 @@
 /**
- * The notifications opt-in (store doc
- * harvis/docs/decisions/axe-desktop-notifications-design.md §3 step 1): a
- * calm card above the HUD once a bot has answered or a task exists and the
- * owner has no subscriptions yet (Main decides, `notificationOffer`; asked
+ * The notifications opt-in: a calm card above the panes and the docked chat,
+ * or a strip under the full chat's header, once a bot has answered or a task
+ * exists and the owner has no subscriptions yet (Main decides, `notificationOffer`; asked
  * again after each bot message or task change until then). Enable writes
  * the quiet defaults on the server and shows one banner, which makes macOS
  * ask to allow notifications; Not now hides it on this Mac.

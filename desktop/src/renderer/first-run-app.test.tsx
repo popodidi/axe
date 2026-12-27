@@ -88,10 +88,35 @@ describe("Axe on this Mac", () => {
     expect(problem.textContent).toContain("Another program uses the port Axe needs.");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Claude/ }).disabled).toBe(true);
     await user.click(screen.getByRole("button", { name: "Show log" }));
-    expect(called(api, "revealDir")[0]!.args).toEqual(["this-mac", "server"]);
+    expect(called(api, "revealDir")[0]!.args).toEqual(["this-mac", "server", "log"]);
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await eventually(() => expect(screen.queryByTestId("first-run-problem")).toBeNull());
     expect(called(api, "startSetup")).toHaveLength(1);
+  });
+
+  it.each([
+    ["Claude", "use an API key", "Use an API key instead"],
+    ["Google", "choose another account", null],
+    ["Another provider", "choose another account", null],
+  ])("a sign-in to %s that cannot start offers only what that account has", async (name, words, way) => {
+    const api = await started();
+    api.runtimes = [];
+    api.failing.set("loginRuntime", { status: 500, error: "boom" });
+    const { user } = mountApp(api);
+    if (way === null) await user.click(await screen.findByRole("button", { name: /^More/ }));
+    await user.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+    if (name === "Another provider") {
+      await user.click(await screen.findByRole("combobox", { name: "Provider" }));
+      await user.click(await screen.findByRole("option", { name: "OpenRouter" }));
+    }
+    const problem = await screen.findByTestId("first-run-problem");
+    expect(problem.textContent).toContain(`The sign-in to ${name} could not start. Try again, or ${words}.`);
+    expect(screen.queryAllByRole("button", { name: /instead$/ }).map((b) => b.textContent)).toEqual(way ? [way] : []);
+    expect(screen.getByRole("button", { name: "Choose another account" })).toBeTruthy();
+    if (!way) return;
+    // By key the other way in is the browser.
+    await user.click(screen.getByRole("button", { name: way }));
+    await eventually(() => expect(screen.getByTestId("first-run-problem").textContent).toContain("Try again, or sign in with your browser."));
   });
 
   it("names one that runs already in one line, with Change", async () => {

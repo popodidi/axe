@@ -1,9 +1,9 @@
 @value stripCompact, titleBarNarrow from "../styles/breakpoints.module.css";
 
-/* Remote control's indicators (axe-desktop-shell.md §5): one ring around the
-   whole window, the chrome strip pill, the touched flash, the attribution line
-   and the consent dialog. Desktop/Quiet tokens only; nothing pulses,
-   breathes or spins. */
+/* Remote control's indicators: one ring around the whole window, the chrome
+   strip pill with the last change in it, the docked chat's touched flash and
+   the consent dialog; then the list of allowed bots in Settings. Tokens only;
+   nothing pulses, breathes or spins. */
 
 /* In the frame outside every panel, above dialogs: always the one ring. */
 .ring {

@@ -11,6 +11,7 @@ import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesSt
 import { parseRef, portalPath } from "../shared/refs";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
 import { PairingError } from "./client/pairing";
+import { logPlace } from "./daemon-log";
 import { shellEnv } from "./cli/shell-env";
 import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
 import type { DraftStore } from "./drafts";
@@ -872,12 +873,12 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   );
   handle(
     CH.revealDir,
-    guard((id: unknown, part: unknown) => {
-      const [pid, which] = validateProfile.part(id, part);
+    guard((id: unknown, part: unknown, what: unknown) => {
+      const [pid, which, log] = validateProfile.part(id, part, what);
       const p = P.store.get(pid);
       const dir = which === "server" ? (p?.server.mode === "local" ? p.server.dir : undefined) : p?.node.dir;
       if (!dir) return refused(404, `no ${which} directory for that profile`);
-      P.reveal(dir);
+      P.reveal(log ? logPlace(dir, which) : dir);
       return ok(null);
     }),
   );

@@ -4,7 +4,7 @@
  * payload is checked before the bridge sees it, and only allowed URLs reach
  * `shell.openExternal`.
  */
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -342,6 +342,7 @@ describe("IPC boundary: profiles", () => {
       [CH.deleteProfile, [42]],
       [CH.setAppSettings, [{ theme: "neon" }]],
       [CH.revealDir, ["x", "logs"]],
+      [CH.revealDir, ["x", "server", "/etc"]],
       [CH.testConnection, [{ url: "ftp://a.example" }]],
     ] as [string, unknown[]][])
       expect(await call(ch, APP, ...args), ch).toMatchObject({ ok: false, status: 400 });
@@ -401,6 +402,15 @@ describe("IPC boundary: profiles", () => {
     expect(await call(CH.revealDir, APP, local.value.id, "server")).toEqual({ ok: true, value: null });
     expect(await call(CH.revealDir, APP, remote.value.id, "server")).toMatchObject({ ok: false, status: 404 });
     expect(revealed).toEqual([local.value.server.dir]);
+    // Its log: the file in its folder, else what it printed first, else the directory.
+    const dir = local.value.server.dir;
+    const showLog = async () => (await call(CH.revealDir, APP, local.value.id, "server", "log"), revealed.at(-1));
+    expect(await showLog()).toBe(dir);
+    mkdirSync(join(dir, "log"), { recursive: true });
+    writeFileSync(join(dir, "log", "launchd.log"), "x");
+    expect(await showLog()).toBe(join(dir, "log", "launchd.log"));
+    writeFileSync(join(dir, "log", "server.log"), "x");
+    expect(await showLog()).toBe(join(dir, "log", "server.log"));
     expect(await call(CH.setAppSettings, APP, { theme: "light" })).toEqual({ ok: true, value: { theme: "light", appIcon: "light", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC } });
     expect(await call(CH.setAppSettings, APP, { appIcon: "auto" })).toMatchObject({ ok: true, value: { theme: "light", appIcon: "auto" } });
     expect(await call(CH.setAppSettings, APP, { appIcon: "blue" })).toMatchObject({ ok: false, status: 400 });

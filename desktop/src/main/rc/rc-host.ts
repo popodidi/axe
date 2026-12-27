@@ -46,6 +46,7 @@ import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type NotificationPrefs, type RcSetti
 import {
   nearest,
   ownerOnly,
+  ownerOnlyHint,
   RC_ASK_GRACE_MS,
   RC_ASK_MAX_OPEN,
   RC_ASK_MS,
@@ -2166,7 +2167,7 @@ export class RcHost {
 
   private unknownError(name: string, action: boolean): RcError {
     const owners = ownerOnly(name);
-    if (owners) return rcError(403, "rc_denied", `${name}: ${owners} is always the owner's`, "ask the owner to do it in the window");
+    if (owners) return rcError(403, "rc_denied", `${name}: ${owners} is always the owner's`, ownerOnlyHint(name));
     const names = [...this.entries.values()].filter((e) => !!e.action === action).map((e) => e.name);
     return rcError(404, "rc_unknown", `no ${action ? "action" : "path"} ${name}`, `nearest: ${nearest(name, names).join(", ")}`);
   }

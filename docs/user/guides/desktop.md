@@ -117,8 +117,7 @@ is and never shows these screens.
 **If something fails,** the screen says why, with **Try again**:
 
 - **Axe could not start on this Mac:** often another program uses its port.
-  **Show log** shows the server's or node's folder in the Finder; the log
-  is in its `log` folder.
+  **Show log** shows the server's or node's log in the Finder.
 - **The download stopped:** check the connection. **Choose another account**
   goes back.
 - **That did not work:** the provider refused the code or key. Codes expire
