@@ -16,6 +16,8 @@ export type Recording = {
   fellBack?: boolean;
 };
 export type Microphone = { id: string; label: string };
+/** The microphones as the menu lists them: a missing label gets a number. */
+export const micLabels = (list: Microphone[]) => list.map((m, i) => ({ id: m.id, label: m.label || `Microphone ${i + 1}` }));
 export type Recorder = {
   /** Starts recording from `deviceId` (the system default when absent or gone). */
   start(o: { deviceId?: string }): Promise<Recording>;

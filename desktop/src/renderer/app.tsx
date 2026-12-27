@@ -6,9 +6,9 @@
  * covers the workspace and the companion (`FirstRunWindow`).
  *
  * Remote control's driving indicator (the window frame, the centered chrome
- * pill, the app-centered attribution line and the consent dialog) sits in the
- * chrome strip (`middle`) and over the root, fed by `useRcDrive`. */
-import { Button, Dialog, ToastProvider } from "@axe-os/ui";
+ * pill with the last change, and the consent dialog) sits in the chrome strip
+ * (`middle`) and over the root, fed by `useRcDrive`. */
+import { Button, Dialog, ToastProvider, useToast } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AxeApi } from "../shared/ipc";
 import { AxeContext } from "./api";
@@ -51,7 +51,7 @@ import { CardStack } from "./components/card-stack";
 import { NotifyOffer } from "./components/notify-offer";
 import { UpdateBanner, UpdateRequired, useUpdates } from "./components/update-banner";
 import banners from "./components/activation-banner.module.css";
-import { clampRailWidth, clampWidth, createHud, executeChatCommand, HudContext, useHud, useHudStore, type HudStore } from "./hud-store";
+import { clampRailWidth, clampWidth, createHud, FULL_RAIL_MIN_WIDTH, HudContext, useHud, useHudStore, type HudStore } from "./hud-store";
 import { shortcutKeycap } from "../shared/shortcuts";
 import { createDraftStore, DraftContext, ProfileIdContext, useDraftStore, type DraftStoreApi } from "./draft-store";
 import { useAxe } from "./api";
@@ -65,8 +65,13 @@ import { useRcUi } from "./rc-ui";
 import { companionPatch, parseUiState, pickUiState } from "./ui-state";
 import { useOverlayCoversCanvas } from "./native-occlusion";
 import { clickOnModifiedEnter, replayAppKey } from "./key-scope";
+import { isRunnable, runCommand, type CommandWindow, type RunnableCommand } from "./commands";
+import { CanvasLayouts } from "./components/canvas-layouts";
+import { openLayout } from "./layouts";
+import { revealCanvas } from "./link-router";
+import type { CommandId } from "../shared/commands";
 import { useOpenTargets } from "./open-targets";
-import { RcAttributionBar, RcConsentDialog, RcDrivePill, RcRing, useRcDrive } from "./components/rc-drive";
+import { RcConsentDialog, RcDrivePill, RcRing, useRcDrive } from "./components/rc-drive";
 
 export function Providers({
   api,
@@ -109,7 +114,7 @@ export function Providers({
 function ReportError() {
   const { report, canSend } = usePrivacyActions();
   return canSend ? (
-    <Button data-control="report-problem" variant="ghost" onClick={() => report(null)}>
+    <Button data-control="report-problem" data-command="report.problem" variant="ghost" onClick={() => report(null)}>
       Report…
     </Button>
   ) : null;
@@ -308,15 +313,31 @@ function Shell() {
   }, [settings, state, workspaceLoading, openAt]);
   // Native menu actions: Settings… (the section shown last), Check for Updates… (Updates).
   useEffect(() => api.onOpenSettings((at) => (at ? openAt(at) : openSettings())), [api, openAt, openSettings]);
+  const toast = useToast();
+  /** Runs a command of the shared list (shared/commands.ts): the title bar and ⌘K. */
+  const command = useMemo(() => {
+    const window: CommandWindow = { api, hud: store, workspace, openSettings: openAt };
+    return (id: CommandId, layout?: string) => {
+      if (isRunnable(id)) runCommand(id satisfies RunnableCommand, window);
+      else if (id === "layouts.open" && layout !== undefined)
+        void openLayout(api, workspace, layout).then((r) => {
+          if (!r.ok) toast.error("Could not open the layout", r.error.message);
+          else revealCanvas(store);
+        });
+    };
+  }, [api, store, workspace, openAt, toast]);
   const active = state?.profiles.find((p) => p.id === activeId);
   const form = useHud((s) => s.form);
   const fullExit = useFullExit(form);
   const side = useHud((s) => s.side);
   const cmdk = useHud((s) => s.cmdk);
+  /** While the tour runs, no offer comes between. */
+  const touring = useHud((s) => !!s.tour?.on);
+  const layoutsOpen = useHud((s) => s.layouts);
   const railCollapsed = useHud((s) => s.railCollapsed);
   const narrowRailOpen = useHud((s) => s.narrowRailOpen);
   const win = useWindowSize();
-  const isNarrowFull = win.w < 760;
+  const isNarrowFull = win.w < FULL_RAIL_MIN_WIDTH;
   const railVisible = form === "full" && (isNarrowFull ? narrowRailOpen : !railCollapsed);
   const preview = useHud((s) => s.preview);
   // A switch away from an active profile drops that profile's chat, ⌘K and
@@ -328,7 +349,7 @@ function Shell() {
     if (before === activeId) return;
     lastActive.current = activeId;
     if (!before) return;
-    store.setState({ chatId: null, threadId: null, threadDraft: null, cmdk: false, cmdkIntent: null, cmdkNewTab: false, preview: null });
+    store.setState({ chatId: null, threadId: null, threadDraft: null, tour: null, layouts: false, cmdk: false, cmdkIntent: null, cmdkNewTab: false, preview: null });
   }, [activeId, store]);
 
   // Hydrate and persist per-profile canvas layout/config/UI state and the
@@ -437,6 +458,7 @@ function Shell() {
   const upperModalOccluding =
     !activeId ||
     cmdk ||
+    layoutsOpen ||
     settings ||
     adding ||
     !!reporting ||
@@ -464,24 +486,10 @@ function Shell() {
   const settingsDialog = (
     <SettingsDialog key={opened} open={settings} onOpenChange={setSettings} state={state} updates={updates} target={target} onSectionChange={onSectionChange} onHeld={onHeld} />
   );
-  if (!state.profiles.length || active?.setup)
-    return (
-      <Frame
-        theme={resolvedTheme}
-        end={state.profiles.length > 1 && <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />}
-        cards={
-          <CardStack hasPanes={false} panesShown={false} below={null}>
-            <UpdateRequired state={updates} />
-          </CardStack>
-        }
-      >
-        <FirstRunWindow state={state} onFound={onFound} />
-        {active && settingsDialog}
-        {pair}
-        {newProfile}
-        {reportDialog}
-      </Frame>
-    );
+  // One tree for the first run and the workspace: what is open over them
+  // (Settings, a report, the profile menu) stays as it is, typed text too,
+  // when a first run ends or gives way to another profile.
+  const firstRun = !state.profiles.length || !!active?.setup;
   const isFull = form === "full";
   const isHidden = form === "hidden";
   const searchKey = shortcutKeycap("search");
@@ -491,32 +499,36 @@ function Shell() {
     <ProfileIdContext.Provider value={activeProfileKey}>
       <Frame
       theme={resolvedTheme}
-      showCanvas={!!activeId}
-      profileId={activeId ?? null}
+      showCanvas={!firstRun && !!activeId}
+      profileId={firstRun ? null : (activeId ?? null)}
       flashedPaneIds={flashedPaneIds}
       canvasLoading={workspaceLoading}
       middle={
-        <div className={banners.pills}>
-          <RcDrivePill drive={drive} />
-          <ActivationBanner state={state} onSettings={openSettings} />
-          {!state.activation.error && <CliBanner />}
-          <UpdateBanner state={updates} />
-        </div>
+        !firstRun && (
+          <div className={banners.pills}>
+            <RcDrivePill drive={drive} />
+            <ActivationBanner state={state} onSettings={openSettings} />
+            {!state.activation.error && <CliBanner />}
+            <UpdateBanner state={updates} />
+          </div>
+        )
       }
       start={
+        !firstRun &&
         activeId && (
           <>
             {isFull && (
               <ChromeButton
                 label={railVisible ? "Hide chat list" : "Show chat list"}
                 pressed={railVisible}
-                onClick={() => store.getState().toggleRail(isNarrowFull)}
+                onClick={() => command("sidebar.toggle")}
+                command="sidebar.toggle"
                 testId="chat-list-toggle"
               >
                 <SidebarGlyph />
               </ChromeButton>
             )}
-            <ChromeButton label={`Search (${searchKey})`} pressed={cmdk} onClick={() => store.getState().setCmdk(!cmdk)} testId="chrome-search">
+            <ChromeButton label={`Search (${searchKey})`} pressed={cmdk} onClick={() => command("search.toggle")} command="search.toggle" testId="chrome-search">
               <SearchGlyph />
             </ChromeButton>
           </>
@@ -524,27 +536,32 @@ function Shell() {
       }
       end={
         <>
-          <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />
-          <ChromeButton
-            label={resolvedTheme === "light" ? "Switch to dark theme" : "Switch to light theme"}
-            onClick={() => void api.setAppSettings({ theme: resolvedTheme === "light" ? "dark" : "light" })}
-            testId="chrome-theme"
-          >
-            {resolvedTheme === "light" ? <MoonGlyph /> : <SunGlyph />}
-          </ChromeButton>
-          {activeId && (
+          {(!firstRun || state.profiles.length > 1) && <ProfileSwitcher state={state} onNew={() => setAdding(true)} onSettings={openSettings} />}
+          {!firstRun && (
+            <ChromeButton
+              label={resolvedTheme === "light" ? "Switch to dark theme" : "Switch to light theme"}
+              onClick={() => command("theme.toggle")}
+              command="theme.toggle"
+              testId="chrome-theme"
+            >
+              {resolvedTheme === "light" ? <MoonGlyph /> : <SunGlyph />}
+            </ChromeButton>
+          )}
+          {!firstRun && activeId && (
             <>
               <ChromeDivider />
               <ChromeButton
                 label={isFull ? `Side chat (${layoutKey})` : `Full-area chat (${layoutKey})`}
-                onClick={() => executeChatCommand("toggle_chat_layout", store, { focusHost: () => api.focusHost?.() })}
+                onClick={() => command("chat.layout")}
+                command="chat.layout"
                 testId="chrome-chat-layout"
               >
                 {isFull ? <RestoreGlyph /> : <ExpandGlyph />}
               </ChromeButton>
               <ChromeButton
                 label={isHidden ? `Show chat (${visibilityKey})` : `Hide chat (${visibilityKey})`}
-                onClick={() => executeChatCommand("toggle_chat_visibility", store, { focusHost: () => api.focusHost?.() })}
+                onClick={() => command("chat.visibility")}
+                command="chat.visibility"
                 testId={isHidden ? "chrome-chat-show" : "chrome-chat-hide"}
               >
                 {isHidden ? <DockGlyph side={side} /> : <CollapseGlyph />}
@@ -555,10 +572,11 @@ function Shell() {
       }
       cards={
         <>
-        <CardStack {...panes} below={<RcAttributionBar drive={drive} />}>
+        <CardStack hasPanes={!firstRun && panes.hasPanes} panesShown={!firstRun && panes.panesShown}>
           <UpdateRequired state={updates} />
-          {found && (
+          {!firstRun && found && (
             <FoundAxe
+              data-command="setup.finish"
               onClose={() => setFound(false)}
               onChange={() => {
                 setFound(false);
@@ -566,37 +584,40 @@ function Shell() {
               }}
             />
           )}
-          {!isFull && <NotifyOffer profile={activeId ?? null} />}
-          {activeId && !workspaceLoading && <PrivacyNotice key={activeId} driven={drive.driver !== null || drive.watcher !== null || !!drive.prompt} />}
+          {!firstRun && !isFull && !touring && <NotifyOffer profile={activeId ?? null} />}
+          {!firstRun && activeId && !workspaceLoading && <PrivacyNotice key={activeId} driven={drive.driver !== null || drive.watcher !== null || !!drive.prompt} />}
         </CardStack>
-        <RcPointer {...panes} stopped={!!drive.takenOver || !state.app.rc.enabled} />
-        <RcQuestions {...panes} questions={drive.questions} />
+        {!firstRun && <RcPointer {...panes} stopped={!!drive.takenOver || !state.app.rc.enabled} />}
+        {!firstRun && <RcQuestions {...panes} questions={drive.questions} />}
         </>
       }
     >
-      {activeId && !workspaceLoading && (
+      {firstRun && <FirstRunWindow state={state} onFound={onFound} />}
+      {!firstRun && activeId && !workspaceLoading && (
         <Hud
           key={activeId}
           profileId={activeId}
           theme={resolvedTheme}
           previewOccluded={upperModalOccluding}
           onSettings={(at) => (at ? openAt(at) : openSettings())}
+          onCommand={command}
           local={active?.server.mode === "local"}
           nodeRunning={state.activation.node === "running"}
           onWidth={(w) => void api.updateProfile(activeId, { sideWidth: w })}
           onRailWidth={(w) => void api.updateProfile(activeId, { railWidth: w })}
           drive={drive}
           flashCompanion={flashTarget === "companion" && form === "side"}
-          notice={<NotifyOffer profile={activeId} inline />}
+          notice={!touring && <NotifyOffer profile={activeId} inline />}
         />
       )}
+      {!firstRun && activeId && <CanvasLayouts />}
       {settingsDialog}
       {pair}
       {newProfile}
       {reportDialog}
-      <RcConsentDialog drive={drive} />
+      {!firstRun && <RcConsentDialog drive={drive} />}
       {/* The docked chat and a pane flash by themselves; any other change is the window's. */}
-      <RcRing drive={drive} flash={flashTarget === "companion" ? form !== "side" : flashTarget === "window" && !flashedPaneIds.size} />
+      {!firstRun && <RcRing drive={drive} flash={flashTarget === "companion" ? form !== "side" : flashTarget === "window" && !flashedPaneIds.size} />}
     </Frame>
     </ProfileIdContext.Provider>
   );

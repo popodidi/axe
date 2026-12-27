@@ -143,13 +143,8 @@ The axe server only relays: it lists the connected clients and passes each
 request, with the caller it verified, to one of them.
 
 - `src/shared/rc.ts`: `defineRc()` declares a path or action (kind, scope,
-  private, summary, JSON Schema) next to the state it exposes; the companion's
-  and app's are in `src/shared/companion-rc.ts` (`companion.form`,
-  `companion.side`, `companion.width`, `companion.messages` [private],
-  `settings.theme`, `settings.appIcon`, `profile.active`, `rc.leases`, `search.open`, `ui.toast`),
-  and Settings' in `src/shared/settings-rc.ts` (`settings.open`, `settings.close`,
-  and the notification panels as `settings.rules.*` and
-  `settings.notifications.*`, with the text the owner reads for each change).
+  private, summary, JSON Schema) next to the state it exposes; the entries
+  are in `src/shared/*-rc.ts`, with the text the owner reads for each change.
   Remote control settings, consent answers and allow lists are never in the
   manifest. A name is never repurposed: a breaking change gets a new one.
 - `src/main/rc/rc-host.ts` (`RcHost`): the manifest, its `schema_rev`, Ajv
@@ -169,9 +164,9 @@ request, with the caller it verified, to one of them.
 - `src/renderer/components/rc-drive.tsx`: the Layer-4 consent dialog (above
   global search ⌘K), one blue ring around the whole window (it rests 4 s
   after a watching bot's last look; the pill stays), compact chrome strip pill
-  (`<bot> · Watching` + Stop / `<bot> · Driving` + Take over, with full detail in
-  tooltip/aria-label; Paused; Taken over with Undo all), one-shot touched
-  flash (off under reduced motion), attribution line with Undo, `⌘.` takeover
+  (`<bot> · Watching` + Stop / `<bot> · Driving` + Take over, the last change with Undo,
+  full detail in tooltip/aria-label; Paused; Taken over with Undo all), one-shot touched
+  flash (off under reduced motion), `⌘.` takeover
   (also in ⌘K), and **Settings → Remote Control** (On/Off, revocable allowed
   bots, muted bots).
 - `src/main/rc/rc-ui-channel.ts` carries a validated call to the window
@@ -188,7 +183,8 @@ request, with the caller it verified, to one of them.
 - `ClientBridge` opens the chat socket with `?rc=1` on a server with
   capability `rc`, sends `rc_hello` (the profile's random `rcClientId` in
   `profiles.json`, this Mac's name) after `hello`, answers each `rc_req`
-  with `rc_res` on the socket it came on, forwards `rc_cancel` / `rc_run_ended` /
+  with `rc_res` on the socket it came on, asks with `rc_claim` whether a pressed
+  button still counts before its steps run, forwards `rc_cancel` / `rc_run_ended` /
   `rc_watch` / `rc_unwatch` / `rc_event`, and calls `rcHost.onDisconnect()` on
   disconnect or profile switch (cancelling prompts, watches and active leases).
 
@@ -355,6 +351,10 @@ xvfb-run -a npm -w desktop run test:electron   # needs target/debug/axe (or AXE_
 # updates.spec.ts alone needs no axe: npx electron-vite build && xvfb-run -a npx playwright test --config playwright.electron.config.ts tests/electron/updates.spec.ts
 cargo build --release --locked -p axe-os && npm -w desktop run dist:mac   # on an Apple Silicon Mac: dist/Axe-Desktop-<version>-arm64.dmg (Axe.app) and -arm64-mac.zip, ad-hoc signed (scripts/dist_mac.mjs); `-- --edge`: Axe Edge, dist/Axe-Edge-<version>-arm64.dmg
 ```
+
+Each run of `npm test` and `test:electron` has its own temp folder, removed when
+the run ends (`src/test/temp-root.ts`): tests need not remove what they `mkdtemp`.
+Traces and screenshots go to `test-results/` and stay.
 
 `npm test` runs the model-based suites (`*.mbt.test.ts[x]`, `@axe-os/ui/testing`:
 `AXE_MBT_CASES`, `AXE_MBT_SEED`, `AXE_MBT_PATH`, `AXE_MBT_REPLAY`,

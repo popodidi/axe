@@ -158,9 +158,9 @@ export function GoalsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
       )}
 
       <div className={styles.controls}>
-        <Pills label="View" options={TABS} value={tab} onChange={(id) => configure({ tab: id })} />
+        <Pills data-command="pane.settings" label="View" options={TABS} value={tab} onChange={(id) => configure({ tab: id })} />
         <div className={styles.fields}>
-          <Pills label="Show" options={FILTERS} value={filter} onChange={(id) => configure({ filter: id })} />
+          <Pills data-command="pane.settings" label="Show" options={FILTERS} value={filter} onChange={(id) => configure({ filter: id })} />
         </div>
       </div>
 
@@ -173,7 +173,7 @@ export function GoalsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
           <Alert>
             Unable to load {tab}: {snap.error ?? "unknown error"}
           </Alert>
-          <Button size="sm" onClick={() => host.hub.touch(tab, { force: true })}>
+          <Button data-command="pane.press" size="sm" onClick={() => host.hub.touch(tab, { force: true })}>
             Retry
           </Button>
         </div>
@@ -182,7 +182,7 @@ export function GoalsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
           <div className={styles.empty} role="status">
             <span>{allGoals.length === 0 ? "No goals yet." : "No open goals."}</span>
             {filter === "open" && allGoals.length > 0 && (
-              <Button size="sm" variant="ghost" onClick={() => configure({ filter: "all" })}>
+              <Button data-command="pane.settings" size="sm" variant="ghost" onClick={() => configure({ filter: "all" })}>
                 Show all goals
               </Button>
             )}
@@ -195,7 +195,7 @@ export function GoalsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
               const budget = budgetText(g);
               return (
                 <li key={g.id} className={styles.item}>
-                  <button
+                  <button data-command="pane.press"
                     type="button"
                     className={styles.row}
                     data-outcome={closed(g) ? "done" : undefined}
@@ -236,7 +236,7 @@ export function GoalsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
         <div className={styles.empty} role="status">
           <span>{allRoutines.length === 0 ? "No routines yet." : "No routines match."}</span>
           {filter === "open" && allRoutines.length > 0 && (
-            <Button size="sm" variant="ghost" onClick={() => configure({ filter: "all" })}>
+            <Button data-command="pane.settings" size="sm" variant="ghost" onClick={() => configure({ filter: "all" })}>
               Show archived routines
             </Button>
           )}
@@ -277,7 +277,7 @@ export function GoalsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
                     {meta}
                   </>
                 ) : (
-                  <button
+                  <button data-command="link.open"
                     type="button"
                     className={styles.row}
                     data-outcome={tone === "idle" ? "done" : undefined}

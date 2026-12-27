@@ -14,6 +14,8 @@
  * - `companion.railCollapsed`: the Full chat list collapsed;
  * - `companion.fresh`: a new profile with only its first chat (Main seeds it,
  *   `shared/fresh-ui-state.ts`; stored only while true);
+ * - `tour`: how far the tour is (`tour.ts`), always stopped: its permission is
+ *   gone after a restart, so the owner continues it;
  * - `settingsSection`: the Settings section shown last (Settings itself
  *   opens closed).
  *
@@ -28,6 +30,7 @@
  */
 import { SETTINGS_SECTIONS, type SettingsSection } from "../shared/settings-sections";
 import type { ExpandedForm, Form, HudState } from "./hud-store";
+import { parseTour, type Tour } from "./tour";
 
 export const UI_STATE_VERSION = 1;
 
@@ -42,9 +45,10 @@ export type UiState = {
     fresh: boolean;
   };
   settingsSection: SettingsSection | null;
+  tour: Tour | null;
 };
 
-export type PersistedUiState = { version: typeof UI_STATE_VERSION } & Omit<UiState, "companion"> & { companion: Omit<UiState["companion"], "fresh"> & { fresh?: true } };
+export type PersistedUiState = { version: typeof UI_STATE_VERSION } & Omit<UiState, "companion" | "tour"> & { tour?: Tour } & { companion: Omit<UiState["companion"], "fresh"> & { fresh?: true } };
 
 const SECTIONS: ReadonlySet<string> = new Set(SETTINGS_SECTIONS.map(([section]) => section));
 
@@ -66,6 +70,7 @@ export function pickUiState(s: HudState, settingsSection: SettingsSection | null
       ...(s.fresh ? { fresh: true as const } : {}),
     },
     settingsSection,
+    ...(s.tour ? { tour: s.tour } : {}),
   };
 }
 
@@ -91,10 +96,11 @@ export function parseUiState(raw: unknown): UiState | null {
       fresh: c.fresh === true,
     },
     settingsSection: typeof r.settingsSection === "string" && SECTIONS.has(r.settingsSection) ? (r.settingsSection as SettingsSection) : null,
+    tour: parseTour(r.tour),
   };
 }
 
 /** The store patch that applies saved companion state. */
 export function companionPatch(s: UiState): Partial<HudState> {
-  return { ...s.companion, threadDraft: null };
+  return { ...s.companion, threadDraft: null, tour: s.tour };
 }

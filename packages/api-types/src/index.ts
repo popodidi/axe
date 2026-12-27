@@ -778,33 +778,51 @@ export type DocVersion = {
   message?: string;
 };
 
-export type DocCommentReply = {
+export type CommentSection = { id: string; text: string };
+export type CommentAnchor = {
+  quote?: string;
+  prefix?: string;
+  suffix?: string;
+  block?: number;
+  section?: CommentSection;
+};
+export type CommentKind = "line" | "section" | "general";
+export type CommentState = "open" | "resolved" | "stale";
+export type CommentReply = {
   id: number;
+  kind: "reply" | "resolve" | "reopen" | "stale" | "unstale" | string;
   author: string;
   body: string;
-  at: string;
+  created_at: string;
 };
-
+export type CommentPlacement = {
+  status: "anchored" | "changed" | "stale";
+  version: string;
+  section?: CommentSection;
+};
 export type DocComment = {
   id: number;
   path: string;
   version: string;
-  kind: string;
-  state: string;
-  author: string;
+  kind: CommentKind;
+  anchor: CommentAnchor;
   body: string;
-  at: string;
-  resolved_at?: string | null;
-  resolved_by?: string | null;
-  resolved_note?: string | null;
-  anchor?: Record<string, unknown> | null;
-  replies?: DocCommentReply[];
+  author: string;
+  created_at: string;
+  state: CommentState;
+  updated_at: string;
+  replies: CommentReply[];
+  placement?: CommentPlacement;
+  latest?: CommentPlacement;
+};
+export type DocCommentList = {
+  path?: string;
+  version?: string | null;
+  latest?: string | null;
+  comments: DocComment[];
 };
 
-export type DocCommentList = {
-  comments: DocComment[];
-  version?: string;
-};
+export type DocCommentReply = CommentReply;
 
 export type BlobMeta = {
   sha256: string;

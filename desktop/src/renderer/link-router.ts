@@ -447,7 +447,7 @@ async function openStoreWidget(
 
 /** Uncovers a pane just opened: closes the preview it was opened from, and switches Full-Area
  *  Chat (`form: "full"`) to Side Chat (`form: "side"`) while preserving chat/draft/scroll. */
-function revealCanvas(hud: HudStore): void {
+export function revealCanvas(hud: HudStore): void {
   const s = hud.getState();
   if (s.preview) s.setPreview(null);
   if (s.form === "full") {
@@ -542,6 +542,8 @@ export type OpenControlPlaneOptions = {
    *  the click rule, so it previews unless a place is given. Without it the whole Control
    *  Plane opens, a workspace that is always a pane or tab. */
   ref?: string;
+  /** A `path` that is one item too: it previews as a `ref` does. */
+  preview?: boolean;
   pane?: boolean;
   originPaneId?: string | null;
   splitPlacement?: SplitPlacementOverride;
@@ -571,8 +573,8 @@ export async function openControlPlane(
   const targetUrl = `${origin}${safePath}`;
   const explicitTarget = Boolean(opts.path || opts.ref);
 
-  if (opts.ref && !opts.pane && !opts.newTab && !opts.splitPlacement) {
-    ctx.hud.getState().setPreview({ kind: "browser", url: targetUrl, target: opts.ref });
+  if ((opts.ref || opts.preview) && !opts.pane && !opts.newTab && !opts.splitPlacement) {
+    ctx.hud.getState().setPreview({ kind: "browser", url: targetUrl, target: opts.ref ?? targetUrl });
     return { ok: true, action: "preview", kind: "browser" };
   }
 

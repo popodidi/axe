@@ -3,14 +3,15 @@
  * Around the first run in the real App: Axe somewhere else instead, an Axe
  * that already runs on this Mac, and the log of one that did not start (the
  * way through is first-run.mbt.test.tsx); then the first chat with its three
- * starters, and renaming the bot.
+ * starters, and renaming the bot; and what is open over the first run staying
+ * open as it goes.
  */
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { FRESH_UI_STATE } from "../shared/fresh-ui-state";
 import { botOf, chatOf, MockApi, runtimeOf } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
-import { TOUR_MESSAGE } from "./components/first-chat";
+import { goTo, openSettings, rail } from "../test/settings";
 import { PLAIN_HTTP_WARNING } from "./components/profile-setup";
 
 const KEY = "axe_v1_api_SECRETkey";
@@ -87,10 +88,35 @@ describe("Axe on this Mac", () => {
     expect(problem.textContent).toContain("Another program uses the port Axe needs.");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Claude/ }).disabled).toBe(true);
     await user.click(screen.getByRole("button", { name: "Show log" }));
-    expect(called(api, "revealDir")[0]!.args).toEqual(["this-mac", "server"]);
+    expect(called(api, "revealDir")[0]!.args).toEqual(["this-mac", "server", "log"]);
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await eventually(() => expect(screen.queryByTestId("first-run-problem")).toBeNull());
     expect(called(api, "startSetup")).toHaveLength(1);
+  });
+
+  it.each([
+    ["Claude", "use an API key", "Use an API key instead"],
+    ["Google", "choose another account", null],
+    ["Another provider", "choose another account", null],
+  ])("a sign-in to %s that cannot start offers only what that account has", async (name, words, way) => {
+    const api = await started();
+    api.runtimes = [];
+    api.failing.set("loginRuntime", { status: 500, error: "boom" });
+    const { user } = mountApp(api);
+    if (way === null) await user.click(await screen.findByRole("button", { name: /^More/ }));
+    await user.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+    if (name === "Another provider") {
+      await user.click(await screen.findByRole("combobox", { name: "Provider" }));
+      await user.click(await screen.findByRole("option", { name: "OpenRouter" }));
+    }
+    const problem = await screen.findByTestId("first-run-problem");
+    expect(problem.textContent).toContain(`The sign-in to ${name} could not start. Try again, or ${words}.`);
+    expect(screen.queryAllByRole("button", { name: /instead$/ }).map((b) => b.textContent)).toEqual(way ? [way] : []);
+    expect(screen.getByRole("button", { name: "Choose another account" })).toBeTruthy();
+    if (!way) return;
+    // By key the other way in is the browser.
+    await user.click(screen.getByRole("button", { name: way }));
+    await eventually(() => expect(screen.getByTestId("first-run-problem").textContent).toContain("Try again, or sign in with your browser."));
   });
 
   it("names one that runs already in one line, with Change", async () => {
@@ -114,6 +140,66 @@ describe("Axe on this Mac", () => {
     expect(api.created).toEqual([]);
     await user.click(within(card).getByRole("button", { name: "Change" }));
     expect(await screen.findByRole("dialog", { name: "New Profile" })).toBeTruthy();
+  });
+});
+
+describe("what is open while the first run goes", () => {
+  /** The one over the window; a server without bots has it in its chat card too. */
+  const overWindow = () => document.querySelector('[data-testid="first-run"]:not([data-embedded])');
+  /** Unfinished: a server that has bots already would end it. */
+  async function unfinished() {
+    const api = new MockApi().noProfiles();
+    api.bots = [];
+    api.chats = [];
+    await api.startSetup();
+    return api;
+  }
+  /** The first run's profile is active, and another one takes its place next. */
+  async function handingOver() {
+    const api = await unfinished();
+    const [setup] = api.profiles.profiles;
+    const next = { ...setup!, id: "this-mac-2", setup: undefined };
+    api.setProfiles({ profiles: [setup!, next] });
+    const { user } = mountApp(api);
+    await screen.findByTestId("first-run");
+    const handOver = async () => {
+      expect(overWindow()).toBeTruthy();
+      await act(async () => api.setProfiles({ activation: { ...api.profiles.activation, activeId: next.id } }));
+      expect(overWindow()).toBeNull();
+    };
+    return { user, handOver };
+  }
+
+  it("keeps Settings on its section when another profile takes over", async () => {
+    const { user, handOver } = await handingOver();
+    const dialog = await openSettings(user, "CLI");
+    await handOver();
+    expect(dialog.isConnected).toBe(true);
+    expect(within(rail(dialog)).getByRole("button", { name: "CLI" }).getAttribute("aria-current")).toBeTruthy();
+  });
+
+  it("keeps the profile menu open when another profile takes over", async () => {
+    const { user, handOver } = await handingOver();
+    await user.click(screen.getByRole("button", { name: /^Profile: / }));
+    const row = await screen.findByRole("menuitem", { name: "Settings" });
+    await handOver();
+    expect(row.isConnected).toBe(true);
+  });
+
+  it("keeps unsaved edits in Settings when the first run ends", async () => {
+    const api = await unfinished();
+    const { user } = mountApp(api);
+    await screen.findByTestId("first-run");
+    await act(async () => api.emitOpenSettings(null));
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    await goTo(user, dialog, "Connection");
+    const name = within(dialog).getByRole<HTMLInputElement>("textbox", { name: "Profile name" });
+    await user.type(name, " edited");
+    expect(overWindow()).toBeTruthy();
+    await act(async () => void (await api.finishSetup("this-mac")));
+    expect(overWindow()).toBeNull();
+    expect(name.isConnected).toBe(true);
+    expect(name.value).toBe("This Mac edited");
   });
 });
 
@@ -244,22 +330,13 @@ describe("the first chat", () => {
     expect(greeting.textContent).not.toContain("awake");
   });
 
-  it("Show me around asks the bot, and the greeting is done", async () => {
-    const { api, user } = await chat();
-    await user.click(starter(/^Show me around/));
-    await eventually(() => expect(called(api, "sendMessage")).toHaveLength(1));
-    expect(JSON.stringify(called(api, "sendMessage")[0]!.args)).toContain(TOUR_MESSAGE);
-    await eventually(() => expect(screen.queryByTestId("first-chat")).toBeNull());
-  });
-
-  it("a refused message keeps the starters and says why", async () => {
+  it("Show me around opens the tour, asks nothing yet, and says what it allows", async () => {
     const { api, user, greeting } = await chat();
-    api.failing.set("sendMessage", { status: 503, error: "Not connected" });
+    expect(within(greeting).getByText("A short tour with a real result. Lets scout control this window until it ends.")).toBeTruthy();
     await user.click(starter(/^Show me around/));
-    expect((await within(greeting).findByRole("alert")).textContent).toBe("Not connected");
-    api.failing.clear();
-    await user.click(starter(/^Show me around/));
-    await eventually(() => expect(screen.queryByTestId("first-chat")).toBeNull());
+    expect((await screen.findByTestId("tour")).textContent).toContain("What are you working on?");
+    expect(called(api, "sendMessage")).toEqual([]);
+    expect(called(api, "startThread")).toEqual([]);
   });
 
   it("Work on a folder puts the picked one in the composer; nothing when none is picked", async () => {
@@ -270,6 +347,12 @@ describe("the first chat", () => {
     api.folder = "/Users/me/Projects/site";
     await user.click(starter(/^Work on a folder/));
     await eventually(() => expect(composer().textContent).toContain("Work in /Users/me/Projects/site."));
+    // The cursor is after the draft, so that typing goes on from it.
+    await eventually(() => {
+      const at = window.getSelection()!;
+      expect(composer().contains(at.anchorNode)).toBe(true);
+      expect(at.anchorNode!.textContent!.slice(0, at.anchorOffset)).toContain("Work in /Users/me/Projects/site.");
+    });
     expect(called(api, "sendMessage")).toEqual([]);
   });
 

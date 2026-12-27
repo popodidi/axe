@@ -241,6 +241,7 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "bots", _, "wakes", _, "voice"] => "/api/bots/:name/voice",
         ["api", "bots", _, "notes" | "schedules" | "subscriptions", ..] => "/api/bots/:name/action",
         ["api", "bots", _, "board", ..] => "/api/bots/:name/board",
+        ["api", "bots", _, "services"] => "/api/bots/:name/services",
         // `telegram`: the channels route's old name.
         ["api", "bots", _, "channels" | "telegram", ..] => "/api/bots/:name/channels",
         ["api", "bots", _, "tg", ..] => "/api/bots/:name/tg",
@@ -274,6 +275,7 @@ pub fn route(path: &[String]) -> &'static str {
         ["api", "config"] => "/api/config",
         ["api", "version"] => "/api/version",
         ["api", "admission"] => "/api/admission",
+        ["api", "claim"] => "/api/claim",
         ["api", "stream"] => "/api/stream",
         ["api", "chat", "ws"] => "/api/chat/ws",
         ["api", "backup"] => "/api/backup",

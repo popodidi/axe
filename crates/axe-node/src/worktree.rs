@@ -10,7 +10,7 @@ use axe_core::telemetry::child::Start as _;
 use axe_core::telemetry::names::Program;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, ensure, Context, Result};
@@ -232,6 +232,9 @@ fn check(canonical: PathBuf, gap: impl Fn(String) -> String) -> Result<Ready, St
     if !canonical.is_dir() {
         return Err(gap(format!("{} does not exist", canonical.display())));
     }
+    if !axe_core::git::usable() {
+        return Err(gap(axe_core::git::MISSING.to_string()));
+    }
     match git(
         &canonical,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -293,7 +296,7 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
 }
 
 pub(crate) fn git_timeout(dir: &Path, args: &[&str], timeout: Duration) -> Result<String> {
-    let mut child = Command::new("git")
+    let mut child = axe_core::git::command()?
         .arg("-C")
         .arg(dir)
         .args(args)

@@ -33,7 +33,9 @@ test.describe("slash-command picker and /thread", () => {
     await page.keyboard.type("/");
     const picker = page.locator('[data-slash-picker="true"]');
     await expect(picker).toBeVisible();
-    await expect(picker.locator('[role="option"]')).toHaveCount(1);
+    await expect(picker.locator('[role="option"]')).toHaveCount(3);
+    await expect(picker.locator('[data-slash-option="onboard"]')).toBeVisible();
+    await expect(picker.locator('[data-slash-option="cancel"]')).toBeVisible();
     await expect(picker.locator('[data-slash-option="thread"]')).toBeVisible();
 
     await shot(page, "02-slash-picker-light.png");
@@ -101,8 +103,21 @@ test.describe("slash-command picker and /thread", () => {
 
     await primary.click();
     await page.keyboard.type("/");
-    await expect(page.locator('[data-slash-picker="true"]')).toBeVisible();
+    const picker = page.locator('[data-slash-picker="true"]');
+    await expect(picker).toBeVisible();
     await shot(page, "06-slash-picker-dark.png");
+    // The highlighted row is lighter than the list, and the list clears the message box.
+    const look = await picker.evaluate((list) => {
+      const grey = (el: Element) => Number(/\d+/.exec(getComputedStyle(el).backgroundColor)![0]);
+      const box = document.querySelector('[data-pane="primary"] [data-composer-row]')!;
+      return {
+        step: grey(list.querySelector('[aria-selected="true"]')!) - grey(list),
+        gap: box.getBoundingClientRect().top - list.getBoundingClientRect().bottom,
+      };
+    });
+    expect(look.step).toBeGreaterThanOrEqual(12);
+    expect(look.gap).toBeGreaterThanOrEqual(4);
+    expect(look.gap).toBeLessThanOrEqual(8);
 
     await page.keyboard.press("Enter");
     await expect(primary.locator('[data-slash-command="thread"]')).toBeVisible();

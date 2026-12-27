@@ -59,6 +59,11 @@ pub struct Layers {
     /// The `use` list stored on the subject, if any.
     #[serde(default)]
     pub uses: Option<UseLayer>,
+    /// For a task no rule matches: what its owner bot itself runs on (the
+    /// entries of the bot's rule). They go last, so a task never lacks a
+    /// runtime while its bot has one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owner_uses: Vec<Use>,
 }
 
 impl Layers {
@@ -72,11 +77,17 @@ impl Layers {
     pub fn of_task_on(conn: &Connection, id: i64, node: Option<&str>) -> Result<Layers> {
         let subject = crate::rule::task_subject(conn, id)?;
         let rules = crate::rule::list(conn)?;
+        let rule = crate::rule::select(&rules, &subject).cloned();
+        let owner_uses = match (&rule, &subject.owner) {
+            (None, Some(owner)) => bot_uses(conn, owner)?,
+            _ => Vec::new(),
+        };
         Ok(Layers {
-            rule: crate::rule::select(&rules, &subject).cloned(),
+            rule,
             session: None,
             task_agent: crate::db::get_task(conn, id)?.agent,
             uses: task_uses(conn, id)?,
+            owner_uses,
         }
         .on(node))
     }
@@ -110,6 +121,7 @@ impl Layers {
             session,
             task_agent: None,
             uses: crate::bot::next_wake_uses(conn, id, crate::remote::epoch())?,
+            owner_uses: Vec::new(),
         }
         .on(node))
     }
@@ -135,8 +147,19 @@ impl Layers {
         if let Some(u) = self.uses.as_mut() {
             u.uses = project(&u.uses);
         }
+        self.owner_uses = project(&self.owner_uses);
         self
     }
+}
+
+/// What task owner `owner` runs on itself, when it is a bot: the entries of
+/// its own rule.
+fn bot_uses(conn: &Connection, owner: &str) -> Result<Vec<Use>> {
+    let rule = match owner.strip_prefix("bot:") {
+        Some(name) => crate::rule::bot_rule(conn, name)?,
+        None => None,
+    };
+    Ok(rule.map_or_else(Vec::new, |r| r.uses))
 }
 
 /// Task `id`'s use layer: its own `use` event, else the `use` of the
@@ -276,6 +299,13 @@ impl RuntimeConfig {
         if let Some(a) = &l.task_agent {
             c.runtime = Some(a.clone());
             c.why = "task agent".into();
+        } else {
+            // Its owner bot's own entries, after everything else.
+            for e in &l.owner_uses {
+                if !c.uses.contains(e) {
+                    c.uses.push(e.clone());
+                }
+            }
         }
         c
     }

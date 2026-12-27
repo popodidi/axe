@@ -1,26 +1,34 @@
 ---
 title: "Upgrade to v0.18"
-description: "What v0.18.0 removes: the API routes, config key and portal path v0.17 kept only for v0.16 clients, and what to use instead."
+description: "What v0.18.0 removes, what it still keeps for Axe apps and CLIs from v0.14 on, and what to use instead."
 ---
 
-v0.18.0 deletes what v0.17 kept only so that v0.16 clients went on working.
-A v0.17 CLI, node and Axe Desktop use none of it. **Upgrade a v0.16 CLI, node
-or Desktop before the server, or right after it.**
+**A server now works with the Axe apps and CLIs of the last two weeks of minor
+releases.** A v0.18 server works with v0.14 and newer, so you do not have to
+upgrade them together. Nodes older than v0.17 stay paused, as with v0.17.
 
 Before you upgrade, delete `push_dispatch` from the config of the server and
-of every node, and look for the old routes in your scripts.
+of every node.
 
 ## Removed names
 
 | Old | New |
 |---|---|
 | `[node] push_dispatch`, `[dispatcher] push_dispatch` | Delete the line: the server always pushes work. v0.17 warned about it; **v0.18 refuses the config and does not start** |
+| Node operation `rule_import` (between node and server) | None: a v0.17 node no longer sends it; add rules with `axe rule add` |
+
+## Deprecated names
+
+They still work, for Axe apps and CLIs from before v0.17. A later release
+removes them, so replace them in your scripts.
+
+| Old | New |
+|---|---|
 | `POST /api/claim` (the v0.16 CLI command `task claim`) | None: a node claims ready tasks and runs them (`axe node`, or `axe node --once` for one pass) |
 | `POST /api/subscriptions/remove` | `DELETE /api/subscriptions` with the same body |
 | `GET /api/bots/{bot}/services` | `GET /api/services?owner=bot:NAME` |
-| `heartbeat_seconds` in `GET /api/bots/{name}` | None: it was always 0 |
-| `heartbeat` when adding a bot, null included | None: leave it out; use `axe bot schedule add` |
-| Node operation `rule_import` (between node and server) | None: a v0.17 node no longer sends it; add rules with `axe rule add` |
+| `heartbeat_seconds` in `GET /api/bots/{name}` | None: it is always 0 |
+| `heartbeat` when adding a bot (only null is accepted) | None: leave it out; use `axe bot schedule add` |
 | Portal path `/runtimes` | `/settings?section=runtimes` |
 
 ## New: a daily version check

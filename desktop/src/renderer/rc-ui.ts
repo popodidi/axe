@@ -15,14 +15,18 @@ import type { CompanionSide } from "../shared/profiles";
 import { RC_WAIT_MAX_MS, rcError, type RcUiCall, type RcUiReply, type RcWindow } from "../shared/rc";
 import { RULES, SETTINGS_CLOSE, SETTINGS_OPEN } from "../shared/settings-rc";
 import type { SettingsSection } from "../shared/settings-sections";
+import { supportsWindow } from "../shared/widget-window";
 import { collectPaneIds, findEnclosingSplit, hasPane, type SplitPosition } from "../shared/canvas/split-tree";
 import { clampWidth, type Form, type HudStore } from "./hud-store";
 import { changeRules, loadRules, onRulesChanged, type RulePatch } from "./notification-rules";
 import { HIGHLIGHT_S } from "../shared/chat-rc";
 import type { DraftStoreApi } from "./draft-store";
+import { openLayout, readLayouts, saveLayout } from "./layouts";
+import { actApp, appChanges, isAppPath, planApp, readApp, type RcAppContext } from "./rc-app";
 import { draftMessage, openChat, rcApi, type RcApi } from "./rc-chat";
 import { targetHidden } from "./rc-targets";
-import type { TabRailPlacement, WorkspaceStoreApi } from "./workspace-store";
+import { useRecorder, type Recorder } from "./recorder";
+import type { PersistedWorkspace, TabRailPlacement, WorkspaceStoreApi } from "./workspace-store";
 
 function redactBrowserUrl(raw: unknown): unknown {
   if (typeof raw !== "string") return raw;
@@ -439,6 +443,9 @@ async function runWorkspaceOp(
         const extra = res.error.code === "rc_conflict" ? { rev: res.error.currentRev } : undefined;
         return { ok: false, error: rcError(res.error.status, res.error.code, res.error.message, undefined, extra) };
       }
+      if (args.uiState && typeof args.uiState === "object" && !Array.isArray(args.uiState)) {
+        ws.getState().setPaneUiState(paneId, { ...ws.getState().panes[paneId]?.uiState, ...(args.uiState as Record<string, unknown>) });
+      }
       return {
         ok: true,
         value: {
@@ -517,6 +524,18 @@ async function runWorkspaceOp(
       }
       const updated = ws.getState().tabs.find((t) => t.id === tabId);
       return { ok: true, value: { tabId, title: updated?.title ?? null }, touchedPaneIds: [] };
+    }
+
+    case "tab.move": {
+      const tabId = resolveBackRef(args.tabId, createdIds);
+      if (!tabId || !ws.getState().tabs.some((t) => t.id === tabId)) {
+        return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown tabId ${String(args.tabId)}`) };
+      }
+      if (typeof args.index !== "number" || !Number.isInteger(args.index) || args.index < 0) {
+        return { ok: false, error: rcError(400, "rc_invalid", "index must be 0 or more") };
+      }
+      ws.getState().moveTab(tabId, Math.min(args.index, ws.getState().tabs.length - 1));
+      return { ok: true, value: { tabId, index: ws.getState().tabs.findIndex((t) => t.id === tabId) }, touchedPaneIds: [] };
     }
 
     case "tabRail.set": {
@@ -689,6 +708,30 @@ async function inspectSandbox(
   };
 }
 
+/**
+ * The canvas as the last remote-control change left it, and the first of
+ * those changes with none of the owner's own after it: Undo there never
+ * takes a change of the owner's with it.
+ */
+const canvasRuns = new WeakMap<WorkspaceStoreApi, { revision: number; change: number; from: number }>();
+type CanvasBefore = { canvas: PersistedWorkspace; revision: number };
+
+const canvasBefore = (ws: WorkspaceStoreApi): CanvasBefore => ({ canvas: ws.getState().serialize(), revision: ws.getState().revision });
+
+function canvasChanged(ws: WorkspaceStoreApi, before: CanvasBefore): { ok: true; undoWorkspace: unknown } {
+  const run = canvasRuns.get(ws);
+  const change = (run?.change ?? 0) + 1;
+  canvasRuns.set(ws, { revision: ws.getState().revision, change, from: run && run.revision === before.revision ? run.from : change });
+  return { ok: true, undoWorkspace: { ...before.canvas, change } };
+}
+
+/** Whether the owner changed the canvas after the change that `snapshot` is from. */
+function ownerChangedSince(ws: WorkspaceStoreApi, snapshot: unknown): boolean {
+  const run = canvasRuns.get(ws);
+  const change = (snapshot as { change?: unknown } | null)?.change;
+  return !!run && (run.revision !== ws.getState().revision || (typeof change === "number" && change < run.from));
+}
+
 export async function applyRc(
   call: RcUiCall,
   store: HudStore,
@@ -697,12 +740,16 @@ export async function applyRc(
   toast?: (text: string) => void,
   workspace?: WorkspaceStoreApi,
   settings?: RcSettingsUi,
-  chats?: { api: RcApi; drafts: DraftStoreApi },
+  chats?: { api: RcApi; drafts: DraftStoreApi; recorder: Recorder },
 ): Promise<RcUiReply> {
+  const app: RcAppContext | null = chats ? { api: chats.api, hud: store, workspace, settings, recorder: chats.recorder } : null;
   const s = store.getState();
   switch (call.op) {
     case "read": {
       const value = read(store, call.paths, workspace);
+      const own = call.paths.filter(isAppPath);
+      if (app && own.length) Object.assign(value, await readApp(app, own));
+      if (chats && call.paths.includes("workspace.layouts")) value["workspace.layouts"] = (await readLayouts(chats.api)).map(({ name, at, canvas }) => ({ name, at, tabs: canvas.tabs.length }));
       const rules = call.paths.filter((p) => p.startsWith(RULES));
       if (rules.length && settings) {
         const r = await settings.loadRules();
@@ -722,6 +769,9 @@ export async function applyRc(
           return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${pid}`) };
         }
       }
+      const own = Object.keys(p).filter(isAppPath);
+      const plan = own.length ? (app ? await planApp(app, p) : { ok: false as const, error: rcError(409, "rc_unavailable", "this window has none of that") }) : null;
+      if (plan && !plan.ok) return plan;
       const rules = Object.entries(p).filter(([k]) => k.startsWith(RULES));
       let ruleValues: Record<string, unknown> = {};
       if (rules.length) {
@@ -731,7 +781,7 @@ export async function applyRc(
         const all = byPath(r.value);
         ruleValues = Object.fromEntries(rules.map(([k]) => [k, all[k]]));
       }
-      const saved: { companionSide?: CompanionSide; sideWidth?: number } = {};
+      const saved: { companionSide?: CompanionSide; sideWidth?: number; railWidth?: number } = {};
       if (p["companion.side"] !== undefined) {
         saved.companionSide = p["companion.side"] as CompanionSide;
         s.setSide(saved.companionSide);
@@ -741,6 +791,8 @@ export async function applyRc(
         s.setWidth(saved.sideWidth);
       }
       if (p["companion.form"] !== undefined) s.setForm(p["companion.form"] as Form);
+      const failed = plan && (await plan.value((width) => (saved.railWidth = width)));
+      if (failed) return { ok: false, error: failed };
       if (p["workspace.focus"] !== undefined && workspace) {
         workspace.getState().focusPane(p["workspace.focus"] as string | null);
       }
@@ -757,11 +809,18 @@ export async function applyRc(
         const r = await api.updateProfile(profile, saved);
         if (!r.ok) return { ok: false, error: rcError(409, "rc_unavailable", `saving the profile failed: ${r.error}`) };
       }
-      return { ok: true, value: { ...read(store, Object.keys(p), workspace), ...ruleValues } };
+      return { ok: true, value: { ...read(store, Object.keys(p), workspace), ...(app && own.length ? await readApp(app, own) : {}), ...ruleValues } };
     }
     case "restore_workspace": {
       if (!workspace) return { ok: false, error: rcError(409, "rc_unavailable", "no workspace store in this window") };
-      workspace.getState().hydrate(call.snapshot);
+      if (ownerChangedSince(workspace, call.snapshot)) {
+        const text = "You changed the canvas after that, so it was left as it is";
+        toast?.(text);
+        return { ok: false, error: rcError(409, "rc_conflict", text) };
+      }
+      workspace.getState().restore(call.snapshot);
+      const run = canvasRuns.get(workspace);
+      if (run) run.revision = workspace.getState().revision;
       return {
         ok: true,
         value: read(
@@ -787,10 +846,8 @@ export async function applyRc(
     case "screenshot_measure":
       return measureScreenshotTarget(call.target, call.waitReady, call.timeoutMs, store, workspace);
     case "act": {
-      if (call.name === "search.open") {
-        s.setCmdk(true);
-        return { ok: true, value: {} };
-      }
+      const done = app && (await actApp(app, call.name, call.args));
+      if (done) return done;
       if (settings && call.name === SETTINGS_OPEN.name) {
         settings.open(call.args.section as SettingsSection);
         return { ok: true, value: {} };
@@ -855,20 +912,42 @@ export async function applyRc(
           },
         };
       }
+      if (call.name === "workspace.pane.window") {
+        const pane = workspace.getState().panes[String(call.args.paneId)];
+        const manifest = pane && workspace.getState().registry.get(pane.widgetId)?.manifest;
+        if (!pane || !manifest) return { ok: false, error: rcError(400, "rc_invalid", `stale or unknown paneId ${String(call.args.paneId)}`) };
+        if (!chats?.api.syncWidgetWindow || !supportsWindow(manifest)) return { ok: false, error: rcError(409, "rc_unavailable", "this pane has no window of its own") };
+        chats.api.syncWidgetWindow(profile ?? "none", pane.paneId, { pane, manifest, theme: document.documentElement.dataset.theme === "light" ? "light" : "dark" }, true);
+        return { ok: true, value: { paneId: pane.paneId } };
+      }
+      if (call.name === "workspace.undo" || call.name === "workspace.redo") {
+        const undo = call.name === "workspace.undo";
+        const before = canvasBefore(workspace);
+        if (!workspace.getState()[undo ? "undo" : "redo"]()) return { ok: false, error: rcError(409, "rc_unavailable", `there is no canvas change to ${undo ? "undo" : "redo"}`) };
+        return { ...canvasChanged(workspace, before), value: { undo: workspace.getState().history.undo.length, redo: workspace.getState().history.redo.length } };
+      }
+      if (chats && call.name === "workspace.layouts.save") return saveLayout(chats.api, workspace, String(call.args.name));
+      if (chats && call.name === "workspace.layouts.open") {
+        const before = canvasBefore(workspace);
+        const r = await openLayout(chats.api, workspace, String(call.args.name));
+        return r.ok ? { ...canvasChanged(workspace, before), value: r.value } : r;
+      }
       if (call.name === "workspace.batch") {
         const ops = Array.isArray(call.args.ops) ? (call.args.ops as Record<string, unknown>[]) : [];
         const atomic = call.args.atomic !== false;
-        const preSnapshot = workspace.getState().serialize();
+        const before = canvasBefore(workspace);
         const createdIds: string[] = [];
         const results: Record<string, unknown>[] = [];
         const touched = new Set<string>();
+        const { history } = workspace.getState();
         for (let i = 0; i < ops.length; i++) {
           const item = ops[i];
           const opName = String(item.op ?? "");
           const r = await runWorkspaceOp(opName, item, workspace, api, createdIds);
           if (!r.ok) {
             if (atomic) {
-              workspace.getState().hydrate(preSnapshot);
+              workspace.getState().restore(before.canvas);
+              workspace.setState({ history });
             }
             return { ok: false, error: rcError(r.error.status, r.error.code, `batch op[${i}] (${opName}): ${r.error.message}`, r.error.hint) };
           }
@@ -876,22 +955,22 @@ export async function applyRc(
           results.push(r.value);
           for (const pid of r.touchedPaneIds) touched.add(pid);
         }
+        // One batch, one step for Undo.
+        workspace.getState().asOneStep(history.undo.length);
         return {
-          ok: true,
+          ...canvasChanged(workspace, before),
           value: { count: results.length, results, paneIds: createdIds.filter(Boolean) },
-          undoWorkspace: preSnapshot,
           touchedPaneIds: [...touched],
         };
       }
       if (call.name.startsWith("workspace.pane.") || call.name.startsWith("workspace.tab.")) {
         const op = call.name.slice("workspace.".length);
-        const preSnapshot = workspace.getState().serialize();
+        const before = canvasBefore(workspace);
         const r = await runWorkspaceOp(op, call.args, workspace, api);
         if (!r.ok) return r;
         return {
-          ok: true,
+          ...canvasChanged(workspace, before),
           value: r.value,
-          undoWorkspace: preSnapshot,
           touchedPaneIds: r.touchedPaneIds,
         };
       }
@@ -904,11 +983,12 @@ export async function applyRc(
  * (from `axe rc set` or local UI interactions) while the shell is mounted. */
 export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefined, workspace?: WorkspaceStoreApi, dialog?: Pick<RcSettingsUi, "open" | "close" | "current">, drafts?: DraftStoreApi) {
   const toast = useToast();
+  const recorder = useRecorder();
   useEffect(() => {
     const settings = dialog && { ...dialog, loadRules: () => loadRules(api), changeRules: (patch: RulePatch) => changeRules(api, patch) };
     const own = rcApi(api);
     const offCall = api.onRcCall((id, call) => {
-      void applyRc(call, store, own, profile, (t) => toast.info(t), workspace, settings, drafts && { api: own, drafts })
+      void applyRc(call, store, own, profile, (t) => toast.info(t), workspace, settings, drafts && { api: own, drafts, recorder })
         .catch((e: unknown) => ({ ok: false as const, error: rcError(400, "rc_error", e instanceof Error ? e.message : "failed") }))
         .then((reply) => api.rcReply(id, reply));
     });
@@ -918,6 +998,7 @@ export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefine
       if (s.form !== prev.form) patch["companion.form"] = s.form;
       if (s.side !== prev.side) patch["companion.side"] = s.side;
       if (s.width !== prev.width) patch["companion.width"] = s.width;
+      Object.assign(patch, appChanges(s, prev));
       if (Object.keys(patch).length) api.rcState(patch);
     });
     const offWorkspace = workspace?.subscribe((cur, prev) => {
@@ -946,5 +1027,5 @@ export function useRcUi(api: AxeApi, store: HudStore, profile: string | undefine
       offStore();
       offWorkspace?.();
     };
-  }, [api, store, profile, toast, workspace, dialog, drafts]);
+  }, [api, store, profile, toast, workspace, dialog, drafts, recorder]);
 }

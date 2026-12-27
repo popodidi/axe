@@ -1,3 +1,5 @@
+@value bp-doc-pane from "@axe-os/ui/styles/breakpoints.module.css";
+
 /* Thin Desktop pane wrapper around the shared @axe-os/ui DocPageLayout.
    All layout, TocRail/TocFold, metadata rail, history timeline and prose
    styles come from @axe-os/ui (doc-page-layout, toc and the shared Markdown). */
@@ -45,31 +47,21 @@
   color: var(--text-secondary);
 }
 
-.commentsPanel {
+.railSlot {
   display: grid;
-  gap: var(--space-1);
+  gap: var(--space-2);
+  min-width: 0;
 }
 
-.commentCard {
-  display: grid;
-  gap: var(--space-quarter);
-  padding: var(--space-1);
-  border-radius: var(--radius-sm);
-  background: var(--surface-1);
-  font-size: var(--text-caption);
+.narrowButton,
+.commentsButton {
+  justify-self: end;
 }
 
-.commentHead {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-1);
-  color: var(--text-tertiary);
-}
-
-.empty {
-  margin: 0;
-  color: var(--text-tertiary);
-  font-size: var(--text-caption);
+@container canvas-pane bp-doc-pane {
+  .narrowButton {
+    display: none;
+  }
 }
 
 .stateBox {

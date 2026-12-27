@@ -42,8 +42,18 @@ const sendMessages = (api: MockApi) =>
     .map((c) => c.args[0] as { chatId: number; text: string; refs?: string[] });
 
 describe("slash-command registry & parser", () => {
-  it("ships ONLY /thread in DEFAULT_SLASH_COMMANDS", () => {
-    expect(DEFAULT_SLASH_COMMANDS.commands.map((c) => c.name)).toEqual(["thread"]);
+  it("ships /thread, /cancel and /onboard in DEFAULT_SLASH_COMMANDS", () => {
+    expect(DEFAULT_SLASH_COMMANDS.commands.map((c) => c.name)).toEqual(["thread", "cancel", "onboard"]);
+  });
+
+  it("runs /cancel for /stop too, and lists only /cancel", () => {
+    const cancel = DEFAULT_SLASH_COMMANDS.get("cancel");
+    expect(cancel).toBeDefined();
+    expect(resolveSlashCommand(DEFAULT_SLASH_COMMANDS, "/stop")?.descriptor).toBe(cancel);
+    for (const inThread of [false, true]) {
+      const ctx = { variant: inThread ? ("thread" as const) : ("primary" as const), canThread: !inThread, inThread };
+      expect(matchSlashCommands(DEFAULT_SLASH_COMMANDS, "stop", ctx)).toEqual([{ descriptor: cancel, availability: { available: true } }]);
+    }
   });
 
   it("parses leading /command tokens and leaves paths, URLs, comments, and mid-text literals untouched", () => {
@@ -153,8 +163,8 @@ describe("slash-command registry & parser", () => {
       canThread: true,
       inThread: false,
     });
-    expect(matches).toHaveLength(1);
-    expect(matches[0]?.descriptor.name).toBe("thread");
+    // The others only mention it ("th"e bot).
+    expect(matches.map((m) => m.descriptor.name)).toEqual(["thread", "cancel", "onboard"]);
     expect(matches[0]?.availability).toEqual({ available: true });
 
     const inThreadMatches = matchSlashCommands(DEFAULT_SLASH_COMMANDS, "", {
@@ -162,7 +172,7 @@ describe("slash-command registry & parser", () => {
       canThread: false,
       inThread: true,
     });
-    expect(inThreadMatches[0]?.availability).toEqual({
+    expect(inThreadMatches.find((m) => m.descriptor.name === "thread")?.availability).toEqual({
       available: false,
       reason: "Already in a thread — threads are single-level",
     });
@@ -187,13 +197,12 @@ describe("composer /thread workflow, placeholder, and error recovery", () => {
     expect(descId).toBeTruthy();
     expect(document.getElementById(descId!)?.textContent).toBe("Message cos");
 
-    // Typing `/` opens picker with ONLY `/thread`; selecting `/thread` inserts `/thread ` and sends nothing empty.
+    // Typing `/` opens the picker; Enter picks `/thread`, inserts `/thread ` and sends nothing empty.
     await app.user.click(primaryComposer());
     await app.user.type(primaryComposer(), "/");
     await eventually(() => {
       const opts = document.querySelectorAll('[data-slash-picker="true"] [role="option"]');
-      expect(opts.length).toBe(1);
-      expect(opts[0]?.getAttribute("data-slash-option")).toBe("thread");
+      expect([...opts].map((o) => o.getAttribute("data-slash-option"))).toEqual(["thread", "cancel", "onboard"]);
     });
     await app.user.keyboard("{Enter}");
     await eventually(() => expect(document.querySelector('[data-slash-picker="true"]')).toBeNull());
@@ -439,5 +448,95 @@ describe("composer /thread workflow, placeholder, and error recovery", () => {
     });
     expect(multiDoc.firstChild?.firstChild?.type.name).toBe("slashCommand");
     expect(serializeDoc(multiDoc).text).toBe("/thread\nsecond line");
+  });
+});
+
+describe("/cancel", () => {
+  const stops = (api: MockApi) => api.calls.filter((c) => c.method === "stopRun").map((c) => c.args[0]);
+  const status = (ed: HTMLElement) => ed.closest('[data-control="composer"]')?.querySelector('[role="status"]')?.textContent ?? null;
+  const alert = (ed: HTMLElement) => ed.closest('[data-control="composer"]')?.querySelector('[role="alert"]')?.textContent ?? null;
+
+  async function open(chat: "working" | "idle") {
+    const api = new MockApi();
+    api.chats[0] = { ...api.chats[0], status: chat };
+    const app = mountApp(api);
+    await eventually(() => expect(primaryComposer()).toBeTruthy());
+    const ed = primaryComposer();
+    await app.user.click(ed);
+    return { api, app, ed, chatId: api.chats[0].id };
+  }
+
+  it("is picked from the list and stops this chat's run, sending nothing", async () => {
+    const { api, app, ed, chatId } = await open("working");
+    await app.user.type(ed, "/can");
+    await eventually(() => expect(document.querySelector('[data-slash-option="cancel"]')).toBeTruthy());
+    await app.user.keyboard("{Enter}");
+    await eventually(() => expect(ed.querySelector('[data-slash-command="cancel"]')).toBeTruthy());
+    expect(stops(api)).toEqual([]);
+    await app.user.keyboard("{Enter}");
+    await eventually(() => expect(status(ed)).toBe("Run cancelled"));
+    expect(composerValue(ed)).toBe("");
+    expect(stops(api)).toEqual([chatId]);
+    expect(sendMessages(api)).toEqual([]);
+    expect(startThreads(api)).toEqual([]);
+  });
+
+  it("/stop does the same, and says when nothing is running", async () => {
+    const { api, app, ed, chatId } = await open("idle");
+    await app.user.type(ed, "/stop ");
+    await app.user.keyboard("{Enter}");
+    await eventually(() => expect(status(ed)).toBe("Nothing is running here"));
+    expect(composerValue(ed)).toBe("");
+    expect(stops(api)).toEqual([chatId]);
+    expect(sendMessages(api)).toEqual([]);
+  });
+
+  it("with text after it shows a hint, keeps the text and stops nothing", async () => {
+    const { api, app, ed } = await open("working");
+    await app.user.type(ed, "/cancel and do this");
+    await app.user.keyboard("{Enter}");
+    await eventually(() => expect(status(ed)).toContain("Send /cancel on its own"));
+    expect(composerValue(ed)).toBe("/cancel and do this");
+    expect(stops(api)).toEqual([]);
+    expect(sendMessages(api)).toEqual([]);
+  });
+
+  it("shows a failed call and keeps the text", async () => {
+    const { api, app, ed } = await open("working");
+    api.failing.set("stopRun", { status: 0, error: "the server is unreachable" });
+    await app.user.type(ed, "/cancel ");
+    await app.user.keyboard("{Enter}");
+    await eventually(() => expect(alert(ed)).toContain("unreachable"));
+    expect(composerValue(ed)).toBe("/cancel ");
+    expect(status(ed)).toBeNull();
+    expect(sendMessages(api)).toEqual([]);
+  });
+
+  it("stays picked when the list opens under a mouse at rest", async () => {
+    const { app, ed } = await open("working");
+    await app.user.type(ed, "/can");
+    const option = (name: string) => document.querySelector(`[data-slash-option="${name}"]`)!;
+    await eventually(() => expect(option("onboard")).toBeTruthy());
+    fireEvent.mouseOver(option("onboard"));
+    expect(option("cancel").getAttribute("aria-selected")).toBe("true");
+    fireEvent.mouseMove(option("onboard"));
+    expect(option("onboard").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("in a thread stops the thread's run, not its chat's", async () => {
+    const { api, app, ed, chatId } = await open("working");
+    await app.user.type(ed, "/thread Look into it");
+    await app.user.keyboard("{Enter}");
+    await eventually(() => expect(threadComposer()).toBeTruthy());
+    const thread = api.chats.find((c) => c.kind === "thread" && c.title.includes("Look into it"))!;
+    thread.status = "working";
+    await app.user.click(threadComposer());
+    await app.user.type(threadComposer(), "/cancel ");
+    await app.user.keyboard("{Enter}");
+    await eventually(() => expect(status(threadComposer())).toBe("Run cancelled"));
+    expect(stops(api)).toEqual([thread.id]);
+    expect(thread.id).not.toBe(chatId);
+    expect(api.chats.find((c) => c.id === chatId)?.status).toBe("working");
+    expect(sendMessages(api)).toEqual([]);
   });
 });

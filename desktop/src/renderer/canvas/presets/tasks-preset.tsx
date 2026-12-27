@@ -88,6 +88,13 @@ export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
   const now = useNow();
 
   const [q, setQState] = useState(() => str(host.getState<TasksUiState>()?.q));
+  // Set from outside (remote control's `uiState`): the box follows.
+  const savedQ = str((pane.uiState as TasksUiState | undefined)?.q);
+  const [lastSavedQ, setLastSavedQ] = useState(savedQ);
+  if (savedQ !== lastSavedQ) {
+    setLastSavedQ(savedQ);
+    if (savedQ !== q) setQState(savedQ);
+  }
   const [debouncedQ, setDebouncedQ] = useState(q);
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q), SEARCH_DEBOUNCE_MS);
@@ -189,7 +196,7 @@ export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
       <div className={styles.controls}>
         <div className={styles.pills} role="radiogroup" aria-label="Show">
           {FILTERS.map((f) => (
-            <button
+            <button data-command="pane.settings"
               key={f.id}
               type="button"
               role="radio"
@@ -203,7 +210,7 @@ export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
           ))}
         </div>
         <div className={styles.fields}>
-          <Search
+          <Search data-command="pane.settings"
             compact
             className={styles.search}
             placeholder="Search tasks or #id"
@@ -211,9 +218,9 @@ export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
             value={q}
             onChange={(e) => setQ(e.currentTarget.value)}
           />
-          <Select ariaLabel="Owner" value={owner} options={ownerOptions} onChange={(v) => configure({ owner: v })} />
-          <Select ariaLabel="Label" value={label} options={labelOptions} onChange={(v) => configure({ label: v })} />
-          <Select ariaLabel="Sort" value={sort} options={SORTS} onChange={(v) => configure({ sort: v })} />
+          <Select data-command="pane.settings" ariaLabel="Owner" value={owner} options={ownerOptions} onChange={(v) => configure({ owner: v })} />
+          <Select data-command="pane.settings" ariaLabel="Label" value={label} options={labelOptions} onChange={(v) => configure({ label: v })} />
+          <Select data-command="pane.settings" ariaLabel="Sort" value={sort} options={SORTS} onChange={(v) => configure({ sort: v })} />
         </div>
       </div>
 
@@ -224,7 +231,7 @@ export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
       ) : list.status === "error" ? (
         <div className={styles.stateBox}>
           <Alert>Unable to load tasks: {list.error ?? "unknown error"}</Alert>
-          <Button size="sm" onClick={retry}>
+          <Button data-command="pane.press" size="sm" onClick={retry}>
             Retry
           </Button>
         </div>
@@ -232,7 +239,7 @@ export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
         <div className={styles.empty} role="status">
           <span>{narrowed ? "No tasks match these filters." : "No active tasks."}</span>
           {narrowed && (
-            <Button size="sm" variant="ghost" onClick={clearFilters}>
+            <Button data-command="pane.press" size="sm" variant="ghost" onClick={clearFilters}>
               Clear filters
             </Button>
           )}
@@ -242,7 +249,7 @@ export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
           <ul className={styles.list} aria-label="Tasks" data-testid={`tasks-list-${pane.paneId}`}>
             {list.tasks.map((t) => (
               <li key={t.id}>
-                <button
+                <button data-command="link.open"
                   type="button"
                   className={styles.row}
                   data-state={t.state}

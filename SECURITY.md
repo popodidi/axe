@@ -36,8 +36,9 @@ Only the latest release receives security fixes.
   `[agents]` (the built-in Claude Code command bypasses its permission
   prompts). Treat every task spec as code that will run on the node
   host.
-- Telegram bot tokens are read from files by the server and never stored in
-  the config, the database or the API. Only the configured owner's messages
+- Telegram bot tokens are stored in the server's database, sealed with the
+  key file `channel.key` (0600, in its state folder), and never logged or
+  returned by the API. Only the configured owner's messages
   in allowlisted chats are accepted.
 - Sealed forms (`axe form`) carry owner input to the node encrypted to
   the node key (`dispatcher.key`, 0600). The channel and the server see

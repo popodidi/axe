@@ -103,6 +103,9 @@ export type AxeApi = {
   /** Per-profile companion/view state (`src/renderer/ui-state.ts`), kept by Main across reload and relaunch. */
   getUiState?(): Promise<unknown | null>;
   setUiState?(state: unknown | null): void;
+  /** The active profile's saved canvas layouts (renderer/layouts.ts owns their shape). */
+  getLayouts?(): Promise<unknown | null>;
+  setLayouts?(state: unknown): Promise<Result<null>>;
   // Main-managed isolated WebContentsView browser panes (`axe.browser`, Phase 2).
   browserMount?(paneId: string, opts: BrowserMountOptions): Promise<Result<BrowserPaneState>>;
   browserNavigate?(paneId: string, target: BrowserNavigateTarget): Promise<Result<BrowserPaneState>>;
@@ -185,6 +188,7 @@ export type AxeApi = {
   removeNodeStt(node: string, model: string): Promise<Result<null>>;
   /** Opens a typed ref (`task:42`) in the Portal, or the Portal home. */
   openPortal(ref?: string): Promise<Result<null>>;
+  docComment(write: DocCommentWrite): Promise<Result<DocCommentResult>>;
   openExternal(url: string): Promise<Result<null>>;
   /** Puts `text` on the system clipboard through Main: the renderer's own
    * `navigator.clipboard` is refused by Main's permission handler. */
@@ -227,8 +231,8 @@ export type AxeApi = {
   /** Whether an axe server already answers on a loopback address. */
   detectLocalServer(listen?: string): Promise<Result<{ running: boolean }>>;
   setAppSettings(patch: AppSettingsPatch): Promise<Result<AppSettings>>;
-  /** Shows a profile's allocated server or node directory in the file manager. */
-  revealDir(id: string, part: "server" | "node"): Promise<Result<null>>;
+  /** Shows a profile's allocated server or node directory in the file manager; `log`: the folder with its log. */
+  revealDir(id: string, part: "server" | "node", what?: "log"): Promise<Result<null>>;
 
   // The `axe` command in PATH (shared/cli.ts).
   /** Every `axe` the shell sees, classified; read again on each call. */
@@ -285,6 +289,9 @@ export type AxeApi = {
   onRcDrive(cb: (view: RcDriveView) => void): () => void;
   rcRespondConsent(id: string, decision: RcConsentDecision): Promise<Result<null>>;
   rcTakeOver(): Promise<Result<null>>;
+  /** The owner started or continued the tour: `bot` may control the window
+   * until it is over (`null`), at most an hour. Screenshots are not included. */
+  rcTour(bot: string | null): Promise<Result<null>>;
   rcResume(): Promise<Result<null>>;
   rcUndo(changeId?: number): Promise<Result<null>>;
   rcHumanInput(): void;
@@ -386,6 +393,8 @@ export const CH = {
   setWorkspace: "axe:set-workspace",
   getUiState: "axe:get-ui-state",
   setUiState: "axe:set-ui-state",
+  getLayouts: "axe:get-layouts",
+  setLayouts: "axe:set-layouts",
   browserMount: "axe:browser-mount",
   browserNavigate: "axe:browser-navigate",
   browserAction: "axe:browser-action",
@@ -441,6 +450,7 @@ export const CH = {
   cancelNodeStt: "axe:cancel-node-stt",
   removeNodeStt: "axe:remove-node-stt",
   openPortal: "axe:open-portal",
+  docComment: "axe:doc-comment",
   openExternal: "axe:open-external",
   copyText: "axe:copy-text",
   getProfiles: "axe:get-profiles",
@@ -488,6 +498,7 @@ export const CH = {
   rcDrive: "axe:rc-drive",
   rcRespondConsent: "axe:rc-respond-consent",
   rcTakeOver: "axe:rc-take-over",
+  rcTour: "axe:rc-tour",
   rcResume: "axe:rc-resume",
   rcUndo: "axe:rc-undo",
   rcHumanInput: "axe:rc-human-input",
@@ -679,8 +690,50 @@ const optChatKind = (v: unknown): ChatSearchKind | undefined => {
   return v;
 };
 
+export type DocCommentWrite =
+  | { op: "add"; path: string; version: string; body: string; anchor?: import("@axe-os/api-types").CommentAnchor }
+  | { op: "reply"; id: number; body: string }
+  | { op: "resolve" | "reopen"; id: number }
+  | { op: "delete"; id: number; reply?: number }
+  | { op: "ask"; bot: string; note: string };
+
+export type DocCommentResult = import("@axe-os/api-types").DocComment | { removed: number; path: string } | { wake: number };
+
 /** Validators per invoke channel: each returns the checked arguments. */
 export const validate = {
+  docComment(value: unknown): DocCommentWrite {
+    const r = record(value, "comment");
+    const required = (key: string, limit = TEXT_CAP) => {
+      const s = text(r[key], key, limit);
+      if (!s.trim()) throw new InvalidPayload(key + ": required");
+      return s;
+    };
+    const op = r.op;
+    switch (op) {
+      case "add": {
+        const add = { op: "add" as const, path: required("path", 512), version: required("version", 128), body: required("body") };
+        if (r.anchor === undefined) return add;
+        const a = record(r.anchor, "anchor");
+        const quote = text(a.quote, "quote", 2000);
+        if (!quote.trim()) throw new InvalidPayload("quote: required");
+        const h = a.section === undefined ? null : record(a.section, "section");
+        return { ...add, anchor: {
+          quote, prefix: text(a.prefix, "prefix", 48), suffix: text(a.suffix, "suffix", 48),
+          section: h ? { id: text(h.id, "heading id", 4096), text: text(h.text, "heading", 4096) } : undefined,
+        } };
+      }
+      case "reply": return { op, id: id(r.id, "id"), body: required("body") };
+      case "resolve":
+      case "reopen": return { op, id: id(r.id, "id") };
+      case "delete": return { op, id: id(r.id, "id"), reply: optId(r.reply, "reply") };
+      case "ask": {
+        const bot = required("bot", 40);
+        if (botNameProblem(bot)) throw new InvalidPayload("bot: a bot name");
+        return { op, bot, note: required("note") };
+      }
+      default: throw new InvalidPayload("unknown comment operation");
+    }
+  },
   pageChats(q: unknown) {
     const r = q === undefined ? {} : record(q, "query");
     const limit = optId(r.limit, "limit");
@@ -918,11 +971,13 @@ export const validate = {
   },
   rcReply(rid: unknown, reply: unknown) {
     const r = record(reply, "reply");
-    if (JSON.stringify(r).length > 256 * 1024) throw new InvalidPayload("reply: at most 256 KiB");
+    const { undoWorkspace, ...said } = r;
+    if (JSON.stringify(said).length > 256 * 1024) throw new InvalidPayload("reply: at most 256 KiB");
     if (r.ok === true) {
+      const undo = undoWorkspace === undefined ? null : validate.workspaceState(undoWorkspace)[0];
       const touched = r.touchedPaneIds;
       if (touched !== undefined && (!Array.isArray(touched) || touched.length > 256)) throw new InvalidPayload("touchedPaneIds: at most 256 pane ids");
-      return [id(rid, "id"), { ok: true as const, value: r.value, ...(touched ? { touchedPaneIds: touched.map((p) => text(p, "paneId", 128)) } : {}) }] as const;
+      return [id(rid, "id"), { ok: true as const, value: r.value, ...(undo ? { undoWorkspace: undo } : {}), ...(touched ? { touchedPaneIds: touched.map((p) => text(p, "paneId", 128)) } : {}) }] as const;
     }
     const e = record(r.error, "error");
     const status = typeof e.status === "number" && e.status >= 400 && e.status < 500 ? e.status : 400;
@@ -954,6 +1009,12 @@ export const validate = {
     if (r.button !== undefined) out.button = text(r.button, "button", 64);
     if (r.text !== undefined) out.text = text(r.text, "text", 8000);
     return [qid, out as RcAnswer] as const;
+  },
+  rcTour(bot: unknown) {
+    if (bot === null) return [null] as const;
+    const name = text(bot, "bot", 40);
+    if (botNameProblem(name)) throw new InvalidPayload("bot: a bot's name");
+    return [name] as const;
   },
   rcUndo(changeId: unknown) {
     return [optId(changeId, "changeId")] as const;
@@ -1184,6 +1245,11 @@ export const validate = {
     if (state === null || state === undefined) return [null] as const;
     const r = record(state, "uiState");
     if (JSON.stringify(r).length > 16 * 1024) throw new InvalidPayload("uiState: at most 16 KiB");
+    return [r] as const;
+  },
+  layouts(state: unknown): readonly [Record<string, unknown>] {
+    const r = record(state, "layouts");
+    if (JSON.stringify(r).length > 512 * 1024) throw new InvalidPayload("Saved layouts can take 512 KiB in all: delete one first");
     return [r] as const;
   },
   browserPaneId(paneId: unknown): readonly [string] {
@@ -1510,6 +1576,9 @@ const hubActionValidators: HubActionValidators = {
     let title: string | undefined;
     if (r.title !== undefined) title = text(r.title, "title", 200);
     return { type: "startThread", ...m, ...(title !== undefined ? { title } : {}) };
+  },
+  stopRun(r) {
+    return { type: "stopRun", chatId: id(r.chatId, "chatId") };
   },
   updateChat(r) {
     const [chatId, body] = validate.updateChat(r.chatId, r.body);

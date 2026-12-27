@@ -24,7 +24,7 @@ use crate::blob;
 use crate::bot;
 use crate::channel;
 use crate::config::Config;
-use crate::db::{self, Actor, RunFilter};
+use crate::db::{self, Actor, Claim, RunFilter};
 use crate::doc;
 use crate::form;
 use crate::goal;
@@ -3277,7 +3277,9 @@ fn write_topics(st: &State, req: &Request, resp: &Response) -> Option<Topics> {
         ["api", "nodes", _, "migrate"] => Topics::of([Topic::Node, Topic::Bots]),
         ["api", "nodes", ..] => Topics::of([Topic::Node]),
         ["api", "runtimes", ..] => Topics::of([Topic::Runtimes]),
-        ["api", "tasks", ..] | ["api", "routines", ..] => Topics::of([Topic::Tasks]),
+        ["api", "tasks", ..] | ["api", "claim"] | ["api", "routines", ..] => {
+            Topics::of([Topic::Tasks])
+        }
         ["api", "goals", ..] => Topics::of([Topic::Goals]),
         ["api", "docs", ..] => Topics::of([Topic::Docs]),
         ["api", "blobs", ..] => Topics::of([Topic::Blobs]),
@@ -3822,6 +3824,11 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
     if let Some(why) = access::actor_mismatch(req.auth(st), req) {
         observe(400);
         return Ok(write_response(w, &error(400, &why), None)?);
+    }
+    // `task claim` of an old CLI: not for a bot or task run (or audits it).
+    if let Some(r) = access::claim_gate(st, req) {
+        observe(r.status);
+        return Ok(write_response(w, &r, None)?);
     }
     // Node identity: a node key speaks only for its own node (or audits it).
     if let Some(r) = access::node_gate(st, req) {
@@ -4572,6 +4579,24 @@ fn doc_url(st: &State, mut v: serde_json::Value, path: &str) -> serde_json::Valu
     v
 }
 
+/// Actor fields every write carries.
+#[derive(Deserialize)]
+struct Who {
+    actor: Option<String>,
+    session: Option<String>,
+}
+
+impl Who {
+    /// The writer: the body's actor under the request's credential
+    /// (`access::actor_name`: a `tokens` credential's principal).
+    fn actor(self) -> Actor {
+        Actor {
+            name: access::actor_name(self.actor),
+            session: self.session.filter(|s| !s.is_empty()),
+        }
+    }
+}
+
 /// A stretch of time task admission has been paused or held, as the server
 /// sees the node's reports.
 struct PauseEpisode {
@@ -4692,6 +4717,13 @@ fn watch_pause(st: &State, node: &str) -> Result<()> {
         st.changes.bump(&Topics::all());
     }
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct ClaimBody {
+    by: String,
+    #[serde(flatten)]
+    who: Who,
 }
 
 fn task_id(s: &str) -> Result<i64> {
@@ -5081,6 +5113,22 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                 })
                 .unwrap_or_default();
             ok(200, &runtime_alert(st, source, &b)?)
+        }
+        // The `task claim` command of a CLI before v0.17.
+        ("POST", ["api", "claim"]) => {
+            let b: ClaimBody = req.json()?;
+            // A node's credential takes only work bound to its node.
+            let claimed = if access::node_caller(req, st) {
+                let scope = access::node_scope(st, req, "default")?;
+                node_bind::claim(&mut st.conn(), &b.who.actor(), &b.by, &scope)?
+            } else {
+                db::claim(&mut st.conn(), &b.who.actor(), &b.by, None)?
+            };
+            let task = match claimed {
+                Claim::Claimed(t) => Some(t),
+                _ => None,
+            };
+            ok(200, &json!({ "task": task }))
         }
         _ => {
             if let Some(r) = node_gate::unknown(st, req) {

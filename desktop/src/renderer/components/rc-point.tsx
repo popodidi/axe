@@ -19,7 +19,7 @@ const CAPTION_WIDTH = 260;
 const CAPTION_HEIGHT = 56;
 
 export function RcPointer({ stopped, ...panes }: PanesState & {
-  /** The owner took over, or turned Remote control off. */
+  /** The owner took over, or turned Remote control off: no bot points any more. */
   stopped: boolean;
 }) {
   const store = useHudStore();
@@ -34,7 +34,7 @@ export function RcPointer({ stopped, ...panes }: PanesState & {
   useEffect(() => {
     if (!pointer) return;
     const end = () => store.getState().pointer === pointer && store.getState().pointAt(null);
-    if (stopped) return void end();
+    if (stopped && !pointer.own) return void end();
     const t = setTimeout(end, pointer.seconds * 1000);
     const press = (e: Event) => {
       if (findTarget(pointer.at)?.el.contains(e.target as Node)) end();

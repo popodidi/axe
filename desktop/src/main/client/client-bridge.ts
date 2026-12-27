@@ -47,7 +47,7 @@ import {
 } from "../../shared/api-types";
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
-import type { ConnState, MessageEditBody, PlacementOf, Result } from "../../shared/ipc";
+import type { DocCommentWrite, DocCommentResult, ConnState, MessageEditBody, PlacementOf, Result } from "../../shared/ipc";
 import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, maxBlobBytes } from "../../shared/protocol";
 import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
@@ -120,6 +120,8 @@ export const SEND_RETRY_MS = [300, 900];
 export const HEARTBEAT_MS = 15_000;
 export const DEAD_MS = 45_000;
 export const WAKE_MS = 5_000;
+/** How long the server has to say whether an answer counts. */
+export const CLAIM_MS = 5_000;
 
 const realTimers: Timers = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -169,6 +171,8 @@ export class ClientBridge {
   /** Remote control: set, the socket opens with `?rc=1` on a server with
    * capability `rc` and answers its `rc_req` frames. */
   private rc: RcEndpoint | null = null;
+  /** Answers of the owner the server has not confirmed yet, by request. */
+  private claims = new Map<number, (ok: boolean) => void>();
   private stateListeners = new Set<(s: ConnState) => void>();
   private eventListeners = new Set<(e: BridgeEvent) => void>();
   state: ConnState;
@@ -285,9 +289,40 @@ export class ClientBridge {
     }
   }
 
+  /** Tells the server how the owner answered request `rid`, before anything
+   * is done about it. false: it does not count, as the server gave the request
+   * up, or does not answer: a socket that died may still look open. */
+  claimRc(rid: number, answer: Record<string, unknown>): Promise<boolean> {
+    const ws = this.ws;
+    if (!ws) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const timer = this.deps.timers.setTimeout(() => this.settleClaim(rid, false), CLAIM_MS);
+      this.claims.set(rid, (ok) => {
+        this.deps.timers.clearTimeout(timer);
+        resolve(ok);
+      });
+      try {
+        ws.send?.(JSON.stringify({ type: "rc_claim", rid, answer }));
+      } catch {
+        this.settleClaim(rid, false);
+      }
+    });
+  }
+
+  private settleClaim(rid: number, ok: boolean) {
+    const settle = this.claims.get(rid);
+    this.claims.delete(rid);
+    settle?.(ok);
+  }
+
+  private dropClaims() {
+    for (const rid of [...this.claims.keys()]) this.settleClaim(rid, false);
+  }
+
   /** Closes the socket (if any) and stops its heartbeat. */
   private closeWs() {
     this.clearBeat();
+    this.dropClaims();
     this.rc?.reset?.();
     const ws = this.ws;
     this.ws = null;
@@ -624,6 +659,9 @@ export class ClientBridge {
         case "rc_cancel":
           this.rc?.cancel?.(f.rid);
           return;
+        case "rc_claimed":
+          this.settleClaim(f.rid, f.ok);
+          return;
         case "rc_run_ended":
           this.rc?.runEnded?.(f.run);
           return;
@@ -648,6 +686,7 @@ export class ClientBridge {
   private lost(ws: WsLike, epoch: number, code: number) {
     if (epoch !== this.epoch || this.ws !== ws) return;
     this.clearBeat();
+    this.dropClaims();
     this.rc?.reset?.();
     this.ws = null;
     if (code === REVOKED) return this.toState("unauthorized", "The server revoked this session");
@@ -894,6 +933,20 @@ export class ClientBridge {
     });
   }
 
+  /** Stops the live run of each bot in this chat's own context (`axe_chat:<id>`), never its runs elsewhere. */
+  async stopRun(chatId: number): Promise<Result<{ stopped: boolean }>> {
+    const chat = await this.request<Chat>("GET", `/api/chats/${chatId}`);
+    if (!chat.ok) return chat;
+    const bots = chat.value.members.map((m) => m.principal).filter((p) => p.startsWith("bot:"));
+    const all = await Promise.all(
+      bots.map((p) => this.request<unknown>("POST", `/api/bots/${encodeURIComponent(p.slice("bot:".length))}/stop`, { context: `axe_chat:${chatId}` })),
+    );
+    // Not a failure: the bot has no run here now, or never had one.
+    const failed = all.find((r) => !r.ok && !/ has no (live run|context)\b/.test(r.error));
+    if (failed && !failed.ok) return failed;
+    return { ok: true, value: { stopped: all.some((r) => r.ok) } };
+  }
+
   updateChat(chatId: number, body: import("@axe-os/api-types").ChatEditBody) {
     return this.request<Chat>("PATCH", `/api/chats/${chatId}`, body);
   }
@@ -987,8 +1040,27 @@ export class ClientBridge {
     return { ok: true, value: docs };
   }
 
+  docComment(write: DocCommentWrite): Promise<Result<DocCommentResult>> {
+    const url = "/api/docs/comments";
+    switch (write.op) {
+      case "ask":
+        return this.request("POST", `/api/bots/${encodeURIComponent(write.bot)}/wakes`, {
+          now: true, note: write.note, client: CLIENT, client_version: this.deps.clientVersion || undefined,
+        });
+      case "add":
+        return this.request("POST", url, {
+          path: write.path, version: write.version, body: write.body,
+          kind: write.anchor ? "line" : "general", anchor: write.anchor ?? {},
+        });
+      case "delete":
+        return this.request("DELETE", `${url}/${write.id}`, { reply: write.reply });
+      default:
+        return this.request("POST", `${url}/${write.id}/${write.op}`, write.op === "reply" ? { body: write.body } : {});
+    }
+  }
+
   async getDocComments(path: string, version?: string, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").DocCommentList>> {
-    const p = new URLSearchParams({ path });
+    const p = new URLSearchParams({ path, state: "all" });
     if (version) p.set("version", version);
     const r = await this.request<unknown>("GET", `/api/docs/comments?${p}`, undefined, signal);
     if (!r.ok) return r;

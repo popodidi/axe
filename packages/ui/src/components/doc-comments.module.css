@@ -1,8 +1,4 @@
-@value bp-phone, bp-doc-rails from "@axe-os/ui/styles/breakpoints.module.css";
-
-/* Doc comments (doc-comments.tsx; store doc
-   harvis/docs/decisions/axe-doc-comments.md option A), Harvis Quiet:
-   monochrome, hairlines instead of boxes, no accent chrome. */
+@value bp-phone, bp-doc-rails from "../styles/breakpoints.module.css";
 
 /* Without the page's top bar slot: the quiet "Comments N" row over the
    doc; with it, only an error shows here. */
@@ -24,6 +20,8 @@
   font-variant-numeric: tabular-nums;
 }
 .body {
+  /* Keep wide Markdown tables and code from sizing the track under the side rail. */
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: var(--space-3);
   min-width: 0;
@@ -138,6 +136,13 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+button.quote {
+  text-align: start;
+  cursor: pointer;
+  background: transparent;
+  border-block: 0;
+  border-right: 0;
+}
 .note,
 .system {
   margin: 0;
@@ -164,8 +169,7 @@
 .time {
   color: var(--text-tertiary);
 }
-/* A comment's text: the compact scale of the quote above it (owner msg
-   #9809), not the doc's body size. */
+/* A comment's text: the compact scale of the quote above it, not the doc's body size. */
 .text {
   margin: 0;
   white-space: pre-wrap;
@@ -213,7 +217,7 @@
   resize: vertical;
 }
 /* A thread's actions (Reply, Resolve, Reopen, Delete): small quiet text,
-   no underline until hovered (owner msg #9809); Delete the quietest, a
+   no underline until hovered; Delete the quietest, a
    reply's at the end of its byline. */
 .actions .act,
 .byline .act {

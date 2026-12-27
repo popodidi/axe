@@ -21,12 +21,12 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/popodidi/axe"
 
 [workspace.dependencies]
-axe-core = { path = "crates/axe-core", version = "0.17.3" }
-axe-node = { path = "crates/axe-node", version = "0.17.3" }
-axe-service = { path = "crates/axe-service", version = "0.17.3" }
-axe-server = { path = "crates/axe-server", version = "0.17.3" }
-axe-telemetry = { path = "telemetry", version = "0.17.3" }
-axe-telegram = { path = "crates/axe-telegram", version = "0.17.3" }
+axe-core = { path = "crates/axe-core", version = "0.17.4" }
+axe-node = { path = "crates/axe-node", version = "0.17.4" }
+axe-service = { path = "crates/axe-service", version = "0.17.4" }
+axe-server = { path = "crates/axe-server", version = "0.17.4" }
+axe-telemetry = { path = "telemetry", version = "0.17.4" }
+axe-telegram = { path = "crates/axe-telegram", version = "0.17.4" }
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 dirs = "6"
@@ -69,6 +69,10 @@ tar = { version = "0.4", default-features = false }
 # (`compress.rs` in axe-server, `client.rs`).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 unicode-normalization = "0.1"
+# The doc store's repository (`doc_repo.rs`): libgit2 and zlib built in, so
+# axe needs neither them nor a `git` program on the machine.
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }
+libz-sys = { version = "1.1", features = ["static"] }
 tempfile = "3"
 # Telemetry batches: zstd with a shared dictionary (telemetry/).
 zstd = { version = "0.13", default-features = false }

@@ -22,7 +22,7 @@
  * the next as the list nears its end, and a new search ~200 ms after typing
  * stops (stale replies dropped).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   botsOf,
   isReadOnly,
@@ -35,6 +35,10 @@ import {
 import { normalizeCmdkBrowserUrl } from "../../shared/browser";
 import { SETTINGS_SECTIONS } from "../../shared/settings-sections";
 import { matchesStoreWidget, type StoreWidgetSummary } from "../../shared/canvas/store-widgets";
+import { commandList, type CommandId } from "../../shared/commands";
+import { commandOff, isRunnable } from "../commands";
+import { useLayouts } from "../layouts";
+import { WorkspaceContext } from "../workspace-store";
 import type { SettingsSection } from "../../shared/ipc";
 import { shortcutKeycap } from "../../shared/shortcuts";
 import { useStoreWidgets } from "../canvas/store-widgets";
@@ -150,8 +154,11 @@ export type CmdkItem = {
   overview?: OverviewWidgetId;
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
-  /** Optional shell action ("take_over" for ⌘., "settings" for ⌘, and "report" in global search). */
-  action?: "take_over" | "settings" | "report";
+  /** Optional shell action ("take_over" for ⌘., "settings" for ⌘, "report", or a `command` of shared/commands.ts). */
+  action?: "take_over" | "settings" | "report" | "command";
+  command?: CommandId;
+  /** The saved layout a `layouts.open` command opens. */
+  layout?: string;
   /** The section a `settings` action opens; without one, the section shown last. */
   section?: SettingsSection;
   /** The sort key: -1 shell action, 0 writable (yours) / exact ref, 1 resources, 2 read-only (bot-to-bot). */
@@ -623,6 +630,38 @@ export function cmdkSettingsItems(query: string): CmdkItem[] {
   return out;
 }
 
+/** Words of commands that also begin many a chat's or a doc's name: alone they put no command first. */
+const PLAIN = new Set(["chat", "canvas", "side", "full", "show", "hide", "list", "open", "save", "saved", "mode", "check", "change", "version"]);
+
+/** The commands `query` finds, typed words only, and the saved layouts it names. `first`: they go before the results. */
+export function cmdkCommandItems(query: string, layouts: readonly { name: string }[] = [], off: (id: CommandId) => boolean = () => false): { first: CmdkItem[]; last: CmdkItem[] } {
+  const typed = words(query);
+  const row = (id: string, label: string, meta: string, command: CommandId, layout?: string): CmdkItem => ({
+    id,
+    kind: "action",
+    label,
+    hint: meta || "Command",
+    meta,
+    chat: 0,
+    thread: null,
+    bot: null,
+    action: "command",
+    command,
+    ...(layout !== undefined ? { layout } : {}),
+    rank: 0,
+    state: "idle",
+    unread: 0,
+    at: null,
+  });
+  if (typed.join("").length < 3) return { first: [], last: [] };
+  const found = commandList()
+    .filter(([id, c]) => isRunnable(id) && c.words && matchesOverviewQuery(typed.join(" "), c.words) && !off(id))
+    .map(([id, c]) => row(`command-${id.replace(".", "-")}`, c.title, c.keys ? shortcutKeycap(c.keys) : "Command", id));
+  const q = query.trim().toLowerCase();
+  const named = layouts.filter((l) => l.name.toLowerCase().includes(q)).map((l) => row(`layout-${encodeURIComponent(l.name)}`, l.name, "Canvas layout", "layouts.open", l.name));
+  return typed.some((w) => !PLAIN.has(w)) ? { first: [...found, ...named], last: [] } : { first: named, last: found };
+}
+
 /** The server's chats for `query` (and optional `chatKind`), page by page,
  * hosted in Main's data hub: the first page at once when the term is empty
  * (including bare `bot:` / `thread:`), else after `CMDK_DEBOUNCE_MS` of no
@@ -677,8 +716,10 @@ export function Cmdk({
   activeDriver = null,
   splitIntent = null,
   newTabIntent = false,
+  query = null,
   onTakeOver,
   onSettings,
+  onCommand,
   onPick,
   onClose,
 }: {
@@ -688,16 +729,26 @@ export function Cmdk({
   splitIntent?: { position: "right" | "bottom" } | null;
   /** Opened by ⌘T / File → New Tab / tab rail +: every pick opens in a new canvas tab. */
   newTabIntent?: boolean;
+  /** What to look for, as remote control asked; a new `n` types it again. */
+  query?: { text: string; filter: CmdkFilter | null; n: number } | null;
   onTakeOver?: () => void;
   /** Opens Settings on a section, or on the one shown last. */
   onSettings?: (section?: SettingsSection) => void;
+  /** Runs a command; `layout` is the saved layout to open. */
+  onCommand?: (id: CommandId, layout?: string) => void;
   /** A result was picked, with the place its modifiers ask for (link-router.ts `linkOptions`). */
   onPick: (i: CmdkItem, place: LinkPlace) => void;
   onClose: () => void;
 }) {
   const { report } = usePrivacyActions();
-  const [activeFilter, setActiveFilter] = useState<CmdkFilter | null>(null);
-  const [q, setQ] = useState("");
+  const [activeFilter, setActiveFilter] = useState<CmdkFilter | null>(query?.filter ?? null);
+  const [q, setQ] = useState(query?.text ?? "");
+  const [asked, setAsked] = useState(query?.n);
+  if (query && query.n !== asked) {
+    setAsked(query.n);
+    setActiveFilter(query.filter);
+    setQ(query.text);
+  }
   const [sel, setSel] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -731,6 +782,9 @@ export function Cmdk({
   // Store widgets: the whole (small) `widgets/` listing, matched here.
   const widgetsEnabled = isWidgetFilter || (activeFilter === null && q.trim().length > 0);
   const store = useStoreWidgets(widgetsEnabled);
+
+  const workspace = useContext(WorkspaceContext);
+  const layouts = useLayouts(!!onCommand && activeFilter === null && q.trim().length >= 3);
 
   const settledChatFilter = chatEnabled ? filterFromChatKind(pages.chatKind) : null;
   const chatDone = chatEnabled && pages.loaded && pages.next === null && pages.error === null;
@@ -788,6 +842,11 @@ export function Cmdk({
     }
     if (activeFilter === null && settledChatFilter === null && !browserTarget) {
       if (onSettings) items.unshift(...cmdkSettingsItems(q));
+      if (onCommand && workspace && !splitIntent && !newTabIntent) {
+        const found = cmdkCommandItems(q, layouts ?? [], (id) => isRunnable(id) && commandOff(id, { workspace }));
+        items.unshift(...found.first);
+        items.push(...found.last);
+      }
       items.unshift(...CMDK_OVERVIEWS.filter((v) => matchesOverviewQuery(q, v.words)).map(cmdkOverviewItem));
     }
     if (activeFilter === null && browserTarget) {
@@ -865,6 +924,11 @@ export function Cmdk({
     activeDriver,
     onTakeOver,
     onSettings,
+    onCommand,
+    splitIntent,
+    newTabIntent,
+    layouts,
+    workspace,
     resourceQueryMatches,
     resources.items,
     resQuery.q,
@@ -959,6 +1023,11 @@ export function Cmdk({
       onClose();
       return;
     }
+    if (i.action === "command") {
+      onClose();
+      if (i.command) onCommand?.(i.command, i.layout);
+      return;
+    }
     if (i.action === "report") {
       onClose();
       report(null);
@@ -1042,7 +1111,7 @@ export function Cmdk({
   const moreFilterActive = activeFilterDef?.tier === "more";
 
   return (
-    <div
+    <div data-command="search.toggle"
       ref={scrimRef}
       className={styles.scrim}
       data-axe-layer=""
@@ -1084,7 +1153,7 @@ export function Cmdk({
                   <KindGlyph kind={activeFilterDef.id} />
                 </span>
                 <span>{activeFilterDef.label}</span>
-                <button
+                <button data-command="search.query"
                   type="button"
                   className={styles.clearFilter}
                   aria-label={`Remove ${activeFilterDef.label} filter`}
@@ -1095,7 +1164,7 @@ export function Cmdk({
                 </button>
               </span>
             )}
-            <input
+            <input data-command="search.query"
               data-control="cmdk-input"
               ref={input}
               className={styles.input}
@@ -1150,7 +1219,7 @@ export function Cmdk({
             {PRIMARY_CMDK_FILTERS.map((def) => {
               const pressed = activeFilter === def.id;
               return (
-                <button
+                <button data-command="search.query"
                   key={def.id}
                   type="button"
                   className={styles.filterChip}
@@ -1166,7 +1235,7 @@ export function Cmdk({
                 </button>
               );
             })}
-            <button
+            <button data-command="search.query"
               ref={moreBtnRef}
               type="button"
               className={styles.filterChip}
@@ -1208,14 +1277,14 @@ export function Cmdk({
               <li className={styles.empty} data-testid="cmdk-empty">
                 <span>{emptyMessage}</span>
                 {activeFilter && (
-                  <button type="button" className={styles.emptyAction} onClick={clearFilter}>
+                  <button data-command="search.query" type="button" className={styles.emptyAction} onClick={clearFilter}>
                     Clear filter
                   </button>
                 )}
               </li>
             )}
             {shown.map((i, n) => (
-              <li
+              <li data-command="search.pick"
                 key={i.id}
                 id={`cmdk-${i.id}`}
                 role="option"
@@ -1291,7 +1360,7 @@ export function Cmdk({
             <div className={styles.footer} data-testid="cmdk-footer" aria-live="off">
               {active.action ? (
                 <span>
-                  <kbd className={styles.kbd}>↵</kbd> {active.action === "settings" ? "Open Settings" : "Run command"}
+                  <kbd className={styles.kbd}>↵</kbd> {active.action === "settings" ? "Open Settings" : active.layout !== undefined ? "Open layout" : "Run command"}
                 </span>
               ) : splitIntent ? (
                 <span>
@@ -1331,7 +1400,7 @@ export function Cmdk({
         </div>
       </div>
       {moreOpen && (
-        <div
+        <div data-command="search.query"
           id="cmdk-more-menu"
           ref={moreMenuRef}
           role="menu"
@@ -1361,7 +1430,7 @@ export function Cmdk({
           {MORE_CMDK_FILTERS.map((def) => {
             const checked = activeFilter === def.id;
             return (
-              <button
+              <button data-command="search.query"
                 key={def.id}
                 type="button"
                 role="menuitemradio"

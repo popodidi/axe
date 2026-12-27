@@ -101,7 +101,7 @@ STAGE1_COVERAGE = {
         "electron_e2e (desktop test:electron under xvfb on ubuntu-latest)",
         "macos_probe (macos-15 arm64 native Rust tests + desktop test:macos capability probe)",
         "perf_gate (web/perf + desktop/perf real-clock synthetic --gate-mode with perf_gate.py baseline verdict)",
-        "compat_n1 (scripts/compat_n1.sh: previous minor's v<X>.<Y-1>.0 release database migrates under the candidate; its node and CLI run against the candidate server)",
+        "compat_n1 (scripts/compat_n1.sh: the previous and the oldest promised minor, scripts/compat_minors.py: each release's database migrates under the candidate; its node and CLI run against the candidate server)",
     ],
     "deferred_not_yet_implemented": [
         "rendered_electron_full_layer_mbt",

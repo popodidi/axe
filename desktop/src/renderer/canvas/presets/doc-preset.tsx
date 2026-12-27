@@ -1,14 +1,4 @@
-/**
- * Bundled `axe.doc` preset (`canvas.widget.v1`, Tier 1, read-only per D5).
- *
- * Directly reuses the shared web `/d` DocPage presentation primitives from
- * `@axe-os/ui` (`DocPageLayout` with `TocRail` + `TocFold`, `DocRailHeader`,
- * `DocRailFacts`, `DocHistoryList`, `DocOldVersionNotice`, `DocClipped`,
- * `Tabs`, `splitFrontmatter`, `formatBytes`, `fullDate`, `slugify`).
- *
- * All data flows exclusively through `host.hub.subscribe` (`doc.detail`,
- * `doc.log`, `doc.comments`) — zero per-pane `fetch`.
- */
+/** Bundled axe.doc. Reads use the hub. Only the app renderer can write comments. */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Components } from "react-markdown";
 import {
@@ -27,12 +17,13 @@ import {
   Skeleton,
   slugify,
   splitFrontmatter,
-  Tabs,
+  DocComments,
+  type CommentClient,
   type DocRailTab,
 } from "@axe-os/ui";
 import type { DocCommentsSnapshot, DocDetailSnapshot, DocLogSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
-import { useAxe } from "../../api";
+import { unwrap, useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
@@ -51,6 +42,32 @@ function nodeText(node: ReactNode): string {
 
 export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const api = useAxe();
+  const client = useMemo<CommentClient>(() => {
+    const write = async (input: Parameters<typeof api.docComment>[0]) => {
+      const result = await unwrap(api.docComment(input));
+      if (!("id" in result)) throw new Error("Expected a comment");
+      return result;
+    };
+    return {
+      add: (path, version, kind, anchor, body) =>
+        write({ op: "add", path, version, body, anchor: kind === "line" ? anchor : undefined }),
+      action: (id, op, body) => write(op === "reply" ? { op, id, body } : { op, id }),
+      remove: async (id, reply) => {
+        const result = await unwrap(api.docComment({ op: "delete", id, reply }));
+        if ("wake" in result) throw new Error("Expected a deletion");
+        return result;
+      },
+      bots: () => unwrap(api.listBots()),
+      ask: (bot, note) => unwrap(api.docComment({ op: "ask", bot, note })),
+      errorText: (error) => error instanceof Error ? error.message : String(error),
+    };
+  }, [api]);
+  const [railSlot, setRailSlot] = useState<HTMLDivElement | null>(null);
+  const [navSlot, setNavSlot] = useState<HTMLDivElement | null>(null);
+  const [server, setServer] = useState("");
+  useEffect(() => {
+    void api.getState().then((state) => setServer(state.serverUrl ?? ""));
+  }, [api]);
   const workspace = useWorkspaceStore();
   const links = useLinkDispatch();
   const path = String(pane.bindings.path ?? "");
@@ -61,6 +78,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
   const codeWrap = pane.config.codeWrap === true;
 
   const [docSnap, setDocSnap] = useState<DocDetailSnapshot | null>(null);
+  const [versionError, setVersionError] = useState<string | null>(null);
   const [logSnap, setLogSnap] = useState<DocLogSnapshot | null>(null);
   const [commentsSnap, setCommentsSnap] = useState<DocCommentsSnapshot | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -74,7 +92,9 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
   useEffect(() => {
     if (!path) return;
     const unsubDoc = host.hub.subscribe({ kind: "doc.detail", path, ...(version ? { version } : {}) }, (s) => {
-      setDocSnap(s);
+      // Keep the editor mounted while a different revision loads.
+      setVersionError(s.status === "error" ? s.error ?? "Version unavailable" : null);
+      setDocSnap((previous) => previous?.doc && previous.path === path && s.status !== "ready" ? previous : s);
     });
     const unsubLog = host.hub.subscribe({ kind: "doc.log", path }, (s) => {
       setLogSnap(s);
@@ -105,7 +125,6 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
 
   const doc = docSnap?.doc ?? null;
   const versions = logSnap?.versions ?? [];
-  const comments = commentsSnap?.comments?.comments ?? [];
 
   const singleKind = useMemo(() => {
     if (!doc || doc.kind === "folder") return null;
@@ -193,7 +212,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       h2: ({ children }) => <h2 id={nextHeadingId(children)}>{children}</h2>,
       h3: ({ children }) => <h3 id={nextHeadingId(children)}>{children}</h3>,
       a: ({ href, download, children }) => (
-        <a
+        <a data-command="link.open"
           data-control="link"
           href={href}
           onClick={(e) => {
@@ -327,36 +346,8 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
         tocPinned={tocOpen}
         onTocPinnedChange={setTocOpen}
         onJumpHeading={jumpToHeading}
-        railTab={railTab}
-        railTop={
-          <>
-            <Tabs
-              aria-label="Document inspector"
-              tabs={["Info", comments.length > 0 ? `Comments (${comments.length})` : "Comments"]}
-              value={railTab === "comments" ? (comments.length > 0 ? `Comments (${comments.length})` : "Comments") : "Info"}
-              onChange={(next) => {
-                setRailTab(next.startsWith("Comments") ? "comments" : "info");
-              }}
-            />
-            {railTab === "comments" && (
-              <div className={styles.commentsPanel} aria-label="Document comments">
-                {comments.length === 0 ? (
-                  <p className={styles.empty}>No comments on this version (read-only).</p>
-                ) : (
-                  comments.map((c) => (
-                    <div key={c.id} className={styles.commentCard}>
-                      <div className={styles.commentHead}>
-                        <span>{c.author}</span>
-                        <span>{c.state}</span>
-                      </div>
-                      <div>{c.body}</div>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-          </>
-        }
+        railTab={doc.kind === "folder" ? "info" : railTab}
+        railTop={doc.kind !== "folder" && <div ref={setRailSlot} className={styles.railSlot} />}
         meta={
           <>
             <DocRailHeader path={doc.path} kind={doc.kind} version={doc.version} />
@@ -395,10 +386,29 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
           </>
         }
       >
+        {versionError && <Alert>Could not refresh this document. Showing the previous copy. {versionError}</Alert>}
         {oldVersion && (
           <DocOldVersionNotice version={oldVersion} onCurrent={() => selectVersion(undefined)} />
         )}
-        {renderedProse}
+        {doc.kind === "folder" ? renderedProse : (
+          <>
+            <div ref={setNavSlot} className={readingMode ? styles.commentsButton : styles.narrowButton} />
+            <DocComments
+              key={path}
+              client={client}
+              snapshot={commentsSnap}
+              path={doc.path}
+              version={doc.version}
+              markdown={singleKind === "markdown"}
+              latestAuthor={versions[0]?.author}
+              pageUrl={server ? `${server}/d/${path.split("/").map(encodeURIComponent).join("/")}` : ""}
+              navSlot={navSlot}
+              rail={{ slot: railSlot, tab: railTab, onTab: setRailTab }}
+            >
+              {renderedProse}
+            </DocComments>
+          </>
+        )}
       </DocPageLayout>
     </div>
   );

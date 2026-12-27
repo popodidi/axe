@@ -6,9 +6,10 @@
  * bundled overviews plus the `widgets/` doc listing for widgets). No speculative kinds.
  */
 import type { ChatSearchKind, SearchKind } from "../../shared/api-types";
+import type { SEARCH_FILTERS } from "../../shared/search-filters";
 
 /** Supported ⌘K kind filters across chat and global resource search. */
-export type CmdkFilter = "bot" | "thread" | "task" | "doc" | "blob" | "widget";
+export type CmdkFilter = (typeof SEARCH_FILTERS)[number];
 
 /** Backing DataHub view family for a filter. */
 export type CmdkFilterSource = "chat" | "resource" | "widget";

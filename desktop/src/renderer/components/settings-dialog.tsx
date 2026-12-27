@@ -250,7 +250,7 @@ export function SettingsDialog({
       <Panel aria-label="Profile">
         <PanelHead label="Profile" />
         <Row label="Profile name">
-          <Input className={styles.input} value={f.name} onChange={(e) => set({ name: e.target.value })} aria-label="Profile name" />
+          <Input data-command="connection.edit" className={styles.input} value={f.name} onChange={(e) => set({ name: e.target.value })} aria-label="Profile name" />
         </Row>
       </Panel>
       <Panel aria-label="Server">
@@ -259,21 +259,21 @@ export function SettingsDialog({
           <>
             <Row label="Directory" wide>
               <code className={styles.path}>{p.server.dir}</code>
-              <Button variant="ghost" onClick={() => void api.revealDir(p.id, "server")}>
+              <Button data-command="app.leave" variant="ghost" onClick={() => void api.revealDir(p.id, "server")}>
                 Reveal
               </Button>
             </Row>
             <Row label="Listen">
-              <Input className={styles.input} value={f.listen} onChange={(e) => set({ listen: e.target.value })} aria-label="Listen address" spellCheck={false} />
+              <Input data-command="connection.edit" className={styles.input} value={f.listen} onChange={(e) => set({ listen: e.target.value })} aria-label="Listen address" spellCheck={false} />
             </Row>
           </>
         ) : (
           <>
             <Row label="Server URL" hint={plainHttpRisk(f.url) ? PLAIN_HTTP_WARNING : undefined}>
-              <Input className={styles.input} type="url" value={f.url} onChange={(e) => set({ url: e.target.value })} aria-label="Server URL" spellCheck={false} />
+              <Input data-command="connection.edit" className={styles.input} type="url" value={f.url} onChange={(e) => set({ url: e.target.value })} aria-label="Server URL" spellCheck={false} />
             </Row>
             <Row label="API Key" hint={newServer && !f.apiKey ? "A new server needs its own API key" : keyStoreText(state.keyStore)}>
-              <Input
+              <Input data-command="connection.edit"
                 type="password"
                 className={`${styles.input} ${styles.key}`}
                 value={f.apiKey}
@@ -286,7 +286,7 @@ export function SettingsDialog({
               />
             </Row>
             <Row label="Connection">
-              <Button data-control="settings-test-connection" onClick={() => void test()} disabled={working}>
+              <Button data-command="connection.edit" data-control="settings-test-connection" onClick={() => void test()} disabled={working}>
                 Test Connection
               </Button>
             </Row>
@@ -301,7 +301,7 @@ export function SettingsDialog({
       <Panel aria-label="Danger zone">
         <PanelHead label="Danger zone" />
         <Row label="Delete this profile" hint="Forgets its keys; its folders on this Mac stay.">
-          <Button
+          <Button data-command="profile.switch"
             variant="secondary"
             className={styles.dangerAction}
             onClick={() =>
@@ -318,7 +318,7 @@ export function SettingsDialog({
   const node = (
     <Panel aria-label="Local Node" data-testid="local-node">
       <PanelHead label="Local Node" />
-      <SwitchRow
+      <SwitchRow data-command="connection.edit"
         label={p.server.mode === "remote" ? "Also run a local node on this Mac" : "Run a local node on this Mac"}
         hint={p.server.mode === "remote" ? `Auto-enrolls with a local Ed25519 key stored in ${keyPlace}.` : "It runs this server's work on this Mac."}
         checked={f.nodeEnabled}
@@ -346,14 +346,14 @@ export function SettingsDialog({
       {p.node.enabled && (
         <Row label="Directory" wide>
           <code className={styles.path}>{p.node.dir}</code>
-          <Button variant="ghost" onClick={() => void api.revealDir(p.id, "node")}>
+          <Button data-command="app.leave" variant="ghost" onClick={() => void api.revealDir(p.id, "node")}>
             Reveal
           </Button>
         </Row>
       )}
       {f.nodeEnabled && (p.server.mode === "local" || (p.node.enabled && p.node.hasKey)) && (
         <Row label="Node key">
-          <Input
+          <Input data-command="connection.edit"
             type="password"
             className={`${styles.input} ${styles.key}`}
             value={f.nodeKey}
@@ -385,7 +385,7 @@ export function SettingsDialog({
           <span>
             Off · stays enrolled on <code className={styles.mono}>{host(enrolled.server)}</code>
           </span>
-          <Button variant="ghost" onClick={() => setConfirmRemove(true)}>
+          <Button data-command="connection.edit" variant="ghost" onClick={() => setConfirmRemove(true)}>
             Remove from server…
           </Button>
         </Row>
@@ -402,7 +402,7 @@ export function SettingsDialog({
     <Panel aria-label="Appearance">
       <PanelHead label="Appearance" />
       <Row label="Theme">
-        <Segmented<Theme>
+        <Segmented<Theme> data-command="settings.theme"
           name="Theme"
           value={state.app.theme}
           options={[
@@ -415,7 +415,7 @@ export function SettingsDialog({
       </Row>
       {isMacPlatform() && (
         <Row label="App icon" hint="In the Dock while the app runs. Auto follows macOS.">
-          <Segmented<AppIcon>
+          <Segmented<AppIcon> data-command="settings.appIcon"
             name="App icon"
             value={state.app.appIcon}
             options={[
@@ -436,7 +436,7 @@ export function SettingsDialog({
       )}
       {activeProfile && (
         <Row label="Companion side" hint={`Where the companion docks (⌘B), for ${activeProfile.name}`}>
-          <Segmented<CompanionSide>
+          <Segmented<CompanionSide> data-command="chat.side"
             name="Companion side"
             value={activeProfile.client.companionSide ?? "right"}
             options={[
@@ -451,7 +451,7 @@ export function SettingsDialog({
   );
 
   const portal = (
-    <Button
+    <Button data-command="portal.open"
       variant="ghost"
       onClick={() => {
         if (links) {
@@ -480,7 +480,7 @@ export function SettingsDialog({
             </div>
             <div className={styles.profileCard} data-testid="settings-profile">
               {state.profiles.length > 1 ? (
-                <Select ariaLabel="Profile" value={p.id} options={state.profiles.map((x) => ({ value: x.id, label: x.name }))} onChange={pick} className={styles.profileSelect} />
+                <Select data-command="profile.switch" ariaLabel="Profile" value={p.id} options={state.profiles.map((x) => ({ value: x.id, label: x.name }))} onChange={pick} className={styles.profileSelect} />
               ) : (
                 <span className={styles.profileName}>{p.name}</span>
               )}
@@ -490,7 +490,7 @@ export function SettingsDialog({
               </span>
             </div>
             {PROFILE_SECTIONS.map(([id, label]) => (
-              <RailItem key={id} label={label} current={section === id} onClick={() => setSection(id)} />
+              <RailItem data-command="settings.open" key={id} label={label} current={section === id} onClick={() => setSection(id)} />
             ))}
           </div>
           <div className={styles.group}>
@@ -499,7 +499,7 @@ export function SettingsDialog({
               <span className={styles.groupHint}>This Mac</span>
             </div>
             {APP_SECTIONS.map(([id, label]) => (
-              <RailItem key={id} label={label} current={section === id} onClick={() => setSection(id)} />
+              <RailItem data-command="settings.open" key={id} label={label} current={section === id} onClick={() => setSection(id)} />
             ))}
           </div>
         </nav>
@@ -514,7 +514,7 @@ export function SettingsDialog({
             <div className={styles.paneActions}>
               {profileView && (
                 <>
-                  <Button
+                  <Button data-command="clipboard.copy"
                     variant="ghost"
                     onClick={() =>
                       void write(async () => copiedText((await unwrap(api.copyShellEnv(p.id))).text)).then(async () => {
@@ -542,7 +542,7 @@ export function SettingsDialog({
             {profileView && !isActive && (
               <div className={styles.idle} role="note">
                 <span>Idle · nothing runs for this profile until it is active.</span>
-                <Button data-control="settings-switch-profile" variant="ghost" onClick={() => void api.switchProfile(p.id)} disabled={working}>
+                <Button data-command="profile.switch" data-control="settings-switch-profile" variant="ghost" onClick={() => void api.switchProfile(p.id)} disabled={working}>
                   Switch to this profile
                 </Button>
               </div>
@@ -591,7 +591,7 @@ export function SettingsDialog({
                         {note.cli && (
                           <>
                             {". No axe in your terminal yet: "}
-                            <Button data-control="settings-install-cli" variant="link" onClick={() => setSection("cli")}>
+                            <Button data-command="settings.open" data-control="settings-install-cli" variant="link" onClick={() => setSection("cli")}>
                               Install it…
                             </Button>
                           </>
@@ -604,10 +604,10 @@ export function SettingsDialog({
                 </div>
                 {dirty && (
                   <>
-                    <Button variant="ghost" onClick={() => reset(p)} disabled={working}>
+                    <Button data-command="connection.edit" variant="ghost" onClick={() => reset(p)} disabled={working}>
                       Discard
                     </Button>
-                    <Button
+                    <Button data-command="connection.edit"
                       data-control="settings-save"
                       variant="primary"
                       onClick={() => {
@@ -630,7 +630,7 @@ export function SettingsDialog({
           </footer>
         </div>
       </div>
-      <AlertDialog
+      <AlertDialog data-command="connection.edit"
         open={discard !== null}
         onOpenChange={(o) => !o && setDiscard(null)}
         title="Discard unsaved changes?"
@@ -643,7 +643,7 @@ export function SettingsDialog({
           then?.();
         }}
       />
-      <AlertDialog
+      <AlertDialog data-command="connection.edit"
         open={confirmOff}
         onOpenChange={setConfirmOff}
         title={
@@ -671,7 +671,7 @@ export function SettingsDialog({
       >
         {enrolled && (
           <label className={styles.toggle}>
-            <input type="checkbox" checked={removeNode} onChange={(e) => setRemoveNode(e.target.checked)} />
+            <input data-command="connection.edit" type="checkbox" checked={removeNode} onChange={(e) => setRemoveNode(e.target.checked)} />
             <span>
               Also remove <code>{enrolled.name}</code> from the server and revoke its key
             </span>
@@ -679,7 +679,7 @@ export function SettingsDialog({
         )}
       </AlertDialog>
       {enrolled && (
-        <AlertDialog
+        <AlertDialog data-command="connection.edit"
           open={confirmRemove}
           onOpenChange={setConfirmRemove}
           title={
@@ -695,7 +695,7 @@ export function SettingsDialog({
           }}
         />
       )}
-      <AlertDialog
+      <AlertDialog data-command="profile.switch"
         open={confirmDelete !== null}
         onOpenChange={(o) => {
           if (!o) {
@@ -725,7 +725,7 @@ export function SettingsDialog({
       >
         {confirmDelete?.node ? (
           <label className={styles.toggle}>
-            <input type="checkbox" checked={removeNode} onChange={(e) => setRemoveNode(e.target.checked)} />
+            <input data-command="profile.switch" type="checkbox" checked={removeNode} onChange={(e) => setRemoveNode(e.target.checked)} />
             <span>
               Also remove <code>{confirmDelete.node.name}</code> from the server and revoke its key
             </span>
@@ -747,7 +747,7 @@ function Held({ held, onHeld }: { held: boolean; onHeld: (held: boolean) => void
 
 function RailItem({ label, current, onClick }: { label: string; current: boolean; onClick: () => void }) {
   return (
-    <button data-control="settings-section" type="button" className={styles.item} aria-current={current ? "page" : undefined} onClick={onClick}>
+    <button data-command="settings.open" data-control="settings-section" type="button" className={styles.item} aria-current={current ? "page" : undefined} onClick={onClick}>
       <span className={styles.itemLabel}>{label}</span>
     </button>
   );

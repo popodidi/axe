@@ -89,7 +89,6 @@ a notification), after which the next pairing sets a new owner.
 
 Each action is a portal write: the read session's cookie, from the
 server's own pages only (`portal_write` and `same_origin` in
-`crates/axe-server/src/server.rs`), recorded as the owner. A write from
-another site, or with no `Origin`, gets 401. The allowed routes are the
+`crates/axe-server/src/server.rs`), recorded as the owner. The allowed routes are the
 list in `portal_write`; a `PATCH /api/bots/{name}` body must pass
 `runtime_only_edit` or `move_only_edit`.

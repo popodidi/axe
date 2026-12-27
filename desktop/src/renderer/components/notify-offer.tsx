@@ -1,8 +1,7 @@
 /**
- * The notifications opt-in (store doc
- * harvis/docs/decisions/axe-desktop-notifications-design.md §3 step 1): a
- * calm card above the HUD once a bot has answered or a task exists and the
- * owner has no subscriptions yet (Main decides, `notificationOffer`; asked
+ * The notifications opt-in: a calm card above the panes and the docked chat,
+ * or a strip under the full chat's header, once a bot has answered or a task
+ * exists and the owner has no subscriptions yet (Main decides, `notificationOffer`; asked
  * again after each bot message or task change until then). Enable writes
  * the quiet defaults on the server and shows one banner, which makes macOS
  * ask to allow notifications; Not now hides it on this Mac.
@@ -70,8 +69,7 @@ export function NotifyOffer({ profile, inline = false }: {
       <div className={styles.words}>
         <strong className={styles.calmTitle}>Turn on notifications</strong>
         <span className={styles.detail}>
-          {error ??
-            "Escalations, bot replies and mentions, and service or routine failures. Done tasks, new tasks and bot-to-bot chats stay off; Settings changes them."}
+          {error ?? "Axe tells you when a bot replies, needs you or something fails. Change this in Settings."}
         </span>
       </div>
       <div className={styles.foot}>

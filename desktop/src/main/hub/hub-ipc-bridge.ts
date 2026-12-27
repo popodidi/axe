@@ -267,6 +267,10 @@ export class HubIpcBridge {
     this.hub.touch(scope, opts);
   }
 
+  refreshDocComments(path: string): void {
+    this.hub.refreshDocComments(path);
+  }
+
   /** Executes a typed write or pagination action through the hub. */
   action<A extends HubAction>(action: A): Promise<HubActionResult<A>> {
     return this.hub.action(action);

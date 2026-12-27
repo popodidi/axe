@@ -1,7 +1,6 @@
 /**
  * The companion's remote-control surface (shared/rc.ts): its form, its
- * side and its docked width, and opening search. The renderer applies them
- * with the same store actions as the keys and buttons (hud-store.ts,
+ * side and its docked width. The renderer applies them with the same store actions as the keys and buttons (hud-store.ts,
  * renderer/rc-ui.ts); the side and width are saved with the profile, as
  * Settings and the drag save them.
  */
@@ -30,15 +29,6 @@ export const COMPANION_WIDTH = defineRc({
   scope: "view",
   summary: "The docked companion's width in px (saved with the profile)",
   schema: { type: "integer", minimum: SIDE_WIDTH.min, maximum: SIDE_WIDTH.max },
-});
-
-export const SEARCH_OPEN = defineRc({
-  name: "search.open",
-  action: true,
-  kind: "write",
-  scope: "view",
-  summary: "Open search (⌘K), centered on the window",
-  schema: { type: "object", properties: {}, additionalProperties: false },
 });
 
 export const COMPANION_MESSAGES = defineRc({

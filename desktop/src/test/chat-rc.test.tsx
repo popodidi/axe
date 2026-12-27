@@ -9,6 +9,7 @@ import { RcHost } from "../main/rc/rc-host";
 import { RcUiChannel } from "../main/rc/rc-ui-channel";
 import type { RcResult } from "../shared/rc";
 import { rcApi } from "../renderer/rc-chat";
+import { validate } from "../shared/ipc";
 import { beside } from "../renderer/rc-targets";
 import { MockApi } from "./mock-api";
 import { eventually, mountApp } from "./render";
@@ -31,7 +32,11 @@ async function setup(api = new MockApi()) {
     policy: { get: () => rc, set: (p) => (rc = { ...rc, ...p }) },
     onDriveChange: (v) => api.setRcDrive(v),
   });
-  api.rcReply = (id, reply) => channel.reply(id, reply);
+  // As over IPC: a copy, and only what Main lets through.
+  api.rcReply = (id, reply) => {
+    const [rid, said] = validate.rcReply(id, structuredClone(reply));
+    channel.reply(rid, said);
+  };
   api.rcState = (patch) => host.notify(patch);
   api.rcAnswer = async (id, a) => (host.answerQuestion(id, a) ? { ok: true, value: null } : { ok: false, status: 409, error: "settled" });
   api.rcAnswerTyping = (id) => host.questionTyping(id);
@@ -206,6 +211,6 @@ describe("the chats", () => {
 it("gives remote control in the window none of the owner's own methods", () => {
   const api = new MockApi();
   const own = Object.keys(rcApi(api)).sort();
-  expect(own).toEqual(["blobUrl", "browserAction", "browserNavigate", "getDraft", "getState", "listChats", "loadMessage", "setDraft", "updateProfile", "widgetInspect", "widgetLoadManifest"].filter((k) => k === "loadMessage" || k in api));
-  for (const name of ["sendMessage", "pressButton", "hubAction", "submitForm", "rcRespondConsent", "rcAnswer", "privacy", "deleteProfile", "switchProfile", "installUpdate", "downloadUpdate", "setAppSettings", "removeNotificationRule"]) expect(own).not.toContain(name);
+  expect(own).toEqual(["blobUrl", "browserAction", "browserNavigate", "cancelLocalStt", "checkUpdates", "getDraft", "getLayouts", "getLocalStt", "getState", "getUpdates", "installLocalStt", "listChats", "loadMessage", "setDraft", "setLayouts", "setVoiceModel", "syncWidgetWindow", "updateProfile", "widgetInspect", "widgetLoadManifest"].filter((k) => k === "loadMessage" || k === "setVoiceModel" || k in api));
+  for (const name of ["sendMessage", "pressButton", "hubAction", "submitForm", "rcRespondConsent", "rcAnswer", "privacy", "deleteProfile", "switchProfile", "installUpdate", "downloadUpdate", "removeLocalStt", "deleteLayout", "setAppSettings", "removeNotificationRule"]) expect(own).not.toContain(name);
 });

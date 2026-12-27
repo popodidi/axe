@@ -545,6 +545,7 @@ mod bot_id_tests {
             identity: String::new(),
             conduct: String::new(),
             notes: String::new(),
+            heartbeat: None,
             nudge_after: None,
             labels: vec![],
         };

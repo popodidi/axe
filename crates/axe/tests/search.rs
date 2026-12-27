@@ -32,6 +32,7 @@ fn new_bot(name: &str) -> NewBot {
         identity: String::new(),
         conduct: String::new(),
         notes: String::new(),
+        heartbeat: None,
         nudge_after: None,
         labels: vec![],
     }

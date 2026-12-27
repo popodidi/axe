@@ -2,8 +2,8 @@
 
 Next.js / TypeScript dashboard over an axe server's API: one view per entry
 of `views` (`lib/route.ts`), in one menu on a phone. All data stays in the
-server and the browser keeps no token: every page and read needs the
-owner's read session, and the only writes are the server's allowlist
+server and the browser keeps no token: unless the server runs
+without sign-in, every page and read needs the owner's read session, and the only writes are the server's allowlist
 (`portal_write` in `crates/axe-server/src/server.rs`).
 Design intent: [docs/design/dashboard.md](../docs/design/dashboard.md).
 

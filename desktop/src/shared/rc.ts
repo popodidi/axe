@@ -42,7 +42,7 @@ export type RcActor = { principal: string; kind: "owner" | "bot" | "task" | "oth
 
 /** `run`: a list of steps (`RcStep`); `ask`: a question with buttons
  * (`RcAsk`); `brief`: the window's summary for a bot's prompt, answered only
- * for an always-allowed bot. */
+ * for a bot that is always allowed or gives the tour. */
 export type RcVerb = "show" | "set" | "do" | "end" | "run" | "ask" | "brief";
 
 /** One step of `axe rc run`: a single command, or a wait until a pane is
@@ -120,6 +120,8 @@ export type RcWatchRequest = {
 export type RcUnwatch = { sid: number };
 export type RcCancel = { rid: number };
 export type RcRunEnded = { run: number };
+/** Whether the owner's answer to `rid` counts (`rc_claim`): not once the server gave the request up. */
+export type RcClaimed = { rid: number; ok: boolean };
 
 export type RcLeaseState = "pending" | "watching" | "driving" | "paused" | "ended";
 export type RcLeaseEndReason = "ended" | "taken_over" | "idle" | "disabled" | "revoked" | "denied" | "disconnected" | "run_ended";
@@ -187,6 +189,8 @@ export type RcDriveView = {
   takenOver: RcTakenOverNotice | null;
   /** Open questions, oldest first; at most one per bot. */
   questions: RcQuestionView[];
+  /** The bot that may control the window while the tour runs (renderer/tour.ts). */
+  tour: string | null;
 };
 
 export const EMPTY_RC_DRIVE: RcDriveView = {
@@ -198,6 +202,7 @@ export const EMPTY_RC_DRIVE: RcDriveView = {
   lastChange: null,
   takenOver: null,
   questions: [],
+  tour: null,
 };
 
 export type RcWatchEvent =
@@ -265,6 +270,8 @@ export const RC_WATCH_COALESCE_MS = 50;
 export const RC_IDLE_TIMEOUT_MS = 120_000;
 /** How long the ring stays after a watching bot's last look; its pill stays until the lease ends. */
 export const RC_LOOK_MS = 4000;
+/** The tour's permission ends after this long, however far the tour is. */
+export const RC_TOUR_MS = 3_600_000;
 /** Default and max bounded consent wait in ms (C1 Option A). */
 export const RC_CONSENT_TIMEOUT_MS = 60_000;
 export const RC_CONSENT_TIMEOUT_MAX_MS = 120_000;
@@ -285,10 +292,11 @@ export const RC_MUTE_AFTER_REFUSALS = 3;
 /**
  * What stays the owner's alone: no path or action may ever do it, for any
  * caller. `defineRc` refuses a name that matches, RcHost answers a call to
- * one with the reason, and the renderer's rc code only has the API methods
- * in renderer/rc-api.ts, which has none of these.
+ * one with the reason (and `hint`: what to do instead), and the renderer's rc
+ * code only has the API methods of `RcApi` (renderer/rc-chat.ts), which has
+ * none of these.
  */
-export const RC_OWNER_ONLY: readonly { what: string; name: RegExp }[] = [
+export const RC_OWNER_ONLY: readonly { what: string; name: RegExp; hint?: string }[] = [
   { what: "sending a message as the owner", name: /(^|\.)(send|submit|press|reply)([A-Z]|\.|$)/ },
   { what: "passwords and sealed forms", name: /(^|\.)(password|secret|seal|sealed|token|credential)s?([A-Z]|\.|$)/ },
   { what: "remote control's own permissions", name: /^(rc\.(?!leases$)|settings\.(rc|remote))/ },
@@ -296,10 +304,17 @@ export const RC_OWNER_ONLY: readonly { what: string; name: RegExp }[] = [
   { what: "deleting", name: /(^|\.)(delete|remove|archive|clear)([A-Z]|\.|$)/ },
   { what: "installing updates", name: /(^|\.)(install|updates?\.(download|install|restart|apply|now))([A-Z]|\.|$)/ },
   { what: "switching the profile", name: /^profiles?\.(?!active$)/ },
+  { what: "closing the window", name: /^window\.close$/ },
+  { what: "renaming in the window", name: /^chat\.rename$/, hint: "a bot renames with its own axe commands, such as axe bot rename" },
 ];
 
+const ownersEntry = (name: string) => RC_OWNER_ONLY.find((o) => o.name.test(name));
+
 /** Which of the owner's own things `name` would be; null: none. */
-export const ownerOnly = (name: string): string | null => RC_OWNER_ONLY.find((o) => o.name.test(name))?.what ?? null;
+export const ownerOnly = (name: string): string | null => ownersEntry(name)?.what ?? null;
+
+/** What a caller refused for `name` can do instead. */
+export const ownerOnlyHint = (name: string): string => ownersEntry(name)?.hint ?? "ask the owner to do it in the window";
 
 const registry = new Map<string, RcEntry>();
 

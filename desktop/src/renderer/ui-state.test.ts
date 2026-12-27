@@ -15,6 +15,7 @@ describe("ui-state (persisted companion and view state)", () => {
     expect(parsed).toEqual({
       companion: { form: "full", lastExpanded: "full", chatId: 7, threadId: 9, threadFocus: true, railCollapsed: true, fresh: false },
       settingsSection: "general",
+      tour: null,
     });
     const b = createHud();
     b.setState(companionPatch(parsed!));
@@ -54,6 +55,16 @@ describe("ui-state (persisted companion and view state)", () => {
     expect(pickUiState(hud.getState(), null).companion).not.toHaveProperty("fresh");
   });
 
+  it("keeps how far the tour is, but never running: a restart ended its permission", () => {
+    const a = createHud({ chatId: 7 });
+    const work = { kind: "research" as const, about: "Tides", doc: "getting-started/tides.md" };
+    a.getState().setTour({ chat: 7, thread: 9, step: "task", on: true, work, asked: { message: 12, at: "2026-01-01T00:00:00Z", sent: 5 }, pane: "p1" });
+    const tour = parseUiState(JSON.parse(JSON.stringify(pickUiState(a.getState(), null))))!.tour;
+    expect(tour).toEqual({ ...a.getState().tour, on: false });
+    for (const bad of ["x", {}, { chat: 7, step: "fly" }, { chat: "7", step: "work" }]) expect(parseUiState({ version: UI_STATE_VERSION, tour: bad })!.tour).toBeNull();
+    expect(parseUiState({ version: UI_STATE_VERSION, tour: { chat: 7, step: "work", work: { kind: "x" }, asked: 3, thread: -1 } })!.tour).toEqual({ chat: 7, thread: null, step: "work", on: false, work: null, asked: null, pane: null });
+  });
+
   it("ignores another schema version", () => {
     const saved = { ...pickUiState(createHud({ form: "full" }).getState(), null), version: UI_STATE_VERSION + 1 };
     expect(parseUiState(saved)).toBeNull();
@@ -71,6 +82,7 @@ describe("ui-state (persisted companion and view state)", () => {
     ).toEqual({
       companion: { form: "side", lastExpanded: "side", chatId: null, threadId: null, threadFocus: false, railCollapsed: false, fresh: false },
       settingsSection: null,
+      tour: null,
     });
     // A save from before thread focus (task 4197) reads as not focused.
     expect(parseUiState({ version: UI_STATE_VERSION, companion: { form: "full", chatId: 2, threadId: 4 } })?.companion.threadFocus).toBe(false);

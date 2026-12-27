@@ -31,7 +31,7 @@ function window() {
   const ui = async (call: RcUiCall): Promise<RcUiReply> => {
     calls.push(call);
     if (call.op === "window") return { ok: true, value: SUMMARY };
-    if (call.op === "read") return { ok: true, value: Object.fromEntries(call.paths.map((p) => [p, state[p]])) };
+    if (call.op === "read") return { ok: true, value: Object.fromEntries(call.paths.filter((p) => p in state).map((p) => [p, state[p]])) };
     if (call.op === "apply") {
       Object.assign(state, call.patch);
       return { ok: true, value: Object.fromEntries(Object.keys(call.patch).map((p) => [p, state[p]])) };
@@ -81,6 +81,8 @@ describe("RcHost", () => {
     expect(body.manifest.map((e) => e.name)).toEqual([
       "chat.draft",
       "chat.open",
+      "chat.threadFocus",
+      "chat.threadWidth",
       "companion.form",
       "companion.messages",
       "companion.side",
@@ -110,11 +112,29 @@ describe("RcHost", () => {
       "settings.rules.telegramBot",
       "settings.rules.telegramDelay",
       "settings.theme",
+      "settings.updates",
+      "settings.updates.check",
+      "settings.voice.download",
+      "settings.voice.language",
+      "settings.voice.microphone",
+      "settings.voice.model",
+      "settings.voice.models",
+      "sidebar.open",
+      "sidebar.width",
+      "ui.back",
+      "ui.click",
+      "ui.controls",
       "ui.highlight",
+      "ui.preview",
       "ui.toast",
+      "window.fullScreen",
+      "window.size",
       "workspace.batch",
       "workspace.focus",
       "workspace.layout",
+      "workspace.layouts",
+      "workspace.layouts.open",
+      "workspace.layouts.save",
       "workspace.pane.close",
       "workspace.pane.configure",
       "workspace.pane.inspect",
@@ -123,13 +143,17 @@ describe("RcHost", () => {
       "workspace.pane.open",
       "workspace.pane.resize",
       "workspace.pane.split",
+      "workspace.pane.window",
+      "workspace.redo",
       "workspace.screenshot",
       "workspace.tab.close",
       "workspace.tab.create",
+      "workspace.tab.move",
       "workspace.tab.rename",
       "workspace.tab.select",
       "workspace.tabRail.collapsed",
       "workspace.tabRail.placement",
+      "workspace.undo",
       "workspace.zoom",
     ]);
     expect(body.state).toEqual({
@@ -180,14 +204,14 @@ describe("RcHost", () => {
     expect(await host.handle(req("set", {}))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(w.calls).toEqual([]);
     const r = await host.handle(req("set", { "companion.form": "side", "companion.width": 420 }));
-    expect(r).toEqual({ ok: true, body: { state: { "companion.form": "side", "companion.width": 420 }, changed: "updated companion.form, companion.width", rev: 1, window: SUMMARY } });
+    expect(r).toEqual({ ok: true, body: { state: { "companion.form": "side", "companion.width": 420 }, changed: "opened the chat at the side; made the chat 420 px wide", rev: 1, window: SUMMARY } });
     expect(w.state["companion.form"]).toBe("side");
   });
 
   it("runs an action with valid arguments only", async () => {
     const w = window();
     const host = new RcHost({ ui: w.ui, info });
-    expect(await host.handle(req("do", {}, { path: "search.open" }))).toEqual({ ok: true, body: { changed: "opened global search", rev: 0, window: SUMMARY } });
+    expect(await host.handle(req("do", {}, { path: "search.open" }))).toEqual({ ok: true, body: { changed: "opened search", rev: 0, window: SUMMARY } });
     expect(await host.handle(req("do", { query: 1 }, { path: "search.open" }))).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(await host.handle(req("do", {}, { path: "search.close" }))).toMatchObject({ ok: false, error: { code: "rc_unknown", hint: expect.stringContaining("search.open") } });
     expect(w.calls).toEqual([{ op: "act", name: "search.open", args: {} }, { op: "window" }]);
@@ -291,7 +315,8 @@ describe("RcHost", () => {
     host.notify({ "companion.form": "side", "companion.width": 440 });
     // Duplicate notify of the same value does not bump rev or emit noise.
     host.notify({ "companion.form": "side", "companion.width": 440 });
-    expect(pendingTimers.filter((t) => !t.cleared).every((t) => t.ms === 50)).toBe(true);
+    // The rest ends the line in the window about this change.
+    expect(pendingTimers.filter((t) => !t.cleared && t.ms !== 50).map((t) => t.ms)).toEqual([10_000]);
     for (const t of pendingTimers.splice(0)) if (!t.cleared) t.fn();
 
     expect(allEvs[1]).toEqual({ type: "patch", rev: 2, patch: { "companion.form": "side", "companion.width": 440 } });
@@ -314,6 +339,26 @@ describe("RcHost", () => {
 
     host.unwatchAll();
     expect(host.watchCount).toBe(0);
+  });
+
+  it("reads a group for a bot without its private entry", async () => {
+    const w = window();
+    const host = new RcHost({ ui: w.ui, info });
+    const bot = { principal: "bot:cos", kind: "bot" as const, run: 9 };
+    // A group with a private entry in it asks like any other read.
+    expect(await host.handle({ rid: 1, actor: bot, verb: "show", body: { paths: ["companion"] } })).toMatchObject({ ok: false, error: { code: "rc_consent_pending" } });
+    expect(host.respondConsent(host.driveView().prompt!.id, "allow_run")).toBe(true);
+    const shown = await host.handle({ rid: 2, actor: bot, verb: "show", body: { paths: ["companion"] } });
+    const state = (shown as { body: { state: Record<string, unknown> } }).body.state;
+    expect(state).toHaveProperty(["companion.form"]);
+    expect(state).not.toHaveProperty(["companion.messages"]);
+    const evs: { type: string; state?: object }[] = [];
+    await host.watch({ sid: 1, actor: bot, paths: ["companion"] }, (ev) => evs.push(ev as (typeof evs)[number]));
+    expect(evs[0]).toMatchObject({ type: "snapshot" });
+    expect(evs[0].state).not.toHaveProperty(["companion.messages"]);
+    // Named, alone or beside others, it is refused.
+    for (const paths of [["companion.messages"], ["companion", "companion.messages"]])
+      expect(await host.handle({ rid: 3, actor: bot, verb: "show", body: { paths } })).toMatchObject({ ok: false, error: { code: "rc_denied", message: "companion.messages is owner-only" } });
   });
 
   it("gates bot watch on consent, denies task watch before reading state, and rejects unknown paths", async () => {
@@ -941,7 +986,7 @@ async function connected(caps: string[]) {
   const srv = axe(caps);
   const port = await new Promise<number>((res) => srv.http.listen(0, "127.0.0.1", () => res((srv.http.address() as AddressInfo).port)));
   const w = window();
-  const host = new RcHost({ ui: w.ui, info });
+  const host: RcHost = new RcHost({ ui: w.ui, info, claim: (rid, answer) => b.claimRc(rid, answer) });
   const b = new ClientBridge({ serverUrl: `http://127.0.0.1:${port}` }, { fetch: globalThis.fetch, openWs: (url, headers) => new WebSocket(url, { headers }) as unknown as WsLike });
   b.setRc({
     hello: () => ({ ...info(), rc: 1 }),
@@ -970,7 +1015,7 @@ describe("ClientBridge remote control", () => {
     expect(srv.frames.find((f) => f.type === "rc_hello")).toEqual({ type: "rc_hello", ...info(), rc: 1 });
     srv.send({ type: "rc_req", rid: 5, actor: owner, verb: "set", body: { "companion.form": "side" } });
     await until("rc_res", () => srv.frames.some((f) => f.type === "rc_res"));
-    expect(srv.frames.find((f) => f.type === "rc_res")).toEqual({ type: "rc_res", rid: 5, ok: true, body: { state: { "companion.form": "side" }, changed: "docked the companion", rev: 1, window: SUMMARY } });
+    expect(srv.frames.find((f) => f.type === "rc_res")).toEqual({ type: "rc_res", rid: 5, ok: true, body: { state: { "companion.form": "side" }, changed: "opened the chat at the side", rev: 1, window: SUMMARY } });
     expect(w.state["companion.form"]).toBe("side");
     // A malformed request is dropped, not answered or half-applied.
     srv.send({ type: "rc_req", rid: "x", actor: owner, verb: "set", body: { "companion.form": "hidden" } });
@@ -978,6 +1023,36 @@ describe("ClientBridge remote control", () => {
     await until("second rc_res", () => srv.frames.filter((f) => f.type === "rc_res").length === 2);
     expect(srv.frames.filter((f) => f.type === "rc_res").map((f) => f.rid)).toEqual([5, 6]);
     expect(w.state["companion.form"]).toBe("side");
+  });
+
+  it("does what a question's button carries only when the server counts the press", async () => {
+    const { srv, b, w, host } = await connected(["chat_ws_user", "rc"]);
+    await until("rc_hello", () => srv.frames.some((f) => f.type === "rc_hello"));
+    const claims = () => srv.frames.filter((f) => f.type === "rc_claim");
+    const ask = async (rid: number) => {
+      srv.send({ type: "rc_req", rid, actor: owner, verb: "ask", body: { question: "Which side?", buttons: [{ id: "left", label: "Left", steps: [{ set: { "companion.side": "left" } }] }] } });
+      await until("the question", () => host.driveView().questions[0]?.state === "open");
+      host.answerQuestion(host.driveView().questions[0]!.id, { button: "left" });
+      await until("rc_claim", () => claims().some((f) => f.rid === rid));
+    };
+    await ask(5);
+    expect(claims()).toEqual([{ type: "rc_claim", rid: 5, answer: { button: "left", label: "Left" } }]);
+    expect(w.state["companion.side"]).toBe("right");
+    srv.send({ type: "rc_claimed", rid: 5, ok: false });
+    await until("rc_res", () => srv.frames.some((f) => f.type === "rc_res" && f.rid === 5));
+    expect(w.state["companion.side"]).toBe("right");
+
+    // The connection goes before the server says anything.
+    await ask(6);
+    b.stop();
+    await until("the end", () => !host.driveView().questions.length);
+    expect(w.state["companion.side"]).toBe("right");
+    void b.retry();
+    await until("rc_hello again", () => srv.frames.filter((f) => f.type === "rc_hello").length === 2);
+    await ask(7);
+    srv.send({ type: "rc_claimed", rid: 7, ok: true });
+    await until("rc_res", () => srv.frames.some((f) => f.type === "rc_res" && f.rid === 7));
+    expect(w.state["companion.side"]).toBe("left");
   });
 
   it("stays a plain chat client on a server without rc", async () => {

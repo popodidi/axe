@@ -17,6 +17,7 @@ export function bridgeTransport(bridge: ClientBridge): AxeTransport {
     pressButton: (chatId, msgId, data, idempotencyKey) => bridge.pressButton(chatId, msgId, data, idempotencyKey),
     openThread: (chatId, msgId) => bridge.openThread(chatId, msgId),
     startThread: (m) => bridge.startThread(m),
+    stopRun: (chatId) => bridge.stopRun(chatId),
     updateChat: (chatId, body) => bridge.updateChat(chatId, body),
     pairChat: (bot) => bridge.pairChat(bot),
     markRead: (chatId, seq) => bridge.markRead(chatId, seq),

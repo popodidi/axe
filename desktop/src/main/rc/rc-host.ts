@@ -11,12 +11,15 @@
  *   - Owner calls apply directly without a lease (attribution only, no frame),
  *     and pause any active bot driver.
  *   - Task runs and non-run credentials get `rc_denied`.
- *   - Bot runs use three explicit consent scopes:
+ *   - Bot runs use explicit consent scopes:
  *     - Allow once: one exact action/request (bound to verb/path/payload),
  *       consumed once without creating a run lease.
  *     - Allow this run: a per-run lease keyed by `actor.run` covering all
  *       supported RC controls (reads, watch, view and settings) until the run
  *       ends.
+ *     - The tour (`setTour`): what Allow this run covers, for every run of the
+ *       tour's bot, from the owner's press on the tour until it is over. Kept
+ *       in memory only.
  *     - Always allow: local revocable per-bot rule (`allowedBots`, matching
  *       Settings) covering all supported RC controls across runs until revoked.
  *   - `private` reads are owner-only; `data` is never bot-writable;
@@ -43,6 +46,7 @@ import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type NotificationPrefs, type RcSetti
 import {
   nearest,
   ownerOnly,
+  ownerOnlyHint,
   RC_ASK_GRACE_MS,
   RC_ASK_MAX_OPEN,
   RC_ASK_MS,
@@ -57,6 +61,7 @@ import {
   RC_MUTE_AFTER_REFUSALS,
   RC_PAUSE_RESUME_MS,
   RC_RATE_LIMIT_PER_SEC,
+  RC_TOUR_MS,
   RC_UNDO_WINDOW_MS,
   RC_WATCH_COALESCE_MS,
   RC_RUN_TIMEOUT_MS,
@@ -87,12 +92,15 @@ import {
   type RcWatchRequest,
   type RcWindow,
 } from "../../shared/rc";
+import "../../shared/app-rc";
 import "../../shared/companion-rc";
 import "../../shared/workspace-rc";
-import { targetText } from "../../shared/chat-rc";
+import "../../shared/chat-rc";
+import { toldAction, toldPatch } from "../../shared/rc-told";
+import type { WindowControl, WindowSize } from "./window-control";
 import { parseAsk, type ParsedAsk } from "./rc-ask";
 import { fillRefs, parseSteps, stepRefs, stepText, type ParsedStep } from "./rc-steps";
-import { prefPatch, PREFS, readPref, RULES, settingsActionText, settingText } from "../../shared/settings-rc";
+import { prefPatch, PREFS, readPref, RULES } from "../../shared/settings-rc";
 
 /** Who this client is, as `show` names it. */
 export type RcClientInfo = { client_id: string; name: string; profile?: string; app_version: string };
@@ -146,6 +154,7 @@ export type RcHostDeps = {
   appIcon?: { get(): AppIcon; set(i: AppIcon): void };
   /** How this Mac shows notifications (`settings.notifications.*`). */
   notifications?: { get(): NotificationPrefs; set(patch: Partial<NotificationPrefs>): void };
+  window?: WindowControl;
   activeProfile?: () => string | null;
   /** Main-process scoped screenshot capture (`workspace.screenshot`). */
   screenshot?: (args: Record<string, unknown>) => Promise<RcResult>;
@@ -153,6 +162,9 @@ export type RcHostDeps = {
   /** Every change of a bot's lease, its end too. */
   onLease?: (lease: RcLeaseView) => void;
   onTakeOverChat?: (bot: string) => void;
+  /** Tells the server how the owner answered request `rid`; false: it does
+   * not count, as the question may be in the chat by now. Absent: all count. */
+  claim?: (rid: number, answer: Record<string, unknown>) => Promise<boolean>;
   timers?: RcTimers;
   now?: () => number;
   coalesceMs?: number;
@@ -215,6 +227,8 @@ type StepRun = {
   of: number;
   n: number;
   changes: ChangeRecord[];
+  /** A step sets the chat's form, so no other step changes it. */
+  setsChat: boolean;
   /** Ends it now with this error: no later step runs. */
   stop: (error: RcError) => void;
 };
@@ -249,6 +263,8 @@ type LeaseRecord = {
   writeTimes: number[];
   history: ChangeRecord[];
   grants: Set<RcCapability>;
+  /** Given by the tour: ends with it. */
+  tour: boolean;
   endReason?: RcLeaseEndReason;
 };
 
@@ -273,6 +289,13 @@ function canonicalJson(value: unknown): string {
   const obj = value as Record<string, unknown>;
   const keys = Object.keys(obj).sort();
   return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
+}
+
+/** Whether action `name` puts something new on the canvas. */
+function opensPane(name: string, args: unknown): boolean {
+  const opens = (op: unknown) => op === "pane.open" || op === "pane.split";
+  if (name === "workspace.batch") return ((args as { ops?: { op?: unknown }[] }).ops ?? []).some((o) => opens(o.op));
+  return name === "workspace.layouts.open" || opens(name.replace(/^workspace\./, ""));
 }
 
 const same = (a: unknown, b: unknown): boolean => Object.is(a, b) || (typeof a === "object" && typeof b === "object" && canonicalJson(a) === canonicalJson(b));
@@ -339,55 +362,6 @@ function parseActor(actor: RcActor | undefined): Actor | null {
   return null;
 }
 
-function summarizePatch(patch: Record<string, unknown>): { summary: string; target: "companion" | "window" } {
-  const keys = Object.keys(patch);
-  if (keys.length === 1) {
-    const k = keys[0];
-    const v = patch[k];
-    if (k === "companion.form") {
-      if (v === "side") return { summary: "docked the companion", target: "companion" };
-      if (v === "hidden") return { summary: "hid the companion", target: "companion" };
-      if (v === "full") return { summary: "expanded the companion to full area", target: "companion" };
-    }
-    if (k === "companion.side") return { summary: `moved the companion to the ${String(v)}`, target: "companion" };
-    if (k === "companion.width") return { summary: `resized the companion to ${String(v)} px`, target: "companion" };
-    if (k === "settings.theme") return { summary: `switched theme to ${String(v)}`, target: "window" };
-    if (k === "settings.appIcon") return { summary: `switched the app icon to ${String(v)}`, target: "window" };
-    const setting = settingText(k, v);
-    if (setting) return { summary: setting, target: "window" };
-    return { summary: `set ${k}`, target: k.startsWith("companion.") ? "companion" : "window" };
-  }
-  // A notification setting never hides in a list of names: each change is told with its value.
-  if (keys.some((k) => settingText(k, patch[k]))) {
-    return { summary: keys.map((k) => summarizePatch({ [k]: patch[k] }).summary).join("; "), target: "window" };
-  }
-  const hasCompanion = keys.some((k) => k.startsWith("companion."));
-  return { summary: `updated ${keys.join(", ")}`, target: hasCompanion ? "companion" : "window" };
-}
-
-function summarizeAction(name: string, args?: Record<string, unknown>): { summary: string; target: "companion" | "window" } {
-  const onSettings = settingsActionText(name, args);
-  if (onSettings) return { summary: onSettings, target: "window" };
-  if (name === "search.open") return { summary: "opened global search", target: "window" };
-  if (name === "chat.open") return { summary: args?.message ? "opened a message" : "opened a chat", target: "companion" };
-  if (name === "chat.draft") return { summary: "put a draft in the message box", target: "companion" };
-  if (name === "ui.highlight") return { summary: `pointed at ${targetText(String(args?.at ?? ""))}`, target: "window" };
-  if (name === "ui.toast") return { summary: "showed a toast", target: "window" };
-  if (name === "workspace.screenshot") {
-    const t = typeof args?.target === "string" ? args.target : "window";
-    return { summary: `captured screenshot of ${t}`, target: "window" };
-  }
-  if (name === "workspace.batch") return { summary: "arranged the workspace", target: "window" };
-  if (name === "workspace.pane.open") return { summary: `opened ${typeof args?.widget === "string" ? args.widget : "a pane"}`, target: "window" };
-  if (name === "workspace.pane.split") return { summary: "split a canvas pane", target: "window" };
-  if (name === "workspace.pane.close") return { summary: "closed a canvas pane", target: "window" };
-  if (name === "workspace.pane.configure") return { summary: "updated pane configuration", target: "window" };
-  if (name === "workspace.pane.navigate") return { summary: "navigated a canvas pane", target: "window" };
-  if (name === "workspace.pane.resize") return { summary: "resized canvas panes", target: "window" };
-  if (name === "workspace.pane.move") return { summary: "moved a canvas pane", target: "window" };
-  return { summary: `ran ${name}`, target: name.startsWith("companion.") ? "companion" : "window" };
-}
-
 export class RcHost {
   private readonly entries: Map<string, RcEntry>;
   private readonly checks = new Map<string, ValidateFunction>();
@@ -428,7 +402,9 @@ export class RcHost {
   /** Consecutive consent refusals per bot (3 -> muted). */
   private refusals = new Map<string, number>();
   /** Runs whose bot ended control itself, with what the owner had allowed: they may take it again. */
-  private resumable = new Map<number, { bot: string; reason: string; grants: Set<RcCapability> }>();
+  private resumable = new Map<number, { bot: string; reason: string; grants: Set<RcCapability>; tour: boolean }>();
+  /** The bot of the running tour, the profile it runs in and its latest end. */
+  private tour: { bot: string; client: string; timer: unknown } | null = null;
   /** Runs of steps in progress. */
   private stepRuns = new Set<StepRun>();
   /** Questions on screen, by id; at most one per bot. */
@@ -440,7 +416,7 @@ export class RcHost {
   private nextChangeId = 1;
   private changesById = new Map<number, ChangeRecord>();
   private lastChange: RcAttribution | null = null;
-  private oneShotChangeTimer: unknown = null;
+  private changeTimer: unknown = null;
   /** Taken-over notice + retained inverse patches for 10 s. */
   private takenOver: RcTakenOverNotice | null = null;
   private takenOverHistory: ChangeRecord[] = [];
@@ -538,6 +514,7 @@ export class RcHost {
           toChat: q.bot !== null,
         }),
       ),
+      tour: this.tour && this.tour.client === this.deps.info().client_id ? this.tour.bot : null,
     };
   }
 
@@ -546,6 +523,41 @@ export class RcHost {
     const all = [...this.entries.values()];
     if (!paths?.length) return all;
     return all.filter((e) => paths.some((p) => e.name === p || e.name.startsWith(`${p}.`)));
+  }
+
+  /** Why a bot may not read `paths`: it names a private entry, or nothing else
+   * is under them. A group with one in it (`companion`) answers without it. */
+  private privateRead(paths: string[], entries: RcEntry[]): string | null {
+    const hidden = entries.filter((e) => e.private);
+    const e = hidden.find((h) => paths.includes(h.name)) ?? (hidden.length === entries.length ? hidden[0] : undefined);
+    return e ? `${e.name} is owner-only` : null;
+  }
+
+  /** The owner started (or continued) the tour with `bot`, or it is over
+   * (null): then every run that had control through it loses it for good. */
+  setTour(bot: string | null): void {
+    const goesOn = bot !== null && this.tourOf(bot);
+    const was = this.dropTour();
+    if (was && !goesOn) {
+      for (const l of [...this.leases.values()]) if (l.tour) this.endLease(l.run, "ended", false);
+      for (const [run, r] of [...this.resumable.entries()]) if (r.tour) this.markEndedRun(run, "ended");
+    }
+    if (bot !== null && this.enabled) {
+      this.tour = { bot, client: this.deps.info().client_id, timer: this.timers.setTimeout(() => this.setTour(null), RC_TOUR_MS) };
+    }
+    if (was || this.tour) this.emitDriveChange();
+  }
+
+  /** No new run gets control through the tour; true: one could until now. */
+  private dropTour(): boolean {
+    if (!this.tour) return false;
+    this.timers.clearTimeout(this.tour.timer);
+    this.tour = null;
+    return true;
+  }
+
+  private tourOf(bot: string): boolean {
+    return this.tour?.bot === bot && this.tour.client === this.deps.info().client_id;
   }
 
   /** Called when Settings updates Remote control policy (Off ends all active
@@ -558,6 +570,7 @@ export class RcHost {
     this.allowedBotsSnapshot = nextAllowed;
 
     if (!p.enabled) {
+      this.setTour(null);
       this.cancelAllPrompts("disabled");
       this.endAllLeases("disabled", false);
       this.closeAllBotWatches("disabled");
@@ -627,9 +640,9 @@ export class RcHost {
     this.onceGrants.clear();
     this.stopStepRuns(() => true, rcError(409, "rc_offline", "the server connection dropped"));
     this.endedRuns.clear();
-    if (this.oneShotChangeTimer !== null) {
-      this.timers.clearTimeout(this.oneShotChangeTimer);
-      this.oneShotChangeTimer = null;
+    if (this.changeTimer !== null) {
+      this.timers.clearTimeout(this.changeTimer);
+      this.changeTimer = null;
     }
     this.emitDriveChange();
   }
@@ -758,10 +771,10 @@ export class RcHost {
   }
 
   /** The window's summary for the prompt of a bot's new run. Only a bot the
-   * owner always allows gets it; nobody is asked, and no lease starts. */
+   * owner always allows, or the tour's, gets it; nobody is asked, and no lease starts. */
   private async brief(actor: Actor): Promise<RcResult> {
-    if (actor.kind !== "bot" || !this.policy.get().allowedBots.includes(actor.bot) || this.endedRuns.has(actor.run)) {
-      return err(403, "rc_denied", "only a bot the owner always allows is told what the window shows");
+    if (actor.kind !== "bot" || !(this.policy.get().allowedBots.includes(actor.bot) || this.tourOf(actor.bot)) || this.endedRuns.has(actor.run)) {
+      return err(403, "rc_denied", "only a bot the owner allows is told what the window shows");
     }
     return { ok: true, body: await this.windowPart() };
   }
@@ -795,7 +808,7 @@ export class RcHost {
   private async carryOut(steps: ParsedStep[], req: RcRequest, actor: Actor, allowed: number): Promise<StepsTold & { sees: boolean }> {
     let stop!: (error: RcError) => void;
     const stopped = new Promise<RcResult & { ok: false }>((resolve) => (stop = (error) => resolve({ ok: false, error })));
-    const run: StepRun = { rid: req.rid, run: actor.kind === "bot" ? actor.run : null, of: steps.length, n: 0, changes: [], stop };
+    const run: StepRun = { rid: req.rid, run: actor.kind === "bot" ? actor.run : null, of: steps.length, n: 0, changes: [], setsChat: steps.some((s) => s.verb === "set" && "companion.form" in (s.body as object)), stop };
     this.stepRuns.add(run);
     // Answers before the server gives up on it, so the caller learns where it stopped.
     let left = allowed - Math.min(250, allowed / 10);
@@ -922,6 +935,11 @@ export class RcHost {
       const button = ask.buttons.find((b) => b.id === id);
       const answer = { ...(button ? { button: button.id, label: button.label } : {}), ...(text !== undefined ? { text } : {}) };
       if (!button?.steps) return { ok: true, body: { answer, ...(await part()) } };
+      // Nothing is done for an answer the server did not count: the question goes on in the chat.
+      if (this.deps.claim && !(await this.deps.claim(req.rid, answer))) {
+        void this.ui({ op: "act", name: "ui.toast", args: { text: `${button.label}: nothing was changed, because the connection was lost. If the question is in the chat, answer it there.` } });
+        return err(409, "rc_offline", "the connection dropped before the answer counted");
+      }
       const steps = await this.pressedSteps(button.steps, ask, req, actor, pass.lease);
       if (steps.failed) {
         void this.ui({ op: "act", name: "ui.toast", args: { text: `${button.label}: ${steps.done ? `stopped after ${steps.done} of ${steps.of}` : "nothing was changed"}. ${bot ?? "Axe"} was told why.` } });
@@ -1113,9 +1131,9 @@ export class RcHost {
       }
       if (actor.kind === "bot" && requested) {
         // Explicit request for a private path -> rc_denied before prompting.
-        const priv = entries.find((e) => e.private);
-        if (priv) {
-          emit({ type: "error", error: rcError(403, "rc_denied", `${priv.name} is owner-only`) });
+        const refused = this.privateRead(requested, entries);
+        if (refused) {
+          emit({ type: "error", error: rcError(403, "rc_denied", refused) });
           return;
         }
       }
@@ -1330,6 +1348,8 @@ export class RcHost {
 
   /** Owner pressed ⌘., clicked Take over / Stop, or chose Take over in ⌘K. */
   takeOver(): boolean {
+    // Taking control back is the end of the tour's permission too.
+    if (this.dropTour()) this.emitDriveChange();
     const active = [...this.leases.values()].filter((l) => l.state !== "pending");
     const oneShotWatch = [...this.watches.values()].find((w) => w.actorKind === "bot" && w.oneShot && w.ready);
     if (!active.length && !oneShotWatch) return false;
@@ -1483,7 +1503,7 @@ export class RcHost {
     }
   }
 
-  /** This Mac's settings changed (Settings, the menu): tells the watchers of
+  /** This Mac's settings (Settings, the menu) or the window itself changed: tells the watchers of
    * the ones read before. */
   onSettingsChanged(): void {
     this.notify(Object.fromEntries(Object.keys(this.lastState).filter((k) => this.isMainPath(k) && k !== "rc.leases").map((k) => [k, this.readMainPath(k)])));
@@ -1517,6 +1537,7 @@ export class RcHost {
   }
 
   private invalidateBot(bot: string, reason: RcLeaseEndReason): void {
+    if (this.tour?.bot === bot) this.dropTour();
     for (const [pid, p] of [...this.prompts.entries()]) {
       if (p.bot === bot) {
         this.resolvePrompt(pid, { status: "cancelled", reason });
@@ -1595,10 +1616,12 @@ export class RcHost {
     return undefined;
   }
 
-  private createRunLease(actor: { bot: string; run: number; principal: string }, reason: string): LeaseRecord {
+  private createRunLease(actor: { bot: string; run: number; principal: string }, reason: string, tour = false): LeaseRecord {
     const existing = this.leases.get(actor.run);
     if (existing) {
       existing.lastActivityAt = this.now();
+      // Allowed by the owner in its own right meanwhile: it outlives the tour.
+      if (!tour) existing.tour = false;
       this.armIdle(existing);
       return existing;
     }
@@ -1615,6 +1638,7 @@ export class RcHost {
       writeTimes: [],
       history: [],
       grants: new Set<RcCapability>(),
+      tour,
     };
     this.leases.set(actor.run, lease);
     this.armIdle(lease);
@@ -1630,8 +1654,8 @@ export class RcHost {
         const entries = this.manifest(paths);
         if (paths?.length && !entries.length) return this.unknown(paths[0], false);
         if (actor.kind === "bot" && paths?.length) {
-          const priv = entries.find((e) => e.private);
-          if (priv) return err(403, "rc_denied", `${priv.name} is owner-only`);
+          const refused = this.privateRead(paths, entries);
+          if (refused) return err(403, "rc_denied", refused);
         }
         return null;
       }
@@ -1721,7 +1745,7 @@ export class RcHost {
     if (resume) {
       // It ended control itself: what the owner allowed for this run still holds.
       this.resumable.delete(actor.run);
-      const lease = this.createRunLease(actor, opts.reason?.trim() || resume.reason);
+      const lease = this.createRunLease(actor, opts.reason?.trim() || resume.reason, resume.tour);
       for (const g of resume.grants) lease.grants.add(g);
       this.emitDriveChange();
     }
@@ -1756,6 +1780,11 @@ export class RcHost {
         existing.lastActivityAt = this.now();
         this.armIdle(existing);
         return { ok: true, mode: "run", lease: existing };
+      }
+      if (this.tourOf(actor.bot) && !pol.allowedBots.includes(actor.bot)) {
+        const lease = this.createRunLease(actor, opts.reason?.trim() || "", true);
+        this.emitDriveChange();
+        return { ok: true, mode: "run", lease };
       }
       if (pol.mutedBots.includes(actor.bot)) {
         return {
@@ -1966,7 +1995,7 @@ export class RcHost {
       lease.idleTimer = null;
     }
     this.leases.delete(run);
-    if (mayReturn) this.resumable.set(run, { bot: lease.bot, reason: lease.reason, grants: lease.grants });
+    if (mayReturn) this.resumable.set(run, { bot: lease.bot, reason: lease.reason, grants: lease.grants, tour: lease.tour });
     else this.markEndedRun(run, reason);
     this.stopStepRuns(
       (r) => r.run === run,
@@ -2112,13 +2141,13 @@ export class RcHost {
     return null;
   }
 
-  private armOneShotAttributionExpiry(changeId: number): void {
-    if (this.oneShotChangeTimer !== null) {
-      this.timers.clearTimeout(this.oneShotChangeTimer);
-      this.oneShotChangeTimer = null;
+  private armAttributionExpiry(changeId: number): void {
+    if (this.changeTimer !== null) {
+      this.timers.clearTimeout(this.changeTimer);
+      this.changeTimer = null;
     }
-    this.oneShotChangeTimer = this.timers.setTimeout(() => {
-      this.oneShotChangeTimer = null;
+    this.changeTimer = this.timers.setTimeout(() => {
+      this.changeTimer = null;
       this.changesById.delete(changeId);
       if (this.lastChange?.id === changeId) {
         this.lastChange = null;
@@ -2138,7 +2167,7 @@ export class RcHost {
 
   private unknownError(name: string, action: boolean): RcError {
     const owners = ownerOnly(name);
-    if (owners) return rcError(403, "rc_denied", `${name}: ${owners} is always the owner's`, "ask the owner to do it in the window");
+    if (owners) return rcError(403, "rc_denied", `${name}: ${owners} is always the owner's`, ownerOnlyHint(name));
     const names = [...this.entries.values()].filter((e) => !!e.action === action).map((e) => e.name);
     return rcError(404, "rc_unknown", `no ${action ? "action" : "path"} ${name}`, `nearest: ${nearest(name, names).join(", ")}`);
   }
@@ -2163,7 +2192,7 @@ export class RcHost {
   }
 
   private isMainPath(name: string): boolean {
-    return name === "rc.leases" || name === "profile.active" || name === "settings.theme" || name === "settings.appIcon" || name.startsWith(PREFS);
+    return name.startsWith("window.") || name === "rc.leases" || name === "profile.active" || name === "settings.theme" || name === "settings.appIcon" || name.startsWith(PREFS);
   }
 
   private readMainPath(name: string): unknown {
@@ -2171,6 +2200,8 @@ export class RcHost {
     if (name === "profile.active") return this.deps.activeProfile ? this.deps.activeProfile() : (this.deps.info().profile ?? null);
     if (name === "settings.theme") return this.deps.theme ? this.deps.theme.get() : "system";
     if (name === "settings.appIcon") return this.deps.appIcon?.get() ?? null;
+    if (name === "window.fullScreen") return this.deps.window?.get()?.fullScreen;
+    if (name === "window.size") return this.deps.window?.get()?.size;
     if (name.startsWith(PREFS)) return readPref(name, this.deps.notifications?.get() ?? DEFAULT_NOTIFICATIONS, this.now());
     return undefined;
   }
@@ -2194,6 +2225,11 @@ export class RcHost {
     const out: Record<string, unknown> = {};
     const main = Object.keys(patch).filter((k) => this.isMainPath(k));
     if ("settings.appIcon" in patch && !this.deps.appIcon) return { ok: false, error: rcError(409, "rc_unavailable", "the app icon can be changed only on a Mac") };
+    if (main.some((k) => k.startsWith("window."))) {
+      const now = this.deps.window?.get();
+      if (!now) return { ok: false, error: rcError(409, "rc_unavailable", "Axe has no window open", "open the window, then retry") };
+      if ("window.size" in patch && (patch["window.fullScreen"] ?? now.fullScreen)) return { ok: false, error: rcError(409, "rc_unavailable", "a full-screen window has no size of its own", "leave full screen first: window.fullScreen=false") };
+    }
     const uiPatch = Object.fromEntries(Object.entries(patch).filter(([k]) => !main.includes(k)));
     // The window may refuse its part, so it goes first: then nothing changed.
     if (Object.keys(uiPatch).length) {
@@ -2201,8 +2237,11 @@ export class RcHost {
       if (!r.ok) return r;
       if (r.value && typeof r.value === "object") Object.assign(out, r.value as Record<string, unknown>);
     }
+    if ("window.fullScreen" in patch) await this.deps.window?.setFullScreen(patch["window.fullScreen"] as boolean);
+    if ("window.size" in patch) this.deps.window?.setSize(patch["window.size"] as WindowSize);
     const prefs: Partial<NotificationPrefs> = {};
     for (const k of main) {
+      if (k.startsWith("window.")) continue;
       if (k === "settings.theme") this.deps.theme?.set(patch[k] as Theme);
       else if (k === "settings.appIcon") this.deps.appIcon?.set(patch[k] as AppIcon);
       else Object.assign(prefs, prefPatch(k, patch[k], this.now()));
@@ -2218,8 +2257,8 @@ export class RcHost {
     const entries = this.manifest(paths);
     if (paths?.length && !entries.length) return this.unknown(paths[0], false);
     if (actor.kind === "bot" && paths?.length) {
-      const priv = entries.find((e) => e.private);
-      if (priv) return err(403, "rc_denied", `${priv.name} is owner-only`);
+      const refused = this.privateRead(paths, entries);
+      if (refused) return err(403, "rc_denied", refused);
     }
     const readable = entries.filter((e) => !e.action && (actor.kind === "owner" || !e.private)).map((e) => e.name);
     const state = readable.length ? await this.readPaths(readable) : { ok: true as const, value: {} };
@@ -2274,7 +2313,8 @@ export class RcHost {
       ...(rec.paneIds ? { paneIds: rec.paneIds } : {}),
       ...(step && step.of > 1 ? { step: { n: step.n, of: step.of } } : {}),
     };
-    if (isOneShot) this.armOneShotAttributionExpiry(rec.id);
+    // With no bot in control nothing else would end the line.
+    if (isOneShot || rec.isOwner) this.armAttributionExpiry(rec.id);
     // An owner's CLI write also pauses any active bot driver.
     if (actor.kind === "owner" && !shot) this.pauseDriver();
     this.emitDriveChange();
@@ -2366,12 +2406,26 @@ export class RcHost {
         }
       }
       this.notify(applied);
-      const { summary, target } = summarizePatch(this.asAsked(patch, applied));
+      const { summary, target } = toldPatch(this.asAsked(patch, applied));
       this.record(actor, lease, { summary, target, paths: Object.keys(applied), inverse, applied: { ...applied } }, step);
       return r.ok ? { ok: true, body: { state: applied, changed: summary, rev: this.rev } } : { ok: false, error: r.error };
     } finally {
       if (actor.kind === "bot") this.inFlightWrites = Math.max(0, this.inFlightWrites - 1);
     }
+  }
+
+  /** Makes room for a pane just opened under the full chat, as the owner's own
+   * ⌘-click does, unless the command says itself how the chat stands. Returns
+   * the change, for Undo. */
+  private async makeRoom(name: string, args: unknown, step?: StepRun): Promise<Pick<ChangeRecord, "inverse" | "applied"> | null> {
+    const form = "companion.form";
+    if (step?.setsChat || !opensPane(name, args)) return null;
+    const now = await this.readPaths([form]);
+    if (!now.ok || (now.value as Record<string, unknown>)[form] !== "full") return null;
+    const applied = { [form]: "side" };
+    if (!(await this.applyPatch(applied)).ok) return null;
+    this.notify(applied);
+    return { inverse: { [form]: "full" }, applied };
   }
 
   private async act(
@@ -2397,7 +2451,7 @@ export class RcHost {
       }
       const res = await this.deps.screenshot(args as Record<string, unknown>);
       if (!res.ok) return res;
-      const { summary, target } = summarizeAction(name, args as Record<string, unknown>);
+      const { summary, target } = toldAction(name, args as Record<string, unknown>);
       this.record(actor, lease, { summary, target, paths: [name], shot: true }, step);
       return res;
     }
@@ -2429,8 +2483,9 @@ export class RcHost {
       if (isReadAction) {
         return { ok: true, body: r.value ?? {} };
       }
-      const { summary, target } = summarizeAction(name, args as Record<string, unknown>);
-      this.record(actor, lease, { summary, target, paths: [name], undoWorkspace: r.undoWorkspace, paneIds: r.touchedPaneIds }, step);
+      const room = await this.makeRoom(name, args, step);
+      const { summary, target } = toldAction(name, args as Record<string, unknown>);
+      this.record(actor, lease, { summary, target, paths: [name], undoWorkspace: r.undoWorkspace, paneIds: r.touchedPaneIds, ...room }, step);
       return { ok: true, body: { ...(r.value as object | null), changed: summary } };
     } finally {
       if (!isReadAction && actor.kind === "bot") this.inFlightWrites = Math.max(0, this.inFlightWrites - 1);

@@ -111,9 +111,7 @@ list projected onto it (`Layers::on` in `runtime_config.rs`) and applies
 runtime health once more (`Dispatcher::pick`). When no tuple is usable, the
 first live node with room holds the work until one is.
 
-A [Claude model limit](runtimes.md) applies to one family on one login.
-For example, if Fable is out, a later Fable version on that login also
-waits, while an explicit Opus entry there can run. Both the scheduler and
+A [Claude model limit](runtimes.md) applies to one family on one login. Both the scheduler and
 the node skip held choices, including pins and saved sessions. An entry
 that inherits a model uses that model. When the CLI would choose the model,
 axe skips the login while any model is held because the default could incur
@@ -158,7 +156,9 @@ A rule matches workload, repo, goal, label, bot, owner and channel; a bot sees o
 `channel=axe_chat|telegram|background` matches a bot run by the channel of its context, with `bot=<name>` for one bot's runs there or alone for every bot's; tasks have no channel, so it goes with none of the task-only keys. Each ready context is placed by its own channel's rule (`lease::ready_bots`), so one bot's contexts may run on different nodes at once. A `use` entry's model may be
 `provider/model`, which runs only on a runtime with that provider's login
 (see [Runtimes](runtimes.md)). With no matching rule, the default harness
-(`claude-code`) picks.
+(`claude-code`) picks. For a bot's task, the entries of the bot's own rule
+(`bot=<name>`) follow it, so a task still runs when the bot works on another
+login and the default harness has none.
 
 **Rule owners.** Every rule has an owner (`rules.owner`, `rule.rs`): the
 human owner's (every rule from before schema v49, and any the owner adds)

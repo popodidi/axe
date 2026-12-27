@@ -1,5 +1,6 @@
 //! Doc store: versioned text documents kept by `axe server`, with git as the
-//! backend.
+//! format. axe reads and writes it itself (`doc_repo.rs`); only packing it
+//! runs the `git` program, where there is one ([`Store::maintain`]).
 //!
 //! A doc is a UTF-8 text file at a slash-separated path (`notes/plan.md`). A
 //! folder of docs is addressed by its path too (`skills/review`), so a skill
@@ -25,9 +26,8 @@
 use crate::telemetry::child::Start as _;
 use crate::telemetry::names::Program;
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,13 +35,13 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{self, Docs};
+use crate::doc_repo::{self, Files, Node, Repo};
 
 /// Largest doc, in bytes.
 pub const MAX_DOC_BYTES: usize = 1024 * 1024;
 /// Most files one folder write may hold.
 pub const MAX_FOLDER_FILES: usize = 500;
 const BRANCH: &str = "refs/heads/main";
-const ZERO: &str = "0000000000000000000000000000000000000000";
 
 /// A write that names a `base` version the doc no longer has.
 #[derive(Debug)]
@@ -362,16 +362,31 @@ pub struct Store {
     git_dir: PathBuf,
     /// Serializes writes within this server.
     write: Mutex<()>,
-    /// Every doc at one commit ([`Store::list`] with no prefix), kept until
-    /// the branch moves; a later commit updates it from the commits since.
-    list_cache: Mutex<Option<(String, Arc<Vec<Entry>>)>>,
+    /// Every doc and folder at the branch head, kept until the branch moves;
+    /// a later commit updates it from the commits since ([`Store::current`]).
+    current: Mutex<Option<Arc<Current>>>,
     /// Current docs and folders already read ([`Store::get`]).
     reads: Mutex<Reads>,
-    /// Held while [`Store::get`] runs git: a burst of reads runs one git
-    /// process at a time, and reads of one current doc run it once.
+    /// Held while [`Store::get`] reads the repository: a burst of reads does
+    /// one at a time, and reads of one current doc do it once.
     reading: Mutex<()>,
     /// When [`Store::maintain`] last packed the repository.
     last_maintain: Mutex<Option<Instant>>,
+}
+
+/// Every doc and folder at commit `head`, by path under `docs/`.
+struct Current {
+    head: String,
+    nodes: BTreeMap<String, Held>,
+}
+
+/// What a path holds, and the last commit that changed it.
+struct Held {
+    folder: bool,
+    object: String,
+    size: u64,
+    version: String,
+    at: String,
 }
 
 /// Most bytes of docs [`Reads`] keeps.
@@ -424,7 +439,7 @@ pub const MAINTAIN_EVERY: Duration = Duration::from_secs(3600);
 
 impl Store {
     /// Opens (creating as needed) the repository `cfg` describes; `dir`
-    /// defaults to `docs.git` next to `db_path`. Fails when `git` is missing.
+    /// defaults to `docs.git` next to `db_path`.
     pub fn open(cfg: &Docs, db_path: &Path) -> Result<Store> {
         let git_dir = match &cfg.dir {
             Some(d) => config::expand_tilde(d),
@@ -434,65 +449,50 @@ impl Store {
                 .join("docs.git"),
         };
         if !git_dir.join("HEAD").is_file() {
-            std::fs::create_dir_all(&git_dir)
-                .with_context(|| format!("create {}", git_dir.display()))?;
-            let out = Command::new("git")
-                .args(["init", "--bare", "--quiet"])
-                .arg(&git_dir)
-                .env_remove("GIT_DIR")
-                .output_as(Program::Git)
-                .context("run git (is it installed?)")?;
-            if !out.status.success() {
-                bail!(
-                    "git init {}: {}",
-                    git_dir.display(),
-                    String::from_utf8_lossy(&out.stderr).trim()
-                );
-            }
+            Repo::init(&git_dir)?;
         }
-        std::fs::create_dir_all(git_dir.join("axe-empty"))?;
         let store = Store {
             git_dir,
             write: Mutex::new(()),
-            list_cache: Mutex::new(None),
+            current: Mutex::new(None),
             reads: Mutex::default(),
             reading: Mutex::new(()),
             last_maintain: Mutex::new(None),
         };
-        store.git(&["symbolic-ref", "HEAD", BRANCH], None)?;
+        store.repo()?.set_head(BRANCH)?;
         Ok(store)
     }
 
-    fn cmd(&self, args: &[&str]) -> Command {
-        let mut c = Command::new("git");
-        c.arg("--git-dir")
+    fn repo(&self) -> Result<Repo> {
+        Repo::open(&self.git_dir)
+    }
+
+    /// Runs `f` on the repository, and once more when the repository failed
+    /// it: `git` may have replaced a pack `f` was about to open
+    /// ([`Store::maintain`]).
+    fn read_repo<T>(&self, f: impl Fn(&Repo) -> Result<T>) -> Result<T> {
+        match f(&self.repo()?) {
+            Err(e) if e.chain().any(|c| c.is::<git2::Error>()) => f(&self.repo()?),
+            r => r,
+        }
+    }
+
+    /// Runs the `git` program on the repository ([`Store::maintain`]).
+    fn git(&self, args: &[&str]) -> Result<String> {
+        let out = crate::git::command()?
+            .arg("--git-dir")
             .arg(&self.git_dir)
-            .args(["-c", "core.quotePath=false", "-c", "safe.directory=*"])
+            .args(["-c", "safe.directory=*"])
+            // Its background run would outlive the write lock.
+            .args(["-c", "gc.autoDetach=false"])
             .args(args)
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
             .env_remove("GIT_INDEX_FILE")
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .stdin(Stdio::null());
-        c
-    }
-
-    /// Runs git and returns stdout; `input` goes to stdin.
-    fn git(&self, args: &[&str], input: Option<&[u8]>) -> Result<String> {
-        self.run(self.cmd(args), args, input)
-    }
-
-    fn run(&self, mut c: Command, args: &[&str], input: Option<&[u8]>) -> Result<String> {
-        c.stdout(Stdio::piped()).stderr(Stdio::piped());
-        if input.is_some() {
-            c.stdin(Stdio::piped());
-        }
-        let mut child = c.spawn_as(Program::Git).context("run git")?;
-        if let Some(bytes) = input {
-            let mut stdin = child.stdin.take().context("git stdin")?;
-            stdin.write_all(bytes)?;
-        }
-        let out = child.wait_with_output()?;
+            .stdin(Stdio::null())
+            .output_as(Program::Git)
+            .context("run git")?;
         if !out.status.success() {
             bail!(
                 "git {}: {}",
@@ -506,61 +506,40 @@ impl Store {
     /// The branch head, or `None` before the first write.
     fn head(&self) -> Result<Option<String>> {
         // Git replaces this file whole when the branch moves. After it packed
-        // its refs (`gc`) there is none until the next write: ask git then.
+        // its refs (`gc`) there is none until the next write: look there then.
         if let Ok(id) = std::fs::read_to_string(self.git_dir.join(BRANCH)) {
             let id = id.trim();
             if id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Ok(Some(id.to_string()));
             }
         }
-        let out = self
-            .cmd(&["rev-parse", "--verify", "--quiet", BRANCH])
-            .output_as(Program::Git)
-            .context("run git")?;
-        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        Ok((out.status.success() && !s.is_empty()).then_some(s))
+        self.read_repo(|r| r.head(BRANCH))
     }
 
     /// Resolves a version to its full commit id (404 when unknown).
     fn resolve(&self, v: &str) -> Result<String> {
         check_version(v)?;
-        let out = self
-            .cmd(&[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("{v}^{{commit}}"),
-            ])
-            .output_as(Program::Git)
-            .context("run git")?;
-        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !out.status.success() || s.is_empty() {
-            bail!("version {v} not found");
-        }
-        Ok(s)
+        let head = self.head()?;
+        self.read_repo(|r| r.commit_id(v, head.as_deref()))?
+            .ok_or_else(|| anyhow::anyhow!("version {v} not found"))
     }
 
-    /// What `docs/<path>` is at `commit`: a blob, a tree, or nothing.
-    fn kind_at(&self, commit: &str, tree_path: &str) -> Result<Option<&'static str>> {
-        Ok(self.object_at(commit, tree_path)?.map(|(kind, _)| kind))
-    }
-
-    /// [`Store::kind_at`] with the git object id of its content.
-    fn object_at(&self, commit: &str, tree_path: &str) -> Result<Option<(&'static str, String)>> {
-        let out = self.git(&["ls-tree", commit, "--", tree_path], None)?;
-        let mut words = out.split_whitespace().skip(1);
-        let kind = match words.next() {
-            Some("blob") => "doc",
-            Some("tree") => "folder",
-            _ => return Ok(None),
+    /// Every doc and folder at `head`: from the last call when the branch has
+    /// not moved, else that brought up to date with the commits since. The
+    /// first call walks the history until it has seen every path.
+    fn current(&self, repo: &Repo, head: &str) -> Result<Arc<Current>> {
+        let mut kept = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        let since = match kept.as_ref() {
+            Some(c) if c.head == head => return Ok(Arc::clone(c)),
+            Some(c) if repo.is_ancestor(&c.head, head)? => Some(Arc::clone(c)),
+            _ => None,
         };
-        Ok(words.next().map(|id| (kind, id.to_string())))
-    }
-
-    /// The last commit at or before `at` that changed `tree_path`.
-    fn last_change(&self, at: &str, tree_path: &str) -> Result<Option<String>> {
-        let out = self.git(&["log", "-1", "--format=%H", at, "--", tree_path], None)?;
-        Ok(Some(out.trim().to_string()).filter(|s| !s.is_empty()))
+        let now = Arc::new(Current {
+            head: head.to_string(),
+            nodes: current_nodes(repo, head, since.as_deref())?,
+        });
+        *kept = Some(Arc::clone(&now));
+        Ok(now)
     }
 
     /// The current version of a doc or folder; `None` when it does not exist.
@@ -569,11 +548,12 @@ impl Store {
         let Some(head) = self.head()? else {
             return Ok(None);
         };
-        let tp = format!("docs/{path}");
-        if self.kind_at(&head, &tp)?.is_none() {
-            return Ok(None);
-        }
-        self.last_change(&head, &tp)
+        self.version_at_head(&path, &head)
+    }
+
+    fn version_at_head(&self, path: &str, head: &str) -> Result<Option<String>> {
+        let now = self.read_repo(|r| self.current(r, head))?;
+        Ok(now.nodes.get(path).map(|n| n.version.clone()))
     }
 
     /// Writes a doc or folder at `path` as one commit by `author`. With
@@ -619,8 +599,8 @@ impl Store {
         let _guard = self.write.lock().unwrap_or_else(|e| e.into_inner());
         let head = self.head()?;
         let previous = match &head {
-            Some(h) if self.kind_at(h, &tp)?.is_some() => self.last_change(h, &tp)?,
-            _ => None,
+            Some(h) => self.version_at_head(&path, h)?,
+            None => None,
         };
         if let Some(base) = base {
             let ok = match (&previous, base) {
@@ -640,12 +620,13 @@ impl Store {
                 .into());
             }
         }
+        let repo = self.repo()?;
         if let Some(h) = &head {
             // A doc's ancestor folders must not be docs themselves.
             let mut anc = String::from("docs");
             for seg in path.split('/').take(path.split('/').count() - 1) {
                 anc = format!("{anc}/{seg}");
-                if self.kind_at(h, &anc)? == Some("doc") {
+                if is_file(&repo.node(h, &anc)?) {
                     return invalid(format!(
                         "{} is a doc, not a folder",
                         anc.trim_start_matches("docs/")
@@ -653,23 +634,17 @@ impl Store {
                 }
             }
         }
-        let commit = self.commit(head.as_deref(), author, message, |idx| {
+        let old = match &head {
+            Some(h) => repo.nodes(h, &tp, false)?,
+            None => Vec::new(),
+        };
+        let commit = commit(&repo, head.as_deref(), author, message, |to| {
             // Replace whatever is at the path: a doc, or a folder's files.
-            let old = idx.git(&["ls-files", "-z", "--", &tp], None)?;
-            for f in old.split('\0').filter(|f| !f.is_empty()) {
-                idx.git(&["update-index", "--force-remove", "--", f], None)?;
+            for f in &old {
+                to.remove(&f.path)?;
             }
             for (p, c) in &files {
-                let blob = idx.git(&["hash-object", "-w", "--stdin"], Some(c.as_bytes()))?;
-                idx.git(
-                    &[
-                        "update-index",
-                        "--add",
-                        "--cacheinfo",
-                        &format!("100644,{},{p}", blob.trim()),
-                    ],
-                    None,
-                )?;
+                to.write(p, c)?;
             }
             Ok(())
         })?;
@@ -689,78 +664,8 @@ impl Store {
         })
     }
 
-    /// Builds a commit on `head` from an index `edit` changes and moves the
-    /// branch to it (compare-and-swap on `head`). `None` when the tree did
-    /// not change. Callers hold the write lock.
-    fn commit(
-        &self,
-        head: Option<&str>,
-        author: &str,
-        message: &str,
-        edit: impl FnOnce(&Index) -> Result<()>,
-    ) -> Result<Option<String>> {
-        let idx = Index {
-            store: self,
-            file: self
-                .git_dir
-                .join(format!("axe-index-{}", uuid::Uuid::new_v4().simple())),
-        };
-        let result = self.commit_with(&idx, head, author, message, edit);
-        let _ = std::fs::remove_file(&idx.file);
-        result
-    }
-
-    fn commit_with(
-        &self,
-        idx: &Index,
-        head: Option<&str>,
-        author: &str,
-        message: &str,
-        edit: impl FnOnce(&Index) -> Result<()>,
-    ) -> Result<Option<String>> {
-        match head {
-            Some(h) => idx.git(&["read-tree", h], None)?,
-            None => idx.git(&["read-tree", "--empty"], None)?,
-        };
-        edit(idx)?;
-        let tree = idx.git(&["write-tree"], None)?.trim().to_string();
-        if let Some(h) = head {
-            let old = self.git(&["rev-parse", &format!("{h}^{{tree}}")], None)?;
-            if old.trim() == tree {
-                return Ok(None);
-            }
-        }
-        let author = if author.trim().is_empty() {
-            "human"
-        } else {
-            author.trim()
-        };
-        let message = if message.trim().is_empty() {
-            "update"
-        } else {
-            message.trim()
-        };
-        let mut args = vec!["commit-tree", tree.as_str()];
-        if let Some(h) = head {
-            args.extend(["-p", h]);
-        }
-        let mut c = self.cmd(&args);
-        let email = format!("{}@axe", author.replace(|c: char| c.is_whitespace(), "-"));
-        c.env("GIT_AUTHOR_NAME", author)
-            .env("GIT_AUTHOR_EMAIL", &email)
-            .env("GIT_COMMITTER_NAME", author)
-            .env("GIT_COMMITTER_EMAIL", &email);
-        let commit = self
-            .run(c, &args, Some(message.as_bytes()))?
-            .trim()
-            .to_string();
-        self.git(&["update-ref", BRANCH, &commit, head.unwrap_or(ZERO)], None)
-            .context("the docs branch moved during the write; retry")?;
-        Ok(Some(commit))
-    }
-
-    /// A doc or folder at `version` (default: the current one, which costs no
-    /// git process once read, until the next write).
+    /// A doc or folder at `version` (default: the current one, which is kept
+    /// once read, until the next write).
     pub fn get(&self, path: &str, version: Option<&str>) -> Result<Got> {
         let path = check_path(path)?;
         if let Some(v) = version {
@@ -791,45 +696,39 @@ impl Store {
         Ok(Arc::unwrap_or_clone(got))
     }
 
-    /// The doc or folder `path` (checked) at commit `at`, from git.
+    /// The doc or folder `path` (checked) at commit `at`, from the repository.
     fn get_at(&self, path: String, at: &str) -> Result<Got> {
         let tp = format!("docs/{path}");
-        let not_found = || anyhow::anyhow!("doc {path} not found");
-        let (kind, object) = self.object_at(at, &tp)?.ok_or_else(not_found)?;
-        let ver = self.last_change(at, &tp)?.ok_or_else(not_found)?;
-        if kind == "doc" {
-            let content = self.git(&["show", &format!("{at}:{tp}")], None)?;
-            return Ok(Got {
-                path,
-                version: ver,
-                object,
-                kind,
-                content: Some(content),
+        let head = self.head()?;
+        self.read_repo(|repo| {
+            let not_found = || anyhow::anyhow!("doc {path} not found");
+            let node = repo.node(at, &tp)?.ok_or_else(not_found)?;
+            let version = if head.as_deref() == Some(at) {
+                let now = self.current(repo, at)?;
+                now.nodes.get(&path).map(|n| n.version.clone())
+            } else {
+                changes(repo, at, &tp, 1)?.pop()
+            };
+            let mut got = Got {
+                path: path.clone(),
+                version: version.ok_or_else(not_found)?,
+                object: node.object,
+                kind: if node.folder { "folder" } else { "doc" },
+                content: None,
                 files: None,
+            };
+            if !node.folder {
+                got.content = Some(repo.text(&got.object, usize::MAX)?);
+                return Ok(got);
+            }
+            let files = repo.nodes(at, &tp, false)?.into_iter().map(|f| {
+                Ok(File {
+                    path: f.path[tp.len() + 1..].to_string(),
+                    content: repo.text(&f.object, usize::MAX)?,
+                })
             });
-        }
-        let list = self.git(&["ls-tree", "-r", "-z", "--name-only", at, "--", &tp], None)?;
-        let names: Vec<String> = list
-            .split('\0')
-            .filter_map(|f| f.strip_prefix("docs/"))
-            .map(String::from)
-            .collect();
-        let dir = format!("{path}/");
-        let files = self
-            .read_prefixes_at(at, &names, usize::MAX)?
-            .into_iter()
-            .map(|(f, content)| File {
-                path: f.strip_prefix(&dir).unwrap_or(&f).to_string(),
-                content,
-            })
-            .collect();
-        Ok(Got {
-            path,
-            version: ver,
-            object,
-            kind,
-            content: None,
-            files: Some(files),
+            got.files = Some(files.collect::<Result<_>>()?);
+            Ok(got)
         })
     }
 
@@ -839,28 +738,20 @@ impl Store {
         let Some(head) = self.head()? else {
             bail!("doc {path} not found");
         };
-        let out = self.git(
-            &[
-                "log",
-                "--format=%H%x1f%cI%x1f%an%x1f%s%x1e",
-                &head,
-                "--",
-                &format!("docs/{path}"),
-            ],
-            None,
-        )?;
-        let v: Vec<Version> = out
-            .split('\x1e')
-            .filter_map(|r| {
-                let mut f = r.trim_start_matches('\n').split('\x1f');
-                Some(Version {
-                    version: f.next().filter(|s| !s.is_empty())?.to_string(),
-                    at: f.next()?.to_string(),
-                    author: f.next()?.to_string(),
-                    message: f.next()?.trim_end().to_string(),
-                })
-            })
-            .collect();
+        let lossy = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        let v = self.read_repo(|repo| {
+            let mut v = Vec::new();
+            repo.history(&head, &format!("docs/{path}"), |c| {
+                v.push(Version {
+                    version: c.id().to_string(),
+                    at: doc_repo::time(c),
+                    author: lossy(c.author().name_bytes()),
+                    message: lossy(c.summary_bytes().unwrap_or_default()),
+                });
+                true
+            })?;
+            Ok(v)
+        })?;
         if v.is_empty() {
             bail!("doc {path} not found");
         }
@@ -881,26 +772,11 @@ impl Store {
         let from = match from {
             Some(v) => Some(self.resolve(v)?),
             None => {
-                let out = self.git(&["log", "-2", "--format=%H", &to, "--", &tp], None)?;
-                out.lines().nth(1).map(String::from)
+                let last = self.read_repo(|r| changes(r, &to, &tp, 2))?;
+                last.into_iter().nth(1)
             }
         };
-        // The empty tree stands in for "before the first version".
-        let empty = self.git(&["hash-object", "-t", "tree", "--stdin"], Some(b""))?;
-        let a = from.clone().unwrap_or_else(|| empty.trim().to_string());
-        let diff = self.git(
-            &[
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--relative=docs/",
-                &a,
-                &to,
-                "--",
-                &tp,
-            ],
-            None,
-        )?;
+        let diff = self.read_repo(|r| r.patch("docs", &path, from.as_deref(), &to))?;
         Ok(Diff {
             path,
             from,
@@ -925,107 +801,33 @@ impl Store {
         from: &str,
         to: &str,
     ) -> Result<Option<Vec<(char, String, Option<String>)>>> {
-        if !self.is_ancestor(from, to)? {
-            return Ok(None);
-        }
-        let raw = self.git(
-            &["diff", "--name-status", "-z", from, to, "--", "docs/"],
-            None,
-        )?;
-        let mut parts = raw.split('\0').peekable();
-        let mut out = Vec::new();
-        while let Some(status) = parts.next() {
-            if status.is_empty() {
-                continue;
+        self.read_repo(|repo| {
+            if !repo.is_ancestor(from, to)? {
+                return Ok(None);
             }
-            let code = status.chars().next().unwrap_or('M');
-            if code == 'R' || code == 'C' {
-                let Some(old_p) = parts.next() else { break };
-                let Some(new_p) = parts.next() else { break };
-                let old_clean = old_p.strip_prefix("docs/").unwrap_or(old_p).to_string();
-                let new_clean = new_p.strip_prefix("docs/").unwrap_or(new_p).to_string();
-                out.push((code, old_clean, Some(new_clean)));
-            } else {
-                let Some(p) = parts.next() else { break };
-                let clean = p.strip_prefix("docs/").unwrap_or(p).to_string();
-                out.push((code, clean, None));
-            }
-        }
-        Ok(Some(out))
+            Ok(Some(repo.changed("docs", from, to)?))
+        })
     }
 
-    /// Reads up to `max_bytes` from each doc at `head` in one `git cat-file --batch`
-    /// pass (bounded memory and O(1) process spawns for metadata indexing).
+    /// Reads up to `max_bytes` from each doc in `paths` at commit `head`; one
+    /// that is not there is left out.
     pub fn read_prefixes_at(
         &self,
         head: &str,
         paths: &[String],
         max_bytes: usize,
     ) -> Result<BTreeMap<String, String>> {
-        use std::io::{BufRead, BufReader, Read};
-
-        let mut out = BTreeMap::new();
-        if paths.is_empty() {
-            return Ok(out);
-        }
-        let mut c = self.cmd(&["cat-file", "--batch"]);
-        c.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = c
-            .spawn_as(Program::Git)
-            .context("run git cat-file --batch")?;
-        let mut stdin = child.stdin.take().context("git cat-file stdin")?;
-        let specs: Vec<String> = paths.iter().map(|p| format!("{head}:docs/{p}\n")).collect();
-        let writer = std::thread::spawn(move || -> std::io::Result<()> {
-            for s in specs {
-                stdin.write_all(s.as_bytes())?;
+        self.read_repo(|repo| {
+            let mut out = BTreeMap::new();
+            for path in paths {
+                if let Some(n) = repo.node(head, &format!("docs/{path}"))? {
+                    if !n.folder {
+                        out.insert(path.clone(), repo.text(&n.object, max_bytes)?);
+                    }
+                }
             }
-            Ok(())
-        });
-
-        let stdout = child.stdout.take().context("git cat-file stdout")?;
-        let mut reader = BufReader::new(stdout);
-        let mut header_line = String::new();
-        for path in paths {
-            header_line.clear();
-            if reader.read_line(&mut header_line)? == 0 {
-                break;
-            }
-            let trimmed = header_line.trim_end_matches(['\r', '\n']);
-            if trimmed.ends_with(" missing") {
-                continue;
-            }
-            let size: usize = trimmed
-                .split_whitespace()
-                .nth(2)
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0);
-            let to_read = size.min(max_bytes);
-            let mut buf = vec![0u8; to_read];
-            if to_read > 0 {
-                reader.read_exact(&mut buf)?;
-            }
-            let mut rem = size.saturating_sub(to_read);
-            let mut discard = [0u8; 4096];
-            while rem > 0 {
-                let n = rem.min(discard.len());
-                reader.read_exact(&mut discard[..n])?;
-                rem -= n;
-            }
-            // Consume trailing newline after blob payload.
-            let mut nl = [0u8; 1];
-            let _ = reader.read_exact(&mut nl);
-            let text = String::from_utf8_lossy(&buf).into_owned();
-            out.insert(path.clone(), text);
-        }
-
-        let _ = writer.join();
-        let status = child.wait()?;
-        if !status.success() {
-            bail!("git cat-file --batch exited with {status}");
-        }
-        Ok(out)
+            Ok(out)
+        })
     }
 
     /// The content of the doc (a file) at `path` in the current commit;
@@ -1035,20 +837,13 @@ impl Store {
         let Some(head) = self.head()? else {
             return Ok(None);
         };
-        if self.kind_at(&head, &format!("docs/{path}"))? != Some("doc") {
-            return Ok(None);
-        }
-        Ok(Some(
-            self.git(&["show", &format!("{head}:docs/{path}")], None)?,
-        ))
+        self.read_repo(|repo| match repo.node(&head, &format!("docs/{path}"))? {
+            Some(n) if !n.folder => Ok(Some(repo.text(&n.object, usize::MAX)?)),
+            _ => Ok(None),
+        })
     }
 
     /// Current docs (files) under `prefix`, with each one's version and time.
-    ///
-    /// The whole list is cached by commit: a read at the cached commit costs
-    /// nothing, and after a write it is brought up to date from the commits
-    /// since (not a walk of all history). A prefix read filters the cached
-    /// list when it is current and reads git for the prefix alone otherwise.
     pub fn list(&self, prefix: Option<&str>) -> Result<Vec<Entry>> {
         let prefix = match prefix
             .map(|p| p.trim_matches('/'))
@@ -1060,126 +855,21 @@ impl Store {
         let Some(head) = self.head()? else {
             return Ok(Vec::new());
         };
-        let Some(p) = prefix else {
-            return Ok(self.list_all(&head)?.as_ref().clone());
+        let now = self.read_repo(|r| self.current(r, &head))?;
+        let dir = prefix.as_ref().map(|p| format!("{p}/"));
+        let wanted = |path: &String| match (&prefix, &dir) {
+            (Some(p), Some(dir)) => path == p || path.starts_with(dir),
+            _ => true,
         };
-        let cached = self.list_cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, all)) = cached.as_ref().filter(|(h, _)| *h == head) {
-            let dir = format!("{p}/");
-            return Ok(all
-                .iter()
-                .filter(|e| e.path == p || e.path.starts_with(&dir))
-                .cloned()
-                .collect());
-        }
-        drop(cached);
-        self.list_walk(&head, &format!("docs/{p}"), None)
-    }
-
-    /// Every doc at `head`, from the cache when it is at `head`.
-    fn list_all(&self, head: &str) -> Result<Arc<Vec<Entry>>> {
-        let prev = self
-            .list_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let all = match prev {
-            Some((h, all)) if h == head => return Ok(all),
-            // Linear history: the old list plus the commits since it.
-            Some((h, all)) if self.is_ancestor(&h, head)? => {
-                self.list_walk(head, "docs", Some((&h, &all)))?
-            }
-            _ => self.list_walk(head, "docs", None)?,
-        };
-        let all = Arc::new(all);
-        let mut cache = self.list_cache.lock().unwrap_or_else(|e| e.into_inner());
-        *cache = Some((head.to_string(), Arc::clone(&all)));
-        Ok(all)
-    }
-
-    fn is_ancestor(&self, a: &str, b: &str) -> Result<bool> {
-        let st = self
-            .cmd(&["merge-base", "--is-ancestor", a, b])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status_as(Program::Git)
-            .context("run git")?;
-        Ok(st.success())
-    }
-
-    /// The docs under tree path `tp` at `head`, each with the newest commit
-    /// that names it. With `since` (an ancestor commit and its full list),
-    /// only the commits after it are walked; a doc they do not name keeps
-    /// its version from that list (a doc in neither falls back to a full
-    /// walk).
-    fn list_walk(
-        &self,
-        head: &str,
-        tp: &str,
-        since: Option<(&str, &[Entry])>,
-    ) -> Result<Vec<Entry>> {
-        let tree = self.git(&["ls-tree", "-r", "-z", "--long", head, "--", tp], None)?;
-        let mut sizes = BTreeMap::new();
-        for line in tree.split('\0').filter(|l| !l.is_empty()) {
-            let Some((meta, name)) = line.split_once('\t') else {
-                continue;
-            };
-            let size = meta
-                .split_whitespace()
-                .nth(3)
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(0);
-            sizes.insert(name.to_string(), size);
-        }
-        // One pass over history: the newest commit naming a file is its version.
-        let range = match since {
-            Some((from, _)) => format!("{from}..{head}"),
-            None => head.to_string(),
-        };
-        let log = self.git(
-            &[
-                "log",
-                "-z",
-                "--name-only",
-                "--format=%x1e%H%x1f%cI",
-                &range,
-                "--",
-                tp,
-            ],
-            None,
-        )?;
-        let mut seen: BTreeMap<String, (String, String)> = BTreeMap::new();
-        for rec in log.split('\x1e').filter(|r| !r.is_empty()) {
-            let mut parts = rec.split('\0');
-            let header = parts.next().unwrap_or("");
-            let (h, at) = header.trim().split_once('\x1f').unwrap_or((header, ""));
-            for name in parts.map(|n| n.trim_start_matches('\n')) {
-                if sizes.contains_key(name) && !seen.contains_key(name) {
-                    seen.insert(name.to_string(), (h.to_string(), at.to_string()));
-                }
-            }
-        }
-        if let Some((_, old)) = since {
-            for e in old {
-                let name = format!("docs/{}", e.path);
-                if sizes.contains_key(&name) && !seen.contains_key(&name) {
-                    seen.insert(name, (e.version.clone(), e.updated_at.clone()));
-                }
-            }
-            if sizes.keys().any(|n| !seen.contains_key(n)) {
-                return self.list_walk(head, tp, None);
-            }
-        }
-        Ok(sizes
-            .into_iter()
-            .map(|(name, size)| {
-                let (version, updated_at) = seen.remove(&name).unwrap_or_default();
-                Entry {
-                    path: name.trim_start_matches("docs/").to_string(),
-                    size,
-                    version,
-                    updated_at,
-                }
+        Ok(now
+            .nodes
+            .iter()
+            .filter(|(path, n)| !n.folder && wanted(path))
+            .map(|(path, n)| Entry {
+                path: path.clone(),
+                size: n.size,
+                version: n.version.clone(),
+                updated_at: n.at.clone(),
             })
             .collect())
     }
@@ -1189,8 +879,10 @@ impl Store {
     /// packs merged when there are many (`gc --auto`), and a commit graph
     /// with changed-path filters, so history walks (`list`, `log`, a doc's
     /// version) read packs instead of thousands of loose objects. Doc writes
-    /// use plumbing, which never packs on its own. Holds the write lock.
-    /// Returns whether it ran.
+    /// never pack on their own. Only this runs the `git` program: without one
+    /// the store stays unpacked, which costs disk and nothing else, and is
+    /// packed once `git` is there. Holds the write lock. Returns whether it
+    /// ran.
     pub fn maintain(&self, force: bool) -> Result<bool> {
         {
             let mut last = self.last_maintain.lock().unwrap_or_else(|e| e.into_inner());
@@ -1200,21 +892,18 @@ impl Store {
             *last = Some(Instant::now());
         }
         let _guard = self.write.lock().unwrap_or_else(|e| e.into_inner());
-        if self.head()?.is_none() {
+        if self.head()?.is_none() || !crate::git::usable() {
             return Ok(false);
         }
-        self.git(&["repack", "-d", "-q"], None)?;
-        self.git(&["gc", "--auto", "--quiet"], None)?;
-        self.git(
-            &[
-                "commit-graph",
-                "write",
-                "--reachable",
-                "--changed-paths",
-                "--no-progress",
-            ],
-            None,
-        )?;
+        self.git(&["repack", "-d", "-q"])?;
+        self.git(&["gc", "--auto", "--quiet"])?;
+        self.git(&[
+            "commit-graph",
+            "write",
+            "--reachable",
+            "--changed-paths",
+            "--no-progress",
+        ])?;
         Ok(true)
     }
 
@@ -1224,50 +913,28 @@ impl Store {
             return Ok(Vec::new());
         };
         let where_ = scope.map_or_else(|| "attach".to_string(), Scope::file);
-        let names = self.git(
-            &["ls-tree", "-r", "-z", "--name-only", &head, "--", &where_],
-            None,
-        )?;
-        // Every doc and folder with its object id, once, rather than one
-        // `ls-tree` per attachment.
-        let tree = self.git(&["ls-tree", "-r", "-t", "-z", &head, "--", "docs"], None)?;
-        let present: std::collections::HashMap<&str, &str> = tree
-            .split('\0')
-            .filter_map(|f| {
-                // `<mode> <type> <object>\t<path>`
-                let (meta, path) = f.split_once('\t')?;
-                Some((path.strip_prefix("docs/")?, meta.rsplit(' ').next()?))
-            })
-            .collect();
-        let mut out = Vec::new();
-        for f in names.split('\0').filter(|f| !f.is_empty()) {
-            let Some(s) = Scope::from_file(f) else {
-                continue;
-            };
-            if scope.is_some_and(|want| *want != s) {
-                continue;
+        self.read_repo(|repo| {
+            let now = self.current(repo, &head)?;
+            let mut out = Vec::new();
+            for f in repo.nodes(&head, &where_, false)? {
+                let Some(s) = Scope::from_file(&f.path) else {
+                    continue;
+                };
+                if scope.is_some_and(|want| *want != s) {
+                    continue;
+                }
+                for p in lines(repo, &f)? {
+                    let object = now.nodes.get(&p).map(|n| n.object.clone());
+                    out.push(Attachment {
+                        scope: s.to_string(),
+                        path: p,
+                        exists: object.is_some(),
+                        object,
+                    });
+                }
             }
-            for p in self.attach_list(&head, f)? {
-                let object = present.get(p.as_str()).map(|o| o.to_string());
-                out.push(Attachment {
-                    scope: s.to_string(),
-                    path: p,
-                    exists: object.is_some(),
-                    object,
-                });
-            }
-        }
-        Ok(out)
-    }
-
-    fn attach_list(&self, head: &str, file: &str) -> Result<Vec<String>> {
-        let content = self.git(&["show", &format!("{head}:{file}")], None)?;
-        Ok(content
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(String::from)
-            .collect())
+            Ok(out)
+        })
     }
 
     /// Attaches (`on`) or detaches a doc or folder to a scope. Attaching
@@ -1277,14 +944,15 @@ impl Store {
         let _guard = self.write.lock().unwrap_or_else(|e| e.into_inner());
         let head = self.head()?;
         let file = scope.file();
+        let repo = self.repo()?;
         let mut list = match &head {
-            Some(h) if self.kind_at(h, &file)? == Some("doc") => self.attach_list(h, &file)?,
-            _ => Vec::new(),
+            Some(h) => list_at(&repo, h, &file)?.unwrap_or_default(),
+            None => Vec::new(),
         };
         let had = list.contains(&path);
         if on {
             let exists = match &head {
-                Some(h) => self.kind_at(h, &format!("docs/{path}"))?.is_some(),
+                Some(h) => repo.node(h, &format!("docs/{path}"))?.is_some(),
                 None => false,
             };
             if !exists {
@@ -1305,23 +973,8 @@ impl Store {
         let commit = if had == on {
             None
         } else {
-            self.commit(head.as_deref(), author, &msg, |idx| {
-                if list.is_empty() {
-                    idx.git(&["update-index", "--force-remove", "--", &file], None)?;
-                    return Ok(());
-                }
-                let body = format!("{}\n", list.join("\n"));
-                let blob = idx.git(&["hash-object", "-w", "--stdin"], Some(body.as_bytes()))?;
-                idx.git(
-                    &[
-                        "update-index",
-                        "--add",
-                        "--cacheinfo",
-                        &format!("100644,{},{file}", blob.trim()),
-                    ],
-                    None,
-                )?;
-                Ok(())
+            commit(&repo, head.as_deref(), author, &msg, |to| {
+                write_list(to, &file, &list)
             })?
         };
         let changed = commit.is_some();
@@ -1350,18 +1003,12 @@ impl Store {
         let _guard = self.write.lock().unwrap_or_else(|e| e.into_inner());
         let not_found = || anyhow::anyhow!("doc {path} not found");
         let head = self.head()?.ok_or_else(not_found)?;
-        if self.kind_at(&head, &tp)?.is_none() {
-            return Err(not_found());
-        }
-        let previous = self.last_change(&head, &tp)?.ok_or_else(not_found)?;
-        let files: Vec<String> = self
-            .git(
-                &["ls-tree", "-r", "-z", "--name-only", &head, "--", &tp],
-                None,
-            )?
-            .split('\0')
-            .filter(|f| !f.is_empty())
-            .map(|f| f.trim_start_matches("docs/").to_string())
+        let previous = self.version_at_head(&path, &head)?.ok_or_else(not_found)?;
+        let repo = self.repo()?;
+        let files: Vec<String> = repo
+            .nodes(&head, &tp, false)?
+            .iter()
+            .map(|f| f.path.trim_start_matches("docs/").to_string())
             .collect();
         // Attachments per scope file, split into those the removal covers
         // (at or under the path) and attached folders holding the path.
@@ -1369,15 +1016,11 @@ impl Store {
         // Scope files the removal changes, with what they keep.
         let mut keep: Vec<(String, Vec<String>)> = Vec::new();
         let (mut attached, mut inside) = (Vec::new(), Vec::new());
-        let names = self.git(
-            &["ls-tree", "-r", "-z", "--name-only", &head, "--", "attach"],
-            None,
-        )?;
-        for f in names.split('\0').filter(|f| !f.is_empty()) {
-            let Some(scope) = Scope::from_file(f) else {
+        for f in repo.nodes(&head, "attach", false)? {
+            let Some(scope) = Scope::from_file(&f.path) else {
                 continue;
             };
-            let list = self.attach_list(&head, f)?;
+            let list = lines(&repo, &f)?;
             let before = list.len();
             let mut rest = Vec::new();
             for p in list {
@@ -1385,7 +1028,7 @@ impl Store {
                 if covered || path.starts_with(&format!("{p}/")) {
                     let a = Attachment {
                         scope: scope.to_string(),
-                        exists: self.kind_at(&head, &format!("docs/{p}"))?.is_some(),
+                        exists: repo.node(&head, &format!("docs/{p}"))?.is_some(),
                         path: p.clone(),
                         object: None,
                     };
@@ -1398,7 +1041,7 @@ impl Store {
                 rest.push(p);
             }
             if rest.len() != before {
-                keep.push((f.to_string(), rest));
+                keep.push((f.path, rest));
             }
         }
         if !inside.is_empty() || (!attached.is_empty() && !detach) {
@@ -1418,34 +1061,16 @@ impl Store {
                 s.join(", ")
             })
         };
-        let commit = self
-            .commit(Some(&head), author, &msg, |idx| {
-                for f in &files {
-                    idx.git(
-                        &["update-index", "--force-remove", "--", &format!("docs/{f}")],
-                        None,
-                    )?;
-                }
-                for (file, list) in &keep {
-                    if list.is_empty() {
-                        idx.git(&["update-index", "--force-remove", "--", file], None)?;
-                        continue;
-                    }
-                    let body = format!("{}\n", list.join("\n"));
-                    let blob = idx.git(&["hash-object", "-w", "--stdin"], Some(body.as_bytes()))?;
-                    idx.git(
-                        &[
-                            "update-index",
-                            "--add",
-                            "--cacheinfo",
-                            &format!("100644,{},{file}", blob.trim()),
-                        ],
-                        None,
-                    )?;
-                }
-                Ok(())
-            })?
-            .context("the removal changed nothing")?;
+        let commit = commit(&repo, Some(&head), author, &msg, |to| {
+            for f in &files {
+                to.remove(&format!("docs/{f}"))?;
+            }
+            for (file, list) in &keep {
+                write_list(to, file, list)?;
+            }
+            Ok(())
+        })?
+        .context("the removal changed nothing")?;
         Ok(Removed {
             path,
             version: commit,
@@ -1464,32 +1089,18 @@ impl Store {
             return Ok(Vec::new());
         };
         let (old_file, new_file) = (from.file(), to.file());
-        if self.kind_at(&head, &old_file)? != Some("doc") {
+        let repo = self.repo()?;
+        let Some(moved) = list_at(&repo, &head, &old_file)? else {
             return Ok(Vec::new());
-        }
-        let moved = self.attach_list(&head, &old_file)?;
-        let mut list = match self.kind_at(&head, &new_file)? {
-            Some("doc") => self.attach_list(&head, &new_file)?,
-            _ => Vec::new(),
         };
+        let mut list = list_at(&repo, &head, &new_file)?.unwrap_or_default();
         list.extend(moved.iter().cloned());
         list.sort();
         list.dedup();
         let msg = format!("move attachments of {from} to {to}");
-        self.commit(Some(&head), author, &msg, |idx| {
-            idx.git(&["update-index", "--force-remove", "--", &old_file], None)?;
-            let body = format!("{}\n", list.join("\n"));
-            let blob = idx.git(&["hash-object", "-w", "--stdin"], Some(body.as_bytes()))?;
-            idx.git(
-                &[
-                    "update-index",
-                    "--add",
-                    "--cacheinfo",
-                    &format!("100644,{},{new_file}", blob.trim()),
-                ],
-                None,
-            )?;
-            Ok(())
+        commit(&repo, Some(&head), author, &msg, |to| {
+            to.remove(&old_file)?;
+            write_list(to, &new_file, &list)
         })?;
         Ok(moved)
     }
@@ -1515,12 +1126,13 @@ impl Store {
         let Some(head) = self.head()? else {
             return Ok(PrefixMove::default());
         };
-        if self.kind_at(&head, &format!("docs/{new}"))?.is_some() {
+        let repo = self.repo()?;
+        if repo.node(&head, &format!("docs/{new}"))?.is_some() {
             return invalid(format!(
                 "docs under {new}/ already exist; pick another name"
             ));
         }
-        if self.kind_at(&head, &to_scope.file())?.is_some() {
+        if repo.node(&head, &to_scope.file())?.is_some() {
             return invalid(format!(
                 "scope {to_scope} already has attachments; pick another name"
             ));
@@ -1533,38 +1145,19 @@ impl Store {
                     .map(|rest| format!("{new}/{rest}"))
             }
         };
-        // (mode, blob, path under docs/) of every file under docs/<old>.
-        let tree = self.git(
-            &["ls-tree", "-r", "-z", &head, "--", &format!("docs/{old}")],
-            None,
-        )?;
-        let mut files = Vec::new();
-        for line in tree.split('\0').filter(|l| !l.is_empty()) {
-            let Some((meta, name)) = line.split_once('\t') else {
-                continue;
-            };
-            let Some(path) = name.strip_prefix("docs/").filter(|p| moved(p).is_some()) else {
-                continue;
-            };
-            let mut m = meta.split_whitespace();
-            let (mode, blob) = (m.next().unwrap_or("100644"), m.nth(1).unwrap_or(""));
-            files.push((mode.to_string(), blob.to_string(), path.to_string()));
-        }
+        let files = repo.nodes(&head, &format!("docs/{old}"), false)?;
+        let under = |f: &Node| f.path.trim_start_matches("docs/").to_string();
         // Scope files to rewrite: (old file, new file, new list).
         let mut lists: Vec<(String, String, Vec<String>)> = Vec::new();
         let mut plan = PrefixMove {
-            docs: files.iter().map(|f| f.2.clone()).collect(),
+            docs: files.iter().map(under).collect(),
             ..Default::default()
         };
-        let names = self.git(
-            &["ls-tree", "-r", "-z", "--name-only", &head, "--", "attach"],
-            None,
-        )?;
-        for f in names.split('\0').filter(|f| !f.is_empty()) {
-            let Some(scope) = Scope::from_file(f) else {
+        for f in repo.nodes(&head, "attach", false)? {
+            let Some(scope) = Scope::from_file(&f.path) else {
                 continue;
             };
-            let list = self.attach_list(&head, f)?;
+            let list = lines(&repo, &f)?;
             let mut changed = false;
             let mut out = Vec::new();
             for p in list {
@@ -1586,53 +1179,24 @@ impl Store {
             out.dedup();
             if scope == from_scope {
                 plan.label_attachments = out.len();
-                lists.push((f.to_string(), to_scope.file(), out));
+                lists.push((f.path, to_scope.file(), out));
             } else if changed {
-                lists.push((f.to_string(), f.to_string(), out));
+                lists.push((f.path.clone(), f.path, out));
             }
         }
         if !apply || plan.is_empty() {
             return Ok(plan);
         }
         let msg = format!("rename label {old} to {new}");
-        plan.version = self.commit(Some(&head), author, &msg, |idx| {
-            for (mode, blob, path) in &files {
-                idx.git(
-                    &[
-                        "update-index",
-                        "--force-remove",
-                        "--",
-                        &format!("docs/{path}"),
-                    ],
-                    None,
-                )?;
-                let to = moved(path).expect("filtered above");
-                idx.git(
-                    &[
-                        "update-index",
-                        "--add",
-                        "--cacheinfo",
-                        &format!("{mode},{blob},docs/{to}"),
-                    ],
-                    None,
-                )?;
+        plan.version = commit(&repo, Some(&head), author, &msg, |to| {
+            for f in &files {
+                to.remove(&f.path)?;
+                let new = moved(&under(f)).expect("listed under the old name");
+                to.link(&format!("docs/{new}"), f.mode, &f.object)?;
             }
             for (from_file, to_file, list) in &lists {
-                idx.git(&["update-index", "--force-remove", "--", from_file], None)?;
-                if list.is_empty() {
-                    continue;
-                }
-                let body = format!("{}\n", list.join("\n"));
-                let blob = idx.git(&["hash-object", "-w", "--stdin"], Some(body.as_bytes()))?;
-                idx.git(
-                    &[
-                        "update-index",
-                        "--add",
-                        "--cacheinfo",
-                        &format!("100644,{},{to_file}", blob.trim()),
-                    ],
-                    None,
-                )?;
+                to.remove(from_file)?;
+                write_list(to, to_file, list)?;
             }
             Ok(())
         })?;
@@ -1659,20 +1223,111 @@ impl PrefixMove {
     }
 }
 
-/// A temporary index over the store's repository.
-struct Index<'a> {
-    store: &'a Store,
-    file: PathBuf,
+fn is_file(node: &Option<Node>) -> bool {
+    node.as_ref().is_some_and(|n| !n.folder)
 }
 
-impl Index<'_> {
-    fn git(&self, args: &[&str], input: Option<&[u8]>) -> Result<String> {
-        let mut c = self.store.cmd(args);
-        // update-index wants a work tree; it never touches its files here.
-        c.env("GIT_INDEX_FILE", &self.file)
-            .env("GIT_WORK_TREE", self.store.git_dir.join("axe-empty"));
-        self.store.run(c, args, input)
+/// The last `n` commits at or before `at` that changed tree path `tp`,
+/// newest first.
+fn changes(repo: &Repo, at: &str, tp: &str, n: usize) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    repo.history(at, tp, |c| {
+        out.push(c.id().to_string());
+        out.len() < n
+    })?;
+    Ok(out)
+}
+
+/// Every doc and folder at `head`, each with the newest commit that changed
+/// it. With `since` (at an ancestor of `head`) only the commits after it are
+/// walked, and a path they do not change keeps what it had there.
+fn current_nodes(
+    repo: &Repo,
+    head: &str,
+    since: Option<&Current>,
+) -> Result<BTreeMap<String, Held>> {
+    let mut nodes: BTreeMap<String, Held> = BTreeMap::new();
+    for n in repo.nodes(head, "docs", true)? {
+        let path = n.path.trim_start_matches("docs/").to_string();
+        let old = since.and_then(|s| s.nodes.get(&path));
+        let same = old.filter(|o| o.object == n.object && o.folder == n.folder);
+        let size = match same {
+            _ if n.folder => 0,
+            Some(o) => o.size,
+            None => repo.size(&n.object)?,
+        };
+        let held = Held {
+            folder: n.folder,
+            object: n.object,
+            size,
+            version: String::new(),
+            at: String::new(),
+        };
+        nodes.insert(path, held);
     }
+    let mut left = nodes.len();
+    repo.changes("docs", head, since.map(|s| s.head.as_str()), |c, paths| {
+        for p in paths {
+            if let Some(n) = nodes.get_mut(&p).filter(|n| n.version.is_empty()) {
+                n.version = c.id().to_string();
+                n.at = doc_repo::time(c);
+                left -= 1;
+            }
+        }
+        left > 0
+    })?;
+    if let Some(since) = since {
+        for (path, n) in nodes.iter_mut().filter(|(_, n)| n.version.is_empty()) {
+            // Not there before and in no commit since: read it all again.
+            let Some(old) = since.nodes.get(path) else {
+                return current_nodes(repo, head, None);
+            };
+            n.version.clone_from(&old.version);
+            n.at.clone_from(&old.at);
+        }
+    }
+    Ok(nodes)
+}
+
+/// The paths an attachment list file names.
+fn lines(repo: &Repo, file: &Node) -> Result<Vec<String>> {
+    let content = repo.text(&file.object, usize::MAX)?;
+    let lines = content.lines().map(str::trim).filter(|l| !l.is_empty());
+    Ok(lines.map(String::from).collect())
+}
+
+/// [`lines`] of the list file at `path` in `head`; `None`: there is none.
+fn list_at(repo: &Repo, head: &str, path: &str) -> Result<Option<Vec<String>>> {
+    match repo.node(head, path)? {
+        Some(n) if !n.folder => lines(repo, &n).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Writes an attachment list file; an empty list has none.
+fn write_list(to: &mut Files, path: &str, list: &[String]) -> Result<()> {
+    if list.is_empty() {
+        return to.remove(path);
+    }
+    to.write(path, &format!("{}\n", list.join("\n")))
+}
+
+/// Commits what `edit` makes of `head`'s files and moves the branch to it
+/// (compare-and-swap on `head`). `None` when nothing changed. Callers hold
+/// the write lock.
+fn commit(
+    repo: &Repo,
+    head: Option<&str>,
+    author: &str,
+    message: &str,
+    edit: impl FnOnce(&mut Files) -> Result<()>,
+) -> Result<Option<String>> {
+    let or = |s: &str, default: &str| match s.trim() {
+        "" => default.to_string(),
+        s => s.to_string(),
+    };
+    let (author, message) = (or(author, "human"), or(message, "update"));
+    repo.commit(BRANCH, head, &author, &message, edit)
 }
 
 #[cfg(test)]
@@ -1874,7 +1529,7 @@ mod tests {
         let r = s.remove("b/one", true, "a").unwrap();
         assert_eq!(r.detached.len(), 2);
         assert_eq!(
-            s.git(&["rev-parse", &format!("{}^", r.version)], None)
+            s.git(&["rev-parse", &format!("{}^", r.version)])
                 .unwrap()
                 .trim(),
             head.unwrap()
@@ -1895,11 +1550,12 @@ mod tests {
         assert!(s.log("b/one").unwrap()[0].message.contains("detached from"));
     }
 
-    /// The full list as a fresh store (no cache) would compute it.
+    /// The list as a store that has read nothing yet computes it.
     fn uncached(s: &Store, prefix: Option<&str>) -> Vec<Entry> {
-        let head = s.head().unwrap().unwrap();
-        let tp = prefix.map_or("docs".to_string(), |p| format!("docs/{p}"));
-        s.list_walk(&head, &tp, None).unwrap()
+        let kept = s.current.lock().unwrap().take();
+        let list = s.list(prefix).unwrap();
+        *s.current.lock().unwrap() = kept;
+        list
     }
 
     #[test]
@@ -1960,7 +1616,7 @@ mod tests {
                 content: c.into()
             })
         );
-        // Read again with no objects to read: nothing asks git.
+        // Read again with no objects to read: nothing asks the repository.
         let (objects, away) = (s.git_dir.join("objects"), s.git_dir.join("away"));
         std::fs::rename(&objects, &away).unwrap();
         assert_eq!(s.get("a.md", None).unwrap(), one);
@@ -1976,7 +1632,7 @@ mod tests {
         let v3 = put("a.md", Body::Doc("one\n".into()));
         assert_eq!(s.get("a.md", None).unwrap().version, v3);
         // Git packed the branch's ref, so its file is gone.
-        s.git(&["pack-refs", "--all"], None).unwrap();
+        s.git(&["pack-refs", "--all"]).unwrap();
         assert!(!s.git_dir.join(BRANCH).exists());
         assert_eq!(s.get("a.md", None).unwrap().version, v3);
         s.remove("a.md", false, "a").unwrap();
@@ -2035,10 +1691,10 @@ mod tests {
         let before = (s.list(None).unwrap(), s.attachments(None).unwrap());
         assert!(s.maintain(true).unwrap());
         assert!(!s.maintain(false).unwrap(), "at most once per interval");
-        let objects = s.git(&["count-objects", "-v"], None).unwrap();
+        let objects = s.git(&["count-objects", "-v"]).unwrap();
         assert!(objects.lines().any(|l| l == "count: 0"), "{objects}");
         assert!(s.git_dir.join("objects/info/commit-graph").is_file());
-        *s.list_cache.lock().unwrap() = None;
+        *s.current.lock().unwrap() = None;
         assert_eq!(
             (s.list(None).unwrap(), s.attachments(None).unwrap()),
             before
@@ -2063,21 +1719,8 @@ mod tests {
         // An attachment whose doc is gone (older stores have them): written
         // straight into an attachment list.
         let head = s.head().unwrap();
-        s.commit(head.as_deref(), "a", "stale", |idx| {
-            let blob = idx.git(
-                &["hash-object", "-w", "--stdin"],
-                Some(b"gone.md\nd/a.md\n"),
-            )?;
-            idx.git(
-                &[
-                    "update-index",
-                    "--add",
-                    "--cacheinfo",
-                    &format!("100644,{},attach/repo/r", blob.trim()),
-                ],
-                None,
-            )?;
-            Ok(())
+        commit(&s.repo().unwrap(), head.as_deref(), "a", "stale", |to| {
+            to.write("attach/repo/r", "gone.md\nd/a.md\n")
         })
         .unwrap();
         let got: Vec<(String, String, bool)> = s
@@ -2086,14 +1729,11 @@ mod tests {
             .into_iter()
             .map(|a| (a.scope, a.path, a.exists))
             .collect();
-        // The per-attachment `kind_at` it replaced gives the same answers.
+        // Reading each path alone gives the same answers.
         let head = s.head().unwrap().unwrap();
         for (_, p, exists) in &got {
-            assert_eq!(
-                *exists,
-                s.kind_at(&head, &format!("docs/{p}")).unwrap().is_some(),
-                "{p}"
-            );
+            let node = s.repo().unwrap().node(&head, &format!("docs/{p}"));
+            assert_eq!(*exists, node.unwrap().is_some(), "{p}");
         }
         // Each names the object a read of it returns.
         for a in s.attachments(None).unwrap() {
@@ -2105,5 +1745,163 @@ mod tests {
         assert!(got.contains(&("label:l".into(), "d".into(), true)));
         assert!(got.contains(&("repo:r".into(), "gone.md".into(), false)));
         assert!(got.contains(&("repo:r".into(), "d/a.md".into(), true)));
+    }
+
+    /// The store is a plain git repository: `git` finds it sound, and gives
+    /// the versions, times and diffs axe gives, before and after it packed it.
+    #[test]
+    fn git_and_axe_read_the_same_store() {
+        let (dir, s) = store();
+        let text =
+            |n: usize, end: &str| (0..n).map(|i| format!("line {i}\n")).collect::<String>() + end;
+        let put = |p: &str, b: Body, by: &str, why: &str| s.put(p, &b, None, by, why).unwrap();
+        put(
+            "a.md",
+            Body::Doc(text(20, "end")),
+            "Ann <x> Lee",
+            "first\nline\n\nbody",
+        );
+        put(
+            "k",
+            folder(&[("SKILL.md", "s\n"), ("r/x.md", &text(9, "é\n"))]),
+            "bot:b",
+            "",
+        );
+        put("a.b/c.md", Body::Doc("c\n".into()), "", "no author");
+        put("a.md", Body::Doc(text(20, "end\n")), "c", "newline");
+        put("a.md", Body::Doc(text(12, "x\ny\n")), "c", "");
+        s.attach("k", &Scope::Owner("bot:b".into()), true, "a")
+            .unwrap();
+        // A folder replaced: one file moves, one goes. A doc becomes a folder.
+        put(
+            "k",
+            folder(&[("SKILL.md", "t\n"), ("q/x.md", &text(9, "é\n"))]),
+            "bot:b",
+            "",
+        );
+        s.remove("a.b", false, "a").unwrap();
+        s.put("a.b", &Body::Doc("doc\n".into()), Some(""), "a", "")
+            .unwrap();
+        s.rename_prefix("k", "l", "a", true).unwrap();
+
+        let check = |s: &Store| {
+            s.git(&["fsck", "--strict", "--no-dangling"]).unwrap();
+            for p in [
+                "a.md",
+                "a.b",
+                "a.b/c.md",
+                "k",
+                "k/SKILL.md",
+                "k/r",
+                "l",
+                "l/q/x.md",
+            ] {
+                let tp = format!("docs/{p}");
+                let format = "--format=%H%x1f%ct%x1f%an%x1f%s";
+                let git = s.git(&["log", format, BRANCH, "--", &tp]).unwrap();
+                let log = s.log(p).unwrap();
+                let ours: Vec<String> = log
+                    .iter()
+                    .map(|v| {
+                        let at = chrono::DateTime::parse_from_rfc3339(&v.at).unwrap();
+                        format!(
+                            "{}\x1f{}\x1f{}\x1f{}",
+                            v.version,
+                            at.timestamp(),
+                            v.author,
+                            v.message
+                        )
+                    })
+                    .collect();
+                assert_eq!(ours, git.lines().collect::<Vec<_>>(), "{p}");
+                let last = s.version(p).unwrap();
+                assert_eq!(last.is_some(), s.get(p, None).is_ok(), "{p}");
+                assert!(last.is_none_or(|v| v == log[0].version), "{p}");
+                for pair in log.windows(2) {
+                    let (new, old) = (&pair[0].version, &pair[1].version);
+                    let diff = [
+                        "diff",
+                        "--relative=docs/",
+                        "--abbrev=7",
+                        old,
+                        new,
+                        "--",
+                        &tp,
+                    ];
+                    let ours = s.diff(p, None, Some(new)).unwrap();
+                    assert_eq!(ours.from.as_ref(), Some(old));
+                    assert_eq!(ours.diff, s.git(&diff).unwrap(), "{p} {old} {new}");
+                }
+            }
+            let all = s.log("l").unwrap().remove(0).version;
+            let first = s.log("a.md").unwrap().pop().unwrap().version;
+            let args = ["diff", "--name-status", "-z", &first, &all, "--", "docs/"];
+            let git = s.git(&args).unwrap();
+            let ours: String = s
+                .diff_paths(&first, &all)
+                .unwrap()
+                .unwrap()
+                .into_iter()
+                .map(|(c, p, to)| {
+                    assert!(to.is_none());
+                    format!("{c}\0docs/{p}\0")
+                })
+                .collect();
+            assert_eq!(ours, git);
+        };
+        check(&s);
+        let list = s.list(None).unwrap();
+        assert!(s.maintain(true).unwrap());
+        let again = Store::open(&Docs::default(), &dir.path().join("axe.db")).unwrap();
+        check(&again);
+        assert_eq!(again.list(None).unwrap(), list);
+    }
+
+    /// Commits a person merged in with `git` still give every doc a version.
+    #[test]
+    fn a_store_with_a_merge_is_read() {
+        let (_d, s) = store();
+        let put = |p: &str, c: &str| {
+            s.put(p, &Body::Doc(c.into()), None, "a", "")
+                .unwrap()
+                .version
+        };
+        let base = put("a.md", "one\n");
+        let side = put("side.md", "s\n");
+        s.git(&["update-ref", BRANCH, &base]).unwrap();
+        // The branch went back: nothing kept from the other line shows.
+        assert_eq!(paths(&s), vec!["a.md"]);
+        let main = put("main.md", "m\n");
+        let merge = |name: &str| {
+            let tree = s
+                .git(&["merge-tree", "--write-tree", &main, &side])
+                .unwrap();
+            let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            let args = [
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                &main,
+                "-p",
+                &side,
+                "-m",
+                name,
+            ];
+            s.git(&[&id[..], &args[..]].concat()).unwrap()
+        };
+        s.git(&["update-ref", BRANCH, merge("m").trim()]).unwrap();
+        let versions: Vec<_> = s
+            .list(None)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.path, e.version))
+            .collect();
+        let want = [
+            ("a.md", base),
+            ("main.md", main.clone()),
+            ("side.md", side.clone()),
+        ];
+        assert_eq!(versions, want.map(|(p, v)| (p.to_string(), v)));
+        assert_eq!(s.log("side.md").unwrap().len(), 1);
     }
 }

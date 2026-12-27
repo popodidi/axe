@@ -108,7 +108,7 @@ export function Pills<T extends string>({
   return (
     <div className={styles.pills} role="radiogroup" aria-label={label}>
       {options.map((o) => (
-        <button
+        <button data-command="pane.settings"
           key={o.id}
           type="button"
           role="radio"

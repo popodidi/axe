@@ -348,7 +348,7 @@ and `stale` flags an old report. A node that cannot run a pick says so with
 its id and runtimes (`unknown agent X: node b has …`, `Dispatcher::missing`
 in `crates/axe-node/src/dispatch.rs`). A node's
 `claim` and `bot_claim` operations (each at the fence of the server's offer),
-the services it is handed over its link
+`POST /api/claim` with a node key, the services it is handed over its link
 and the service tokens it may mint cover only work bound to it (a bot allowed
 on the node, a task on its pinned or requested node, else its owner's allowed
 nodes, `node_bind::task_nodes`; a service on its node), so a
@@ -645,7 +645,7 @@ CLI and the registry against each other.
 | `blob.list` | Read | `GET /api/blobs` | | `axe blob list` | `blob.rw` | |
 | `blob.resolve` | Read | `GET /api/blobs/resolve` | | | `blob.rw` | |
 | `blob.link` | Write | `POST /api/blobs/{sha}/link` | | `axe blob link` | `blob.rw` | Collaboration |
-| `service.list` | Read | `GET /api/services` | | `axe service list` | `service.manage` | |
+| `service.list` | Read | `GET /api/services` | `GET /api/bots/{bot}/services` | `axe service list` | `service.manage` | |
 | `service.show` | Read | `GET /api/services/{name}` | | `axe service show` | `service.manage` | |
 | `service.set` | Write | `PUT /api/services/{name}` | | `axe service set` | `service.manage` | Work |
 | `service.start` | Write | `POST /api/services/{name}/start` | | `axe service start` | `service.manage` | Work |
@@ -788,7 +788,7 @@ CLI and the registry against each other.
 | `runtimes.rm` | Destructive | `DELETE /api/runtimes/{name}` | | `axe runtimes rm` | `runtime.manage` | Security |
 | `subscription.list` | Read | `GET /api/subscriptions` | | | `bot.read` | |
 | `subscription.add` | Write | `POST /api/subscriptions` | | | `bot.self` | Work |
-| `subscription.rm` | Destructive | `DELETE /api/subscriptions` | | | `bot.self` | Work |
+| `subscription.rm` | Destructive | `DELETE /api/subscriptions` | `POST /api/subscriptions/remove` | | `bot.self` | Work |
 | `notification.list` | Read | `GET /api/notifications` | | | `bot.read` | |
 | `notification.show` | Read | `GET /api/notifications/{id}` | | | `bot.read` | |
 | `notification.read` | Write | `POST /api/notifications/read` | | | `bot.self` | Work |
@@ -865,7 +865,7 @@ are off on the server.
 The node, runtime, subscription, notification, setup, owner-identity, label,
 run, session, stats, usage and metadata operations also live in `axe-service`
 (`crates/axe-service/src/{node,runtime,notify,setup,owner,label,run,meta}_ops.rs`).
-`subscription.rm` is `DELETE /api/subscriptions`; writes to subscriptions, notifications
+Writes to subscriptions, notifications
 and notification sinks are `Class::Work` (`Work::Principal`), so a bot or task
 run may change only its own unless granted `bot.control`. Only explicit
 transport adapters stay outside `axe-service`: probes (`/healthz`, `/metrics`),
@@ -898,7 +898,7 @@ restart forgets the list until the clients reconnect.
   connected client (several: `rc_ambiguous`).
 - `rc.list` returns `{"clients": [{"client_id", "kind", "name", "profile",
   "app_version", "rc", "enabled", "features", "connected_at", "active_at"}]}`;
-  `features` are the verbs it answers beyond the first ones (`run`, `brief`).
+  `features` are the verbs it answers beyond the first ones (`run`, `ask`, `brief`).
 - `rc.show` (`?paths=a,b`, `?reason=`, each a path, action or prefix) returns the
   client's `{"client", "schema_rev", "rev", "manifest", "state"}`; each manifest
   entry has `name`, `action` (true for an action), `kind` (`read`, `write`
@@ -932,6 +932,10 @@ restart forgets the list until the clients reconnect.
     the client went away. The question is now a message of the bot with the
     same buttons; a press there wakes the bot and runs no steps. Any other
     caller gets `{"answer": null, "timed_out": true}`.
+  - `{"answer": {...}, "steps_unknown": true}`: the owner pressed a button with
+    steps, and the client went away before it said what they did. The question
+    does not move to the chat. `axe rc ask` exits 1; look with `rc.show` before
+    you do the steps again.
 - Answers of `rc.show`, `rc.set`, `rc.do`, `rc.run` and `rc.ask` have `window`, the
   window after the call: `{"chat": {"form", "side", "width", "open",
   "thread"}, "canvas": {"tab", "tabs", "panes": [{"id", "widget", "shows"?,
@@ -963,9 +967,13 @@ For each unary call the server sends
 "task" | "other", "run"}`, `run` from a run credential). The client answers
 `{"type": "rc_res", "rid", "ok": true, "body"}` or `{"type": "rc_res",
 "rid", "ok": false, "error": {"status", "code", "message", "hint", ...}}`.
+Before a client runs the steps of an `ask` button it sends
+`{"type": "rc_claim", "rid", "answer"}` and waits for `{"type": "rc_claimed",
+"rid", "ok"}`: `ok` is true once, while the question still waits. On false, or
+with no reply, it runs none of them, because the question went to the chat.
 The server itself sends `brief` when a bot run is claimed: the client answers
-`{"window"}` for a bot its owner always allows and refuses any other, without
-asking anyone. All clients together have 300 ms.
+`{"window"}` for a bot its owner always allows or the one giving the tour, and
+refuses any other, without asking anyone. All clients together have 300 ms.
 If the caller disconnects or times out before the client answers, the
 server sends `{"type": "rc_cancel", "rid"}` so the client dismisses any
 waiting consent prompt. When a bot run finishes (`bot_finish`), the server
@@ -997,7 +1005,8 @@ A client's error passes through with its `code` (an `rc_` name, else
 `driver`), and its status clamped to 400-499, so a client never reports a
 server fault. Axe Desktop's: `rc_unknown` (no such path or action),
 `rc_invalid` (a value its schema refuses), `rc_denied` (task or non-run
-caller, `private` read, `data` write, Remote control Off, or refusal/muted
+caller, `private` read, `data` write, a read-only path, something always the
+owner's, Remote control Off, or refusal/muted
 bot), `rc_consent_pending` (a consent prompt is already open for this bot,
 or `--no-wait` was passed), `rc_consent_timeout` (408; the owner did not
 answer the consent prompt within `consent_timeout_ms`; does not increment
@@ -1082,19 +1091,13 @@ release a node fetches that build as: `v<tag>` for a release, else
 largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
 the top level. A release build (`artifact` `v<M>.<N>.<z>`) also reports
 `desktop_compat`, the Axe Desktop versions it works with: `min` and `max`
-bound the half-open range `[M.(N-1).0, M.(N+1).0)` and `recommended` is the
+bound the half-open range `[M.(N-4).0, M.(N+1).0)` and `recommended` is the
 server's own version (`desktop_compat` in `crates/axe-core/src/version.rs`),
-for example `{"min": "0.15.0", "max": "0.17.0", "recommended": "0.16.2"}`.
+for example `{"min": "0.14.0", "max": "0.19.0", "recommended": "0.18.0"}`.
 A `sha-<commit>` build and servers from before the field omit it; a client
-reads its absence as no bound. Protocol 2 is the one user-scoped chat socket and threads.
-Protocol 3 adds runtime names in a stored rule's existing `use[].harness`
-string and the optional selection preview in `GET /api/runtime-config`.
-Older nodes skip exact runtime entries. Upgrade nodes before relying on them.
-Protocol 4 is the node that never asks for work: `min_node_protocol` is 4,
-while CLIs of any level are served.
-Protocol 5 adds optional `model_limits` to runtime reports and rule
-explanations. Older nodes omit them and older servers can ignore them.
-Both minimums stay the same.
+reads its absence as no bound. What each protocol
+level added is listed at `PROTOCOL` in `crates/axe-core/src/version.rs`.
+`min_node_protocol` is 4, while CLIs of any level are served.
 The node, the CLI and Axe Desktop send their level on every request and
 WebSocket upgrade as
 `x-axe-protocol: N` (`crates/axe-core/src/version.rs`); a request without it

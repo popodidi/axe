@@ -4,7 +4,7 @@
  * payload is checked before the bridge sees it, and only allowed URLs reach
  * `shell.openExternal`.
  */
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -28,6 +28,7 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
   const bridge = {
     serverUrl,
     state: { principal: "owner", maxBlobBytes: 100 },
+    docComment: vi.fn(async () => ({ ok: true, value: { id: 1, path: "guide.md" } })),
     listChats: vi.fn(async () => ok),
     pageChats: vi.fn(async () => ok),
     sendMessage: vi.fn(async () => ok),
@@ -83,6 +84,15 @@ describe("IPC boundary", () => {
     expect(reply).toEqual({ ok: true, value: { paneId: "pane_2" }, touchedPaneIds: ["pane_2"] });
     expect(validate.rcReply(1, { ok: true, value: null })[1]).toEqual({ ok: true, value: null });
     for (const touchedPaneIds of ["pane_2", [7], Array(257).fill("p")]) expect(() => validate.rcReply(1, { ok: true, value: null, touchedPaneIds })).toThrow();
+  });
+
+  it("passes on the canvas as it was, for Undo, however large next to the answer", () => {
+    const at = (n: number) => ({ schemaVersion: 1, activeTabId: "t", tabs: [{ id: "t", title: "x".repeat(n), panes: [] }] });
+    const [, reply] = validate.rcReply(1, { ok: true, value: null, undoWorkspace: at(300 * 1024) });
+    expect(reply).toEqual({ ok: true, value: null, undoWorkspace: at(300 * 1024) });
+    expect(() => validate.rcReply(1, { ok: true, value: "x".repeat(257 * 1024), undoWorkspace: at(1) })).toThrow();
+    expect(() => validate.rcReply(1, { ok: true, value: null, undoWorkspace: at(513 * 1024) })).toThrow();
+    expect(() => validate.rcReply(1, { ok: true, value: null, undoWorkspace: "all" })).toThrow();
   });
 
   it("validates every payload before the bridge sees it", async () => {
@@ -332,6 +342,7 @@ describe("IPC boundary: profiles", () => {
       [CH.deleteProfile, [42]],
       [CH.setAppSettings, [{ theme: "neon" }]],
       [CH.revealDir, ["x", "logs"]],
+      [CH.revealDir, ["x", "server", "/etc"]],
       [CH.testConnection, [{ url: "ftp://a.example" }]],
     ] as [string, unknown[]][])
       expect(await call(ch, APP, ...args), ch).toMatchObject({ ok: false, status: 400 });
@@ -391,6 +402,15 @@ describe("IPC boundary: profiles", () => {
     expect(await call(CH.revealDir, APP, local.value.id, "server")).toEqual({ ok: true, value: null });
     expect(await call(CH.revealDir, APP, remote.value.id, "server")).toMatchObject({ ok: false, status: 404 });
     expect(revealed).toEqual([local.value.server.dir]);
+    // Its log: the file in its folder, else what it printed first, else the directory.
+    const dir = local.value.server.dir;
+    const showLog = async () => (await call(CH.revealDir, APP, local.value.id, "server", "log"), revealed.at(-1));
+    expect(await showLog()).toBe(dir);
+    mkdirSync(join(dir, "log"), { recursive: true });
+    writeFileSync(join(dir, "log", "launchd.log"), "x");
+    expect(await showLog()).toBe(join(dir, "log", "launchd.log"));
+    writeFileSync(join(dir, "log", "server.log"), "x");
+    expect(await showLog()).toBe(join(dir, "log", "server.log"));
     expect(await call(CH.setAppSettings, APP, { theme: "light" })).toEqual({ ok: true, value: { theme: "light", appIcon: "light", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC } });
     expect(await call(CH.setAppSettings, APP, { appIcon: "auto" })).toMatchObject({ ok: true, value: { theme: "light", appIcon: "auto" } });
     expect(await call(CH.setAppSettings, APP, { appIcon: "blue" })).toMatchObject({ ok: false, status: 400 });
@@ -441,4 +461,19 @@ describe("IPC boundary: profiles", () => {
     expect(await call(APP)).toEqual({ fullscreen: true, trafficLightsInset: false });
     expect(await call({ url: "https://evil.example/" })).toMatchObject({ ok: false, status: 403 });
   });
+});
+
+it("limits comment writes to the app window and validates each operation", async () => {
+  const { call, handlers, bridge } = setup();
+  const write = { op: "reply", id: 1, body: "Thanks" };
+  expect(await call(CH.docComment, { url: "axe-widget://sandbox/" }, write)).toMatchObject({ status: 403 });
+  expect(await handlers.get(CH.docComment)!({ sender: { id: 2 }, senderFrame: APP } as never, write)).toMatchObject({ status: 403 });
+  for (const bad of [
+    null, { ...write, id: -1 }, { ...write, body: " " }, { ...write, op: "edit" },
+    { op: "delete", id: 1, reply: 0 }, { op: "ask", bot: "../x", note: "go" },
+    { op: "add", path: "guide.md", version: "v1", body: "why", anchor: { quote: 1 } },
+  ]) expect(await call(CH.docComment, APP, bad)).toMatchObject({ status: 400 });
+  expect(bridge.docComment).not.toHaveBeenCalled();
+  expect(await call(CH.docComment, APP, write)).toMatchObject({ ok: true });
+  expect(bridge.docComment).toHaveBeenCalledWith(write);
 });

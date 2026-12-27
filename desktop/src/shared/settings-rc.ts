@@ -4,8 +4,10 @@
  * Notification Rules (the active profile's server, renderer/notification-rules.ts);
  * `settings.notifications.*` is Axe → Notifications (this Mac's settings.json).
  *
- * No other section has a path: connection, keys, the local node, the CLI,
- * updates and remote control's own permissions are the owner's alone.
+ * Voice and update settings are in app-rc.ts, the theme and the app icon in
+ * companion-rc.ts. Connection, keys, the local node, the CLI, privacy,
+ * installing an update and remote control's own permissions have no path:
+ * they are the owner's alone (commands.ts says why).
  */
 import { DELAYS, muteUntil, type RuleSettings } from "./notify-rules";
 import type { NotificationPrefs } from "./profiles";

@@ -1,9 +1,8 @@
 /**
- * Remote-control top indicators in real Chromium: `RcDrivePill` in the chrome
- * strip and `RcAttributionBar` below it track the entire Desktop app window
- * rather than the remaining workspace width across companion modes, left/right
- * dock sides, docked widths, dark/light themes, and narrow windows, while
- * preserving native dragging and button interaction.
+ * Remote control's status line in real Chromium: `RcDrivePill` in the chrome
+ * strip, with the last change and its Undo, is centred on the whole window
+ * (not the remaining canvas) in every chat form, side, width and theme, covers
+ * no title or control down to 560 x 480, and leaves the strip draggable.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { EMPTY_RC_DRIVE, type RcDriveView } from "../src/shared/rc";
@@ -31,12 +30,23 @@ const DRIVING_STATE: RcDriveView = {
     id: 11,
     actor: "cos",
     isOwner: false,
-    summary: "docked the companion at 480 px",
+    summary: "opened the chat at the side; made the chat 480 px wide",
     paths: ["companion.form", "companion.width"],
     at: "2026-12-18T00:00:01Z",
     canUndo: true,
     target: "companion",
   },
+};
+
+const WATCHING_STATE: RcDriveView = {
+  ...EMPTY_RC_DRIVE,
+  watcher: { run: 9, bot: "cos", state: "watching", reason: "", since: "2026-12-19T00:00:00Z", changes: 0 },
+  looking: true,
+};
+
+const PAUSED_STATE: RcDriveView = {
+  ...DRIVING_STATE,
+  driver: { ...DRIVING_STATE.driver!, state: "paused" },
 };
 
 async function setDrive(page: Page, drive: RcDriveView) {
@@ -66,71 +76,57 @@ async function assertPillInTitleBar(page: Page, pill: Locator) {
   return b;
 }
 
-test("RC pill and attribution bar stay centered on the app window across left/right dock sides and widths", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
-  await page.getByTestId("hud-card").waitFor();
-  await setDrive(page, DRIVING_STATE);
-
-  const pill = page.getByTestId("rc-drive-pill");
-  const attr = page.getByTestId("rc-attribution");
-  await expect(pill).toBeVisible();
-  await expect(attr).toBeVisible();
-
-  for (const side of ["right", "left"] as const) {
-    for (const width of [320, 480, 560]) {
-      await setCompanion(page, { form: "side", side, width });
-      const ws = await rect(page.getByTestId("workspace"));
-      const pillBox = await assertPillInTitleBar(page, pill);
-      const attrBox = await rect(attr);
-
-      // Both indicators track the full window center (720 px), not the shifted workspace center.
-      expect(Math.abs(mid(pillBox) - 720)).toBeLessThanOrEqual(1);
-      expect(Math.abs(mid(attrBox) - 720)).toBeLessThanOrEqual(1);
-      expect(Math.abs(mid(pillBox) - mid(ws))).toBeGreaterThan(150);
-      expect(Math.abs(mid(attrBox) - mid(ws))).toBeGreaterThan(150);
-
-      // Both remain topmost at their center points (not obscured by the companion).
-      const pillTop = await page.evaluate(
-        ([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid="rc-drive-pill"]') !== null,
-        [mid(pillBox), pillBox.y + pillBox.height / 2],
-      );
-      const attrTop = await page.evaluate(
-        ([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid="rc-attribution"]') !== null,
-        [mid(attrBox), attrBox.y + attrBox.height / 2],
-      );
-      expect(pillTop).toBe(true);
-      expect(attrTop).toBe(true);
-    }
-  }
-});
+/** The change's own words for a line nobody drives for. */
+const TOLD: Record<string, RcDriveView> = {
+  "the owner's CLI": { ...EMPTY_RC_DRIVE, lastChange: { ...DRIVING_STATE.lastChange!, actor: "owner", isOwner: true } },
+  "allowed once": { ...EMPTY_RC_DRIVE, lastChange: { ...DRIVING_STATE.lastChange!, oneShot: true } },
+};
 
 for (const scheme of ["dark", "light"] as const) {
-  test(`RC indicators stay centered and topmost in full, side and pill modes (${scheme})`, async ({ page }) => {
+  test(`the status line covers no title or control in any layout (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
-    await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto("/");
     await page.getByTestId("hud-card").waitFor();
-    await setDrive(page, DRIVING_STATE);
-
-    const pill = page.getByTestId("rc-drive-pill");
-    const attr = page.getByTestId("rc-attribution");
-
-    for (const form of ["full", "side", "hidden"] as const) {
-      await setCompanion(page, { form, side: "right", width: 420 });
-      const pillBox = await assertPillInTitleBar(page, pill);
-      const attrBox = await rect(attr);
-      expect(Math.abs(mid(pillBox) - 640)).toBeLessThanOrEqual(1);
-      expect(Math.abs(mid(attrBox) - 640)).toBeLessThanOrEqual(1);
-
-      const attrTop = await page.evaluate(
-        ([x, y]) => document.elementFromPoint(x, y)?.closest('[data-testid="rc-attribution"]') !== null,
-        [mid(attrBox), attrBox.y + attrBox.height / 2],
-      );
-      expect(attrTop).toBe(true);
+    const line = page.locator("[data-rc-chrome]");
+    for (const [width, height] of [[1440, 900], [1280, 860], [760, 600], [560, 480]] as const) {
+      await page.setViewportSize({ width, height });
+      for (const [form, side] of [["side", "right"], ["side", "left"], ["full", "right"], ["hidden", "right"]] as const) {
+        await setCompanion(page, { form, side, width: 420 });
+        for (const [name, drive] of Object.entries({ driving: DRIVING_STATE, paused: PAUSED_STATE, ...TOLD })) {
+          const at = `${form} ${side} ${width} ${name}`;
+          await setDrive(page, drive);
+          await expect(line, at).toHaveCount(1);
+          const box = await assertPillInTitleBar(page, line);
+          // On the window's centre when it fits there; a narrow strip gives the words the room instead.
+          if (width >= 1280) expect(Math.abs(mid(box) - width / 2), at).toBeLessThanOrEqual(2);
+          // Nothing of it is outside the strip, and it is the topmost thing where it is drawn.
+          // The narrowest strip has no room for the words beside "Paused": the tooltip keeps them.
+          const change = page.getByTestId("rc-attribution");
+          const words = width > 680 || name !== "paused";
+          await expect(change, at).toBeVisible({ visible: words });
+          if (words) expect((await rect(change)).width, at).toBeGreaterThan(50);
+          await expect(line, at).toHaveAttribute("title", /opened the chat at the side; made the chat 480 px wide/);
+          for (const l of [...(words ? [change] : []), page.getByTestId("rc-undo-one")]) {
+            const r = await rect(l);
+            expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest("[data-rc-chrome]"), [mid(r), r.y + r.height / 2]), at).toBe(true);
+          }
+        }
+      }
     }
   });
 }
+
+test("the buttons stay in place while a bot goes from step to step", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto("/");
+  await page.getByTestId("hud-card").waitFor();
+  const at: number[] = [];
+  for (const [n, summary] of ["moved the chat to the left", "opened Pulse", "opened the chat at the side; made the chat 420 px wide"].entries()) {
+    await setDrive(page, { ...DRIVING_STATE, lastChange: { ...DRIVING_STATE.lastChange!, id: 20 + n, summary, step: { n: n + 1, of: 3 } } });
+    at.push((await rect(page.getByTestId("rc-undo-one"))).x, (await rect(page.getByTestId("rc-take-over"))).x);
+  }
+  expect(at.slice(2)).toEqual([...at.slice(0, 2), ...at.slice(0, 2)]);
+});
 
 for (const width of [560, 640]) {
   test(`narrow window (${width} px): RC pill avoids window controls and keeps actions unclipped`, async ({ page }) => {
@@ -199,17 +195,6 @@ test("RC pill preserves title-bar drag region and Take over / Undo interactions"
   expect(methods).toContain("rcTakeOver");
   expect(methods).toContain("rcUndo");
 });
-
-const WATCHING_STATE: RcDriveView = {
-  ...EMPTY_RC_DRIVE,
-  watcher: { run: 9, bot: "cos", state: "watching", reason: "", since: "2026-12-19T00:00:00Z", changes: 0 },
-  looking: true,
-};
-
-const PAUSED_STATE: RcDriveView = {
-  ...DRIVING_STATE,
-  driver: { ...DRIVING_STATE.driver!, state: "paused" },
-};
 
 /** The ring as drawn, and whether anything else in the window has a blue line like it. */
 const readRing = (page: Page) =>
@@ -335,7 +320,7 @@ test("the pill's text is not cut off, below the line or at the end", async ({ pa
       expect(text.wide, `${width} ${drive.driver?.state ?? "watching"}`).toBeLessThanOrEqual(0);
       expect(text.room).toBeGreaterThan(0);
       expect(text.line).toBeGreaterThan(0);
-      expect(Math.abs(mid(await rect(pill)) - width / 2)).toBeLessThanOrEqual(2);
+      if (!drive.lastChange || width >= 1280) expect(Math.abs(mid(await rect(pill)) - width / 2)).toBeLessThanOrEqual(2);
     }
   }
 });

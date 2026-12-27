@@ -318,6 +318,10 @@ impl RcLink {
                 self.hub.answer(self.conn, v);
                 None
             }
+            "rc_claim" => self
+                .hub
+                .claim(self.conn, &v)
+                .map(|r| Utf8Bytes::from(r.to_string())),
             "rc_event" => {
                 self.hub.emit(self.conn, v);
                 None

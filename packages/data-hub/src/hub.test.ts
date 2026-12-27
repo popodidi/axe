@@ -1266,3 +1266,24 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 });
+
+it("refreshes both panes and older placements after a comment write", async () => {
+  let revision = "before";
+  const hub = new AxeDataHub({ transport: {
+    getDocComments: async () => ({ ok: true, value: { version: revision, comments: [] } }),
+  } as unknown as AxeTransport });
+  const seen = ["", "", ""];
+  for (const [i, version] of [undefined, undefined, "old"].entries()) {
+    hub.subscribe({ kind: "doc.comments", path: "guide.md", version }, (s) => {
+      seen[i] = s.comments?.version ?? "";
+    });
+  }
+  hub.setConnected(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(seen).toEqual(["before", "before", "before"]);
+  revision = "after";
+  hub.refreshDocComments("guide.md");
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(seen).toEqual(["after", "after", "after"]);
+  hub.dispose();
+});

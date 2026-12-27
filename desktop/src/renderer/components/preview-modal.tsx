@@ -632,7 +632,7 @@ export function PreviewModal({
     item.kind === "widget" || (item.kind === "doc" && !item.version && storeWidgetIdFromPath(item.path) !== null);
 
   return (
-    <div
+    <div data-command="preview.close"
       className={styles.scrim}
       data-axe-layer=""
       data-hud-layer=""
@@ -644,7 +644,7 @@ export function PreviewModal({
       aria-label={title}
       onClick={onClose}
     >
-      <div
+      <div data-command="preview.close"
         className={styles.sheet}
         data-kind={item.kind}
         data-testid="preview-modal"
@@ -673,7 +673,7 @@ export function PreviewModal({
               <div ref={setExtraActionsEl} className={styles.extraSlot} hidden={!hasExtraActions} />
               {item.kind === "local_image" && (
                 <>
-                  <button
+                  <button data-command="preview.fit"
                     type="button"
                     className={styles.actionBtn}
                     aria-pressed={localFitMode === "fit"}
@@ -681,7 +681,7 @@ export function PreviewModal({
                   >
                     Fit
                   </button>
-                  <button
+                  <button data-command="preview.fit"
                     type="button"
                     className={styles.actionBtn}
                     aria-pressed={localFitMode === "actual"}
@@ -698,7 +698,7 @@ export function PreviewModal({
               )}
               {promoteTarget && (
                 <>
-                  <button
+                  <button data-command="preview.pane"
                     type="button"
                     className={styles.actionBtn}
                     data-testid="preview-open-pane"
@@ -710,7 +710,7 @@ export function PreviewModal({
                     <SplitRightIcon className={styles.actionIcon} />
                     <span>Open in pane</span>
                   </button>
-                  <button
+                  <button data-command="preview.pane"
                     type="button"
                     className={styles.actionBtn}
                     data-testid="preview-open-tab"
@@ -723,7 +723,7 @@ export function PreviewModal({
                   </button>
                 </>
               )}
-              <button
+              <button data-command="preview.close"
                 ref={closeRef}
                 type="button"
                 className={styles.closeBtn}

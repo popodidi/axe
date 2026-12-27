@@ -195,7 +195,7 @@ export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
       <div className={styles.controls}>
         <div className={styles.pills} role="radiogroup" aria-label="Show">
           {FILTERS.map((f) => (
-            <button
+            <button data-command="pane.settings"
               key={f.id}
               type="button"
               role="radio"
@@ -209,7 +209,7 @@ export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
           ))}
         </div>
         <div className={styles.fields}>
-          <Select ariaLabel="Runs of" value={source} options={SOURCES} onChange={(v) => configure({ source: v })} />
+          <Select data-command="pane.settings" ariaLabel="Runs of" value={source} options={SOURCES} onChange={(v) => configure({ source: v })} />
         </div>
       </div>
 
@@ -220,7 +220,7 @@ export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
       ) : snap.status === "error" ? (
         <div className={styles.stateBox}>
           <Alert>Unable to load runs: {snap.error ?? "unknown error"}</Alert>
-          <Button size="sm" onClick={retry}>
+          <Button data-command="pane.press" size="sm" onClick={retry}>
             Retry
           </Button>
         </div>
@@ -228,7 +228,7 @@ export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
         <div className={styles.empty} role="status">
           <span>{filter === "running" ? "Nothing is running." : filter === "failed" ? "No failed runs recently." : "No runs yet."}</span>
           {narrowed && (
-            <Button size="sm" variant="ghost" onClick={() => configure({ filter: "all", source: "all" })}>
+            <Button data-command="pane.settings" size="sm" variant="ghost" onClick={() => configure({ filter: "all", source: "all" })}>
               Show all runs
             </Button>
           )}
@@ -242,7 +242,7 @@ export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
               const title = r.source === "task" ? titleOf(r.task_id) : contextLabel(r.context);
               return (
                 <li key={key}>
-                  <button
+                  <button data-command="link.open"
                     type="button"
                     className={styles.row}
                     data-outcome={outcome}

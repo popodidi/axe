@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
+  applyPickerPlacement,
   computePickerPlacement,
   type CaretRect,
   type PickerPlacement,
@@ -66,12 +67,9 @@ export function SlashCommandPicker({
 
   useLayoutEffect(() => {
     const el = popupRef.current;
-    if (!open || !pos || !el) return;
-    el.style.left = `${pos.left}px`;
-    el.style.top = `${pos.top}px`;
-    el.style.width = `${pos.width}px`;
-    el.style.maxHeight = `${pos.maxHeight}px`;
-  }, [open, pos]);
+    if (!open || !pos || !caret || !el) return;
+    applyPickerPlacement(el, pos, caret);
+  }, [open, pos, caret]);
 
   useEffect(() => {
     const el = popupRef.current;
@@ -85,7 +83,7 @@ export function SlashCommandPicker({
   if (!open || !caret || !pos || items.length === 0) return null;
 
   const popup = (
-    <div
+    <div data-command="chat.write"
       ref={popupRef}
       id={id}
       role="listbox"
@@ -103,7 +101,7 @@ export function SlashCommandPicker({
         const active = idx === activeIndex;
         const disabled = !availability.available;
         return (
-          <div
+          <div data-command="chat.write"
             key={descriptor.name}
             id={`${id}-opt-${idx}`}
             role="option"
@@ -111,7 +109,8 @@ export function SlashCommandPicker({
             aria-disabled={disabled || undefined}
             className={`${styles.row}${active ? ` ${styles.rowActive}` : ""}${disabled ? ` ${styles.rowDisabled}` : ""}`}
             data-slash-option={descriptor.name}
-            onMouseEnter={() => onHover(idx)}
+            // Not mouseenter: that also fires when the list opens under a still mouse.
+            onMouseMove={() => onHover(idx)}
             onMouseDown={(e) => {
               e.preventDefault();
               onSelect(match);
@@ -121,7 +120,7 @@ export function SlashCommandPicker({
               <span className={styles.command}>
                 /<HighlightedCommand text={descriptor.name} needle={query} />
               </span>
-              <span className={styles.usage}>{descriptor.usage}</span>
+              {descriptor.usage !== `/${descriptor.name}` && <span className={styles.usage}>{descriptor.usage}</span>}
             </div>
             <span className={disabled ? styles.reason : styles.description}>
               {disabled ? availability.reason : descriptor.description}

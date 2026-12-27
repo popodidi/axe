@@ -11,6 +11,7 @@ import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesSt
 import { parseRef, portalPath } from "../shared/refs";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
 import { PairingError } from "./client/pairing";
+import { logPlace } from "./daemon-log";
 import { shellEnv } from "./cli/shell-env";
 import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
 import type { DraftStore } from "./drafts";
@@ -92,6 +93,7 @@ export type IpcDeps = {
   workspaces?: ProfileStateStore;
   /** Per-profile companion/view state (`src/renderer/ui-state.ts`); absent: returns null. */
   uiStates?: ProfileStateStore;
+  layouts?: ProfileStateStore;
   /** Main-managed isolated WebContentsView manager for `axe.browser` panes. */
   browserViews?: BrowserViewManager;
   /** Main-managed isolated WebContentsView manager for Tier-2 generated widgets. */
@@ -129,6 +131,7 @@ export type IpcDeps = {
     drive?(): RcDriveView;
     respondConsent?(id: string, decision: RcConsentDecision): boolean;
     takeOver?(): boolean;
+    tour?(bot: string | null): void;
     resume?(): boolean;
     undo?(changeId?: number): Promise<{ ok: boolean; reverted: number }>;
     humanInput?(): void;
@@ -263,6 +266,16 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       // Invalid: dropped.
     }
   });
+  handle(CH.getLayouts, guard(() => d.layouts?.get(P.activator.state.activeId ?? "none") ?? null));
+  handle(
+    CH.setLayouts,
+    guard((state: unknown) => {
+      const [clean] = validate.layouts(state);
+      if (!d.layouts) return refused(404, "Layouts are not kept in this build");
+      d.layouts.set(P.activator.state.activeId ?? "none", clean);
+      return ok(null);
+    }),
+  );
   handle(
     CH.getWorkspace,
     guard(() => {
@@ -474,6 +487,12 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(CH.listChats, guard(() => b.listChats()));
   handle(CH.pageChats, guard((q: unknown) => b.pageChats(...validate.pageChats(q))));
   handle(CH.pairChat, guard((bot: unknown) => b.pairChat(...validate.pairChat(bot))));
+  handle(CH.docComment, guard(async (value: unknown) => {
+    const write = validate.docComment(value);
+    const result = await b.docComment(write);
+    if (result.ok && "path" in result.value) d.hub?.refreshDocComments(result.value.path);
+    return result;
+  }));
   handle(CH.listBots, guard(() => b.listBots()));
   handle(CH.createBot, guard((bot: unknown) => b.createBot(...validate.createBot(bot))));
   handle(CH.listNodes, guard(() => b.listNodes()));
@@ -569,6 +588,14 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     CH.rcTakeOver,
     guard(() => {
       d.rc?.takeOver?.();
+      return ok(null);
+    }),
+  );
+  handle(
+    CH.rcTour,
+    guard((bot: unknown) => {
+      const [name] = validate.rcTour(bot);
+      d.rc?.tour?.(name);
       return ok(null);
     }),
   );
@@ -846,12 +873,12 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   );
   handle(
     CH.revealDir,
-    guard((id: unknown, part: unknown) => {
-      const [pid, which] = validateProfile.part(id, part);
+    guard((id: unknown, part: unknown, what: unknown) => {
+      const [pid, which, log] = validateProfile.part(id, part, what);
       const p = P.store.get(pid);
       const dir = which === "server" ? (p?.server.mode === "local" ? p.server.dir : undefined) : p?.node.dir;
       if (!dir) return refused(404, `no ${which} directory for that profile`);
-      P.reveal(dir);
+      P.reveal(log ? logPlace(dir, which) : dir);
       return ok(null);
     }),
   );

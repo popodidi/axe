@@ -304,7 +304,7 @@ export function GeneratedWidgetPane({ pane, host, overlay = false }: { pane: Pan
   const headerActions = removed ? null : (
     <>
       {updateAvailable && (
-        <button
+        <button data-command="pane.press"
           type="button"
           className={styles.updatePill}
           data-testid={`generated-update-${pane.paneId}`}
@@ -316,7 +316,7 @@ export function GeneratedWidgetPane({ pane, host, overlay = false }: { pane: Pan
           Update available
         </button>
       )}
-      <button
+      <button data-command="pane.press"
         type="button"
         className={styles.headerBtn}
         data-testid={`generated-header-reload-${pane.paneId}`}
@@ -354,7 +354,7 @@ export function GeneratedWidgetPane({ pane, host, overlay = false }: { pane: Pan
               {compState?.status === "crashed" ? "Widget process stopped" : "Widget error"}
             </div>
             <div className={styles.fallbackDetail}>{effectiveError ?? "Unable to render widget."}</div>
-            <Button
+            <Button data-command="pane.press"
               size="sm"
               data-testid={`generated-reload-${pane.paneId}`}
               disabled={reloading}

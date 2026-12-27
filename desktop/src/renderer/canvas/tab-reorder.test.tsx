@@ -124,6 +124,7 @@ function renderRail(n = 4) {
       onMoveTab={(id, to) => store.getState().moveTab(id, to)}
       onSetPlacement={() => {}}
       onToggleCollapsed={() => {}}
+      onLayouts={() => {}}
     />
   );
   const utils = render(view());

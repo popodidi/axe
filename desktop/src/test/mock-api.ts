@@ -310,6 +310,7 @@ export class MockApi implements AxeApi {
         pressButton: (chatId, msgId, data, idempotencyKey) => this.pressButton(chatId, msgId, data, idempotencyKey),
         openThread: (chatId, msgId) => this.openThread(chatId, msgId),
         startThread: (m) => this.startThread(m),
+        stopRun: (chatId) => this.stopRun(chatId),
         updateChat: (chatId, body) => this.updateChat(chatId, body),
         pairChat: (bot) => this.pairChat(bot),
         markRead: (chatId, seq) => this.markRead(chatId, seq),
@@ -714,6 +715,14 @@ export class MockApi implements AxeApi {
         // Ignore storage errors.
       }
     }
+  }
+  layouts = new Map<string, unknown>();
+  async getLayouts(): Promise<unknown | null> {
+    return structuredClone(this.layouts.get(this.profiles.activation.activeId ?? "none") ?? null);
+  }
+  async setLayouts(state: unknown): Promise<Result<null>> {
+    this.layouts.set(this.profiles.activation.activeId ?? "none", structuredClone(state));
+    return { ok: true, value: null };
   }
   async getUiState(): Promise<unknown | null> {
     return structuredClone(this.uiStates.get(this.profiles.activation.activeId ?? "none") ?? null);
@@ -1191,6 +1200,16 @@ export class MockApi implements AxeApi {
       return { ok: true as const, value: structuredClone(t) };
     });
   }
+  /** As the server's: only this chat's run ends, and its status with it. */
+  stopRun(chatId: number) {
+    return this.reply("stopRun", [chatId], (): Result<{ stopped: boolean }> => {
+      const c = this.chats.find((x) => x.id === chatId);
+      if (!c) return { ok: false, status: 404, error: "not found" };
+      const stopped = c.status === "working";
+      if (stopped) c.status = "idle";
+      return { ok: true, value: { stopped } };
+    });
+  }
   startThread(m: {
     chatId: number;
     text: string;
@@ -1459,6 +1478,9 @@ export class MockApi implements AxeApi {
   openPortal(ref?: string) {
     return this.reply("openPortal", [ref], () => ({ ok: true as const, value: null }));
   }
+  async docComment() {
+    return { ok: false as const, status: 503, error: "Comment writes unavailable in this fixture" };
+  }
   openExternal(url: string) {
     return this.reply("openExternal", [url], () => ({ ok: true as const, value: null }));
   }
@@ -1633,8 +1655,8 @@ export class MockApi implements AxeApi {
       return { ok: true as const, value: this.profiles.app };
     });
   }
-  revealDir(id: string, part: "server" | "node") {
-    return this.reply("revealDir", [id, part], () => ({ ok: true as const, value: null }));
+  revealDir(id: string, part: "server" | "node", what?: "log") {
+    return this.reply("revealDir", what ? [id, part, what] : [id, part], () => ({ ok: true as const, value: null }));
   }
 
   // ---- the axe command ------------------------------------------------------
@@ -1802,6 +1824,13 @@ export class MockApi implements AxeApi {
   }
   rcTakeOver() {
     return this.reply("rcTakeOver", [], () => ({ ok: true as const, value: null }));
+  }
+  /** As Main keeps it: the permission shows in the drive view. */
+  rcTour(bot: string | null) {
+    return this.reply("rcTour", [bot], () => {
+      if (this.rcDrive.tour !== bot) this.setRcDrive({ ...this.rcDrive, tour: bot });
+      return { ok: true as const, value: null };
+    });
   }
   rcResume() {
     return this.reply("rcResume", [], () => ({ ok: true as const, value: null }));

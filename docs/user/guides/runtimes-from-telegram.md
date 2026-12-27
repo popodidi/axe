@@ -132,10 +132,8 @@ that node too (`Axe::on_bot_node`): *Retry now* on the card of `mac` asks
 `mac`, and the card stays open when `mac` is offline or refuses. *Add runtime*
 there adds one to that node and leaves the runtimes of a bot on another node as
 they are. `/runtimes` itself shows the node its bot lives on.
-Claude model limits follow the account meter. For example, *Fable out until
-Sat 05:00 (100% used)* leaves the login working for Opus. Each model gets
-its own nearly-out and out cards once per window. *Retry now* clears the
-login's model holds as well.
+[Claude model limits](../concepts/runtimes.md) follow the account meter and
+get their own cards. *Retry now* clears the login's model holds as well.
 
 A weekly quota at or above 80% (`routing::NEARLY_OUT`) sends one *nearly out*
 card per runtime per quota window: the node raises it once per window

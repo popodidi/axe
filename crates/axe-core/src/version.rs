@@ -130,9 +130,16 @@ pub struct DesktopCompat {
     pub recommended: String,
 }
 
-/// The Desktop range of a release build (`v<M>.<N>.<z>`): the previous
-/// minor up to, not including, the next one (`[M.(N-1).0, M.(N+1).0)`), and
-/// its own version recommended. `None` for any other build (`sha-<commit>`,
+/// How many minors back a release still works with. Two minors ship a week, so
+/// this is two weeks of them (`docs/user/guides/development.md`, "What a
+/// release keeps working"). The release gate reads it here
+/// (`scripts/compat_minors.py`).
+pub const COMPAT_MINORS: u64 = 4;
+
+/// The Desktop range of a release build (`v<M>.<N>.<z>`):
+/// [`COMPAT_MINORS`] back up to, not including, the next minor
+/// (`[M.(N-4).0, M.(N+1).0)`, never below `M.0.0`), and its own version
+/// recommended. `None` for any other build (`sha-<commit>`,
 /// a pre-release tag).
 pub fn desktop_compat(build: &Build) -> Option<DesktopCompat> {
     let v = build.artifact.strip_prefix('v')?;
@@ -147,7 +154,7 @@ pub fn desktop_compat(build: &Build) -> Option<DesktopCompat> {
         return None;
     };
     Some(DesktopCompat {
-        min: format!("{major}.{}.0", minor.saturating_sub(1)),
+        min: format!("{major}.{}.0", minor.saturating_sub(COMPAT_MINORS)),
         max: format!("{major}.{}.0", minor + 1),
         recommended: format!("{major}.{minor}.{patch}"),
     })
@@ -382,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn desktop_compat_spans_the_previous_and_this_minor() {
+    fn desktop_compat_spans_four_minors_back_and_this_one() {
         let at = |artifact: &str| {
             desktop_compat(&Build {
                 version: String::new(),
@@ -391,15 +398,21 @@ mod tests {
             })
         };
         assert_eq!(
-            at("v0.16.2"),
+            at("v0.18.0"),
             Some(DesktopCompat {
-                min: "0.15.0".into(),
-                max: "0.17.0".into(),
-                recommended: "0.16.2".into(),
+                min: "0.14.0".into(),
+                max: "0.19.0".into(),
+                recommended: "0.18.0".into(),
             })
         );
-        let first = at("v0.0.3").unwrap();
-        assert_eq!((first.min.as_str(), first.max.as_str()), ("0.0.0", "0.1.0"));
+        for (low, min, max) in [
+            ("v0.0.3", "0.0.0", "0.1.0"),
+            ("v0.3.1", "0.0.0", "0.4.0"),
+            ("v0.5.0", "0.1.0", "0.6.0"),
+        ] {
+            let c = at(low).unwrap();
+            assert_eq!((c.min.as_str(), c.max.as_str()), (min, max), "{low}");
+        }
         for none in [
             "sha-abc123",
             "v0.16.0-rc.1",

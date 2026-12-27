@@ -211,10 +211,8 @@ describe("applyRc", () => {
     expect(hint.length).toBeLessThanOrEqual(500);
   });
 
-  it("opens search, and refuses an action it does not know", async () => {
+  it("refuses an action it does not know", async () => {
     const { store, api } = setup();
-    expect(await applyRc({ op: "act", name: "search.open", args: {} }, store, api, "p1")).toEqual({ ok: true, value: {} });
-    expect(store.getState().cmdk).toBe(true);
     expect(await applyRc({ op: "act", name: "x.y", args: {} }, store, api, "p1")).toMatchObject({ ok: false, error: { code: "rc_unknown" } });
   });
 

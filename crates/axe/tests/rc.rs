@@ -1499,6 +1499,51 @@ fn axe_rc_ask_returns_the_answer_and_what_the_button_did() {
     client.join().unwrap();
 }
 
+/// The owner presses a button and the connection drops while its steps run:
+/// the press is the one answer the bot gets, and nothing goes to the chat.
+#[test]
+fn a_press_that_counted_is_the_answer_when_the_connection_drops() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    srv.ok(&["bot", "add", "cos"]);
+    let token = a_bot_run(&srv, 1, None);
+    let mut ws = socket(&srv, "rc=1", TOKEN).unwrap();
+    let _ = frame(&mut ws);
+    let send = |ws: &mut Ws, v: Value| {
+        ws.send(tungstenite::Message::text(v.to_string())).unwrap();
+    };
+    send(
+        &mut ws,
+        json!({"type": "rc_hello", "rc": 1, "client_id": "c-1", "name": "mac",
+            "app_version": "9.9.9", "enabled": true, "features": ASKER}),
+    );
+    wait_listed(&srv, "mac");
+    let app = std::thread::spawn(move || {
+        let next = |ws: &mut Ws, kind: &str| loop {
+            let v = frame(ws);
+            if v["type"] == kind {
+                return v;
+            }
+        };
+        let rid = next(&mut ws, "rc_req")["rid"].clone();
+        let answer = json!({"button": "left", "label": "Left"});
+        send(
+            &mut ws,
+            json!({"type": "rc_claim", "rid": rid, "answer": answer}),
+        );
+        next(&mut ws, "rc_claimed")
+    });
+    let ask = ["rc", "ask", "Which side?", "--buttons", "Left=left"];
+    let out = as_bot(&srv, &token, &ask);
+    assert_eq!(app.join().unwrap()["ok"], true);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stdout), "pressed: left (Left)\n");
+    let e = text(&out.stderr);
+    assert!(e.contains("what its steps did is unknown"), "{e}");
+    let chats = srv.ok(&["chat", "list", "--json"]);
+    assert!(!chats.contains("Which side?"), "{chats}");
+}
+
 /// A bot's question that nobody answers becomes one message of the bot with
 /// the same buttons, in the chat its run works for, else in its chat with
 /// the owner; also when the app goes away or is not open. A press there

@@ -80,8 +80,7 @@ to the owner on this server, independently of chat and work subscriptions.
   bot is needed. Open a runtime notice to go to **Runtimes** and log in or
   retry. When the runtime recovers, the server marks the warning read and
   Desktop closes its banner. A nearly-out warning appears once per runtime,
-  node and quota window. Claude model limits have separate nearly-out and out
-  notices for each family and reset. Repeated node status reports leave one unread
+  node and quota window. Repeated node status reports leave one unread
   notice per node.
 - **Telegram** keeps the existing messages and interactive runtime cards.
   **Both** sends to each destination immediately. The unread fallback below
@@ -138,7 +137,7 @@ own app and shows it with **Undo**. See
 |---|---|
 | `GET /api/subscriptions[?principal=]` | `{principal, subscriptions}` |
 | `POST /api/subscriptions` | `principal`, one target (`label`, `all`, `task`, `service`, `routine`, `chat`, `bot`), `wake`, `why` (a bot's) |
-| `DELETE /api/subscriptions` | the same target fields |
+| `DELETE /api/subscriptions` (legacy `POST /api/subscriptions/remove`) | the same target fields |
 | `GET /api/notifications[?principal=&unread=1&after=ID&limit=N]` | `{principal, notifications, cursor: {last, read_seq, unread}}`, newest first (oldest first with `after`) |
 | `GET /api/notifications/{id}` | one |
 | `POST /api/notifications/{id}/read`, `POST /api/notifications/read` | `{read: [ids]}` |

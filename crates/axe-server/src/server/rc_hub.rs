@@ -6,6 +6,8 @@
 //! `rc_req {rid, actor, verb, path?, body}` and it answers `rc_res {rid,
 //! ok, body | error}`. A request waits on a channel of its own; a client
 //! that goes away drops its waiters, which then answer `rc_offline`.
+//! Before the client runs the steps of an `ask` button it sends `rc_claim`,
+//! so a press and the move to the chat never both count.
 //! Nothing here is written to the database: the list is who is connected
 //! now, and a restart forgets it.
 use std::collections::{HashMap, HashSet};
@@ -72,13 +74,20 @@ struct Watch {
     lagged: Arc<AtomicBool>,
 }
 
+/// A request in flight: where its answer goes, and the answer of the owner
+/// the client counted before it acts on it ([`RcHub::claim`]).
+struct Waiter {
+    tx: oneshot::Sender<Value>,
+    claim: Arc<Mutex<Option<Value>>>,
+}
+
 struct Client {
     info: ClientInfo,
     /// The connection that registered it: a session that ends removes only
     /// its own registration.
     conn: u64,
     tx: mpsc::Sender<Utf8Bytes>,
-    pending: HashMap<u64, oneshot::Sender<Value>>,
+    pending: HashMap<u64, Waiter>,
     watches: HashMap<u64, Watch>,
     /// Bot run IDs that have interacted with this client connection, for
     /// in-memory `rc_run_ended` cleanup on `bot_finish` (R7 = B).
@@ -101,6 +110,7 @@ pub(super) struct RcPending {
     conn: u64,
     rid: u64,
     rx: oneshot::Receiver<Value>,
+    claim: Arc<Mutex<Option<Value>>>,
     active: bool,
 }
 
@@ -112,6 +122,18 @@ impl RcPending {
     /// Marks the request completed so dropping it will not send `rc_cancel`.
     pub(super) fn finish(&mut self) {
         self.active = false;
+    }
+
+    /// Ends a request that got no answer, because its client went away or its
+    /// time is up. No claim counts from here on; one that counted before is
+    /// the answer, with what came of it unknown.
+    pub(super) fn give_up(&mut self) -> Option<Value> {
+        if self.active {
+            self.active = false;
+            self.hub.cancel_pending(self.conn, self.rid);
+        }
+        let claim = self.claim.lock().unwrap_or_else(|e| e.into_inner()).take();
+        claim.map(|answer| json!({"answer": answer, "steps_unknown": true}))
     }
 }
 
@@ -283,8 +305,29 @@ impl RcHub {
             .find(|c| c.conn == conn)
             .and_then(|c| c.pending.remove(&rid));
         if let Some(w) = waiter {
-            let _ = w.send(res);
+            let _ = w.tx.send(res);
         }
+    }
+
+    /// Connection `conn` says how the owner answered request `rid`, before it
+    /// acts on it; the reply says whether that counts. Not once the request is
+    /// over: its question may be in the chat by then ([`RcPending::give_up`]).
+    pub(super) fn claim(&self, conn: u64, req: &Value) -> Option<Value> {
+        let rid = req["rid"].as_u64()?;
+        let g = self.lock();
+        let waiter = g
+            .clients
+            .values()
+            .find(|c| c.conn == conn)
+            .and_then(|c| c.pending.get(&rid))
+            .filter(|_| req["answer"].is_object());
+        let ok = waiter.is_some_and(|w| {
+            let mut claim = w.claim.lock().unwrap_or_else(|e| e.into_inner());
+            let first = claim.is_none();
+            claim.get_or_insert_with(|| req["answer"].clone());
+            first
+        });
+        Some(json!({"type": "rc_claimed", "rid": rid, "ok": ok}))
     }
 
     /// Connection `conn`'s watch event for stream `sid`. A slow or closed
@@ -546,7 +589,7 @@ impl RcHub {
         target: &str,
         mut req: Value,
     ) -> Result<RcPending, ServiceError> {
-        let (rid, rx, conn) = {
+        let (rid, rx, claim, conn) = {
             let mut g = self.lock();
             g.next_rid += 1;
             let rid = g.next_rid;
@@ -588,18 +631,24 @@ impl RcHub {
                 ));
             }
             let (tx, rx) = oneshot::channel();
-            c.pending.insert(rid, tx);
+            let claim = Arc::default();
+            let waiter = Waiter {
+                tx,
+                claim: Arc::clone(&claim),
+            };
+            c.pending.insert(rid, waiter);
             if let Some(run) = bot_run {
                 c.active_runs.insert(run);
             }
             c.info.active_at = axe_core::db::now();
-            (rid, rx, c.conn)
+            (rid, rx, claim, c.conn)
         };
         Ok(RcPending {
             hub: Arc::clone(self),
             conn,
             rid,
             rx,
+            claim,
             active: true,
         })
     }
@@ -614,28 +663,27 @@ impl RcHub {
     ) -> Result<Value, ServiceError> {
         let mut pending = self.start_request(target, req)?;
         let fut = async {
-            tokio::select! {
+            let e = tokio::select! {
                 res = pending.recv() => match res {
                     Some(v) => {
                         pending.finish();
-                        Ok(v)
+                        return Ok(v);
                     }
-                    None => {
-                        pending.finish();
-                        Err(offline(&format!("rc client {target} disconnected")))
-                    }
+                    None => offline(&format!("rc client {target} disconnected")),
                 },
-                _ = tokio::time::sleep(timeout) => {
-                    Err(rc_error(
-                        408,
-                        "rc_timeout".into(),
-                        &format!(
-                            "no answer from rc client {target} in {} ms",
-                            timeout.as_millis()
-                        ),
-                        Some("retry, or give a longer --timeout"),
-                    ))
-                }
+                _ = tokio::time::sleep(timeout) => rc_error(
+                    408,
+                    "rc_timeout".into(),
+                    &format!(
+                        "no answer from rc client {target} in {} ms",
+                        timeout.as_millis()
+                    ),
+                    Some("retry, or give a longer --timeout"),
+                ),
+            };
+            match pending.give_up() {
+                Some(body) => Ok(json!({"ok": true, "body": body})),
+                None => Err(e),
             }
         };
         match tokio::runtime::Handle::try_current() {
@@ -778,6 +826,45 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.code.as_ref(), "rc_offline");
         gone.join().unwrap();
+    }
+
+    /// A press that counted here is the answer, whatever happens to the
+    /// connection after it; one that comes after the request ended is refused,
+    /// as its question may be in the chat.
+    #[tokio::test]
+    async fn an_answer_counts_only_while_its_request_waits_and_only_once() {
+        let hub = Arc::new(RcHub::default());
+        let (tx, _rx) = mpsc::channel(8);
+        let conn = hub.connection();
+        let mut hi = hello("id-a", "mac");
+        hi["features"] = json!(["ask"]);
+        hub.register(conn, &hi, "axe_desktop_app", tx).unwrap();
+        let start = || hub.start_request(ONLY, json!({"verb": "ask"})).unwrap();
+        let says = |rid: u64| json!({"rid": rid, "answer": {"button": "left"}});
+        let refused = |rid: u64| Some(json!({"type": "rc_claimed", "rid": rid, "ok": false}));
+
+        // Given up first.
+        let mut late = start();
+        assert_eq!(late.give_up(), None);
+        assert_eq!(hub.claim(conn, &says(late.rid)), refused(late.rid));
+
+        // Counted first, then the client goes away.
+        let mut counted = start();
+        let rid = counted.rid;
+        assert_eq!(hub.claim(conn, &json!({"rid": rid})), refused(rid));
+        assert_eq!(hub.claim(conn + 1, &says(rid)), refused(rid));
+        assert_eq!(
+            hub.claim(conn, &says(rid)),
+            Some(json!({"type": "rc_claimed", "rid": rid, "ok": true}))
+        );
+        assert_eq!(hub.claim(conn, &says(rid)), refused(rid));
+        hub.unregister(conn);
+        assert_eq!(counted.recv().await, None);
+        assert_eq!(
+            counted.give_up(),
+            Some(json!({"answer": {"button": "left"}, "steps_unknown": true}))
+        );
+        assert_eq!(hub.claim(conn, &says(rid)), refused(rid));
     }
 
     #[test]

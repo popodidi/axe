@@ -12,6 +12,7 @@ export async function dismissOffer(app: ElectronApplication) {
   for (const end = Date.now() + 500; Date.now() < end; await new Promise((r) => setTimeout(r, 50)))
     for (const page of app.windows()) {
       const button = page.getByTestId("notify-offer").getByRole("button", { name: "Not now" });
-      if (await button.isVisible().catch(() => false)) await button.click({ timeout: 1000 });
+      // The setting above may take it away first.
+      if (await button.isVisible().catch(() => false)) await button.click({ timeout: 1000 }).catch(() => {});
     }
 }

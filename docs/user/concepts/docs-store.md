@@ -10,12 +10,14 @@ documents on the server: skills, docs, memory, conduct and bundles. A doc is a
 path (`notes/plan.md`); a folder of docs is a path too, so a skill is a folder
 with `SKILL.md` and its files, and a bundle is any folder. Every change is a
 commit in a bare git repository (`docs.git` next to the database, or
-`[docs] dir`), so `log` and `diff` show a doc's history; the server needs
-`git` on its `PATH`. The server packs that repository about once an hour,
-first soon after it starts (`git repack`, `gc --auto` and a commit graph;
-`doc::Store::maintain`), and keeps the full doc list in memory until the next
-write (`doc::Store::list`), so the Store view and `axe doc list` do not walk
-all history on every read. Docs attach to one of four scopes: `global`,
+`[docs] dir`), so `log` and `diff` show a doc's history. The server reads and
+writes it itself (`doc_repo.rs`, with libgit2) and needs no `git` program; you
+can still open the repository with `git`. Where there is a `git`, the server
+packs the repository about once an hour, first soon after it starts
+(`git repack`, `gc --auto` and a commit graph; `doc::Store::maintain`); without
+one it only takes more disk. It keeps the full doc list in memory until the
+next write (`doc::Store::current`), so the Store view and `axe doc list` do
+not walk all history on every read. Docs attach to one of four scopes: `global`,
 `label:<name>`, `owner:<name>` or `repo:<name>`; `axe doc list --scope` lists
 what a scope has. A write may name the version it edits (`--base`, or
 `--new` for a new doc) and is refused with a conflict if the doc moved since.
@@ -75,7 +77,7 @@ and blobs may publish one, `axe doc log` keeps each version, and
 Back the repository up with git (`git clone --mirror`); `axe backup` covers
 the database only.
 
-**Comments.** A doc's page takes comments (`doc_comment.rs`). On a Markdown doc select text
+**Comments.** The portal and Desktop’s document pane share the same threads and text marks. On a Markdown doc select text
 and press **Comment** for a comment on that text; any doc, Markdown or not,
 takes comments on the whole doc (an HTML doc takes no inline comments, so
 nothing is added to its sandboxed frame). Every comment is in one
@@ -84,7 +86,8 @@ for a comment on the whole doc. In a wide window it is the right rail's
 **Comments** tab (beside **Info**, the doc's details), next to the doc
 rather than over it; narrower (a phone), the **Comments** button in the
 page's top bar (beside the theme toggle, staying put as you scroll) opens
-it as a drawer. Posting leaves you where you are: the marked text and the
+it as a drawer. In a narrow Desktop pane or reading mode, use **Comments**
+above the doc to open the drawer. Posting leaves you where you are: the marked text and the
 count are the confirmation. Pressing **Comment** on a selection or clicking
 marked text switches the rail to that thread (on a phone, marked text opens
 the drawer). A comment keeps the version it was left on; on a newer version
@@ -103,7 +106,9 @@ subcommands; `axe doc comment <subcommand> --help` has the flags).
 **Ask a bot** hands the open comments to a bot as one wake in its
 background: on the page it opens a note prefilled with the doc and its open
 comments and a bot picker that always shows the bot it goes to; edit
-either, then send (the wake line reads `via axe_control_plane <version>`).
+either, then send. Only **Send** wakes the bot. The wake line reads
+`via axe_control_plane <version>` on the portal or `via axe_desktop_app <version>`
+in Desktop.
 From the CLI, `axe doc comment ask <path> --bot <name>` (no default bot;
 `--note` adds words of your own) sends the same note
 (`via headless_cli <version>`). Comments

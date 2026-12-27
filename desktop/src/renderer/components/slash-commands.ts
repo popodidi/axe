@@ -23,6 +23,8 @@ export interface SlashCommandContext {
   canThread: boolean;
   /** Whether the composer is inside an existing or draft thread. */
   inThread: boolean;
+  /** Whether the tour can run from here (the main chat with a bot). */
+  canTour?: boolean;
 }
 
 export type SlashCommandAvailability =
@@ -46,24 +48,28 @@ export interface SlashCommandRuntime {
   chatId: number | null;
   api: AxeApi;
   onThreadStarted?: (thread: Chat) => void;
+  startTour?: (() => void) | null;
   showNote: (message: string) => void;
   focusEditor: () => void;
   ensureCommandPrefix: (name: string) => void;
 }
 
 export type SlashCommandExecutionResult =
-  | { outcome: "sent" }
+  /** `note`: one line of feedback once the composer is cleared. */
+  | { outcome: "sent"; note?: string }
   | { outcome: "needs_input"; note: string }
   | { outcome: "unavailable"; error: string };
 
 /** Supported icon identifiers for active slash-command pills in the composer. */
-export type SlashCommandIcon = "thread" | "command";
+export type SlashCommandIcon = "thread";
 
 /** Descriptor for one slash command in the composer registry. */
 export interface SlashCommandDescriptor {
   /** Lowercase command token without leading `/` (e.g. `"thread"`). */
   readonly name: string;
-  /** Optional icon rendered inside the active leading command pill. */
+  /** Other names that run it when typed in full; the picker does not list them. */
+  readonly aliases?: readonly string[];
+  /** Optional icon in the command's pill, before its `/name`. */
   readonly icon?: SlashCommandIcon;
   /** Optional subtle inline placeholder shown after the pill while args are empty. */
   readonly placeholder?: string;
@@ -97,7 +103,7 @@ export function createSlashCommandRegistry(
 ): SlashCommandRegistry {
   const byName = new Map<string, SlashCommandDescriptor>();
   for (const cmd of commands) {
-    byName.set(cmd.name.toLowerCase(), cmd);
+    for (const name of [cmd.name, ...(cmd.aliases ?? [])]) byName.set(name.toLowerCase(), cmd);
   }
   return {
     commands,
@@ -185,7 +191,8 @@ export function parseLeadingSlashCommand(text: string): ParsedLeadingSlashComman
 
 /**
  * Filters and ranks registered commands for `query` in `ctx`.
- * Prefix matches on `name` rank ahead of substring/keyword matches.
+ * Prefix matches on `name` rank ahead of substring/keyword matches; equals keep
+ * the registry's order.
  */
 export function matchSlashCommands(
   registry: SlashCommandRegistry,
@@ -218,7 +225,7 @@ export function matchSlashCommands(
       });
     }
   }
-  ranked.sort((a, b) => b.score - a.score || a.item.descriptor.name.localeCompare(b.item.descriptor.name));
+  ranked.sort((a, b) => b.score - a.score);
   return ranked.map((r) => r.item);
 }
 
@@ -305,7 +312,41 @@ export const THREAD_SLASH_COMMAND: SlashCommandDescriptor = {
   },
 };
 
-/** Default production registry: supports ONLY `/thread` initially. */
+/** Built-in `/onboard` command: the tour (tour.ts), as Show me around starts it. */
+export const ONBOARD_SLASH_COMMAND: SlashCommandDescriptor = {
+  name: "onboard",
+  usage: "/onboard",
+  description: "A short tour; the bot can control this window until it ends",
+  keywords: ["tour", "help", "start", "around"],
+  availability: (ctx) => (ctx.canTour ? { available: true } : { available: false, reason: "The tour starts from your chat with a bot" }),
+  async execute(_payload, runtime) {
+    if (!runtime.startTour) return { outcome: "unavailable", error: "The tour starts from your chat with a bot" };
+    runtime.startTour();
+    return { outcome: "sent" };
+  },
+};
+
+/** Built-in `/cancel` command: stops the live run of this chat (or thread) only; posts nothing. */
+export const CANCEL_SLASH_COMMAND: SlashCommandDescriptor = {
+  name: "cancel",
+  aliases: ["stop"],
+  usage: "/cancel",
+  description: "Stop the bot's current run in this chat",
+  keywords: ["abort"],
+  availability: () => ({ available: true }),
+  async execute(payload, runtime) {
+    if (payload.args.trim() || payload.attachments.length > 0) {
+      return { outcome: "needs_input", note: "Send /cancel on its own, without text or files" };
+    }
+    // A draft thread has no chat yet, so nothing runs in it.
+    const stopped = runtime.chatId !== null && (await unwrap(runtime.api.hubAction({ type: "stopRun", chatId: runtime.chatId }))).stopped;
+    return { outcome: "sent", note: stopped ? "Run cancelled" : "Nothing is running here" };
+  },
+};
+
+/** The commands every composer offers, the everyday one first: `/` and Enter picks it. */
 export const DEFAULT_SLASH_COMMANDS: SlashCommandRegistry = createSlashCommandRegistry([
   THREAD_SLASH_COMMAND,
+  CANCEL_SLASH_COMMAND,
+  ONBOARD_SLASH_COMMAND,
 ]);

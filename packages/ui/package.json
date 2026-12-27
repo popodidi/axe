@@ -11,6 +11,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./styles/*": "./src/styles/*",
+    "./doc-comments": "./src/lib/doc-comments.ts",
     "./testing": "./src/testing/index.ts",
     "./lint": "./lint/index.mjs",
     "./lint/no-off-token-px": "./lint/no-off-token-px.mjs",
@@ -23,6 +24,7 @@
     "test:browser": "playwright test"
   },
   "dependencies": {
+    "@axe-os/api-types": "*",
     "@base-ui/react": "^1.9.0",
     "fast-check": "^4.11.0",
     "katex": "^0.19.1",

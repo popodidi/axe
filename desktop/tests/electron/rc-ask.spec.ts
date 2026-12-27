@@ -9,80 +9,25 @@
  * With AXE_RC_GALLERY_DIR it also keeps pictures of each, light and dark.
  * Needs a display: on headless Linux run it under `xvfb-run -a`.
  */
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { hostname, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { BotRig, type BotRun } from "./bot-rig";
-import { dismissOffer } from "./dismiss-offer";
+import { RcApp } from "./rc-app";
 
 const PAGE = `<!doctype html><title>Status</title><body style="font:16px sans-serif;margin:24px;background:#f4f1ea;color:#222"><h1>Status page</h1><p>All systems normal.</p>`;
-const gallery = process.env.AXE_RC_GALLERY_DIR;
 
 let site: Server;
 let siteUrl = "";
-const rig = new BotRig();
-let app: ElectronApplication;
+const rc = new RcApp();
+const { start, bot, owner, find, resize } = rc;
+const click = rc.click.bind(rc);
+const shot = rc.shot.bind(rc);
 let page: Page;
-let run: BotRun;
-
-/** `axe rc` as the bot; not `spawnSync`, which would hold the app's new views. */
-const start = (...args: string[]) => rig.spawnCliWith(run.token, "bot:cos", "rc", ...args);
-async function bot(...args: string[]) {
-  const r = await start(...args).done;
-  expect(r.ok, `axe rc ${args.join(" ")}\n${r.err}`).toBe(true);
-  return r.out;
-}
-const owner = async (...args: string[]) => {
-  const r = await rig.spawnCliWith(rig.ownerToken, null, ...args).done;
-  expect(r.ok, `axe ${args.join(" ")}\n${r.err}`).toBe(true);
-  return r.out;
-};
 
 /** The one chat, the owner's with the bot. */
 async function chatId() {
   const chats = JSON.parse(await owner("chat", "list", "--json")) as { id: number }[] | { chats: { id: number }[] };
   return (Array.isArray(chats) ? chats : chats.chats)[0].id;
-}
-
-type Found = { native: boolean; onTop: boolean; x: number; y: number; width: number; height: number };
-/** An element as the window shows it, in its page or in a native view over the panes. */
-const find = (selector: string, text = ""): Promise<Found | null> =>
-  app.evaluate(
-    async ({ BrowserWindow }, q) => {
-      const win = BrowserWindow.getAllWindows()[0];
-      const views = [{ wc: win.webContents, x: 0, y: 0 }];
-      for (const v of win.contentView.children as Electron.WebContentsView[]) if (v.webContents && v.webContents !== win.webContents && v.getVisible()) views.push({ wc: v.webContents, ...v.getBounds() });
-      for (const { wc, x, y } of views) {
-        const r = (await wc
-          .executeJavaScript(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(q.selector)})].find((e) => e.textContent.includes(${JSON.stringify(q.text)})); if (!el || getComputedStyle(el).visibility === "hidden") return null; const r = el.getBoundingClientRect(); return { x: r.x + ${x}, y: r.y + ${y}, width: r.width, height: r.height, onTop: getComputedStyle(el).pointerEvents === "none" || el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) }; })()`)
-          .catch(() => null)) as Omit<Found, "native"> | null;
-        if (r) return { native: wc !== win.webContents, ...r };
-      }
-      return null;
-    },
-    { selector, text },
-  );
-
-/** A real click, given to the view that is on top at that place. */
-async function click(at: Found) {
-  await app.evaluate(
-    ({ BrowserWindow }, p) => {
-      const win = BrowserWindow.getAllWindows()[0];
-      let [wc, ox, oy] = [win.webContents, 0, 0];
-      for (const v of win.contentView.children as Electron.WebContentsView[]) {
-        const b = v.getBounds();
-        if (v.webContents && v.webContents !== win.webContents && v.getVisible() && p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height) [wc, ox, oy] = [v.webContents, b.x, b.y];
-      }
-      const e = { x: Math.round(p.x - ox), y: Math.round(p.y - oy), button: "left" as const, clickCount: 1 };
-      wc.focus(); // as the system does for a real click
-      wc.sendInputEvent({ type: "mouseDown", ...e });
-      wc.sendInputEvent({ type: "mouseUp", ...e });
-    },
-    { x: at.x + at.width / 2, y: at.y + at.height / 2 },
-  );
 }
 
 const QUESTION = '[data-testid="rc-question"]';
@@ -104,63 +49,18 @@ async function press(label: string) {
   await click(await shown(BUTTON, label));
 }
 
-/** The whole window with its native views, in both themes. */
-async function shot(name: string) {
-  if (!gallery) return;
-  for (const theme of ["light", "dark"] as const) {
-    await page.evaluate((t) => (window as unknown as { axe: { setAppSettings(s: unknown): Promise<unknown> } }).axe.setAppSettings({ theme: t }), theme);
-    await page.waitForTimeout(1200);
-    const png = await app.evaluate(async ({ BrowserWindow }) => {
-      const win = BrowserWindow.getAllWindows()[0];
-      const one = async (wc: Electron.WebContents) => (await wc.capturePage()).toDataURL();
-      const layers = [{ src: await one(win.webContents), x: 0, y: 0, width: win.getContentBounds().width, height: win.getContentBounds().height }];
-      for (const v of win.contentView.children as Electron.WebContentsView[]) if (v.webContents && v.webContents !== win.webContents && v.getVisible()) layers.push({ src: await one(v.webContents), ...v.getBounds() });
-      const canvas = (await win.webContents.executeJavaScript(`(async () => {
-        const layers = ${JSON.stringify(layers)};
-        const c = document.createElement("canvas"); const g = c.getContext("2d");
-        for (const l of layers) { const i = new Image(); i.src = l.src; await i.decode(); if (l === layers[0]) { c.width = i.width; c.height = i.height; } const k = c.width / layers[0].width; g.drawImage(i, l.x * k, l.y * k, l.width * k, l.height * k); }
-        return c.toDataURL("image/png");
-      })()`)) as string;
-      return canvas;
-    });
-    writeFileSync(join(gallery, `${name}-${theme}.png`), Buffer.from(png.split(",")[1], "base64"));
-  }
-}
-
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
   site = createServer((_req, r) => r.writeHead(200, { "content-type": "text/html" }).end(PAGE));
   await new Promise<void>((r) => site.listen(0, "127.0.0.1", r));
   siteUrl = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`;
-  await rig.start();
-  await owner("chat", "send", "cos", "Can you set up my window for the release?");
-  app = await electron.launch({
-    args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox", "--disable-lcd-text"] : []), ...(gallery ? ["--force-device-scale-factor=2"] : [])],
-    env: {
-      PATH: process.env.PATH ?? "/usr/bin:/bin",
-      HOME: join(rig.dir, "desktop-home"),
-      DISPLAY: process.env.DISPLAY ?? "",
-      XAUTHORITY: process.env.XAUTHORITY ?? "",
-      AXE_SERVER: rig.url,
-      AXE_TOKEN: rig.ownerToken,
-      AXE_DESKTOP_USER_DATA: mkdtempSync(join(tmpdir(), "axe-rc-ask-")),
-    },
-  });
-  page = await app.firstWindow();
-  await expect(page.locator("[data-form]").first()).toHaveAttribute("data-form", "side", { timeout: 30_000 });
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentBounds({ x: 0, y: 0, width: 1280, height: 800 }));
-  await expect.poll(() => rig.cliWith(rig.ownerToken, null, "rc", "list").out, { timeout: 30_000 }).toContain(hostname());
-  await dismissOffer(app);
-  run = await rig.mintBotRun("rc-ask-1");
-  const first = start("set", "companion.side=right");
-  await page.getByTestId("rc-consent-always").click({ timeout: 10_000 });
-  expect((await first.done).ok).toBe(true);
+  await rc.launch("Can you set up my window for the release?");
+  page = rc.page;
 });
 
 test.afterAll(async () => {
-  await app?.close();
-  rig.stop();
+  await rc.close();
   site?.close();
 });
 
@@ -193,7 +93,7 @@ test("over a web pane the question takes the owner's click and text", async () =
   await shown();
   await shot("3-question-with-text");
   await click((await find('[data-testid="rc-question-text"]'))!);
-  await app.evaluate(({ BrowserWindow, webContents }) => {
+  await rc.app.evaluate(({ BrowserWindow, webContents }) => {
     const focused = webContents.getAllWebContents().find((w) => w.isFocused() && w !== BrowserWindow.getAllWindows()[0].webContents);
     for (const c of "Harbor") focused?.sendInputEvent({ type: "char", keyCode: c });
   });
@@ -211,7 +111,6 @@ test("dismissed is an answer too", async () => {
 });
 
 test("four long buttons fit beside the full chat and in the smallest window", async () => {
-  const resize = (width: number, height: number) => app.evaluate(({ BrowserWindow }, b) => BrowserWindow.getAllWindows()[0].setContentBounds({ x: 0, y: 0, ...b }), { width, height });
   await bot("set", "companion.form=full");
   const asked = start("ask", "The build is green and the notes are written. What should I do with the release now?", "--buttons", "Publish it now=now,Publish it tomorrow morning=morning,Show me the notes first=notes,Leave it to me=me");
   await shown();

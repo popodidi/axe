@@ -1,6 +1,6 @@
 [package]
 name = "axe-core"
-version = "0.17.3"
+version = "0.17.4"
 edition.workspace = true
 rust-version.workspace = true
 description = "axe's core: task, bot, service, routine, doc, blob and form primitives, their storage and actions, and the runtime resolver"
@@ -45,6 +45,8 @@ bzip2.workspace = true
 tar.workspace = true
 flate2.workspace = true
 unicode-normalization.workspace = true
+git2.workspace = true
+libz-sys.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

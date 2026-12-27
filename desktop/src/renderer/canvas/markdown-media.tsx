@@ -228,7 +228,7 @@ export function CanvasMarkdownImage({
 
   if (resolved.kind === "blob") {
     return (
-      <img
+      <img data-command="link.open"
         key={instanceKey}
         className={links ? `${styles.img} ${styles.clickable}` : styles.img}
         src={resolved.src}

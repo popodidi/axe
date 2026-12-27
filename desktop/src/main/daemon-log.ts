@@ -1,5 +1,5 @@
 /** What a local daemon (the server or the node) wrote to its logs since a start: why it stopped. */
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /** Where a daemon's two logs end now (bytes), so a failure reads only what
@@ -27,6 +27,13 @@ export function linesFrom(file: string, from = 0): string[] {
     closeSync(fd);
   }
   return buf.toString("utf8").split("\n").map((l) => l.trim()).filter(Boolean);
+}
+
+/** What to show in the file manager for the log of the server or node in
+ * `dir`: its own log, else what it printed before that opened, so the folder
+ * that opens is `log`; `dir` itself when nothing was written. */
+export function logPlace(dir: string, own: "node" | "server"): string {
+  return [`${own}.log`, "launchd.log"].map((f) => join(dir, "log", f)).find((f) => existsSync(f)) ?? dir;
 }
 
 export function logMarks(dir: string, own: "node" | "server" = "node"): LogMarks {
