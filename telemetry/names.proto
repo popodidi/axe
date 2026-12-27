@@ -586,6 +586,8 @@ enum SourceFile {
   SOURCE_FILE_AXE_CORE_TELEMETRY_TIMING_RS = 175 [(name) = "axe-core/telemetry/timing.rs"];
   SOURCE_FILE_AXE_CORE_RUNTIME_CLAUDE_RS = 176 [(name) = "axe-core/runtime/claude.rs"];
   SOURCE_FILE_AXE_CORE_RC_WINDOW_RS = 177 [(name) = "axe-core/rc_window.rs"];
+  SOURCE_FILE_AXE_CORE_DOC_REPO_RS = 178 [(name) = "axe-core/doc_repo.rs"];
+  SOURCE_FILE_AXE_CORE_GIT_RS = 179 [(name) = "axe-core/git.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.

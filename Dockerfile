@@ -34,7 +34,7 @@ RUN AXE_GIT_COMMIT="$GIT_COMMIT" AXE_ARTIFACT="$AXE_ARTIFACT" cargo build --rele
 
 FROM debian:bookworm-slim
 # python3 serves maintenance pods that reuse this image (database copies);
-# git is the doc store's backend.
+# git packs the doc store (`doc::Store::maintain`).
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/axe /usr/local/bin/axe

@@ -10,12 +10,14 @@ documents on the server: skills, docs, memory, conduct and bundles. A doc is a
 path (`notes/plan.md`); a folder of docs is a path too, so a skill is a folder
 with `SKILL.md` and its files, and a bundle is any folder. Every change is a
 commit in a bare git repository (`docs.git` next to the database, or
-`[docs] dir`), so `log` and `diff` show a doc's history; the server needs
-`git` on its `PATH`. The server packs that repository about once an hour,
-first soon after it starts (`git repack`, `gc --auto` and a commit graph;
-`doc::Store::maintain`), and keeps the full doc list in memory until the next
-write (`doc::Store::list`), so the Store view and `axe doc list` do not walk
-all history on every read. Docs attach to one of four scopes: `global`,
+`[docs] dir`), so `log` and `diff` show a doc's history. The server reads and
+writes it itself (`doc_repo.rs`, with libgit2) and needs no `git` program; you
+can still open the repository with `git`. Where there is a `git`, the server
+packs the repository about once an hour, first soon after it starts
+(`git repack`, `gc --auto` and a commit graph; `doc::Store::maintain`); without
+one it only takes more disk. It keeps the full doc list in memory until the
+next write (`doc::Store::current`), so the Store view and `axe doc list` do
+not walk all history on every read. Docs attach to one of four scopes: `global`,
 `label:<name>`, `owner:<name>` or `repo:<name>`; `axe doc list --scope` lists
 what a scope has. A write may name the version it edits (`--base`, or
 `--new` for a new doc) and is refused with a conflict if the doc moved since.

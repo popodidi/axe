@@ -790,7 +790,8 @@ fn process_inside(path: &Path) -> Option<u32> {
 }
 
 fn git_output(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
+    let out = crate::git::command()
+        .map_err(|e| e.to_string())?
         .arg("--no-optional-locks")
         .arg("-C")
         .arg(dir)
@@ -976,7 +977,10 @@ fn fetch_default(dir: &Path, common: &Path, branch: &str) -> Result<(), String> 
 }
 
 fn fetch_bounded(dir: &Path, branch: &str) -> bool {
-    let child = Command::new("git")
+    let Ok(mut git) = crate::git::command() else {
+        return false;
+    };
+    let child = git
         .arg("-C")
         .arg(dir)
         .args([
@@ -1308,7 +1312,7 @@ fn common_dir(worktree: &Path) -> Option<PathBuf> {
 }
 
 fn git_in(common: &Path, args: &[&str], path: Option<&Path>) -> Result<()> {
-    let mut command = Command::new("git");
+    let mut command = crate::git::command()?;
     command.arg("-C").arg(common).args(args);
     if let Some(path) = path {
         command.arg(path);
@@ -2539,7 +2543,15 @@ fn build_output_safe(dir: &Path) -> Result<&'static str, String> {
 
 /// Whether `dir` lies inside a git work tree; Err when git cannot tell.
 fn in_work_tree(dir: &Path) -> Result<bool, String> {
-    let out = Command::new("git")
+    // No checkout around it: no need to ask git, which may not be there.
+    let real = dir
+        .canonicalize()
+        .map_err(|e| format!("canonicalize {}: {e}", dir.display()))?;
+    if !real.ancestors().any(|d| d.join(".git").exists()) {
+        return Ok(false);
+    }
+    let out = crate::git::command()
+        .map_err(|e| e.to_string())?
         .arg("--no-optional-locks")
         .arg("-C")
         .arg(dir)
@@ -2560,7 +2572,8 @@ fn in_work_tree(dir: &Path) -> Result<bool, String> {
 fn git_ignored_untracked(dir: &Path) -> Result<(), String> {
     let parent = dir.parent().ok_or("no parent")?;
     let name = dir.file_name().ok_or("no name")?;
-    let out = Command::new("git")
+    let out = crate::git::command()
+        .map_err(|e| e.to_string())?
         .arg("--no-optional-locks")
         .arg("-C")
         .arg(parent)
