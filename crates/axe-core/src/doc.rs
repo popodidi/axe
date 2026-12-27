@@ -483,6 +483,8 @@ impl Store {
             .arg("--git-dir")
             .arg(&self.git_dir)
             .args(["-c", "safe.directory=*"])
+            // Its background run would outlive the write lock.
+            .args(["-c", "gc.autoDetach=false"])
             .args(args)
             .env_remove("GIT_DIR")
             .env_remove("GIT_WORK_TREE")
