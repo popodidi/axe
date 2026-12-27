@@ -21,7 +21,7 @@ import {
 import { closeHistory, history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import type { Node as PMNode } from "prosemirror-model";
-import { EditorState, NodeSelection, Plugin, TextSelection } from "prosemirror-state";
+import { EditorState, NodeSelection, Plugin, Selection, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import {
   forwardRef,
@@ -1256,6 +1256,8 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           const next = EditorState.create({
             doc,
             schema: mentionSchema,
+            // Typing goes on after the draft, not in front of it.
+            selection: Selection.atEnd(doc),
             plugins: view.state.plugins,
           });
           view.updateState(next);
