@@ -77,6 +77,8 @@ describe("the words for a failure", () => {
     });
     expect(of("Local node: write failed: No space left on device (os error 28)").text).toMatch(/disk is full/);
     expect(of("mkdir /x: Permission denied (os error 13)").text).toMatch(/did not let Axe write/);
+    const tools = "axe server did not answer on 127.0.0.1:8790 (exit status 1): open the doc store (is git installed?): git init docs.git: xcode-select: note: No developer tools were found, requesting install.";
+    expect(of(`Server: ${tools}`)).toEqual({ title: "This Mac needs Apple's command line developer tools", text: "Press Install in Apple's window. When it is done, try again here.", detail: tools });
     expect(of(undefined)).toEqual({ title: "Axe could not start on this Mac", text: "Something stopped it. Try again, or look at the log." });
   });
 

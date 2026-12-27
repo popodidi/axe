@@ -90,6 +90,11 @@ app's data folder, `profiles/<id>/`.
    Claude and ChatGPT, **Use an API key instead** takes a key. An account that
    is signed in already skips this step.
 
+Axe on this Mac needs `git`, which macOS gets with Apple's command line
+developer tools. On a Mac without them, macOS offers to install them when Axe
+first starts: press **Install**, wait a few minutes, then press **Try again** in
+Axe.
+
 Axe then creates your first bot, **scout**, and opens its chat in
 **Full** with a greeting and three ways to start:
 
