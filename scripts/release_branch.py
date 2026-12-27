@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release-branch checks for the weekly release train.
+"""Release-branch checks for the release train.
 
 A minor `vX.Y.0` is cut from main as the branch `release/vX.Y`; its patches
 `vX.Y.Z` are cherry-picks on that branch. Two checks keep it that way:

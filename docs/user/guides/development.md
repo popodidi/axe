@@ -111,7 +111,7 @@ query without an index) before you consider the number.
 Tagged `v*` releases (`.github/workflows/release.yml`) run the reusable
 Stage 1 candidate gate (`.github/workflows/release-gate.yml`) before building
 or publishing any release assets. Every tag runs the whole
-gate, weekly minors and daily patches alike.
+gate, minors and patches alike.
 
 The same gate also runs every night on the newest commit of `main`,
 with a new seed. It publishes nothing, and neither pull requests nor `edge`
