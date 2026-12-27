@@ -836,8 +836,9 @@ mod tests {
         let hub = Arc::new(RcHub::default());
         let (tx, _rx) = mpsc::channel(8);
         let conn = hub.connection();
-        hub.register(conn, &hello("id-a", "mac"), "axe_desktop_app", tx)
-            .unwrap();
+        let mut hi = hello("id-a", "mac");
+        hi["features"] = json!(["ask"]);
+        hub.register(conn, &hi, "axe_desktop_app", tx).unwrap();
         let start = || hub.start_request(ONLY, json!({"verb": "ask"})).unwrap();
         let says = |rid: u64| json!({"rid": rid, "answer": {"button": "left"}});
         let refused = |rid: u64| Some(json!({"type": "rc_claimed", "rid": rid, "ok": false}));
