@@ -111,9 +111,7 @@ list projected onto it (`Layers::on` in `runtime_config.rs`) and applies
 runtime health once more (`Dispatcher::pick`). When no tuple is usable, the
 first live node with room holds the work until one is.
 
-A [Claude model limit](runtimes.md) applies to one family on one login.
-For example, if Fable is out, a later Fable version on that login also
-waits, while an explicit Opus entry there can run. Both the scheduler and
+A [Claude model limit](runtimes.md) applies to one family on one login. Both the scheduler and
 the node skip held choices, including pins and saved sessions. An entry
 that inherits a model uses that model. When the CLI would choose the model,
 axe skips the login while any model is held because the default could incur

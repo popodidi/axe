@@ -143,13 +143,8 @@ The axe server only relays: it lists the connected clients and passes each
 request, with the caller it verified, to one of them.
 
 - `src/shared/rc.ts`: `defineRc()` declares a path or action (kind, scope,
-  private, summary, JSON Schema) next to the state it exposes; the companion's
-  and app's are in `src/shared/companion-rc.ts` (`companion.form`,
-  `companion.side`, `companion.width`, `companion.messages` [private],
-  `settings.theme`, `settings.appIcon`, `profile.active`, `rc.leases`, `search.open`, `ui.toast`),
-  and Settings' in `src/shared/settings-rc.ts` (`settings.open`, `settings.close`,
-  and the notification panels as `settings.rules.*` and
-  `settings.notifications.*`, with the text the owner reads for each change).
+  private, summary, JSON Schema) next to the state it exposes; the entries
+  are in `src/shared/*-rc.ts`, with the text the owner reads for each change.
   Remote control settings, consent answers and allow lists are never in the
   manifest. A name is never repurposed: a breaking change gets a new one.
 - `src/main/rc/rc-host.ts` (`RcHost`): the manifest, its `schema_rev`, Ajv
@@ -169,9 +164,9 @@ request, with the caller it verified, to one of them.
 - `src/renderer/components/rc-drive.tsx`: the Layer-4 consent dialog (above
   global search ⌘K), one blue ring around the whole window (it rests 4 s
   after a watching bot's last look; the pill stays), compact chrome strip pill
-  (`<bot> · Watching` + Stop / `<bot> · Driving` + Take over, with full detail in
-  tooltip/aria-label; Paused; Taken over with Undo all), one-shot touched
-  flash (off under reduced motion), attribution line with Undo, `⌘.` takeover
+  (`<bot> · Watching` + Stop / `<bot> · Driving` + Take over, the last change with Undo,
+  full detail in tooltip/aria-label; Paused; Taken over with Undo all), one-shot touched
+  flash (off under reduced motion), `⌘.` takeover
   (also in ⌘K), and **Settings → Remote Control** (On/Off, revocable allowed
   bots, muted bots).
 - `src/main/rc/rc-ui-channel.ts` carries a validated call to the window

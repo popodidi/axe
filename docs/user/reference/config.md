@@ -17,7 +17,6 @@ validation, removed ones included.
 Telegram is not configured here: each bot's channel (token, chats, ops bot,
 `thinking_activity`) is stored by the server and managed with
 `axe bot channel telegram` ([Telegram](../guides/telegram.md)).
-`[node_metrics] sample_seconds = 0` is refused.
 A `[[rule]]`'s run limits (`max_runs`, `max_resumes`) match a task by
 `match = { label = "...", owner = "..." }` (either or both): catch-all rules apply first, then
 rules by how many keys they match, each in file order, so the last most
@@ -43,7 +42,8 @@ derives from these and nothing else (`Links` in `hosts.rs`): the portal
 `{scheme}://D`, doc pages `{scheme}://D/d/<path>`, login links, signed blob
 links `{scheme}://b{host_sep}D/b/...`, tunnels and Telegram's portal links
 and `/web`. Without `domain` (control plane off, such as a Telegram-only
-install) every host is the portal and there are no such links: `axe blob
+install) every host is the portal (on a loopback server without sign-in,
+only this machine's names, see below) and there are no such links: `axe blob
 link` and `axe doc show --link` say so, `axe web login-link` prints only the
 path and refuses `--tg`, and Telegram sends no portal links. `axe mono` on a
 loopback address with no `domain` uses `localhost:<port>`, so

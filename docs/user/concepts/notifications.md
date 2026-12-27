@@ -80,8 +80,7 @@ to the owner on this server, independently of chat and work subscriptions.
   bot is needed. Open a runtime notice to go to **Runtimes** and log in or
   retry. When the runtime recovers, the server marks the warning read and
   Desktop closes its banner. A nearly-out warning appears once per runtime,
-  node and quota window. Claude model limits have separate nearly-out and out
-  notices for each family and reset. Repeated node status reports leave one unread
+  node and quota window. Repeated node status reports leave one unread
   notice per node.
 - **Telegram** keeps the existing messages and interactive runtime cards.
   **Both** sends to each destination immediately. The unread fallback below

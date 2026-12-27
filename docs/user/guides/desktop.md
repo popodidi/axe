@@ -92,8 +92,7 @@ app's data folder, `profiles/<id>/`.
 
 Nothing else needs to be installed. Only work with git repositories needs
 `git`, which macOS gets with Apple's command line developer tools: a task with
-a repository says so on a Mac without them. Run `xcode-select --install` in
-Terminal, press **Install**, and start the task again when it is done.
+a repository says so on a Mac without them.
 
 Axe then creates your first bot, **scout**, and opens its chat in
 **Full** with a greeting and three ways to start:
@@ -111,6 +110,23 @@ name at the top of the chat, then **Rename…**; its chats, tasks and routines
 keep it. Your bots work while this Mac is awake; on
 [Axe Cloud](https://cloud.axe-os.io) or your own server they go on while it
 sleeps.
+
+Quitting midway resumes where you were. A profile you had before stays as it
+is and never shows these screens.
+
+**If something fails,** the screen says why, with **Try again**:
+
+- **Axe could not start on this Mac:** often another program uses its port.
+  **Show log** shows the server's or node's folder in the Finder; the log
+  is in its `log` folder.
+- **The download stopped:** check the connection. **Choose another account**
+  goes back.
+- **That did not work:** the provider refused the code or key. Codes expire
+  after a few minutes; **Try again** gives a new one.
+
+**If an `axe` server already runs on this Mac** (it answers `/healthz` on that
+port), Axe uses it, says so in one line, and never stops or restarts it.
+**Change** leads to another server. If it has bots, their chats open at once.
 
 #### The tour
 
@@ -133,8 +149,8 @@ another bot, Telegram, [Axe Cloud](https://cloud.axe-os.io) and Settings.
 
 **While the tour runs, that bot may control this window** without asking
 ([Remote control](#5e-remote-control)), for example to show you the task it
-started. The button that starts the tour says so. Screenshots are not
-included. The permission ends with the fourth step, with **Stop tour**, when
+started. Pressing the button that starts the tour, which says so, or sending
+`/onboard` allows it. Screenshots are not included. The permission ends with the fourth step, with **Stop tour**, when
 you take over (**⌘.**), when you leave the thread, when you quit Axe, and after
 an hour at the latest. It changes nothing in **Settings → Remote Control**, and
 with Remote control off there is none.
@@ -144,22 +160,6 @@ or `/onboard` goes on there. After **End tour** or **Done**, `/onboard` starts a
 new one. The steps, buttons and menu come with the app and need no AI. When the
 bot is slow, stops without an answer, has no AI account that works or the
 connection is gone, the tour says which, and **Go on without it** moves on.
-
-Quitting midway resumes where you were. A profile you had before stays as it
-is and never shows these screens.
-
-**If something fails,** the screen says why, with **Try again**:
-
-- **Axe could not start on this Mac:** often another program uses its port.
-  **Show log** opens the log folder.
-- **The download stopped:** check the connection. **Choose another account**
-  goes back.
-- **That did not work:** the provider refused the code or key. Codes expire
-  after a few minutes; **Try again** gives a new one.
-
-**If an `axe` server already runs on this Mac** (it answers `/healthz` on that
-port), Axe uses it, says so in one line, and never stops or restarts it.
-**Change** leads to another server. If it has bots, their chats open at once.
 
 ### Axe Cloud or your own server
 
@@ -213,11 +213,8 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
   (the name does not resolve on this Mac).
 - With bots but no chat, Axe opens the chat (one bot) or shows a bot picker
   (`desktop/src/renderer/components/hud.tsx`).
-- On this Mac, Claude, Codex (ChatGPT), OpenCode (Another provider) and
-  Antigravity (Google) install by themselves, with nothing to add first. Pi,
-  added later in the Control Plane, needs [Node.js](https://nodejs.org), which
-  macOS does not come with. On a remote server's hosted node nothing is needed
-  on your Mac.
+- Pi, added later in the Control Plane, needs [Node.js](https://nodejs.org) on
+  its node, which macOS does not come with.
 - Messages, docs, task specifications and run transcripts render Markdown
   like the portal, from the same renderer: Mermaid diagrams, KaTeX math,
   callouts and highlighted code ([Docs store](../concepts/docs-store.md)).
@@ -939,9 +936,7 @@ node with that code and asks for the API key when the server needs one.
 **Let agents run on this Mac** starts checked only for an Axe Cloud
 server (`https://*.axe-os.app`); any other link, including plain `http://`
 to an `axe-os.app` name, notes **Not an Axe Cloud address** and starts it
-unchecked. A link to plain `http://` on a host that is not this Mac or a LAN
-name or address also notes that the API key and all traffic travel
-unencrypted.
+unchecked.
 
 **What you should see:** **Settings** → **Local Node** shows **Node name**
 (with **auto-suffixed** when it got a suffix), **Identity**
@@ -1084,14 +1079,15 @@ stops at **⌘Q**. The owner's subscriptions and
 [server notice setting](../concepts/notifications.md#server-notices) decide
 which notifications reach Desktop. Desktop presents them (`desktop/src/main/notify/notification-center.ts`).
 
-1. After a bot's first answer, or with the first task, a card at the top
-   center of the window, over the canvas and the chat, offers **Turn on notifications**. It
-   stays above web pages and store widgets, which keep running under it
-   (`desktop/src/renderer/components/card-stack.tsx`). **Enable
+1. After a bot's first answer, or with the first task, Axe offers **Turn on
+   notifications**: in **Full** as a strip under the chat's header, else as a
+   card at the top center of the window, above web pages and store widgets,
+   which keep running under it (`desktop/src/renderer/components/notify-offer.tsx`).
+   It waits while [the tour](#the-tour) runs. **Enable
    notifications** subscribes the owner to escalated tasks, bot replies and
    mentions, and failed services and routines
    (`desktop/src/main/notify/offer.ts`), then shows one banner, which makes
-   macOS ask to allow notifications. **Not now** hides the card on this Mac.
+   macOS ask to allow notifications. **Not now** hides the offer on this Mac.
 2. A banner per chat collects a burst of messages (2.5 seconds) into one.
    None shows for the chat the focused window is showing, or while muted.
 3. Clicking a banner shows the window. A chat banner opens that chat (a
@@ -1240,15 +1236,9 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     With **Allow once**, or when the permission is gone by then, they do not
     run. A press in the chat never runs them.
   - Take over, **Stop**, **Revoke** and Remote control off close the question.
-- **Always yours.** No permission lets a bot do these through remote control:
-  send a message as you, fill in a password or a sealed form, change the remote
-  control permissions or your privacy choices, delete something, install an
-  update or switch the profile. Their names cannot be added to the list above
-  (`RC_OWNER_ONLY` in `desktop/src/shared/rc.ts`).
-- **Everything else you can do with a click, a bot can do too.** Buttons, ⌘K,
-  the menus and `axe rc` share one list of commands
-  (`desktop/src/shared/commands.ts`). Each one names its entry above or says why
-  it is only yours; see [What a bot can and cannot do](#what-a-bot-can-and-cannot-do).
+- **Some things are always yours**, whatever you allow: see
+  [What a bot can and cannot do](#what-a-bot-can-and-cannot-do) (`desktop/src/shared/commands.ts`, and
+  `RC_OWNER_ONLY` in `desktop/src/shared/rc.ts`).
 - **Owner calls** apply immediately without a lease (no window frame,
   attribution line only) and pause any active bot driver. Task runs and
   non-run credentials are refused with `rc_denied`.
@@ -1261,15 +1251,11 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     payload) once in the same live run without creating a run lease; the next
     request prompts again. A one-time `show` does not authorize later reads or
     writes, and a one-time `watch` covers only that read-only stream.
-  - **Allow this run** — grants all supported remote-control actions (reads,
-    watch, layout/view controls, and settings: `settings.theme`, `settings.appIcon`,
-    `companion.side` and the notification settings) for that bot run without repeat prompts until the run
-    ends.
+  - **Allow this run** — grants all window and settings controls, except
+    screenshots, for that bot run without repeat prompts until it ends.
   - **Always allow `<bot>`** — grants the same supported window and settings
     controls for that bot across runs on this Mac until revoked.
-  - **The tour** — while [the tour](#the-tour) runs, its bot has the same
-    controls without a prompt, but no screenshots. Pressing the button that
-    starts the tour, or sending `/onboard`, grants it.
+  - **The tour** — see [The tour](#the-tour).
   **Settings → Remote Control** has a master **Allow remote control** on/off
   switch (turning it on does not automatically grant permission to bots; turning
   it off ends all active control and pending requests) and the
@@ -1283,8 +1269,8 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   bot-writable.
 - **An always-allowed bot starts with the window in its prompt:** when a run
   of such a bot starts, the server asks Desktop for the summary above and puts
-  it into the prompt. Nobody is asked and no frame shows. A bot you have not
-  always allowed gets nothing, and a Desktop that does not answer within 0.3 s
+  it into the prompt. Nobody is asked and no frame shows. Any other bot,
+  except the one giving [the tour](#the-tour), gets nothing, and a Desktop that does not answer within 0.3 s
   is left out.
 - **Watching/driving indicator, pause, takeover and undo:** one blue ring
   around the whole window says that a bot is there, the same in every layout.
@@ -1310,9 +1296,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   that ends its own lease with `axe rc end` may take control again later in
   the same run, with the permission you gave that run.
 - Each call waits up to 5 s (`--timeout`, at most 30 s) for Desktop to execute
-  after consent, plus up to 60 s (`--consent-timeout`, at most 120 s; or
-  `--no-wait`) for a bot consent prompt; with the window closed it fails with
-  `rc_unavailable`.
+  after consent; with the window closed it fails with `rc_unavailable`.
 - **Separate screenshot grant & sealed-form masking:** `workspace.screenshot`
   requires its own explicit consent prompt (**Allow once**, **Allow screenshots
   this run**, or **Always allow screenshots for `<bot>`**, revocable in
@@ -1377,25 +1361,11 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     quiet **Update available** pill appears beside it; clicking it reloads.
     The pane never swaps itself mid-read, except through
     `workspace.pane.configure` (`desktop/src/renderer/canvas/presets/generated-widget-pane.tsx`).
-- `axe rc watch [PATH…]` streams an initial `snapshot` followed by
-  revisioned `patch` events coalesced at 50 ms on Desktop and `lease`
-  lifecycle events, ending with `offline` if Desktop disconnects or
-  `rc_ended` if the watcher's lease ends.
 
 ### What a bot can and cannot do
 
-With your permission, a bot can do this in the window:
-
-| Area | With `axe rc` |
-|---|---|
-| Window | full screen, size, theme, going back |
-| Chat | show, hide, dock and size it; open a chat, a thread or a message; the chat list; thread width and focus; put a draft in the message box |
-| Canvas | open, select, rename, move and close tabs; place and collapse the tab rail; undo and redo; save and open layouts |
-| Panes | open, split, close, select, zoom, resize, move, configure, navigate, open in a window, and use a pane's own buttons |
-| Search and previews | search with a query and a filter, open a result, preview an item, open it in a pane |
-| Settings | open any section; theme, app icon, notifications, voice, checking for updates |
-
-These stay yours, and a bot that tries is told so (`rc_denied`):
+A bot can do everything else in the window with your permission, with the
+paths and actions above. These it cannot:
 
 | Only you | Why |
 |---|---|
@@ -1493,8 +1463,6 @@ axe rc set settings.notifications.mute=hour
   `settings.notifications.*` changes this Mac only.
 - An open section follows at once. An unknown bot or a value outside the table
   is refused with `rc_invalid`, and nothing in that call is applied.
-- Nothing else in Settings has a path: the connection, API keys, the local
-  node, the CLI, updates and Remote Control's own permissions stay yours.
 
 ### Store widgets
 

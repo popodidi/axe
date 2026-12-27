@@ -1,6 +1,6 @@
 # Dashboard design contract
 
-The read-only dashboard (`web/`) is a dense data surface for watching an axe
+The dashboard (`web/`) is a dense data surface for watching an axe
 server. This page records the design intent; the tokens, components and
 browser tests are the reference for exact values and geometry.
 
@@ -117,14 +117,9 @@ other button changes state. The control plane is the allowlist in
 each write (store doc `harvis/docs/decisions/axe-channels-and-cloud-login.md`
 §3.3, §3.4, tasks 2993 and 2995).
 The doc page (`/d/<path>`) takes comments (store doc
-`harvis/docs/decisions/axe-doc-comments.md`, option A, rev 2.2). With the
-side rails the metadata rail switches between **Info** and **Comments N**
-(threads by state, then the composer for a comment on the whole doc); the
-doc keeps its width. Narrower, a quiet **Comments N** button in the page's
-sticky top bar, beside the theme toggle, opens the same pane as a non-modal
-drawer (full width on a phone). Nothing sits below the doc. Markdown prose takes a selection **Comment** pill and a small
-composer at the selection. Posting never opens the drawer (the highlight and
-the count confirm it); **Delete** (author or owner) asks first (task 3500).
+`harvis/docs/decisions/axe-doc-comments.md`, option A, rev 2.2). How it
+looks: [Docs store](../user/concepts/docs-store.md). Posting never opens the
+drawer (the highlight and the count confirm it).
 **Ask a bot** opens a prefilled note and a bot picker that always shows
 the target; sending is one background wake `via axe_control_plane`
 (`web/components/dashboard/doc-comments.tsx`, `web/lib/doc-comments.ts`).
@@ -140,9 +135,10 @@ owner writes on the server's allowlist, from the server's own pages
 the board presses are on it, but no page sends them. A runtime login's
 secret never leaves the owner's browser or Axe Desktop in plaintext: it is
 sealed to the node's key ([Sealed forms](../user/concepts/sealed-forms.md);
-where, `web/lib/seal-inline.ts`). Every page and read needs a read session, an HttpOnly
+where, `web/lib/seal-inline.ts`). Unless the server runs without
+sign-in, every page and read needs a read session, an HttpOnly
 cookie the owner gets once per browser from a one-time `axe web login-link`
-(or the token on `/login`); a browser without one gets the login page, and
+(or an owner API key on `/login`); a browser without one gets the login page, and
 signing in there returns to the page it asked for.
 Panes follow server changes without restarting a read in flight
 (`web/lib/live-load.ts`): changes come a second or more apart while runs are

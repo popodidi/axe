@@ -859,15 +859,13 @@ The doc, blob, service and tunnel bodies are the typed requests in
 only the comment's author or the owner may remove it. Binary blob upload
 (`POST /api/blobs`) and download (`GET /api/blobs/{sha}`) stay streamed over
 HTTP, while `blob.list`, `blob.resolve` and `blob.link` (201) run through the
-service layer. `service.list` also keeps its legacy
-`GET /api/bots/{bot}/services` alias; `tunnel.*` ops answer 404 when tunnels
+service layer. `tunnel.*` ops answer 404 when tunnels
 are off on the server.
 
 The node, runtime, subscription, notification, setup, owner-identity, label,
 run, session, stats, usage and metadata operations also live in `axe-service`
 (`crates/axe-service/src/{node,runtime,notify,setup,owner,label,run,meta}_ops.rs`).
-`subscription.rm` is `DELETE /api/subscriptions` alongside the legacy
-`POST /api/subscriptions/remove` alias; writes to subscriptions, notifications
+Writes to subscriptions, notifications
 and notification sinks are `Class::Work` (`Work::Principal`), so a bot or task
 run may change only its own unless granted `bot.control`. Only explicit
 transport adapters stay outside `axe-service`: probes (`/healthz`, `/metrics`),
@@ -900,7 +898,7 @@ restart forgets the list until the clients reconnect.
   connected client (several: `rc_ambiguous`).
 - `rc.list` returns `{"clients": [{"client_id", "kind", "name", "profile",
   "app_version", "rc", "enabled", "features", "connected_at", "active_at"}]}`;
-  `features` are the verbs it answers beyond the first ones (`run`, `brief`).
+  `features` are the verbs it answers beyond the first ones (`run`, `ask`, `brief`).
 - `rc.show` (`?paths=a,b`, `?reason=`, each a path, action or prefix) returns the
   client's `{"client", "schema_rev", "rev", "manifest", "state"}`; each manifest
   entry has `name`, `action` (true for an action), `kind` (`read`, `write`
@@ -966,8 +964,8 @@ For each unary call the server sends
 `{"type": "rc_res", "rid", "ok": true, "body"}` or `{"type": "rc_res",
 "rid", "ok": false, "error": {"status", "code", "message", "hint", ...}}`.
 The server itself sends `brief` when a bot run is claimed: the client answers
-`{"window"}` for a bot its owner always allows and refuses any other, without
-asking anyone. All clients together have 300 ms.
+`{"window"}` for a bot its owner always allows or the one giving the tour, and
+refuses any other, without asking anyone. All clients together have 300 ms.
 If the caller disconnects or times out before the client answers, the
 server sends `{"type": "rc_cancel", "rid"}` so the client dismisses any
 waiting consent prompt. When a bot run finishes (`bot_finish`), the server
@@ -999,7 +997,8 @@ A client's error passes through with its `code` (an `rc_` name, else
 `driver`), and its status clamped to 400-499, so a client never reports a
 server fault. Axe Desktop's: `rc_unknown` (no such path or action),
 `rc_invalid` (a value its schema refuses), `rc_denied` (task or non-run
-caller, `private` read, `data` write, Remote control Off, or refusal/muted
+caller, `private` read, `data` write, a read-only path, something always the
+owner's, Remote control Off, or refusal/muted
 bot), `rc_consent_pending` (a consent prompt is already open for this bot,
 or `--no-wait` was passed), `rc_consent_timeout` (408; the owner did not
 answer the consent prompt within `consent_timeout_ms`; does not increment
@@ -1088,15 +1087,9 @@ bound the half-open range `[M.(N-4).0, M.(N+1).0)` and `recommended` is the
 server's own version (`desktop_compat` in `crates/axe-core/src/version.rs`),
 for example `{"min": "0.14.0", "max": "0.19.0", "recommended": "0.18.0"}`.
 A `sha-<commit>` build and servers from before the field omit it; a client
-reads its absence as no bound. Protocol 2 is the one user-scoped chat socket and threads.
-Protocol 3 adds runtime names in a stored rule's existing `use[].harness`
-string and the optional selection preview in `GET /api/runtime-config`.
-Older nodes skip exact runtime entries. Upgrade nodes before relying on them.
-Protocol 4 is the node that never asks for work: `min_node_protocol` is 4,
-while CLIs of any level are served.
-Protocol 5 adds optional `model_limits` to runtime reports and rule
-explanations. Older nodes omit them and older servers can ignore them.
-Both minimums stay the same.
+reads its absence as no bound. What each protocol
+level added is listed at `PROTOCOL` in `crates/axe-core/src/version.rs`.
+`min_node_protocol` is 4, while CLIs of any level are served.
 The node, the CLI and Axe Desktop send their level on every request and
 WebSocket upgrade as
 `x-axe-protocol: N` (`crates/axe-core/src/version.rs`); a request without it
