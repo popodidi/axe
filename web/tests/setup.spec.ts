@@ -178,10 +178,12 @@ test("a finished checklist never shows the hint", async ({ page }) => {
   await expect(page).toHaveURL(/\/nodes(\?|$)/);
 });
 
-test("g u lands on Settings' Runtimes section", async ({ page }) => {
+test("/runtimes and g u land on Settings' Runtimes section", async ({ page }) => {
   const st = await mockSetup(page);
   st.dismissed = ["start_panel"];
-  await page.goto("/?server=http://axe.test");
+  await page.goto("/runtimes?server=http://axe.test");
+  await expect(page).toHaveURL(/\/settings\?server=[^&]+&section=runtimes$/);
+  await expect(page.locator("#settings-runtimes")).toBeFocused();
   // Runtimes is no longer in the nav.
   await expect(page.getByRole("navigation", { name: "Views" }).getByRole("button", { name: "Runtimes" })).toHaveCount(0);
   await openView(page, "Tasks");

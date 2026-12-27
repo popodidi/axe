@@ -78,6 +78,7 @@ fn server_serves_the_dashboard_at_root() {
         "/bots/tn-cos",
         "/services/a%2Fb",
         "/stats/cost",
+        "/runtimes",
     ] {
         let (status, mime, page) = get(&srv, path);
         assert_eq!(status, 200, "{path}");

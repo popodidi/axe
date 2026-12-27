@@ -348,7 +348,7 @@ and `stale` flags an old report. A node that cannot run a pick says so with
 its id and runtimes (`unknown agent X: node b has …`, `Dispatcher::missing`
 in `crates/axe-node/src/dispatch.rs`). A node's
 `claim` and `bot_claim` operations (each at the fence of the server's offer),
-the services it is handed over its link
+`POST /api/claim` with a node key, the services it is handed over its link
 and the service tokens it may mint cover only work bound to it (a bot allowed
 on the node, a task on its pinned or requested node, else its owner's allowed
 nodes, `node_bind::task_nodes`; a service on its node), so a
@@ -645,7 +645,7 @@ CLI and the registry against each other.
 | `blob.list` | Read | `GET /api/blobs` | | `axe blob list` | `blob.rw` | |
 | `blob.resolve` | Read | `GET /api/blobs/resolve` | | | `blob.rw` | |
 | `blob.link` | Write | `POST /api/blobs/{sha}/link` | | `axe blob link` | `blob.rw` | Collaboration |
-| `service.list` | Read | `GET /api/services` | | `axe service list` | `service.manage` | |
+| `service.list` | Read | `GET /api/services` | `GET /api/bots/{bot}/services` | `axe service list` | `service.manage` | |
 | `service.show` | Read | `GET /api/services/{name}` | | `axe service show` | `service.manage` | |
 | `service.set` | Write | `PUT /api/services/{name}` | | `axe service set` | `service.manage` | Work |
 | `service.start` | Write | `POST /api/services/{name}/start` | | `axe service start` | `service.manage` | Work |
@@ -788,7 +788,7 @@ CLI and the registry against each other.
 | `runtimes.rm` | Destructive | `DELETE /api/runtimes/{name}` | | `axe runtimes rm` | `runtime.manage` | Security |
 | `subscription.list` | Read | `GET /api/subscriptions` | | | `bot.read` | |
 | `subscription.add` | Write | `POST /api/subscriptions` | | | `bot.self` | Work |
-| `subscription.rm` | Destructive | `DELETE /api/subscriptions` | | | `bot.self` | Work |
+| `subscription.rm` | Destructive | `DELETE /api/subscriptions` | `POST /api/subscriptions/remove` | | `bot.self` | Work |
 | `notification.list` | Read | `GET /api/notifications` | | | `bot.read` | |
 | `notification.show` | Read | `GET /api/notifications/{id}` | | | `bot.read` | |
 | `notification.read` | Write | `POST /api/notifications/read` | | | `bot.self` | Work |
@@ -859,13 +859,15 @@ The doc, blob, service and tunnel bodies are the typed requests in
 only the comment's author or the owner may remove it. Binary blob upload
 (`POST /api/blobs`) and download (`GET /api/blobs/{sha}`) stay streamed over
 HTTP, while `blob.list`, `blob.resolve` and `blob.link` (201) run through the
-service layer. `tunnel.*` ops answer 404 when tunnels
+service layer. `service.list` also keeps its legacy
+`GET /api/bots/{bot}/services` alias; `tunnel.*` ops answer 404 when tunnels
 are off on the server.
 
 The node, runtime, subscription, notification, setup, owner-identity, label,
 run, session, stats, usage and metadata operations also live in `axe-service`
 (`crates/axe-service/src/{node,runtime,notify,setup,owner,label,run,meta}_ops.rs`).
-`subscription.rm` is `DELETE /api/subscriptions`; writes to subscriptions, notifications
+`subscription.rm` is `DELETE /api/subscriptions` alongside the legacy
+`POST /api/subscriptions/remove` alias; writes to subscriptions, notifications
 and notification sinks are `Class::Work` (`Work::Principal`), so a bot or task
 run may change only its own unless granted `bot.control`. Only explicit
 transport adapters stay outside `axe-service`: probes (`/healthz`, `/metrics`),
@@ -1082,9 +1084,9 @@ release a node fetches that build as: `v<tag>` for a release, else
 largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
 the top level. A release build (`artifact` `v<M>.<N>.<z>`) also reports
 `desktop_compat`, the Axe Desktop versions it works with: `min` and `max`
-bound the half-open range `[M.(N-1).0, M.(N+1).0)` and `recommended` is the
+bound the half-open range `[M.(N-4).0, M.(N+1).0)` and `recommended` is the
 server's own version (`desktop_compat` in `crates/axe-core/src/version.rs`),
-for example `{"min": "0.15.0", "max": "0.17.0", "recommended": "0.16.2"}`.
+for example `{"min": "0.14.0", "max": "0.19.0", "recommended": "0.18.0"}`.
 A `sha-<commit>` build and servers from before the field omit it; a client
 reads its absence as no bound. Protocol 2 is the one user-scoped chat socket and threads.
 Protocol 3 adds runtime names in a stored rule's existing `use[].harness`

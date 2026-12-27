@@ -21,11 +21,11 @@ pub fn built() -> bool {
 }
 
 /// The dashboard's view paths (`/tasks`, `/bots/<name>`, `/stats/cost`,
-/// `web/lib/route.ts`): each is the dashboard page, which reads the view from
-/// the path.
-const VIEWS: [&str; 11] = [
+/// `web/lib/route.ts`), and `runtimes`, which Axe Desktop before v0.17 opens: each is the
+/// dashboard page, which reads the view from the path.
+const VIEWS: [&str; 12] = [
     "tasks", "nodes", "routines", "services", "tunnels", "bots", "goals", "store", "stats",
-    "settings", "access",
+    "runtimes", "settings", "access",
 ];
 
 /// The embedded file for a request path: the file itself, then `<path>.html`

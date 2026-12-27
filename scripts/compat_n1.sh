@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# The N-1 minor contract for a candidate `axe` (release-gate.yml, job
-# compat-n1): a database written by the previous minor's release opens and
-# migrates under the candidate, that release's CLI works against the candidate
+# What a release keeps working, for a candidate `axe` and one older release
+# (release-gate.yml, job compat-n1, runs it for the previous minor and the
+# oldest one promised, scripts/compat_minors.py; "previous" below is either):
+# a database written by that release opens and migrates under the candidate, that release's CLI works against the candidate
 # server, and so does its node, unless the candidate raised the nodes' minimum
 # protocol past it: then it is paused cleanly until it is upgraded. Disposable state in a scratch HOME on loopback; no
 # network beyond 127.0.0.1.
@@ -11,8 +12,8 @@
 # 2. The candidate server opens the same database: it migrates to this
 #    checkout's SCHEMA_VERSION (crates/axe-core/src/db.rs) and the first task
 #    reads back.
-# 3. The previous release's CLI adds and reads tasks on the candidate server,
-#    and `GET /api/version` serves its protocol. Its node, by protocol:
+# 3. The previous release's CLI adds, reads and changes tasks, bots, chats,
+#    services, docs and subscriptions on the candidate server, and `GET /api/version` serves its protocol. Its node, by protocol:
 #    - served (`min_node_protocol` or above): it runs a second stub task;
 #    - older (a contract release): it stays connected across the server's
 #      upgrade, gets HTTP 426 `upgrade_required` for new work, finishes the
@@ -181,7 +182,45 @@ PY
   stop_node
   echo "ok: the candidate's node in its place ran task $second"
 fi
-with old task list --all > /dev/null || fail "old CLI: task list"
-echo "ok: previous CLI reads the candidate server"
+# Its CLI: a command that fails or that it cannot parse the reply of (it then
+# retries, so the time is bounded) is a break. A removed one is dropped here
+# only when no release in the promise has it.
+cli() {
+  timeout 20 env -i HOME="$work/home" PATH="$work/old:/usr/bin:/bin" AXE_SERVER="$url" \
+    axe "$@" > "$work/cli.log" 2>&1 || fail "old CLI: axe $*"
+}
+echo hello > "$work/note.md"
+cli task list --all
+cli task show "$first"
+cli task note "$first" "a note"
+cli bot add helper --label compat
+cli bot list
+cli bot show cos
+cli bot set cos --why compat --notes-file "$work/note.md"
+cli bot pause helper
+cli bot resume helper
+cli bot schedule add tick --bot cos --cron "0 5 * * *" --objective compat --why compat
+cli bot schedule rm tick --bot cos --why compat
+cli chat new --with bot:cos
+cli chat list
+cli service set compat-svc --owner bot:cos --command "sleep 1000"
+cli service list
+cli service rm compat-svc
+cli subscription set --label compat
+cli subscription rm --label compat
+cli doc set compat/note.md "$work/note.md"
+cli doc show compat/note.md
+# Routes older clients call and this release's own do not: `task claim`
+# (a CLI before v0.17), removing a subscription (Axe Desktop before v0.17) and
+# a bot's services.
+route() {
+  curl -sS --fail-with-body -X "$1" -H "x-axe-protocol: $old_protocol" -H 'content-type: application/json' \
+    ${3:+-d "$3"} "$url$2" > "$work/route.log" 2>&1 || fail "$1 $2"
+}
+route POST /api/claim '{"by":"compat"}'
+route POST /api/subscriptions '{"principal":"bot:cos","label":"compat","why":"compat"}'
+route POST /api/subscriptions/remove '{"principal":"bot:cos","label":"compat","why":"compat"}'
+route GET /api/bots/cos/services
+echo "ok: previous CLI and routes work on the candidate server"
 stop
 echo "compat-n1 ok"

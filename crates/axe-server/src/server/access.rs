@@ -756,6 +756,7 @@ pub fn route_perm(method: &str, path: &[&str]) -> Option<(&'static str, String)>
         // A node's or Axe (macOS)'s telemetry on its way out: not for bots
         // and runs.
         ["api", "telemetry"] if !read => "dispatcher.report",
+        ["api", "claim"] => "task.rw",
         _ => return None,
     };
     Some((perm, resource))
@@ -838,6 +839,39 @@ pub(super) fn node_gate(st: &State, req: &Request) -> Option<Response> {
         return None;
     }
     let body = json!({"error": why, "node": node});
+    Some(Response {
+        status: 403,
+        body: serde_json::to_vec(&body).unwrap_or_default(),
+    })
+}
+
+/// `POST /api/claim` by a bot or task run: it takes whichever task is next,
+/// which is the node's to do. As the service layer's owned-work gate: refused
+/// (403) with `[server] owned_work = "enforce"` (default), let through with
+/// `"audit"`, and an `iam_events` row either way.
+pub(super) fn claim_gate(st: &State, req: &Request) -> Option<Response> {
+    let Cred::Token { t, enforce: true } = &req.auth(st).cred else {
+        return None;
+    };
+    if req.method != "POST" || req.path != ["api", "claim"] || iam::kind_of(&t.principal) != "bot" {
+        return None;
+    }
+    let enforce = st.cfg.server.owned_work == crate::config::OwnedWork::Enforce;
+    let kind = if enforce { "deny" } else { "would_deny" };
+    let why = format!(
+        "{} may not claim a task: the node claims tasks",
+        t.principal
+    );
+    let detail = json!({"principal": t.principal, "method": req.method, "route": "/api/claim",
+        "mode": if enforce { "enforce" } else { "audit" }});
+    let (by, now) = (req.auth(st).by(), crate::remote::epoch());
+    if let Err(e) = iam::record(&st.conn(), &by, kind, "task", &detail, Some(&why), now) {
+        axe_core::warn!("axe server: claim {kind}: {e:#}");
+    }
+    if !enforce {
+        return None;
+    }
+    let body = json!({"error": why, "missing_perm": "bot.control"});
     Some(Response {
         status: 403,
         body: serde_json::to_vec(&body).unwrap_or_default(),
@@ -1253,6 +1287,7 @@ mod tests {
             ["api", "tokens", "pairing", "redeem"]
             | ["api", "nodes", "join"]
             | ["api", "dispatcher", ..]
+            | ["api", "claim"]
             | ["api", "telemetry"]
             | ["api", "backup" | "session-end"] => Class::Security,
             _ => return None,

@@ -43,6 +43,30 @@ header says why and how it prevents that. Copy `axe` out of the shared dir
 before running it outside the script, and point `AXE_BIN` at it for the
 Desktop tests.
 
+## What a release keeps working
+
+A server release works with the Axe apps, CLIs and nodes of the last two weeks
+of minor releases. Two minors ship a week, so that is the four minors before it
+(`COMPAT_MINORS` in `crates/axe-core/src/version.rs`): v0.18 works with v0.14
+and newer. For nodes the two weeks count from v0.17: an older node is paused
+until it is upgraded.
+
+**A released command, flag, API field or protocol level is removed only once
+the release that deprecated it is at least 14 days old.** The same holds for an
+API route and an operation. So first release the replacement and say in that
+release's changelog that the old name is deprecated, then delete it in the first
+minor cut 14 days or more after that release was published. Until then:
+
+- a reply keeps the field with the same type, also when it is now always empty;
+- a request that still sends the old field, also as `null`, is accepted;
+- the old route answers as before.
+
+The release gate checks it with real old releases
+([compatibility with older minors](#tagged-release-gate)). A route or field
+only an old Axe app uses is not seen there: search the source of the oldest
+minor still promised (`git grep NAME v0.14.0 -- desktop packages crates`)
+before you delete one.
+
 ## Node and CLI protocol
 
 CLIs may lag the server down to its `min_protocol` and nodes down to its
@@ -52,14 +76,14 @@ serving those levels
 `PROTOCOL`, `MIN_PROTOCOL` and `MIN_NODE_PROTOCOL` in
 `crates/axe-core/src/version.rs`; a change only nodes see raises only theirs. A change
 to what a node or the CLI and the server say to each other ships in two
-releases:
+steps:
 
 - **Expand.** Bump `PROTOCOL`. The server serves the new shape and every
   level down to the minimums: new request fields are optional, new response
   fields decode with `#[serde(default)]`, old operations and fields stay, and
   the minimums are unchanged.
-- **Contract**, a later release, once the installs that matter run the
-  expand build: raise the minimum and delete the old paths. Clients below
+- **Contract**, a later release, once the expand release is at least 14 days
+  old ([above](#what-a-release-keeps-working)): raise the minimum and delete the old paths. Clients below
   it get HTTP 426 `upgrade_required`. A migration that drops what the old
   shape needs belongs here.
 
@@ -172,10 +196,16 @@ wait for it.
   retaken once in the same run (`perf_gate.py retake-eligible`), with both
   verdicts kept; any other invalid measurement or a regressed metric still
   fails.
-- **N-1 minor compatibility** (`compat-n1`, `scripts/compat_n1.sh`): the
-  previous minor's public `v<X>.<Y-1>.0` Linux release writes a database
-  that the candidate server migrates to its `SCHEMA_VERSION`, then that
-  release's CLI and node work against the candidate server. When the
+- **Compatibility with older minors** (`compat-n1`, `scripts/compat_n1.sh`),
+  once for the previous minor and once for the oldest one the candidate must
+  work with ([What a release keeps working](#what-a-release-keeps-working)).
+  `scripts/compat_minors.py` picks them from the published releases: a
+  minor's first release stands for it (v0.17 starts at v0.17.1), and `main`
+  between two cuts counts as the next minor. The job fails when either did not
+  run. That minor's public Linux release writes a database that the candidate
+  server migrates to its `SCHEMA_VERSION`, then its CLI (tasks, bots, chats,
+  services, docs, subscriptions) and node work against the candidate server.
+  When the
   candidate's `MIN_NODE_PROTOCOL` is above that node's level, the node must
   pause cleanly instead (426, its run finishes, new work waits) and the
   candidate's node must run what waited.

@@ -98,10 +98,10 @@ NO_READER = (
     'AGENTS.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'LICENSE-APACHE', 'LICENSE-MIT',
     'Dockerfile', '.dockerignore', '.gitignore', 'package.json', 'package-lock.json',
     'scripts/check_doc_links.py', 'scripts/check_telemetry.py', 'scripts/test_check_telemetry.py',
-    'scripts/compat_n1.sh', 'scripts/github_release.py',
+    'scripts/compat_minors.py', 'scripts/compat_n1.sh', 'scripts/github_release.py',
     'scripts/install_electron.mjs', 'scripts/perf_gate.py', 'scripts/release_branch.py',
     'scripts/release_gate_evidence.py', 'scripts/release_image.py', 'scripts/release_notes.py',
-    'scripts/smoke_image.sh', 'scripts/start_s3.sh', 'scripts/test_perf_gate.py', 'scripts/test_release_branch.py',
+    'scripts/smoke_image.sh', 'scripts/start_s3.sh', 'scripts/test_compat_minors.py', 'scripts/test_perf_gate.py', 'scripts/test_release_branch.py',
     'scripts/test_release_gate_evidence.py', 'scripts/test_release_image.py',
 )
 
