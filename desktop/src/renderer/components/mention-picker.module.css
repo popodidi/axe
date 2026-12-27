@@ -35,6 +35,11 @@
   background: var(--surface-selected);
 }
 
+/* On the dark overlay the lighter fills all but vanish. */
+:global(:root:not([data-theme="light"])) .rowActive {
+  background: var(--surface-3);
+}
+
 .rowActive .label {
   font-weight: 600;
 }

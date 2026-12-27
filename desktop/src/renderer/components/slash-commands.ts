@@ -61,7 +61,7 @@ export type SlashCommandExecutionResult =
   | { outcome: "unavailable"; error: string };
 
 /** Supported icon identifiers for active slash-command pills in the composer. */
-export type SlashCommandIcon = "thread" | "command";
+export type SlashCommandIcon = "thread";
 
 /** Descriptor for one slash command in the composer registry. */
 export interface SlashCommandDescriptor {
@@ -69,7 +69,7 @@ export interface SlashCommandDescriptor {
   readonly name: string;
   /** Other names that run it when typed in full; the picker does not list them. */
   readonly aliases?: readonly string[];
-  /** Optional icon rendered inside the active leading command pill. */
+  /** Optional icon in the command's pill, before its `/name`. */
   readonly icon?: SlashCommandIcon;
   /** Optional subtle inline placeholder shown after the pill while args are empty. */
   readonly placeholder?: string;

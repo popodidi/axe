@@ -152,7 +152,7 @@ function createKindSvg(kind: string): SVGSVGElement {
   return svg;
 }
 
-function createSlashIconSvg(icon: SlashCommandIcon = "command"): SVGSVGElement {
+function createSlashIconSvg(icon: SlashCommandIcon): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("viewBox", "0 0 16 16");
   svg.setAttribute("fill", "none");
@@ -174,8 +174,6 @@ function createSlashIconSvg(icon: SlashCommandIcon = "command"): SVGSVGElement {
       d: "M2.5 3.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7l-3 2.5v-2.5h-.5a1 1 0 0 1-1-1z",
     });
     add("path", { d: "M5.5 5.5h5M5.5 8h3" });
-  } else {
-    add("path", { d: "M9.8 3.2L6.2 12.8" });
   }
   return svg;
 }
@@ -444,11 +442,13 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           setCaretRect(null);
           return;
         }
+        // The lists sit clear of the whole message box, not only of the caret's line.
+        const row = host.closest<HTMLElement>("[data-composer-row]")?.getBoundingClientRect() ?? coords;
         setCaretRect({
           left: coords.left,
           right: coords.right,
-          top: coords.top,
-          bottom: coords.bottom,
+          top: row.top,
+          bottom: row.bottom,
         });
         const paneEl = host.closest<HTMLElement>("[data-pane]") ?? host.closest<HTMLElement>("[data-composer-pane]");
         if (paneEl) {
@@ -747,7 +747,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
               dom.setAttribute("title", `/${name} — ${descriptor.description}`);
             }
 
-            dom.appendChild(createSlashIconSvg(descriptor?.icon));
+            if (descriptor?.icon) dom.appendChild(createSlashIconSvg(descriptor.icon));
             const labelEl = document.createElement("span");
             labelEl.className = styles.slashPillText;
             labelEl.textContent = `/${name}`;

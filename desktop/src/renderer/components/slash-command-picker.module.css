@@ -33,6 +33,11 @@
   background: var(--surface-hover);
 }
 
+/* On the dark overlay the lighter fills all but vanish. */
+:global(:root:not([data-theme="light"])) .rowActive {
+  background: var(--surface-3);
+}
+
 .rowDisabled {
   opacity: 0.62;
   cursor: not-allowed;

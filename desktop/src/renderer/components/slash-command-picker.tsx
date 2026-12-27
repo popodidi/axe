@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
+  applyPickerPlacement,
   computePickerPlacement,
   type CaretRect,
   type PickerPlacement,
@@ -66,12 +67,9 @@ export function SlashCommandPicker({
 
   useLayoutEffect(() => {
     const el = popupRef.current;
-    if (!open || !pos || !el) return;
-    el.style.left = `${pos.left}px`;
-    el.style.top = `${pos.top}px`;
-    el.style.width = `${pos.width}px`;
-    el.style.maxHeight = `${pos.maxHeight}px`;
-  }, [open, pos]);
+    if (!open || !pos || !caret || !el) return;
+    applyPickerPlacement(el, pos, caret);
+  }, [open, pos, caret]);
 
   useEffect(() => {
     const el = popupRef.current;
