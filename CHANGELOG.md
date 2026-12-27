@@ -8,7 +8,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Breaking
 
-- **What v0.17 kept for v0.16 clients is gone.** The routes `POST /api/claim`, `POST /api/subscriptions/remove` and `GET /api/bots/{bot}/services`, the node operation `rule_import`, `heartbeat_seconds` and `heartbeat` on a bot, the portal path `/runtimes` and the exception for protocol 3 nodes. A config that still sets `[node] push_dispatch` is refused: delete the line before you upgrade. See [Upgrade to v0.18](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.18.md).
+- **A config with `[node] push_dispatch` is refused.** v0.17 warned about it: delete the line before you upgrade. The node operation `rule_import` and the exception for protocol 3 nodes are gone too; a v0.17 node uses neither. See [Upgrade to v0.18](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.18.md).
 
 ### Highlights
 
@@ -18,6 +18,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Changes and fixes
 
+- **A server works with the last two weeks of releases.** A v0.18 server works with the Axe apps and CLIs from v0.14 on, not only with v0.17, so you can update them later than the server. Nodes older than v0.17 stay paused until you upgrade them. From now on a released command, flag, API field or protocol level goes only once the release that deprecated it is at least 14 days old. See [Development](https://github.com/popodidi/axe/blob/main/docs/user/guides/development.md#what-a-release-keeps-working).
 - **Axe starts on a Mac without Apple's developer tools.** The server ran the `git` program to keep its docs, and a new Mac has none until Apple's command line developer tools are installed, so Axe (macOS) did not start there. axe now reads and writes the doc store itself, for every server. The store on disk stays the git repository it was: nothing is migrated, and older versions can read it. `git` is still needed for work with repositories, and a task that needs one says so. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md#3-first-run).
 - **Signing in to a runtime no longer waits a fixed time.** A web sign-in answered after five seconds whatever happened, and a node took a runtime you added or signed in to at its next slow pass. The link now comes as soon as the CLI prints it, the node acts at once, and Axe (macOS) goes on when its server and node say they run instead of three seconds later. A sign-in that prints no link still ends after five seconds. A CLI being installed reports how much is downloaded.
 - **Notifications are offered after the first answer.** Axe (macOS) showed **Turn on notifications** as soon as there was a chat. It now waits until a bot has answered or there is a task, and says in one line what you get. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md#5d-notifications).

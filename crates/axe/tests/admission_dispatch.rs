@@ -863,6 +863,7 @@ fn add_bot(env: &Env, name: &str) {
             identity: "I".into(),
             conduct: "C".into(),
             notes: String::new(),
+            heartbeat: None,
             nudge_after: None,
             labels: vec!["a".into()],
         },

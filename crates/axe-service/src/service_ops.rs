@@ -40,7 +40,10 @@ pub static LIST: Op = Op {
         method: "GET",
         path: "/api/services",
     },
-    legacy: &[],
+    legacy: &[Route {
+        method: "GET",
+        path: "/api/bots/{bot}/services",
+    }],
     cli: Some(["service", "list"]),
     perm: PERM,
     resource_of: None,
@@ -171,8 +174,12 @@ fn named(call: &Call) -> Result<service::Service, ServiceError> {
 }
 
 fn list(call: &Call) -> Result<Reply, ServiceError> {
+    let owner = match call.req.param("bot") {
+        "" => call.req.query("owner").map(String::from),
+        b => Some(format!("bot:{b}")),
+    };
     let f = service::Filter {
-        owner: call.req.query("owner").map(String::from),
+        owner,
         labels: db::label_filter(call.req.query("label"))?,
         kind: call.req.query("kind").map(String::from),
     };

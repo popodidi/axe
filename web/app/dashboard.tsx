@@ -308,7 +308,7 @@ function Portal() {
     },
     [],
   );
-  // `/` or a parameter the view does not own: its canonical URL.
+  // `/`, `/runtimes` or a parameter the view does not own: its canonical URL.
   useEffect(() => {
     const url = canonical();
     if (url) window.history.replaceState(null, "", url);

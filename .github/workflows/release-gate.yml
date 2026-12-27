@@ -21,13 +21,14 @@ run-name: release-gate ${{ inputs.candidate_sha != '' && inputs.candidate_sha ||
 #   - Self-contained synthetic real-clock profiling (web/perf + desktop/perf
 #     --gate-mode + scripts/perf_gate.py) with raw traces deleted before exit;
 #     a measurement invalid only by profiler overhead is retaken once.
-#   - N-1 minor compatibility (compat-n1, scripts/compat_n1.sh): the previous
-#     minor's public v<X>.<Y-1>.0 release writes a database that the candidate
-#     migrates, then that release's CLI and node work against the candidate (a
-#     node below a raised minimum pauses cleanly and resumes once upgraded).
+#   - Compatibility with older minors (compat-n1, scripts/compat_n1.sh), for the
+#     previous minor and the oldest one promised (scripts/compat_minors.py):
+#     its public release writes a database that the candidate migrates, then
+#     that release's CLI and node work against the candidate (a node below a
+#     raised minimum pauses cleanly and resumes once upgraded).
 #
-# Every release tag runs this whole gate, the weekly minor (vX.Y.0, cut as
-# release/vX.Y) and each daily patch (vX.Y.Z, cherry-picks on that branch)
+# Every release tag runs this whole gate, a new minor (vX.Y.0, cut as
+# release/vX.Y) and each patch (vX.Y.Z, cherry-picks on that branch)
 # alike. A tag's candidate must be on its release/vX.Y branch, and a manual
 # run's on main or a release/v* branch (scripts/release_branch.py; until the
 # first release branch exists, a tag from main still passes).
@@ -460,9 +461,10 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # The N-1 minor contract: the candidate against the previous minor's
-  # public v<X>.<Y-1>.0 Linux release (its .sha256 checked), in a scratch HOME
-  # on loopback (scripts/compat_n1.sh).
+  # What a release keeps working: the candidate against the public Linux
+  # releases (.sha256 checked) of the previous minor and of the oldest one
+  # promised (scripts/compat_minors.py), each in a scratch HOME on loopback
+  # (scripts/compat_n1.sh). The job fails when either did not run.
   compat-n1:
     needs: candidate-meta
     if: needs.candidate-meta.outputs.reuse_valid != 'true'
@@ -478,33 +480,40 @@ jobs:
           set -euo pipefail
           actual=$(git rev-parse HEAD)
           test "$actual" = "${{ needs.candidate-meta.outputs.candidate_sha }}"
-      - name: Download the previous minor's release
+      - name: Download the previous and the oldest promised release
         env:
           VERSION: ${{ needs.candidate-meta.outputs.crate_version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          IFS=. read -r major minor _ <<< "${VERSION%%-*}"
-          if [ "$minor" -eq 0 ]; then
-            echo "::error::no previous minor for $VERSION"
-            exit 1
-          fi
-          prev="v$major.$((minor - 1)).0" dir="$RUNNER_TEMP/previous"
-          asset="axe-$prev-linux-x86_64.tar.gz"
-          mkdir -p "$dir" && cd "$dir"
-          for f in "$asset" "$asset.sha256"; do
-            curl -fsSL --retry 3 -o "$f" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$prev/$f"
-          done
-          sha256sum -c "$asset.sha256"
-          tar -xzf "$asset" axe
-          ./axe --version
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | .tag_name' > "$RUNNER_TEMP/tags"
+          scripts/compat_minors.py --version "$VERSION" < "$RUNNER_TEMP/tags" > "$RUNNER_TEMP/minors"
+          cat "$RUNNER_TEMP/minors"
+          while read -r tag; do
+            asset="axe-$tag-linux-x86_64.tar.gz" dir="$RUNNER_TEMP/releases/$tag"
+            mkdir -p "$dir"
+            for f in "$asset" "$asset.sha256"; do
+              curl -fsSL --retry 3 -o "$dir/$f" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/$f"
+            done
+            (cd "$dir" && sha256sum -c "$asset.sha256" && tar -xzf "$asset" axe)
+            "$dir/axe" --version
+          done < "$RUNNER_TEMP/minors"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
       - name: Build the candidate
         run: cargo build --locked -p axe-os
-      - name: Previous minor against the candidate
-        run: scripts/compat_n1.sh target/debug/axe "$RUNNER_TEMP/previous/axe"
+      - name: Each release against the candidate
+        run: |
+          set -euo pipefail
+          mapfile -t tags < "$RUNNER_TEMP/minors"
+          test "${#tags[@]}" -ge 1
+          for tag in "${tags[@]}"; do
+            echo "== $tag"
+            scripts/compat_n1.sh target/debug/axe "$RUNNER_TEMP/releases/$tag/axe"
+          done
 
   gate-verdict:
     needs: [candidate-meta, ci, mbt-fresh-seed, electron-e2e, macos-probe, perf-gate, compat-n1]

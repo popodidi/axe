@@ -97,7 +97,7 @@ changes nothing and says so, and the daily hint is off
 installed any other way upgrades as above, beside the app's.
 
 A release can need more than the binary: see
-[Upgrade to v0.18](upgrade-to-v0.18.md) (removed config key and routes),
+[Upgrade to v0.18](upgrade-to-v0.18.md) (removed config key, deprecated routes),
 [Upgrade to v0.17](upgrade-to-v0.17.md) (server and nodes together, back up first),
 [Upgrade to v0.16](upgrade-to-v0.16.md) (one-way schema, back up first),
 [Upgrade to v0.15](upgrade-to-v0.15.md),
