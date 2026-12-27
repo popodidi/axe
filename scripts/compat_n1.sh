@@ -186,7 +186,7 @@ fi
 # retries, so the time is bounded) is a break. A removed one is dropped here
 # only when no release in the promise has it.
 cli() {
-  timeout 20 env -i HOME="$work/home" PATH="$work/old:/usr/bin:/bin" AXE_SERVER="$url" \
+  timeout 20 env -i DO_NOT_TRACK=1 HOME="$work/home" PATH="$work/old:/usr/bin:/bin" AXE_SERVER="$url" \
     axe "$@" > "$work/cli.log" 2>&1 || fail "old CLI: axe $*"
 }
 echo hello > "$work/note.md"

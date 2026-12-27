@@ -1667,7 +1667,7 @@ What each entry means and how to turn it off (`[telemetry] enabled = false` in
 - **Problem reports**: whether agents may send reports without any text on
   their own (off at first), and every report with its code, for 90 days.
 
-The setup says what Axe sends under its last button, and nothing goes out before
+The setup says what Axe sends under its sign-in button, and nothing goes out before
 that. If you upgraded instead, Axe tells you once, and asks
 about Usage in the same dialog: after a bot has answered, when nothing runs and
 you are not typing. Closing it is not a no; Axe asks once more after 7 days.
