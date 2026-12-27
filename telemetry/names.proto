@@ -377,6 +377,8 @@ enum Route {
   ROUTE_API_VIEWS = 93 [(name) = "/api/views"];
   ROUTE_API_TELEMETRY = 94 [(name) = "/api/telemetry"];
   ROUTE_API_TASKS_STATES = 95 [(name) = "/api/tasks/states"];
+  ROUTE_API_BOTS_NAME_SERVICES = 96 [(name) = "/api/bots/:name/services"];
+  ROUTE_API_CLAIM = 97 [(name) = "/api/claim"];
 }
 
 // What a node told or asked its server.
