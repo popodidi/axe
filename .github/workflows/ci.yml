@@ -18,7 +18,7 @@ name: ci
 # release-gate.yml has its own job for that suite.
 # Pushes to main run no checks: the pull request's run covers the merged code.
 # rust-cache.yml saves the dependency cache there.
-# A pull request into a release branch (release/vX.Y, the weekly release
+# A pull request into a release branch (release/vX.Y, the release
 # train's patch line) also runs backport-safety: it keeps the branch's vX.Y.0
 # SCHEMA_VERSION, PROTOCOL, MIN_PROTOCOL and MIN_NODE_PROTOCOL
 # (scripts/release_branch.py).
