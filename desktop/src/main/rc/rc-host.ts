@@ -161,6 +161,9 @@ export type RcHostDeps = {
   /** Every change of a bot's lease, its end too. */
   onLease?: (lease: RcLeaseView) => void;
   onTakeOverChat?: (bot: string) => void;
+  /** Tells the server how the owner answered request `rid`; false: it does
+   * not count, as the question may be in the chat by now. Absent: all count. */
+  claim?: (rid: number, answer: Record<string, unknown>) => Promise<boolean>;
   timers?: RcTimers;
   now?: () => number;
   coalesceMs?: number;
@@ -223,6 +226,8 @@ type StepRun = {
   of: number;
   n: number;
   changes: ChangeRecord[];
+  /** A step sets the chat's form, so no other step changes it. */
+  setsChat: boolean;
   /** Ends it now with this error: no later step runs. */
   stop: (error: RcError) => void;
 };
@@ -283,6 +288,13 @@ function canonicalJson(value: unknown): string {
   const obj = value as Record<string, unknown>;
   const keys = Object.keys(obj).sort();
   return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(",")}}`;
+}
+
+/** Whether action `name` puts something new on the canvas. */
+function opensPane(name: string, args: unknown): boolean {
+  const opens = (op: unknown) => op === "pane.open" || op === "pane.split";
+  if (name === "workspace.batch") return ((args as { ops?: { op?: unknown }[] }).ops ?? []).some((o) => opens(o.op));
+  return name === "workspace.layouts.open" || opens(name.replace(/^workspace\./, ""));
 }
 
 const same = (a: unknown, b: unknown): boolean => Object.is(a, b) || (typeof a === "object" && typeof b === "object" && canonicalJson(a) === canonicalJson(b));
@@ -795,7 +807,7 @@ export class RcHost {
   private async carryOut(steps: ParsedStep[], req: RcRequest, actor: Actor, allowed: number): Promise<StepsTold & { sees: boolean }> {
     let stop!: (error: RcError) => void;
     const stopped = new Promise<RcResult & { ok: false }>((resolve) => (stop = (error) => resolve({ ok: false, error })));
-    const run: StepRun = { rid: req.rid, run: actor.kind === "bot" ? actor.run : null, of: steps.length, n: 0, changes: [], stop };
+    const run: StepRun = { rid: req.rid, run: actor.kind === "bot" ? actor.run : null, of: steps.length, n: 0, changes: [], setsChat: steps.some((s) => s.verb === "set" && "companion.form" in (s.body as object)), stop };
     this.stepRuns.add(run);
     // Answers before the server gives up on it, so the caller learns where it stopped.
     let left = allowed - Math.min(250, allowed / 10);
@@ -922,6 +934,11 @@ export class RcHost {
       const button = ask.buttons.find((b) => b.id === id);
       const answer = { ...(button ? { button: button.id, label: button.label } : {}), ...(text !== undefined ? { text } : {}) };
       if (!button?.steps) return { ok: true, body: { answer, ...(await part()) } };
+      // Nothing is done for an answer the server did not count: the question goes on in the chat.
+      if (this.deps.claim && !(await this.deps.claim(req.rid, answer))) {
+        void this.ui({ op: "act", name: "ui.toast", args: { text: `${button.label}: nothing was changed, because the connection was lost. If the question is in the chat, answer it there.` } });
+        return err(409, "rc_offline", "the connection dropped before the answer counted");
+      }
       const steps = await this.pressedSteps(button.steps, ask, req, actor, pass.lease);
       if (steps.failed) {
         void this.ui({ op: "act", name: "ui.toast", args: { text: `${button.label}: ${steps.done ? `stopped after ${steps.done} of ${steps.of}` : "nothing was changed"}. ${bot ?? "Axe"} was told why.` } });
@@ -2396,6 +2413,20 @@ export class RcHost {
     }
   }
 
+  /** Makes room for a pane just opened under the full chat, as the owner's own
+   * ⌘-click does, unless the command says itself how the chat stands. Returns
+   * the change, for Undo. */
+  private async makeRoom(name: string, args: unknown, step?: StepRun): Promise<Pick<ChangeRecord, "inverse" | "applied"> | null> {
+    const form = "companion.form";
+    if (step?.setsChat || !opensPane(name, args)) return null;
+    const now = await this.readPaths([form]);
+    if (!now.ok || (now.value as Record<string, unknown>)[form] !== "full") return null;
+    const applied = { [form]: "side" };
+    if (!(await this.applyPatch(applied)).ok) return null;
+    this.notify(applied);
+    return { inverse: { [form]: "full" }, applied };
+  }
+
   private async act(
     name: string,
     body: unknown,
@@ -2451,8 +2482,9 @@ export class RcHost {
       if (isReadAction) {
         return { ok: true, body: r.value ?? {} };
       }
+      const room = await this.makeRoom(name, args, step);
       const { summary, target } = toldAction(name, args as Record<string, unknown>);
-      this.record(actor, lease, { summary, target, paths: [name], undoWorkspace: r.undoWorkspace, paneIds: r.touchedPaneIds }, step);
+      this.record(actor, lease, { summary, target, paths: [name], undoWorkspace: r.undoWorkspace, paneIds: r.touchedPaneIds, ...room }, step);
       return { ok: true, body: { ...(r.value as object | null), changed: summary } };
     } finally {
       if (!isReadAction && actor.kind === "bot") this.inFlightWrites = Math.max(0, this.inFlightWrites - 1);

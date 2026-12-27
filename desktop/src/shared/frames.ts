@@ -4,7 +4,7 @@
  * never half-applied.
  */
 import type { Chat, ChatMessage, AxeNotification, NotifCursor } from "./api-types";
-import type { RcCancel, RcRequest, RcRunEnded, RcUnwatch, RcWatchRequest } from "./rc";
+import type { RcCancel, RcClaimed, RcRequest, RcRunEnded, RcUnwatch, RcWatchRequest } from "./rc";
 
 type Tagged = { chat_id: number; parent_chat_id?: number; root_message_id?: number };
 
@@ -35,6 +35,7 @@ export type Frame =
   | ({ type: "rc_req" } & RcRequest)
   | ({ type: "rc_cancel" } & RcCancel)
   | ({ type: "rc_run_ended" } & RcRunEnded)
+  | ({ type: "rc_claimed" } & RcClaimed)
   | ({ type: "rc_watch" } & RcWatchRequest)
   | ({ type: "rc_unwatch" } & RcUnwatch)
   | { type: "rc_error"; error: string };
@@ -50,6 +51,7 @@ export type BridgeEvent =
       | { type: "rc_req" }
       | { type: "rc_cancel" }
       | { type: "rc_run_ended" }
+      | { type: "rc_claimed" }
       | { type: "rc_watch" }
       | { type: "rc_unwatch" }
       | { type: "rc_error" }
@@ -173,6 +175,8 @@ export function parseFrame(text: string): Frame | null {
     }
     case "rc_cancel":
       return num(v.rid) ? { type: "rc_cancel", rid: v.rid } : null;
+    case "rc_claimed":
+      return num(v.rid) && typeof v.ok === "boolean" ? { type: "rc_claimed", rid: v.rid, ok: v.ok } : null;
     case "rc_run_ended":
       return num(v.run) ? { type: "rc_run_ended", run: v.run } : null;
     case "rc_watch": {

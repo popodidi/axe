@@ -4252,6 +4252,12 @@ fn print_explain(v: &Value, task: Option<i64>) {
         println!("  channel: {c}");
     }
     println!("  rule: {rule}");
+    if !layers.owner_uses.is_empty() {
+        println!(
+            "  then, as its bot runs: {}",
+            crate::rule::join_uses(&layers.owner_uses).replace(',', ", ")
+        );
+    }
     for r in v["channel_rules"].as_array().into_iter().flatten() {
         println!(
             "  channel rule (see --channel): {}",
@@ -4627,6 +4633,12 @@ fn rc_answer(v: &Value) -> Result<()> {
         let mut steps = v["steps"].clone();
         steps["window"] = v["window"].clone();
         return rc_report(&steps);
+    }
+    if v["steps_unknown"] == true {
+        anyhow::bail!(
+            "the connection to the window dropped after the press, so what its steps did is \
+             unknown: look with `axe rc show` before you do them again"
+        );
     }
     rc_window(v);
     Ok(())

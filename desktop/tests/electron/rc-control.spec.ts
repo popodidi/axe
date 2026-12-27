@@ -59,6 +59,24 @@ test("asks for an update check but cannot install one", async () => {
   expect(await rc.refused("do", "settings.updates.install")).toContain("rc_denied");
 });
 
+test("a pane opened under the full chat makes room, unless the command sets the chat itself", async () => {
+  const form = rc.page.locator("[data-form]").first();
+  const goals = rc.page.getByTestId("canvas-workspace").getByText("Goals", { exact: true }).first();
+  await bot("set", "companion.form=full");
+  await rc.shot("room-1-full-chat");
+  await bot("do", "workspace.pane.open", "widget=axe.goals");
+  await expect(form).toHaveAttribute("data-form", "side");
+  await expect(goals).toBeVisible();
+  await expect.poll(async () => (await rc.find('[data-testid^="canvas-pane-"]', "Goals"))?.onTop).toBe(true);
+  await rc.shot("room-2-after-open");
+  await rc.page.getByTestId("rc-undo-one").click();
+  await expect(form).toHaveAttribute("data-form", "full");
+  await rc.page.waitForTimeout(2500); // the owner's click paused the bot for 2 s
+  await bot("run", "do workspace.pane.open widget=axe.goals", "set companion.form=full");
+  await expect(form).toHaveAttribute("data-form", "full");
+  await bot("set", "companion.form=side");
+});
+
 // Last: taking over ends the bot's control for this run.
 test("Undo in the title bar puts the canvas back after a bot's change", async () => {
   const { page } = rc;

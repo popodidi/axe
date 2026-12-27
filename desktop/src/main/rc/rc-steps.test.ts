@@ -65,6 +65,37 @@ describe("a run of steps", () => {
     expect(b.steps[4].result).toEqual({ state: { "companion.width": 380 } });
   });
 
+  it("makes room for a pane under the full chat, and Undo gives the chat back", async () => {
+    const t = setup(["cos"]);
+    const full = () => (t.state["companion.form"] = "full");
+    const single = (path: string, args: unknown) => t.host.handle({ rid: 8, actor: bot(1), verb: "do", path, body: args });
+    full();
+    await single("workspace.pane.open", { widget: "axe.pulse" });
+    expect(t.state["companion.form"]).toBe("side");
+    await t.host.undo(t.host.driveView().lastChange!.id);
+    expect(t.state["companion.form"]).toBe("full");
+    await single("workspace.batch", { ops: [{ op: "tab.create" }, { op: "pane.open", widget: "axe.pulse" }] });
+    expect(t.state["companion.form"]).toBe("side");
+    // Nothing new on the canvas, or nothing opened: the chat stays.
+    full();
+    await single("workspace.batch", { ops: [{ op: "tab.create" }] });
+    t.hook.on = (c) => (c.op === "act" ? Promise.resolve({ ok: false, error: { status: 400, code: "rc_invalid", message: "no" } }) : undefined);
+    await single("workspace.pane.open", { widget: "axe.pulse" });
+    expect(t.state["companion.form"]).toBe("full");
+    t.hook.on = undefined;
+    await t.body([open, { set: { "companion.width": 420 } }], bot(1));
+    expect(t.state["companion.form"]).toBe("side");
+  });
+
+  it("leaves the chat to a run that sets its form itself, before or after the pane", async () => {
+    for (const steps of [[{ set: { "companion.form": "full" } }, open], [open, { set: { "companion.form": "full" } }]]) {
+      const t = setup(["cos"]);
+      t.state["companion.form"] = "full";
+      await t.body(steps, bot(1));
+      expect(t.calls.filter((c) => c.op === "apply")).toEqual([{ op: "apply", patch: { "companion.form": "full" } }]);
+    }
+  });
+
   it("tells each step in the window as it runs, then all of them in one line with one Undo", async () => {
     const t = setup(["cos"]);
     await t.body([{ set: { "companion.side": "left" } }, open, { set: { "companion.width": 420 } }], bot(1));

@@ -1292,26 +1292,32 @@ async fn rc_unary(
                 _ = stopped(&mut stop) => {
                     return fail(axe_service::ServiceError::new(503, "server stopping"), cors);
                 }
-                res = pending.recv() => {
-                    pending.finish();
-                    match res {
-                        Some(r) if r["ok"].as_bool() == Some(true) => {
-                            Ok(r.get("body").cloned().unwrap_or(serde_json::Value::Null))
+                res = pending.recv() => match res {
+                    Some(r) => {
+                        pending.finish();
+                        match r["ok"].as_bool() {
+                            Some(true) => {
+                                Ok(r.get("body").cloned().unwrap_or(serde_json::Value::Null))
+                            }
+                            _ => Err(rc_op::client_error(&r["error"])),
                         }
-                        Some(r) => Err(rc_op::client_error(&r["error"])),
-                        None => Err(super::rc_hub::offline(&format!("rc client {target} disconnected"))),
                     }
-                }
-                _ = tokio::time::sleep(overall) => Err(rc_op::rc_error(
-                    408,
-                    "rc_timeout".into(),
-                    &format!("no answer from rc client {target} in {} ms", overall.as_millis()),
-                    Some("retry, or give a longer --timeout"),
-                )),
+                    None => pending.give_up().ok_or_else(|| {
+                        super::rc_hub::offline(&format!("rc client {target} disconnected"))
+                    }),
+                },
+                _ = tokio::time::sleep(overall) => pending.give_up().ok_or_else(|| {
+                    rc_op::rc_error(
+                        408,
+                        "rc_timeout".into(),
+                        &format!("no answer from rc client {target} in {} ms", overall.as_millis()),
+                        Some("retry, or give a longer --timeout"),
+                    )
+                }),
             }
         }
     };
-    // Dropping the request above has closed the question there first.
+    // The request is over: no press in the window counts from here on.
     let answer = match asked {
         None => answer,
         Some((actor, ask)) => {

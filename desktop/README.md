@@ -188,7 +188,8 @@ request, with the caller it verified, to one of them.
 - `ClientBridge` opens the chat socket with `?rc=1` on a server with
   capability `rc`, sends `rc_hello` (the profile's random `rcClientId` in
   `profiles.json`, this Mac's name) after `hello`, answers each `rc_req`
-  with `rc_res` on the socket it came on, forwards `rc_cancel` / `rc_run_ended` /
+  with `rc_res` on the socket it came on, asks with `rc_claim` whether a pressed
+  button still counts before its steps run, forwards `rc_cancel` / `rc_run_ended` /
   `rc_watch` / `rc_unwatch` / `rc_event`, and calls `rcHost.onDisconnect()` on
   disconnect or profile switch (cancelling prompts, watches and active leases).
 

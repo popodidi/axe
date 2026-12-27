@@ -14,7 +14,7 @@ const bot = (run: number, name = "cos") => ({ principal: `bot:${name}`, kind: "b
 const LEFT = { set: { "companion.side": "left" } };
 const ASK = { question: "Which side?", buttons: [{ id: "left", label: "Left", steps: [LEFT, { set: { "companion.width": 420 } }] }, { id: "no", label: "Leave it" }] };
 
-function setup(policy: Partial<RcSettings> = { allowedBots: ["cos", "ops", "qa", "dev"] }) {
+function setup(policy: Partial<RcSettings> = { allowedBots: ["cos", "ops", "qa", "dev"] }, claim?: (rid: number, answer: Record<string, unknown>) => Promise<boolean>) {
   const state: Record<string, unknown> = { "companion.side": "right", "companion.width": 380 };
   const calls: RcUiCall[] = [];
   const hook: { on?: (c: RcUiCall) => Promise<RcUiReply> | undefined } = {};
@@ -30,6 +30,7 @@ function setup(policy: Partial<RcSettings> = { allowedBots: ["cos", "ops", "qa",
     },
     info: () => ({ client_id: "c1", name: "test-mac", app_version: "0.1.0" }),
     policy: { get: () => rc, set: (p) => (rc = { ...rc, ...p }) },
+    claim,
   });
   let rid = 0;
   /** Asks, and waits until the question is up (or refused). */
@@ -116,6 +117,28 @@ describe("a question", () => {
     expect(early.host.answerQuestion("rcq-1", { button: "no" })).toBe(false);
     vi.advanceTimersByTime(1);
     expect(await b.done).toMatchObject({ body: { answer: { button: "left" }, steps: { done: 2 } } });
+  });
+
+  it("runs a button's steps only once the server counted the press", async () => {
+    let settle!: (ok: boolean) => void;
+    const claims: unknown[] = [];
+    const t = setup(undefined, (rid, answer) => (claims.push({ rid, answer }), new Promise((r) => (settle = r))));
+    // The connection is gone and nobody noticed yet: the server has moved the question to the chat.
+    const lost = await t.ask();
+    t.host.answerQuestion("rcq-1", { button: "left" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(claims).toEqual([{ rid: 1, answer: { button: "left", label: "Left" } }]);
+    expect(applied(t.calls)).toEqual([]);
+    settle(false);
+    expect(await lost.done).toMatchObject({ ok: false, error: { code: "rc_offline" } });
+    expect(applied(t.calls)).toEqual([]);
+    expect(t.calls.at(-1)).toMatchObject({ op: "act", name: "ui.toast", args: { text: expect.stringContaining("nothing was changed") } });
+
+    const live = await t.ask();
+    t.host.answerQuestion("rcq-2", { button: "left" });
+    await vi.advanceTimersByTimeAsync(0);
+    settle(true);
+    expect(await live.done).toMatchObject({ body: { answer: { button: "left" }, steps: { done: 2 } } });
   });
 
   it("can always be dismissed, also while its steps run", async () => {

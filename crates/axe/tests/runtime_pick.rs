@@ -577,6 +577,42 @@ fn task_runs_pick_their_runtime_model_and_effort() {
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
+/// With no rule for a task, the bot that owns it takes it onto its own login
+/// when the default harness has none: a bot on another provider's key, or on
+/// Codex, starts tasks that run. A usable default still goes first, and a
+/// rule for the task is all it gets.
+#[test]
+fn a_bots_task_falls_back_to_what_the_bot_runs_on() {
+    let start = |rig: &Rig| -> i64 {
+        let add = ["task", "add", "--owner", "bot:b", "--title", "t"];
+        rig.ok(&add).trim().parse().unwrap()
+    };
+    let runs_on = |primary: &str, out: &[&str], rule: Option<&str>| {
+        let rig = Rig::new();
+        rig.add_bot(primary);
+        for name in out {
+            std::fs::remove_dir_all(rig.dir().join("runtimes").join(name)).unwrap();
+        }
+        if let Some(harness) = rule {
+            rig.ok(&["rule", "add", "--default", "--use", harness]);
+        }
+        let id = start(&rig);
+        rig.dispatch_once();
+        (rig.task_pick(id).map(|(runtime, _, _)| runtime), rig, id)
+    };
+    let anthropic = ["claude-1", "claude-2"];
+    let (got, rig, id) = runs_on("claude-ds", &anthropic, None);
+    assert_eq!(got.as_deref(), Some("claude-ds"));
+    let explain = rig.ok(&["rule", "explain", "--task", &id.to_string()]);
+    assert!(explain.contains("then, as its bot runs: "), "{explain}");
+    let (got, _rig, _) = runs_on("codex-1", &anthropic, None);
+    assert_eq!(got.as_deref(), Some("codex-1"));
+    let (got, _rig, _) = runs_on("codex-1", &[], None);
+    assert_eq!(got.as_deref(), Some("claude-1"));
+    let (got, _rig, _) = runs_on("claude-ds", &anthropic, Some("claude-code"));
+    assert_eq!(got, None);
+}
+
 /// One bot case: bot `b` with `primary` and `backup`, rules, runtime health,
 /// and the expected pick of its first run (`None`: its wake waits).
 struct BotCase {

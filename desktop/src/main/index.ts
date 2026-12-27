@@ -898,6 +898,7 @@ app.whenReady().then(async () => {
       }),
     onDriveChange: (view) => send(CH.rcDrive, view),
     onLease: (lease) => telemetry.lease(lease),
+    claim: (rid, answer) => bridge.claimRc(rid, answer),
     onTakeOverChat: (bot) => {
       void (async () => {
         const paired = await bridge.pairChat(bot);

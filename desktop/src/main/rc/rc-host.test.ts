@@ -986,7 +986,7 @@ async function connected(caps: string[]) {
   const srv = axe(caps);
   const port = await new Promise<number>((res) => srv.http.listen(0, "127.0.0.1", () => res((srv.http.address() as AddressInfo).port)));
   const w = window();
-  const host = new RcHost({ ui: w.ui, info });
+  const host: RcHost = new RcHost({ ui: w.ui, info, claim: (rid, answer) => b.claimRc(rid, answer) });
   const b = new ClientBridge({ serverUrl: `http://127.0.0.1:${port}` }, { fetch: globalThis.fetch, openWs: (url, headers) => new WebSocket(url, { headers }) as unknown as WsLike });
   b.setRc({
     hello: () => ({ ...info(), rc: 1 }),
@@ -1023,6 +1023,36 @@ describe("ClientBridge remote control", () => {
     await until("second rc_res", () => srv.frames.filter((f) => f.type === "rc_res").length === 2);
     expect(srv.frames.filter((f) => f.type === "rc_res").map((f) => f.rid)).toEqual([5, 6]);
     expect(w.state["companion.form"]).toBe("side");
+  });
+
+  it("does what a question's button carries only when the server counts the press", async () => {
+    const { srv, b, w, host } = await connected(["chat_ws_user", "rc"]);
+    await until("rc_hello", () => srv.frames.some((f) => f.type === "rc_hello"));
+    const claims = () => srv.frames.filter((f) => f.type === "rc_claim");
+    const ask = async (rid: number) => {
+      srv.send({ type: "rc_req", rid, actor: owner, verb: "ask", body: { question: "Which side?", buttons: [{ id: "left", label: "Left", steps: [{ set: { "companion.side": "left" } }] }] } });
+      await until("the question", () => host.driveView().questions[0]?.state === "open");
+      host.answerQuestion(host.driveView().questions[0]!.id, { button: "left" });
+      await until("rc_claim", () => claims().some((f) => f.rid === rid));
+    };
+    await ask(5);
+    expect(claims()).toEqual([{ type: "rc_claim", rid: 5, answer: { button: "left", label: "Left" } }]);
+    expect(w.state["companion.side"]).toBe("right");
+    srv.send({ type: "rc_claimed", rid: 5, ok: false });
+    await until("rc_res", () => srv.frames.some((f) => f.type === "rc_res" && f.rid === 5));
+    expect(w.state["companion.side"]).toBe("right");
+
+    // The connection goes before the server says anything.
+    await ask(6);
+    b.stop();
+    await until("the end", () => !host.driveView().questions.length);
+    expect(w.state["companion.side"]).toBe("right");
+    void b.retry();
+    await until("rc_hello again", () => srv.frames.filter((f) => f.type === "rc_hello").length === 2);
+    await ask(7);
+    srv.send({ type: "rc_claimed", rid: 7, ok: true });
+    await until("rc_res", () => srv.frames.some((f) => f.type === "rc_res" && f.rid === 7));
+    expect(w.state["companion.side"]).toBe("left");
   });
 
   it("stays a plain chat client on a server without rc", async () => {

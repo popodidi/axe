@@ -934,6 +934,10 @@ restart forgets the list until the clients reconnect.
     the client went away. The question is now a message of the bot with the
     same buttons; a press there wakes the bot and runs no steps. Any other
     caller gets `{"answer": null, "timed_out": true}`.
+  - `{"answer": {...}, "steps_unknown": true}`: the owner pressed a button with
+    steps, and the client went away before it said what they did. The question
+    does not move to the chat. `axe rc ask` exits 1; look with `rc.show` before
+    you do the steps again.
 - Answers of `rc.show`, `rc.set`, `rc.do`, `rc.run` and `rc.ask` have `window`, the
   window after the call: `{"chat": {"form", "side", "width", "open",
   "thread"}, "canvas": {"tab", "tabs", "panes": [{"id", "widget", "shows"?,
@@ -965,6 +969,10 @@ For each unary call the server sends
 "task" | "other", "run"}`, `run` from a run credential). The client answers
 `{"type": "rc_res", "rid", "ok": true, "body"}` or `{"type": "rc_res",
 "rid", "ok": false, "error": {"status", "code", "message", "hint", ...}}`.
+Before a client runs the steps of an `ask` button it sends
+`{"type": "rc_claim", "rid", "answer"}` and waits for `{"type": "rc_claimed",
+"rid", "ok"}`: `ok` is true once, while the question still waits. On false, or
+with no reply, it runs none of them, because the question went to the chat.
 The server itself sends `brief` when a bot run is claimed: the client answers
 `{"window"}` for a bot its owner always allows and refuses any other, without
 asking anyone. All clients together have 300 ms.

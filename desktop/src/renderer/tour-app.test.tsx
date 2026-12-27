@@ -148,6 +148,33 @@ describe("the tour", () => {
     expect(t.hud.getState()).toMatchObject({ tour: null, threadId: t.thread().id });
   });
 
+  it("says that a task started only when it did", async () => {
+    const t = await app();
+    await t.ask();
+    await t.says("Short answer.");
+    await t.press("Not now");
+    await t.press("Start it");
+    const task = (state: string, runs: number) =>
+      act(async () => {
+        t.api.tasks.set(12, { id: 12, title: "Check the links", state, runs, owner: "bot:scout", labels: [], repos: [], created_at: "2099-01-01T00:00:00Z", updated_at: "2099-01-01T00:00:00Z" } as never);
+        t.api.hubTouch("tasks", { force: true });
+      });
+    await task("pending", 0);
+    await eventually(() => expect(text()).toContain("Task #12 is waiting to start"));
+    // No runtime could take it.
+    await task("escalated", 1);
+    await eventually(() => expect(text()).toContain("Task #12 needs you"));
+    expect(text()).toContain("It is not running.");
+    expect(text()).not.toContain("I started");
+    expect(button("Show it")).toBeTruthy();
+    await task("in_progress", 1);
+    await eventually(() => expect(text()).toContain("I started task #12"));
+    // Between two runs it has still started.
+    await task("pending", 1);
+    await settle();
+    expect(text()).toContain("I started task #12");
+  });
+
   it("moves on through every decline without a word to the bot", async () => {
     const t = await app({ local: false });
     await t.press("Skip");

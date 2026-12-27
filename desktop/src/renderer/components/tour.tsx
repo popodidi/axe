@@ -11,7 +11,7 @@
 import { Button, Input } from "@axe-os/ui";
 import { createContext, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import type { ViewSpec } from "@axe-os/data-hub";
-import { botNameProblem, runtimeReady, type Chat } from "../../shared/api-types";
+import { botNameProblem, runtimeReady, type Chat, type TaskSummary } from "../../shared/api-types";
 import type { RcDriveView } from "../../shared/rc";
 import { shortcutKeycap, SHORTCUTS, type ShortcutId } from "../../shared/shortcuts";
 import type { SettingsSection } from "../../shared/ipc";
@@ -132,6 +132,13 @@ function useMade(tour: Tour, bot: string) {
     task: tasks?.tasks.filter(isNew).at(-1) ?? null,
     routine: routines?.routines.filter((r) => isNew(r) && r.enabled && !r.archived).at(-1) ?? null,
   };
+}
+
+/** What became of the task, by its state: only one that runs, or did, has started. */
+function taskTitle({ id, state, runs }: TaskSummary): string {
+  if (state === "escalated") return `Task #${id} needs you`;
+  if ((state === "pending" || state === "blocked") && !runs) return `Task #${id} is waiting to start`;
+  return `I started task #${id}`;
 }
 
 /** One view of the card: its words, then what the owner can do. */
@@ -357,7 +364,7 @@ export function TourCard({ tour, chat, thread, bot, local, drive, onThread, onCo
     if (tour.asked && made.task) {
       const task = made.task;
       step = (
-        <Step title={`I started task #${task.id}`} text={task.title} error={error}>
+        <Step title={taskTitle(task)} text={task.state === "escalated" ? "It is not running. Open it to see why." : task.title} error={error}>
           {row(press("Next", next, "primary"), !onCanvas(task.id) && press("Show it", () => void show(`task:${task.id}`)))}
         </Step>
       );

@@ -124,7 +124,8 @@ declined, and the tour goes on:
 2. **The result:** when the page is ready, **Show it** opens it on the canvas,
    beside the chat.
 3. **A task:** on your yes the bot starts one for the next useful step, which
-   goes on in the background.
+   goes on in the background, on the AI account the bot itself uses. When the
+   task waits or could not start, the tour says so.
 4. **A routine:** on your yes the bot looks at your work again every morning
    at 9:00.
 
@@ -1221,6 +1222,10 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   did, in words) and `rev`. An answer to a request you allowed **once** leaves
   it out: you allowed that request, not a look at the window. Page and tab
   titles are never in it, and a web pane shows only its site.
+- **A pane opened under the full chat makes room.** When a bot opens a pane
+  while the chat fills the window, the chat goes to the side, as with your own
+  ⌘-click, and **Undo** brings it back. A command that sets `companion.form`
+  itself keeps what it set.
 - With several Macs connected, name one: `axe rc show --client NAME` (its
   name or id from `axe rc list`, or `$AXE_RC_CLIENT`).
 - A value Desktop's schema refuses fails with `rc_invalid` and the allowed
@@ -1238,7 +1243,9 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   - A button can carry steps (`--on`). They are checked against the bot's
     permission before you see the question, and Axe runs them when you press.
     With **Allow once**, or when the permission is gone by then, they do not
-    run. A press in the chat never runs them.
+    run. A press in the chat never runs them. When the connection is lost as
+    you press, Axe changes nothing and says so: the question is then in the
+    chat.
   - Take over, **Stop**, **Revoke** and Remote control off close the question.
 - **Always yours.** No permission lets a bot do these through remote control:
   send a message as you, fill in a password or a sealed form, change the remote

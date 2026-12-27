@@ -120,6 +120,8 @@ export type RcWatchRequest = {
 export type RcUnwatch = { sid: number };
 export type RcCancel = { rid: number };
 export type RcRunEnded = { run: number };
+/** Whether the owner's answer to `rid` counts (`rc_claim`): not once the server gave the request up. */
+export type RcClaimed = { rid: number; ok: boolean };
 
 export type RcLeaseState = "pending" | "watching" | "driving" | "paused" | "ended";
 export type RcLeaseEndReason = "ended" | "taken_over" | "idle" | "disabled" | "revoked" | "denied" | "disconnected" | "run_ended";

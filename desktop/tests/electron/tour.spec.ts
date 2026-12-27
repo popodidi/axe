@@ -129,6 +129,15 @@ test("the bot starts a task and shows it itself, without a question", async () =
   await bot(run, "rc", "do", "workspace.pane.open", "widget=axe.task", `bindings=${JSON.stringify({ taskId: Number(id) })}`);
   await expect(page.getByTestId("rc-consent-always")).toHaveCount(0);
   await bot(run, "chat", "send", run.chat, `I started task #${id} for next year's times. I tell you here when it is done.`);
+  // No node has room for it: it has not started, and it may never.
+  await expect(card()).toContainText(`Task #${id} is waiting to start`);
+  await shot("08a-the-task-waits");
+  const state = async (...set: string[]) => expect(rig.cliWith(rig.ownerToken, null, "task", "set", id, ...set).ok).toBe(true);
+  await state("--state", "escalated", "--note", "no runtime can run it");
+  await expect(card()).toContainText(`Task #${id} needs you`);
+  await expect(card()).not.toContainText("I started");
+  await shot("08b-the-task-could-not-start");
+  await state("--state", "in_progress", "--note", "it runs");
   await expect(card()).toContainText(`I started task #${id}`);
   await expect(card().getByRole("button", { name: "Show it" })).toHaveCount(0);
   await shot("08-the-task");
