@@ -322,6 +322,12 @@ describe("the first chat", () => {
     api.folder = "/Users/me/Projects/site";
     await user.click(starter(/^Work on a folder/));
     await eventually(() => expect(composer().textContent).toContain("Work in /Users/me/Projects/site."));
+    // The cursor is after the draft, so that typing goes on from it.
+    await eventually(() => {
+      const at = window.getSelection()!;
+      expect(composer().contains(at.anchorNode)).toBe(true);
+      expect(at.anchorNode!.textContent!.slice(0, at.anchorOffset)).toContain("Work in /Users/me/Projects/site.");
+    });
     expect(called(api, "sendMessage")).toEqual([]);
   });
 

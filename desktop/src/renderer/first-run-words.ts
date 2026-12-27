@@ -7,6 +7,8 @@ export type Problem = { title: string; text: string; detail?: string };
 const NETWORK = /resolve|dns|network|connection|connect error|timed? ?out|timeout|unreachable|offline|tls|certificate|http(?: status)? ?(?:4|5)\d\d|download/i;
 const NO_SPACE = /no space|disk full|disk is full|quota exceeded|os error 28|ENOSPC/i;
 const DENIED = /permission denied|operation not permitted|not permitted|EACCES|EPERM|os error 13/i;
+/** macOS has a `git` that only offers to install Apple's tools, until they are there. */
+const NO_TOOLS = /no developer tools were found|xcode-select|xcrun: error/i;
 const PORT = /address (?:is )?already in use|EADDRINUSE|port \d+ is (?:taken|in use)|os error 48|os error 98/i;
 
 const known = (raw: string): string | null =>
@@ -15,6 +17,8 @@ const known = (raw: string): string | null =>
 /** Axe on this Mac did not start. */
 export function startProblem(raw: string | undefined): Problem {
   const detail = raw?.replace(/^(?:Server|Local node): /, "").trim();
+  if (detail && NO_TOOLS.test(detail))
+    return { title: "This Mac needs Apple's command line developer tools", text: "Press Install in Apple's window. When it is done, try again here.", detail };
   const text = detail && PORT.test(detail) ? "Another program uses the port Axe needs. Close it, then try again." : ((detail && known(detail)) ?? "Something stopped it. Try again, or look at the log.");
   return { title: "Axe could not start on this Mac", text, ...(detail ? { detail } : {}) };
 }
