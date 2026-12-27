@@ -111,7 +111,8 @@ export function SlashCommandPicker({
             aria-disabled={disabled || undefined}
             className={`${styles.row}${active ? ` ${styles.rowActive}` : ""}${disabled ? ` ${styles.rowDisabled}` : ""}`}
             data-slash-option={descriptor.name}
-            onMouseEnter={() => onHover(idx)}
+            // Not mouseenter: that also fires when the list opens under a still mouse.
+            onMouseMove={() => onHover(idx)}
             onMouseDown={(e) => {
               e.preventDefault();
               onSelect(match);

@@ -343,6 +343,39 @@ describe("ClientBridge.sendMessage", () => {
   });
 });
 
+describe("ClientBridge.stopRun", () => {
+  const chat = (...members: string[]) => ({ id: 7, members: members.map((principal) => ({ principal })) });
+  /** A server with chat 7 of `bots`, each answering a stop as given. */
+  const server = (bots: Record<string, Response>) =>
+    recorder((path) => (path === "/api/chats/7" ? Response.json(chat("owner", ...Object.keys(bots).map((b) => `bot:${b}`))) : bots[path.split("/")[3]]));
+  const idle = (bot: string) => Response.json({ error: `bot ${bot} has no live run in context axe_chat:7` }, { status: 400 });
+
+  it("stops each bot of the chat in that chat's own context, and sends no message", async () => {
+    const { b, seen } = server({ cos: Response.json({}), ops: idle("ops") });
+    expect(await b.stopRun(7)).toEqual({ ok: true, value: { stopped: true } });
+    expect(seen).toEqual([
+      { method: "GET", path: "/api/chats/7", body: undefined },
+      { method: "POST", path: "/api/bots/cos/stop", body: { context: "axe_chat:7" } },
+      { method: "POST", path: "/api/bots/ops/stop", body: { context: "axe_chat:7" } },
+    ]);
+  });
+
+  it("finds nothing running without falling back to the bot's other runs", async () => {
+    const never = Response.json({ error: "bot ops has no context axe_chat:7" }, { status: 400 });
+    const { b, seen } = server({ cos: idle("cos"), ops: never });
+    expect(await b.stopRun(7)).toEqual({ ok: true, value: { stopped: false } });
+    expect(seen.filter((r) => r.method === "POST").map((r) => r.body)).toEqual([{ context: "axe_chat:7" }, { context: "axe_chat:7" }]);
+  });
+
+  it("keeps the server's error, also when another bot's run stopped", async () => {
+    const { b } = server({ cos: Response.json({}), ops: Response.json({ error: "forbidden" }, { status: 403 }) });
+    expect(await b.stopRun(7)).toEqual({ ok: false, status: 403, error: "forbidden" });
+    const gone = recorder(() => Response.json({ error: "chat 7 not found" }, { status: 404 }));
+    expect(await gone.b.stopRun(7)).toEqual({ ok: false, status: 404, error: "chat 7 not found" });
+    expect(gone.seen).toHaveLength(1);
+  });
+});
+
 describe("ClientBridge topic frames opt-in", () => {
   function connectWithCaps(capabilities: string[]) {
     const urls: string[] = [];

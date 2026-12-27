@@ -444,6 +444,7 @@
       "pressButton",
       "openThread",
       "startThread",
+      "stopRun",
       "updateChat",
       "pairChat",
       "markRead",

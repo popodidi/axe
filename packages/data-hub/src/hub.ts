@@ -1538,6 +1538,13 @@ export class AxeDataHub {
         }
         return res as HubActionResult<A>;
       }
+      case "stopRun": {
+        if (!this.transport.stopRun) {
+          return { ok: false, status: 501, error: "stopping a run is not supported" } as HubActionResult<A>;
+        }
+        // The chat's status follows when the run ends (`context_state_changed`).
+        return (await this.transport.stopRun(a.chatId)) as HubActionResult<A>;
+      }
       case "updateChat": {
         if (!this.transport.updateChat) {
           return { ok: false, status: 501, error: "chat updates are not supported" } as HubActionResult<A>;

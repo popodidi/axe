@@ -22,6 +22,7 @@ Action.resetRunLog = 13
 Action.sendMessage = 2
 Action.setNodeStt = 22
 Action.startThread = 6
+Action.stopRun = 27
 Action.submitForm = 21
 Action.updateChat = 7
 App.desktop = 2

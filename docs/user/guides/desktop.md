@@ -242,6 +242,13 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
   Full-area chat, or losing your draft. **⌘** and **⌘⇧** work on pills too (see
   [the click rule](#open-an-item-the-click-rule)). Missing or denied refs show
   dashed and do nothing on click.
+- Type `/` at the start of the main chat or thread composer for the commands.
+  `/cancel` (or `/stop`) stops the bot's current run in this chat, or in the
+  thread when you type it there; the bot's runs in other chats and threads and
+  the tasks it queued go on. It posts nothing and wakes no one, and a line
+  under the composer says **Run cancelled** or **Nothing is running here**. The
+  message the run was on does not start again; messages that were waiting run
+  next.
 - Hover a message for its actions. **Reply** answers it in the same chat:
   the composer shows **Replying to** the sender with the message's first
   line (**×** or **Esc** cancels), and the sent message carries a one-line

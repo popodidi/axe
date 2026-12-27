@@ -1577,6 +1577,9 @@ const hubActionValidators: HubActionValidators = {
     if (r.title !== undefined) title = text(r.title, "title", 200);
     return { type: "startThread", ...m, ...(title !== undefined ? { title } : {}) };
   },
+  stopRun(r) {
+    return { type: "stopRun", chatId: id(r.chatId, "chatId") };
+  },
   updateChat(r) {
     const [chatId, body] = validate.updateChat(r.chatId, r.body);
     return { type: "updateChat", chatId, body };

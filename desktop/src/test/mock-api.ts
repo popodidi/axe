@@ -310,6 +310,7 @@ export class MockApi implements AxeApi {
         pressButton: (chatId, msgId, data, idempotencyKey) => this.pressButton(chatId, msgId, data, idempotencyKey),
         openThread: (chatId, msgId) => this.openThread(chatId, msgId),
         startThread: (m) => this.startThread(m),
+        stopRun: (chatId) => this.stopRun(chatId),
         updateChat: (chatId, body) => this.updateChat(chatId, body),
         pairChat: (bot) => this.pairChat(bot),
         markRead: (chatId, seq) => this.markRead(chatId, seq),
@@ -1197,6 +1198,16 @@ export class MockApi implements AxeApi {
       if (root) root.thread = { chat_id: t.id, reply_count: 0, last_at: null, unread: 0 };
       this.emit({ type: "thread_created", chat_id: chatId, root_message_id: msgId, thread: structuredClone(t) });
       return { ok: true as const, value: structuredClone(t) };
+    });
+  }
+  /** As the server's: only this chat's run ends, and its status with it. */
+  stopRun(chatId: number) {
+    return this.reply("stopRun", [chatId], (): Result<{ stopped: boolean }> => {
+      const c = this.chats.find((x) => x.id === chatId);
+      if (!c) return { ok: false, status: 404, error: "not found" };
+      const stopped = c.status === "working";
+      if (stopped) c.status = "idle";
+      return { ok: true, value: { stopped } };
     });
   }
   startThread(m: {

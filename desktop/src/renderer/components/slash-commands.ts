@@ -55,7 +55,8 @@ export interface SlashCommandRuntime {
 }
 
 export type SlashCommandExecutionResult =
-  | { outcome: "sent" }
+  /** `note`: one line of feedback once the composer is cleared. */
+  | { outcome: "sent"; note?: string }
   | { outcome: "needs_input"; note: string }
   | { outcome: "unavailable"; error: string };
 
@@ -66,6 +67,8 @@ export type SlashCommandIcon = "thread" | "command";
 export interface SlashCommandDescriptor {
   /** Lowercase command token without leading `/` (e.g. `"thread"`). */
   readonly name: string;
+  /** Other names that run it when typed in full; the picker does not list them. */
+  readonly aliases?: readonly string[];
   /** Optional icon rendered inside the active leading command pill. */
   readonly icon?: SlashCommandIcon;
   /** Optional subtle inline placeholder shown after the pill while args are empty. */
@@ -100,7 +103,7 @@ export function createSlashCommandRegistry(
 ): SlashCommandRegistry {
   const byName = new Map<string, SlashCommandDescriptor>();
   for (const cmd of commands) {
-    byName.set(cmd.name.toLowerCase(), cmd);
+    for (const name of [cmd.name, ...(cmd.aliases ?? [])]) byName.set(name.toLowerCase(), cmd);
   }
   return {
     commands,
@@ -323,8 +326,27 @@ export const ONBOARD_SLASH_COMMAND: SlashCommandDescriptor = {
   },
 };
 
+/** Built-in `/cancel` command: stops the live run of this chat (or thread) only; posts nothing. */
+export const CANCEL_SLASH_COMMAND: SlashCommandDescriptor = {
+  name: "cancel",
+  aliases: ["stop"],
+  usage: "/cancel",
+  description: "Stop the bot's current run in this chat",
+  keywords: ["abort"],
+  availability: () => ({ available: true }),
+  async execute(payload, runtime) {
+    if (payload.args.trim() || payload.attachments.length > 0) {
+      return { outcome: "needs_input", note: "Send /cancel on its own, without text or files" };
+    }
+    // A draft thread has no chat yet, so nothing runs in it.
+    const stopped = runtime.chatId !== null && (await unwrap(runtime.api.hubAction({ type: "stopRun", chatId: runtime.chatId }))).stopped;
+    return { outcome: "sent", note: stopped ? "Run cancelled" : "Nothing is running here" };
+  },
+};
+
 /** The commands every composer offers, the everyday one first: `/` and Enter picks it. */
 export const DEFAULT_SLASH_COMMANDS: SlashCommandRegistry = createSlashCommandRegistry([
   THREAD_SLASH_COMMAND,
+  CANCEL_SLASH_COMMAND,
   ONBOARD_SLASH_COMMAND,
 ]);

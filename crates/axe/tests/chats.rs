@@ -1509,6 +1509,91 @@ fn chat_status_follows_the_run_on_the_socket() {
     assert!(o.status.success(), "{o:?}");
 }
 
+/// What `/cancel` in Axe Desktop asks for: `bot.stop` on one chat's context
+/// ends that chat's run with reason `stop` and leaves the same bot's run in
+/// another chat alone. The message whose run was stopped does not start
+/// again; one that waited runs next.
+#[test]
+fn stopping_a_chats_run_leaves_the_other_chat_and_runs_only_what_waited() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = node_server(dir.path());
+    let out = dir.path().join("out");
+    let outs = out.display().to_string();
+    let env = [("BOTTEST_OUT", outs.as_str()), ("AXE_TEST_BIN", BIN)];
+    let o = srv.dispatcher(&["--once"], &env).wait();
+    assert!(o.status.success(), "{o:?}");
+    let f = dir.path().join("bot.json");
+    std::fs::write(&f, json!({"name":"b","agent":"claude-1"}).to_string()).unwrap();
+    srv.ok(&["bot", "add", "--file", f.to_str().unwrap()]);
+    let one = owner_chat(&srv, "b");
+    let two = owner_chat(&srv, "b");
+    assert_ne!(one, two);
+    {
+        let conn = Connection::open(&srv.db).unwrap();
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
+        conn.execute("DELETE FROM bot_wakes", []).unwrap();
+    }
+    let stop = |chat: i64| {
+        send(
+            &srv,
+            "POST",
+            "/api/bots/b/stop",
+            json!({"context": format!("axe_chat:{chat}")}),
+        )
+    };
+    // Nothing ran here yet. Axe Desktop reads this text and the one below.
+    let (code, v) = stop(one);
+    assert_eq!(code, 400, "{v}");
+    let error = v["error"].as_str().unwrap();
+    assert!(error.contains(" has no context axe_chat:"), "{v}");
+
+    say(&srv, one, "owner", "one-first", None);
+    say(&srv, two, "owner", "two-first", None);
+    let node = srv.dispatcher(&[], &env);
+    wait_for("two live runs", || files(&out, "started-").len() == 2);
+    let run_in = |chat: i64| {
+        let key = format!("axe_chat:{chat}");
+        let of = |(r, c): &(i64, String)| (*c == key).then_some(*r);
+        files(&out, "ctx-").iter().filter_map(of).max().unwrap()
+    };
+    let run = |id: i64| -> Value {
+        let runs: Vec<Value> = serde_json::from_value(srv.get("/api/bot-runs?bot=b")).unwrap();
+        runs.into_iter().find(|r| r["id"] == id).unwrap()
+    };
+    let (first, other) = (run_in(one), run_in(two));
+    say(&srv, one, "owner", "one-waiting", None);
+
+    let (code, v) = stop(one);
+    assert_eq!(code, 200, "{v}");
+    wait_for("the next run", || files(&out, "started-").len() == 3);
+    assert_eq!(run(first)["stop_reason"], "stop");
+    let next = run_in(one);
+    assert_ne!(next, first);
+    let prompt =
+        std::fs::read_to_string(dir.path().join(format!("logs/bots/b/{next}.prompt.md"))).unwrap();
+    assert!(prompt.contains("one-waiting"), "{prompt}");
+    assert!(!prompt.contains("one-first"), "{prompt}");
+    assert_eq!(run(other)["live"], true, "the other chat's run goes on");
+
+    // With nothing waiting, a stopped run starts nothing.
+    assert_eq!(stop(one).0, 200);
+    wait_for("the chat is idle", || {
+        srv.get(&format!("/api/chats/{one}"))["status"] == "idle"
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(files(&out, "started-").len(), 3);
+    assert_eq!(run(next)["stop_reason"], "stop");
+    assert_eq!(run(other)["live"], true);
+    let (code, v) = stop(one);
+    assert_eq!(code, 400, "{v}");
+    let error = v["error"].as_str().unwrap();
+    assert!(error.contains(" has no live run"), "{v}");
+    std::fs::write(out.join("go"), "").unwrap();
+    wait_for("the other run ends", || run(other)["live"] == false);
+    assert_eq!(run(other)["stop_reason"], "exit");
+    node.stop();
+}
+
 // P5: the live WebSocket API and the group and bot-to-bot guards, end to
 // end on a real server.
 

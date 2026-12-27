@@ -933,6 +933,20 @@ export class ClientBridge {
     });
   }
 
+  /** Stops the live run of each bot in this chat's own context (`axe_chat:<id>`), never its runs elsewhere. */
+  async stopRun(chatId: number): Promise<Result<{ stopped: boolean }>> {
+    const chat = await this.request<Chat>("GET", `/api/chats/${chatId}`);
+    if (!chat.ok) return chat;
+    const bots = chat.value.members.map((m) => m.principal).filter((p) => p.startsWith("bot:"));
+    const all = await Promise.all(
+      bots.map((p) => this.request<unknown>("POST", `/api/bots/${encodeURIComponent(p.slice("bot:".length))}/stop`, { context: `axe_chat:${chatId}` })),
+    );
+    // Not a failure: the bot has no run here now, or never had one.
+    const failed = all.find((r) => !r.ok && !/ has no (live run|context)\b/.test(r.error));
+    if (failed && !failed.ok) return failed;
+    return { ok: true, value: { stopped: all.some((r) => r.ok) } };
+  }
+
   updateChat(chatId: number, body: import("@axe-os/api-types").ChatEditBody) {
     return this.request<Chat>("PATCH", `/api/chats/${chatId}`, body);
   }

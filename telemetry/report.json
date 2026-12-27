@@ -380,6 +380,7 @@
       "sendMessage",
       "setNodeStt",
       "startThread",
+      "stopRun",
       "submitForm",
       "updateChat"
     ],

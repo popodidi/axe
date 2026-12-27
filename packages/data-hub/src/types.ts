@@ -81,6 +81,8 @@ export type AxeTransport = {
     replyTo?: number;
     title?: string;
   }): Promise<Result<ThreadStartResult>>;
+  /** Stops the live runs of this chat's own context, no others; `stopped`: there was one. */
+  stopRun?(chatId: number): Promise<Result<{ stopped: boolean }>>;
   updateChat?(chatId: number, body: ChatEditBody): Promise<Result<Chat>>;
   pairChat(bot: string): Promise<Result<Chat>>;
   markRead(chatId: number, seq: number): Promise<Result<null>>;
@@ -894,6 +896,7 @@ export type HubAction =
       replyTo?: number;
       title?: string;
     }
+  | { type: "stopRun"; chatId: number }
   | { type: "updateChat"; chatId: number; body: ChatEditBody }
   | { type: "pairChat"; bot: string }
   | { type: "markRead"; chatId: number; seq: number }
@@ -926,6 +929,8 @@ export type HubActionResult<A extends HubAction = HubAction> =
           ? Result<Chat>
           : A extends { type: "startThread" }
             ? Result<ThreadStartResult>
+            : A extends { type: "stopRun" }
+            ? Result<{ stopped: boolean }>
             : A extends { type: "updateChat" }
             ? Result<Chat>
             : A extends { type: "pairChat" }

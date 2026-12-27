@@ -282,6 +282,7 @@ describe("hubAction validation", () => {
       openThread: { type: "openThread", chatId: 1, msgId: 2 },
       startThread: { type: "startThread", chatId: 1, text: "hi", attachments: [], idempotencyKey: "k3", title: "Topic" },
       updateChat: { type: "updateChat", chatId: 1, body: { archived: true } },
+      stopRun: { type: "stopRun", chatId: 1 },
       pairChat: { type: "pairChat", bot: "cos" },
       markRead: { type: "markRead", chatId: 1, seq: 5 },
       loadOlderMessages: { type: "loadOlderMessages", chatId: 1, limit: 50 },

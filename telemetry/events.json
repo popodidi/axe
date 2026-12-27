@@ -1410,6 +1410,7 @@
       "sendMessage": 2,
       "setNodeStt": 22,
       "startThread": 6,
+      "stopRun": 27,
       "submitForm": 21,
       "updateChat": 7
     },

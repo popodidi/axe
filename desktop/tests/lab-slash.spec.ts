@@ -33,8 +33,9 @@ test.describe("slash-command picker and /thread", () => {
     await page.keyboard.type("/");
     const picker = page.locator('[data-slash-picker="true"]');
     await expect(picker).toBeVisible();
-    await expect(picker.locator('[role="option"]')).toHaveCount(2);
+    await expect(picker.locator('[role="option"]')).toHaveCount(3);
     await expect(picker.locator('[data-slash-option="onboard"]')).toBeVisible();
+    await expect(picker.locator('[data-slash-option="cancel"]')).toBeVisible();
     await expect(picker.locator('[data-slash-option="thread"]')).toBeVisible();
 
     await shot(page, "02-slash-picker-light.png");

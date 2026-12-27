@@ -647,6 +647,8 @@ export function Composer({
           localAttempts.current.clear();
           setLocalFiles((p) => (releaseOwnedPreviews(p, hud), []));
         }
+        // Last: clearing the editor clears the note.
+        if (outcome.note) setNote(outcome.note);
         return;
       }
       const to = chatId ?? (await create!());
