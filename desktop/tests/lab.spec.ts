@@ -686,7 +686,7 @@ for (const scheme of ["dark", "light"] as const) {
     await setStatus(page, "working");
     const line = page.getByTestId("bot-status");
     await expect(line).toHaveAttribute("data-state", "working");
-    const anim = await line.locator("[data-working-glyph] circle").first().evaluate((c) => getComputedStyle(c).animationName);
+    const anim = await line.locator("[data-working-glyph]").evaluate((c) => getComputedStyle(c).animationName);
     expect(anim).not.toBe("none");
     await shot("1-working");
 
@@ -829,14 +829,12 @@ test("the thread boundary follows the pointer, within its limits, and is kept", 
 
 test.describe("reduced motion: the working glyph", () => {
   test.use({ reducedMotion: "reduce" });
-  test("stands still as a trail", async ({ page }) => {
+  test("stands still", async ({ page }) => {
     await page.goto("/");
     await setStatus(page, "working");
-    const dots = page.getByTestId("bot-status").locator("[data-working-glyph] circle");
-    await expect(dots.first()).toBeVisible();
-    expect(await dots.first().evaluate((c) => getComputedStyle(c).animationName)).toBe("none");
-    const o = await dots.evaluateAll((cs) => cs.slice(0, 8).map((c) => Number(getComputedStyle(c).opacity)));
-    expect(o[0]).toBeGreaterThan(o[7]);
+    const glyph = page.getByTestId("bot-status").locator("[data-working-glyph]");
+    await expect(glyph).toBeVisible();
+    expect(await glyph.evaluate((c) => getComputedStyle(c).animationName)).toBe("none");
   });
 });
 
