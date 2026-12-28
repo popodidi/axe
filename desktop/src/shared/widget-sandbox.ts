@@ -65,7 +65,7 @@ export type WidgetBounds = {
 };
 
 export type WidgetBlockedEvent = {
-  kind: "network" | "navigation" | "popup" | "capability";
+  kind: "network" | "navigation" | "popup" | "capability" | "link";
   detail: string;
   at: number;
 };

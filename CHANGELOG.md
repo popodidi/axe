@@ -18,6 +18,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Changes and fixes
 
+- **Steadier limits before sign-in.** A valid pairing link for Axe (macOS) now works even when many wrong codes came in the same minute, and refused codes no longer add up in the audit log. A request without a credential may send at most 16 KiB and has 10 seconds for it. Nothing changes for signed-in clients, nodes and uploads. See [HTTP API](https://github.com/popodidi/axe/blob/main/docs/user/reference/api.md#credentials-and-permissions).
 - **Review weekly asks in Axe Desktop.** Set `--retro-delivery desktop` or `both` on a bot to rate and dismiss its retro in your chat. Telegram remains the default. Both copies share one set of ratings and wake the bot once. See [Weekly retro](https://github.com/popodidi/axe/blob/main/docs/user/primitives/bot.md#weekly-retro).
 
 - **HTML opens as a page in Axe (macOS).** An HTML doc showed only its source there, and an HTML blob only "Binary file". Both now open as the rendered page, in a pane and in the preview, as on the web portal, with **Source** and the page's contents beside a doc. The page's own scripts never run, its links open as other links in Axe do, and shortcuts work with focus in the page. Text blobs, whose preview failed in the app, show their text again. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
@@ -57,6 +58,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **List runs of any past time.** `GET /api/runs` and `GET /api/bot-runs` ignored `since` and `until` and returned the newest runs, and runs past the row limit could not be listed at all. Both now take `since` and `until` (a time or an age such as `7d`) and `before=<run id>` for the next page. They refuse a parameter they do not know with a 400 that names it. See [Run lists](https://github.com/popodidi/axe/blob/main/docs/user/reference/api.md#run-lists).
 - **Bots answer only their own sealed forms.** A bot or a task run can submit a reply only to a form for its own bot or task, and `axe form list` and `axe form show` give it only those. Your answers from Axe (macOS), the portal, Telegram and your own CLI work as before. See [Sealed forms](https://github.com/popodidi/axe/blob/main/docs/user/concepts/sealed-forms.md).
 - **Long messages read clearly in a bot's prompt.** In a message or note of several lines, each further line now starts with `  | `, so a bot sees where one message ends and the next begins. Names of attached files show on one line.
+- **Widgets open links only when you click, and pairing links always ask.** In Axe (macOS), a widget from the store opens a link only right after you click or press a key in it, also in a window of its own. **Connect to `<host>`?** now shows the full host name and a trust note for every pairing link, does not say the instance is yours, and leaves **Let agents run on this Mac** off until you check it. If you connect from Axe Cloud and want agents on this Mac, that is one more click. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
 
 ## v0.17.4
 

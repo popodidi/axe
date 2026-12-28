@@ -829,13 +829,18 @@ fn a_pairing_code_trades_once_for_an_owner_key() {
     );
     assert!(!out.status.success(), "{out:?}");
     // Failed redeems are limited server-wide: 3 so far, 7 more, and then
-    // even a valid code waits.
+    // every other failure is told to wait. A valid code still works.
     for i in 0..7 {
         refused(&format!("guess-{i}"));
     }
-    let (s, v, retry) = redeem(&srv, &fresh);
-    assert_eq!(s, 429, "{v}");
-    assert!(retry.is_some_and(|r| r.parse::<i64>().unwrap() > 0), "{v}");
+    for i in 0..20 {
+        let (s, v, retry) = redeem(&srv, &format!("axe_p_{i:043}"));
+        assert_eq!(s, 429, "{v}");
+        assert!(retry.is_some_and(|r| r.parse::<i64>().unwrap() > 0), "{v}");
+    }
+    let (s, v, _) = redeem(&srv, &fresh);
+    assert_eq!(s, 201, "{v}");
+    assert_eq!(redeem(&srv, &fresh).0, 429, "used");
     // Audited: who minted, each redeem and each refusal.
     let c = rusqlite::Connection::open(&srv.db).unwrap();
     let count = |kind: &str| -> i64 {
@@ -847,7 +852,8 @@ fn a_pairing_code_trades_once_for_an_owner_key() {
         .unwrap()
     };
     assert_eq!(count("pair_mint"), 3);
-    assert_eq!(count("pair_redeem"), 1);
+    assert_eq!(count("pair_redeem"), 2);
+    // Refusals past the limit leave no row.
     assert_eq!(count("pair_refuse"), 10);
     // Codes are not in the key list; they are by kind.
     let (_, listed) = call(&srv, "GET", "/api/tokens", TOKEN, None);
