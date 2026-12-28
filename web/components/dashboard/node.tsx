@@ -116,8 +116,8 @@ function Runtimes({ base, node }: { base: string; node: string | null }) {
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.name}>
-                <Td primary>{r.name}</Td>
+              <tr key={r.id}>
+                <Td primary className={styles.runtimeName}>{r.name}</Td>
                 <Td>{r.tool}</Td>
                 <Td>{r.attention ? <strong>{r.state}</strong> : r.state}</Td>
                 <Td className={styles.quota}>

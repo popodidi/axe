@@ -10,7 +10,7 @@ import { Runtimes, useNodes } from "./runtimes";
 import styles from "./bot-settings.module.css";
 
 /** A runtime the dialog offers, and whether it can run now. */
-type Choice = { name: string; ready: boolean };
+type Choice = { name: string; display_name?: string; ready: boolean };
 
 /**
  * The New Bot dialog (design §3.4.1, task 2995) over `POST /api/bots`: name,
@@ -53,7 +53,7 @@ export function NewBot({
     node !== "",
   );
   const choices: Choice[] | null = value
-    ? (value.runtimes ?? []).filter((r) => !r.pending).map((r) => ({ name: r.name, ready: r.healthy ?? r.state === "ok" }))
+    ? (value.runtimes ?? []).filter((r) => !r.pending).map((r) => ({ name: r.name, display_name: r.display_name, ready: r.healthy ?? r.state === "ok" }))
     : unread
       ? []
       : null;
@@ -163,7 +163,7 @@ export function NewBot({
               value={agent}
               options={(offered ?? []).map((r) => ({
                 value: r.name,
-                label: `${display(r.name)}${r.ready ? "" : " (not ready)"}`,
+                label: `${r.display_name ?? display(r.name)}${r.ready ? "" : " (not ready)"}`,
               }))}
               onChange={setWanted}
             />

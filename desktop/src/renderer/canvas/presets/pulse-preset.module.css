@@ -734,7 +734,8 @@ span.heldDot {
 
 .runtimeName {
   font-weight: var(--weight-medium);
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--text-primary);
 }
 

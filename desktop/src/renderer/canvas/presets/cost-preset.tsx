@@ -33,7 +33,7 @@ const BREAKDOWNS: { id: CostBreakdown; label: string; key: string }[] = [
 const TOP_ROWS = 6;
 
 type Totals = { cost: number; runs: number; known_runs?: number; unknown_runs?: number };
-type CostRow = Totals & { key: string };
+type CostRow = Totals & { key: string; display_name?: string };
 type Bucket = Totals & { start: number; end: number };
 
 /** The parts of `/api/stats/cost` this view reads, decoded defensively. */
@@ -54,7 +54,12 @@ export function decodeCost(data: Record<string, unknown> | null): CostView | nul
     Array.isArray(v)
       ? v
           .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null && typeof r.key === "string")
-          .map((r) => ({ key: String(r.key), cost: num(r.cost), runs: num(r.runs) }))
+          .map((r) => ({
+            key: String(r.key),
+            ...(typeof r.display_name === "string" ? { display_name: r.display_name } : {}),
+            cost: num(r.cost),
+            runs: num(r.runs),
+          }))
       : [];
   const breakdowns: Record<string, CostRow[]> = {};
   if (typeof data.breakdowns === "object" && data.breakdowns !== null) {
@@ -214,8 +219,8 @@ export function CostPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
                   const share = view.total.cost > 0 ? r.cost / view.total.cost : 0;
                   const max = rows[0]?.cost || 1;
                   return (
-                    <li key={r.key} className={styles.bar} title={`${r.key}: ${usd(r.cost)} · ${count(r.runs)} runs`}>
-                      <span className={styles.barKey}>{r.key}</span>
+                    <li key={r.key} className={styles.bar} title={`${r.display_name ?? r.key}: ${usd(r.cost)} · ${count(r.runs)} runs`}>
+                      <span className={styles.barKey} data-named={r.display_name ? "" : undefined}>{r.display_name ?? r.key}</span>
                       <svg className={styles.barTrack} viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">
                         <rect className={styles.barFill} x="0" y="0" height="4" width={r.cost > 0 ? Math.max(1.5, (r.cost / max) * 100) : 0} />
                       </svg>

@@ -1616,7 +1616,7 @@ impl Desk {
             Some("runtime_login") => self.device_login(q, now),
             Some(
                 "runtime_add" | "runtime_remove" | "runtime_install" | "runtime_upgrade"
-                | "runtime_retry",
+                | "runtime_retry" | "runtime_name",
             ) => self.runtime_job(q),
             Some("runtime_check") => self.check(q),
             _ => Err(anyhow::anyhow!("unknown form job")),

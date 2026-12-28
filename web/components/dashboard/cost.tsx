@@ -441,7 +441,10 @@ export function Cost({
                 onChange={(v) => onRange({ [f.param]: v || null })}
                 options={[
                   { value: "", label: "All" },
-                  ...[...values].sort().map((v) => ({ value: v, label: v })),
+                  ...[...values].sort().map((v) => ({
+                    value: v,
+                    label: f.name === "agent" ? stats?.breakdowns.agent?.find((r) => r.key === v)?.display_name ?? v : v,
+                  })),
                 ]}
               />
             );

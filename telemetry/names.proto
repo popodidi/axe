@@ -277,6 +277,7 @@ enum Operation {
   OPERATION_TASK_STATES = 257 [(name) = "task.states"];
   OPERATION_RC_RUN = 258 [(name) = "rc.run"];
   OPERATION_RC_ASK = 259 [(name) = "rc.ask"];
+  OPERATION_RUNTIMES_NAME = 260 [(name) = "runtimes.name"];
 }
 
 // The kind of address a request went to. `:id` stands for whatever was there; the real value is never sent.

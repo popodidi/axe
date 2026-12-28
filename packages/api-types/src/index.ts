@@ -341,6 +341,7 @@ export type LoginProvider = { id: string; label: string; custom: boolean };
 
 /** One runtime as the node reports it (`GET /api/runtimes` `runtimes[]`). */
 export type RuntimeReport = {
+  display_name?: string;
   name: string;
   harness: string;
   state: string;
@@ -417,6 +418,7 @@ export function runtimesFrom(v: unknown): RuntimesView {
     const f = isObject(x.last_failure) ? x.last_failure : null;
     runtimes.push({
       name: x.name,
+      ...(typeof x.display_name === "string" && x.display_name.trim() ? { display_name: x.display_name } : {}),
       harness: typeof x.harness === "string" ? x.harness : "",
       state: typeof x.state === "string" ? x.state : "",
       pending: x.pending === true,

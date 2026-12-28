@@ -6728,6 +6728,15 @@ fn wait_clis(client: &Client, harnesses: &[String], since: i64) -> Result<bool> 
 
 #[derive(Subcommand)]
 enum RuntimesCmd {
+    /// Set the runtime's display name on this node without changing its id
+    Name {
+        runtime: String,
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        display_name: Option<String>,
+        /// Return to the name derived from the id
+        #[arg(long)]
+        clear: bool,
+    },
     /// Every runtime with its state, limit, last failure and quota
     List {
         #[arg(long)]
@@ -11299,6 +11308,25 @@ fn run_cmd(cli: &Cli) -> Result<()> {
                     if !wait_clis(&client(), &[h], since)? {
                         std::process::exit(1);
                     }
+                }
+                RuntimesCmd::Name {
+                    runtime,
+                    display_name,
+                    ..
+                } => {
+                    let view: Value = client().get(&op::LIST.url(&[]), &[])?;
+                    if view["can_set_display_name"] != true {
+                        anyhow::bail!("the server and node must both support runtime display names (protocol 6)");
+                    }
+                    let v: Value = client().send(
+                        op::NAME.method(),
+                        &op::NAME.url(&[runtime]),
+                        json!({"display_name":display_name.as_deref().unwrap_or_default()}),
+                    )?;
+                    println!(
+                        "{runtime}: {}",
+                        v["display_name"].as_str().unwrap_or("display name cleared")
+                    );
                 }
                 RuntimesCmd::Retry { runtime } => {
                     let v: Value =

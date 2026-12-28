@@ -1077,6 +1077,7 @@ Operation.runtimes.check = 217
 Operation.runtimes.install = 219
 Operation.runtimes.list = 214
 Operation.runtimes.login = 216
+Operation.runtimes.name = 260
 Operation.runtimes.retry = 218
 Operation.runtimes.rm = 221
 Operation.runtimes.upgrade = 220

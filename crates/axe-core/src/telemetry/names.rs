@@ -415,6 +415,7 @@ pub static OPS: List = List::new(&[
     "runtimes.add",
     "runtimes.login",
     "runtimes.check",
+    "runtimes.name",
     "runtimes.retry",
     "runtimes.install",
     "runtimes.upgrade",

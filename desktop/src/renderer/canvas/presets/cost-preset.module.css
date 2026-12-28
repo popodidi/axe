@@ -227,6 +227,16 @@
   color: var(--text-primary);
 }
 
+.barKey[data-named] {
+  grid-column: 1 / -1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.barKey[data-named] + .barTrack {
+  grid-column: 1 / 3;
+}
+
 .barTrack {
   display: block;
   width: 100%;

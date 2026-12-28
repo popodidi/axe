@@ -130,7 +130,9 @@ fn ready(r: &Value) -> bool {
 
 /// Why a runtime that is not ready cannot run, in a few words.
 fn why_not(r: &Value) -> String {
-    let name = r["name"].as_str().unwrap_or("?");
+    let id = r["name"].as_str().unwrap_or("?");
+    let name = crate::runtime::reported_display_name(r)
+        .map_or_else(|| id.to_owned(), |label| format!("{label} [{id}]"));
     let what = match r["state"].as_str().unwrap_or_default() {
         "needs_login" if r["never_logged_in"] == true => "not logged in",
         "needs_login" => "needs login",

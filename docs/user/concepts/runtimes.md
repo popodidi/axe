@@ -24,7 +24,31 @@ place: the node only sets the harness row's `login_env` variables,
 `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, for any other directory and never
 touches the login; `harness.rs`), `plan` and `disabled`.
 
-**Choosing a login.** Each `axe rule add --use` entry takes
+## Display names
+
+To tell logins apart, open **Settings → Runtimes**, find the runtime on
+its node and choose **Edit name**. Save a new name or leave the field
+empty to restore the default. Only the owner can do this. From the CLI,
+use the same command to set or replace a name and `--clear` to remove it.
+
+```sh
+axe runtimes name claude-2 "Claude team@example.com" --node west
+axe runtimes list --node west
+axe runtimes name claude-2 --clear --node west
+```
+
+Use 1 to 80 characters on one line. Spaces inside the name are fine.
+Choose text you can share with everyone who can read runtime reports.
+The node stores it in `<dir>/claude-2/display-name` beside `runtime.toml`.
+Another node can give its own `claude-2` a different name. The id stays
+`claude-2` in commands, rules, `--agent`, `--use`, labels such as
+`runtime:claude-2`, sessions and usage history. Running work continues.
+Editing requires a server and node at protocol 6 or later. Older clients
+keep showing the default.
+
+## Choosing a login
+
+Each `axe rule add --use` entry takes
 `TARGET[:MODEL[:EFFORT]]`. A harness such as `codex` picks its least-used
 healthy runtime, breaking ties by name. A runtime name such as `codex-2`
 selects only that login, even if another login is idle. The node tries

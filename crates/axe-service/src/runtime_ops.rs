@@ -143,6 +143,43 @@ pub static CHECK: Op = Op {
     },
 };
 
+pub static NAME: Op = Op {
+    id: "runtimes.name",
+    kind: OpKind::Write,
+    summary: "Set a runtime's display name on this node, or clear it with an empty string",
+    http: Route {
+        method: "POST",
+        path: "/api/runtimes/{name}/name",
+    },
+    legacy: &[],
+    cli: Some(["runtimes", "name"]),
+    perm: "runtime.manage",
+    resource_of: None,
+    class: Some(Class::Security),
+    work_of: None,
+    security_check: None,
+    handler: |call| {
+        #[derive(Deserialize)]
+        struct Body {
+            display_name: String,
+        }
+        let Body { display_name } = call.req.json()?;
+        let name = call.req.param("name");
+        axe_core::runtime::display_name(&display_name)
+            .map_err(|e| crate::ServiceError::bad_request(e.to_string()))?;
+        let v = call.host.runtime_job(
+            json!({"kind":"runtime_name", "runtime":name, "display_name":display_name}),
+        )?;
+        // Old nodes can acknowledge an unknown job with just {"ok":true}.
+        if v["runtime"] != name || v.get("display_name").is_none() {
+            return Err(crate::ServiceError::bad_request(
+                "node did not confirm the display name",
+            ));
+        }
+        Reply::ok(v)
+    },
+};
+
 pub static RETRY: Op = Op {
     id: "runtimes.retry",
     kind: OpKind::Write,

@@ -2174,3 +2174,35 @@ fn a_cost_report_of_the_second_a_run_ended_is_not_kept() {
     assert_eq!(runs(now), 0);
     assert_eq!(runs(now + 1), 1);
 }
+
+#[test]
+fn cost_labels_follow_contributing_nodes_without_regrouping_ids() {
+    let names = usage::RuntimeNames::from([
+        (
+            "east".into(),
+            [("claude-1".into(), "Claude a@example.com".into())].into(),
+        ),
+        (
+            "west".into(),
+            [("claude-1".into(), "Claude b@example.com".into())].into(),
+        ),
+    ]);
+    for (nodes, expected) in [
+        (vec!["west"], "Claude b@example.com"),
+        (
+            vec!["east", "west"],
+            "Claude a@example.com (east) · Claude b@example.com (west)",
+        ),
+    ] {
+        let mut stats = serde_json::json!({
+            "runtime_nodes":{"claude-1":nodes},
+            "breakdowns":{"agent":[{"key":"claude-1","cost":12.0},{"key":"codex-1"}]}
+        });
+        usage::label_cost(&mut stats, &names);
+        let rows = &stats["breakdowns"]["agent"];
+        assert_eq!(rows[0]["display_name"], expected);
+        assert_eq!(rows[0]["key"], "claude-1");
+        assert_eq!(rows[0]["cost"], 12.0);
+        assert!(rows[1].get("display_name").is_none());
+    }
+}

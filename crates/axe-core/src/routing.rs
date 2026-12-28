@@ -17,6 +17,8 @@ pub const NEARLY_OUT: f64 = 0.8;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Account {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub harness: String,
     /// The `[agents.*]` template it runs (`claude`), for bots whose
     /// primary is a template.
@@ -54,6 +56,12 @@ pub struct Account {
 }
 
 impl Account {
+    pub fn display(&self) -> String {
+        self.display_name
+            .clone()
+            .unwrap_or_else(|| display(&self.name))
+    }
+
     fn of(r: &Value) -> Account {
         use crate::harness::Meter;
         let harness = r["harness"].as_str().unwrap_or("?");
@@ -81,6 +89,7 @@ impl Account {
             .unwrap_or_default();
         Account {
             name: r["name"].as_str().unwrap_or("?").into(),
+            display_name: crate::runtime::reported_display_name(r).map(String::from),
             harness: harness.into(),
             agent: r["agent"].as_str().unwrap_or_default().into(),
             state: r["state"].as_str().unwrap_or("?").into(),
@@ -308,6 +317,12 @@ pub enum Live<'a> {
 }
 
 impl Routing {
+    /// Use the label only for the exact id on this node.
+    pub fn display(&self, name: &str) -> String {
+        self.account(name)
+            .map_or_else(|| display(name), Account::display)
+    }
+
     /// Reads `view` (`runtime::view` with `uses`), every bot and every rule.
     pub fn build(view: &Value, bots: &[crate::bot::Bot], rules: &[Rule]) -> Routing {
         let accounts = view["runtimes"]

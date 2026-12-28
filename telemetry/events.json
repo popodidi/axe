@@ -2304,6 +2304,7 @@
       "runtimes.install": 219,
       "runtimes.list": 214,
       "runtimes.login": 216,
+      "runtimes.name": 260,
       "runtimes.retry": 218,
       "runtimes.rm": 221,
       "runtimes.upgrade": 220,

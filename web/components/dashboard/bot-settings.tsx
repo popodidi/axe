@@ -13,7 +13,7 @@ import {
   type Identity,
 } from "../../lib/channels";
 import { archiveSummary, type ArchiveChange, type Bot } from "../../lib/bots";
-import { botNodeId, onNode, type RuntimesView } from "../../lib/runtimes";
+import { botNodeId, onNode, type RuntimeReport, type RuntimesView } from "../../lib/runtimes";
 import { enrolled, nodeList, nodeStatus, platform, type NodeView } from "../../lib/nodes";
 import {
   Alert,
@@ -623,18 +623,18 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
   const [agent, setAgent] = useState(bot.agent);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
-  const [runtimes, setRuntimes] = useState<string[]>([]);
+  const [runtimes, setRuntimes] = useState<RuntimeReport[]>([]);
   // A bot uses only its own node's runtimes (task 3574).
   const node = botNodeId(bot.node);
   useEffect(() => {
     const c = new AbortController();
     getJson<RuntimesView>(`${base}${onNode("/api/runtimes", node)}`, { signal: c.signal })
-      .then((v) => setRuntimes((v.runtimes ?? []).filter((r) => !r.pending).map((r) => r.name)))
+      .then((v) => setRuntimes((v.runtimes ?? []).filter((r) => !r.pending)))
       .catch(() => {});
     return () => c.abort();
   }, [base, node]);
   const dirty = agent !== bot.agent;
-  const agents = Array.from(new Set([bot.agent, ...runtimes]));
+  const agents = Array.from(new Set([bot.agent, ...runtimes.map((r) => r.name)]));
   return (
     <Panel aria-label="Runtime" className={styles.card}>
       <PanelHead label="Runtime" />
@@ -660,7 +660,7 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
           <Select
             ariaLabel="Runtime"
             value={agent}
-            options={agents.map((a) => ({ value: a, label: a }))}
+            options={agents.map((a) => ({ value: a, label: runtimes.find((r) => r.name === a)?.display_name ?? a }))}
             onChange={setAgent}
           />
         </div>
@@ -703,7 +703,7 @@ function nodeOption(n: NodeView) {
 function runtimeOn(agent: string, v: RuntimesView | null | undefined) {
   const list = (v?.runtimes ?? []).filter((r) => !r.pending);
   const r = list.find((x) => x.name === agent) ?? list.find((x) => x.harness === agent || x.harness.startsWith(`${agent}-`));
-  return r ? { name: r.name, ok: r.state === "ok", state: r.state.replace(/_/g, " ") } : null;
+  return r ? { name: r.display_name ?? r.name, ok: r.state === "ok", state: r.state.replace(/_/g, " ") } : null;
 }
 
 /**

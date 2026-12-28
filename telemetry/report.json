@@ -1241,6 +1241,7 @@
       "runtimes.install",
       "runtimes.list",
       "runtimes.login",
+      "runtimes.name",
       "runtimes.retry",
       "runtimes.rm",
       "runtimes.upgrade",

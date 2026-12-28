@@ -7,8 +7,9 @@ Paths in `crates/axe-core/src/`, `crates/axe-telegram/src/`, `crates/axe-node/sr
 
 **Runtimes: `/runtimes`.** A runtime is one tool (harness) set up on the
 node with its own logins: one for Claude and Codex, one per provider for a
-tool that takes the provider table. Telegram calls it by its display name (`claude-1` is *Claude 1*,
-`routing::display`). `/runtimes` lists every
+tool that takes the provider table. Telegram shows its [display name](../concepts/runtimes.md#display-names)
+(default *Claude 1* for `claude-1`). A button may shorten a long name to
+16 characters. The message shows the full name. `/runtimes` lists every
 logged-in runtime on one line: its state (working, needs login, nearly out,
 out until a time, out of credit, failing, not installed), its account meter, model limits and live runs,
 with an `!` line on top for the first runtime that needs you

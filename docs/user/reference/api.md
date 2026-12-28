@@ -825,6 +825,7 @@ CLI and the registry against each other.
 | `runtimes.add` | Write | `POST /api/runtimes` | | `axe runtimes add` | `runtime.manage` | Security |
 | `runtimes.login` | Write | `POST /api/runtimes/{name}/login` | | `axe runtimes login` | `runtime.manage` | Security |
 | `runtimes.check` | Write | `POST /api/runtimes/{name}/check` | | | `runtime.manage` | Security |
+| `runtimes.name` | Write | `POST /api/runtimes/{name}/name` | | `axe runtimes name` | `runtime.manage` | Security |
 | `runtimes.retry` | Write | `POST /api/runtimes/{name}/retry` | | `axe runtimes retry` | `runtime.manage` | Security |
 | `runtimes.install` | Write | `POST /api/runtimes/{name}/install` | | `axe runtimes install` | `runtime.manage` | Security |
 | `runtimes.upgrade` | Write | `POST /api/runtimes/upgrade` | | `axe runtimes upgrade` | `runtime.manage` | Security |
@@ -1139,6 +1140,16 @@ catalog of service operations visible to the authenticated caller:
 Both `axe call` (the version-skew CLI escape hatch) and `axe mcp` (the stdio
 MCP server) consume `GET /api/meta/ops` with the CLI's configured server and
 credentials; see [MCP and live operation discovery](../guides/mcp.md).
+
+## Runtime display names
+
+Protocol 6 adds `can_set_display_name` to `GET /api/runtimes` when the
+server and selected node support editing names. Treat a missing flag as
+false. Each runtime may include `display_name`. Use `name` as its stable id.
+Send `{"display_name":"Claude team@example.com"}` to
+`POST /api/runtimes/claude-2/name?node=west` as the owner. An empty string
+clears the name. The reply includes `runtime` (the id) and `display_name`
+(the saved text or `null`).
 
 ## Versions and protocol levels
 

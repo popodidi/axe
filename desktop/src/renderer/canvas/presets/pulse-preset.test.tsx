@@ -186,6 +186,15 @@ describe("axe.pulse runtimes by node", () => {
     expect([...card().querySelectorAll("h4")].map((h) => h.textContent)).toEqual(["studio", "cloud"]);
   });
 
+  it("uses the name reported by each node for the same id", () => {
+    mount({
+      "runtimes.list:studio": pulseRuntimes([runtime("claude-1", "claude", { display_name: "Claude team@example.com" })]),
+      "runtimes.list:cloud": pulseRuntimes([runtime("claude-1", "claude", { display_name: "Research <A>" })]),
+    });
+    expect(on("studio").textContent).toContain("Claude team@example.com");
+    expect(on("cloud").textContent).toContain("Research <A>");
+  });
+
   it("a node that fails, is slow or is offline leaves the others", () => {
     mount({
       "nodes.list": nodesOf("studio", "cloud", "slow", "off"),

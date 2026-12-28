@@ -2,6 +2,39 @@
   "min_node_protocol": 4,
   "min_protocol": 0,
   "responses": {
+    "GET /api/runtimes": {
+      "can_set_display_name": false,
+      "clis": null,
+      "failed_logins": null,
+      "harnesses": [
+        {
+          "display": "Claude",
+          "harness": "claude-code"
+        },
+        {
+          "display": "Codex",
+          "harness": "codex"
+        },
+        {
+          "display": "Antigravity",
+          "harness": "antigravity"
+        },
+        {
+          "display": "OpenCode",
+          "harness": "opencode"
+        },
+        {
+          "display": "Pi",
+          "harness": "pi"
+        }
+      ],
+      "key": null,
+      "managed": null,
+      "not_installed": [],
+      "report_age_seconds": null,
+      "runtimes": [],
+      "stale": true
+    },
     "GET /api/tasks": [
       {
         "agent": null,
@@ -144,6 +177,10 @@
     "GET /api/version": {
       "commit": "bc8196407180858612173aac7e13cd10d49ffd95",
       "version": "0.9.0 (bc8196407180)"
+    },
+    "POST /api/runtimes/{name}/name": {
+      "display_name": "Team",
+      "runtime": "claude-2"
     },
     "log-catalog": [
       {

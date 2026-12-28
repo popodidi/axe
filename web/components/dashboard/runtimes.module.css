@@ -190,6 +190,19 @@
   gap: var(--space-1);
 }
 
+.runtimeId {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+}
+
+.runtimeName,
+.cardName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .cardName {
   font-weight: var(--weight-semibold);
 }

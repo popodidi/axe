@@ -302,5 +302,5 @@ export function ruleCheck(
   if (ok) return { tone: "ok", text: `Ready on ${nodeTitle(node)}` };
   if (!runtimes) return { tone: "neutral", text: "Checking…" };
   if (!mine.length) return { tone: "bad", text: `No ${harnesses.join(" or ")} on ${nodeTitle(node)}` };
-  return { tone: "warn", text: `${mine[0].name} ${mine[0].state.replace(/_/g, " ")} on ${nodeTitle(node)}` };
+  return { tone: "warn", text: `${mine[0].display_name ?? mine[0].name} ${mine[0].state.replace(/_/g, " ")} on ${nodeTitle(node)}` };
 }

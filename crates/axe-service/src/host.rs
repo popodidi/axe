@@ -26,6 +26,10 @@ pub enum ExplainOn<'a> {
 pub trait Host: Send + Sync + 'static {
     /// A database connection: a read-only one for `read`, else the writer.
     fn conn(&self, read: bool) -> MutexGuard<'_, Connection>;
+    fn runtime_names(&self) -> axe_core::usage::RuntimeNames {
+        Default::default()
+    }
+
     /// The Cost reports kept for reuse (`GET /api/stats/cost`).
     fn cost_cache(&self) -> &axe_core::usage::CostCache;
     /// Whether the owned-work gate refuses (`[server] owned_work =

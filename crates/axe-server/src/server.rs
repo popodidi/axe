@@ -285,6 +285,23 @@ impl crate::core::Axe for State {
     fn stopping(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
     }
+    fn runtime_names(&self) -> axe_core::usage::RuntimeNames {
+        let reports = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let mut names = axe_core::usage::RuntimeNames::new();
+        for (node, (report, _)) in reports.iter() {
+            for r in report["runtimes"]["list"].as_array().into_iter().flatten() {
+                if let (Some(id), Some(label)) =
+                    (r["name"].as_str(), crate::runtime::reported_display_name(r))
+                {
+                    names
+                        .entry(node.clone())
+                        .or_default()
+                        .insert(id.into(), label.into());
+                }
+            }
+        }
+        names
+    }
     fn runtimes(&self, node: Option<&str>) -> serde_json::Value {
         let Some(id) = node else {
             return runtimes_view(self);
@@ -549,6 +566,9 @@ fn node_admission_job(st: &State, job: serde_json::Value) -> Result<serde_json::
 /// or check a login (`runtime_check`).
 fn runtime_job(st: &State, job: serde_json::Value) -> Result<serde_json::Value> {
     let node = node_wide(st)?;
+    if job["kind"] == "runtime_name" && st.admission()["runtimes"]["display_names"] != true {
+        bail!("this node has not reported display name support yet (requires protocol 6)");
+    }
     let v = relay_job(st, job, node.as_deref(), FORM_RELAY_TIMEOUT).map_err(anyhow::Error::msg)?;
     if let Some(e) = v["error"].as_str() {
         bail!("{e}");
@@ -1279,6 +1299,10 @@ fn lease_kind(task: bool) -> &'static str {
 
 /// The service layer's view of this server ([`axe_service::Host`]).
 impl axe_service::Host for State {
+    fn runtime_names(&self) -> axe_core::usage::RuntimeNames {
+        crate::core::Axe::runtime_names(self)
+    }
+
     fn cost_cache(&self) -> &axe_core::usage::CostCache {
         &self.cost
     }
@@ -2900,7 +2924,7 @@ fn portal_write(req: &Request) -> bool {
                     "api",
                     "runtimes",
                     _,
-                    "login" | "install" | "check" | "retry"
+                    "login" | "install" | "check" | "retry" | "name"
                 ]
                 | ["api", "runtimes", "upgrade"]
                 // The Nodes view (multi-node phase 3, task 3644): a join
@@ -6754,6 +6778,7 @@ mod tests {
             ("POST", "/api/runtimes/claude-1/install"),
             ("POST", "/api/runtimes/codex/install"),
             ("POST", "/api/runtimes/claude-1/check"),
+            ("POST", "/api/runtimes/claude-1/name"),
             ("POST", "/api/runtimes/claude-1/retry"),
             ("DELETE", "/api/runtimes/claude-1"),
             ("POST", "/api/forms/abc/submit"),

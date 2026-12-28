@@ -335,6 +335,11 @@
   text-overflow: ellipsis;
 }
 
+.rowTitle[data-named] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .row[data-outcome="done"] .rowTitle,
 .row[data-outcome="interrupted"] .rowTitle {
   color: var(--text-secondary);

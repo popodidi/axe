@@ -10,6 +10,7 @@ import { localDateTime } from "./local-time";
 
 /** One runtime as the node reports it (the fields this view reads). */
 export type RuntimeReport = {
+  display_name?: string;
   name: string;
   harness: string;
   state: string;
@@ -51,6 +52,7 @@ export type LoginProvider = { id: string; label: string; custom?: boolean; conso
 export type Harness = { harness: string; display: string };
 
 export type RuntimesView = {
+  can_set_display_name?: boolean;
   managed?: boolean | null;
   stale?: boolean;
   report_age_seconds?: number | null;
@@ -64,6 +66,7 @@ export type RuntimesView = {
 };
 
 export type RuntimeRow = {
+  id: string;
   name: string;
   tool: string;
   state: string;
@@ -211,7 +214,8 @@ export function runtimeRows(v: RuntimesView, at = (t: number) => localDateTime(t
     .map((r) => {
       const state = stateText(r, at);
       return {
-        name: display(r.name),
+        id: r.name,
+        name: r.display_name ?? display(r.name),
         tool: tool(v, r.harness),
         state,
         bar: quotaBar(r, at),
@@ -294,7 +298,7 @@ export function managedRows(v: RuntimesView, at = (t: number) => localDateTime(t
   const managed = !!v.managed;
   return (v.runtimes ?? []).map((r) => ({
     report: r,
-    name: display(r.name),
+    name: r.display_name ?? display(r.name),
     tool: tool(v, r.harness),
     state: r.pending ? "waiting for its first login" : stateText(r, at),
     attention: r.pending || stateText(r, at) !== "working",

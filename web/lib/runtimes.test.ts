@@ -64,6 +64,7 @@ describe("runtimes view", () => {
     );
     expect(rows).toEqual([
       {
+        id: "claude-1",
         name: "Claude 1",
         tool: "Claude",
         state: "working",
@@ -79,6 +80,7 @@ describe("runtimes view", () => {
         attention: false,
       },
       {
+        id: "claude-2",
         name: "Claude 2",
         tool: "Claude",
         state: "out of credit",
