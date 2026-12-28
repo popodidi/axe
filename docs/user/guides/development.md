@@ -39,9 +39,11 @@ cap plus one full build (about 9.5 GiB). Wait for the lock when another checkout
 is building (the script prints who holds it); `AXE_TARGET_DIR` overrides are
 refused so checkouts do not create per-task caches. A plain shared
 `CARGO_TARGET_DIR` would hand one checkout another's build; the script's
-header says why and how it prevents that. Copy `axe` out of the shared dir
-before running it outside the script, and point `AXE_BIN` at it for the
-Desktop tests.
+header says why and how it prevents that. Run tests inside
+`scripts/cargo_shared.sh`, and never copy the shared target dir or its set of
+test binaries out of it. When a step needs a single binary outside the script
+(such as `axe` for `AXE_BIN` in the Desktop tests), copy only that binary into
+the run's own temp folder and delete it in the same step or when the test ends.
 
 ## What a release keeps working
 
