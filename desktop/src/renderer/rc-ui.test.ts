@@ -440,7 +440,7 @@ describe("applyRc", () => {
     // Provide minimal document stub so measureScreenshotTarget reaches tab check in node env.
     Object.defineProperty(globalThis, "document", {
       configurable: true,
-      value: { querySelector: () => null },
+      value: { hidden: true, querySelector: () => null },
     });
     try {
       const occluded = await applyRc(

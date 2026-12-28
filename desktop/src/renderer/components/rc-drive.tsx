@@ -8,7 +8,7 @@
  */
 import { Button, Dialog, Panel, PanelHead } from "@axe-os/ui";
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import type { RcSettings } from "../../shared/profiles";
 import { EMPTY_RC_DRIVE, type RcConsentDecision, type RcDriveView } from "../../shared/rc";
 import { useAxe } from "../api";
@@ -52,7 +52,8 @@ export function useRcDrive(): { drive: RcDriveView; flashTarget: "companion" | "
     void api.getRcDrive().then((v) => {
       if (v) applyDrive(v);
     });
-    const off = api.onRcDrive(applyDrive);
+    // Rendered before Main's next call: an answered consent dialog is gone when the screenshot it allowed is measured.
+    const off = api.onRcDrive((v) => flushSync(() => applyDrive(v)));
     return () => {
       alive = false;
       if (flashTimer.current) clearTimeout(flashTimer.current);

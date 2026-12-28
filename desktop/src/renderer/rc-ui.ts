@@ -559,6 +559,20 @@ async function runWorkspaceOp(
   }
 }
 
+/** Resolves once the window has drawn what the page holds now; at once while it is hidden and draws nothing. */
+function drawn(): Promise<void> {
+  if (document.hidden) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      document.removeEventListener("visibilitychange", done);
+      resolve();
+    };
+    document.addEventListener("visibilitychange", done);
+    // The first callback runs before a frame is drawn, the second after it.
+    requestAnimationFrame(() => requestAnimationFrame(done));
+  });
+}
+
 async function measureScreenshotTarget(
   target: string,
   waitReady: boolean,
@@ -569,6 +583,8 @@ async function measureScreenshotTarget(
   if (typeof document === "undefined") {
     return { ok: false, error: rcError(409, "rc_unavailable", "no renderer document available") };
   }
+  // The picture is of the last drawn frame, which may still have a dialog that has just closed.
+  await drawn();
   const hud = store.getState();
   const isModalOccluding =
     hud.cmdk ||
