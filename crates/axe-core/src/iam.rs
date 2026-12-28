@@ -249,11 +249,11 @@ pub fn effective_perm<'a>(own: Option<&str>, perm: &'a str, resource: &str) -> &
 
 /// Whether a [`SHELL`] token may use `perm`, to `read` or to write: what
 /// would outlive the session (keys, sign-ins, a node's own work, whose runs
-/// have tokens) or change access is not for it. The service layer allows a
+/// have tokens, the whole database) or change access is not for it. The service layer allows a
 /// few of these writes by name (`axe_service`).
 pub fn shell_may(perm: &str, read: bool) -> bool {
     match perm {
-        "login_link.create" | "dispatcher.claim" | "dispatcher.report" => false,
+        "login_link.create" | "dispatcher.claim" | "dispatcher.report" | "backup" => false,
         "iam.admin" | "node.manage" | "owner.identity" => read,
         _ => true,
     }

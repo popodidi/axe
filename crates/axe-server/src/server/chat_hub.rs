@@ -418,14 +418,17 @@ pub(super) async fn serve(
     let route = crate::metrics::route(&r.path);
     // A token lookup reads the database: on the blocking pool.
     let gate = Arc::clone(&st);
-    let (checked, mut cpu) =
-        tokio::task::spawn_blocking(move || crate::metrics::with_thread_cpu(|| check(&gate, &r)))
-            .await
-            .unwrap_or_else(|e| {
-                let resp = error(500, &format!("the chat check failed: {e}"));
-                (Err(resp), 0.0)
-            });
-    let (topic, accept) = match checked {
+    let (checked, mut cpu) = tokio::task::spawn_blocking(move || {
+        crate::metrics::with_thread_cpu(|| {
+            check(&gate, &r).map(|v| (v, access::stream_stop(&gate, &r, stop)))
+        })
+    })
+    .await
+    .unwrap_or_else(|e| {
+        let resp = error(500, &format!("the chat check failed: {e}"));
+        (Err(resp), 0.0)
+    });
+    let ((topic, accept), stop) = match checked {
         Ok(v) => v,
         Err(resp) => {
             st.metrics.observe("GET", route, resp.status, start, cpu);

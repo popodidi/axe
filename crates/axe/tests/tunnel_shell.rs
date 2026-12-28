@@ -291,6 +291,14 @@ fn an_owner_shell_acts_as_the_owner_but_makes_no_access() {
             &format!("/api/bots/{bot}/channels/telegram/pair"),
             json!({}),
         ),
+        // Replies kept for a retry hold new keys, and so does a copy of them.
+        ("POST", "/api/backup", json!({})),
+        ("POST", "/api/claim", json!({"by": "human"})),
+        (
+            "PUT",
+            "/api/services/s",
+            json!({"service": {"command": "true", "api_token": true}}),
+        ),
         ("POST", "/api/dispatcher/register", json!({"id": "x"})),
         ("POST", "/api/dispatcher/operation", json!({"op": "x"})),
         ("GET", "/api/dispatcher/connect?id=x", Value::Null),
@@ -458,6 +466,12 @@ fn no_end_of_a_session_leaves_its_token_working() {
         .call()
         .unwrap()
         .into_reader();
+    let mut chats = [
+        "/api/chat/ws?topic=changes",
+        "/api/chat/ws",
+        "/api/chat/ws?rc=1",
+    ]
+    .map(|p| socket(&srv, p, &token));
     iam::revoke(&db(&srv), key.id, &iam::By::system(), None, now).unwrap();
     // At once, before the session has noticed.
     assert!(!works(&srv, &token));
@@ -466,6 +480,11 @@ fn no_end_of_a_session_leaves_its_token_working() {
     assert_eq!(text(&mut inner)["code"], "key_revoked");
     let mut rest = Vec::new();
     changes.read_to_end(&mut rest).unwrap();
+    let told = Instant::now();
+    for chat in &mut chats {
+        while !matches!(chat.read(), Err(_) | Ok(Message::Close(_))) {}
+    }
+    assert!(told.elapsed() < Duration::from_secs(5), "a stream went on");
 
     // The whole node is gone.
     let (_client, _far, token) = node.open(&srv, TOKEN);

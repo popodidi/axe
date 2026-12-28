@@ -30,6 +30,8 @@ const MAX_FRAME: usize = 1024 * 1024;
 const MAX_TYPED: usize = 512 * 1024;
 /// How long a session's processes have to end after the hangup.
 const HANGUP_GRACE: Duration = Duration::from_secs(1);
+/// How long what a finished shell had written may take to read.
+const DRAIN: Duration = Duration::from_secs(2);
 
 /// To the shell.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -405,7 +407,7 @@ impl Pty {
             p.end();
         });
 
-        let (over, ended) = io::pipe()?;
+        let (exited, ended) = io::pipe()?;
         let p = pty.clone();
         let waiter = std::thread::spawn(move || {
             let status = child.wait();
@@ -415,18 +417,19 @@ impl Pty {
         });
 
         let mut buf = vec![0; CHUNK];
-        let mut exited = false;
+        // Once the shell is over: how long what it had written may take.
+        let mut until: Option<Instant> = None;
         // Whoever reads this has gone: no error of the shell's.
         let mut reader_gone = write_control(output, &Out::Ready).is_err();
-        loop {
-            let mut fds = [screen.as_raw_fd(), over.as_raw_fd()].map(|fd| libc::pollfd {
+        while !until.is_some_and(|u| reader_gone || Instant::now() >= u) {
+            let mut fds = [screen.as_raw_fd(), exited.as_raw_fd()].map(|fd| libc::pollfd {
                 fd,
                 events: libc::POLLIN,
                 revents: 0,
             });
-            // Once the shell is over, only what it had still written: a
-            // process that left the session may hold the terminal open.
-            let (n, wait) = if exited { (1, 200) } else { (2, -1) };
+            // A process that left the session may hold the terminal open.
+            let over = until.is_some();
+            let (n, wait) = if over { (1, 200) } else { (2, -1) };
             // SAFETY: `n` valid entries.
             let ready = unsafe { libc::poll(fds.as_mut_ptr(), n, wait) };
             if ready == -1 {
@@ -435,6 +438,9 @@ impl Pty {
                     continue;
                 }
                 return Err(e);
+            }
+            if fds[1].revents != 0 {
+                until = Some(Instant::now() + DRAIN);
             }
             if fds[0].revents != 0 {
                 match screen.read(&mut buf) {
@@ -450,10 +456,9 @@ impl Pty {
                     _ => break,
                 }
             }
-            if exited {
+            if over {
                 break;
             }
-            exited = fds[1].revents != 0;
         }
         let status = waiter.join().map_err(|_| io::ErrorKind::Other)??;
         let exit = Out::Exit {

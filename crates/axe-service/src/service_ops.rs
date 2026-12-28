@@ -194,6 +194,10 @@ fn show(call: &Call) -> Result<Reply, ServiceError> {
 
 fn set(call: &Call) -> Result<Reply, ServiceError> {
     let b: Set = call.req.json()?;
+    if b.service.api_token && call.caller.owner_shell() {
+        let why = "an axe shell --owner token may not give a service an API key";
+        return Err(ServiceError::forbidden(why));
+    }
     let actor = call.actor()?;
     let name = call.req.param("name");
     let tunnels = call.host.service_tunnels();

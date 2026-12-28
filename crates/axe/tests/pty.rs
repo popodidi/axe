@@ -121,6 +121,27 @@ fn nothing_outlives_whoever_opened_it() {
 }
 
 #[test]
+fn a_process_that_left_the_session_does_not_hold_up_the_end() {
+    for leave in [false, true] {
+        let mut s = Shell::open(&[]);
+        s.run("setsid sh -c 'echo job=$$; while sleep 0.05; do echo on; done' &");
+        let job = s.number("job");
+        let start = std::time::Instant::now();
+        if leave {
+            drop(s.stdin.take());
+            s.helper.wait().unwrap();
+        } else {
+            s.run("exit 3");
+            assert!(matches!(s.next_control(), Out::Exit { code: Some(3), .. }));
+        }
+        let took = start.elapsed();
+        // SAFETY: the job this test started.
+        unsafe { libc::kill(job, libc::SIGKILL) };
+        assert!(took < Duration::from_secs(8), "{took:?}");
+    }
+}
+
+#[test]
 fn a_job_left_behind_does_not_hold_up_the_end() {
     let mut s = Shell::open(&[]);
     s.run("(trap '' HUP; exec sleep 600) & echo job=$! ; exit 0");

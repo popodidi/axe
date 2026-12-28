@@ -739,11 +739,13 @@ pub(super) fn bearer_gate(st: &State, req: &Request) -> Gate {
 const SHELL_REFUSAL: &str = "an axe shell --owner token may not call this route";
 
 /// Whether an `axe shell --owner` token may call a transport route
-/// ([`iam::shell_may`]); an operation is `axe_service`'s to check.
+/// ([`iam::shell_may`]); an operation is `axe_service`'s to check. Not the old
+/// claim, whose body names the session.
 fn shell_route(method: &str, path: &[String]) -> bool {
     let p: Vec<&str> = path.iter().map(String::as_str).collect();
     axe_service::route(method, &p).is_some()
-        || route_perm(method, &p).is_some_and(|(perm, _)| iam::shell_may(perm, method == "GET"))
+        || p != ["api", "claim"]
+            && route_perm(method, &p).is_some_and(|(perm, _)| iam::shell_may(perm, method == "GET"))
 }
 
 /// The permission an explicit transport adapter needs and the resource it

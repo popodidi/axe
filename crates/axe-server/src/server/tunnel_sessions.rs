@@ -131,6 +131,41 @@ impl Drop for OwnerShell {
     }
 }
 
+/// A session's open row in the log.
+struct Row {
+    st: Arc<State>,
+    id: String,
+    end: End,
+    bytes: Bytes,
+}
+
+impl Row {
+    fn finish(&mut self) {
+        let id = std::mem::take(&mut self.id);
+        let moved = |n: &AtomicU64| n.load(Ordering::Relaxed);
+        let (moved_in, moved_out) = (moved(&self.bytes.to_node), moved(&self.bytes.to_client));
+        let now = crate::remote::epoch();
+        if let Err(e) = session::finish(&self.st.conn(), &id, self.end, moved_in, moved_out, now) {
+            axe_core::warn!("axe server: tunnel session {id}: {e:#}");
+        }
+    }
+}
+
+/// A client that left while its session was opening.
+impl Drop for Row {
+    fn drop(&mut self) {
+        if !self.id.is_empty() {
+            let mut row = Row {
+                st: Arc::clone(&self.st),
+                id: std::mem::take(&mut self.id),
+                end: self.end,
+                bytes: std::mem::take(&mut self.bytes),
+            };
+            tokio::task::spawn_blocking(move || row.finish());
+        }
+    }
+}
+
 /// A checked request for a session.
 struct Dial {
     protocol: Protocol,
@@ -309,7 +344,7 @@ pub(super) async fn serve(
             .map_err(|(status, why)| error(status, &why)),
         Err(resp) => Err(resp),
     };
-    let (dial, node, slot, id, shell) = match opened {
+    let (dial, node, slot, mut row, shell) = match opened {
         Ok(v) => v,
         Err(resp) => {
             st.metrics.observe("GET", route, resp.status, start, cpu);
@@ -324,8 +359,7 @@ pub(super) async fn serve(
     let accept = dial.accept.clone();
     let on = hyper::upgrade::on(&mut req);
     tokio::spawn(async move {
-        let bytes = Bytes::default();
-        let end = match on.await {
+        row.end = match on.await {
             Ok(up) => {
                 let client = WebSocketStream::from_raw_socket(
                     TokioIo::new(up),
@@ -333,18 +367,11 @@ pub(super) async fn serve(
                     Some(session::socket_config()),
                 )
                 .await;
-                run(&st, &dial, client, node, shell, &bytes, changes, stop).await
+                run(&st, &dial, client, node, shell, &row.bytes, changes, stop).await
             }
             Err(_) => End::Closed,
         };
-        let (moved_in, moved_out) = (bytes.to_node.into_inner(), bytes.to_client.into_inner());
-        let done = tokio::task::spawn_blocking(move || {
-            let now = crate::remote::epoch();
-            if let Err(e) = session::finish(&st.conn(), &id, end, moved_in, moved_out, now) {
-                axe_core::warn!("axe server: tunnel session {id}: {e:#}");
-            }
-        });
-        let _ = done.await;
+        let _ = tokio::task::spawn_blocking(move || row.finish()).await;
         drop((slot, held));
     });
     http::Response::builder()
@@ -360,7 +387,7 @@ type Opened = (
     Dial,
     tunnel_proxy::NodeSocket,
     Slot,
-    String,
+    Row,
     Option<OwnerShell>,
 );
 
@@ -380,30 +407,30 @@ async fn open(st: &Arc<State>, dial: Dial) -> Result<Opened, Refusal> {
         tunnel_proxy::Link::Raw(_) => return Err((502, "the node opened no WebSocket".into())),
     };
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let (row, protocol, token, owner) = (id.clone(), dial.protocol, dial.token, dial.owner);
+    let (protocol, token, owner) = (dial.protocol, dial.token, dial.owner);
     let on = node_bind::of_dispatcher(&dial.node);
     let log = Arc::clone(st);
-    let minted = tokio::task::spawn_blocking(move || {
+    let (row, shell) = tokio::task::spawn_blocking(move || {
         let by = iam::By {
             token_id: Some(token),
             actor: iam::OWNER.into(),
         };
-        session::begin(
-            &log.conn(),
-            &row,
-            protocol,
-            &on,
-            &by,
-            owner,
-            crate::remote::epoch(),
-        )
+        let now = crate::remote::epoch();
+        let minted = session::begin(&log.conn(), &id, protocol, &on, &by, owner, now)?;
+        let row = Row {
+            st: Arc::clone(&log),
+            id,
+            end: End::Closed,
+            bytes: Bytes::default(),
+        };
+        let shell = minted.map(|(token, secret)| OwnerShell::new(&log, token, secret));
+        anyhow::Ok((row, shell))
     })
     .await
     .map_err(anyhow::Error::from)
     .and_then(|r| r)
     .map_err(|e| (500, format!("the session could not be logged: {e:#}")))?;
-    let shell = minted.map(|(token, secret)| OwnerShell::new(st, token, secret));
-    Ok((dial, node, slot, id, shell))
+    Ok((dial, node, slot, row, shell))
 }
 
 /// The bytes a session moved each way.
