@@ -506,6 +506,31 @@ describe("AxeDataHub canvas primitive views", () => {
     hub.dispose();
   });
 
+  it("loads earlier steps asked for during a poll once the poll is done, and only once", async () => {
+    const clock = fakeClock();
+    const line = (n: number) => ({ start: n, end: n + 1, text: `line ${n}`, fragment: false });
+    let answerPoll = () => {};
+    const getRunLog = vi.fn(async (_run: unknown, q?: { before?: number; after?: number }) => {
+      if (q?.after !== undefined) await new Promise<void>((r) => (answerPoll = r));
+      const lines = q?.before !== undefined ? [line(q.before - 1)] : q?.after !== undefined ? [] : [line(5)];
+      const at = q?.after ?? 5;
+      return { ok: true as const, value: { run: { id: 9, bot: "helper", ended_at: null }, page: { generation: "g", start: lines[0]?.start ?? at, end: lines.at(-1)?.end ?? at, size: 6, lines }, log_complete: false } as never };
+    });
+    const hub = new AxeDataHub({ transport: makeTransport({ getRunLog }), clock, coalesceMs: 0 });
+    let seen: string[] = [];
+    hub.subscribe({ kind: "run.log", source: "bot", runId: 9 }, (s) => (seen = s.lines.map((l) => l.text)));
+    await flush();
+    clock.advance(1000);
+    await flush();
+    const asked = [hub.action({ type: "loadOlderRunLog", source: "bot", runId: 9 }), hub.action({ type: "loadOlderRunLog", source: "bot", runId: 9 })];
+    await flush();
+    expect(seen).toEqual(["line 5"]);
+    answerPoll();
+    await Promise.all(asked);
+    expect(seen).toEqual(["line 4", "line 5"]);
+    hub.dispose();
+  });
+
   it("gives a live run's new lines the time they came when the node has not noted it yet, and leaves a log without times alone", async () => {
     const clock = fakeClock();
     const at = (ms: number) => new Date(clock.now() + ms).toISOString();

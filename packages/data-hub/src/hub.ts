@@ -4743,6 +4743,11 @@ export class AxeDataHub {
     if (!this.connected) return { ok: false, status: 503, error: "disconnected" };
     const slice = this.ensureRunLogSlice(run);
     if (slice.inFlight) {
+      if (direction === "older" && !slice.loadingMore) {
+        // Asked for during a poll of a live log: next, not lost.
+        await slice.inFlight.promise;
+        return this.fetchRunLog(run, direction);
+      }
       return { ok: true, value: { loaded: 0, beginning: slice.beginning, detached: slice.detached } };
     }
     if (direction === "next" && slice.page && (slice.finished || slice.detached || slice.stopped)) {
