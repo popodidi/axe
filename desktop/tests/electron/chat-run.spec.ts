@@ -308,6 +308,7 @@ test("View run on a bot's message opens the run that wrote it, by the click rule
   await item.click();
   await expect(modal().getByTestId(`run-view-bot-${wrote}`)).toBeVisible();
   await gallery(app, page, "s3-5-modal");
+  await expect(item).toHaveCount(0); // While the menu closes, Escape is still its own.
   await page.keyboard.press("Escape");
   await expect(modal()).toHaveCount(0);
 
@@ -317,6 +318,7 @@ test("View run on a bot's message opens the run that wrote it, by the click rule
   await expect(item).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(modal().getByTestId(`run-view-bot-${wrote}`)).toBeVisible();
+  await expect(item).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(modal()).toHaveCount(0);
 
