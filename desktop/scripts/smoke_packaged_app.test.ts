@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { TerminalManager } from "../src/main/terminal/terminal-manager";
+import { parseTerminalCall, type TerminalEvent } from "../src/shared/terminal";
 import {
   buildCleanEnv,
   createLogBuffer,
@@ -10,6 +12,7 @@ import {
   onlyApp,
   parseArgs,
   redactDiagnostics,
+  runShell,
 } from "./smoke_packaged_app.mjs";
 
 function passingObservations() {
@@ -59,6 +62,44 @@ describe("smoke_packaged_app", () => {
     const obs = passingObservations();
     obs.renderer.shell = { ran: false, end: { code: null, signal: null, failed: true } };
     expect(evaluateSmokeObservations(obs)).toEqual([expect.stringContaining("the terminal's shell did not run a command")]);
+  });
+
+  // The packaged app itself only runs on a Mac after the merge: here its own check and sessions take the calls.
+  it("runs a command in a shell with calls the app accepts", async () => {
+    const typed: string[] = [];
+    const manager = new TerminalManager((_source, _owner, _size, on) => ({
+      write(bytes) {
+        typed.push(new TextDecoder().decode(bytes));
+        on.data(new TextEncoder().encode("axe-42\r\n"));
+        on.end({ code: 3, signal: null });
+      },
+      resize() {},
+      pause() {},
+      resume() {},
+      close() {},
+    }));
+    let listener: ((e: TerminalEvent) => void) | null = null;
+    vi.stubGlobal("window", {
+      axe: {
+        onTerminal(cb: (e: TerminalEvent) => void) {
+          listener = cb;
+          return () => (listener = null);
+        },
+        terminal(pane: unknown, raw: unknown) {
+          const parsed = parseTerminalCall(pane, raw);
+          if (!parsed) throw new Error(`the app drops this call: ${JSON.stringify(raw)}`);
+          // Main answers later, as over IPC.
+          const send = (news: object) => queueMicrotask(() => listener?.({ ...news, paneId: parsed.paneId } as TerminalEvent));
+          manager.call(parsed.paneId, { id: 1, send }, parsed.call);
+        },
+      },
+    });
+    try {
+      expect(await runShell()).toEqual({ ran: true, end: { code: 3, signal: null } });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(typed).toEqual(["echo axe-$((40+2)); exit 3\r"]);
   });
 
   it("passes when packaged app reaches usable first screen with window.axe", () => {

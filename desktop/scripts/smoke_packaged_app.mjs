@@ -46,6 +46,35 @@ export const FATAL_STDERR_PATTERNS = [
   /Renderer process gone/i,
 ];
 
+/**
+ * Opens a shell in a terminal, types a command and waits for its end. Runs in
+ * the page (Playwright sends its source): only `window` and its own names.
+ */
+export function runShell() {
+  const { axe } = window;
+  return new Promise((done) => {
+    const size = { cols: 80, rows: 24 };
+    let text = "";
+    let typed = false;
+    const over = (result) => {
+      clearTimeout(timer);
+      off();
+      done({ ran: text.includes("axe-42"), ...result });
+    };
+    const timer = setTimeout(() => over({ timedOut: true }), 10_000);
+    const off = axe.onTerminal((e) => {
+      if (e.type === "data") text += new TextDecoder().decode(e.data);
+      else if (e.type === "end") over({ end: e.end });
+      else if (e.type === "screen" && e.screen && !typed) {
+        typed = true;
+        axe.terminal("smoke", { op: "write", to: e.screen.sessionId, data: new TextEncoder().encode("echo axe-$((40+2)); exit 3\r") });
+      }
+    });
+    axe.terminal("smoke", { op: "attach", size });
+    axe.terminal("smoke", { op: "start", source: { source: "local" }, owner: false, after: null, size });
+  }).catch((e) => ({ error: String(e) }));
+}
+
 /** Redact bearer/token-like values from diagnostic logs before persisting. */
 export function redactDiagnostics(text) {
   return String(text)
@@ -538,26 +567,7 @@ export async function runPackagedSmoke(opts) {
             ipcStateError = "window.axe.getState is not a function";
           }
 
-          const shell = await new Promise((done) => {
-            const size = { cols: 80, rows: 24 };
-            let text = "";
-            const over = (result) => {
-              clearTimeout(timer);
-              off();
-              done({ ran: text.includes("axe-42"), ...result });
-            };
-            const timer = setTimeout(() => over({ timedOut: true }), 10_000);
-            const off = axe.onTerminal((e) => {
-              if (e.type === "data") text += new TextDecoder().decode(e.data);
-              else if (e.type === "end") over({ end: e.end });
-            });
-            axe.terminal("smoke", { op: "attach", size });
-            axe.terminal("smoke", { op: "start", source: { source: "local" }, size });
-            axe.terminal("smoke", { op: "write", data: new TextEncoder().encode("echo axe-$((40+2)); exit 3\r") });
-          }).catch((e) => ({ error: String(e) }));
-
           return {
-            shell,
             readyState: document.readyState,
             title: document.title,
             windowRequireType: typeof w.require,
@@ -578,6 +588,7 @@ export async function runPackagedSmoke(opts) {
         25_000,
         "renderer surface and IPC evaluation",
       );
+      rendererMeta.shell = await withTimeout(page.evaluate(runShell), 15_000, "terminal shell evaluation");
       rendererMeta.firstScreenVisible = firstScreenVisible;
       logStep(`renderer evaluated (window.axe keys=${rendererMeta.windowAxeKeyCount})`);
     } catch (err) {
