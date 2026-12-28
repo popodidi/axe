@@ -270,7 +270,7 @@ const Row = memo(function Row({ entry: e, live, onToggle }: RowProps) {
   } else if (e.kind === "tool") {
     const step = stepOf(e);
     content = (
-      <Line {...step} live={live} onToggle={onToggle} time={live && e.at !== undefined ? <Elapsed from={e.at} /> : e.error ? `Failed${time ? ` · ${time}` : ""}` : time}>
+      <Line {...step} live={live} onToggle={onToggle} time={live && e.at !== undefined ? <Elapsed from={e.at} words={stepTime} /> : e.error ? `Failed${time ? ` · ${time}` : ""}` : time}>
         {() =>
           step.input.startsWith("$ ") ? (
             <pre className={styles.block}>
@@ -678,7 +678,7 @@ export function RunView({ data, host, lead }: { data: RunData; host: CanvasBoxHo
                     <div className={styles.line} data-live="" data-static="">
                       <LiveIcon />
                       <span className={styles.label}>Working…</span>
-                      <span className={styles.took}>{lastAt !== undefined && <Elapsed key={lastAt} from={lastAt} />}</span>
+                      <span className={styles.took}>{lastAt !== undefined && <Elapsed key={lastAt} from={lastAt} words={stepTime} />}</span>
                     </div>
                   </li>
                 )}
