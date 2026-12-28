@@ -2573,11 +2573,13 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         crate::metrics::spawn_named("forms", move || form_loop(&st));
     }
     channel_api::startup(&state);
-    axe_core::tunnel_session::end_left_over(&state.conn(), remote::epoch())?;
+    // Only reads: the listener is bound, and a write would leave every
+    // request, `/healthz` too, waiting for the write lock.
+    let left_over = reading(|| axe_core::tunnel_session::left_over(&state.conn()))?;
     state.metrics.refresh_from(&state.db)?;
     {
         let st = Arc::clone(&state);
-        crate::metrics::spawn_named("housekeeping", move || housekeeping_loop(&st));
+        crate::metrics::spawn_named("housekeeping", move || housekeeping_loop(&st, left_over));
     }
     {
         let st = Arc::clone(&state);
@@ -6142,7 +6144,7 @@ fn prune_node_metrics(st: &State) {
     }
 }
 
-fn housekeeping_loop(st: &State) {
+fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
     let mut last_metrics = Instant::now();
     let mut last_idle: Option<Instant> = None;
     let mut last_prune: Option<Instant> = None;
@@ -6152,6 +6154,14 @@ fn housekeeping_loop(st: &State) {
     while !st.stop.load(Ordering::SeqCst) {
         let started = Instant::now();
         job(Job::Housekeeping, || {
+            if let Some(last) = left_over {
+                let now = remote::epoch();
+                match axe_core::tunnel_session::end_left_over(&st.conn(), last, now) {
+                    Ok(_) => left_over = None,
+                    // Tried again on the next pass.
+                    Err(e) => axe_core::warn!("tunnel sessions left open: {e:#}"),
+                }
+            }
             match routine::tick(&mut st.conn(), routine::now()) {
                 Ok(n) if n > 0 => st.changes.bump(&Topics::of([Topic::Tasks])),
                 Err(e) => axe_core::warn!("routine scheduler: {e:#}"),

@@ -555,6 +555,38 @@ fn a_lost_node_ends_its_sessions() {
     assert!(rows.iter().all(|r| r.3 == "node_lost"), "{rows:?}");
 }
 
+/// A server that starts while another connection writes serves at once, and
+/// ends the sessions a crash left open once it can.
+#[test]
+fn sessions_left_open_never_hold_up_a_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let (srv, config) = start(dir.path(), "");
+    let c = db(&srv);
+    drop(srv);
+    axe_core::tunnel_session::begin(
+        &c,
+        "crashed",
+        axe_core::tunnel_session::Protocol::Tcp,
+        "node:n1",
+        &iam::By {
+            token_id: Some(1),
+            actor: iam::OWNER.into(),
+        },
+        1000,
+    )
+    .unwrap();
+    c.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // No token: seeding its key would wait for the lock.
+    let srv = Server::start_with(dir.path(), &config, None, &[], &[]);
+    let health = ureq::get(&format!("{}/healthz", srv.url))
+        .timeout(WAIT)
+        .call()
+        .unwrap();
+    assert_eq!(health.status(), 200);
+    c.execute_batch("COMMIT").unwrap();
+    assert_eq!(ended(&srv, 1)[0].3, "server_stopped");
+}
+
 #[test]
 fn a_session_opens_on_the_node_it_names_and_no_other() {
     let dir = tempfile::tempdir().unwrap();
