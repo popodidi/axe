@@ -214,7 +214,7 @@ describe("bot status", () => {
     act(() => api.hubTouch("chats", { force: true }));
     await eventually(() => expect(line().dataset.state).toBe("working"));
     expect(line().textContent).toContain("Working…");
-    // One mark for every state; it swings only for work, and finishes the swing it is in.
+    // One mark for every state; it swings only for work (its stop: tests/lab.spec.ts).
     expect(line().querySelector("[data-working-glyph]")).toBe(mark);
     expect(mark.hasAttribute("data-swinging")).toBe(true);
     api.chats[0] = { ...api.chats[0], status: "queued" };
@@ -222,9 +222,6 @@ describe("bot status", () => {
     await eventually(() => expect(line().textContent).toContain("Waiting to start"));
     expect(line().dataset.state).toBe("waiting");
     expect(line().querySelector("[data-working-glyph]")).toBe(mark);
-    expect(mark.hasAttribute("data-swinging")).toBe(true);
-    fireEvent.animationIteration(mark);
-    expect(mark.hasAttribute("data-swinging")).toBe(false);
   });
 
   it("follows a run live on context_state_changed alone (task 3719)", async () => {

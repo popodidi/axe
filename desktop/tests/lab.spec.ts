@@ -827,6 +827,42 @@ test("the thread boundary follows the pointer, within its limits, and is kept", 
   await expect(page.getByTestId("thread-resizer")).toHaveAttribute("aria-valuenow", await sep.getAttribute("aria-valuenow").then((v) => v!));
 });
 
+test("the status line's mark stays put and rests after the swing it is in", async ({ page }) => {
+  await page.goto("/");
+  const line = page.getByTestId("bot-status");
+  const glyph = line.locator("[data-working-glyph]");
+  const moving = () => glyph.evaluate((g) => g.getAnimations().length);
+  await expect(line).toHaveAttribute("data-state", "idle");
+  expect(await moving()).toBe(0);
+  const at = await glyph.boundingBox();
+  await setStatus(page, "working");
+  await expect.poll(moving).toBe(1);
+  // The angle at which the swing goes away: a whole half turn, not the middle of one.
+  const rest = glyph.evaluate(
+    (g) =>
+      new Promise<number>((ok) => {
+        let last = 0;
+        const frame = () => {
+          const a = g.getAnimations()[0];
+          if (!a) return ok(last);
+          last = Number(a.effect!.getComputedTiming().progress);
+          requestAnimationFrame(frame);
+        };
+        frame();
+      }),
+  );
+  await page.waitForTimeout(500);
+  await setStatus(page, "queued");
+  await expect(line).toHaveAttribute("data-state", "waiting");
+  // At rest from 80% on; the first frames of the next swing have barely moved.
+  const progress = await rest;
+  expect(progress > 0.8 || progress < 0.05, `stopped at ${progress}`).toBe(true);
+  const box = await line.boundingBox();
+  const after = await glyph.boundingBox();
+  expect(after).toEqual(at);
+  expect(after!.x).toBeLessThan(box!.x + 8);
+});
+
 test.describe("reduced motion: the working glyph", () => {
   test.use({ reducedMotion: "reduce" });
   test("stands still", async ({ page }) => {
