@@ -1567,6 +1567,7 @@ SourceFile.axe/main.rs = 159
 SourceFile.axe/mcp.rs = 160
 SourceFile.axe/skill.rs = 161
 SourceFile.axe/telemetry_cli.rs = 172
+SourceFile.axe/tunnel_shell.rs = 184
 SourceFile.axe/tunnel_tcp.rs = 182
 SourceFile.axe/upgrade.rs = 162
 SourceFile.axe/widget.rs = 163

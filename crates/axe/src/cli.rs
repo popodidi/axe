@@ -9939,6 +9939,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "rc",
             "service",
             "tunnel",
+            "shell",
             "goal",
             "routine",
             "rule",

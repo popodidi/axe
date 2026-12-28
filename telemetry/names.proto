@@ -595,6 +595,7 @@ enum SourceFile {
   SOURCE_FILE_AXE_SERVER_SERVER_TUNNEL_SESSIONS_RS = 181 [(name) = "axe-server/server/tunnel_sessions.rs"];
   SOURCE_FILE_AXE_TUNNEL_TCP_RS = 182 [(name) = "axe/tunnel_tcp.rs"];
   SOURCE_FILE_AXE_NODE_PTY_RS = 183 [(name) = "axe-node/pty.rs"];
+  SOURCE_FILE_AXE_TUNNEL_SHELL_RS = 184 [(name) = "axe/tunnel_shell.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.

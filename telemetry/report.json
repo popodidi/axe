@@ -1653,6 +1653,7 @@
       "axe/mcp.rs",
       "axe/skill.rs",
       "axe/telemetry_cli.rs",
+      "axe/tunnel_shell.rs",
       "axe/tunnel_tcp.rs",
       "axe/upgrade.rs",
       "axe/widget.rs"
