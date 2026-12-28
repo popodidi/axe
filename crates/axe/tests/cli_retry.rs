@@ -258,3 +258,100 @@ fn server_replays_a_request_id_and_rejects_its_reuse() {
     assert_eq!(reused.0, 409, "{reused:?}");
     assert_eq!(notes(&srv, "1", "different"), 0);
 }
+
+/// A new key or node join code is in the first reply only: the reply stored
+/// for a retry says what was done, and nothing on the server has the secret.
+#[test]
+fn a_secret_shown_once_is_not_kept_for_a_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut srv = Server::start(dir.path());
+    let post = |id: &str, path: &str, body: &Value| {
+        let r = ureq::post(&format!("{}{path}", srv.url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .set("X-Axe-Request-Id", id)
+            .send_json(body);
+        let (status, r) = match r {
+            Ok(r) => (r.status(), r),
+            Err(ureq::Error::Status(c, r)) => (c, r),
+            Err(e) => panic!("{path}: {e}"),
+        };
+        (status, r.into_json::<Value>().unwrap())
+    };
+    // Rows a second run of the write would add to or change.
+    let made = || -> Vec<String> {
+        let c = rusqlite::Connection::open(&srv.db).unwrap();
+        c.busy_timeout(Duration::from_secs(10)).unwrap();
+        let rows = c
+            .prepare(
+            "SELECT 'key ' || id || ' ' || ifnull(revoked_at, '') || ' ' || ifnull(expires_at, '')
+               FROM tokens
+             UNION ALL SELECT 'code ' || code_hash FROM node_join_codes
+             UNION ALL SELECT 'event ' || id FROM iam_events
+             UNION ALL SELECT 'node ' || name FROM nodes",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+        rows
+    };
+    let mut secrets = Vec::new();
+    for (path, body, field, id, next) in [
+        (
+            "/api/tokens",
+            serde_json::json!({"label": "laptop"}),
+            "secret",
+            "/token/id",
+            "axe token revoke {id}",
+        ),
+        (
+            "/api/nodes",
+            serde_json::json!({"name": "n1"}),
+            "secret",
+            "/token",
+            "axe node rotate-key n1",
+        ),
+        (
+            "/api/nodes/n1/rotate-key",
+            serde_json::json!({}),
+            "secret",
+            "/token",
+            "axe token revoke {id}",
+        ),
+        (
+            "/api/nodes/join-codes",
+            serde_json::json!({}),
+            "code",
+            "/none",
+            "axe node code",
+        ),
+    ] {
+        let request = format!("once-{}", secrets.len());
+        let (status, v) = post(&request, path, &body);
+        assert_eq!(status, 201, "{path}: {v}");
+        let secret = v[field].as_str().unwrap().to_string();
+        common::assert_not_stored(&srv.db, &secret);
+        let before = made();
+
+        let (status, retry) = post(&request, path, &body);
+        assert_eq!(status, 409, "{path}: {retry}");
+        let why = retry["error"].as_str().unwrap();
+        let id = v.pointer(id).map(Value::to_string).unwrap_or_default();
+        for part in ["already done", "cannot be shown again", next] {
+            let part = part.replace("{id}", &id);
+            assert!(why.contains(&part), "{path}: no {part:?} in {why}");
+        }
+        assert_eq!(made(), before, "{path}: the retry wrote");
+        secrets.push(secret);
+    }
+    srv.child.kill().unwrap();
+    let mut log = String::new();
+    let mut err = srv.child.stderr.take().unwrap();
+    err.read_to_string(&mut log).unwrap();
+    assert!(log.contains("node n1"), "{log}");
+    for secret in &secrets {
+        assert!(!log.contains(secret), "the server log shows a secret");
+        common::assert_not_stored(&srv.db, secret);
+    }
+}

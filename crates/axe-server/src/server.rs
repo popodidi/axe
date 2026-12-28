@@ -3970,12 +3970,16 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
         }
     }
     // A login code is never stored: a retried mint just mints another one.
-    // Nor is a pairing code or the key it becomes.
+    // Nor is a pairing code or the key it becomes, nor a run's or service's
+    // token: a resend mints one that replaces it, and a node operation has
+    // its own replay id (`remote::operation`).
     let request_id = req.headers.get(REQUEST_ID_HEADER).filter(|_| {
         !read
             && req.path != ["api", "login-links"]
             && req.path != PAIR_MINT
             && req.path != PAIR_REDEEM
+            && req.path != ["api", "dispatcher", "operation"]
+            && req.path != ["api", "dispatcher", "service-token"]
     });
     let mut resp = match request_id {
         Some(id) => replayable(st, req, id),
@@ -4074,7 +4078,8 @@ fn fnv1a(parts: &[&[u8]]) -> String {
 /// Runs a write at most once per client request id. The id is reserved in
 /// `dispatch_ops` (the node's replay table, rows keyed `cli:<id>`) before
 /// the write runs and the response is stored after it, so a retry after a lost
-/// reply returns the original response instead of applying the write again.
+/// reply returns the original response instead of applying the write again
+/// (or, when that response showed a secret, the error of [`shown_once`]).
 /// A retry while the reservation has no response (still running, or the server
 /// stopped mid-write) gets a 503 and never re-runs the write.
 fn replayable(st: &State, req: &Request, id: &str) -> Response {
@@ -4136,14 +4141,88 @@ fn replayable(st: &State, req: &Request, id: &str) -> Response {
         Err(e) => return error_response(&e),
     }
     let resp = route(st, req).unwrap_or_else(|e| error_response(&e));
+    let once = shown_once(req, &resp).map(|why| error(409, &why));
+    let kept = once.as_ref().unwrap_or(&resp);
     let stored = json!({
-        "status": resp.status,
-        "body": String::from_utf8_lossy(&resp.body),
+        "status": kept.status,
+        "body": String::from_utf8_lossy(&kept.body),
     });
     if let Err(e) = remote::cli_record(&st.conn(), &key, &stored.to_string()) {
         axe_core::warn!("axe server: cannot record response of request {id}: {e:#}");
     }
     resp
+}
+
+/// Why a retry cannot have the reply `resp` to `req` again: it shows a
+/// secret, so [`replayable`] stores this error in its place. An
+/// operation whose reply gains such a secret is listed here (or, when
+/// running it twice is harmless, left out of the replay in `serve`).
+/// `None` for any other reply.
+fn shown_once(req: &Request, resp: &Response) -> Option<String> {
+    if resp.status >= 300 {
+        return None;
+    }
+    let path: Vec<&str> = req.path.iter().map(String::as_str).collect();
+    let (op, params) = axe_service::route(&req.method, &path)?;
+    let v: serde_json::Value = serde_json::from_slice(&resp.body).unwrap_or_default();
+    let (done, next) = match op.id {
+        // The provider's sign-in link and code, unless the method is
+        // another one; the node shows a running login again.
+        "runtimes.login" => {
+            let b: serde_json::Value = req.json().unwrap_or_default();
+            if b["method"].as_str().is_some_and(|m| m != "device") {
+                return None;
+            }
+            let runtime = v["runtime"].as_str().unwrap_or("NAME");
+            let bot = b["bot"].as_str().unwrap_or("BOT");
+            return Some(format!(
+                "this request was already done: a sign-in of runtime {runtime} was started. Its \
+                 link and code are not kept for a retry: log in again (`axe runtimes login \
+                 {runtime} --method device --bot {bot}`), which shows a sign-in that still runs"
+            ));
+        }
+        "token.create" => {
+            let id = &v["token"]["id"];
+            (
+                format!("API key {id} was created"),
+                format!("revoke it (`axe token revoke {id}`) and create a new one"),
+            )
+        }
+        "node.add" | "node.rotate-key" => {
+            let id = &v["token"];
+            let node = v["node"].as_str().or(v["node"]["name"].as_str());
+            let node = node.unwrap_or("NAME");
+            (
+                format!("node {node} got key {id}"),
+                format!(
+                    "revoke it (`axe token revoke {id}`) and create a new one \
+                     (`axe node rotate-key {node}`)"
+                ),
+            )
+        }
+        "node.code" => (
+            "a node join code was created".into(),
+            "create a new one (`axe node code`); the lost one expires within 10 minutes".into(),
+        ),
+        "bot.channel_connect" | "bot.channel_set" | "bot.channel_pair"
+            if v["pair_url"].is_string() =>
+        {
+            let bot = params.iter().find(|(k, _)| *k == "name");
+            let bot = bot.map_or("NAME", |(_, b)| b);
+            (
+                format!("the Telegram channel of bot {bot} was changed and got a pairing link"),
+                format!(
+                    "create a new link (`axe bot channel telegram pair {bot}`); the lost one \
+                     expires within 10 minutes"
+                ),
+            )
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "this request was already done: {done}. Its secret is shown only once and cannot be \
+         shown again: {next}"
+    ))
 }
 
 /// A request's `Range` against a body of `size` bytes.

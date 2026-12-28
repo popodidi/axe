@@ -1582,6 +1582,52 @@ fn a_node_runs_only_work_bound_to_it() {
     }
 }
 
+/// A node's resend of `run_token` or `service-token` under one request id
+/// mints a token that replaces the first; neither is stored.
+#[test]
+fn a_run_or_service_token_is_not_kept_for_a_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start_bound(dir.path(), "enforce");
+    bound_work(&srv);
+    let b = node_key(&srv, "b");
+    let send = |id: &str, path: &str, body: &Value| -> Value {
+        ureq::post(&format!("{}{path}", srv.url))
+            .set("Authorization", &format!("Bearer {b}"))
+            .set("X-Axe-Request-Id", id)
+            .send_json(body)
+            .unwrap_or_else(|e| panic!("{path}: {e}"))
+            .into_json()
+            .unwrap()
+    };
+    let reg = json!({"protocol": axe::version::PROTOCOL, "id": "b", "generation": ""});
+    let reg = send("reg", "/api/dispatcher/register", &reg);
+    let g = reg["generation"].as_str().unwrap();
+    let ops = "/api/dispatcher/operation";
+    let claim = json!({"bot": "y", "claim": "bot:y1"});
+    let claimed = send("claim", ops, &claim_op(&srv, "b", g, "bot_claim", claim));
+    let run = claimed["run"].as_i64().expect("y's run");
+    for (id, path, body) in [
+        ("run", ops, op("b", g, "run_token", json!({"run": run}))),
+        (
+            "service",
+            "/api/dispatcher/service-token",
+            json!({"id": "b", "generation": g, "service": "ys"}),
+        ),
+    ] {
+        let [first, second] = [(); 2].map(|()| {
+            let v = send(id, path, &body);
+            v["token"].as_str().expect("a token").to_string()
+        });
+        assert_ne!(first, second, "{id}");
+        let c = axe::db::open(&srv.db).unwrap();
+        let live =
+            |s: &str| axe::iam::resolve(&c, s, axe::remote::epoch()).is_ok_and(|t| t.is_some());
+        assert!(!live(&first) && live(&second), "{id}: one live token");
+        common::assert_not_stored(&srv.db, &first);
+        common::assert_not_stored(&srv.db, &second);
+    }
+}
+
 /// Test 2 (part) and test 8 (part): a node key naming another dispatcher
 /// is refused on every node route and the WebSocket link; y's run token
 /// is no node credential; once node b is enrolled, a key not bound to it
