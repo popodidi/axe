@@ -71,7 +71,8 @@ test.beforeAll(async () => {
   await axe.start();
   const bot = join(axe.dir, "bot.json");
   writeFileSync(bot, JSON.stringify({ name: "cos", agent: "claude-1" }));
-  axe.cli("bot", "add", "--file", bot);
+  // The server knows the runtime once the node has reported it.
+  await expect(() => axe.cli("bot", "add", "--file", bot)).toPass({ timeout: 30_000 });
   chat = (await axe.api<Chat>("POST", "/api/chats/pair", { with: "cos" })).id;
   app = await electron.launch({
     args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox", "--disable-lcd-text"] : []), ...galleryArgs],

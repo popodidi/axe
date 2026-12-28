@@ -85,6 +85,11 @@ pub const DOC_ATTACH: &str = "doc.attach";
 /// The [`DOC_ATTACH`] resource for the docs under `policy/`.
 pub const POLICY: &str = "policy";
 
+/// Opening a TCP or a shell session on a node (`GET /api/tunnels/dial`): the
+/// owner's alone, in no other role.
+pub const TUNNEL_TCP: &str = "tunnel.tcp";
+pub const TUNNEL_SHELL: &str = "tunnel.shell";
+
 /// Every permission a route may need ([`ROLES`]; the server's route table
 /// maps each route to one).
 pub const PERMS: &[&str] = &[
@@ -113,6 +118,8 @@ pub const PERMS: &[&str] = &[
     "form.rw",
     "ask.rw",
     "tunnel.rw",
+    TUNNEL_TCP,
+    TUNNEL_SHELL,
     "admission.manage",
     "label.rename",
     "setup.rw",

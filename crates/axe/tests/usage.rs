@@ -2174,3 +2174,49 @@ fn a_cost_report_of_the_second_a_run_ended_is_not_kept() {
     assert_eq!(runs(now), 0);
     assert_eq!(runs(now + 1), 1);
 }
+
+#[test]
+fn cost_labels_follow_contributing_nodes_without_regrouping_ids() {
+    let names = usage::RuntimeNames::from([
+        (
+            "east".into(),
+            [("claude-1".into(), "Claude a@example.com".into())].into(),
+        ),
+        (
+            "west".into(),
+            [("claude-1".into(), "Claude b@example.com".into())].into(),
+        ),
+    ]);
+    let (_dir, c) = open();
+    task(&c, 1, "done");
+    for (id, node, expected) in [
+        (1, "west", "Claude b@example.com"),
+        (
+            2,
+            "east",
+            "Claude a@example.com (east) · Claude b@example.com (west)",
+        ),
+    ] {
+        cost_run(&c, id, 1, "p", "claude-1", 1);
+        c.execute(
+            "INSERT INTO dispatch_runs VALUES (?1, ?2, 'g', 'ended')",
+            params![id, node],
+        )
+        .unwrap();
+        record(&c, id, &known(&format!("s{id}"), &[("m", totals(1, 6.0))]));
+        let mut report =
+            usage::cost_stats_with_nodes(&c, 0, i64::MAX / 2, None, &CostQuery::default()).unwrap();
+        usage::label_cost(&mut report, &names);
+        assert!(report.get("runtime_nodes").is_none());
+        let rows = report["breakdowns"]["agent"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["display_name"], expected);
+        assert_eq!(rows[0]["key"], "claude-1");
+        assert_eq!(rows[0]["cost"], id as f64 * 6.0);
+        assert_eq!(report["coverage"]["by_agent"][0]["display_name"], expected);
+    }
+    let cleared = stats(&c);
+    assert!(cleared["breakdowns"]["agent"][0]
+        .get("display_name")
+        .is_none());
+}

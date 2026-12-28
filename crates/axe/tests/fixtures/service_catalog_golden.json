@@ -10307,6 +10307,53 @@
       }
     },
     {
+      "id": "runtimes.name",
+      "kind": "write",
+      "summary": "Set a runtime's display name on this node, or clear it with an empty string",
+      "http": {
+        "method": "POST",
+        "path": "/api/runtimes/{name}/name"
+      },
+      "cli": [
+        "runtimes",
+        "name"
+      ],
+      "outlets": {
+        "api": true,
+        "cli": true,
+        "call": true,
+        "mcp": true
+      },
+      "path_params": [
+        "name"
+      ],
+      "mcp_name": "runtimes_name",
+      "annotations": {
+        "title": "runtimes.name",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "name": {
+            "description": "Path parameter `name`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
       "id": "runtimes.retry",
       "kind": "write",
       "summary": "Clear a limited or degraded runtime and wake held tasks",

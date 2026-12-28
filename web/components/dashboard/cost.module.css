@@ -39,3 +39,8 @@
   line-height: var(--lh-caption);
   color: var(--text-secondary);
 }
+
+.runtimeName {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -1126,6 +1126,14 @@ impl Dispatcher {
                     self.runtimes.install(q["target"].as_str().unwrap_or(""))
                 }
                 Some("runtime_upgrade") => self.runtimes.upgrade(q["runtime"].as_str()),
+                Some("runtime_name") => {
+                    let name = q["runtime"].as_str().unwrap_or("");
+                    q["display_name"]
+                        .as_str()
+                        .context("display_name is required")
+                        .and_then(|text| self.runtimes.set_display_name(name, text))
+                        .map(|label| json!({"runtime": name, "display_name": label}))
+                }
                 // `axe runtimes retry`, /runtimes Retry: back to ok now.
                 Some("runtime_retry") => {
                     let name = q["runtime"].as_str().unwrap_or("");
@@ -1621,7 +1629,10 @@ impl Dispatcher {
         let used = (self.runs.len() + self.deferred.len(), self.live_bots());
         // So is a hold being set, released or expiring.
         let hold = self.hold();
-        let runtimes = self.runtimes.heartbeat(|n| self.in_use(n), now_unix());
+        let protocol = self.store.server.lock().unwrap().protocol;
+        let runtimes = self
+            .runtimes
+            .heartbeat_for(|n| self.in_use(n), now_unix(), protocol);
         let draining = self.draining();
         let skew = match &self.skew {
             crate::self_upgrade::Step::Run => None,

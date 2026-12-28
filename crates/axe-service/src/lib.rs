@@ -275,6 +275,7 @@ pub static OPS: &[&Op] = &[
     &runtime_ops::ADD,
     &runtime_ops::LOGIN,
     &runtime_ops::CHECK,
+    &runtime_ops::NAME,
     &runtime_ops::RETRY,
     &runtime_ops::INSTALL,
     &runtime_ops::UPGRADE,
@@ -418,7 +419,7 @@ pub mod ops {
     }
     pub mod runtimes {
         pub use crate::runtime_ops::{
-            Add, Login, Upgrade, ADD, CHECK, INSTALL, LIST, LOGIN, RETRY, RM, UPGRADE,
+            Add, Login, Upgrade, ADD, CHECK, INSTALL, LIST, LOGIN, NAME, RETRY, RM, UPGRADE,
         };
     }
     pub mod subscription {

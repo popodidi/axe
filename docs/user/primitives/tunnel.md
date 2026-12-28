@@ -136,8 +136,7 @@ streams the bodies through without holding them:
 Request bodies over 64 MiB get `413`, a tunnel takes 16 requests at once and
 all tunnels 64 (more get `503`), and a request that moves no byte for 60
 seconds, or a WebSocket for 10 minutes, is closed; see `[tunnels]` in the
-[configuration](../reference/config.md). The node needs an `http://` server
-address (`$AXE_SERVER`) for tunnels in this version.
+[configuration](../reference/config.md).
 
 ## What a tunnel may reach
 
@@ -147,7 +146,7 @@ lists it, for example `allow = ["devbox.lan:3000", "10.0.0.0/24"]`. Neither a
 bot nor the server can change that list. The target's name is looked up once
 and the node connects only to the addresses it checked, so a name cannot point
 somewhere else between the check and the connection. The server's own port
-is never a target. A refused target answers `403` with the reason; one that
+and cloud metadata addresses are never a target. A refused target answers `403` with the reason; one that
 is not listening answers `502`.
 
 ## Access log
@@ -158,7 +157,8 @@ who (`owner`: the portal sign-in; `public`: anyone, on a public tunnel) and
 the browser's address. A public tunnel's `add` event says `public`. `axe tunnel show`
 prints the latest 20 and the tunnel's total bytes; `--json` has them all as
 fields. `/metrics` counts tunnel requests under the route `/tunnel`, with
-`axe_tunnel_connections` (in flight) and `axe_tunnel_bytes_total`.
+`axe_tunnel_connections` (in flight) and `axe_tunnel_bytes_total` (by
+`direction` and `protocol`).
 
 ## Signing in
 

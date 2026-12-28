@@ -97,9 +97,12 @@ pub static STATS_COST: Op = Op {
             call.req.query("until"),
         );
         let conn = call.host.conn(true);
-        Reply::ok(call.host.cost_cache().report(&conn, key, until, || {
-            usage::cost_stats(&conn, since, until, step_days, &query)
-        })?)
+        let mut stats = call.host.cost_cache().report(&conn, key, until, || {
+            usage::cost_stats_with_nodes(&conn, since, until, step_days, &query)
+        })?;
+        drop(conn);
+        usage::label_cost(&mut stats, &call.host.runtime_names());
+        Reply::ok(stats)
     },
 };
 

@@ -166,7 +166,7 @@ function LoginBody({
         { sealed },
       );
       if (v.error) setError(v.error);
-      else onDone(`Sent to the node (${v.state}). ${display(r.name)} is checked next; its state updates here.`);
+      else onDone(`Sent to the node (${v.state}). ${r.display_name ?? display(r.name)} is checked next; its state updates here.`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -409,15 +409,15 @@ function LoginPanel({
 }) {
   const r = login.runtime;
   return (
-    <Panel aria-label={`Log in ${r.name}`} className={styles.login}>
-      <PanelHead label={`Log in ${r.name}`}>
+    <Panel aria-label={`Log in ${r.display_name ?? r.name}`} className={styles.login}>
+      <PanelHead label={`Log in ${r.display_name ?? r.name}`}>
         <Button variant="ghost" onClick={onClose}>
           {pending ? "Cancel" : "Close"}
         </Button>
       </PanelHead>
       {pending && (
         <p className={styles.muted}>
-          {display(r.name)} is added once this login passes. Cancel removes it.
+          {r.display_name ?? display(r.name)} is added once this login passes. Cancel removes it.
         </p>
       )}
       <LoginBody base={base} login={login} onStart={onStart} onDone={onDone} />
@@ -501,7 +501,11 @@ export function Runtimes({
   const [busy, setBusy] = useState<string | null>(null);
   const [login, setLogin] = useState<Login | null>(null);
   // The runtime the remove dialog names; kept while the dialog closes.
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<RuntimeReport | null>(null);
+  const [editing, setEditing] = useState<RuntimeReport | null>(null);
+  const [draft, setDraft] = useState("");
+  const nameInput = useRef<HTMLInputElement>(null);
+  const editFrom = useRef<HTMLElement | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
   // The Add runtime dialog (Settings only).
   const [stage, setStage] = useState<Stage | null>(null);
@@ -684,7 +688,7 @@ export function Runtimes({
           onClick={() =>
             act(`install:${r.name}`, async () => {
               await write(base, "POST", onNode(`/api/runtimes/${r.name}/install`, at));
-              return `Installing the ${row.tool} CLI on the node; ${display(r.name)} updates here.`;
+              return `Installing the ${row.tool} CLI on the node; ${r.display_name ?? display(r.name)} updates here.`;
             })
           }
         >
@@ -705,7 +709,7 @@ export function Runtimes({
           onClick={() =>
             act(`check:${r.name}`, async () => {
               await write(base, "POST", onNode(`/api/runtimes/${r.name}/check`, at));
-              return `Checking ${display(r.name)}'s login now.`;
+              return `Checking ${r.display_name ?? display(r.name)}'s login now.`;
             })
           }
         >
@@ -732,11 +736,24 @@ export function Runtimes({
           onClick={() =>
             act(`upgrade:${r.name}`, async () => {
               await write(base, "POST", onNode("/api/runtimes/upgrade", at), { runtime: r.name });
-              return `Upgrading ${display(r.name)}'s CLI within its pinned line; it updates here.`;
+              return `Upgrading ${r.display_name ?? display(r.name)}'s CLI within its pinned line; it updates here.`;
             })
           }
         >
           Upgrade
+        </Button>
+      )}
+      {v?.can_set_display_name && !inline && !r.pending && (
+        <Button
+          variant="ghost"
+          disabled={!!busy}
+          onClick={(e) => {
+            editFrom.current = e.currentTarget;
+            setDraft(r.display_name ?? "");
+            setEditing(r);
+          }}
+        >
+          Edit name
         </Button>
       )}
       {row.actions.remove && (
@@ -745,7 +762,7 @@ export function Runtimes({
           disabled={!!busy}
           onClick={(e) => {
             removeFrom.current = e.currentTarget;
-            setRemoving(r.name);
+            setRemoving(r);
             setRemoveOpen(true);
           }}
         >
@@ -754,23 +771,61 @@ export function Runtimes({
       )}
     </span>
   );
+  const nameError = draft && !draft.trim()
+    ? "Enter a name or leave the field empty."
+    : Array.from(draft.trim()).length > 80 ? "Use at most 80 characters." : null;
+  const nameDialog = editing && (
+    <Dialog
+      open
+      onOpenChange={(open) => { if (!open) setEditing(null); }}
+      title="Edit runtime name"
+      description={`The ID stays ${editing.name}${at ? ` on ${at}` : ""}. Leave blank to restore ${display(editing.name)}.`}
+      initialFocus={nameInput}
+      finalFocus={() => shownTwin(editFrom.current)}
+      busy={!!busy}
+    >
+      <form
+        className={styles.steps}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (busy || nameError) return;
+          void act(`name:${editing.name}`, async () => {
+            await write(base, "POST", onNode(`/api/runtimes/${editing.name}/name`, at), { display_name: draft });
+            setEditing(null);
+            return draft ? "Display name saved." : "Display name cleared.";
+          });
+        }}
+      >
+        <label className={styles.reply}>
+          Display name
+          <Input ref={nameInput} aria-invalid={!!nameError} value={draft} onChange={(e) => setDraft(e.target.value)} />
+        </label>
+        {nameError && <Alert>{nameError}</Alert>}
+        <span className={styles.muted}>Up to 80 characters. Anyone who can view runtimes can see this name.</span>
+        <div className={styles.actions}>
+          <Button disabled={!!busy} type="button" onClick={() => setEditing(null)}>Cancel</Button>
+          <Button variant="primary" type="submit" busy={!!busy} disabled={!!nameError}>Save</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
   const removeDialog = (
     <AlertDialog
       open={removeOpen}
       onOpenChange={setRemoveOpen}
       finalFocus={() => shownTwin(removeFrom.current)}
-      title={`Remove ${removing ? display(removing) : ""}?`}
-      description="Deletes its stored credentials on the node; a session that ran on it starts fresh elsewhere. The node refuses while it has live runs."
+      title={`Remove ${removing ? removing.display_name ?? display(removing.name) : ""}?`}
+      description={`${removing?.display_name ? `Runtime ID ${removing.name}. ` : ""}Deletes its stored credentials on the node; a session that ran on it starts fresh elsewhere. The node refuses while it has live runs.`}
       cancelLabel="Keep"
-      confirmLabel={`Remove ${removing ? display(removing) : ""}`}
+      confirmLabel={removing?.display_name ? "Remove" : `Remove ${removing ? display(removing.name) : ""}`}
       errorText={errorText}
       onConfirm={async () => {
-        const name = removing!;
+        const name = removing!.name;
         if (login?.runtime.name === name) setLogin(null);
         try {
           const x = await write<{ note: string }>(base, "DELETE", onNode(`/api/runtimes/${name}`, at));
           const why = x.note ? ` ${x.note[0].toUpperCase()}${x.note.slice(1)}.` : "";
-          setNote({ text: `Removed ${name}.${why}` });
+          setNote({ text: `Removed ${removing?.display_name ?? name}.${why}` });
         } finally {
           reload();
         }
@@ -805,7 +860,10 @@ export function Runtimes({
           <tbody>
             {rows.map(({ report: r, ...row }) => (
               <tr key={r.name} data-runtime={r.name}>
-                <Td primary>{row.name}</Td>
+                <Td primary className={styles.runtimeName}>
+                  {row.name}
+                  {r.display_name && <code className={styles.runtimeId}>{r.name}</code>}
+                </Td>
                 <Td>{row.tool}</Td>
                 <Td>
                   <StatusPill state={pillState(r, row.state)}>{row.state}</StatusPill>
@@ -829,7 +887,7 @@ export function Runtimes({
               <StatusPill state={pillState(r, row.state)}>{row.state}</StatusPill>
             </div>
             <span className={styles.cardMeta}>
-              {row.tool} · {row.running} running
+              {r.display_name && <><code>{r.name}</code> · </>}{row.tool} · {row.running} running
             </span>
             {(row.bar || !!row.models?.length) && <QuotaCell bar={row.bar} models={row.models} name={row.name} />}
             {row.error && <span className={styles.error}>{row.error}</span>}
@@ -1003,6 +1061,7 @@ export function Runtimes({
           </>
         )}
         {addDialog}
+        {nameDialog}
         {removeDialog}
       </section>
     );
@@ -1046,6 +1105,7 @@ export function Runtimes({
       {cancelling}
       {list}
       {addDialog}
+      {nameDialog}
       {removeDialog}
     </Panel>
   );

@@ -539,7 +539,7 @@ fn http_get_post_and_head_rewriting() {
     assert!(m.contains("axe_tunnel_connections 0"), "{m}");
     let bytes_in: u64 = m
         .lines()
-        .find_map(|l| l.strip_prefix("axe_tunnel_bytes_total{direction=\"in\"} "))
+        .find_map(|l| l.strip_prefix("axe_tunnel_bytes_total{direction=\"in\",protocol=\"http\"} "))
         .unwrap()
         .parse()
         .unwrap();

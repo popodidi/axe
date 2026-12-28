@@ -3,6 +3,7 @@ import type { DateRange, TrendPoint } from "./stats";
 
 /** One row of a breakdown from `GET /api/stats/cost`. */
 export type CostRow = {
+  display_name?: string;
   key: string;
   runs: number;
   known_runs: number;
@@ -230,7 +231,7 @@ export function orderRows(rows: CostRow[], order?: CostGroup["order"]) {
 /** A breakdown row's label: a model with cost only from runs counted under
  * another model is marked as sub-calls, not read as a model with no runs. */
 export const rowLabel = (r: CostRow) =>
-  r.runs === 0 && (r.sub_runs ?? 0) > 0 ? `${r.key} (sub-calls)` : r.key;
+  r.runs === 0 && (r.sub_runs ?? 0) > 0 ? `${r.key} (sub-calls)` : r.display_name ?? r.key;
 
 export const usd = (n: number) =>
   n > 0 && n < 0.01 ? "<$0.01" : `$${n.toFixed(2)}`;
@@ -307,8 +308,22 @@ export type StackedBars = {
   buckets: { label: string; counts: number[]; gap: string | null }[];
 };
 
+type RuntimeLabels = Pick<CostRow, "key" | "display_name">[];
+
+// Apply names after grouping by ID. Legends use unique strings as keys,
+// including the synthetic All and other groups.
+function groupLabels(keys: string[], split: string, runtimes?: RuntimeLabels) {
+  if (split !== "agent" || !runtimes) return keys;
+  const labels = keys.map((key) => runtimes.find((r) => r.key === key)?.display_name ?? key);
+  return labels.map((name, i) =>
+    name === "All" || name === "other" || labels.indexOf(name) !== labels.lastIndexOf(name)
+      ? `${name} [${keys[i]}]`
+      : name,
+  );
+}
+
 /** Stacked cost per period by one dimension, largest groups first. */
-export function splitBars(series: CostSeries, split: string): StackedBars {
+export function splitBars(series: CostSeries, split: string, runtimes?: RuntimeLabels): StackedBars {
   const sum = new Map<string, number>();
   for (const b of series.buckets)
     for (const [k, v] of Object.entries(b.splits[split] ?? {}))
@@ -322,7 +337,7 @@ export function splitBars(series: CostSeries, split: string): StackedBars {
     ? keys.filter((k) => k !== "other").slice(0, MAX_SPLIT_GROUPS)
     : keys;
   return {
-    groups: fold ? [...named, "other"] : named,
+    groups: [...groupLabels(named, split, runtimes), ...(fold ? ["other"] : [])],
     buckets: series.buckets.map((b) => {
       const row = b.splits[split] ?? {};
       const counts = named.map((k) => row[k] ?? 0);
@@ -394,6 +409,7 @@ export function ratioLines(
   series: CostSeries,
   of: "run" | "task",
   split: string,
+  runtimes?: RuntimeLabels,
 ): RatioLines {
   const all = (b: CostBucket): Ratio =>
     of === "run"
@@ -428,7 +444,7 @@ export function ratioLines(
         }),
     );
   return {
-    groups: ["All", ...named, ...(fold ? ["other"] : [])],
+    groups: ["All", ...groupLabels(named, split, runtimes), ...(fold ? ["other"] : [])],
     series: lines.map((line, g) =>
       series.buckets.map((b) => ratioPoint(b, line(b), g === 0 ? unknown(b) : 0)),
     ),

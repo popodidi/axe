@@ -64,7 +64,7 @@ export const VIEW_TOPICS = {
   "routines.list": ["tasks"],
   "tunnels.list": ["tunnels"],
   "tunnels.detail": ["tunnels"],
-  "stats.cost": ["tasks", "activity"],
+  "stats.cost": ["tasks", "activity", "runtimes"],
   "stats.history": ["tasks", "activity"],
   "stats.attention": ["tasks", "activity"],
   "stats.flow": ["tasks", "activity"],

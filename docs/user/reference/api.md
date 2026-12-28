@@ -579,6 +579,34 @@ stream a client asks for that topic with `?topics=1&node_samples=1`
 service's `reported_at` is the last heartbeat of the node running it
 (`service::sync`, `admission::same_view`).
 
+### TCP and shell sessions
+
+`GET /api/tunnels/dial?protocol=tcp|shell` opens a session on a node as a
+WebSocket. This release has the connection only: a node answers both kinds
+with "not supported" (`502`) until it can serve them.
+
+| Parameter | Meaning |
+|---|---|
+| `protocol` | `tcp` or `shell` |
+| `node` | The node's id; may be left out when only one is connected |
+| `target` | For `tcp`: `<port>` or `<host>:<port>`, allowed by the node as for a [tunnel](../primitives/tunnel.md#what-a-tunnel-may-reach) |
+
+Only an API key of the owner opens one (`tunnel.tcp`, `tunnel.shell`, in no
+other role), also on a server without sign-in. A bot, a node, a run and a
+browser session are refused. Binary frames carry the bytes; text frames carry
+JSON control. A frame is at most 64 KiB.
+
+A refusal is a JSON error before the upgrade: `401` no key, `403` not the
+owner's or not allowed by the node, `501` a node to upgrade, `502` the node
+could not open it, `503` no such node connected or too many sessions (4 per
+node, 16 in all). The server ends an open session with
+`{"type":"error","code","message"}`: `idle`, `node_lost`, `key_revoked` (at
+once when the key that opened it is revoked) or `server_stopped`.
+
+Each session leaves one row in the server's session log and one audit event:
+who, which node, when, why it ended and bytes each way, never the content. The
+code is `crates/axe-server/src/server/tunnel_sessions.rs`.
+
 ## Service operations
 
 The nouns below are served by the service layer (`crates/axe-service`): one
@@ -825,6 +853,7 @@ CLI and the registry against each other.
 | `runtimes.add` | Write | `POST /api/runtimes` | | `axe runtimes add` | `runtime.manage` | Security |
 | `runtimes.login` | Write | `POST /api/runtimes/{name}/login` | | `axe runtimes login` | `runtime.manage` | Security |
 | `runtimes.check` | Write | `POST /api/runtimes/{name}/check` | | | `runtime.manage` | Security |
+| `runtimes.name` | Write | `POST /api/runtimes/{name}/name` | | `axe runtimes name` | `runtime.manage` | Security |
 | `runtimes.retry` | Write | `POST /api/runtimes/{name}/retry` | | `axe runtimes retry` | `runtime.manage` | Security |
 | `runtimes.install` | Write | `POST /api/runtimes/{name}/install` | | `axe runtimes install` | `runtime.manage` | Security |
 | `runtimes.upgrade` | Write | `POST /api/runtimes/upgrade` | | `axe runtimes upgrade` | `runtime.manage` | Security |
@@ -1139,6 +1168,16 @@ catalog of service operations visible to the authenticated caller:
 Both `axe call` (the version-skew CLI escape hatch) and `axe mcp` (the stdio
 MCP server) consume `GET /api/meta/ops` with the CLI's configured server and
 credentials; see [MCP and live operation discovery](../guides/mcp.md).
+
+## Runtime display names
+
+Protocol 6 adds `can_set_display_name` to `GET /api/runtimes` when the
+server and selected node support editing names. Treat a missing flag as
+false. Each runtime may include `display_name`. Use `name` as its stable id.
+Send `{"display_name":"Claude team@example.com"}` to
+`POST /api/runtimes/claude-2/name?node=west` as the owner. An empty string
+clears the name. The reply includes `runtime` (the id) and `display_name`
+(the saved text or `null`).
 
 ## Versions and protocol levels
 

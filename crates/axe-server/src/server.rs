@@ -57,6 +57,7 @@ mod rc_hub;
 mod refusals;
 mod scheduler;
 mod tunnel_proxy;
+mod tunnel_sessions;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
 
@@ -237,7 +238,9 @@ struct State {
     /// one alert each.
     conflicts: Mutex<std::collections::HashSet<String>>,
     /// Tunnelled connections in flight, per tunnel and in all.
-    tunnel_slots: tunnel_proxy::Slots,
+    tunnel_slots: Arc<tunnel_proxy::Slots>,
+    /// TCP and shell sessions open, per node and in all.
+    session_slots: Arc<tunnel_proxy::Slots>,
     /// Tunnel access lines queued for one group commit.
     tunnel_log: tunnel_proxy::AccessLog,
     /// Failed Desktop pairing-code redeems, for the rate limit
@@ -284,6 +287,23 @@ impl crate::core::Axe for State {
     }
     fn stopping(&self) -> bool {
         self.stop.load(Ordering::SeqCst)
+    }
+    fn runtime_names(&self) -> axe_core::usage::RuntimeNames {
+        let reports = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let mut names = axe_core::usage::RuntimeNames::new();
+        for (node, (report, _)) in reports.iter() {
+            for r in report["runtimes"]["list"].as_array().into_iter().flatten() {
+                if let (Some(id), Some(label)) =
+                    (r["name"].as_str(), crate::runtime::reported_display_name(r))
+                {
+                    names
+                        .entry(node.clone())
+                        .or_default()
+                        .insert(id.into(), label.into());
+                }
+            }
+        }
+        names
     }
     fn runtimes(&self, node: Option<&str>) -> serde_json::Value {
         let Some(id) = node else {
@@ -549,6 +569,9 @@ fn node_admission_job(st: &State, job: serde_json::Value) -> Result<serde_json::
 /// or check a login (`runtime_check`).
 fn runtime_job(st: &State, job: serde_json::Value) -> Result<serde_json::Value> {
     let node = node_wide(st)?;
+    if job["kind"] == "runtime_name" && st.admission()["runtimes"]["display_names"] != true {
+        bail!("this node has not reported display name support yet (requires protocol 6)");
+    }
     let v = relay_job(st, job, node.as_deref(), FORM_RELAY_TIMEOUT).map_err(anyhow::Error::msg)?;
     if let Some(e) = v["error"].as_str() {
         bail!("{e}");
@@ -1279,6 +1302,10 @@ fn lease_kind(task: bool) -> &'static str {
 
 /// The service layer's view of this server ([`axe_service::Host`]).
 impl axe_service::Host for State {
+    fn runtime_names(&self) -> axe_core::usage::RuntimeNames {
+        crate::core::Axe::runtime_names(self)
+    }
+
     fn cost_cache(&self) -> &axe_core::usage::CostCache {
         &self.cost
     }
@@ -2296,10 +2323,11 @@ fn runtime_names(list: &[serde_json::Value]) -> String {
     let names: Vec<String> = list
         .iter()
         .filter_map(|r| {
-            let n = r["name"].as_str()?;
+            r["name"].as_str()?;
+            let n = crate::runtime::identified(r);
             Some(match r["harness"].as_str() {
                 Some(h) => format!("{n} ({h})"),
-                None => n.to_string(),
+                None => n,
             })
         })
         .collect();
@@ -2529,7 +2557,8 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         tunnels_on: cfg.tunnels_enabled(),
         tunnel_codes: crate::login::Codes::default(),
         tunnel_streams: tunnel_proxy::Streams::default(),
-        tunnel_slots: tunnel_proxy::Slots::default(),
+        tunnel_slots: Arc::default(),
+        session_slots: Arc::default(),
         tunnel_log: tunnel_proxy::AccessLog::default(),
         min_protocol: min_protocol()?,
         node: Mutex::default(),
@@ -2544,6 +2573,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         crate::metrics::spawn_named("forms", move || form_loop(&st));
     }
     channel_api::startup(&state);
+    axe_core::tunnel_session::end_left_over(&state.conn(), remote::epoch())?;
     state.metrics.refresh_from(&state.db)?;
     {
         let st = Arc::clone(&state);
@@ -2900,7 +2930,7 @@ fn portal_write(req: &Request) -> bool {
                     "api",
                     "runtimes",
                     _,
-                    "login" | "install" | "check" | "retry"
+                    "login" | "install" | "check" | "retry" | "name"
                 ]
                 | ["api", "runtimes", "upgrade"]
                 // The Nodes view (multi-node phase 3, task 3644): a join
@@ -3885,7 +3915,7 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
     if read && req.path == ["metrics"] {
         let mut body = st.metrics.render(
             st.connections.load(Ordering::SeqCst),
-            st.tunnel_slots.in_flight(),
+            st.tunnel_slots.in_flight() + st.session_slots.in_flight(),
         );
         body.push_str(&crate::metrics::Metrics::render_threads());
         body.push_str(&st.changes.hub.render());
@@ -5032,6 +5062,8 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     "registered_at": db::now(),
                     // Its speech-to-text models (an older node sends none).
                     "stt": b["stt"],
+                    // Which sessions it takes (an older node says nothing).
+                    "tunnels": b["tunnels"],
                 }),
             );
             // The speech model the server set for it (`nodes.stt_model`).
@@ -6754,6 +6786,7 @@ mod tests {
             ("POST", "/api/runtimes/claude-1/install"),
             ("POST", "/api/runtimes/codex/install"),
             ("POST", "/api/runtimes/claude-1/check"),
+            ("POST", "/api/runtimes/claude-1/name"),
             ("POST", "/api/runtimes/claude-1/retry"),
             ("DELETE", "/api/runtimes/claude-1"),
             ("POST", "/api/forms/abc/submit"),

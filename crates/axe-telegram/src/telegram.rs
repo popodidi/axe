@@ -379,6 +379,26 @@ fn flat(rows: &[Vec<(String, String)>]) -> (Vec<(String, String)>, Vec<usize>) {
     (rows.concat(), rows.iter().map(Vec::len).collect())
 }
 
+/// The full name is in the message. Give a long name its own row, and
+/// prefer the address in "Claude team@example.com" to the tool prefix.
+fn account_button(a: &Account, mark: &str) -> String {
+    let name = a.display();
+    let limit = 16 - mark.len();
+    if name.chars().count() <= limit {
+        return format!("{name}{mark}");
+    }
+    let text = name
+        .split_whitespace()
+        .find(|w| w.contains('@'))
+        .unwrap_or(&name);
+    let mut short: String = text.chars().take(limit).collect();
+    if text.chars().count() > limit {
+        short.pop();
+        short.push('…');
+    }
+    format!("{short}{mark}")
+}
+
 /// The runtimes list (A1): one button per runtime (`!` when it needs the
 /// owner, three a row), Add runtime, Routing and Done; with no runtime, one
 /// login button per tool the node has installed, and Done. A node that does
@@ -406,13 +426,17 @@ fn runtimes_screen(r: &Routing, c: &Clock) -> Screen {
     }
     let mut rows: Vec<Vec<(String, String)>> = r
         .accounts
-        .chunks(3)
+        .chunks(if r.accounts.iter().any(|a| a.display_name.is_some()) {
+            1
+        } else {
+            3
+        })
         .map(|c| {
             c.iter()
                 .map(|a| {
                     let mark = if a.attention() { " !" } else { "" };
                     button(
-                        format!("{}{mark}", routing::display(&a.name)),
+                        account_button(a, mark),
                         format!("{ACCOUNT_BUTTON}{}", a.name),
                     )
                 })
@@ -525,7 +549,7 @@ fn add_screen(r: &Routing) -> Screen {
 /// never logged in is dropped) or Back. A harness with one login (Claude's
 /// `Other provider…`) lists every row it takes and goes Back to its login
 /// methods: a provider key replaces its login.
-fn provider_screen(name: &str, harness: &str, held: &[String], first: bool) -> Screen {
+fn provider_screen(r: &Routing, name: &str, harness: &str, held: &[String], first: bool) -> Screen {
     let h = crate::harness::get(harness);
     let single = h.is_some_and(|h| !h.accumulates());
     let offered: Vec<&crate::provider::Provider> = crate::provider::of_harness(harness)
@@ -545,14 +569,14 @@ fn provider_screen(name: &str, harness: &str, held: &[String], first: bool) -> S
         (false, false) => button("Back", format!("{ACCOUNT_BUTTON}{name}")),
     }]);
     (
-        crate::runtime_views::provider_text(name, harness, first),
+        crate::runtime_views::provider_text(&r.display(name), harness, first),
         fit(rows),
     )
 }
 
 /// Paste provider `id`'s key for runtime `name` of `harness` (O-b): the
 /// sealed form (`Other…`: its base URL and key), or Cancel.
-fn key_screen(name: &str, harness: &str, id: &str) -> Screen {
+fn key_screen(r: &Routing, name: &str, harness: &str, id: &str) -> Screen {
     let anthropic = crate::harness::get(harness).is_some_and(|h| !h.accumulates());
     let custom = crate::provider::get(id).is_some_and(|p| p.custom);
     let label = if custom {
@@ -561,7 +585,7 @@ fn key_screen(name: &str, harness: &str, id: &str) -> Screen {
         "Paste API key"
     };
     (
-        crate::runtime_views::key_text(name, id, anthropic),
+        crate::runtime_views::key_text(&r.display(name), id, anthropic),
         fit(vec![vec![
             button(label, format!("{LOGIN_BUTTON}{name}:api_key:{id}")),
             button("Cancel", format!("{LOGIN_CANCEL}{name}")),
@@ -571,10 +595,10 @@ fn key_screen(name: &str, harness: &str, id: &str) -> Screen {
 
 /// The first screen of a login of runtime `name` of `harness`: its
 /// providers when its logins accumulate (O-a), else its login methods (A4).
-fn first_login_screen(name: &str, harness: &str) -> Screen {
+fn first_login_screen(r: &Routing, name: &str, harness: &str) -> Screen {
     match crate::harness::get(harness).is_some_and(|h| h.accumulates()) {
-        true => provider_screen(name, harness, &[], true),
-        false => login_screen(name, harness),
+        true => provider_screen(r, name, harness, &[], true),
+        false => login_screen(r, name, harness),
     }
 }
 
@@ -593,7 +617,7 @@ fn method_label(method: &str, label: &str) -> String {
 
 /// Log in runtime `name` of `harness` (A4): its methods, `Other provider…`
 /// when it takes a provider-table row's key (C1), then Cancel.
-fn login_screen(name: &str, harness: &str) -> Screen {
+fn login_screen(r: &Routing, name: &str, harness: &str) -> Screen {
     let methods: Vec<(String, String)> = crate::runtime::login_methods(harness)
         .iter()
         .map(|(m, _, label)| button(method_label(m, label), format!("{LOGIN_BUTTON}{name}:{m}")))
@@ -607,7 +631,10 @@ fn login_screen(name: &str, harness: &str) -> Screen {
         rows.push(vec![button(label, format!("{PROVIDER_BUTTON}{name}"))]);
     }
     rows.push(vec![button("Cancel", format!("{LOGIN_CANCEL}{name}"))]);
-    (crate::runtime_views::login_text(name, harness), fit(rows))
+    (
+        crate::runtime_views::login_text(&r.display(name), harness),
+        fit(rows),
+    )
 }
 
 /// An install runs on the node (`/runtimes` Install or Add of a tool it
@@ -626,7 +653,11 @@ fn remove_screen(r: &Routing, a: &Account) -> Screen {
     let rows = vec![
         vec![button("Keep", format!("{ACCOUNT_BUTTON}{}", a.name))],
         vec![button(
-            format!("Remove {}", routing::display(&a.name)),
+            if a.display().chars().count() <= 9 {
+                format!("Remove {}", a.display())
+            } else {
+                "Remove".into()
+            },
             format!("{REMOVE_CONFIRM}{}", a.name),
         )],
     ];
@@ -695,12 +726,16 @@ fn bot_pick_screen(r: &Routing, me: &str, backup: bool, c: &Clock) -> Screen {
         .iter()
         .map(|a| {
             button(
-                routing::display(&a.name),
+                account_button(a, ""),
                 format!("{BOT_CONFIRM_PREFIX}{kind}:{}", a.name),
             )
         })
         .collect();
-    for pair in buttons.chunks(2) {
+    for pair in buttons.chunks(if candidates.iter().any(|a| a.display_name.is_some()) {
+        1
+    } else {
+        2
+    }) {
         rows.push(pair.to_vec());
     }
     if backup && r.bot(me).is_some_and(|b| b.backup.is_some()) {
@@ -781,14 +816,14 @@ fn validate_bot_recovery_target<'a>(
         return Err((
             format!(
                 "{} is no longer available on this node.",
-                routing::display(runtime)
+                r.display(runtime)
             ),
             bot_pick_screen(r, me, backup, c),
         ));
     };
     if !a.healthy {
         return Err((
-            format!("{} is not ready ({}).", routing::display(runtime), a.state),
+            format!("{} is not ready ({}).", r.display(runtime), a.state),
             bot_pick_screen(r, me, backup, c),
         ));
     }
@@ -796,26 +831,20 @@ fn validate_bot_recovery_target<'a>(
     if !backup {
         if b.primary == runtime || resolved_primary == Some(runtime) {
             return Err((
-                format!(
-                    "{me} already uses {} as primary.",
-                    routing::display(runtime)
-                ),
+                format!("{me} already uses {} as primary.", r.display(runtime)),
                 routing_screen(r, me, c),
             ));
         }
     } else {
         if b.primary == runtime || resolved_primary == Some(runtime) {
             return Err((
-                format!(
-                    "{} is already {me}'s primary runtime.",
-                    routing::display(runtime)
-                ),
+                format!("{} is already {me}'s primary runtime.", r.display(runtime)),
                 bot_pick_screen(r, me, backup, c),
             ));
         }
         if b.backup.as_deref() == Some(runtime) {
             return Err((
-                format!("{me} already uses {} as backup.", routing::display(runtime)),
+                format!("{me} already uses {} as backup.", r.display(runtime)),
                 routing_screen(r, me, c),
             ));
         }
@@ -2825,6 +2854,7 @@ impl Gateway {
                 }
             }
         };
+        let r = store.routing(node)?;
         let mut retried = false;
         let deferred_answer = matches!(
             press,
@@ -2836,7 +2866,7 @@ impl Gateway {
             RuntimePress::Check(name) => Some(match store.runtime_check(name) {
                 Ok(()) => {
                     self.login_started(name, &b.name(), chat);
-                    format!("Checking {}…", routing::display(name))
+                    format!("Checking {}…", r.display(name))
                 }
                 Err(e) => format!("The check did not start: {e:#}")
                     .chars()
@@ -2848,7 +2878,7 @@ impl Gateway {
                     retried = true;
                     format!(
                         "{} is ok again; woke {} held task(s)",
-                        routing::display(name),
+                        r.display(name),
                         woken.len()
                     )
                 }
@@ -2864,7 +2894,6 @@ impl Gateway {
         }
         let me = b.name();
         let clock = Clock::new(&store.bot_timezone(&me).unwrap_or_default(), now());
-        let r = store.routing(node)?;
         let raw = |name: &str| -> Option<Value> {
             store.runtimes(node)["runtimes"]
                 .as_array()
@@ -2926,16 +2955,17 @@ impl Gateway {
                                 let fresh = store.routing(node)?;
                                 let toast_msg = match (backup, target) {
                                     (false, Some(rt)) => {
-                                        format!("Primary set to {}.", routing::display(rt))
+                                        format!("Primary set to {}.", fresh.display(rt))
                                     }
                                     (true, Some(rt)) => {
-                                        format!("Backup set to {}.", routing::display(rt))
+                                        format!("Backup set to {}.", fresh.display(rt))
                                     }
                                     (true, None) => "Backup cleared.".into(),
                                     (false, None) => "Updated.".into(),
                                 };
                                 answer(Some(&toast_msg));
                                 let head = crate::runtime_views::bot_switched_text(
+                                    &fresh,
                                     &me,
                                     backup,
                                     target,
@@ -2974,7 +3004,7 @@ impl Gateway {
                     self.login_started(&name, &me, chat);
                     match r.not_installed.iter().any(|h| h == harness) {
                         true => installing_screen(harness),
-                        false => first_login_screen(&name, harness),
+                        false => first_login_screen(&r, &name, harness),
                     }
                 }
                 Err(e) => {
@@ -2997,7 +3027,7 @@ impl Gateway {
                 let harness = raw(name)
                     .and_then(|r| r["harness"].as_str().map(String::from))
                     .unwrap_or_default();
-                first_login_screen(name, &harness)
+                first_login_screen(&r, name, &harness)
             }
             RuntimePress::Providers(name) => match raw(name) {
                 Some(rt) => {
@@ -3008,7 +3038,7 @@ impl Gateway {
                         .flatten()
                         .filter_map(|p| p["id"].as_str().map(String::from))
                         .collect();
-                    provider_screen(name, harness, &held, rt["pending"] == true)
+                    provider_screen(&r, name, harness, &held, rt["pending"] == true)
                 }
                 None => runtimes_screen(&r, &clock),
             },
@@ -3016,7 +3046,7 @@ impl Gateway {
                 let harness = raw(name)
                     .and_then(|r| r["harness"].as_str().map(String::from))
                     .unwrap_or_default();
-                key_screen(name, &harness, provider)
+                key_screen(&r, name, &harness, provider)
             }
             RuntimePress::Login(name, method, provider) => {
                 let text = match store.runtime_login(&me, name, method, provider) {
@@ -3024,10 +3054,7 @@ impl Gateway {
                         self.login_started(name, &me, chat);
                         text
                     }
-                    Err(e) => format!(
-                        "The login of {} did not start: {e:#}",
-                        routing::display(name)
-                    ),
+                    Err(e) => format!("The login of {} did not start: {e:#}", r.display(name)),
                 };
                 (text, vec![vec![button("Back", RUNTIMES_BUTTON)]])
             }
@@ -3053,10 +3080,11 @@ impl Gateway {
                 let primaries = r.primary_of(name).len();
                 match store.runtime_remove(name) {
                     Ok(_) => {
+                        let label = r.display(name);
                         let mut r = r.clone();
                         r.accounts.retain(|a| a.name != name);
                         let (text, rows) = runtimes_screen(&r, &clock);
-                        let head = crate::runtime_views::removed_text(name, primaries);
+                        let head = crate::runtime_views::removed_text(&label, primaries);
                         (format!("{head}\n\n{text}"), rows)
                     }
                     Err(e) => {
@@ -5095,25 +5123,23 @@ fn close_runtime_card(
 ) -> Result<()> {
     // The card is edited to its outcome, in place of its old text (A7).
     let node = m.flags["node"].as_str();
+    let label = store.routing(node)?.display(runtime);
     let (reason, text) = match why {
         Closed::Ok => (
             format!("runtime {runtime} is ok"),
-            crate::runtime_views::closed_text(runtime, node, "ok"),
+            crate::runtime_views::closed_text(&label, node, "ok"),
         ),
         Closed::Removed => (
             format!("runtime {runtime} was removed"),
-            crate::runtime_views::closed_text(runtime, node, "removed"),
+            crate::runtime_views::closed_text(&label, node, "removed"),
         ),
         Closed::Reset => (
             format!("runtime {runtime}'s quota window reset"),
-            crate::runtime_views::closed_text(runtime, node, "reset"),
+            crate::runtime_views::closed_text(&label, node, "reset"),
         ),
     };
     let text = match m.flags["model"].as_str() {
-        Some(model) => format!(
-            "{} · {model} quota notice closed.",
-            crate::routing::display(runtime)
-        ),
+        Some(model) => format!("{} · {model} quota notice closed.", label),
         None => text,
     };
     let fits = utf16_len(&text) <= TEXT_LIMIT && m.flags["html"] != true;
@@ -5962,6 +5988,28 @@ mod tests {
         }
 
         #[test]
+        fn runtime_labels_are_plain_text_and_buttons_still_target_ids() {
+            let mut r = live("ok", 0.2);
+            for label in [
+                "Claude someone@example.com",
+                &"名".repeat(80),
+                "<team> & @example.com",
+            ] {
+                r.accounts[0].display_name = Some(label.into());
+                let screen = runtimes_screen(&r, &clock());
+                assert!(check(&screen).contains(label));
+                assert_eq!(screen.1[0][0].1, format!("{ACCOUNT_BUTTON}claude-1"));
+                if label.starts_with("Claude ") {
+                    assert!(screen.1[0][0].0.contains("someone"));
+                }
+                assert!(check(&remove_screen(&r, &r.accounts[0])).contains(label));
+                assert!(check(&login_screen(&r, "claude-1", "claude-code")).contains(label));
+                assert!(check(&routing_screen(&r, "tn-cos", &clock())).contains(label));
+                assert!(check(&bot_pick_screen(&r, "tn-cos", false, &clock())).contains(label));
+            }
+        }
+
+        #[test]
         fn a1_runtimes_list() {
             let c = clock();
             let s = runtimes_screen(&live("ok", 0.2), &c);
@@ -6097,7 +6145,7 @@ mod tests {
                 "Remove Codex 1?\n· Its login is deleted from your node."
             );
             assert_eq!(
-                crate::runtime_views::removed_text("claude-1", 6),
+                crate::runtime_views::removed_text("Claude 1", 6),
                 "Removed Claude 1. 6 bots have no primary: tell me which runtime they should use."
             );
         }
@@ -6385,10 +6433,10 @@ mod tests {
             );
             // Claude and Codex go straight to their login methods.
             assert_eq!(
-                first_login_screen("claude-2", "claude-code"),
-                login_screen("claude-2", "claude-code")
+                first_login_screen(&Routing::default(), "claude-2", "claude-code"),
+                login_screen(&Routing::default(), "claude-2", "claude-code")
             );
-            let s = login_screen("claude-2", "claude-code");
+            let s = login_screen(&Routing::default(), "claude-2", "claude-code");
             assert_eq!(
                 check(&s),
                 "Log in Claude 2\nPick how. A token or key goes through a sealed form that \
@@ -6413,7 +6461,7 @@ mod tests {
                     "rtx:claude-2"
                 ]
             );
-            let s = login_screen("codex-2", "codex");
+            let s = login_screen(&Routing::default(), "codex-2", "codex");
             assert_eq!(
                 labels(&s.1),
                 [vec!["Device code", "Paste API key"], vec!["Cancel"]]
@@ -6603,7 +6651,7 @@ mod tests {
             assert_eq!(labels(&s.1), [vec!["Retry now", "Runtimes"]]);
             // Closed: edited to the outcome.
             assert_eq!(
-                crate::runtime_views::closed_text("claude-1", None, "ok"),
+                crate::runtime_views::closed_text("Claude 1", None, "ok"),
                 "Claude 1 works again."
             );
         }
@@ -6670,7 +6718,7 @@ mod tests {
         /// Pi-only screen.
         #[test]
         fn pi_sets_up_like_opencode() {
-            let s = first_login_screen("pi-1", "pi");
+            let s = first_login_screen(&Routing::default(), "pi-1", "pi");
             assert_eq!(
                 check(&s),
                 "Set up Pi 1\nPi runs models from many providers. Pick the first; \
@@ -6697,7 +6745,7 @@ mod tests {
                     "rtx:pi-1"
                 ]
             );
-            let s = key_screen("pi-1", "pi", "openrouter");
+            let s = key_screen(&Routing::default(), "pi-1", "pi", "openrouter");
             assert!(check(&s).starts_with("Pi 1 · OpenRouter\n"), "{}", s.0);
             assert_eq!(data(&s.1), ["rtlogin:pi-1:api_key:openrouter", "rtx:pi-1"]);
         }
@@ -6706,7 +6754,7 @@ mod tests {
         /// msg #6704): one sign-in button, no key, no other provider.
         #[test]
         fn antigravity_signs_in_with_google() {
-            let s = first_login_screen("antigravity-1", "antigravity");
+            let s = first_login_screen(&Routing::default(), "antigravity-1", "antigravity");
             assert_eq!(
                 check(&s),
                 "Log in Antigravity 1\nPick how. A token or key goes through a sealed form \
@@ -6728,7 +6776,8 @@ mod tests {
         #[test]
         fn claude_other_provider_step_reuses_provider_screens() {
             for held in [vec![], vec!["deepseek".to_string()]] {
-                let s = provider_screen("claude-2", "claude-code", &held, true);
+                let s =
+                    provider_screen(&Routing::default(), "claude-2", "claude-code", &held, true);
                 assert_eq!(
                     check(&s),
                     "Log in Claude 2 with another provider\nClaude runs on that provider's \
@@ -6759,7 +6808,7 @@ mod tests {
                 RuntimePress::parse("rtprov:claude-2"),
                 Some(RuntimePress::Providers("claude-2"))
             );
-            let s = key_screen("claude-2", "claude-code", "openrouter");
+            let s = key_screen(&Routing::default(), "claude-2", "claude-code", "openrouter");
             assert_eq!(
                 check(&s),
                 "Claude 2 · OpenRouter\nPaste a OpenRouter API key. It goes through a sealed \
@@ -6778,7 +6827,7 @@ mod tests {
                 ))
             );
             // Other…: a base URL and a key in one sealed form.
-            let s = key_screen("claude-2", "claude-code", "other");
+            let s = key_screen(&Routing::default(), "claude-2", "claude-code", "other");
             assert_eq!(
                 check(&s),
                 "Claude 2 · Other provider\nAny server with an Anthropic-compatible API \
@@ -6792,9 +6841,11 @@ mod tests {
                 ["rtlogin:claude-2:api_key:other", "rtx:claude-2"]
             );
             // Codex takes no provider row: no Other provider….
-            assert!(!labels(&login_screen("codex-2", "codex").1)
-                .concat()
-                .contains(&"Other provider…"));
+            assert!(
+                !labels(&login_screen(&Routing::default(), "codex-2", "codex").1)
+                    .concat()
+                    .contains(&"Other provider…")
+            );
         }
 
         /// OpenCode (store doc harvis/research/20261201-open-harness-runtimes.md,
@@ -6804,7 +6855,7 @@ mod tests {
         #[test]
         fn opencode_provider_step_key_form_and_add_provider() {
             let c = clock();
-            let s = first_login_screen("opencode-1", "opencode");
+            let s = first_login_screen(&Routing::default(), "opencode-1", "opencode");
             assert_eq!(
                 check(&s),
                 "Set up OpenCode 1\nOpenCode runs models from many providers. Pick the first; \
@@ -6821,13 +6872,13 @@ mod tests {
             );
             assert_eq!(data(&s.1)[0], "rtkey:opencode-1:deepseek");
             assert_eq!(data(&s.1)[5], "rtkey:opencode-1:other");
-            let s = key_screen("opencode-1", "opencode", "other");
+            let s = key_screen(&Routing::default(), "opencode-1", "opencode", "other");
             assert!(
                 check(&s).contains("Any server with an OpenAI-compatible API that lists"),
                 "{}",
                 s.0
             );
-            let s = key_screen("opencode-1", "opencode", "deepseek");
+            let s = key_screen(&Routing::default(), "opencode-1", "opencode", "deepseek");
             assert_eq!(
                 check(&s),
                 "OpenCode 1 · DeepSeek\nPaste a DeepSeek API key. It goes through a sealed form \
@@ -6882,7 +6933,13 @@ mod tests {
                 [vec!["Add provider"], vec!["Remove…"], vec!["Back", "Done"]]
             );
             assert_eq!(data(&s.1)[0], "rtprov:opencode-1");
-            let s = provider_screen("opencode-1", "opencode", &["deepseek".into()], false);
+            let s = provider_screen(
+                &Routing::default(),
+                "opencode-1",
+                "opencode",
+                &["deepseek".into()],
+                false,
+            );
             assert_eq!(
                 check(&s),
                 "Add a provider to OpenCode 1\nPick one. You pay the provider per use."

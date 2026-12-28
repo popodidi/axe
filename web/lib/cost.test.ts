@@ -337,6 +337,20 @@ describe("cost per run and per task", () => {
     ]);
     expect(taskGap(bucket(0, {}))).toBeNull();
   });
+  it("labels runtime charts without combining IDs that share a display name", () => {
+    const data = {
+      ...series,
+      buckets: [bucket(0, {
+        splits: { agent: { a: 7, b: 2 } },
+        per_run: { agent: { a: r(7, 2), b: r(2, 1) } },
+      })],
+    };
+    const labels = ["a", "b"].map((key) => ({ key, display_name: "Team" }));
+    const bars = splitBars(data, "agent", labels);
+    expect(bars.groups).toEqual(["Team [a]", "Team [b]"]);
+    expect(bars.buckets[0].counts).toEqual([7, 2]);
+    expect(ratioLines(data, "run", "agent", labels).groups).toEqual(["All", ...bars.groups]);
+  });
   it("folds all but the busiest keys into other", () => {
     const many: CostSeries = {
       ...series,

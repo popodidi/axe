@@ -45,6 +45,7 @@ describe("progressive setup", () => {
       expect(text(s)).not.toMatch(/`|\baxe [a-z]+ |--|\[/);
     expect(text({ id: "node", state: "done", detail: "node online" })).toBe("");
     expect(text({ id: "bot", state: "done", detail: "cos, axe-os, tn-cos" })).toBe("3 bots");
+    expect(text({ id: "runtime", state: "done", detail: "1 ready · Team, west [claude-1]" })).toBe("1 runtime ready");
     expect(text({ id: "runtime", state: "done", detail: "claude-1 ready" })).toBe("1 runtime ready");
     expect(text({ id: "channel", state: "done", detail: "cos (@cos_bot), ops (@ops_bot)" })).toBe("2 bots connected");
     expect(text({ id: "channel", state: "todo", detail: "connect Telegram to a bot (optional)" })).toBe("Optional");

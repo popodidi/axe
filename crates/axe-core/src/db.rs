@@ -14,7 +14,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-pub const SCHEMA_VERSION: i64 = 66;
+pub const SCHEMA_VERSION: i64 = 67;
 /// The oldest schema this build opens ([`open`]).
 const SCHEMA_FLOOR: i64 = 50;
 
@@ -210,6 +210,8 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
          CREATE INDEX IF NOT EXISTS retro_mirror ON bot_messages(json_extract(flags,'$.retro.desktop'))
            WHERE json_type(flags,'$.retro.desktop')='integer';",
     )?;
+    // v67: the log of TCP and shell sessions (additive).
+    tx.execute_batch(crate::tunnel_session::SCHEMA)?;
     Ok(())
 }
 

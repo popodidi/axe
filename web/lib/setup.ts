@@ -95,7 +95,11 @@ export function stepDetail(s: SetupStep, fleet?: { enrolled: number; active: num
       if (s.state === "done") return count(names(d), "bot", "bots");
       return "Suggested first bot: cos, a chief of staff";
     case "runtime":
-      if (s.state === "done") return `${count(names(d.replace(/ ready$/, "")), "runtime", "runtimes")} ready`;
+      if (s.state === "done") {
+        const total = /^(\d+) ready · /.exec(d);
+        return `${count(total ? Number(total[1]) : names(d.replace(/ ready$/, "")), "runtime", "runtimes")} ready`;
+      }
+      if (d.includes(" [")) return d;
       // `claude-1 needs login`: the runtime as people read it.
       return sentence(d.replace(/^([a-z]+-\d+)\b/, (n) => display(n)));
     case "channel":

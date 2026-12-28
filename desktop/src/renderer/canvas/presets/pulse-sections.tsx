@@ -201,16 +201,16 @@ function RuntimeRows({ group, list, on, now }: { group: NodeRuntimes; list: read
       {list.map(({ r, status }) => {
         const failure = r.last_failure?.message;
         return (
-          <div key={r.name} className={styles.runtime} title={failure ? (on ? `${r.name} on ${on}: ${failure}` : failure) : undefined}>
+          <div key={r.name} className={styles.runtime} title={failure ? (on ? `${r.display_name ?? r.name} on ${on}: ${failure}` : failure) : undefined}>
             <div className={styles.runtimeHead}>
               <span className={styles.dot} data-tone={status.tone} aria-hidden="true" />
-              <span className={styles.runtimeName}>{r.name}</span>
+              <span className={styles.runtimeName}>{r.display_name ?? r.name}</span>
               <span className={styles.runtimeHarness}>{group.harnesses[r.harness] || r.harness}</span>
               <span className={styles.runtimeState} data-tone={status.tone}>
                 {status.word}
               </span>
             </div>
-            <RuntimeUse r={r} name={on ? `${r.name} on ${on}` : r.name} now={now / 1000} />
+            <RuntimeUse r={r} name={on ? `${r.display_name ?? r.name} on ${on}` : r.display_name ?? r.name} now={now / 1000} />
           </div>
         );
       })}

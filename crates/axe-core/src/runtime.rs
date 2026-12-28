@@ -38,6 +38,39 @@ use crate::failure::{Failure, AUTH_INVALID, OUT_OF_CREDIT, PROVIDER_UNAVAILABLE,
 pub(crate) mod claude;
 pub use claude::{listed_limits, model_notice_resolved, quota_from_log, ModelLimit};
 
+/// An empty string explicitly clears the name. Check before trimming so a
+/// trailing newline or tab cannot slip through.
+pub fn display_name(text: &str) -> Result<Option<&str>> {
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if text.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+        bail!("display name must be one line without control characters");
+    }
+    let name = text.trim();
+    if name.is_empty() || name.chars().count() > 80 {
+        bail!("display name must be 1 to 80 characters");
+    }
+    Ok(Some(name))
+}
+
+/// Node reports can predate display names or contain invalid text.
+pub fn reported_display_name(r: &Value) -> Option<&str> {
+    display_name(r["display_name"].as_str()?).ok().flatten()
+}
+
+/// In command output, keep the argument to type next to a custom name.
+pub fn identified(r: &Value) -> String {
+    let id = r["name"].as_str().unwrap_or("?");
+    reported_display_name(r).map_or_else(|| id.to_owned(), |label| format!("{label} [{id}]"))
+}
+
+/// Ignore invalid hand edits. A cosmetic setting must never stop work.
+fn read_display_name(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path.with_file_name("display-name")).ok()?;
+    display_name(&text).ok().flatten().map(str::to_owned)
+}
+
 pub const OK: &str = "ok";
 pub const LIMITED: &str = "limited";
 pub const NEEDS_LOGIN: &str = "needs_login";
@@ -295,6 +328,8 @@ pub type Snapshot = std::sync::Arc<std::sync::Mutex<Option<Vec<Runtime>>>>;
 #[derive(Debug, Clone)]
 pub struct Runtime {
     pub name: String,
+    /// Presentation only. Older nodes reject unknown runtime.toml keys.
+    pub display_name: Option<String>,
     pub harness: String,
     /// The `[agents.*]` template it runs.
     pub agent: String,
@@ -1567,6 +1602,28 @@ impl Registry {
         Ok(login)
     }
 
+    /// Change only this node's label, including while the runtime is busy.
+    pub fn set_display_name(&mut self, name: &str, text: &str) -> Result<Option<String>> {
+        let label = display_name(text)?;
+        let rt = self
+            .get_mut(name)
+            .with_context(|| format!("no runtime {name} on this node"))?;
+        let path = rt
+            .state_path
+            .as_ref()
+            .context("runtime has no registry")?
+            .with_file_name("display-name");
+        match label {
+            Some(s) => crate::sealed::write_private(&path, s.as_bytes())?,
+            None => match std::fs::remove_file(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            },
+        }
+        rt.display_name = label.map(str::to_owned);
+        Ok(rt.display_name.clone())
+    }
+
     pub fn new(runtimes: Vec<Runtime>) -> Registry {
         Registry {
             runtimes,
@@ -2603,6 +2660,12 @@ impl Registry {
     /// limit end, last failure, quota and live runs. Never a credential, a
     /// login directory or a token.
     pub fn heartbeat(&self, in_use: impl Fn(&str) -> usize, now: i64) -> Value {
+        self.heartbeat_for(in_use, now, crate::version::PROTOCOL)
+    }
+
+    /// Older servers forward raw node reports. Keep names off that wire
+    /// until the server can also validate edits and resolve names by node.
+    pub fn heartbeat_for(&self, in_use: impl Fn(&str) -> usize, now: i64, protocol: u32) -> Value {
         let list: Vec<Value> = self
             .runtimes
             .iter()
@@ -2643,6 +2706,9 @@ impl Registry {
                     })).collect::<Vec<_>>(),
                     "in_use": in_use(&r.name),
                 });
+                if let Some(label) = r.display_name.as_ref().filter(|_| protocol >= 6) {
+                    v["display_name"] = json!(label);
+                }
                 if !r.health.model_limits.is_empty() {
                     v["model_limits"] = json!(r.health.model_limits.values().collect::<Vec<_>>());
                 }
@@ -2655,8 +2721,12 @@ impl Registry {
                 v
             })
             .collect();
-        json!({"managed": true, "list": list, "not_installed": self.not_installed(),
-               "failed_logins": self.failed_logins, "clis": self.clis_report()})
+        let mut report = json!({"managed": true, "list": list, "not_installed": self.not_installed(),
+               "failed_logins": self.failed_logins, "clis": self.clis_report()});
+        if protocol >= 6 {
+            report["display_names"] = json!(true);
+        }
+        report
     }
 }
 
@@ -2804,6 +2874,7 @@ impl Runtime {
         };
         Ok(Runtime {
             name: name.into(),
+            display_name: read_display_name(path),
             harness,
             agent,
             login_dir,
@@ -2990,6 +3061,7 @@ pub fn view(admission: &Value) -> Value {
     let stale = age.is_none_or(|a| a > crate::admission::REPORT_STALE.as_secs());
     json!({
         "managed": admission["runtimes"]["managed"],
+        "can_set_display_name": admission["runtimes"]["display_names"] == true,
         // Harnesses whose CLI the node lacks: no Add login for them.
         "not_installed": admission["runtimes"]["not_installed"].as_array().cloned().unwrap_or_default(),
         // The node's CLI installs, by harness (`axe runtimes upgrade` waits on them).
@@ -5020,6 +5092,61 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "{pin} (Claude Code)"\n' > "$4/bin/cl
             .mark("claude-1", &expired, 60, login_at + 200, login_at)
             .is_some());
         assert_eq!(reg.get("claude-1").unwrap().health.state, NEEDS_LOGIN);
+    }
+
+    #[test]
+    fn display_names_are_local_and_leave_runtime_selection_and_health_alone() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let (cfg, mut west) = registry(a.path());
+        let (_, mut east) = registry(b.path());
+        let id = "claude-1";
+        let before = west.get(id).unwrap().clone();
+        let label = "Claude someone@example.com";
+        west.set_display_name(id, label).unwrap();
+        east.set_display_name(id, "East").unwrap();
+        let mut west = Registry::load(&cfg).unwrap();
+        assert_eq!(west.get(id).unwrap().display_name.as_deref(), Some(label));
+        assert_eq!(east.get(id).unwrap().display_name.as_deref(), Some("East"));
+        assert_eq!(west.get(id).unwrap().health, before.health);
+        assert_eq!(west.get(id).unwrap().env(), before.env());
+        assert!(west.resolve(label).is_none());
+        let legacy = west.heartbeat_for(|_| 2, 1, 5);
+        assert!(legacy.get("display_names").is_none());
+        assert!(legacy["list"][0].get("display_name").is_none());
+        let report = west.heartbeat(|_| 2, 1);
+        assert_eq!(report["display_names"], true);
+        let list = report["list"].as_array().unwrap();
+        assert_eq!(resolve_listed(list, id).unwrap()["display_name"], label);
+        assert_eq!(resolve_listed(list, id).unwrap()["in_use"], 2);
+        assert!(resolve_listed(list, label).is_none());
+        let rule = crate::rule::Use::rule_entry(id);
+        assert!(rule.targets(&west.get(id).unwrap().name, "claude-code"));
+        assert!(!rule.targets(label, "claude-code"));
+        for bad in [
+            "  ",
+            "a\nb",
+            "a\r",
+            "a\t",
+            "\x1b[0m",
+            "\u{2028}",
+            "a\u{2029}b",
+            "a\u{202e}",
+            &"a".repeat(81),
+        ] {
+            assert!(west.set_display_name(id, bad).is_err());
+            assert_eq!(west.get(id).unwrap().display_name.as_deref(), Some(label));
+        }
+        west.set_display_name(id, &"名".repeat(80)).unwrap();
+        assert!(west.set_display_name("missing", "X").is_err());
+        west.set_display_name(id, "").unwrap();
+        west.set_display_name(id, "").unwrap();
+        assert!(Registry::load(&cfg)
+            .unwrap()
+            .get(id)
+            .unwrap()
+            .display_name
+            .is_none());
     }
 
     #[test]

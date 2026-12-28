@@ -20,7 +20,7 @@ use chrono::TimeZone;
 use crate::board::{cap, escape, utf16, FOOTER_ROOM, TEXT_LIMIT};
 use crate::bot;
 use crate::goal_board::{self, cells, day};
-use crate::usage::{cost_stats, CostQuery};
+use crate::usage::{cost_stats_with_nodes, CostQuery};
 
 /// Days `/cost` covers: the web Cost view's default "Last 7 days".
 pub const COST_DAYS: i64 = 7;
@@ -134,6 +134,15 @@ pub fn cost_buttons(arg: &str) -> Vec<(&'static str, &'static str)> {
 /// [`usage::owner_bot`]: crate::usage::owner_bot
 /// [`usage::unpriced`]: crate::usage::unpriced
 pub fn cost(conn: &Connection, arg: &str, now: i64) -> Result<String> {
+    cost_named(conn, arg, now, &Default::default())
+}
+
+pub(crate) fn cost_named(
+    conn: &Connection,
+    arg: &str,
+    now: i64,
+    names: &crate::usage::RuntimeNames,
+) -> Result<String> {
     let (bot, split) = cost_arg(arg)?;
     if let Some(name) = bot {
         bot::get(conn, name)?;
@@ -144,7 +153,8 @@ pub fn cost(conn: &Connection, arg: &str, now: i64) -> Result<String> {
         bot,
         ..Default::default()
     };
-    let stats = cost_stats(conn, since, until, None, &query)?;
+    let mut stats = cost_stats_with_nodes(conn, since, until, None, &query)?;
+    crate::usage::label_cost(&mut stats, names);
     let total = &stats["total"];
     let runs = total["runs"].as_i64().unwrap_or(0);
     let who = match bot {
@@ -243,7 +253,9 @@ fn breakdown(rows: &Value, title: &str, additive: bool) -> String {
     let mut lines: Vec<Line> = rows
         .iter()
         .map(|r| Line {
-            key: cap(r["key"].as_str().unwrap_or("?"), 18),
+            key: r["display_name"]
+                .as_str()
+                .map_or_else(|| cap(r["key"].as_str().unwrap_or("?"), 18), str::to_owned),
             cost: cost(r),
             known: known(r),
             unknown: num(r, "unknown_runs"),
@@ -288,7 +300,7 @@ fn breakdown(rows: &Value, title: &str, additive: bool) -> String {
         .collect();
     let kw = lines
         .iter()
-        .map(|l| l.key.chars().count())
+        .map(|l| l.key.chars().count().min(18))
         .max()
         .unwrap_or(0);
     let aw = amounts.iter().map(|a| a.chars().count()).max().unwrap_or(0);
@@ -1071,6 +1083,17 @@ pub fn stt(conn: &Connection, web: Option<&str>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cost_escapes_runtime_labels_inside_html() {
+        let rows =
+            serde_json::json!([{"key":"claude-1","display_name":"Claude <a> & b@example.com"}]);
+        let text = breakdown(&rows, "Runtime", true);
+        assert!(
+            text.contains("Claude &lt;a&gt; &amp; b@example.com"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn fit_truncates_with_a_more_line() {

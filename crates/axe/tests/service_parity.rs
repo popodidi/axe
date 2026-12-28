@@ -1783,6 +1783,12 @@ fn s4b_runtimes_setup_owner_label_runs_meta_parity() {
             json!({}),
             "runtime.manage",
         ),
+        (
+            "POST",
+            "/api/runtimes/r1/name",
+            json!({"display_name":"Team"}),
+            "runtime.manage",
+        ),
         ("POST", "/api/runtimes/upgrade", json!({}), "runtime.manage"),
         ("DELETE", "/api/runtimes/r1", json!({}), "runtime.manage"),
         (

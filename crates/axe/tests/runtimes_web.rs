@@ -162,6 +162,45 @@ fn form_spec(form: &Value) -> axe::sealed::Spec {
 }
 
 #[test]
+fn owner_names_a_runtime_from_cli_and_portal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (srv, _node) = rig(dir.path());
+    let p = Portal {
+        cookie: session_cookie(&srv),
+        srv: &srv,
+    };
+    srv.ok(&["runtimes", "add", "codex"]);
+    wait_for("codex-1", 30, || runtime(&srv, "codex-1").is_object());
+    let label = "Claude someone@example.com";
+    srv.ok(&["runtimes", "name", "codex-1", label]);
+    wait_for("CLI display name", 30, || {
+        runtime(&srv, "codex-1")["display_name"] == label
+    });
+    assert!(srv
+        .ok(&["runtimes", "list"])
+        .contains(&format!("{label} [codex-1]")));
+    let path = "/api/runtimes/codex-1/name";
+    for body in [
+        json!({}),
+        json!({"display_name":null}),
+        json!({"display_name":"a\nb"}),
+    ] {
+        assert_eq!(p.write("POST", path, body).0, 400);
+    }
+    let (status, reply) = p.write("POST", path, json!({"display_name":"Team <A> & B"}));
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["runtime"], "codex-1");
+    wait_for("portal display name", 30, || {
+        runtime(&srv, "codex-1")["display_name"] == "Team <A> & B"
+    });
+    srv.ok(&["runtimes", "name", "codex-1", "--clear"]);
+    wait_for("clear", 30, || {
+        runtime(&srv, "codex-1").get("display_name").is_none()
+    });
+    assert!(dir.path().join("runtimes/codex-1/runtime.toml").exists());
+}
+
+#[test]
 fn a_portal_session_manages_runtimes_with_no_telegram() {
     let dir = tempfile::tempdir().unwrap();
     let (srv, _node) = rig(dir.path());

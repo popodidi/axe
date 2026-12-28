@@ -1411,6 +1411,7 @@ pub fn add_local_days(t: i64, days: i64, tz: Tz) -> i64 {
 }
 
 struct RunFacts {
+    node: Option<String>,
     kind: &'static str,
     id: i64,
     /// The labels the run's spend counts under ([`run_labels`]).
@@ -1463,12 +1464,13 @@ fn json_list(s: Option<String>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-const TASK_RUNS: &str = "SELECT r.id, r.agent, r.mode, r.ended_at, r.task_id, t.owner, t.labels
- FROM runs r LEFT JOIN tasks t ON t.id=r.task_id WHERE r.ended_at IS NOT NULL";
+const TASK_RUNS: &str = "SELECT r.id, r.agent, r.mode, r.ended_at, r.task_id, t.owner, t.labels, d.dispatcher
+ FROM runs r LEFT JOIN dispatch_runs d ON d.run_id=r.id LEFT JOIN tasks t ON t.id=r.task_id WHERE r.ended_at IS NOT NULL";
 
 fn task_run(r: &rusqlite::Row) -> Result<RunFacts> {
     Ok(RunFacts {
         kind: "task",
+        node: r.get(7)?,
         id: r.get(0)?,
         labels: run_labels(false, json_list(r.get(6)?)),
         agent: r.get(1)?,
@@ -1493,7 +1495,7 @@ fn load_runs(conn: &Connection, since: i64, until: i64) -> Result<Vec<RunFacts>>
         out.push(task_run(r)?);
     }
     let mut bots = conn.prepare(&format!(
-        "SELECT r.id, b.labels, r.agent, r.mode, r.ended_at, b.name
+        "SELECT r.id, b.labels, r.agent, r.mode, r.ended_at, b.name, r.dispatcher
          FROM bot_runs r JOIN bots b ON b.id=r.bot_id WHERE r.ended_at IS NOT NULL {IN_DAYS}"
     ))?;
     let mut rows = bots.query(days)?;
@@ -1501,6 +1503,7 @@ fn load_runs(conn: &Connection, since: i64, until: i64) -> Result<Vec<RunFacts>>
         let bot: String = r.get(5)?;
         out.push(RunFacts {
             kind: "bot",
+            node: r.get(6)?,
             id: r.get(0)?,
             labels: run_labels(true, json_list(r.get(1)?)),
             agent: r.get(2)?,
@@ -2152,12 +2155,72 @@ impl Cached {
     }
 }
 
+/// Current labels by node and runtime id. Resolve after the cost cache so
+/// edits update earlier runs without changing history or aggregation keys.
+pub type RuntimeNames = BTreeMap<String, BTreeMap<String, String>>;
+
+pub fn label_cost(stats: &mut Value, names: &RuntimeNames) {
+    let nodes = stats
+        .as_object_mut()
+        .and_then(|s| s.remove("runtime_nodes"))
+        .unwrap_or_default();
+    if names.is_empty() {
+        return;
+    }
+    for path in ["/breakdowns/agent", "/coverage/by_agent"] {
+        for row in stats
+            .pointer_mut(path)
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = row["key"].as_str() else {
+                continue;
+            };
+            let Some(group) = nodes[id].as_array() else {
+                continue;
+            };
+            let label = |node: &str| names.get(node).and_then(|r| r.get(id));
+            if !group.iter().any(|n| n.as_str().and_then(label).is_some()) {
+                continue;
+            }
+            let parts: Vec<_> = group
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|node| {
+                    let text = label(node).map_or(id, String::as_str);
+                    if group.len() > 1 && !node.is_empty() {
+                        format!("{text} ({node})")
+                    } else {
+                        text.to_owned()
+                    }
+                })
+                .collect();
+            row["display_name"] = json!(parts.join(" · "));
+        }
+    }
+}
+
 /// One JSON document with every Cost view breakdown over ended runs in
 /// `[since, until)` that `query` keeps. Every group covers every kept run, so all
 /// totals agree. `step_days` adds a time series of that bucket width in calendar
 /// days of `query.tz`, anchored on `since` (the last bucket ends at `until` and
 /// may be shorter).
 pub fn cost_stats(
+    conn: &Connection,
+    since: i64,
+    until: i64,
+    step_days: Option<i64>,
+    query: &CostQuery,
+) -> Result<Value> {
+    let mut report = cost_stats_with_nodes(conn, since, until, step_days, query)?;
+    label_cost(&mut report, &RuntimeNames::new());
+    Ok(report)
+}
+
+/// For the cost cache and named views. Call [`label_cost`] before serving
+/// the result to strip node membership and apply the current display names.
+pub fn cost_stats_with_nodes(
     conn: &Connection,
     since: i64,
     until: i64,
@@ -2186,6 +2249,7 @@ pub fn cost_stats(
     let mut total = Bucket::default();
     let mut groups: BTreeMap<&'static str, BTreeMap<String, Bucket>> = BTreeMap::new();
     let mut reasons: BTreeMap<String, i64> = BTreeMap::new();
+    let mut runtime_nodes: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut coverage_by_agent: BTreeMap<String, Bucket> = BTreeMap::new();
     let mut finished: HashSet<i64> = HashSet::new();
     let mut finished_cost = 0.0;
@@ -2424,6 +2488,10 @@ pub fn cost_stats(
                 }
             }
         }
+        runtime_nodes
+            .entry(run.agent.clone())
+            .or_default()
+            .insert(run.node.unwrap_or_default());
         let agent = coverage_by_agent.entry(run.agent).or_default();
         agent.count(known);
         agent.unpriced_runs += run_unpriced;
@@ -2490,6 +2558,7 @@ pub fn cost_stats(
         "until": until,
         "total": total,
         "token_types": token_types,
+        "runtime_nodes": runtime_nodes,
         "breakdowns": breakdowns,
         "additive": additive,
         "coverage": {

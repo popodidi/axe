@@ -59,6 +59,7 @@ const added = (name: string, harness: string): Rt => ({
 async function mockRuntimes(
   page: Page,
   opts: {
+    displayNames?: boolean;
     failAdds?: number;
     /** An add installs its tool's CLI first (task 4271): the new runtime
      * reports `installing` for this many reads, then `needs_login`, or
@@ -112,7 +113,7 @@ async function mockRuntimes(
       if (installing.length && ++installReads > (opts.installReads ?? 0))
         for (const rt of installing.splice(0))
           Object.assign(rt, opts.installError ? { state: "not_installed", install: opts.installError } : { state: "needs_login" });
-      return reply(route, { managed: true, stale: false, report_age_seconds: 3, runtimes: list, not_installed: ["pi"], harnesses: HARNESSES, key: { fingerprint: "SHA256:ab12cd34" } });
+      return reply(route, { managed: true, can_set_display_name: opts.displayNames, stale: false, report_age_seconds: 3, runtimes: list, not_installed: ["pi"], harnesses: HARNESSES, key: { fingerprint: "SHA256:ab12cd34" } });
     }
     const body = req.postData() ? JSON.parse(req.postData()!) : null;
     calls.push({ method: req.method(), path: path + url.search, body });
@@ -134,6 +135,11 @@ async function mockRuntimes(
       return reply(route, { runtime: name, primary_of: null }, 201);
     }
     const m = path.match(/^\/api\/runtimes\/([^/]+)(?:\/(\w+))?$/);
+    if (m && m[2] === "name" && opts.displayNames) {
+      const rt = list.find((r) => r.name === m[1])!;
+      rt.display_name = body.display_name || undefined;
+      return reply(route, { runtime: rt.name, display_name: rt.display_name ?? null });
+    }
     if (m && m[2] === "login" && opts.loginDelayMs) await new Promise((r) => setTimeout(r, opts.loginDelayMs));
     if (m && m[2] === "login" && lateLogins > 0) {
       lateLogins -= 1;
@@ -233,6 +239,39 @@ async function nodeReports(page: Page) {
   };
 }
 
+for (const [theme, width] of [["light", 390], ["dark", 390], ["light", 1280], ["dark", 1280]] as const) {
+  test(`runtime display names ${theme} ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 1000 });
+    await page.addInitScript((theme) => localStorage.setItem("axe-theme", theme), theme);
+    await mockDesk(page);
+    const calls = await mockRuntimes(page, { displayNames: true });
+    await page.goto("/?server=http://axe.test");
+    await openView(page, "Settings");
+    const { section, dialog } = settings(page);
+    const rename = async (id: string, label: string) => {
+      const row = section.locator(`[data-runtime="${id}"]:visible`);
+      await row.getByRole("button", { name: "Edit name" }).click();
+      if (label === "Claude someone@example.com") {
+        await dialog.getByLabel("Display name").fill("x".repeat(81));
+        await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+        await expect(dialog.getByText("Use at most 80 characters.")).toBeVisible();
+      }
+      await dialog.getByLabel("Display name").fill(label);
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect(dialog).toBeHidden();
+      await expect(row).toContainText(label || "Claude 1");
+      expect(calls.at(-1)).toEqual({ method: "POST", path: `/api/runtimes/${id}/name`, body: { display_name: label } });
+    };
+    await rename("claude-1", "Claude someone@example.com");
+    await rename("claude-2", "Claude engineering.platform.release.notifications.shared.account@example.com");
+    await expect(section.getByText("claude-1", { exact: true }).filter({ visible: true })).toBeVisible();
+    expect(await section.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await section.screenshot({ path: info.outputPath(`portal-${theme}-${width}.png`) });
+    await rename("claude-1", "Team <b> & friends");
+    await rename("claude-1", "");
+  });
+}
+
 for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
   test(`runtimes view ${theme} ${width}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 1000 });
@@ -249,6 +288,7 @@ for (const theme of ["dark", "light"]) for (const width of [1440, 390]) {
     await expect(page.getByRole("region", { name: "Runtimes scope" })).toHaveCount(0);
     await expect(section.getByRole("heading", { name: "Runtimes" })).toHaveCount(1);
     await expect(rows()).toHaveCount(3);
+    await expect(section.getByRole("button", { name: "Edit name" })).toHaveCount(0);
     // A table on desktop, cards on a phone.
     await expect(section.getByRole("table")).toBeVisible({ visible: width > 760 });
     await expect(section.getByRole("list", { name: "Runtime cards" })).toBeVisible({ visible: width <= 760 });

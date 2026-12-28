@@ -277,6 +277,7 @@ enum Operation {
   OPERATION_TASK_STATES = 257 [(name) = "task.states"];
   OPERATION_RC_RUN = 258 [(name) = "rc.run"];
   OPERATION_RC_ASK = 259 [(name) = "rc.ask"];
+  OPERATION_RUNTIMES_NAME = 260 [(name) = "runtimes.name"];
 }
 
 // The kind of address a request went to. `:id` stands for whatever was there; the real value is never sent.
@@ -590,7 +591,9 @@ enum SourceFile {
   SOURCE_FILE_AXE_CORE_RC_WINDOW_RS = 177 [(name) = "axe-core/rc_window.rs"];
   SOURCE_FILE_AXE_CORE_DOC_REPO_RS = 178 [(name) = "axe-core/doc_repo.rs"];
   SOURCE_FILE_AXE_CORE_GIT_RS = 179 [(name) = "axe-core/git.rs"];
-  SOURCE_FILE_AXE_NODE_PTY_RS = 180 [(name) = "axe-node/pty.rs"];
+  SOURCE_FILE_AXE_CORE_TUNNEL_SESSION_RS = 180 [(name) = "axe-core/tunnel_session.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_TUNNEL_SESSIONS_RS = 181 [(name) = "axe-server/server/tunnel_sessions.rs"];
+  SOURCE_FILE_AXE_NODE_PTY_RS = 182 [(name) = "axe-node/pty.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.

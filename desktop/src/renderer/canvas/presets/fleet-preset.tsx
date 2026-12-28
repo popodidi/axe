@@ -222,7 +222,7 @@ function RuntimeList({ group, label, idPrefix }: { group: NodeRuntimes; label: s
             </span>
             <span className={styles.main}>
               <span className={styles.line}>
-                <span className={styles.rowTitle}>{r.name}</span>
+                <span className={styles.rowTitle} data-named={r.display_name ? "" : undefined}>{r.display_name ?? r.name}</span>
                 {r.harness && <span className={styles.who}>{r.harness}</span>}
               </span>
               {failure && <span className={styles.detail}>{failure}</span>}

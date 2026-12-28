@@ -68,6 +68,15 @@ function setup(data: Record<string, unknown> | null = DATA, status: StatsCostSna
 }
 
 describe("axe.cost preset", () => {
+  it("keeps the runtime key and shows its current display name as text", () => {
+    const agent = [{ ...DATA.breakdowns.agent[0], display_name: "Claude <team@example.com>" }];
+    const data = { ...DATA, breakdowns: { agent } };
+    expect(decodeCost(data)?.breakdowns.agent).toEqual(agent);
+    setup(data);
+    fireEvent.click(screen.getByRole("radio", { name: "Runtime" }));
+    expect(screen.getByText("Claude <team@example.com>")).toBeTruthy();
+  });
+
   it("decodes the cost reply defensively and folds the tail into Other", () => {
     expect(decodeCost(null)).toBeNull();
     expect(decodeCost({ total: null })).toBeNull();

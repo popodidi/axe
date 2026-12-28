@@ -8,7 +8,7 @@
 use serde_json::Value;
 
 use crate::failure::OUT_OF_CREDIT;
-use crate::routing::{display, tool_name, Account, Effect, Live, Routing, TaskEffect};
+use crate::routing::{tool_name, Account, Effect, Live, Routing, TaskEffect};
 use crate::runtime::{
     ADD_REMOVED, CREDIT_FAILED, CREDIT_OK, DEGRADED, DISABLED, INSTALLED, INSTALLING,
     INSTALL_FAILED, LIMITED, LOGIN_FAILED, LOGIN_OK, NEARLY_OUT, NEEDS_LOGIN, NOT_INSTALLED, OK,
@@ -50,9 +50,10 @@ pub fn render(v: &Value) -> String {
             (_, true) => "out of credit",
             _ => state_label(state),
         };
+        let name = crate::runtime::identified(r);
         let mut line = format!(
             "{} ({}): {}",
-            r["name"].as_str().unwrap_or("?"),
+            name,
             r["harness"].as_str().unwrap_or("?"),
             label
         );
@@ -199,7 +200,7 @@ fn status(a: &Account, c: &Clock) -> String {
 
 /// The `!` line for a runtime that needs the owner, or `None`.
 fn banner(a: &Account, c: &Clock) -> Option<String> {
-    let n = display(&a.name);
+    let n = a.display();
     let until = |w: &str| match a.until {
         Some(t) => format!("! {n} is {w} until {}.", c.at(t)),
         None => format!("! {n} is {w}."),
@@ -257,7 +258,8 @@ pub fn runtimes_text(r: &Routing, c: &Clock) -> String {
     let width = r
         .accounts
         .iter()
-        .map(|a| display(&a.name).chars().count())
+        .filter(|a| a.display_name.is_none())
+        .map(|a| a.display().chars().count())
         .max()
         .unwrap_or(0);
     for a in &r.accounts {
@@ -270,11 +272,7 @@ pub fn runtimes_text(r: &Routing, c: &Clock) -> String {
             });
         }
         parts.extend(a.model_limits.iter().map(|l| l.describe(|t| c.at(t))));
-        out.push(format!(
-            "{:width$}   {}",
-            display(&a.name),
-            parts.join(" · ")
-        ));
+        out.push(format!("{:width$}   {}", a.display(), parts.join(" · ")));
     }
     if r.accounts.len() == 1 {
         out.push("Only one runtime: if it runs out, work waits.".into());
@@ -295,7 +293,7 @@ fn stale_line(r: &Routing, what: &str) -> String {
 /// One runtime (A2): state, the week's quota and live runs. It never says
 /// which bots use it: that is routing.
 pub fn runtime_text(a: &Account, c: &Clock) -> String {
-    let mut out = vec![format!("{} · {}", display(&a.name), tool_name(&a.harness))];
+    let mut out = vec![format!("{} · {}", a.display(), tool_name(&a.harness))];
     let mut state = status(a, c);
     if let Some(f) = state.get_mut(0..1) {
         f.make_ascii_uppercase();
@@ -402,11 +400,11 @@ pub fn other_provider(harness: &str) -> Option<&'static str> {
 /// Log in runtime `name` (A4): pick how.
 pub fn login_text(name: &str, harness: &str) -> String {
     match crate::runtime::login_methods(harness).is_empty() {
-        true => format!("{} cannot be logged in from here.", display(name)),
+        true => format!("{} cannot be logged in from here.", name),
         false => format!(
             "Log in {}\nPick how. A token or key goes through a sealed form that only your \
              node can read.",
-            display(name)
+            name
         ),
     }
 }
@@ -420,18 +418,18 @@ pub fn provider_text(name: &str, harness: &str, first: bool) -> String {
             "Log in {} with another provider\n{tool} runs on that provider's models instead of \
              its own. Pick one; its key replaces this runtime's login. You pay the provider per \
              use.",
-            display(name)
+            name
         );
     }
     match first {
         true => format!(
             "Set up {}\n{tool} runs models from many providers. Pick the first; you can add \
              more later. You pay the provider per use.",
-            display(name)
+            name
         ),
         false => format!(
             "Add a provider to {}\nPick one. You pay the provider per use.",
-            display(name)
+            name
         ),
     }
 }
@@ -448,14 +446,14 @@ pub fn key_text(name: &str, id: &str, anthropic: bool) -> String {
             "{} · Other provider\nAny server with {api} that lists its models. Give its base \
              URL (https://…, or http://localhost for one on your node) and an API key in a sealed \
              form that only your node can read.",
-            display(name)
+            name
         );
     }
     let (label, console) = crate::provider::get(id).map_or((id, ""), |p| (p.label, p.console));
     let mut out = format!(
         "{} · {label}\nPaste a {label} API key. It goes through a sealed form that only your \
          node can read.",
-        display(name)
+        name
     );
     if !console.is_empty() {
         out.push_str(&format!(" Get one at {console}."));
@@ -465,7 +463,7 @@ pub fn key_text(name: &str, id: &str, anthropic: bool) -> String {
 
 /// Confirm removing runtime `a` (A6); `primaries`: bots whose primary it is.
 pub fn remove_text(a: &Account, primaries: usize) -> String {
-    let mut out = vec![format!("Remove {}?", display(&a.name))];
+    let mut out = vec![format!("Remove {}?", a.display())];
     match a.running {
         0 => {}
         1 => out.push("· 1 run is going: it can go once it finishes.".into()),
@@ -483,14 +481,14 @@ pub fn remove_text(a: &Account, primaries: usize) -> String {
 /// The result line of a removal, on top of the runtimes list.
 pub fn removed_text(name: &str, primaries: usize) -> String {
     match primaries {
-        0 => format!("Removed {}.", display(name)),
+        0 => format!("Removed {}.", name),
         1 => format!(
             "Removed {}. 1 bot has no primary: tell me which runtime it should use.",
-            display(name)
+            name
         ),
         n => format!(
             "Removed {}. {n} bots have no primary: tell me which runtime they should use.",
-            display(name)
+            name
         ),
     }
 }
@@ -506,11 +504,11 @@ fn bots(names: &[String]) -> String {
 
 /// "Meanwhile: tn-cos moved to Codex 1; axe-os waits; tasks wait.", the
 /// effect line of a card for a runtime that is down.
-pub fn meanwhile(e: &Effect) -> String {
+pub fn meanwhile(r: &Routing, e: &Effect) -> String {
     let mut parts: Vec<String> = e
         .moved
         .iter()
-        .map(|(to, b)| format!("{} moved to {}", bots(b), display(to)))
+        .map(|(to, b)| format!("{} moved to {}", bots(b), r.display(to)))
         .collect();
     match e.waiting.len() {
         0 => {}
@@ -533,11 +531,11 @@ pub fn meanwhile(e: &Effect) -> String {
 /// "If Claude 1 runs out: tn-cos moves to Codex 1; 5 bots and all tasks
 /// wait.", or "If Claude 1 runs out, everything waits."; `None` when
 /// nothing would wait.
-pub fn if_out(name: &str, e: &Effect, active_bots: usize) -> Option<String> {
+pub fn if_out(r: &Routing, name: &str, e: &Effect, active_bots: usize) -> Option<String> {
     if !e.waits() {
         return None;
     }
-    let n = display(name);
+    let n = r.display(name);
     if e.moved.is_empty() && e.waiting.len() == active_bots && e.tasks == TaskEffect::Wait {
         return Some(format!("If {n} runs out, everything waits."));
     }
@@ -546,7 +544,7 @@ pub fn if_out(name: &str, e: &Effect, active_bots: usize) -> Option<String> {
         .iter()
         .map(|(to, b)| {
             let verb = if b.len() == 1 { "moves" } else { "move" };
-            format!("{} {verb} to {}", bots(b), display(to))
+            format!("{} {verb} to {}", bots(b), r.display(to))
         })
         .collect();
     let tasks = match &e.tasks {
@@ -572,11 +570,17 @@ pub fn if_out(name: &str, e: &Effect, active_bots: usize) -> Option<String> {
     Some(format!("If {n} runs out: {}.", parts.join("; ")))
 }
 
+fn target_name(r: &Routing, id: &str) -> String {
+    r.account(id)
+        .and_then(|a| a.display_name.clone())
+        .unwrap_or_else(|| tool_name(id))
+}
+
 /// A task route's `use` list: `Claude · opus high → Codex`, or `Claude ·
 /// then waits` with one entry.
-fn uses_text(uses: &[crate::rule::Use]) -> String {
+fn uses_text(r: &Routing, uses: &[crate::rule::Use]) -> String {
     let one = |u: &crate::rule::Use| {
-        let mut s = tool_name(&u.harness);
+        let mut s = target_name(r, &u.harness);
         let with: Vec<&str> = [u.model.as_deref(), u.effort.as_deref()]
             .into_iter()
             .flatten()
@@ -602,7 +606,7 @@ fn bot_chain(r: &Routing, b: &crate::routing::BotRoute) -> Vec<String> {
         if let Some(a) = r.resolve(raw) {
             if !seen_names.iter().any(|s| s == &a.name) {
                 seen_names.push(a.name.clone());
-                chain.push(display(&a.name));
+                chain.push(a.display());
             }
         } else if !seen_names.iter().any(|s| s == raw) {
             seen_names.push(raw.to_string());
@@ -621,7 +625,7 @@ fn bot_chain(r: &Routing, b: &crate::routing::BotRoute) -> Vec<String> {
                 && !seen_names.iter().any(|s| s == &a.name)
             {
                 seen_names.push(a.name.clone());
-                chain.push(display(&a.name));
+                chain.push(a.display());
             }
         }
     }
@@ -643,7 +647,7 @@ fn bot_down_before(
         }
         if a.down() && !seen.iter().any(|s| s == &a.name) {
             seen.push(a.name.clone());
-            names.push(display(&a.name));
+            names.push(a.display());
         }
     };
     if let Some(p) = r.resolve(&b.primary) {
@@ -702,11 +706,7 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
     if live {
         for a in &r.accounts {
             for l in &a.model_limits {
-                out.push(format!(
-                    "{} · {}",
-                    display(&a.name),
-                    l.describe(|t| c.at(t))
-                ));
+                out.push(format!("{} · {}", a.display(), l.describe(|t| c.at(t))));
             }
         }
         for a in r.accounts.iter().filter(|a| a.down()) {
@@ -717,17 +717,13 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
         for a in r.accounts.iter().filter(|a| a.nearly_out()) {
             out.push(format!(
                 "! {} is nearly out ({}% of week).",
-                display(&a.name),
+                a.display(),
                 pct(a.week.unwrap_or_default())
             ));
-            if let Some(l) = if_out(&a.name, &r.effect(&a.name, me), active) {
+            if let Some(l) = if_out(r, &a.name, &r.effect(&a.name, me), active) {
                 out.push(format!(
                     "  {}",
-                    l.replacen(
-                        &format!("If {} runs out", display(&a.name)),
-                        "If it runs out",
-                        1
-                    )
+                    l.replacen(&format!("If {} runs out", a.display()), "If it runs out", 1)
                 ));
             }
         }
@@ -742,7 +738,7 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
                 .all(|b| r.resolve(&b.primary).is_some_and(|x| x.name == a.name))
         {
             let names: Vec<&str> = r.bots.iter().map(|b| b.name.as_str()).collect();
-            out.push(format!("Everything runs on {}.", display(&a.name)));
+            out.push(format!("Everything runs on {}.", a.display()));
             out.push(format!("Bots: {}", names.join(", ")));
             let labels: Vec<&str> = r.tasks.iter().filter_map(|t| t.label.as_deref()).collect();
             out.push(match labels.is_empty() {
@@ -768,13 +764,13 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
         let chain = bot_chain(r, b);
         let primary = chain.first().cloned().unwrap_or_else(|| {
             r.resolve(&b.primary)
-                .map_or(b.primary.clone(), |a| display(&a.name))
+                .map_or(b.primary.clone(), |a| a.display())
         });
         let mut line = match (live, r.live(b)) {
             (true, Live::Backup(p, k)) => format!(
                 "on {} (backup) · {} {}",
-                display(&k.name),
-                display(&p.name),
+                k.display(),
+                p.display(),
                 short_down(p)
             ),
             (true, Live::Fallback(p, k, hop)) => {
@@ -782,14 +778,14 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
                 if down.len() > 1 {
                     format!(
                         "on {} (fallback {hop}) · {} out",
-                        display(&k.name),
+                        k.display(),
                         down.join(", ")
                     )
                 } else {
                     format!(
                         "on {} (fallback {hop}) · {} {}",
-                        display(&k.name),
-                        display(&p.name),
+                        k.display(),
+                        p.display(),
                         short_down(p)
                     )
                 }
@@ -797,15 +793,11 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
             (true, Live::Waiting(Some(p))) if p.down() => {
                 let down = bot_down_before(r, b, None);
                 if chain.len() <= 1 {
-                    format!(
-                        "waiting · {} {}, no backup",
-                        display(&p.name),
-                        short_down(p)
-                    )
+                    format!("waiting · {} {}, no backup", p.display(), short_down(p))
                 } else if down.len() > 1 {
                     format!("waiting · {} out", down.join(", "))
                 } else {
-                    format!("waiting · {} {}", display(&p.name), short_down(p))
+                    format!("waiting · {} {}", p.display(), short_down(p))
                 }
             }
             (true, Live::Waiting(None)) => "waiting · no runtime".to_string(),
@@ -842,7 +834,7 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
         .unwrap_or(0);
     for t in &r.tasks {
         let label = t.label.as_deref().unwrap_or("All tasks");
-        let first = tool_name(&t.uses[0].harness);
+        let first = target_name(r, &t.uses[0].harness);
         let text = match (live, r.task_live(t, None)) {
             (true, None) => {
                 let only = if t.uses.len() == 1 { " only" } else { "" };
@@ -850,10 +842,10 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
             }
             (true, Some(i)) if i > 0 => format!(
                 "on {} ({}) · {first} out",
-                tool_name(&t.uses[i].harness),
+                target_name(r, &t.uses[i].harness),
                 ordinal(i + 1)
             ),
-            _ => uses_text(&t.uses),
+            _ => uses_text(r, &t.uses),
         };
         out.push(format!("{label:width$}   {text}"));
     }
@@ -866,7 +858,7 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
                 b.id,
                 b.owner,
                 b.matcher,
-                uses_text(&b.uses)
+                uses_text(r, &b.uses)
             ));
         }
     }
@@ -881,7 +873,7 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
     if live {
         let mut lines = vec![];
         for a in r.accounts.iter().filter(|a| a.healthy && !a.nearly_out()) {
-            if let Some(l) = if_out(&a.name, &r.effect(&a.name, me), active) {
+            if let Some(l) = if_out(r, &a.name, &r.effect(&a.name, me), active) {
                 lines.push(format!("! {l}"));
             }
         }
@@ -889,7 +881,7 @@ pub fn routing_text(r: &Routing, me: Option<&str>, c: &Clock) -> String {
             .accounts
             .iter()
             .filter(|a| a.healthy && !r.used(&a.name, &a.harness))
-            .map(|a| format!("{} is idle.", display(&a.name)))
+            .map(|a| format!("{} is idle.", a.display()))
             .collect();
         if !lines.is_empty() {
             out.push(String::new());
@@ -917,7 +909,7 @@ fn runtime_status_label(r: &Routing, raw: &str, c: &Clock) -> String {
     let Some(a) = r.resolve(raw) else {
         return format!("{raw} (missing)");
     };
-    let label = display(&a.name);
+    let label = a.display();
     if r.stale {
         return label;
     }
@@ -934,11 +926,11 @@ fn runtime_status_label(r: &Routing, raw: &str, c: &Clock) -> String {
 }
 
 /// Format a `bot=<me>` rule entry (e.g. `Claude · opus high` or `Claude 1 · opus medium`).
-fn rule_use_label(u: &crate::rule::Use) -> String {
+fn rule_use_label(r: &Routing, u: &crate::rule::Use) -> String {
     let mut s = if crate::harness::known(&u.harness) {
         tool_name(&u.harness)
     } else {
-        display(&u.harness)
+        r.display(&u.harness)
     };
     let with: Vec<&str> = [u.model.as_deref(), u.effort.as_deref()]
         .into_iter()
@@ -973,28 +965,28 @@ pub fn bot_routing_text(r: &Routing, me: &str, c: &Clock) -> String {
     });
     if !r.stale {
         let now_line = match r.live(b) {
-            Live::Primary(p) => format!("Now: on {} (primary)", display(&p.name)),
+            Live::Primary(p) => format!("Now: on {} (primary)", p.display()),
             Live::Backup(p, k) => format!(
                 "Now: on {} (backup; {} {})",
-                display(&k.name),
-                display(&p.name),
+                k.display(),
+                p.display(),
                 short_down(p)
             ),
             Live::Fallback(p, k, hop) => format!(
                 "Now: on {} (fallback {hop}; {} {})",
-                display(&k.name),
-                display(&p.name),
+                k.display(),
+                p.display(),
                 short_down(p)
             ),
             Live::Waiting(Some(p)) => {
-                format!("Now: waiting ({} {})", display(&p.name), short_down(p))
+                format!("Now: waiting ({} {})", p.display(), short_down(p))
             }
             Live::Waiting(None) => "Now: waiting (no runtime)".into(),
         };
         out.push(now_line);
     }
     if !b.uses.is_empty() {
-        let labels: Vec<String> = b.uses.iter().map(rule_use_label).collect();
+        let labels: Vec<String> = b.uses.iter().map(|u| rule_use_label(r, u)).collect();
         out.push(format!("Rule (bot={me}): {}", labels.join(" → ")));
         for u in &b.uses {
             if !r.accounts.iter().any(|a| u.targets(&a.name, &a.harness)) {
@@ -1076,7 +1068,7 @@ pub fn bot_pick_text(r: &Routing, me: &str, backup: bool, c: &Clock) -> String {
             } else {
                 short_down(a).into()
             };
-            format!("{} ({reason})", display(&a.name))
+            format!("{} ({reason})", a.display())
         })
         .collect();
     out.push(String::new());
@@ -1092,6 +1084,9 @@ pub fn bot_pick_text(r: &Routing, me: &str, backup: bool, c: &Clock) -> String {
         } else {
             "Pick a ready runtime:".into()
         });
+        for a in candidates.iter().filter(|a| a.display_name.is_some()) {
+            out.push(a.display());
+        }
         if !unavailable.is_empty() {
             out.push(format!("Unavailable: {}.", unavailable.join(", ")));
         }
@@ -1107,7 +1102,7 @@ pub fn bot_confirm_text(r: &Routing, me: &str, backup: bool, target: Option<&str
     let Some(b) = r.bot(me) else {
         return format!("{me} runtime\nBot not found on this node.");
     };
-    let name_of = |n: &str| r.resolve(n).map_or(n.to_string(), |a| display(&a.name));
+    let name_of = |n: &str| r.resolve(n).map_or(n.to_string(), |a| a.display());
     let mut out = vec![match (backup, target) {
         (false, _) => format!("Confirm primary switch for {me}"),
         (true, Some(_)) => format!("Confirm backup switch for {me}"),
@@ -1118,12 +1113,12 @@ pub fn bot_confirm_text(r: &Routing, me: &str, backup: bool, target: Option<&str
             out.push(format!(
                 "Primary: {} → {}",
                 name_of(&b.primary),
-                display(rt)
+                r.display(rt)
             ));
             if b.backup.as_deref() == Some(rt) {
                 out.push(format!(
                     "Backup ({}) will be cleared because it becomes primary.",
-                    display(rt)
+                    r.display(rt)
                 ));
             }
             out.push(format!(
@@ -1133,7 +1128,7 @@ pub fn bot_confirm_text(r: &Routing, me: &str, backup: bool, target: Option<&str
         }
         (true, Some(rt)) => {
             let old = b.backup.as_deref().map_or("none".into(), name_of);
-            out.push(format!("Backup: {old} → {}", display(rt)));
+            out.push(format!("Backup: {old} → {}", r.display(rt)));
             out.push(format!(
                 "Primary sessions stay intact. If {me} fails over to backup (or returns \
                  to primary later), that run starts a fresh session (bot notes carry over). \
@@ -1162,7 +1157,7 @@ pub fn bot_confirm_text(r: &Routing, me: &str, backup: bool, target: Option<&str
                 let on = if crate::harness::known(&u.harness) {
                     tool_name(&a.harness)
                 } else {
-                    display(&a.name)
+                    a.display()
                 };
                 out.push(format!(
                     "Note: bot={me} model rule targets {} and stays intact \
@@ -1188,13 +1183,19 @@ pub fn bot_confirm_text(r: &Routing, me: &str, backup: bool, target: Option<&str
 }
 
 /// Short header shown above R1 after a Telegram bot-recovery switch succeeds.
-pub fn bot_switched_text(me: &str, backup: bool, target: Option<&str>, paused: bool) -> String {
+pub fn bot_switched_text(
+    r: &Routing,
+    me: &str,
+    backup: bool,
+    target: Option<&str>,
+    paused: bool,
+) -> String {
     let mut msg = match (backup, target) {
         (false, Some(rt)) => format!(
             "Updated {me}: primary is now {}. Fresh session on next run; queued messages will resume.",
-            display(rt)
+            r.display(rt)
         ),
-        (true, Some(rt)) => format!("Updated {me}: backup is now {}.", display(rt)),
+        (true, Some(rt)) => format!("Updated {me}: backup is now {}.", r.display(rt)),
         (true, None) => format!("Updated {me}: backup cleared."),
         (false, None) => format!("Updated {me}."),
     };
@@ -1230,14 +1231,14 @@ fn short_down(a: &Account) -> &'static str {
 /// when the alert carries one (`node`: the instance has several).
 pub fn alert_text(a: &Value, r: &Routing, me: Option<&str>, c: &Clock) -> String {
     let name = a["runtime"].as_str().unwrap_or("?");
-    let n = display(name);
+    let n = r.display(name);
     let harness = a["harness"].as_str().unwrap_or("?");
     let message = a["message"].as_str().unwrap_or("").trim();
     let said = match message.is_empty() {
         true => String::new(),
         false => format!("\nThe check said: {message}"),
     };
-    let effect = || meanwhile(&r.effect(name, me));
+    let effect = || meanwhile(r, &r.effect(name, me));
     let on = a["node"]
         .as_str()
         .map_or(String::new(), |id| format!(" on {id}"));
@@ -1383,7 +1384,7 @@ pub fn alert_text(a: &Value, r: &Routing, me: Option<&str>, c: &Clock) -> String
 /// named.
 pub fn closed_text(name: &str, node: Option<&str>, why: &str) -> String {
     let on = node.map_or(String::new(), |id| format!(" on {id}"));
-    let n = format!("{}{on}", display(name));
+    let n = format!("{name}{on}");
     match why {
         "removed" => format!("{n} was removed."),
         "reset" => format!("{n} works with a fresh week: its quota reset."),
@@ -1509,17 +1510,18 @@ mod tests {
     /// (`axe-telegram`, `runtime_screens`).
     #[test]
     fn effects_read_as_one_sentence() {
+        let r = Routing::default();
         let e = Effect {
             moved: vec![("codex-1".into(), vec!["tn-cos".into()])],
             waiting: vec!["axe-os".into(), "tt".into(), "rake".into()],
             tasks: TaskEffect::Wait,
         };
         assert_eq!(
-            meanwhile(&e),
+            meanwhile(&r, &e),
             "Meanwhile: tn-cos moved to Codex 1; 3 bots wait (no backup); tasks wait."
         );
         assert_eq!(
-            if_out("claude-1", &e, 4).unwrap(),
+            if_out(&r, "claude-1", &e, 4).unwrap(),
             "If Claude 1 runs out: tn-cos moves to Codex 1; 3 bots and all tasks wait."
         );
         let all = Effect {
@@ -1528,22 +1530,25 @@ mod tests {
             ..Effect::default()
         };
         assert_eq!(
-            meanwhile(&all),
+            meanwhile(&r, &all),
             "Meanwhile: bots wait (no backup); tasks wait."
         );
         assert_eq!(
-            if_out("claude-1", &all, 2).unwrap(),
+            if_out(&r, "claude-1", &all, 2).unwrap(),
             "If Claude 1 runs out, everything waits."
         );
         assert_eq!(
-            if_out("claude-1", &all, 3).unwrap(),
+            if_out(&r, "claude-1", &all, 3).unwrap(),
             "If Claude 1 runs out: a, b and all tasks wait."
         );
-        assert_eq!(if_out("claude-1", &Effect::default(), 2), None);
-        assert_eq!(meanwhile(&Effect::default()), "Meanwhile: nothing waits.");
-        assert_eq!(closed_text("claude-1", None, "ok"), "Claude 1 works again.");
+        assert_eq!(if_out(&r, "claude-1", &Effect::default(), 2), None);
         assert_eq!(
-            closed_text("claude-2", Some("mac"), "removed"),
+            meanwhile(&r, &Effect::default()),
+            "Meanwhile: nothing waits."
+        );
+        assert_eq!(closed_text("Claude 1", None, "ok"), "Claude 1 works again.");
+        assert_eq!(
+            closed_text("Claude 2", Some("mac"), "removed"),
             "Claude 2 on mac was removed."
         );
     }
@@ -1650,9 +1655,11 @@ mod tests {
             "{none_pick}"
         );
 
-        assert!(bot_switched_text("cos", false, Some("codex-1"), true).contains("(cos is paused.)"));
+        assert!(
+            bot_switched_text(&r, "cos", false, Some("codex-1"), true).contains("(cos is paused.)")
+        );
         assert_eq!(
-            bot_switched_text("cos", true, None, false),
+            bot_switched_text(&r, "cos", true, None, false),
             "Updated cos: backup cleared."
         );
     }

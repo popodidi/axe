@@ -142,6 +142,36 @@ fn responses() -> Map<String, Value> {
         call(&srv, "GET", "/api/tasks/1/events", None),
     );
     out.insert(
+        "GET /api/runtimes".into(),
+        call(&srv, "GET", "/api/runtimes", None),
+    );
+    // The node job reply is passed through to the CLI. Exercise the real
+    // write with a separate node so the legacy registration above stays put.
+    let work = tempfile::tempdir().unwrap();
+    let test = Server::start(work.path());
+    let home = work.path().join("runtimes/claude-2");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("runtime.toml"),
+        "harness = 'claude-code'\nprobe = []\n",
+    )
+    .unwrap();
+    let _worker = test.dispatcher(&[], &[]);
+    let start = std::time::Instant::now();
+    while test.get("/api/runtimes")["can_set_display_name"] != true {
+        assert!(start.elapsed().as_secs() < 30);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    out.insert(
+        "POST /api/runtimes/{name}/name".into(),
+        call(
+            &test,
+            "POST",
+            "/api/runtimes/claude-2/name",
+            Some(json!({"display_name":"Team"})),
+        ),
+    );
+    out.insert(
         "GET /api/version".into(),
         call(&srv, "GET", "/api/version", None),
     );
@@ -223,6 +253,7 @@ fn decode(name: &str, v: &Value) -> Result<(), String> {
         "log-catalog" => as_::<Vec<db::RunRecord>>(v),
         "GET /api/tasks" => as_::<Vec<db::Task>>(v),
         "GET /api/tasks/states" => as_::<db::TaskStates>(v),
+        "GET /api/runtimes" | "POST /api/runtimes/{name}/name" => as_::<Value>(v),
         "GET /api/version" => as_::<version::Version>(v),
         other => Err(format!("no client struct named for golden {other:?}")),
     }
@@ -356,4 +387,40 @@ fn optional_model_limits_preserve_old_runtime_reports() {
     let legacy: Legacy = serde_json::from_value(view(new)).unwrap();
     assert_eq!(legacy.state, "ok");
     assert_eq!(legacy.quota, old["quota"]);
+}
+
+#[test]
+fn display_names_are_optional_and_old_clients_keep_the_id() {
+    use axe_core::{routing::Routing, runtime};
+    let old = json!({"name":"claude-2","harness":"claude-code","state":"ok"});
+    let view = |row: Value, supported: bool| {
+        let mut report = json!({"list":[row], "managed":true});
+        if supported {
+            report["display_names"] = json!(true);
+        }
+        runtime::view(&json!({"runtimes": report, "report_age_seconds":0}))
+    };
+    let v = view(old.clone(), false);
+    assert_eq!(v["can_set_display_name"], false);
+    assert_eq!(Routing::build(&v, &[], &[]).display("claude-2"), "Claude 2");
+    let mut new = old;
+    new["display_name"] = json!("Claude team@example.com");
+    let v = view(new, true);
+    assert_eq!(v["can_set_display_name"], true);
+    assert_eq!(
+        Routing::build(&v, &[], &[]).display("claude-2"),
+        "Claude team@example.com"
+    );
+    #[derive(serde::Deserialize)]
+    struct LegacyRow {
+        name: String,
+        harness: String,
+        state: String,
+    }
+    let row: LegacyRow = serde_json::from_value(v["runtimes"][0].clone()).unwrap();
+    assert_eq!(axe_core::routing::display(&row.name), "Claude 2");
+    assert_eq!(
+        (row.harness.as_str(), row.state.as_str()),
+        ("claude-code", "ok")
+    );
 }

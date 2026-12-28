@@ -94,6 +94,10 @@ pub trait Axe: Send + Sync + 'static {
     /// Bot `bot`'s board loop ran a pass (`axe_board_passes_total`).
     fn board_passed(&self, _bot: &str) {}
     fn stopping(&self) -> bool;
+    fn runtime_names(&self) -> crate::usage::RuntimeNames {
+        Default::default()
+    }
+
     /// Node `node`'s runtimes (`runtime::view`; a dispatcher id, `None`: the
     /// node views target); none outside a server.
     fn runtimes(&self, _node: Option<&str>) -> Value {
@@ -346,7 +350,7 @@ pub trait Axe: Send + Sync + 'static {
                 anyhow::ensure!(!v.gone, "node {arg:?} not found");
                 Ok(v.text)
             }
-            "cost" => owner_views::cost(&conn, arg, now()),
+            "cost" => owner_views::cost_named(&conn, arg, now(), &self.runtime_names()),
             "goals" => owner_views::goals(&conn, bot, web),
             "services" => owner_views::services(&conn, bot, web, now()),
             "routines" => owner_views::routines(&conn, bot, web, now()),

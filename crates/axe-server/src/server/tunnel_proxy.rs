@@ -17,7 +17,9 @@
 //!   connection idles out ([`Activity`]);
 //! - the node's dial-back (`GET /api/dispatcher/tunnel/<stream>`) is
 //!   upgraded the same way and handed to the waiting request through a
-//!   `oneshot` ([`Streams`]).
+//!   `oneshot` ([`Streams`]): a WebSocket, or from released nodes the raw
+//!   stream (`Upgrade: axe-tunnel`, tunnels only). TCP and shell sessions
+//!   use the same dial-back ([`super::tunnel_sessions`]).
 //!
 //! No tunnelled connection holds a thread: only the database calls (the
 //! tunnel lookup, the access line) and the relay round trip to the node run
@@ -29,6 +31,7 @@
 //! response trailers reach only a browser that asked for them (`TE:
 //! trailers`, with the app's `Trailer` header naming them).
 use axe_core::telemetry::names::StreamKind;
+use axe_core::tunnel_session::{self, Protocol};
 use std::future::Future;
 use std::io;
 use std::pin::Pin;
@@ -39,6 +42,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use bytes::Bytes;
+use futures_util::{SinkExt, StreamExt};
 use http_body::Frame;
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
@@ -46,9 +50,12 @@ use hyper::upgrade::{OnUpgrade, Upgraded};
 use hyper_util::rt::TokioIo;
 use serde_json::json;
 use tokio::io::{
-    AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf, ReadHalf, WriteHalf,
+    AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf,
+    ReadHalf, WriteHalf,
 };
 use tokio::sync::{oneshot, watch};
+use tokio_tungstenite::tungstenite::{handshake::derive_accept_key, protocol::Role, Message};
+use tokio_tungstenite::WebSocketStream;
 
 use crate::hosts::HostKind;
 use crate::topic::{Topic, Topics};
@@ -63,8 +70,78 @@ use super::{
 
 type Response = axum::response::Response;
 
-/// The node's reverse stream to a tunnel's app (its dial-back, upgraded).
-type Up = TokioIo<Upgraded>;
+/// The node's reverse stream to a tunnel's app.
+type Up = Box<dyn Duplex>;
+
+trait Duplex: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Duplex for T {}
+
+/// A dial-back's WebSocket.
+pub(super) type NodeSocket = WebSocketStream<TokioIo<Upgraded>>;
+
+/// A node's dial-back, upgraded.
+pub(super) enum Link {
+    /// `Upgrade: axe-tunnel`, as nodes up to v0.17 dial: the bytes as they are.
+    Raw(Upgraded),
+    Ws(Box<NodeSocket>),
+}
+
+impl Link {
+    fn into_stream(self) -> Up {
+        match self {
+            Link::Raw(up) => Box::new(TokioIo::new(up)),
+            Link::Ws(ws) => {
+                let (near, far) = tokio::io::duplex(4 * BUF);
+                tokio::spawn(bridge(*ws, far));
+                Box::new(near)
+            }
+        }
+    }
+}
+
+/// Carries the byte stream `far` as `ws`'s binary frames, until its other
+/// end is dropped.
+async fn bridge(ws: NodeSocket, far: tokio::io::DuplexStream) {
+    let (mut tx, mut rx) = ws.split();
+    let (mut far_r, mut far_w) = tokio::io::split(far);
+    let to_node = async {
+        let mut buf = vec![0; BUF];
+        loop {
+            match far_r.read(&mut buf).await {
+                Ok(n) if n > 0 => {
+                    let frame = Message::binary(buf[..n].to_vec());
+                    if tx.send(frame).await.is_err() {
+                        // The app may have answered before it closed.
+                        std::future::pending::<()>().await;
+                    }
+                }
+                _ => break,
+            }
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(1), tx.send(Message::Close(None))).await;
+    };
+    let to_server = async {
+        while let Some(Ok(m)) = rx.next().await {
+            match m {
+                Message::Binary(b) => {
+                    if far_w.write_all(&b).await.is_err() {
+                        break;
+                    }
+                }
+                Message::Close(_) => break,
+                _ => {}
+            }
+        }
+        let _ = far_w.shutdown().await;
+    };
+    tokio::pin!(to_node, to_server);
+    tokio::select! {
+        _ = &mut to_node => return,
+        _ = &mut to_server => {}
+    }
+    // The app is done: what is left is the exchange dropping its end.
+    let _ = tokio::time::timeout(Duration::from_secs(5), to_node).await;
+}
 
 /// Bytes moved per read.
 const BUF: usize = 16 * 1024;
@@ -266,7 +343,7 @@ impl Access {
         line.duration_ms = self.started.elapsed().as_millis() as i64;
         self.st
             .metrics
-            .tunnel_bytes(line.bytes_in as u64, line.bytes_out as u64);
+            .tunnel_bytes(Protocol::Http, line.bytes_in as u64, line.bytes_out as u64);
         Some((Arc::clone(&self.st), self.id.clone(), line))
     }
 
@@ -311,8 +388,8 @@ pub(super) fn settle(st: &State) {
 }
 
 /// A tunnelled connection in flight ([`Slots`]), given back when dropped.
-struct Slot {
-    st: Arc<State>,
+pub(super) struct Slot {
+    slots: Arc<Slots>,
     id: String,
     _open: axe_core::telemetry::Stream,
 }
@@ -392,7 +469,7 @@ impl AccessLog {
     }
 }
 
-/// Tunnelled connections in flight: in all, and per tunnel id.
+/// Connections in flight: in all, and per tunnel id (a session's: per node).
 #[derive(Default)]
 pub(super) struct Slots(Mutex<(usize, std::collections::HashMap<String, usize>)>);
 
@@ -402,10 +479,10 @@ impl Slots {
     }
 }
 
-/// A slot for tunnel `id`, unless it already has `per` or all tunnels have
-/// `all` connections in flight.
-fn take_slot(st: &Arc<State>, id: &str, per: u32, all: u32) -> Option<Slot> {
-    let mut g = st.tunnel_slots.0.lock().unwrap_or_else(|e| e.into_inner());
+/// A slot for `id`, unless it already has `per` or all have `all`
+/// connections in flight.
+pub(super) fn take_slot(slots: &Arc<Slots>, id: &str, per: u32, all: u32) -> Option<Slot> {
+    let mut g = slots.0.lock().unwrap_or_else(|e| e.into_inner());
     let mine = g.1.get(id).copied().unwrap_or(0);
     if mine >= per as usize || g.0 >= all as usize {
         return None;
@@ -413,7 +490,7 @@ fn take_slot(st: &Arc<State>, id: &str, per: u32, all: u32) -> Option<Slot> {
     g.0 += 1;
     g.1.insert(id.to_string(), mine + 1);
     Some(Slot {
-        st: Arc::clone(st),
+        slots: Arc::clone(slots),
         id: id.to_string(),
         _open: axe_core::telemetry::stream(StreamKind::Tunnel),
     })
@@ -421,12 +498,7 @@ fn take_slot(st: &Arc<State>, id: &str, per: u32, all: u32) -> Option<Slot> {
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        let mut g = self
-            .st
-            .tunnel_slots
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut g = self.slots.0.lock().unwrap_or_else(|e| e.into_inner());
         g.0 = g.0.saturating_sub(1);
         if let Some(n) = g.1.get_mut(&self.id) {
             *n -= 1;
@@ -437,9 +509,14 @@ impl Drop for Slot {
     }
 }
 
-/// A reverse stream asked of a node: the tunnel it is for, the node asked
-/// (its dispatcher id, when known) and where to hand the stream.
-type Asked = (String, Option<String>, oneshot::Sender<Reverse>);
+/// A reverse stream asked of a node.
+struct Asked {
+    /// Its dispatcher id, when known.
+    node: Option<String>,
+    /// For a TCP or shell session, which is a WebSocket from end to end.
+    session: bool,
+    tx: oneshot::Sender<Reverse>,
+}
 
 /// Reverse streams asked of the node (`tunnel_open`) and not dialled back
 /// yet, by stream id.
@@ -447,20 +524,15 @@ type Asked = (String, Option<String>, oneshot::Sender<Reverse>);
 pub(super) struct Streams(Mutex<std::collections::HashMap<String, Asked>>);
 
 impl Streams {
-    fn insert(&self, stream: &str, tunnel: &str, node: Option<&str>, tx: oneshot::Sender<Reverse>) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(
-            stream.to_string(),
-            (tunnel.to_string(), node.map(String::from), tx),
-        );
+    fn insert(&self, stream: &str, asked: Asked) {
+        let mut streams = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        streams.insert(stream.to_string(), asked);
     }
 
-    /// The stream's node and its waiter, taken.
-    fn remove(&self, stream: &str) -> Option<(Option<String>, oneshot::Sender<Reverse>)> {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(stream)
-            .map(|(_, node, tx)| (node, tx))
+    /// Who waits for the stream, taken.
+    fn remove(&self, stream: &str) -> Option<Asked> {
+        let mut streams = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        streams.remove(stream)
     }
 }
 
@@ -469,7 +541,7 @@ enum Reverse {
     /// The node reached the target: this stream is spliced to it. Once
     /// upgraded it leaves the connection cap, as before tokio: a tunnelled
     /// connection counts once, by its browser's connection.
-    Ready(Up),
+    Ready(Link),
     /// It did not: refused by its policy (`denied`) or unreachable.
     Failed { denied: bool, error: String },
 }
@@ -530,13 +602,14 @@ async fn dial_back(st: Arc<State>, mut req: http::Request<Incoming>, id: String)
     let pending = st.tunnel_streams.remove(&id);
     // Only the node asked dials back (store doc T4): a key bound to
     // another node never takes the browser's stream.
-    if let (Some((Some(asked), _)), Some(d)) = (&pending, &dialer) {
+    let asked = pending.as_ref().and_then(|p| p.node.as_ref());
+    if let (Some(asked), Some(d)) = (asked, &dialer) {
         if *d != axe_core::node_bind::of_dispatcher(asked) {
             axe_core::warn!(
                 "axe server: tunnel stream {id} asked of node {asked} dialled back by {d}: refused"
             );
-            if let Some((_, tx)) = pending {
-                let _ = tx.send(Reverse::Failed {
+            if let Some(p) = pending {
+                let _ = p.tx.send(Reverse::Failed {
                     denied: false,
                     error: "the tunnel stream was dialled back by another node".into(),
                 });
@@ -545,9 +618,7 @@ async fn dial_back(st: Arc<State>, mut req: http::Request<Incoming>, id: String)
             return answer(error(403, "this tunnel stream was asked of another node")).await;
         }
     }
-    let Some(tx) = pending
-        .map(|(_, tx)| tx)
-        .filter(|_| req.method() == http::Method::GET)
+    let Some(Asked { session, tx, .. }) = pending.filter(|_| req.method() == http::Method::GET)
     else {
         observe(404, cpu);
         return answer(error(
@@ -570,19 +641,44 @@ async fn dial_back(st: Arc<State>, mut req: http::Request<Incoming>, id: String)
             Err(e) => answer(error_response(&e)).await,
         };
     }
+    let header = |name| req.headers().get(name).and_then(|v| v.to_str().ok());
+    let accept = header(http::header::SEC_WEBSOCKET_KEY)
+        .filter(|_| header(http::header::UPGRADE).is_some_and(|u| u == "websocket"))
+        .map(|key| derive_accept_key(key.as_bytes()));
+    if session && accept.is_none() {
+        observe(400, cpu);
+        return answer(error(400, "a session's stream is a WebSocket")).await;
+    }
     observe(101, cpu);
+    if session {
+        if let Some(p) = req.extensions().get::<Peer>() {
+            p.long_lived();
+        }
+    }
+    let ws = accept.is_some();
     let on = hyper::upgrade::on(&mut req);
     tokio::spawn(async move {
-        if let Ok(up) = on.await {
-            let _ = tx.send(Reverse::Ready(TokioIo::new(up)));
-        }
+        let Ok(up) = on.await else { return };
+        let link = if ws {
+            let config = tunnel_session::socket_config();
+            let io = TokioIo::new(up);
+            let ws = WebSocketStream::from_raw_socket(io, Role::Server, Some(config)).await;
+            Link::Ws(Box::new(ws))
+        } else {
+            Link::Raw(up)
+        };
+        let _ = tx.send(Reverse::Ready(link));
     });
-    http::Response::builder()
+    let mut resp = http::Response::builder()
         .status(101)
-        .header(http::header::UPGRADE, "axe-tunnel")
-        .header(http::header::CONNECTION, "Upgrade")
-        .body(Body::empty())
-        .expect("static response")
+        .header(http::header::CONNECTION, "Upgrade");
+    resp = match accept {
+        Some(accept) => resp
+            .header(http::header::UPGRADE, "websocket")
+            .header(http::header::SEC_WEBSOCKET_ACCEPT, accept),
+        None => resp.header(http::header::UPGRADE, "axe-tunnel"),
+    };
+    resp.body(Body::empty()).expect("static response")
 }
 
 /// Forgets a reverse stream nobody waits for any more.
@@ -597,29 +693,46 @@ impl Drop for Forget<'_> {
     }
 }
 
-/// Asks the tunnel's node to open a reverse stream for it and waits for the
-/// node to dial back. Errors carry the status the browser gets.
+/// The tunnel's reverse stream from its node ([`ask`]).
 async fn tunnel_open(st: &Arc<State>, t: &tunnel::Tunnel) -> Result<Up, (u16, String)> {
+    let node = t.node.clone().or_else(|| node_link::target(st));
+    let query = json!({
+        // A released node ignores it and dials back raw.
+        "protocol": Protocol::Http.as_str(),
+        "tunnel": {"id": t.id, "target": t.target},
+    });
+    let link = ask(st, node.as_deref(), query, false).await?;
+    Ok(link.into_stream())
+}
+
+/// Asks `node` to open a reverse stream (`tunnel_open` with `query`) and
+/// waits for it to dial back. Errors carry the status the client gets.
+pub(super) async fn ask(
+    st: &Arc<State>,
+    node: Option<&str>,
+    mut query: serde_json::Value,
+    session: bool,
+) -> Result<Link, (u16, String)> {
     let stream = uuid::Uuid::new_v4().simple().to_string();
     let (tx, rx) = oneshot::channel();
-    let node = t.node.clone().or_else(|| node_link::target(st));
-    st.tunnel_streams
-        .insert(&stream, &t.id, node.as_deref(), tx);
+    let asked = Asked {
+        node: node.map(String::from),
+        session,
+        tx,
+    };
+    st.tunnel_streams.insert(&stream, asked);
     let _forget = Forget {
         st,
         stream: stream.clone(),
     };
-    let query = json!({
-        "kind": "tunnel_open",
-        "stream": stream,
-        "tunnel": {"id": t.id, "target": t.target},
-    });
+    query["kind"] = json!("tunnel_open");
+    query["stream"] = json!(stream);
     // A lockstep node's queue fills under a burst ("Node busy"): retry
     // until [`TUNNEL_RELAY_WAIT`]. A multiplexed one takes the burst.
     let waited = Instant::now();
     let answer = loop {
         let (tx, rx) = oneshot::channel();
-        let queued = node_link::submit(st, node.as_deref(), query.clone(), {
+        let queued = node_link::submit(st, node, query.clone(), {
             move |v| {
                 let _ = tx.send(v);
             }
@@ -646,7 +759,8 @@ async fn tunnel_open(st: &Arc<State>, t: &tunnel::Tunnel) -> Result<Up, (u16, St
             .as_str()
             .or(answer["unavailable"].as_str())
             .unwrap_or("no answer");
-        return Err((502, format!("the tunnel's node did not open it: {why}")));
+        let status = if answer["denied"] == true { 403 } else { 502 };
+        return Err((status, format!("the tunnel's node did not open it: {why}")));
     }
     match tokio::time::timeout(TUNNEL_DIAL_BACK, rx).await {
         Ok(Ok(Reverse::Ready(up))) => {
@@ -906,7 +1020,7 @@ async fn forward(
         fail!(400, "an upgrade request carries no body");
     }
     let Some(slot) = take_slot(
-        &st,
+        &st.tunnel_slots,
         &t.id,
         cfg.max_connections_per_tunnel,
         cfg.max_connections,
