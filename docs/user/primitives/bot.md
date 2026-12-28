@@ -266,7 +266,8 @@ there: one silent bot message, edited in place, with one word, "Thinking…"
 first, then another every few seconds. With the channel option
 `thinking_activity` on (off by default) it adds a second, italic line
 with what the run is doing now, as on the portal's bots list (for example
-"Bash: cargo test", cut to 60 characters with "…"), and a turning braille
+"Run the unit tests", or "Bash: cargo test" for a step its agent did not
+describe, cut to 60 characters with "…"), and a turning braille
 spinner before the word ("⠋ Thinking…", a frame every second; it stops
 turning if Telegram rate-limits the chat). A message sent while a run is
 live goes through at once, and the line says "Queued for

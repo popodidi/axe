@@ -10,7 +10,8 @@ import styles from "./action-menu.module.css";
 export type ActionItem =
   | {
       label: ReactNode;
-      onSelect: () => void;
+      /** `e` has the modifier keys held with the click or Enter. */
+      onSelect: (e: Pick<MouseEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey">) => void;
       disabled?: boolean;
       /** Destructive: shown last, after a separator, in the danger role. */
       danger?: boolean;

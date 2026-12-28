@@ -744,6 +744,7 @@ export const MessageView = memo(function MessageView({
 }: MessageViewProps) {
   const api = useAxe();
   const replyTo = useHud((s) => s.replyTo);
+  const links = useLinkDispatch();
   const f = flagsOf(m);
   const own = m.sender === me;
   const [editing, setEditing] = useState<string | null>(null);
@@ -844,6 +845,7 @@ export const MessageView = memo(function MessageView({
   // A thread's root belongs to the main chat: its pane offers Show in chat instead.
   const showReplyAction = !readOnly && !f.deleted && m.kind !== "button" && !onShowInChat;
   const more: ActionItem[] = [];
+  if (f.run && links) more.push({ label: "View run", onSelect: (e) => void links.openLink(`run:bot/${f.run}`, linkOptions(e)) });
   if (own && !readOnly && m.kind === "text" && !f.form) more.push({ label: "Edit", onSelect: () => setEditing(m.text) });
   if (own && !readOnly) more.push({ label: "Delete…", danger: true, onSelect: () => setConfirmDelete(true) });
   const copy = () =>

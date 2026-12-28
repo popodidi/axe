@@ -258,6 +258,8 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
   line. In the run view, the arrows go to this chat's older and newer runs. A
   pane or tab opened from a chat moves on to the chat's next run when one
   starts, unless you went back to an older one; the preview stays on its run.
+  A bot's message has **View run** in its **More actions** menu, which opens
+  the run that wrote it; messages from before the server recorded it do not.
 - Hover a message for its actions. **Reply** answers it in the same chat:
   the composer shows **Replying to** the sender with the message's first
   line (**×** or **Esc** cancels), and the sent message carries a one-line

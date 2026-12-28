@@ -134,6 +134,8 @@ Bots answering bots are guarded in layers (`post` in `messaging.rs`); a
 message a guard holds back is still stored and shown, with
 `flags.throttled` (why) and `flags.suppressed` (whom); `flags.woke` lists
 whom a message woke. Your messages are never limited or held back.
+`flags.run` on a bot's message is the bot run that wrote it, taken from the
+run's own token; a reader who may not read runs does not get it.
 
 1. A bot never wakes itself.
 2. A bot's message from a run that a message in the chat woke is one hop

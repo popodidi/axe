@@ -5142,3 +5142,122 @@ fn node_samples_reach_an_older_client_as_node() {
     let v = wait_topic_frame(&mut old, "node");
     assert_eq!(v["topics"], json!(["node"]));
 }
+
+/// A message keeps the bot run that posted it (`flags.run`): from the run's
+/// token only, whatever the body says, through an edit; never for a person,
+/// a key without a run or a task's run, whose ids are other runs'. A reader
+/// who may not read bot runs does not get it, over HTTP or the socket.
+#[test]
+fn a_message_names_the_bot_run_that_wrote_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    add_bot(&srv, dir.path(), "a");
+    add_bot(&srv, dir.path(), "b");
+    let c = Connection::open(&srv.db).unwrap();
+    // Not the run 1 a task's run also has.
+    run_token(&c, "b");
+    let token = run_token(&c, "a");
+    let run: i64 = c
+        .query_row("SELECT MAX(id) FROM bot_runs", [], |r| r.get(0))
+        .unwrap();
+    let (s, chat) = call(&srv, "POST", "/api/chats/pair", TOKEN, json!({"with": "a"}));
+    assert!(s < 300, "{chat}");
+    let path = format!("/api/chats/{}/messages", chat["id"]);
+    let post = |bearer: &str, body: Value| {
+        let (s, v) = call(&srv, "POST", &path, bearer, body);
+        assert_eq!(s, 201, "{v}");
+        v
+    };
+    let claims =
+        json!({"text": "hi", "client": "test_api", "run": 77, "run_id": 77, "flags": {"run": 77}});
+
+    let m = post(&token, claims.clone());
+    assert_eq!(m["flags"]["run"], run, "{m}");
+    let one = format!("{path}/{}", m["id"]);
+    let (s, v) = call(
+        &srv,
+        "PATCH",
+        &one,
+        &token,
+        json!({"text": "hello", "flags": {"run": 77}, "run": 77}),
+    );
+    if s != 200 {
+        // Refused for the unknown fields: the plain edit.
+        assert_eq!(s, 400, "{v}");
+        let (s, v) = call(&srv, "PATCH", &one, &token, json!({"text": "hello"}));
+        assert_eq!(s, 200, "{v}");
+    }
+    let got = srv.get(&one);
+    assert_eq!(got["text"], "hello");
+    assert_eq!(got["flags"]["run"], run, "{got}");
+
+    // A thread's first message, from the same run.
+    let (s, t) = call(
+        &srv,
+        "POST",
+        &format!("/api/chats/{}/threads", chat["id"]),
+        &token,
+        json!({"text": "in a thread", "client": "test_api"}),
+    );
+    assert_eq!(s, 201, "{t}");
+    assert_eq!(t["message"]["flags"]["run"], run, "{t}");
+
+    // A person, a bot's key without a run, a task's run.
+    let key = axe::iam::mint(
+        &c,
+        &axe::iam::NewToken {
+            principal: "bot:a".into(),
+            kind: axe::iam::API_KEY.into(),
+            ..Default::default()
+        },
+        &axe::iam::By::system(),
+        axe::remote::epoch(),
+    )
+    .unwrap()
+    .1;
+    srv.ok(&["task", "add", "--title", "for a", "--owner", "bot:a"]);
+    c.execute(
+        "INSERT INTO runs(task_id, agent, mode, claim, started_at, log_path)
+         VALUES(1,'x','fresh','c','2026-12-13T00:00:00Z','/dev/null')",
+        [],
+    )
+    .unwrap();
+    let task =
+        axe::iam::mint_run(&c, c.last_insert_rowid(), Some(1), axe::remote::epoch()).unwrap();
+    for bearer in [TOKEN, key.as_str(), task.as_str()] {
+        let m = post(bearer, claims.clone());
+        assert!(m["flags"].get("run").is_none(), "{m}");
+    }
+
+    // A bot that may chat and not read runs.
+    let socket_run = |ws: &mut Ws| loop {
+        match frame(ws) {
+            Frame::Json(v) if v["message"]["id"] == m["id"] => {
+                break v["message"]["flags"]["run"].clone()
+            }
+            Frame::Json(_) => {}
+            f => panic!("{f:?}"),
+        }
+    };
+    let mut ws = chat_socket_with_token(&srv, "after=0", &key).unwrap();
+    assert_eq!(socket_run(&mut ws), run);
+    c.execute(
+        "UPDATE iam_bindings SET grant_kind='perm', grant_name='chat.member'
+         WHERE principal='bot:a' AND grant_kind='role'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(call(&srv, "GET", "/api/bot-runs", &key, json!({})).0, 403);
+    let (s, v) = call(&srv, "GET", &one, &key, json!({}));
+    assert_eq!((s, &v["text"]), (200, &json!("hello")), "{v}");
+    assert!(v["flags"].get("run").is_none(), "{v}");
+    let (_, v) = call(&srv, "GET", &path, &key, json!({}));
+    assert!(!v.to_string().contains("\"run\""), "{v}");
+    let (s, v) = call(&srv, "PATCH", &one, &key, json!({"react": "+1"}));
+    assert_eq!(s, 200, "{v}");
+    assert!(v["flags"].get("run").is_none(), "{v}");
+    let mut ws = chat_socket_with_token(&srv, "after=0", &key).unwrap();
+    assert!(socket_run(&mut ws).is_null());
+    // The owner still has it.
+    assert_eq!(srv.get(&one)["flags"]["run"], run);
+}

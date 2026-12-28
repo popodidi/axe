@@ -1,7 +1,7 @@
 //! Chat operations (`chat.*`): list, create, pair, show, edit, messages,
 //! send, threads, button presses, read cursors, members, and empty-thread
 //! upkeep.
-use axe_core::messaging::{self, ChatEdit, MessageEdit, NewChat, Post};
+use axe_core::messaging::{self, ChatEdit, ChatMessage, MessageEdit, NewChat, Post};
 use axe_core::remote;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -532,6 +532,22 @@ fn set(c: &Call) -> Result<Reply, ServiceError> {
     Reply::ok(out)
 }
 
+/// Leaves out which run wrote a message (`flags.run`) for a caller who may
+/// not read bot runs.
+fn hide_runs(
+    c: &Call,
+    conn: &axe_core::Connection,
+    messages: &mut [ChatMessage],
+) -> Result<(), ServiceError> {
+    if messages.iter().all(|m| m.flags["run"].is_null()) || c.caller.reads_bot_runs(conn)? {
+        return Ok(());
+    }
+    for f in messages.iter_mut().filter_map(|m| m.flags.as_object_mut()) {
+        f.remove("run");
+    }
+    Ok(())
+}
+
 fn log(c: &Call) -> Result<Reply, ServiceError> {
     let who = principal(c, None)?;
     let id = parse_id(c.req.param("id"))?;
@@ -539,7 +555,8 @@ fn log(c: &Call) -> Result<Reply, ServiceError> {
     let after = query_num(c, "after")?;
     let before = query_num(c, "before")?;
     let conn = c.host.conn(true);
-    let messages = messaging::read(&conn, &who, id, after, before, limit)?;
+    let mut messages = messaging::read(&conn, &who, id, after, before, limit)?;
+    hide_runs(c, &conn, &mut messages)?;
     Reply::ok(json!({ "messages": messages }))
 }
 
@@ -548,7 +565,9 @@ fn message(c: &Call) -> Result<Reply, ServiceError> {
     let id = parse_id(c.req.param("id"))?;
     let msg = parse_id(c.req.param("msg"))?;
     let conn = c.host.conn(true);
-    Reply::ok(messaging::message(&conn, &who, id, msg)?)
+    let mut m = messaging::message(&conn, &who, id, msg)?;
+    hide_runs(c, &conn, std::slice::from_mut(&mut m))?;
+    Reply::ok(m)
 }
 
 fn send(c: &Call) -> Result<Reply, ServiceError> {
@@ -688,7 +707,7 @@ fn edit(c: &Call) -> Result<Reply, ServiceError> {
     let (e, actor): (MessageEdit, _) = body_without_who(c)?;
     let who = principal(c, actor.as_deref())?;
     let sink = c.host.chat_sink();
-    let out = messaging::change(
+    let mut out = messaging::change(
         &mut c.host.conn(false),
         sink.as_ref(),
         &who,
@@ -697,6 +716,7 @@ fn edit(c: &Call) -> Result<Reply, ServiceError> {
         &e,
         now,
     )?;
+    hide_runs(c, &c.host.conn(true), std::slice::from_mut(&mut out))?;
     Reply::ok(out)
 }
 
