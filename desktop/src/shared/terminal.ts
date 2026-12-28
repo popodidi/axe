@@ -37,7 +37,8 @@ export type TerminalCall =
   | { op: "detach" }
   /** The user asked for a shell, in place of session `after`. `owner`: `axe` in it acts as the owner. */
   | { op: "start"; source: TerminalSource; owner: boolean; after: string | null; size: TerminalSize }
-  | { op: "write"; data: Uint8Array }
+  /** For session `to`: what a view sends while another takes its place is not the new one's. */
+  | { op: "write"; to: string; data: Uint8Array }
   | { op: "resize"; size: TerminalSize }
   /** Bytes the view has drawn. */
   | { op: "drawn"; bytes: number }
@@ -91,7 +92,7 @@ export function parseTerminalCall(paneId: unknown, call: unknown): { paneId: str
       return ok({ op: "start", source, owner, after, size: at });
     }
     case "write":
-      return c.data instanceof Uint8Array && c.data.byteLength <= MAX_WRITE ? ok({ op: "write", data: c.data }) : null;
+      return typeof c.to === "string" && c.data instanceof Uint8Array && c.data.byteLength <= MAX_WRITE ? ok({ op: "write", to: c.to, data: c.data }) : null;
     case "resize": {
       const to = size(c.size);
       return to ? ok({ op: "resize", size: to }) : null;

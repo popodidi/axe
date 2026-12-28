@@ -47,6 +47,8 @@ export class TerminalView {
   private readonly off: () => void;
   private size: TerminalSize | null = null;
   private session: TerminalSession | null = null;
+  /** The session whose output is drawn now, and which gets what is typed. */
+  private drawing: string | null = null;
   /** Output from before this view came: its questions were answered then. */
   private replaying = 0;
 
@@ -91,7 +93,12 @@ export class TerminalView {
         this.over();
         if (this.session) on.state((this.session = { ...this.session, end: e.end }));
       } else {
-        term.reset();
+        // After what the last session still has to draw.
+        const next = e.screen?.sessionId ?? null;
+        term.write("", () => {
+          term.reset();
+          this.drawing = next;
+        });
         term.options.disableStdin = false;
         this.session = null;
         if (!e.screen) return on.state("none");
@@ -156,7 +163,7 @@ export class TerminalView {
   }
 
   private write(data: Uint8Array): void {
-    if (!this.replaying) this.call({ op: "write", data });
+    if (this.drawing && !this.replaying) this.call({ op: "write", to: this.drawing, data });
   }
 
   private call(call: TerminalCall): void {

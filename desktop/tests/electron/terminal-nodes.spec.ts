@@ -213,9 +213,15 @@ test("a shell on a node: picked beside Local, kept behind a tab and in a window,
   await rig.until("here-42");
   expect(proxy.dials).toHaveLength(1);
 
+  // What Local still had to draw, and the answers to its questions, stay out of the node's shell.
+  await rig.run_("while :; do printf 'stale\\033[6n\\n'; done");
+  await rig.until("stale");
   await rig.header().click();
   await rig.choice(NODE).click();
   await rig.until("build $");
+  await rig.run_("echo clean-$((40+2))");
+  await rig.until("clean-42");
+  await expect(rig.rows()).not.toContainText(/stale|\[\d+;\d+R|;1R/);
   const last = await rig.pid();
   await page.locator('[data-control="pane-close"]').first().click();
   await ends(last);
@@ -226,7 +232,9 @@ test("Owner access is on for one shell, by the owner's own hand", async () => {
   const toggle = page.getByRole("switch", { name: "Owner access" });
   // Neither a bot's click nor a binding turns it on.
   const pane = (await page.locator('[data-widget-id="axe.terminal"]').getAttribute("data-pane-id"))!;
-  await rig.refused("do", "ui.click", "command=terminal.owner");
+  for (const command of ["owner", "start", "source"]) {
+    expect(await rig.refused("do", "ui.click", `command=terminal.${command}`)).toContain("is always the owner's");
+  }
   for (const more of [{ owner: true }, { ownerAccess: true }]) {
     expect(await rig.refused("do", "workspace.pane.configure", `paneId=${pane}`, `bindings=${JSON.stringify({ source: "node", nodeId: NODE, ...more })}`)).toContain("rc_invalid");
   }
@@ -315,6 +323,7 @@ test("a node that goes offline leaves the output, and Reconnect and Switch sourc
   await expect(rig.choice(NODE)).toBeDisabled();
   await expect(rig.choice(NODE)).toContainText("Offline");
   await rig.choice("Local").click();
+  await rig.until(/[$#%]\s*$/);
   await rig.run_("echo here-$((40+2))");
   await rig.until("here-42");
 });
@@ -329,6 +338,7 @@ test("a server without node shells: the picker says so, and Local works", async 
   await expect(page.locator("button[data-source]")).toHaveCount(1);
   await rig.shot("old-server");
   await rig.choice("Local").click();
+  await rig.until(/[$#%]\s*$/);
   await rig.run_("echo here-$((40+2))");
   await rig.until("here-42");
   expect(proxy.dials).toEqual([]);

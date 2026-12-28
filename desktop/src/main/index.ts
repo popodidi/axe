@@ -1069,8 +1069,10 @@ app.whenReady().then(async () => {
   }
   const manager = new TerminalManager((source, owner, size, on) => {
     if (source.source === "local") return axe ? localTransport(axe, size, on) : failedTransport(on);
-    // Never through the server and back.
-    if (hub.getNodes().some((n) => n.name === source.nodeId && n.here)) return failedTransport(on, "That node is this computer. Choose Local.");
+    // Only a node this profile's server lists, and never this computer through the server and back.
+    const node = hub.getNodes().find((n) => n.name === source.nodeId);
+    if (!node) return failedTransport(on, "Axe does not see that node on its server now.");
+    if (node.here) return failedTransport(on, "That node is this computer. Choose Local.");
     return nodeTransport(() => bridge.dialShell({ node: source.nodeId, ...size, owner }), owner, on);
   });
   terminals = manager;

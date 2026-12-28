@@ -16,7 +16,7 @@ it("takes only the calls it knows, with only their own fields", () => {
     { ...local, size: { cols: 0, rows: 24 } }, { ...local, owner: undefined }, { ...local, after: 1 },
     // Owner access is for a node.
     { ...local, owner: true },
-    { op: "write", data: "text" }, { op: "write", data: [1] },
+    { op: "write", to: "s", data: "text" }, { op: "write", to: "s", data: [1] }, { op: "write", data: new Uint8Array(1) },
     { op: "resize", size: { cols: 1.5, rows: 2 } }, { op: "resize", size: { cols: 5000, rows: 2 } },
     { op: "drawn", bytes: -1 }, { op: "focus", on: 1 },
   ]) expect(parseTerminalCall("pane_1", bad), JSON.stringify(bad)).toBeNull();

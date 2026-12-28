@@ -65,7 +65,7 @@ export class TerminalManager {
         break;
       case "write":
         // A terminal answers a program's questions by itself: one of the views does.
-        if (pane.lead === viewer.id && !session?.end) session?.transport.write(call.data);
+        if (pane.lead === viewer.id && session?.id === call.to && !session.end) session.transport.write(call.data);
         break;
       case "resize":
         view.size = call.size;

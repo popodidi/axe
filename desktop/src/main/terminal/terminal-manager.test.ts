@@ -59,13 +59,26 @@ describe("the shells of the terminal panes", () => {
     // The shell has the size of the view used last, and the others follow.
     expect(shells[0].sizes).toEqual([{ cols: 100, rows: 30 }]);
     expect(canvas.last()).toEqual({ type: "size", size: { cols: 100, rows: 30 } });
+    const id = idOf(first)!;
     // Both would answer a program's question: the one used last does.
-    manager.call("p/pane_1", canvas, { op: "write", data: bytes("no") });
-    manager.call("p/pane_1", popped, { op: "write", data: bytes("yes") });
+    manager.call("p/pane_1", canvas, { op: "write", to: id, data: bytes("no") });
+    manager.call("p/pane_1", popped, { op: "write", to: id, data: bytes("yes") });
     expect(shells[0].typed).toBe("yes");
     manager.call("p/pane_1", popped, { op: "detach" });
     expect(shells[0].sizes.at(-1)).toEqual(SIZE);
     expect(shells[0].closed).toBe(false);
+  });
+
+  it("keeps what was on its way to the last shell from the next one", () => {
+    const { manager, shells, viewer } = setup();
+    const canvas = viewer(1);
+    manager.call("p/pane_1", canvas, { op: "attach", size: SIZE });
+    manager.call("p/pane_1", canvas, start());
+    const id = idOf(canvas.last())!;
+    manager.call("p/pane_1", canvas, start(id, NODE));
+    manager.call("p/pane_1", canvas, { op: "write", to: id, data: bytes("late") });
+    manager.call("p/pane_1", canvas, { op: "write", to: idOf(canvas.last())!, data: bytes("new") });
+    expect(shells.map((s) => s.typed)).toEqual(["", "new"]);
   });
 
   it("ends a shell with its pane, and only that one", () => {
