@@ -7,10 +7,43 @@ description: "What v0.18.0 removes, what it still keeps for Axe apps and CLIs fr
 releases.** A v0.18 server works with v0.14 and newer, so you do not have to
 upgrade them together. Nodes older than v0.17 stay paused, as with v0.17.
 
-Before you upgrade, delete `push_dispatch` from the config of the server and
-of every node. Back up the database before upgrading the server. Schema 66
-adds indexes for retro cards. Returning to the previous server requires
-restoring the backup.
+From a release before v0.17, follow [Upgrade to v0.17](upgrade-to-v0.17.md)
+first.
+
+## Upgrade, step by step
+
+An agent can follow these steps. Upgrade the server first, then the nodes.
+`axe mono` is one process: steps 1 to 5 are all it needs.
+
+1. On the server host and on every node, look for the removed config key, and
+   delete each line it finds. v0.18 does not start with it:
+
+   ```sh
+   grep -n push_dispatch "${AXE_CONFIG:-$HOME/.config/axe/config.toml}"
+   ```
+
+2. Back up. This is the only way back: v0.18 moves the database from schema 65
+   to 66 (three indexes for weekly retros, no data is rewritten), and v0.17 does
+   not open the result.
+
+   ```sh
+   axe backup ./axe-backup
+   ```
+
+3. To send nothing from the first start on, set `DO_NOT_TRACK=1` in the
+   environment of the server and of every node now
+   ([what is sent](#new-a-daily-version-check)).
+4. Upgrade the server ([Install](install.md)), start it and check it:
+   `axe --version` on its host prints 0.18.0, and `GET /api/version` reports
+   `"protocol": 5` and `"min_node_protocol": 4`.
+5. If a bot keeps shared skills or docs up to date, allow it once
+   ([below](#bots-attach-docs-only-to-themselves)).
+6. Upgrade each node when it suits you: `axe upgrade` on its host, then restart
+   it. A node with `[node] auto_upgrade = "match"`, one in a container and the
+   one in Axe (macOS) upgrade as with v0.17. v0.17 nodes keep working. Protocol 5
+   only adds the limits of single Claude models to what a node reports, so a
+   v0.17 node does not show them.
+7. Check: `axe node list` shows every node live.
 
 ## Bots attach docs only to themselves
 
