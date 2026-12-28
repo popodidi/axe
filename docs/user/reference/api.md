@@ -582,8 +582,8 @@ service's `reported_at` is the last heartbeat of the node running it
 ### TCP and shell sessions
 
 `GET /api/tunnels/dial?protocol=tcp|shell` opens a session on a node as a
-WebSocket. This release has the connection only: a node answers both kinds
-with "not supported" (`502`) until it can serve them.
+WebSocket. [`axe tunnel tcp`](../primitives/tunnel.md#ssh-and-other-tcp-ports)
+uses it; a node does not serve `shell` yet and answers it with `502`.
 
 | Parameter | Meaning |
 |---|---|
@@ -594,11 +594,13 @@ with "not supported" (`502`) until it can serve them.
 Only an API key of the owner opens one (`tunnel.tcp`, `tunnel.shell`, in no
 other role), also on a server without sign-in. A bot, a node, a run and a
 browser session are refused. Binary frames carry the bytes; text frames carry
-JSON control. A frame is at most 64 KiB.
+JSON control: `{"type":"eof"}` from the client is the end of its bytes, and
+the target's answer still comes. A frame is at most 64 KiB.
 
-A refusal is a JSON error before the upgrade: `401` no key, `403` not the
+A refusal is a JSON error before the upgrade: `400` a bad request or an
+unknown node, `401` no key, `403` not the
 owner's or not allowed by the node, `501` a node to upgrade, `502` the node
-could not open it, `503` no such node connected or too many sessions (4 per
+could not open it, `503` the node is offline or too many sessions (4 per
 node, 16 in all). The server ends an open session with
 `{"type":"error","code","message"}`: `idle`, `node_lost`, `key_revoked` (at
 once when the key that opened it is revoked) or `server_stopped`.

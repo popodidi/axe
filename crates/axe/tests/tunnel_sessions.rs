@@ -565,8 +565,8 @@ fn a_session_opens_on_the_node_it_names_and_no_other() {
     let two = Node::start(&srv, "n2", on(), Dials::Back);
     let (status, why) = refused(&srv, "protocol=shell");
     assert_eq!((status, why.contains("n1, n2")), (400, true), "{why}");
-    let (status, _) = refused(&srv, "protocol=shell&node=n3");
-    assert_eq!(status, 503);
+    let (status, why) = refused(&srv, "protocol=shell&node=n3");
+    assert_eq!((status, why.contains("no node is called n3")), (400, true));
     let _client = dial(&srv, "protocol=shell&node=n2").unwrap();
     two.stream();
     for query in ["", "protocol=http", "protocol=tcp", "protocol=tcp&target=x"] {
@@ -613,11 +613,9 @@ fn a_node_refuses_what_its_config_or_policy_does_not_allow() {
             "{target}: {body}"
         );
     }
-    for query in ["protocol=tcp&target=22", "protocol=shell"] {
-        let (status, body) = refused(&srv, query);
-        let clear = body.contains("sessions are not supported by this node");
-        assert_eq!((status, clear), (502, true), "{query}: {body}");
-    }
+    let (status, body) = refused(&srv, "protocol=shell");
+    let clear = body.contains("sessions are not supported by this node");
+    assert_eq!((status, clear), (502, true), "{body}");
 
     let (_dir, srv, _node) = real("tcp = false\nshell = false\n");
     for (query, why) in [
@@ -627,6 +625,147 @@ fn a_node_refuses_what_its_config_or_policy_does_not_allow() {
         let (status, body) = refused(&srv, query);
         assert_eq!((status, body.contains(why)), (403, true), "{query}: {body}");
     }
+}
+
+/// An app on `ip` that answers what it read, once its client sent its last
+/// byte.
+fn echo_at_end(ip: &str) -> u16 {
+    let app = TcpListener::bind((ip, 0)).unwrap();
+    let port = app.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in app.incoming() {
+            std::thread::spawn(move || {
+                let mut s = s.unwrap();
+                let mut all = Vec::new();
+                s.read_to_end(&mut all).unwrap();
+                s.write_all(&all).unwrap();
+            });
+        }
+    });
+    port
+}
+
+/// Bytes that no other `seed` gives.
+fn content(seed: u8, len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i / 251) as u8 ^ i as u8 ^ seed).collect()
+}
+
+/// `axe tunnel tcp ARGS --stdio` with `input`, then the end of its stdin.
+fn stdio(mut cmd: std::process::Command, input: Vec<u8>) -> std::process::Output {
+    use std::process::Stdio;
+    let mut child = cmd
+        .args(["--stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let feed = std::thread::spawn(move || drop(stdin.write_all(&input)));
+    let out = child.wait_with_output().unwrap();
+    feed.join().unwrap();
+    out
+}
+
+/// The error a refused `axe tunnel tcp TARGET ARGS --stdio` prints.
+fn tcp_error(srv: &Server, target: &str, args: &[&str]) -> String {
+    let out = stdio(
+        srv.cli(&[&["tunnel", "tcp", target], args].concat()),
+        vec![],
+    );
+    assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+#[test]
+fn stdio_sends_the_end_of_its_input_and_still_gets_the_answer() {
+    let (_dir, srv, _node) = real("");
+    let port = echo_at_end("127.0.0.1").to_string();
+    let sent = content(1, 3 << 20);
+    let out = stdio(srv.cli(&["tunnel", "tcp", &port]), sent.clone());
+    assert!(out.status.success(), "{:?}", out.stderr);
+    assert!(out.stdout == sent, "{} bytes came back", out.stdout.len());
+    let row = &ended(&srv, 1)[0];
+    assert_eq!((row.0.as_str(), row.3.as_str()), ("tcp", "finished"));
+    assert_eq!((row.4, row.5), (3 << 20, 3 << 20));
+}
+
+#[test]
+fn listen_forwards_several_connections_at_once() {
+    let (_dir, srv, _node) = real("");
+    let port = echo_at_end("127.0.0.1").to_string();
+    let mut child = common::ChildGuard::new(
+        srv.cli(&["tunnel", "tcp", &port, "--listen", "0"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut BufReader::new(child.stdout.take().unwrap()), &mut line)
+        .unwrap();
+    let (local, to) = line.trim().split_once(" -> ").unwrap();
+    assert!(local.starts_with("127.0.0.1:"), "{line}");
+    assert_eq!(to, format!("127.0.0.1:{port}"));
+    let mut open: Vec<TcpStream> = (0..4).map(|_| TcpStream::connect(local).unwrap()).collect();
+    // All four are open before one ends.
+    for (n, s) in open.iter_mut().enumerate() {
+        s.set_read_timeout(Some(WAIT)).unwrap();
+        s.write_all(&content(n as u8, 200_000)).unwrap();
+    }
+    until("four sessions are open", || {
+        metrics(&srv).contains("\naxe_tunnel_connections 4\n")
+    });
+    for (n, s) in open.iter_mut().enumerate() {
+        s.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut back = Vec::new();
+        s.read_to_end(&mut back).unwrap();
+        assert!(back == content(n as u8, 200_000), "connection {n}");
+    }
+}
+
+#[test]
+fn a_lan_target_needs_the_nodes_allow_list() {
+    // This machine's own address on its network; no packet is sent.
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    probe.connect("192.0.2.1:9").unwrap();
+    let ip = probe.local_addr().unwrap().ip().to_string();
+    let target = format!("{ip}:{}", echo_at_end(&ip));
+    let (_dir, srv, _node) = real("");
+    let e = tcp_error(&srv, &target, &[]);
+    assert!(e.contains("not in this node's [tunnels] allow"), "{e}");
+    let (_dir, srv, _node) = real(&format!("allow = [\"{target}\"]\n"));
+    let out = stdio(srv.cli(&["tunnel", "tcp", &target]), b"hi".to_vec());
+    assert_eq!(out.stdout, b"hi", "{:?}", out.stderr);
+}
+
+#[test]
+fn a_refused_tcp_tunnel_says_why() {
+    let (_dir, srv, _node) = real("");
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = closed.local_addr().unwrap().port().to_string();
+    drop(closed);
+    let own = srv.url.rsplit_once(':').unwrap().1.to_string();
+    for (target, args, why) in [
+        (port.as_str(), &[][..], "Connection refused"),
+        (&own, &[], "axe server's own port"),
+        ("169.254.169.254:80", &[], "metadata address"),
+        ("[::1]:1", &[], "cannot connect to [::1]:1"),
+        ("22", &["--node", "nobody"], "no node is called nobody"),
+        ("x", &[], "want <port> or <host>:<port>"),
+    ] {
+        let e = tcp_error(&srv, target, args);
+        assert!(e.contains(why), "{target}: {e}");
+    }
+    for bot in ["bot:ops", "agent"] {
+        let out = stdio(srv.cli_as(bot, &["tunnel", "tcp", &port]), vec![]);
+        let e = String::from_utf8(out.stderr).unwrap();
+        assert!(!out.status.success(), "{bot}");
+        assert!(e.contains("needs an API key of the owner"), "{e}");
+    }
+    drop(Node::start(&srv, "away", on(), Dials::Back));
+    until("the node is offline", || {
+        tcp_error(&srv, &port, &["--node", "away"]).contains("node away is offline")
+    });
 }
 
 /// Nodes up to v0.17 dial back with `Upgrade: axe-tunnel` and send the

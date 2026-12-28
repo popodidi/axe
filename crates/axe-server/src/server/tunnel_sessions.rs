@@ -175,7 +175,12 @@ fn pick(st: &State, named: Option<&str>) -> Result<String, Refusal> {
         let id = node_bind::dispatcher_of(&id)
             .ok_or_else(|| (400, format!("{n} names no node: see axe node list")))?;
         if !node_link::is_connected(st, id) {
-            return Err((503, format!("node {id} is not connected")));
+            let state = node_bind::state(&st.conn(), id)
+                .map_err(|e| (500, format!("reading the node: {e:#}")))?;
+            if state.is_none_or(|s| s == "removed") {
+                return Err((400, format!("no node is called {id}: see axe node list")));
+            }
+            return Err((503, format!("node {id} is offline")));
         }
         return Ok(id.to_string());
     }

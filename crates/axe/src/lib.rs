@@ -25,5 +25,6 @@ pub mod cli;
 pub mod mcp;
 pub mod skill;
 pub mod telemetry_cli;
+pub mod tunnel_tcp;
 pub mod upgrade;
 pub mod widget;

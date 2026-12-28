@@ -2697,7 +2697,7 @@
       "axe-node/doc_cache.rs": 126,
       "axe-node/lib.rs": 127,
       "axe-node/node_link.rs": 128,
-      "axe-node/pty.rs": 182,
+      "axe-node/pty.rs": 183,
       "axe-node/push.rs": 129,
       "axe-node/run_log.rs": 130,
       "axe-node/run_move.rs": 131,
@@ -2768,6 +2768,7 @@
       "axe/mcp.rs": 160,
       "axe/skill.rs": 161,
       "axe/telemetry_cli.rs": 172,
+      "axe/tunnel_tcp.rs": 182,
       "axe/upgrade.rs": 162,
       "axe/widget.rs": 163,
       "other": 1
