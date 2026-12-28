@@ -264,7 +264,7 @@ fn no_question_when_it_could_not_matter() {
         (format!("{far}\nsend = \"basic\""), ("X", "")),
         (format!("{far}\nsend = \"off\""), ("X", "")),
         (format!("{far}\nenabled = false"), ("X", "")),
-        // A build without an address, as they are now.
+        // A development build has no address.
         (String::new(), ("X", "")),
         // Axe (macOS) runs it, and asks itself.
         (far.to_string(), ("AXE_DESKTOP_PROFILE", "this-mac")),

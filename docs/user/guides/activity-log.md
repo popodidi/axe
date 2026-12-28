@@ -8,10 +8,10 @@ log of their own work: how often each operation ran, how long it took and what
 failed. It helps you, or an agent you ask, find out why something was slow or
 broke.
 
-**The log stays on your machine, and today nothing of it is sent**: no build has
-a place to send to. What axe can send once one has, and only after it told or
-asked you, is listed field by field in the
-[public event list](../../../telemetry/README.md).
+**The log stays on your machine.** From v0.18 on, axe sends a small part of it
+unless you turn that off, and more only if you say yes, always after it told or
+asked you: [What can be sent](#what-can-be-sent). The
+[public event list](../../../telemetry/README.md) has every field.
 
 ## Read it
 
@@ -118,7 +118,7 @@ whole list. Axe (macOS) opens it from **Settings → Privacy → See what is
 sent**, and `axe telemetry status` prints its address: always the list of the
 version you run. In short: **Basic** (the version, once a day, and crashes) goes only
 after axe showed you a notice, **Usage** (hourly counts and timings) only after
-you said yes, and neither while no destination is set. The
+you said yes. The
 [update checks](../../../telemetry/README.md#update-checks) of Axe (macOS) are
 separate: they go on when all of this is off, and are counted as totals for a
 day, with no id.
@@ -130,8 +130,7 @@ axe telemetry ask                  # the question about Usage, if it is open
 axe telemetry inspect --outgoing   # the uploads that wait, as they will be sent
 ```
 
-Where a version has a destination, `axe init`, `axe setup`, `axe server`, `axe
-node` and `axe mono` say so once. On a terminal they also ask about Usage; an
+`axe init`, `axe setup`, `axe server`, `axe node` and `axe mono` say so once. On a terminal they also ask about Usage; an
 empty answer is no answer, and axe asks once more after 7 days. A service or a
 script is not asked, and Usage stays off; what a service wrote to its own log
 is shown again by your next command or by Axe (macOS). Axe (macOS) says and asks this in its
@@ -159,8 +158,8 @@ axe report send AX-7K2M            # send it, or try again
 
 A report has your words, the version and system, and the last hour of this log
 (`--no-system` and `--no-activity` leave them out). It is a draft on your
-machine until you send it, and is kept for 90 days. While a version has no
-destination, a draft cannot be sent. One that did not go through stays a draft.
+machine until you send it, and is kept for 90 days. One that did not go through
+stays a draft.
 
 An agent prepares one with `axe report draft`: it waits in the chat behind a
 **Review** button, or in **Settings → Privacy**, until you send it. If you turn

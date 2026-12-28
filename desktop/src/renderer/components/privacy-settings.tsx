@@ -20,7 +20,7 @@ const BLOCKED: Record<NonNullable<PrivacyState["blocked"]>, string> = {
   do_not_track: "DO_NOT_TRACK is set on this Mac, so Axe sends nothing by itself but update checks.",
   disabled: "The activity log is off in the axe config file ([telemetry] enabled), so nothing is recorded, and nothing but update checks is sent.",
   config: "The axe config file turns sending off ([telemetry] send).",
-  no_address: "This version of Axe has no address to send to yet, so nothing leaves this Mac. Your choices are kept for a version that has one.",
+  no_address: "This copy of Axe has no address to send to, so nothing leaves this Mac.",
 };
 
 /** A reason as a sentence of its own: "Axe could not reach the server", "The server asked to wait". */
@@ -98,12 +98,12 @@ export function PrivacySettings() {
         <SwitchRow label="Usage" hint={usageHint} checked={state.usage && !capped} disabled={!state.basic || !!capped} onChange={set("usage")} />
         <Row label="Last sent">{state.lastSent ? when(state.lastSent) : "Never"}</Row>
         <Row label="Your data" hint="Everything recorded on this Mac in the last 7 days">
-          <Button data-control="privacy-recorded" variant="ghost" onClick={() => void show(unwrap(api.privacy.recorded()).then((recorded) => ({ recorded })))}>
+          <Button data-control="privacy-recorded" variant="ghost" className={rows.textAction} onClick={() => void show(unwrap(api.privacy.recorded()).then((recorded) => ({ recorded })))}>
             View
           </Button>
         </Row>
         <Row label="The full list" hint="Everything this version can send, on GitHub">
-          <Button data-control="privacy-list" variant="ghost" onClick={() => void api.openExternal(state.specUrl)}>
+          <Button data-control="privacy-list" variant="ghost" className={rows.textAction} onClick={() => void api.openExternal(state.specUrl)}>
             See what is sent ↗
           </Button>
         </Row>
@@ -120,20 +120,20 @@ export function PrivacySettings() {
         {reports.map((r) => (
           <Row key={r.code} label={r.title} hint={<StateLine r={r} />}>
             {!r.sentAt && r.failed && state.canSend && (
-              <Button data-control="report-retry" variant="ghost" busy={busy === r.code} onClick={() => void retry(r)}>
+              <Button data-control="report-retry" variant="ghost" className={rows.textAction} busy={busy === r.code} onClick={() => void retry(r)}>
                 Retry
               </Button>
             )}
             {!r.sentAt && r.sent !== "automatic" ? (
-              <Button data-control="report-review" variant="ghost" onClick={() => report({ code: r.code })}>
+              <Button data-control="report-review" variant="ghost" className={rows.textAction} onClick={() => report({ code: r.code })}>
                 Review
               </Button>
             ) : (
-              <Button data-control="report-view" variant="ghost" onClick={() => void show(unwrap(api.privacy.report(r.code)).then((full) => ({ report: full })))}>
+              <Button data-control="report-view" variant="ghost" className={rows.textAction} onClick={() => void show(unwrap(api.privacy.report(r.code)).then((full) => ({ report: full })))}>
                 View
               </Button>
             )}
-            <Button data-control="report-delete" variant="ghost" aria-label={`Delete ${r.code}`} onClick={() => setRemoving(r)}>
+            <Button data-control="report-delete" variant="ghost" className={rows.textAction} aria-label={`Delete ${r.code}`} onClick={() => setRemoving(r)}>
               Delete
             </Button>
           </Row>

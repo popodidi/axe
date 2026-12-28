@@ -170,8 +170,9 @@ fn only_a_clear_yes_lets_anything_out() {
     };
     assert_eq!(allowed::allowed(&on, &unseen), Allowed::default());
 
-    // A default build has nowhere to send to.
-    assert_eq!(allowed::destination(&Telemetry::default()), None);
+    // Only a release build has somewhere to send to.
+    let built_in = (!cfg!(debug_assertions)).then(|| "https://telemetry.axe-os.io".to_string());
+    assert_eq!(allowed::destination(&Telemetry::default()), built_in);
     for ok in [
         "https://a.example",
         "https://a.example/x",

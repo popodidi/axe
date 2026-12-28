@@ -15,7 +15,7 @@
  */
 import { _electron as electron, expect, test, type ElectronApplication } from "@playwright/test";
 import { createServer, type Server } from "node:http";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { UpdateState } from "../../src/shared/updates";
@@ -45,6 +45,9 @@ test.afterAll(() => new Promise<void>((ok) => server.close(() => ok())));
 
 async function launch(env: Record<string, string>): Promise<ElectronApplication> {
   const home = mkdtempSync(join(tmpdir(), "axe-desktop-updates-"));
+  // Our own host would count its checks as an install's.
+  mkdirSync(join(home, ".config", "axe"), { recursive: true });
+  writeFileSync(join(home, ".config", "axe", "config.toml"), '[telemetry]\nendpoint = "http://127.0.0.1:9"\n');
   const app = await electron.launch({
     ...(APP ? { executablePath: join(APP, "Contents", "MacOS", basename(APP, ".app")), args: [] } : { args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])] }),
     env: {

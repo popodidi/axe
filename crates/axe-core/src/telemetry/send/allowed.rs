@@ -2,9 +2,13 @@
 use super::super::choices::Choices;
 use crate::config::{Telemetry, TelemetryLevel};
 
-/// Where this build sends to. No build has a destination yet, so nothing is
-/// sent unless `[telemetry] endpoint` names one.
-const DESTINATION: Option<&str> = None;
+/// Where a release build sends to. A debug build (`cargo run`, the tests) has
+/// no destination: it sends nothing unless `[telemetry] endpoint` names one.
+/// Axe (macOS) has the same address (`desktop/src/main/telemetry/config.ts`).
+const DESTINATION: Option<&str> = match cfg!(debug_assertions) {
+    true => None,
+    false => Some("https://telemetry.axe-os.io"),
+};
 
 /// What may be sent, and from when on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
