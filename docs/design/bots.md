@@ -146,31 +146,21 @@ history moves to a per-bot store doc, `bots/<home>/notes-archive.md`
   while a node is connected (`TICK` in
   `crates/axe-server/src/server/scheduler.rs`), which bounds the delay past
   the window.
-- **Mid-run messages.** For Claude Code and Codex, the run's hook settings
-  call `axe bot inbox --take --hook pre-tool|post-tool|stop` (task 2710, store
-  doc `harvis/research/20261204-tg-user-status-and-steering.md`, owner msg
-  #7540). A hook takes a stored owner message at once, ignoring its debounced
-  due time. `pre-tool` (`PreToolUse`) denies the call with the owner's
-  message as the reason ("owner message, not an error"), so "stop, don't
-  deploy" never runs the deploy; the hooks of the rest of a parallel batch
-  find nothing new and deny too for `BATCH_DENY_SECONDS` after a
-  `pre_tool_deny` bot event of the run, so the message is delivered once and
-  no flag stays sticky. `post-tool` adds what arrived during a tool or model
-  output before the next model call (Claude Code `PostToolBatch`, once per
-  batch; Codex has no batch event, so per-tool `PostToolUse`) and carries the
-  long-run nudge. `stop` blocks exit when it took new wakes, and once per run when
-  the owner's message the run took has no reply in its chat
-  (`bot::unanswered`, marked by a `stop_hook` event with
-  `unanswered_message`), so the loop ends. The hook output echoes the input's `hook_event_name`
-  (`bot::hook_event`); both CLIs read the same JSON. OpenCode, Pi and Antigravity get the same
-  delivery through an adapter each (`bot::hook_plugin`, `hook_plugins/`,
-  `bot::agy_hooks_json`; [what each one does](../user/primitives/bot.md));
+- **Mid-run messages.** The run's hooks call `axe bot inbox --take --hook
+  pre-tool|post-tool|stop` (task 2710, store doc
+  `harvis/research/20261204-tg-user-status-and-steering.md`, owner msg
+  #7540); what each harness does with it is in
+  [Bot](../user/primitives/bot.md#notes-and-fresh-sessions). `pre-tool`
+  denies the call, so "stop, don't deploy" never runs the deploy. The rest of
+  a parallel batch is denied too for `BATCH_DENY_SECONDS` after the run's
+  `pre_tool_deny` bot event, so the message is delivered once and no flag
+  stays sticky. `post-tool` also carries the long-run nudge. `stop` holds a run
+  for an unanswered owner message once (`bot::unanswered`, marked by a
+  `stop_hook` event), so the loop ends. OpenCode, Pi and Antigravity have an
+  adapter each (`bot::hook_plugin`, `hook_plugins/`, `bot::agy_hooks_json`);
   Antigravity's hooks go into the bot's run folder, so task runs on the same
-  runtime home get none. Hooks skip a voice
-  message until it has a transcript; the server pushes those queued for a live run
-  (`bot::queued_voices`) and its node transcribes them on arrival
-  (`Dispatcher::poll_queued_voices`, one worker at a time; on the node: owner
-  press #7581), so they reach the run mid-run too ([Voice
+  runtime home get none. Voice messages wait for their transcript
+  (`bot::queued_voices`, `Dispatcher::poll_queued_voices`; [Voice
   input](#voice-input)).
 - **Fallback for any agent.** Wakes still undelivered when a run exits make
   the bot ready again at once, and the next run resumes the same session.
@@ -312,9 +302,9 @@ Items, and Done today. Lines are written only through typed verbs
 `/api/bots/<name>/board/...`), capped at 50 open lines of 200 characters.
 What the bot does with them (a Decide line per escalation it owns, ticking
 lines on wakes, pruning on scheduled reviews) is in the bot protocol
-(`crates/axe-core/src/bot_protocol.md`). An escalated task with no card still
-wakes one bot to post a card and add its line (`board::card_needs`); there
-is no server-posted card.
+(`crates/axe-core/src/bot_protocol.md`). The server posts no card for an
+escalated task: it wakes a bot with a home chat (below) to do it
+(`board::card_needs`).
 
 Views are thin adapters. The web shows the board as the first tab of the bot
 pane, read-only (task 2094): one

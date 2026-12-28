@@ -434,13 +434,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     shown it catches up with at most one load per view. Generated widgets
     follow the same rule. Unread counts and notifications stay live. A window
     merely covered by another app still counts as shown.
-  - **Document comments.** Select Markdown text and choose **Comment**.
-    Click marked text to open its thread. Use **Comments** beside **Info**
-    (above the doc in narrow panes or reading mode) to comment on any whole
-    doc, reply, resolve, reopen or confirm a deletion. The pane and the
-    [portal](../concepts/docs-store.md) share threads. A selection keeps its
-    original version while you write. **Ask a bot** opens an editable note
-    about open threads. Check the target and press **Send** to wake the bot.
+  - **Document comments** work as in the portal, on the same threads
+    ([Docs store](../concepts/docs-store.md)). **Comments** is beside **Info**,
+    or above the doc in narrow panes and reading mode.
   - **Viewers, browser/POC panes & preserved chat:** `axe.doc` (with
     the left `Contents` rail on wide panes and a collapsible `Contents`
     disclosure on narrow panes for Markdown docs, plus `Info | Comments`,

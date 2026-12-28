@@ -15,8 +15,8 @@ and forms, which stay token-only (`private_read`); it also reads the store
 control-plane writes listed in `portal_write`
 (`crates/axe-server/src/server.rs`), from the server's own pages (`Origin` must match), recorded as the owner.
 A wake body may name its `client`, the interface it came from as on a chat
-message (`axe_control_plane` from the portal's Ask a bot, `headless_cli`
-from `axe doc comment ask`), and that client's `client_version`; the bot's
+message (`axe_control_plane` or `axe_desktop_app` from **Ask a bot** in the portal
+or Desktop, `headless_cli` from `axe doc comment ask`), and that client's `client_version`; the bot's
 wake line shows `via <client> [<version>]`.
 `GET /api/setup` is the progressive-setup checklist
 ([What to set up next](../guides/progressive-setup.md)). A browser gets one from `axe web login-link` (a one-time code,

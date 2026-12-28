@@ -55,7 +55,7 @@ cat > r.json <<'JSON'
   "detail": "## Outcome\nOutdated dependencies are listed in a task note, with a PR for safe patch bumps.\n## Verify\n- CI passes on the PR."
 }
 JSON
-axe routine add --file r.json
+axe routine add --file r.json --owner bot:ops
 axe routine trigger 1 --key first-try
 ```
 

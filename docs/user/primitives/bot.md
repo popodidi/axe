@@ -100,7 +100,8 @@ watch on the task (`axe bot watch`), then a label subscription (owned events
 included, `--owned-wake`), then `--all`. An event the watch does not wake on
 falls through to the label rules. The wake lands in the matching
 subscription's context, so a task watched from a chat reports back to that
-chat only. An escalation with no card yet also wakes the bot to post one;
+chat only. An escalation with no card yet also wakes a bot that has a
+pinned Telegram board to post one;
 for a watched task, that nudge goes to the watch's context too, due with its
 pending task-event batch, so one run there handles both and the owner gets
 one card. See `fan_out` in `crates/axe-core/src/subscription.rs` and
@@ -184,8 +185,8 @@ its Runs and Wakes tabs this way
 ## Notes and fresh sessions
 
 A bot's notes are its working memory: open threads and judgment, capped at
-12 KiB. A run that ends with 120k tokens of context or more retires the
-session, and the next wake starts fresh with the notes in its first prompt.
+12 KiB. A run that exits cleanly with 120k tokens of context or more
+retires the session (not on Codex, which compacts by itself), and the next wake starts fresh with the notes in its first prompt.
 `axe bot set NAME --shrink-at 200k`
 overrides that threshold per bot, and `axe bot show NAME` prints the `rotation` in
 effect. Done history goes to the bot's notes archive with

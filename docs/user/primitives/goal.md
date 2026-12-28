@@ -61,7 +61,7 @@ cat > g.json <<'JSON'
   "bots": ["ops"]
 }
 JSON
-axe goal add --file g.json
+axe goal add --file g.json --owner bot:ops
 axe goal activate faster-builds --why "Agreed: CI time is the bottleneck this quarter"
 axe goal record faster-builds "Caching node_modules should save about 90 s" --kind hypothesis
 ```

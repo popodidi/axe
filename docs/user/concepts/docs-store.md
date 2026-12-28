@@ -77,8 +77,8 @@ and blobs may publish one, `axe doc log` keeps each version, and
 Back the repository up with git (`git clone --mirror`); `axe backup` covers
 the database only.
 
-**Comments.** The portal and Desktop’s document pane share the same threads and text marks. On a Markdown doc select text
-and press **Comment** for a comment on that text; any doc, Markdown or not,
+**Comments.** The portal and Desktop's document pane share the same threads
+and text marks. On a Markdown doc select text and press **Comment** for a comment on that text; any doc, Markdown or not,
 takes comments on the whole doc (an HTML doc takes no inline comments, so
 nothing is added to its sandboxed frame). Every comment is in one
 **Comments** pane: the threads by state (Open, Resolved, All), then the box
@@ -106,7 +106,7 @@ subcommands; `axe doc comment <subcommand> --help` has the flags).
 **Ask a bot** hands the open comments to a bot as one wake in its
 background: on the page it opens a note prefilled with the doc and its open
 comments and a bot picker that always shows the bot it goes to; edit
-either, then send. Only **Send** wakes the bot. The wake line reads
+either; only **Send** wakes the bot. The wake line reads
 `via axe_control_plane <version>` on the portal or `via axe_desktop_app <version>`
 in Desktop.
 From the CLI, `axe doc comment ask <path> --bot <name>` (no default bot;
