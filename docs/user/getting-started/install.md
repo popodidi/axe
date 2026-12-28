@@ -211,3 +211,5 @@ Each step is reported to the server (`POST /api/dispatcher/upgrade`;
 `GET /api/node` shows the node's build and mode). `axe node --once`,
 `axe mono` and the `axe` inside Axe (macOS) never upgrade themselves. To stop upgrades, set `auto_upgrade = "off"`
 and restart the node; `axe.previous` is the binary to go back to by hand.
+
+[check](missing-page.md)
