@@ -110,6 +110,8 @@ test("a shell opens without a server and lives as long as its pane", async () =>
   await rig.openTerminal();
   const { page, app } = rig;
   const first = await rig.pid();
+  // Room for two panes on a small display too.
+  await page.getByTestId("chrome-chat-hide").click();
 
   // Beside it, a second one: every pane has a shell of its own.
   await page.locator('[data-control="pane-split-right"]').click();
@@ -240,7 +242,12 @@ test("keys, the clipboard, links and wide text", async () => {
   await page.locator("[data-terminal]").click();
 
   // Several lines pasted come in one piece, not as commands.
-  await rig.run("clear; bind 'set enable-bracketed-paste on'; echo ready");
+  if (MAC) {
+    // Its bash is too old to know them; zsh is the shell there.
+    await rig.run("exec zsh -f");
+    await rig.run("PS1='sh> '");
+  }
+  await rig.run(`clear; ${MAC ? "" : "bind 'set enable-bracketed-paste on'; "}echo ready`);
   await expect.poll(() => rig.rows().innerText()).toMatch(/^ready\s+sh>/m);
   await app.evaluate(({ clipboard }) => clipboard.writeText("echo first\necho 你好，世界"));
   await page.keyboard.press(MAC ? "Meta+v" : "Control+Shift+V");
