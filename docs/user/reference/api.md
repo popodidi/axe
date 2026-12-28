@@ -227,7 +227,10 @@ On top of the route table (`check_bot_exec_fields` in
   own bot's or task's secrets (a task run: its own task, or its task owner
   bot's) or the owner's reply key: never another bot's, a git credential
   or a runtime login; and a bot's form goes from its own bot (`--bot` with
-  `--channel tg`; a `--channel chat` card goes from the caller itself).
+  `--channel tg`; a `--channel chat` card goes from the caller itself),
+- submit a reply to a form for anything but its own bot or task. `GET
+  /api/forms` leaves such forms out and `GET /api/forms/<id>` answers 404;
+  the owner's reply key shows its state without the link.
 
 Each refusal at this extra security check is a 403 `{"error", "missing_perm": "iam.admin"}` and an
 `iam_events` row of kind `deny` (no owner alert).

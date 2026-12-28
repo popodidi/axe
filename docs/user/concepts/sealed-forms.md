@@ -79,6 +79,10 @@ axe form ask --channel tg --bot ops --purpose "Deploy token" --field token:secre
   owner's reply key), from its own bot: another bot's secrets and
   `--git` are the owner's to ask for (403; see
   [Security config](../reference/api.md#security-config)).
+- It also sees and answers only those: `axe form list` and `show` leave out
+  every other form (of the owner's reply key it sees the state, not the
+  link), and a reply it submits to another form is a 403. The owner answers
+  any form, from axe Desktop, the portal, Telegram or their own CLI.
 
 ## Forms in chat
 

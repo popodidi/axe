@@ -6,10 +6,7 @@ use serde_json::Value;
 /// `s` on one line and at most 120 characters: names in it come from the
 /// window, and must not read as lines of their own.
 pub fn plain(s: &str) -> String {
-    let one: String = s
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let one = crate::bot::one_line(s);
     match one.char_indices().nth(120) {
         Some((at, _)) => format!("{}...", &one[..at]),
         None => one,

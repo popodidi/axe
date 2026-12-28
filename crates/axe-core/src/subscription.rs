@@ -1311,6 +1311,7 @@ fn batch_body(conn: &Connection, wake: i64) -> Result<String> {
         rows.len()
     );
     for (task, kind, _, labels, event, title) in rows.iter().take(BATCH_LINE_CAP) {
+        let title = bot::one_line(title);
         if kind == "task" {
             let mark = crate::task_refs::mark(conn, &lines, *task);
             let labels = bracket_labels(labels);
