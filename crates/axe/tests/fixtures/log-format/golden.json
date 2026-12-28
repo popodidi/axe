@@ -1100,7 +1100,7 @@
     "failure": null,
     "lines": [
       null,
-      "bash: echo hello-from-tool",
+      "Print a greeting",
       null,
       null,
       "says: Hello from the mock.",
@@ -1157,7 +1157,7 @@
     "failure": null,
     "lines": [
       null,
-      "bash: echo hello-from-tool",
+      "Print a greeting",
       null,
       null,
       "says: Hello from the mock.",
@@ -1470,7 +1470,7 @@
       null,
       null,
       null,
-      "bash: echo hello-from-tool",
+      "Print a greeting",
       null,
       null,
       null,
