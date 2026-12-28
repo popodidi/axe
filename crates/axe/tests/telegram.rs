@@ -993,6 +993,7 @@ fn tg_send_refs_fall_back_to_links() {
         "goal:grow".into(),
         "bot:cos".into(),
         "widget:axe-pulse".into(),
+        "run:bot/7".into(),
         "chat:5".into(),
     ];
     let send = |rig: &Rig, extra: &[&str]| -> String {
@@ -1030,6 +1031,7 @@ fn tg_send_refs_fall_back_to_links() {
             format!("goal:grow {WEB}/goals/grow"),
             format!("bot:cos {WEB}/bots/cos"),
             format!("widget:axe-pulse {WEB}/d/widgets/axe-pulse/manifest.json"),
+            format!("run:bot/7 {WEB}/bots?botrun=7"),
             "chat:5".to_string(),
         ]
     );

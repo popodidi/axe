@@ -30,6 +30,7 @@ import { createHud } from "../../src/renderer/hud-store";
 import { createWorkspaceStore } from "../../src/renderer/workspace-store";
 import type { Field } from "@axe/sealed-form";
 import { MockApi, botOf, chatOf, fakeRecorder, runtimeOf } from "../../src/test/mock-api";
+import { seedRuns } from "./runs";
 
 const state = new URLSearchParams(location.search).get("state");
 const api = new MockApi(new Map(), state !== "d" && state !== "setup" && state !== "first");
@@ -446,7 +447,7 @@ if (state === "canvas") {
       at: Date.parse("2026-12-18T08:09:38Z"),
     },
   ];
-  api.runLogs.set(502, (q) => {
+  api.runLogs.set("task:502", (q) => {
     if (q?.before === 260) {
       return {
         ok: true,
@@ -466,7 +467,7 @@ if (state === "canvas") {
       },
     };
   });
-  api.runMetas.set(502, {
+  api.runMetas.set("task:502", {
     run: { id: 502, dispatcher: "node-synthetic-1" },
     start: { runtime: "claude-1", harness: "claude-code", use: "claude-code:claude-sonnet-4-6:medium", rule: "rule:synthetic", worktree: "/tmp/synthetic/task-4101" },
     usage: { status: "ok", turns: 3, models: [{ model: "claude-sonnet-4-6", input: 1450, output: 420, cache_read: 800, cache_write: 0, cost: 0.05 }] },
@@ -477,7 +478,7 @@ if (state === "canvas") {
       system_prompt: { text: "# Synthetic Run Instructions\nVerify carefully.", bytes: 46 },
     },
   });
-  api.runLogs.set(501, {
+  api.runLogs.set("task:501", {
     run: run4101Done,
     pruned: true,
     unavailable: "Log pruned by retention",
@@ -882,5 +883,7 @@ if (privacy) {
   api.botRuns = api.botRuns.filter((r) => !r.live);
 }
 if (privacy) api.privacyState = { ...api.privacyState, blocked: null, canSend: true, notice: true, ...(privacy === "basic" ? { serverMax: "basic" as const } : { question: { wording: 1 as const, again: false } }) };
-Object.assign(window, { lab: { api, hud, workspace, mic: fakeRecorder } });
+// `&runs=1`: synthetic bot runs with logs (runs.ts), for the run view.
+const runs = new URLSearchParams(location.search).get("runs") ? seedRuns(api) : undefined;
+Object.assign(window, { lab: { api, hud, workspace, mic: fakeRecorder, runs } });
 createRoot(document.getElementById("root")!).render(<App api={api} hud={hud} workspace={workspace} recorder={fakeRecorder} />);

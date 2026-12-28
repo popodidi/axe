@@ -37,7 +37,7 @@ import {
 import type { LinkModifiers, ResourceOpenRef } from "../shared/canvas/contract";
 import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
 import { isStoreWidgetId, storeWidgetIdFromPath, storeWidgetManifestPath, storeWidgetRef } from "../shared/canvas/store-widgets";
-import { parseRef, portalPath } from "../shared/refs";
+import { parseRef, parseRunId, portalPath } from "../shared/refs";
 import { loadStoreWidget } from "./canvas/store-widgets";
 import type { HudStore, PaneView } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";
@@ -47,7 +47,7 @@ const SHA256_RE = /^[0-9a-f]{64}$/i;
 
 export type ParsedAppLink =
   | { kind: "anchor"; hash: string }
-  | { kind: "preset"; widgetId: "axe.doc" | "axe.task" | "axe.blob" | "axe.chat" | "axe.browser"; bindings: Record<string, unknown> }
+  | { kind: "preset"; widgetId: "axe.doc" | "axe.task" | "axe.run" | "axe.blob" | "axe.chat" | "axe.browser"; bindings: Record<string, unknown> }
   | { kind: "bot"; bot: string }
   | { kind: "widget"; id: string }
   | { kind: "portal_ref"; ref: string }
@@ -142,7 +142,7 @@ export type AppLinkOptions = {
   name?: string;
   /** Optional thread id forwarded when opening a `chat:` in `axe.chat`. */
   threadId?: number;
-  /** How a `task:` starts, in the preview and in a pane (e.g. on one of its runs). */
+  /** How a `task:` starts, in the preview and in a pane (e.g. on its Runs tab). */
   view?: PaneView;
   /** Optional handler for in-document `#anchor` navigation. */
   onAnchor?: (hash: string) => void;
@@ -150,7 +150,7 @@ export type AppLinkOptions = {
 
 export type DispatchOutcome =
   | { ok: true; action: "anchor"; hash: string }
-  | { ok: true; action: "preview"; kind: "doc" | "task" | "blob" | "browser" | "widget" }
+  | { ok: true; action: "preview"; kind: "doc" | "task" | "run" | "blob" | "browser" | "widget" }
   | { ok: true; action: "chat"; chatId: number; threadId?: number }
   | { ok: true; action: "pane"; paneId: string; position: "fill" | "right" | "bottom" | "reuse"; tabId?: string }
   | { ok: true; action: "external"; url: string }
@@ -208,6 +208,10 @@ export function parseAppLink(rawTarget: string, serverHost?: string, serverUrl?:
         const taskId = Number(ref.id);
         if (!Number.isSafeInteger(taskId) || taskId <= 0) return { kind: "denied", reason: "invalid_target" };
         return { kind: "preset", widgetId: "axe.task", bindings: { taskId } };
+      }
+      case "run": {
+        const run = parseRunId(ref.id);
+        return run ? { kind: "preset", widgetId: "axe.run", bindings: run } : { kind: "denied", reason: "invalid_target" };
       }
       case "blob": {
         if (!SHA256_RE.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
@@ -681,6 +685,8 @@ export async function dispatchAppLink(
           ? `doc:${String(parsed.bindings.path)}`
           : parsed.widgetId === "axe.task"
             ? `task:${String(parsed.bindings.taskId)}`
+            : parsed.widgetId === "axe.run"
+              ? `run:${String(parsed.bindings.source)}/${String(parsed.bindings.runId)}`
             : parsed.widgetId === "axe.blob"
               ? `blob:${String(parsed.bindings.sha256)}`
               : `chat:${String(parsed.bindings.chatId)}`;
@@ -775,6 +781,15 @@ export async function dispatchAppLink(
           target: rawTarget.trim(),
         });
         return { ok: true, action: "preview", kind: "task" };
+      }
+      if (parsed.widgetId === "axe.run") {
+        ctx.hud.getState().setPreview({
+          kind: "run",
+          source: bindings.source === "bot" ? "bot" : "task",
+          runId: Number(bindings.runId),
+          target: rawTarget.trim(),
+        });
+        return { ok: true, action: "preview", kind: "run" };
       }
       if (parsed.widgetId === "axe.blob") {
         ctx.hud.getState().setPreview({

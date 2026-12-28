@@ -147,6 +147,9 @@ describe("search, previews and going back", () => {
     expect(await t.do("ui.preview", { target: "task:7" })).toMatchObject({ ok: true });
     expect(t.hud.getState().preview).toBeTruthy();
     expect(await t.do("ui.back")).toMatchObject({ ok: true, body: { closed: "preview" } });
+    expect(await t.do("ui.preview", { target: "run:bot/7" })).toMatchObject({ ok: true });
+    expect(t.hud.getState().preview).toMatchObject({ kind: "run", source: "bot", runId: 7 });
+    await t.do("ui.back");
     expect(await t.do("ui.preview", { target: "chat:7" })).toMatchObject(no("rc_invalid", "a chat has no preview", "chat.open"));
     for (const target of ["mailto:a@example.com", "file:///etc/passwd", "javascript:alert(1)", "nothing"]) expect(await t.do("ui.preview", { target }), target).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(t.hud.getState().preview).toBeNull();

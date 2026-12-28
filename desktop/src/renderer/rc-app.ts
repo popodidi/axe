@@ -142,7 +142,7 @@ async function preview(c: RcAppContext, target: string): Promise<RcUiReply> {
   const chat = link.kind === "preset" && link.widgetId === "axe.chat";
   if (chat) return no(400, "rc_invalid", "a chat has no preview", "open it: axe rc do chat.open chat=ID");
   const shows = link.kind === "preset" || link.kind === "widget" || (link.kind === "external" && /^https?:/.test(link.url));
-  if (!shows || !c.workspace) return no(400, "rc_invalid", `${target} has no preview`, "target is doc:<path>, task:<id>, blob:<sha256>, widget:<id>, tunnel:<id> or a web address");
+  if (!shows || !c.workspace) return no(400, "rc_invalid", `${target} has no preview`, "target is doc:<path>, task:<id>, run:task/<id>, run:bot/<id>, blob:<sha256>, widget:<id>, tunnel:<id> or a web address");
   const held = closeSettings(c);
   if (held) return held;
   c.hud.getState().setCmdk(false);

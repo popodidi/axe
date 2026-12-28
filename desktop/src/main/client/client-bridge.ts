@@ -139,6 +139,7 @@ function hostOf(url: string) {
   }
 }
 
+const runPath = ({ source, runId }: import("@axe-os/data-hub").RunKey) => (source === "bot" ? `/api/bot-runs/${runId}` : `/api/runs/${runId}`);
 const fail = <T>(status: number, error: string): Result<T> => ({ ok: false, status, error });
 
 /** How long a blob link a ref chip opens stays valid: an hour, enough to
@@ -1119,7 +1120,7 @@ export class ClientBridge {
   }
 
   getRunLog(
-    runId: number,
+    run: import("@axe-os/data-hub").RunKey,
     q?: import("@axe-os/api-types").RunLogQuery,
     signal?: AbortSignal,
   ): Promise<Result<import("@axe-os/api-types").RunLogReply>> {
@@ -1130,14 +1131,14 @@ export class ClientBridge {
     const qs = params.toString();
     return this.request<import("@axe-os/api-types").RunLogReply>(
       "GET",
-      `/api/runs/${runId}/log${qs ? `?${qs}` : ""}`,
+      `${runPath(run)}/log${qs ? `?${qs}` : ""}`,
       undefined,
       signal,
     );
   }
 
-  getRunMeta(runId: number, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").RunMeta>> {
-    return this.request<import("@axe-os/api-types").RunMeta>("GET", `/api/runs/${runId}/meta`, undefined, signal);
+  getRunMeta(run: import("@axe-os/data-hub").RunKey, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").RunMeta>> {
+    return this.request<import("@axe-os/api-types").RunMeta>("GET", `${runPath(run)}/meta`, undefined, signal);
   }
 
   /**

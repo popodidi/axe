@@ -111,8 +111,10 @@ export type AxeTransport = {
   getTask?(taskId: number, signal?: AbortSignal): Promise<Result<Task>>;
   getTaskEvents?(taskId: number, signal?: AbortSignal): Promise<Result<TaskEvent[]>>;
   listTaskRuns?(taskId: number, signal?: AbortSignal): Promise<Result<TaskRun[]>>;
-  getRunLog?(runId: number, q?: RunLogQuery, signal?: AbortSignal): Promise<Result<RunLogReply>>;
-  getRunMeta?(runId: number, signal?: AbortSignal): Promise<Result<RunMeta>>;
+  /** `GET /api/runs/<id>/log`, or `/api/bot-runs/<id>/log` for a bot run. */
+  getRunLog?(run: RunKey, q?: RunLogQuery, signal?: AbortSignal): Promise<Result<RunLogReply>>;
+  /** `GET /api/runs/<id>/meta`, or `/api/bot-runs/<id>/meta` for a bot run. */
+  getRunMeta?(run: RunKey, signal?: AbortSignal): Promise<Result<RunMeta>>;
   listTasks?(opts?: TasksListQuery, signal?: AbortSignal): Promise<Result<TaskSummary[]>>;
   /** `GET /api/runs`: task runs, newest first. */
   listRuns?(q?: RunsQuery, signal?: AbortSignal): Promise<Result<TaskRun[]>>;
@@ -148,6 +150,12 @@ export type HubEvent =
   | { type: "topics_changed"; seq: number; topics: string[] }
   | { type: "resync" };
 
+/** Which list of runs an id is from: task runs and bot runs are numbered separately. */
+export type RunSource = "task" | "bot";
+
+/** One run. An id alone does not name it. */
+export type RunKey = { source: RunSource; runId: number };
+
 /** Bounded view specifications that renderers (or Main consumers) subscribe to. */
 export type ViewSpec =
   | { kind: "chats.summary" }
@@ -173,8 +181,8 @@ export type ViewSpec =
   | { kind: "task.detail"; taskId: number }
   | { kind: "task.events"; taskId: number }
   | { kind: "task.runs"; taskId: number }
-  | { kind: "run.log"; runId: number }
-  | { kind: "run.meta"; runId: number }
+  | ({ kind: "run.log" } & RunKey)
+  | ({ kind: "run.meta" } & RunKey)
   | {
       kind: "tasks.list";
       /** One task state, or `active` (every state but done). Omitted: every task. */
@@ -419,6 +427,7 @@ export type TaskRunsSnapshot = {
 
 export type RunMetaSnapshot = {
   kind: "run.meta";
+  source: RunSource;
   runId: number;
   status: ViewStatus;
   meta: RunMeta | null;
@@ -427,22 +436,27 @@ export type RunMetaSnapshot = {
 
 export type RunLogSnapshot = {
   kind: "run.log";
+  source: RunSource;
   runId: number;
   status: ViewStatus;
-  run: TaskRun | null;
+  /** A `TaskRun` or a `BotRun`, by `source`. */
+  run: TaskRun | BotRun | null;
   lines: RunLogLine[];
   pageStart: number | null;
   pageEnd: number | null;
   pageSize: number;
   generation: string | null;
   beginning: boolean;
-  full: boolean;
+  /** The window was moved to older lines and no longer follows the end; `resetRunLog` goes back. */
+  detached: boolean;
   finished: boolean;
   loadingMore: boolean;
   pruned: boolean;
   unavailable: string | null;
   retryable: boolean;
   error: string | null;
+  /** The HTTP status behind `error` (0: no answer), null without one. */
+  errorStatus: number | null;
 };
 
 /** `GET /api/runs` / `GET /api/bot-runs` query. */
@@ -798,6 +812,9 @@ export type NodesListDiff = {
   order: string[];
 };
 
+/** A run log's change: every other field, the lines gone from the front and the ones added at the end. */
+export type RunLogDiff = Omit<RunLogSnapshot, "lines"> & { drop: number; append: RunLogLine[] };
+
 export type ViewDiff =
   | ChatsSummaryDiff
   | ChatsSearchDiff
@@ -805,7 +822,8 @@ export type ViewDiff =
   | ChatMessagesDiff
   | RefsBatchDiff
   | BotsListDiff
-  | NodesListDiff;
+  | NodesListDiff
+  | RunLogDiff;
 
 export type ViewPatch =
   | { subId: string; prevRev: number; rev: number; kind: "snapshot"; data: ViewSnapshot }
@@ -842,8 +860,8 @@ export type TouchScope =
   | { kind: "task.detail"; taskId: number }
   | { kind: "task.events"; taskId: number }
   | { kind: "task.runs"; taskId: number }
-  | { kind: "run.log"; runId: number }
-  | { kind: "run.meta"; runId: number }
+  | ({ kind: "run.log" } & RunKey)
+  | ({ kind: "run.meta" } & RunKey)
   | {
       kind: "tasks.list";
       /** One task state, or `active` (every state but done). Omitted: every task. */
@@ -902,8 +920,8 @@ export type HubAction =
   | { type: "markRead"; chatId: number; seq: number }
   | { type: "loadOlderMessages"; chatId: number; limit?: number }
   | { type: "loadMessagesUntil"; chatId: number; targetId: number; limit?: number }
-  | { type: "loadOlderRunLog"; runId: number }
-  | { type: "resetRunLog"; runId: number }
+  | ({ type: "loadOlderRunLog" } & RunKey)
+  | ({ type: "resetRunLog" } & RunKey)
   | { type: "loadMoreChats"; q: string; chatKind?: ChatSearchKind; limit?: number }
   | { type: "loadMoreThreads"; parentChatId: number; q?: string; archived?: boolean; limit?: number }
   | { type: "loadMoreResources"; q: string; kinds?: SearchKind[]; scope?: string; limit?: number }
@@ -942,7 +960,7 @@ export type HubActionResult<A extends HubAction = HubAction> =
                 : A extends { type: "loadMessagesUntil" }
                   ? Result<{ found: boolean }>
                   : A extends { type: "loadOlderRunLog" }
-                    ? Result<{ loaded: number; beginning: boolean; full: boolean }>
+                    ? Result<{ loaded: number; beginning: boolean; detached: boolean }>
                     : A extends { type: "resetRunLog" }
                       ? Result<null>
                   : A extends { type: "loadMoreChats" | "loadMoreThreads" }

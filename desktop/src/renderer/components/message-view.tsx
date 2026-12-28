@@ -243,11 +243,11 @@ function Reactions({ chatId, m, me, readOnly }: { chatId: number; m: ChatMessage
   );
 }
 
-const PREVIEW_REF_KINDS = new Set(["doc", "task", "blob", "tunnel", "widget"]);
+const PREVIEW_REF_KINDS = new Set(["doc", "task", "run", "blob", "tunnel", "widget"]);
 const CHAT_REF_KINDS = new Set(["chat", "bot"]);
 
 /** The words a ref's open action shows: preview for supported primitives
- * (doc/task/blob/tunnel), chat navigation for chat/bot, Portal for the rest. */
+ * (doc/task/run/blob/tunnel), chat navigation for chat/bot, Portal for the rest. */
 const refAction = (v: RefView) => (PREVIEW_REF_KINDS.has(v.kind) || CHAT_REF_KINDS.has(v.kind) ? "Open" : "↗");
 const refHint = (v: RefView) =>
   CHAT_REF_KINDS.has(v.kind)

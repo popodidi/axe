@@ -260,13 +260,14 @@ export class MockApi implements AxeApi {
   stats = new Map<string, Record<string, unknown>>();
   taskEvents = new Map<number, import("@axe-os/api-types").TaskEvent[]>();
   taskRuns = new Map<number, import("@axe-os/api-types").TaskRun[]>();
-  /** Per-run log responder: static reply or function handling `(q)` for pagination/live updates. */
+  /** Per-run log responder by `task:<id>` or `bot:<id>`: static reply or function handling `(q)` for pagination/live updates. */
   runLogs = new Map<
-    number,
+    string,
     | import("@axe-os/api-types").RunLogReply
     | ((q?: import("@axe-os/api-types").RunLogQuery) => import("@axe-os/api-types").Result<import("@axe-os/api-types").RunLogReply>)
   >();
-  runMetas = new Map<number, import("@axe-os/api-types").RunMeta>();
+  /** By `task:<id>` or `bot:<id>`. */
+  runMetas = new Map<string, import("@axe-os/api-types").RunMeta>();
   tunnels = new Map<string, import("@axe-os/api-types").TunnelDetail>();
   workspaces = new Map<string, unknown>();
   /** Per-profile companion/view state (Main's `ui-state.json`). */
@@ -433,22 +434,22 @@ export class MockApi implements AxeApi {
           if (f) return { ok: false, status: f.status, error: f.error };
           return { ok: true, value: structuredClone(this.taskRuns.get(taskId) ?? []) };
         },
-        getRunLog: async (runId, q) => {
-          const key = `run.log:${runId}`;
+        getRunLog: async ({ source, runId }, q) => {
+          const key = `run.log:${source}:${runId}`;
           this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
           const f = this.failing.get(key) ?? this.failing.get("run.log");
           if (f) return { ok: false, status: f.status, error: f.error };
-          const entry = this.runLogs.get(runId);
+          const entry = this.runLogs.get(`${source}:${runId}`);
           if (!entry) return { ok: false, status: 404, error: `run ${runId} not found` };
           if (typeof entry === "function") return structuredClone(entry(q));
           return { ok: true, value: structuredClone(entry) };
         },
-        getRunMeta: async (runId) => {
-          const key = `run.meta:${runId}`;
+        getRunMeta: async ({ source, runId }) => {
+          const key = `run.meta:${source}:${runId}`;
           this.resourceReads.set(key, (this.resourceReads.get(key) ?? 0) + 1);
           const f = this.failing.get(key) ?? this.failing.get("run.meta");
           if (f) return { ok: false, status: f.status, error: f.error };
-          const m = this.runMetas.get(runId);
+          const m = this.runMetas.get(`${source}:${runId}`);
           return m ? { ok: true, value: structuredClone(m) } : { ok: false, status: 404, error: `run ${runId} not found` };
         },
         listTunnels: async () => {

@@ -5,7 +5,7 @@
  */
 import { isStoreWidgetId, storeWidgetManifestPath } from "./canvas/store-widgets";
 
-export const REF_KINDS = ["task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat", "routine", "widget"] as const;
+export const REF_KINDS = ["task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat", "routine", "widget", "run"] as const;
 export type RefKind = (typeof REF_KINDS)[number];
 
 export function parseRef(ref: string): { kind: RefKind; id: string } | null {
@@ -15,6 +15,14 @@ export function parseRef(ref: string): { kind: RefKind; id: string } | null {
   const id = ref.slice(i + 1).replace(/^#/, "");
   if (!REF_KINDS.includes(kind) || !id || /[\s]/.test(id)) return null;
   return { kind, id };
+}
+
+/** A `run:` ref's id: `task/12` or `bot/34`. Task runs and bot runs are
+ * numbered separately, so a number alone names no run. */
+export function parseRunId(id: string): { source: "task" | "bot"; runId: number } | null {
+  const m = /^(task|bot)\/(\d{1,18})$/.exec(id);
+  const runId = Number(m?.[2]);
+  return m && Number.isSafeInteger(runId) && runId > 0 ? { source: m[1] as "task" | "bot", runId } : null;
 }
 
 /** Portal pages Desktop links to by name (`page:runtimes`). */
@@ -47,6 +55,10 @@ export function portalPath(ref: string): string | null {
       return `/tunnels/${encodeURIComponent(r.id)}`;
     case "widget":
       return isStoreWidgetId(r.id) ? `/d/${storeWidgetManifestPath(r.id)}` : null;
+    case "run": {
+      const run = parseRunId(r.id);
+      return run && (run.source === "bot" ? `/bots?botrun=${run.runId}` : `/tasks?run=${run.runId}`);
+    }
     case "blob":
     case "chat":
       return null;
@@ -73,6 +85,10 @@ export function normalizeRef(word: string): string | null {
     id = String(BigInt(id));
   } else if (kind === "doc") {
     id = (id.split(/[#?]/)[0] ?? "").replace(/:[\d-]+$/, "").replace(/^\/+/, "");
+  } else if (kind === "run") {
+    const run = parseRunId(id.toLowerCase());
+    if (!run) return null;
+    id = `${run.source}/${run.runId}`;
   } else if (kind === "blob") id = id.toLowerCase();
   return id ? `${kind}:${id}` : null;
 }

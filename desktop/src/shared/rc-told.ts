@@ -12,7 +12,7 @@ import { VOICE_LANGUAGES } from "./voice";
 export type Told = { summary: string; target: "companion" | "window" };
 
 /** The panes that show one thing; the others go by their title. */
-const ONE: Record<string, string> = { "axe.doc": "a document", "axe.blob": "a file", "axe.task": "a task", "axe.chat": "a chat in the canvas", "axe.browser": "a web page" };
+const ONE: Record<string, string> = { "axe.doc": "a document", "axe.blob": "a file", "axe.task": "a task", "axe.run": "a run", "axe.chat": "a chat in the canvas", "axe.browser": "a web page" };
 
 function widgetText(id: unknown): string {
   if (typeof id !== "string") return "a pane";

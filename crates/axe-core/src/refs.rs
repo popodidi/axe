@@ -15,6 +15,7 @@
 //! | `blob:SHA` | 64 hex digits (lower case) |
 //! | `service:NAME`, `bot:NAME` | a service or bot name |
 //! | `tunnel:ID` | a tunnel id |
+//! | `run:task/N`, `run:bot/N` | a task's or a bot's run (numbered separately) |
 //! | `widget:ID` | a store widget id (`widgets/ID/manifest.json`; not `axe.*`) |
 //!
 //! Text is read for refs ([`cited`]) only where they are typed: `kind:id`
@@ -35,8 +36,8 @@ use crate::hosts::Links;
 use crate::task_refs::{decode, number, until, words};
 
 /// The kinds a ref may have.
-pub const KINDS: [&str; 10] = [
-    "task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat", "routine", "widget",
+pub const KINDS: [&str; 11] = [
+    "task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat", "routine", "widget", "run",
 ];
 /// Where a store widget's manifest doc lives: `widgets/<id>/manifest.json`
 /// (`axe widget`, Desktop `store-widgets.ts`).
@@ -117,6 +118,20 @@ fn widget_of_doc(path: &str) -> Option<String> {
     widget_id(id)
 }
 
+/// A run's id: `task/12` or `bot/34`, as [`run_of`] reads it back.
+fn run_id(s: &str) -> Option<String> {
+    let s = s.to_ascii_lowercase();
+    let (source, n) = s.split_once('/')?;
+    let n = positive(n).filter(|_| !n.starts_with('#'))?;
+    matches!(source, "task" | "bot").then(|| format!("{source}/{n}"))
+}
+
+/// A run ref's id apart: whether it is a bot's, and its number.
+fn run_of(id: &str) -> Option<(bool, i64)> {
+    let (source, n) = id.split_once('/')?;
+    Some((source == "bot", n.parse().ok()?))
+}
+
 /// Parses `kind:id` (rules in the module doc).
 pub fn parse(s: &str) -> Result<Ref> {
     let s = s.trim();
@@ -150,6 +165,7 @@ pub fn parse(s: &str) -> Result<Ref> {
             crate::bot::check_name(id).map_err(|e| bad(format!("{e}")))?;
             id.to_string()
         }
+        "run" => run_id(id).ok_or_else(|| bad("want task/N or bot/N, N a run's number".into()))?,
         "widget" => widget_id(id).ok_or_else(|| {
             bad("want a widget id (1-64 of a-z, 0-9, '.', '_', '-'; not axe.*)".into())
         })?,
@@ -307,6 +323,10 @@ pub fn link(
         "bot" => links.page(&format!("/bots/{}", enc(&r.id))),
         "service" => links.page(&format!("/services/{}", enc(&r.id))),
         "tunnel" => links.tunnel(&r.id),
+        "run" => links.page(&match run_of(&r.id)? {
+            (true, n) => format!("/bots?botrun={n}"),
+            (false, n) => format!("/tasks?run={n}"),
+        }),
         "widget" => links.doc(&widget_manifest(&r.id)),
         "blob" => {
             let path = blobs?.link_path(&r.id, None, now + crate::blob::MAX_LINK_SECS);
@@ -383,6 +403,13 @@ fn check_ref_iam(src: &Sources, r: &Ref) -> Result<()> {
         "goal" => ("goal.rw", "*".into()),
         "bot" => ("bot.read", format!("bot:{}", r.id)),
         "chat" => ("chat.member", "*".into()),
+        "run" => match run_of(&r.id) {
+            Some((true, n)) => match crate::bot::get_run(src.conn, n) {
+                Ok(run) => ("bot.read", format!("bot:{}", run.bot)),
+                Err(_) => bail!("unavailable"),
+            },
+            _ => ("task.rw", "*".into()),
+        },
         _ => bail!("unavailable"),
     };
     if !crate::iam::check(src.conn, ctx, perm, &resource)? {
@@ -464,6 +491,21 @@ fn meta(src: &Sources, r: &Ref) -> Result<Value> {
             json!({"state": b.state, "archived": b.archived, "live_runs": b.live_runs,
                 "contexts": contexts.len(), "active_contexts": active})
         }
+        "run" => match run_of(&r.id).ok_or_else(|| anyhow!("not a run"))? {
+            (true, n) => {
+                let run = crate::bot::get_run(conn, n)?;
+                json!({"title": null, "bot": run.bot, "agent": run.agent, "live": run.live,
+                    "exit_code": run.exit_code, "started_at": run.started_at,
+                    "ended_at": run.ended_at})
+            }
+            (false, n) => {
+                let run = crate::db::get_run(conn, n)?;
+                let t = crate::db::get_task(conn, run.task_id)?;
+                json!({"title": t.title, "task": run.task_id, "agent": run.agent,
+                    "live": run.live, "exit_code": run.exit_code,
+                    "started_at": run.started_at, "ended_at": run.ended_at})
+            }
+        },
         "widget" => {
             let docs = src.docs.ok_or_else(|| anyhow!("no doc store"))?;
             let path = widget_manifest(&r.id);
@@ -608,6 +650,8 @@ mod tests {
             ("bot:axe-os", "bot:axe-os"),
             ("widget:axe-pulse", "widget:axe-pulse"),
             ("Widget:cost.v2_b", "widget:cost.v2_b"),
+            ("run:task/12", "run:task/12"),
+            ("Run:Bot/034", "run:bot/34"),
         ] {
             assert_eq!(parse(s).unwrap().to_string(), want, "{s}");
         }
@@ -630,6 +674,11 @@ mod tests {
             "widget:axe.chat",
             "widget:-x",
             "widget:a/b",
+            "run:12",
+            "run:task/0",
+            "run:task/#12",
+            "run:chat/12",
+            "run:bot/12/3",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
@@ -642,7 +691,8 @@ mod tests {
              goal:grow service:feed tunnel:k3x9 chat:3 blob:{SHA} again task:3089 routine:25 \
              http://axe.hlab/tasks/41 http://axe.hlab/routines/9?q=x http://axe.hlab/d/a/b.md http://axe.hlab/goals/ship \
              http://axe.hlab/bots/tn-cos http://axe.hlab/services/trader http://axe.hlab/tunnels/q1 \
-             https://b.axe.hlab/b/{}/r.pdf?exp=1&sig=2 http://x/doc?path=c%2Fd.md card:4 https://x.io/y",
+             https://b.axe.hlab/b/{}/r.pdf?exp=1&sig=2 http://x/doc?path=c%2Fd.md card:4 https://x.io/y \
+             run:bot/5, run:5",
             "b".repeat(64)
         );
         assert_eq!(
@@ -666,6 +716,7 @@ mod tests {
                 "tunnel:q1",
                 &format!("blob:{}", "b".repeat(64)),
                 "doc:c/d.md",
+                "run:bot/5",
             ]
         );
     }

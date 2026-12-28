@@ -363,7 +363,7 @@ store widgets, links a web page sends to a new window, and notifications
   **bottom** from a horizontal one). Opening a pane or tab from **Full** chat
   switches to **Side** and keeps your conversation, draft and scroll position.
 - **⌥** wins over **⌘** and **⇧** and leaves the canvas and the preview alone;
-  `doc:`, `task:`, `blob:`, `chat:`, `bot:` and `widget:` refs ignore it. Axe
+  `doc:`, `task:`, `run:`, `blob:`, `chat:`, `bot:` and `widget:` refs ignore it. Axe
   hands over any `https:` URL, but `http:` only for the connected server (a
   toast says so when it refuses).
 - **Inside a web page**, links work as the page wrote them. One that asks for a
@@ -424,7 +424,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 - **Workspace (Canvas):** the inset card under the strip (`desktop/src/renderer/canvas/`).
   When empty it shows the dot canvas; when populated it renders a recursive
   binary split-tree of bundled `canvas.widget.v1` presets (`axe.doc`,
-  `axe.blob`, `axe.task`, `axe.chat`, `axe.browser`, and the overviews
+  `axe.blob`, `axe.task`, `axe.run`, `axe.chat`, `axe.browser`, and the overviews
   `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`,
   `axe.fleet`, `axe.goals` and `axe.pulse`) backed by the shared Main-hosted data hub
   (`@axe-os/data-hub`):
@@ -459,10 +459,14 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     accessible alt-text fallback when a blob is unavailable),
     `axe.blob` (image fit/actual and text previews over `axe-blob://`), and
     `axe.task` (`Spec | Artifacts | Events | Runs`, where **Runs** lists actual
-    runs with status, duration, and runtime/model and opens an in-pane Control
-    Plane-style trace viewer with collapsible tool calls, filters, bounded older
-    history pagination, raw-event inspection, and a run details rail) keep
-    the source content read-only; `axe.chat`
+    runs with status, duration, and runtime/model and opens one in the run
+    view of `axe.run`) keep the source content read-only. `axe.run` shows one
+    run of a task or of a bot (`{"source": "task" | "bot", "runId": N}`), live
+    or finished: what started it, then its messages and steps in order, one
+    line each (click one for its input and output), with filters and **Details**
+    (runtime, cost and tokens when it ends, prompts). It keeps to the newest
+    step until you scroll up, reads the log only while it is open and never
+    controls the run. `axe.chat`
     wraps the existing chat surface with sending preserved. `axe.browser` hosts
     the authenticated Control Plane, ordinary websites, and `tunnel:` POCs in
     Main-managed isolated `WebContentsView`s (`persist:axe-browser-<profile>`,
@@ -519,8 +523,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       dot and text tone (running, done, failed, interrupted when the node
       stopped or reconciled it), runtime, duration and start; a running run
       also shows what it is doing. It updates live as runs start, report and
-      end. A task run opens its task on the **Runs** tab with that run
-      selected; a bot run opens the chat with that bot.
+      end. Each row opens its run in `axe.run`.
     - `axe.attention` lists what waits on you: every escalated task with
       what it asked and its category from its latest escalation
       (`GET /api/asks`), decisions and approvals first, then the longest
@@ -572,8 +575,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       tasks, services and routines. The bot menu narrows the page
       to one bot. The dots hold still under reduced motion.
     - Rows open by [the click rule](#open-an-item-the-click-rule): a click
-      previews. **⌘-click** opens the task in a pane beside the view, and the
-      next **⌘-click** reuses that pane.
+      previews. **⌘-click** opens the task or run in a pane beside the view, and
+      the next **⌘-click** reuses that pane.
     - Filters, range and breakdown are pane config, so they persist with the
       workspace and an RC `workspace.pane.open` can set them
       (`config: {"filter": "escalated"}`, `config: {"range": "30d"}`,
@@ -1182,7 +1185,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `sidebar.open`, `sidebar.width` | `true` \| `false`; px | the chat list of the full chat; opening it needs `companion.form=full` (`view`) |
 | `chat.threadFocus`, `chat.threadWidth` | `true` \| `false`; px | whether the open thread takes the whole full chat, and its width beside it (`view`) |
 | `search.open` (action) | optional `query`, `filter` (`bot`, `thread`, `task`, `doc`, `blob`, `widget`) | opens ⌘K search, with that text and filter filled in (`view`) |
-| `ui.preview` (action) | `target`: `doc:<path>`, `task:<id>`, `blob:<sha256>`, `widget:<id>`, `tunnel:<id>` or a web address | previews that item, as a click on it does (`view`) |
+| `ui.preview` (action) | `target`: `doc:<path>`, `task:<id>`, `run:task/<n>` or `run:bot/<n>`, `blob:<sha256>`, `widget:<id>`, `tunnel:<id>` or a web address | previews that item, as a click on it does (`view`) |
 | `ui.back` (action) | none | closes the topmost layer, as Esc does: Settings, a preview, search, the open thread, the full chat. Leaves unsaved Settings, a voice message, a reply and a new thread of yours alone (`view`) |
 | `ui.controls` (action) | none | lists the small buttons on screen that `ui.click` can click: command, label, pane and whether each is on (`view`) |
 | `ui.click` (action) | `command`, optional `pane`, `label` | clicks one of them, such as a section of a pane, **Retry** or **Show more** (`view`) |

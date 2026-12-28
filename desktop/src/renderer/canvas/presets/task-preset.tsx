@@ -7,18 +7,15 @@
  * pane header). Single title/status hierarchy — never duplicates title in the
  * pane header or status badge in the body.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Components } from "react-markdown";
+import { useCallback, useEffect, useState } from "react";
 import { Alert, formatTaskStateLabel, fullDate, Markdown, PaneSection, Skeleton, StatusIcon, Tabs, taskNodeOf } from "@axe-os/ui";
 import type { NodesListSnapshot, TaskDetailSnapshot, TaskEventsSnapshot, TaskRunsSnapshot } from "@axe-os/data-hub";
 import { nodeTitleOf } from "../../node-title";
-import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../../shared/canvas/contract";
-import { useAxe } from "../../api";
+import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useWorkspaceStore } from "../../workspace-store";
-import { linkOptions } from "../../link-router";
-import { useLinkDispatch } from "../link-context";
-import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownImg, canvasMarkdownUrlTransform } from "../markdown-media";
-import { TaskRunsSection } from "./task-run-trace";
+import { useCanvasMarkdown } from "../canvas-markdown";
+import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownUrlTransform } from "../markdown-media";
+import { TaskRunsSection } from "./task-runs";
 import styles from "./task-preset.module.css";
 
 type TaskTab = "spec" | "artifacts" | "events" | "runs";
@@ -38,9 +35,7 @@ function headerTone(state: string): "neutral" | "info" | "warning" | "danger" {
 }
 
 export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
-  const api = useAxe();
   const workspace = useWorkspaceStore();
-  const links = useLinkDispatch();
   const taskId = Number(pane.bindings.taskId ?? 0);
   const tab: TaskTab =
     pane.config.tab === "events" || pane.config.tab === "artifacts" || pane.config.tab === "runs"
@@ -79,22 +74,6 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   if (prevTaskId !== taskId) {
     setPrevTaskId(taskId);
     setSelectedRunIdState(null);
-  }
-
-  // Another view (`axe.runs`) can pick the run to show by writing this pane's
-  // UI state; follow it when it names this task.
-  const requested = pane.uiState as { selectedRunId?: unknown; selectedRunTaskId?: unknown } | undefined;
-  const requestedRunId =
-    requested?.selectedRunTaskId === taskId &&
-    typeof requested.selectedRunId === "number" &&
-    Number.isSafeInteger(requested.selectedRunId) &&
-    requested.selectedRunId > 0
-      ? requested.selectedRunId
-      : null;
-  const [prevRequested, setPrevRequested] = useState<number | null>(null);
-  if (prevRequested !== requestedRunId) {
-    setPrevRequested(requestedRunId);
-    if (requestedRunId !== null) setSelectedRunIdState(requestedRunId);
   }
 
   useEffect(() => {
@@ -136,33 +115,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
     else workspace.getState().configurePane(pane.paneId, patch);
   };
 
-  const openHref = useCallback(
-    (href: string | undefined, e: LinkModifiers) => {
-      if (!href) return;
-      if (links) void links.openLink(href, linkOptions(e));
-      else void api.openExternal(href);
-    },
-    [api, links],
-  );
-
-  const mdComponents = useMemo<Components>(
-    () => ({
-      a: ({ href, children }) => (
-        <a data-command="link.open"
-          data-control="link"
-          href={href}
-          onClick={(e) => {
-            e.preventDefault();
-            openHref(href, e);
-          }}
-        >
-          {children}
-        </a>
-      ),
-      img: canvasMarkdownImg,
-    }),
-    [openHref],
-  );
+  const { openHref, mdComponents } = useCanvasMarkdown();
 
   if (!taskSnap || taskSnap.status === "loading" || taskSnap.status === "idle") {
     return (
@@ -349,7 +302,6 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
           selectedRunId={selectedRunId}
           onSelectRun={setSelectedRunId}
           host={host}
-          mdComponents={mdComponents}
         />
       )}
     </div>

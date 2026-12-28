@@ -4,20 +4,18 @@
  * Task runs (`GET /api/runs`) and bot runs (`GET /api/bot-runs`) in one feed,
  * newest start first, from the data hub's `runs.list`: running counts, a
  * filter row (all, running, failed; task or bot runs) and a dense list with
- * each run's runtime, duration and, while it runs, what it is doing. A task
- * run opens its task on the Runs tab with that run selected and a bot run the
- * chat with that bot, both by the click rule (`useTaskPane`). No actions and
+ * each run's runtime, duration and, while it runs, what it is doing. A row
+ * opens its run (`axe.run`) by the click rule (`useRunPane`). No actions and
  * no CLI hints: chat stays the mutation surface.
  */
-import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, duration, LiveDot, relTime, Select, Skeleton, type Option } from "@axe-os/ui";
 import type { RefsBatchSnapshot, RunsListItem, RunsListSnapshot } from "@axe-os/data-hub";
 import { runFailed } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
-import { useWorkspace, useWorkspaceStore } from "../../workspace-store";
-import { linkOptions } from "../../link-router";
-import { useLinkDispatch } from "../link-context";
-import { useTaskPane } from "./overview-parts";
+import { useWorkspaceStore } from "../../workspace-store";
+import { useRunPane } from "./overview-parts";
+import { contextLabel, OUTCOME_LABEL, runOutcome } from "./run-text";
 import styles from "./overview-preset.module.css";
 
 export type RunsFilter = "all" | "running" | "failed";
@@ -44,26 +42,6 @@ function filterOf(v: unknown): RunsFilter {
 
 function sourceOf(v: unknown): RunsSource {
   return v === "task" || v === "bot" ? v : "all";
-}
-
-/** A run's outcome for its text tone: running, failed, interrupted (the node stopped or reconciled it) or done. */
-export function runOutcome(run: RunsListItem): "running" | "failed" | "interrupted" | "done" {
-  if (run.live) return "running";
-  if (runFailed(run)) return "failed";
-  const reason = run.source === "task" ? run.end_reason : run.stop_reason;
-  if (reason && reason !== "exit") return "interrupted";
-  return "done";
-}
-
-const OUTCOME_LABEL = { running: "Running", failed: "Failed", interrupted: "Interrupted", done: "Done" } as const;
-
-/** A bot run's context in words: `background`, `axe_chat:12` -> `Chat 12`, `telegram:…` -> `Telegram`. */
-export function contextLabel(context: string | undefined): string {
-  if (!context) return "";
-  if (context === "background") return "Background";
-  if (context.startsWith("axe_chat:")) return `Chat ${context.slice("axe_chat:".length)}`;
-  if (context.startsWith("telegram:")) return "Telegram";
-  return context;
 }
 
 /** Counts for the summary strip, over the fetched runs. */
@@ -96,7 +74,6 @@ function useNow(intervalMs: number): number {
 
 export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const workspace = useWorkspaceStore();
-  const links = useLinkDispatch();
   const filter = filterOf(pane.config.filter);
   const source = sourceOf(pane.config.source);
   const [snap, setSnap] = useState<RunsListSnapshot | null>(null);
@@ -162,22 +139,8 @@ export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
     [host, workspace, pane.paneId],
   );
 
-  // The run shown in the `axe.task` pane this view opened.
-  const { openTask, linkedPaneId } = useTaskPane(pane, host);
-  const shownRunId = useWorkspace((s) => {
-    const linked = linkedPaneId ? s.panes[linkedPaneId] : undefined;
-    if (!linked || linked.config.tab !== "runs") return null;
-    const n = (linked.uiState as { selectedRunId?: unknown } | undefined)?.selectedRunId;
-    return typeof n === "number" ? n : null;
-  });
-
-  const openRun = (run: RunsListItem, e: MouseEvent) => {
-    if (run.source === "bot") {
-      if (links) void links.openLink(`bot:${run.bot}`, linkOptions(e));
-      return;
-    }
-    openTask(run.task_id, e, { config: { tab: "runs" }, uiState: { selectedRunId: run.id, selectedRunTaskId: run.task_id } });
-  };
+  // ⌘-click shows the run in the `axe.run` pane this view opened before, else beside it.
+  const { openRun, shown } = useRunPane(pane, host);
 
   const retry = () => host.hub.touch("runs", { force: true });
   const narrowed = filter !== "all" || source !== "all";
@@ -246,9 +209,9 @@ export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
                     type="button"
                     className={styles.row}
                     data-outcome={outcome}
-                    data-selected={(r.source === "task" && shownRunId === r.id) || undefined}
+                    data-selected={(shown?.source === r.source && shown.runId === r.id) || undefined}
                     data-testid={`runs-row-${key}`}
-                    onClick={(e) => openRun(r, e)}
+                    onClick={(e) => openRun({ source: r.source, runId: r.id }, e)}
                     title={r.source === "task" ? `Task #${r.task_id} · run #${r.id}` : `Bot ${r.bot} · run #${r.id}`}
                   >
                     <span className={styles.lead} aria-hidden="true">

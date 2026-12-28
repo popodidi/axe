@@ -54,6 +54,7 @@
  * kept per profile (`profileId`) and is not persisted across reloads.
  */
 import { createContext, useContext } from "react";
+import type { RunSource } from "@axe-os/data-hub";
 import type { ChatMessage } from "../shared/api-types";
 import type { SEARCH_FILTERS } from "../shared/search-filters";
 import type { ChatShortcutCommand } from "../shared/shortcuts";
@@ -70,6 +71,7 @@ export type PaneView = { config?: Record<string, unknown>; uiState?: Record<stri
 export type PreviewModalItem =
   | { kind: "doc"; path: string; version?: string; target: string }
   | { kind: "task"; taskId: number; view?: PaneView; target: string }
+  | { kind: "run"; source: RunSource; runId: number; target: string }
   | { kind: "blob"; sha256: string; name?: string; target: string }
   | { kind: "browser"; url?: string; tunnelId?: string; target: string }
   /** A store widget (`widget:<id>`), mounted live in the sandbox while the modal is open. */

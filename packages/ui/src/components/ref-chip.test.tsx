@@ -43,6 +43,13 @@ describe("refView per kind", () => {
     expect(refView("service:s", { ref: "service:s", found: true, state: "running", kind: "long-running" })).toMatchObject({ note: "long-running", tone: "success" });
   });
 
+  it("words a run by its bot or its task, and says when it is live or failed", () => {
+    const run = (ref: string, r: Partial<ResolvedRef>) => refView(ref, { ref, found: true, agent: "claude-1", started_at: "2026-12-16T09:00:00Z", ...r }, NOW);
+    expect(run("run:bot/34", { bot: "cos", live: true, exit_code: null })).toMatchObject({ title: "cos", idText: "run #34", note: "running", tone: "info", meta: ["cos", "claude-1"], description: "Started 1h ago" });
+    expect(run("run:task/12", { title: "Fix the list", task: 7, live: false, exit_code: 1 })).toMatchObject({ title: "Fix the list", idText: "run #12", note: "failed", tone: "danger", meta: ["#7", "claude-1"] });
+    expect(run("run:task/12", { title: "Fix the list", task: 7, live: false, exit_code: 0 })).toMatchObject({ note: "", tone: "muted" });
+  });
+
   it("words a widget by its title and version, the id when untitled", () => {
     const w = (r: Partial<ResolvedRef>) => refView("widget:ops-pulse", { ref: "widget:ops-pulse", found: true, ...r }, NOW);
     expect(w({ title: "Ops Pulse", version: "2.1.0", description: "Live" })).toMatchObject({

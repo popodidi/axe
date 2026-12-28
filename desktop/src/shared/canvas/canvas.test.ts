@@ -184,6 +184,27 @@ describe("Tier-2 live dev: bundle SHA remount and store update detection", () =>
 });
 
 describe("central link dispatch & BSP alternating split-tree UX", () => {
+  it.each(["task", "bot"] as const)("opens a %s run by the click rule: preview, pane, new tab, or its Portal page", async (source) => {
+    const api = new MockApi();
+    const hud = createHud({ form: "side", chatId: 1 });
+    const workspace = createWorkspaceStore();
+    const ctx = { api, workspace, hud, serverHost: "axe.example.com" };
+    const ref = `run:${source}/7`;
+    const run = { widgetId: "axe.run", bindings: { source, runId: 7 } };
+    expect(await dispatchAppLink(ref, ctx)).toEqual({ ok: true, action: "preview", kind: "run" });
+    expect(hud.getState().preview).toEqual({ kind: "run", source, runId: 7, target: ref });
+    expect(Object.keys(workspace.getState().panes)).toHaveLength(0);
+    // "Open in pane" from the preview takes the same way.
+    expect(await dispatchAppLink(ref, ctx, { pane: true })).toMatchObject({ ok: true, action: "pane", position: "fill" });
+    expect(hud.getState().preview).toBeNull();
+    expect(Object.values(workspace.getState().panes)).toMatchObject([run]);
+    expect(await dispatchAppLink(ref, ctx, { newTab: true })).toMatchObject({ ok: true, action: "pane" });
+    expect(workspace.getState().tabs).toHaveLength(2);
+    expect(Object.values(workspace.getState().panes)).toMatchObject([run]);
+    expect(await dispatchAppLink(ref, ctx, { explicitExternal: true })).toEqual({ ok: true, action: "portal", ref });
+    for (const bad of ["run:7", "run:chat/7", `run:${source}/0`, `run:${source}/x`]) expect(await dispatchAppLink(bad, ctx), bad).toEqual({ ok: false, reason: "invalid_target" });
+  });
+
   it("fills empty canvas, then alternates default splits (right -> bottom -> right -> bottom) while preserving explicit directions and target anchors", async () => {
     const api = new MockApi();
     const hud = createHud({ form: "full", chatId: 1 });

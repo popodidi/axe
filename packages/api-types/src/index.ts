@@ -709,7 +709,8 @@ export type RunLogQuery = {
   generation?: string;
 };
 export type RunLogReply = {
-  run: TaskRun;
+  /** A `BotRun` from `/api/bot-runs/<id>/log`. */
+  run: TaskRun | BotRun;
   page?: RunLogPage;
   unavailable?: string;
   retryable?: boolean;

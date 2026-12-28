@@ -1,7 +1,7 @@
 /**
  * Dispatches a mounted `canvas.widget.v1` `PaneInstance` to its host-owned
  * bundled preset renderer (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`,
- * `axe.browser`, `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`,
+ * `axe.browser`, `axe.tasks`, `axe.cost`, `axe.runs`, `axe.run`, `axe.attention`,
  * `axe.services`, `axe.fleet`, `axe.goals`, `axe.pulse`).
  *
  * Non-bundled (`source: "store"`) widgets are schema-validated by the
@@ -20,6 +20,7 @@ import { FleetPreset } from "./presets/fleet-preset";
 import { GeneratedWidgetPane } from "./presets/generated-widget-pane";
 import { GoalsPreset } from "./presets/goals-preset";
 import { PulsePreset } from "./presets/pulse-preset";
+import { RunPreset } from "./presets/run-preset";
 import { RunsPreset } from "./presets/runs-preset";
 import { ServicesPreset } from "./presets/services-preset";
 import { TaskPreset } from "./presets/task-preset";
@@ -45,6 +46,8 @@ export function PaneContent({ pane, host }: { pane: PaneInstance; host: CanvasBo
       return <CostPreset pane={pane} host={host} />;
     case "axe.runs":
       return <RunsPreset pane={pane} host={host} />;
+    case "axe.run":
+      return <RunPreset pane={pane} host={host} />;
     case "axe.attention":
       return <AttentionPreset pane={pane} host={host} />;
     case "axe.services":

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { applyViewPatch, computePatch, viewKey } from "./diff";
 import { AxeDataHub } from "./hub";
-import type { AxeTransport, HubClock } from "./types";
+import type { AxeTransport, HubClock, RunKey } from "./types";
 
 function fakeClock(start = 1_000_000): HubClock & { advance(ms: number): void } {
   let now = start;
@@ -27,6 +28,9 @@ function fakeClock(start = 1_000_000): HubClock & { advance(ms: number): void } 
     },
   };
 }
+
+/** Lets every pending reply land. */
+const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 
 function makeTransport(overrides: Partial<AxeTransport> = {}): AxeTransport {
   return {
@@ -241,7 +245,7 @@ describe("AxeDataHub canvas primitive views", () => {
       live: true,
     };
 
-    const getRunLog = vi.fn(async (_runId: number, q?: { after?: number; before?: number; generation?: string }) => {
+    const getRunLog = vi.fn(async (_run: RunKey, q?: { after?: number; before?: number; generation?: string }) => {
       poll++;
       if (poll === 1) {
         return {
@@ -296,11 +300,11 @@ describe("AxeDataHub canvas primitive views", () => {
 
     let latestLines = 0;
     let finished = false;
-    const subLog = hub.subscribe({ kind: "run.log", runId: 701 }, (s) => {
+    const subLog = hub.subscribe({ kind: "run.log", source: "task", runId: 701 }, (s) => {
       latestLines = s.lines.length;
       finished = s.finished;
     });
-    const subMeta = hub.subscribe({ kind: "run.meta", runId: 701 }, () => {});
+    const subMeta = hub.subscribe({ kind: "run.meta", source: "task", runId: 701 }, () => {});
 
     await Promise.resolve();
     await Promise.resolve();
@@ -350,7 +354,7 @@ describe("AxeDataHub canvas primitive views", () => {
       live: false,
     };
 
-    const getRunLog = vi.fn(async (runId: number, q?: { after?: number; before?: number; generation?: string }) => {
+    const getRunLog = vi.fn(async ({ runId }: RunKey, q?: { after?: number; before?: number; generation?: string }) => {
       if (runId === 703) {
         return { ok: true as const, value: { run: { ...endedRun, id: 703 }, pruned: true, unavailable: "Log pruned by retention" } };
       }
@@ -402,7 +406,7 @@ describe("AxeDataHub canvas primitive views", () => {
     });
 
     let latest702: import("./types").RunLogSnapshot | null = null;
-    const sub702 = hub.subscribe({ kind: "run.log", runId: 702 }, (s) => {
+    const sub702 = hub.subscribe({ kind: "run.log", source: "task", runId: 702 }, (s) => {
       latest702 = s;
     });
     await Promise.resolve();
@@ -411,21 +415,21 @@ describe("AxeDataHub canvas primitive views", () => {
     expect(latest702!.beginning).toBe(false);
 
     // Load older history prepends and marks beginning=true.
-    const olderRes = await hub.action({ type: "loadOlderRunLog", runId: 702 });
+    const olderRes = await hub.action({ type: "loadOlderRunLog", source: "task", runId: 702 });
     expect(olderRes.ok).toBe(true);
     expect(latest702!.lines).toHaveLength(2);
     expect(latest702!.lines[0].start).toBe(0);
     expect(latest702!.beginning).toBe(true);
 
     // Reset clears and fetches fresh tail.
-    const resetRes = await hub.action({ type: "resetRunLog", runId: 702 });
+    const resetRes = await hub.action({ type: "resetRunLog", source: "task", runId: 702 });
     expect(resetRes.ok).toBe(true);
     expect(latest702!.lines).toHaveLength(1);
     expect(latest702!.lines[0].start).toBe(100);
 
     // Pruned log state is preserved honestly and does not poll.
     let prunedSnap: { pruned: boolean; unavailable: string | null } = { pruned: false, unavailable: null };
-    const sub703 = hub.subscribe({ kind: "run.log", runId: 703 }, (s) => {
+    const sub703 = hub.subscribe({ kind: "run.log", source: "task", runId: 703 }, (s) => {
       prunedSnap = { pruned: s.pruned, unavailable: s.unavailable };
     });
     await Promise.resolve();
@@ -434,7 +438,7 @@ describe("AxeDataHub canvas primitive views", () => {
 
     // 403 permission failure stops immediately without retry loop.
     let errSnap: string | null = null;
-    const sub704 = hub.subscribe({ kind: "run.log", runId: 704 }, (s) => {
+    const sub704 = hub.subscribe({ kind: "run.log", source: "task", runId: 704 }, (s) => {
       errSnap = s.error;
     });
     await Promise.resolve();
@@ -469,5 +473,120 @@ describe("AxeDataHub canvas primitive views", () => {
     sub704.unsubscribe();
     subRuns.unsubscribe();
     hub.dispose();
+  });
+
+  it("keeps a task run and a bot run with the same id apart: reads, snapshots, actions and patches", async () => {
+    const clock = fakeClock();
+    const row = { id: 7, agent: "a", ended_at: "2026-12-28T00:01:00Z", exit_code: 0 };
+    const getRunLog = vi.fn(async ({ source }: RunKey, q?: { before?: number }) => ({
+      ok: true as const,
+      value: {
+        run: { ...row, ...(source === "bot" ? { bot: "helper" } : { task_id: 42 }) } as never,
+        page: q?.before
+          ? { generation: "g", start: 0, end: 10, size: 20, lines: [{ start: 0, end: 10, text: `${source} old`, fragment: false }] }
+          : { generation: "g", start: 10, end: 20, size: 20, lines: [{ start: 10, end: 20, text: `${source} new`, fragment: false }] },
+        log_complete: true,
+      },
+    }));
+    const getRunMeta = vi.fn(async ({ source }: RunKey) => ({ ok: true as const, value: { run: { source } } as never }));
+    const hub = new AxeDataHub({ transport: makeTransport({ getRunLog, getRunMeta }), clock, coalesceMs: 0 });
+    const seen: Record<string, string[]> = {};
+    const meta: Record<string, unknown> = {};
+    const subs = (["task", "bot"] as const).flatMap((source) => [
+      hub.subscribe({ kind: "run.log", source, runId: 7 }, (s) => (seen[source] = s.lines.map((l) => l.text))),
+      hub.subscribe({ kind: "run.meta", source, runId: 7 }, (s) => (meta[source] = s.meta?.run)),
+    ]);
+    await flush();
+    expect(seen).toEqual({ task: ["task new"], bot: ["bot new"] });
+    expect(meta).toEqual({ task: { source: "task" }, bot: { source: "bot" } });
+    await hub.action({ type: "loadOlderRunLog", source: "bot", runId: 7 });
+    expect(seen).toEqual({ task: ["task new"], bot: ["bot old", "bot new"] });
+    expect(viewKey({ kind: "run.log", source: "task", runId: 7 })).not.toBe(viewKey({ kind: "run.log", source: "bot", runId: 7 }));
+    for (const s of subs) s.unsubscribe();
+    hub.dispose();
+  });
+
+  it("gives a live run's new lines the time they came when the node has not noted it yet, and leaves a log without times alone", async () => {
+    const clock = fakeClock();
+    const at = (ms: number) => new Date(clock.now() + ms).toISOString();
+    const read = async (run: object, pages: { at?: number }[][]) => {
+      let next = 0;
+      const getRunLog = vi.fn(async () => {
+        const from = next;
+        const lines = (pages.shift() ?? []).map((l) => ({ start: next, end: ++next, text: "x", fragment: false, ...l }));
+        return { ok: true as const, value: { run: { id: 9, bot: "helper", ...run }, page: { generation: "g", start: from, end: next, size: next, lines }, log_complete: false } as never };
+      });
+      const hub = new AxeDataHub({ transport: makeTransport({ getRunLog }), clock, coalesceMs: 0 });
+      let times: (number | undefined)[] = [];
+      hub.subscribe({ kind: "run.log", source: "bot", runId: 9 }, (s) => (times = s.lines.map((l) => l.at)));
+      await flush();
+      clock.advance(1000);
+      await flush();
+      hub.dispose();
+      return times;
+    };
+    const t = clock.now();
+    // Just started: nothing is noted yet.
+    expect(await read({ started_at: at(-2000), ended_at: null }, [[{}], [{}]])).toEqual([t, t + 1000]);
+    // Long at work: the node's times stay, the last lines get theirs.
+    expect(await read({ started_at: at(-900_000), ended_at: null }, [[{ at: 5 }, {}], []])).toEqual([5, t + 1000]);
+    // No times at all: only what comes while the view is open.
+    expect(await read({ started_at: at(-900_000), ended_at: null }, [[{}], [{}]])).toEqual([undefined, t + 3000]);
+    expect(await read({ started_at: at(-9000), ended_at: at(-1000) }, [[{}]])).toEqual([undefined]);
+  });
+
+  it("keeps a live log bounded while it follows, says nothing when a poll brings nothing, and waits for a log that is not there yet", async () => {
+    const clock = fakeClock();
+    const run = { id: 9, bot: "helper", ended_at: null } as never;
+    let next = 0;
+    let burst = 0;
+    const lines = (n: number) => Array.from({ length: n }, () => ({ start: next, end: ++next, text: `line ${next}`, fragment: false }));
+    const getRunLog = vi.fn(async () => {
+      if (burst === 0) return { ok: true as const, value: { run, unavailable: "Log not registered on this node" } as never };
+      const from = next;
+      const page = lines(burst === 1 ? 0 : 1000);
+      return { ok: true as const, value: { run, page: { generation: "g", start: from, end: next, size: next, lines: page }, log_complete: false } };
+    });
+    const hub = new AxeDataHub({ transport: makeTransport({ getRunLog }), clock, coalesceMs: 0 });
+    let snap: import("./types").RunLogSnapshot | undefined;
+    let told = 0;
+    const sub = hub.subscribe({ kind: "run.log", source: "bot", runId: 9 }, (s) => {
+      snap = s;
+      told++;
+    });
+    await flush();
+    expect(snap).toMatchObject({ unavailable: "Log not registered on this node", retryable: true });
+    burst = 2;
+    for (let i = 0; i < 12; i++) {
+      clock.advance(1000);
+      await flush();
+    }
+    expect(next).toBeGreaterThan(8000);
+    expect(snap!.unavailable).toBeNull();
+    expect(snap!.lines.length).toBeLessThanOrEqual(4000);
+    expect(snap!.lines.length).toBeGreaterThanOrEqual(3000);
+    expect(snap!.lines.at(-1)!.end).toBe(next);
+    expect(snap).toMatchObject({ detached: false, beginning: false });
+    burst = 1;
+    const before = told;
+    const reads = getRunLog.mock.calls.length;
+    for (let i = 0; i < 5; i++) {
+      clock.advance(1000);
+      await flush();
+    }
+    expect(getRunLog.mock.calls.length).toBeGreaterThan(reads + 2);
+    expect(told).toBe(before);
+    sub.unsubscribe();
+    hub.dispose();
+  });
+
+  it("sends a followed log as what changed, not whole again", () => {
+    const line = (n: number) => ({ start: n, end: n + 1, text: `l${n}`, fragment: false });
+    const base = { kind: "run.log", source: "bot", runId: 9, status: "ready", run: null, pageStart: 0, pageEnd: 3, pageSize: 3, generation: "g", beginning: true, detached: false, finished: false, loadingMore: false, pruned: false, unavailable: null, retryable: false, error: null, errorStatus: null } as const;
+    const a = { ...base, lines: [line(0), line(1), line(2)] };
+    const b = { ...base, beginning: false, pageStart: 1, pageEnd: 4, lines: [...a.lines.slice(1), line(3)] };
+    const patch = computePatch("s", 1, 2, a, b);
+    expect(patch).toMatchObject({ kind: "diff", data: { drop: 1, append: [line(3)] } });
+    expect(applyViewPatch(a, patch)).toEqual(b);
   });
 });

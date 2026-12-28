@@ -99,6 +99,16 @@ describe("applyRc", () => {
     expect(await wait("nope", 100)).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
   });
 
+  it("workspace.pane.open shows a run by its bindings, and refuses one without its kind", async () => {
+    const { store, api } = setup();
+    const ws = createWorkspaceStore();
+    const open = (bindings: Record<string, unknown>) => applyRc({ op: "act", name: "workspace.pane.open", args: { widget: "axe.run", bindings } }, store, api, "p1", undefined, ws);
+    expect(await open({ source: "bot", runId: 7 })).toMatchObject({ ok: true });
+    expect(Object.values(ws.getState().panes)).toMatchObject([{ widgetId: "axe.run", bindings: { source: "bot", runId: 7 } }]);
+    for (const bad of [{ runId: 7 }, { source: "chat", runId: 7 }, { source: "bot", runId: 0 }, {}]) expect(await open(bad), JSON.stringify(bad)).toMatchObject({ ok: false });
+    expect(Object.keys(ws.getState().panes)).toHaveLength(1);
+  });
+
   it("workspace.pane.open accepts the axe.tasks and axe.cost overviews, with config and without bindings", async () => {
     const store = createHud({ form: "side" });
     const ws = createWorkspaceStore();

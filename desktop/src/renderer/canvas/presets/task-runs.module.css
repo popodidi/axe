@@ -1,0 +1,152 @@
+/* The list of a task's runs in the `axe.task` pane (`task-runs.tsx`). */
+
+.runsWrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  container-type: inline-size;
+}
+
+.runList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.runRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-half);
+  padding: var(--space-snug) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--canvas-inset-bg);
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  color: var(--text-primary);
+  font: inherit;
+  transition: background-color var(--transition-hover);
+}
+
+/* Keyboard focus takes the hover fill, never a ring (axe-design.md). */
+.runRow:hover,
+.runRow:focus-visible {
+  background: var(--canvas-inset-hover);
+  outline: none;
+}
+
+.runTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.runId {
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.runState {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-half);
+  padding: var(--pill-padding);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.runState[data-run-state="running"] {
+  color: var(--state-in-progress-fg);
+  background: var(--state-in-progress-bg);
+}
+
+.runState[data-run-state="completed"] {
+  color: var(--state-done-fg);
+  background: var(--state-done-bg);
+}
+
+.runState[data-run-state="unknown"] {
+  color: var(--state-blocked-fg);
+  background: var(--state-blocked-bg);
+}
+
+.runState[data-run-state="failed"] {
+  color: var(--state-escalated-fg);
+  background: var(--state-escalated-bg);
+}
+
+.runElapsed {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.runMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half) var(--space-1);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+.runMetaItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-quarter);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.runMetaMuted {
+  color: var(--text-tertiary);
+}
+
+.runActivity {
+  margin: 0;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.openHint {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+  transition: color var(--transition-hover);
+}
+
+.runRow:hover .openHint,
+.runRow:focus-visible .openHint {
+  color: var(--text-primary);
+}
+
+.empty {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+}

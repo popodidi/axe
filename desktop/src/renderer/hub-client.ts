@@ -107,11 +107,10 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
     case "task.runs":
       return { kind: "task.runs", taskId: spec.taskId, status: "loading", runs: [], error: null };
     case "run.meta":
-      return { kind: "run.meta", runId: spec.runId, status: "loading", meta: null, error: null };
+      return { ...spec, status: "loading", meta: null, error: null };
     case "run.log":
       return {
-        kind: "run.log",
-        runId: spec.runId,
+        ...spec,
         status: "loading",
         run: null,
         lines: [],
@@ -120,13 +119,14 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
         pageSize: 0,
         generation: null,
         beginning: false,
-        full: false,
+        detached: false,
         finished: false,
         loadingMore: false,
         pruned: false,
         unavailable: null,
         retryable: false,
         error: null,
+        errorStatus: null,
       };
     case "docs.list":
       return { kind: "docs.list", prefix: spec.prefix, status: "loading", docs: [], error: null };
