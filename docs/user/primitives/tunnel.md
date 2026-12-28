@@ -99,7 +99,8 @@ axe shell --node devbox --owner
 
 The token is made for that one shell, stops working when the shell ends (after
 24 hours at the latest) and can do what you can, except create keys, sign-in
-links or bots, connect a bot's chat channel, or change who has access. While
+links or bots, connect a bot's chat channel, download a backup, or change who
+has access. While
 the shell is open, bots on that node can usually read it, so leave `--owner`
 off when you do not need it.
 
