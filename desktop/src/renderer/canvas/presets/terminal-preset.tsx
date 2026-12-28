@@ -1,16 +1,19 @@
 /**
  * Bundled `axe.terminal` preset (`canvas.widget.v1`): a shell on this
- * computer. A new pane asks where the shell should run; nothing but a click
- * or Enter there, or on Reconnect, starts one. After an app restart the pane
+ * computer or a node. A new pane asks where the shell should run; nothing but
+ * a click or Enter there, or on Reconnect, starts one. After an app restart the pane
  * remembers that it had a shell (`uiState.ran`) and shows that it ended.
  */
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@axe-os/ui";
+import type { NodesListSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { isMacPlatform } from "../../../shared/shortcuts";
-import type { TerminalEnd } from "../../../shared/terminal";
+import { terminalSource, type TerminalEnd, type TerminalSource } from "../../../shared/terminal";
 import { useAxe } from "../../api";
 import { PaneHeaderSlot } from "../pane-header-slot";
+import { nodeTitle } from "./fleet-preset";
+import { TerminalPicker } from "./terminal-picker";
 import { TerminalView, type TerminalState } from "./terminal-view";
 import styles from "./terminal-preset.module.css";
 
@@ -24,6 +27,7 @@ const keyboardIsFree = () => {
 
 function endText(end: TerminalEnd | null): string {
   if (!end) return "The shell closed with the app.";
+  if (end.message) return end.message;
   if (end.failed) return "The shell could not start, or stopped unexpectedly.";
   if (end.signal !== null) return `The shell was stopped (signal ${end.signal}).`;
   return end.code ? `The shell exited with code ${end.code}.` : "The shell exited.";
@@ -34,8 +38,12 @@ export default function TerminalPreset({ pane, host }: { pane: PaneInstance; hos
   const { paneId } = pane;
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<TerminalView | null>(null);
-  const local = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<TerminalState | null>(null);
+  const [nodes, setNodes] = useState<NodesListSnapshot | null>(null);
+  /** The picker is over the shell. */
+  const [choosing, setChoosing] = useState(false);
+  const [keyboard, setKeyboard] = useState(false);
+  useEffect(() => host.hub.subscribe({ kind: "nodes.list" }, setNodes), [host]);
 
   useEffect(() => {
     if (!box.current || !api.onTerminal) return;
@@ -59,75 +67,104 @@ export default function TerminalPreset({ pane, host }: { pane: PaneInstance; hos
     return () => cancelAnimationFrame(frame);
   }, [theme]);
 
-  const shown = state === null ? "loading" : state !== "none" ? "shell" : pane.uiState?.ran === true ? "shell" : "picker";
-  const end = state === null || state === "running" ? undefined : state === "none" ? null : state.ended;
+  const session = state === "none" ? null : state;
+  const shown = state === null ? "loading" : session || pane.uiState?.ran === true ? "shell" : "picker";
+  const picking = shown === "picker" || (shown === "shell" && choosing);
+  const end = session ? session.end : null;
+  const running = !!session && !session.end;
+  const bound = terminalSource(pane.bindings);
+  const source: TerminalSource = session?.source ?? bound ?? { source: "local" };
+  const node = source.source === "node" ? source.nodeId : null;
+  const known = nodes?.nodes.find((n) => n.name === node);
+  const title = node === null ? "Local" : known ? nodeTitle(known) : node;
 
   // The canvas is the one that saves; a pane's own window only shows it.
-  const ran = state !== null && state !== "none";
+  const ran = !!session;
   useEffect(() => {
     if (!ran || api.widgetRequest) return;
-    host.configurePane?.({ mode: "patch", bindings: { source: "local" } });
+    host.configurePane?.({ mode: "replace", bindings: node === null ? { source: "local" } : { source: "node", nodeId: node } });
     host.setState({ ran: true });
-  }, [api, host, ran]);
+  }, [api, host, ran, node]);
 
   // The bar below an ended shell takes room.
-  useEffect(() => view.current?.fit(), [shown, end]);
+  useEffect(() => view.current?.fit(), [shown, running, picking]);
 
   useEffect(() => {
     const take = () => {
-      if (!keyboardIsFree()) return;
-      if (shown === "picker") local.current?.focus();
-      else if (shown === "shell") view.current?.focus();
+      const free = keyboardIsFree();
+      setKeyboard(free);
+      if (free && shown === "shell" && !picking) view.current?.focus();
     };
     if (host.focused) take();
-    return host.onFocusChange?.((focused) => focused && take());
-  }, [host, shown]);
+    return host.onFocusChange?.((focused) => (focused ? take() : setKeyboard(false)));
+  }, [host, shown, picking]);
 
-  const start = () => view.current?.start();
+  const start = (from: TerminalSource, owner: boolean) => {
+    setChoosing(false);
+    view.current?.start(from, owner);
+  };
   return (
-    <div className={styles.preset} data-testid={`terminal-preset-${paneId}`} data-state={shown === "shell" ? (end === undefined ? "running" : "ended") : shown}>
+    <div
+      className={styles.preset}
+      data-testid={`terminal-preset-${paneId}`}
+      data-state={shown === "shell" ? (running ? "running" : "ended") : shown}
+      data-choosing={picking ? "" : undefined}
+    >
       {shown === "shell" && (
         <PaneHeaderSlot
           primary={
-            <span className={styles.source}>
-              <span className={styles.dot} data-running={end === undefined ? "" : undefined} aria-hidden="true" />
-              Local
-              <span className={styles.where}>{HERE}</span>
-            </span>
+            <button
+              type="button"
+              className={styles.source}
+              data-command="terminal.source"
+              data-control="terminal-source"
+              aria-expanded={picking}
+              title="Switch source"
+              onClick={() => setChoosing(!choosing)}
+            >
+              <span className={styles.dot} data-running={running ? "" : undefined} aria-hidden="true" />
+              <span className={styles.name}>{title}</span>
+              <span className={styles.where}>{node === null ? HERE : "Node"}</span>
+              {running && session.owner && <span className={styles.badge}>Owner</span>}
+              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m3 4.75 3 3 3-3" />
+              </svg>
+            </button>
           }
         />
       )}
       {/* Always laid out, so that a new shell knows its size. */}
       <div ref={box} className={styles.screen} data-terminal="" tabIndex={-1} aria-label="Terminal" role="group" />
-      {shown === "shell" && end !== undefined && (
+      {shown === "shell" && !running && !picking && (
         <div className={styles.ended} role="status">
           <div>
             <strong>Session ended</strong>
-            <p>{endText(end)}</p>
+            <p>{node === null ? endText(end) : endText(end).replaceAll(node, title)}</p>
           </div>
-          <Button data-command="terminal.start" data-control="terminal-reconnect" variant="primary" onClick={start}>
-            Reconnect
-          </Button>
+          <div className={styles.actions}>
+            <Button data-command="terminal.source" data-control="terminal-switch" onClick={() => setChoosing(true)}>
+              Switch source
+            </Button>
+            <Button data-command="terminal.start" data-control="terminal-reconnect" variant="primary" onClick={() => start(source, false)}>
+              Reconnect
+            </Button>
+          </div>
         </div>
       )}
-      {shown !== "shell" && (
+      {(picking || shown === "loading") && (
         <div className={styles.cover}>
-          {shown === "picker" && (
-            <div className={styles.picker}>
-              <h2>Choose a shell</h2>
-              <p>It ends when you close this pane or quit Axe.</p>
-              <button ref={local} type="button" data-command="terminal.start" data-control="terminal-local" className={styles.choice} onClick={start}>
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="3" y="3" width="10" height="7" rx="1.25" />
-                  <path d="M1.5 12.75h13" />
-                </svg>
-                <span>
-                  <strong>Local</strong>
-                  <span className={styles.where}>{HERE}</span>
-                </span>
-                <kbd aria-hidden="true">↵</kbd>
-              </button>
-            </div>
+          {picking && (
+            <TerminalPicker
+              // A pane bound anew asks anew, with Owner access off.
+              key={JSON.stringify(session?.source ?? bound)}
+              here={HERE}
+              nodes={nodes}
+              suggested={session?.source ?? bound}
+              running={running}
+              keyboard={keyboard}
+              onStart={start}
+              onCancel={shown === "shell" ? () => setChoosing(false) : undefined}
+            />
           )}
         </div>
       )}

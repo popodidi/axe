@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { TerminalNews, TerminalSize } from "../../shared/terminal";
+import type { TerminalNews, TerminalSize, TerminalSource } from "../../shared/terminal";
 import { Replay, REPLAY_BYTES } from "./replay";
 import { TerminalManager } from "./terminal-manager";
 import { FrameReader, frame, type TerminalTransport, type TransportEvents } from "./transport";
@@ -8,6 +8,9 @@ const text = (b: Uint8Array) => new TextDecoder().decode(b);
 const bytes = (s: string) => new TextEncoder().encode(s);
 const SIZE = { cols: 80, rows: 24 };
 const LOCAL = { source: "local" } as const;
+const NODE = { source: "node", nodeId: "build-box" } as const;
+const start = (after: string | null = null, source: TerminalSource = LOCAL, owner = false) => ({ op: "start", source, owner, after, size: SIZE }) as const;
+const idOf = (n: TerminalNews) => (n.type === "screen" && n.screen?.sessionId) || null;
 
 class Shell implements TerminalTransport {
   typed = "";
@@ -24,7 +27,7 @@ class Shell implements TerminalTransport {
 
 function setup() {
   const shells: Shell[] = [];
-  const manager = new TerminalManager((_source, _size, on) => {
+  const manager = new TerminalManager((_source, _owner, _size, on) => {
     const s = new Shell(on);
     shells.push(s);
     return s;
@@ -43,10 +46,10 @@ describe("the shells of the terminal panes", () => {
     manager.call("p/pane_1", canvas, { op: "attach", size: SIZE });
     expect(canvas.news).toEqual([{ type: "screen", screen: null }]);
     expect(shells).toHaveLength(0);
-    manager.call("p/pane_1", canvas, { op: "start", source: LOCAL, size: SIZE });
+    manager.call("p/pane_1", canvas, start());
     shells[0].on.data(bytes("hello"));
     // A click that comes twice is one shell.
-    manager.call("p/pane_1", canvas, { op: "start", source: LOCAL, size: SIZE });
+    manager.call("p/pane_1", canvas, start());
     expect(shells).toHaveLength(1);
 
     const popped = viewer(2);
@@ -69,7 +72,7 @@ describe("the shells of the terminal panes", () => {
     const { manager, shells, viewer } = setup();
     for (const key of ["p/pane_1", "p/pane_2", "q/pane_1"]) {
       manager.call(key, viewer(1), { op: "attach", size: SIZE });
-      manager.call(key, viewer(1), { op: "start", source: LOCAL, size: SIZE });
+      manager.call(key, viewer(1), start());
     }
     manager.reconcile("p", new Set(["pane_2"]));
     expect(shells.map((s) => s.closed)).toEqual([true, false, false]);
@@ -83,7 +86,7 @@ describe("the shells of the terminal panes", () => {
     const { manager, shells, viewer } = setup();
     const v = viewer(1);
     manager.call("p/pane_1", v, { op: "attach", size: SIZE });
-    manager.call("p/pane_1", v, { op: "start", source: LOCAL, size: SIZE });
+    manager.call("p/pane_1", v, start());
     shells[0].on.data(bytes("bye"));
     const end = { code: 3, signal: null };
     shells[0].on.end(end);
@@ -91,17 +94,52 @@ describe("the shells of the terminal panes", () => {
     manager.call("p/pane_1", v, { op: "attach", size: SIZE });
     const back = v.last();
     expect(back.type === "screen" && [text(back.screen!.data), back.screen!.end]).toEqual(["bye", end]);
-    manager.call("p/pane_1", v, { op: "start", source: LOCAL, size: SIZE });
+    manager.call("p/pane_1", v, start(idOf(back)));
     shells[0].on.data(bytes("late"));
     const fresh = v.last();
     expect(fresh.type === "screen" && fresh.screen!.data.byteLength).toBe(0);
+  });
+
+  it("switches the source: the shell before ends, and a click that comes late starts nothing", () => {
+    const { manager, shells, viewer } = setup();
+    const v = viewer(1);
+    manager.call("p/pane_1", v, { op: "attach", size: SIZE });
+    manager.call("p/pane_1", v, start(null, NODE, true));
+    const first = v.last();
+    expect(first.type === "screen" && [first.screen!.source, first.screen!.owner]).toEqual([NODE, true]);
+    manager.call("p/pane_1", v, start(idOf(first)));
+    expect(shells.map((s) => s.closed)).toEqual([true, false]);
+    const second = v.last();
+    expect(second.type === "screen" && [second.screen!.source, second.screen!.owner]).toEqual([LOCAL, false]);
+    manager.call("p/pane_1", v, start(idOf(first), NODE, true));
+    expect(shells).toHaveLength(2);
+    expect(idOf(v.last())).toBe(idOf(second));
+  });
+
+  it("keeps the output when the same source gives no new shell", () => {
+    const { manager, shells, viewer } = setup();
+    const v = viewer(1);
+    const lost = { code: null, signal: null, failed: true, message: "The node disconnected." };
+    manager.call("p/pane_1", v, { op: "attach", size: SIZE });
+    manager.call("p/pane_1", v, start(null, NODE));
+    const id = idOf(v.last());
+    shells[0].on.data(bytes("result"));
+    shells[0].on.end(lost);
+    manager.call("p/pane_1", v, start(id, NODE));
+    const offline = { ...lost, message: "Node build-box is offline." };
+    shells[1].on.end(offline);
+    const kept = v.last();
+    expect(kept.type === "screen" && [text(kept.screen!.data), kept.screen!.end]).toEqual(["result", offline]);
+    manager.call("p/pane_1", v, start(idOf(kept)));
+    shells[2].on.end(offline);
+    expect(v.last()).toEqual({ type: "end", end: offline });
   });
 
   it("holds a flood back until every view has drawn it", () => {
     const { manager, shells, viewer } = setup();
     const v = viewer(1);
     manager.call("p/pane_1", v, { op: "attach", size: SIZE });
-    manager.call("p/pane_1", v, { op: "start", source: LOCAL, size: SIZE });
+    manager.call("p/pane_1", v, start());
     const chunk = new Uint8Array(300 * 1024);
     shells[0].on.data(chunk);
     expect(shells[0].paused).toBe(false);
@@ -124,7 +162,7 @@ describe("the shells of the terminal panes", () => {
     manager.call("p/pane_1", v, { op: "attach", size: SIZE });
     manager.call("p/pane_1", v, { op: "focus", on: true });
     expect(manager.hasKeyboard(1)).toBe(false);
-    manager.call("p/pane_1", v, { op: "start", source: LOCAL, size: SIZE });
+    manager.call("p/pane_1", v, start());
     expect(manager.hasKeyboard(1)).toBe(true);
     expect(manager.hasKeyboard(2)).toBe(false);
     shells[0].on.end({ code: 0, signal: null });

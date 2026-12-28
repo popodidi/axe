@@ -27,7 +27,13 @@ pub(super) fn view(st: &State, n: node_bind::Node) -> serde_json::Value {
     let mut v = serde_json::to_value(&n).unwrap_or_default();
     v["connected"] = json!(connected);
     v["principal"] = json!(node_bind::of_dispatcher(&n.name));
+    let mut sessions = serde_json::Value::Null;
     if let Some(r) = registered {
+        sessions = r["tunnels"].clone();
+        // A node with a key of the server's has none on its row.
+        if n.machine_id.is_none() {
+            v["machine_id"] = r["machine_id"].clone();
+        }
         v["build"] = r["build"].clone();
         v["protocol"] = r["protocol"].clone();
         v["registered_at"] = r["registered_at"].clone();
@@ -39,6 +45,9 @@ pub(super) fn view(st: &State, n: node_bind::Node) -> serde_json::Value {
         v["build"] = n.last_build.clone().unwrap_or_default();
         v["protocol"] = json!(n.last_protocol);
     }
+    // The tcp and shell sessions it takes: null from an older node, or one
+    // not registered since this server started.
+    v["sessions"] = sessions;
     v["stt"] = stt_view(st, &n);
     v
 }

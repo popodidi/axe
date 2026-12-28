@@ -1206,6 +1206,11 @@ enum Control {
   CONTROL_TERMINAL_LOCAL = 407 [(name) = "terminal-local"];
   CONTROL_TERMINAL_PRESET = 408 [(name) = "terminal-preset"];
   CONTROL_TERMINAL_RECONNECT = 409 [(name) = "terminal-reconnect"];
+  CONTROL_TERMINAL_CANCEL = 410 [(name) = "terminal-cancel"];
+  CONTROL_TERMINAL_NODE = 411 [(name) = "terminal-node"];
+  CONTROL_TERMINAL_OWNER = 412 [(name) = "terminal-owner"];
+  CONTROL_TERMINAL_SOURCE = 413 [(name) = "terminal-source"];
+  CONTROL_TERMINAL_SWITCH = 414 [(name) = "terminal-switch"];
 }
 
 // A key chord the app acts on. No other key is looked at.

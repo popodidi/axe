@@ -21,6 +21,7 @@
  * `blob()` (the `axe-blob:` protocol handler) and everything else through
  * the result envelopes below.
  */
+import type { IncomingMessage } from "node:http";
 import {
   botsFrom,
   nodesFrom,
@@ -60,17 +61,22 @@ export type BridgeConfig = { serverUrl: string; bearerToken?: string };
 /** The part of a `ws` WebSocket the bridge uses (a fake in tests). */
 export type WsLike = {
   on(ev: "open", cb: () => void): void;
-  on(ev: "message", cb: (data: unknown) => void): void;
+  on(ev: "message", cb: (data: unknown, binary?: boolean) => void): void;
   on(ev: "close", cb: (code: number, reason: unknown) => void): void;
   on(ev: "error", cb: (err: unknown) => void): void;
   on(ev: "ping" | "pong", cb: () => void): void;
+  /** The server answered with something else than a WebSocket. */
+  on(ev: "unexpected-response", cb: (req: { destroy(): void }, res: IncomingMessage) => void): void;
   close(code?: number): void;
   /** A WebSocket ping (the server answers with a pong). */
   ping?(): void;
   /** Drops the connection at once, with no closing handshake. */
   terminate?(): void;
   /** Sends a text frame (remote control's `rc_hello` and `rc_res`). */
-  send?(data: string): void;
+  send?(data: string | Uint8Array): void;
+  /** Holds the frames back, and the server with them. */
+  pause?(): void;
+  resume?(): void;
 };
 
 /** Desktop's remote-control side (main/rc/rc-host.ts): its `rc_hello`,
@@ -109,6 +115,8 @@ export type BridgeDeps = {
    * server's `desktop_compat`, Axe Edge to a stable server only on its own
    * protocol (`desktop-compat.ts`). Absent: the protocol overlap alone. */
   app?: AppGate | null;
+  /** This computer's machine id, to know it among the nodes. */
+  machineId?: Promise<string | null>;
 };
 
 export const RESYNC = 4000;
@@ -180,7 +188,7 @@ export class ClientBridge {
 
   constructor(cfg: BridgeConfig, deps: BridgeDeps) {
     this.cfg = cfg;
-    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, clientVersion: "", app: null, ...deps };
+    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, clientVersion: "", app: null, machineId: Promise.resolve(null), ...deps };
     this.state = this.blank("connecting");
   }
 
@@ -791,7 +799,13 @@ export class ClientBridge {
 
   async listNodes(signal?: AbortSignal): Promise<Result<NodeSummary[]>> {
     const r = await this.request<unknown>("GET", "/api/nodes", undefined, signal);
-    return r.ok ? { ok: true, value: nodesFrom(r.value) } : r;
+    return r.ok ? { ok: true, value: nodesFrom(r.value, await this.deps.machineId) } : r;
+  }
+
+  /** A shell on a node: the server's `GET /api/tunnels/dial`. Its end is the caller's to follow. */
+  dialShell(q: { node: string; cols: number; rows: number; owner: boolean }): WsLike {
+    const p = new URLSearchParams({ protocol: "shell", node: q.node, cols: String(q.cols), rows: String(q.rows), ...(q.owner && { owner: "1" }) });
+    return this.deps.openWs(`${this.serverUrl.replace(/^http/, "ws")}/api/tunnels/dial?${p}`, this.headers(false));
   }
 
   // ---- a node's speech-to-text model (the server's `/api/nodes/<n>/stt*`) --

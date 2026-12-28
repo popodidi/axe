@@ -4,21 +4,30 @@
  * closed ends its shell. Only a user's `start` makes one.
  */
 import { randomUUID } from "node:crypto";
-import type { TerminalCall, TerminalEnd, TerminalNews, TerminalSize, TerminalSource } from "../../shared/terminal";
+import { sameSource, type TerminalCall, type TerminalEnd, type TerminalNews, type TerminalSize, type TerminalSource } from "../../shared/terminal";
 import { Replay } from "./replay";
 import type { TerminalTransport, TransportEvents } from "./transport";
 
 /** A window showing a pane. */
 export type Viewer = { id: number; send(news: TerminalNews): void };
 
-export type OpenTransport = (source: TerminalSource, size: TerminalSize, on: TransportEvents) => TerminalTransport;
+export type OpenTransport = (source: TerminalSource, owner: boolean, size: TerminalSize, on: TransportEvents) => TerminalTransport;
 
 /** A view this far behind makes the shell wait, until it is nearly level again. */
 const BEHIND_MAX = 512 * 1024;
 const BEHIND_LOW = 128 * 1024;
 
 type View = { viewer: Viewer; size: TerminalSize | null; behind: number };
-type Session = { id: string; transport: TerminalTransport; replay: Replay; size: TerminalSize; end: TerminalEnd | null; paused: boolean };
+type Session = {
+  id: string;
+  source: TerminalSource;
+  owner: boolean;
+  transport: TerminalTransport;
+  replay: Replay;
+  size: TerminalSize;
+  end: TerminalEnd | null;
+  paused: boolean;
+};
 type Pane = {
   views: Map<number, View>;
   /** The view that types, and whose size the shell has: the last one used. */
@@ -49,8 +58,9 @@ export class TerminalManager {
         break;
       case "start":
         view.size = call.size;
-        if (session && !session.end) this.show(pane, view);
-        else this.start(pane, call.source, call.size);
+        // A second click, or one in a window that did not see the last session.
+        if ((session?.id ?? null) !== call.after) this.show(pane, view);
+        else this.start(pane, call);
         this.follow(pane, viewer.id);
         break;
       case "write":
@@ -117,18 +127,24 @@ export class TerminalManager {
     this.flow(pane);
   }
 
-  private start(pane: Pane, source: TerminalSource, size: TerminalSize): void {
+  private start(pane: Pane, { source, owner, size }: Extract<TerminalCall, { op: "start" }>): void {
+    const before = pane.session;
+    if (before && !before.end) before.transport.close();
+    let said = false;
     // A late word from the session before is nobody's.
     const current = () => pane.session === session;
     const session: Session = {
       id: randomUUID(),
+      source,
+      owner,
       replay: new Replay(),
       size,
       end: null,
       paused: false,
-      transport: this.open(source, size, {
+      transport: this.open(source, owner, size, {
         data: (data) => {
           if (!current()) return;
+          said = true;
           session.replay.push(data);
           for (const v of pane.views.values()) {
             v.behind += data.byteLength;
@@ -139,6 +155,12 @@ export class TerminalManager {
         end: (end) => {
           if (!current()) return;
           session.end = end;
+          // No shell to be had there again: what the last one showed stays.
+          if (!said && end.message && before && sameSource(before.source, source)) {
+            session.replay = before.replay;
+            for (const v of pane.views.values()) this.show(pane, v);
+            return;
+          }
           for (const v of pane.views.values()) v.viewer.send({ type: "end", end });
         },
       }),
@@ -151,7 +173,7 @@ export class TerminalManager {
     const s = pane.session;
     const data = s?.replay.bytes() ?? new Uint8Array();
     view.behind = data.byteLength;
-    view.viewer.send({ type: "screen", screen: s && { sessionId: s.id, ...s.size, data, end: s.end } });
+    view.viewer.send({ type: "screen", screen: s && { sessionId: s.id, source: s.source, owner: s.owner, ...s.size, data, end: s.end } });
   }
 
   private follow(pane: Pane, viewer: number): void {

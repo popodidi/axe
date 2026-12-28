@@ -396,7 +396,7 @@ export const AXE_PULSE_MANIFEST: WidgetManifest = {
   defaults: { lens: "you" },
 };
 
-/** Terminal: a shell on this computer. Its bindings say where the shell runs, never what it runs. */
+/** Terminal: a shell on this computer or a node. Its bindings say where the shell runs, never what it runs. */
 export const AXE_TERMINAL_MANIFEST: WidgetManifest = {
   schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
   id: "axe.terminal",
@@ -405,8 +405,12 @@ export const AXE_TERMINAL_MANIFEST: WidgetManifest = {
   title: "Terminal",
   entry: { kind: "bundled", preset: "axe.terminal" },
   sizing: { minWidth: 320, minHeight: 200, preferredRatio: 0.5 },
-  requestedCapabilities: [],
-  bindingsSchema: { type: "object", additionalProperties: false, properties: { source: { type: "string", enum: ["local"] } } },
+  requestedCapabilities: [{ view: "nodes.list", access: "read" }],
+  bindingsSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: { source: { type: "string", enum: ["local", "node"] }, nodeId: { type: "string" } },
+  },
   configSchema: { type: "object", additionalProperties: false, properties: {} },
   defaults: {},
 };

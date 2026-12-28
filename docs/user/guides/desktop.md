@@ -530,13 +530,25 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     **⌘D**, **⌘[** / **⌘]** and **⌘⇧Z**, which the app leaves to a focused
     page as it does to a text field.
   - **Terminal** (`axe.terminal`, **Terminal** in **⌘K**): your own shell on
-    this computer. It needs no server and no network. Choose **Local** to start
-    it; nothing else does, so a pane that an agent opens, a preview and a
+    this computer or on a node. **Local** needs no server and no network. Only
+    your choice starts a shell, so a pane that an agent opens, a preview and a
     restored canvas wait for your click.
+    - The list has your nodes below **Local**, with why one takes no shell now
+      (offline, too old, or turned off there). This computer shows once, as
+      **Local**, also when it is a node. A click on the name in the pane's
+      header switches to another one, which ends the shell that runs.
+    - A [node's shell](../primitives/tunnel.md#a-shell-on-a-node) needs your
+      own API key and a server with node shells. It also ends when the
+      connection is lost or it is idle for 30 minutes: use `tmux` on the node
+      to keep work going.
+    - **Owner access** lets `axe` commands in the node's shell you start next
+      act as you, as [`axe shell --owner`](../primitives/tunnel.md#a-shell-on-a-node)
+      does. The header shows **Owner** meanwhile. It is off each time, after
+      **Reconnect** too, and only you can turn it on.
     - The shell goes on while its pane is in another tab, moves, or is in a
       window of its own. Closing the pane or quitting Axe ends it, with what
       runs in it. When it ended, its output stays readable above
-      **Reconnect**, which starts a new shell. After Axe restarts, the pane
+      **Reconnect**, which starts a new shell, and **Switch source**. After Axe restarts, the pane
       shows **Session ended**, without the old output.
     - On macOS every **Ctrl** key goes to the shell, and **⌘** shortcuts to
       Axe (**⌘C** and **⌘V** copy and paste). On Linux the shell gets **Ctrl**

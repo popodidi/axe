@@ -62,8 +62,10 @@ import { registerPaneSeal } from "./pane-seal";
 import { WidgetWindows } from "./widget-windows";
 import { closeFocusedWidget } from "./widget-window-state";
 import { isAppKeyInTerminal } from "../shared/terminal";
+import { machineId } from "./machine-id";
 import { registerTerminalIpc } from "./terminal/terminal-ipc";
 import { TerminalManager } from "./terminal/terminal-manager";
+import { nodeTransport } from "./terminal/node-transport";
 import { failedTransport, localTransport } from "./terminal/transport";
 import { WidgetViewManager, type WidgetViewManagerDeps } from "./widget-views";
 import { applyNativeTheme, attachWindowChrome, computeWindowState, windowChromeOptions, type WindowChromeHandle } from "./window-chrome";
@@ -217,7 +219,7 @@ const appGate: AppGate = { kind: id.kind, version: app.isPackaged || process.env
 // The client starts with no server: the active profile configures it.
 const bridge = new ClientBridge(
   { serverUrl: "" },
-  { fetch: fetcher, openWs: (url, headers) => new WebSocket(url, { headers }) as unknown as WsLike, clientVersion: app.getVersion(), app: appGate },
+  { fetch: fetcher, openWs: (url, headers) => new WebSocket(url, { headers }) as unknown as WsLike, clientVersion: app.getVersion(), app: appGate, machineId: machineId() },
 );
 // Development and tests: the IPC trace, one JSON line per reply and push.
 const traceFile = process.env.AXE_DESKTOP_IPC_TRACE;
@@ -1065,7 +1067,12 @@ app.whenReady().then(async () => {
     hooks.browserViews = browserViews;
     hooks.widgetViews = widgetViews;
   }
-  const manager = new TerminalManager((_source, size, on) => (axe ? localTransport(axe, size, on) : failedTransport(on)));
+  const manager = new TerminalManager((source, owner, size, on) => {
+    if (source.source === "local") return axe ? localTransport(axe, size, on) : failedTransport(on);
+    // Never through the server and back.
+    if (hub.getNodes().some((n) => n.name === source.nodeId && n.here)) return failedTransport(on, "That node is this computer. Choose Local.");
+    return nodeTransport(() => bridge.dialShell({ node: source.nodeId, ...size, owner }), owner, on);
+  });
   terminals = manager;
   registerTerminalIpc(ipcMain, {
     app: appRef,

@@ -5079,6 +5079,7 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     "stt": b["stt"],
                     // Which sessions it takes (an older node says nothing).
                     "tunnels": b["tunnels"],
+                    "machine_id": b["machine_id"],
                 }),
             );
             // The speech model the server set for it (`nodes.stt_model`).

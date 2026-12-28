@@ -59,9 +59,9 @@ export class FrameReader {
 
 const FAILED: TerminalEnd = { code: null, signal: null, failed: true };
 
-/** No shell to be had: the build has no `axe` of its own. */
-export function failedTransport(on: TransportEvents): TerminalTransport {
-  queueMicrotask(() => on.end(FAILED));
+/** No shell to be had: the build has no `axe` of its own, or as `message` says. */
+export function failedTransport(on: TransportEvents, message?: string): TerminalTransport {
+  queueMicrotask(() => on.end({ ...FAILED, ...(message && { message }) }));
   const none = () => {};
   return { write: none, resize: none, pause: none, resume: none, close: none };
 }

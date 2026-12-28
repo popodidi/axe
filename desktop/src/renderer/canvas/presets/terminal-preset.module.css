@@ -6,6 +6,7 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
+  container-type: inline-size;
 }
 
 .screen {
@@ -18,7 +19,8 @@
 }
 
 /* Not hidden: it takes the keyboard before the shell is there. */
-.preset:not([data-state="running"], [data-state="ended"]) .screen {
+.preset:not([data-state="running"], [data-state="ended"]) .screen,
+.preset[data-choosing] .screen {
   opacity: 0;
 }
 
@@ -40,12 +42,49 @@
   align-items: center;
   gap: var(--space-6px);
   min-width: 0;
-  padding: 0 var(--space-half);
+  max-width: 100%;
+  height: var(--control-height-compact);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
   font-size: var(--text-control);
   font-weight: var(--weight-medium);
   line-height: var(--lh-control);
   color: var(--text-primary);
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.source:hover,
+.source[aria-expanded="true"] {
+  background: var(--surface-hover);
+}
+
+.source:focus-visible {
+  outline: var(--border-control);
+}
+
+.source > svg {
+  flex: none;
+  width: var(--space-12px);
+  height: var(--space-12px);
+  color: var(--text-tertiary);
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.badge {
+  flex: none;
+  padding: 0 var(--space-6px);
+  border-radius: var(--radius-pill);
+  background: var(--status-warning-bg);
+  font-size: var(--text-label);
+  color: var(--status-warning);
 }
 
 .dot {
@@ -95,16 +134,31 @@
   color: var(--text-secondary);
 }
 
+.picker h3 {
+  margin: var(--space-2) 0 var(--space-half);
+  padding: 0 var(--space-12px);
+  font-size: var(--text-label);
+  font-weight: var(--weight-medium);
+  color: var(--text-tertiary);
+}
+
+.picker .note {
+  margin: var(--space-2) 0 0;
+  padding: 0 var(--space-12px);
+  color: var(--text-tertiary);
+}
+
 .choice {
   display: flex;
   align-items: center;
   gap: var(--space-12px);
+  width: 100%;
   min-height: var(--control-height-touch);
   padding: var(--space-1) var(--space-12px);
   border: var(--pill-selected-border);
+  border-color: transparent;
   border-radius: var(--radius-sm);
-  background: var(--pill-selected-bg);
-  box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
+  background: transparent;
   color: var(--text-primary);
   font: inherit;
   font-size: var(--text-control);
@@ -112,9 +166,20 @@
   cursor: pointer;
 }
 
+.choice[data-at] {
+  border: var(--pill-selected-border);
+  background: var(--pill-selected-bg);
+  box-shadow: var(--pill-selected-highlight), var(--pill-selected-shadow);
+}
+
 .choice:focus-visible {
   border: var(--pill-selected-focus-border);
   outline: none;
+}
+
+.choice:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
 }
 
 .choice > svg {
@@ -122,6 +187,10 @@
   width: var(--space-2);
   height: var(--space-2);
   color: var(--text-secondary);
+}
+
+.choice:disabled > svg {
+  color: var(--text-disabled);
 }
 
 .choice > span {
@@ -132,6 +201,20 @@
   min-width: 0;
 }
 
+.choice strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.choice .where {
+  flex: none;
+}
+
+.choice .why {
+  margin-left: auto;
+}
+
 .choice kbd {
   font: inherit;
   color: var(--text-tertiary);
@@ -139,7 +222,31 @@
 }
 
 .choice:focus kbd {
-  visibility: visible;
+  opacity: 1;
+}
+
+.owner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: 0 var(--space-12px);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+.owner input {
+  margin-top: calc((var(--lh-control) - var(--switch-height)) / 2);
+}
+
+.picker .owner p {
+  margin: var(--space-2px) 0 0;
+}
+
+.cancel {
+  align-self: flex-end;
+  margin-top: var(--space-2);
 }
 
 .ended {
@@ -158,4 +265,26 @@
 
 .ended p {
   color: var(--text-secondary);
+}
+
+.ended > div:first-child {
+  min-width: 0;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+}
+
+/* A narrow pane: the buttons go below the words. */
+@container (max-width: 32rem) {
+  .ended {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .actions {
+    justify-content: flex-end;
+  }
 }

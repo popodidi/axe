@@ -319,17 +319,35 @@ export function isVoice(a: Attachment): boolean {
 
 /** An enrolled node as `GET /api/nodes` lists it (the fields Desktop reads). */
 /** `host`: its host name from its last register, when the server holds one. */
-export type NodeSummary = { name: string; state: string; connected: boolean; host?: string };
+export type NodeSummary = {
+  name: string;
+  state: string;
+  connected: boolean;
+  host?: string;
+  /** It is the computer that asked. */
+  here?: true;
+  /** Whether it takes a shell; null: it is too old to say. Absent from a server without node shells. */
+  shell?: boolean | null;
+};
 
 /** The well-formed, not removed nodes of a `GET /api/nodes` reply. */
-export function nodesFrom(v: unknown): NodeSummary[] {
+/** `machineId`: the asking computer's (`node_identity.rs` `machine_id`). */
+export function nodesFrom(v: unknown, machineId: string | null = null): NodeSummary[] {
   if (!Array.isArray(v)) return [];
   const out: NodeSummary[] = [];
   for (const n of v) {
     if (!isObject(n) || typeof n.name !== "string") continue;
     const state = typeof n.state === "string" ? n.state : "";
     if (state === "removed") continue;
-    out.push({ name: n.name, state, connected: n.connected === true, ...(typeof n.host === "string" && n.host ? { host: n.host } : {}) });
+    const { sessions } = n;
+    out.push({
+      name: n.name,
+      state,
+      connected: n.connected === true,
+      ...(typeof n.host === "string" && n.host ? { host: n.host } : {}),
+      ...(machineId && n.machine_id === machineId ? { here: true as const } : {}),
+      ...(sessions === undefined ? {} : { shell: isObject(sessions) ? sessions.shell === true : null }),
+    });
   }
   return out;
 }

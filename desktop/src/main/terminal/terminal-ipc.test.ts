@@ -41,7 +41,7 @@ it("gives the canvas its panes, a terminal's own window that one pane, and no on
   for (const id of [3, 4, 9]) call(id, "pane_4", attach);
   for (const frame of [null, { url: "https://example.com/" }, { ...PAGE, parent: {} }, { url: "axe-widget://sandbox/" }]) call(1, "pane_1", attach, frame);
   call(1, "../pane_1", attach);
-  call(1, "pane_1", { op: "start", source: { source: "local", command: "id" }, size: { cols: 1, rows: 1 } });
+  call(1, "pane_1", { op: "start", owner: false, after: null, source: { source: "local", command: "id" }, size: { cols: 1, rows: 1 } });
   expect(manager.call).not.toHaveBeenCalled();
 });
 

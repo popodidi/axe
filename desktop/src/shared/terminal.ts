@@ -7,23 +7,36 @@
 export const TERMINAL_WIDGET = "axe.terminal";
 
 /** Where a shell runs. */
-export type TerminalSource = { source: "local" };
+export type TerminalSource = { source: "local" } | { source: "node"; nodeId: string };
+
+const NODE = /^[\w.-]{1,100}$/;
+
+/** A source as a window or a pane's bindings name it, or null. */
+export function terminalSource(v: unknown): TerminalSource | null {
+  const s = v as Record<string, unknown> | null;
+  if (!s || typeof s !== "object") return null;
+  const keys = Object.keys(s).length;
+  if (s.source === "local" && keys === 1) return { source: "local" };
+  return s.source === "node" && keys === 2 && typeof s.nodeId === "string" && NODE.test(s.nodeId) ? { source: "node", nodeId: s.nodeId } : null;
+}
+
+export const sameSource = (a: TerminalSource, b: TerminalSource) => a.source === b.source && (a.source === "local" || a.nodeId === (b as { nodeId?: string }).nodeId);
 
 export type TerminalSize = { cols: number; rows: number };
 
-/** How a session ended; `failed`: the shell did not start, or its connection broke. */
-export type TerminalEnd = { code: number | null; signal: number | null; failed?: boolean };
+/** How a session ended; `failed`: the shell did not start, or its connection broke; `message`: why, in words for the user. */
+export type TerminalEnd = { code: number | null; signal: number | null; failed?: boolean; message?: string };
 
 /** A session as a view that joins it finds it. */
-export type TerminalScreen = TerminalSize & { sessionId: string; data: Uint8Array; end: TerminalEnd | null };
+export type TerminalScreen = TerminalSize & { sessionId: string; source: TerminalSource; owner: boolean; data: Uint8Array; end: TerminalEnd | null };
 
 /** From a window, about one pane. */
 export type TerminalCall =
   /** Shows the pane's session, if there is one. Never starts a shell. */
   | { op: "attach"; size: TerminalSize | null }
   | { op: "detach" }
-  /** The user asked for a shell. */
-  | { op: "start"; source: TerminalSource; size: TerminalSize }
+  /** The user asked for a shell, in place of session `after`. `owner`: `axe` in it acts as the owner. */
+  | { op: "start"; source: TerminalSource; owner: boolean; after: string | null; size: TerminalSize }
   | { op: "write"; data: Uint8Array }
   | { op: "resize"; size: TerminalSize }
   /** Bytes the view has drawn. */
@@ -72,9 +85,10 @@ export function parseTerminalCall(paneId: unknown, call: unknown): { paneId: str
       return ok({ op: "detach" });
     case "start": {
       const at = size(c.size);
-      const from = c.source as Record<string, unknown> | null;
-      if (!at || !from || typeof from !== "object" || from.source !== "local" || Object.keys(from).length !== 1) return null;
-      return ok({ op: "start", source: { source: "local" }, size: at });
+      const source = terminalSource(c.source);
+      const { owner, after } = c;
+      if (!at || !source || typeof owner !== "boolean" || (owner && source.source === "local") || !(after === null || typeof after === "string")) return null;
+      return ok({ op: "start", source, owner, after, size: at });
     }
     case "write":
       return c.data instanceof Uint8Array && c.data.byteLength <= MAX_WRITE ? ok({ op: "write", data: c.data }) : null;

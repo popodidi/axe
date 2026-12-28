@@ -5,14 +5,17 @@ import { isAppKeyInTerminal, parseTerminalCall } from "./terminal";
 
 it("takes only the calls it knows, with only their own fields", () => {
   const size = { cols: 80, rows: 24 };
-  expect(parseTerminalCall("pane_1", { op: "start", source: { source: "local" }, size, command: "id" })).toEqual({
-    paneId: "pane_1",
-    call: { op: "start", source: { source: "local" }, size },
-  });
+  const local = { op: "start", source: { source: "local" }, owner: false, after: null, size };
+  const node = { ...local, source: { source: "node", nodeId: "build-box" }, owner: true, after: "s1" };
+  expect(parseTerminalCall("pane_1", { ...local, command: "id" })).toEqual({ paneId: "pane_1", call: local });
+  expect(parseTerminalCall("pane_1", node)).toEqual({ paneId: "pane_1", call: node });
   for (const bad of [
     null, "attach", {}, { op: "run" },
-    { op: "start", size }, { op: "start", source: { source: "local", command: "id" }, size }, { op: "start", source: { source: "node" }, size },
-    { op: "start", source: { source: "local" }, size: { cols: 0, rows: 24 } },
+    { ...local, source: undefined }, { ...local, source: { source: "local", command: "id" } }, { ...local, source: { source: "node" } },
+    { ...node, source: { source: "node", nodeId: "a&owner=1" } }, { ...node, source: { ...node.source, owner: true } },
+    { ...local, size: { cols: 0, rows: 24 } }, { ...local, owner: undefined }, { ...local, after: 1 },
+    // Owner access is for a node.
+    { ...local, owner: true },
     { op: "write", data: "text" }, { op: "write", data: [1] },
     { op: "resize", size: { cols: 1.5, rows: 2 } }, { op: "resize", size: { cols: 5000, rows: 2 } },
     { op: "drawn", bytes: -1 }, { op: "focus", on: 1 },
@@ -24,6 +27,7 @@ it("binds a pane to where its shell runs, never to what it runs", () => {
   const check = (v: unknown) => validateSchemaObject(AXE_TERMINAL_MANIFEST.bindingsSchema, v).length;
   expect(check({})).toBe(0);
   expect(check({ source: "local" })).toBe(0);
+  expect(check({ source: "node", nodeId: "build-box" })).toBe(0);
   for (const extra of ["command", "args", "cwd", "env", "owner", "shell"]) expect(check({ source: "local", [extra]: "x" }), extra).toBe(1);
   expect(check({ source: "elsewhere" })).toBe(1);
   expect(createDefaultRegistry().get("axe.terminal")?.trustTier).toBe(1);

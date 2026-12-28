@@ -50,6 +50,11 @@ export const timerAllowlist = [
     why: "ends a chat socket that went silent; it reads nothing, and the feed itself runs on that socket",
   },
   {
+    file: "desktop/src/main/terminal/node-transport.ts",
+    in: "nodeTransport",
+    why: "keeps a node's shell open and ends one that went silent; it reads nothing",
+  },
+  {
     file: "desktop/src/main/client/client-bridge.ts",
     in: "schedule",
     why: "connects the change feed again after it dropped, ever more slowly; it stops once connected",

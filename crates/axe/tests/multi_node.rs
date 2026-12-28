@@ -220,6 +220,7 @@ fn a_node_joins_with_a_code_and_runs_by_its_own_key() {
     assert_eq!(n["arch"], std::env::consts::ARCH, "{n}");
     // Its host name, the portal's title for it.
     assert_eq!(n["host"], axe::node_identity::host_name(), "{n}");
+    assert_eq!(n["sessions"], json!({"tcp": true, "shell": true}), "{n}");
     assert!(n["last_protocol"].is_i64(), "{n}");
     assert!(n["last_build"].is_object(), "{n}");
     let pubkey =
@@ -541,9 +542,10 @@ fn a_pause_on_one_node_wakes_only_its_bots_and_samples_stay_per_node() {
     let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
     let a = FakeNode::register(&srv, "a");
     let b = FakeNode::register(&srv, "b");
-    // A node that names no host (an older one) has none.
+    // A node that names no host and no sessions (an older one) has none.
     let n = ok(&srv, "GET", "/api/nodes/a", None);
     assert!(n["host"].is_null(), "{n}");
+    assert_eq!(n.get("sessions"), Some(&Value::Null), "{n}");
     let x = bot_spec(&base, "x");
     let y = bot_spec(&base, "y");
     srv.ok(&["bot", "add", "--file", x.to_str().unwrap(), "--node", "a"]);

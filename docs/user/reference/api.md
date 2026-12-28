@@ -455,7 +455,8 @@ A node's row keeps what it said at its last register (`last_build`,
 `machine_id`, its `reconnect_epoch` and `removed_at`. `GET /api/nodes` also
 gives what its register since the server started said: `build`,
 `protocol` and its `host` name (the portal's title for a node whose name is
-a generated id; `null` from an older node). A joined node is
+a generated id; `null` from an older node), and the `sessions` it takes
+(`{"tcp": true, "shell": true}`, or `null` from an older node). A joined node is
 fenced: a request signed with an epoch below the one held (a cloned VM or
 a restored backup) is refused, as is a register from another machine (a
 Mac's machine id is `macos:<hardware UUID>`; a Mac pinned by its host name,

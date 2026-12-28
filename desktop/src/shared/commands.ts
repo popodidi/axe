@@ -131,7 +131,9 @@ export const COMMANDS = {
   "rc.permissions": { area: "You only", title: "Allow, pause or stop a bot, and answer its questions", owner: "remote control's own permissions" },
   // Starting it lets a bot control the window, so no bot may press it.
   "tour.take": { area: "You only", title: "Take the tour (/onboard)", owner: "remote control's own permissions" },
-  "terminal.start": { area: "You only", title: "Start a shell in a Terminal pane", owner: "starting a shell on this computer" },
+  "terminal.start": { area: "You only", title: "Start a shell in a Terminal pane", owner: "starting a shell" },
+  "terminal.owner": { area: "You only", title: "Let axe in a node's shell act as you", owner: "acting as the owner on a node" },
+  "terminal.source": { area: "Panes", title: "Choose where a Terminal pane's shell runs", rc: [CLICK] },
   "privacy.choose": { area: "You only", title: "Choose what Axe sends", owner: "privacy choices" },
   "report.problem": { area: "You only", title: "Report a problem", menu: "report-problem", owner: "privacy choices", words: "report a problem" },
   "updates.install": { area: "You only", title: "Download or install an update", owner: "installing updates" },
