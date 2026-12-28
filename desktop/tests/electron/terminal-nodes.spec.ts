@@ -175,9 +175,12 @@ test("a shell on a node: picked beside Local, kept behind a tab and in a window,
   await rig.shot("node");
   await rig.resize(760, 640);
   await rig.shot("node-narrow");
-  await rig.run_("stty size");
-  const rows = await page.locator(".xterm-rows > div").count();
-  await rig.until(new RegExp(`${rows} \\d+`));
+  // The shell has the pane's new size, a moment after the pane.
+  await expect(async () => {
+    await rig.run_("clear; stty size");
+    const rows = await page.locator(".xterm-rows > div").count();
+    await expect(rig.rows()).toContainText(new RegExp(`${rows} \\d+`), { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
   await rig.resize(1280, 800);
 
   // Behind another tab it goes on.
@@ -198,7 +201,8 @@ test("a shell on a node: picked beside Local, kept behind a tab and in a window,
   await popped.locator("[data-terminal]").click();
   await rig.run_("echo window=$$.", popped);
   await rig.until(`window=${pid}.`, popped);
-  await popped.close();
+  // As the user does: a page closed from outside opens again.
+  await Promise.all([popped.waitForEvent("close"), (await app.browserWindow(popped)).evaluate((w) => w.close())]);
   expect(proxy.dials).toHaveLength(1);
 
   // Local is this computer's own: the server hears nothing of it.
