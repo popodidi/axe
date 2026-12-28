@@ -133,6 +133,21 @@ impl Request {
         matches!(self.query(name), Some("1" | "true" | "yes"))
     }
 
+    /// Refuses (400) a query parameter that is not in `known`.
+    pub fn only_query(&self, known: &[&str]) -> Result<(), ServiceError> {
+        match self
+            .query
+            .iter()
+            .find(|(k, _)| !known.contains(&k.as_str()))
+        {
+            Some((k, _)) => Err(ServiceError::bad_request(format!(
+                "unknown query parameter {k:?} (expected {})",
+                known.join(", ")
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// The body as `T` (400 when it does not parse).
     pub fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T, ServiceError> {
         serde_json::from_value(self.body.clone())

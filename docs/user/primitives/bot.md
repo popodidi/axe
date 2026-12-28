@@ -176,7 +176,8 @@ Every run and every wake belongs to exactly one context.
 (e.g. `Owner Telegram chat`, `Background`, `Bot chat with <bot>`, a group
 chat's title; `label` in `bot_context.rs`). Bot runs (`GET /api/bot-runs`) and
 wakes (`GET /api/bots/<name>/wakes`) carry their `context` key, and
-`?context=<key>` returns one context's only. The portal's bot page filters
+`?context=<key>` returns one context's only; runs also take a time range and
+pages ([Run lists](../reference/api.md#run-lists)). The portal's bot page filters
 its Runs and Wakes tabs this way
 ([Bots from the portal](../guides/bots-from-the-portal.md#a-bots-wakes-and-runs-tabs)).
 

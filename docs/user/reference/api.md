@@ -1041,6 +1041,25 @@ most of the bytes, so the portal, the `axe task list` table and `axe task list
 `since` needs `all=1` and no other filter or `q`. The
 portal opens a task's detail with `GET /api/tasks/<id>`.
 
+## Run lists
+
+`GET /api/runs` (task runs) and `GET /api/bot-runs` (bot runs) return runs
+newest first, 50 unless `limit` says otherwise (at most 1000 task runs or 500
+bot runs at once).
+
+| Parameter | Keeps |
+|---|---|
+| `since`, `until` | Runs that started at or after `since` and before `until`, each an RFC 3339 time (`2026-12-20T00:00:00Z`) or an age (`7d`, `12h`, `30m`, `90s`) |
+| `before=<run id>` | Runs older than that one. For the next page, pass the last `id` you got with the same filters; an empty list is the end |
+| `live=1` | Runs that have not ended |
+| `task=<id>` | `/api/runs`: one task's runs |
+| `bot=<name>`, `context=<key>` | `/api/bot-runs`: one bot's runs, one context's runs |
+
+When you page a range given as an age, prefer times: an age moves with the
+clock. A bad value, or a parameter not listed here, is a 400 that names it. A
+server from before v0.18 ignores `since`, `until`, `before` and unknown
+parameters.
+
 ## Compressed replies
 
 A client that sends `Accept-Encoding: gzip` gets long JSON replies (1 KiB and

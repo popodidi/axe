@@ -3027,10 +3027,20 @@ pub fn end_node_runs(conn: &Connection, id: &str) -> Result<Vec<(i64, i64, Strin
     Ok(runs)
 }
 
+/// The part of a run list to return: runs started in `[since, until)` (epoch
+/// seconds) with an id below `before` (the last id of the page before).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RunWindow {
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+    pub before: Option<i64>,
+}
+
 #[derive(Debug, Default)]
 pub struct RunFilter {
     pub task: Option<i64>,
     pub live: bool,
+    pub window: RunWindow,
     pub limit: i64,
 }
 
@@ -3038,9 +3048,23 @@ pub struct RunFilter {
 pub fn list_runs(conn: &Connection, f: &RunFilter) -> Result<Vec<RunRecord>> {
     let mut stmt = conn.prepare(
         "SELECT * FROM runs WHERE (?1 IS NULL OR task_id = ?1) AND (NOT ?2 OR ended_at IS NULL)
+           AND id < ?4
+           AND (?5 IS NULL OR CAST(strftime('%s', started_at) AS INTEGER) >= ?5)
+           AND (?6 IS NULL OR CAST(strftime('%s', started_at) AS INTEGER) < ?6)
          ORDER BY id DESC LIMIT ?3",
     )?;
-    let rows = stmt.query_map(params![f.task, f.live, f.limit], RunRecord::from_row)?;
+    let w = f.window;
+    let rows = stmt.query_map(
+        params![
+            f.task,
+            f.live,
+            f.limit,
+            w.before.unwrap_or(i64::MAX),
+            w.since,
+            w.until
+        ],
+        RunRecord::from_row,
+    )?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

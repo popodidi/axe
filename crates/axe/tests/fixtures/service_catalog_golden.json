@@ -7567,8 +7567,13 @@
         "mcp": true
       },
       "query_params": [
-        "limit",
-        "live"
+        "bot",
+        "context",
+        "live",
+        "since",
+        "until",
+        "before",
+        "limit"
       ],
       "mcp_name": "bot_runs",
       "annotations": {
@@ -7581,12 +7586,32 @@
       "input_schema": {
         "additionalProperties": true,
         "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
+          "bot": {
+            "description": "Query parameter `bot`",
+            "type": "string"
+          },
+          "context": {
+            "description": "Query parameter `context`",
+            "type": "string"
+          },
           "limit": {
             "description": "Query parameter `limit`",
             "type": "string"
           },
           "live": {
             "description": "Query parameter `live`",
+            "type": "string"
+          },
+          "since": {
+            "description": "Query parameter `since`",
+            "type": "string"
+          },
+          "until": {
+            "description": "Query parameter `until`",
             "type": "string"
           }
         },
@@ -11059,8 +11084,11 @@
       },
       "query_params": [
         "task",
-        "limit",
-        "live"
+        "live",
+        "since",
+        "until",
+        "before",
+        "limit"
       ],
       "mcp_name": "run_list",
       "annotations": {
@@ -11073,6 +11101,10 @@
       "input_schema": {
         "additionalProperties": true,
         "properties": {
+          "before": {
+            "description": "Query parameter `before`",
+            "type": "string"
+          },
           "limit": {
             "description": "Query parameter `limit`",
             "type": "string"
@@ -11081,8 +11113,16 @@
             "description": "Query parameter `live`",
             "type": "string"
           },
+          "since": {
+            "description": "Query parameter `since`",
+            "type": "string"
+          },
           "task": {
             "description": "Query parameter `task`",
+            "type": "string"
+          },
+          "until": {
+            "description": "Query parameter `until`",
             "type": "string"
           }
         },

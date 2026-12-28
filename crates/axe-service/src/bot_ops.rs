@@ -1838,6 +1838,8 @@ fn wake_rm(c: &Call) -> Result<Reply, ServiceError> {
 }
 
 fn runs(c: &Call) -> Result<Reply, ServiceError> {
+    c.req.only_query(crate::catalog::query_params_of(&RUNS))?;
+    let window = crate::run_ops::run_window(c.req)?;
     let lim = limit_param(c.req, DEFAULT_RUNS_LIMIT)?;
     let conn = c.host.conn(true);
     Reply::ok(bot::runs_in(
@@ -1845,6 +1847,7 @@ fn runs(c: &Call) -> Result<Reply, ServiceError> {
         c.req.query("bot"),
         c.req.flag("live"),
         c.req.query("context").filter(|x| !x.is_empty()),
+        window,
         lim,
     )?)
 }

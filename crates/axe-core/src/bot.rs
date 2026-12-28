@@ -4966,16 +4966,24 @@ fn run_row(r: &Row) -> rusqlite::Result<BotRun> {
 
 /// Bot runs, newest first.
 pub fn runs(conn: &Connection, bot: Option<&str>, live: bool, limit: i64) -> Result<Vec<BotRun>> {
-    runs_in(conn, bot, live, None, limit)
+    runs_in(
+        conn,
+        bot,
+        live,
+        None,
+        crate::db::RunWindow::default(),
+        limit,
+    )
 }
 
-/// Bot runs of context `context` (a context key; `None`: every context),
-/// newest first.
+/// Bot runs of context `context` (a context key; `None`: every context) in
+/// `window`, newest first.
 pub fn runs_in(
     conn: &Connection,
     bot: Option<&str>,
     live: bool,
     context: Option<&str>,
+    window: crate::db::RunWindow,
     limit: i64,
 ) -> Result<Vec<BotRun>> {
     Ok(conn
@@ -4983,9 +4991,23 @@ pub fn runs_in(
             "SELECT {RUN_COLS} FROM {RUN_FROM}
              WHERE (?1 IS NULL OR b.name=?1) AND (NOT ?2 OR r.ended_at IS NULL)
                AND (?4 IS NULL OR c.context_key=?4)
+               AND r.id < ?5
+               AND (?6 IS NULL OR CAST(strftime('%s', r.started_at) AS INTEGER) >= ?6)
+               AND (?7 IS NULL OR CAST(strftime('%s', r.started_at) AS INTEGER) < ?7)
              ORDER BY r.id DESC LIMIT ?3"
         ))?
-        .query_map(params![bot, live, limit, context], run_row)?
+        .query_map(
+            params![
+                bot,
+                live,
+                limit,
+                context,
+                window.before.unwrap_or(i64::MAX),
+                window.since,
+                window.until
+            ],
+            run_row,
+        )?
         .collect::<rusqlite::Result<_>>()?)
 }
 

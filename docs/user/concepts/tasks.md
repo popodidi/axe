@@ -31,7 +31,8 @@ waiting on prerequisites, otherwise its state. Human attention is
 `axe task list --state escalated`. Block notes use one format so a hold says what
 to do: `blocked:` / `resolver:` / `resume:` lines (`axe task escalate`).
 
-Each run records why it ended as `end_reason`, in `GET /api/runs` and in
+Each run records why it ended as `end_reason`, in `GET /api/runs`
+([Run lists](../reference/api.md#run-lists)) and in
 its `run_end` event (`axe task log ID`): `exit` (the agent exited, with its
 `exit_code`), `signal` (it died of a signal axe did not send: a crash, the
 OOM killer, an outside kill), `drain` (a rollout drain cut it at the

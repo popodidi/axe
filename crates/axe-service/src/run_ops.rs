@@ -1,9 +1,10 @@
 //! Task runs and agent sessions (`run.list`, `run.log`, `run.meta`,
 //! `session.list`, `session.show`).
-use axe_core::db::{self, RunFilter};
-use axe_core::run_meta;
+use axe_core::db::{self, RunFilter, RunWindow};
+use axe_core::{flow, routine, run_meta};
 use serde_json::json;
 
+use crate::catalog::query_params_of;
 use crate::{Op, OpKind, Reply, Request, Route, ServiceError};
 
 const DEFAULT_RUNS_LIMIT: i64 = 50;
@@ -13,6 +14,33 @@ fn parse_id(s: &str) -> Result<i64, ServiceError> {
     s.trim_start_matches('#')
         .parse()
         .map_err(|_| ServiceError::bad_request(format!("invalid task id {s:?}")))
+}
+
+/// The `since`, `until` and `before` of a run list (`run.list`, `bot.runs`).
+pub(crate) fn run_window(req: &Request) -> Result<RunWindow, ServiceError> {
+    let now = routine::now();
+    let bound = |name: &str| {
+        req.query(name)
+            .map(|s| flow::parse_bound(s, now))
+            .transpose()
+            .map_err(|e| ServiceError::bad_request(format!("{name}: {e:#}")))
+    };
+    let (since, until) = (bound("since")?, bound("until")?);
+    if since.zip(until).is_some_and(|(s, u)| s >= u) {
+        return Err(ServiceError::bad_request("since must be before until"));
+    }
+    let before = req
+        .query("before")
+        .map(|b| {
+            b.parse()
+                .map_err(|_| ServiceError::bad_request(format!("invalid before {b:?}")))
+        })
+        .transpose()?;
+    Ok(RunWindow {
+        since,
+        until,
+        before,
+    })
 }
 
 fn check_log_cursor(req: &Request) -> Result<(), ServiceError> {
@@ -55,6 +83,7 @@ pub static RUN_LIST: Op = Op {
     work_of: None,
     security_check: None,
     handler: |call| {
+        call.req.only_query(query_params_of(&RUN_LIST))?;
         let task = call.req.query("task").map(parse_id).transpose()?;
         let limit = match call.req.query("limit") {
             Some(l) => l
@@ -65,6 +94,7 @@ pub static RUN_LIST: Op = Op {
         let f = RunFilter {
             task,
             live: call.req.flag("live"),
+            window: run_window(call.req)?,
             limit: limit.clamp(1, MAX_RUNS_LIMIT),
         };
         Reply::ok(db::list_runs(&call.host.conn(true), &f)?)

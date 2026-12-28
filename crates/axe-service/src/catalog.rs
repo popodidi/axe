@@ -276,7 +276,9 @@ pub fn query_params_of(op: &Op) -> &'static [&'static str] {
         "bot.log" => &["limit", "before"],
         "bot.activity" => &["limit", "before"],
         "bot.inbox" => &["take", "run", "undelivered"],
-        "bot.runs" => &["limit", "live"],
+        "bot.runs" => &[
+            "bot", "context", "live", "since", "until", "before", "limit",
+        ],
         "bot.run_log" => &["offset", "limit", "tail"],
         "bot.board" => &["since"],
         "bot.channel_events" => &["limit"],
@@ -288,7 +290,7 @@ pub fn query_params_of(op: &Op) -> &'static [&'static str] {
         "node.list" => &["all"],
         "node.logs" => &["lines"],
         "node.metrics" | "node.tunnels" => &["range"],
-        "run.list" => &["task", "limit", "live"],
+        "run.list" => &["task", "live", "since", "until", "before", "limit"],
         "run.log" => &["offset", "limit", "tail"],
         "session.list" => &["limit"],
         "stats.cost" => &[
