@@ -26,7 +26,7 @@ class Rig {
 
   constructor() {
     mkdirSync(this.home);
-    writeFileSync(join(this.home, ".profile"), "PS1='demo $ '\n");
+    writeFileSync(join(this.home, ".profile"), "PS1='demo $ '; unset HISTFILE\n");
   }
 
   async open() {
