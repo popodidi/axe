@@ -15,8 +15,10 @@ Each bot sends its own retro card, holding only the asks it raised, at its own
 slots, and only when it has unrated asks. The settings are on the bot and
 shown by `axe bot show`: by default on, every 7d from `mon 01:00` UTC, 5 asks.
 The owner changes them with `axe bot set <bot> --retro on|off --retro-every 14d
---retro-at "mon 01:00" --retro-size 5 --why W`. A bot does so only on an owner
-message, and names it for the record: `--owner-ref "msg #N"`.
+--retro-at "mon 01:00" --retro-size 5 --why W`. The owner also chooses where
+the card goes with `--retro-delivery desktop|telegram|both` (default
+`telegram`; see `axe bot set --help`). A bot changes any of these only on an
+owner message, and names it for the record: `--owner-ref "msg #N"`.
 
 The card holds the bot's most useful unrated asks of the last interval: one
 per task or card (the latest); first those the owner had to act on (decision
