@@ -437,15 +437,25 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   - **Document comments** work as in the portal, on the same threads
     ([Docs store](../concepts/docs-store.md)). **Comments** is beside **Info**,
     or above the doc in narrow panes and reading mode.
+  - **HTML pages:** an HTML doc, also one in a folder or an older version, and
+    an HTML blob open as the rendered page, in a pane and in the preview, as
+    on the web portal (`HtmlDoc` in `packages/ui`). **Source** shows a doc's
+    markup in the code viewer. The page keeps its own colours and animations;
+    its scripts, forms and nested frames never run, and it reaches neither the
+    app nor your sign-in. Main serves it from its own origin (`axe-html:`) with its
+    own CSP. Its links follow [the click rule](#open-an-item-the-click-rule),
+    and app shortcuts work with focus in the page. In a narrow pane
+    **Contents** and **Details** fold above the page. A new version of an open
+    doc shows in place. A blob over 16 MiB has no preview.
   - **Viewers, browser/POC panes & preserved chat:** `axe.doc` (with
     the left `Contents` rail on wide panes and a collapsible `Contents`
-    disclosure on narrow panes for Markdown docs, plus `Info | Comments`,
+    disclosure on narrow panes for Markdown and HTML docs, plus `Info | Comments`,
     version history, and a per-pane **Enter / Exit reading mode** toggle in the
     pane header that slides away the metadata/history rail, collapses
     `Contents`, and expands the document body across the freed pane width while
     preserving scroll position, text selection, and prior rail state on exit;
     recognized source/config files such as Python, TypeScript/JavaScript, Rust,
-    Shell, JSON, YAML, TOML, and HTML render in a read-only monospaced code
+    Shell, JSON, YAML, and TOML render in a read-only monospaced code
     viewer with light/dark syntax colors, a quiet line-number gutter excluded
     from selection, language cue, optional line wrap, bounded highlighting on
     large files, and exact source copy without line numbers or active
@@ -457,7 +467,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     profile-scoped `axe-blob://` protocol without expiring links, route clicks
     to `axe.blob`, reject browser object URLs and unsafe schemes, and show an
     accessible alt-text fallback when a blob is unavailable),
-    `axe.blob` (image fit/actual and text previews over `axe-blob://`), and
+    `axe.blob` (image fit/actual, text previews and rendered HTML), and
     `axe.task` (`Spec | Artifacts | Events | Runs`, where **Runs** lists actual
     runs with status, duration, and runtime/model and opens one in the run
     view of `axe.run`) keep the source content read-only. `axe.run` shows one

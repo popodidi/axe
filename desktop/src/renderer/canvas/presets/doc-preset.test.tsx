@@ -12,7 +12,7 @@
  * - Exact copy through Main `api.copyText` without line numbers; Wrap persists
  * - Zero direct renderer `fetch` bypass
  */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HIGHLIGHT_CHARS } from "@axe-os/ui";
 import type { DocBody, DocVersion } from "@axe-os/api-types";
@@ -172,12 +172,14 @@ describe("axe.doc source code & plain-text viewer", () => {
     ] as const) {
       const paneId = await openDocPane(workspace, path);
       const docRoot = await screen.findByTestId(`doc-preset-${paneId}`);
+      // HTML opens as its page; its code is behind Source.
+      if (expectedLabel === "HTML") fireEvent.click(await within(docRoot).findByRole("tab", { name: "Source" }));
       await waitFor(() => {
         expect(docRoot.querySelector("[data-code-language-label]")?.textContent).toBe(expectedLabel);
       });
       const viewer = docRoot.querySelector<HTMLElement>("[data-code-viewer]")!;
       expect(viewer.querySelector("code")?.textContent).toBe(expectedSource);
-      expect(docRoot.querySelector("iframe, script")).toBeNull();
+      expect(docRoot.querySelector("script")).toBeNull();
     }
     expect((window as unknown as { __htmlRan?: boolean }).__htmlRan).toBeUndefined();
   });

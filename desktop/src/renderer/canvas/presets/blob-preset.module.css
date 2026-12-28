@@ -37,6 +37,15 @@
   padding: var(--space-2);
 }
 
+/* An HTML page is the surface itself: it fills the stage and scrolls inside. */
+.stage[data-kind="html"] {
+  --html-frame-max: 100%;
+
+  padding: 0;
+  overflow: hidden;
+  background: none;
+}
+
 .imgFit {
   display: block;
   max-width: 100%;

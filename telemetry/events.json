@@ -1437,6 +1437,7 @@
     "Channel": {
       "add-runtime": 43,
       "app-key": 108,
+      "blob-text": 154,
       "browser-action": 20,
       "browser-destroy": 23,
       "browser-event": 25,

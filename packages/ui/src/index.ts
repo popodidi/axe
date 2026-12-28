@@ -154,4 +154,5 @@ export { CALLOUTS, rehypeCallouts, type CalloutType } from "./markdown/callouts"
 export { MathFormula } from "./markdown/math-formula";
 export { remarkMathSafe } from "./markdown/math";
 export { MermaidDiagram } from "./markdown/mermaid-diagram";
+export { HtmlDoc, HtmlFrame, type HtmlFrameHost, type HtmlToc } from "./components/html-doc";
 export { DocComments, type CommentClient } from "./components/doc-comments";

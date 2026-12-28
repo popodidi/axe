@@ -401,6 +401,7 @@
     "channel": [
       "add-runtime",
       "app-key",
+      "blob-text",
       "browser-action",
       "browser-destroy",
       "browser-event",

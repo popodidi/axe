@@ -195,6 +195,10 @@ export type AxeApi = {
   copyText(text: string): Promise<Result<null>>;
   /** The renderer URL of a blob, served by Main with the token attached. */
   blobUrl(sha256: string): string;
+  /** A blob as text, for a preview (at most `MAX_BLOB_TEXT` bytes): the renderer's CSP refuses to fetch `blobUrl`. */
+  blobText(sha256: string): Promise<Result<string>>;
+  /** Where Main serves the frame a stored HTML page is shown in (main/html-frame.ts). */
+  htmlFrameUrl(nonce: string): string | undefined;
 
   // Profiles (shared/profiles.ts): redacted views out, keys in once.
   getProfiles(): Promise<ProfilesState>;
@@ -453,6 +457,7 @@ export const CH = {
   docComment: "axe:doc-comment",
   openExternal: "axe:open-external",
   copyText: "axe:copy-text",
+  blobText: "axe:blob-text",
   getProfiles: "axe:get-profiles",
   profiles: "axe:profiles",
   createProfile: "axe:create-profile",
@@ -532,6 +537,11 @@ export const RULE_EVENTS = ["new", "pending", "blocked", "escalated", "done", "m
 
 export const BLOB_SCHEME = "axe-blob";
 export const blobUrl = (sha256: string) => `${BLOB_SCHEME}://blob/${sha256}`;
+/** The most a text or HTML blob preview reads. */
+export const MAX_BLOB_TEXT = 16 << 20;
+
+export const HTML_FRAME_SCHEME = "axe-html";
+export const htmlFrameUrl = (nonce: string) => `${HTML_FRAME_SCHEME}://frame/?n=${nonce}`;
 
 // ---- validators ------------------------------------------------------
 
@@ -1044,6 +1054,10 @@ export const validate = {
   },
   url(u: unknown) {
     return [text(u, "url", 2048)] as const;
+  },
+  sha256(v: unknown): [string] {
+    if (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v)) throw new InvalidPayload("sha256: 64 hex digits");
+    return [v];
   },
   copyText(t: unknown) {
     return [text(t, "text", MAX_COPY)] as const;

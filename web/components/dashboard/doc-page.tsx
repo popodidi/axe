@@ -21,11 +21,11 @@ import {
   type DocAttachment,
   type StoreDoc,
 } from "../../lib/store";
-import { DocClipped, DocRailFacts, DocRailHeader } from "@axe-os/ui";
+import { DocClipped, DocRailFacts, DocRailHeader, type HtmlToc } from "@axe-os/ui";
 import { Alert, cx, Skeleton, TocFold, TocRail, useHeadings, useScrollSpy } from "../ui";
 import { PaneResizer } from "./detail-resizer";
 import { DocComments, type RailTab } from "./doc-comments";
-import { DocFile, type HtmlToc } from "./doc-file";
+import { DocFile } from "./doc-file";
 import {
   DocDiffView,
   DocHistory,

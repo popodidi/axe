@@ -10,6 +10,23 @@
   min-width: 0;
   min-height: 0;
   padding: var(--space-1) var(--space-2) var(--space-3);
+
+  /* What an HTML page's frame may take: the pane less its padding, the
+     Rendered | Source row, and a notice or the folded rows above it. */
+  --page-notice: 0px;
+  --page-folds: 0px;
+  --html-frame-max: calc(
+    var(--pane-height, 100dvh) - var(--space-1) * 4 - var(--space-3) - var(--lh-label) - var(--page-notice) -
+      var(--page-folds)
+  );
+}
+
+.root[data-page] {
+  --page-folds: calc(var(--lh-label) + var(--space-2));
+}
+
+.root[data-notice] {
+  --page-notice: calc(var(--lh-label) + var(--space-1) * 2 + var(--space-3));
 }
 
 .folderFiles {
@@ -58,7 +75,18 @@
   justify-self: end;
 }
 
+/* Beside Rendered | Source, not a row of its own. */
+.root[data-page] :is(.narrowButton, .commentsButton) {
+  position: absolute;
+  top: var(--page-notice);
+  right: 0;
+}
+
 @container canvas-pane bp-doc-pane {
+  .root[data-page] {
+    --page-folds: 0px;
+  }
+
   .narrowButton {
     display: none;
   }

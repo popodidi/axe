@@ -47,7 +47,7 @@ import {
 } from "../../shared/api-types";
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
-import type { DocCommentWrite, DocCommentResult, ConnState, MessageEditBody, PlacementOf, Result } from "../../shared/ipc";
+import { MAX_BLOB_TEXT, type DocCommentWrite, type DocCommentResult, type ConnState, type MessageEditBody, type PlacementOf, type Result } from "../../shared/ipc";
 import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, maxBlobBytes } from "../../shared/protocol";
 import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
@@ -1013,6 +1013,21 @@ export class ClientBridge {
     const headers = this.headers(false);
     if (range) headers.range = range;
     return this.deps.fetch(`${this.serverUrl}/api/blobs/${sha256}`, { headers });
+  }
+
+  /** A blob as text, for a preview; refused past `MAX_BLOB_TEXT`. */
+  async blobText(sha256: string): Promise<Result<string>> {
+    try {
+      const res = await this.blob(sha256);
+      const size = Number(res.headers.get("content-length") ?? 0);
+      if (!res.ok || size > MAX_BLOB_TEXT) {
+        void res.body?.cancel();
+        return res.ok ? fail(413, "too large to preview") : fail(res.status, `HTTP ${res.status}`);
+      }
+      return { ok: true, value: await res.text() };
+    } catch {
+      return fail(0, "the server cannot be reached");
+    }
   }
 
   /** Canvas primitive reads (routed exclusively through Main's AxeDataHub). */
