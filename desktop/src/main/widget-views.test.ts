@@ -11,6 +11,7 @@ import { CANVAS_WIDGET_SCHEMA_VERSION, type WidgetManifest } from "../shared/can
 import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
 import { WIDGET_SANDBOX_CSP, type WidgetEvent, type HostToSandboxMessage, type SandboxToHostMessage } from "../shared/widget-sandbox";
 import {
+  LINK_PRESS_MS,
   WidgetViewManager,
   sandboxAsset,
   type WidgetContentHostLike,
@@ -252,6 +253,7 @@ describe("WidgetViewManager", () => {
     const code = "export default function mount(root, host) { host.setReadiness('ready'); }";
     const sha = sha256Hex(code);
     const port = new FakePort();
+    const view = new FakeView();
     const events: WidgetEvent[] = [];
     const mgr = new WidgetViewManager({
       hub,
@@ -259,7 +261,7 @@ describe("WidgetViewManager", () => {
       fetchBlobBytes: async (s) => (s === sha ? { ok: true, value: Buffer.from(code, "utf8") } : { ok: false, status: 404, error: "missing" }),
       preloadPath: "/fake/widget-sandbox.cjs",
       emit: (e) => events.push(e),
-      createView: () => new FakeView(),
+      createView: () => view,
       configurePartition: () => {},
       createChannel: () => ({ port1: port, port2: {} }),
     });
@@ -276,14 +278,95 @@ describe("WidgetViewManager", () => {
       bounds: { x: 0, y: 0, width: 400, height: 300 },
     });
     const ref = { kind: "task" as const, resource: { taskId: 412 } };
-    port.emitFromSandbox({ type: "open_resource", ref });
-    port.emitFromSandbox({ type: "open_resource", ref, modifiers: { metaKey: true, shiftKey: false } });
-    port.emitFromSandbox({ type: "open_resource", ref, modifiers: { metaKey: "yes", pane: true } as never });
+    for (const modifiers of [undefined, { metaKey: true, shiftKey: false }, { metaKey: "yes", pane: true } as never]) {
+      view.emit("input-event", {}, { type: "mouseDown", button: "left" });
+      port.emitFromSandbox({ type: "open_resource", ref, ...(modifiers ? { modifiers } : {}) });
+    }
     expect(events.filter((e) => e.type === "open_resource")).toEqual([
       { type: "open_resource", paneId: "pane_1", ref },
       { type: "open_resource", paneId: "pane_1", ref, modifiers: { metaKey: true } },
       { type: "open_resource", paneId: "pane_1", ref },
     ]);
+    hub.dispose();
+  });
+
+  it("opens a link only right after a click or key press Main saw in that view, one per press", async () => {
+    const hub = makeHub();
+    const code = "export default function mount(root, host) { host.setReadiness('ready'); }";
+    const views: FakeView[] = [];
+    const ports: FakePort[] = [];
+    const events: WidgetEvent[] = [];
+    let now = 1_000_000;
+    const mgr = new WidgetViewManager({
+      hub,
+      fetchDoc: async () => ({ ok: false, status: 404, error: "unused" }),
+      fetchBlobBytes: async () => ({ ok: true, value: Buffer.from(code, "utf8") }),
+      preloadPath: "/fake/widget-sandbox.cjs",
+      emit: (e) => events.push(e),
+      createView: () => (views.push(new FakeView()), views.at(-1)!),
+      configurePartition: () => {},
+      createChannel: () => (ports.push(new FakePort()), { port1: ports.at(-1)!, port2: {} }),
+      now: () => now,
+    });
+    mgr.attachWindow({ addChildView: () => {}, removeChildView: () => {} });
+    for (const paneId of ["pane_1", "pane_2"]) {
+      await mgr.mount(paneId, {
+        manifest: makeManifest(code),
+        configRev: 1,
+        config: { since: "7d" },
+        bindings: {},
+        theme: "dark",
+        reducedMotion: false,
+        focused: true,
+        visible: true,
+        bounds: { x: 0, y: 0, width: 400, height: 300 },
+      });
+    }
+    const [view, other] = views;
+    const ref = { kind: "browser" as const, resource: { url: "https://example.com/" } };
+    /** How many of `n` tries opened. */
+    const opens = (n = 1) => {
+      const before = events.filter((e) => e.type === "open_resource").length;
+      for (let i = 0; i < n; i++) ports[0]!.emitFromSandbox({ type: "open_resource", ref, modifiers: { metaKey: true } });
+      return events.filter((e) => e.type === "open_resource").length - before;
+    };
+    const mouse = (v: FakeView, type: string, button = "left") => v.emit("input-event", {}, { type, button });
+    const key = (type: string, k: string, more = {}) =>
+      view!.emit("before-input-event", { preventDefault: () => {} }, { type, key: k, meta: false, control: false, shift: false, alt: false, ...more });
+
+    // Nothing pressed, whatever the sandbox says.
+    expect(opens()).toBe(0);
+    expect(mgr.inspect().views[0]!.blockedEvents.map((e) => e.kind)).toEqual(["link"]);
+    // Not a press: moving, scrolling, the other button, another widget, a lone modifier, a held key, an app shortcut.
+    mouse(view!, "mouseMove");
+    mouse(view!, "mouseWheel");
+    mouse(view!, "mouseUp");
+    mouse(view!, "mouseDown", "right");
+    mouse(other!, "mouseDown");
+    key("keyDown", "Meta", { meta: true });
+    key("keyDown", "Escape");
+    key("keyUp", "Enter");
+    key("keyDown", "Enter", { isAutoRepeat: true });
+    key("keyDown", "k", { code: "KeyK", ...(process.platform === "darwin" ? { meta: true } : { control: true }) });
+    expect(opens()).toBe(0);
+    // A click opens one link; its release does not give a second.
+    mouse(view!, "mouseDown");
+    expect(opens(3)).toBe(1);
+    mouse(view!, "mouseUp");
+    expect(opens()).toBe(0);
+    // A long click counts from its release.
+    mouse(view!, "mouseDown");
+    now += LINK_PRESS_MS * 3;
+    mouse(view!, "mouseUp");
+    now += LINK_PRESS_MS;
+    expect(opens()).toBe(1);
+    // A key press too, and only for a moment.
+    key("keyDown", "Enter");
+    expect(opens()).toBe(1);
+    key("keyDown", "Enter");
+    key("keyUp", "Enter");
+    now += LINK_PRESS_MS + 1;
+    expect(opens()).toBe(0);
     hub.dispose();
   });
 

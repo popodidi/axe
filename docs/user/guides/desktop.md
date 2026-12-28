@@ -394,8 +394,8 @@ In the header of an overview such as Pulse or Runs, or a widget from the
 store, choose **Open in new window**. You can also Tab to the button and
 press Enter. Drag the window to the other display and use the green window
 button to enter full screen. You can keep working in the main window or
-close it on macOS. Links from the widget open in the main window, which
-comes forward or opens again.
+close it on macOS. Links you click in the widget open in the main window,
+which comes forward or opens again.
 
 The canvas keeps its copy. Both views share the pane’s settings and live
 data. **⌘W** in the widget window closes just that window. Closing the
@@ -956,10 +956,13 @@ asks for an API key instead (`axe token create`). The key appears in
 `axe token list` as `Axe (<host name>)`; revoke it there to unpair.
 An older link with `code=<join code>` (Axe Cloud's Console) enrolls the
 node with that code and asks for the API key when the server needs one.
-**Let agents run on this Mac** starts checked only for an Axe Cloud
-server (`https://*.axe-os.app`); any other link, including plain `http://`
-to an `axe-os.app` name, notes **Not an Axe Cloud address** and starts it
-unchecked.
+Any page or message can hold such a link, so for every one the dialog
+shows the full address and asks you to connect only if you know and trust
+that host, and **Let agents run on this Mac** starts unchecked: check it if
+this Mac should do that server's work. The dialog says **an Axe Cloud
+instance** only for an instance's own address (`https://<id>.axe-os.app`);
+any other, including an instance's tunnel and blob hosts and plain `http://`,
+is noted as **Not the address of an Axe Cloud instance**.
 
 **What you should see:** **Settings** → **Local Node** shows **Node name**
 (with **auto-suffixed** when it got a suffix), **Identity**
@@ -1367,6 +1370,12 @@ axe rc watch companion.form --json           # NDJSON stream for one path
     and `heatmap_days`), so a widget can ask for the same day x hour
     `heatmap` the control plane's Attention tab draws
     ([Attention](../concepts/routines-bots-goals.md)).
+  - **Opening items:** `host.openResource(ref)` opens a doc, task, blob, chat
+    or web address only right after you click or press a key in the widget
+    (within a second, one item per press), in a pane, a preview and a window
+    of its own. Call it from the `click` or `keydown` handler. A call on load,
+    on a timer or from an event the widget made itself opens nothing and is
+    listed in `blockedEvents` as `link`.
   - **Quiet styles:** the sandbox page loads
     `axe-widget://sandbox/tokens.css`, Desktop's own Quiet tokens
     (`desktop/src/main/widget-sandbox-tokens.ts`) keyed on

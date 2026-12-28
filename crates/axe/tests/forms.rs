@@ -573,3 +573,155 @@ fn a_chat_form_is_one_card_that_follows_its_form() {
     assert_eq!(srv.ok(&["form", "list", "--json"]), before, "no form made");
     assert_eq!(chat_messages(&srv, &chat).len(), 3);
 }
+
+/// An API call with `key`: the status and the JSON reply.
+fn call(srv: &Server, key: &str, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    let r = ureq::request(method, &format!("{}{path}", srv.url))
+        .set("Authorization", &format!("Bearer {key}"));
+    let r = match body {
+        Some(b) => r.send_json(b),
+        None => r.call(),
+    };
+    match r {
+        Ok(r) => (r.status(), r.into_json().unwrap()),
+        Err(ureq::Error::Status(c, r)) => (c, r.into_json().unwrap_or(Value::Null)),
+        Err(e) => panic!("{method} {path}: {e}"),
+    }
+}
+
+/// A bot or task run sees and answers forms for its own bot or task only;
+/// the owner sees and answers all of them.
+#[test]
+fn a_bot_answers_only_its_own_forms() {
+    let (_dir, srv) = setup();
+    for b in ["alpha", "beta"] {
+        common::seed_bot(&srv.db, b);
+    }
+    let add = |owner: &str| -> String {
+        let t = srv.ok(&[
+            "task", "add", "--owner", owner, "--title", "t", "--state", "blocked",
+        ]);
+        t.trim().trim_start_matches("added ").to_string()
+    };
+    let (alphas, betas) = (add("bot:alpha"), add("bot:beta"));
+    let alpha = common::key_for(&srv.db, "bot:alpha");
+    let mut node = srv.dispatcher(&[], &[MIN_TTL]);
+    let form = |target: &[&str]| -> (String, Value) {
+        let mut a = target.to_vec();
+        a.extend_from_slice(&["--purpose", "p", "--field", "token:secret:required"]);
+        let v = ask(&srv, &a);
+        let spec = signed(v["link"].as_str().unwrap()).decode().unwrap();
+        let reply = sealed::seal(&spec, &json!({"token": DUMMY})).unwrap();
+        (spec.form, json!({"sealed": reply.text()}))
+    };
+    let submit = |key: &str, (id, body): &(String, Value)| {
+        call(
+            &srv,
+            key,
+            "POST",
+            &format!("/api/forms/{id}/submit"),
+            Some(body.clone()),
+        )
+    };
+    let own = form(&["--for-bot", "alpha"]);
+    let own_task = form(&["--task", &alphas]);
+    let run_task = form(&["--task", &alphas]);
+    let others = [
+        form(&["--for-bot", "beta"]),
+        form(&["--task", &betas]),
+        form(&["--git", "git.example.com"]),
+    ];
+
+    // Its own bot's and its own task's forms work as before.
+    for f in [&own, &own_task] {
+        let (s, v) = call(&srv, &alpha, "GET", &format!("/api/forms/{}", f.0), None);
+        assert_eq!(s, 200, "{v}");
+        assert!(v["link"].is_string(), "{v}");
+        let (s, v) = submit(&alpha, f);
+        assert_eq!((s, &v["state"]), (200, &json!("delivered")), "{v}");
+    }
+
+    // The rest needs no node; without one a task run stays as inserted.
+    stop(&mut node.0);
+    let conn = axe::db::open(&srv.db).unwrap();
+    let id: i64 = alphas.parse().unwrap();
+    let run = axe::db::insert_run(
+        &conn,
+        &axe::db::NewRun {
+            task_id: id,
+            agent: "run",
+            mode: "fresh",
+            session_id: Some("s-1"),
+            claim: "dispatch:1",
+            log_path: "/tmp/none",
+        },
+    )
+    .unwrap();
+    let agent = axe::iam::mint_run(&conn, run, Some(id), axe::remote::epoch()).unwrap();
+    for (who, key) in [("bot", &alpha), ("task run", &agent)] {
+        let (s, list) = call(&srv, key, "GET", "/api/forms", None);
+        assert_eq!(s, 200, "{list}");
+        let ids: Vec<&str> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["form"].as_str().unwrap())
+            .collect();
+        assert!(ids.contains(&run_task.0.as_str()), "{who}: {list}");
+        for f in &others {
+            assert!(!ids.contains(&f.0.as_str()), "{who}: {list}");
+            for wait in ["", "?wait=30"] {
+                let path = format!("/api/forms/{}{wait}", f.0);
+                let (s, v) = call(&srv, key, "GET", &path, None);
+                assert_eq!(s, 404, "{who}: {v}");
+            }
+            let (s, v) = submit(key, f);
+            assert_eq!(s, 403, "{who}: {v}");
+            let owner = call(&srv, TOKEN, "GET", &format!("/api/forms/{}", f.0), None);
+            assert_eq!(owner.1["state"], "open", "a refused reply changes nothing");
+        }
+    }
+    // A task run answers its own task's; with no node the reply is held.
+    let (s, v) = submit(&agent, &run_task);
+    assert_eq!((s, &v["state"]), (200, &json!("submitted")), "{v}");
+    // The owner still answers every form.
+    let list = call(&srv, TOKEN, "GET", "/api/forms", None).1;
+    assert_eq!(list.as_array().unwrap().len(), 6, "{list}");
+    for f in &others {
+        let (s, v) = submit(TOKEN, f);
+        assert_eq!((s, &v["state"]), (200, &json!("submitted")), "{v}");
+    }
+}
+
+/// A bot may ask for the owner's reply key and follow it, not answer it.
+#[test]
+fn a_bot_sees_the_state_of_a_reply_key_form_without_its_link() {
+    let (_dir, srv) = setup();
+    common::seed_bot(&srv.db, "alpha");
+    let alpha = common::key_for(&srv.db, "bot:alpha");
+    let _node = srv.dispatcher(&[], &[MIN_TTL]);
+    let body = json!({"telegram": false, "request": {"purpose": "Reply key", "target": {"kind": "reply"},
+        "fields": [{"name": "passphrase", "type": "secret", "required": true}]}});
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let asked = loop {
+        let (s, v) = call(&srv, &alpha, "POST", "/api/forms", Some(body.clone()));
+        if s == 201 {
+            break v;
+        }
+        assert!(s == 503 && Instant::now() < deadline, "{s}: {v}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let id = asked["form"].as_str().unwrap();
+    let (s, v) = call(&srv, &alpha, "GET", &format!("/api/forms/{id}"), None);
+    assert_eq!((s, &v["state"]), (200, &json!("open")), "{v}");
+    assert!(v.get("link").is_none(), "{v}");
+    let owners = call(&srv, TOKEN, "GET", &format!("/api/forms/{id}"), None).1;
+    let spec = signed(owners["link"].as_str().unwrap()).decode().unwrap();
+    let reply = sealed::seal(&spec, &json!({"passphrase": "correct horse battery"})).unwrap();
+    let body = Some(json!({"sealed": reply.text()}));
+    let path = format!("/api/forms/{id}/submit");
+    let (s, v) = call(&srv, &alpha, "POST", &path, body.clone());
+    assert_eq!(s, 403, "{v}");
+    let (s, v) = call(&srv, TOKEN, "POST", &path, body);
+    assert_eq!((s, &v["state"]), (200, &json!("delivered")), "{v}");
+}
