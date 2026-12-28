@@ -357,6 +357,33 @@ pub fn key_for(db: &Path, principal: &str) -> String {
     secret
 }
 
+/// Panics when `secret` is in clear in the database at `db` (a running
+/// server's): in a column of `dispatch_ops` (stored retry replies), or
+/// anywhere else in the file or its write-ahead log.
+pub fn assert_not_stored(db: &Path, secret: &str) {
+    assert!(secret.len() >= 8, "not a secret: {secret:?}");
+    let conn = rusqlite::Connection::open(db).unwrap();
+    conn.busy_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    let kept: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM dispatch_ops
+              WHERE instr(id || dispatcher || request || response, ?1) > 0",
+            [secret],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 0, "a stored retry reply holds the secret");
+    for file in [db.to_path_buf(), db.with_extension("db-wal")] {
+        let bytes = std::fs::read(&file).unwrap_or_default();
+        assert!(
+            !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
+            "{} holds the secret",
+            file.display()
+        );
+    }
+}
+
 /// The owner's key `token` (when it has an API key's shape) in a started
 /// server's database.
 pub fn seed_keys(db: &Path, token: Option<&str>) {

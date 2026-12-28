@@ -19,7 +19,7 @@ worker on one machine. Wire names keep `dispatcher` (the event actor,
 server-issued lease (any number at once, [Nodes](../reference/api.md#nodes));
 its operations go through a journaled, replayable endpoint so a retry after an
 outage is applied once (`remote.rs`). Replies are kept for replay for 1 h
-(activity updates, safe to apply twice, are not kept); a resend the node sent
+(activity updates, safe to apply twice, and run tokens are not kept); a resend the node sent
 more than 50 min earlier with no kept reply gets 409 and the node must
 reconcile. While the server is unreachable it
 admits nothing and keeps workers running; a node that cannot reach it at

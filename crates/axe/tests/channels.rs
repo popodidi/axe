@@ -1856,3 +1856,63 @@ fn a_mac_pinned_by_its_host_name_moves_to_its_hardware_id() {
         hw
     );
 }
+
+/// A pairing link is in the first reply only: a retry of the connect, bot
+/// switch or pair under the same request id gets no link and makes no code,
+/// and no stored reply holds one. A change without a link is answered again.
+#[test]
+fn a_pairing_link_is_not_kept_for_a_retry() {
+    let rig = Rig::new();
+    rig.add_bot("web");
+    let send = |id: &str, method: &str, path: &str, body: &Value| {
+        let r = ureq::request(method, &format!("{}{path}", rig.srv().url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .set("X-Axe-Request-Id", id)
+            .send_json(body);
+        let (status, r) = match r {
+            Ok(r) => (r.status(), r),
+            Err(ureq::Error::Status(c, r)) => (c, r),
+            Err(e) => panic!("{method} {path}: {e}"),
+        };
+        (status, r.into_json::<Value>().unwrap())
+    };
+    let codes = || -> i64 {
+        rig.db()
+            .query_row("SELECT count(*) FROM channel_pairings", [], |r| r.get(0))
+            .unwrap()
+    };
+    let tg = "/api/bots/web/channels/telegram";
+    let pair = format!("{tg}/pair");
+    for (id, method, path, body, user) in [
+        ("connect", "PUT", tg, json!({"token": COS}), "cos_bot"),
+        (
+            "switch",
+            "PATCH",
+            tg,
+            json!({"token": AUX, "new_bot": true}),
+            "aux_bot",
+        ),
+        ("pair", "POST", pair.as_str(), json!({}), "aux_bot"),
+    ] {
+        let (status, v) = send(id, method, path, &body);
+        assert!(status < 300, "{id}: {v}");
+        let code = pair_code(v["pair_url"].as_str().unwrap(), user);
+        common::assert_not_stored(&rig.srv().db, &code);
+        let before = (codes(), rig.events());
+        let (status, retry) = send(id, method, path, &body);
+        assert_eq!(status, 409, "{id}: {retry}");
+        let why = retry["error"].as_str().unwrap();
+        for part in [
+            "already done",
+            "cannot be shown again",
+            "axe bot channel telegram pair web",
+        ] {
+            assert!(why.contains(part), "{id}: no {part:?} in {why}");
+        }
+        assert_eq!((codes(), rig.events()), before, "{id}: the retry wrote");
+    }
+    let ops = json!({"ops": true});
+    let first = send("ops", "PATCH", tg, &ops);
+    assert_eq!(first.0, 200, "{first:?}");
+    assert_eq!(first, send("ops", "PATCH", tg, &ops));
+}
