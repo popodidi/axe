@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { ViewPatch } from "@axe-os/data-hub";
 import type { BridgeEvent } from "../shared/frames";
-import { CH, blobUrl, type AppKeyEvent, type AxeApi, type ChatShortcutEvent, type CloseActivePaneCommand, type ConnState, type NewTabCommand, type SelectTabCommand, type SettingsSection, type WindowState } from "../shared/ipc";
+import { CH, blobUrl, htmlFrameUrl, type AppKeyEvent, type AxeApi, type ChatShortcutEvent, type CloseActivePaneCommand, type ConnState, type NewTabCommand, type SelectTabCommand, type SettingsSection, type WindowState } from "../shared/ipc";
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
 import type { UpdateState } from "../shared/updates";
 import type { BrowserEvent } from "../shared/browser";
@@ -99,6 +99,8 @@ const api: AxeApi = {
   openExternal: (url) => ipcRenderer.invoke(CH.openExternal, url),
   copyText: (text) => ipcRenderer.invoke(CH.copyText, text),
   blobUrl,
+  blobText: (sha256) => ipcRenderer.invoke(CH.blobText, sha256),
+  htmlFrameUrl,
   getProfiles: () => ipcRenderer.invoke(CH.getProfiles),
   onProfiles: (cb) => listen<ProfilesState>(CH.profiles, cb),
   createProfile: (p, activate) => ipcRenderer.invoke(CH.createProfile, p, activate),

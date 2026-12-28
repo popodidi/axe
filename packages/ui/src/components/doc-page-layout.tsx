@@ -7,6 +7,7 @@ import { tocEntries, type TocEntry } from "../lib/doc-toc";
 import { fullDate } from "../lib/store-utils";
 import { Button } from "./button";
 import { cx } from "./cx";
+import type { HtmlToc } from "./html-doc";
 import { TocFold, TocRail, useHeadings, useScrollSpy } from "./toc";
 import styles from "./doc-page-layout.module.css";
 
@@ -164,6 +165,7 @@ export function DocPageLayout({
   railTab,
   markdown,
   htmlToc,
+  page = false,
   bodyKey,
   containerMode = "viewport",
   readingMode = false,
@@ -179,7 +181,10 @@ export function DocPageLayout({
   railTop?: ReactNode;
   railTab: DocRailTab;
   markdown: boolean;
-  htmlToc?: { entries: TocEntry[]; active: string; jump: (id: string) => void } | null;
+  htmlToc?: HtmlToc | null;
+  /** The body is an HTML page that scrolls in its own frame: in a narrow pane
+   * the metadata above it folds away, so the page fills the pane. */
+  page?: boolean;
   bodyKey: string;
   containerMode?: "viewport" | "pane";
   readingMode?: boolean;
@@ -212,6 +217,7 @@ export function DocPageLayout({
       className={cx(styles.layout, shown && styles.withToc)}
       data-container={containerMode}
       data-reading-mode={readingMode ? "" : undefined}
+      data-page={page ? "" : undefined}
     >
       <TocRail
         {...toc}
@@ -221,6 +227,12 @@ export function DocPageLayout({
         className={styles.tocRail}
       />
       <TocFold {...toc} className={styles.tocFold} />
+      {page && (
+        // Opens the metadata after it (doc-page-layout.module.css).
+        <details className={styles.metaFold}>
+          <summary>Details</summary>
+        </details>
+      )}
       {resizer}
       <aside
         className={styles.meta}

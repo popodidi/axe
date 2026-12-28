@@ -509,6 +509,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(CH.openThread, guard((c: unknown, m: unknown) => b.openThread(...validate.chatMsg(c, m))));
   handle(CH.pressButton, guard((c: unknown, m: unknown, data: unknown, k: unknown) => b.pressButton(...validate.pressButton(c, m, data, k))));
   handle(CH.markRead, guard((c: unknown, s: unknown) => b.markRead(...validate.markRead(c, s))));
+  handle(CH.blobText, guard((sha: unknown) => b.blobText(...validate.sha256(sha))));
   handle(CH.uploadBlob, guard((f: unknown) => b.uploadBlob(...validate.uploadBlob(f, b.state.maxBlobBytes ?? 1 << 30))));
   handle(CH.getDraft, guard((c: unknown) => d.drafts.get(key(...validate.chatId(c)))));
   handle(

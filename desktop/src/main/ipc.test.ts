@@ -35,6 +35,7 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
     editMessage: vi.fn(async () => ok),
     pressButton: vi.fn(async () => ok),
     uploadBlob: vi.fn(async () => ok),
+    blobText: vi.fn(async () => ok),
     listMessages: vi.fn(async () => ok),
     listNodes: vi.fn(async () => ok),
     getRuntimes: vi.fn(async () => ok),
@@ -59,6 +60,13 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
 }
 
 describe("IPC boundary", () => {
+  it("reads a blob as text only by its sha256", async () => {
+    const { call, bridge } = setup();
+    expect(await call(CH.blobText, APP, "a".repeat(64))).toEqual({ ok: true, value: "called" });
+    for (const bad of ["../api/tasks", "A".repeat(64), "a".repeat(63), 5]) expect(await call(CH.blobText, APP, bad)).toMatchObject({ ok: false, status: 400 });
+    expect(bridge.blobText).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects the right frame URL from an unregistered window", async () => {
     const { handlers, bridge } = setup();
     const reply = await handlers.get(CH.listChats)!({ sender: { id: 2 }, senderFrame: APP } as never);

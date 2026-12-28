@@ -3,7 +3,7 @@
  * preferences, the renderer CSP, which frames may call IPC, and which URLs
  * may leave the app through `shell.openExternal`.
  */
-import { BLOB_SCHEME } from "../shared/ipc";
+import { BLOB_SCHEME, HTML_FRAME_SCHEME, htmlFrameUrl } from "../shared/ipc";
 import { OPEN_STABLE } from "../shared/desktop-compat";
 
 export const WEB_PREFERENCES = {
@@ -30,11 +30,18 @@ export function csp(devServer?: string): string {
     `media-src 'self' blob: ${BLOB_SCHEME}:`,
     `font-src 'self'`,
     `connect-src 'self'${dev}${devWs}`,
+    `frame-src ${HTML_FRAME_SCHEME}:`,
     `object-src 'none'`,
     `base-uri 'none'`,
     `form-action 'none'`,
     `frame-ancestors 'none'`,
   ].join("; ");
+}
+
+/** The nonce of the frame a stored HTML page is shown in, when `url` is that frame. */
+export function htmlFrameNonce(url: string): string | null {
+  const nonce = /[?]n=([0-9a-f]{32})$/.exec(url)?.[1];
+  return nonce && url === htmlFrameUrl(nonce) ? nonce : null;
 }
 
 /**

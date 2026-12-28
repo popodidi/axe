@@ -1,7 +1,8 @@
 /** The window's security settings and the frame check, as configured. */
 import { describe, expect, it } from "vitest";
 import viteConfig from "../../electron.vite.config";
-import { WEB_PREFERENCES, allowedExternal, csp, isAppUrl, validSender } from "./security";
+import { htmlFrameUrl } from "../shared/ipc";
+import { WEB_PREFERENCES, allowedExternal, csp, htmlFrameNonce, isAppUrl, validSender } from "./security";
 
 describe("security boundary", () => {
   it("sandboxes the renderer", () => {
@@ -16,6 +17,16 @@ describe("security boundary", () => {
     expect(c).toContain("object-src 'none'");
     expect(c).toMatch(/img-src [^;]*axe-blob:/);
     expect(csp("http://localhost:5173/")).toContain("script-src 'self' http://localhost:5173");
+  });
+
+  it("frames only the page Main serves for stored HTML", () => {
+    const nonce = "0123456789abcdef0123456789abcdef";
+    expect(csp()).toContain("frame-src axe-html:;");
+    expect(htmlFrameNonce(htmlFrameUrl(nonce))).toBe(nonce);
+    for (const url of ["https://a.example/?n=" + nonce, `axe-html://other/?n=${nonce}`, `axe-html://frame/x?n=${nonce}`, "axe-html://frame/?n='", `axe-html://frame/?n=${nonce}'`, "about:blank"])
+      expect(htmlFrameNonce(url)).toBeNull();
+    // Main reads nothing from the frame.
+    expect(validSender({ url: htmlFrameUrl(nonce), parent: {} }, { rendererFile: "/app/out/renderer/index.html" })).toBe(false);
   });
 
   it("never inlines a font the CSP's font-src would refuse", () => {

@@ -28,6 +28,7 @@ import { delimiter, dirname, join } from "node:path";
 import { homedir, hostname, userInfo } from "node:os";
 import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
+import { frameCsp, frameShell } from "@axe-os/ui/html-frame";
 import appIcon from "../../build/icons/512x512.png?asset";
 import axeDark from "../../build/app-icons/axe-dark.png?asset";
 import axeLight from "../../build/app-icons/axe-light.png?asset";
@@ -35,7 +36,7 @@ import edgeDark from "../../build/app-icons/edge-dark.png?asset";
 import edgeLight from "../../build/app-icons/edge-light.png?asset";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { matchBrowserZoomShortcut, type BrowserEvent } from "../shared/browser";
-import { BLOB_SCHEME, CH, type AppKeyEvent, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SelectTabCommand, type SettingsSection } from "../shared/ipc";
+import { BLOB_SCHEME, CH, HTML_FRAME_SCHEME, type AppKeyEvent, type ChatShortcutEvent, type CloseActivePaneCommand, type NewTabCommand, type SelectTabCommand, type SettingsSection } from "../shared/ipc";
 import type { ShortcutName } from "../shared/telemetry-note";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
 import { EDGE, STABLE, appIdentity, resolveUserDataPath, runRootsDir, stableAxeCandidates } from "./app-identity";
@@ -76,7 +77,7 @@ import { filePointers } from "./profile/pointers";
 import { ProfileActivator, type DrainAction, type DrainQuestion } from "./profile/profile-activator";
 import { ProfileStore } from "./profile/profile-store";
 import { memoryBox, safeStorageBox } from "./profile/secrets";
-import { WEB_PREFERENCES, csp, isAppUrl } from "./security";
+import { WEB_PREFERENCES, csp, htmlFrameNonce, isAppUrl } from "./security";
 import { ServerController, healthy } from "./server/server-controller";
 import { AppSettingsStore } from "./settings";
 import { coreVersion, type BaseEnv } from "./supervisor/daemon-files";
@@ -104,6 +105,8 @@ import { pairingLink, type PairingRequest } from "../shared/profiles";
 protocol.registerSchemesAsPrivileged([
   { scheme: BLOB_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
   { scheme: "axe-widget", privileges: { standard: true, secure: true } },
+  // Not `secure`: a page may show http: pictures, as on the web.
+  { scheme: HTML_FRAME_SCHEME, privileges: { standard: true } },
 ]);
 
 // Axe or Axe Edge (app-identity.ts): side by side, nothing shared.
@@ -342,6 +345,10 @@ function createWindow() {
   contents.setWindowOpenHandler((details) => cards.open(details));
   contents.on("will-navigate", (e, url) => {
     if (!isAppUrl(url, appRef)) e.preventDefault();
+  });
+  // The only frames are stored HTML pages (canvas/html-host.ts), and they stay there.
+  contents.on("will-frame-navigate", (e) => {
+    if (!e.isMainFrame && !htmlFrameNonce(e.url)) e.preventDefault();
   });
   contents.on("will-attach-webview", (e) => e.preventDefault());
   const onWindowKey = (e: Electron.Event, input: Electron.Input) => {
@@ -793,6 +800,7 @@ app.whenReady().then(async () => {
     updates.serverChanged();
   });
   session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
+    if (htmlFrameNonce(details.url)) return cb({}); // its own CSP
     cb({ responseHeaders: { ...details.responseHeaders, "Content-Security-Policy": [csp(devServer)] } });
   });
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb, details) => {
@@ -812,6 +820,16 @@ app.whenReady().then(async () => {
     } catch {
       return new Response("unreachable", { status: 502 });
     }
+  });
+  // The empty page a stored HTML page is written into (@axe-os/ui HtmlFrame),
+  // with its own CSP in place of the renderer's: only the frame's scripts run,
+  // in an opaque origin.
+  protocol.handle(HTML_FRAME_SCHEME, (req) => {
+    const nonce = htmlFrameNonce(req.url);
+    if (!nonce) return new Response("Not Found", { status: 404 });
+    return new Response(frameShell(nonce), {
+      headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": `${frameCsp(nonce)}; sandbox allow-scripts` },
+    });
   });
   const installer = new CliInstaller({
     bundled,

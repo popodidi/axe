@@ -1489,6 +1489,14 @@ export class MockApi implements AxeApi {
   copyText(text: string) {
     return this.reply("copyText", [text], () => (this.clipboard.unshift(text), { ok: true as const, value: null }));
   }
+  async blobText(sha256: string) {
+    const bytes = this.blobs.get(sha256);
+    return bytes ? { ok: true as const, value: new TextDecoder().decode(bytes) } : { ok: false as const, status: 404, error: "HTTP 404" };
+  }
+  /** No Main here, and no CSP to escape: a srcdoc frame. */
+  htmlFrameUrl() {
+    return undefined;
+  }
   blobUrl(sha256: string) {
     const sha = sha256.toLowerCase();
     const bytes = this.blobs.get(sha);

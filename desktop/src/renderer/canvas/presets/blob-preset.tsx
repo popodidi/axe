@@ -4,21 +4,25 @@
  * Directly reuses shared store-viewer primitives from `@axe-os/ui`
  * (`StoreFacts`, `previewKind`, `formatBytes`, `TEXT_PREVIEW_BYTES`, `Alert`,
  * `Skeleton`). Subscribes to `blob.meta` through `host.hub.subscribe` and
- * streams bytes through Main's `axe-blob://blob/<sha256>` protocol.
+ * streams bytes through Main's `axe-blob://blob/<sha256>` protocol; text and
+ * HTML come as text over IPC (`blobText`). HTML renders as on the web, in a
+ * sandboxed frame.
  */
 import { useEffect, useState } from "react";
-import { Alert, Button, formatBytes, previewKind, Skeleton, StoreFacts, TEXT_PREVIEW_BYTES } from "@axe-os/ui";
+import { Alert, Button, formatBytes, HtmlFrame, previewKind, Skeleton, StoreFacts, TEXT_PREVIEW_BYTES } from "@axe-os/ui";
 import type { BlobMetaSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
-import { useAxe } from "../../api";
+import { unwrap, useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
+import { useHtmlFrameHost } from "../html-host";
 import styles from "./blob-preset.module.css";
 
 export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
   const api = useAxe();
   const workspace = useWorkspaceStore();
   const links = useLinkDispatch();
+  const htmlHost = useHtmlFrameHost();
   const sha256 = String(pane.bindings.sha256 ?? "").toLowerCase();
   const boundName = typeof pane.bindings.name === "string" ? pane.bindings.name : undefined;
   const fitMode = pane.config.fitMode === "actual" ? "actual" : "fit";
@@ -52,11 +56,10 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   }, [host, snap, displayName, meta?.size]);
 
   useEffect(() => {
-    if ((kind !== "text" && kind !== "markdown") || !snap || snap.status !== "ready") return;
-    if ((meta?.size ?? 0) > TEXT_PREVIEW_BYTES) return;
+    if ((kind !== "text" && kind !== "markdown" && kind !== "html") || !snap || snap.status !== "ready") return;
+    if (kind !== "html" && (meta?.size ?? 0) > TEXT_PREVIEW_BYTES) return;
     let live = true;
-    fetch(blobSrc)
-      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    unwrap(api.blobText(sha256))
       .then((t) => {
         if (live) {
           setTextContent(t);
@@ -69,7 +72,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
     return () => {
       live = false;
     };
-  }, [kind, snap, meta?.size, blobSrc]);
+  }, [api, kind, snap, meta?.size, sha256]);
 
   const setFitMode = (mode: "fit" | "actual") => {
     const patch = { mode: "patch" as const, config: { fitMode: mode } };
@@ -129,7 +132,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
         </div>
       </div>
 
-      <div className={styles.stage}>
+      <div className={styles.stage} data-kind={kind}>
         {kind === "image" ? (
           imgErrorSrc === blobSrc ? (
             <div className={styles.stateBox} role="status">
@@ -143,9 +146,11 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
               onError={() => setImgErrorSrc(blobSrc)}
             />
           )
-        ) : kind === "text" || kind === "markdown" ? (
+        ) : kind === "text" || kind === "markdown" || kind === "html" ? (
           textError ? (
             <div className={styles.stateBox}>Preview unavailable: {textError}</div>
+          ) : textContent !== null && kind === "html" ? (
+            <HtmlFrame title={`Preview of ${displayName}`} html={textContent} host={htmlHost} />
           ) : textContent !== null ? (
             <pre className={styles.textPreview}>{textContent}</pre>
           ) : (

@@ -276,6 +276,33 @@
   display: none;
 }
 
+/* A stacked HTML page: Contents and Details fold on one row, so the page is
+   all that scrolls until one is opened. */
+.layout[data-page] {
+  grid-template-columns: auto auto minmax(0, 1fr);
+}
+
+.layout[data-page] > :is(.meta, .body, .tocFold[open]) {
+  grid-column: 1 / -1;
+}
+
+.layout[data-page] .body {
+  position: relative;
+}
+
+.layout[data-page]:not(:has(> .metaFold[open])) .meta,
+.layout[data-reading-mode] .metaFold {
+  display: none;
+}
+
+.metaFold summary {
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
 .layout > [role="separator"] {
   display: none;
 }
@@ -446,8 +473,20 @@
     display: none;
   }
 
-  .layout[data-container="pane"] .tocFold {
+  .layout[data-container="pane"] :is(.tocFold, .metaFold) {
     display: none;
+  }
+
+  .layout[data-container="pane"][data-page]:not(:has(> .metaFold[open])) .meta {
+    display: grid;
+  }
+
+  .layout[data-container="pane"][data-page] > .body {
+    grid-column: 2;
+  }
+
+  .layout[data-container="pane"][data-page] > .meta {
+    grid-column: 3;
   }
 }
 
