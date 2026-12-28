@@ -138,7 +138,8 @@ The owner opens a bot with IAM bindings: `axe bot access allow <bot>
 bot:<other>` (or `local_bots`, every local bot; `agent`, task runs) grants
 `bot.reach` on it, `axe bot access deny` takes it back and `axe bot access
 show <bot>` lists who may reach it. `axe iam list|grant|revoke` manage any
-binding (a role or one permission, on `*` or `bot:<name>`), e.g.
+binding (a role or one permission, on `*` or `bot:<name>`; `doc.attach` is on
+a [doc scope](#delegating-doc-scopes)), e.g.
 `axe iam grant bot:ops --perm bot.control --on bot:worker`. Both are
 `GET/POST/DELETE /api/iam/bindings` and `/api/bots/<name>/access`; changes
 need `iam.admin` (the owner), are recorded in `iam_events` and send the
@@ -166,6 +167,35 @@ The grant gives no control over other settings, `owner=bot:<target>` task
 rules, shared rules, runtime creation or logins. If any field needs permission
 the caller lacks, the server refuses the whole request with 403. A bot can
 still change its own backup and `bot=<self>` rules (alone or with `channel`) without a grant.
+
+### Delegating doc scopes
+
+A bot, and a run of a task it owns, attaches and detaches docs and skills
+only on itself (`owner:bot:<itself>`). Everywhere else it needs `doc.attach`
+on the scope, which only the owner can grant, one named scope at a time:
+
+```sh
+axe iam grant bot:ops --perm doc.attach --on label:web
+axe iam revoke bot:ops --perm doc.attach --on label:web
+```
+
+The scope is `global`, `label:<name>`, `owner:<name>`, `repo:<name>` or
+`policy` (every doc under `policy/`); `*` is refused. No default role
+includes this permission. Without it a bot or task run may not
+
+- attach or detach anything in that scope, also with `axe doc rm --detach`;
+- write, replace or remove a skill (a folder with `SKILL.md`), or a bundle
+  with a `prompt.md`, that the scope attaches, or a folder around or a file
+  in it, or turn an attached doc or folder into one;
+- rename a label when that moves the scope's attachments or their docs;
+- attach, detach, write or remove anything under `policy/`, also on itself.
+
+A skill attached to several scopes needs the permission on each. Other docs
+stay writable by every bot, attached or not. The refusal is a 403
+`{"error", "missing_perm": "doc.attach", "blocked_by": "<scope>"}` whose
+error has the owner's grant command, and an `iam_events` row of kind `deny`.
+The owner, nodes and a server without sign-in are not checked. The checks are
+`need_scopes` in `crates/axe-service/src/doc_ops.rs`.
 
 ### Owned work
 

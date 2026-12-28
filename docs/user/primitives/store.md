@@ -26,7 +26,7 @@ The store is what the server keeps besides work items. It has two parts:
 | Command | What it does |
 |---|---|
 | `axe doc set PATH FILE_OR_DIR` | Write a doc, or a folder such as a skill |
-| `axe doc attach PATH SCOPE` / `detach` | Make it part of every run in a scope |
+| `axe doc attach PATH SCOPE` / `detach` | Make it part of every run in a scope (a bot: only its own, unless [the owner grants more](../reference/api.md#delegating-doc-scopes)) |
 | `axe doc show PATH` / `list` / `log` / `diff` | Read it, list, see history |
 | `axe doc show PATH --link` | Its share link: the full page `<web>/d/PATH` (`axe doc set` prints it too) |
 | `axe doc comment list PATH` / `show` / `add` / `reply` / `resolve` / `reopen` | Comment threads on a doc (inline on Markdown, whole-doc on any) |

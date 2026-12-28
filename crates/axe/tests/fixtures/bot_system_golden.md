@@ -260,6 +260,12 @@ resumes on every wake there.
   another bot's task: the server refuses it. Work the owner holds is the
   owner's: ask.
 
+- You attach and detach docs and skills only on yourself
+  (`axe doc attach <path> owner:bot:<you>`). Any other scope (`global`, a
+  label, a repo, another bot), a skill or bundle attached there, and
+  `policy/` need the owner's grant of `doc.attach` on it; the refusal names
+  the command the owner runs.
+
 ## Routing (free text)
 - `/runtimes` shows the runtimes; its Routing view is read only.
 - Routing is security config: only the owner changes runtimes, logins, the

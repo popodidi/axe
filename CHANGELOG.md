@@ -10,6 +10,8 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 - **A config with `[node] push_dispatch` is refused.** v0.17 warned about it: delete the line before you upgrade. The node operation `rule_import` and the exception for protocol 3 nodes are gone too; a v0.17 node uses neither. See [Upgrade to v0.18](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.18.md).
 
+- **A bot attaches docs and skills only to itself.** A bot or a run of its task that attaches, detaches or changes a skill on `global`, a label, a repo or another bot, or writes under `policy/`, is refused unless you allow it that scope once: `axe iam grant bot:ops --perm doc.attach --on label:web`. The refusal prints the command. Existing attachments keep working, and other docs stay writable by every bot. See [Upgrade to v0.18](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.18.md#bots-attach-docs-only-to-themselves).
+
 ### Highlights
 
 - **From opening Axe to your first chat in two decisions.** A new Axe (macOS) asks only which AI account your bots use and has you sign in. It starts everything on this Mac by itself, downloads what the account needs with its progress, creates your first bot and opens its chat with a greeting and three ways to start. Axe Cloud and your own server are one link away, and pairing links work as before. A step that fails says why and has **Try again**. Rename the bot from its chat's title. Profiles you have keep their layout. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md#3-first-run).

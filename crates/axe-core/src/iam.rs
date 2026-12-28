@@ -76,6 +76,15 @@ pub const PAIRING_TTL: i64 = 600;
 /// A run token outlives no run, and no run lives past this anyway.
 pub const RUN_TTL: i64 = 7 * 86_400;
 
+/// Attaching and detaching docs in a scope outside the caller's own bot, and
+/// changing a skill or bundle attached there. Its resource is that scope
+/// (`global`, `label:<name>`, `owner:<name>`, `repo:<name>`) or [`POLICY`],
+/// never `*`. No bot role holds it; only the owner grants it.
+pub const DOC_ATTACH: &str = "doc.attach";
+
+/// The [`DOC_ATTACH`] resource for the docs under `policy/`.
+pub const POLICY: &str = "policy";
+
 /// Every permission a route may need ([`ROLES`]; the server's route table
 /// maps each route to one).
 pub const PERMS: &[&str] = &[
@@ -87,6 +96,7 @@ pub const PERMS: &[&str] = &[
     "dispatcher.report",
     "task.rw",
     "doc.rw",
+    DOC_ATTACH,
     "blob.rw",
     "bot.read",
     "bot.self",
@@ -180,8 +190,8 @@ pub fn role_perms(role: &str) -> Option<&'static [&'static str]> {
     ROLES.iter().find(|(r, _)| *r == role).map(|(_, p)| *p)
 }
 
-/// One grant: a role or a single permission on a resource (`*` or
-/// `bot:<name>`).
+/// One grant: a role or a single permission on a resource (`*`,
+/// `bot:<name>` or, for [`DOC_ATTACH`], a doc scope).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grant {
     pub role: bool,
@@ -328,7 +338,8 @@ pub fn rename_access(conn: &Connection, from: &str, to: &str) -> Result<Vec<Stri
         .collect();
     let mut stmt = conn.prepare(
         "SELECT principal || ' holds ' || grant_name || ' on ' || resource FROM iam_bindings
-         WHERE resource=?2 OR (resource=?1 AND principal!=?1
+         WHERE resource IN (?2, 'owner:' || ?2)
+           OR (resource IN (?1, 'owner:' || ?1) AND principal!=?1
            AND NOT (principal=?3 AND grant_name='bot.reach'))
          ORDER BY id",
     )?;
@@ -358,8 +369,9 @@ pub fn actor_ok(principal: &str, actor: Option<&str>) -> bool {
 }
 
 /// Adds a binding: `principal` gets role or permission `name` on
-/// `resource`. Requires `iam.admin`. Only the owner can grant `bot.runtime`,
-/// including through a wildcard. Audits the change and returns whether it was new.
+/// `resource`. Requires `iam.admin`. Only the owner can grant `bot.runtime`
+/// and [`DOC_ATTACH`], including through a wildcard. Audits the change and
+/// returns whether it was new.
 #[allow(clippy::too_many_arguments)]
 pub fn grant(
     conn: &Connection,
@@ -379,10 +391,10 @@ pub fn grant(
         ))
         .into());
     }
-    // Even a delegated IAM administrator cannot grant runtime selection
-    // directly or via an all-permissions binding.
-    if caller.principal != OWNER && matches!(name, "bot.runtime" | "*" | ROLE_OWNER) {
-        return Err(crate::db::Forbidden("only the owner may grant bot.runtime".into()).into());
+    // Even a delegated IAM administrator cannot grant these directly or via
+    // an all-permissions binding.
+    if caller.principal != OWNER && matches!(name, "bot.runtime" | DOC_ATTACH | "*" | ROLE_OWNER) {
+        return Err(crate::db::Forbidden(format!("only the owner may grant {name}")).into());
     }
     if role && role_perms(name).is_none() {
         bail!("unknown role {name:?}");
@@ -390,7 +402,14 @@ pub fn grant(
     if !role && name != "*" && !PERMS.contains(&name) {
         bail!("unknown permission {name:?}");
     }
-    if resource != "*" && !resource.starts_with("bot:") {
+    if !role && name == DOC_ATTACH {
+        if resource != POLICY && crate::doc::Scope::parse(resource).is_err() {
+            bail!(
+                "{DOC_ATTACH} applies to one named scope: global, label:<name>, owner:<name>, \
+                 repo:<name> or {POLICY}, not {resource:?}"
+            );
+        }
+    } else if resource != "*" && !resource.starts_with("bot:") {
         bail!("a resource is * or bot:<name>, not {resource:?}");
     }
     bindable(principal)?;
@@ -506,12 +525,12 @@ pub fn acts_as(conn: &Connection, ctx: &Ctx) -> Result<Option<String>> {
     Ok(owner.filter(|o| o.starts_with("bot:")))
 }
 
-/// Whether `ctx` may use `perm` on `resource` (`*` or `bot:<name>`): the
-/// principal's bindings grant it ([`effective_perm`]: on another bot,
-/// `bot.self` needs `bot.control`) and, when the credential carries a role
+/// Whether `ctx` may use `perm` on `resource` (`*`, `bot:<name>` or, for
+/// [`DOC_ATTACH`], a doc scope): the principal's bindings grant it
+/// ([`effective_perm`]: on another bot, `bot.self` needs `bot.control`) and, when the credential carries a role
 /// override, that role has it too (an override only ever narrows).
 pub fn check(conn: &Connection, ctx: &Ctx, perm: &str, resource: &str) -> Result<bool> {
-    let own = if resource.starts_with("bot:") {
+    let own = if resource.starts_with("bot:") || perm == DOC_ATTACH {
         acts_as(conn, ctx)?
     } else {
         None

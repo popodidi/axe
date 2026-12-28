@@ -2286,7 +2286,8 @@ struct IamGrant {
     /// One permission, e.g. bot.reach or service.manage
     #[arg(long)]
     perm: Option<String>,
-    /// What it applies to: `*` (default) or bot:<name>
+    /// What it applies to: `*` (default) or bot:<name>; for doc.attach one
+    /// scope: global, label:<name>, owner:<name>, repo:<name>, or policy
     #[arg(long = "on", default_value = "*")]
     on: String,
     /// Why, for the audit log and the owner's notice
