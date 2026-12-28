@@ -325,7 +325,7 @@
     "failure": null,
     "lines": [
       "session started",
-      "Bash: ls",
+      "List files in current directory",
       null,
       "Read: /work/fixture/note.txt",
       null,

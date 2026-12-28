@@ -23,8 +23,8 @@ fn claude_stream_json_activity() {
         got,
         [
             s("session started"),
-            s("Bash: ls"),
-            s("Bash: ls"), // tool result
+            s("List files in current directory"),
+            s("List files in current directory"), // tool result
             s("Read: /work/fixture/note.txt"),
             s("Read: /work/fixture/note.txt"),
             s("Read: /work/fixture/note.txt"), // thinking_tokens
@@ -99,6 +99,48 @@ fn other_items_and_clipping() {
     let long = clip(&"é".repeat(200));
     assert_eq!(long.chars().count(), MAX_ACTIVITY + 1);
     assert!(long.ends_with('…'));
+}
+
+/// A step with a description reads as those words alone; one without keeps
+/// its tool's name before the command or path.
+#[test]
+fn a_described_step_reads_as_its_description() {
+    let input = |name: &str, input: serde_json::Value| {
+        let line = serde_json::json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": name, "input": input}]}});
+        line_activity(LogFormat::Claude, &line.to_string()).unwrap()
+    };
+    use serde_json::json;
+    let shell = |description: serde_json::Value| {
+        input(
+            "Bash",
+            json!({"command": "rg -n routes src", "description": description}),
+        )
+    };
+    assert_eq!(shell(json!("Find the routes")), "Find the routes");
+    for none in [json!(""), json!(" \n"), json!(null)] {
+        assert_eq!(shell(none), "Bash: rg -n routes src");
+    }
+    assert_eq!(input("Bash", json!({"command": "ls"})), "Bash: ls");
+    assert_eq!(
+        input(
+            "Task",
+            json!({"prompt": "Read all of it", "description": "Review the docs"})
+        ),
+        "Review the docs"
+    );
+    assert_eq!(
+        input("Read", json!({"file_path": "src/a.rs", "description": "x"})),
+        "Read: src/a.rs"
+    );
+    let long = shell(json!("é".repeat(200)));
+    assert_eq!(long.chars().count(), MAX_ACTIVITY + 1);
+
+    let opencode = r#"{"type":"tool_use","part":{"tool":"bash","state":{"input":{"command":"ls src","description":"List the sources"}}}}"#;
+    assert_eq!(
+        line_activity(LogFormat::OpenCode, opencode).as_deref(),
+        Some("List the sources")
+    );
 }
 
 const HOOK_TRUST_NOTICE_LINE: &str = r#"{"type":"item.completed","item":{"id":"item_0","type":"error","message":"`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation."}}"#;

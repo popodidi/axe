@@ -1,14 +1,15 @@
 /**
  * The chat's status line as the way to a run, in the built app on a real
  * local axe whose node runs a stand-in CLI: the live step and time, the last
- * run when idle, each click mode, a thread, two bots at once, the arrows, and
- * a pane that follows the chat. All content is synthetic.
+ * run when idle, each click mode, a thread, two bots at once, the arrows, a
+ * pane that follows the chat, and View run on a message the run wrote. All
+ * content is synthetic.
  *
  * With AXE_RC_GALLERY_DIR it keeps pictures, light and dark.
  * Needs a display: on headless Linux run it under `xvfb-run -a`.
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BotRun } from "@axe-os/api-types";
@@ -30,7 +31,7 @@ let thread: number;
 const file = (run: number) => join(axe.dir, `run-${run}.jsonl`);
 const log = () => new FakeLog({ started_at: new Date().toISOString() } as BotRun);
 const write = (run: number, l: FakeLog) => appendFileSync(file(run), l.lines.splice(0).map((x) => `${x.text}\n`).join(""));
-const works = (run: number, description: string) => write(run, log().step("Bash", { command: description }, 0));
+const works = (run: number, description: string) => write(run, log().step("Bash", { command: "rg -n 'status line' src | head", description }, 0));
 const ends = (run: number) => writeFileSync(`${file(run)}.end`, "");
 
 type Run = { id: number; bot: string; context: string; live: boolean };
@@ -43,6 +44,15 @@ async function started(id: number, past = 0): Promise<number> {
 }
 /** A message sent from elsewhere, so the window keeps its focus and its modal. */
 const post = (id: number, text: string) => axe.api("POST", `/api/chats/${id}/messages`, { text, client: "headless_cli", idempotency_key: text });
+/** A message from run `run` itself, sent with the token its node gave it. */
+async function answers(run: number, id: number, text: string) {
+  const res = await fetch(`${axe.url}/api/chats/${id}/messages`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-axe-protocol": "2", authorization: `Bearer ${readFileSync(`${file(run)}.token`, "utf8")}` },
+    body: JSON.stringify({ text, client: "headless_cli" }),
+  });
+  expect(res.status).toBe(201);
+}
 const over = (id: number) => expect.poll(async () => (await runs(id)).some((r) => r.live), { timeout: 60_000 }).toBe(false);
 
 const pane = (which: "primary" | "thread") => page.locator(`[data-pane="${which}"]`);
@@ -62,7 +72,7 @@ const logReads = () => app.evaluate(() => (globalThis as unknown as { reads: str
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
-  standIn(axe, `case "$*" in *"bot created"*) exit 0;; esac\nf="${axe.dir}/run-$AXE_BOT_RUN.jsonl"\n[ -e "$f" ] || : >> "$f"`);
+  standIn(axe, `case "$*" in *"bot created"*) exit 0;; esac\nf="${axe.dir}/run-$AXE_BOT_RUN.jsonl"\nprintf %s "$AXE_TOKEN" > "$f.token"\n[ -e "$f" ] || : >> "$f"`);
   await axe.start();
   for (const name of ["cos", "ops"]) {
     const bot = join(axe.dir, `${name}.json`);
@@ -164,6 +174,19 @@ test("a click opens the live run in a modal, by keyboard too; with ⌘ a pane, w
   await expect(view(first)).toHaveCount(1);
 });
 
+test("a step without a description keeps its command; the open step shows it either way", async () => {
+  write(first, log().step("Bash", { command: "git status --short" }, 0));
+  await expect(line()).toContainText("Bash: git status --short", { timeout: 20_000 });
+  await page.mouse.move(5, 5);
+  await gallery(app, page, "s3-1-raw-command");
+  works(first, "Comparing the two lists");
+  await expect(line().getByText("Comparing the two lists", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await gallery(app, page, "s3-2-described-step");
+  await view(first).getByRole("button", { name: /Comparing the two lists/ }).click();
+  await expect(view(first).getByText("$ rg -n 'status line' src | head")).toBeVisible();
+  await gallery(app, page, "s3-3-run-view-step");
+});
+
 let second: number;
 test("idle, the same click opens the last run; the pane goes on to the next one", async () => {
   ends(first);
@@ -250,4 +273,69 @@ test("a thread and another bot's chat each open their own run, all at work at on
   await expect(modal().getByRole("button", { name: "Older run" })).toHaveAttribute("aria-disabled", "true");
   await page.keyboard.press("Escape");
   for (const id of [disks, own, second]) ends(id);
+});
+
+test("View run on a bot's message opens the run that wrote it, by the click rule", async () => {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.locator('[data-control="sidebar-chat"]').filter({ hasText: "cos" }).first().click();
+  await over(chat);
+  await post(chat, "What changed in the notes?");
+  const wrote = await started(chat, second);
+  works(wrote, "Comparing the notes with last week");
+  await answers(wrote, chat, "Two notes are new: one on the release and one on the disks.");
+  ends(wrote);
+  await over(chat);
+  // A later run, so the chat's last run is not the message's.
+  await post(chat, "Thanks.");
+  const later = await started(chat, wrote);
+  ends(later);
+  await over(chat);
+
+  const bubble = (text: string) => pane("primary").locator("article").filter({ hasText: text });
+  const menu = async (text: string) => {
+    await bubble(text).hover();
+    await bubble(text).getByRole("button", { name: "More actions" }).click();
+  };
+  const item = page.getByRole("menuitem", { name: "View run" });
+  await menu("Thanks.");
+  await expect(page.getByRole("menuitem", { name: "Edit" })).toBeVisible();
+  await expect(item).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await menu("Two notes are new");
+  await item.hover();
+  await gallery(app, page, "s3-4-menu");
+  await item.click();
+  await expect(modal().getByTestId(`run-view-bot-${wrote}`)).toBeVisible();
+  await gallery(app, page, "s3-5-modal");
+  await page.keyboard.press("Escape");
+  await expect(modal()).toHaveCount(0);
+
+  // By keyboard: the menu, its item, and back.
+  await bubble("Two notes are new").getByRole("button", { name: "More actions" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(item).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(modal().getByTestId(`run-view-bot-${wrote}`)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(modal()).toHaveCount(0);
+
+  await menu("Two notes are new");
+  await item.click({ modifiers: [MOD] });
+  await expect(view(wrote)).toHaveCount(1);
+  await expect(modal()).toHaveCount(0);
+  await gallery(app, page, "s3-6-pane");
+  const tabs = page.locator('[role="tab"][data-tab-id]');
+  await menu("Two notes are new");
+  await item.click({ modifiers: [MOD, "Shift"] });
+  await expect(tabs).toHaveCount(2); // One tab alone has no tab bar.
+  await expect(view(wrote)).toHaveCount(1);
+
+  await size(760, 700);
+  await menu("Two notes are new");
+  await item.hover();
+  await gallery(app, page, "s3-7-menu-narrow");
+  await item.click();
+  await expect(modal().getByTestId(`run-view-bot-${wrote}`)).toBeVisible();
+  await gallery(app, page, "s3-8-modal-narrow");
 });

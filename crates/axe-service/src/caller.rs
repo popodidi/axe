@@ -218,6 +218,14 @@ impl Caller {
         }
     }
 
+    /// Whether this caller may read bot runs (`GET /api/bot-runs/{id}`).
+    pub fn reads_bot_runs(&self, conn: &axe_core::Connection) -> anyhow::Result<bool> {
+        match &self.checked {
+            Some(ctx) => iam::check(conn, ctx, crate::bot_ops::RUN_SHOW.perm, "*"),
+            None => Ok(true),
+        }
+    }
+
     /// Whether this caller may take bot `bot`'s inbox (`inbox --take`).
     pub fn take_ok(&self, bot: &str, run: Option<i64>) -> Result<(), crate::ServiceError> {
         let Some(ctx) = &self.checked else {

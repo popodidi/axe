@@ -1806,7 +1806,7 @@ fn check_buttons(b: &[(String, String)]) -> Result<()> {
 ///
 /// A message a guard kept from waking a bot is stored with
 /// `flags.throttled` (why) and `flags.suppressed` (whom); `flags.woke` lists
-/// the bots a message woke. The owner is never limited or throttled.
+/// the bots a message woke, `flags.run` is the bot run that posted it. The owner is never limited or throttled.
 /// A retry with the same `idempotency_key` returns the first message.
 /// The hop chain is [`Chain::Latest`]; the server passes the caller's
 /// ([`post_from`]).
@@ -2084,6 +2084,9 @@ fn post_kind(
     if let Some(k) = &p.idempotency_key {
         flags["idempotency_key"] = json!(k);
     }
+    if let Chain::Run(run) = chain {
+        flags["run"] = json!(run);
+    }
     if !wake.is_empty() {
         flags["woke"] = json!(wake.iter().map(|(_, p)| p).collect::<Vec<_>>());
     }
@@ -2320,6 +2323,9 @@ pub fn post_and_thread_from(
     }
     if let Some(k) = &p.idempotency_key {
         flags["idempotency_key"] = json!(k);
+    }
+    if let Chain::Run(run) = chain {
+        flags["run"] = json!(run);
     }
     if !wake.is_empty() {
         flags["woke"] = json!(wake.iter().map(|(_, p)| p).collect::<Vec<_>>());
