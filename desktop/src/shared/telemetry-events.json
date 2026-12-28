@@ -365,6 +365,7 @@
       "doc-comment",
       "open-external",
       "copy-text",
+      "blob-text",
       "get-profiles",
       "profiles",
       "create-profile",
