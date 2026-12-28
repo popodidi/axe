@@ -2,7 +2,9 @@
   width: var(--working-glyph);
   height: var(--working-glyph);
   flex-shrink: 0;
-  fill: var(--text-primary);
+  fill: var(--text-tertiary);
+}
+.glyph[data-swinging] {
   animation: swing var(--working-cycle) infinite;
 }
 /* Wind back, swing past half a turn, settle, rest. The mark looks the same
@@ -29,26 +31,9 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .glyph {
+  .glyph[data-swinging] {
     animation: none;
   }
-}
-.dot {
-  width: var(--status-dot);
-  height: var(--status-dot);
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--text-tertiary);
-}
-.dot[data-state="waiting"] {
-  background: var(--status-warning);
-  opacity: 0.6;
-}
-.dot[data-state="idle"],
-.dot[data-state="archived"] {
-  border: var(--border-control);
-  border-color: var(--text-tertiary);
-  background: transparent;
 }
 .line {
   display: flex;
