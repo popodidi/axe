@@ -798,6 +798,8 @@
 }
 .working {
   display: inline-flex;
+  /* A row keeps its height when its bot starts to work. */
+  margin-block: -1px;
 }
 .unread {
   display: inline-flex;

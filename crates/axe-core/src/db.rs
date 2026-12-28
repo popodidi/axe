@@ -14,7 +14,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-pub const SCHEMA_VERSION: i64 = 65;
+pub const SCHEMA_VERSION: i64 = 66;
 /// The oldest schema this build opens ([`open`]).
 const SCHEMA_FLOOR: i64 = 50;
 
@@ -200,6 +200,16 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
             tx.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {col}"))?;
         }
     }
+    // v66: find prior slots and the Telegram copy of a Desktop retro
+    // without scanning either message history.
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS chat_retros ON chat_messages(sender,id)
+           WHERE json_type(flags,'$.retro')='object';
+         CREATE INDEX IF NOT EXISTS telegram_retros ON bot_messages(bot_id,id)
+           WHERE direction='out' AND json_type(flags,'$.retro')='object';
+         CREATE INDEX IF NOT EXISTS retro_mirror ON bot_messages(json_extract(flags,'$.retro.desktop'))
+           WHERE json_type(flags,'$.retro.desktop')='integer';",
+    )?;
     Ok(())
 }
 
@@ -3027,10 +3037,20 @@ pub fn end_node_runs(conn: &Connection, id: &str) -> Result<Vec<(i64, i64, Strin
     Ok(runs)
 }
 
+/// The part of a run list to return: runs started in `[since, until)` (epoch
+/// seconds) with an id below `before` (the last id of the page before).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct RunWindow {
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+    pub before: Option<i64>,
+}
+
 #[derive(Debug, Default)]
 pub struct RunFilter {
     pub task: Option<i64>,
     pub live: bool,
+    pub window: RunWindow,
     pub limit: i64,
 }
 
@@ -3038,9 +3058,23 @@ pub struct RunFilter {
 pub fn list_runs(conn: &Connection, f: &RunFilter) -> Result<Vec<RunRecord>> {
     let mut stmt = conn.prepare(
         "SELECT * FROM runs WHERE (?1 IS NULL OR task_id = ?1) AND (NOT ?2 OR ended_at IS NULL)
+           AND id < ?4
+           AND (?5 IS NULL OR CAST(strftime('%s', started_at) AS INTEGER) >= ?5)
+           AND (?6 IS NULL OR CAST(strftime('%s', started_at) AS INTEGER) < ?6)
          ORDER BY id DESC LIMIT ?3",
     )?;
-    let rows = stmt.query_map(params![f.task, f.live, f.limit], RunRecord::from_row)?;
+    let w = f.window;
+    let rows = stmt.query_map(
+        params![
+            f.task,
+            f.live,
+            f.limit,
+            w.before.unwrap_or(i64::MAX),
+            w.since,
+            w.until
+        ],
+        RunRecord::from_row,
+    )?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

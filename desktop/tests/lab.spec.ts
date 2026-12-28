@@ -637,7 +637,7 @@ for (const scheme of ["dark", "light"] as const) {
     // 5. A pairing link from Axe Cloud.
     await page.evaluate(() => (window as unknown as Lab).lab.api.pushPairing({ server: "https://changhao.axe-os.app", host: "changhao.axe-os.app", code: "PAIR-8X2M" }));
     const pair = page.getByRole("dialog", { name: "Connect to changhao.axe-os.app?" });
-    await expect(pair.getByRole("checkbox", { name: "Let agents run on this Mac" })).toBeChecked();
+    await expect(pair.getByRole("checkbox", { name: "Let agents run on this Mac" })).not.toBeChecked();
     await shot("5-pairing");
   });
 }
@@ -686,7 +686,7 @@ for (const scheme of ["dark", "light"] as const) {
     await setStatus(page, "working");
     const line = page.getByTestId("bot-status");
     await expect(line).toHaveAttribute("data-state", "working");
-    const anim = await line.locator("[data-working-glyph] circle").first().evaluate((c) => getComputedStyle(c).animationName);
+    const anim = await line.locator("[data-working-glyph]").evaluate((c) => getComputedStyle(c).animationName);
     expect(anim).not.toBe("none");
     await shot("1-working");
 
@@ -827,16 +827,50 @@ test("the thread boundary follows the pointer, within its limits, and is kept", 
   await expect(page.getByTestId("thread-resizer")).toHaveAttribute("aria-valuenow", await sep.getAttribute("aria-valuenow").then((v) => v!));
 });
 
+test("the status line's mark stays put and rests after the swing it is in", async ({ page }) => {
+  await page.goto("/");
+  const line = page.getByTestId("bot-status");
+  const glyph = line.locator("[data-working-glyph]");
+  const moving = () => glyph.evaluate((g) => g.getAnimations().length);
+  await expect(line).toHaveAttribute("data-state", "idle");
+  expect(await moving()).toBe(0);
+  const at = await glyph.boundingBox();
+  await setStatus(page, "working");
+  await expect.poll(moving).toBe(1);
+  // The angle at which the swing goes away: a whole half turn, not the middle of one.
+  const rest = glyph.evaluate(
+    (g) =>
+      new Promise<number>((ok) => {
+        let last = 0;
+        const frame = () => {
+          const a = g.getAnimations()[0];
+          if (!a) return ok(last);
+          last = Number(a.effect!.getComputedTiming().progress);
+          requestAnimationFrame(frame);
+        };
+        frame();
+      }),
+  );
+  await page.waitForTimeout(500);
+  await setStatus(page, "queued");
+  await expect(line).toHaveAttribute("data-state", "waiting");
+  // At rest from 80% on; the first frames of the next swing have barely moved.
+  const progress = await rest;
+  expect(progress > 0.8 || progress < 0.05, `stopped at ${progress}`).toBe(true);
+  const box = await line.boundingBox();
+  const after = await glyph.boundingBox();
+  expect(after).toEqual(at);
+  expect(after!.x).toBeLessThan(box!.x + 8);
+});
+
 test.describe("reduced motion: the working glyph", () => {
   test.use({ reducedMotion: "reduce" });
-  test("stands still as a trail", async ({ page }) => {
+  test("stands still", async ({ page }) => {
     await page.goto("/");
     await setStatus(page, "working");
-    const dots = page.getByTestId("bot-status").locator("[data-working-glyph] circle");
-    await expect(dots.first()).toBeVisible();
-    expect(await dots.first().evaluate((c) => getComputedStyle(c).animationName)).toBe("none");
-    const o = await dots.evaluateAll((cs) => cs.slice(0, 8).map((c) => Number(getComputedStyle(c).opacity)));
-    expect(o[0]).toBeGreaterThan(o[7]);
+    const glyph = page.getByTestId("bot-status").locator("[data-working-glyph]");
+    await expect(glyph).toBeVisible();
+    expect(await glyph.evaluate((c) => getComputedStyle(c).animationName)).toBe("none");
   });
 });
 

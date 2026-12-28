@@ -96,6 +96,7 @@ const KIND_LABEL: Record<string, string> = {
   "axe.tasks": "Tasks",
   "axe.cost": "Cost",
   "axe.runs": "Runs",
+  "axe.run": "Run",
   "axe.attention": "Attention",
   "axe.services": "Services",
   "axe.fleet": "Fleet",
@@ -126,6 +127,8 @@ function defaultTitle(pane: PaneInstance): string {
       return "Usage";
     case "axe.runs":
       return "Activity";
+    case "axe.run":
+      return pane.bindings.source === "bot" ? `Bot run #${String(pane.bindings.runId ?? "")}` : `Run #${String(pane.bindings.runId ?? "")}`;
     case "axe.attention":
       return "Waiting on you";
     case "axe.services":

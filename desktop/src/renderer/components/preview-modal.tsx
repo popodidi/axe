@@ -1,9 +1,9 @@
 /**
  * Shared Preview Modal (task 4120): lightweight, centered overlay every click
- * on an item opens (link-router.ts): docs, tasks, URLs/tunnels, blobs, widgets
+ * on an item opens (link-router.ts): docs, tasks, runs, URLs/tunnels, blobs, widgets
  * and attachment thumbnails, from chat, the canvas, ⌘K or a notification.
  *
- * Reuses the bundled canvas presets (`DocPreset`, `TaskPreset`, `BlobPreset`,
+ * Reuses the bundled canvas presets (`DocPreset`, `TaskPreset`, `RunPreset`, `BlobPreset`,
  * `BrowserPreset`) via a local `CanvasBoxHost` so rendering logic is never
  * duplicated. A `widget:<id>` mounts the live store widget through the same
  * sandbox a canvas pane uses (`GeneratedWidgetPane`); closing the modal
@@ -33,6 +33,7 @@ import { BrowserPreset } from "../canvas/presets/browser-preset";
 import { DocPreset } from "../canvas/presets/doc-preset";
 import { GeneratedWidgetPane } from "../canvas/presets/generated-widget-pane";
 import { loadStoreWidget } from "../canvas/store-widgets";
+import { RunPreset } from "../canvas/presets/run-preset";
 import { TaskPreset } from "../canvas/presets/task-preset";
 import { hubClientFor } from "../hub-client";
 import { focusActiveChatComposer, useHudStore, type PaneView, type PreviewModalItem } from "../hud-store";
@@ -67,6 +68,8 @@ function widgetIdFor(item: PreviewModalItem): string {
       return "axe.doc";
     case "task":
       return "axe.task";
+    case "run":
+      return "axe.run";
     case "blob":
       return "axe.blob";
     case "browser":
@@ -84,6 +87,8 @@ function initialBindingsFor(item: PreviewModalItem): Record<string, unknown> {
       return { path: item.path, ...(item.version ? { version: item.version } : {}) };
     case "task":
       return { taskId: item.taskId };
+    case "run":
+      return { source: item.source, runId: item.runId };
     case "blob":
       return { sha256: item.sha256, ...(item.name ? { name: item.name } : {}) };
     case "browser":
@@ -100,6 +105,8 @@ function initialTitleFor(item: PreviewModalItem): string {
       return item.path || "Document";
     case "task":
       return `#${item.taskId}`;
+    case "run":
+      return `Run #${item.runId}`;
     case "blob":
       return item.name || item.sha256.slice(0, 12);
     case "browser":
@@ -117,6 +124,8 @@ function previewKeyOf(item: PreviewModalItem): string {
       return `doc:${item.path}@${item.version ?? ""}`;
     case "task":
       return `task:${item.taskId}${item.view ? JSON.stringify(item.view) : ""}`;
+    case "run":
+      return `run:${item.source}/${item.runId}`;
     case "blob":
       return `blob:${item.sha256}:${item.name ?? ""}`;
     case "browser":
@@ -141,6 +150,8 @@ function PreviewKindIcon({ kind }: { kind: PreviewModalItem["kind"] }) {
           <rect x="2.5" y="2.5" width="11" height="11" rx="2.5" />
           <path d="m5.5 8.2 1.8 1.8 3.4-3.8" />
         </>
+      ) : kind === "run" ? (
+        <path d="M1.75 8h2.5l1.5-4 3 8 1.75-4h3.75" />
       ) : kind === "widget" ? (
         <>
           <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.25" />
@@ -463,6 +474,9 @@ function PreviewPresetBody({
       break;
     case "task":
       content = <TaskPreset pane={pane} host={host} />;
+      break;
+    case "run":
+      content = <RunPreset pane={pane} host={host} />;
       break;
     case "blob":
       content = <BlobPreset pane={pane} host={host} />;

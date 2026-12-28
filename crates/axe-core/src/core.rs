@@ -354,11 +354,37 @@ pub trait Axe: Send + Sync + 'static {
             v => anyhow::bail!("unknown view {v:?} (expected one of {})", VIEWS.join(", ")),
         }
     }
-    fn last_retro(&self, bot: &str) -> Result<Option<i64>> {
-        ask::last_retro(&self.db(), bot)
+    fn retro_schedules(&self) -> Result<Vec<(String, ask::RetroConfig)>> {
+        ask::schedules(&self.read_db())
     }
-    fn previous_retro(&self, bot: &str, before: i64) -> Result<Option<ask::SentRetro>> {
-        ask::previous_retro(&self.db(), bot, before)
+    fn previous_retro(&self, bot: &str, before: Option<i64>) -> Result<Option<ask::SentRetro>> {
+        ask::previous_retro(&self.read_db(), bot, before)
+    }
+    fn desktop_retro(&self, id: i64) -> Result<(String, ask::SentRetro)> {
+        ask::desktop_retro(&self.read_db(), id)
+    }
+    fn post_retro(
+        &self,
+        sink: &dyn crate::messaging::EventSink,
+        bot: &str,
+        text: &str,
+        card: Value,
+    ) -> Result<i64> {
+        let m = crate::messaging::post_retro(&mut self.db(), sink, bot, text, card, now_ms())?;
+        self.changed_on(&Topics::of([crate::topic::Topic::Chats]));
+        Ok(m.id)
+    }
+    fn update_retro(
+        &self,
+        sink: &dyn crate::messaging::EventSink,
+        chat: i64,
+        id: i64,
+        text: &str,
+        card: &Value,
+    ) -> Result<()> {
+        crate::messaging::update_retro(&self.db(), sink, chat, id, text, card)?;
+        self.changed_on(&Topics::of([crate::topic::Topic::Chats]));
+        Ok(())
     }
     fn ratings(&self, ids: &[String]) -> Result<std::collections::HashMap<String, String>> {
         ask::ratings(&self.db(), ids)

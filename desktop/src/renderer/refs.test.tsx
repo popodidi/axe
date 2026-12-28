@@ -53,6 +53,11 @@ describe("ref words", () => {
     expect(portalPath("routine:x")).toBeNull();
   });
 
+  it("name a run by its kind and number, as the server does", () => {
+    expect(["run:task/12", "Run:Bot/034.", "run:12", "run:task/0", "run:task/#12", "run:chat/12", "run:bot/12/3"].map(normalizeRef)).toEqual(["run:task/12", "run:bot/34", null, null, null, null, null]);
+    expect([portalPath("run:task/12"), portalPath("run:bot/34"), portalPath("run:12")]).toEqual(["/tasks?run=12", "/bots?botrun=34", null]);
+  });
+
   it("find only stored refs in text", () => {
     const known = new Set(["task:42", "doc:a/b.md"]);
     const text = "see task:42, (doc:a/b.md:3). Not task:43 or http://x/task:42 or xtask:42";

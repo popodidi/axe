@@ -701,10 +701,10 @@ pub(crate) fn source_event(
 /// by the owner's chat subscriptions; the owner's own message (a reply)
 /// reads the chat's notifications up to it.
 pub(crate) fn message_posted(conn: &Connection, chat: i64, id: i64) -> Result<()> {
-    let (sender, kind, text, reply_to): (String, String, String, Option<i64>) = conn.query_row(
-        "SELECT sender, kind, text, reply_to FROM chat_messages WHERE id=?1",
+    let (sender, kind, text, reply_to, retro): (String, String, String, Option<i64>, bool) = conn.query_row(
+        "SELECT sender, kind, text, reply_to, json_type(flags,'$.retro') IS NOT NULL FROM chat_messages WHERE id=?1",
         [id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
     )?;
     if sender == OWNER {
         return chat_read(conn, chat, OWNER, id);
@@ -760,7 +760,9 @@ pub(crate) fn message_posted(conn: &Connection, chat: i64, id: i64) -> Result<()
     } else {
         bot.to_string()
     };
-    create(
+    // Retro delivery already accounts for Telegram, including Desktop-only.
+    let notify = if retro { insert } else { create };
+    notify(
         conn,
         &New {
             principal: OWNER,

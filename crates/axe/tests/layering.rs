@@ -502,7 +502,10 @@ const CHANNEL_ONLY: &[&str] = &[
     "mark_runtime_alert",
     "due_voice_acks",
     "settle_voice_ack",
-    "last_retro",
+    "retro_schedules",
+    "desktop_retro",
+    "post_retro",
+    "update_retro",
     "previous_retro",
     "form_close",
     // Notification deliveries (the Telegram subscriber).

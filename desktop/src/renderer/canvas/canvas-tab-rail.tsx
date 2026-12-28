@@ -48,6 +48,8 @@ function defaultPaneTitle(pane: PaneInstance): string {
       return "Cost & Usage";
     case "axe.runs":
       return "Runs";
+    case "axe.run":
+      return pane.bindings.source === "bot" ? `Bot run #${String(pane.bindings.runId ?? "")}` : `Run #${String(pane.bindings.runId ?? "")}`;
     case "axe.attention":
       return "Attention";
     case "axe.services":
@@ -140,6 +142,7 @@ function TabKindIcon({ kind }: { kind: string | null }) {
         </svg>
       );
     case "axe.runs":
+    case "axe.run":
       return (
         <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
           <path d="M1.75 8h2.5l1.5-4 3 8 1.75-4h3.75" />

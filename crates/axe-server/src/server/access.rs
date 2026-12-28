@@ -921,7 +921,24 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
                 code: String,
                 label: Option<String>,
             }
-            if let Err(retry) = st.pair_attempts.check(now) {
+            let b: Option<Redeem> = req.json().ok();
+            let bad_body = b.is_none();
+            // Looked up on a read-only connection first, so that an unknown
+            // code never waits on the writer.
+            let redeemed = match b {
+                Some(b)
+                    if super::reading(|| iam::pairing_open(&st.conn(), b.code.trim(), now))? =>
+                {
+                    iam::redeem_pairing(&st.conn(), b.code.trim(), b.label.as_deref(), now)?
+                }
+                _ => None,
+            };
+            if let Some((token, secret)) = redeemed {
+                axe_core::info!("axe server: pairing code redeemed (key {})", token.id);
+                return ok(201, &json!({"token": token, "secret": secret})).map(Some);
+            }
+            // Only failures are limited: a valid code works meanwhile.
+            if let Err(retry) = st.pair_attempts.failed(now) {
                 let body = json!({"error": "too many pairing attempts: retry later",
                     "retry_after": retry});
                 return Ok(Some(Response {
@@ -929,41 +946,14 @@ pub(super) fn tokens_route(st: &State, req: &Request, path: &[&str]) -> Result<O
                     body: serde_json::to_vec(&body)?,
                 }));
             }
-            let b: Redeem = match req.json() {
-                Ok(b) => b,
-                Err(_) => {
-                    st.pair_attempts.failed(now);
-                    return Err(HttpError(400, "a pairing code is needed".into()).into());
-                }
-            };
-            let redeemed = iam::redeem_pairing(&st.conn(), b.code.trim(), b.label.as_deref(), now)?;
-            match redeemed {
-                Some((token, secret)) => {
-                    axe_core::info!("axe server: pairing code redeemed (key {})", token.id);
-                    ok(201, &json!({"token": token, "secret": secret}))
-                }
-                None => {
-                    st.pair_attempts.failed(now);
-                    let by = iam::By {
-                        token_id: None,
-                        actor: "pairing".into(),
-                    };
-                    iam::record(
-                        &st.conn(),
-                        &by,
-                        "pair_refuse",
-                        "token:*",
-                        &json!({}),
-                        None,
-                        now,
-                    )?;
-                    Err(HttpError(400, "invalid pairing code".into()).into())
-                }
+            if bad_body {
+                return Err(HttpError(400, "a pairing code is needed".into()).into());
             }
+            iam::record_pair_refusal(&st.conn(), now)?;
+            Err(HttpError(400, "invalid pairing code".into()).into())
         }
-        _ => return Ok(None),
+        _ => Ok(None),
     }
-    .map(Some)
 }
 
 /// Who calls a service-layer operation ([`axe_service::Caller`]), from the

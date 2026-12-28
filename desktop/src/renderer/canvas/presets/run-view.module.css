@@ -1,0 +1,544 @@
+/* The run view (`run-view.tsx`): quiet and borderless, one line per step. */
+.preset {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.root {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  color: var(--text-primary);
+  container-type: inline-size;
+}
+
+.icon {
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  color: var(--text-tertiary);
+}
+
+.live {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 0.875rem;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Pane and modal header ---- */
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0 var(--space-half);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  white-space: nowrap;
+}
+
+.header strong {
+  flex: none;
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.about {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-tertiary);
+}
+
+.status {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-compact);
+  font-size: var(--text-label);
+  line-height: var(--lh-label);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.status[data-tone="failed"] {
+  color: var(--state-escalated-fg);
+}
+
+/* ---- Toolbar ---- */
+
+.toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-half);
+  padding: 0 var(--space-snug) var(--space-1);
+}
+
+.lead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-half);
+  margin-right: var(--space-1);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-quarter);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-compact);
+  height: 1.625rem;
+  padding: 0 var(--space-cozy);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: var(--text-label);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-hover),
+    color var(--transition-hover);
+}
+
+.tab:hover,
+.tab:focus-visible {
+  background: var(--canvas-inset-hover);
+  color: var(--text-primary);
+}
+
+.tab[aria-pressed="true"],
+.tab[aria-expanded="true"] {
+  background: var(--canvas-inset-bg);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.tab:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.detailsTab {
+  margin-left: auto;
+}
+
+/* ---- Body ---- */
+
+.body {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.main {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Too narrow for both: the details take the place of the steps. */
+.root[data-details]:not([data-wide]) .main {
+  display: none;
+}
+
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-half) var(--space-2) var(--space-2);
+  outline: none;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 3.75rem minmax(0, 1fr);
+  column-gap: var(--space-1);
+  padding-top: var(--space-compact);
+}
+
+.list[data-untimed] .row {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.list[data-untimed] .row > :first-child {
+  display: none;
+}
+
+/* Never the row the browser holds in place when steps load above. */
+.fixed {
+  overflow-anchor: none;
+}
+
+.time {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--control-height-compact);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.content {
+  min-width: 0;
+}
+
+.text {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.text p {
+  margin: 0 0 var(--space-compact);
+}
+
+.text > :last-child,
+.text p:last-child {
+  margin-bottom: 0;
+}
+
+.text a {
+  color: var(--link);
+  text-underline-offset: 0.16em;
+}
+
+.say {
+  margin: var(--space-half) var(--space-1);
+}
+
+.card {
+  padding: var(--space-1) var(--space-snug);
+  border-radius: var(--radius-md);
+  background: var(--canvas-inset-bg);
+}
+
+.card small {
+  display: block;
+  font-size: var(--text-caption);
+  line-height: var(--lh-label);
+  color: var(--text-tertiary);
+}
+
+.startText {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* ---- One step ---- */
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--control-height-compact);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.line:hover,
+.line:focus-visible {
+  background: var(--canvas-inset-hover);
+  color: var(--text-primary);
+}
+
+.line[data-quiet] {
+  color: var(--text-tertiary);
+}
+
+.line[data-live] {
+  background: var(--canvas-inset-bg);
+  color: var(--text-primary);
+}
+
+.line[data-static] {
+  cursor: default;
+}
+
+.label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code {
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+}
+
+.took {
+  flex: none;
+  font-size: var(--text-caption);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.row[data-error] .took {
+  color: var(--state-escalated-fg);
+}
+
+.chevron {
+  flex: none;
+  width: var(--space-snug);
+  height: var(--space-snug);
+  color: var(--text-tertiary);
+  transition: transform var(--transition-hover);
+}
+
+.line[aria-expanded="true"] .chevron {
+  transform: rotate(90deg);
+}
+
+.open {
+  display: grid;
+  gap: var(--space-half);
+  margin: var(--space-half) 0 var(--space-half) var(--space-1);
+}
+
+.block {
+  max-height: 22.5rem;
+  margin: 0;
+  padding: var(--space-cozy) var(--space-snug);
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--canvas-inset-bg);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--lh-label);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.thought {
+  color: var(--text-secondary);
+}
+
+.system {
+  margin: 0;
+  padding: var(--space-half) var(--space-1);
+  font-size: var(--text-label);
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.problem {
+  padding: var(--space-1) var(--space-snug);
+  border-radius: var(--radius-md);
+  background: var(--state-escalated-bg);
+  color: var(--state-escalated-fg);
+  overflow-wrap: anywhere;
+}
+
+.problem strong {
+  font-weight: var(--weight-medium);
+}
+
+.problem p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.earlier {
+  justify-self: start;
+}
+
+.latest {
+  position: absolute;
+  bottom: var(--space-snug);
+  left: 50%;
+  transform: translateX(-50%);
+  box-shadow: var(--shadow-docked);
+}
+
+/* ---- States ---- */
+
+.notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-half);
+  padding: var(--space-4) var(--space-2);
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.notice strong {
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.notice p {
+  max-width: 46ch;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.note,
+.nothing {
+  margin: 0;
+  font-size: var(--text-label);
+  color: var(--text-tertiary);
+}
+
+.nothing {
+  padding: var(--space-4) var(--space-2);
+  text-align: center;
+}
+
+/* ---- Details ---- */
+
+.details {
+  box-sizing: border-box;
+  flex: none;
+  width: 14.75rem;
+  padding: var(--space-half) var(--space-2) var(--space-2) var(--space-half);
+  overflow: auto;
+  font-size: var(--text-label);
+  line-height: 1.125rem;
+}
+
+.root:not([data-wide]) .details {
+  flex: 1 1 auto;
+  width: auto;
+  padding-left: var(--space-2);
+}
+
+.details section + section {
+  margin-top: var(--space-snug);
+}
+
+.details h4 {
+  margin: 0 0 var(--space-half);
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+  color: var(--text-primary);
+}
+
+.details dl {
+  margin: 0;
+}
+
+.details dl > div,
+.prompt {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-cozy);
+  padding: var(--space-quarter) 0;
+}
+
+.details dt {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.details dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.prompt {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+}
+
+.prompt span {
+  color: var(--text-tertiary);
+}
+
+button.prompt {
+  cursor: pointer;
+}
+
+button.prompt:hover,
+button.prompt:focus-visible {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.promptHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+}
+
+/* ---- A very narrow pane ---- */
+
+@container (width < 25rem) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .row > :first-child {
+    display: none;
+  }
+
+  .scroll {
+    padding-inline: var(--space-half);
+  }
+
+  .tab {
+    padding: 0 var(--space-half);
+  }
+
+  .detailsTab span {
+    display: none;
+  }
+}

@@ -17,6 +17,9 @@
  * - Every `hub_subscribe` / `hub_touch` arriving on the `MessagePort` is
  *   validated against the host-computed intersection of `manifest.requestedCapabilities`
  *   and `TIER2_ALLOWED_VIEW_KINDS`. Write `HubAction`s are never exposed or accepted.
+ * - A widget opens an item or address (`open_resource`) only right after a
+ *   click or key press Main itself saw in that view, one per press; what the
+ *   sandbox says about its events only picks where the item opens.
  * - Hidden/occluded panes pause hub delivery automatically and receive a fresh
  *   snapshot on resume. Subscriptions are deduplicated per `viewKey` via `AxeDataHub`
  *   and torn down immediately on close, remount, or renderer crash (`render-process-gone`).
@@ -144,6 +147,8 @@ type ManagedWidgetView = {
   state: WidgetPaneState;
   portReady: boolean;
   initSent: boolean;
+  /** When Main last saw a click or key press in this view; null once a link used it. */
+  pressedAt: number | null;
 };
 
 export type WidgetViewDiagnostics = {
@@ -168,6 +173,10 @@ export type WidgetViewDiagnostics = {
 
 const EMPTY_BOUNDS: WidgetBounds = { x: 0, y: 0, width: 0, height: 0 };
 const MAX_BLOCKED_EVENTS = 32;
+/** How long after a click or key press in a widget it may open a link. */
+export const LINK_PRESS_MS = 1000;
+/** Keys that ask for nothing by themselves. */
+const IDLE_KEYS = new Set(["Escape", "Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock"]);
 const BLOB_REF_RE = /^blob:([0-9a-f]{64})$/;
 const DOC_REF_RE = /^doc:(.+)$/;
 
@@ -666,6 +675,7 @@ export class WidgetViewManager {
       subs: new Map(),
       portReady: false,
       initSent: false,
+      pressedAt: null,
       state: {
         paneId,
         widgetId: manifest.id,
@@ -929,6 +939,12 @@ export class WidgetViewManager {
       this.deps.emit({ type: "focus", paneId });
     });
 
+    wc.on("input-event", (_e: unknown, input: unknown) => {
+      const { type, button = "left" } = input as { type?: string; button?: string };
+      if (button !== "left" || (type !== "mouseDown" && type !== "mouseUp")) return;
+      this.notePress(managed, type === "mouseDown");
+    });
+
     wc.on("before-input-event", (e: unknown, input: unknown) => {
       if (!input || typeof input !== "object") return;
       const inp = input as BeforeInputLike;
@@ -972,9 +988,24 @@ export class WidgetViewManager {
         if (isChildViewAppKey(inp)) {
           (e as { preventDefault(): void }).preventDefault();
           this.deps.onAppKey?.(inp);
+          return;
         }
       }
+      // The app claimed none of it: the key goes to the widget.
+      if (!inp.isAutoRepeat && !IDLE_KEYS.has(inp.key)) this.notePress(managed, inp.type === "keyDown");
     });
+  }
+
+  /** A press lets the widget open one link. Its release (when `click` fires) renews an unused one. */
+  private notePress(managed: ManagedWidgetView, down: boolean): void {
+    if (down || managed.pressedAt !== null) managed.pressedAt = this.now();
+  }
+
+  /** Whether the widget may open a link now; uses up the press. */
+  private takePress(managed: ManagedWidgetView): boolean {
+    const at = managed.pressedAt;
+    managed.pressedAt = null;
+    return at !== null && this.now() - at <= LINK_PRESS_MS;
   }
 
   private attachMessagePort(managed: ManagedWidgetView): void {
@@ -1115,6 +1146,10 @@ export class WidgetViewManager {
       case "open_resource": {
         const ref = validateOpenResourceRef(msg.ref);
         if (!ref) return;
+        if (!this.takePress(managed)) {
+          this.recordBlocked(managed, "link", `openResource ${ref.kind}: no click or key press in the widget just before`);
+          return;
+        }
         const modifiers = validateLinkModifiers(msg.modifiers);
         this.deps.emit({ type: "open_resource", paneId: managed.paneId, ref, ...(Object.keys(modifiers).length ? { modifiers } : {}) });
         return;

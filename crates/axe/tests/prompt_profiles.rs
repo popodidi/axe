@@ -183,7 +183,7 @@ fn the_protocol_with_every_fact_on_is_the_source_without_its_markers() {
          it does not; `bot::protocol`): `control_plane` (the server has a portal domain),\n\
          `telegram` (the bot has an active Telegram channel), `tg_here` (it has, and\n\
          the run answers on Telegram rather than in an `axe_chat` chat), `retro`\n\
-         (retro on and Telegram), `tunnels` and `rc` (an eligible Axe Desktop client\n\
+         (retro on with a delivery channel), `tunnels` and `rc` (an eligible Axe Desktop client\n\
          is connected). The `axe_chat` block is\n\
          synthesized per run after this file (`bot::messaging_section`). -->\n",
         "",
@@ -337,4 +337,22 @@ fn register_reports_the_portal_and_tunnels() {
         "{reply}"
     );
     assert!(!ServerInfo::from_register(&reply).control_plane);
+}
+
+#[test]
+fn retro_prompt_follows_available_destinations() {
+    use axe::notification::notices::Delivery;
+    let mut b = bot_with_retro(true);
+    for delivery in [Delivery::Telegram, Delivery::Both, Delivery::Desktop] {
+        b.retro.delivery = delivery;
+        for telegram in [false, true] {
+            for on in [false, true] {
+                b.retro.on = on;
+                assert_eq!(
+                    Facts::new(&server(None, false), &b, telegram).retro,
+                    on && (telegram || delivery != Delivery::Telegram)
+                );
+            }
+        }
+    }
 }

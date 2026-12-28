@@ -91,7 +91,7 @@ export const UI_PREVIEW = defineRc({
   action: true,
   kind: "write",
   scope: "view",
-  summary: "Preview an item over the window: target=doc:<path>|task:<id>|blob:<sha256>|widget:<id>|tunnel:<id>|https://…",
+  summary: "Preview an item over the window: target=doc:<path>|task:<id>|run:<task or bot>/<id>|blob:<sha256>|widget:<id>|tunnel:<id>|https://…",
   schema: {
     type: "object",
     properties: { target: { type: "string", minLength: 1, maxLength: 2048 } },

@@ -61,9 +61,9 @@ use crate::hosts::HostKind;
 
 use super::{access, chat_hub, node_link, tunnel_proxy};
 use super::{
-    allowed, bearer_credential, body_limit, error, error_response, parse_target, private_read,
-    protocol_gate, serve, write_head, write_response, Request, State, IO_TIMEOUT, KEEPALIVE,
-    MAX_HEADER_BYTES,
+    allowed, bearer_credential, body_limit, error, error_response, gate, parse_target,
+    private_read, protocol_gate, serve, signed_in, write_head, write_response, Request, State,
+    ANON_BODY_TIMEOUT, IO_TIMEOUT, KEEPALIVE, MAX_ANON_BODY_BYTES, MAX_HEADER_BYTES,
 };
 
 /// Threads of the blocking pool, and requests that may run on it at once.
@@ -524,7 +524,44 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
                     return fail(413, "request body too large").await;
                 }
             }
-            match http_body_util::Limited::new(body, len).collect().await {
+            // Nothing past the anonymous limit is kept in memory for a
+            // request with no credential.
+            let large = len > MAX_ANON_BODY_BYTES;
+            if large {
+                let refused;
+                (refused, r) = match checked(&st, r, anonymous_refusal).await {
+                    Ok(v) => v,
+                    Err(_) => return internal("the request handler failed"),
+                };
+                if let Some((status, why)) = refused {
+                    let _ = tokio::time::timeout(ANON_BODY_TIMEOUT, discard(body)).await;
+                    return fail(status, why).await;
+                }
+            }
+            let mut read = std::pin::pin!(http_body_util::Limited::new(body, len).collect());
+            let got = if large {
+                read.await
+            } else {
+                match tokio::time::timeout(ANON_BODY_TIMEOUT, &mut read).await {
+                    Ok(got) => got,
+                    // A slow client: only one with a credential gets longer.
+                    Err(_) => {
+                        let known;
+                        (known, r) = match checked(&st, r, signed_in).await {
+                            Ok(v) => v,
+                            Err(_) => return internal("the request handler failed"),
+                        };
+                        if !known {
+                            return fail(408, "request body timed out").await;
+                        }
+                        read.await
+                    }
+                }
+            };
+            // The body may have taken long: the gate looks the credential up
+            // again, so one revoked meanwhile is refused.
+            r.auth = Default::default();
+            match got {
                 Ok(b) => r.body = b.to_bytes().to_vec(),
                 _ => return fail(400, "truncated body").await,
             }
@@ -710,6 +747,25 @@ async fn spool(
     }
     let s = Arc::clone(st);
     hop(st, move || s.blobs.finish(up)).await?
+}
+
+/// The refusal of a request with no credential whose body is over
+/// [`MAX_ANON_BODY_BYTES`]: the gate's 401, or 413 on a route that needs no
+/// credential. `None`: it has one.
+fn anonymous_refusal(st: &State, r: &Request) -> Option<(u16, &'static str)> {
+    if signed_in(st, r) {
+        return None;
+    }
+    Some(match gate(st, r) {
+        super::access::Gate::Ok => (413, "request body too large"),
+        _ => (401, "unauthorized"),
+    })
+}
+
+/// Reads a refused body to its end and keeps none of it: a client that is
+/// still sending when the connection closes would miss the answer.
+async fn discard(mut body: Body) {
+    while let Some(Ok(_)) = body.frame().await {}
 }
 
 /// Runs `check` on `r` on a blocking thread and hands `r` back with its

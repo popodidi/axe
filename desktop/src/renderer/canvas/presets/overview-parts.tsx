@@ -5,8 +5,8 @@
  * `overview-preset.module.css` with the other overviews.
  */
 import { useCallback, useEffect, useState } from "react";
+import type { RunKey } from "@axe-os/data-hub";
 import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../../shared/canvas/contract";
-import type { PaneView } from "../../hud-store";
 import { linkOptions } from "../../link-router";
 import { useWorkspace, useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
@@ -43,8 +43,7 @@ type LinkedUiState = { linkedPaneId?: string };
 /**
  * Opens an overview's tasks by the click rule (link-router.ts). ⌘-click opens
  * beside the overview: in the `axe.task` pane it opened before, while that is
- * still in the active tab, else in a new sibling. `view` starts the task on
- * one of its runs. `shownTaskId` is the task that pane shows.
+ * still in the active tab, else in a new sibling. `shownTaskId` is the task that pane shows.
  */
 export function useTaskPane(pane: PaneInstance, host: CanvasBoxHost) {
   const workspace = useWorkspaceStore();
@@ -58,16 +57,14 @@ export function useTaskPane(pane: PaneInstance, host: CanvasBoxHost) {
     return Number.isSafeInteger(n) && n > 0 ? n : null;
   });
   const openTask = useCallback(
-    (taskId: number, e: LinkModifiers, view?: PaneView) => {
+    (taskId: number, e: LinkModifiers) => {
       const place = linkOptions(e);
       if (place.pane && linkedPaneId) {
-        const ws = workspace.getState();
-        ws.configurePane(linkedPaneId, { mode: "patch", bindings: { taskId }, ...(view?.config ? { config: view.config } : {}) });
-        if (view?.uiState) ws.setPaneUiState(linkedPaneId, view.uiState);
+        workspace.getState().configurePane(linkedPaneId, { mode: "patch", bindings: { taskId } });
         return;
       }
       if (!links) return;
-      void links.openLink(`task:${taskId}`, { ...place, view }).then((res) => {
+      void links.openLink(`task:${taskId}`, place).then((res) => {
         if (place.pane && res.ok && res.action === "pane") {
           host.setState<LinkedUiState>({ ...(host.getState<LinkedUiState>() ?? {}), linkedPaneId: res.paneId });
         }
@@ -75,7 +72,38 @@ export function useTaskPane(pane: PaneInstance, host: CanvasBoxHost) {
     },
     [workspace, links, linkedPaneId, host],
   );
-  return { openTask, shownTaskId, linkedPaneId };
+  return { openTask, shownTaskId };
+}
+
+/**
+ * Opens an overview's runs by the click rule, as `useTaskPane` does tasks:
+ * ⌘-click reuses the `axe.run` pane opened before. `shown` is the run it shows.
+ */
+export function useRunPane(pane: PaneInstance, host: CanvasBoxHost) {
+  const workspace = useWorkspaceStore();
+  const links = useLinkDispatch();
+  const linkedPaneId = useWorkspace((s) => {
+    const id = (s.panes[pane.paneId]?.uiState as LinkedUiState | undefined)?.linkedPaneId;
+    return id && s.panes[id]?.widgetId === "axe.run" ? id : null;
+  });
+  const shown = useWorkspace((s) => (linkedPaneId ? (s.panes[linkedPaneId]?.bindings as RunKey | undefined) : undefined));
+  const openRun = useCallback(
+    (run: RunKey, e: LinkModifiers) => {
+      const place = linkOptions(e);
+      if (place.pane && linkedPaneId) {
+        workspace.getState().configurePane(linkedPaneId, { mode: "patch", bindings: run });
+        return;
+      }
+      if (!links) return;
+      void links.openLink(`run:${run.source}/${run.runId}`, place).then((res) => {
+        if (place.pane && res.ok && res.action === "pane") {
+          host.setState<LinkedUiState>({ ...(host.getState<LinkedUiState>() ?? {}), linkedPaneId: res.paneId });
+        }
+      });
+    },
+    [workspace, links, linkedPaneId, host],
+  );
+  return { openRun, shown };
 }
 
 /** One summary number with its label; zero reads quiet, `failed` reads in the escalated tone. */

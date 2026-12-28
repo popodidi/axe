@@ -248,6 +248,15 @@ fn a_portal_session_manages_runtimes_with_no_telegram() {
         json!({"sealed": reply.text()}),
     );
     assert_eq!(status, 401, "a sealed reply from another site is refused");
+    // A login is the owner's to answer, not a bot's.
+    common::seed_bot(&srv.db, "helper");
+    let r = ureq::post(&format!("{}{submit}", srv.url))
+        .set(
+            "Authorization",
+            &format!("Bearer {}", common::key_for(&srv.db, "bot:helper")),
+        )
+        .send_json(json!({"sealed": reply.text()}));
+    assert!(matches!(r, Err(ureq::Error::Status(403, _))), "{r:?}");
     let (status, v) = p.write("POST", &submit, json!({"sealed": reply.text()}));
     assert_eq!(status, 200, "{v}");
     wait_for("codex-1 ok", 30, || {

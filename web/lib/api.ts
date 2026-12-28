@@ -218,7 +218,7 @@ at: string,
 /**
  * The most asks on the card (1-1000).
  */
-size: number, };
+size: number, delivery: "telegram" | "desktop" | "both", };
 
 export type Rotation = { 
 /**

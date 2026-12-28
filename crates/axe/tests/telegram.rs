@@ -993,6 +993,7 @@ fn tg_send_refs_fall_back_to_links() {
         "goal:grow".into(),
         "bot:cos".into(),
         "widget:axe-pulse".into(),
+        "run:bot/7".into(),
         "chat:5".into(),
     ];
     let send = |rig: &Rig, extra: &[&str]| -> String {
@@ -1030,6 +1031,7 @@ fn tg_send_refs_fall_back_to_links() {
             format!("goal:grow {WEB}/goals/grow"),
             format!("bot:cos {WEB}/bots/cos"),
             format!("widget:axe-pulse {WEB}/d/widgets/axe-pulse/manifest.json"),
+            format!("run:bot/7 {WEB}/bots?botrun=7"),
             "chat:5".to_string(),
         ]
     );
@@ -4957,6 +4959,203 @@ fn a_closed_retro_card_wakes_its_bot_once_and_an_open_one_at_the_next_slot() {
     rig.stub.wait_confirmed(85);
     rig.restart();
     std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(rig.retro_wakes().len(), 2);
+}
+
+fn chat_retros(rig: &Rig) -> Vec<Value> {
+    rig.db()
+        .prepare(
+            "SELECT id,chat_id,sender,text,flags FROM chat_messages
+             WHERE json_type(flags,'$.retro')='object' ORDER BY id",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            let flags: Value = serde_json::from_str(&r.get::<_, String>(4)?).unwrap();
+            assert!(flags["buttons"].is_null());
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?, "chat": r.get::<_, i64>(1)?,
+                "sender": r.get::<_, String>(2)?, "text": r.get::<_, String>(3)?,
+                "retro": flags["retro"],
+            }))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn retro_path(card: &Value) -> String {
+    format!("/api/chats/{}/messages/{}/press", card["chat"], card["id"])
+}
+
+fn chat_press(rig: &Rig, card: &Value, data: &str) -> Value {
+    post(
+        rig,
+        &retro_path(card),
+        json!({"data":data,"client":"axe_desktop_app"}),
+    )
+}
+
+#[test]
+fn desktop_retro_without_a_channel_pages_and_wakes_once_at_the_next_slot() {
+    let mut rig = Rig::new();
+    for i in 1..=12 {
+        rig.srv().ok(&[
+            "task",
+            "add",
+            "--title",
+            &format!("Question {i}"),
+            "--owner",
+            "bot:desk",
+        ]);
+        escalate(&rig, &i.to_string());
+    }
+    rig.retro_due_now(
+        "desk",
+        &["--retro-delivery", "desktop", "--retro-size", "11"],
+    );
+    wait_for("desktop retro", 15, || !chat_retros(&rig).is_empty());
+    let card = &chat_retros(&rig)[0];
+    assert_eq!(card["sender"], "bot:desk");
+    assert_eq!(card["retro"]["more"], 1);
+    assert_eq!(card["retro"]["items"].as_array().unwrap().len(), 11);
+    assert!(card["text"].as_str().unwrap().contains("page 1/2"));
+    let bot_key = common::key_for(&rig.srv().db, "bot:desk");
+    let denied = ureq::post(&format!("{}{}", rig.srv().url, retro_path(card)))
+        .set("Authorization", &format!("Bearer {bot_key}"))
+        .send_json(json!({"data":"rate:t2.1:n","client":"axe_desktop_app"}));
+    assert!(matches!(denied, Err(ureq::Error::Status(403, _))));
+    assert!(!rig
+        .srv()
+        .run_as("bot:desk", &["ask", "rate", "t2.1", "needed"])
+        .status
+        .success());
+    let page = chat_press(&rig, card, "rp:1");
+    assert!(page["text"].as_str().unwrap().contains("page 2/2"));
+    let ask = card["retro"]["items"][10]["ask"].as_str().unwrap();
+    let rated = chat_press(&rig, card, &format!("rate:{ask}:c"));
+    assert_eq!(rated["flags"]["retro"]["ratings"][ask], "could_decide");
+    rig.restart();
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(chat_retros(&rig).len(), 1);
+    assert!(rig.retro_wakes().is_empty());
+    rig.db()
+        .execute(
+            "UPDATE chat_messages SET at=?1 WHERE id=?2",
+            rusqlite::params![
+                bot::ts(axe::remote::epoch() - 2 * 86400),
+                card["id"].as_i64().unwrap()
+            ],
+        )
+        .unwrap();
+    rig.restart();
+    wait_for("next retro", 15, || chat_retros(&rig).len() == 2);
+    assert!(rig.retro_wakes()[0]
+        .1
+        .contains("left open at your next retro slot: 1 new rating"));
+    chat_press(&rig, card, "rd");
+    chat_press(&rig, &chat_retros(&rig)[1], "rd");
+    assert_eq!(rig.retro_wakes().len(), 1);
+    assert_eq!(retro_sends(&rig), 0);
+}
+
+#[test]
+fn a_failed_telegram_mirror_resumes_the_same_desktop_card() {
+    let mut rig = Rig::new();
+    for i in 1..=2 {
+        rig.srv().ok(&[
+            "task",
+            "add",
+            "--title",
+            &format!("Decision {i}"),
+            "--owner",
+            "bot:cos",
+        ]);
+        escalate(&rig, &i.to_string());
+    }
+    rig.srv().ok(&[
+        "bot",
+        "set",
+        "cos",
+        "--retro-delivery",
+        "both",
+        "--why",
+        "test",
+    ]);
+    rig.send_faults("sendMessage", &[SendFault::Status(400)]);
+    assert!(!rig
+        .srv()
+        .run(&["ask", "retro", "--bot", "cos"])
+        .status
+        .success());
+    assert!(rig.messages().is_empty());
+    let card = &chat_retros(&rig)[0];
+    chat_press(&rig, card, "rate:t1.1:c");
+    rig.restart();
+    rig.retro_due_now("cos", &[]);
+    wait_for("the missing mirror", 15, || !rig.messages().is_empty());
+    assert_eq!(flags_of(&rig, 1)["retro"]["desktop"], card["id"]);
+    assert!(rig.stub.calls("sendMessage").last().unwrap().params["text"]
+        .as_str()
+        .unwrap()
+        .contains("= decide"));
+    assert_eq!(chat_retros(&rig).len(), 1);
+    assert!(rig.retro_wakes().is_empty());
+}
+
+#[test]
+fn both_retro_shares_ratings_and_dismissal_in_both_directions() {
+    let mut rig = Rig::new();
+    for i in 1..=3 {
+        rig.srv().ok(&[
+            "task",
+            "add",
+            "--title",
+            &format!("Decision {i}"),
+            "--owner",
+            "bot:cos",
+        ]);
+        escalate(&rig, &i.to_string());
+    }
+    rig.retro_due_now("cos", &["--retro-delivery", "both"]);
+    wait_for("both retro copies", 15, || {
+        retro_sends(&rig) == 1 && !rig.messages().is_empty()
+    });
+    rig.restart();
+    let card = &chat_retros(&rig)[0];
+    let tg = tg_id(&rig, 1);
+    chat_press(&rig, card, "rate:t1.1:c");
+    assert!(
+        rig.stub.calls("editMessageText").last().unwrap().params["text"]
+            .as_str()
+            .unwrap()
+            .contains("= decide")
+    );
+    rig.stub.push(press(90, tg, "rate:t2.1:x"));
+    rig.stub.wait_confirmed(90);
+    assert_eq!(
+        chat_retros(&rig)[0]["retro"]["ratings"],
+        json!({"t1.1":"could_decide","t2.1":"should_not_exist"})
+    );
+    assert!(rig.retro_wakes().is_empty());
+    chat_press(&rig, card, "rd");
+    assert_eq!(flags_of(&rig, 1)["dismissed"], true);
+    rig.stub.push(press(91, tg, "rd"));
+    rig.stub.wait_confirmed(91);
+    assert_eq!(rig.retro_wakes().len(), 1);
+    assert_eq!(retro_sends(&rig), 1);
+    assert_eq!(chat_retros(&rig).len(), 1);
+    rig.srv().ok(&["ask", "retro", "--bot", "cos"]);
+    let second = tg_id(&rig, 2);
+    rig.stub.push(press(92, second, "rate:t3.1:n"));
+    rig.stub.wait_confirmed(92);
+    assert_eq!(rig.retro_wakes().len(), 2);
+    assert!(chat_retros(&rig)[1]["text"]
+        .as_str()
+        .unwrap()
+        .contains("All rated"));
+    rig.stub.push(press(93, second, "rd"));
+    rig.stub.wait_confirmed(93);
+    assert_eq!(chat_retros(&rig)[1]["retro"]["dismissed"], true);
     assert_eq!(rig.retro_wakes().len(), 2);
 }
 

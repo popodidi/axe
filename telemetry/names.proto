@@ -748,6 +748,7 @@ enum Channel {
   CHANNEL_SET_LAYOUTS = 151 [(name) = "set-layouts"];
   CHANNEL_RC_TOUR = 152 [(name) = "rc-tour"];
   CHANNEL_DOC_COMMENT = 153 [(name) = "doc-comment"];
+  CHANNEL_BLOB_TEXT = 154 [(name) = "blob-text"];
 }
 
 // What you did to the data the window shows.
@@ -1169,6 +1170,19 @@ enum Control {
   CONTROL_RC_QUESTION_DISMISS = 382 [(name) = "rc-question-dismiss"];
   CONTROL_RC_QUESTION_TEXT = 383 [(name) = "rc-question-text"];
   CONTROL_TOUR = 384;
+  CONTROL_RUN_DETAILS = 385 [(name) = "run-details"];
+  CONTROL_RUN_EARLIER = 386 [(name) = "run-earlier"];
+  CONTROL_RUN_FILTER = 387 [(name) = "run-filter"];
+  CONTROL_RUN_LATEST = 388 [(name) = "run-latest"];
+  CONTROL_RUN_NOTICE = 389 [(name) = "run-notice"];
+  CONTROL_RUN_PRESET = 390 [(name) = "run-preset"];
+  CONTROL_RUN_PROMPT = 391 [(name) = "run-prompt"];
+  CONTROL_RUN_PROMPT_CLOSE = 392 [(name) = "run-prompt-close"];
+  CONTROL_RUN_SCROLL = 393 [(name) = "run-scroll"];
+  CONTROL_RUN_START = 394 [(name) = "run-start"];
+  CONTROL_RUN_STATUS = 395 [(name) = "run-status"];
+  CONTROL_RUN_STEP = 396 [(name) = "run-step"];
+  CONTROL_RUN_VIEW = 397 [(name) = "run-view"];
 }
 
 // A key chord the app acts on. No other key is looked at.
@@ -1212,6 +1226,7 @@ enum Pane {
   PANE_GOALS = 13;
   PANE_PULSE = 14;
   PANE_CUSTOM = 15;
+  PANE_RUN = 16;
 }
 
 // An HTTP method.

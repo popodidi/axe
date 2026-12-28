@@ -161,6 +161,15 @@ impl Host for Db {
     fn admission_job(&self, _: Value) -> Result<Value, ServiceError> {
         Err(ServiceError::new(503, "no node connected"))
     }
+    fn press_retro(
+        &self,
+        _: &str,
+        _: i64,
+        _: &str,
+        _: &axe_core::db::Actor,
+    ) -> Result<(), ServiceError> {
+        Err(ServiceError::bad_request("not in this test"))
+    }
     fn accept_recs(
         &self,
         actor: &axe_core::db::Actor,

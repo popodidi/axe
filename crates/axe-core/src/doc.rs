@@ -25,7 +25,7 @@
 
 use crate::telemetry::child::Start as _;
 use crate::telemetry::names::Program;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -41,6 +41,10 @@ use crate::doc_repo::{self, Files, Node, Repo};
 pub const MAX_DOC_BYTES: usize = 1024 * 1024;
 /// Most files one folder write may hold.
 pub const MAX_FOLDER_FILES: usize = 500;
+/// The files that make an attached folder part of a run itself: a skill,
+/// written whole into its folder, or a bundle's prompt (`context.rs` in the
+/// node crate).
+pub const LOADED: [&str; 2] = ["SKILL.md", "prompt.md"];
 const BRANCH: &str = "refs/heads/main";
 
 /// A write that names a `base` version the doc no longer has.
@@ -937,6 +941,62 @@ impl Store {
         })
     }
 
+    /// The scopes whose runs load what a change at `path` changes: those
+    /// attaching a skill or a bundle with a prompt ([`LOADED`]) that is at,
+    /// above or under `path`, also one that only the write `put` makes so.
+    /// Another attached doc or folder does not count: runs list it, and its
+    /// body loads only when read. With `detach` (a removal), also the scopes
+    /// attaching anything at or under `path`, which it detaches.
+    pub fn loaded_by(
+        &self,
+        path: &str,
+        put: Option<&Body>,
+        detach: bool,
+    ) -> Result<BTreeSet<Scope>> {
+        let path = check_path(path)?;
+        let Some(head) = self.head()? else {
+            return Ok(BTreeSet::new());
+        };
+        let written: BTreeSet<String> = match put {
+            None => BTreeSet::new(),
+            Some(Body::Doc(_)) => [path.clone()].into(),
+            Some(Body::Folder(files)) => files
+                .iter()
+                .map(|f| Ok(format!("{path}/{}", check_path(&f.path)?)))
+                .collect::<Result<_>>()?,
+        };
+        let now = self.read_repo(|r| self.current(r, &head))?;
+        let mut out = BTreeSet::new();
+        for a in self.attachments(None)? {
+            let covered = below(&a.path, &path).is_some();
+            if !covered && below(&path, &a.path).is_none() {
+                continue;
+            }
+            let loaded = LOADED.iter().any(|name| {
+                let f = format!("{}/{name}", a.path);
+                now.nodes.contains_key(&f) || written.contains(&f)
+            });
+            if loaded || (covered && detach) {
+                out.insert(Scope::parse(&a.scope)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The scopes [`Store::rename_prefix`] changes: `label:<old>` when it has
+    /// attachments, and those attaching a path at or under `old` or `new`.
+    pub fn renamed_scopes(&self, old: &str, new: &str) -> Result<BTreeSet<Scope>> {
+        let from = Scope::parse(&format!("label:{old}"))?;
+        let mut out = BTreeSet::new();
+        for a in self.attachments(None)? {
+            let scope = Scope::parse(&a.scope)?;
+            if scope == from || [old, new].iter().any(|p| below(&a.path, p).is_some()) {
+                out.insert(scope);
+            }
+        }
+        Ok(out)
+    }
+
     /// Attaches (`on`) or detaches a doc or folder to a scope. Attaching
     /// needs the path to exist; detaching needs the attachment to exist.
     pub fn attach(&self, path: &str, scope: &Scope, on: bool, author: &str) -> Result<Attached> {
@@ -1221,6 +1281,20 @@ impl PrefixMove {
     pub fn is_empty(&self) -> bool {
         self.docs.is_empty() && self.attachments.is_empty() && self.label_attachments == 0
     }
+}
+
+/// `path` relative to `dir` when it is `dir` (`""`) or under it.
+fn below<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
+    match path.strip_prefix(dir)? {
+        "" => Some(""),
+        rest => rest.strip_prefix('/'),
+    }
+}
+
+/// Whether `path` (as [`check_path`] returns it) is `policy` or under it:
+/// what runs never override.
+pub fn is_policy(path: &str) -> bool {
+    below(path, crate::iam::POLICY).is_some()
 }
 
 fn is_file(node: &Option<Node>) -> bool {

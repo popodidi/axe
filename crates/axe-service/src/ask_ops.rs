@@ -242,6 +242,9 @@ fn show(c: &Call) -> Result<Reply, ServiceError> {
 }
 
 fn rate(c: &Call) -> Result<Reply, ServiceError> {
+    if !c.caller.owner {
+        return Err(ServiceError::forbidden("only the owner can rate asks"));
+    }
     #[derive(Deserialize)]
     struct Body {
         rating: String,
@@ -307,6 +310,9 @@ fn recs(c: &Call) -> Result<Reply, ServiceError> {
 }
 
 fn accept(c: &Call) -> Result<Reply, ServiceError> {
+    if !c.caller.owner {
+        return Err(ServiceError::forbidden("only the owner can rate asks"));
+    }
     #[derive(Deserialize)]
     struct Body {
         asks: Vec<String>,

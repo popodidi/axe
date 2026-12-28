@@ -114,8 +114,8 @@ afterEach(() => {
   cleanup();
 });
 
-describe("TaskPreset Runs & Detailed Traces", () => {
-  it("shows actual runs (not lifecycle JSON), distinguishes running/interrupted/failed/retried, and inspects Control Plane trace with redaction", async () => {
+describe("the task widget's Runs tab", () => {
+  it("shows actual runs (not lifecycle JSON), distinguishes running/interrupted/failed/retried, and opens one in the shared run view", async () => {
     const api = new MockApi(new Map(), false);
     const taskId = 4036;
     api.tasks.set(taskId, makeTask(taskId, { runs: 4 }));
@@ -206,7 +206,7 @@ describe("TaskPreset Runs & Detailed Traces", () => {
         },
       }),
     ];
-    api.runLogs.set(103, {
+    api.runLogs.set("task:103", {
       run: run103,
       page: { generation: "g1", start: 0, end: 900, size: 900, lines },
       log_complete: true,
@@ -232,7 +232,7 @@ describe("TaskPreset Runs & Detailed Traces", () => {
         system_prompt: { text: "# Instructions\nBe concise.", bytes: 26 },
       },
     };
-    api.runMetas.set(103, meta103);
+    api.runMetas.set("task:103", meta103);
 
     const pane: PaneInstance = {
       paneId: "pane-task-1",
@@ -256,43 +256,27 @@ describe("TaskPreset Runs & Detailed Traces", () => {
     // Raw lifecycle JSON is NOT shown in the runs list.
     expect(screen.queryByText(/--output-format/)).toBeNull();
     // Lazy loading: run.log and run.meta have NOT been fetched yet.
-    expect(api.resourceReads.get("run.log:103") ?? 0).toBe(0);
-    expect(api.resourceReads.get("run.meta:103") ?? 0).toBe(0);
+    expect(api.resourceReads.get("run.log:task:103") ?? 0).toBe(0);
+    expect(api.resourceReads.get("run.meta:task:103") ?? 0).toBe(0);
 
     // Click run #103 -> opens detailed trace in-place.
     await user.click(screen.getByTestId("task-run-row-103"));
-    await screen.findByTestId("task-run-trace-103");
+    await screen.findByTestId("run-view-task-103");
     expect(await screen.findByText("Checking the task runs implementation.")).toBeTruthy();
-    expect(screen.getByText("Bash")).toBeTruthy();
-    expect(screen.getByText("npm test -w desktop")).toBeTruthy();
-    expect(screen.getByText("Thinking · available text")).toBeTruthy();
+    expect(screen.getByTestId("run-status").textContent).toContain("Done");
 
-    // Redaction preserved: thinking signature NEVER appears in conversation view.
+    // Redaction preserved: thinking signature NEVER appears in the run view.
     expect(document.body.textContent).not.toContain("SECRET_SIGNATURE_MUST_NOT_APPEAR");
 
-    // Expand tool call to inspect Input & Output.
-    await user.click(screen.getByText("Bash"));
-    expect(screen.getByText("42 passed")).toBeTruthy();
+    // A step opens to its input and output.
+    await user.click(screen.getByRole("button", { name: /npm test -w desktop/ }));
+    expect(screen.getByText(/42 passed/)).toBeTruthy();
 
-    // Filter to Errors only -> hides non-error assistant message and keeps error tool.
-    await user.click(screen.getByRole("button", { name: /Errors \(1\)/ }));
+    // Errors only: hides the words and keeps the failed step.
+    await user.click(screen.getByRole("button", { name: /Errors\s*1/ }));
     expect(screen.queryByText("Checking the task runs implementation.")).toBeNull();
-    expect(screen.getByText("Read")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /missing\.ts/ })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "All" }));
-
-    // Toggle Inspect raw events: raw payload stays unmounted until <details> is toggled open.
-    await user.click(screen.getByRole("button", { name: "Inspect raw events" }));
-    expect(screen.getByText("Raw event · offset 100")).toBeTruthy();
-    expect(document.body.textContent).not.toContain("SECRET_SIGNATURE_MUST_NOT_APPEAR");
-    await user.click(screen.getByRole("button", { name: "Show conversation" }));
-
-    // Toggle Details panel -> shows runtime, model, effort, usage, cost, and prompts.
-    await user.click(screen.getByRole("button", { name: "Details" }));
-    const details = screen.getByLabelText("Run details");
-    expect(within(details).getAllByText("claude-sonnet-4-6").length).toBeGreaterThanOrEqual(1);
-    expect(within(details).getByText("$0.04")).toBeTruthy();
-    expect(within(details).getByText("node-hlab-1")).toBeTruthy();
-    expect(within(details).getByText("User prompt")).toBeTruthy();
 
     // Back to runs unsubscribes run.log & run.meta cleanly.
     await user.click(screen.getByRole("button", { name: "Back to runs" }));
@@ -313,7 +297,7 @@ describe("TaskPreset Runs & Detailed Traces", () => {
     api.taskRuns.set(20, [runOtherTask]);
 
     // Paginated log for run 201: tail at offset 100..200, older page at 0..100.
-    api.runLogs.set(201, (q) => {
+    api.runLogs.set("task:201", (q) => {
       if (q?.before === 100) {
         return {
           ok: true,
@@ -347,18 +331,18 @@ describe("TaskPreset Runs & Detailed Traces", () => {
     });
 
     // Pruned log for run 202.
-    api.runLogs.set(202, {
+    api.runLogs.set("task:202", {
       run: runPruned,
       pruned: true,
       unavailable: "Log deleted by retention",
     });
 
     // 403 permission failure for run 203.
-    api.failing.set("run.log:203", { status: 403, error: "missing_perm" });
+    api.failing.set("run.log:task:203", { status: 403, error: "missing_perm" });
 
     // Live run for task 20 (run 301).
     let liveStep = 1;
-    api.runLogs.set(301, (q) => {
+    api.runLogs.set("task:301", (q) => {
       if (liveStep === 1 || !q?.after) {
         return {
           ok: true,
@@ -421,16 +405,16 @@ describe("TaskPreset Runs & Detailed Traces", () => {
     expect(await within(elB).findByText("Live message 1")).toBeTruthy();
 
     // Load older history in pane A -> prepends older entry and shows Beginning of log.
-    await user.click(within(elA).getByRole("button", { name: "Load older history" }));
+    await user.click(within(elA).getByRole("button", { name: "Load earlier steps" }));
     expect(await within(elA).findByText("Older history entry")).toBeTruthy();
-    expect(within(elA).getByText("Beginning of log")).toBeTruthy();
+    expect(within(elA).queryByRole("button", { name: "Load earlier steps" })).toBeNull();
     // Pane B is completely unaffected.
     expect(within(elB).queryByText("Older history entry")).toBeNull();
 
     // Live update on pane B via hub touch preserves selected run and appends Live message 2.
     liveStep = 2;
     await act(async () => {
-      api.hub.touch({ kind: "run.log", runId: 301 }, { force: true });
+      api.hub.touch({ kind: "run.log", source: "task", runId: 301 }, { force: true });
       await Promise.resolve();
     });
     expect(await within(elB).findByText("Live message 2")).toBeTruthy();
@@ -438,12 +422,12 @@ describe("TaskPreset Runs & Detailed Traces", () => {
     // Check pruned run 202 in pane A.
     await user.click(within(elA).getByRole("button", { name: "Back to runs" }));
     await user.click(await within(elA).findByTestId("task-run-row-202"));
-    expect(await within(elA).findByText(/Log pruned:/)).toBeTruthy();
+    expect(await within(elA).findByText("Log deleted")).toBeTruthy();
 
     // Check 403 permission failure on run 203 in pane A.
     await user.click(within(elA).getByRole("button", { name: "Back to runs" }));
     await user.click(await within(elA).findByTestId("task-run-row-203"));
-    expect(await within(elA).findByText(/Access denied \(HTTP 403\)/)).toBeTruthy();
+    expect(await within(elA).findByText("No access to this run")).toBeTruthy();
 
     // Profile switch resets hub state cleanly (no stale trace data from previous profile).
     await act(async () => {

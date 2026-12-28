@@ -1881,6 +1881,55 @@ pub fn post_form(
     )
 }
 
+/// Keep the rendered page as plain text for older clients. Only the server
+/// can attach a retro, and its controls are never normal chat buttons.
+pub fn post_retro(
+    conn: &mut Connection,
+    sink: &dyn EventSink,
+    bot: &str,
+    text: &str,
+    card: Value,
+    now_ms: i64,
+) -> Result<ChatMessage> {
+    let chat = pair(conn, sink, iam::OWNER, bot, now_ms / 1000)?;
+    let p = Post {
+        text: text.into(),
+        client: "axe_retro".into(),
+        ..Default::default()
+    };
+    post_kind(
+        conn,
+        sink,
+        &format!("bot:{bot}"),
+        chat.id,
+        &p,
+        now_ms,
+        Chain::Fresh,
+        "text",
+        json!({"retro":card}),
+    )
+}
+
+pub fn update_retro(
+    conn: &Connection,
+    sink: &dyn EventSink,
+    chat: i64,
+    id: i64,
+    text: &str,
+    card: &Value,
+) -> Result<()> {
+    let n = conn.execute(
+        "UPDATE chat_messages SET text=?3, flags=json_set(flags,'$.retro',json(?4))
+         WHERE chat_id=?1 AND id=?2 AND json_type(flags,'$.retro')='object'
+           AND json_extract(flags,'$.deleted') IS NOT 1",
+        params![chat, id, text, card.to_string()],
+    )?;
+    if n > 0 {
+        sink.emit(CoreEvent::MessageUpdated { chat, id });
+    }
+    Ok(())
+}
+
 /// Sets the state of the form card message `id` of chat `chat` carries
 /// (`flags.form.state`) and tells the sink. The server's own update: no
 /// member check, no `edited_at`. A message with no card is left alone.
@@ -1989,8 +2038,8 @@ fn post_kind(
     let mut wake: Vec<(i64, String)> = Vec::new();
     let mut suppressed: Vec<String> = Vec::new();
     let mut throttled: Option<&str> = None;
-    // A form card is for the person who fills it in: it wakes no bot.
-    let card = extra.get("form").is_some();
+    // Forms and retro cards are for the owner and wake no bot.
+    let card = extra.get("form").is_some() || extra.get("retro").is_some();
     if hops < MAX_HOPS && !card {
         for m in &c.members {
             let Some(name) = bot_name(&m.principal) else {

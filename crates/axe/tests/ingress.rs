@@ -881,3 +881,134 @@ fn stalled_transfers_hold_no_thread() {
     assert_eq!(v["sha256"], axe::blob::sha256_hex(&up));
     assert_eq!(v["size"], UP as u64);
 }
+
+/// The server process's resident memory, in bytes.
+#[cfg(target_os = "linux")]
+fn resident(pid: u32) -> u64 {
+    std::fs::read_to_string(format!("/proc/{pid}/status"))
+        .unwrap()
+        .lines()
+        .find_map(|l| l.strip_prefix("VmRSS:"))
+        .and_then(|v| v.trim().strip_suffix(" kB"))
+        .unwrap()
+        .trim()
+        .parse::<u64>()
+        .unwrap()
+        * 1024
+}
+
+/// Starts a `POST {path}` whose body is `len` long and sends all of it but
+/// the last byte. A refused body may close the connection first.
+fn unfinished(srv: &Server, path: &str, headers: &str, len: usize) -> TcpStream {
+    let mut s = TcpStream::connect(addr(srv)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    s.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
+    write!(
+        s,
+        "POST {path} HTTP/1.1\r\nHost: x\r\n{headers}Content-Type: application/json\r\nContent-Length: {len}\r\n\r\n"
+    )
+    .unwrap();
+    let _ = s.write_all(&vec![b' '; len - 1]);
+    s
+}
+
+/// Bodies that never end are not kept in memory for clients with no
+/// credential, and each is answered in a bounded time.
+#[test]
+#[cfg(target_os = "linux")]
+fn unfinished_bodies_without_a_credential_keep_memory_flat() {
+    const N: usize = 48;
+    const MIB: u64 = 1024 * 1024;
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    srv.get("/api/tasks");
+    let before = resident(srv.child.id());
+    let open: Vec<_> = (0..N)
+        .map(|i| {
+            let (path, headers) = match i % 3 {
+                0 => ("/api/tasks", ""),
+                1 => ("/api/tasks", "Authorization: Bearer axe_k_unknown\r\n"),
+                _ => ("/api/tokens/pairing/redeem", ""),
+            };
+            (i % 3, unfinished(&srv, path, headers, 6 * MIB as usize))
+        })
+        .collect();
+    let small = unfinished(&srv, "/login", "", 1024);
+    std::thread::sleep(Duration::from_millis(500));
+    let after = resident(srv.child.id());
+    println!(
+        "resident: {} MiB before, {} MiB with {N} unfinished 6 MiB bodies",
+        before / MIB,
+        after / MIB
+    );
+    assert!(
+        after < before + 64 * MIB,
+        "{before} -> {after} bytes resident"
+    );
+    for (kind, s) in open {
+        let want = if kind == 2 { 413 } else { 401 };
+        assert_eq!(response(&mut BufReader::new(s)).0, want);
+    }
+    assert_eq!(response(&mut BufReader::new(small)).0, 408);
+}
+
+/// A client with a credential sends up to today's limits, as slowly as it
+/// needs: a bearer or a browser session, a large body or a small one that
+/// takes longer than an anonymous one may.
+#[test]
+fn signed_in_bodies_keep_their_size_and_time() {
+    const BIG: usize = 7 * 1024 * 1024;
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    common::seed_owner_bot(&srv.db, common::OWNER);
+    let r = ureq::post(&format!("{}/api/session", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .call()
+        .unwrap();
+    let cookie = r.header("set-cookie").unwrap().split(';').next().unwrap();
+    let bearer = format!("Authorization: Bearer {TOKEN}\r\n");
+    let session = format!("Cookie: {cookie}\r\n");
+    let post = |headers: &str, title: &str, len: usize| {
+        let mut body =
+            json!({"title": title, "detail": "", "labels": [], "owner": common::OWNER}).to_string();
+        body.push_str(&" ".repeat(len.saturating_sub(body.len())));
+        let mut s = TcpStream::connect(addr(&srv)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        write!(
+            s,
+            "POST /api/tasks HTTP/1.1\r\nHost: x\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .unwrap();
+        s.write_all(&body.as_bytes()[..20]).unwrap();
+        (s, body)
+    };
+    let slow = post(&bearer, "slow", 0);
+    let big = post(&bearer, "big", BIG);
+    let page = post(&session, "page", BIG);
+    // A key revoked before its body is in does not work.
+    let key = common::key_for(&srv.db, "bot:late");
+    let late = post(&format!("Authorization: Bearer {key}\r\n"), "late", BIG);
+    std::thread::sleep(Duration::from_millis(500));
+    rusqlite::Connection::open(&srv.db)
+        .unwrap()
+        .execute(
+            "UPDATE tokens SET revoked_at=1 WHERE principal_id='bot:late'",
+            [],
+        )
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(12));
+    // A session may not add a task: the gate answers it, once its body is in.
+    for ((mut s, body), want) in [(slow, 201), (big, 201), (page, 401), (late, 401)] {
+        s.write_all(&body.as_bytes()[20..]).unwrap();
+        let (status, _, got) = response(&mut BufReader::new(s));
+        assert_eq!(status, want, "{}", String::from_utf8_lossy(&got));
+    }
+    // A streamed upload past every buffered limit.
+    let blob = vec![7u8; 12 * 1024 * 1024];
+    let r = ureq::post(&format!("{}/api/blobs", srv.url))
+        .set("Authorization", &format!("Bearer {TOKEN}"))
+        .send_bytes(&blob)
+        .unwrap();
+    assert_eq!(r.status(), 201);
+}

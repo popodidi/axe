@@ -15,7 +15,7 @@
  *   when a blob is missing, denied, or unsupported.
  */
 import { useState } from "react";
-import { defaultUrlTransform } from "react-markdown";
+import { defaultUrlTransform, type Components } from "react-markdown";
 import type { MarkdownAllow } from "@axe-os/ui";
 import { canonicalOrigin, isActiveServerBlobOrigin } from "../../shared/browser";
 import { parseRef, REF_KINDS } from "../../shared/refs";
@@ -257,3 +257,9 @@ export function CanvasMarkdownImage({
     />
   );
 }
+
+/** The presets' Markdown `img`, one element type for good: made on each render
+ * it would load every image again whenever the doc or task is read again. */
+export const canvasMarkdownImg: NonNullable<Components["img"]> = ({ src, alt }) => (
+  <CanvasMarkdownImage src={typeof src === "string" ? src : undefined} alt={alt} />
+);

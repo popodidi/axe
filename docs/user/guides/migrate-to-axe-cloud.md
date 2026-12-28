@@ -239,7 +239,7 @@ new_axe doc set "$p" "$MIGRATE_DIR/doc.tmp" -m "$WHY"
 ```sh
 new_axe bot add --file "$MIGRATE_DIR/add-<name>.json" --node <node-name> --owner-only
 new_axe bot set <name> --backup <backup> --why "$WHY"
-new_axe bot set <name> --retro on --retro-every 7d --retro-at "mon 01:00" --retro-size 5 --why "$WHY"
+new_axe bot set <name> --retro on --retro-every 7d --retro-at "mon 01:00" --retro-size 5 --retro-delivery telegram --why "$WHY"
 ```
 
    A new bot runs once right away to introduce itself.

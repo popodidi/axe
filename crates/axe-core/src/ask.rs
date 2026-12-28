@@ -37,6 +37,7 @@ use serde_json::{json, Value};
 use crate::board::{first_line, utf16};
 use crate::bot::{epoch_of, ts};
 use crate::db::Actor;
+use crate::notification::notices::Delivery;
 
 pub const RATINGS: [&str; 3] = ["needed", "could_decide", "should_not_exist"];
 /// The event kind of a rating, in `events` and `bot_events`.
@@ -593,8 +594,8 @@ fn check_rater(actor: &Actor, rating: &str) -> Result<()> {
             RATINGS.join(", ")
         );
     }
-    if actor.name == "agent" {
-        bail!("task sessions cannot rate asks; the owner rates them");
+    if !matches!(actor.name.as_str(), "owner" | "human") {
+        bail!("{} cannot rate asks; the owner rates them", actor.name);
     }
     Ok(())
 }
@@ -1061,48 +1062,102 @@ pub fn retro_due(
         .then_some(slot)
 }
 
-/// When bot `bot` last sent a retro card.
-pub fn last_retro(conn: &Connection, bot: &str) -> Result<Option<i64>> {
-    let at: Option<String> = conn
-        .query_row(
-            "SELECT m.at FROM bot_messages m JOIN bots b ON b.id=m.bot_id
-             WHERE b.name=?1 AND m.direction='out' AND json_type(m.flags,'$.retro') IS NOT NULL
-             ORDER BY m.id DESC LIMIT 1",
-            [bot],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(at.as_deref().and_then(epoch_of))
+/// Read only the schedule fields on a tick, including bots with no channel.
+pub fn schedules(conn: &Connection) -> Result<Vec<(String, RetroConfig)>> {
+    let mut stmt = conn.prepare(
+        "SELECT name, retro FROM bots b WHERE coalesce((
+            SELECT kind FROM bot_events WHERE bot_id=b.id AND kind IN ('archive','unarchive')
+            ORDER BY id DESC LIMIT 1), '') <> 'archive'",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?)))?;
+    rows.map(|row| {
+        let (name, raw) = row?;
+        let cfg = raw
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_default();
+        Ok((name, cfg))
+    })
+    .collect()
 }
 
-/// A retro card as stored: its message id, when it went out (epoch), its
-/// items, and whether it was dismissed.
-pub type SentRetro = (i64, i64, Vec<RetroItem>, bool);
+/// One logical card. A Telegram mirror points to the Desktop message and
+/// never participates in slot or wake accounting as a separate card.
+pub struct SentRetro {
+    pub id: i64,
+    pub sent: i64,
+    pub chat: Option<i64>,
+    pub telegram: Option<i64>,
+    pub flags: Value,
+}
 
-/// The latest retro card bot `bot` sent before `before` (epoch).
-pub fn previous_retro(conn: &Connection, bot: &str, before: i64) -> Result<Option<SentRetro>> {
-    let row: Option<(i64, String, String)> = conn
+impl SentRetro {
+    pub fn wake_key(&self) -> String {
+        if self.chat.is_some() {
+            format!("retro-closed-chat-{}", self.id)
+        } else {
+            retro_wake_key(self.id)
+        }
+    }
+}
+
+/// The latest logical card, optionally before a slot. Chat timestamps
+/// can have fractional seconds, Telegram timestamps are whole seconds.
+pub fn previous_retro(
+    conn: &Connection,
+    bot: &str,
+    before: Option<i64>,
+) -> Result<Option<SentRetro>> {
+    let row = conn
         .query_row(
-            "SELECT m.id, m.at, m.flags FROM bot_messages m JOIN bots b ON b.id=m.bot_id
-             WHERE b.name=?1 AND m.direction='out' AND json_type(m.flags,'$.retro') IS NOT NULL
-               AND m.at < ?2
-             ORDER BY m.id DESC LIMIT 1",
-            params![bot, ts(before)],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            "SELECT id, unixepoch(at) AS sent, chat, flags FROM (
+            SELECT m.id, m.at, NULL AS chat, m.flags FROM bot_messages m
+            JOIN bots b ON b.id=m.bot_id WHERE b.name=?1 AND m.direction='out'
+              AND json_type(m.flags,'$.retro')='object'
+              AND json_type(m.flags,'$.retro.desktop') IS NULL
+            UNION ALL
+            SELECT id, at, chat_id, flags FROM chat_messages
+            WHERE sender='bot:'||?1 AND json_type(flags,'$.retro')='object'
+         ) WHERE (?2 IS NULL OR unixepoch(at) < ?2)
+         ORDER BY sent DESC, id DESC LIMIT 1",
+            params![bot, before],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, String>(3)?)),
         )
         .optional()?;
-    let Some((id, at, flags)) = row else {
+    let Some((id, sent, chat, flags)) = row else {
         return Ok(None);
     };
-    let flags: Value = serde_json::from_str(&flags).unwrap_or_default();
-    let items: Vec<RetroItem> =
-        serde_json::from_value(flags["retro"]["items"].clone()).unwrap_or_default();
-    Ok(Some((
+    Ok(Some(SentRetro {
         id,
-        epoch_of(&at).unwrap_or(before),
-        items,
-        flags["dismissed"] == true,
-    )))
+        sent,
+        chat,
+        telegram: None,
+        flags: serde_json::from_str(&flags)?,
+    }))
+}
+
+/// Follow the server-only pointer in a Telegram mirror in either direction.
+pub fn desktop_retro(conn: &Connection, id: i64) -> Result<(String, SentRetro)> {
+    let (sender, chat, sent, flags, telegram): (String, i64, i64, String, Option<i64>) = conn
+        .query_row(
+            "SELECT c.sender,c.chat_id,unixepoch(c.at),c.flags,m.id FROM chat_messages c
+         LEFT JOIN bot_messages m ON json_extract(m.flags,'$.retro.desktop')=c.id
+            AND json_type(m.flags,'$.retro.desktop')='integer'
+         WHERE c.id=?1 AND json_type(c.flags,'$.retro')='object'",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
+    let name = sender.strip_prefix("bot:").context("retro needs a bot")?;
+    Ok((
+        name.to_string(),
+        SentRetro {
+            id,
+            sent,
+            chat: Some(chat),
+            telegram,
+            flags: serde_json::from_str(&flags)?,
+        },
+    ))
 }
 
 /// A bot's retro card settings (`bots.retro`; NULL is [`Default`]): whether
@@ -1122,11 +1177,16 @@ pub struct RetroConfig {
     pub at: String,
     /// The most asks on the card (1-1000).
     pub size: u32,
+    // Older settings use Telegram.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(inline))]
+    pub delivery: Delivery,
 }
 
 impl Default for RetroConfig {
     fn default() -> Self {
         RetroConfig {
+            delivery: Delivery::Telegram,
             on: true,
             every: "7d".into(),
             at: "mon 01:00".into(),
@@ -1170,6 +1230,7 @@ impl RetroConfig {
             bail!("retro size {}: expected 1 to {RETRO_ITEMS} asks", self.size);
         }
         Ok(RetroConfig {
+            delivery: self.delivery,
             on: self.on,
             every: format!("{}d", every / DAY),
             at: format!(
@@ -1200,15 +1261,20 @@ impl RetroConfig {
     /// One line for `axe bot show`: `on, every 7d from mon 01:00Z, 5 asks,
     /// next 2026-11-30T01:00Z`.
     pub fn line(&self, now: i64) -> String {
+        let delivery = match self.delivery {
+            Delivery::Telegram => "telegram",
+            Delivery::Desktop => "desktop",
+            Delivery::Both => "both",
+        };
         if !self.on {
             return format!(
-                "off (every {} from {}Z, {} asks)",
+                "off (every {} from {}Z, {} asks), {delivery}",
                 self.every, self.at, self.size
             );
         }
         let next = ts(self.next_slot(now));
         format!(
-            "on, every {} from {}Z, {} asks, next {}Z",
+            "on, every {} from {}Z, {} asks, next {}Z, {delivery}",
             self.every,
             self.at,
             self.size,
@@ -2519,9 +2585,12 @@ mod tests {
     #[test]
     fn retro_config_validates_and_normalizes() {
         let d = RetroConfig::default();
+        let legacy = json!({"on":true,"every":"7d","at":"mon 01:00","size":5});
+        assert_eq!(serde_json::from_value::<RetroConfig>(legacy).unwrap(), d);
         assert_eq!(d.normalized().unwrap(), d);
         assert_eq!(d.period(), WEEK);
         let c = RetroConfig {
+            delivery: Delivery::Both,
             on: false,
             every: "2w".into(),
             at: "Wednesday 9:05".into(),
@@ -2549,7 +2618,7 @@ mod tests {
         let now = epoch_of("2026-11-23T12:00:00Z").unwrap();
         assert_eq!(
             d.line(now),
-            "on, every 7d from mon 01:00Z, 5 asks, next 2026-11-30T01:00Z"
+            "on, every 7d from mon 01:00Z, 5 asks, next 2026-11-30T01:00Z, telegram"
         );
         assert!(RetroConfig { on: false, ..d }.line(now).starts_with("off"));
     }

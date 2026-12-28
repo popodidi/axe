@@ -1,7 +1,7 @@
 /**
  * Bundled Axe widget presets (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`,
  * `axe.browser`, and the read-only overviews `axe.tasks`, `axe.cost`, `axe.runs`,
- * `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals` and `axe.pulse`) registered under the unified `canvas.widget.v1` contract,
+ * `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals` and `axe.pulse`) and `axe.run`, registered under the unified `canvas.widget.v1` contract,
  * plus the `ops-pulse` generated-widget contract fixture proving shared
  * schema validation without shipping generated execution before Phase 3.
  */
@@ -231,6 +231,34 @@ export const AXE_RUNS_MANIFEST: WidgetManifest = {
   defaults: { filter: "all", source: "all" },
 };
 
+/** One run of a task or a bot (read-only), live or finished: `run:task/12`, `run:bot/34`. */
+export const AXE_RUN_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
+  id: "axe.run",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Run",
+  entry: { kind: "bundled", preset: "axe.run" },
+  sizing: { minWidth: 280, minHeight: 200, preferredRatio: 0.5 },
+  requestedCapabilities: [
+    { view: "run.log", access: "read" },
+    { view: "run.meta", access: "read" },
+    { view: "nodes.list", access: "read" },
+    { view: "refs.batch", access: "read" },
+  ],
+  bindingsSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["source", "runId"],
+    properties: {
+      source: { type: "string", enum: ["task", "bot"] },
+      runId: { type: "integer", minimum: 1 },
+    },
+  },
+  configSchema: { type: "object", additionalProperties: false, properties: {} },
+  defaults: {},
+};
+
 /** Attention (read-only): escalated tasks and unrated asks, what waits on the owner. */
 export const AXE_ATTENTION_MANIFEST: WidgetManifest = {
   schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
@@ -368,6 +396,7 @@ export const BUNDLED_PRESETS: readonly WidgetManifest[] = [
   AXE_TASKS_MANIFEST,
   AXE_COST_MANIFEST,
   AXE_RUNS_MANIFEST,
+  AXE_RUN_MANIFEST,
   AXE_ATTENTION_MANIFEST,
   AXE_SERVICES_MANIFEST,
   AXE_FLEET_MANIFEST,

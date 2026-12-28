@@ -308,6 +308,120 @@ fn diff(call: &Call) -> Result<Reply, ServiceError> {
     )?)
 }
 
+/// Refuses a bot or task run a change to `resources` (doc scopes and
+/// `iam::POLICY`) other than its own bot's scope, unless the owner granted
+/// it `iam::DOC_ATTACH` on each. `what` completes "may not". Any other
+/// caller passes. A refusal is recorded like a security-config one.
+fn need_scopes(
+    call: &Call,
+    what: &str,
+    resources: impl IntoIterator<Item = String>,
+) -> Result<(), ServiceError> {
+    let caller = call.caller;
+    let Some(ctx) = caller.bot.as_ref().filter(|_| caller.owned_work_gated()) else {
+        return Ok(());
+    };
+    let (me, missing) = {
+        let conn = call.host.conn(true);
+        let me = iam::acts_as(&conn, ctx)?;
+        let own = me.as_ref().map(|b| format!("owner:{b}"));
+        let mut missing = Vec::new();
+        for r in resources {
+            if own.as_ref() != Some(&r) && !iam::check(&conn, ctx, iam::DOC_ATTACH, &r)? {
+                missing.push(r);
+            }
+        }
+        (me.unwrap_or_else(|| ctx.principal.clone()), missing)
+    };
+    let Some(first) = missing.first() else {
+        return Ok(());
+    };
+    let grants: Vec<String> = missing
+        .iter()
+        .map(|r| format!("`axe iam grant {me} --perm {} --on {r}`", iam::DOC_ATTACH))
+        .collect();
+    let why = format!(
+        "{me} may not {what}: it lacks {} on {}; a bot changes only what is attached to itself \
+         unless the owner allows more with {}",
+        iam::DOC_ATTACH,
+        missing.join(", "),
+        grants.join(" and ")
+    );
+    let detail = json!({"principal": ctx.principal, "method": call.req.method,
+        "route": axe_core::metrics::route(&call.req.path),
+        "path": format!("/{}", call.req.path.join("/")), "class": "security",
+        "perm": iam::DOC_ATTACH, "resources": missing});
+    if let Err(e) = iam::record(
+        &call.host.conn(false),
+        &caller.by,
+        "deny",
+        first,
+        &detail,
+        Some(&why),
+        axe_core::remote::epoch(),
+    ) {
+        axe_core::warn!("axe server: doc scope deny: {e:#}");
+    }
+    Err(ServiceError::forbidden(why)
+        .with("missing_perm", iam::DOC_ATTACH)
+        .with("blocked_by", first.clone()))
+}
+
+/// [`need_scopes`] for a write (`put`) or removal at `path`: what other
+/// scopes' runs load from there, and `policy/`.
+pub(crate) fn may_change(
+    call: &Call,
+    path: &str,
+    put: Option<&doc::Body>,
+    detach: bool,
+) -> Result<(), ServiceError> {
+    if !call.caller.owned_work_gated() {
+        return Ok(());
+    }
+    let path = doc::check_path(path)?;
+    let scopes = call.host.docs().loaded_by(&path, put, detach)?;
+    let what = match put {
+        Some(_) => format!("write {path}"),
+        None => format!("remove {path}"),
+    };
+    need_scopes(call, &what, with_policy(scopes, doc::is_policy(&path)))
+}
+
+/// [`need_scopes`] for renaming label `from` to `to`, which moves the docs
+/// under `from/` and the attachments. A new name that some principal holds
+/// `iam::DOC_ATTACH` on would open the old one to it, so that needs the
+/// permission too.
+pub(crate) fn may_rename_label(call: &Call, from: &str, to: &str) -> Result<(), ServiceError> {
+    if !call.caller.owned_work_gated() {
+        return Ok(());
+    }
+    let (from, to) = (from.trim(), to.trim());
+    let mut scopes = call.host.docs().renamed_scopes(from, to)?;
+    let named = doc::Scope::Label(to.into()).to_string();
+    let granted = iam::bindings(&call.host.conn(true), None, Some(&named))?
+        .iter()
+        .any(|b| b.resource == named);
+    if granted {
+        scopes.insert(doc::Scope::Label(from.into()));
+    }
+    let policy = [from, to].into_iter().any(doc::is_policy);
+    need_scopes(
+        call,
+        &format!("rename label {from} to {to}"),
+        with_policy(scopes, policy),
+    )
+}
+
+fn with_policy(
+    scopes: std::collections::BTreeSet<doc::Scope>,
+    policy: bool,
+) -> impl Iterator<Item = String> {
+    scopes
+        .into_iter()
+        .map(|s| s.to_string())
+        .chain(policy.then(|| iam::POLICY.to_string()))
+}
+
 fn attachments(call: &Call) -> Result<Reply, ServiceError> {
     let scope = call.req.query("scope").map(doc::Scope::parse).transpose()?;
     Reply::ok(call.host.docs().attachments(scope.as_ref())?)
@@ -324,6 +438,7 @@ fn set(call: &Call) -> Result<Reply, ServiceError> {
             ))
         }
     };
+    may_change(call, &b.path, Some(&body), false)?;
     let actor = call.actor()?.name;
     let w = call
         .host
@@ -350,6 +465,14 @@ fn detach(call: &Call) -> Result<Reply, ServiceError> {
 fn attach_op(call: &Call, on: bool) -> Result<Reply, ServiceError> {
     let b: Attach = call.req.json()?;
     let scope = doc::Scope::parse(&b.scope)?;
+    let path = doc::check_path(&b.path)?;
+    let verb = if on { "attach" } else { "detach" };
+    let link = if on { "to" } else { "from" };
+    need_scopes(
+        call,
+        &format!("{verb} {path} {link} {scope}"),
+        with_policy([scope.clone()].into(), doc::is_policy(&path)),
+    )?;
     let actor = call.actor()?.name;
     Reply::ok(call.host.docs().attach(&b.path, &scope, on, &actor)?)
 }
@@ -358,6 +481,7 @@ fn rm(call: &Call) -> Result<Reply, ServiceError> {
     let b: Rm = call.req.json()?;
     let path = call.req.param("path");
     let detach = b.detach || call.req.flag("detach");
+    may_change(call, path, None, detach)?;
     let actor = call.actor()?.name;
     Reply::ok(call.host.docs().remove(path, detach, &actor)?)
 }

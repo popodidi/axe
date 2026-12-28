@@ -1,9 +1,26 @@
 // The portal's Markdown: the shared renderer (@axe-os/ui `Markdown`: GFM,
 // sanitize, callouts, math, Mermaid, highlighting) with the portal's own
 // `blob:<sha256>` embeds, read from the doc's server (lib/blob-embed.ts).
+import { createContext, useContext, type ComponentProps } from "react";
 import { Markdown as SharedMarkdown } from "@axe-os/ui";
 import { BlobEmbed } from "../components/ui";
 import { blobEmbedSha } from "../lib/blob-embed";
+
+// The server that `blob:<sha256>` embeds read from, for `Image` below.
+const BlobBase = createContext<string | undefined>(undefined);
+
+function Image({ node, ...props }: ComponentProps<"img"> & { node?: unknown }) {
+  const base = useContext(BlobBase);
+  const sha = blobEmbedSha(typeof props.src === "string" ? props.src : undefined);
+  if (sha) return <BlobEmbed base={base} sha={sha} alt={props.alt || ""} />;
+  // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
+  return <img {...props} />;
+}
+
+// At module level: a function made on each render would be a new element
+// type, so every redraw of the page would mount the embeds again, download
+// each image and reset each video.
+const components = { img: Image };
 
 export default function Markdown({
   body,
@@ -23,19 +40,14 @@ export default function Markdown({
   blobBase?: string;
 }) {
   return (
-    <SharedMarkdown
-      body={body}
-      compact={compact}
-      document={document}
-      headingIds={headingIds}
-      components={{
-        img: ({ node, ...props }) => {
-          const sha = blobEmbedSha(typeof props.src === "string" ? props.src : undefined);
-          if (sha) return <BlobEmbed base={blobBase} sha={sha} alt={props.alt || ""} />;
-          // eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text
-          return <img {...props} />;
-        },
-      }}
-    />
+    <BlobBase value={blobBase}>
+      <SharedMarkdown
+        body={body}
+        compact={compact}
+        document={document}
+        headingIds={headingIds}
+        components={components}
+      />
+    </BlobBase>
   );
 }

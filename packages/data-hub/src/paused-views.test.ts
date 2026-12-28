@@ -183,7 +183,7 @@ describe("paused views", () => {
     const page = { start: 0, end: 5, size: 5, lines: [], generation: "g" };
     const getRunLog = vi.fn(async () => ({ ok: true as const, value: { run: { id: 7, ended_at: null }, page, log_complete: false } as never }));
     const { hub, clock } = setup({ getRunLog });
-    const sub = hub.subscribe({ kind: "run.log", runId: 7 }, () => {});
+    const sub = hub.subscribe({ kind: "run.log", source: "task", runId: 7 }, () => {});
     const tick = async () => {
       clock.advance(1000);
       await flush();

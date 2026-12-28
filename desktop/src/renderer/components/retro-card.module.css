@@ -1,0 +1,48 @@
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12px);
+  width: var(--form-card-width);
+  max-width: 100%;
+  padding-block: var(--space-4px);
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+.header,
+.footer,
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.header {
+  justify-content: space-between;
+}
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4px);
+  padding-top: var(--space-12px);
+  border-top: var(--border-subtle);
+}
+.card strong {
+  font-weight: var(--weight-semibold);
+}
+.detail,
+.meta {
+  color: var(--text-secondary);
+}
+.meta {
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+}
+.choices {
+  margin-top: var(--space-4px);
+}
+.choices button {
+  flex: 1;
+}
+.dismiss {
+  margin-left: auto;
+}

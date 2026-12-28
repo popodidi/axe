@@ -325,6 +325,15 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
         axe::remote::epoch(),
     )
     .unwrap();
+    // A task's run and a bot's, both #1: they are numbered separately.
+    conn.execute_batch(
+        "INSERT INTO runs(task_id, agent, mode, claim, started_at, log_path)
+           VALUES (1, 'claude', 'fresh', 'c1', '2020-01-01T00:00:00Z', '');
+         INSERT INTO bot_runs(bot_id, agent, mode, claim, dispatcher, generation, started_at)
+           SELECT id, 'codex', 'fresh', 'c2', 'n', 'g', '2020-01-02T00:00:00Z'
+             FROM bots WHERE name='a';",
+    )
+    .unwrap();
     // Each bot's direct chat with the owner; a's carries a file.
     let chat_of = |bot: &str| -> i64 {
         conn.query_row(
@@ -351,12 +360,12 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
         "task:1,doc:team/refs.md,blob:{sha},service:feed,tunnel:{t},goal:grow,bot:a,chat:{ca},\
          routine:1,task:1,task:%231,task:999,doc:team/none.md,blob:{SHA},service:nope,tunnel:zz9,\
          goal:99,bot:ghost,chat:999,routine:999,nonsense,task:abc,widget:pulse,widget:nope,\
-         widget:other,widget:axe.chat",
+         widget:other,widget:axe.chat,run:task/1,run:bot/1,run:bot/999,run:1",
         t = tunnel.id
     );
     let list = refs(&srv, &ids);
     // task:1 three ways resolves once; every other id once, in order.
-    assert_eq!(list.len(), 24, "{list:#?}");
+    assert_eq!(list.len(), 28, "{list:#?}");
     assert_eq!(list[0]["ref"], "task:1");
     let web = "http://axe.example";
 
@@ -452,7 +461,29 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
     assert_eq!(cv["members"], json!(["owner", "bot:a"]));
     assert_eq!(cv["chat_kind"], "direct");
 
+    let tr = by_ref(&list, "run:task/1");
+    assert_eq!(
+        (&tr["title"], &tr["task"], &tr["agent"], &tr["url"]),
+        (
+            &json!("Ship refs"),
+            &json!(1),
+            &json!("claude"),
+            &json!(format!("{web}/tasks?run=1"))
+        )
+    );
+    let br = by_ref(&list, "run:bot/1");
+    assert_eq!(
+        (&br["bot"], &br["agent"], &br["started_at"], &br["url"]),
+        (
+            &json!("a"),
+            &json!("codex"),
+            &json!("2020-01-02T00:00:00Z"),
+            &json!(format!("{web}/bots?botrun=1"))
+        )
+    );
+
     for missing in [
+        "run:bot/999",
         "task:999",
         "doc:team/none.md",
         &format!("blob:{SHA}"),
@@ -470,7 +501,7 @@ fn api_refs_resolves_every_primitive_in_one_batch() {
         assert!(v["error"].as_str().is_some_and(|e| !e.is_empty()), "{v}");
         assert!(v.get("url").is_none(), "{v}");
     }
-    for bad in ["nonsense", "task:abc", "widget:axe.chat"] {
+    for bad in ["nonsense", "task:abc", "widget:axe.chat", "run:1"] {
         let v = by_ref(&list, bad);
         assert_eq!(v["found"], false);
         assert!(v.get("kind").is_none(), "{v}");

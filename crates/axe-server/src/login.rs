@@ -197,32 +197,28 @@ pub const PAIR_FAILURES: usize = 10;
 pub const ATTEMPT_WINDOW: i64 = 60;
 
 /// A server-wide limit on failed pairing-code redeems: past
-/// [`PAIR_FAILURES`] in the last [`ATTEMPT_WINDOW`] seconds every redeem is
-/// refused, valid or not, until the oldest failure leaves the window. A
-/// code is 256 random bits, so this only bounds the noise; the redeem
-/// route has no credential to limit by.
+/// [`PAIR_FAILURES`] in the last [`ATTEMPT_WINDOW`] seconds a failure is
+/// answered 429 and not audited, until the oldest one leaves the window. A
+/// valid code is always redeemed: the redeem route has no credential to
+/// limit by, so a limit on it would be everyone's. What makes a code
+/// impractical to guess is its 256 random bits; this only bounds the noise.
 #[derive(Default)]
 pub struct Attempts(Mutex<std::collections::VecDeque<i64>>);
 
 impl Attempts {
-    /// `Err(seconds to wait)` while over the limit at `now`.
-    pub fn check(&self, now: i64) -> Result<(), i64> {
+    /// Counts a failed redeem at `now`; `Err(seconds to wait)`, uncounted,
+    /// while over the limit.
+    pub fn failed(&self, now: i64) -> Result<(), i64> {
         let mut q = self.0.lock().unwrap_or_else(|e| e.into_inner());
         while q.front().is_some_and(|t| *t <= now - ATTEMPT_WINDOW) {
             q.pop_front();
         }
         match q.front() {
             Some(first) if q.len() >= PAIR_FAILURES => Err((first + ATTEMPT_WINDOW - now).max(1)),
-            _ => Ok(()),
-        }
-    }
-
-    /// Counts a failed redeem at `now`.
-    pub fn failed(&self, now: i64) {
-        let mut q = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        q.push_back(now);
-        while q.len() > PAIR_FAILURES {
-            q.pop_front();
+            _ => {
+                q.push_back(now);
+                Ok(())
+            }
         }
     }
 }
@@ -235,11 +231,11 @@ mod attempts_tests {
     fn failures_past_the_limit_refuse_until_the_window_moves() {
         let a = Attempts::default();
         for i in 0..PAIR_FAILURES as i64 {
-            assert_eq!(a.check(100 + i), Ok(()));
-            a.failed(100 + i);
+            assert_eq!(a.failed(100 + i), Ok(()));
         }
-        assert_eq!(a.check(110), Err(50));
-        assert_eq!(a.check(159), Err(1));
-        assert_eq!(a.check(160), Ok(()), "the first failure left the window");
+        assert_eq!(a.failed(110), Err(50));
+        assert_eq!(a.failed(159), Err(1));
+        assert_eq!(a.failed(160), Ok(()), "the first failure left the window");
+        assert_eq!(a.failed(160), Err(1), "the second is still in it");
     }
 }

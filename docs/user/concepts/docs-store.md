@@ -77,8 +77,8 @@ and blobs may publish one, `axe doc log` keeps each version, and
 Back the repository up with git (`git clone --mirror`); `axe backup` covers
 the database only.
 
-**Comments.** The portal and Desktop’s document pane share the same threads and text marks. On a Markdown doc select text
-and press **Comment** for a comment on that text; any doc, Markdown or not,
+**Comments.** The portal and Desktop's document pane share the same threads
+and text marks. On a Markdown doc select text and press **Comment** for a comment on that text; any doc, Markdown or not,
 takes comments on the whole doc (an HTML doc takes no inline comments, so
 nothing is added to its sandboxed frame). Every comment is in one
 **Comments** pane: the threads by state (Open, Resolved, All), then the box
@@ -106,7 +106,7 @@ subcommands; `axe doc comment <subcommand> --help` has the flags).
 **Ask a bot** hands the open comments to a bot as one wake in its
 background: on the page it opens a note prefilled with the doc and its open
 comments and a bot picker that always shows the bot it goes to; edit
-either, then send. Only **Send** wakes the bot. The wake line reads
+either; only **Send** wakes the bot. The wake line reads
 `via axe_control_plane <version>` on the portal or `via axe_desktop_app <version>`
 in Desktop.
 From the CLI, `axe doc comment ask <path> --bot <name>` (no default bot;
@@ -116,6 +116,14 @@ notify no one, so the bot puts the content in the doc, replies in each
 thread in one short line (done, resolved, "changed in section X") and sends
 acks, progress and results where you get notified (its Telegram chat, if
 paired; the "Runs and wakes" rules in `crates/axe-core/src/bot_protocol.md`).
+
+**Who may attach.** The owner attaches anything anywhere. A bot, and a run of
+its task, attaches and detaches only on itself (`owner:bot:<name>`), and may
+not change a skill or bundle prompt that another scope attaches, or anything
+under `policy/`. The owner opens one scope at a time with
+`axe iam grant bot:ops --perm doc.attach --on label:web`
+([Delegating doc scopes](../reference/api.md#delegating-doc-scopes)). Other
+docs stay writable by every bot.
 
 **Run context.** When the node builds a run workspace it collects the
 docs attached to the task's scopes: each repo, the owner, each label (in

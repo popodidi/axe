@@ -12,6 +12,7 @@ import type {
   ChatThreadsSnapshot,
   NodesListSnapshot,
   RefsBatchSnapshot,
+  RunLogSnapshot,
   ViewPatch,
   ViewSnapshot,
   ViewSpec,
@@ -69,9 +70,9 @@ export function viewKey(spec: ViewSpec): string {
     case "task.runs":
       return `task.runs:${spec.taskId}`;
     case "run.log":
-      return `run.log:${spec.runId}`;
+      return `run.log:${spec.source}:${spec.runId}`;
     case "run.meta":
-      return `run.meta:${spec.runId}`;
+      return `run.meta:${spec.source}:${spec.runId}`;
     case "tasks.list":
       return `${tasksListFetchKey(spec)}:${spec.q?.trim().toLowerCase() ?? ""}:${spec.sort ?? ""}:${spec.limit ?? ""}`;
     case "runs.list":
@@ -337,6 +338,18 @@ export function computePatch(
         },
       };
     }
+    case "run.log": {
+      const p = prev as RunLogSnapshot;
+      const { lines, ...rest } = next;
+      // Following a log keeps the line objects it has, drops some from the
+      // front and adds some at the end; anything else is sent whole.
+      const drop = lines.length ? p.lines.indexOf(lines[0]) : -1;
+      const kept = drop < 0 ? 0 : p.lines.length - drop;
+      if (p.source !== next.source || p.runId !== next.runId || drop < 0 || kept > lines.length || p.lines[p.lines.length - 1] !== lines[kept - 1]) {
+        return { subId, prevRev, rev, kind: "snapshot", data: next };
+      }
+      return { subId, prevRev, rev, kind: "diff", data: { ...rest, drop, append: lines.slice(kept) } };
+    }
     case "search.resources":
     case "runtimes.list":
     case "form.detail":
@@ -349,7 +362,6 @@ export function computePatch(
     case "task.detail":
     case "task.events":
     case "task.runs":
-    case "run.log":
     case "run.meta":
     case "tasks.list":
     case "runs.list":
@@ -484,6 +496,12 @@ export function applyViewPatch(current: ViewSnapshot | null, patch: ViewPatch): 
         if (n) nodes.push(n);
       }
       return { kind: "nodes.list", status: d.status, nodes, error: d.error };
+    }
+    case "run.log": {
+      const cur = current as RunLogSnapshot;
+      const { drop, append, ...rest } = d;
+      const lines = drop || append.length ? [...cur.lines.slice(drop), ...append] : cur.lines;
+      return { ...rest, lines };
     }
   }
 }

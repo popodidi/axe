@@ -137,6 +137,23 @@ export function refView(ref: string, r: ResolvedRef | undefined, now: number = D
         tags: labels,
       };
     }
+    case "run": {
+      // `task/12` or `bot/34`: task runs and bot runs are numbered separately.
+      const [source, n] = id.split("/");
+      const live = r.live === true;
+      const code = num(r.exit_code);
+      const failed = !live && code !== null && code !== 0;
+      const task = num(r.task);
+      return {
+        ...v,
+        title: str(r.title) || (source === "bot" ? str(r.bot) : "") || `Run #${n}`,
+        idText: `run #${n}`,
+        note: live ? "running" : failed ? "failed" : "",
+        tone: live ? "info" : failed ? "danger" : "muted",
+        meta: [source === "bot" ? str(r.bot) : task !== null ? `#${task}` : "", str(r.agent)].filter(Boolean),
+        description: str(r.started_at) ? `Started ${relTime(str(r.started_at), now)}` : "",
+      };
+    }
     case "doc": {
       if (r.folder === true) {
         const files = num(r.files) ?? 0;

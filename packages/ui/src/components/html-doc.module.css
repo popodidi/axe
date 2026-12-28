@@ -1,0 +1,25 @@
+.html {
+  display: grid;
+  gap: var(--space-1);
+}
+.toggle {
+  justify-self: start;
+}
+/* The frame fits its document (lib/html-frame.ts FRAME_SIZE sets its height,
+   then data-sized) up to the window's visible height less a band, or the
+   height an app's pane gives it, where a longer doc scrolls inside it.
+   Before the first report it takes the cap. */
+.frame {
+  --frame-cap: var(--html-frame-max, calc(100dvh - var(--space-8)));
+
+  display: block;
+  width: 100%;
+  height: var(--frame-cap);
+  max-height: var(--frame-cap);
+  min-height: calc(var(--space-8) * 3);
+  border: var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+.frame[data-sized] {
+  min-height: 0;
+}

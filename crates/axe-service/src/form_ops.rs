@@ -1,12 +1,15 @@
 //! Sealed form operations (`form.*`): list, show (with optional long-poll
 //! `?wait=`), ask (with security-config check for bot/task-run targets and
-//! senders), and submit a sealed reply.
+//! senders), and submit a sealed reply. A bot or task run sees and answers
+//! only its own bot's or task's forms.
 use std::time::Duration;
 
+use axe_core::form::Form;
 use axe_core::{iam, messaging, remote, sealed, Connection};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 
+use crate::host::security_denial;
 use crate::op::Call;
 use crate::{Class, Op, OpKind, Reply, Request, Route, ServiceError};
 
@@ -107,6 +110,50 @@ pub static SUBMIT: Op = Op {
     handler: submit,
 };
 
+/// Whether `target` is the bot or task run's own: its bot, or its task (a
+/// bot: a task it owns).
+fn own_target(conn: &Connection, ctx: &iam::Ctx, target: &sealed::Target) -> anyhow::Result<bool> {
+    use sealed::Target;
+    let me = iam::acts_as(conn, ctx)?;
+    Ok(match target {
+        Target::Bot { bot } => me == Some(format!("bot:{bot}")),
+        Target::Task { task } => {
+            ctx.task == Some(*task)
+                || (me.is_some() && axe_core::db::task_owner(conn, *task)? == me)
+        }
+        Target::Reply | Target::Git { .. } | Target::Runtime { .. } => false,
+    })
+}
+
+/// The bot or task run whose forms the call is limited to; `None`: any other
+/// caller (the owner, or an open server).
+fn limited_to<'c>(c: &'c Call) -> Option<&'c iam::Ctx> {
+    c.caller
+        .bot
+        .as_ref()
+        .filter(|_| c.caller.owned_work_gated())
+}
+
+/// Form `f` as the caller may see it. A bot or task run sees its own; of the
+/// owner's reply key, which it may ask for, the state without the link to
+/// answer it; of any other, nothing.
+fn view_for(c: &Call, f: &Form) -> Result<Option<Value>, ServiceError> {
+    let mut v = f.view(c.host.form_page());
+    let Some(ctx) = limited_to(c) else {
+        return Ok(Some(v));
+    };
+    if own_target(&c.host.conn(true), ctx, &f.spec.target)? {
+        return Ok(Some(v));
+    }
+    if f.spec.target != sealed::Target::Reply {
+        return Ok(None);
+    }
+    if let Some(o) = v.as_object_mut() {
+        o.remove("link");
+    }
+    Ok(Some(v))
+}
+
 /// Bots and task runs may ask for a form only for their own bot or task (or
 /// the owner's reply key), and only from their own bot.
 fn check_ask_security(
@@ -114,7 +161,6 @@ fn check_ask_security(
     ctx: &iam::Ctx,
     req: &Request,
 ) -> anyhow::Result<Option<(String, String)>> {
-    use sealed::Target;
     #[derive(Deserialize)]
     struct CheckAsk {
         request: sealed::Request,
@@ -126,18 +172,8 @@ fn check_ask_security(
     let who = &ctx.principal;
     let owner_sets = "only the owner changes it (the portal, or the owner's own CLI)";
     let me = iam::acts_as(conn, ctx)?;
-    let mine = |p: String| me.as_deref() == Some(p.as_str());
     let target = ask.request.target.describe();
-    let allowed = match &ask.request.target {
-        Target::Bot { bot } => mine(format!("bot:{bot}")),
-        Target::Task { task } => {
-            ctx.task == Some(*task)
-                || axe_core::db::task_owner(conn, *task)?.is_some_and(|o| me.as_deref() == Some(&o))
-        }
-        Target::Reply => true,
-        Target::Git { .. } | Target::Runtime { .. } => false,
-    };
-    if !allowed {
+    if ask.request.target != sealed::Target::Reply && !own_target(conn, ctx, &ask.request.target)? {
         let why = format!(
             "{who} may not ask for a form for {target}: a bot asks only for its own bot's or task's secrets; {owner_sets}"
         );
@@ -157,21 +193,21 @@ fn check_ask_security(
 
 fn list(c: &Call) -> Result<Reply, ServiceError> {
     let now = remote::epoch();
-    let page = c.host.form_page();
-    let out: Vec<_> = c
-        .host
-        .forms()
-        .list(now)
-        .iter()
-        .map(|f| f.view(page))
-        .collect();
+    let mut out = Vec::new();
+    for f in c.host.forms().list(now) {
+        out.extend(view_for(c, &f)?);
+    }
     Reply::ok(out)
 }
 
 fn show(c: &Call) -> Result<Reply, ServiceError> {
     let id = c.req.param("id");
     let now = remote::epoch();
-    let page = c.host.form_page();
+    let missing = || {
+        ServiceError::not_found(format!(
+            "no form {id} (unknown, or finished over an hour ago)"
+        ))
+    };
     let wait = match c.req.query("wait") {
         Some(w) => w
             .parse::<u64>()
@@ -179,19 +215,18 @@ fn show(c: &Call) -> Result<Reply, ServiceError> {
             .min(FORM_WAIT_MAX),
         None => 0,
     };
-    let f = if wait > 0 {
-        c.host
-            .forms()
-            .wait(id, Duration::from_secs(wait), remote::epoch)
-    } else {
-        c.host.forms().get(id, now)
-    };
-    match f {
-        Some(f) => Reply::ok(f.view(page)),
-        None => Err(ServiceError::not_found(format!(
-            "no form {id} (unknown, or finished over an hour ago)"
-        ))),
+    // Whether the caller may see it is settled before any wait.
+    let f = c.host.forms().get(id, now).ok_or_else(missing)?;
+    let v = view_for(c, &f)?.ok_or_else(missing)?;
+    if wait == 0 {
+        return Reply::ok(v);
     }
+    let f = c
+        .host
+        .forms()
+        .wait(id, Duration::from_secs(wait), remote::epoch)
+        .ok_or_else(missing)?;
+    Reply::ok(view_for(c, &f)?.ok_or_else(missing)?)
 }
 
 fn ask(c: &Call) -> Result<Reply, ServiceError> {
@@ -282,6 +317,20 @@ fn submit(c: &Call) -> Result<Reply, ServiceError> {
         return Err(ServiceError::bad_request(
             "the sealed reply is for another form",
         ));
+    }
+    if let Some(ctx) = limited_to(c) {
+        // An unknown form is `form_submit`'s 409.
+        if let Some(f) = c.host.forms().get(id, remote::epoch()) {
+            let own = own_target(&c.host.conn(true), ctx, &f.spec.target)?;
+            if !own {
+                let why = format!(
+                    "{} may not answer a form for {}: a bot answers only forms for its own bot or task; the owner answers the others",
+                    ctx.principal,
+                    f.spec.target.describe()
+                );
+                return Err(security_denial(c.host, c.caller, ctx, c.req, &why, "form"));
+            }
+        }
     }
     let f = c
         .host

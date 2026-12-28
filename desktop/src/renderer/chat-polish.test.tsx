@@ -206,17 +206,22 @@ describe("bot status", () => {
     await eventually(() => expect(line().dataset.state).toBe("idle"));
     expect(screen.queryByTestId("hud-pill")).toBeNull();
     expect(screen.queryByTestId("pill-status")).toBeNull();
+    const mark = line().querySelector("[data-working-glyph]")!;
+    expect(mark.hasAttribute("data-swinging")).toBe(false);
     // The header no longer carries the working state.
     expect(document.querySelector("header [data-working-glyph]")).toBeNull();
     api.chats[0] = { ...api.chats[0], status: "working" };
     act(() => api.hubTouch("chats", { force: true }));
     await eventually(() => expect(line().dataset.state).toBe("working"));
     expect(line().textContent).toContain("Working…");
-    expect(line().querySelector("[data-working-glyph]")).toBeTruthy();
+    // One mark for every state; it swings only for work (its stop: tests/lab.spec.ts).
+    expect(line().querySelector("[data-working-glyph]")).toBe(mark);
+    expect(mark.hasAttribute("data-swinging")).toBe(true);
     api.chats[0] = { ...api.chats[0], status: "queued" };
     act(() => api.hubTouch("chats", { force: true }));
     await eventually(() => expect(line().textContent).toContain("Waiting to start"));
     expect(line().dataset.state).toBe("waiting");
+    expect(line().querySelector("[data-working-glyph]")).toBe(mark);
   });
 
   it("follows a run live on context_state_changed alone (task 3719)", async () => {

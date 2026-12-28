@@ -959,3 +959,38 @@ fn model_notices_are_independent_of_account_health_and_each_other() {
     notices::reported(&mut c, "one", &report(false)).unwrap();
     assert_eq!(notification::cursor(&c, "owner").unwrap().unread, 0);
 }
+
+#[test]
+fn desktop_retro_does_not_leak_through_unread_telegram_forwarding() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = db::open(&dir.path().join("t.db")).unwrap();
+    bot::create(&mut c, &owner(), &new_bot("a", "p"), epoch()).unwrap();
+    owner_sub(
+        &mut c,
+        Change {
+            chat: Some("*".into()),
+            ..Change::default()
+        },
+    );
+    notification::set_sink(
+        &mut c,
+        "owner",
+        &notification::SinkChange {
+            sink: "telegram".into(),
+            enabled: Some(true),
+            config: Some(json!({"bot":"a","delay_seconds":0})),
+        },
+    )
+    .unwrap();
+    chat::post_retro(
+        &mut c,
+        &chat::NoopSink,
+        "a",
+        "Weekly retro",
+        json!({}),
+        epoch() * 1000,
+    )
+    .unwrap();
+    assert_eq!(kinds(&c), ["chat.message"]);
+    assert!(notification::due_telegram(&c, epoch()).unwrap().is_empty());
+}

@@ -11,6 +11,7 @@ import {
   DocRailFacts,
   DocRailHeader,
   formatBytes,
+  HtmlDoc,
   fullDate,
   imageSrc,
   Markdown,
@@ -20,6 +21,7 @@ import {
   DocComments,
   type CommentClient,
   type DocRailTab,
+  type HtmlToc,
 } from "@axe-os/ui";
 import type { DocCommentsSnapshot, DocDetailSnapshot, DocLogSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
@@ -27,7 +29,8 @@ import { unwrap, useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
-import { CANVAS_MARKDOWN_ALLOW, CanvasMarkdownImage, canvasMarkdownUrlTransform } from "../markdown-media";
+import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownImg, canvasMarkdownUrlTransform } from "../markdown-media";
+import { useHtmlFrameHost } from "../html-host";
 import { CodeViewer } from "./code-viewer";
 import styles from "./doc-preset.module.css";
 
@@ -70,6 +73,8 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
   }, [api]);
   const workspace = useWorkspaceStore();
   const links = useLinkDispatch();
+  const htmlHost = useHtmlFrameHost();
+  const [htmlToc, setHtmlToc] = useState<HtmlToc | null>(null);
   const path = String(pane.bindings.path ?? "");
   const version = typeof pane.bindings.version === "string" ? pane.bindings.version : undefined;
   const railTab: DocRailTab = pane.config.railTab === "comments" ? "comments" : "info";
@@ -86,7 +91,13 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
 
   useEffect(() => {
     const el = rootRef.current;
-    scrollBoxRef.current = el?.closest<HTMLElement>("[data-pane-body]") ?? null;
+    const box = el?.closest<HTMLElement>("[data-pane-body]") ?? null;
+    scrollBoxRef.current = box;
+    if (!el || !box || typeof ResizeObserver === "undefined") return;
+    // An HTML page fills the pane, whose height CSS here cannot name.
+    const ro = new ResizeObserver(() => el.style.setProperty("--pane-height", `${box.clientHeight}px`));
+    ro.observe(box);
+    return () => ro.disconnect();
   }, [docSnap?.doc?.version]);
 
   useEffect(() => {
@@ -236,12 +247,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
           {children}
         </a>
       ),
-      img: ({ src, alt }) => (
-        <CanvasMarkdownImage
-          src={typeof src === "string" ? src : undefined}
-          alt={alt}
-        />
-      ),
+      img: canvasMarkdownImg,
     };
 
     const renderFileBody = (filePath: string, content: string, contentType?: string, markdownText?: string) => {
@@ -261,7 +267,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
         );
       }
       if (kind === "code" || kind === "html") {
-        return (
+        const code = (
           <CodeViewer
             source={content}
             path={filePath}
@@ -270,6 +276,19 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
             wrap={codeWrap}
             onWrapChange={setCodeWrap}
           />
+        );
+        if (kind === "code") return code;
+        return (
+          <div data-doc-kind="html">
+            <HtmlDoc
+              key={filePath}
+              path={filePath}
+              html={content}
+              source={code}
+              onToc={doc.kind === "folder" ? undefined : setHtmlToc}
+              host={htmlHost}
+            />
+          </div>
         );
       }
       if (kind === "image") {
@@ -310,7 +329,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       );
     }
     return renderFileBody(doc.path, doc.content ?? "", doc.content_type, bodyText);
-  }, [api, bodyText, codeWrap, doc, jumpToHeading, links, setCodeWrap]);
+  }, [api, bodyText, codeWrap, doc, htmlHost, jumpToHeading, links, setCodeWrap]);
 
   if (!docSnap || docSnap.status === "loading" || docSnap.status === "idle") {
     return (
@@ -335,12 +354,14 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       : null;
 
   return (
-    <div ref={rootRef} className={styles.root} data-testid={`doc-preset-${pane.paneId}`}>
+    <div ref={rootRef} className={styles.root} data-testid={`doc-preset-${pane.paneId}`} data-page={singleKind === "html" ? "" : undefined} data-notice={versionError || oldVersion ? "" : undefined}>
       <DocPageLayout
         containerMode="pane"
         readingMode={readingMode}
         scrollBox={scrollBoxRef}
         markdown={isMarkdown}
+        htmlToc={htmlToc}
+        page={singleKind === "html"}
         bodyKey={`${doc.path}:${doc.version}`}
         tocMin={2}
         tocPinned={tocOpen}

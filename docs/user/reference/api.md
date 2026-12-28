@@ -15,8 +15,8 @@ and forms, which stay token-only (`private_read`); it also reads the store
 control-plane writes listed in `portal_write`
 (`crates/axe-server/src/server.rs`), from the server's own pages (`Origin` must match), recorded as the owner.
 A wake body may name its `client`, the interface it came from as on a chat
-message (`axe_control_plane` from the portal's Ask a bot, `headless_cli`
-from `axe doc comment ask`), and that client's `client_version`; the bot's
+message (`axe_control_plane` or `axe_desktop_app` from **Ask a bot** in the portal
+or Desktop, `headless_cli` from `axe doc comment ask`), and that client's `client_version`; the bot's
 wake line shows `via <client> [<version>]`.
 `GET /api/setup` is the progressive-setup checklist
 ([What to set up next](../guides/progressive-setup.md)). A browser gets one from `axe web login-link` (a one-time code,
@@ -27,7 +27,8 @@ With `--no-auth` there is no credential to check, so a request from a page of
 another site is refused (403), and on loopback so is a foreign `Host` (404):
 [Configuration](config.md).
 Expose the server only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
-`{"error": "..."}`, and `X-Axe-Request-Id` makes a write retry-safe.
+`{"error": "..."}`, and `X-Axe-Request-Id` makes a write retry-safe. A JSON body is at most 8 MiB. Without
+a credential it is at most 16 KiB (else `401`, or `413` on a call that needs none) and must arrive within 10 s (else `408`).
 
 ## Credentials and permissions
 
@@ -83,9 +84,10 @@ run gets 403, even with `iam.admin` bound. `POST /api/tokens/pairing/redeem`
 up and answers 201 with an API key of the owner, no expiry and no narrower
 role, the same key `axe token create` makes (`{"token", "secret"}`). A used,
 expired or unknown code answers 400 `invalid pairing code`, nothing more;
-past 10 failed redeems in a minute every redeem answers 429 with
-`Retry-After` until the window moves. `iam_events` records `pair_mint`,
-`pair_redeem` (with the key's `token_mint`) and `pair_refuse`. A code is
+past 10 failed redeems in a minute it answers 429 with `Retry-After` until
+the window moves, while a valid code still works. `iam_events` records
+`pair_mint`, `pair_redeem` (with the key's `token_mint`) and `pair_refuse`
+(none past the 10 a minute, and only the newest 1000 are kept). A code is
 never a bearer and is listed only with `axe token list --kind pairing`;
 `axe token revoke <id>` cancels an unused one.
 
@@ -136,7 +138,8 @@ The owner opens a bot with IAM bindings: `axe bot access allow <bot>
 bot:<other>` (or `local_bots`, every local bot; `agent`, task runs) grants
 `bot.reach` on it, `axe bot access deny` takes it back and `axe bot access
 show <bot>` lists who may reach it. `axe iam list|grant|revoke` manage any
-binding (a role or one permission, on `*` or `bot:<name>`), e.g.
+binding (a role or one permission, on `*` or `bot:<name>`; `doc.attach` is on
+a [doc scope](#delegating-doc-scopes)), e.g.
 `axe iam grant bot:ops --perm bot.control --on bot:worker`. Both are
 `GET/POST/DELETE /api/iam/bindings` and `/api/bots/<name>/access`; changes
 need `iam.admin` (the owner), are recorded in `iam_events` and send the
@@ -164,6 +167,35 @@ The grant gives no control over other settings, `owner=bot:<target>` task
 rules, shared rules, runtime creation or logins. If any field needs permission
 the caller lacks, the server refuses the whole request with 403. A bot can
 still change its own backup and `bot=<self>` rules (alone or with `channel`) without a grant.
+
+### Delegating doc scopes
+
+A bot, and a run of a task it owns, attaches and detaches docs and skills
+only on itself (`owner:bot:<itself>`). Everywhere else it needs `doc.attach`
+on the scope, which only the owner can grant, one named scope at a time:
+
+```sh
+axe iam grant bot:ops --perm doc.attach --on label:web
+axe iam revoke bot:ops --perm doc.attach --on label:web
+```
+
+The scope is `global`, `label:<name>`, `owner:<name>`, `repo:<name>` or
+`policy` (every doc under `policy/`); `*` is refused. No default role
+includes this permission. Without it a bot or task run may not
+
+- attach or detach anything in that scope, also with `axe doc rm --detach`;
+- write, replace or remove a skill (a folder with `SKILL.md`), or a bundle
+  with a `prompt.md`, that the scope attaches, or a folder around or a file
+  in it, or turn an attached doc or folder into one;
+- rename a label when that moves the scope's attachments or their docs;
+- attach, detach, write or remove anything under `policy/`, also on itself.
+
+A skill attached to several scopes needs the permission on each. Other docs
+stay writable by every bot, attached or not. The refusal is a 403
+`{"error", "missing_perm": "doc.attach", "blocked_by": "<scope>"}` whose
+error has the owner's grant command, and an `iam_events` row of kind `deny`.
+The owner, nodes and a server without sign-in are not checked. The checks are
+`need_scopes` in `crates/axe-service/src/doc_ops.rs`.
 
 ### Owned work
 
@@ -227,12 +259,23 @@ On top of the route table (`check_bot_exec_fields` in
   own bot's or task's secrets (a task run: its own task, or its task owner
   bot's) or the owner's reply key: never another bot's, a git credential
   or a runtime login; and a bot's form goes from its own bot (`--bot` with
-  `--channel tg`; a `--channel chat` card goes from the caller itself).
+  `--channel tg`; a `--channel chat` card goes from the caller itself),
+- submit a reply to a form for anything but its own bot or task. `GET
+  /api/forms` leaves such forms out and `GET /api/forms/<id>` answers 404;
+  the owner's reply key shows its state without the link.
 
 Each refusal at this extra security check is a 403 `{"error", "missing_perm": "iam.admin"}` and an
 `iam_events` row of kind `deny` (no owner alert).
 
 A node key changes no bot's name or retro settings either (403).
+
+`PATCH /api/bots/{name}` accepts `retro.delivery` (`desktop`, `telegram` or
+`both`) alongside the other retro settings. Omitting it keeps the current
+choice. The default is `telegram`. The existing manual send endpoint
+`POST /api/bots/{name}/tg/retro` follows that choice too. A Desktop card
+is a text message with optional `flags.retro`. On these messages
+`chat.press` returns the updated card and creates no button reply.
+Only the owner may press these controls, rate asks or accept ratings.
 
 The node mints a token for each run it starts (`AXE_TOKEN` in the agent's
 environment, in place of the node's own) and the token dies when the run
@@ -1040,6 +1083,25 @@ most of the bytes, so the portal, the `axe task list` table and `axe task list
 
 `since` needs `all=1` and no other filter or `q`. The
 portal opens a task's detail with `GET /api/tasks/<id>`.
+
+## Run lists
+
+`GET /api/runs` (task runs) and `GET /api/bot-runs` (bot runs) return runs
+newest first, 50 unless `limit` says otherwise (at most 1000 task runs or 500
+bot runs at once).
+
+| Parameter | Keeps |
+|---|---|
+| `since`, `until` | Runs that started at or after `since` and before `until`, each an RFC 3339 time (`2026-12-20T00:00:00Z`) or an age (`7d`, `12h`, `30m`, `90s`) |
+| `before=<run id>` | Runs older than that one. For the next page, pass the last `id` you got with the same filters; an empty list is the end |
+| `live=1` | Runs that have not ended |
+| `task=<id>` | `/api/runs`: one task's runs |
+| `bot=<name>`, `context=<key>` | `/api/bot-runs`: one bot's runs, one context's runs |
+
+When you page a range given as an age, prefer times: an age moves with the
+clock. A bad value, or a parameter not listed here, is a 400 that names it. A
+server from before v0.18 ignores `since`, `until`, `before` and unknown
+parameters.
 
 ## Compressed replies
 

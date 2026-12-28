@@ -169,7 +169,8 @@ channel when the bot has it; every run learns to ask another bot with
 
 A message's `refs` are typed references to axe primitives: `task:N`,
 `doc:PATH`, `blob:SHA`, `service:NAME`, `tunnel:ID`, `goal:N` (or its name),
-`bot:NAME`, `chat:ID`, `routine:N` and `widget:ID` (a store widget,
+`bot:NAME`, `chat:ID`, `routine:N`, `run:task/N` or `run:bot/N` (a task's or a
+bot's run) and `widget:ID` (a store widget,
 `widgets/ID/manifest.json`; see [Store widgets](desktop.md#store-widgets)).
 They come from `--ref` (checked; a bad
 one is refused) and from the text: `kind:id` words and portal or blob links

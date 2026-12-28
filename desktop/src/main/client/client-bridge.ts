@@ -47,7 +47,7 @@ import {
 } from "../../shared/api-types";
 import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
-import type { DocCommentWrite, DocCommentResult, ConnState, MessageEditBody, PlacementOf, Result } from "../../shared/ipc";
+import { MAX_BLOB_TEXT, type DocCommentWrite, type DocCommentResult, type ConnState, type MessageEditBody, type PlacementOf, type Result } from "../../shared/ipc";
 import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, maxBlobBytes } from "../../shared/protocol";
 import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
@@ -139,6 +139,7 @@ function hostOf(url: string) {
   }
 }
 
+const runPath = ({ source, runId }: import("@axe-os/data-hub").RunKey) => (source === "bot" ? `/api/bot-runs/${runId}` : `/api/runs/${runId}`);
 const fail = <T>(status: number, error: string): Result<T> => ({ ok: false, status, error });
 
 /** How long a blob link a ref chip opens stays valid: an hour, enough to
@@ -1014,6 +1015,21 @@ export class ClientBridge {
     return this.deps.fetch(`${this.serverUrl}/api/blobs/${sha256}`, { headers });
   }
 
+  /** A blob as text, for a preview; refused past `MAX_BLOB_TEXT`. */
+  async blobText(sha256: string): Promise<Result<string>> {
+    try {
+      const res = await this.blob(sha256);
+      const size = Number(res.headers.get("content-length") ?? 0);
+      if (!res.ok || size > MAX_BLOB_TEXT) {
+        void res.body?.cancel();
+        return res.ok ? fail(413, "too large to preview") : fail(res.status, `HTTP ${res.status}`);
+      }
+      return { ok: true, value: await res.text() };
+    } catch {
+      return fail(0, "the server cannot be reached");
+    }
+  }
+
   /** Canvas primitive reads (routed exclusively through Main's AxeDataHub). */
   getDoc(path: string, version?: string, signal?: AbortSignal) {
     const p = new URLSearchParams({ path });
@@ -1119,7 +1135,7 @@ export class ClientBridge {
   }
 
   getRunLog(
-    runId: number,
+    run: import("@axe-os/data-hub").RunKey,
     q?: import("@axe-os/api-types").RunLogQuery,
     signal?: AbortSignal,
   ): Promise<Result<import("@axe-os/api-types").RunLogReply>> {
@@ -1130,14 +1146,14 @@ export class ClientBridge {
     const qs = params.toString();
     return this.request<import("@axe-os/api-types").RunLogReply>(
       "GET",
-      `/api/runs/${runId}/log${qs ? `?${qs}` : ""}`,
+      `${runPath(run)}/log${qs ? `?${qs}` : ""}`,
       undefined,
       signal,
     );
   }
 
-  getRunMeta(runId: number, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").RunMeta>> {
-    return this.request<import("@axe-os/api-types").RunMeta>("GET", `/api/runs/${runId}/meta`, undefined, signal);
+  getRunMeta(run: import("@axe-os/data-hub").RunKey, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").RunMeta>> {
+    return this.request<import("@axe-os/api-types").RunMeta>("GET", `${runPath(run)}/meta`, undefined, signal);
   }
 
   /**

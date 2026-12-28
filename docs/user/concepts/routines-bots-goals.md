@@ -22,20 +22,8 @@ code gains no branches for them.
   named cron schedules (`schedule.rs`), task-event subscriptions
   (`subscription.rs`), the Telegram gateway (`telegram.rs`, `board.rs`) and
   [axe_chat](../guides/axe-chat.md).
-  A voice message reaches the bot as a local transcript marked
-  `[voice message, auto-transcribed, may contain errors]`: the node runs its
-  speech model (SenseVoice-Small unless one is set for it:
-  [Speech-to-text models](../reference/api.md#speech-to-text-models)) in a
-  child process before the run, or, while
-  a run is live, as soon as the message arrives so the run's hooks can take
-  it mid-run like text (hooks skip it until then), with no API or key, and
-  keeps the audio as the message's attachment
-  (`transcribe.rs`; always on). The
-  server replies "Transcribing…" to the voice message at once and edits that
-  reply into the transcript, or a failure line, when the node stores it
-  (`telegram.rs` `voice_acks`). An `axe_chat` message with an audio
-  attachment takes the same path, keyed on the wake (`voice.rs`;
-  [Voice notes](../primitives/bot.md#voice-notes)).
+  A voice message reaches the bot as a local transcript
+  ([Voice notes](../primitives/bot.md#voice-notes); `transcribe.rs`, `voice.rs`).
   Design: [docs/design/bots.md](../../../docs/design/bots.md).
 - **Services** (`axe service`, `service.rs`, `dispatch/services.rs`) are
   long-running or scheduled processes the node runs, each owned by an active

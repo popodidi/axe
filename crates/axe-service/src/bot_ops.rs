@@ -1335,7 +1335,7 @@ pub static TG_EDIT: Op = Op {
 pub static TG_RETRO: Op = Op {
     id: "bot.tg_retro",
     kind: OpKind::Write,
-    summary: "Send a bot's ask retro card on Telegram",
+    summary: "Send a bot's ask retro card to its configured destinations",
     http: Route {
         method: "POST",
         path: "/api/bots/{name}/tg/retro",
@@ -1607,6 +1607,12 @@ fn notes_archive(c: &Call) -> Result<Reply, ServiceError> {
     let b: Body = c.req.json()?;
     let actor = c.caller.actor(b.who.actor, b.who.session);
     let b_row = bot::get(&c.host.conn(true), name)?;
+    crate::doc_ops::may_change(
+        c,
+        &bot::notes_archive_path(&b_row),
+        Some(&axe_core::doc::Body::Doc(String::new())),
+        false,
+    )?;
     let out = c.host.bot_archive_notes(&b_row, &actor.name, &b.text)?;
     Reply::with(201, out)
 }
@@ -1838,6 +1844,8 @@ fn wake_rm(c: &Call) -> Result<Reply, ServiceError> {
 }
 
 fn runs(c: &Call) -> Result<Reply, ServiceError> {
+    c.req.only_query(crate::catalog::query_params_of(&RUNS))?;
+    let window = crate::run_ops::run_window(c.req)?;
     let lim = limit_param(c.req, DEFAULT_RUNS_LIMIT)?;
     let conn = c.host.conn(true);
     Reply::ok(bot::runs_in(
@@ -1845,6 +1853,7 @@ fn runs(c: &Call) -> Result<Reply, ServiceError> {
         c.req.query("bot"),
         c.req.flag("live"),
         c.req.query("context").filter(|x| !x.is_empty()),
+        window,
         lim,
     )?)
 }

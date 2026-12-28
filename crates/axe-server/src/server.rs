@@ -62,6 +62,11 @@ pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
 
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+/// The most a request with no credential may send, and how long its body may
+/// take. The calls that need none (`/login`, a pairing or join code) send
+/// well under 4 KiB.
+const MAX_ANON_BODY_BYTES: usize = 16 * 1024;
+const ANON_BODY_TIMEOUT: Duration = Duration::from_secs(10);
 /// `axe tg send-file` bodies carry the raw file (Telegram's 50 MB upload cap).
 const MAX_UPLOAD_BYTES: usize = channel::UPLOAD_LIMIT as usize + 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1491,6 +1496,20 @@ impl axe_service::Host for State {
         node_admission_job(self, job).map_err(service_error)
     }
 
+    fn press_retro(
+        &self,
+        bot: &str,
+        msg: i64,
+        data: &str,
+        actor: &Actor,
+    ) -> Result<(), axe_service::ServiceError> {
+        self.telegram
+            .as_ref()
+            .ok_or_else(|| axe_service::ServiceError::new(409, "retro service unavailable"))?
+            .desktop_press(self, bot, msg, data, actor)
+            .map_err(|e| axe_service::ServiceError::bad_request(format!("{e:#}")))
+    }
+
     fn accept_recs(
         &self,
         actor: &Actor,
@@ -2772,6 +2791,7 @@ fn reason(status: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
         411 => "Length Required",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
@@ -3241,6 +3261,13 @@ fn bearer_credential(st: &State, headers: &HashMap<String, String>) -> bool {
         .map(str::trim)
         .and_then(|s| access::resolve_token(st, s))
         .is_some()
+}
+
+/// Whether a request comes with a credential, before its body is kept:
+/// none needed (an open server), any live bearer, or a browser session. What
+/// it may do is the gate's to decide, once the body is here.
+fn signed_in(st: &State, req: &Request) -> bool {
+    !matches!(req.auth(st).cred, access::Cred::None) || session(st, req).is_some()
 }
 
 /// The startup warning for no auth on an address other hosts can reach.

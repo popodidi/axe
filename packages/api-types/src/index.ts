@@ -174,6 +174,18 @@ export type MessageFlags = {
   press?: { message: number; data: string; label?: string };
   /** A sealed form's card (`axe form ask --channel chat`): the server keeps `state` current. */
   form?: FormCard;
+  retro?: RetroCard;
+};
+
+export type RetroItem = { ask: string; line: string; detail?: string; rec?: string; why?: string };
+export type RetroCard = {
+  items: RetroItem[];
+  every: number;
+  page: number;
+  page_size: number;
+  more: number;
+  ratings: Record<string, string>;
+  dismissed?: boolean;
 };
 
 /** The sealed form a chat message carries (`flags.form`, `form::Form::card`). */
@@ -212,6 +224,17 @@ export function flagsOf(m: Pick<ChatMessage, "flags">): MessageFlags {
       data: f.press.data,
       ...(typeof f.press.label === "string" ? { label: f.press.label } : {}),
     };
+  // Leave incomplete or unknown cards as their readable message text.
+  const r = f.retro;
+  if (isObject(r) && Array.isArray(r.items) && r.items.length &&
+      r.items.every((i) => isObject(i) && typeof i.ask === "string" && typeof i.line === "string" &&
+        [i.detail, i.rec, i.why].every((v) => v === undefined || typeof v === "string")) &&
+      typeof r.page === "number" && Number.isInteger(r.page) && r.page >= 0 &&
+      typeof r.page_size === "number" && Number.isInteger(r.page_size) && r.page_size > 0 &&
+      r.page * r.page_size < r.items.length && typeof r.every === "number" && typeof r.more === "number" &&
+      isObject(r.ratings) && Object.values(r.ratings).every((v) => typeof v === "string")) {
+    out.retro = r as RetroCard;
+  }
   if (isObject(f.form)) {
     const c = f.form;
     if (typeof c.id === "string" && /^[0-9a-f]{32}$/.test(c.id) && typeof c.link === "string")
@@ -686,7 +709,8 @@ export type RunLogQuery = {
   generation?: string;
 };
 export type RunLogReply = {
-  run: TaskRun;
+  /** A `BotRun` from `/api/bot-runs/<id>/log`. */
+  run: TaskRun | BotRun;
   page?: RunLogPage;
   unavailable?: string;
   retryable?: boolean;

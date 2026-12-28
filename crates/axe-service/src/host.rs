@@ -112,6 +112,14 @@ pub trait Host: Send + Sync + 'static {
     /// Sends an admission control job (`admission_hold` or `admission_release`)
     /// to the target node.
     fn admission_job(&self, job: Value) -> Result<Value, ServiceError>;
+    /// An authenticated owner press on a server-posted chat retro.
+    fn press_retro(
+        &self,
+        bot: &str,
+        msg: i64,
+        data: &str,
+        actor: &axe_core::db::Actor,
+    ) -> Result<(), ServiceError>;
     /// Accepts ask recommendations (`core::Axe::accept_recs`).
     fn accept_recs(
         &self,
@@ -402,6 +410,33 @@ pub trait Host: Send + Sync + 'static {
     fn node_removed(&self, name: &str, now: i64) -> Vec<String>;
 }
 
+/// The 403 of a security check that refused `ctx`, recorded as a `deny`.
+pub(crate) fn security_denial(
+    host: &dyn Host,
+    caller: &Caller,
+    ctx: &iam::Ctx,
+    req: &Request,
+    why: &str,
+    target: &str,
+) -> ServiceError {
+    let detail = json!({"principal": ctx.principal, "method": req.method,
+        "route": axe_core::metrics::route(&req.path), "path": format!("/{}", req.path.join("/")),
+        "class": "security"});
+    let now = axe_core::remote::epoch();
+    if let Err(e) = iam::record(
+        &host.conn(false),
+        &caller.by,
+        "deny",
+        target,
+        &detail,
+        Some(why),
+        now,
+    ) {
+        axe_core::warn!("axe server: security deny: {e:#}");
+    }
+    ServiceError::forbidden(why).with("missing_perm", "iam.admin")
+}
+
 /// The service layer over one host.
 pub struct Service<'h> {
     host: &'h dyn Host,
@@ -595,22 +630,7 @@ impl<'h> Service<'h> {
                 "*".into(),
             ),
         };
-        let detail = json!({"principal": ctx.principal, "method": req.method,
-            "route": axe_core::metrics::route(&req.path), "path": format!("/{}", req.path.join("/")),
-            "class": "security"});
-        let now = axe_core::remote::epoch();
-        if let Err(e) = iam::record(
-            &self.host.conn(false),
-            &caller.by,
-            "deny",
-            &target,
-            &detail,
-            Some(&why),
-            now,
-        ) {
-            axe_core::warn!("axe server: security deny: {e:#}");
-        }
-        Err(ServiceError::forbidden(why).with("missing_perm", "iam.admin"))
+        Err(security_denial(self.host, caller, ctx, req, &why, &target))
     }
 
     /// The owned-work gate (docs/user/reference/api.md, Owned work): a bot or

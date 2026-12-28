@@ -6,7 +6,7 @@
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
 import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type ChatEditBody, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
-import type { HubAction, HubActionResult, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
+import type { HubAction, HubActionResult, RunKey, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import type { BridgeEvent } from "./frames";
 import type { RuleBody, RuleTarget } from "./notify-rules";
@@ -195,6 +195,10 @@ export type AxeApi = {
   copyText(text: string): Promise<Result<null>>;
   /** The renderer URL of a blob, served by Main with the token attached. */
   blobUrl(sha256: string): string;
+  /** A blob as text, for a preview (at most `MAX_BLOB_TEXT` bytes): the renderer's CSP refuses to fetch `blobUrl`. */
+  blobText(sha256: string): Promise<Result<string>>;
+  /** Where Main serves the frame a stored HTML page is shown in (main/html-frame.ts). */
+  htmlFrameUrl(nonce: string): string | undefined;
 
   // Profiles (shared/profiles.ts): redacted views out, keys in once.
   getProfiles(): Promise<ProfilesState>;
@@ -453,6 +457,7 @@ export const CH = {
   docComment: "axe:doc-comment",
   openExternal: "axe:open-external",
   copyText: "axe:copy-text",
+  blobText: "axe:blob-text",
   getProfiles: "axe:get-profiles",
   profiles: "axe:profiles",
   createProfile: "axe:create-profile",
@@ -532,6 +537,11 @@ export const RULE_EVENTS = ["new", "pending", "blocked", "escalated", "done", "m
 
 export const BLOB_SCHEME = "axe-blob";
 export const blobUrl = (sha256: string) => `${BLOB_SCHEME}://blob/${sha256}`;
+/** The most a text or HTML blob preview reads. */
+export const MAX_BLOB_TEXT = 16 << 20;
+
+export const HTML_FRAME_SCHEME = "axe-html";
+export const htmlFrameUrl = (nonce: string) => `${HTML_FRAME_SCHEME}://frame/?n=${nonce}`;
 
 // ---- validators ------------------------------------------------------
 
@@ -573,6 +583,12 @@ const tasksListSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "t
     ...(r.limit !== undefined ? { limit: r.limit as number } : {}),
   };
 };
+/** A run: its id and whose list it is from. Store widgets written before bot runs give the id alone: a task run. */
+const runKey = (r: Record<string, unknown>): RunKey => {
+  if (r.source !== undefined && r.source !== "task" && r.source !== "bot") throw new InvalidPayload("source: task or bot");
+  return { source: r.source ?? "task", runId: id(r.runId, "runId") };
+};
+
 /** A `runs.list` view spec: optional source, live and limit. */
 const runsListSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "runs.list" }> => {
   if (r.source !== undefined && r.source !== "task" && r.source !== "bot") throw new InvalidPayload("source: task or bot");
@@ -1039,6 +1055,10 @@ export const validate = {
   url(u: unknown) {
     return [text(u, "url", 2048)] as const;
   },
+  sha256(v: unknown): [string] {
+    if (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v)) throw new InvalidPayload("sha256: 64 hex digits");
+    return [v];
+  },
   copyText(t: unknown) {
     return [text(t, "text", MAX_COPY)] as const;
   },
@@ -1155,9 +1175,9 @@ export const validate = {
       case "task.runs":
         return [{ kind: "task.runs", taskId: id(r.taskId, "taskId") }] as const;
       case "run.log":
-        return [{ kind: "run.log", runId: id(r.runId, "runId") }] as const;
+        return [{ kind: "run.log", ...runKey(r) }] as const;
       case "run.meta":
-        return [{ kind: "run.meta", runId: id(r.runId, "runId") }] as const;
+        return [{ kind: "run.meta", ...runKey(r) }] as const;
       case "tasks.list":
         return [tasksListSpec(r)] as const;
       case "runs.list":
@@ -1414,9 +1434,9 @@ export const validate = {
       } else if (r.kind === "task.runs") {
         parsedScope = { kind: "task.runs", taskId: id(r.taskId, "taskId") };
       } else if (r.kind === "run.log") {
-        parsedScope = { kind: "run.log", runId: id(r.runId, "runId") };
+        parsedScope = { kind: "run.log", ...runKey(r) };
       } else if (r.kind === "run.meta") {
-        parsedScope = { kind: "run.meta", runId: id(r.runId, "runId") };
+        parsedScope = { kind: "run.meta", ...runKey(r) };
       } else if (r.kind === "tasks.list") {
         parsedScope = tasksListSpec(r);
       } else if (r.kind === "runs.list") {
@@ -1606,10 +1626,10 @@ const hubActionValidators: HubActionValidators = {
     return { type: "loadMessagesUntil", chatId, targetId, ...(limit !== undefined ? { limit } : {}) };
   },
   loadOlderRunLog(r) {
-    return { type: "loadOlderRunLog", runId: id(r.runId, "runId") };
+    return { type: "loadOlderRunLog", ...runKey(r) };
   },
   resetRunLog(r) {
-    return { type: "resetRunLog", runId: id(r.runId, "runId") };
+    return { type: "resetRunLog", ...runKey(r) };
   },
   loadMoreChats(r) {
     const q = text(r.q, "q", 200);

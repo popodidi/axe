@@ -643,6 +643,24 @@ fn press(c: &Call) -> Result<Reply, ServiceError> {
     let msg = parse_id(c.req.param("msg"))?;
     let (b, actor): (Press, _) = body_without_who(c)?;
     let who = principal(c, actor.as_deref())?;
+    // A retro edits its original message. Ordinary button presses post a
+    // reply and wake the bot, neither of which a single rating should do.
+    let target = messaging::message(&c.host.conn(true), &who, id, msg)?;
+    if target.flags["retro"].is_object() {
+        if !c.caller.owner || who != axe_core::iam::OWNER {
+            return Err(ServiceError::forbidden("only the owner can rate asks"));
+        }
+        if target.flags["deleted"] == true || axe_core::ask::Press::parse(&b.data).is_none() {
+            return Err(ServiceError::bad_request("invalid retro action"));
+        }
+        let bot = target
+            .sender
+            .strip_prefix("bot:")
+            .ok_or_else(|| ServiceError::bad_request("retro needs a bot"))?;
+        let actor = c.caller.writer(Some(who.clone()), None);
+        c.host.press_retro(bot, msg, &b.data, &actor)?;
+        return Reply::ok(messaging::message(&c.host.conn(true), &who, id, msg)?);
+    }
     let sink = c.host.chat_sink();
     let m = messaging::press(
         &mut c.host.conn(false),

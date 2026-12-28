@@ -3860,7 +3860,7 @@ fn bot_retro_is_set_shown_validated_and_logged() {
     // Defaults until set: on, every 7 days from Monday 01:00Z, 5 asks.
     assert_eq!(
         rig.bot()["retro"],
-        json!({"on": true, "every": "7d", "at": "mon 01:00", "size": 5})
+        json!({"on": true, "every": "7d", "at": "mon 01:00", "size": 5, "delivery": "telegram"})
     );
     let show = rig.srv.ok(&["bot", "show", "b"]);
     assert!(
@@ -3878,12 +3878,14 @@ fn bot_retro_is_set_shown_validated_and_logged() {
         "Wed 9:30",
         "--retro-size",
         "25",
+        "--retro-delivery",
+        "desktop",
         "--why",
         "fewer asks",
     ]);
     assert_eq!(
         rig.bot()["retro"],
-        json!({"on": true, "every": "14d", "at": "wed 09:30", "size": 25})
+        json!({"on": true, "every": "14d", "at": "wed 09:30", "size": 25, "delivery": "desktop"})
     );
     let show = rig.srv.ok(&["bot", "show", "b"]);
     assert!(
@@ -3898,6 +3900,7 @@ fn bot_retro_is_set_shown_validated_and_logged() {
         &["--retro-size", "0"],
         &["--retro-size", "1001"],
         &["--retro", "maybe"],
+        &["--retro-delivery", "none"],
     ] {
         let mut args = vec!["bot", "set", "b"];
         args.extend_from_slice(bad);
@@ -3928,7 +3931,7 @@ fn bot_retro_is_set_shown_validated_and_logged() {
     assert_eq!(rig.bot()["retro"]["on"], false);
     let show = rig.srv.ok(&["bot", "show", "b"]);
     assert!(
-        show.contains("\nretro: off (every 14d from wed 09:30Z, 25 asks)\n"),
+        show.contains("\nretro: off (every 14d from wed 09:30Z, 25 asks), desktop\n"),
         "{show}"
     );
     let out = rig
