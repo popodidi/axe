@@ -27,17 +27,18 @@
  *   `/d/widgets/<id>/manifest.json`) previews the live widget on a normal
  *   click and mounts it in a pane or new tab on ⌘-click / ⌘⇧-click.
  */
-import type { AxeApi } from "../shared/ipc";
+import type { AxeApi, MenuLink } from "../shared/ipc";
 import {
   canonicalOrigin,
   isActiveServerBlobOrigin,
   isControlPlaneLoginUrl,
   isControlPlaneUrl,
+  validateBrowserUrl,
 } from "../shared/browser";
 import type { LinkModifiers, ResourceOpenRef } from "../shared/canvas/contract";
 import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
 import { isStoreWidgetId, storeWidgetIdFromPath, storeWidgetManifestPath, storeWidgetRef } from "../shared/canvas/store-widgets";
-import { parseRef, parseRunId, portalPath } from "../shared/refs";
+import { normalizeRef, parseRef, parseRunId, portalPath } from "../shared/refs";
 import { loadStoreWidget } from "./canvas/store-widgets";
 import type { HudStore, PaneView } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";
@@ -160,11 +161,32 @@ export type DispatchOutcome =
   /** Option-open refused by Main's external-link guard (or it failed); `LinkDispatchProvider` tells the user. */
   | { ok: false; reason: "external_refused"; message: string };
 
+/** What a right-clicked link's menu is about: an axe ref, or an address exactly
+ *  as it was written (a Portal path on its server); null for what is no link
+ *  to elsewhere (`#heading`, a picture's own data). */
+export function menuLink(raw: string, serverUrl: string | undefined): MenuLink | null {
+  const target = raw.trim();
+  if (!target || /^(#|data:|axe-blob:)/i.test(target)) return null;
+  if (parseRef(target.replace(/^[a-z]+(?=:)/i, (kind) => kind.toLowerCase()))) {
+    const ref = normalizeRef(target);
+    return ref && !(ref.startsWith("blob:") && !SHA256_RE.test(ref.slice(5))) ? { ref } : null;
+  }
+  return { url: target.startsWith("/") && !target.startsWith("//") ? `${canonicalOrigin(serverUrl) ?? ""}${target}` : target };
+}
+
+/** A web link Axe opens nowhere, whatever was asked for: too long, or with a password in it. */
+export const refusedLink = (target: string): boolean => /^https?:/i.test(target.trim()) && !validateBrowserUrl(target).ok;
+
 /** Whether Option (Alt) sends `target` to the default browser: a full `http(s)` URL
  *  (portal URLs too) or a `tunnel:<id>` ref. Other axe refs open in the app. */
 export function opensInDefaultBrowser(target: string): boolean {
   const t = target.trim();
   return /^https?:\/\//i.test(t) || parseRef(t)?.kind === "tunnel";
+}
+
+async function openOutside(url: string, api: AxeApi): Promise<DispatchOutcome> {
+  const res = await api.openExternal(url);
+  return res.ok ? { ok: true, action: "external", url } : { ok: false, reason: "external_refused", message: res.error };
 }
 
 /** Opens a validated web target in the default browser, leaving canvas and preview alone. */
@@ -646,16 +668,13 @@ export async function dispatchAppLink(
     return { ok: true, action: "anchor", hash: parsed.hash };
   }
 
-  if (opts.altKey && opensInDefaultBrowser(rawTarget)) {
+  if (opts.altKey && opensInDefaultBrowser(rawTarget) && !refusedLink(rawTarget)) {
     return openInDefaultBrowser(rawTarget, parsed, ctx.api);
   }
 
   // Explicit external-open or download retains its external/download meaning.
-  if (opts.explicitExternal || opts.download) {
-    if (parsed.kind === "external") {
-      await ctx.api.openExternal(parsed.url);
-      return { ok: true, action: "external", url: parsed.url };
-    }
+  if ((opts.explicitExternal || opts.download) && !refusedLink(rawTarget)) {
+    if (parsed.kind === "external") return openOutside(parsed.url, ctx.api);
     if (parsed.kind === "bot") {
       const botRef = `bot:${parsed.bot}`;
       await ctx.api.openPortal(botRef);
@@ -843,11 +862,14 @@ export async function dispatchAppLink(
 
   // Ordinary http(s) URL: the Preview Modal, or the bundled `axe.browser` preset in a pane or tab.
   if (parsed.url.startsWith("http:") || parsed.url.startsWith("https:")) {
-    if (openInPreview) {
+    // A link Axe refuses (too long, a password in it) says why in the preview, whatever place was asked for.
+    const refused = refusedLink(rawTarget);
+    if (openInPreview || refused) {
+      const url = refused ? rawTarget.trim() : parsed.url;
       ctx.hud.getState().setPreview({
         kind: "browser",
-        url: parsed.url,
-        target: parsed.url,
+        url,
+        target: url,
       });
       return { ok: true, action: "preview", kind: "browser" };
     }
@@ -877,6 +899,5 @@ export async function dispatchAppLink(
   }
 
   // Non-HTTP safe schemes (e.g. `mailto:`) open via OS handler without mutating workspace layout.
-  await ctx.api.openExternal(parsed.url);
-  return { ok: true, action: "external", url: parsed.url };
+  return openOutside(parsed.url, ctx.api);
 }

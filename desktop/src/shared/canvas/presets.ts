@@ -5,6 +5,7 @@
  * plus the `ops-pulse` generated-widget contract fixture proving shared
  * schema validation without shipping generated execution before Phase 3.
  */
+import { MAX_WEB_URL } from "../browser";
 import { CANVAS_WIDGET_SCHEMA_VERSION, WidgetRegistry, type WidgetManifest } from "./contract";
 
 export const AXE_DOC_MANIFEST: WidgetManifest = {
@@ -149,7 +150,7 @@ export const AXE_BROWSER_MANIFEST: WidgetManifest = {
     additionalProperties: false,
     oneOf: [{ required: ["url"] }, { required: ["tunnelId"] }],
     properties: {
-      url: { type: "string", minLength: 1, maxLength: 2048 },
+      url: { type: "string", minLength: 1, maxLength: MAX_WEB_URL },
       tunnelId: { type: "string", minLength: 1, maxLength: 128 },
     },
   },

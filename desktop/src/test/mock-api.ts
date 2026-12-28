@@ -15,7 +15,7 @@ import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from ".
 import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
 import { EMPTY_RC_DRIVE, type RcAnswer, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
-import type { AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, MessageEditBody, NewTabCommand, OpenTarget, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
+import type { AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, LinkMenuPick, MenuLink, MessageEditBody, NewTabCommand, OpenTarget, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
@@ -1487,6 +1487,11 @@ export class MockApi implements AxeApi {
   clipboard: string[] = [];
   copyText(text: string) {
     return this.reply("copyText", [text], () => (this.clipboard.unshift(text), { ok: true as const, value: null }));
+  }
+  /** What the person picks in a link's menu. */
+  menuPick: LinkMenuPick | null = null;
+  linkMenu(link: MenuLink) {
+    return this.reply("linkMenu", [link], () => ({ ok: true as const, value: this.menuPick }));
   }
   async blobText(sha256: string) {
     const bytes = this.blobs.get(sha256);

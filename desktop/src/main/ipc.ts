@@ -6,7 +6,7 @@
  * across the boundary.
  */
 import { validateInstall } from "../shared/cli";
-import { CH, InvalidPayload, validate, type OpenTarget, type Result, type WindowState } from "../shared/ipc";
+import { CH, InvalidPayload, validate, type LinkMenuPick, type OpenTarget, type Result, type WindowState } from "../shared/ipc";
 import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesState } from "../shared/profiles";
 import { parseRef, portalPath } from "../shared/refs";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
@@ -21,6 +21,7 @@ import type { BrowserViewManager } from "./browser-views";
 import { isTouchScopeAuthorized } from "../shared/widget-sandbox";
 import { storeManifestDocPath } from "../shared/canvas/contract";
 import type { WidgetWindows } from "./widget-windows";
+import { hasPortalPage, linkItems, type ChooseMenu } from "./context-menu";
 import { allowsWidgetIpc } from "./widget-window-state";
 import type { WindowWidget, WidgetRequest } from "../shared/widget-window";
 import type { WidgetViewManager } from "./widget-views";
@@ -32,7 +33,7 @@ import type { ProfileActivator } from "./profile/profile-activator";
 import { ProfileStoreError, serverUrlOf, type Profile, type ProfileStore } from "./profile/profile-store";
 import { FirstRun } from "./profile/first-run";
 import { KeyStoreUnavailable } from "./profile/secrets";
-import { allowedExternal, validSender } from "./security";
+import { externalRefusal, validSender } from "./security";
 import type { AppSettingsStore } from "./settings";
 import type { Telemetry } from "./telemetry";
 import type { Privacy } from "./telemetry/privacy";
@@ -117,6 +118,8 @@ export type IpcDeps = {
   openExternal: (url: string) => Promise<void>;
   /** The system clipboard (Electron's `clipboard.writeText`); absent: `copyText` answers 404. */
   copy?: (text: string) => void;
+  /** Shows a system menu; the id of what was picked. Absent: `linkMenu` answers 404. */
+  menu?: ChooseMenu;
   /** Moves native keyboard focus back to the host window (e.g. opening chat from a child WebContentsView). */
   focusHost?: () => void;
   /** The owner's notifications on this Mac; absent: the calls answer 404. */
@@ -665,25 +668,30 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(CH.setNotificationSink, guard((c: unknown) => b.setSink(...validate.sink(c))));
   handle(CH.openNotificationSettings, guard(() => (d.notify ? d.notify.openSettings() : noNotify())));
   const open = async (url: string): Promise<Result<null>> => {
-    if (!allowedExternal(url, b.serverUrl)) return refused(403, "that link may not open outside the app");
+    const no = externalRefusal(url, b.serverUrl);
+    if (no) return refused(403, no);
     await d.openExternal(url);
     return { ok: true, value: null };
   };
   handle(CH.resolveRefs, guard((r: unknown) => b.resolveRefs(...validate.refs(r))));
+  /** The Portal address of a ref (or of its home). */
+  const portalAddress = async (r: string | undefined): Promise<Result<string>> => {
+    const blob = r === undefined ? null : parseRef(r);
+    if (blob?.kind === "blob") {
+      // A blob opens only through a signed link, never `/b/<sha>` bare.
+      if (!SHA256.test(blob.id)) return refused(400, `no blob for ${r}`);
+      const link = await b.blobLink(blob.id);
+      return link.ok ? { ok: true, value: b.serverUrl + link.value } : link;
+    }
+    const path = r === undefined ? "/" : portalPath(r);
+    if (path === null) return refused(400, `no Portal page for ${r}`);
+    return { ok: true, value: b.serverUrl + path };
+  };
   handle(
     CH.openPortal,
     guard(async (ref: unknown) => {
-      const [r] = validate.ref(ref);
-      const blob = r === undefined ? null : parseRef(r);
-      if (blob?.kind === "blob") {
-        // A blob opens only through a signed link, never `/b/<sha>` bare.
-        if (!SHA256.test(blob.id)) return refused(400, `no blob for ${r}`);
-        const link = await b.blobLink(blob.id);
-        return link.ok ? open(b.serverUrl + link.value) : link;
-      }
-      const path = r === undefined ? "/" : portalPath(r);
-      if (path === null) return refused(400, `no Portal page for ${r}`);
-      return open(b.serverUrl + path);
+      const at = await portalAddress(...validate.ref(ref));
+      return at.ok ? open(at.value) : at;
     }),
   );
   handle(CH.openExternal, guard((u: unknown) => open(...validate.url(u))));
@@ -694,6 +702,27 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       if (!d.copy) return refused(404, "No clipboard in this build");
       d.copy(text);
       return { ok: true, value: null };
+    }),
+  );
+
+  handle(
+    CH.linkMenu,
+    guard(async (l: unknown): Promise<Result<LinkMenuPick | null>> => {
+      const [link] = validate.menuLink(l);
+      const { menu, copy } = d;
+      if (!menu || !copy) return refused(404, "No menu in this build");
+      const act = await menu(linkItems(link));
+      if (act === null) return { ok: true, value: null };
+      if (act === "selected") {
+        copy(link.selected ?? "");
+        return { ok: true, value: null };
+      }
+      if (act === "open") return { ok: true, value: { act } };
+      // A chat has no Portal page: its ref is copied.
+      const at: Result<string> = "url" in link ? { ok: true, value: link.url } : hasPortalPage(link.ref) ? await portalAddress(link.ref) : { ok: true, value: link.ref };
+      if (at.ok && act === "copy") copy(at.value);
+      const done = at.ok && act === "browser" ? await open(at.value) : at;
+      return { ok: true, value: { act, ...(done.ok ? {} : { error: done.error }) } };
     }),
   );
 

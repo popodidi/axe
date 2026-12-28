@@ -100,6 +100,7 @@ const api: AxeApi = {
   docComment: (write) => ipcRenderer.invoke(CH.docComment, write),
   openExternal: (url) => ipcRenderer.invoke(CH.openExternal, url),
   copyText: (text) => ipcRenderer.invoke(CH.copyText, text),
+  linkMenu: (link) => ipcRenderer.invoke(CH.linkMenu, link),
   blobUrl,
   blobText: (sha256) => ipcRenderer.invoke(CH.blobText, sha256),
   htmlFrameUrl,
@@ -181,6 +182,7 @@ const api: AxeApi = {
 const widgetApi: Partial<AxeApi> = {
   onWindowWidget: (cb) => listen(CH.windowWidget, cb),
   widgetRequest: (request) => ipcRenderer.send(CH.widgetRequest, request),
+  linkMenu: api.linkMenu,
   ...(!process.argv.includes("--store-widget") && { hubTouch: api.hubTouch }),
   ...(!process.argv.includes("--store-widget") && { terminal: api.terminal, onTerminal: api.onTerminal }),
   hubSubscribe: api.hubSubscribe,

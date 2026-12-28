@@ -36,6 +36,10 @@ rights as the doc read; `server.rs`, `doc_download`). `axe doc set` prints it un
 show <path> --link` prints only it, `/api/docs` replies carry it as `url`, and
 board `doc:` refs use it. It needs `[server] domain` (the portal
 `{scheme}://D`).
+On the full page, **Copy** beside a Markdown code block copies the code
+without the fences, preserving indentation and blank lines. If copying fails,
+select the code and copy it by hand.
+
 The page, the dashboard and Axe Desktop (chat messages, doc, task and run
 panes) render Markdown with one shared renderer
 (`packages/ui/src/markdown/markdown.tsx`): sanitized (GFM, highlighted

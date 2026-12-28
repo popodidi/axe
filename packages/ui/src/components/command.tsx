@@ -11,10 +11,13 @@ export function CopyButton({
   text,
   label,
   onCopy,
+  generatedLabels = false,
 }: {
   text: string;
   label: string;
   onCopy: CopyHandler;
+  // For documents whose text nodes are used for selections and annotations.
+  generatedLabels?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -22,7 +25,7 @@ export function CopyButton({
   return (
     <Button
       aria-label={label}
-      title={text}
+      title={generatedLabels ? label : text}
       onClick={async () => {
         // A handler that throws is a failed copy, like one that returns false.
         const ok = await Promise.resolve()
@@ -35,12 +38,14 @@ export function CopyButton({
       }}
     >
       <span className={styles.copy}>
-        <span data-hidden={copied}>Copy</span>
-        <span data-hidden={!copied} aria-hidden={!copied}>
+        <span data-hidden={copied} data-label={generatedLabels ? "Copy" : undefined}>
+          {!generatedLabels && "Copy"}
+        </span>
+        <span data-hidden={!copied} aria-hidden={!copied} data-label={generatedLabels ? "Copied" : undefined}>
           <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.check}>
             <path d="M3 8.5l3 3 7-7" />
           </svg>
-          Copied
+          {!generatedLabels && "Copied"}
         </span>
       </span>
     </Button>

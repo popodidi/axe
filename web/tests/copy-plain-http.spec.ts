@@ -65,3 +65,29 @@ test("when nothing can copy, the key is selected and says so", async ({ page, ba
   expect(await page.evaluate(() => String(window.getSelection()))).toBe(SECRET);
   await page.screenshot({ path: info.outputPath("select-and-copy.png") });
 });
+
+test("folder doc code copies via selection and reports a failed retry", async ({ page, baseURL }) => {
+  await mockDesk(page);
+  const plain = "  echo '<ready>'\n\n\tfinish";
+  const samples = "```\n" + plain + "\n```";
+  const V = "c".repeat(40);
+  await page.route("http://axe.test/api/session", (route) => route.fulfill({ headers: cors, json: { read: true } }));
+  await page.route("http://axe.test/api/docs/file**", (route) => route.fulfill({
+    headers: cors,
+    json: { path: "guide", version: V, kind: "folder", files: [{ path: "examples.md", content: samples }] },
+  }));
+  await page.goto(`http://axe-plain.test:${new URL(baseURL!).port}/d/guide?server=http://axe.test`);
+  const copy = page.getByRole("button", { name: "Copy code" }).last();
+  await expect(copy).toBeVisible();
+  expect(await page.evaluate(() => window.isSecureContext)).toBe(false);
+  await page.evaluate(() => {
+    document.addEventListener("copy", () => { document.body.dataset.copied = String(getSelection()); }, { once: true });
+  });
+  await copy.click();
+  await expect(copy.locator('[data-label="Copied"]')).toHaveAttribute("data-hidden", "false");
+  expect(await page.evaluate(() => document.body.dataset.copied)).toBe(plain);
+  await page.evaluate(() => { document.execCommand = () => false; });
+  await copy.click();
+  await expect(page.locator("h2", { hasText: "Copy failed; select the text" })).toBeVisible();
+  await expect(copy.locator('[data-label="Copy"]')).toHaveAttribute("data-hidden", "false");
+});

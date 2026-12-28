@@ -752,8 +752,9 @@ enum Channel {
   CHANNEL_BLOB_TEXT = 154 [(name) = "blob-text"];
   CHANNEL_KEEP_REPORT = 155 [(name) = "keep-report"];
   CHANNEL_ISSUE_REPORT = 156 [(name) = "issue-report"];
-  CHANNEL_TERMINAL = 157;
-  CHANNEL_TERMINAL_EVENT = 158 [(name) = "terminal-event"];
+  CHANNEL_LINK_MENU = 157 [(name) = "link-menu"];
+  CHANNEL_TERMINAL = 158;
+  CHANNEL_TERMINAL_EVENT = 159 [(name) = "terminal-event"];
 }
 
 // What you did to the data the window shows.
@@ -1194,9 +1195,12 @@ enum Control {
   CONTROL_REPORT_ISSUE = 401 [(name) = "report-issue"];
   CONTROL_REPORT_OPENED = 402 [(name) = "report-opened"];
   CONTROL_REPORT_SECURITY = 403 [(name) = "report-security"];
-  CONTROL_TERMINAL_LOCAL = 404 [(name) = "terminal-local"];
-  CONTROL_TERMINAL_PRESET = 405 [(name) = "terminal-preset"];
-  CONTROL_TERMINAL_RECONNECT = 406 [(name) = "terminal-reconnect"];
+  CONTROL_BROWSER_COPY_LINK = 404 [(name) = "browser-copy-link"];
+  CONTROL_BROWSER_REFUSED = 405 [(name) = "browser-refused"];
+  CONTROL_LINK_COPY = 406 [(name) = "link-copy"];
+  CONTROL_TERMINAL_LOCAL = 407 [(name) = "terminal-local"];
+  CONTROL_TERMINAL_PRESET = 408 [(name) = "terminal-preset"];
+  CONTROL_TERMINAL_RECONNECT = 409 [(name) = "terminal-reconnect"];
 }
 
 // A key chord the app acts on. No other key is looked at.

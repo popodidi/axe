@@ -867,3 +867,41 @@ test("the comments drawer slides like the task pane", async ({ page }) => {
     "overlay",
   );
 });
+
+const highlighted = "function sum(a, b) {\n  const result = a + b;\n\n  return result;\n}\n";
+const plain = "  echo '<ready>'\n\n\tfinish";
+const samples = `# Examples\n\nBefore\n\n\`\`\`js\n${highlighted}\n\`\`\`\n\n\`\`\`\n${plain}\n\`\`\`\n\nAfter`;
+
+test("code copies preserve source and leave existing comment ranges intact", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const { comments } = await mock(page, "examples.md", samples);
+  for (const quote of ["const result = a + b;", "After"]) {
+    comments.push({
+      id: comments.length + 1, state: "open", replies: [], kind: "line",
+      path: "examples.md", version: V, anchor: { quote }, body: "Review", author: "owner",
+      created_at: "2026-12-14T10:00:00Z", placement: { status: "anchored", version: V },
+    });
+  }
+  await page.goto("/d/examples.md?server=http://axe.test");
+  await expect(page.locator("pre .hljs-keyword").first()).toBeVisible();
+  const buttons = page.getByRole("button", { name: "Copy code" });
+  await expect(buttons).toHaveCount(2);
+  for (const [i, source] of [highlighted, plain].entries()) {
+    const button = buttons.nth(i);
+    const before = await button.boundingBox();
+    await button.press("Enter");
+    await expect(button.locator('[data-label="Copied"]')).toHaveAttribute("data-hidden", "false");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(source);
+    expect(await button.boundingBox()).toEqual(before);
+  }
+  await expect.poll(() => page.evaluate(() =>
+    Array.from(CSS.highlights.get("doc-comment") ?? [], String).sort(),
+  )).toEqual(["After", "const result = a + b;"]);
+  const selection = await page.locator("article").evaluate((article) => {
+    getSelection()!.selectAllChildren(article);
+    return String(getSelection());
+  });
+  expect(selection).toContain("After");
+  expect(selection).not.toContain("Copy");
+  expect(selection).not.toContain("Copied");
+});

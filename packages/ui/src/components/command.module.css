@@ -23,3 +23,7 @@
   stroke: currentcolor;
   stroke-width: 1.75;
 }
+
+.copy > [data-label]::after {
+  content: attr(data-label);
+}

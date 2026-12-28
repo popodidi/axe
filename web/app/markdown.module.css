@@ -1,0 +1,18 @@
+/* Only the pre scrolls. Reserve the button's column even on touch screens. */
+.block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  background: var(--surface-2);
+  border-radius: var(--radius-md);
+}
+
+.block > button {
+  margin: var(--space-1);
+  user-select: none;
+}
+
+.block > button:focus-visible {
+  outline: var(--space-quarter) solid var(--text-primary);
+  outline-offset: var(--space-quarter);
+}

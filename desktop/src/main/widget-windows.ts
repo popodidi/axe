@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { BrowserWindow, screen, type WebContents } from "electron";
 import { validateManifest } from "../shared/canvas/contract";
-import { CH } from "../shared/ipc";
+import { CH, MAX_COPY } from "../shared/ipc";
 import { supportsWindow, type WindowWidget, type WidgetRequest } from "../shared/widget-window";
 import { isClosePaneShortcut } from "./close-pane-shortcut";
 import type { HubIpcBridge } from "./hub/hub-ipc-bridge";
@@ -79,7 +79,7 @@ export class WidgetWindows {
   request(sender: number, request: WidgetRequest) {
     const entry = this.entries.get(sender);
     if (!entry || entry.profile !== this.deps.profile()) return;
-    if (request?.type === "link" && typeof request.target === "string" && request.target.length <= 8192) {
+    if (request?.type === "link" && typeof request.target === "string" && request.target.length <= MAX_COPY) {
       const { pane, newTab, altKey, view } = request.options ?? {};
       const link: WidgetRequest = { type: "link", target: request.target, options: { pane, newTab, altKey, view } };
       this.deps.showMain();

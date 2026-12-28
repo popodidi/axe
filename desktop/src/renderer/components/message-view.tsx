@@ -100,6 +100,7 @@ function Attachments({ list, by, at }: { list: Attachment[]; by: string; at: str
           {images.map((a) => (
             <button data-command="link.open"
               data-control="attachment-image"
+              data-link={`blob:${a.sha256}`}
               key={a.sha256}
               type="button"
               className={styles.thumb}
@@ -130,6 +131,7 @@ function Attachments({ list, by, at }: { list: Attachment[]; by: string; at: str
             <div key={a.sha256} className={styles.file}>
               <button data-command="link.open"
                 data-control="attachment-file"
+                data-link={`blob:${a.sha256}`}
                 type="button"
                 className={styles.fileOpen}
                 aria-label={`Open file ${a.name}`}
@@ -143,7 +145,7 @@ function Attachments({ list, by, at }: { list: Attachment[]; by: string; at: str
                   {[a.mime, size(a.size)].filter(Boolean).join(" · ")}
                 </span>
               </button>
-              <a data-control="attachment-download" className={styles.fileAction} href={api.blobUrl(a.sha256)} download={a.name}>
+              <a data-control="attachment-download" data-link={`blob:${a.sha256}`} className={styles.fileAction} href={api.blobUrl(a.sha256)} download={a.name}>
                 Download
               </a>
             </div>

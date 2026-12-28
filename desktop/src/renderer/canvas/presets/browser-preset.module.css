@@ -245,6 +245,11 @@
   flex-shrink: 0;
 }
 
+.blockedText {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .authBar {
   display: flex;
   align-items: center;
@@ -377,6 +382,15 @@
   font-size: var(--text-label);
   color: var(--text-secondary);
   overflow-wrap: anywhere;
+}
+
+/* A long address keeps the buttons in view. */
+.stateUrl {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: var(--text-caption);
 }
 
 .stateActions {
