@@ -372,7 +372,12 @@ test("a bot sees a terminal only in a screenshot it was allowed, and never types
     expect((await asked.done).err).toContain("rc_denied");
     const again = rc.start("do", "workspace.screenshot", `target=pane:${pane}`, "format=png", "scale=1", "--json");
     await rc.page.getByTestId("rc-consent-run").click({ timeout: 10_000 });
-    const shot = (await again.done).out;
+    let { out: shot } = await again.done;
+    // The closing dialog may still cover the pane; the permission holds for the run.
+    if (!shot) {
+      await expect(rc.page.getByTestId("rc-consent-dialog")).toBeHidden();
+      shot = await rc.bot("do", "workspace.screenshot", `target=pane:${pane}`, "format=png", "scale=1", "--json");
+    }
     const sha = /[0-9a-f]{64}/.exec(shot)![0];
     const png = await rc.rig.apiBlob(sha);
     const text = await rc.page.evaluate(async (bytes) => {

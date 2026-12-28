@@ -233,7 +233,7 @@ fn nothing_outlives_whoever_opened_it() {
 #[test]
 fn a_job_left_behind_does_not_hold_up_the_end() {
     let mut s = Shell::open(&[]);
-    s.run("(trap '' HUP; exec sleep 600) & echo job=$!; exit 0");
+    s.run("(trap '' HUP; exec sleep 600) & echo job=$! ; exit 0");
     let job = s.number("job");
     assert!(matches!(s.next_control(), Out::Exit { code: Some(0), .. }));
     assert!(gone(job));
