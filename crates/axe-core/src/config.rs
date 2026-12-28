@@ -299,8 +299,8 @@ pub struct Telemetry {
     /// The most that may be sent, whatever a user of this machine or an Axe
     /// (macOS) connected to this server chose.
     pub send: TelemetryLevel,
-    /// Where it is sent: an `https://` address. Empty: the build's own, and
-    /// no build has one yet.
+    /// Where it is sent: an `https://` address. Empty: the build's own,
+    /// which a debug build does not have.
     pub endpoint: String,
 }
 

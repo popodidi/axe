@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AXE_CHAT_MANIFEST, AXE_DOC_MANIFEST } from "../../shared/canvas/presets";
 import { CH } from "../../shared/ipc";
 import { Telemetry } from "./index";
-import { logPlace } from "./config";
+import { address, DESTINATION, logPlace } from "./config";
 import { Panes } from "./panes";
 import { Presses } from "./presses";
 import { Recorder } from "./recorder";
@@ -210,6 +210,21 @@ describe("the off switches", () => {
     const h = home(null);
     writeFileSync(join(h, "c.toml"), '[telemetry]\ndir = "~/logs"\n');
     expect(await logPlace({ AXE_CONFIG: join(h, "c.toml") }, h)).toEqual({ dir: join(h, "logs"), enabled: true, send: "usage", endpoint: "" });
+  });
+
+  it("sends to its own build's address unless the file names another", async () => {
+    const at = async (toml: string | null, own?: string) => address(await logPlace({}, home(toml), own));
+    expect(DESTINATION).toBe("https://telemetry.axe-os.io");
+    expect(await at(null, DESTINATION)).toBe(DESTINATION);
+    expect(await at('[telemetry]\nendpoint = " "\n', DESTINATION)).toBe(DESTINATION);
+    expect(await at('[telemetry]\nendpoint = "https://a.example/"\n', DESTINATION)).toBe("https://a.example");
+    // One that may not be used is not replaced by ours.
+    expect(await at('[telemetry]\nendpoint = "http://a.example"\n', DESTINATION)).toBeNull();
+    // A development run.
+    expect(await at(null)).toBeNull();
+    const host = (destination?: string) => new Telemetry({ info: { version: "1.0.0", commit: null, edge: false }, privacy: NO_PRIVACY, env: {}, home: home("[telemetry]\nsend = \"off\"\n"), destination }).updateHost();
+    expect(await host()).toBeNull();
+    expect(await host(DESTINATION)).toMatchObject({ to: DESTINATION, install: { version: "1.0.0", channel: "release" } });
   });
 
   const run = async (h: string, env: NodeJS.ProcessEnv, shell?: string) => {

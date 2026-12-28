@@ -1,7 +1,7 @@
 /**
  * Sends what the user allowed of Axe Desktop's log. Loaded only when there is
- * a destination, and no build has one yet. `telemetry/` at the top of the
- * repository lists all that can be sent.
+ * a destination. `telemetry/` at the top of the repository lists all that can
+ * be sent.
  *
  * Basic goes to the destination itself, Usage to the axe server the app is
  * connected to, which passes it on.

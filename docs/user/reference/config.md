@@ -377,7 +377,8 @@ limits (7 days, 50 MB), which are fixed. `send` is the most that may be sent,
 anything but `usage` also refuses the Usage of its nodes and connected apps,
 and is the most its users can turn on in Axe (macOS).
 `endpoint` is where it goes, an `https://` address (or `http://` on this
-machine). Empty means the build's own, and no build has one, so nothing is sent.
+machine). Empty means the build's own: `https://telemetry.axe-os.io` in a release, none
+in a debug build, which then sends nothing.
 
 ```toml
 [telemetry]

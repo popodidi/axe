@@ -1,7 +1,7 @@
 //! Sends what the user allowed of the local log (`telemetry/` at the top of
 //! the repository says what that can be). Nothing leaves without a
-//! destination and the user's answers ([`allowed`]), and no build has a
-//! destination yet.
+//! destination, which only release builds have, and the user's answers
+//! ([`allowed`]).
 //!
 //! One thread does everything here. It makes batches from the log
 //! ([`batches`]), keeps them on disk ([`outbox`]) until the other side says
