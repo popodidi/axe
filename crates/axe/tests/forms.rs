@@ -578,7 +578,11 @@ fn a_chat_form_is_one_card_that_follows_its_form() {
 fn call(srv: &Server, key: &str, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
     let r = ureq::request(method, &format!("{}{path}", srv.url))
         .set("Authorization", &format!("Bearer {key}"));
-    match body.map_or_else(|| r.clone().call(), |b| r.clone().send_json(b)) {
+    let r = match body {
+        Some(b) => r.send_json(b),
+        None => r.call(),
+    };
+    match r {
         Ok(r) => (r.status(), r.into_json().unwrap()),
         Err(ureq::Error::Status(c, r)) => (c, r.into_json().unwrap_or(Value::Null)),
         Err(e) => panic!("{method} {path}: {e}"),
