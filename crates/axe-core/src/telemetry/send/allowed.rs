@@ -15,8 +15,6 @@ const DESTINATION: Option<&str> = match cfg!(debug_assertions) {
 pub struct Allowed {
     pub basic_since: Option<u64>,
     pub usage_since: Option<u64>,
-    /// Whether agents may send reports on their own, for the version check.
-    pub auto_reports: bool,
 }
 
 /// The configured destination without its last `/`, if batches may go there:
@@ -92,6 +90,5 @@ pub fn allowed(cfg: &Telemetry, c: &Choices) -> Allowed {
         basic_since: Some(notice.max(c.basic_at.unwrap_or(0))),
         // Without the time of the answer it is not known what it covers.
         usage_since: c.usage_at.filter(|_| usage),
-        auto_reports: c.auto_reports,
     }
 }

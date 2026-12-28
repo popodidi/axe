@@ -160,6 +160,11 @@ const telemetry = new Telemetry({
       const { width } = image.getSize();
       return width ? (width > 1600 ? image.resize({ width: 1600 }) : image).toJPEG(80) : null;
     },
+    openUrl: (url) => shell.openExternal(url),
+    openFolder: async (path) => {
+      const failed = await shell.openPath(path);
+      if (failed) throw new Error(failed);
+    },
     osVersion: () => process.getSystemVersion(),
   },
 });

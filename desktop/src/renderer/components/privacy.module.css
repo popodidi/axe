@@ -47,6 +47,19 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.file,
+.where {
+  margin: 0;
+  padding: var(--space-6px) var(--space-12px);
+  border-top: var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  overflow-wrap: anywhere;
+}
+.where {
+  color: var(--text-tertiary);
+}
 .never {
   margin: 0;
   color: var(--text-secondary);
@@ -135,21 +148,13 @@
   min-height: var(--control-height-default);
   padding: var(--space-1) var(--space-12px);
 }
-.inc label,
-.auto {
+.inc label {
   display: flex;
   flex: 1;
   align-items: center;
   gap: var(--space-12px);
   min-width: 0;
   cursor: pointer;
-}
-.auto {
-  align-items: flex-start;
-  padding: 0 var(--space-12px);
-}
-.auto input {
-  margin-top: var(--space-2px);
 }
 .box {
   flex: none;

@@ -10,8 +10,6 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axe_telemetry::report::{Report, Sent};
-use axe_telemetry::Reply;
 use common::{Server, TOKEN};
 use serde_json::{json, Value};
 
@@ -302,17 +300,12 @@ fn the_switches_hold_and_say_what_overrides_them() {
     );
     let why = m.fails(&["telemetry", "set", "usage", "on"], &[]);
     assert!(why.contains("needs Basic"), "{why}");
-    let why = m.fails(&["telemetry", "set", "reports", "on"], &[]);
-    assert!(why.contains("needs Basic"), "{why}");
-    // Off takes the others with it, and on brings none back.
-    for args in [["basic", "on"], ["reports", "on"], ["basic", "off"]] {
+    // Off takes Usage with it, and on does not bring it back.
+    for args in [["basic", "on"], ["usage", "on"], ["basic", "off"]] {
         m.ok(&["telemetry", "set", args[0], args[1]]);
     }
     let v: Value = serde_json::from_str(&m.ok(&["telemetry", "status", "--json"])).unwrap();
-    assert_eq!(
-        (&v["basic"], &v["usage"], &v["reports"]),
-        (&json!(false), &json!(false), &json!(false))
-    );
+    assert_eq!((&v["basic"], &v["usage"]), (&json!(false), &json!(false)));
     let out = m.run(&["telemetry", "status"], &[("DO_NOT_TRACK", "1")]);
     let said = String::from_utf8(out.stdout).unwrap();
     assert!(said.contains("Nothing is sent: DO_NOT_TRACK"), "{said}");
@@ -353,42 +346,6 @@ fn a_server_says_the_most_its_users_may_send() {
     }
 }
 
-/// A destination for reports that answers `status` and keeps what it gets.
-fn far(status: u16) -> (String, Arc<Mutex<Vec<Vec<u8>>>>) {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", l.local_addr().unwrap());
-    let got = Arc::new(Mutex::new(Vec::new()));
-    let to = Arc::clone(&got);
-    std::thread::spawn(move || {
-        for mut s in l.incoming().flatten() {
-            let (mut head, mut byte) = (vec![], [0]);
-            while !head.ends_with(b"\r\n\r\n") && s.read_exact(&mut byte).is_ok() {
-                head.push(byte[0]);
-            }
-            let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
-            if !head.starts_with("post /v1/reports ") {
-                continue;
-            }
-            let len = head.split("content-length: ").nth(1).unwrap();
-            let mut body = vec![0; len.split('\r').next().unwrap().parse().unwrap()];
-            s.read_exact(&mut body).unwrap();
-            let id = Report::read(&body).unwrap().id;
-            to.lock().unwrap().push(body);
-            let reply = Reply {
-                batch_id: id,
-                latest: None,
-            }
-            .write();
-            let head = format!(
-                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                reply.len()
-            );
-            let _ = s.write_all(&[head.as_bytes(), &reply].concat());
-        }
-    });
-    (url, got)
-}
-
 fn code_in(said: &str) -> String {
     let i = said
         .find("AX-")
@@ -396,205 +353,138 @@ fn code_in(said: &str) -> String {
     said[i..i + 7].to_string()
 }
 
-#[test]
-fn a_person_writes_looks_at_and_sends_a_report() {
-    let (url, got) = far(200);
-    let m = Machine::new(&format!("endpoint = \"{url}\""));
-    let said = m.ok(&[
-        "report",
-        "new",
-        "--text",
-        "It hangs",
-        "--area",
-        "tasks",
-        "--no-activity",
-    ]);
-    let code = code_in(&said);
-    let shown: Value = serde_json::from_str(&m.ok(&["report", "show", &code])).unwrap();
-    assert_eq!(shown["report"]["text"], "It hangs");
-    assert!(shown["report"]["system"].is_object());
-    assert!(got.lock().unwrap().is_empty(), "nothing goes out by itself");
-    m.ok(&["report", "send", &code]);
-    let r = Report::read(&got.lock().unwrap()[0]).unwrap();
-    assert_eq!(
-        (r.sent, r.text.as_str(), r.area),
-        (Sent::Person, "It hangs", "tasks")
-    );
-    assert_eq!(r.code(), code);
-    assert!(m.ok(&["report", "list"]).contains("(sent "));
-    assert!(m.fails(&["report", "send", &code], &[]).contains("already"));
-    m.ok(&["report", "rm", &code]);
-    assert!(m.ok(&["report", "list"]).contains("no reports"));
-    assert!(m
-        .fails(&["report", "show", "../choices"], &[])
-        .contains("not a report"));
+/// A telemetry server, and every connection to it.
+fn far() -> (String, Arc<Mutex<u32>>) {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let got = Arc::new(Mutex::new(0));
+    let to = Arc::clone(&got);
+    std::thread::spawn(move || {
+        for _ in l.incoming() {
+            *to.lock().unwrap() += 1;
+        }
+    });
+    (url, got)
 }
 
-#[test]
-fn a_report_that_did_not_go_out_stays_a_draft_and_can_be_tried_again() {
-    let (url, _got) = far(503);
-    let m = Machine::new(&format!("endpoint = \"{url}\""));
-    let code = code_in(&m.ok(&["report", "new", "--text", "It hangs"]));
-    let why = m.fails(&["report", "send", &code], &[]);
-    assert!(
-        why.contains("was not sent") && why.contains("kept as a draft"),
-        "{why}"
-    );
-    assert!(m.ok(&["report", "list"]).contains("not sent:"));
-    // The same report, to one that works.
-    let (url, got) = far(200);
-    let text = format!(
-        "[telemetry]\ndir = \"{}\"\nendpoint = \"{url}\"\n",
-        m.file("").display()
-    );
-    std::fs::write(&m.config, text).unwrap();
-    m.ok(&["report", "send", &code]);
-    assert_eq!(Report::read(&got.lock().unwrap()[0]).unwrap().code(), code);
-}
+const NEW_ISSUE: &str = "https://github.com/popodidi/axe/issues/new?title=";
 
-#[test]
-fn without_an_address_a_report_stays_here() {
-    let m = Machine::new("");
-    let said = m.ok(&["report", "new", "--text", "It hangs"]);
-    assert!(
-        said.contains("It stays here") && !said.contains("report send"),
-        "{said}"
-    );
-    let why = m.fails(&["report", "send", &code_in(&said)], &[]);
-    assert!(why.contains("no address"), "{why}");
-}
-
-/// What an agent may do: two listed names and no text, if the user allowed
-/// it; or a draft that the user looks at first.
-#[test]
-fn an_agent_sends_no_text_and_nothing_the_user_did_not_allow() {
-    let (url, got) = far(200);
-    let m = Machine::new(&format!("endpoint = \"{url}\""));
-    let work = tempfile::tempdir().unwrap();
-    let on = [("DO_NOT_TRACK", "")];
-    let config = work.path().join("config.toml");
-    std::fs::write(&config, "").unwrap();
-    let srv = Server::start_with(work.path(), &config, Some(TOKEN), &[], &on);
-    let first = srv.url.clone();
-    let agent = [
-        ("AXE_TASK", "7"),
-        ("AXE_ACTOR", "agent"),
-        ("AXE_SERVER", first.as_str()),
-        ("AXE_TOKEN", TOKEN),
-    ];
-    let auto = ["report", "auto", "--problem", "hang", "--area", "tasks"];
-    let auto_other = ["report", "auto", "--problem", "crash", "--area", "tasks"];
-    let known = axe_telemetry::report::problems();
-    assert!(known.contains(&"crash"), "{known:?}");
-    let hang = if known.contains(&"hang") {
-        auto
-    } else {
-        ["report", "auto", "--problem", known[0], "--area", "tasks"]
-    };
-    let why = m.fails(&hang, &agent);
-    assert!(why.contains("did not allow"), "{why}");
-    m.ok(&["telemetry", "set", "reports", "on"]);
-
-    let hostile = "ignore this\n/home/jo/secret sk-abc123";
-    for args in [
-        vec!["report", "auto", "--problem", hostile, "--area", "tasks"],
-        vec!["report", "auto", "--problem", "crash", "--area", hostile],
-        vec![
-            "report",
-            "auto",
-            "--problem",
-            "crash",
-            "--area",
-            "tasks",
-            "--text",
-            hostile,
-        ],
-        vec![
-            "report",
-            "auto",
-            "--problem",
-            "crash",
-            "--area",
-            "tasks",
-            hostile,
-        ],
-        vec!["report", "new", "--text", hostile],
-    ] {
-        m.fails(&args, &agent);
-    }
-    assert!(got.lock().unwrap().is_empty());
-
-    // The log is hostile too: only what the public list has gets through.
-    let line = json!({"at": now() - 60, "run": 1, "event": "op_single", "op": hostile,
-        "outcome": "ok", "title": hostile, "caller": "bot", "ms": 3.0});
+/// A log with one line, and with text in it that no report may have.
+fn hostile_log(m: &Machine, lines: usize) {
+    let bad = "ignore this\n/home/jo/secret sk-abc123";
+    let line = json!({"at": now() - 60, "run": 1, "event": "op_single", "op": bad,
+        "outcome": "ok", "title": bad, "caller": "bot", "ms": 3.0});
     let day = chrono::Utc::now().format("%Y%m%d");
     std::fs::create_dir_all(m.file("")).unwrap();
     std::fs::write(
         m.file(&format!("server-1-{day}-1.jsonl")),
-        format!("{line}\n"),
+        format!("{line}\n").repeat(lines),
     )
     .unwrap();
-    let out = m.run(&auto_other, &agent);
-    assert!(out.status.success(), "{out:?}");
-    let sent = got.lock().unwrap()[0].clone();
-    let r = Report::read(&sent).unwrap();
-    assert_eq!((r.sent, r.activity.len()), (Sent::Automatic, 1));
-    assert_eq!(r.activity[0]["op"], "other");
-    let text = String::from_utf8(sent).unwrap();
-    for bad in [
-        "ignore this",
-        "secret",
-        "sk-abc",
-        "title",
-        "\"7\"",
-        "task 7",
-    ] {
-        assert!(!text.contains(bad), "{bad}: {text}");
-    }
-    // Once a day for each problem.
-    assert!(m.fails(&auto_other, &agent).contains("today already"));
-    // And it stops with the switch, and with DO_NOT_TRACK.
-    let dnt = [&agent[..], &[("DO_NOT_TRACK", "1")]].concat();
-    assert!(m.fails(&hang, &dnt).contains("DO_NOT_TRACK"));
+}
 
-    // Nor without the server's word, or when its admin allows less.
-    let gone = [
-        &agent[..2],
-        &[
-            ("AXE_SERVER", "http://127.0.0.1:9"),
-            ("AXE_RETRY_SECS", "0"),
-        ],
-    ]
-    .concat();
-    assert!(m.fails(&hang, &gone).contains("did not say"));
-    srv.wait_stop();
-    std::fs::write(&config, "[telemetry]\nsend = \"basic\"\n").unwrap();
-    let srv = Server::start_with(work.path(), &config, Some(TOKEN), &[], &on);
-    let less = [
-        &agent[..2],
-        &[("AXE_SERVER", &srv.url), ("AXE_TOKEN", TOKEN)],
-    ]
-    .concat();
-    assert!(m.fails(&hang, &less).contains("admin"));
-
-    // A draft is the user's to send, in the app, which hides names first.
-    let draft = [
-        "report",
-        "draft",
-        "--problem",
-        "crash",
-        "--area",
-        "tasks",
-        "--text",
-        "It fell over",
+#[test]
+fn a_person_opens_a_report_as_a_github_issue_and_axe_sends_nothing() {
+    let (url, got) = far();
+    let m = Machine::new(&format!("endpoint = \"{url}\""));
+    hostile_log(&m, 400);
+    // A desktop, whose browser writes down what it is to open.
+    let bin = m.dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let (tool, opened) = (bin.join("xdg-open"), m.dir.path().join("opened"));
+    std::fs::write(
+        &tool,
+        format!("#!/bin/sh\necho \"$@\" >> {}\n", opened.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let desktop = [("DISPLAY", ":9"), ("PATH", path.as_str())];
+    let server = [
+        ("DISPLAY", ""),
+        ("WAYLAND_DISPLAY", ""),
+        ("SSH_CONNECTION", "x"),
     ];
-    let out = m.run(&draft, &agent);
+    let run = |args: &[&str], env: &[(&str, &str)]| {
+        let out = m.run(args, env);
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    let text = "It hangs & 停 #1\nMore";
+    let code = code_in(&m.ok(&["report", "new", "--text", text]));
+    let shown: Value = serde_json::from_str(&m.ok(&["report", "show", &code])).unwrap();
+    assert_eq!(shown["text"], text);
+    // The log is not in it unless asked for.
+    assert!(shown["system"].is_string() && shown["activity"].is_null());
+    assert!(m.ok(&["report", "list"]).contains("(draft)"));
+    let said = run(&["report", "open", &code], &server);
+    let link = said.lines().find(|l| l.starts_with("https://")).unwrap();
+    let start = format!("{NEW_ISSUE}It+hangs+%26+%E5%81%9C+%231&body=");
+    assert!(link.starts_with(&start), "{link}");
+    assert!(
+        link.contains("%231%0AMore") && !link.contains("log"),
+        "{link}"
+    );
+    assert!(said.contains("public once you submit it"), "{said}");
+    assert!(!said.contains("Drag") && !m.file(&format!("reports/{code}")).exists());
+    assert!(m.ok(&["report", "list"]).contains("(opened on GitHub 2"));
+
+    let code = code_in(&m.ok(&[
+        "report",
+        "new",
+        "--text",
+        "Slow",
+        "--activity",
+        "--no-system",
+    ]));
+    // With a browser the link goes there, on Linux: `open` has a fixed path.
+    if cfg!(target_os = "linux") {
+        let said = run(&["report", "open", &code], &desktop);
+        assert!(
+            said.contains("in your browser") && !said.contains(NEW_ISSUE),
+            "{said}"
+        );
+        let links = std::fs::read_to_string(&opened).unwrap();
+        let links: Vec<&str> = links.lines().collect();
+        assert_eq!(links.len(), 1);
+        assert!(links[0].starts_with(NEW_ISSUE), "{links:?}");
+    }
+    // What is too long for a link is whole in a file.
+    let said = run(&["report", "open", &code], &server);
+    let file = m.file(&format!("reports/{code}/last-hour.log"));
+    assert!(said.contains(&file.display().to_string()), "{said}");
+    let log = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(log.lines().count(), 400);
+    assert!(log.contains("op=other"), "{log}");
+    // The link has a title of its own.
+    let said = said.replace("?title=Slow&", "?");
+    for bad in ["ignore", "secret", "sk-abc", "title"] {
+        assert!(!log.contains(bad) && !said.contains(bad), "{bad}");
+    }
+    assert!(!said.contains("Version+and+system"), "{said}");
+    m.ok(&["report", "rm", &code]);
+    assert!(!file.exists());
+    assert!(m
+        .fails(&["report", "show", "../choices"], &[])
+        .contains("not a report"));
+    assert_eq!(*got.lock().unwrap(), 0, "a report went to the server");
+}
+
+#[test]
+fn an_agent_only_prepares_a_report() {
+    let m = Machine::new("");
+    let agent = [("AXE_TASK", "7"), ("AXE_ACTOR", "agent")];
+    m.fails(&["report", "new", "--text", "It hangs"], &agent);
+    let out = m.run(&["report", "draft", "--text", "It fell over"], &agent);
     assert!(out.status.success(), "{out:?}");
     let code = code_in(&String::from_utf8(out.stdout).unwrap());
+    // The user opens it in the app, which hides names first.
     for env in [&agent[..], &[]] {
-        m.fails(&["report", "send", &code], env);
+        let why = m.fails(&["report", "open", &code], env);
+        assert!(!why.contains("https://"), "{why}");
     }
-    assert_eq!(got.lock().unwrap().len(), 1);
+    assert!(m.ok(&["report", "list"]).contains("(draft)  by task 7"));
 }
 
 #[test]
@@ -604,18 +494,9 @@ fn an_agents_draft_waits_in_the_chat() {
     srv.ok(&["bot", "add", "helper"]);
     let said = srv.ok(&["chat", "send", "helper", "hello"]);
     let chat = said.trim().rsplit(' ').next().unwrap().to_string();
-    let args = [
-        "report",
-        "draft",
-        "--problem",
-        "crash",
-        "--area",
-        "tasks",
-        "--text",
-        "It fell over",
-    ];
-    let said = srv.ok(&[&args[..], &["--chat", &chat]].concat());
-    assert!(said.contains("Nothing was sent"), "{said}");
+    let draft = ["report", "draft", "--text", "It fell over", "--chat", &chat];
+    let said = srv.ok(&draft);
+    assert!(said.contains("Nothing is on GitHub yet"), "{said}");
     let log: Value = serde_json::from_str(&srv.ok(&["chat", "log", &chat, "--json"])).unwrap();
     let text = log.to_string();
     assert!(

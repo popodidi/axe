@@ -3,8 +3,8 @@
 // - Basic: a version check once a day, and crashes. On unless you turn it off.
 // - Usage: hourly counts and timings of what Axe did. Off unless you turn it on.
 //
-// A problem report is the one other thing, and is not here: README.md says
-// what is in it, report.json has its lists.
+// A problem report is not here: it is a GitHub issue that a person submits
+// (README.md).
 //
 // An event holds numbers, yes or no, and names from the fixed lists in
 // names.proto. There is no field for text, and CI refuses a new one: a prompt,
@@ -100,8 +100,8 @@ message VersionCheck {
   uint32 crashes = 6;
   // Whether Usage is on.
   bool usage_on = 7;
-  // Whether agents may send problem reports without asking (report.json).
-  bool auto_reports_on = 8;
+  // Never sent by a release.
+  reserved 8;
 }
 
 // A crash, sent after the next start.

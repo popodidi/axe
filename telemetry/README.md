@@ -10,8 +10,8 @@ development build (`cargo run`, or Axe (macOS) run from its source).
 - [`events.proto`](events.proto) is the whole list: every event and every
   field, with a comment on each. If it is not there, it is not sent.
 - [`names.proto`](names.proto) has the fixed lists of names a field can hold.
-- [`report.json`](report.json) is what a [problem report](#problem-reports) can
-  hold besides what you write in it.
+- [`report.json`](report.json) is what the log in a
+  [problem report](#problem-reports) can hold.
 
 To see what one version can send, open this folder at that version's tag.
 
@@ -53,29 +53,33 @@ its list is sent as `other`. CI refuses a field for text.
 
 ## Problem reports
 
-You can write us a report when something is wrong: **Report a problem** in Axe
-(macOS), or `axe report new`. Nothing of it leaves your machine before you press
-**Send**. What it can have, each part only if you leave it ticked:
+**We get no problem report: it becomes a GitHub issue that you submit
+yourself.** **Report a problem** in Axe (macOS), or `axe report`, opens a new
+issue of this repository in your browser, with everything filled in. Axe has no
+GitHub account and posts nothing. The issue is public, under your name, once
+you submit it. What it can have:
 
 - what you wrote;
-- the version of Axe and the system;
-- the last hour of the [local log](../docs/user/guides/activity-log.md): the
-  events and fields in [`report.json`](report.json), so numbers, yes or no, and
-  names from its lists;
-- error messages, with paths, names, addresses and keys hidden. You see them
-  first;
-- a screenshot. It is off until you tick it.
+- the version of Axe and the system, unless you untick it;
+- only if you tick it:
+  - the last hour of the [local log](../docs/user/guides/activity-log.md): the
+    events and fields in [`report.json`](report.json), so numbers, yes or no,
+    and names from its lists;
+  - error messages, with paths, names, addresses and keys hidden. You see them
+    first;
+  - a screenshot.
 
-An agent can prepare one (`axe report draft`), and you look at it and send it. If you allow it (off
-by default), an agent may also send one on its own (`axe report auto`), once a day for
-each problem and five a day in all. That one has a problem and
-an area from the lists in `report.json`, the version and the last hour. It has
-no text, no error messages and no screenshot: the format refuses them
-([`src/report.rs`](src/report.rs)).
+What is too long for a link, and the screenshot, are saved to a folder on your
+machine for you to drag into the issue.
 
-Each report has a code such as `AX-7K2M` to quote when you ask for help. Your
-machine keeps every report for 90 days: **Settings → Privacy**, or `axe report
-list`.
+An agent can prepare a report (`axe report draft`). Only you can open the
+issue.
+
+Your machine keeps every report for 90 days, with a code such as `AX-7K2M`:
+**Settings → Privacy**, or `axe report list`.
+
+**Report a security problem privately**, with
+[this form](https://github.com/popodidi/axe/security/advisories/new).
 
 ## Look at it
 
@@ -151,7 +155,7 @@ they are a promise:
 - **IP addresses are dropped** where the upload arrives, and never stored or
   logged. They only pick a counter, in memory and for a minute at most, that
   keeps one sender from flooding us.
-- **Uploads and problem reports are deleted after 90 days.** Sums made from them, with no ids, are
+- **Uploads are deleted after 90 days.** Sums made from them, with no ids, are
   kept.
 
 ## For maintainers
@@ -171,7 +175,6 @@ AXE_BLESS=1 cargo test -p axe-os --test telemetry_spec   # twice after a new nam
   keep sending them. CI compares `numbers.lock` with the base branch
   (`scripts/check_telemetry.py`).
 - **`report.json`** has the lists of the local logs too, made by the same test.
-  Its `problems` and `areas` are written by hand.
 - **No text or bytes in an event.** The random ids at the top of a batch are
   the only bytes; the test has the short list of them.
 - **Dictionaries and samples never change either.** `dictionaries/` holds the

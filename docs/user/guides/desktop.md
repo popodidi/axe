@@ -1699,12 +1699,11 @@ What each entry means and how to turn it off (`[telemetry] enabled = false` in
 - **Version check and crash reports** and **Usage**
   ([what they send, and how often](../../../telemetry/README.md)). A server's
   admin can allow less than you do; the page then says so. Turning off the
-  first turns off Usage and agents' own reports too. [Update
+  first turns off Usage too. [Update
   checks](#6-updates-and-check-for-updates) go on.
 - **Last sent**, and **View** for everything recorded on this Mac.
 - **See what is sent** opens the public list on GitHub, at the version you run.
-- **Problem reports**: whether agents may send reports without any text on
-  their own (off at first), and every report with its code, for 90 days.
+- **Problem reports**: every report on this Mac with its code, for 90 days.
 
 The setup says what Axe sends under its sign-in button, and nothing goes out before
 that. If you upgraded instead, Axe tells you once, and asks
@@ -1712,15 +1711,21 @@ about Usage in the same dialog: after a bot has answered, when nothing runs and
 you are not typing. Closing it is not a no; Axe asks once more after 7 days.
 
 To report a problem, use **Help → Report a Problem…**, ⌘K or the Privacy page.
-The dialog shows each part before anything is sent: your words, the app and
-system, the last hour of activity (this Mac's and the server's), error messages
-with paths, names, addresses and keys hidden, and a picture of the window. Only
-what is ticked is in the report. Error messages and the picture start unticked.
-One that could not be sent stays a draft, with **Retry**.
+Say what happened and press **Open GitHub issue**: your browser opens a new
+issue with everything filled in. It is public once you submit it there; Axe
+posts nothing itself.
+
+The dialog shows each part first. Your words and the app and system are in the
+issue. The last hour of the log (this Mac's and the server's), error messages
+with paths, names, addresses and keys hidden, and a picture of the window are
+only in it if you tick them. A long log and the picture do not fit into a link:
+Axe opens a folder with the files, for you to drag into the issue.
+
+Without a GitHub account, use **Copy** or **Keep as draft**. For a security
+problem, **Report it privately** opens GitHub's private form.
 
 An agent's report opens in the same dialog, from the **Review** button in the
-chat. Its error messages start ticked, unless Axe could not look up the names to
-hide in them.
+chat. Only you can open the issue.
 
 ## 7. Uninstall and cleanup
 

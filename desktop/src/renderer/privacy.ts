@@ -8,11 +8,11 @@ export type PrivacyActions = {
   report: (from: ReportFrom) => void;
   /** Settings, on the Privacy page. */
   settings: () => void;
-  /** Whether a report can be sent at all. Without an address an error offers no Report button. */
-  canSend: boolean;
+  /** Whether the window can show the dialog yet. Until then an error offers no Report button. */
+  canReport: boolean;
 };
 
-const NONE: PrivacyActions = { report: () => {}, settings: () => {}, canSend: false };
+const NONE: PrivacyActions = { report: () => {}, settings: () => {}, canReport: false };
 const ActionsContext = createContext<PrivacyActions>(NONE);
 const RegisterContext = createContext<(a: PrivacyActions) => void>(() => {});
 export const usePrivacyActions = () => useContext(ActionsContext);

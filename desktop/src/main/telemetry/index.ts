@@ -37,7 +37,7 @@ export type TelemetryDeps = {
   /** Hands Usage to the connected axe server. */
   relay?: Relay;
   /** What the Privacy page and reports need of the rest of the app. */
-  privacy: Pick<PrivacyDeps, "server" | "profiles" | "names" | "blob" | "screenshot"> & { osVersion: () => string };
+  privacy: Pick<PrivacyDeps, "server" | "profiles" | "names" | "blob" | "screenshot" | "openUrl" | "openFolder"> & { osVersion: () => string };
 };
 
 /** What an earlier run was allowed to send is not any more. Most apps never sent: they load nothing for it. */
