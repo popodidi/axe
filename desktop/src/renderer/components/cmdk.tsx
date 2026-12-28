@@ -122,6 +122,7 @@ export type CmdkItemKind =
   | "fleet"
   | "goals"
   | "pulse"
+  | "terminal"
   | "settings";
 
 /** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
@@ -150,7 +151,7 @@ export type CmdkItem = {
   url?: string;
   /** True for the built-in Control Plane entry (`axe.browser` authenticated session). */
   controlPlane?: boolean;
-  /** A bundled overview pane to open (`board`: "Tasks", `cost`: "Cost & Usage", `runs`: "Runs", `attention`: "Attention", `services`, `fleet`, `goals`). */
+  /** A bundled overview pane to open (`board`: "Tasks", `cost`: "Cost & Usage", `runs`: "Runs", `attention`: "Attention", `services`, `fleet`, `goals`, `terminal`). */
   overview?: OverviewWidgetId;
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
@@ -502,6 +503,13 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
           <path d="M5 4c3 0 2.5 4 5.75 4M5 12c3 0 2.5-4 5.75-4" />
         </svg>
       );
+    case "terminal":
+      return (
+        <svg className={styles.glyph} viewBox="0 0 16 16">
+          <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+          <path d="m4.75 6 2 2-2 2M8.5 10.25h2.75" />
+        </svg>
+      );
     case "settings":
       return (
         <svg className={styles.glyph} viewBox="0 0 16 16">
@@ -513,11 +521,11 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
   }
 }
 
-/** Bundled overview panes reachable from ⌘K by name (shown when the query matches one of `words`). */
+/** Bundled overview panes, and Terminal, reachable from ⌘K by name (shown when the query matches one of `words`). */
 export const CMDK_OVERVIEWS: readonly {
   id: string;
   overview: OverviewWidgetId;
-  kind: "board" | "cost" | "runs" | "attention" | "services" | "fleet" | "goals" | "pulse";
+  kind: "board" | "cost" | "runs" | "attention" | "services" | "fleet" | "goals" | "pulse" | "terminal";
   label: string;
   hint: string;
   words: string;
@@ -558,6 +566,7 @@ export const CMDK_OVERVIEWS: readonly {
     hint: "Live work across bots and nodes",
     words: "pulse live overview graph health status dashboard",
   },
+  { id: "open-terminal", overview: "axe.terminal", kind: "terminal", label: "Terminal", hint: "A shell on this computer", words: "terminal shell console command line" },
 ];
 
 /** Whether every token of `raw` is a word of `words` or a prefix of one of at least 4 characters

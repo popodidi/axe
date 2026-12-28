@@ -1,7 +1,7 @@
 /**
  * Bundled Axe widget presets (`axe.doc`, `axe.blob`, `axe.task`, `axe.chat`,
  * `axe.browser`, and the read-only overviews `axe.tasks`, `axe.cost`, `axe.runs`,
- * `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals` and `axe.pulse`) and `axe.run`, registered under the unified `canvas.widget.v1` contract,
+ * `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals` and `axe.pulse`), `axe.run` and `axe.terminal`, registered under the unified `canvas.widget.v1` contract,
  * plus the `ops-pulse` generated-widget contract fixture proving shared
  * schema validation without shipping generated execution before Phase 3.
  */
@@ -395,6 +395,21 @@ export const AXE_PULSE_MANIFEST: WidgetManifest = {
   defaults: { lens: "you" },
 };
 
+/** Terminal: a shell on this computer. Its bindings say where the shell runs, never what it runs. */
+export const AXE_TERMINAL_MANIFEST: WidgetManifest = {
+  schemaVersion: CANVAS_WIDGET_SCHEMA_VERSION,
+  id: "axe.terminal",
+  version: "1.0.0",
+  source: "bundled",
+  title: "Terminal",
+  entry: { kind: "bundled", preset: "axe.terminal" },
+  sizing: { minWidth: 320, minHeight: 200, preferredRatio: 0.5 },
+  requestedCapabilities: [],
+  bindingsSchema: { type: "object", additionalProperties: false, properties: { source: { type: "string", enum: ["local"] } } },
+  configSchema: { type: "object", additionalProperties: false, properties: {} },
+  defaults: {},
+};
+
 export const BUNDLED_PRESETS: readonly WidgetManifest[] = [
   AXE_DOC_MANIFEST,
   AXE_BLOB_MANIFEST,
@@ -410,6 +425,7 @@ export const BUNDLED_PRESETS: readonly WidgetManifest[] = [
   AXE_FLEET_MANIFEST,
   AXE_GOALS_MANIFEST,
   AXE_PULSE_MANIFEST,
+  AXE_TERMINAL_MANIFEST,
 ];
 
 /**

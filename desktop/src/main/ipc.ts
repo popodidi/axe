@@ -24,6 +24,8 @@ import type { WidgetWindows } from "./widget-windows";
 import { allowsWidgetIpc } from "./widget-window-state";
 import type { WindowWidget, WidgetRequest } from "../shared/widget-window";
 import type { WidgetViewManager } from "./widget-views";
+import { TERMINAL_WIDGET } from "../shared/terminal";
+import type { TerminalManager } from "./terminal/terminal-manager";
 import type { CardsView } from "./cards-view";
 import type { HubIpcBridge, WebContentsLike } from "./hub/hub-ipc-bridge";
 import type { ProfileActivator } from "./profile/profile-activator";
@@ -98,6 +100,8 @@ export type IpcDeps = {
   browserViews?: BrowserViewManager;
   /** Main-managed isolated WebContentsView manager for Tier-2 generated widgets. */
   widgetViews?: WidgetViewManager;
+  /** The shells of the Terminal panes (their calls: `terminal/terminal-ipc.ts`). */
+  terminals?: Pick<TerminalManager, "reconcile">;
   /** The native view of the cards at the top of the window. */
   cardsView?: Pick<CardsView, "place">;
   profiles: ProfileDeps;
@@ -290,8 +294,9 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       const [clean] = validate.workspaceState(state);
       d.workspaces.set(P.activator.state.activeId ?? "none", clean);
       d.telemetry?.layout(clean, false);
-      if (d.browserViews || d.widgetViews) {
+      if (d.browserViews || d.widgetViews || d.terminals) {
         const active = new Set<string>();
+        const terminals = new Set<string>();
         let activeTabPanes: Set<string> | null = null;
         if (clean && typeof clean === "object" && !Array.isArray(clean)) {
           const obj = clean as { panes?: unknown; tabs?: unknown; activeTabId?: unknown };
@@ -303,8 +308,9 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
                 const tp = tabObj.panes;
                 if (tp && typeof tp === "object" && !Array.isArray(tp)) {
                   const isActiveTab = typeof obj.activeTabId === "string" && tabObj.id === obj.activeTabId;
-                  for (const id of Object.keys(tp as Record<string, unknown>)) {
+                  for (const [id, pane] of Object.entries(tp as Record<string, { widgetId?: unknown } | null>)) {
                     active.add(id);
+                    if (pane?.widgetId === TERMINAL_WIDGET) terminals.add(id);
                     if (isActiveTab) activeTabPanes.add(id);
                   }
                 }
@@ -316,6 +322,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
         }
         d.browserViews?.reconcilePanes(active);
         d.widgetViews?.reconcilePanes(active);
+        d.terminals?.reconcile(P.activator.state.activeId ?? "none", terminals);
         if (activeTabPanes) {
           d.browserViews?.hideInactivePanes(activeTabPanes);
           d.widgetViews?.hideInactivePanes(activeTabPanes);
@@ -784,6 +791,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
         await d.browserViews.clearProfileSession(pid, { serverUrl: removedServerUrl, revoke: true }).catch(() => {});
       }
       P.store.remove(pid);
+      d.terminals?.reconcile(pid, new Set());
       P.notify();
       return ok(null);
     }),

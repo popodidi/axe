@@ -42,7 +42,7 @@ export class RcApp {
   resize = (width: number, height: number) => this.app.evaluate(({ BrowserWindow }, b) => BrowserWindow.getAllWindows()[0].setContentBounds({ x: 0, y: 0, ...b }), { width, height });
 
   /** `said`: what the owner has written to the bot before. */
-  async launch(said: string) {
+  async launch(said: string, env: Record<string, string> = {}) {
     await this.rig.start();
     await this.owner("chat", "send", "cos", said);
     this.app = await electron.launch({
@@ -55,6 +55,7 @@ export class RcApp {
         AXE_SERVER: this.rig.url,
         AXE_TOKEN: this.rig.ownerToken,
         AXE_DESKTOP_USER_DATA: mkdtempSync(join(tmpdir(), "axe-rc-app-")),
+        ...env,
       },
     });
     this.page = await this.app.firstWindow();

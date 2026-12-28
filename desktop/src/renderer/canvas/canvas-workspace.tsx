@@ -102,6 +102,7 @@ const KIND_LABEL: Record<string, string> = {
   "axe.fleet": "Fleet",
   "axe.goals": "Goals",
   "axe.pulse": "Pulse",
+  "axe.terminal": "Terminal",
 };
 
 function defaultTitle(pane: PaneInstance): string {
@@ -139,6 +140,8 @@ function defaultTitle(pane: PaneInstance): string {
       return "Goals";
     case "axe.pulse":
       return "All bots";
+    case "axe.terminal":
+      return pane.bindings.source === "local" ? "Local" : "Choose a shell";
     default:
       return pane.widgetId;
   }
@@ -1328,7 +1331,9 @@ export function CanvasWorkspace({
       const target = e.target as HTMLElement | null;
       const inEditable =
         target instanceof HTMLElement &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable) &&
+        // A shell gets its own keys (terminal-view.ts): what comes here is the app's.
+        !target.closest("[data-terminal]");
 
       const key = e.key.toLowerCase();
 

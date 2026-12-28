@@ -289,6 +289,8 @@
       "sync-widget-window",
       "window-widget",
       "widget-request",
+      "terminal",
+      "terminal-event",
       "get-state",
       "state",
       "get-window-state",
@@ -842,6 +844,9 @@
       "tasks-preset",
       "tasks-row",
       "tasks-strip",
+      "terminal-local",
+      "terminal-preset",
+      "terminal-reconnect",
       "thread-archive",
       "thread-archive-btn",
       "thread-archived-badge",
@@ -944,6 +949,7 @@
       "fleet",
       "goals",
       "pulse",
+      "terminal",
       "custom"
     ],
     "pane_change": [

@@ -173,6 +173,7 @@ names! {
         Speech = "speech",
         Axe = "axe",
         Tool = "tool",
+        Shell = "shell",
     }
 }
 

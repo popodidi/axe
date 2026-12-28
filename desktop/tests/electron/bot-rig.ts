@@ -106,6 +106,8 @@ export class BotRig {
     return { status: res.status, json };
   };
 
+  apiBlob = async (sha256: string) => new Uint8Array(await (await fetch(`${this.url}/api/blobs/${sha256}`, { headers: { authorization: `Bearer ${this.ownerToken}` } })).arrayBuffer());
+
   private env(token: string, actor: string | null): Record<string, string> {
     return { HOME: join(this.dir, "home"), PATH: "/usr/bin:/bin", AXE_SERVER: this.url, AXE_TOKEN: token, AXE_RETRY_SECS: "0", ...(actor ? { AXE_ACTOR: actor } : {}) };
   }

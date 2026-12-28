@@ -92,6 +92,26 @@
   --code-syntax-type: #e5c07b;
   --code-syntax-attr: #9cdcfe;
   --code-syntax-meta: #a5b4fc;
+  /* The Terminal pane: its text, and the sixteen colors programs name. */
+  --term-font-size: 13;
+  --term-line-height: 1.25;
+  --term-black: #3a3d42;
+  --term-red: #eda5a0;
+  --term-green: #9bc6ac;
+  --term-yellow: #e5c07b;
+  --term-blue: #79c0ff;
+  --term-magenta: #c9a0ff;
+  --term-cyan: #8fd3d9;
+  --term-white: #d5d7db;
+  --term-bright-black: #8b949e;
+  --term-bright-red: #ffbdb8;
+  --term-bright-green: #b6dfc5;
+  --term-bright-yellow: #f3d79c;
+  --term-bright-blue: #a5d5ff;
+  --term-bright-magenta: #dcc2ff;
+  --term-bright-cyan: #b1e6ea;
+  --term-bright-white: #ffffff;
+  --term-picker-width: 440px;
   /* The traffic lights' room at the chrome strip's start (macOS windowed). */
   --chrome-lights: 84px;
   --chrome-button: 28px;
@@ -434,6 +454,22 @@
   --code-syntax-type: #953800;
   --code-syntax-attr: #0a3069;
   --code-syntax-meta: #4f46e5;
+  --term-black: #24272c;
+  --term-red: #a23f38;
+  --term-green: #35664b;
+  --term-yellow: #7a5a10;
+  --term-blue: #0550ae;
+  --term-magenta: #7c3aed;
+  --term-cyan: #17666e;
+  --term-white: #5c6169;
+  --term-bright-black: #656d76;
+  --term-bright-red: #b4453d;
+  --term-bright-green: #2d7a4f;
+  --term-bright-yellow: #8a6200;
+  --term-bright-blue: #2563c9;
+  --term-bright-magenta: #8b4df0;
+  --term-bright-cyan: #1d7a84;
+  --term-bright-white: #161719;
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {

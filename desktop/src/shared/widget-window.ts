@@ -12,5 +12,5 @@ export type WidgetRequest =
   | { type: "removed" };
 
 export function supportsWindow(manifest?: WidgetManifest) {
-  return manifest?.source === "store" || /^axe\.(tasks|runs|cost|attention|services|fleet|goals|pulse)$/.test(manifest?.id ?? "");
+  return manifest?.source === "store" || /^axe\.(tasks|runs|cost|attention|services|fleet|goals|pulse|terminal)$/.test(manifest?.id ?? "");
 }

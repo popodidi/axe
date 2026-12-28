@@ -383,6 +383,20 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// The user's shell on a terminal of its own, over stdin and stdout
+    ///
+    /// Axe Desktop's Terminal runs it for a shell on this computer. Needs no
+    /// server and no configuration
+    #[command(hide = true)]
+    Pty {
+        /// Carry the terminal in frames over stdin and stdout
+        #[arg(long, required = true)]
+        stdio: bool,
+        #[arg(long, default_value_t = 80)]
+        cols: u16,
+        #[arg(long, default_value_t = 24)]
+        rows: u16,
+    },
     /// Speech-to-text models: each node's, or this machine's (--local)
     ///
     /// A node's model is set on the server and downloaded on the node when
@@ -10117,6 +10131,7 @@ pub fn run() -> Result<()> {
                 cargo: *cargo,
             })
         }
+        Cmd::Pty { cols, rows, .. } => return Ok(axe_node::pty::serve_stdio(*cols, *rows)?),
         Cmd::Mcp {} => {
             let client = Client::from_env(cli.actor.clone());
             return crate::mcp::serve_stdio(&client);
@@ -11347,7 +11362,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Call { op, list, json } => {
             crate::call::run_call(&client(), op.as_deref(), *list, json.as_deref())?;
         }
-        Cmd::Skill { .. } | Cmd::Upgrade { .. } | Cmd::Mcp {} => {
+        Cmd::Skill { .. } | Cmd::Upgrade { .. } | Cmd::Mcp {} | Cmd::Pty { .. } => {
             unreachable!("handled in run")
         }
         Cmd::Stats {

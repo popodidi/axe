@@ -60,6 +60,8 @@ function defaultPaneTitle(pane: PaneInstance): string {
       return "Goals";
     case "axe.pulse":
       return "Pulse";
+    case "axe.terminal":
+      return "Terminal";
     default:
       return pane.widgetId;
   }
@@ -186,6 +188,13 @@ function TabKindIcon({ kind }: { kind: string | null }) {
           <circle cx="3.5" cy="12" r="1.5" />
           <circle cx="12.5" cy="8" r="1.75" />
           <path d="M5 4c3 0 2.5 4 5.75 4M5 12c3 0 2.5-4 5.75-4" />
+        </svg>
+      );
+    case "axe.terminal":
+      return (
+        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+          <path d="m4.75 6 2 2-2 2M8.5 10.25h2.75" />
         </svg>
       );
     default:

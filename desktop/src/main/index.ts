@@ -60,6 +60,10 @@ import { BrowserViewManager } from "./browser-views";
 import { registerPaneSeal } from "./pane-seal";
 import { WidgetWindows } from "./widget-windows";
 import { closeFocusedWidget } from "./widget-window-state";
+import { isAppKeyInTerminal } from "../shared/terminal";
+import { registerTerminalIpc } from "./terminal/terminal-ipc";
+import { TerminalManager } from "./terminal/terminal-manager";
+import { failedTransport, localTransport } from "./terminal/transport";
 import { WidgetViewManager, type WidgetViewManagerDeps } from "./widget-views";
 import { applyNativeTheme, attachWindowChrome, computeWindowState, windowChromeOptions, type WindowChromeHandle } from "./window-chrome";
 import { profilesState, registerIpc } from "./ipc";
@@ -219,6 +223,9 @@ let layouts: ProfileStateStore;
 let browserViews: BrowserViewManager;
 let widgetWindows: WidgetWindows;
 let widgetViews: WidgetViewManager;
+let terminals: TerminalManager | undefined;
+/** A key for the shell that has the keyboard in this window. */
+const shellKey = (sender: number, input: BeforeInputLike) => !!terminals?.hasKeyboard(sender) && !isAppKeyInTerminal(input, process.platform === "darwin");
 let activator: ProfileActivator;
 let hub: AxeDataHub;
 let hubBridge: HubIpcBridge;
@@ -354,6 +361,7 @@ function createWindow() {
   });
   contents.on("will-attach-webview", (e) => e.preventDefault());
   const onWindowKey = (e: Electron.Event, input: Electron.Input) => {
+    if (shellKey(contents.id, input)) return;
     if (isClosePaneShortcut(input)) {
       e.preventDefault();
       if (!input.isAutoRepeat) onCloseActivePaneShortcut?.();
@@ -1006,7 +1014,7 @@ app.whenReady().then(async () => {
   widgetWindows = new WidgetWindows({
     userData, app: appRef, hub: hubBridge, views: viewDeps,
     profile: () => bridge.state.status === "unauthorized" ? null : activator.state.activeId,
-    showMain: showWindow,
+    showMain: showWindow, shellKey,
     dispatch: (profile, paneId, request) => send(CH.widgetRequest, { profile, paneId, request }),
   });
   widgetViews = new WidgetViewManager({
@@ -1023,6 +1031,15 @@ app.whenReady().then(async () => {
     hooks.browserViews = browserViews;
     hooks.widgetViews = widgetViews;
   }
+  const manager = new TerminalManager((_source, size, on) => (axe ? localTransport(axe, size, on) : failedTransport(on)));
+  terminals = manager;
+  registerTerminalIpc(ipcMain, {
+    app: appRef,
+    manager,
+    mainSender: () => win?.webContents.id,
+    profile: () => activator.state.activeId,
+    widgetWindow: (sender) => widgetWindows.entries.get(sender),
+  });
   const firstRun = new FirstRun({ store, activator, uiStates, notify });
   registerIpc(ipcMain, {
     mainSender: () => win?.webContents.id,
@@ -1032,6 +1049,7 @@ app.whenReady().then(async () => {
     hub: hubBridge,
     browserViews,
     widgetViews,
+    terminals: manager,
     cardsView: { place: (frame, bounds) => cardsView?.place(frame, bounds) },
     focusHost: focusMainIfActive,
     rc: {
@@ -1232,6 +1250,7 @@ app.whenReady().then(async () => {
 app.on("before-quit", () => {
   quitting = true;
   widgetWindows?.switchProfile(null);
+  terminals?.closeAll();
   // A download in progress stops cleanly (no partial files).
   localStt?.stop();
   drafts?.flush();

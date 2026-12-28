@@ -36,6 +36,8 @@ export class WidgetWindows {
     hub: HubIpcBridge;
     views: Pick<WidgetViewManagerDeps, "fetchDoc" | "fetchBlobBytes" | "hub" | "preloadPath">;
     showMain(): void;
+    /** Whether a shell in this window has the keyboard, with a key the app does not take from it. */
+    shellKey?(sender: number, input: Electron.Input): boolean;
     dispatch(profile: string, paneId: string, request: WidgetRequest): void;
   }) {
     this.state = new ProfileStateStore(join(deps.userData, "widget-windows.json"));
@@ -142,7 +144,7 @@ export class WidgetWindows {
     this.entries.set(owner, entry);
     views.attachWindow(win);
     const resume = this.deps.hub.attachWindow(owner, win);
-    guardWindow(contents, win);
+    guardWindow(contents, win, (input) => !!this.deps.shellKey?.(owner, input));
     contents.on("did-finish-load", () => this.send(entry));
     win.once("ready-to-show", () => {
       win.show();
@@ -176,13 +178,13 @@ export class WidgetWindows {
   }
 }
 
-function guardWindow(contents: WebContents, win: BrowserWindow) {
+function guardWindow(contents: WebContents, win: BrowserWindow, shellKey: (input: Electron.Input) => boolean) {
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
   contents.on("will-navigate", (e) => e.preventDefault());
   contents.on("will-attach-webview", (e) => e.preventDefault());
   contents.on("page-title-updated", (e) => e.preventDefault());
   contents.on("before-input-event", (e, input) => {
-    if (!isClosePaneShortcut(input)) return;
+    if (!isClosePaneShortcut(input) || shellKey(input)) return;
     e.preventDefault();
     if (!input.isAutoRepeat) win.close();
   });

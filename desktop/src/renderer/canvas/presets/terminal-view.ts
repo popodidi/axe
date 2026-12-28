@@ -1,0 +1,187 @@
+/**
+ * A pane's view of a shell: the terminal emulator (xterm.js) over the wire of
+ * `shared/terminal.ts`. The shell itself is Main's (`main/terminal/`).
+ */
+import { FitAddon } from "@xterm/addon-fit";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { Terminal, type ITheme } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import type { AxeApi } from "../../../shared/ipc";
+import { isMacPlatform } from "../../../shared/shortcuts";
+import { isAppKeyInTerminal, type TerminalCall, type TerminalEnd, type TerminalEvent, type TerminalSize } from "../../../shared/terminal";
+
+const SCROLLBACK = 10_000;
+/** What a pane too small to measure starts with. */
+const DEFAULT_SIZE: TerminalSize = { cols: 80, rows: 24 };
+
+const COLORS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"] as const;
+
+function theme(el: Element): ITheme {
+  const css = getComputedStyle(el);
+  const token = (name: string) => css.getPropertyValue(name).trim() || undefined;
+  const text = token("--text-primary");
+  const out: ITheme = {
+    foreground: text,
+    background: token("--canvas-pane-bg-focused"),
+    cursor: text,
+    cursorAccent: token("--canvas-pane-bg-focused"),
+    selectionBackground: token("--selection-bg"),
+  };
+  for (const c of COLORS) {
+    out[c] = token(`--term-${c}`);
+    out[`bright${c[0].toUpperCase()}${c.slice(1)}` as "brightRed"] = token(`--term-bright-${c}`);
+  }
+  return out;
+}
+
+/** What the pane shows: no session yet, one that runs, or one that is over. */
+export type TerminalState = "none" | "running" | { ended: TerminalEnd };
+
+export class TerminalView {
+  private readonly term: Terminal;
+  private readonly fitter = new FitAddon();
+  private readonly encoder = new TextEncoder();
+  private readonly mac = isMacPlatform();
+  private readonly off: () => void;
+  private size: TerminalSize | null = null;
+  /** Output from before this view came: its questions were answered then. */
+  private replaying = 0;
+
+  constructor(
+    private readonly box: HTMLElement,
+    private readonly api: AxeApi,
+    private readonly paneId: string,
+    on: { state(s: TerminalState): void; link(e: MouseEvent, url: string): void },
+  ) {
+    const css = getComputedStyle(box);
+    const number = (name: string, fallback: number) => Number(css.getPropertyValue(name)) || fallback;
+    const term = new Terminal({
+      allowProposedApi: true, // Wide characters by today's Unicode.
+      cursorInactiveStyle: "outline",
+      fontFamily: css.fontFamily || "monospace",
+      fontSize: number("--term-font-size", 13),
+      lineHeight: number("--term-line-height", 1.25),
+      linkHandler: { activate: (e, url) => on.link(e, url) },
+      logLevel: "off", // It would quote the output.
+      macOptionClickForcesSelection: true,
+      minimumContrastRatio: 4.5,
+      scrollback: SCROLLBACK,
+      theme: theme(box),
+    });
+    this.term = term;
+    term.loadAddon(this.fitter);
+    term.loadAddon(new Unicode11Addon());
+    term.unicode.activeVersion = "11";
+    term.loadAddon(new WebLinksAddon((e, url) => on.link(e, url)));
+    term.attachCustomKeyEventHandler((e) => this.key(e));
+    term.onData((text) => this.write(this.encoder.encode(text)));
+    term.onBinary((text) => this.write(Uint8Array.from(text, (c) => c.charCodeAt(0))));
+    term.open(box);
+    term.textarea?.addEventListener("focus", () => this.call({ op: "focus", on: true }));
+    term.textarea?.addEventListener("blur", () => this.call({ op: "focus", on: false }));
+
+    this.off = api.onTerminal!((e: TerminalEvent) => {
+      if (e.paneId !== paneId) return;
+      if (e.type === "data") this.show(e.data);
+      else if (e.type === "size") term.resize(e.size.cols, e.size.rows);
+      else if (e.type === "end") {
+        this.over();
+        on.state({ ended: e.end });
+      } else {
+        term.reset();
+        term.options.disableStdin = false;
+        if (!e.screen) return on.state("none");
+        const { cols, rows, data, end } = e.screen;
+        term.resize(cols, rows);
+        this.replaying++;
+        this.show(data, () => this.replaying--);
+        if (end) this.over();
+        on.state(end ? { ended: end } : "running");
+      }
+    });
+    this.size = this.measure();
+    this.call({ op: "attach", size: this.size });
+  }
+
+  start(): void {
+    this.call({ op: "start", source: { source: "local" }, size: this.size ?? DEFAULT_SIZE });
+    this.term.focus();
+  }
+
+  focus(): void {
+    this.term.focus();
+  }
+
+  /** The pane has a new size, or shows again. */
+  fit(): void {
+    const size = this.measure();
+    if (!size || (size.cols === this.size?.cols && size.rows === this.size.rows)) return;
+    this.size = size;
+    this.call({ op: "resize", size });
+  }
+
+  retheme(): void {
+    this.term.options.theme = theme(this.box);
+  }
+
+  dispose(): void {
+    this.off();
+    this.call({ op: "detach" });
+    this.term.dispose();
+  }
+
+  private measure(): TerminalSize | null {
+    if (!this.box.clientWidth || !this.box.clientHeight) return null;
+    const size = this.fitter.proposeDimensions();
+    return size && size.cols > 0 && size.rows > 0 ? { cols: size.cols, rows: size.rows } : null;
+  }
+
+  private show(data: Uint8Array, then?: () => void): void {
+    this.term.write(data, () => {
+      if (data.byteLength) this.call({ op: "drawn", bytes: data.byteLength });
+      then?.();
+    });
+  }
+
+  private over(): void {
+    this.term.options.disableStdin = true;
+    this.term.write("\x1b[?25l");
+  }
+
+  private write(data: Uint8Array): void {
+    if (!this.replaying) this.call({ op: "write", data });
+  }
+
+  private call(call: TerminalCall): void {
+    this.api.terminal?.(this.paneId, call);
+  }
+
+  /** Whether the shell takes the key; the rest stays with the app and the system (copy, paste). */
+  private key(e: KeyboardEvent): boolean {
+    const key = e.key.toLowerCase();
+    if (isAppKeyInTerminal({ key: e.key, meta: e.metaKey, control: e.ctrlKey, shift: e.shiftKey, alt: e.altKey }, this.mac)) {
+      if (e.type !== "keydown") return false;
+      if (this.mac && key === "a" && !e.shiftKey && !e.altKey && !e.ctrlKey) {
+        e.preventDefault();
+        this.term.selectAll();
+      } else if (!this.mac && key === "x") {
+        e.preventDefault();
+        this.term.blur();
+        this.box.focus();
+      }
+      return false;
+    }
+    // Ctrl+C and Ctrl+V are the shell's here: with Shift they copy and paste.
+    const clipboard = !this.mac && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (key === "c" || key === "v");
+    if (e.type === "keydown") {
+      // Not the app's shortcuts, which listen above.
+      e.stopPropagation();
+      if (clipboard && key === "c") {
+        e.preventDefault();
+        document.execCommand("copy");
+      }
+    }
+    return !clipboard;
+  }
+}

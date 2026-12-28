@@ -23,6 +23,7 @@ import type { ChatShortcutCommand, TabNumber } from "./shortcuts";
 import type { PrivacyApi } from "./privacy";
 import type { SettingsSection } from "./settings-sections";
 import type { TelemetryNote } from "./telemetry-note";
+import type { TerminalCall, TerminalEvent } from "./terminal";
 import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
 export type { MessageEditBody, Result };
@@ -85,6 +86,9 @@ export type AxeApi = {
   onWidgetRequest?(cb: (event: { profile: string; paneId: string; request: WidgetRequest }) => void): () => void;
   onWindowWidget?(cb: (widget: WindowWidget) => void): () => void;
   widgetRequest?(request: WidgetRequest): void;
+  /** The shells of the Terminal panes (`shared/terminal.ts`). */
+  terminal?(paneId: string, call: TerminalCall): void;
+  onTerminal?(cb: (event: TerminalEvent) => void): () => void;
   getState(): Promise<ConnState>;
   onState(cb: (s: ConnState) => void): () => void;
   getWindowState?(): Promise<WindowState>;
@@ -381,6 +385,8 @@ export const CH = {
   syncWidgetWindow: "axe:sync-widget-window",
   windowWidget: "axe:window-widget",
   widgetRequest: "axe:widget-request",
+  terminal: "axe:terminal",
+  terminalEvent: "axe:terminal-event",
   getState: "axe:get-state",
   state: "axe:state",
   getWindowState: "axe:get-window-state",

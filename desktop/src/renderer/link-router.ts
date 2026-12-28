@@ -497,8 +497,8 @@ export function findExistingControlPlanePane(workspace: WorkspaceStoreApi, serve
   return ids.find(matches) ?? null;
 }
 
-/** Bundled read-only overviews with no bindings: one per tab is enough. */
-export type OverviewWidgetId = "axe.tasks" | "axe.cost" | "axe.runs" | "axe.attention" | "axe.services" | "axe.fleet" | "axe.goals" | "axe.pulse";
+/** Bundled widgets that open with no bindings: the read-only overviews, of which one per tab is enough, and Terminal. */
+export type OverviewWidgetId = "axe.tasks" | "axe.cost" | "axe.runs" | "axe.attention" | "axe.services" | "axe.fleet" | "axe.goals" | "axe.pulse" | "axe.terminal";
 
 export type OpenOverviewOptions = {
   originPaneId?: string | null;
@@ -510,14 +510,14 @@ export type OpenOverviewOptions = {
  * Opens an overview pane (`axe.tasks`, `axe.cost`, `axe.runs`,
  * `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals`, `axe.pulse`):
  * focuses the one already in the active tab, else splits beside the origin (or fills an empty tab);
- * a split placement or `newTab` always opens a new pane.
+ * a split placement or `newTab` always opens a new pane, and so does Terminal (`axe.terminal`).
  */
 export function openOverview(
   ctx: Pick<AppLinkContext, "workspace" | "hud">,
   widgetId: OverviewWidgetId,
   opts: OpenOverviewOptions = {},
 ): DispatchOutcome {
-  if (!opts.splitPlacement && !opts.newTab) {
+  if (!opts.splitPlacement && !opts.newTab && widgetId !== "axe.terminal") {
     const ws = ctx.workspace.getState();
     const existing = ws.root ? collectPaneIds(ws.root).find((id) => ws.panes[id]?.widgetId === widgetId) : undefined;
     if (existing) {
