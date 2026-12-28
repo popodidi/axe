@@ -1,0 +1,37 @@
+# The labels are the headings of the reports that Axe itself fills in
+# (crates/axe-core/src/telemetry/report.rs, desktop/src/shared/issue.ts).
+name: Bug
+description: Something in Axe does not work
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        This issue is public. For a security problem, use the
+        [private form](https://github.com/popodidi/axe/security/advisories/new)
+        instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, and what went wrong?
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Version and system
+      description: The output of `axe --version`, or About Axe in the menu.
+      placeholder: Axe 0.18.0 · macOS 26.2 · Apple silicon
+    validations:
+      required: true
+  - type: textarea
+    id: errors
+    attributes:
+      label: Error messages
+      description: Remove names, paths and keys.
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Last hour of the log
+      description: The output of `axe telemetry inspect --since 2h`, or drag a file here.

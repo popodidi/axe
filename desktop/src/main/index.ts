@@ -26,7 +26,7 @@
 import { appendFileSync, existsSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { homedir, hostname, userInfo } from "node:os";
-import { BrowserWindow, Notification, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences } from "electron";
+import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
 import { frameCsp, frameShell } from "@axe-os/ui/html-frame";
 import appIcon from "../../build/icons/512x512.png?asset";
@@ -57,6 +57,7 @@ import { DraftStore } from "./drafts";
 import { MAX_UI_STATE_BYTES, ProfileStateStore } from "./profile-state-store";
 import { CardsView } from "./cards-view";
 import { BrowserViewManager } from "./browser-views";
+import { chooser, textItems } from "./context-menu";
 import { registerPaneSeal } from "./pane-seal";
 import { WidgetWindows } from "./widget-windows";
 import { closeFocusedWidget } from "./widget-window-state";
@@ -77,7 +78,7 @@ import { filePointers } from "./profile/pointers";
 import { ProfileActivator, type DrainAction, type DrainQuestion } from "./profile/profile-activator";
 import { ProfileStore } from "./profile/profile-store";
 import { memoryBox, safeStorageBox } from "./profile/secrets";
-import { WEB_PREFERENCES, csp, htmlFrameNonce, isAppUrl } from "./security";
+import { WEB_PREFERENCES, csp, externalRefusal, htmlFrameNonce, isAppUrl } from "./security";
 import { ServerController, healthy } from "./server/server-controller";
 import { AppSettingsStore } from "./settings";
 import { coreVersion, type BaseEnv } from "./supervisor/daemon-files";
@@ -158,6 +159,11 @@ const telemetry = new Telemetry({
       const image = await win.webContents.capturePage();
       const { width } = image.getSize();
       return width ? (width > 1600 ? image.resize({ width: 1600 }) : image).toJPEG(80) : null;
+    },
+    openUrl: (url) => shell.openExternal(url),
+    openFolder: async (path) => {
+      const failed = await shell.openPath(path);
+      if (failed) throw new Error(failed);
     },
     osVersion: () => process.getSystemVersion(),
   },
@@ -270,6 +276,27 @@ async function confirmDrain(q: DrainQuestion): Promise<StopHow | "cancel"> {
 type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; appMenu?: AppMenu | null; tray?: AppTray | null; activator?: ProfileActivator; updates?: UpdateService; notifications?: NotificationCenter; browserViews?: BrowserViewManager; widgetViews?: WidgetViewManager };
 const hooks: Hooks | null = process.env.AXE_DESKTOP_TEST_HOOKS === "1" ? { asked: [] } : null;
 if (hooks) (globalThis as { __axeDesktop?: Hooks }).__axeDesktop = hooks;
+
+/** A system menu at the pointer. */
+function popup(template: Electron.MenuItemConstructorOptions[], closed?: () => void) {
+  const window = BrowserWindow.getFocusedWindow() ?? win;
+  if (window) Menu.buildFromTemplate(template).popup({ window, callback: closed });
+  else closed?.();
+}
+// Right-click, in every page the app shows (context-menu.ts).
+app.on("web-contents-created", (_e, wc) =>
+  wc.on("context-menu", (_event, p) => {
+    // The app's own links ask for their menu (`linkMenu`): these are a web page's, or a store widget's.
+    const link = browserViews?.isPaneContents(wc)
+      ? browserViews.linkItems(wc, p.linkURL)
+      : /^https?:/i.test(p.linkURL)
+        ? [{ id: "copy", label: "Copy link", click: () => clipboard.writeText(p.linkURL) }]
+        : [];
+    const text = textItems(wc, p);
+    const items = [...link, ...(link.length && text.length ? [{ type: "separator" as const }] : []), ...text];
+    if (items.length) popup(items);
+  }),
+);
 
 function showWindow() {
   if (!win) createWindow();
@@ -972,6 +999,13 @@ app.whenReady().then(async () => {
     requestControlPlaneSession: () => bridge.createBrowserSession(),
     revokeControlPlaneSession: (cookieHeader, serverUrl) => bridge.endBrowserSession(cookieHeader, serverUrl),
     emit: (event) => send(CH.browserEvent, event),
+    openExternal: async (url) => {
+      const no = externalRefusal(url, bridge.serverUrl);
+      if (no) return { ok: false, status: 403, error: no };
+      await shell.openExternal(url);
+      return { ok: true, value: null };
+    },
+    copy: (t) => clipboard.writeText(t),
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
     onNewTab: () => dispatchNewTab("child-view"),
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
@@ -1052,6 +1086,7 @@ app.whenReady().then(async () => {
     uiStates,
     layouts,
     copy: (t) => clipboard.writeText(t),
+    menu: chooser(popup),
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
     updates,
     transcriber: new Transcriber({ axe, model: () => localStt!.voiceModel() }),

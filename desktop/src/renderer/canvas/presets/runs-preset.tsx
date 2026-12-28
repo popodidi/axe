@@ -211,6 +211,7 @@ export function RunsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
                     data-outcome={outcome}
                     data-selected={(shown?.source === r.source && shown.runId === r.id) || undefined}
                     data-testid={`runs-row-${key}`}
+                    data-link={`run:${r.source}/${r.id}`}
                     onClick={(e) => openRun({ source: r.source, runId: r.id }, e)}
                     title={r.source === "task" ? `Task #${r.task_id} · run #${r.id}` : `Bot ${r.bot} · run #${r.id}`}
                   >

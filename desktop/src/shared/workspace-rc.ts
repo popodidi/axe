@@ -6,6 +6,7 @@
  * protocol changes). `workspace.screenshot` requires an explicit separate
  * `screenshot` capability grant on the RC lease.
  */
+import { MAX_WEB_URL } from "./browser";
 import { defineRc } from "./rc";
 
 const POSITION_ENUM = ["right", "left", "up", "down", "bottom", "top", "replace", "auto"] as const;
@@ -296,7 +297,7 @@ export const WORKSPACE_PANE_NAVIGATE = defineRc({
     type: "object",
     properties: {
       paneId: { type: "string", minLength: 1, maxLength: 64 },
-      url: { type: "string", minLength: 1, maxLength: 2048 },
+      url: { type: "string", minLength: 1, maxLength: MAX_WEB_URL },
       tunnelId: { type: "string", minLength: 1, maxLength: 128 },
       path: { type: "string", minLength: 1, maxLength: 512 },
       version: { type: "string", minLength: 1, maxLength: 128 },

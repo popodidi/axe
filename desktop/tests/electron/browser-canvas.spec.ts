@@ -689,7 +689,7 @@ test("axe.browser: frame-denied HTTP, redirects, isolation, policy, popups, occl
     await firstAddr.click();
     await firstAddr.fill("file:///etc/passwd");
     await firstAddr.press("Enter");
-    await expect(page.locator('[data-testid^="browser-blocked-"]').first()).toContainText(/Blocked disallowed scheme/i);
+    await expect(page.locator('[data-testid^="browser-blocked-"]').first()).toContainText("Axe opens only http and https links here, not file.");
 
     // Capture modal BEFORE state (4 live composited panes).
     await captureComposite(app, page, "04a-modal-before");

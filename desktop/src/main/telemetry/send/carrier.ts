@@ -32,8 +32,8 @@ export function judge(status: number, retryAfter: string | null | undefined, bod
 }
 
 /** Basic, to the destination itself. */
-export async function direct(destination: string, batch: Uint8Array, o: { ca?: string; totalMs?: number; path?: string; type?: string } = {}): Promise<Answer> {
-  const r = await exchange(destination + (o.path ?? PATH), { ...o, post: { type: o.type ?? CONTENT_TYPE, body: batch } });
+export async function direct(destination: string, batch: Uint8Array, o: { ca?: string; totalMs?: number } = {}): Promise<Answer> {
+  const r = await exchange(destination + PATH, { ...o, post: { type: CONTENT_TYPE, body: batch } });
   return "why" in r ? { is: "later", why: r.why } : judge(r.status, r.retryAfter, r.body);
 }
 

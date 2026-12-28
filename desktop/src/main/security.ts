@@ -4,6 +4,7 @@
  * may leave the app through `shell.openExternal`.
  */
 import { BLOB_SCHEME, HTML_FRAME_SCHEME, htmlFrameUrl } from "../shared/ipc";
+import { LINK_HAS_LOGIN, LINK_TOO_LONG, MAX_WEB_URL } from "../shared/browser";
 import { OPEN_STABLE } from "../shared/desktop-compat";
 
 export const WEB_PREFERENCES = {
@@ -102,4 +103,12 @@ export function allowedExternal(url: string, serverUrl: string): boolean {
   if (u.origin === s.origin) return true;
   const loopback = (h: string) => h === "127.0.0.1" || h === "localhost" || h === "[::1]";
   return loopback(u.hostname) && loopback(s.hostname) && u.port === s.port;
+}
+
+/** Why `url` may not open in the system browser, for the person who clicked it; null when it may. */
+export function externalRefusal(url: string, serverUrl: string): string | null {
+  if (url.length > MAX_WEB_URL) return LINK_TOO_LONG;
+  if (allowedExternal(url, serverUrl)) return null;
+  const u = URL.canParse(url) ? new URL(url) : null;
+  return u && (u.username || u.password) ? LINK_HAS_LOGIN : "From Axe, only https links and your own server's pages open in your browser.";
 }

@@ -5,6 +5,7 @@
  * entry of their own (`ui.click`, shared/commands.ts). Main applies
  * `window.*`; the renderer the others (renderer/rc-app.ts).
  */
+import { MAX_WEB_URL } from "./browser";
 import { defineRc } from "./rc";
 import { RAIL_WIDTH } from "./profiles";
 import { SEARCH_FILTERS } from "./search-filters";
@@ -94,7 +95,7 @@ export const UI_PREVIEW = defineRc({
   summary: "Preview an item over the window: target=doc:<path>|task:<id>|run:<task or bot>/<id>|blob:<sha256>|widget:<id>|tunnel:<id>|https://…",
   schema: {
     type: "object",
-    properties: { target: { type: "string", minLength: 1, maxLength: 2048 } },
+    properties: { target: { type: "string", minLength: 1, maxLength: MAX_WEB_URL } },
     required: ["target"],
     additionalProperties: false,
   },

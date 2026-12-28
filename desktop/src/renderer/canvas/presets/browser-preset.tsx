@@ -28,6 +28,7 @@ import { useAxe } from "../../api";
 import { useConnection } from "../../use-connection";
 import { useWorkspaceStore } from "../../workspace-store";
 import { hasBlockingModal } from "../close-active-pane";
+import { useLinkDispatch } from "../link-context";
 import { PaneHeaderSlot } from "../pane-header-slot";
 import {
   BackIcon,
@@ -100,6 +101,7 @@ function isBrowserPaneZoomTarget(paneId: string, hostFocused: boolean): boolean 
 export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInstance; host: CanvasBoxHost; overlay?: boolean }) {
   const api = useAxe();
   const conn = useConnection();
+  const links = useLinkDispatch();
   const workspace = useWorkspaceStore();
 
   const initialBindings = pane.bindings as { url?: string; tunnelId?: string };
@@ -115,6 +117,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
   const [addressFocused, setAddressFocused] = useState(false);
   const addressFocusedRef = useRef(false);
   const addressInputRef = useRef<HTMLInputElement>(null);
+  const selectAllRef = useRef(false);
   // Select the address once focus has committed its draft, before any later
   // key is handled: a select deferred to the next frame (late under load)
   // would swallow the first characters typed right after Cmd+L.
@@ -122,7 +125,14 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
   useLayoutEffect(() => {
     if (addressFocusSeq > 0 && addressFocusedRef.current) addressInputRef.current?.select();
   }, [addressFocusSeq]);
-  const [localBlocked, setLocalBlocked] = useState<string | null>(null);
+  const [localBlocked, setLocalBlocked] = useState<{ reason: string; url: string } | null>(null);
+  // Main's notice stays in its state: which one the person closed.
+  const [dismissedAt, setDismissedAt] = useState(0);
+  // A link Axe does not open (too long, a password in it): said in place of the page.
+  const refused = useMemo(() => {
+    const checked = bindings.url && !bindings.tunnelId ? validateBrowserUrl(bindings.url) : null;
+    return checked && !checked.ok ? checked.reason : null;
+  }, [bindings.url, bindings.tunnelId]);
   const [tunnelSnap, setTunnelSnap] = useState<TunnelsDetailSnapshot | null>(null);
   const [visible, setVisible] = useState<boolean>(host.visible);
   // Bumped when Main evicts this pane's view (a profile switch or client
@@ -157,7 +167,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
       (activeTunnelSnap?.status === "error" && /404|not found|expired|closed/i.test(activeTunnelSnap.error ?? "")));
 
   const hasError = !!browserState?.error;
-  const shouldShowNative = visible && !hasError && !isTunnelExpiredOrClosed;
+  const shouldShowNative = visible && !refused && !hasError && !isTunnelExpiredOrClosed;
 
   const applyZoom = useCallback(
     (next: number, opts?: { fromNative?: boolean }) => {
@@ -294,7 +304,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
     const lastUrl = bindings.tunnelId ? undefined : browserState?.url;
     void api
       .browserMount(pane.paneId, {
-        url: lastUrl || bindings.url,
+        url: lastUrl || (refused ? undefined : bindings.url),
         tunnelId: bindings.tunnelId,
         zoomFactor,
         bounds,
@@ -311,7 +321,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
             setAddressDraft(formatQuietBrowserUrl(res.value.url).displayUrl);
           }
         } else {
-          setLocalBlocked(res.error);
+          setLocalBlocked({ reason: res.error, url: bindings.url ?? "" });
         }
       });
 
@@ -331,10 +341,10 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
     const prev = prevTargetRef.current;
     if (prev.url === bindings.url && prev.tunnelId === bindings.tunnelId) return;
     prevTargetRef.current = bindings;
-    if (bindings.url || bindings.tunnelId) {
+    if ((bindings.url && !refused) || bindings.tunnelId) {
       void api.browserNavigate(pane.paneId, { url: bindings.url, tunnelId: bindings.tunnelId });
     }
-  }, [api, bindings, pane.paneId]);
+  }, [api, bindings, pane.paneId, refused]);
 
   // Push bounds & visibility updates to Main whenever layout changes.
   // Hide synchronously before paint (`useLayoutEffect`) so an inactive tab's native
@@ -387,7 +397,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
     };
   }, [api, measureBounds, pane.paneId, shouldShowNative]);
 
-  const currentUrl = browserState?.url || bindings.url || "";
+  const currentUrl = (refused ? null : browserState?.url) || bindings.url || "";
   const quietUrl = useMemo(() => formatQuietBrowserUrl(currentUrl), [currentUrl]);
   const activeServerOrigin = conn.serverUrl || (conn.host ? `http://${conn.host}` : "");
   const isControlPlane = !effectiveTunnelId && !!activeServerOrigin && isControlPlaneUrl(currentUrl, activeServerOrigin);
@@ -434,11 +444,16 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
       bindings.url ||
       (effectiveTunnelId ? `Tunnel ${effectiveTunnelId}` : "Browser");
     host.setTitle(pageTitle, headerBadge);
+    if (refused) {
+      host.setReadiness("error", refused);
+      return;
+    }
     // No state yet: Main has not answered the mount.
     const opening = !browserState && !localBlocked && !!api.browserMount && !!(bindings.url || bindings.tunnelId);
     host.setReadiness(opening || browserState?.loading ? "loading" : "ready");
-  }, [api, bindings.tunnelId, bindings.url, localBlocked, browserState, effectiveTunnelId, headerBadge, host, isTunnelExpiredOrClosed, tunnel]);
-  const blockedMessage = localBlocked ?? browserState?.blocked?.reason ?? null;
+  }, [api, bindings.tunnelId, bindings.url, localBlocked, browserState, effectiveTunnelId, headerBadge, host, isTunnelExpiredOrClosed, refused, tunnel]);
+  const mainBlocked = browserState?.blocked && browserState.blocked.at !== dismissedAt ? browserState.blocked : null;
+  const blocked = refused ? null : (localBlocked ?? mainBlocked);
   const pageTitle = browserState?.title || tunnel?.name || "";
   const addressTooltip = pageTitle && quietUrl.displayUrl
     ? `${pageTitle} — ${quietUrl.displayUrl}`
@@ -451,10 +466,11 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
     if (!raw) return;
     const checked = validateBrowserUrl(raw);
     if (!checked.ok) {
-      setLocalBlocked(checked.reason);
+      setLocalBlocked({ reason: checked.reason, url: raw });
       return;
     }
     prevTargetRef.current = { url: checked.url };
+    setBindings({ url: checked.url });
     void api.browserNavigate?.(pane.paneId, { url: checked.url });
     workspace.getState().configurePane(pane.paneId, {
       mode: "replace",
@@ -480,7 +496,9 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
   const openExternal = () => {
     const target = currentUrl || (effectiveTunnelId ? undefined : bindings.url);
     if (target) {
-      void api.openExternal(target);
+      // Refused: the dispatcher says why, with Copy link.
+      if (links) void links.openLink(target, { altKey: true });
+      else void api.openExternal(target);
     } else if (effectiveTunnelId) {
       void api.openPortal(`tunnel:${effectiveTunnelId}`);
     }
@@ -496,6 +514,18 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
       void api.browserAction?.(pane.paneId, "reload");
     }
   };
+
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+  const copyButton = (url: string, className: string) => (
+    <button data-command="clipboard.copy"
+      data-control="browser-copy-link"
+      type="button"
+      className={className}
+      onClick={() => void api.copyText(url).then((res) => res.ok && setCopiedUrl(url))}
+    >
+      {copiedUrl === url ? "Copied" : "Copy link"}
+    </button>
+  );
 
   const remaining = formatRemaining(tunnel?.expires_at);
 
@@ -564,6 +594,14 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
               addressFocusedRef.current = false;
               setAddressFocused(false);
               setAddressDraft(quietUrl.displayUrl || (effectiveTunnelId ? `tunnel:${effectiveTunnelId}` : ""));
+            }}
+            // A right-click into the unfocused address selects all of it, as a web browser does: its menu copies it whole.
+            onMouseDown={(e) => {
+              if (e.button === 2) selectAllRef.current = document.activeElement !== e.currentTarget;
+            }}
+            onContextMenu={(e) => {
+              if (selectAllRef.current) e.currentTarget.select();
+              selectAllRef.current = false;
             }}
             onChange={(e) => setAddressDraft(e.target.value)}
             onKeyDown={handleAddressKeyDown}
@@ -666,14 +704,18 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
         </div>
       )}
 
-      {blockedMessage && (
+      {blocked && (
         <div className={styles.blockedBar} role="status" data-testid={`browser-blocked-${pane.paneId}`}>
-          <span>{blockedMessage}</span>
+          <span className={styles.blockedText}>{blocked.reason}</span>
+          {blocked.url && copyButton(blocked.url, styles.authBtn)}
           <button data-command="pane.press"
             type="button"
             className={styles.dismissBtn}
             aria-label="Dismiss notice"
-            onClick={() => setLocalBlocked(null)}
+            onClick={() => {
+              setLocalBlocked(null);
+              if (mainBlocked) setDismissedAt(mainBlocked.at);
+            }}
           >
             ×
           </button>
@@ -699,16 +741,24 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
               </button>
             </div>
           </div>
+        ) : refused ? (
+          <div className={styles.stateCard} role="alert" data-testid={`browser-refused-${pane.paneId}`}>
+            <h3 className={styles.stateTitle}>Axe cannot open this link</h3>
+            <p className={styles.stateDesc}>{refused}</p>
+            <div className={styles.stateActions}>{copyButton(bindings.url!, styles.stateBtn)}</div>
+          </div>
         ) : browserState?.error ? (
           <div className={styles.stateCard} role="alert" data-testid={`browser-error-${pane.paneId}`}>
             <h3 className={styles.stateTitle}>Unable to load page</h3>
             <p className={styles.stateDesc}>
-              {browserState.error.description} ({browserState.error.url})
+              {browserState.error.description}
             </p>
+            <p className={`${styles.stateDesc} ${styles.stateUrl}`}>{browserState.error.url}</p>
             <div className={styles.stateActions}>
               <button data-command="pane.press" type="button" className={styles.stateBtn} onClick={retryLoad}>
                 Retry
               </button>
+              {copyButton(browserState.error.url, styles.stateBtn)}
               <button data-command="app.leave" type="button" className={styles.stateBtn} onClick={openExternal}>
                 Open in Browser ↗
               </button>

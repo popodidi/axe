@@ -20,9 +20,10 @@ export function useCanvasMarkdown() {
   );
   const mdComponents = useMemo<Components>(
     () => ({
-      a: ({ href, children }) => (
+      a: ({ href, children, ...rest }) => (
         <a data-command="link.open"
           data-control="link"
+          data-link={(rest as { "data-link"?: string })["data-link"]}
           href={href}
           onClick={(e) => {
             e.preventDefault();

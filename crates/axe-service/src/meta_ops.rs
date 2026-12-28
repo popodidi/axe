@@ -497,7 +497,7 @@ pub static STORE_STATS: Op = Op {
     handler: |call| Reply::ok(call.host.store_stats()?),
 };
 
-/// For Axe (macOS) and `axe report`. Not for a key that only makes login
+/// For Axe (macOS). Not for a key that only makes login
 /// links or reads stats, so not `meta.read`.
 pub static TELEMETRY_MAX: Op = Op {
     id: "telemetry.max",

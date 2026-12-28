@@ -139,6 +139,7 @@ function Line({ state, name, run, placement }: { state: BotState; name: string; 
         <button
           data-command="link.open"
           data-control="bot-run"
+          data-link={`run:bot/${run.id}`}
           type="button"
           className={styles.open}
           aria-disabled={!ready || undefined}

@@ -47,8 +47,6 @@ pub struct Choices {
     /// The answer about Usage, and when it was given.
     pub usage: Option<bool>,
     pub usage_at: Option<u64>,
-    /// Whether agents may send problem reports on their own.
-    pub auto_reports: bool,
     /// Which of [`WORDINGS`] this install has, 1 or 2.
     pub wording: Option<u32>,
     /// When the question was shown: at most twice.
@@ -63,7 +61,6 @@ pub struct Choices {
 pub enum Switch {
     Basic,
     Usage,
-    Reports,
 }
 
 impl Choices {
@@ -121,11 +118,8 @@ impl Choices {
                     (self.basic, self.basic_at) = (Some(on), Some(now));
                 }
                 // Turning Basic off is a no to everything Axe sends by itself.
-                if !on {
-                    self.auto_reports = false;
-                    if self.usage == Some(true) {
-                        (self.usage, self.usage_at) = (Some(false), Some(now));
-                    }
+                if !on && self.usage == Some(true) {
+                    (self.usage, self.usage_at) = (Some(false), Some(now));
                 }
             }
             Switch::Usage => {
@@ -133,7 +127,6 @@ impl Choices {
                     (self.usage, self.usage_at) = (Some(on), Some(now));
                 }
             }
-            Switch::Reports => self.auto_reports = on,
         }
         // Who changes a switch has seen what it is about.
         self.noticed(now);
@@ -368,13 +361,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let at = dir.path().join("choices.json");
         std::fs::write(&at, r#"{"notice_at":5,"later":{"a":1}}"#).unwrap();
-        Choices::change(dir.path(), |c| c.set(Switch::Reports, true, T)).unwrap();
+        Choices::change(dir.path(), |c| c.set(Switch::Usage, true, T)).unwrap();
         let v: Value = serde_json::from_slice(&std::fs::read(&at).unwrap()).unwrap();
         assert_eq!(v["later"]["a"], 1);
-        assert_eq!(
-            (&v["notice_at"], &v["auto_reports"]),
-            (&json!(5), &json!(true))
-        );
+        assert_eq!((&v["notice_at"], &v["usage"]), (&json!(5), &json!(true)));
         // Only the file itself is left.
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }

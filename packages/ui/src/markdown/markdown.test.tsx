@@ -45,6 +45,11 @@ describe("shared Markdown", () => {
     expect(screen.getByRole("note").textContent).toContain("Math not rendered");
   });
 
+  it("keeps a link's address as written where the page holds it re-encoded", () => {
+    const { container } = render(<Markdown body={"[a](https://x.example/\u6587?q=%26) [b](https://x.example/b?q=%26) [c][d] https://x.example/\u6587\n\n[d]: https://x.example/100%"} />);
+    expect([...container.querySelectorAll("a")].map((a) => a.dataset.link)).toEqual(["https://x.example/\u6587?q=%26", undefined, "https://x.example/100%", "https://x.example/\u6587"]);
+  });
+
   it("draws a GitHub alert as a callout with its label", () => {
     const html = renderToStaticMarkup(<Markdown body={"> [!WARNING]\n> Mind the **gap**."} />);
     expect(html).toContain('data-callout="warning"');

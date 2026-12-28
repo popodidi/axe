@@ -20,7 +20,7 @@ export const DESTINATION = "https://telemetry.axe-os.io";
 /** Where batches go: `https`, or plain `http` to this Mac. Null: nothing is sent. */
 export const destination = (p: SendPlace): string | null => (p.send === "off" ? null : address(p));
 
-/** Where a problem report a person sends goes: that is their own doing, whatever `[telemetry] send` says. */
+/** The destination itself, whatever `[telemetry] send` says: update checks go there too. */
 export function address(p: Pick<SendPlace, "endpoint">): string | null {
   const at = p.endpoint.trim().replace(/\/+$/, "");
   if (!URL.canParse(at)) return null;

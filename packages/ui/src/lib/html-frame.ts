@@ -86,6 +86,13 @@ const FRAME_HOST = `(() => {
   };
   addEventListener("click", follow, true);
   addEventListener("auxclick", follow, true);
+  addEventListener("contextmenu", (e) => {
+    const a = e.target instanceof Element && e.target.closest("a, area");
+    const href = a && (a.getAttribute("href") || a.getAttribute("xlink:href"));
+    if (!href || href.startsWith("#")) return;
+    e.preventDefault();
+    tell("menu", e, { href });
+  }, true);
   addEventListener("pointerdown", (e) => tell("press", e), true);
   addEventListener("scroll", (e) => tell("scroll", e, { top: scrollY }), { passive: true });
   addEventListener("keydown", (e) => {
