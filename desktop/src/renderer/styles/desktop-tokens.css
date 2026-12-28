@@ -260,9 +260,9 @@
   --attachment-thumb: 28px;
   --attachment-text-max: 264px;
   --attachment-icon: 16px;
-  /* The working glyph: eight dots orbiting a core, one turn per cycle. */
-  --working-glyph: 12px;
-  --working-cycle: 960ms;
+  /* The working glyph: the Axe mark, one swing per cycle. */
+  --working-glyph: 14px;
+  --working-cycle: 1500ms;
   --send-rise: 10px;
   --arrive-rise: 4px;
   --send-duration: 220ms;

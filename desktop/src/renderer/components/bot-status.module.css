@@ -2,63 +2,35 @@
   width: var(--working-glyph);
   height: var(--working-glyph);
   flex-shrink: 0;
-  color: var(--status-warning);
-  overflow: visible;
+  fill: var(--text-primary);
+  animation: swing var(--working-cycle) infinite;
 }
-.orbit {
-  fill: currentcolor;
-  opacity: 0.16;
-  animation: orbit var(--working-cycle) linear infinite;
-  animation-delay: calc(var(--working-cycle) / 8 * var(--i) - var(--working-cycle));
-}
-.orbit:nth-child(1) {
-  --i: 0;
-}
-.orbit:nth-child(2) {
-  --i: 1;
-}
-.orbit:nth-child(3) {
-  --i: 2;
-}
-.orbit:nth-child(4) {
-  --i: 3;
-}
-.orbit:nth-child(5) {
-  --i: 4;
-}
-.orbit:nth-child(6) {
-  --i: 5;
-}
-.orbit:nth-child(7) {
-  --i: 6;
-}
-.orbit:nth-child(8) {
-  --i: 7;
-}
-.core {
-  fill: currentcolor;
-  opacity: 0.72;
-}
-/* The light arrives at full strength and fades over most of a turn: a short
-   comet running clockwise. */
-@keyframes orbit {
+/* Wind back, swing past half a turn, settle, rest. The mark looks the same
+   after half a turn, so the loop has no seam. */
+@keyframes swing {
   0% {
-    opacity: 1;
+    transform: rotate(0deg);
+    animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1);
   }
 
-  45% {
-    opacity: 0.32;
+  20% {
+    transform: rotate(-16deg);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.15, 1);
   }
 
+  66% {
+    transform: rotate(186deg);
+    animation-timing-function: ease-in-out;
+  }
+
+  80%,
   100% {
-    opacity: 0.16;
+    transform: rotate(180deg);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  /* Standing still: a fixed fading trail reads as busy without motion. */
-  .orbit {
+  .glyph {
     animation: none;
-    opacity: calc(1 - var(--i) * 0.11);
   }
 }
 .dot {
@@ -67,9 +39,6 @@
   flex-shrink: 0;
   border-radius: 50%;
   background: var(--text-tertiary);
-}
-.dot[data-state="working"] {
-  background: var(--status-warning);
 }
 .dot[data-state="waiting"] {
   background: var(--status-warning);
