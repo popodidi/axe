@@ -27,6 +27,7 @@ import {
   usd,
   usdTick,
   type CostGroup,
+  type CostRow,
   type CostSeries,
   type CostStats,
   type StackedBars,
@@ -95,7 +96,7 @@ function Breakdown({ group, stats }: { group: CostGroup; stats: CostStats }) {
         <tbody>
           {rows.map((r) => (
             <tr key={r.key}>
-              <Td primary>{rowLabel(r)}</Td>
+              <Td primary className={r.display_name ? own.runtimeName : undefined}>{rowLabel(r)}</Td>
               <Td numeric>{rowCost(r)}</Td>
               <Td numeric>{share(r.cost, stats.total.cost)}</Td>
               <Td numeric>{r.unknown_runs}</Td>
@@ -165,11 +166,13 @@ function Stacked({
 
 function OverTime({
   series,
+  runtimes,
   breakdown,
   additive,
   onBreakdown,
 }: {
   series: CostSeries;
+  runtimes?: CostRow[];
   breakdown: string;
   /** Whether `breakdown`'s stacks sum to the total. */
   additive: boolean;
@@ -236,7 +239,7 @@ function OverTime({
                   ? `${estimate}. ${NON_ADDITIVE_NOTE}`
                   : estimate
               }
-              bars={splitBars(series, key)}
+              bars={splitBars(series, key, runtimes)}
               format={usd}
               tick={usdTick}
             />
@@ -263,7 +266,7 @@ const TASK_NOTE =
   "separately (shaded periods); a task with no known run is not in n. A task counts under the model " +
   "or runtime that cost the most across its runs.";
 
-function PerUnit({ series }: { series: CostSeries }) {
+function PerUnit({ series, runtimes }: { series: CostSeries; runtimes?: CostRow[] }) {
   const weekly = series.step_days > 1;
   const per = weekly ? "week" : "day";
   const charts = [
@@ -277,7 +280,7 @@ function PerUnit({ series }: { series: CostSeries }) {
       <h2 className={own.sectionTitle}>Per run and per task</h2>
       <div className={own.grid}>
         {charts.map((c) => {
-          const lines = ratioLines(series, c.of, c.split);
+          const lines = ratioLines(series, c.of, c.split, runtimes);
           return (
             <Panel key={c.title}>
               <TrendChart
@@ -513,6 +516,7 @@ export function Cost({
           {stats.series && (
             <OverTime
               series={stats.series}
+              runtimes={stats.breakdowns.agent}
               breakdown={breakdown}
               additive={isAdditive(stats, breakdown)}
               onBreakdown={(key) =>
@@ -523,7 +527,7 @@ export function Cost({
             />
           )}
           {!!stats.series?.buckets.length && (
-            <PerUnit series={stats.series} />
+            <PerUnit series={stats.series} runtimes={stats.breakdowns.agent} />
           )}
           {costSections.map((section) => (
             <section

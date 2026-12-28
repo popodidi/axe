@@ -2320,10 +2320,11 @@ fn runtime_names(list: &[serde_json::Value]) -> String {
     let names: Vec<String> = list
         .iter()
         .filter_map(|r| {
-            let n = r["name"].as_str()?;
+            r["name"].as_str()?;
+            let n = crate::runtime::identified(r);
             Some(match r["harness"].as_str() {
                 Some(h) => format!("{n} ({h})"),
-                None => n.to_string(),
+                None => n,
             })
         })
         .collect();

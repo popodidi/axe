@@ -20,7 +20,7 @@ use chrono::TimeZone;
 use crate::board::{cap, escape, utf16, FOOTER_ROOM, TEXT_LIMIT};
 use crate::bot;
 use crate::goal_board::{self, cells, day};
-use crate::usage::{cost_stats, CostQuery};
+use crate::usage::{cost_stats_with_nodes, CostQuery};
 
 /// Days `/cost` covers: the web Cost view's default "Last 7 days".
 pub const COST_DAYS: i64 = 7;
@@ -153,7 +153,7 @@ pub(crate) fn cost_named(
         bot,
         ..Default::default()
     };
-    let mut stats = cost_stats(conn, since, until, None, &query)?;
+    let mut stats = cost_stats_with_nodes(conn, since, until, None, &query)?;
     crate::usage::label_cost(&mut stats, names);
     let total = &stats["total"];
     let runs = total["runs"].as_i64().unwrap_or(0);
@@ -1083,6 +1083,17 @@ pub fn stt(conn: &Connection, web: Option<&str>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cost_escapes_runtime_labels_inside_html() {
+        let rows =
+            serde_json::json!([{"key":"claude-1","display_name":"Claude <a> & b@example.com"}]);
+        let text = breakdown(&rows, "Runtime", true);
+        assert!(
+            text.contains("Claude &lt;a&gt; &amp; b@example.com"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn fit_truncates_with_a_more_line() {

@@ -6005,6 +6005,7 @@ mod tests {
                 assert!(check(&remove_screen(&r, &r.accounts[0])).contains(label));
                 assert!(check(&login_screen(&r, "claude-1", "claude-code")).contains(label));
                 assert!(check(&routing_screen(&r, "tn-cos", &clock())).contains(label));
+                assert!(check(&bot_pick_screen(&r, "tn-cos", false, &clock())).contains(label));
             }
         }
 

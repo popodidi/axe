@@ -50,9 +50,7 @@ pub fn render(v: &Value) -> String {
             (_, true) => "out of credit",
             _ => state_label(state),
         };
-        let id = r["name"].as_str().unwrap_or("?");
-        let name = crate::runtime::reported_display_name(r)
-            .map_or_else(|| id.to_string(), |s| format!("{s} [{id}]"));
+        let name = crate::runtime::identified(r);
         let mut line = format!(
             "{} ({}): {}",
             name,
@@ -1087,7 +1085,7 @@ pub fn bot_pick_text(r: &Routing, me: &str, backup: bool, c: &Clock) -> String {
             "Pick a ready runtime:".into()
         });
         for a in candidates.iter().filter(|a| a.display_name.is_some()) {
-            out.push(format!("{} · {}", a.display(), a.name));
+            out.push(a.display());
         }
         if !unavailable.is_empty() {
             out.push(format!("Unavailable: {}.", unavailable.join(", ")));

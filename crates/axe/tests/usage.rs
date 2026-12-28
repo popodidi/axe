@@ -2187,22 +2187,36 @@ fn cost_labels_follow_contributing_nodes_without_regrouping_ids() {
             [("claude-1".into(), "Claude b@example.com".into())].into(),
         ),
     ]);
-    for (nodes, expected) in [
-        (vec!["west"], "Claude b@example.com"),
+    let (_dir, c) = open();
+    task(&c, 1, "done");
+    for (id, node, expected) in [
+        (1, "west", "Claude b@example.com"),
         (
-            vec!["east", "west"],
+            2,
+            "east",
             "Claude a@example.com (east) · Claude b@example.com (west)",
         ),
     ] {
-        let mut stats = serde_json::json!({
-            "runtime_nodes":{"claude-1":nodes},
-            "breakdowns":{"agent":[{"key":"claude-1","cost":12.0},{"key":"codex-1"}]}
-        });
-        usage::label_cost(&mut stats, &names);
-        let rows = &stats["breakdowns"]["agent"];
+        cost_run(&c, id, 1, "p", "claude-1", 1);
+        c.execute(
+            "INSERT INTO dispatch_runs VALUES (?1, ?2, 'g', 'ended')",
+            params![id, node],
+        )
+        .unwrap();
+        record(&c, id, &known(&format!("s{id}"), &[("m", totals(1, 6.0))]));
+        let mut report =
+            usage::cost_stats_with_nodes(&c, 0, i64::MAX / 2, None, &CostQuery::default()).unwrap();
+        usage::label_cost(&mut report, &names);
+        assert!(report.get("runtime_nodes").is_none());
+        let rows = report["breakdowns"]["agent"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["display_name"], expected);
         assert_eq!(rows[0]["key"], "claude-1");
-        assert_eq!(rows[0]["cost"], 12.0);
-        assert!(rows[1].get("display_name").is_none());
+        assert_eq!(rows[0]["cost"], id as f64 * 6.0);
+        assert_eq!(report["coverage"]["by_agent"][0]["display_name"], expected);
     }
+    let cleared = stats(&c);
+    assert!(cleared["breakdowns"]["agent"][0]
+        .get("display_name")
+        .is_none());
 }

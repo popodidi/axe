@@ -59,6 +59,12 @@ pub fn reported_display_name(r: &Value) -> Option<&str> {
     display_name(r["display_name"].as_str()?).ok().flatten()
 }
 
+/// In command output, keep the argument to type next to a custom name.
+pub fn identified(r: &Value) -> String {
+    let id = r["name"].as_str().unwrap_or("?");
+    reported_display_name(r).map_or_else(|| id.to_owned(), |label| format!("{label} [{id}]"))
+}
+
 /// Ignore invalid hand edits. A cosmetic setting must never stop work.
 fn read_display_name(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path.with_file_name("display-name")).ok()?;

@@ -2097,6 +2097,44 @@ fn two_real_nodes_run_only_their_bots_work() {
     wait("the human's second task to run on a", 60, || ran("task=6"));
 }
 
+#[test]
+fn runtime_names_are_scoped_to_the_selected_node() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let cfg = two_node_config(&base, "server");
+    let srv = Server::start_with(&base, &cfg, Some(TOKEN), &[], &[]);
+    let _a = start_node(&srv, &base, "a", &enroll(&srv, "a"));
+    let _b = start_node(&srv, &base, "b", &enroll(&srv, "b"));
+    let view = |node: &str| srv.get(&format!("/api/runtimes?node={node}"));
+    wait("both reports", 60, || {
+        ["a", "b"]
+            .iter()
+            .all(|n| view(n)["can_set_display_name"] == true)
+    });
+    assert!(!srv
+        .run(&["runtimes", "name", "fixture", "Team"])
+        .status
+        .success());
+    for (node, label) in [("a", "Claude a@example.com"), ("b", "Claude b@example.com")] {
+        srv.ok(&["runtimes", "name", "fixture", label, "--node", node]);
+    }
+    let label = |node: &str| {
+        view(node)["runtimes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "fixture")
+            .unwrap()["display_name"]
+            .clone()
+    };
+    wait("distinct display names", 30, || {
+        label("a") == "Claude a@example.com" && label("b") == "Claude b@example.com"
+    });
+    srv.ok(&["runtimes", "name", "fixture", "--clear", "--node", "a"]);
+    wait("clear on a", 30, || label("a").is_null());
+    assert_eq!(label("b"), "Claude b@example.com");
+}
+
 /// Two real nodes with different runtimes (task 3574): a node-wide change
 /// (`axe runtimes add`) names its node once several are connected, a bot's
 /// runtime goes to the bot's own node, and a run pinned to a runtime only

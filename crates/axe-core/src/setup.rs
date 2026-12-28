@@ -130,9 +130,7 @@ fn ready(r: &Value) -> bool {
 
 /// Why a runtime that is not ready cannot run, in a few words.
 fn why_not(r: &Value) -> String {
-    let id = r["name"].as_str().unwrap_or("?");
-    let name = crate::runtime::reported_display_name(r)
-        .map_or_else(|| id.to_owned(), |label| format!("{label} [{id}]"));
+    let name = crate::runtime::identified(r);
     let what = match r["state"].as_str().unwrap_or_default() {
         "needs_login" if r["never_logged_in"] == true => "not logged in",
         "needs_login" => "needs login",
@@ -198,13 +196,23 @@ pub fn readiness(inputs: &Inputs, dismissed: Vec<String>) -> Setup {
         .filter(|r| r["pending"] != true)
         .collect();
     let runtime_unlocks = strs(&["run tasks", "routines", "bots"]);
-    let ready_names: Vec<&str> = shown
-        .iter()
-        .filter(|r| ready(r))
-        .filter_map(|r| r["name"].as_str())
-        .collect();
-    let runtime = if !ready_names.is_empty() {
-        step("runtime", DONE, format!("{} ready", ready_names.join(", ")))
+    let ready_rows: Vec<_> = shown.iter().copied().filter(|r| ready(r)).collect();
+    let runtime = if !ready_rows.is_empty() {
+        let names = ready_rows
+            .iter()
+            .map(|r| crate::runtime::identified(r))
+            .collect::<Vec<_>>()
+            .join(", ");
+        // A label may itself contain commas. Give the portal the count.
+        let detail = if ready_rows
+            .iter()
+            .any(|r| crate::runtime::reported_display_name(r).is_some())
+        {
+            format!("{} ready · {names}", ready_rows.len())
+        } else {
+            format!("{names} ready")
+        };
+        step("runtime", DONE, detail)
     } else if node.state == TODO {
         Step {
             needs: strs(&["node"]),
@@ -532,6 +540,8 @@ mod tests {
         i.runtimes
             .push(json!({"name":"codex-2","state":"ok","healthy":true}));
         assert_eq!(state(&readiness(&i, vec![]), "runtime"), DONE);
+        i.runtimes.last_mut().unwrap()["display_name"] = json!("Team, west");
+        assert!(render(&readiness(&i, vec![])).contains("1 ready · Team, west [codex-2]"));
     }
 
     #[test]

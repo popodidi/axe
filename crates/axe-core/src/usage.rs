@@ -2213,6 +2213,20 @@ pub fn cost_stats(
     step_days: Option<i64>,
     query: &CostQuery,
 ) -> Result<Value> {
+    let mut report = cost_stats_with_nodes(conn, since, until, step_days, query)?;
+    label_cost(&mut report, &RuntimeNames::new());
+    Ok(report)
+}
+
+/// For the cost cache and named views. Call [`label_cost`] before serving
+/// the result to strip node membership and apply the current display names.
+pub fn cost_stats_with_nodes(
+    conn: &Connection,
+    since: i64,
+    until: i64,
+    step_days: Option<i64>,
+    query: &CostQuery,
+) -> Result<Value> {
     // Only the runs the report is about: those that ended in the window and,
     // for a series, every run of a task finished inside it.
     let mut runs = load_runs(conn, since, until)?;

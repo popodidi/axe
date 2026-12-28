@@ -33,6 +33,13 @@
   color: var(--text-secondary);
 }
 
+.legend li,
+.legendButton,
+.readout {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .legend li {
   display: inline-flex;
   align-items: center;
