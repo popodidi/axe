@@ -282,7 +282,8 @@ test("a full-screen program draws, follows the size and gives the screen back", 
   await rig.openTerminal();
   const { page, app } = rig;
   await rig.run("vi -u NONE -c 'set ruler' notes.txt");
-  await rig.until("notes.txt");
+  // Its own screen, not the command: `~` marks the lines past the file's end.
+  await rig.until("~");
   await page.keyboard.type("ihello from vi");
   await page.keyboard.press("Escape");
   await rig.until("hello from vi");
@@ -356,7 +357,8 @@ test("a bot sees a terminal only in a screenshot it was allowed, and never types
     await rc.bot("do", "workspace.pane.configure", `paneId=${pane}`, `bindings=${JSON.stringify({ source: "local" })}`);
     await expect(local).toBeVisible();
 
-    await local.click();
+    // The keyboard is the terminal's at once: nothing typed before the shell is there gets lost.
+    expect(await local.evaluate((b: HTMLElement) => (b.click(), !!document.activeElement?.closest("[data-terminal]")))).toBe(true);
     await rc.page.keyboard.type("echo secret-$((40+2))");
     await rc.page.keyboard.press("Enter");
     await expect(rc.page.locator("[data-terminal] .xterm-rows")).toContainText("secret-42");

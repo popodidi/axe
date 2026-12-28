@@ -94,8 +94,10 @@ export class TerminalView {
         if (!e.screen) return on.state("none");
         const { cols, rows, data, end } = e.screen;
         term.resize(cols, rows);
-        this.replaying++;
-        this.show(data, () => this.replaying--);
+        if (data.byteLength) {
+          this.replaying++;
+          this.show(data, () => this.replaying--);
+        }
         if (end) this.over();
         on.state(end ? { ended: end } : "running");
       }

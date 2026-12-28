@@ -1333,6 +1333,7 @@ enum Program {
   PROGRAM_SPEECH = 9;
   PROGRAM_AXE = 10;
   PROGRAM_TOOL = 11;
+  PROGRAM_SHELL = 12;
 }
 
 // How bad a logged message was.

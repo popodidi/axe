@@ -17,8 +17,9 @@
   font-family: var(--font-mono);
 }
 
+/* Not hidden: it takes the keyboard before the shell is there. */
 .preset:not([data-state="running"], [data-state="ended"]) .screen {
-  visibility: hidden;
+  opacity: 0;
 }
 
 .screen:focus-visible {
@@ -134,7 +135,7 @@
 .choice kbd {
   font: inherit;
   color: var(--text-tertiary);
-  visibility: hidden;
+  opacity: 0;
 }
 
 .choice:focus kbd {

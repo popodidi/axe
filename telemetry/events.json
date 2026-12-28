@@ -2435,6 +2435,7 @@
       "pre_check": 4,
       "scheduled_service": 6,
       "service": 5,
+      "shell": 12,
       "speech": 9,
       "task_run": 2,
       "tool": 11

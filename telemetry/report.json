@@ -1339,6 +1339,7 @@
       "pre_check",
       "scheduled_service",
       "service",
+      "shell",
       "speech",
       "task_run",
       "tool"

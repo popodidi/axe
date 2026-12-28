@@ -1227,6 +1227,7 @@ Program.other = 1
 Program.pre_check = 4
 Program.scheduled_service = 6
 Program.service = 5
+Program.shell = 12
 Program.speech = 9
 Program.task_run = 2
 Program.tool = 11
