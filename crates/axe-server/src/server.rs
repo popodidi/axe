@@ -4166,18 +4166,19 @@ fn shown_once(req: &Request, resp: &Response) -> Option<String> {
     let (op, params) = axe_service::route(&req.method, &path)?;
     let v: serde_json::Value = serde_json::from_slice(&resp.body).unwrap_or_default();
     let (done, next) = match op.id {
-        // The provider's sign-in link and code; the node shows a running
-        // login again.
-        "runtimes.login"
-            if req
-                .json::<serde_json::Value>()
-                .is_ok_and(|b| b["method"] == "device") =>
-        {
+        // The provider's sign-in link and code, unless the method is
+        // another one; the node shows a running login again.
+        "runtimes.login" => {
+            let b: serde_json::Value = req.json().unwrap_or_default();
+            if b["method"].as_str().is_some_and(|m| m != "device") {
+                return None;
+            }
             let runtime = v["runtime"].as_str().unwrap_or("NAME");
+            let bot = b["bot"].as_str().unwrap_or("BOT");
             return Some(format!(
                 "this request was already done: a sign-in of runtime {runtime} was started. Its \
                  link and code are not kept for a retry: log in again (`axe runtimes login \
-                 {runtime} --method device`), which shows a sign-in that still runs"
+                 {runtime} --method device --bot {bot}`), which shows a sign-in that still runs"
             ));
         }
         "token.create" => {

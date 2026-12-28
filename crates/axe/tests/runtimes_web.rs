@@ -368,7 +368,8 @@ fn a_portal_session_manages_runtimes_with_no_telegram() {
     assert_eq!(status, 409, "{retry}");
     let why = retry["error"].as_str().unwrap();
     assert!(
-        why.contains("already done") && why.contains("axe runtimes login codex-1 --method device"),
+        why.contains("already done")
+            && why.contains("axe runtimes login codex-1 --method device --bot BOT"),
         "{why}"
     );
 
