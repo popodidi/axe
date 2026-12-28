@@ -44,6 +44,7 @@ pub static RENAME: Op = Op {
     handler: |call| {
         let name = call.req.param("name");
         let b: RenameBody = call.req.json()?;
+        crate::doc_ops::may_rename_label(call, name, &b.to)?;
         let actor = call.caller.actor(b.who.actor, b.who.session);
         let renamed = axe_core::label::rename(
             &mut call.host.conn(false),

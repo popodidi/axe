@@ -12,6 +12,25 @@ of every node. Back up the database before upgrading the server. Schema 66
 adds indexes for retro cards. Returning to the previous server requires
 restoring the backup.
 
+## Bots attach docs only to themselves
+
+A bot, or a run of its task, now attaches and detaches docs and skills only on
+itself. On `global`, a label, a repo or another bot it gets a 403, and so does
+a change to a skill or bundle prompt attached there or to anything under
+`policy/`. What is attached now stays attached and keeps reaching runs, and
+your own commands work as before.
+
+If your bots maintain shared skills, allow each one once, per scope:
+
+```sh
+axe doc list --scope label:web                              # what the scope has
+axe iam grant bot:ops --perm doc.attach --on label:web
+```
+
+The refusal prints the exact command. Run the grant after you upgrade the
+server: v0.17 does not know the permission. No schema change comes with it. See
+[Delegating doc scopes](../reference/api.md#delegating-doc-scopes).
+
 ## Removed names
 
 | Old | New |

@@ -117,6 +117,14 @@ thread in one short line (done, resolved, "changed in section X") and sends
 acks, progress and results where you get notified (its Telegram chat, if
 paired; the "Runs and wakes" rules in `crates/axe-core/src/bot_protocol.md`).
 
+**Who may attach.** The owner attaches anything anywhere. A bot, and a run of
+its task, attaches and detaches only on itself (`owner:bot:<name>`), and may
+not change a skill or bundle prompt that another scope attaches, or anything
+under `policy/`. The owner opens one scope at a time with
+`axe iam grant bot:ops --perm doc.attach --on label:web`
+([Delegating doc scopes](../reference/api.md#delegating-doc-scopes)). Other
+docs stay writable by every bot.
+
 **Run context.** When the node builds a run workspace it collects the
 docs attached to the task's scopes: each repo, the owner, each label (in
 order) and `global`. A conflict (the same skill name, or the same path

@@ -1607,6 +1607,12 @@ fn notes_archive(c: &Call) -> Result<Reply, ServiceError> {
     let b: Body = c.req.json()?;
     let actor = c.caller.actor(b.who.actor, b.who.session);
     let b_row = bot::get(&c.host.conn(true), name)?;
+    crate::doc_ops::may_change(
+        c,
+        &bot::notes_archive_path(&b_row),
+        Some(&axe_core::doc::Body::Doc(String::new())),
+        false,
+    )?;
     let out = c.host.bot_archive_notes(&b_row, &actor.name, &b.text)?;
     Reply::with(201, out)
 }
