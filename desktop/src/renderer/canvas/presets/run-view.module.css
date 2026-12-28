@@ -21,8 +21,8 @@
 
 .icon {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: 0.875rem;
+  height: 0.875rem;
   color: var(--text-tertiary);
 }
 
@@ -30,7 +30,7 @@
   display: inline-flex;
   flex: none;
   justify-content: center;
-  width: 14px;
+  width: 0.875rem;
 }
 
 .num {
@@ -106,7 +106,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-compact);
-  height: 26px;
+  height: 1.625rem;
   padding: 0 var(--space-cozy);
   border: 0;
   border-radius: var(--radius-sm);
@@ -181,7 +181,7 @@
 
 .row {
   display: grid;
-  grid-template-columns: 60px minmax(0, 1fr);
+  grid-template-columns: 3.75rem minmax(0, 1fr);
   column-gap: var(--space-1);
   padding-top: var(--space-compact);
 }
@@ -202,7 +202,7 @@
 .time {
   font-family: var(--font-mono);
   font-size: var(--text-caption);
-  line-height: 28px;
+  line-height: var(--control-height-compact);
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
@@ -267,7 +267,7 @@
   gap: var(--space-1);
   box-sizing: border-box;
   width: 100%;
-  min-height: 28px;
+  min-height: var(--control-height-compact);
   padding: 0 var(--space-1);
   border: 0;
   border-radius: var(--radius-sm);
@@ -340,7 +340,7 @@
 }
 
 .block {
-  max-height: 360px;
+  max-height: 22.5rem;
   margin: 0;
   padding: var(--space-cozy) var(--space-snug);
   overflow: auto;
@@ -348,7 +348,7 @@
   background: var(--canvas-inset-bg);
   font-family: var(--font-mono);
   font-size: var(--text-caption);
-  line-height: 17px;
+  line-height: var(--lh-label);
   color: var(--text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -435,11 +435,11 @@
 .details {
   box-sizing: border-box;
   flex: none;
-  width: 236px;
+  width: 14.75rem;
   padding: var(--space-half) var(--space-2) var(--space-2) var(--space-half);
   overflow: auto;
   font-size: var(--text-label);
-  line-height: 18px;
+  line-height: 1.125rem;
 }
 
 .root:not([data-wide]) .details {
@@ -521,7 +521,7 @@ button.prompt:focus-visible {
 
 /* ---- A very narrow pane ---- */
 
-@container (max-width: 400px) {
+@container (width < 25rem) {
   .row {
     grid-template-columns: minmax(0, 1fr);
   }
