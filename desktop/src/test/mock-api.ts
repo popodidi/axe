@@ -1837,10 +1837,10 @@ export class MockApi implements AxeApi {
   rcTakeOver() {
     return this.reply("rcTakeOver", [], () => ({ ok: true as const, value: null }));
   }
-  /** As Main keeps it: the permission shows in the drive view. */
+  /** As Main keeps it: the permission shows in the drive view, which arrives in a message of its own. */
   rcTour(bot: string | null) {
     return this.reply("rcTour", [bot], () => {
-      if (this.rcDrive.tour !== bot) this.setRcDrive({ ...this.rcDrive, tour: bot });
+      if (this.rcDrive.tour !== bot) queueMicrotask(() => this.setRcDrive({ ...this.rcDrive, tour: bot }));
       return { ok: true as const, value: null };
     });
   }
