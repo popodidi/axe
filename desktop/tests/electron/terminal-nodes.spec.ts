@@ -102,6 +102,8 @@ class Rig extends RcApp {
   choice = (name: string) => this.page.locator("button[data-source]", { hasText: name });
   rows = (page: Page = this.page) => page.locator("[data-terminal] .xterm-rows");
   until = (text: string | RegExp, page: Page = this.page) => expect(this.rows(page)).toContainText(text, { timeout: 15_000 });
+  /** The last shell's screen, with `text` on it, is gone: what is typed now is the next one's. */
+  gone = (text: string) => expect(this.rows()).not.toContainText(text, { timeout: 15_000 });
   header = () => this.page.locator('[data-control="terminal-source"]');
   async run_(line: string, page: Page = this.page) {
     await page.keyboard.type(line);
@@ -209,6 +211,7 @@ test("a shell on a node: picked beside Local, kept behind a tab and in a window,
   await rig.choice("Local").click();
   await ends(pid);
   await expect(rig.header()).toContainText("Local");
+  await rig.gone("window=");
   await rig.run_("echo here-$((40+2))");
   await rig.until("here-42");
   expect(proxy.dials).toHaveLength(1);
@@ -247,6 +250,7 @@ test("Owner access is on for one shell, by the owner's own hand", async () => {
     await toggle.click();
     await rig.shot("owner-switch");
     await rig.choice(NODE).click();
+    await rig.gone("rm ~/token");
     await rig.until("build $");
     await expect(rig.header()).toContainText("Owner");
     expect(proxy.dials.at(-1)).toEqual({ node: NODE, owner: true });
@@ -272,6 +276,7 @@ test("Owner access is on for one shell, by the owner's own hand", async () => {
   await expect.poll(() => rig.works(first.token)).toBe(401);
   // A new shell has none.
   await page.getByRole("button", { name: "Reconnect" }).click();
+  await rig.gone("as the owner");
   await rig.until("build $");
   expect(proxy.dials.at(-1)).toEqual({ node: NODE, owner: false });
   await expect(rig.header()).not.toContainText("Owner");
@@ -323,6 +328,7 @@ test("a node that goes offline leaves the output, and Reconnect and Switch sourc
   await expect(rig.choice(NODE)).toBeDisabled();
   await expect(rig.choice(NODE)).toContainText("Offline");
   await rig.choice("Local").click();
+  await rig.gone("result=42");
   await rig.until(/[$#%]\s*$/);
   await rig.run_("echo here-$((40+2))");
   await rig.until("here-42");
