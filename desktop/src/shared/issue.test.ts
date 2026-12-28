@@ -25,7 +25,7 @@ describe("the link to a filled-in issue", () => {
     for (const [name, text] of [["what-happened.txt", p.text], ["error-messages.txt", p.errors], ["last-hour.log", p.log]]) {
       const file = files.find((f) => f.name === name);
       if (file) expect(file.text).toBe(text);
-      expect(body).toContain(file ? `Attach the file ${name} here.` : text);
+      expect(body).toContain(file ? `Too long for this text: attached as ${name}.` : text);
     }
   });
 

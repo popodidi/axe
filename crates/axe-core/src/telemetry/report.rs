@@ -135,7 +135,7 @@ struct Parts<'a> {
 fn link(p: &Parts) -> (String, Vec<(&'static str, String)>) {
     const TEXT: &str = "what-happened.txt";
     let long = [("error-messages.txt", p.errors), ("last-hour.log", p.log)];
-    let attach = |name: &str| format!("Attach the file {name} here.");
+    let attach = |name: &str| format!("Too long for this text: attached as {name}.");
     let url = |text: &str, inline: [bool; 2]| {
         let mut body = vec![format!("### What happened?\n\n{text}")];
         body.extend(p.system.map(|s| format!("### Version and system\n\n{s}")));
@@ -162,7 +162,7 @@ fn link(p: &Parts) -> (String, Vec<(&'static str, String)>) {
         let ends: Vec<usize> = p.text.char_indices().map(|(i, _)| i).collect();
         let start = |n: usize| {
             let start = p.text[..ends[n]].trim_end();
-            format!("{start}…\n\nThis is the beginning. {}", attach(TEXT))
+            format!("{start}…\n\n{}", attach(TEXT))
         };
         let (mut n, mut most) = (0, ends.len() - 1);
         while n < most {
@@ -659,7 +659,7 @@ mod tests {
         };
         keep(&folder, &old).unwrap();
         let all = list(&folder);
-        assert_eq!(all, [r.clone()]);
+        assert_eq!(all, std::slice::from_ref(&r));
         assert_eq!(all[0].title(), "It is slow.");
         assert!(show(&folder, &old.code).is_err());
         assert!(show(&folder, "../../choices").is_err());

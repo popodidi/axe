@@ -350,7 +350,7 @@ describe("problem reports", () => {
     expect(readdirSync(folder).sort()).toEqual(["last-hour.log", "screenshot.jpg"]);
     expect(readFileSync(join(folder, "last-hour.log"), "utf8").split("\n")).toHaveLength(300);
     expect([...readFileSync(join(folder, "screenshot.jpg"))]).toEqual([0xff, 0xd8, 0xff, 1]);
-    expect(bodyOf(opened[0])).toContain("Attach the file last-hour.log here.");
+    expect(bodyOf(opened[0])).toContain("Too long for this text: attached as last-hour.log.");
     expect(bodyOf(opened[0])).not.toMatch(/it broke|Version/);
     // Opened again with less, the folder has less.
     expect(await p.openIssue({ code, text: "Slow", parts: [] })).toEqual({ files: [], folder: null });

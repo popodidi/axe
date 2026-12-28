@@ -749,6 +749,8 @@ enum Channel {
   CHANNEL_RC_TOUR = 152 [(name) = "rc-tour"];
   CHANNEL_DOC_COMMENT = 153 [(name) = "doc-comment"];
   CHANNEL_BLOB_TEXT = 154 [(name) = "blob-text"];
+  CHANNEL_KEEP_REPORT = 155 [(name) = "keep-report"];
+  CHANNEL_ISSUE_REPORT = 156 [(name) = "issue-report"];
 }
 
 // What you did to the data the window shows.
@@ -1183,6 +1185,10 @@ enum Control {
   CONTROL_RUN_STATUS = 395 [(name) = "run-status"];
   CONTROL_RUN_STEP = 396 [(name) = "run-step"];
   CONTROL_RUN_VIEW = 397 [(name) = "run-view"];
+  CONTROL_REPORT_APART = 398 [(name) = "report-apart"];
+  CONTROL_REPORT_ISSUE = 399 [(name) = "report-issue"];
+  CONTROL_REPORT_OPENED = 400 [(name) = "report-opened"];
+  CONTROL_REPORT_SECURITY = 401 [(name) = "report-security"];
 }
 
 // A key chord the app acts on. No other key is looked at.

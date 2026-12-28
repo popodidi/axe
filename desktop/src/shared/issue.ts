@@ -32,7 +32,7 @@ function fenced(text: string): string {
   return `${fence}text\n${text}\n${fence}`;
 }
 
-const attach = (name: IssueFile) => `Attach the file ${name} here.`;
+const attach = (name: IssueFile) => `Too long for this text: attached as ${name}.`;
 
 /** The text of the issue, with a file's name in place of a part that is `apart`. */
 export function issueBody(p: Omit<IssueParts, "title">, apart: IssueFile[] = []): string {
@@ -61,7 +61,7 @@ export function issueOf(p: IssueParts): Issue {
   if (!fits(url())) {
     // As much of the beginning as there is room for.
     const letters = Array.from(p.text);
-    const start = (n: number) => `${letters.slice(0, n).join("").trimEnd()}…\n\nThis is the beginning. ${attach("what-happened.txt")}`;
+    const start = (n: number) => `${letters.slice(0, n).join("").trimEnd()}…\n\n${attach("what-happened.txt")}`;
     let [n, most] = [0, letters.length - 1];
     while (n < most) {
       const half = Math.ceil((n + most) / 2);
