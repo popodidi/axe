@@ -23,7 +23,9 @@
  *   4. The window is non-blank and reaches the usable first run
  *      ("Connect your AI account" heading + the way to another server).
  *      Nothing is started on this Mac (`AXE_DESKTOP_SUPERVISOR=none`).
- *   5. Always cleans up the Electron process (graceful close, then SIGTERM /
+ *   5. A terminal opens a shell from the bundled `axe`, runs a command in it
+ *      and reports its exit code.
+ *   6. Always cleans up the Electron process (graceful close, then SIGTERM /
  *      SIGKILL), removes the temporary profile directory, and detaches any
  *      mounted DMG. Captures safe diagnostic logs on failure.
  */
@@ -185,6 +187,9 @@ export function evaluateSmokeObservations(obs) {
     if (r.ipcProfilesOk !== true) {
       failures.push(`window.axe.getProfiles() IPC check failed: ${String(r.ipcProfilesError ?? "unexpected result")}`);
     }
+    if (r.shell?.ran !== true || r.shell.end?.code !== 3) {
+      failures.push(`the terminal's shell did not run a command: ${JSON.stringify(r.shell ?? null)}`);
+    }
     if (r.ipcStateOk !== true) {
       failures.push(`window.axe.getState() IPC check failed: ${String(r.ipcStateError ?? "unexpected result")}`);
     }
@@ -333,6 +338,8 @@ export async function runPackagedSmoke(opts) {
   mkdirSync(tmpSubDir, { recursive: true, mode: 0o700 });
   // Its uploads and update checks would be counted as an install.
   mkdirSync(join(homeDir, ".config", "axe"), { recursive: true });
+  // Without one, zsh greets a new user with questions.
+  writeFileSync(join(homeDir, ".zshrc"), "");
   writeFileSync(join(homeDir, ".config", "axe", "config.toml"), '[telemetry]\nendpoint = "http://127.0.0.1:9"\n');
   const expectedUserDataDir = realpathSync(userDataDir);
 
@@ -531,7 +538,26 @@ export async function runPackagedSmoke(opts) {
             ipcStateError = "window.axe.getState is not a function";
           }
 
+          const shell = await new Promise((done) => {
+            const size = { cols: 80, rows: 24 };
+            let text = "";
+            const over = (result) => {
+              clearTimeout(timer);
+              off();
+              done({ ran: text.includes("axe-42"), ...result });
+            };
+            const timer = setTimeout(() => over({ timedOut: true }), 10_000);
+            const off = axe.onTerminal((e) => {
+              if (e.type === "data") text += new TextDecoder().decode(e.data);
+              else if (e.type === "end") over({ end: e.end });
+            });
+            axe.terminal("smoke", { op: "attach", size });
+            axe.terminal("smoke", { op: "start", source: { source: "local" }, size });
+            axe.terminal("smoke", { op: "write", data: new TextEncoder().encode("echo axe-$((40+2)); exit 3\r") });
+          }).catch((e) => ({ error: String(e) }));
+
           return {
+            shell,
             readyState: document.readyState,
             title: document.title,
             windowRequireType: typeof w.require,
@@ -549,7 +575,7 @@ export async function runPackagedSmoke(opts) {
             ipcStateError,
           };
         }, REQUIRED_AXE_METHODS),
-        15_000,
+        25_000,
         "renderer surface and IPC evaluation",
       );
       rendererMeta.firstScreenVisible = firstScreenVisible;
@@ -616,6 +642,7 @@ export async function runPackagedSmoke(opts) {
     firstScreenVisible: rendererMeta?.firstScreenVisible ?? false,
     ipcProfilesOk: rendererMeta?.ipcProfilesOk ?? false,
     ipcStateOk: rendererMeta?.ipcStateOk ?? false,
+    shell: rendererMeta?.shell ?? null,
     failures,
   };
 
@@ -627,7 +654,7 @@ export async function runPackagedSmoke(opts) {
 
   if (opts.summaryFile) {
     const line = passed
-      ? `Packaged app smoke: passed (${summary.app} ${summary.appVersion}, isPackaged=${summary.isPackaged}, window.axe=${summary.windowAxeKeys} keys, first screen visible in ${durationMs}ms)\n`
+      ? `Packaged app smoke: passed (${summary.app} ${summary.appVersion}, isPackaged=${summary.isPackaged}, window.axe=${summary.windowAxeKeys} keys, first screen visible, a shell ran, ${durationMs}ms)\n`
       : `Packaged app smoke: FAILED (${failures.join("; ")})\n`;
     writeFileSync(opts.summaryFile, line, { flag: "a", encoding: "utf8" });
   }

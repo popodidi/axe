@@ -435,7 +435,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 - **Workspace (Canvas):** the inset card under the strip (`desktop/src/renderer/canvas/`).
   When empty it shows the dot canvas; when populated it renders a recursive
   binary split-tree of bundled `canvas.widget.v1` presets (`axe.doc`,
-  `axe.blob`, `axe.task`, `axe.run`, `axe.chat`, `axe.browser`, and the overviews
+  `axe.blob`, `axe.task`, `axe.run`, `axe.chat`, `axe.browser`, `axe.terminal`,
+  and the overviews
   `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`,
   `axe.fleet`, `axe.goals` and `axe.pulse`) backed by the shared Main-hosted data hub
   (`@axe-os/data-hub`):
@@ -516,6 +517,23 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     app and never reach the page. Every other key is the page's, including
     **⌘D**, **⌘[** / **⌘]** and **⌘⇧Z**, which the app leaves to a focused
     page as it does to a text field.
+  - **Terminal** (`axe.terminal`, **Terminal** in **⌘K**): your own shell on
+    this computer. It needs no server and no network. Choose **Local** to start
+    it; nothing else does, so a pane that an agent opens, a preview and a
+    restored canvas wait for your click.
+    - The shell goes on while its pane is in another tab, moves, or is in a
+      window of its own. Closing the pane or quitting Axe ends it, with what
+      runs in it. When it ended, its output stays readable above
+      **Reconnect**, which starts a new shell. After Axe restarts, the pane
+      shows **Session ended**, without the old output.
+    - On macOS every **Ctrl** key goes to the shell, and **⌘** shortcuts to
+      Axe (**⌘C** and **⌘V** copy and paste). On Linux the shell gets **Ctrl**
+      too: **Ctrl+Shift+C** and **Ctrl+Shift+V** copy and paste,
+      **Ctrl+Shift+X** leaves the terminal, and **Ctrl+.** stays Axe's.
+      A link follows [the click rule](#open-an-item-the-click-rule).
+    - An agent cannot type into a terminal or read its text. It sees one only
+      in a screenshot, which [asks you as for any pane](#5e-remote-control).
+      What a terminal shows is in no log.
   - **Read-only overviews** (`desktop/src/renderer/canvas/presets/`), opened
     from **⌘K** (**Tasks**, **Cost & Usage**, **Runs**, **Attention**,
     **Services**, **Fleet**, **Goals**, **Pulse**) or
@@ -1236,7 +1254,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `workspace.layouts` | read-only | the saved [canvas layouts](#canvas-layouts-and-undo), newest first (`view`) |
 | `workspace.layouts.save`, `workspace.layouts.open` (actions) | `name` | saves the canvas under a new name, or opens a saved one. Replacing and deleting a layout are yours (`view`) |
 | `workspace.tab.close` (action) | optional `tabId` | closes a canvas workspace tab (UI view only; retains a blank tab if last; never deletes resources) (`view`) |
-| `workspace.pane.open` (action) | `widget`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including the overviews `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals` and `axe.pulse`, which take no bindings) or store-hosted `canvas.widget.v1` generated widget in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
+| `workspace.pane.open` (action) | `widget`, optional `manifest`, `targetPaneId`, `position`, `ratio`, `bindings`, `config`, `focus`, `waitReady` | mounts a bundled `axe.*` preset (including `axe.terminal`, which only you can start a shell in, and the overviews `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals` and `axe.pulse`, which take no bindings) or store-hosted `canvas.widget.v1` generated widget in the active tab; default `position=auto` fills an empty tab or alternates BSP splits (right → bottom → right → bottom…) from the target/focused pane (`view`) |
 | `workspace.pane.split` (action) | `position`, `widget`, optional `targetPaneId`, `manifest`, `ratio`, `bindings`, `config`, `focus` | splits a canvas pane in the active tab in a chosen direction (`view`) |
 | `workspace.pane.resize` (action) | `ratio` (0.15–0.85) with `splitId` or `paneId`+`axis` | resizes a canvas split in the active tab (`view`) |
 | `workspace.pane.move` (action) | `paneId`, `targetPaneId` | swaps two mounted canvas panes in the active tab (`view`) |

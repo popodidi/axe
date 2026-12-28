@@ -49,11 +49,18 @@ function passingObservations() {
       firstScreenVisible: true,
       ipcProfilesOk: true,
       ipcStateOk: true,
+      shell: { ran: true, end: { code: 3, signal: null } as { code: number | null; signal: number | null; failed?: boolean } },
     },
   };
 }
 
 describe("smoke_packaged_app", () => {
+  it("fails when the terminal's shell did not run", () => {
+    const obs = passingObservations();
+    obs.renderer.shell = { ran: false, end: { code: null, signal: null, failed: true } };
+    expect(evaluateSmokeObservations(obs)).toEqual([expect.stringContaining("the terminal's shell did not run a command")]);
+  });
+
   it("passes when packaged app reaches usable first screen with window.axe", () => {
     expect(evaluateSmokeObservations(passingObservations())).toEqual([]);
   });

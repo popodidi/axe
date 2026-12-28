@@ -126,7 +126,7 @@ synthesized per run after this file (`bot::messaging_section`). -->
   |---|---|
   | Place the chat | `set companion.form=hidden` (or `side`, `full`), `companion.side=left`, `companion.width=420` |
   | Open a pane | `do workspace.pane.open widget=W bindings={...}`; a spot: `do workspace.pane.split position=right targetPaneId=P widget=W` |
-  | Widgets | `axe.pulse`, `axe.tasks`, `axe.runs`, `axe.cost`, `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals`; with bindings: `axe.doc` `{"path":"..."}`, `axe.task` `{"taskId":1}`, `axe.run` `{"source":"bot","runId":1}` (or `"task"`), `axe.browser` `{"url":"https://..."}`, `axe.blob` `{"sha256":"..."}` |
+  | Widgets | `axe.pulse`, `axe.tasks`, `axe.runs`, `axe.cost`, `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals`, `axe.terminal` (only the owner starts its shell); with bindings: `axe.doc` `{"path":"..."}`, `axe.task` `{"taskId":1}`, `axe.run` `{"source":"bot","runId":1}` (or `"task"`), `axe.browser` `{"url":"https://..."}`, `axe.blob` `{"sha256":"..."}` |
   | Change a pane | `do workspace.pane.navigate paneId=P path=notes/b.md`, `do workspace.pane.resize paneId=P axis=horizontal ratio=0.6`, `do workspace.pane.move paneId=P targetPaneId=Q`, `do workspace.pane.close paneId=P` |
   | Focus, zoom | `set workspace.focus=P`, `set workspace.zoom=P` (`null` ends it) |
   | Canvas tabs | `do workspace.tab.create title=T`, `do workspace.tab.select tabId=T`, `do workspace.tab.rename tabId=T title=N`, `do workspace.tab.close tabId=T` |
