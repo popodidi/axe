@@ -38,7 +38,7 @@ import {
 import type { BotRun, NodeSummary, TaskRun } from "@axe-os/api-types";
 import type { NodesListSnapshot, RunKey, RunLogSnapshot, RunMetaSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost } from "../../../shared/canvas/contract";
-import { WorkingGlyph } from "../../components/bot-status";
+import { Elapsed, WorkingGlyph } from "../../components/bot-status";
 import { nodeTitleOf } from "../../node-title";
 import { useCanvasMarkdown } from "../canvas-markdown";
 import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownUrlTransform } from "../markdown-media";
@@ -99,16 +99,6 @@ export function useRun(host: CanvasBoxHost, { source, runId }: RunKey, known: Ta
 }
 
 /* ---- Small parts ---- */
-
-/** Time since `from`, each second. Its own component, so only this text redraws. */
-function Elapsed({ from, words = duration }: { from: number; words?: (ms: number) => string }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  return <>{words(Math.max(0, now - from))}</>;
-}
 
 /** `Running 2m 14s`, `Done 4m 02s`. */
 export function RunStatus({ data }: { data: RunData }) {

@@ -78,6 +78,29 @@
   color: var(--state-escalated-fg);
 }
 
+.arrow {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--transition-hover);
+}
+
+.arrow:not([aria-disabled]):is(:hover, :focus-visible) {
+  background: var(--canvas-inset-hover);
+}
+
+.arrow[aria-disabled] {
+  cursor: default;
+  opacity: 0.35;
+}
+
 /* ---- Toolbar ---- */
 
 .toolbar {

@@ -16,6 +16,7 @@ use crate::activity;
 use crate::admission::{self, Gate};
 use crate::agent_proc::{self, kill_child, kill_tree, Proc, Worker};
 pub use crate::agent_proc::{otel_resource_attributes, parse_jsonl_session, render};
+use crate::bot::{continued, one_line};
 use crate::config::{Config, Prompts, SessionMode};
 use crate::db::{self, Changes, Claim, Task};
 use crate::node_metrics;
@@ -435,7 +436,12 @@ fn dep_lines(label: &str, deps: &[db::DepRef]) -> String {
         s.push_str(" -");
     }
     for d in deps {
-        s.push_str(&format!("\n  #{} {} {}", d.id, d.status, d.title));
+        s.push_str(&format!(
+            "\n  #{} {} {}",
+            d.id,
+            d.status,
+            one_line(&d.title)
+        ));
     }
     s
 }
@@ -492,6 +498,8 @@ pub fn format_deps(t: &Task) -> String {
     s
 }
 
+/// The header's names stay on one line each, so none reads as another field;
+/// the spec below it is printed as it is.
 pub fn format_show(t: &Task) -> String {
     let label = status_label(t);
     let state = if t.status == t.state {
@@ -502,27 +510,28 @@ pub fn format_show(t: &Task) -> String {
     let mut s = format!(
         "id: {}\ntitle: {}\nstate: {}\nclaimed_by: {}\nruns: {}\ncreated_at: {}\nupdated_at: {}",
         t.id,
-        t.title,
+        one_line(&t.title),
         state,
-        t.claimed_by.as_deref().unwrap_or("-"),
+        one_line(t.claimed_by.as_deref().unwrap_or("-")),
         t.runs,
         t.created_at,
         t.updated_at,
     );
-    s.push_str(&format!("\nagent: {}", t.agent.as_deref().unwrap_or("-")));
-    s.push_str(&format!("\nowner: {}", t.owner.as_deref().unwrap_or("-")));
+    let name = |v: &Option<String>| one_line(v.as_deref().unwrap_or("-"));
+    s.push_str(&format!("\nagent: {}", name(&t.agent)));
+    s.push_str(&format!("\nowner: {}", name(&t.owner)));
     let repos = match t.repos.as_deref() {
         Some(r) if !r.is_empty() => r.join(", "),
         _ => "none".into(),
     };
-    s.push_str(&format!("\nrepos: {repos}"));
+    s.push_str(&format!("\nrepos: {}", one_line(&repos)));
     if !t.labels.is_empty() {
-        s.push_str(&format!("\nlabels: {}", t.labels.join(", ")));
+        s.push_str(&format!("\nlabels: {}", one_line(&t.labels.join(", "))));
     }
     if let Some(at) = &t.not_before {
         s.push_str(&format!("\nnot_before: {at}"));
     }
-    let bare = |n: &str| n.strip_prefix("node:").unwrap_or(n).to_string();
+    let bare = |n: &str| one_line(n.strip_prefix("node:").unwrap_or(n));
     if let Some(n) = &t.requested_node {
         s.push_str(&format!("\nrequested_node: {}", bare(n)));
     }
@@ -552,6 +561,7 @@ pub fn truncate_lines(text: &str, max: usize) -> String {
 }
 
 /// Formats one event; with `body_max`, body lines are cut by [`truncate_lines`].
+/// Its further lines are marked as its own ([`continued`]).
 pub fn format_event(e: &db::Event, body_max: Option<usize>) -> String {
     let mut s = format!("{} {} {}", e.at, e.actor, e.kind);
     match (&e.from_value, &e.to_value) {
@@ -565,7 +575,7 @@ pub fn format_event(e: &db::Event, body_max: Option<usize>) -> String {
             None => s.push_str(&format!(": {b}")),
         }
     }
-    s
+    continued(&s)
 }
 
 /// Built-in prompt for a task's first run, or a fresh session after a

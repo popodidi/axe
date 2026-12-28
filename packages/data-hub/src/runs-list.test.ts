@@ -168,6 +168,38 @@ describe("AxeDataHub runs.list", () => {
     expect(viewKey({ kind: "runs.list", source: "task" })).not.toBe(viewKey({ kind: "runs.list" }));
   });
 
+  it("reads one chat's runs with its own events, and on topics only while one is live", async () => {
+    const live = botRun(4, { context: "axe_chat:12", live: true, ended_at: null });
+    let value = [live];
+    const listRuns = vi.fn(async () => ({ ok: true as const, value: TASK_RUNS }));
+    const listBotRuns = vi.fn(async (_q?: RunsQuery) => ({ ok: true as const, value }));
+    const clock = fakeClock();
+    const hub = new AxeDataHub({ transport: makeTransport({ listRuns, listBotRuns }), clock, coalesceMs: 0 });
+    let snap: RunsListSnapshot | null = null;
+    hub.subscribe({ kind: "runs.list", source: "bot", bot: "cos", context: "axe_chat:12", limit: 1 }, (s) => (snap = s));
+    await flush();
+    expect(listBotRuns).toHaveBeenCalledWith({ bot: "cos", context: "axe_chat:12", limit: 1 }, expect.anything());
+    expect(snap!.runs.map((r) => r.id)).toEqual([4]);
+    let seq = 0;
+    const topic = async () => {
+      hub.applyEvent({ type: "topics_changed", seq: ++seq, topics: ["activity"] });
+      clock.advance(1000);
+      await flush();
+    };
+    await topic();
+    expect(listBotRuns).toHaveBeenCalledTimes(2);
+    // It ends: only this chat's event is worth a read from here on.
+    value = [{ ...live, live: false, ended_at: "2026-12-21T04:20:00Z" }];
+    hub.applyEvent({ type: "context_state_changed", chat_id: 12, bot: "cos", context: "axe_chat:12" });
+    await flush();
+    expect(snap!.runs[0]!.live).toBe(false);
+    await topic();
+    hub.applyEvent({ type: "context_state_changed", chat_id: 13, bot: "cos", context: "axe_chat:13" });
+    await flush();
+    expect(listBotRuns).toHaveBeenCalledTimes(3);
+    expect(listRuns).not.toHaveBeenCalled();
+  });
+
   it("errors when the transport has no task runs", async () => {
     const hub = new AxeDataHub({ transport: makeTransport(), clock: fakeClock(), coalesceMs: 0 });
     let snap: RunsListSnapshot | null = null;

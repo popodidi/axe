@@ -31,7 +31,7 @@ lines it writes for you, with what needs your decision first. Heavy work it hand
 | `axe bot wake NAME --now --note TEXT --use codex:gpt-5:high` / `axe bot schedule set SCHEDULE --bot NAME --use … --why …` | Run that wake (or each firing) on a harness, model and effort; its entries go first for that run, and the bot's rule entries follow as fallbacks (`--no-use` on `set` clears it) |
 | `axe bot subscribe NAME --why …` / `axe bot watch ID --bot NAME --why …` | Wake on task, service or routine events, or on one task: `--label L` follows the tasks, routines and services carrying label `L` (default: the bot's first label), `--all` everything, `--service NAME` / `--routine ID` one (`--all-services`, `--all-routines`) |
 | `axe subscription list --principal bot:NAME` (and `set`, `rm`) | The same subscriptions through the principal-keyed API the owner's notifications use ([Subscriptions and notifications](../concepts/notifications.md)) |
-| `axe bot show NAME` / `axe bot log NAME` / `axe bot show NAME --notes` | State, history, notebook |
+| `axe bot show NAME` / `axe bot log NAME` / `axe bot show NAME --notes` | State, history, notebook; in a log, a line starting with `  \| ` continues the entry above it |
 | `axe bot board show` | What the owner should see (`--bot NAME`) |
 | `axe bot set NAME --notes-file F --notes-rev N --why …` | Replace its notebook via unified `bot.set` (`PATCH /api/bots/{name}`; 12 KiB cap; over it is refused; `--notes-file -` reads stdin); with `--notes-rev`, refused when another run wrote it since revision N (`axe bot show` prints the revision) |
 | `axe bot notes append --bot NAME --text T` | Add lines to the end of its notebook without a revision (`--file F`) |

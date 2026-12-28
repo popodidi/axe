@@ -142,7 +142,7 @@ export type AppLinkOptions = {
   name?: string;
   /** Optional thread id forwarded when opening a `chat:` in `axe.chat`. */
   threadId?: number;
-  /** How a `task:` starts, in the preview and in a pane (e.g. on its Runs tab). */
+  /** How a `task:` or `run:` starts, in the preview and in a pane (a task on its Runs tab, a run that follows its chat). */
   view?: PaneView;
   /** Optional handler for in-document `#anchor` navigation. */
   onAnchor?: (hash: string) => void;
@@ -787,6 +787,7 @@ export async function dispatchAppLink(
           kind: "run",
           source: bindings.source === "bot" ? "bot" : "task",
           runId: Number(bindings.runId),
+          ...(opts.view ? { view: opts.view } : {}),
           target: rawTarget.trim(),
         });
         return { ok: true, action: "preview", kind: "run" };
@@ -818,7 +819,7 @@ export async function dispatchAppLink(
     const opened = openPaneWithPlacement(ctx.workspace, {
       widgetId: parsed.widgetId,
       bindings,
-      view: parsed.widgetId === "axe.task" ? opts.view : undefined,
+      view: parsed.widgetId === "axe.task" || parsed.widgetId === "axe.run" ? opts.view : undefined,
       originPaneId: opts.originPaneId,
       splitPlacement: opts.splitPlacement,
       newTab: opts.newTab,

@@ -41,7 +41,7 @@ export function mergeRuns(taskRuns: readonly TaskRun[], botRuns: readonly BotRun
 
 /** Key of a `runs.list` fetch. */
 export function runsListKey(spec: RunsListSpec): string {
-  return `runs.list:${spec.source ?? ""}:${spec.live ? 1 : 0}:${spec.limit ?? ""}`;
+  return `runs.list:${spec.source ?? ""}:${spec.bot ?? ""}:${spec.context ?? ""}:${spec.live ? 1 : 0}:${spec.limit ?? ""}`;
 }
 
 /** Key of an `asks.list` fetch. */

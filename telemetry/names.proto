@@ -1185,10 +1185,12 @@ enum Control {
   CONTROL_RUN_STATUS = 395 [(name) = "run-status"];
   CONTROL_RUN_STEP = 396 [(name) = "run-step"];
   CONTROL_RUN_VIEW = 397 [(name) = "run-view"];
-  CONTROL_REPORT_APART = 398 [(name) = "report-apart"];
-  CONTROL_REPORT_ISSUE = 399 [(name) = "report-issue"];
-  CONTROL_REPORT_OPENED = 400 [(name) = "report-opened"];
-  CONTROL_REPORT_SECURITY = 401 [(name) = "report-security"];
+  CONTROL_BOT_RUN = 398 [(name) = "bot-run"];
+  CONTROL_RUN_ARROW = 399 [(name) = "run-arrow"];
+  CONTROL_REPORT_APART = 400 [(name) = "report-apart"];
+  CONTROL_REPORT_ISSUE = 401 [(name) = "report-issue"];
+  CONTROL_REPORT_OPENED = 402 [(name) = "report-opened"];
+  CONTROL_REPORT_SECURITY = 403 [(name) = "report-security"];
 }
 
 // A key chord the app acts on. No other key is looked at.

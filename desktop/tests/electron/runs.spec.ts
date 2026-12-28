@@ -9,7 +9,7 @@
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { execFile } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BotRun } from "@axe-os/api-types";
@@ -17,6 +17,7 @@ import { FakeLog, longLog } from "../lab/runs";
 import { axeBinary, LocalAxe } from "./axe-server";
 import { dismissOffer } from "./dismiss-offer";
 import { gallery, galleryArgs } from "./gallery";
+import { standIn } from "./stand-in";
 
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
 const axe = new LocalAxe();
@@ -40,47 +41,14 @@ const result = {
 };
 const log = () => new FakeLog({ started_at: new Date().toISOString() } as BotRun);
 
-function standIn() {
-  const home = join(axe.dir, "home");
-  const login = join(axe.dir, "runtimes", "claude-1");
-  const config = join(home, ".config", "axe");
-  for (const d of [join(login, "home"), config, join(axe.dir, "ws")]) mkdirSync(d, { recursive: true });
-  const cli = join(axe.dir, "claude");
-  writeFileSync(
-    cli,
-    `#!/bin/sh
-case "$AXE_TASK:$*" in
+/** The bot's and the tasks' first runs end at once; the others follow their file. */
+const PICK = `case "$AXE_TASK:$*" in
   1:*|:*"bot created"*) echo '${JSON.stringify({ ...result, session_id: "first" })}'; exit 0;;
   2:*) f=task;;
   :*"long log"*) f=long;;
   *) f=chat;;
 esac
-f="${axe.dir}/$f.jsonl"
-tail -n +1 -f "$f" & t=$!
-while [ ! -e "$f.end" ]; do sleep 0.2; done
-sleep 1.5; kill $t; exit 0
-`,
-    { mode: 0o755 },
-  );
-  writeFileSync(join(login, "runtime.toml"), `harness = "claude-code"\nagent = "claude"\nlogin_dir = "${join(login, "home")}"\nprobe = []\n`);
-  writeFileSync(join(login, "state.json"), JSON.stringify({ state: "ok" }));
-  writeFileSync(
-    join(config, "config.toml"),
-    `workspace_root = "${join(axe.dir, "ws")}"
-log_dir = "${join(axe.dir, "logs")}"
-poll_seconds = 1
-
-[runtimes]
-dir = "${join(axe.dir, "runtimes")}"
-
-[agents.claude]
-cmd = ["${cli}", "-p", "--session-id", "{session_id}", "{prompt}"]
-resume_cmd = ["${cli}", "-p", "--resume", "{session_id}", "{prompt}"]
-session = "preset"
-harness = "claude-code"
-`,
-  );
-}
+f="${axe.dir}/$f.jsonl"`;
 
 /** `axe rc` as the owner; not `spawnSync`, which would hold this process. */
 const rc = (...args: string[]) =>
@@ -101,7 +69,7 @@ const size = (width: number, height: number) => app.evaluate(({ BrowserWindow },
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
-  standIn();
+  standIn(axe, PICK);
   await axe.start();
   const bot = join(axe.dir, "cos.json");
   writeFileSync(bot, JSON.stringify({ name: "cos", agent: "claude-1" }));

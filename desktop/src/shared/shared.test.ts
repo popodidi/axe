@@ -317,6 +317,7 @@ describe("validate runs.list and asks.list views", () => {
     expect(validate.hubSubscribe({ kind: "runs.list", source: "bot", live: true, limit: 50, extra: 1 })).toEqual([
       { kind: "runs.list", source: "bot", live: true, limit: 50 },
     ]);
+    expect(validate.hubSubscribe({ kind: "runs.list", source: "bot", bot: "cos", context: "axe_chat:12" })).toEqual([{ kind: "runs.list", source: "bot", bot: "cos", context: "axe_chat:12" }]);
     expect(validate.hubSubscribe({ kind: "runs.list", live: false })).toEqual([{ kind: "runs.list" }]);
     expect(() => validate.hubSubscribe({ kind: "runs.list", source: "node" })).toThrow(/source/);
     expect(() => validate.hubSubscribe({ kind: "runs.list", limit: 5000 })).toThrow(/limit/);

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use crate::bot::{continued, HOOK_CONTEXT_CAP};
+use crate::bot::HOOK_CONTEXT_CAP;
 use crate::db::Event;
 
 /// Event kinds a running session is told about.
@@ -50,7 +50,7 @@ pub fn news<'a>(
 
 /// PostToolUse hook stdout for `news` on task `task`, or `None` for none.
 /// Whatever an event carries, its further lines are marked as its own, as a
-/// wake's are ([`continued`]).
+/// wake's are ([`crate::dispatch::format_event`]).
 pub fn hook_output(task: i64, news: &[&Event]) -> Option<String> {
     if news.is_empty() {
         return None;
@@ -62,7 +62,7 @@ pub fn hook_output(task: i64, news: &[&Event]) -> Option<String> {
     );
     for e in news {
         text.push_str("\n- ");
-        text.push_str(&continued(&crate::dispatch::format_event(e, None)));
+        text.push_str(&crate::dispatch::format_event(e, None));
     }
     if text.chars().count() > HOOK_CONTEXT_CAP {
         let more = format!("\n… truncated; run `axe task log {task} --full`.");
