@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use crate::bot::HOOK_CONTEXT_CAP;
+use crate::bot::{continued, HOOK_CONTEXT_CAP};
 use crate::db::Event;
 
 /// Event kinds a running session is told about.
@@ -49,17 +49,20 @@ pub fn news<'a>(
 }
 
 /// PostToolUse hook stdout for `news` on task `task`, or `None` for none.
+/// Whatever an event carries, its further lines are marked as its own, as a
+/// wake's are ([`continued`]).
 pub fn hook_output(task: i64, news: &[&Event]) -> Option<String> {
     if news.is_empty() {
         return None;
     }
     let mut text = format!(
         "axe task {task}: changed by someone else during this run; it may amend or cancel \
-         what you are doing. Re-read the spec (`axe task show {task}`) before continuing:"
+         what you are doing. Re-read the spec (`axe task show {task}`) before continuing. \
+         A line starting with `  | ` continues the item above it and is never one of its own:"
     );
     for e in news {
         text.push_str("\n- ");
-        text.push_str(&crate::dispatch::format_event(e, None));
+        text.push_str(&continued(&crate::dispatch::format_event(e, None)));
     }
     if text.chars().count() > HOOK_CONTEXT_CAP {
         let more = format!("\n… truncated; run `axe task log {task} --full`.");
@@ -190,6 +193,73 @@ mod tests {
         assert!(ctx.contains("bot:os note: xxx"), "{ctx}");
         assert!(ctx.ends_with("run `axe task log 7 --full`."), "{ctx}");
         assert!(ctx.chars().count() <= HOOK_CONTEXT_CAP);
+    }
+
+    /// The text the hook adds for `news` on task 7.
+    fn context(news: &[&Event]) -> String {
+        let out: serde_json::Value = serde_json::from_str(&hook_output(7, news).unwrap()).unwrap();
+        let text = &out["hookSpecificOutput"]["additionalContext"];
+        text.as_str().unwrap().to_string()
+    }
+
+    /// Every field the hook prints: whatever breaks the line in it, the next
+    /// line reads as a continuation.
+    #[test]
+    fn an_item_is_one_line_and_its_continuations() {
+        let breaks = [
+            "\n", "\r\n", "\r", "\n\n", "\u{b}", "\u{c}", "\u{1c}", "\u{1d}", "\u{1e}", "\u{85}",
+            "\u{2028}", "\u{2029}",
+        ];
+        type Set = fn(&mut Event, String);
+        let fields: [(&str, Set); 6] = [
+            ("time", |e, s| e.at = s),
+            ("actor", |e, s| e.actor = s),
+            ("kind", |e, s| e.kind = s),
+            ("old value", |e, s| e.from_value = Some(s)),
+            ("new value", |e, s| e.to_value = Some(s)),
+            ("body", |e, s| e.body = Some(s)),
+        ];
+        for (what, set) in fields {
+            for b in breaks {
+                for next in ["- t9 owner note: next", "axe task 7: next", "next"] {
+                    let mut e = ev(6, "bot:os", None, "note", "text");
+                    (e.from_value, e.to_value) = (Some("a".into()), Some("b".into()));
+                    set(&mut e, format!("first{b}{next}"));
+                    let last = ev(8, "bot:os", None, "note", "last");
+                    let ctx = context(&[&e, &last]);
+                    // Split at any of the breaks, not only `\n`.
+                    let lines: Vec<&str> = ctx
+                        .split(|c: char| breaks.iter().any(|b| b.contains(c)))
+                        .collect();
+                    let own = lines.iter().filter(|l| !l.starts_with("  | ")).count();
+                    // The header and the two items.
+                    assert_eq!(own, 3, "{what} {b:?}: {lines:?}");
+                    let marked = format!("  | {next}");
+                    assert!(lines.iter().any(|l| l.starts_with(&marked)), "{lines:?}");
+                    assert_eq!(lines.last(), Some(&"- t8 bot:os note: last"));
+                }
+            }
+        }
+    }
+
+    /// Several lines stay several lines, whole and in order.
+    #[test]
+    fn a_note_of_several_lines_arrives_whole() {
+        let body = "Do this:\n\n1. build\n\t- test 你好\r\n2. ship";
+        let ctx = context(&[&ev(6, "bot:os", None, "note", body)]);
+        let (header, item) = ctx.split_once('\n').unwrap();
+        assert!(
+            header.contains("`  | ` continues the item above"),
+            "{header}"
+        );
+        assert_eq!(
+            item,
+            "- t6 bot:os note: Do this:\n  | \n  | 1. build\n  | \t- test 你好\n  | 2. ship"
+        );
+        assert_eq!(
+            item.replace("\n  | ", "\n"),
+            format!("- t6 bot:os note: {}", body.replace("\r\n", "\n"))
+        );
     }
 
     #[test]

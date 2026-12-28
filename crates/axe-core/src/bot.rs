@@ -4026,8 +4026,9 @@ fn via(client: Option<&str>, version: Option<&str>) -> Option<String> {
     })
 }
 
-/// What starts each further line of a wake in a prompt: only axe starts a
-/// line of its own there.
+/// What starts each further line of a wake or of task news
+/// (`axe_node::task_inbox`) in a prompt: only axe starts a line of its own
+/// there.
 const CONTINUED: &str = "\n  | ";
 
 /// Whether `c` starts a new line, in any reader's view.
@@ -4040,7 +4041,7 @@ fn line_break(c: char) -> bool {
 
 /// `s` with every line after the first marked as a continuation
 /// ([`CONTINUED`]); nothing of the text is dropped.
-fn continued(s: &str) -> String {
+pub fn continued(s: &str) -> String {
     s.replace("\r\n", "\n").replace(line_break, CONTINUED)
 }
 
