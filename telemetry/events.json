@@ -2760,6 +2760,7 @@
       "axe/mcp.rs": 160,
       "axe/skill.rs": 161,
       "axe/telemetry_cli.rs": 172,
+      "axe/tunnel_tcp.rs": 182,
       "axe/upgrade.rs": 162,
       "axe/widget.rs": 163,
       "other": 1

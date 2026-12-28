@@ -5,7 +5,9 @@
 //! passes whatever the control socket passes), and joins the two. The
 //! server parses and rewrites HTTP; the node only moves bytes. A
 //! `protocol` of `tcp` or `shell` asks for a session of the owner's, which
-//! this node may turn off (`[tunnels] tcp`, `shell`).
+//! this node may turn off (`[tunnels] tcp`, `shell`). The owner's end of a
+//! TCP session (`axe tunnel tcp`) joins its own socket with the same
+//! [`relay`].
 //!
 //! The policy is the node's alone: loopback, plus its own `[tunnels] allow`
 //! (never set by a bot or the server). A name is resolved once, and only
@@ -15,6 +17,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -227,16 +230,7 @@ pub fn open(policy: &Arc<Policy>, server: &Server, q: &Value) -> Value {
     let policy = Arc::clone(policy);
     let server = server.clone();
     std::thread::spawn(move || {
-        let opened = if tcp {
-            // The policy decides before anything else is said of the target.
-            match policy.check(&target, &resolve) {
-                Ok(_) => Err((false, "tcp sessions are not supported by this node".into())),
-                Err(Denied(why)) => Err((true, why)),
-            }
-        } else {
-            connect(&policy, &target)
-        };
-        if let Err(e) = answer(&server, &stream, opened) {
+        if let Err(e) = answer(&server, &stream, connect(&policy, &target)) {
             axe_core::warn!("axe node: tunnel stream {stream}: {e:#}");
         }
     });
@@ -251,7 +245,10 @@ fn resolve(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
 fn connect(policy: &Policy, target: &str) -> Result<TcpStream, (bool, String)> {
     let addrs = policy.check(target, &resolve).map_err(|d| (true, d.0))?;
     // The checked addresses only, in order; never a new lookup.
-    dial(&addrs).map_err(|e| (false, format!("cannot connect to {target}: {e}")))
+    dial(&addrs).map_err(|e| {
+        let to = target.trim_start_matches("http://");
+        (false, format!("cannot connect to {to}: {e}"))
+    })
 }
 
 /// The first of `addrs` that answers.
@@ -275,7 +272,10 @@ fn answer(
 ) -> anyhow::Result<()> {
     match opened {
         Ok(up) => {
-            relay(up, dial_server(server, stream)?, server.idle)?;
+            up.set_nodelay(true)?;
+            let path = format!("/api/dispatcher/tunnel/{stream}");
+            let ws = dial_server(&server.client, &server.base, &path)?;
+            relay(up, ws, server.idle, Side::Node)?;
             Ok(())
         }
         Err((denied, error)) => {
@@ -293,32 +293,59 @@ fn answer(
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
-/// The WebSocket to the server's `/api/dispatcher/tunnel/<stream>`.
-fn dial_server(server: &Server, stream: &str) -> anyhow::Result<Socket> {
-    let base = server.base.trim_end_matches('/');
+/// Why the server refused a WebSocket.
+#[derive(Debug)]
+pub struct Refused {
+    pub status: u16,
+    pub message: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// A WebSocket to `path` of the server at `base`, with `client`'s
+/// credential; [`Refused`] when it answers with an error.
+pub fn dial_server(
+    client: &crate::client::Client,
+    base: &str,
+    path: &str,
+) -> anyhow::Result<Socket> {
+    let base = base.trim_end_matches('/');
     let (host, port) =
         server_addr(base).ok_or_else(|| anyhow::anyhow!("bad server URL {base:?}"))?;
     let tcp = dial(&resolve(unbracket(&host), port)?)?;
     tcp.set_read_timeout(Some(DIAL_TIMEOUT * 2))?;
     tcp.set_write_timeout(Some(DIAL_TIMEOUT * 2))?;
     tcp.set_nodelay(true)?;
-    let url = format!(
-        "{}/api/dispatcher/tunnel/{stream}",
-        base.replacen("http", "ws", 1)
-    );
+    let url = format!("{}{path}", base.replacen("http", "ws", 1));
     let mut request = url.into_client_request()?;
     let headers = request.headers_mut();
     headers.insert(
         crate::version::PROTOCOL_HEADER,
         crate::version::PROTOCOL.into(),
     );
-    if let Some(t) = server.client.token()? {
+    if let Some(t) = client.token()? {
         headers.insert("Authorization", format!("Bearer {t}").parse()?);
     }
     let config = Some(tunnel_session::socket_config());
-    let (ws, _) = tungstenite::client_tls_with_config(request, tcp, config, None)
-        .map_err(|e| anyhow::anyhow!("the server refused the tunnel stream: {e}"))?;
-    Ok(ws)
+    match tungstenite::client_tls_with_config(request, tcp, config, None) {
+        Ok((ws, _)) => Ok(ws),
+        Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))) => {
+            let status = r.status().as_u16();
+            let body = r.body().as_deref().unwrap_or_default();
+            let message = serde_json::from_slice::<Value>(body)
+                .ok()
+                .and_then(|v| v["error"].as_str().map(String::from))
+                .unwrap_or_else(|| format!("the server refused the tunnel: HTTP {status}"));
+            Err(Refused { status, message }.into())
+        }
+        Err(e) => Err(anyhow::anyhow!("cannot open a tunnel to the server: {e}")),
+    }
 }
 
 fn tcp_of(ws: &Socket) -> anyhow::Result<&TcpStream> {
@@ -334,13 +361,56 @@ fn waits(e: &std::io::Error) -> bool {
     matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted)
 }
 
+/// The socket a tunnel's bytes come from and go to.
+pub trait Local: Read + Write + AsRawFd {
+    fn set_nonblocking(&self, on: bool) -> std::io::Result<()>;
+    fn shutdown(&self, how: Shutdown) -> std::io::Result<()>;
+}
+
+impl Local for TcpStream {
+    fn set_nonblocking(&self, on: bool) -> std::io::Result<()> {
+        TcpStream::set_nonblocking(self, on)
+    }
+    fn shutdown(&self, how: Shutdown) -> std::io::Result<()> {
+        TcpStream::shutdown(self, how)
+    }
+}
+
+impl Local for UnixStream {
+    fn set_nonblocking(&self, on: bool) -> std::io::Result<()> {
+        UnixStream::set_nonblocking(self, on)
+    }
+    fn shutdown(&self, how: Shutdown) -> std::io::Result<()> {
+        UnixStream::shutdown(self, how)
+    }
+}
+
+/// Which end of the tunnel [`relay`] runs on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    /// The target's: its end of stream ends the tunnel.
+    Node,
+    /// The owner's: its end of stream is sent as `eof`, and what the target
+    /// still answers comes back.
+    Client,
+}
+
 /// Joins `up` and the WebSocket `ws`, bytes to binary frames and back, until
-/// either ends or neither moves a byte for `idle`; then closes both. One
-/// thread serves both ways, and reads a side only when the other took what
-/// was read last, so a slow side slows the other.
-fn relay(mut up: TcpStream, mut ws: Socket, idle: Duration) -> anyhow::Result<()> {
+/// either ends or nothing comes or goes for `idle` (the server pings a quiet
+/// session); then closes both. One thread serves both ways, and reads a side
+/// only when the other took what was read last, so a slow side slows the
+/// other. Returns why the server's side ended it, when it was cut short.
+pub fn relay(
+    mut up: impl Local,
+    mut ws: Socket,
+    idle: Duration,
+    side: Side,
+) -> anyhow::Result<Option<String>> {
+    let lost = || Some("the connection to the server was lost".to_string());
     let act = Activity::new(idle);
-    up.set_nodelay(true)?;
+    let mut cut = None;
+    // `up` sent all it has.
+    let mut ended = false;
     up.set_nonblocking(true)?;
     tcp_of(&ws)?.set_nonblocking(true)?;
     let mut buf = vec![0; BUF];
@@ -353,9 +423,25 @@ fn relay(mut up: TcpStream, mut ws: Socket, idle: Duration) -> anyhow::Result<()
             match ws.read() {
                 Ok(Message::Binary(b)) => (frame, moved) = (b, true),
                 Ok(Message::Close(_)) => break,
-                Ok(_) => moved = true,
+                Ok(Message::Text(t)) => {
+                    let v: Value = serde_json::from_str(&t).unwrap_or_default();
+                    match v["type"].as_str() {
+                        Some("eof") => drop(up.shutdown(Shutdown::Write)),
+                        Some("error") => cut = v["message"].as_str().map(String::from),
+                        _ => {}
+                    }
+                    moved = true;
+                    act.touch();
+                }
+                Ok(_) => {
+                    moved = true;
+                    act.touch();
+                }
                 Err(tungstenite::Error::Io(e)) if waits(&e) => {}
-                Err(_) => break,
+                Err(_) => {
+                    cut = cut.or_else(lost);
+                    break;
+                }
             }
         }
         if !frame.is_empty() {
@@ -369,14 +455,23 @@ fn relay(mut up: TcpStream, mut ws: Socket, idle: Duration) -> anyhow::Result<()
                 Err(_) => break,
             }
         }
-        if !unsent {
+        if !unsent && !ended {
             match up.read(&mut buf) {
-                Ok(0) => break,
+                Ok(0) if side == Side::Node => break,
                 Ok(n) => {
-                    match ws.write(Message::binary(buf[..n].to_vec())) {
+                    ended = n == 0;
+                    let message = if ended {
+                        Message::text(json!({"type": "eof"}).to_string())
+                    } else {
+                        Message::binary(buf[..n].to_vec())
+                    };
+                    match ws.write(message) {
                         Ok(()) => {}
                         Err(tungstenite::Error::Io(e)) if waits(&e) => {}
-                        Err(_) => break,
+                        Err(_) => {
+                            cut = cut.or_else(lost);
+                            break;
+                        }
                     }
                     (unsent, moved) = (true, true);
                     act.touch();
@@ -389,11 +484,17 @@ fn relay(mut up: TcpStream, mut ws: Socket, idle: Duration) -> anyhow::Result<()
             match ws.flush() {
                 Ok(()) => (unsent, moved) = (false, true),
                 Err(tungstenite::Error::Io(e)) if waits(&e) => {}
-                Err(_) => break,
+                Err(_) => {
+                    cut = cut.or_else(lost);
+                    break;
+                }
             }
         }
         if !moved {
-            if act.expired() {
+            // An owner's program that takes nothing holds the server's pings
+            // back too: that is no lost connection.
+            if act.expired() && (side == Side::Node || frame.is_empty()) {
+                cut = lost();
                 break;
             }
             let on = |fd: RawFd, read: bool, write: bool| libc::pollfd {
@@ -404,7 +505,7 @@ fn relay(mut up: TcpStream, mut ws: Socket, idle: Duration) -> anyhow::Result<()
             };
             let mut fds = [
                 on(tcp_of(&ws)?.as_raw_fd(), frame.is_empty(), unsent),
-                on(up.as_raw_fd(), !unsent, !frame.is_empty()),
+                on(up.as_raw_fd(), !unsent && !ended, !frame.is_empty()),
             ];
             // SAFETY: both descriptors live through the call, and the array
             // has the length given.
@@ -422,7 +523,7 @@ fn relay(mut up: TcpStream, mut ws: Socket, idle: Duration) -> anyhow::Result<()
         let until = Instant::now() + CLOSE_WAIT;
         while Instant::now() < until && ws.read().is_ok() {}
     }
-    Ok(())
+    Ok(cut)
 }
 
 #[cfg(test)]

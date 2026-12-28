@@ -151,7 +151,7 @@ enum Cmd {
         #[command(subcommand)]
         command: ServiceCmd,
     },
-    /// Tunnels: a local web app opened to you on its own host
+    /// Tunnels: a node's web app on its own host, or any TCP port
     ///
     /// `axe tunnel add 5173` gives the app at 127.0.0.1:5173 on the node a
     /// private address, t-<id>.<domain>, that only you open: the portal signs
@@ -5728,6 +5728,26 @@ enum TunnelCmd {
     },
     /// Close a tunnel now
     Rm { id: String },
+    /// Forward a TCP port of a node, such as SSH. Needs your own API key: a
+    /// bot or a task run is refused
+    ///
+    /// With SSH: ssh -o ProxyCommand='axe tunnel tcp 22 --node N --stdio' N
+    #[command(group(clap::ArgGroup::new("local").required(true).args(["stdio", "listen"])))]
+    Tcp {
+        /// <port> on the node's 127.0.0.1, or a <host>:<port> its
+        /// [tunnels] allow lists
+        target: String,
+        /// The node that reaches the target [default: the only one connected]
+        #[arg(long, value_name = "ID")]
+        node: Option<String>,
+        /// One connection over stdin and stdout, for ssh's ProxyCommand
+        #[arg(long)]
+        stdio: bool,
+        /// Listen on this port of this machine's 127.0.0.1 (0: a free one)
+        /// and forward each connection
+        #[arg(long, value_name = "PORT")]
+        listen: Option<u16>,
+    },
 }
 
 /// A tunnel's life (`90m`, `8h`, `3d`, as `bot::parse_duration`).
@@ -5897,6 +5917,18 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
                 serde_json::to_value(op::Extend { ttl_seconds: ttl })?,
             )?;
             println!("{}", format_tunnel(&t));
+        }
+        TunnelCmd::Tcp {
+            target,
+            node,
+            listen,
+            ..
+        } => {
+            let to = crate::tunnel_tcp::Target::new(&target, node.as_deref())?;
+            match listen {
+                Some(port) => crate::tunnel_tcp::listen(c, &to, port)?,
+                None => crate::tunnel_tcp::stdio(c, &to)?,
+            }
         }
         TunnelCmd::Rm { id } => {
             valid(&id)?;

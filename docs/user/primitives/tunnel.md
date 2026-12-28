@@ -1,6 +1,6 @@
 ---
 title: "Tunnel"
-description: "A bot's or task's local web app, opened to you on its own host: private (your sign-in) or public."
+description: "A bot's or task's local web app, opened to you on its own host, private or public; and SSH or any other TCP port of a node, forwarded to your machine."
 ---
 
 A tunnel gives a web app running on the node (a dev server, a dashboard, a
@@ -12,6 +12,10 @@ expires after 24 hours unless extended.
 
 Pages, form posts, downloads and uploads of any size, server-sent events and
 WebSockets (a Vite dev server's hot reload, for one) all pass through.
+
+For SSH, a database or anything else that is not a web page, `axe tunnel tcp`
+forwards a [TCP port](#ssh-and-other-tcp-ports) of a node to your machine
+instead. The rest of this page is about web tunnels.
 
 ## When to use it
 
@@ -42,6 +46,7 @@ digits (never a `-`).
 | `axe tunnel show ID` | One tunnel: visibility, owner, target, expiry, its events (add, extend, close, expire, with who did it), bytes in and out, and its recent requests |
 | `axe tunnel extend ID --ttl 3d` | Keep it open for that long from now |
 | `axe tunnel rm ID` | Close it now |
+| `axe tunnel tcp PORT --node ID --listen 2222` | Forward a [TCP port](#ssh-and-other-tcp-ports) of a node (`--stdio` for SSH) |
 
 The owner is `--task N` or `$AXE_TASK`, else the bot `$AXE_BOT`, so an
 agent's tunnel belongs to the task or bot it runs for. A task's tunnels close
@@ -63,6 +68,47 @@ A [service](service.md) declares its own tunnel with `axe service set NAME
 --command CMD --tunnel PORT` (add `--public` for a public one): named `<bot>-<service>`, open while the service is on, with the same id (and
 address) across restarts, given to the service as `AXE_TUNNEL_URL`. A bot's
 counts toward the bot's open tunnels.
+
+## SSH and other TCP ports
+
+`axe tunnel tcp` reaches a TCP port of a node through the axe server, over its
+normal address: the node needs no open port and the server no `[server]
+domain`. To use SSH, with an SSH server running on the node:
+
+```sh
+ssh -o ProxyCommand='axe tunnel tcp 22 --node devbox --stdio' me@devbox
+```
+
+Or put it in `~/.ssh/config`, and `ssh devbox`, `scp`, `rsync` and editors
+that connect over SSH all use it:
+
+```text
+Host devbox
+  User me
+  ProxyCommand axe tunnel tcp 22 --node %n --stdio
+  ServerAliveInterval 60
+```
+
+`%n` is the name after `Host`, here also the node's id in `axe node list`.
+`ServerAliveInterval` keeps a quiet session open: one that moves no byte for
+10 minutes is closed.
+
+For other programs, `--listen` opens a port on your machine's `127.0.0.1`
+and forwards each connection until you stop it:
+
+```sh
+axe tunnel tcp 5432 --node devbox --listen 5432
+```
+
+- **Only you.** It needs your own API key (`AXE_TOKEN` or the token file). A
+  bot or a task run is refused, and revoking the key closes what it opened.
+- **Which ports.** Any port on the node's loopback, and `HOST:PORT` elsewhere
+  only when the node allows it ([below](#what-a-tunnel-may-reach)). A node
+  with `tcp = false` under `[tunnels]` in its config takes none.
+- **How many.** Four connections at once per node, and 16 in all.
+- **The log** has who, which node, when and how many bytes, never the content.
+
+Without `--node` it uses the only connected node.
 
 ## In the web portal
 
