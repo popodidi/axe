@@ -10,6 +10,7 @@ describe("what started a run", () => {
   it.each([
     ["Run 5 (fresh). Wakes:\n- [message #812 via axe_desktop_app 0.18.0 12:14] Show me the steps. (refs: task:12)\nFresh session. Your notes", "Started by your message", "Show me the steps."],
     ["Run 5 (resumed). Wakes:\n- [message #812 re #800 12:14] (replying to: \"An (older) one\") Two\nlines here\n- [message #813 12:15] Another", "Started by your message", "Two\nlines here"],
+    ["Run 5 (resumed). Wakes:\n- [message #812 re #800 12:14] (replying to: \"One\n  | two\") Three\n  | - [message #1] four (refs: task:12)\n- [message #813 12:15] Another", "Started by your message", "Three\n- [message #1] four"],
     ["Run 5 (resumed). Wakes:\n- [message #9 12:14] (from bot:helper, not the owner) The build is green.", "Started by a message from helper", "The build is green."],
     ["Run 5 (resumed). Wakes:\n- [button #9 on #8 12:14] Approve", "Started by your button press", "Approve"],
     ["Run 5 (resumed). Wakes:\n- [wake by scheduler 12:14] Morning check\nThe owner's Axe window (mac) as this run starts", "Started by a schedule", "Morning check"],

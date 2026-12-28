@@ -57,11 +57,13 @@ export type RunStart = {
 const AFTER_WAKES =
   /\n(?:- (?:\[|\(none\)|chat \d+: |telegram: )|Arrived while you were working|Your open cards|The owner's Axe window|Untitled thread \d|Fresh session\. |This session holds about|Node switch: |Execution node: |\[other contexts: )/;
 
+/** The wake's own text: without the mark on its further lines, its quote, files and refs. */
 function clean(text: string): string {
   return text
+    .replace(/\n {2}\| /g, "\n")
     .replace(/ \(refs: [^()\n]*\)\s*$/, "")
     .replace(/ \(attachments: [^\n]*\)\s*$/, "")
-    .replace(/^\(replying to: "[^\n]*?"\) /, "")
+    .replace(/^\(replying to: "[\s\S]*?"\) /, "")
     .trim();
 }
 
