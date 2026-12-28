@@ -75,6 +75,7 @@ Caller.owner = 2
 Caller.run = 4
 Channel.add-runtime = 43
 Channel.app-key = 108
+Channel.blob-text = 154
 Channel.browser-action = 20
 Channel.browser-destroy = 23
 Channel.browser-event = 25

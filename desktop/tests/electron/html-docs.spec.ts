@@ -127,11 +127,21 @@ const closeModal = async () => {
   await page.keyboard.press("Escape");
   await expect(modal()).toHaveCount(0);
 };
+/** ⌘W. The page that had the key can be gone before its key-up, which Playwright then waits for: so the pane's end is what counts. */
+const closePane = async () => {
+  const left = (await panes().count()) - 1;
+  void page.keyboard.press(`${MOD}+w`).catch(() => undefined);
+  await expect(panes()).toHaveCount(left);
+  await page.keyboard.up("w");
+  await page.keyboard.up(MOD);
+};
 const closePanes = async () => {
-  for (let n = await panes().count(); n > 0; n--) {
-    await page.keyboard.press(`${MOD}+w`);
-    await expect(panes()).toHaveCount(n - 1);
-  }
+  while (await panes().count()) await closePane();
+};
+/** Once the pane's opening slide is over: until then the page's text reflows under the mouse. */
+const settled = async () => {
+  const width = () => page.locator(`iframe[title="${GUIDE}"]`).evaluate((f) => f.getBoundingClientRect().width);
+  await expect.poll(async () => (await width()) === (await new Promise((r) => setTimeout(r, 150)).then(width))).toBe(true);
 };
 
 test("an HTML doc opens as its page, with Source, contents, versions and live updates", async () => {
@@ -207,6 +217,7 @@ test("an HTML doc opens as its page, with Source, contents, versions and live up
 test("links in the page follow the click rule", async () => {
   await pill(/guide\.html|guide/).click({ modifiers: [MOD] });
   await expect(panes()).toHaveCount(1);
+  await settled();
   const link = (name: string) => frame().getByRole("link", { name });
   const opened = () => app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened);
   await link("other doc").click();
@@ -225,12 +236,13 @@ test("links in the page follow the click rule", async () => {
   await link("other doc").click({ modifiers: [MOD] });
   await expect(panes()).toHaveCount(2);
   await expect(page.locator('[data-widget-id="axe.doc"]').last()).toContainText("Plain words.");
+  await settled();
   await link("other doc").click({ modifiers: [MOD, "Shift"] });
   await expect(page.getByTestId("canvas-tab-rail")).toBeVisible();
   await expect(modal()).toHaveCount(0);
   await expect(panes().filter({ visible: true })).toHaveCount(1);
   await expect(panes().filter({ visible: true })).toContainText("Plain words.");
-  await page.keyboard.press(`${MOD}+w`);
+  await closePane();
   await closePanes();
 });
 
@@ -242,8 +254,12 @@ test("the app's shortcuts work with focus inside the page", async () => {
 
   await pill(/other\.md|guide/).click({ modifiers: [MOD] });
   await expect(panes()).toHaveCount(1);
-  const press = async (key: string) => {
+  const clickPage = async () => {
+    await settled();
     await frame().getByRole("heading", { name: "Region One" }).click();
+  };
+  const press = async (key: string) => {
+    await clickPage();
     await page.keyboard.press(key);
   };
   await press(`${MOD}+k`);
@@ -254,11 +270,12 @@ test("the app's shortcuts work with focus inside the page", async () => {
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "hidden");
   await press(`${MOD}+b`);
   await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "side");
+  await settled();
   // ⌘W closes the pane whose page was clicked, not the one opened last.
   await frame().getByRole("link", { name: "other doc" }).click({ modifiers: [MOD] });
   await expect(panes()).toHaveCount(2);
-  await press(`${MOD}+w`);
-  await expect(panes()).toHaveCount(1);
+  await clickPage();
+  await closePane();
   await expect(page.locator("iframe")).toHaveCount(0);
   await closePanes();
 });
