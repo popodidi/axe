@@ -1163,6 +1163,39 @@ pub fn mint_pairing(conn: &Connection, by: &By, now: i64) -> Result<(Token, Stri
     )
 }
 
+/// Whether `secret` is a pairing code [`redeem_pairing`] would take.
+pub fn pairing_open(conn: &Connection, secret: &str, now: i64) -> Result<bool> {
+    if !looks_like_token(secret) {
+        return Ok(false);
+    }
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tokens WHERE hash=?1 AND kind='pairing'
+          AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2))",
+        params![hash(secret), now],
+        |r| r.get(0),
+    )?)
+}
+
+/// Most `pair_refuse` rows kept in `iam_events`: the newest.
+const PAIR_REFUSALS: i64 = 1000;
+
+/// Audits a refused pairing code (`pair_refuse`). Anyone who reaches the
+/// server can cause one, so only the newest [`PAIR_REFUSALS`] stay.
+pub fn record_pair_refusal(conn: &Connection, now: i64) -> Result<()> {
+    let by = By {
+        token_id: None,
+        actor: "pairing".into(),
+    };
+    let none = serde_json::json!({});
+    record(conn, &by, "pair_refuse", "token:*", &none, None, now)?;
+    conn.execute(
+        "DELETE FROM iam_events WHERE kind='pair_refuse' AND id NOT IN
+          (SELECT id FROM iam_events WHERE kind='pair_refuse' ORDER BY id DESC LIMIT ?1)",
+        [PAIR_REFUSALS],
+    )?;
+    Ok(())
+}
+
 /// Redeems a pairing code once: revokes it and mints an API key for the
 /// code's principal and role, labelled `label` (else "Axe Desktop"), with
 /// no expiry, the same key `axe token create` gives. Both are audited
@@ -1739,6 +1772,20 @@ mod tests {
         // Unknown, or a key of another kind.
         assert!(redeem_pairing(&conn, &k, None, now).unwrap().is_none());
         assert!(redeem_pairing(&conn, "nope", None, now).unwrap().is_none());
+        // Refusals are audited, only the newest kept; other rows stay.
+        let count = |refused: bool| -> i64 {
+            conn.query_row(
+                "SELECT count(*) FROM iam_events WHERE (kind='pair_refuse')=?1",
+                [refused],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let others = count(false);
+        for i in 0..PAIR_REFUSALS + 5 {
+            record_pair_refusal(&conn, now + i).unwrap();
+        }
+        assert_eq!((count(true), count(false)), (PAIR_REFUSALS, others));
     }
 
     #[test]

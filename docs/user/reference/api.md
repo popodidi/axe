@@ -27,7 +27,8 @@ With `--no-auth` there is no credential to check, so a request from a page of
 another site is refused (403), and on loopback so is a foreign `Host` (404):
 [Configuration](config.md).
 Expose the server only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
-`{"error": "..."}`, and `X-Axe-Request-Id` makes a write retry-safe.
+`{"error": "..."}`, and `X-Axe-Request-Id` makes a write retry-safe. A JSON body is at most 8 MiB. Without
+a credential it is at most 16 KiB (else `401`, or `413` on a call that needs none) and must arrive within 10 s (else `408`).
 
 ## Credentials and permissions
 
@@ -83,9 +84,10 @@ run gets 403, even with `iam.admin` bound. `POST /api/tokens/pairing/redeem`
 up and answers 201 with an API key of the owner, no expiry and no narrower
 role, the same key `axe token create` makes (`{"token", "secret"}`). A used,
 expired or unknown code answers 400 `invalid pairing code`, nothing more;
-past 10 failed redeems in a minute every redeem answers 429 with
-`Retry-After` until the window moves. `iam_events` records `pair_mint`,
-`pair_redeem` (with the key's `token_mint`) and `pair_refuse`. A code is
+past 10 failed redeems in a minute it answers 429 with `Retry-After` until
+the window moves, while a valid code still works. `iam_events` records
+`pair_mint`, `pair_redeem` (with the key's `token_mint`) and `pair_refuse`
+(none past the 10 a minute, and only the newest 1000 are kept). A code is
 never a bearer and is listed only with `axe token list --kind pairing`;
 `axe token revoke <id>` cancels an unused one.
 

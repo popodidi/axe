@@ -18,6 +18,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 
 ### Changes and fixes
 
+- **Steadier limits before sign-in.** A valid pairing link for Axe (macOS) now works even when many wrong codes came in the same minute, and refused codes no longer add up in the audit log. A request without a credential may send at most 16 KiB and has 10 seconds for it. Nothing changes for signed-in clients, nodes and uploads. See [HTTP API](https://github.com/popodidi/axe/blob/main/docs/user/reference/api.md#credentials-and-permissions).
 - **Review weekly asks in Axe Desktop.** Set `--retro-delivery desktop` or `both` on a bot to rate and dismiss its retro in your chat. Telegram remains the default. Both copies share one set of ratings and wake the bot once. See [Weekly retro](https://github.com/popodidi/axe/blob/main/docs/user/primitives/bot.md#weekly-retro).
 
 - **HTML opens as a page in Axe (macOS).** An HTML doc showed only its source there, and an HTML blob only "Binary file". Both now open as the rendered page, in a pane and in the preview, as on the web portal, with **Source** and the page's contents beside a doc. The page's own scripts never run, its links open as other links in Axe do, and shortcuts work with focus in the page. Text blobs, whose preview failed in the app, show their text again. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
