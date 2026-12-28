@@ -34,4 +34,4 @@ body:
     id: log
     attributes:
       label: Last hour of the log
-      description: The output of `axe telemetry inspect`, or drag a file here.
+      description: The output of `axe telemetry inspect --since 2h`, or drag a file here.

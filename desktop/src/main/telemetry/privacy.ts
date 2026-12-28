@@ -68,14 +68,17 @@ const systemText = (s: System) => {
   return [`Axe ${s.version.join(".")}${s.release === "edge" ? " Edge" : ""}`, `${os} ${s.os_version}`.trim(), chip].join(" · ");
 };
 
-/** `2026-12-24 05:00:12 desktop pane pane=chat change=open`: a line for a person. */
-export function lineText(l: Line): string {
+/** `2026-12-24 05:00:12 desktop pane pane=chat change=open`: a line for a person. In a report the time is UTC, as the command line writes it. */
+export function lineText(l: Line, utc = false): string {
   const at = new Date(Number(l.at) * 1000 + Number(l.at_ms ?? 0));
   const two = (n: number) => String(n).padStart(2, "0");
-  const time = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
+  const local = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
+  const time = utc ? at.toISOString().replace(l.at_ms === undefined ? ".000" : "", "") : local;
   const rest = Object.entries(l).filter(([k]) => !["at", "at_ms", "run", "seq", "event", "process"].includes(k));
   return [time, l.process, l.event, ...rest.map(([k, v]) => `${k}=${String(v)}`)].join(" ");
 }
+
+const reportLines = (r: Report) => (r.activity ?? []).map((l) => lineText(l, true));
 
 const words = (name: unknown) => {
   const t = String(name).replace(/[-_.]/g, " ");
@@ -252,7 +255,7 @@ export class Privacy {
     await this.d.settle().catch(() => {});
     const { dir } = await this.d.place();
     const all = await logLines(dir, this.now() - 7 * 24 * HOUR);
-    return { lines: all.slice(-SHOWN).reverse().map(lineText), total: all.length, dir };
+    return { lines: all.slice(-SHOWN).reverse().map((l) => lineText(l)), total: all.length, dir };
   }
 
   private async reports() {
@@ -296,7 +299,7 @@ export class Privacy {
     this.open = { ...r, ...(screenshot && { screenshot }) };
     return {
       code: r.code, text: r.text, by: r.by ?? null, agent: r.agent, system: r.system ?? null,
-      activity: (r.activity ?? []).map(lineText), errors: r.errors ?? [], namesHidden: allNames,
+      activity: reportLines(r), errors: r.errors ?? [], namesHidden: allNames,
       ticked: kept ? PARTS.filter((k) => kept[k] !== undefined) : ["system"],
       screenshot: screenshot ? `data:image/${isJpeg(screenshot) ? "jpeg" : "png"};base64,${screenshot}` : null,
     };
@@ -320,7 +323,10 @@ export class Privacy {
 
   async keepReport(c: ReportChoice): Promise<ReportView> {
     const r = this.take(c);
-    await (await this.reports()).keep(r);
+    const reports = await this.reports();
+    await reports.keep(r);
+    // Files of an earlier issue may hold what is not ticked now.
+    await reports.attach(r.code, []);
     return viewOf(r);
   }
 
@@ -328,7 +334,7 @@ export class Privacy {
   async openIssue(c: ReportChoice): Promise<{ files: string[]; folder: string | null }> {
     const r = this.take(c);
     const reports = await this.reports();
-    const { url, files } = issueOf({ title: titleOf(r.text), text: r.text, system: r.system ?? null, errors: (r.errors ?? []).join("\n\n"), log: (r.activity ?? []).map(lineText).join("\n") });
+    const { url, files } = issueOf({ title: titleOf(r.text), text: r.text, system: r.system ?? null, errors: (r.errors ?? []).join("\n\n"), log: reportLines(r).join("\n") });
     const all: { name: string; bytes: Buffer | string }[] = files.map((f) => ({ name: f.name, bytes: f.text }));
     if (r.screenshot) all.push({ name: isJpeg(r.screenshot) ? "screenshot.jpg" : "screenshot.png", bytes: Buffer.from(r.screenshot, "base64") });
     // First of all: whatever happens in the browser, it is still here.

@@ -61,7 +61,12 @@ export function issueOf(p: IssueParts): Issue {
   if (!fits(url())) {
     // As much of the beginning as there is room for.
     const letters = Array.from(p.text);
-    const start = (n: number) => `${letters.slice(0, n).join("").trimEnd()}…\n\n${attach("what-happened.txt")}`;
+    const start = (n: number) => {
+      const start = letters.slice(0, n).join("").trimEnd();
+      // A block of code that is cut ends here, not with the issue.
+      const open = start.split("\n").filter((l) => l.startsWith("```")).length % 2 === 1;
+      return `${start}…${open ? "\n```" : ""}\n\n${attach("what-happened.txt")}`;
+    };
     let [n, most] = [0, letters.length - 1];
     while (n < most) {
       const half = Math.ceil((n + most) / 2);

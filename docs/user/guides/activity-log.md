@@ -125,7 +125,7 @@ day, with no id.
 
 ```sh
 axe telemetry status               # the switches, and when data was last sent
-axe telemetry set usage on         # or off; also: basic, reports
+axe telemetry set usage on         # or off; also: basic
 axe telemetry ask                  # the question about Usage, if it is open
 axe telemetry inspect --outgoing   # the uploads that wait, as they will be sent
 ```

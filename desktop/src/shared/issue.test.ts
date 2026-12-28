@@ -21,6 +21,8 @@ describe("the link to a filled-in issue", () => {
     expect(login.href.length).toBeLessThanOrEqual(MAX_LINK);
     // Every part arrives whole, in the link or in a file.
     const body = u.searchParams.get("body")!;
+    // No block of code is left open.
+    expect(body.split("\n").filter((l) => l.startsWith("```")).length % 2).toBe(0);
     expect(u.searchParams.get("title")).toBe(c.title);
     for (const [name, text] of [["what-happened.txt", p.text], ["error-messages.txt", p.errors], ["last-hour.log", p.log]]) {
       const file = files.find((f) => f.name === name);

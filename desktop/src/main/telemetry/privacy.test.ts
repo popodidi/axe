@@ -349,11 +349,16 @@ describe("problem reports", () => {
     expect(opened).toEqual([expect.stringContaining(ISSUE), folder]);
     expect(readdirSync(folder).sort()).toEqual(["last-hour.log", "screenshot.jpg"]);
     expect(readFileSync(join(folder, "last-hour.log"), "utf8").split("\n")).toHaveLength(300);
+    // In UTC, wherever this Mac is.
+    expect(readFileSync(join(folder, "last-hour.log"), "utf8")).toMatch(new RegExp(`^${new Date((NOW - 600) * 1000).toISOString().replace(".000", "(.000)?")} `));
     expect([...readFileSync(join(folder, "screenshot.jpg"))]).toEqual([0xff, 0xd8, 0xff, 1]);
     expect(bodyOf(opened[0])).toContain("Too long for this text: attached as last-hour.log.");
     expect(bodyOf(opened[0])).not.toMatch(/it broke|Version/);
     // Opened again with less, the folder has less.
     expect(await p.openIssue({ code, text: "Slow", parts: [] })).toEqual({ files: [], folder: null });
+    expect(existsSync(folder)).toBe(false);
+    await p.openIssue({ code, text: "Slow", parts: ["screenshot"] });
+    await p.keepReport({ code, text: "Slow", parts: [] });
     expect(existsSync(folder)).toBe(false);
     await p.openIssue({ code, text: "Slow", parts: ["screenshot"] });
     await p.removeReport(code);

@@ -162,7 +162,10 @@ fn link(p: &Parts) -> (String, Vec<(&'static str, String)>) {
         let ends: Vec<usize> = p.text.char_indices().map(|(i, _)| i).collect();
         let start = |n: usize| {
             let start = p.text[..ends[n]].trim_end();
-            format!("{start}…\n\n{}", attach(TEXT))
+            // A block of code that is cut ends here, not with the issue.
+            let open = start.split('\n').filter(|l| l.starts_with("```")).count() % 2 == 1;
+            let end = if open { "\n```" } else { "" };
+            format!("{start}…{end}\n\n{}", attach(TEXT))
         };
         let (mut n, mut most) = (0, ends.len() - 1);
         while n < most {
