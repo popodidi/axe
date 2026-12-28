@@ -2,7 +2,7 @@
  * Connect from Axe Cloud: an `axe-desktop://connect?server=…&code=…` link
  * (Cloud Console or the Portal's Connect Axe Desktop; Main checked it)
  * asks "Connect to <host>?". Connecting creates a remote profile for that
- * server and, with "Let agents run on this Mac" (on by default), enrolls this
+ * server and, with "Let agents run on this Mac" (off until checked), enrolls this
  * Mac as a node with its own Ed25519 key, using the link's one-time join
  * code. The dialog itself says it without those terms: people come here on
  * their first day. Any web page can open such a link, so nothing reaches the server
@@ -10,9 +10,9 @@
  * connects in one step: Main trades the code for this Mac's own API key
  * (`connectPairing`), so no key is typed. Without one, or when the trade
  * fails (used or expired code, an older server), Connect tests the server
- * and asks for its API key when it answers 401. The dialog names the full address, warns that
- * agents do that server's work on this Mac, and starts "Let agents run on
- * this Mac" on only for an Axe Cloud server (`https://*.axe-os.app`). A plain
+ * and asks for its API key when it answers 401. A link says nothing about who runs its server, so
+ * for every one the dialog names the full address, warns that agents do that
+ * server's work on this Mac, and never calls the server the user's own. A plain
  * `http://` link to a host outside this Mac or a LAN carries the same
  * unencrypted-traffic note as the setup form. Cancel forgets the link.
  */
@@ -24,12 +24,10 @@ import { keyStoreText } from "../profiles";
 import { PLAIN_HTTP_WARNING, probeMessage } from "./profile-setup";
 import styles from "./pairing-dialog.module.css";
 
-/** Axe Cloud tenant hosts: the node is on by default only for these. */
-export const cloudHost = (host: string) => /(^|\.)axe-os\.app$/i.test(host.replace(/:\d+$/, ""));
-
-/** An Axe Cloud server: a tenant host over `https:` only, since a link may
- * now carry plain `http:` to any host. */
-export const cloudServer = (req: PairingRequest) => /^https:\/\//i.test(req.server) && cloudHost(req.host);
+/** An Axe Cloud instance's own address: `https://<id>.axe-os.app`. An id has
+ * no hyphen, so the instance's tunnel and blob hosts (`t-…`, `b-…`) are not
+ * one. It only picks the words: anyone can have an instance. */
+export const cloudServer = (req: PairingRequest) => /^https:\/\//i.test(req.server) && /^[a-z0-9]{1,29}\.axe-os\.app$/i.test(req.host);
 
 /** The link waiting for an answer, as Main pushes it. */
 export function usePairing(): [PairingRequest | null, () => void] {
@@ -51,7 +49,7 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
   const api = useAxe();
   const id = useId();
   const cloud = cloudServer(req);
-  const [node, setNode] = useState(cloud);
+  const [node, setNode] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [probe, setProbe] = useState<ProbeResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -106,7 +104,7 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
       onOpenChange={(o) => !o && close()}
       busy={busy}
       title={`Connect to ${req.host}?`}
-      description={`Connects Axe on this Mac to ${cloud ? "your Axe Cloud instance" : "this server"}.`}
+      description={`Connects Axe on this Mac to ${cloud ? "an Axe Cloud instance" : "this server"}.`}
       footer={
         <>
           <Button data-control="pairing-cancel" onClick={close} disabled={busy}>
@@ -122,11 +120,10 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
         <p className={styles.server}>
           <code className={styles.mono}>{req.server}</code>
         </p>
-        {!cloud && (
-          <p className={styles.warn} role="note">
-            Not an Axe Cloud address. Connect only to a server you trust: agents you let run on this Mac do that server&apos;s work.
-          </p>
-        )}
+        <p className={styles.warn} role="note">
+          {!cloud && "Not the address of an Axe Cloud instance. "}
+          Connect only if you know and trust {req.host}: agents you let run on this Mac do that server&apos;s work.
+        </p>
         {plainHttpRisk(req.server) && (
           <p className={styles.warn} role="note">
             {PLAIN_HTTP_WARNING}.
@@ -137,7 +134,7 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
           <span className={styles.checkText}>
             <span id={`${id}-node`}>Let agents run on this Mac</span>
             <span id={`${id}-node-hint`} className={styles.hint}>
-              Your bots can then work here too. Change it any time in Settings → Local Node.
+              That server&apos;s bots can then work here too. Change it any time in Settings → Local Node.
             </span>
           </span>
         </label>

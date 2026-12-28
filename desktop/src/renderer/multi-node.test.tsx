@@ -186,19 +186,22 @@ describe("axe-desktop://connect", () => {
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     await act(async () => api.pushPairing(LINK));
     const dialog = await screen.findByRole("dialog", { name: "Connect to changhao.axe-os.app?" });
-    expect(dialog.textContent).toContain("Connects Axe on this Mac to your Axe Cloud instance.");
-    expect(dialog.textContent).toContain("Your bots can then work here too. Change it any time in Settings → Local Node.");
+    expect(dialog.textContent).toContain("Connects Axe on this Mac to an Axe Cloud instance.");
+    expect(dialog.textContent).toContain("That server's bots can then work here too. Change it any time in Settings → Local Node.");
     // Plain words: none of the terms a new user has no way to know.
     expect(dialog.textContent).not.toMatch(/BYO|Ed25519|profile|axe-desktop:/i);
+    // The link does not say whose instance it is, so neither does the dialog.
+    expect(dialog.textContent).not.toMatch(/\byour\b/i);
     const node = within(dialog).getByRole("checkbox", { name: "Let agents run on this Mac" }) as HTMLInputElement;
-    expect(node.checked).toBe(true);
+    expect(node.checked).toBe(false);
     // The code never shows.
     expect(document.body.textContent).not.toContain(LINK.code);
     expect(within(dialog).getByText(LINK.server)).toBeTruthy();
-    expect(within(dialog).queryByRole("note")).toBeNull();
+    expect(within(dialog).getByRole("note").textContent).toBe(`Connect only if you know and trust ${LINK.host}: agents you let run on this Mac do that server's work.`);
     // Nothing reaches the server before the click.
     expect(api.calls.map((c) => c.method)).not.toContain("testConnection");
     expect(within(dialog).queryByLabelText(/API key/)).toBeNull();
+    await user.click(node);
     await user.click(within(dialog).getByRole("button", { name: "Connect" }));
     expect(api.calls.find((c) => c.method === "testConnection")?.args).toEqual([LINK.server, undefined]);
     await eventually(() => expect(screen.queryByRole("dialog", { name: /Connect to/ })).toBeNull());
@@ -235,9 +238,21 @@ describe("axe-desktop://connect", () => {
     mountApp(api);
     await act(async () => api.pushPairing({ server: "https://axe.example.com", host: "axe.example.com", code: "ABCD-EFGH" }));
     const dialog = await screen.findByRole("dialog", { name: "Connect to axe.example.com?" });
-    expect(within(dialog).getByRole("note").textContent).toMatch(/Not an Axe Cloud address\. Connect only to a server you trust/);
+    expect(within(dialog).getByRole("note").textContent).toMatch(/Not the address of an Axe Cloud instance\. Connect only if you know and trust axe\.example\.com:/);
     expect((within(dialog).getByRole("checkbox", { name: "Let agents run on this Mac" }) as HTMLInputElement).checked).toBe(false);
     expect(dialog.textContent).toContain("Connects Axe on this Mac to this server.");
+  });
+
+  it("a tunnel, blob or look-alike host is not an Axe Cloud instance", async () => {
+    const api = new MockApi();
+    mountApp(api);
+    for (const host of ["t-web1-changhao.axe-os.app", "b-changhao.axe-os.app", "axe-os.app", "x.changhao.axe-os.app", "changhao.axe-os.app:8443", "changhao.axe-os.app.example.com"]) {
+      await act(async () => api.pushPairing({ server: `https://${host}`, host, code: "ABCD-EFGH" }));
+      const dialog = await screen.findByRole("dialog", { name: `Connect to ${host}?` });
+      expect(within(dialog).getByRole("note").textContent).toMatch(/^Not the address of an Axe Cloud instance\./);
+      expect((within(dialog).getByRole("checkbox", { name: "Let agents run on this Mac" }) as HTMLInputElement).checked).toBe(false);
+      expect(dialog.textContent).toContain("Connects Axe on this Mac to this server.");
+    }
   });
 
   it("plain http to an Axe Cloud host is not Axe Cloud: warns, notes plain http, and the node starts off", async () => {
@@ -246,7 +261,7 @@ describe("axe-desktop://connect", () => {
     await act(async () => api.pushPairing({ server: "http://changhao.axe-os.app", host: "changhao.axe-os.app", code: "ABCD-EFGH" }));
     const dialog = await screen.findByRole("dialog", { name: "Connect to changhao.axe-os.app?" });
     const notes = within(dialog).getAllByRole("note").map((n) => n.textContent);
-    expect(notes).toEqual([expect.stringMatching(/^Not an Axe Cloud address\./), `${PLAIN_HTTP_WARNING}.`]);
+    expect(notes).toEqual([expect.stringMatching(/^Not the address of an Axe Cloud instance\./), `${PLAIN_HTTP_WARNING}.`]);
     expect((within(dialog).getByRole("checkbox", { name: "Let agents run on this Mac" }) as HTMLInputElement).checked).toBe(false);
     expect(dialog.textContent).toContain("Connects Axe on this Mac to this server.");
   });
@@ -260,7 +275,7 @@ describe("axe-desktop://connect", () => {
     expect((within(dialog).getByRole("checkbox", { name: "Let agents run on this Mac" }) as HTMLInputElement).checked).toBe(false);
     await act(async () => api.pushPairing({ server: "http://192.168.1.20:8790", host: "192.168.1.20:8790", code: "ABCD-EFGH" }));
     dialog = await screen.findByRole("dialog", { name: "Connect to 192.168.1.20:8790?" });
-    expect(within(dialog).getAllByRole("note").map((n) => n.textContent)).toEqual([expect.stringMatching(/^Not an Axe Cloud address\./)]);
+    expect(within(dialog).getAllByRole("note").map((n) => n.textContent)).toEqual([expect.stringMatching(/^Not the address of an Axe Cloud instance\./)]);
     expect(within(dialog).queryByText(`${PLAIN_HTTP_WARNING}.`)).toBeNull();
   });
 
@@ -275,6 +290,8 @@ describe("axe-desktop://connect", () => {
     expect(document.body.textContent).not.toContain(PAIR.pair);
     expect(within(dialog).queryByLabelText(/API key/)).toBeNull();
     expect(api.calls.map((c) => c.method)).not.toContain("connectPairing");
+    // One switch and Connect: the Mac is paired and runs agents.
+    await user.click(within(dialog).getByRole("checkbox", { name: "Let agents run on this Mac" }));
     await user.click(within(dialog).getByRole("button", { name: "Connect" }));
     await eventually(() => expect(screen.queryByRole("dialog", { name: /Connect to/ })).toBeNull());
     expect(api.calls.find((c) => c.method === "connectPairing")?.args).toEqual([true]);
@@ -306,7 +323,7 @@ describe("axe-desktop://connect", () => {
     await user.click(connect);
     await eventually(() => expect(screen.queryByRole("dialog", { name: /Connect to/ })).toBeNull());
     expect(api.calls.filter((c) => c.method === "connectPairing")).toHaveLength(1);
-    expect(api.calls.find((c) => c.method === "createProfile")?.args).toEqual(["remote", true, true]);
+    expect(api.calls.find((c) => c.method === "createProfile")?.args).toEqual(["remote", false, true]);
     expect(api.keysSent).toEqual(["axe_k_TYPED", "axe_k_TYPED"]);
   });
 
