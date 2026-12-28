@@ -1402,9 +1402,11 @@ export class ClientBridge {
   }
 }
 
-/** The `?live=1&limit=N` query for `GET /api/runs` and `GET /api/bot-runs` (empty without either). */
+/** The query for `GET /api/runs` and `GET /api/bot-runs` (`bot` and `context`: bot runs only). */
 function runsParams(q?: import("@axe-os/data-hub").RunsQuery): string {
   const p = new URLSearchParams();
+  if (q?.bot) p.set("bot", q.bot);
+  if (q?.context) p.set("context", q.context);
   if (q?.live) p.set("live", "1");
   if (q?.limit !== undefined) p.set("limit", String(q.limit));
   const qs = p.toString();

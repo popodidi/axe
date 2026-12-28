@@ -203,6 +203,10 @@ export type ViewSpec =
       kind: "runs.list";
       /** `task` or `bot` runs only. Omitted: both, merged newest first. */
       source?: "task" | "bot";
+      /** Only this bot's runs. */
+      bot?: string;
+      /** Only the bot runs of this context (`axe_chat:12`): one chat's. */
+      context?: string;
       /** Only runs still going. */
       live?: boolean;
       /** At most this many rows from each source and in the merged list (default 100). */
@@ -460,7 +464,7 @@ export type RunLogSnapshot = {
 };
 
 /** `GET /api/runs` / `GET /api/bot-runs` query. */
-export type RunsQuery = { live?: boolean; limit?: number };
+export type RunsQuery = { live?: boolean; limit?: number; bot?: string; context?: string };
 
 /** `GET /api/asks` query. */
 export type AsksQuery = { since?: string; unrated?: boolean; bot?: string; label?: string };
@@ -471,6 +475,8 @@ export type RunsListItem = (TaskRun & { source: "task" }) | (BotRun & { source: 
 export type RunsListSnapshot = {
   kind: "runs.list";
   source?: "task" | "bot";
+  bot?: string;
+  context?: string;
   live?: boolean;
   limit?: number;
   status: ViewStatus;
@@ -882,6 +888,10 @@ export type TouchScope =
       kind: "runs.list";
       /** `task` or `bot` runs only. Omitted: both, merged newest first. */
       source?: "task" | "bot";
+      /** Only this bot's runs. */
+      bot?: string;
+      /** Only the bot runs of this context (`axe_chat:12`): one chat's. */
+      context?: string;
       /** Only runs still going. */
       live?: boolean;
       /** At most this many rows from each source and in the merged list (default 100). */

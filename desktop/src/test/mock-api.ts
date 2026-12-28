@@ -392,7 +392,7 @@ export class MockApi implements AxeApi {
         },
         listBotRuns: async (q) => {
           this.resourceReads.set("bot-runs.list", (this.resourceReads.get("bot-runs.list") ?? 0) + 1);
-          return { ok: true, value: structuredClone(this.botRuns.filter((r) => !q?.live || r.live)) };
+          return { ok: true, value: structuredClone(this.botRuns.filter((r) => (!q?.live || r.live) && (!q?.bot || r.bot === q.bot) && (!q?.context || r.context === q.context)).slice(0, q?.limit)) };
         },
         listAsks: async (q) => {
           this.resourceReads.set("asks.list", (this.resourceReads.get("asks.list") ?? 0) + 1);

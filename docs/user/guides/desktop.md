@@ -249,6 +249,15 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
   under the composer says **Run cancelled** or **Nothing is running here**. The
   message the run was on does not start again; messages that were waiting run
   next.
+- The line above the composer is the bot's status
+  (`desktop/src/renderer/components/bot-status.tsx`). While it works, the line
+  shows the current step and the time so far; click it to open that run live,
+  by [the click rule](#open-an-item-the-click-rule). When the bot is idle,
+  hover or focus the line for **Last run** and click it to open that run. A
+  thread shows its own run, and with several bots at work each has its own
+  line. In the run view, the arrows go to this chat's older and newer runs. A
+  pane or tab opened from a chat moves on to the chat's next run when one
+  starts, unless you went back to an older one; the preview stays on its run.
 - Hover a message for its actions. **Reply** answers it in the same chat:
   the composer shows **Replying to** the sender with the message's first
   line (**×** or **Esc** cancels), and the sent message carries a one-line

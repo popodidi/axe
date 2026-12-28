@@ -234,8 +234,8 @@ function PreviewPresetBody({
   theme: "dark" | "light";
   visible: boolean;
   onTitleChange: (title: string, badge?: PaneBadge) => void;
-  /** Kept at the pane's current config and UI state, for "Open in pane" to carry over. */
-  viewRef: RefObject<PaneView | undefined>;
+  /** Kept at the pane's current bindings, config and UI state, for "Open in pane" to carry over. */
+  viewRef: RefObject<LiveView | undefined>;
 }) {
   const api = useAxe();
   const workspace = useWorkspaceStore();
@@ -252,7 +252,7 @@ function PreviewPresetBody({
     version: "1.0.0",
     configRev: 1,
     bindings: initialBindingsFor(item),
-    config: item.kind === "task" ? (item.view?.config ?? {}) : {},
+    config: ("view" in item ? item.view?.config : undefined) ?? {},
   }));
 
   const stateRef = useRef({
@@ -261,7 +261,7 @@ function PreviewPresetBody({
     focused: true,
     visible,
     pane,
-    uiState: (item.kind === "task" ? (item.view?.uiState ?? {}) : {}) as Record<string, unknown>,
+    uiState: (("view" in item ? item.view?.uiState : undefined) ?? {}) as Record<string, unknown>,
   });
   const onTitleRef = useRef(onTitleChange);
   const linksRef = useRef(links);
@@ -314,7 +314,7 @@ function PreviewPresetBody({
       visible,
       pane,
     };
-    viewRef.current = { config: pane.config, uiState: stateRef.current.uiState };
+    viewRef.current = { config: pane.config, uiState: stateRef.current.uiState, bindings: pane.bindings };
 
     if (configChanged) {
       const snap: PaneConfigSnapshot = {
@@ -457,7 +457,7 @@ function PreviewPresetBody({
       setState<T>(next: T) {
         if (next && typeof next === "object" && !Array.isArray(next)) {
           stateRef.current.uiState = next as Record<string, unknown>;
-          viewRef.current = { config: stateRef.current.pane.config, uiState: stateRef.current.uiState };
+          viewRef.current = { config: stateRef.current.pane.config, uiState: stateRef.current.uiState, bindings: stateRef.current.pane.bindings };
         }
       },
       onFocusChange(cb) {
@@ -476,7 +476,7 @@ function PreviewPresetBody({
       content = <TaskPreset pane={pane} host={host} />;
       break;
     case "run":
-      content = <RunPreset pane={pane} host={host} />;
+      content = <RunPreset pane={pane} host={host} overlay />;
       break;
     case "blob":
       content = <BlobPreset pane={pane} host={host} />;
@@ -509,6 +509,8 @@ function PreviewPresetBody({
     </div>
   );
 }
+
+type LiveView = PaneView & { bindings: Record<string, unknown> };
 
 type PromoteOptions = Pick<AppLinkOptions, "name" | "altKey" | "view">;
 
@@ -634,13 +636,18 @@ export function PreviewModal({
       : item.kind === "browser"
         ? (liveBrowserUrl?.paneId === paneId ? liveBrowserUrl.url : item.target)
         : item.target;
-  const viewRef = useRef<PaneView | undefined>(undefined);
+  const viewRef = useRef<LiveView | undefined>(undefined);
   const promoteOptions = (altKey: boolean): PromoteOptions => ({
     ...(item.kind === "blob" && item.name ? { name: item.name } : {}),
-    // A task opens where the preview is: its tab and selected run.
-    ...(item.kind === "task" && viewRef.current ? { view: viewRef.current } : {}),
+    // A task opens where the preview is, on its tab and selected run; a run follows its chat if the preview would.
+    ...((item.kind === "task" || item.kind === "run") && viewRef.current ? { view: { config: viewRef.current.config, uiState: viewRef.current.uiState } } : {}),
     ...(altKey ? { altKey } : {}),
   });
+  /** The run shown now: its arrows may have left the one the preview opened on. */
+  const shownTarget = (target: string) => {
+    const run = item.kind === "run" ? viewRef.current?.bindings : undefined;
+    return run ? `run:${String(run.source)}/${String(run.runId)}` : target;
+  };
   // A store widget manifest promotes to the mounted widget, not its JSON.
   const promotesWidget =
     item.kind === "widget" || (item.kind === "doc" && !item.version && storeWidgetIdFromPath(item.path) !== null);
@@ -719,7 +726,7 @@ export function PreviewModal({
                     aria-label="Open in pane"
                     title={promotesWidget ? "Open this widget in a canvas pane" : "Open in canvas pane"}
                     data-widget={promotesWidget || undefined}
-                    onClick={(e) => onPromotePane(promoteTarget, promoteOptions(e.altKey))}
+                    onClick={(e) => onPromotePane(shownTarget(promoteTarget), promoteOptions(e.altKey))}
                   >
                     <SplitRightIcon className={styles.actionIcon} />
                     <span>Open in pane</span>
@@ -730,7 +737,7 @@ export function PreviewModal({
                     data-testid="preview-open-tab"
                     aria-label="Open in new tab"
                     title={promotesWidget ? "Open this widget in a new canvas tab" : "Open in new canvas tab"}
-                    onClick={(e) => onPromoteNewTab(promoteTarget, promoteOptions(e.altKey))}
+                    onClick={(e) => onPromoteNewTab(shownTarget(promoteTarget), promoteOptions(e.altKey))}
                   >
                     <OpenInTabIcon className={styles.actionIcon} />
                     <span>New tab</span>

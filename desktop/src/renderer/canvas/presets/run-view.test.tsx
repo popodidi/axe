@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { useRef } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useRef, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ToastProvider } from "@axe-os/ui";
 import type { BotRun, RunLogLine, RunLogReply, RunMeta, TaskRun } from "@axe-os/api-types";
@@ -8,8 +8,9 @@ import type { RunSource } from "@axe-os/data-hub";
 import type { PaneInstance } from "../../../shared/canvas/contract";
 import { MockApi } from "../../../test/mock-api";
 import { AxeContext } from "../../api";
-import { createWorkspaceStore, WorkspaceContext } from "../../workspace-store";
+import { createWorkspaceStore, useWorkspace, WorkspaceContext } from "../../workspace-store";
 import { useCanvasBoxHost } from "../box-host";
+import { PaneHeaderSlotContext } from "../pane-header-slot";
 import { RunPreset } from "./run-preset";
 
 globalThis.ResizeObserver ??= class {
@@ -54,19 +55,25 @@ function pane(source: RunSource, runId: number, paneId = `p-${source}`): PaneIns
   return { paneId, widgetId: "axe.run", version: "1.0.0", configRev: 1, bindings: { source, runId }, config: {} };
 }
 
-function Harness({ pane: p }: { pane: PaneInstance }) {
+function Harness({ pane: given }: { pane: PaneInstance }) {
+  const p = useWorkspace((w) => w.panes[given.paneId]) ?? given;
   const ref = useRef<HTMLDivElement>(null);
+  const [head, setHead] = useState<HTMLElement | null>(null);
   const host = useCanvasBoxHost({ pane: p, theme: "dark", reducedMotion: true, focused: true, visible: true, containerRef: ref });
   return (
     <div ref={ref}>
-      <RunPreset pane={p} host={host} />
+      <div ref={setHead} />
+      <PaneHeaderSlotContext.Provider value={{ primaryEl: head as HTMLDivElement, extraActionsEl: head as HTMLDivElement, setHasCustomPrimary: () => {}, setHasExtraActions: () => {} }}>
+        <RunPreset pane={p} host={host} />
+      </PaneHeaderSlotContext.Provider>
     </div>
   );
 }
 
 function show(api: MockApi, ...panes: PaneInstance[]) {
   const workspace = createWorkspaceStore();
-  workspace.setState({ panes: Object.fromEntries(panes.map((p) => [p.paneId, p])) });
+  const byId = Object.fromEntries(panes.map((p) => [p.paneId, p]));
+  workspace.setState((s) => ({ panes: byId, tabs: s.tabs.map((t) => (t.id === s.activeTabId ? { ...t, panes: byId } : t)) }));
   const view = render(
     <AxeContext.Provider value={api}>
       <WorkspaceContext.Provider value={workspace}>
@@ -218,6 +225,77 @@ describe("the run view", () => {
     expect(within(notice).getByText(title)).toBeTruthy();
     expect((screen.getByRole("button", { name: "Details" }) as HTMLButtonElement).disabled).toBe(true);
     expect(workspace.getState().titles["p-bot"]?.badge?.text).toBe(title);
+  });
+
+  /** Runs 7 to 9 of one chat, 9 the latest. */
+  const inChat = () => {
+    const api = new MockApi(new Map(), false);
+    const context = "axe_chat:12";
+    for (const id of [7, 8, 9]) {
+      const run = botRun(id, { context, started_at: `2026-12-28T0${id}:00:00Z` });
+      api.botRuns.unshift(run);
+      api.runLogs.set(`bot:${id}`, reply(run, [says(`Words of run ${id}.`)]));
+    }
+    api.botRuns.unshift(botRun(20, { context: "axe_chat:13", started_at: "2026-12-28T11:00:00Z" }));
+    return { api, context };
+  };
+  const arrow = (name: "Older run" | "Newer run") => screen.getByRole("button", { name });
+  const next = async (api: MockApi, context: string, id: number) => {
+    const run = botRun(id, { context, started_at: "2026-12-28T12:00:00Z", ...LIVE });
+    api.botRuns.unshift(run);
+    api.runLogs.set(`bot:${id}`, reply(run, [says(`Words of run ${id}.`)]));
+    await act(async () => api.emit({ type: "context_state_changed", chat_id: 12, bot: "helper", context }));
+  };
+
+  it("has arrows to the older and newer runs of its chat, and none for a run of no chat", async () => {
+    const { api } = inChat();
+    const { workspace, unmount } = show(api, pane("bot", 9));
+    await screen.findByText("Words of run 9.");
+    await waitFor(() => expect(arrow("Older run").getAttribute("aria-disabled")).toBeNull());
+    expect(arrow("Newer run").getAttribute("aria-disabled")).toBe("true");
+    const older = arrow("Older run");
+    older.focus();
+    fireEvent.click(older);
+    fireEvent.click(await waitFor(() => (expect(screen.getByText("Words of run 8.")).toBeTruthy(), arrow("Older run"))));
+    await screen.findByText("Words of run 7.");
+    // The same buttons all along, so the keyboard stays on them.
+    expect(document.activeElement).toBe(older);
+    expect(older.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(older);
+    expect(workspace.getState().panes["p-bot"]!.bindings).toEqual({ source: "bot", runId: 7 });
+    // Not opened from its chat: the arrows do not make it follow.
+    expect(workspace.getState().panes["p-bot"]!.config).toEqual({});
+    fireEvent.click(arrow("Newer run"));
+    await screen.findByText("Words of run 8.");
+    unmount();
+
+    api.runLogs.set("bot:5", reply(botRun(5), [says("In the background.")]));
+    show(api, pane("bot", 5));
+    await screen.findByText("In the background.");
+    expect(screen.queryByRole("button", { name: "Older run" })).toBeNull();
+  });
+
+  it("a pane that follows its chat goes on to the next run, unless the reader went back", async () => {
+    const { api, context } = inChat();
+    const { workspace } = show(api, { ...pane("bot", 9), config: { follow: true } });
+    await screen.findByText("Words of run 9.");
+    await waitFor(() => expect(arrow("Older run").getAttribute("aria-disabled")).toBeNull());
+    await next(api, context, 30);
+    await screen.findByText("Words of run 30.");
+    fireEvent.click(arrow("Older run"));
+    await screen.findByText("Words of run 9.");
+    expect(workspace.getState().panes["p-bot"]!.config).toEqual({ follow: false });
+    await next(api, context, 31);
+    await waitFor(() => expect(api.resourceReads.get("bot-runs.list")).toBeGreaterThan(2));
+    expect(screen.getByText("Words of run 9.")).toBeTruthy();
+    // Back at the latest it follows again.
+    fireEvent.click(arrow("Newer run"));
+    await screen.findByText("Words of run 30.");
+    fireEvent.click(arrow("Newer run"));
+    await screen.findByText("Words of run 31.");
+    expect(workspace.getState().panes["p-bot"]!.config).toEqual({ follow: true });
+    await next(api, context, 32);
+    await screen.findByText("Words of run 32.");
   });
 
   it("loads earlier steps on request, and stops reading the log once closed", async () => {

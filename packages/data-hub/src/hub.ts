@@ -69,6 +69,7 @@ import type {
   RunLogSnapshot,
   RunMetaSnapshot,
   RunSource,
+  RunsListItem,
   RunsListSnapshot,
   AsksListSnapshot,
   ServicesListSnapshot,
@@ -1297,6 +1298,8 @@ export class AxeDataHub {
       default:
         for (const slice of this.canvasViews.values()) {
           if (slice.spec.kind !== kind) continue;
+          // One chat's runs change with its `context_state_changed`; topics only bring a live one's activity.
+          if (slice.spec.kind === "runs.list" && slice.spec.context !== undefined && !(slice.data as RunsListItem[] | undefined)?.some((r) => r.live)) continue;
           // Every node samples: a chart reads again once stale (`freshMs.nodes`).
           if (kind !== "node.metrics") each(slice, () => this.fetchCanvasView(slice.spec, true));
           else if (load && slice.refCount > 0) void this.fetchCanvasView(slice.spec, false);
@@ -1423,6 +1426,7 @@ export class AxeDataHub {
       }
       case "context_state_changed": {
         this.touch("chats", { force: true });
+        this.refreshCanvasViews((s) => s.kind === "runs.list" && s.context === e.context, true);
         return;
       }
     }
@@ -4549,14 +4553,16 @@ export class AxeDataHub {
   private fetchRuns(spec: Extract<ViewSpec, { kind: "runs.list" }>, signal: AbortSignal): Promise<Result<unknown>> | null {
     const listRuns = this.transport.listRuns?.bind(this.transport);
     const listBotRuns = this.transport.listBotRuns?.bind(this.transport);
-    const wantTask = spec.source !== "bot";
+    const ofBot = { ...(spec.bot !== undefined ? { bot: spec.bot } : {}), ...(spec.context !== undefined ? { context: spec.context } : {}) };
+    const botOnly = spec.source === "bot" || spec.bot !== undefined || spec.context !== undefined;
+    const wantTask = !botOnly;
     const wantBot = spec.source !== "task";
-    if ((wantTask && !listRuns) || (spec.source === "bot" && !listBotRuns)) return null;
+    if ((wantTask && !listRuns) || (botOnly && !listBotRuns)) return null;
     const q = { ...(spec.live ? { live: true } : {}), limit: spec.limit ?? DEFAULT_RUNS_LIMIT };
     return (async (): Promise<Result<unknown>> => {
       const [tasks, bots] = await Promise.all([
         wantTask && listRuns ? listRuns(q, signal) : Promise.resolve<Result<TaskRun[]>>({ ok: true, value: [] }),
-        wantBot && listBotRuns ? listBotRuns(q, signal) : Promise.resolve<Result<BotRun[]>>({ ok: true, value: [] }),
+        wantBot && listBotRuns ? listBotRuns({ ...q, ...ofBot }, signal) : Promise.resolve<Result<BotRun[]>>({ ok: true, value: [] }),
       ]);
       if (!tasks.ok) return tasks;
       if (!bots.ok) return bots;

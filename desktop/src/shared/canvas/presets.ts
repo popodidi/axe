@@ -243,6 +243,7 @@ export const AXE_RUN_MANIFEST: WidgetManifest = {
   requestedCapabilities: [
     { view: "run.log", access: "read" },
     { view: "run.meta", access: "read" },
+    { view: "runs.list", access: "read" },
     { view: "nodes.list", access: "read" },
     { view: "refs.batch", access: "read" },
   ],
@@ -255,7 +256,14 @@ export const AXE_RUN_MANIFEST: WidgetManifest = {
       runId: { type: "integer", minimum: 1 },
     },
   },
-  configSchema: { type: "object", additionalProperties: false, properties: {} },
+  configSchema: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      /** Opened from a chat: true moves on to the chat's next run, false once the reader went back to an older one. */
+      follow: { type: "boolean" },
+    },
+  },
   defaults: {},
 };
 

@@ -599,6 +599,7 @@ const runsListSpec = (r: Record<string, unknown>): Extract<ViewSpec, { kind: "ru
   return {
     kind: "runs.list",
     ...(r.source !== undefined ? { source: r.source as "task" | "bot" } : {}),
+    ...optText(r, ["bot", "context"], 128),
     ...(r.live ? { live: true } : {}),
     ...(r.limit !== undefined ? { limit: r.limit as number } : {}),
   };

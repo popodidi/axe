@@ -71,7 +71,7 @@ export type PaneView = { config?: Record<string, unknown>; uiState?: Record<stri
 export type PreviewModalItem =
   | { kind: "doc"; path: string; version?: string; target: string }
   | { kind: "task"; taskId: number; view?: PaneView; target: string }
-  | { kind: "run"; source: RunSource; runId: number; target: string }
+  | { kind: "run"; source: RunSource; runId: number; view?: PaneView; target: string }
   | { kind: "blob"; sha256: string; name?: string; target: string }
   | { kind: "browser"; url?: string; tunnelId?: string; target: string }
   /** A store widget (`widget:<id>`), mounted live in the sandbox while the modal is open. */

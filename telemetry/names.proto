@@ -1183,6 +1183,8 @@ enum Control {
   CONTROL_RUN_STATUS = 395 [(name) = "run-status"];
   CONTROL_RUN_STEP = 396 [(name) = "run-step"];
   CONTROL_RUN_VIEW = 397 [(name) = "run-view"];
+  CONTROL_BOT_RUN = 398 [(name) = "bot-run"];
+  CONTROL_RUN_ARROW = 399 [(name) = "run-arrow"];
 }
 
 // A key chord the app acts on. No other key is looked at.
