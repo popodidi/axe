@@ -17,6 +17,10 @@
   font-family: var(--font-mono);
 }
 
+.preset:not([data-state="running"], [data-state="ended"]) .screen {
+  visibility: hidden;
+}
+
 .screen:focus-visible {
   outline: var(--border-control);
 }
@@ -67,7 +71,6 @@
   display: flex;
   overflow: auto;
   padding: var(--space-2);
-  background: var(--canvas-pane-bg-focused);
 }
 
 .picker {

@@ -512,6 +512,8 @@
       "sync-widget-window",
       "take-open-target",
       "telemetry",
+      "terminal",
+      "terminal-event",
       "test-connection",
       "transcribe",
       "update-profile",
@@ -886,6 +888,9 @@
       "tasks-preset",
       "tasks-row",
       "tasks-strip",
+      "terminal-local",
+      "terminal-preset",
+      "terminal-reconnect",
       "thread-archive",
       "thread-archive-btn",
       "thread-archived-badge",
@@ -1302,7 +1307,8 @@
       "runs",
       "services",
       "task",
-      "tasks"
+      "tasks",
+      "terminal"
     ],
     "pane_change": [
       "closed",
@@ -1569,6 +1575,7 @@
       "axe-node/doc_cache.rs",
       "axe-node/lib.rs",
       "axe-node/node_link.rs",
+      "axe-node/pty.rs",
       "axe-node/push.rs",
       "axe-node/run_log.rs",
       "axe-node/run_move.rs",

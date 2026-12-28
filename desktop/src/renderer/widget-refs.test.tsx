@@ -65,6 +65,7 @@ describe("widget ref words and links", () => {
     expect(portalPath("widget:axe.chat")).toBeNull();
     expect(parseAppLink(REF)).toEqual({ kind: "widget", id: ID });
     expect(parseAppLink("widget:axe.chat")).toEqual({ kind: "denied", reason: "invalid_target" });
+    expect(parseAppLink("widget:axe.terminal")).toEqual({ kind: "denied", reason: "invalid_target" });
     expect(parseAppLink("widget:Ops")).toEqual({ kind: "denied", reason: "invalid_target" });
     // A pasted portal link to the manifest names the widget; a pinned version stays the doc.
     expect(parseAppLink("http://axe.hlab/d/widgets/ops-pulse/manifest.json", "axe.hlab")).toEqual({ kind: "widget", id: ID });

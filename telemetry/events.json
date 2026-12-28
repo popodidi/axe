@@ -1569,6 +1569,8 @@
       "sync-widget-window": 142,
       "take-open-target": 101,
       "telemetry": 126,
+      "terminal": 157,
+      "terminal-event": 158,
       "test-connection": 85,
       "transcribe": 59,
       "update-profile": 77,
@@ -1954,6 +1956,9 @@
       "tasks-preset": 278,
       "tasks-row": 279,
       "tasks-strip": 280,
+      "terminal-local": 404,
+      "terminal-preset": 405,
+      "terminal-reconnect": 406,
       "thread-archive": 281,
       "thread-archive-btn": 282,
       "thread-archived-badge": 283,
@@ -2395,7 +2400,8 @@
       "runs": 9,
       "services": 11,
       "task": 4,
-      "tasks": 7
+      "tasks": 7,
+      "terminal": 17
     },
     "PaneChange": {
       "closed": 3,
@@ -2684,6 +2690,7 @@
       "axe-node/doc_cache.rs": 126,
       "axe-node/lib.rs": 127,
       "axe-node/node_link.rs": 128,
+      "axe-node/pty.rs": 180,
       "axe-node/push.rs": 129,
       "axe-node/run_log.rs": 130,
       "axe-node/run_move.rs": 131,
