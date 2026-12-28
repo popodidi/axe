@@ -1,18 +1,20 @@
 /**
  * "Report a problem", for a person and for what an agent prepared
- * (`axe report draft`). It shows every part of the report, and only what
- * stays ticked is kept or sent. Without an address to send to it says so,
- * and offers to keep or copy the report.
+ * (`axe report draft`). It shows every part of the report, and only what is
+ * ticked is in it. The last step opens a filled-in GitHub issue in the
+ * browser, which the person submits there; Axe itself posts nothing. Without
+ * a GitHub account: Copy, or Keep as draft.
  */
 import { Alert, Button, Dialog, layerOpen, useToast } from "@axe-os/ui";
 import { useEffect, useRef, useState } from "react";
 import { hiddenCount, hiddenParts } from "../../shared/hide";
-import type { ReportFrom, ReportPart, ReportParts, ReportView } from "../../shared/privacy";
+import { issueBody, issueOf, SECURITY_URL, titleOf } from "../../shared/issue";
+import type { ReportFrom, ReportPart, ReportParts } from "../../shared/privacy";
+import type { Result } from "../../shared/ipc";
 import { useAxe } from "../api";
-import { usePrivacy } from "../privacy";
 import styles from "./privacy.module.css";
 
-/** What a person wrote and did not send: closing the dialog by accident loses nothing. */
+/** What a person wrote and did not keep: closing the dialog by accident loses nothing. */
 let unsent = "";
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -65,71 +67,98 @@ function Part({
   );
 }
 
+const PART_NAMES = { "what-happened.txt": "the end of your text", "error-messages.txt": "the error messages", "last-hour.log": "the log" } as const;
+const listed = new Intl.ListFormat("en", { type: "conjunction" });
+
 function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => void }) {
   const api = useAxe();
   const toast = useToast();
-  const [privacy, setPrivacy] = usePrivacy();
-  const [text, setText] = useState(parts.agent || parts.text ? parts.text : unsent);
+  const [text, setText] = useState(parts.text || unsent);
   const [on, setOn] = useState(() => Object.fromEntries((["system", "activity", "errors", "screenshot"] as const).map((p) => [p, parts.ticked.includes(p)])) as Record<ReportPart, boolean>);
-  const [failed, setFailed] = useState(parts.failed);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [sent, setSent] = useState<ReportView | null>(null);
+  const [opened, setOpened] = useState<{ files: string[]; folder: string | null } | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
-  const canSend = privacy?.canSend === true;
   const has: Record<ReportPart, boolean> = { system: !!parts.system, activity: parts.activity.length > 0, errors: parts.errors.length > 0, screenshot: !!parts.screenshot };
   const ticked = (Object.keys(on) as ReportPart[]).filter((p) => on[p] && has[p]);
-  // What is kept as a draft is not also the start of the next report.
-  const fresh = !parts.agent && !parts.text && !failed;
+  const words = text.trim();
+  const issue = {
+    title: titleOf(words),
+    text: words,
+    system: ticked.includes("system") ? parts.system : null,
+    errors: ticked.includes("errors") ? parts.errors.join("\n\n") : "",
+    log: ticked.includes("activity") ? parts.activity.join("\n") : "",
+  };
+  // What the link has no room for: said before anything opens.
+  const apart = issueOf(issue).files.map((f): string => PART_NAMES[f.name]);
+  if (ticked.includes("screenshot")) apart.push("the screenshot");
+  // What is kept is not also the start of the next report.
+  const fresh = !parts.text;
   const write = (t: string) => {
     setText(t);
     if (fresh) unsent = t;
   };
-  const finish = async (send: boolean) => {
+  const run = async <T,>(what: Promise<Result<T>>, done: (v: T) => void) => {
     setBusy(true);
     setProblem(null);
-    const r = await api.privacy.finish({ id: parts.id, text, parts: ticked }, send);
+    const r = await what;
     setBusy(false);
     if (!r.ok) return setProblem(r.error);
     if (fresh) unsent = "";
-    if (r.value.failed) return setFailed(r.value.failed);
-    if (send) return setSent(r.value);
-    toast.success(`Kept as a draft: ${r.value.code}`, "It is in Settings, Privacy.");
-    onClose();
+    done(r.value);
   };
+  const choice = { code: parts.code, text, parts: ticked };
+  const open = () => void run(api.privacy.issue(choice), setOpened);
+  const keep = () =>
+    void run(api.privacy.keep(choice), () => {
+      toast.success(`Kept as a draft: ${parts.code}`, "It is in Settings, Privacy.");
+      onClose();
+    });
   const copy = async () => {
-    const all = [
-      text.trim(),
-      on.system && parts.system,
-      on.errors && parts.errors.length > 0 && `Errors:\n${parts.errors.join("\n\n")}`,
-      on.activity && parts.activity.length > 0 && `Last hour:\n${parts.activity.join("\n")}`,
-    ];
-    const r = await api.copyText(all.filter(Boolean).join("\n\n"));
-    if (r.ok) toast.success("Report copied", on.screenshot && has.screenshot ? "The screenshot is not in it." : undefined);
+    const r = await api.copyText(issueBody(issue));
+    if (r.ok) toast.success("Report copied", ticked.includes("screenshot") ? "The screenshot is not in it." : undefined);
     else setProblem(r.error);
   };
-  if (sent)
+  if (opened)
     return (
       <Dialog
         open
         onOpenChange={(o) => !o && onClose()}
+        busy={busy}
         className={styles.report}
-        title="Report sent"
-        description="Thank you. We cannot reply to it, so quote its code if you ask us about it."
+        title="Finish on GitHub"
+        description="A new issue is open in your browser, filled in. Only you can submit it, and it is public once you do."
         footer={
           <>
-            <Button size="md" onClick={() => void api.copyText(sent.code).then((r) => r.ok && toast.success("Code copied"))}>
-              Copy code
+            <Button data-control="report-issue" size="md" busy={busy} onClick={open}>
+              Open again
             </Button>
-            <Button size="md" variant="primary" onClick={onClose}>
+            <Button data-control="report-copy" size="md" onClick={() => void copy()} disabled={busy}>
+              Copy report
+            </Button>
+            <Button data-control="report-cancel" size="md" variant="primary" onClick={onClose}>
               Done
             </Button>
           </>
         }
       >
-        <p className={styles.note}>
-          Code: <span className={styles.code}>{sent.code}</span>. The report stays in Settings, Privacy for 90 days.
-        </p>
+        <div className={styles.stack} data-testid="report-opened">
+          {problem && <Alert>{problem}</Alert>}
+          {opened.folder && (
+            <div className={styles.sample}>
+              <p className={styles.sampleHead}>Drag {opened.files.length === 1 ? "this file" : "these files"} from the folder that opened into the issue</p>
+              {opened.files.map((f) => (
+                <p key={f} className={styles.file}>
+                  {f}
+                </p>
+              ))}
+              <p className={styles.where}>{opened.folder}</p>
+            </div>
+          )}
+          <p className={styles.note}>
+            No GitHub account? The report stays in Settings, Privacy for 90 days as <span className={styles.code}>{parts.code}</span>, and you can copy it.
+          </p>
+        </div>
       </Dialog>
     );
   const hiddenIn = hiddenCount(parts.errors);
@@ -149,35 +178,27 @@ function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => voi
               <span className={styles.who}>{parts.by ?? "An agent"}</span> prepared this report.{" "}
             </>
           )}
-          {canSend || !privacy ? `Nothing is sent until you press ${failed ? "Retry" : "Send"}.` : "This copy of Axe has no address to send reports to. You can keep or copy it."}
+          This opens a <strong className={styles.who}>public</strong> GitHub issue in your browser. Nothing is posted until you submit it there.
         </>
       }
       footer={
-        <>
+        <div className={styles.foot}>
           <Button data-control="report-cancel" size="md" onClick={onClose} disabled={busy}>
-            {failed ? "Close" : "Cancel"}
+            Cancel
           </Button>
-          {canSend ? (
-            <Button data-control="report-send" size="md" variant="primary" busy={busy} disabled={!text.trim()} onClick={() => void finish(true)}>
-              {failed ? "Retry" : "Send report"}
-            </Button>
-          ) : (
-            privacy && (
-              <>
-                <Button data-control="report-keep" size="md" busy={busy} disabled={!text.trim()} onClick={() => void finish(false)}>
-                  Keep as draft
-                </Button>
-                <Button data-control="report-copy" size="md" variant="primary" disabled={!text.trim() || busy} onClick={() => void copy()}>
-                  Copy report
-                </Button>
-              </>
-            )
-          )}
-        </>
+          <Button data-control="report-keep" size="md" disabled={!words || busy} onClick={keep}>
+            Keep as draft
+          </Button>
+          <Button data-control="report-copy" size="md" disabled={!words || busy} onClick={() => void copy()}>
+            Copy
+          </Button>
+          <Button data-control="report-issue" size="md" variant="primary" busy={busy} disabled={!words} onClick={open}>
+            Open GitHub issue
+          </Button>
+        </div>
       }
     >
       <div className={styles.stack} data-testid="report-dialog">
-        {failed && <Alert>{`The report was not sent: ${failed}. It is kept as the draft ${parts.code}, so you can try again now or later.`}</Alert>}
         {problem && <Alert>{problem}</Alert>}
         {!parts.namesHidden && (parts.agent || parts.errors.length > 0) && (
           <p className={styles.note}>The names of your bots, chats and repositories could not all be looked up. Check that none is in the text or in the error messages.</p>
@@ -190,8 +211,8 @@ function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => voi
           <div className={styles.sample} role="group" aria-label="What to include">
             {parts.system && <Part label="App and system" hint={parts.system} on={on.system} onChange={(v) => setOn({ ...on, system: v })} />}
             {has.activity && (
-              <Part label="Last hour of activity" hint={`${plural(parts.activity.length, "event")}, codes and timings only`} on={on.activity} onChange={(v) => setOn({ ...on, activity: v })}>
-                <pre className={styles.review} tabIndex={0} aria-label="Last hour of activity">
+              <Part label="Last hour of the log" hint={`${plural(parts.activity.length, "event")}, codes and timings only`} on={on.activity} onChange={(v) => setOn({ ...on, activity: v })}>
+                <pre className={styles.review} tabIndex={0} aria-label="Last hour of the log">
                   {parts.activity.join("\n")}
                 </pre>
               </Part>
@@ -214,20 +235,18 @@ function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => voi
             )}
           </div>
         )}
-        {privacy?.basic && privacy.serverMax === "usage" && privacy.macMax === "usage" && (
-          <label className={styles.auto}>
-            <input
-              type="checkbox"
-              className={styles.box}
-              checked={privacy.reports}
-              onChange={(e) => void api.privacy.set("reports", e.target.checked).then((r) => r.ok && setPrivacy(r.value))}
-            />
-            <span className={styles.incText}>
-              Let agents send sanitized reports automatically
-              <small>Only error codes, versions and timings. Never anything you or an agent wrote.</small>
-            </span>
-          </label>
+        {apart.length > 0 && (
+          <p className={styles.note} role="status" data-testid="report-apart">
+            The link cannot carry {listed.format(apart)}. Axe opens a folder with {apart.length === 1 ? "that file" : "those files"}, for you to drag into the issue.
+          </p>
         )}
+        <p className={styles.fine}>
+          Is it a security problem?{" "}
+          <button data-control="report-security" type="button" className={styles.link} onClick={() => void api.openExternal(SECURITY_URL)}>
+            Report it privately
+          </button>{" "}
+          instead.
+        </p>
       </div>
     </Dialog>
   );

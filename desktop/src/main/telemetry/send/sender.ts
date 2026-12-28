@@ -15,7 +15,7 @@ const MINUTE = 60;
 const BACKOFF = HOUR;
 
 /** From when on each level may be sent; null: not at all. */
-export type Allowed = { basicSince: number | null; usageSince: number | null; autoReports?: boolean };
+export type Allowed = { basicSince: number | null; usageSince: number | null };
 type Making = { basic: boolean; from: number; to: number; due: boolean };
 type State = Ids & {
   week: number;
@@ -211,7 +211,7 @@ export class Sender {
       // A run's own line has the start of its hour.
       const since = Math.floor(Math.min(s.checked_at ?? m.from, m.from) / HOUR) * HOUR;
       const lines = [...(await this.d.lines(since, m.to, basicLine)), ...(await this.outbox.questions())];
-      const b = basic(s, this.d.from, m.from, m.to, m.due, { usage: allowed.usageSince !== null, reports: allowed.autoReports === true }, s.lost, lines);
+      const b = basic(s, this.d.from, m.from, m.to, m.due, allowed.usageSince !== null, s.lost, lines);
       made = b ? [b] : [];
       next.basic_until = m.to;
       if (m.due) [next.first_check, next.checked_at] = [s.first_check ?? m.to, m.to];

@@ -26,7 +26,7 @@ export async function allowed(place: SendPlace, serverMax: Level = "usage"): Pro
   // Off and on again starts anew.
   const basicSince = Math.max(c.notice_at, typeof c.basic_at === "number" ? c.basic_at : 0);
   const usage = place.send === "usage" && serverMax === "usage" && c.usage === true && typeof c.usage_at === "number";
-  return { basicSince, usageSince: usage ? c.usage_at! : null, autoReports: c.auto_reports === true };
+  return { basicSince, usageSince: usage ? c.usage_at! : null };
 }
 
 export function start(o: { place: SendPlace; destination: string; store: TelemetryStore; from: From; settle: () => Promise<void>; relay?: Relay; serverMax?: () => Promise<Level | null> }) {

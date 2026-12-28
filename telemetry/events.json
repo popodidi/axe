@@ -1340,10 +1340,6 @@
       }
     },
     "VersionCheck": {
-      "auto_reports_on": {
-        "number": 8,
-        "type": "bool"
-      },
       "crashes": {
         "number": 6,
         "type": "uint32"

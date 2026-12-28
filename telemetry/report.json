@@ -1,25 +1,4 @@
 {
-  "areas": [
-    "bots",
-    "browser",
-    "chat",
-    "command_line",
-    "docs",
-    "node",
-    "notifications",
-    "other",
-    "remote_control",
-    "runs",
-    "search",
-    "server",
-    "settings",
-    "setup",
-    "tasks",
-    "telegram",
-    "updates",
-    "voice",
-    "widgets"
-  ],
   "events": {
     "call": {
       "count": "count",
@@ -1692,19 +1671,5 @@
       "restore",
       "show"
     ]
-  },
-  "problems": [
-    "connection_lost",
-    "crash",
-    "did_nothing",
-    "display",
-    "error_shown",
-    "lost_data",
-    "not_responding",
-    "not_updating",
-    "other",
-    "slow",
-    "upgrade_failed",
-    "wrong_result"
-  ]
+  }
 }

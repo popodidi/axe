@@ -45,7 +45,7 @@ import { workspaceInsets } from "./companion-geometry";
 import { emitWorkspaceWidthDelta, isResizeDragging, onResizeDragEnd } from "./resize-drag";
 import { PrivacyNotice } from "./components/privacy-notice";
 import { ReportDialog } from "./components/report-dialog";
-import { PrivacyProvider, usePrivacy, usePrivacyActions, useProvidePrivacy } from "./privacy";
+import { PrivacyProvider, usePrivacyActions, useProvidePrivacy } from "./privacy";
 import type { ReportFrom } from "../shared/privacy";
 import { CardStack } from "./components/card-stack";
 import { NotifyOffer } from "./components/notify-offer";
@@ -110,10 +110,10 @@ export function Providers({
   );
 }
 
-/** On an error message: a report of it, once reports can be sent. */
+/** On an error message: a report of it. */
 function ReportError() {
-  const { report, canSend } = usePrivacyActions();
-  return canSend ? (
+  const { report, canReport } = usePrivacyActions();
+  return canReport ? (
     <Button data-control="report-problem" data-command="report.problem" variant="ghost" onClick={() => report(null)}>
       Report…
     </Button>
@@ -283,9 +283,7 @@ function Shell() {
     setReporting((r) => r ?? { from, n: Date.now() });
   }, [store]);
   useEffect(() => api.privacy.onReport(() => report(null)), [api, report]);
-  const [privacy] = usePrivacy();
-  const canSend = privacy?.canSend === true;
-  useProvidePrivacy(useMemo(() => ({ report, settings: () => openAt("privacy"), canSend }), [report, openAt, canSend]));
+  useProvidePrivacy(useMemo(() => ({ report, settings: () => openAt("privacy"), canReport: true }), [report, openAt]));
   // The voice menu's "Manage models…".
   useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
   // App chords pressed in a focused web or widget pane (⌘K and friends).

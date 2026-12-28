@@ -1,6 +1,6 @@
 /** `window.axe.privacy`: the calls of the window, checked, to `privacy.ts`. */
 import { CH, type Result } from "../../shared/ipc";
-import type { PrivacyState, ReportFrom, ReportPart, ReportSend } from "../../shared/privacy";
+import type { PrivacyState, ReportFrom, ReportChoice, ReportPart } from "../../shared/privacy";
 import type { InvokeEvent } from "../ipc";
 import type { Privacy } from "./privacy";
 import { isCode, MAX } from "./reports";
@@ -17,6 +17,11 @@ const bad = (error: string): Result<never> => ({ ok: false, status: 400, error }
 const text = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
 const of = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 const PARTS: ReportPart[] = ["system", "activity", "errors", "screenshot"];
+
+function choiceOf(v: unknown): ReportChoice | null {
+  const { code, text: words, parts } = of(v);
+  return isCode(code) && text(words, MAX.text) && words.trim() && Array.isArray(parts) ? { code, text: words, parts: PARTS.filter((x) => parts.includes(x)) } : null;
+}
 
 function fromOf(v: unknown): ReportFrom | undefined {
   if (v === null || v === undefined) return null;
@@ -35,7 +40,7 @@ export function registerPrivacy({ handle, on, guard, valid }: Register, p: Priva
     }
   };
   handle(CH.privacyState, guard(() => p.state()));
-  handle(CH.privacySet, guard((which, on) => (which === "basic" || which === "usage" || which === "reports" ? tried(p.set(which, on === true)) : bad("not a switch"))));
+  handle(CH.privacySet, guard((which, on) => (which === "basic" || which === "usage" ? tried(p.set(which, on === true)) : bad("not a switch"))));
   handle(
     CH.privacyTold,
     guard((what, question) => {
@@ -54,24 +59,14 @@ export function registerPrivacy({ handle, on, guard, valid }: Register, p: Priva
       return d === undefined ? bad("not a report") : tried(p.openReport(d));
     }),
   );
-  handle(
-    CH.finishReport,
-    guard((report, send) => {
-      const { id, text: words, parts } = of(report);
-      if (!text(id, 32) || !text(words, MAX.text) || !Array.isArray(parts)) return bad("not a report");
-      const r: ReportSend = { id, text: words, parts: PARTS.filter((x) => parts.includes(x)) };
-      return tried(p.finishReport(r, send === true));
-    }),
-  );
-  handle(CH.retryReport, guard((code) => (isCode(code) ? tried(p.retryReport(code)) : bad("not a report"))));
+  const chosen = <T>(run: (r: ReportChoice) => Promise<T>) =>
+    guard((report) => {
+      const r = choiceOf(report);
+      return r ? tried(run(r)) : bad("not a report");
+    });
+  handle(CH.keepReport, chosen((r) => p.keepReport(r)));
+  handle(CH.issueReport, chosen((r) => p.openIssue(r)));
   handle(CH.listReports, guard(() => tried(p.listReports())));
-  handle(
-    CH.getReport,
-    guard(async (code) => {
-      const r = isCode(code) ? await p.report(code) : null;
-      return r ? { ok: true, value: r } : { ok: false, status: 404, error: "there is no such report" };
-    }),
-  );
   handle(CH.removeReport, guard((code) => (isCode(code) ? tried(p.removeReport(code).then(() => null)) : bad("not a report"))));
   on(CH.reportError, (e, message) => {
     if (valid(e) && typeof message === "string") p.errors.add(message);

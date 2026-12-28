@@ -2,10 +2,10 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue for a security problem. Report it privately
-through GitHub's "Report a vulnerability" button on this repository's
-Security tab (private vulnerability reporting). Include the affected version
-or commit, the impact, and steps to reproduce.
+Please do not open a public issue for a security problem. Report it with
+GitHub's [private form](https://github.com/popodidi/axe/security/advisories/new)
+(**Report a vulnerability** on this repository's Security tab). Include the
+affected version or commit, the impact, and steps to reproduce.
 
 You should get an acknowledgement within a week. Fixes are released as a new
 version; the advisory is published once a fixed release is available.
