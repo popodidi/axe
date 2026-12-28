@@ -8,7 +8,7 @@ use axe_core::Connection;
 use serde_json::{json, Value};
 
 use crate::op::Call;
-use crate::{Caller, Class, Op, Reply, Request, ServiceError, Work};
+use crate::{Caller, Class, Op, OpKind, Reply, Request, ServiceError, Work};
 
 /// Which of a bot's runs `rule.explain` is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -414,6 +414,30 @@ pub trait Host: Send + Sync + 'static {
     fn node_removed(&self, name: &str, now: i64) -> Vec<String>;
 }
 
+/// The writes under a permission [`iam::shell_may`] refuses that make no key
+/// and change no access: an `axe shell --owner` token may use them.
+const SHELL_WRITES: &[&str] = &[
+    "chat.prune",
+    "node.drain",
+    "node.undrain",
+    "node.set",
+    "node.migrate",
+    "stt.use",
+    "stt.install",
+    "stt.cancel",
+    "stt.rm",
+];
+
+/// Whether an `axe shell --owner` token may use `op`. Not a bot's channels:
+/// who writes there may be the owner.
+fn shell_may(op: &Op) -> bool {
+    let read = op.kind == OpKind::Read;
+    if op.id.starts_with("bot.channel_") {
+        return read;
+    }
+    iam::shell_may(op.perm, read) || SHELL_WRITES.contains(&op.id)
+}
+
 /// The 403 of a security check that refused `ctx`, recorded as a `deny`.
 pub(crate) fn security_denial(
     host: &dyn Host,
@@ -473,6 +497,17 @@ impl<'h> Service<'h> {
         caller: &Caller,
         req: &Request,
     ) -> Result<Reply, ServiceError> {
+        if caller.owner_shell() && !shell_may(op) {
+            let why = format!("an axe shell --owner token may not use {}", op.id);
+            return Err(security_denial(
+                self.host,
+                caller,
+                &caller.iam_ctx,
+                req,
+                &why,
+                op.id,
+            ));
+        }
         if op.id == "bot.wake" {
             self.wake_gate(caller, req)?;
         }

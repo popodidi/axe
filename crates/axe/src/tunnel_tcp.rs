@@ -7,13 +7,9 @@ use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axe_node::tunnel::{dial_server, relay, Local, Refused, Side};
+use axe_node::tunnel::{dial_server, relay, Local, Refused, Side, Socket, LOST};
 
 use crate::client::Client;
-
-/// The server pings a quiet session every 30 s: with nothing for this long
-/// the connection is lost.
-const LOST: Duration = Duration::from_secs(90);
 
 /// The port to reach, and through which node.
 pub struct Target {
@@ -33,15 +29,20 @@ impl Target {
     }
 }
 
-/// Carries `local` to the target until either side ends.
-fn join(c: &Client, to: &Target, local: impl Local) -> Result<()> {
-    let ws = dial_server(c, c.base(), &to.path).map_err(|e| {
+/// The session at `path` of the server, or why it is refused.
+pub fn dial(c: &Client, path: &str) -> Result<Socket> {
+    dial_server(c, c.base(), path).map_err(|e| {
         match e.downcast_ref::<Refused>().map(|r| r.status) {
-            Some(404) => anyhow::anyhow!("this axe server is too old for TCP tunnels: upgrade it"),
+            Some(404) => anyhow::anyhow!("this axe server is too old for this: upgrade it"),
             Some(401) => anyhow::anyhow!("{e}: {}", crate::client::API_KEY_HINT),
             _ => e,
         }
-    })?;
+    })
+}
+
+/// Carries `local` to the target until either side ends.
+fn join(c: &Client, to: &Target, local: impl Local) -> Result<()> {
+    let ws = dial(c, &to.path)?;
     match relay(local, ws, LOST, Side::Client)? {
         Some(why) => anyhow::bail!("{why}"),
         None => Ok(()),

@@ -7,7 +7,9 @@
 //! `protocol` of `tcp` or `shell` asks for a session of the owner's, which
 //! this node may turn off (`[tunnels] tcp`, `shell`). The owner's end of a
 //! TCP session (`axe tunnel tcp`) joins its own socket with the same
-//! [`relay`].
+//! [`relay`], and so do both ends of a shell. The node runs a shell in
+//! `axe pty --stdio`, a process of its own: it ends the shell and all its
+//! jobs once the node's end of it closes, also when the node dies.
 //!
 //! The policy is the node's alone: loopback, plus its own `[tunnels] allow`
 //! (never set by a bot or the server). A name is resolved once, and only
@@ -18,9 +20,13 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axe_core::telemetry::child::Start;
+use axe_core::telemetry::names::Program;
 use axe_core::tunnel::{canonical, AllowEntry};
 use axe_core::tunnel_session;
 use axe_core::tunnel_wire::Activity;
@@ -29,10 +35,15 @@ use tungstenite::client::IntoClientRequest;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Bytes, Message, WebSocket};
 
+use crate::pty::{self, Frame};
+
 /// How long dialling the target or the server may take.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the server has to take the last bytes of a stream.
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
+/// The server pings a session every 30 s: with nothing from it for this long
+/// the connection is lost.
+pub const LOST: Duration = Duration::from_secs(90);
 /// Bytes moved per read, and so the largest frame.
 const BUF: usize = 16 * 1024;
 /// Where clouds serve an instance's credentials: never a target, not even
@@ -193,6 +204,26 @@ pub struct Server {
     /// This node's `[tunnels] tcp` and `shell`.
     pub tcp: bool,
     pub shell: bool,
+    /// The shells open on this node, and `[tunnels] max_shell_sessions`.
+    pub shells: Arc<AtomicU32>,
+    pub max_shells: u32,
+}
+
+/// A shell's place among the node's.
+struct Place(Arc<AtomicU32>);
+
+impl Place {
+    fn take(server: &Server) -> Option<Place> {
+        let place = Place(Arc::clone(&server.shells));
+        // Over the limit, `place` gives it back.
+        (place.0.fetch_add(1, Ordering::SeqCst) < server.max_shells).then_some(place)
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Handles a `tunnel_open` from the control socket: answers at once (the
@@ -217,6 +248,21 @@ pub fn open(policy: &Arc<Policy>, server: &Server, q: &Value) -> Value {
         "tcp" if !server.tcp => return off("tcp"),
         "tcp" => true,
         "shell" if !server.shell => return off("shell"),
+        "shell" => {
+            let Some(place) = Place::take(server) else {
+                let n = server.max_shells;
+                let error = format!("{n} shells are open on it ([tunnels] max_shell_sessions)");
+                return json!({"error": error});
+            };
+            let server = server.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = shell(&server, &stream) {
+                    axe_core::warn!("axe node: shell stream {stream}: {e:#}");
+                }
+                drop(place);
+            });
+            return json!({"ok":true});
+        }
         kind => return json!({"error": format!("{kind} sessions are not supported by this node")}),
     };
     let target = if tcp {
@@ -291,7 +337,65 @@ fn answer(
     }
 }
 
-type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+pub type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+/// What the server says first on a shell's stream.
+#[derive(serde::Deserialize)]
+struct Begin {
+    cols: u16,
+    rows: u16,
+    /// The owner's token for this one shell (`axe shell --owner`): only ever
+    /// in the environment of the shell and of its `axe pty`.
+    token: Option<String>,
+}
+
+/// Dials the server back for `stream` and runs the user's shell on it.
+fn shell(server: &Server, stream: &str) -> anyhow::Result<()> {
+    let path = format!("/api/dispatcher/tunnel/{stream}");
+    let mut ws = dial_server(&server.client, &server.base, &path)?;
+    let begin: Begin = loop {
+        match ws.read()? {
+            // Its content stays out of the error.
+            Message::Text(t) => match serde_json::from_str(&t) {
+                Ok(b) => break b,
+                Err(_) => anyhow::bail!("the server began it in a way this node does not know"),
+            },
+            Message::Close(_) => return Ok(()),
+            _ => {}
+        }
+    };
+    let (near, far) = UnixStream::pair()?;
+    let exe = std::env::current_exe()?.display().to_string();
+    // As Linux names a binary that an upgrade replaced.
+    let mut cmd = Command::new(exe.strip_suffix(" (deleted)").unwrap_or(&exe));
+    let (cols, rows) = (begin.cols.to_string(), begin.rows.to_string());
+    cmd.args(["pty", "--stdio", "--cols", &cols, "--rows", &rows]);
+    crate::dispatch::strip_node_token(&mut cmd);
+    if let Some(token) = &begin.token {
+        cmd.arg("--owner")
+            .env("AXE_TOKEN", token)
+            .env("AXE_SERVER", &server.base);
+    }
+    cmd.stdin(Stdio::from(std::os::fd::OwnedFd::from(far.try_clone()?)))
+        .stdout(Stdio::from(std::os::fd::OwnedFd::from(far)))
+        .stderr(Stdio::null());
+    let started = cmd.spawn_as(Program::Axe);
+    // It holds the other end of `near`.
+    drop(cmd);
+    let mut child = match started {
+        Ok(c) => c,
+        Err(e) => {
+            let message = format!("the node cannot start a shell: {e}");
+            let error = json!({"type": "error", "message": message}).to_string();
+            let _ = ws.send(Message::text(error));
+            let _ = ws.close(None);
+            return Err(e.into());
+        }
+    };
+    let end = relay(near, ws, LOST, Side::Shell);
+    child.wait()?;
+    end.map(drop)
+}
 
 /// Why the server refused a WebSocket.
 #[derive(Debug)]
@@ -393,13 +497,18 @@ pub enum Side {
     /// The owner's: its end of stream is sent as `eof`, and what the target
     /// still answers comes back.
     Client,
+    /// Either end of a shell: `up` speaks the frames of [`pty`], so control
+    /// passes too, and its end of stream ends the session.
+    Shell,
 }
 
 /// Joins `up` and the WebSocket `ws`, bytes to binary frames and back, until
 /// either ends or nothing comes or goes for `idle` (the server pings a quiet
 /// session); then closes both. One thread serves both ways, and reads a side
 /// only when the other took what was read last, so a slow side slows the
-/// other. Returns why the server's side ended it, when it was cut short.
+/// other. Returns why the server's side ended it, when it was cut short. A
+/// shell counts only what the server sends as life: output goes on into a
+/// connection that is lost.
 pub fn relay(
     mut up: impl Local,
     mut ws: Socket,
@@ -409,6 +518,9 @@ pub fn relay(
     let lost = || Some("the connection to the server was lost".to_string());
     let act = Activity::new(idle);
     let mut cut = None;
+    let shell = side == Side::Shell;
+    // What `up` sent of a frame ([`Side::Shell`]).
+    let mut held = Vec::new();
     // `up` sent all it has.
     let mut ended = false;
     up.set_nonblocking(true)?;
@@ -421,8 +533,18 @@ pub fn relay(
         let mut moved = false;
         if frame.is_empty() {
             match ws.read() {
+                Ok(Message::Binary(b)) if shell => {
+                    frame = Frame::encode(Frame::Bytes, &b).into();
+                    moved = true;
+                    act.touch();
+                }
                 Ok(Message::Binary(b)) => (frame, moved) = (b, true),
                 Ok(Message::Close(_)) => break,
+                Ok(Message::Text(t)) if shell => {
+                    frame = Frame::encode(Frame::Control, t.as_bytes()).into();
+                    moved = true;
+                    act.touch();
+                }
                 Ok(Message::Text(t)) => {
                     let v: Value = serde_json::from_str(&t).unwrap_or_default();
                     match v["type"].as_str() {
@@ -449,21 +571,40 @@ pub fn relay(
                 Ok(n) => {
                     frame = frame.slice(n..);
                     moved = true;
-                    act.touch();
+                    if !shell {
+                        act.touch();
+                    }
                 }
                 Err(e) if waits(&e) => {}
                 Err(_) => break,
             }
         }
         if !unsent && !ended {
-            match up.read(&mut buf) {
-                Ok(0) if side == Side::Node => break,
+            let ready = match shell {
+                true => pty::take_frame(&mut held)?,
+                false => None,
+            };
+            let read = match ready {
+                Some(_) => Ok(0),
+                None => up.read(&mut buf),
+            };
+            match read {
+                Ok(0) if ready.is_none() && side != Side::Client => break,
+                Ok(n) if ready.is_none() && shell => {
+                    held.extend_from_slice(&buf[..n]);
+                    moved = true;
+                }
                 Ok(n) => {
-                    ended = n == 0;
-                    let message = if ended {
-                        Message::text(json!({"type": "eof"}).to_string())
-                    } else {
-                        Message::binary(buf[..n].to_vec())
+                    let message = match ready {
+                        Some(Frame::Bytes(b)) => Message::binary(b),
+                        Some(Frame::Control(c)) => {
+                            Message::text(String::from_utf8_lossy(&c).into_owned())
+                        }
+                        None if n == 0 => {
+                            ended = true;
+                            Message::text(json!({"type": "eof"}).to_string())
+                        }
+                        None => Message::binary(buf[..n].to_vec()),
                     };
                     match ws.write(message) {
                         Ok(()) => {}
@@ -474,7 +615,9 @@ pub fn relay(
                         }
                     }
                     (unsent, moved) = (true, true);
-                    act.touch();
+                    if !shell {
+                        act.touch();
+                    }
                 }
                 Err(e) if waits(&e) => {}
                 Err(_) => break,
@@ -493,7 +636,7 @@ pub fn relay(
         if !moved {
             // An owner's program that takes nothing holds the server's pings
             // back too: that is no lost connection.
-            if act.expired() && (side == Side::Node || frame.is_empty()) {
+            if act.expired() && (side != Side::Client || frame.is_empty()) {
                 cut = lost();
                 break;
             }

@@ -145,8 +145,18 @@ impl Caller {
         }
     }
 
-    /// The writer a body's `actor` and `session` name, under this caller.
+    /// Whether the caller is an `axe shell --owner` session ([`iam::SHELL`]).
+    pub fn owner_shell(&self) -> bool {
+        self.token_kind.as_deref() == Some(iam::SHELL)
+    }
+
+    /// The writer a body's `actor` and `session` name, under this caller. An
+    /// `axe shell --owner` session always writes as itself.
     pub fn actor(&self, actor: Option<String>, session: Option<String>) -> Actor {
+        let session = match self.owner_shell() {
+            true => self.context_id.clone(),
+            false => session,
+        };
         Actor {
             name: (self.actor_of)(actor),
             session: session.filter(|s| !s.is_empty()),

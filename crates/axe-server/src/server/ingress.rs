@@ -478,22 +478,19 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
         };
     }
     if here && r.path == ["api", "stream"] {
+        let stop = access::stream_stop(&st, &r, ctx.stop.clone());
         let peer = parts.extensions.get::<Peer>().map(|p| Arc::clone(&p.0));
         st.metrics
             .observe("GET", crate::metrics::route(&r.path), 200, start, 0.0);
         let origin = r.headers.get("origin").map(String::as_str);
-        return events(
-            Arc::clone(&st),
-            ctx.stop.clone(),
-            peer,
-            cors_of(&st, origin),
-        );
+        return events(Arc::clone(&st), stop, peer, cors_of(&st, origin));
     }
     if here {
         let peer = parts.extensions.get::<Peer>().map(|p| Arc::clone(&p.0));
         let origin = r.headers.get("origin").map(String::as_str);
         let cors = cors_of(&st, origin);
-        return rc_watch(st, r, ctx.stop.clone(), peer, cors, start).await;
+        let stop = access::stream_stop(&st, &r, ctx.stop.clone());
+        return rc_watch(st, r, stop, peer, cors, start).await;
     }
     let fail = |status: u16, msg: &str| {
         st.metrics.observe("OTHER", "unknown", status, start, 0.0);
@@ -588,7 +585,8 @@ async fn answer(Shared(ctx): Shared<Ctx>, req: axum::extract::Request) -> axum::
             let peer = parts.extensions.get::<Peer>().map(|p| Arc::clone(&p.0));
             let origin = r.headers.get("origin").map(String::as_str);
             let cors = cors_of(&st, origin);
-            return rc_unary(st, r, matched, ctx.stop.clone(), peer, cors, start).await;
+            let stop = access::stream_stop(&st, &r, ctx.stop.clone());
+            return rc_unary(st, r, matched, stop, peer, cors, start).await;
         }
     }
     let (tx, rx) = mpsc::channel(CHUNKS);

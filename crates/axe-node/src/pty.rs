@@ -1,6 +1,6 @@
 //! A login shell on a pseudo-terminal of this machine, and the byte stream
 //! that carries it (`axe pty --stdio`, which Axe Desktop's Terminal widget
-//! runs for a local shell).
+//! runs for a local shell, and a node for an `axe shell`).
 //!
 //! The stream is frames both ways: one byte for the kind (0 terminal bytes,
 //! 1 JSON control), the payload's length (u32, big endian) and the payload.
@@ -12,6 +12,7 @@ use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,8 @@ const CONTROL: u8 = 1;
 const CHUNK: usize = 32 * 1024;
 /// The longest frame taken in.
 const MAX_FRAME: usize = 1024 * 1024;
+/// The most typed bytes held for a program that does not read them.
+const MAX_TYPED: usize = 512 * 1024;
 /// How long a session's processes have to end after the hangup.
 const HANGUP_GRACE: Duration = Duration::from_secs(1);
 
@@ -93,21 +96,48 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<Frame>> {
     }))
 }
 
-fn write_frame(w: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<()> {
-    let mut frame = Vec::with_capacity(5 + payload.len());
-    frame.push(kind);
-    frame.extend((payload.len() as u32).to_be_bytes());
-    frame.extend(payload);
-    w.write_all(&frame)?;
+/// The first whole frame of `held`, taken; `None` while more is to come.
+pub fn take_frame(held: &mut Vec<u8>) -> io::Result<Option<Frame>> {
+    let mut rest = held.as_slice();
+    match read_frame(&mut rest) {
+        Ok(None) => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(e) => Err(e),
+        Ok(frame) => {
+            let taken = held.len() - rest.len();
+            held.drain(..taken);
+            Ok(frame)
+        }
+    }
+}
+
+impl Frame {
+    /// The frame as the stream carries it.
+    pub fn encode(kind: fn(Vec<u8>) -> Frame, payload: &[u8]) -> Vec<u8> {
+        let kind = match kind(Vec::new()) {
+            Frame::Bytes(_) => BYTES,
+            Frame::Control(_) => CONTROL,
+        };
+        let mut frame = Vec::with_capacity(5 + payload.len());
+        frame.push(kind);
+        frame.extend((payload.len() as u32).to_be_bytes());
+        frame.extend(payload);
+        frame
+    }
+}
+
+fn write_frame(w: &mut impl Write, frame: &[u8]) -> io::Result<()> {
+    w.write_all(frame)?;
     w.flush()
 }
 
 pub fn write_bytes(w: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
-    write_frame(w, BYTES, bytes)
+    write_frame(w, &Frame::encode(Frame::Bytes, bytes))
 }
 
 pub fn write_control(w: &mut impl Write, control: &impl Serialize) -> io::Result<()> {
-    write_frame(w, CONTROL, &serde_json::to_vec(control)?)
+    let control = serde_json::to_vec(control)?;
+    write_frame(w, &Frame::encode(Frame::Control, &control))
 }
 
 fn check(rc: libc::c_int) -> io::Result<libc::c_int> {
@@ -187,8 +217,9 @@ pub struct Pty {
 
 impl Pty {
     /// Starts the user's shell in their home. The handle beside it is for
-    /// [`Pty::serve`], which waits for the shell.
-    pub fn open(cols: u16, rows: u16) -> io::Result<(Pty, Child)> {
+    /// [`Pty::serve`], which waits for the shell. With `owner` it keeps this
+    /// process's `AXE_TOKEN`, made for this one shell, and else no token.
+    pub fn open(cols: u16, rows: u16, owner: bool) -> io::Result<(Pty, Child)> {
         let (mut master, mut slave): (RawFd, RawFd) = (-1, -1);
         let mut size = winsize(cols, rows);
         // SAFETY: valid pointers; the name and the settings are left out.
@@ -225,7 +256,8 @@ impl Pty {
         }
         for (key, _) in std::env::vars_os() {
             let k = key.to_string_lossy();
-            if k.starts_with("AXE_TOKEN") || k.starts_with("AXE_OPS_TOKEN") {
+            let token = k.starts_with("AXE_TOKEN") || k.starts_with("AXE_OPS_TOKEN");
+            if token && !(owner && k == "AXE_TOKEN") {
                 cmd.env_remove(&key);
             }
         }
@@ -325,7 +357,7 @@ impl Pty {
     pub fn serve(
         self,
         mut child: Child,
-        mut input: impl Read + Send + 'static,
+        mut input: impl Read + AsRawFd + Send + 'static,
         output: &mut impl Write,
     ) -> io::Result<ExitStatus> {
         let mut screen = File::from(self.master.try_clone()?);
@@ -335,23 +367,39 @@ impl Pty {
         // Its own thread: a program that does not read its input would
         // otherwise hold up a resize, and the end.
         let (typed, to_type) = mpsc::channel::<Vec<u8>>();
+        let held = Arc::new(AtomicUsize::new(0));
+        let unread = held.clone();
         std::thread::spawn(move || {
             for bytes in to_type {
                 if keyboard.write_all(&bytes).is_err() {
                     return;
                 }
+                unread.fetch_sub(bytes.len(), Ordering::SeqCst);
             }
         });
         let p = pty.clone();
         std::thread::spawn(move || {
             while let Ok(Some(frame)) = read_frame(&mut input) {
                 match frame {
-                    Frame::Bytes(b) => drop(typed.send(b)),
+                    Frame::Bytes(b) => {
+                        held.fetch_add(b.len(), Ordering::SeqCst);
+                        if typed.send(b).is_err() {
+                            // The keyboard is gone, and so its count.
+                            held.store(0, Ordering::SeqCst);
+                        }
+                    }
                     Frame::Control(c) => match serde_json::from_slice(&c) {
                         Ok(In::Resize { cols, rows }) => p.resize(cols, rows),
                         Ok(In::Signal { signal }) => p.signal(signal),
                         Err(_) => {}
                     },
+                }
+                // Whoever types waits for the program, but may leave.
+                while held.load(Ordering::SeqCst) > MAX_TYPED && !hung_up(&input) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                if held.load(Ordering::SeqCst) > MAX_TYPED {
+                    break;
                 }
             }
             p.end();
@@ -419,11 +467,22 @@ impl Pty {
     }
 }
 
+/// Whether the other end of `input` is gone, with bytes left to read or not.
+fn hung_up(input: &impl AsRawFd) -> bool {
+    let mut fd = libc::pollfd {
+        fd: input.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: one valid entry.
+    unsafe { libc::poll(&mut fd, 1, 0) == 1 }
+}
+
 /// `axe pty --stdio`: the user's shell over this process's stdin and stdout.
-pub fn serve_stdio(cols: u16, rows: u16) -> io::Result<()> {
+pub fn serve_stdio(cols: u16, rows: u16, owner: bool) -> io::Result<()> {
     // Not `io::stdout()`: it looks for line ends in every write.
     let mut out = File::from(io::stdout().as_fd().try_clone_to_owned()?);
-    let (pty, child) = match Pty::open(cols, rows) {
+    let (pty, child) = match Pty::open(cols, rows, owner) {
         Ok(p) => p,
         Err(e) => {
             let message = e.to_string();

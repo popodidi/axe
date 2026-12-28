@@ -583,19 +583,30 @@ service's `reported_at` is the last heartbeat of the node running it
 
 `GET /api/tunnels/dial?protocol=tcp|shell` opens a session on a node as a
 WebSocket. [`axe tunnel tcp`](../primitives/tunnel.md#ssh-and-other-tcp-ports)
-uses it; a node does not serve `shell` yet and answers it with `502`.
+and [`axe shell`](../primitives/tunnel.md#a-shell-on-a-node) use it.
 
 | Parameter | Meaning |
 |---|---|
 | `protocol` | `tcp` or `shell` |
 | `node` | The node's id; may be left out when only one is connected |
 | `target` | For `tcp`: `<port>` or `<host>:<port>`, allowed by the node as for a [tunnel](../primitives/tunnel.md#what-a-tunnel-may-reach) |
+| `cols`, `rows` | For `shell`: the terminal's size (80 and 24) |
+| `owner` | For `shell`: `1` gives the shell an owner token (`AXE_TOKEN`) that ends with it |
 
 Only an API key of the owner opens one (`tunnel.tcp`, `tunnel.shell`, in no
 other role), also on a server without sign-in. A bot, a node, a run and a
 browser session are refused. Binary frames carry the bytes; text frames carry
 JSON control: `{"type":"eof"}` from the client is the end of its bytes, and
-the target's answer still comes. A frame is at most 64 KiB.
+the target's answer still comes. To a shell the client sends
+`{"type":"resize","cols","rows"}` and `{"type":"signal","signal":"INT"}` (`HUP`,
+`INT`, `QUIT`, `TERM`, `KILL`); the shell answers `{"type":"ready"}` and, last,
+`{"type":"exit"}` with its `code` or `signal`. A frame is at most 64 KiB.
+
+The token of an `owner` shell does what the owner may, but it gets `403` for
+creating or revoking keys, sign-in links and pairing codes, for IAM and bot
+access changes, for adding bots and nodes, for a bot's channels and for the
+node routes, and it opens no other `owner` shell. What it writes is recorded as
+the owner's, with the session `shell:<id>`.
 
 A refusal is a JSON error before the upgrade: `400` a bad request or an
 unknown node, `401` no key, `403` not the

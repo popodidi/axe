@@ -189,6 +189,14 @@ impl Node {
     fn stream(&self) -> Ws {
         self.streams.recv_timeout(WAIT).unwrap().unwrap()
     }
+
+    /// The node's end of a shell, and what the server began it with.
+    fn shell(&self) -> (Ws, Value) {
+        let mut ws = self.stream();
+        let start = text(&mut ws);
+        assert_eq!(start["type"], "start");
+        (ws, start)
+    }
 }
 
 fn until(what: &str, mut ok: impl FnMut() -> bool) {
@@ -305,7 +313,7 @@ fn an_owner_key_opens_a_session_and_only_its_shape_is_logged() {
     let node = Node::start(&srv, "n1", on(), Dials::Back);
     // The only connected node is the one.
     let mut client = dial(&srv, "protocol=shell").unwrap();
-    let mut far = node.stream();
+    let mut far = node.shell().0;
     let ready = json!({"type": "ready"}).to_string();
     far.send(Message::text(ready)).unwrap();
     assert_eq!(text(&mut client)["type"], "ready");
@@ -452,9 +460,9 @@ fn revoking_the_key_ends_its_sessions_at_once() {
     let (id, secret) = owner_key(&srv, None);
     let path = "/api/tunnels/dial?protocol=shell";
     let mut mine = open(&srv, path, bearer(&secret)).unwrap();
-    let mut far = node.stream();
+    let mut far = node.shell().0;
     let mut other = dial(&srv, "protocol=shell").unwrap();
-    let mut other_far = node.stream();
+    let mut other_far = node.shell().0;
     let at = Instant::now();
     srv.ok(&["token", "revoke", &id.to_string()]);
     assert_eq!(ending(&mut mine), "key_revoked");
@@ -474,7 +482,7 @@ fn sessions_are_limited_and_a_slow_reader_holds_its_sender() {
     let (srv, _) = start(dir.path(), "");
     let node = Node::start(&srv, "n1", on(), Dials::Back);
     let mut open: Vec<(Ws, Ws)> = (0..4)
-        .map(|_| (dial(&srv, "protocol=shell").unwrap(), node.stream()))
+        .map(|_| (dial(&srv, "protocol=shell").unwrap(), node.shell().0))
         .collect();
     let (status, why) = refused(&srv, "protocol=shell");
     assert_eq!(status, 503, "{why}");
@@ -520,7 +528,7 @@ fn an_idle_session_ends() {
     let (srv, _) = start(dir.path(), extra);
     let node = Node::start(&srv, "n1", on(), Dials::Back);
     let mut shell = dial(&srv, "protocol=shell").unwrap();
-    let mut shell_far = node.stream();
+    let mut shell_far = node.shell().0;
     let mut client = dial(&srv, "protocol=tcp&target=22").unwrap();
     let mut far = node.stream();
     // Bytes keep it open past the limit.
@@ -544,11 +552,11 @@ fn a_lost_node_ends_its_sessions() {
     let node = Node::start(&srv, "n1", on(), Dials::Back);
     // Its stream breaks without a close.
     let mut client = dial(&srv, "protocol=shell").unwrap();
-    drop(node.stream());
+    drop(node.shell().0);
     assert_eq!(ending(&mut client), "node_lost");
     // The whole node is gone, with a stream that says nothing.
     let mut client = dial(&srv, "protocol=shell").unwrap();
-    let _silent = node.stream();
+    let _silent = node.shell().0;
     drop(node);
     assert_eq!(ending(&mut client), "node_lost");
     let rows = ended(&srv, 2);
@@ -572,6 +580,7 @@ fn sessions_left_open_never_hold_up_a_start() {
             token_id: Some(1),
             actor: iam::OWNER.into(),
         },
+        false,
         1000,
     )
     .unwrap();
@@ -645,10 +654,6 @@ fn a_node_refuses_what_its_config_or_policy_does_not_allow() {
             "{target}: {body}"
         );
     }
-    let (status, body) = refused(&srv, "protocol=shell");
-    let clear = body.contains("sessions are not supported by this node");
-    assert_eq!((status, clear), (502, true), "{body}");
-
     let (_dir, srv, _node) = real("tcp = false\nshell = false\n");
     for (query, why) in [
         ("protocol=tcp&target=22", "[tunnels] tcp = false"),

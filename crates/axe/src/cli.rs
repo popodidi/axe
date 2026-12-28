@@ -151,7 +151,7 @@ enum Cmd {
         #[command(subcommand)]
         command: ServiceCmd,
     },
-    /// Tunnels: a node's web app on its own host, or any TCP port
+    /// Tunnels: a node's web app on its own host, any TCP port, or a shell
     ///
     /// `axe tunnel add 5173` gives the app at 127.0.0.1:5173 on the node a
     /// private address, t-<id>.<domain>, that only you open: the portal signs
@@ -161,6 +161,12 @@ enum Cmd {
         #[command(subcommand)]
         command: TunnelCmd,
     },
+    /// Open a shell on a node (short for `axe tunnel shell`)
+    ///
+    /// It runs as the node's system user and ends when you close it or the
+    /// connection is lost. Needs your own API key: a bot or a task run is
+    /// refused
+    Shell(ShellArgs),
     /// Goals: durable outcomes (intent, budget, trajectory) bots share
     ///
     /// Bots propose; the owner decides activation, intent, budget and deadline
@@ -396,6 +402,9 @@ enum Cmd {
         cols: u16,
         #[arg(long, default_value_t = 24)]
         rows: u16,
+        /// Leave AXE_TOKEN, made for this shell alone, in its environment
+        #[arg(long)]
+        owner: bool,
     },
     /// Speech-to-text models: each node's, or this machine's (--local)
     ///
@@ -5677,6 +5686,17 @@ fn run_service(c: &Client, command: ServiceCmd) -> Result<()> {
     Ok(())
 }
 
+#[derive(clap::Args, Clone, Debug)]
+struct ShellArgs {
+    /// The node it opens on [default: the only one connected]
+    #[arg(long, value_name = "ID")]
+    node: Option<String>,
+    /// Let `axe` in this shell act as you until it ends. Bots on that node
+    /// can usually read the token while it is open
+    #[arg(long)]
+    owner: bool,
+}
+
 #[derive(Subcommand, Clone)]
 enum TunnelCmd {
     /// Open a tunnel to a port on this node (or host:port) and print its
@@ -5742,6 +5762,9 @@ enum TunnelCmd {
     },
     /// Close a tunnel now
     Rm { id: String },
+    /// Open a shell on a node (`axe shell` for short). Needs your own API
+    /// key: a bot or a task run is refused
+    Shell(ShellArgs),
     /// Forward a TCP port of a node, such as SSH. Needs your own API key: a
     /// bot or a task run is refused
     ///
@@ -5805,6 +5828,14 @@ fn format_tunnel_request(r: &Value) -> String {
         s("who"),
         s("client_ip")
     )
+}
+
+/// `axe shell`: the shell's exit code is this command's.
+fn run_shell(c: &Client, a: &ShellArgs) -> Result<()> {
+    match crate::tunnel_shell::run(c, a.node.as_deref(), a.owner)? {
+        0 => Ok(()),
+        code => std::process::exit(code),
+    }
 }
 
 fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
@@ -5944,6 +5975,7 @@ fn run_tunnel(c: &Client, command: TunnelCmd) -> Result<()> {
                 None => crate::tunnel_tcp::stdio(c, &to)?,
             }
         }
+        TunnelCmd::Shell(args) => run_shell(c, &args)?,
         TunnelCmd::Rm { id } => {
             valid(&id)?;
             let t: Value = c.send(op::RM.method(), &op::RM.url(&[&id]), json!({}))?;
@@ -10172,7 +10204,9 @@ pub fn run() -> Result<()> {
                 cargo: *cargo,
             })
         }
-        Cmd::Pty { cols, rows, .. } => return Ok(axe_node::pty::serve_stdio(*cols, *rows)?),
+        Cmd::Pty {
+            cols, rows, owner, ..
+        } => return Ok(axe_node::pty::serve_stdio(*cols, *rows, *owner)?),
         Cmd::Mcp {} => {
             let client = Client::from_env(cli.actor.clone());
             return crate::mcp::serve_stdio(&client);
@@ -10803,6 +10837,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
         Cmd::Repo { command } => run_repo(&client(), command.clone())?,
         Cmd::Service { command } => run_service(&client(), command.clone())?,
         Cmd::Tunnel { command } => run_tunnel(&client(), command.clone())?,
+        Cmd::Shell(args) => run_shell(&client(), args)?,
         Cmd::Form { command } => run_form(&client(), command.clone())?,
         Cmd::Web { command } => run_web(&client(), command.clone())?,
         Cmd::Token { command } => run_token(&client(), command.clone())?,

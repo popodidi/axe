@@ -495,6 +495,8 @@ impl Store {
             ),
             tcp: cfg.tunnels.tcp,
             shell: cfg.tunnels.shell,
+            shells: Default::default(),
+            max_shells: cfg.tunnels.max_shell_sessions,
         };
         // The sessions it takes; a node that says nothing takes none.
         let sessions = json!({"tcp": cfg.tunnels.tcp, "shell": cfg.tunnels.shell});

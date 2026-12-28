@@ -241,6 +241,8 @@ struct State {
     tunnel_slots: Arc<tunnel_proxy::Slots>,
     /// TCP and shell sessions open, per node and in all.
     session_slots: Arc<tunnel_proxy::Slots>,
+    /// The open `axe shell --owner` sessions, by their token.
+    owner_shells: tunnel_sessions::OwnerShells,
     /// Tunnel access lines queued for one group commit.
     tunnel_log: tunnel_proxy::AccessLog,
     /// Failed Desktop pairing-code redeems, for the rate limit
@@ -2559,6 +2561,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         tunnel_streams: tunnel_proxy::Streams::default(),
         tunnel_slots: Arc::default(),
         session_slots: Arc::default(),
+        owner_shells: Default::default(),
         tunnel_log: tunnel_proxy::AccessLog::default(),
         min_protocol: min_protocol()?,
         node: Mutex::default(),
@@ -3137,6 +3140,12 @@ fn bearer_owner(st: &State, req: &Request) -> Option<Option<String>> {
     }
 }
 
+/// Whether the request comes with an `axe shell --owner` token, which signs
+/// no browser in: a session would outlive it.
+fn owner_shell(st: &State, req: &Request) -> bool {
+    matches!(&req.auth(st).cred, access::Cred::Token { t, .. } if t.kind == iam::SHELL)
+}
+
 /// `/api/session` and `/api/session-end`: the browser's read session. A
 /// `POST /api/session` with an owner credential (or a redeemed login link,
 /// `/login`) sets an HttpOnly cookie that lets the browser make reads (and
@@ -3175,6 +3184,10 @@ fn session_route(st: &State, req: &Request) -> (Response, Option<String>) {
             }
             None => (reply(200, open(None)), None),
         },
+        ("POST", false) if owner_shell(st, req) => (
+            error(403, "an axe shell --owner token signs no browser in"),
+            None,
+        ),
         ("POST", false) => match bearer_owner(st, req) {
             Some(role) => match session_cookie(st, iam::OWNER, role, &req.auth(st).by()) {
                 Ok((cookie, exp)) => (reply(200, open(Some(exp))), Some(cookie)),
@@ -5407,7 +5420,7 @@ fn tunnel_auth_route(st: &State, req: &Request) -> (u16, String) {
     if open.is_public() {
         return (302, format!("Location: {}{next}\r\n", h.tunnel_url(id)));
     }
-    if !authorized(st, req) && session(st, req).is_none() {
+    if (owner_shell(st, req) || !authorized(st, req)) && session(st, req).is_none() {
         let back = format!(
             "/tunnel/auth?tunnel={id}&next={}",
             channel::pct_encode(next)

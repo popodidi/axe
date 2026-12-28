@@ -21,6 +21,7 @@ use std::cell::RefCell;
 use anyhow::Result;
 use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::watch;
 
 use super::{ok, HttpError, Request, Response, State};
 use crate::hosts::HostKind;
@@ -215,7 +216,7 @@ pub(super) fn resolve(st: &State, req: &Request) -> Auth {
     let token = given.and_then(|secret| resolve_token(st, secret));
     let cred = match (given, token) {
         (_, Some(t)) => {
-            let kind_ok = matches!(t.kind.as_str(), iam::API_KEY | iam::RUN);
+            let kind_ok = matches!(t.kind.as_str(), iam::API_KEY | iam::RUN | iam::SHELL);
             match (kind_ok, open) {
                 (true, _) => Cred::Token { t, enforce: !open },
                 (false, true) => Cred::Open,
@@ -309,7 +310,8 @@ fn record_use(st: &State, t: &iam::Resolved, now: i64) {
     }
 }
 
-/// The live `tokens` row `secret` names, its use recorded.
+/// The live `tokens` row `secret` names, its use recorded. An `axe shell
+/// --owner` token works only while this server has its session open.
 pub(super) fn resolve_token(st: &State, secret: &str) -> Option<iam::Resolved> {
     if !iam::looks_like_token(secret) {
         return None;
@@ -323,8 +325,24 @@ pub(super) fn resolve_token(st: &State, secret: &str) -> Option<iam::Resolved> {
             return None;
         }
     };
+    if t.kind == iam::SHELL && !st.owner_shells.live(t.id) {
+        return None;
+    }
     record_use(st, &t, now);
     Some(t)
+}
+
+/// When a stream `req` opened ends: with the server, or with the shell whose
+/// token opened it.
+pub(super) fn stream_stop(
+    st: &State,
+    req: &Request,
+    server: watch::Receiver<bool>,
+) -> watch::Receiver<bool> {
+    match &req.auth(st).cred {
+        Cred::Token { t, .. } if t.kind == iam::SHELL => st.owner_shells.ended(t.id),
+        _ => server,
+    }
 }
 
 /// A gate's answer.
@@ -708,11 +726,24 @@ fn local_name(name: &str, listen: &str) -> bool {
 pub(super) fn bearer_gate(st: &State, req: &Request) -> Gate {
     match &req.auth(st).cred {
         Cred::Open => Gate::Ok,
+        Cred::Token { t, .. } if t.kind == iam::SHELL && !shell_route(&req.method, &req.path) => {
+            Gate::Forbidden(Denial::plain(&t.principal, SHELL_REFUSAL.into()))
+        }
         Cred::Token { enforce: false, .. } => Gate::Ok,
         Cred::Ops => permits(st, &ops_ctx(), &req.method, &req.path),
         Cred::Token { t, enforce: true } => permits(st, &t.ctx(), &req.method, &req.path),
         Cred::None => Gate::Unauthorized,
     }
+}
+
+const SHELL_REFUSAL: &str = "an axe shell --owner token may not call this route";
+
+/// Whether an `axe shell --owner` token may call a transport route
+/// ([`iam::shell_may`]); an operation is `axe_service`'s to check.
+fn shell_route(method: &str, path: &[String]) -> bool {
+    let p: Vec<&str> = path.iter().map(String::as_str).collect();
+    axe_service::route(method, &p).is_some()
+        || route_perm(method, &p).is_some_and(|(perm, _)| iam::shell_may(perm, method == "GET"))
 }
 
 /// The permission an explicit transport adapter needs and the resource it

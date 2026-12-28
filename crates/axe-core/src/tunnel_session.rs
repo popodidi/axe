@@ -97,27 +97,38 @@ pub fn socket_config() -> tungstenite::protocol::WebSocketConfig {
         .max_frame_size(Some(MAX_FRAME))
 }
 
+/// The context id of session `id`'s [`iam::SHELL`] token, which its writes
+/// carry as their session.
+pub fn shell_context(id: &str) -> String {
+    format!("shell:{id}")
+}
+
 /// Records session `id`, opened by `by` on `node` (`node:<id>`), in the log
-/// and in `iam_events`.
+/// and in `iam_events`. With `owner` it also mints the session's
+/// [`iam::SHELL`] token, whose id and secret it returns.
+#[allow(clippy::too_many_arguments)]
 pub fn begin(
     conn: &Connection,
     id: &str,
     protocol: Protocol,
     node: &str,
     by: &iam::By,
+    owner: bool,
     now: i64,
-) -> Result<()> {
+) -> Result<Option<(i64, String)>> {
     let tx = conn.unchecked_transaction()?;
     tx.execute(
-        "INSERT INTO tunnel_sessions (id, protocol, node, principal, token_id, started_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO tunnel_sessions (id, protocol, node, principal, token_id, started_at,
+          owner_access)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             id,
             protocol.as_str(),
             node,
             by.actor,
             by.token_id,
-            crate::tunnel::at(now)
+            crate::tunnel::at(now),
+            owner
         ],
     )?;
     tx.execute(
@@ -130,15 +141,46 @@ pub fn begin(
         by,
         "tunnel_session",
         node,
-        &serde_json::json!({"session": id, "protocol": protocol.as_str()}),
+        &serde_json::json!({"session": id, "protocol": protocol.as_str(), "owner": owner}),
         None,
         now,
     )?;
+    let token = if owner {
+        let new = iam::NewToken {
+            principal: iam::OWNER.into(),
+            kind: iam::SHELL.into(),
+            label: Some("axe shell --owner".into()),
+            context_id: Some(shell_context(id)),
+            ttl: Some(iam::SHELL_TTL),
+            ..Default::default()
+        };
+        let (t, secret) = iam::mint(&tx, &new, by, now)?;
+        Some((t.id, secret))
+    } else {
+        None
+    };
     tx.commit()?;
+    Ok(token)
+}
+
+/// Revokes the [`iam::SHELL`] tokens of sessions that are not open.
+fn revoke_shells(conn: &Connection, now: i64) -> Result<()> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM tokens WHERE kind=?1 AND revoked_at IS NULL AND NOT EXISTS
+          (SELECT 1 FROM tunnel_sessions s
+           WHERE 'shell:' || s.id = tokens.context_id AND s.ended_at IS NULL)",
+    )?;
+    let ids: Vec<i64> = stmt
+        .query_map([iam::SHELL], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        iam::revoke(conn, id, &iam::By::system(), Some("the shell ended"), now)?;
+    }
     Ok(())
 }
 
-/// Records how session `id` ended and the bytes it moved.
+/// Records how session `id` ended and the bytes it moved, and revokes its
+/// [`iam::SHELL`] token.
 pub fn finish(
     conn: &Connection,
     id: &str,
@@ -147,7 +189,8 @@ pub fn finish(
     bytes_out: u64,
     now: i64,
 ) -> Result<()> {
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
         "UPDATE tunnel_sessions SET ended_at=?2, end_reason=?3, bytes_in=?4, bytes_out=?5
          WHERE id=?1 AND ended_at IS NULL",
         params![
@@ -158,6 +201,8 @@ pub fn finish(
             bytes_out as i64
         ],
     )?;
+    revoke_shells(&tx, now)?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -172,19 +217,23 @@ pub fn left_over(conn: &Connection) -> Result<Option<i64>> {
     )?)
 }
 
-/// Ends the open sessions up to `last` ([`left_over`]).
+/// Ends the open sessions up to `last` ([`left_over`]) and their tokens.
 pub fn end_left_over(conn: &Connection, last: i64, now: i64) -> Result<usize> {
-    Ok(conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    let ended = tx.execute(
         "UPDATE tunnel_sessions SET ended_at=?1, end_reason=?2
          WHERE ended_at IS NULL AND rowid <= ?3",
         params![crate::tunnel::at(now), End::ServerStopped.as_str(), last],
-    )?)
+    )?;
+    revoke_shells(&tx, now)?;
+    tx.commit()?;
+    Ok(ended)
 }
 
 /// Why a session opened with key `token` on `node` (its id) may not go on:
 /// the key is gone, or the node was removed.
 pub fn refused(conn: &Connection, token: i64, node: &str, now: i64) -> Result<Option<End>> {
-    if iam::resolve_key(conn, token, now)?.is_none() {
+    if !iam::opens_sessions(conn, token, now)? {
         return Ok(Some(End::KeyRevoked));
     }
     let removed = crate::node_bind::state(conn, node)?.is_some_and(|s| s == "removed");
@@ -208,14 +257,14 @@ mod tests {
             token_id: Some(7),
             actor: "owner".into(),
         };
-        begin(&conn, "s1", Protocol::Shell, "node:n1", &by, 1000).unwrap();
-        begin(&conn, "s2", Protocol::Tcp, "node:n1", &by, 1001).unwrap();
+        begin(&conn, "s1", Protocol::Shell, "node:n1", &by, false, 1000).unwrap();
+        begin(&conn, "s2", Protocol::Tcp, "node:n1", &by, false, 1001).unwrap();
         finish(&conn, "s1", End::Idle, 3, 5, 1010).unwrap();
         // The first end stands.
         finish(&conn, "s1", End::Closed, 9, 9, 1020).unwrap();
         let last = left_over(&conn).unwrap().unwrap();
         // One opened since then goes on.
-        begin(&conn, "s3", Protocol::Tcp, "node:n1", &by, 1025).unwrap();
+        begin(&conn, "s3", Protocol::Tcp, "node:n1", &by, false, 1025).unwrap();
         assert_eq!(end_left_over(&conn, last, 1030).unwrap(), 1);
         finish(&conn, "s3", End::Closed, 0, 0, 1040).unwrap();
         assert_eq!(left_over(&conn).unwrap(), None);

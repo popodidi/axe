@@ -7,14 +7,20 @@
 //! Binary frames are the session's bytes. Text frames are JSON control and
 //! pass through unread: `resize`, `signal` and `eof` to the node; `ready`,
 //! `exit` and `error` to the client. The server itself sends only `error`
-//! (`{"type":"error","code":"idle","message":"..."}`), before it ends a
-//! session. Every refusal comes before the `101`, as a JSON error.
+//! (`{"type":"error","code":"idle","message":"..."}`) to the client, before
+//! it ends a session, and `start` to a shell's node, first of all. Every
+//! refusal comes before the `101`, as a JSON error.
+//!
+//! `?owner=1` gives a shell a token of the owner's ([`iam::SHELL`]), carried
+//! only by `start`. It works while [`OwnerShells`] has it, which is until the
+//! session ends, whatever ends it: a server that starts knows none.
 //!
 //! Each direction is one loop that reads a frame only once the last one is
 //! written, so a slow reader slows its sender and the server holds a frame
 //! or two ([`session::MAX_BUFFERED`] at most) per direction.
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
@@ -44,9 +50,12 @@ use super::{access, error, node_link, protocol_gate, reading, write_response, Re
 /// Sessions on one node, and on the server, at once.
 const PER_NODE: u32 = 4;
 const IN_ALL: u32 = 16;
-/// A side that hears nothing else gets a ping this often, so proxies on the
-/// way keep the connection.
+/// Each side gets a ping this often, so proxies on the way keep the
+/// connection.
 const PING: Duration = Duration::from_secs(30);
+/// A side of a shell that sends nothing for this long, not even a pong, is
+/// lost, though its connection may not say so.
+const LOST: Duration = Duration::from_secs(90);
 /// A node may be off its control link this long (it reconnects) before its
 /// sessions end.
 const NODE_GRACE: Duration = Duration::from_secs(10);
@@ -73,6 +82,55 @@ pub(super) fn is_dial(st: &State, req: &http::Request<Incoming>) -> bool {
         && req.uri().path() == "/api/tunnels/dial"
 }
 
+/// The live [`iam::SHELL`] tokens by id, each with the word that its session
+/// ended.
+#[derive(Default)]
+pub(super) struct OwnerShells(Mutex<HashMap<i64, watch::Sender<bool>>>);
+
+impl OwnerShells {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<i64, watch::Sender<bool>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn live(&self, token: i64) -> bool {
+        self.lock().contains_key(&token)
+    }
+
+    /// Turns true once the session of `token` ends.
+    pub fn ended(&self, token: i64) -> watch::Receiver<bool> {
+        match self.lock().get(&token) {
+            Some(tx) => tx.subscribe(),
+            None => watch::channel(true).1,
+        }
+    }
+}
+
+/// The owner's token of one session: it works until this is dropped.
+struct OwnerShell {
+    st: Arc<State>,
+    id: i64,
+    secret: String,
+}
+
+impl OwnerShell {
+    fn new(st: &Arc<State>, id: i64, secret: String) -> OwnerShell {
+        st.owner_shells.lock().insert(id, watch::channel(false).0);
+        OwnerShell {
+            st: Arc::clone(st),
+            id,
+            secret,
+        }
+    }
+}
+
+impl Drop for OwnerShell {
+    fn drop(&mut self) {
+        if let Some(tx) = self.st.owner_shells.lock().remove(&self.id) {
+            tx.send_replace(true);
+        }
+    }
+}
+
 /// A checked request for a session.
 struct Dial {
     protocol: Protocol,
@@ -80,8 +138,14 @@ struct Dial {
     node: String,
     /// `http://<host>:<port>` ([`tunnel::parse_target`]) of a TCP session.
     target: Option<String>,
-    /// The API key that opens it.
+    /// A shell's first size.
+    size: (u16, u16),
+    /// A shell gets a token of the owner's.
+    owner: bool,
+    /// The API key that opens it, or the token of the owner's shell it is
+    /// opened in, and the word that that shell ended.
     token: i64,
+    outer: Option<watch::Receiver<bool>>,
     accept: String,
 }
 
@@ -102,21 +166,34 @@ fn checked(st: &State, req: &Request) -> Result<Dial, Refusal> {
         Some("shell") => (Protocol::Shell, iam::TUNNEL_SHELL),
         _ => return Err((400, "want ?protocol=tcp or ?protocol=shell".into())),
     };
+    let owner = matches!(req.query("owner"), Some("1" | "true"));
+    if owner && protocol != Protocol::Shell {
+        return Err((400, "?owner=1 is for protocol=shell".into()));
+    }
     // An owner API key only, on an open server too: a run token, a browser
-    // session or no credential never opens one.
-    let token = match &req.auth(st).cred {
+    // session or no credential never opens one. The token of an owner's shell
+    // opens what ends with that shell, and no other token.
+    let (token, outer) = match &req.auth(st).cred {
         access::Cred::Token { t, .. } => {
-            let owner = t.principal == iam::OWNER
-                && t.kind == iam::API_KEY
+            let kind = t.kind == iam::API_KEY || t.kind == iam::SHELL;
+            let may = t.principal == iam::OWNER
+                && kind
                 && reading(|| iam::check(&st.conn(), &t.ctx(), perm, "*"))
                     .map_err(|e| (500, format!("checking access: {e:#}")))?;
-            if !owner {
+            if !may {
                 return Err((
                     403,
                     format!("{perm} needs an API key of the owner with no narrower role"),
                 ));
             }
-            t.id
+            if owner && t.kind != iam::API_KEY {
+                return Err((
+                    403,
+                    "an --owner shell opens no other --owner shell: use an API key".into(),
+                ));
+            }
+            let outer = (t.kind == iam::SHELL).then(|| st.owner_shells.ended(t.id));
+            (t.id, outer)
         }
         access::Cred::Ops => return Err((403, format!("{perm} needs an API key of the owner"))),
         access::Cred::Open | access::Cred::None => {
@@ -144,6 +221,15 @@ fn checked(st: &State, req: &Request) -> Result<Dial, Refusal> {
         }
         _ => None,
     };
+    let side = |name: &str, default: u16| match req.query(name) {
+        None => Ok(default),
+        Some(v) => v
+            .parse::<u16>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| (400, format!("{name} is a number from 1 to 65535"))),
+    };
+    let size = (side("cols", 80)?, side("rows", 24)?);
     let node = pick(st, req.query("node"))?;
     // What the node said of itself when it registered.
     let known = st
@@ -162,7 +248,10 @@ fn checked(st: &State, req: &Request) -> Result<Dial, Refusal> {
         protocol,
         node,
         target,
+        size,
+        owner,
         token,
+        outer,
         accept: tungstenite::handshake::derive_accept_key(key.as_bytes()),
     })
 }
@@ -220,7 +309,7 @@ pub(super) async fn serve(
             .map_err(|(status, why)| error(status, &why)),
         Err(resp) => Err(resp),
     };
-    let (dial, node, slot, id) = match opened {
+    let (dial, node, slot, id, shell) = match opened {
         Ok(v) => v,
         Err(resp) => {
             st.metrics.observe("GET", route, resp.status, start, cpu);
@@ -244,7 +333,7 @@ pub(super) async fn serve(
                     Some(session::socket_config()),
                 )
                 .await;
-                run(&st, &dial, client, node, &bytes, changes, stop).await
+                run(&st, &dial, client, node, shell, &bytes, changes, stop).await
             }
             Err(_) => End::Closed,
         };
@@ -267,11 +356,16 @@ pub(super) async fn serve(
         .expect("static response")
 }
 
+type Opened = (
+    Dial,
+    tunnel_proxy::NodeSocket,
+    Slot,
+    String,
+    Option<OwnerShell>,
+);
+
 /// A slot, the node's end and the session's row, in that order.
-async fn open(
-    st: &Arc<State>,
-    dial: Dial,
-) -> Result<(Dial, tunnel_proxy::NodeSocket, Slot, String), Refusal> {
+async fn open(st: &Arc<State>, dial: Dial) -> Result<Opened, Refusal> {
     let slot = tunnel_proxy::take_slot(&st.session_slots, &dial.node, PER_NODE, IN_ALL)
         .ok_or_else(|| {
             (
@@ -286,10 +380,10 @@ async fn open(
         tunnel_proxy::Link::Raw(_) => return Err((502, "the node opened no WebSocket".into())),
     };
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let (row, protocol, token) = (id.clone(), dial.protocol, dial.token);
+    let (row, protocol, token, owner) = (id.clone(), dial.protocol, dial.token, dial.owner);
     let on = node_bind::of_dispatcher(&dial.node);
     let log = Arc::clone(st);
-    tokio::task::spawn_blocking(move || {
+    let minted = tokio::task::spawn_blocking(move || {
         let by = iam::By {
             token_id: Some(token),
             actor: iam::OWNER.into(),
@@ -300,6 +394,7 @@ async fn open(
             protocol,
             &on,
             &by,
+            owner,
             crate::remote::epoch(),
         )
     })
@@ -307,7 +402,8 @@ async fn open(
     .map_err(anyhow::Error::from)
     .and_then(|r| r)
     .map_err(|e| (500, format!("the session could not be logged: {e:#}")))?;
-    Ok((dial, node, slot, id))
+    let shell = minted.map(|(token, secret)| OwnerShell::new(st, token, secret));
+    Ok((dial, node, slot, id, shell))
 }
 
 /// The bytes a session moved each way.
@@ -318,12 +414,15 @@ struct Bytes {
 }
 
 /// Joins the two sockets until the session ends, then tells the client why
-/// (unless an end just left) and closes both.
+/// (unless an end just left) and closes both. `shell`'s token is refused from
+/// the end on, before anyone is told.
+#[allow(clippy::too_many_arguments)]
 async fn run<C, N>(
     st: &Arc<State>,
     dial: &Dial,
     client: WebSocketStream<C>,
     node: WebSocketStream<N>,
+    shell: Option<OwnerShell>,
     bytes: &Bytes,
     changes: Changes,
     mut stop: watch::Receiver<bool>,
@@ -339,6 +438,13 @@ where
     let act = Activity::new(Duration::from_secs(idle));
     let (mut client_tx, mut client_rx) = client.split();
     let (mut node_tx, mut node_rx) = node.split();
+    let (from_client, from_node) = (Activity::new(LOST), Activity::new(LOST));
+    let start = (dial.protocol == Protocol::Shell).then(|| {
+        let (cols, rows) = dial.size;
+        let token = shell.as_ref().map(|s| s.secret.as_str());
+        json!({"type": "start", "cols": cols, "rows": rows, "token": token}).to_string()
+    });
+    let mut outer = dial.outer.clone();
     let end = {
         let moved = |n: u64, to_node: bool| {
             let (count, i, o) = if to_node {
@@ -349,8 +455,31 @@ where
             count.fetch_add(n, Ordering::Relaxed);
             st.metrics.tunnel_bytes(dial.protocol, i, o);
         };
-        let up = pump(&mut client_rx, &mut node_tx, &act, |n| moved(n, true));
-        let down = pump(&mut node_rx, &mut client_tx, &act, |n| moved(n, false));
+        let up = async {
+            if let Some(start) = start {
+                if node_tx.send(Message::text(start)).await.is_err() {
+                    return Left::To;
+                }
+            }
+            pump(&mut client_rx, &mut node_tx, &act, &from_client, |n| {
+                moved(n, true)
+            })
+            .await
+        };
+        let down = pump(&mut node_rx, &mut client_tx, &act, &from_node, |n| {
+            moved(n, false)
+        });
+        let lost = async {
+            loop {
+                tokio::time::sleep(from_client.tick()).await;
+                if from_client.expired() {
+                    return End::Closed;
+                }
+                if from_node.expired() {
+                    return End::NodeLost;
+                }
+            }
+        };
         tokio::select! {
             left = up => match left {
                 Left::From | Left::Lost => End::Closed,
@@ -362,9 +491,18 @@ where
                 Left::To => End::Closed,
             },
             end = watch(st, dial, &act, changes) => end,
+            // A port's client may hold its connection for as long as it likes.
+            end = lost, if dial.protocol == Protocol::Shell => end,
+            _ = async {
+                match &mut outer {
+                    Some(ended) => stopped(ended).await,
+                    None => std::future::pending().await,
+                }
+            } => End::KeyRevoked,
             _ = stopped(&mut stop) => End::ServerStopped,
         }
     };
+    drop(shell);
     let goodbye = end
         .message()
         .map(|m| json!({"type": "error", "code": end.as_str(), "message": m}).to_string());
@@ -385,18 +523,32 @@ enum Left {
     To,
 }
 
-/// Passes `from`'s frames on to `to`, one at a time.
+/// Passes `from`'s frames on to `to`, one at a time, and pings `to`. `heard`
+/// says when `from` last sent anything.
 async fn pump(
     from: &mut (impl Stream<Item = Result<Message, Error>> + Unpin),
     to: &mut (impl Sink<Message, Error = Error> + Unpin),
     act: &Activity,
+    heard: &Activity,
     moved: impl Fn(u64),
 ) -> Left {
+    let mut ping = tokio::time::Instant::now() + PING;
     loop {
-        let message = match tokio::time::timeout(PING, from.next()).await {
-            Ok(Some(Ok(m))) => m,
-            Ok(Some(Err(_)) | None) => return Left::Lost,
-            Err(_) => Message::Ping(Default::default()),
+        // A side that never pauses would else hold the pings back.
+        let next = match tokio::time::Instant::now() < ping {
+            true => tokio::time::timeout_at(ping, from.next()).await.ok(),
+            false => None,
+        };
+        let message = match next {
+            Some(Some(Ok(m))) => {
+                heard.touch();
+                m
+            }
+            Some(Some(Err(_)) | None) => return Left::Lost,
+            None => {
+                ping = tokio::time::Instant::now() + PING;
+                Message::Ping(Default::default())
+            }
         };
         let bytes = match &message {
             Message::Binary(b) => b.len() as u64,

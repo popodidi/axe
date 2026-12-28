@@ -1,6 +1,6 @@
 ---
 title: "Tunnel"
-description: "A bot's or task's local web app, opened to you on its own host, private or public; and SSH or any other TCP port of a node, forwarded to your machine."
+description: "A bot's or task's local web app, opened to you on its own host, private or public; a shell on a node; and SSH or any other TCP port of a node, forwarded to your machine."
 ---
 
 A tunnel gives a web app running on the node (a dev server, a dashboard, a
@@ -15,7 +15,8 @@ WebSockets (a Vite dev server's hot reload, for one) all pass through.
 
 For SSH, a database or anything else that is not a web page, `axe tunnel tcp`
 forwards a [TCP port](#ssh-and-other-tcp-ports) of a node to your machine
-instead. The rest of this page is about web tunnels.
+instead, and `axe shell` opens a [shell](#a-shell-on-a-node) there. The rest of
+this page is about web tunnels.
 
 ## When to use it
 
@@ -46,6 +47,7 @@ digits (never a `-`).
 | `axe tunnel show ID` | One tunnel: visibility, owner, target, expiry, its events (add, extend, close, expire, with who did it), bytes in and out, and its recent requests |
 | `axe tunnel extend ID --ttl 3d` | Keep it open for that long from now |
 | `axe tunnel rm ID` | Close it now |
+| `axe shell --node ID` | Open a [shell](#a-shell-on-a-node) on a node (short for `axe tunnel shell`) |
 | `axe tunnel tcp PORT --node ID --listen 2222` | Forward a [TCP port](#ssh-and-other-tcp-ports) of a node (`--stdio` for SSH) |
 
 The owner is `--task N` or `$AXE_TASK`, else the bot `$AXE_BOT`, so an
@@ -68,6 +70,40 @@ A [service](service.md) declares its own tunnel with `axe service set NAME
 --command CMD --tunnel PORT` (add `--public` for a public one): named `<bot>-<service>`, open while the service is on, with the same id (and
 address) across restarts, given to the service as `AXE_TUNNEL_URL`. A bot's
 counts toward the bot's open tunnels.
+
+## A shell on a node
+
+```sh
+axe shell --node devbox
+```
+
+opens a shell on the node in your terminal, through the axe server's normal
+address: the node needs no open port and no SSH server. It runs as the node's
+system user, and `axe shell` exits with its exit code.
+
+- **Only you.** It needs your own API key; a bot or a task run is refused, and
+  revoking the key closes the shells it opened.
+- **When it ends.** When you leave it, when the connection is lost (within 90
+  seconds) or after 30 minutes with nothing typed or shown. What ran in it ends
+  too: use `tmux` on the node to keep work going.
+- **How many.** Four at once per node. A node with `shell = false` under
+  `[tunnels]` in its config takes none.
+- **The log** has who, which node, when and how many bytes, never what you type
+  or see.
+
+The shell gets no axe token. With `--owner`, `axe` commands in it act as you:
+
+```sh
+axe shell --node devbox --owner
+```
+
+The token is made for that one shell, stops working when the shell ends (after
+24 hours at the latest) and can do what you can, except create keys, sign-in
+links or bots, connect a bot's chat channel, or change who has access. While
+the shell is open, bots on that node can usually read it, so leave `--owner`
+off when you do not need it.
+
+Without `--node` it uses the only connected node.
 
 ## SSH and other TCP ports
 
