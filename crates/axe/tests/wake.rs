@@ -226,7 +226,7 @@ fn cli_verbs_enforce_the_worker_protocol() {
     assert_eq!(t["owner"], common::OWNER);
     let log = srv.ok(&["task", "log", &id, "--full"]);
     assert!(log.contains(
-        "blocked: needs a decision\nresolver: owner: pick A or B\nresume: decision recorded"
+        "blocked: needs a decision\n  | resolver: owner: pick A or B\n  | resume: decision recorded"
     ));
 
     // Wait on another task: pending with an edge, shown as a dependency wait.
