@@ -283,6 +283,7 @@ export function GoalsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
                     data-outcome={tone === "idle" ? "done" : undefined}
                     data-selected={shownTaskId === r.latest_task || undefined}
                     data-testid={`routines-row-${r.id}`}
+                    data-link={`task:${r.latest_task}`}
                     title={`Open task #${r.latest_task}, its latest firing`}
                     onClick={(e) => openTask(r.latest_task!, e)}
                   >

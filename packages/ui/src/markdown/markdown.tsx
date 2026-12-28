@@ -44,10 +44,30 @@ export type MarkdownAllow = {
   attributes?: Readonly<Record<string, readonly string[]>>;
 };
 
+// The address of a link as its author wrote it, where the page would hold it
+// re-encoded (other scripts, a stray `%`): `data-link`, for a Copy link.
+type LinkNode = { type: string; url?: string; identifier?: string; children?: LinkNode[]; data?: { hProperties?: Record<string, unknown> } };
+const REENCODED = /[^\w\-.~:/?#@!$&'()*+,;=%]|%(?![0-9a-z]{2})/i;
+const keepAddresses = (tree: LinkNode) => {
+  const defined = new Map<string, string>();
+  const walk = (node: LinkNode, visit: (n: LinkNode) => void) => {
+    visit(node);
+    node.children?.forEach((c) => walk(c, visit));
+  };
+  walk(tree, (n) => {
+    if (n.type === "definition" && n.identifier && n.url && !defined.has(n.identifier)) defined.set(n.identifier, n.url);
+  });
+  walk(tree, (n) => {
+    const url = n.type === "link" ? n.url : n.type === "linkReference" ? defined.get(n.identifier ?? "") : undefined;
+    if (url && REENCODED.test(url)) n.data = { ...n.data, hProperties: { ...n.data?.hProperties, dataLink: url } };
+  });
+};
+const remarkKeepAddresses = () => keepAddresses as never;
+
 // The default schema plus `blob:` image sources and an app's `allow`.
 function sanitizeSchema(allow: MarkdownAllow | undefined): Schema {
   const protocols = defaultSchema.protocols ?? {};
-  const attributes = { ...defaultSchema.attributes };
+  const attributes: NonNullable<Schema["attributes"]> = { ...defaultSchema.attributes, a: [...(defaultSchema.attributes?.a ?? []), "dataLink"] };
   for (const [tag, names] of Object.entries(allow?.attributes ?? {})) {
     attributes[tag] = [...(attributes[tag] ?? []), ...names];
   }
@@ -209,7 +229,7 @@ export function Markdown({
   cacheKey,
 }: MarkdownProps) {
   const options: Options = {
-    remarkPlugins: [remarkGfm, remarkMathSafe, ...remarkPlugins],
+    remarkPlugins: [remarkGfm, remarkMathSafe, remarkKeepAddresses, ...remarkPlugins],
     rehypePlugins: [
       // Sanitize first (after lowering URL schemes): callouts and math
       // work on the sanitized tree.

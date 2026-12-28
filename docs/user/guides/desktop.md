@@ -380,6 +380,16 @@ store widgets, links a web page sends to a new window, and notifications
 - **Inside a web page**, links work as the page wrote them. One that asks for a
   new window previews, and **⌘-click** opens it in a pane; the page cannot tell
   Axe about **⌘⇧**, so that previews too.
+- **Right-click a link** for **Open** (what a click does), **Open in browser**
+  and **Copy link**: in chat, docs, canvas panes and the pages of a browser
+  pane. The copy is the address as it was written; a ref such as `doc:` or
+  `task:` copies its portal address. A link in a store widget has **Copy link**
+  only. Selected text has **Copy**, and text fields have **Cut**, **Copy** and
+  **Paste**.
+- **Long links** open up to 8,192 characters. For a longer one, or one with a
+  user name or password in it, Axe says why it does not open it and offers
+  **Copy link**. A page that did not load has **Copy link** too, and the
+  address field always holds the full address.
 - **Places you asked for** are not items and open where you asked: a pick for a
   split (**⌘D**, **⌘⇧D**, pane split buttons) or a new tab (**⌘T**), the
   overviews, store widgets and Control Plane chosen in **⌘K**, and what a bot

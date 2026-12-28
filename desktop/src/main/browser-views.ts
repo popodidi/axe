@@ -22,7 +22,7 @@
  * - Layer-3/4 modal & floating-overlay occlusion hides all native views while
  *   preserving page state and restores exact bounds on dismiss.
  */
-import { WebContentsView, session, type BrowserWindow, type NativeImage } from "electron";
+import { WebContentsView, session, type BrowserWindow, type MenuItemConstructorOptions, type NativeImage } from "electron";
 import {
   browserPartitionForProfile,
   canonicalOrigin,
@@ -124,6 +124,9 @@ export interface BrowserViewManagerDeps {
   /** Best-effort server-side session revocation (`POST /api/session-end`). */
   revokeControlPlaneSession?: (cookieHeader: string, serverUrl?: string) => Promise<void>;
   emit: (event: BrowserEvent) => void;
+  /** Opens an address in the system browser, or says why not. */
+  openExternal?: (url: string) => Promise<Result<null>>;
+  copy?: (text: string) => void;
   /** Dispatched when the user presses Cmd/Ctrl-W while a browser child view is focused. */
   onCloseActivePane?: (paneId: string) => void;
   /** Dispatched when the user presses Cmd/Ctrl-T while a browser child view is focused. */
@@ -736,7 +739,29 @@ export class BrowserViewManager {
     this.deps.emit(evicted ? { type: "destroyed", paneId, evicted } : { type: "destroyed", paneId });
   }
 
-  /** Returns the pane ID of the currently focused visible browser child view, if any. */
+  /** The menu items of the link right-clicked in a pane's page: Open is what a click there does. */
+  linkItems(contents: unknown, url: string): MenuItemConstructorOptions[] {
+    const m = [...this.views.values()].find((v) => v.view.webContents === contents);
+    if (!m || !url) return [];
+    const web = /^https?:/i.test(url);
+    const external = async () => {
+      const res = await this.deps.openExternal?.(url);
+      if (!res || res.ok || this.views.get(m.paneId) !== m) return;
+      m.state = { ...m.state, blocked: { kind: "external", url, reason: res.error, at: this.now() } };
+      this.emitState(m);
+    };
+    return [
+      ...(web
+        ? [
+            { id: "open", label: "Open", click: () => void this.navigate(m.paneId, { url }) },
+            { id: "browser", label: "Open in browser", click: () => void external() },
+            { type: "separator" as const },
+          ]
+        : []),
+      { id: "copy", label: "Copy link", click: () => this.deps.copy?.(url) },
+    ];
+  }
+
   /** Whether `contents` are a live pane's web contents (the sealing bridge's sender check). */
   isPaneContents(contents: unknown): boolean {
     if (!contents) return false;
@@ -746,6 +771,7 @@ export class BrowserViewManager {
     return false;
   }
 
+  /** Returns the pane ID of the currently focused visible browser child view, if any. */
   getFocusedPaneId(): string | null {
     for (const m of this.views.values()) {
       if (m.attached && m.state.visible && !m.view.webContents.isDestroyed() && m.view.webContents.isFocused?.()) {

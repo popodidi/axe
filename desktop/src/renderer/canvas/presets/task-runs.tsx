@@ -153,6 +153,7 @@ export function TaskRunsSection({
                     type="button"
                     className={styles.runRow}
                     data-testid={`task-run-row-${r.id}`}
+                    data-link={`run:task/${r.id}`}
                     onClick={(e) => {
                       // A click opens it here; ⌘-click a pane and ⌘⇧-click a tab, as everywhere.
                       const place = linkOptions(e);

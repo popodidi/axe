@@ -25,6 +25,8 @@ export type HtmlFrameHost = {
   /** Whether `openLink` can open this link; one it cannot is shown as text. */
   opens: (href: string) => boolean;
   openLink: (href: string, modifiers: Modifiers) => void;
+  /** A right-click on a link. */
+  linkMenu?: (href: string) => void;
 };
 
 type FrameMessage = Partial<Modifiers> & {
@@ -92,6 +94,8 @@ export function HtmlFrame({
         top.current = d.top;
       } else if (d.axeFrame === "link" && typeof d.href === "string") {
         host.openLink(d.href, held);
+      } else if (d.axeFrame === "menu" && typeof d.href === "string") {
+        host.linkMenu?.(d.href);
       } else if (d.axeFrame === "press") {
         // Events in a frame stop there. As one on the frame, a press focuses
         // the pane and closes an open menu, and a shortcut reaches the app.

@@ -106,11 +106,12 @@ type Handlers = { activate: Activate; renderRef?: (ref: string) => ReactNode };
 const HandlersContext = createContext<Handlers | null>(null);
 
 const components: Omit<Components, "pre" | "code" | "blockquote"> = {
-  a: function MarkdownLink({ href, download, children }) {
+  a: function MarkdownLink({ href, download, children, ...rest }) {
     const h = useContext(HandlersContext);
     return (
       <a data-command="link.open"
         data-control="link"
+        data-link={(rest as { "data-link"?: string })["data-link"]}
         href={href}
         onClick={(e) => {
           e.preventDefault();

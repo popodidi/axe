@@ -18,6 +18,8 @@ import {
   stripControlPlaneCookiesFromHeader,
   validateBrowserUrl,
   validateTunnelHandoffLocation,
+  LINK_TOO_LONG,
+  MAX_WEB_URL,
   CANVAS_NATIVE_VIEW_RADIUS,
   OVERLAY_NATIVE_VIEW_RADIUS,
   type BrowserBounds,
@@ -178,6 +180,19 @@ describe("shared/browser URL & tunnel helpers", () => {
     expect(validateBrowserUrl("https://user:pass@example.com/").ok).toBe(false);
   });
 
+  it("opens a link of up to 8,192 characters as it loads, and refuses the rest in plain words", () => {
+    const url = (n: number) => "https://github.com/".padEnd(n, "x");
+    expect(validateBrowserUrl(url(4800))).toMatchObject({ ok: true, url: url(4800) });
+    expect(validateBrowserUrl(url(MAX_WEB_URL)).ok).toBe(true);
+    expect(validateBrowserUrl(url(MAX_WEB_URL + 1))).toEqual({ ok: false, reason: LINK_TOO_LONG });
+    // Under the limit as written, over it once encoded.
+    expect(validateBrowserUrl(`https://github.com/${"\u6587".repeat(1000)}`)).toEqual({ ok: false, reason: LINK_TOO_LONG });
+    for (const bad of [url(9000), "javascript:alert(1)", "https://user:pass@example.com/", "nonsense"]) {
+      const checked = validateBrowserUrl(bad);
+      expect(checked.ok ? "" : checked.reason).toMatch(/^(This link|Axe opens only|This is not) .*\.$/);
+    }
+  });
+
   it("derives profile-isolated partitions and parses tunnel URLs/handoffs", () => {
     expect(browserPartitionForProfile("prof-1")).toBe("persist:axe-browser-prof-1");
     expect(browserPartitionForProfile("prof 2/test")).toBe("persist:axe-browser-prof_2_test");
@@ -220,6 +235,42 @@ describe("BrowserViewManager", () => {
     expect(mgr.isPaneContents(null)).toBe(false);
     mgr.destroy("pane_1");
     expect(mgr.isPaneContents(created[0].view.webContents)).toBe(false);
+  });
+
+  it("gives a page's link its menu: open there, in the browser, or copied; a refusal shows in the pane", async () => {
+    const events: BrowserEvent[] = [];
+    const copied: string[] = [];
+    const outside = vi.fn(async (url: string) => (url.startsWith("https:") ? { ok: true as const, value: null } : { ok: false as const, status: 403, error: "only https" }));
+    let view!: FakeView;
+    const mgr = new BrowserViewManager({
+      getActiveProfileId: () => "prof-a",
+      getServerUrl: () => "http://axe.lan",
+      requestTunnelAuthHandoff: vi.fn(async () => ({ ok: false as const, status: 404, error: "not found" })),
+      emit: (e) => events.push(e),
+      openExternal: outside,
+      copy: (t) => copied.push(t),
+      createView: (partition) => (view = new FakeView(partition)),
+      configurePartition: () => {},
+    });
+    mgr.attachWindow(new FakeHost());
+    await mgr.mount("pane_1", { url: "https://example.com/" });
+    const pick = async (url: string, id: string) => {
+      const item = mgr.linkItems(view.webContents, url).find((i) => i.id === id);
+      (item!.click as () => void)();
+      await new Promise((r) => setTimeout(r));
+    };
+    const long = `https://github.com/compare?q=a%26b&t=${"x".repeat(4800)}`;
+    await pick(long, "copy");
+    expect(copied).toEqual([long]);
+    await pick(long, "open");
+    expect(view.webContents.loadedUrls.at(-1)).toBe(long);
+    await pick(long, "browser");
+    expect(outside).toHaveBeenLastCalledWith(long);
+    await pick("http://intranet.example/", "browser");
+    expect(events.at(-1)).toMatchObject({ type: "state", state: { blocked: { kind: "external", url: "http://intranet.example/", reason: "only https" } } });
+    expect(mgr.linkItems(view.webContents, "javascript:alert(1)").map((i) => i.id)).toEqual(["copy"]);
+    expect(mgr.linkItems(view.webContents, "")).toEqual([]);
+    expect(mgr.linkItems({}, long)).toEqual([]);
   });
 
   it("isolates partitions per profile, destroys views on profile switch, and handles occlusion/bounds/zoom", async () => {

@@ -38,6 +38,11 @@ export function nativeSlotBounds(r: { left: number; top: number; right: number; 
 /** Corner radius (DIP) of the preview modal's browser view. */
 export const OVERLAY_NATIVE_VIEW_RADIUS = 10;
 
+/** The longest web link Axe opens, in characters: about what servers take. */
+export const MAX_WEB_URL = 8192;
+export const LINK_TOO_LONG = `This link is longer than ${MAX_WEB_URL.toLocaleString("en-US")} characters, the most Axe can open.`;
+export const LINK_HAS_LOGIN = "This link has a user name or password in it, so Axe does not open it.";
+
 /** `focus`: give keyboard focus back to the page (Escape or Enter in the address field). */
 export type BrowserNavAction = "back" | "forward" | "reload" | "stop" | "authenticate" | "focus";
 
@@ -64,7 +69,7 @@ export type BrowserErrorInfo = {
 };
 
 export type BrowserBlockedNotice = {
-  kind: "scheme" | "popup";
+  kind: "scheme" | "popup" | "external";
   url: string;
   reason: string;
   at: number;
@@ -239,25 +244,27 @@ export function browserPartitionForProfile(profileId: string | null | undefined)
  * Host-controlled URL allowlist for `axe.browser` navigation and window-open.
  * Permits only `http:` and `https:` URLs without embedded credentials.
  * Blocks `javascript:`, `data:`, `file:`, `vbscript:`, `axe-blob:`, `axe-desktop:`, etc.
+ * `reason` is what the person reads.
  */
 export function validateBrowserUrl(raw: string): { ok: true; url: string; parsed: URL } | { ok: false; reason: string } {
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2048) {
-    return { ok: false, reason: "Invalid URL" };
-  }
+  if (trimmed.length > MAX_WEB_URL) return { ok: false, reason: LINK_TOO_LONG };
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return { ok: false, reason: "Malformed URL" };
+    return { ok: false, reason: "This is not a complete web address." };
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { ok: false, reason: `Blocked disallowed scheme: ${parsed.protocol}` };
+    return { ok: false, reason: `Axe opens only http and https links here, not ${parsed.protocol.slice(0, -1)}.` };
   }
   if (parsed.username || parsed.password) {
-    return { ok: false, reason: "Blocked URL with embedded credentials" };
+    return { ok: false, reason: LINK_HAS_LOGIN };
   }
-  return { ok: true, url: parsed.toString(), parsed };
+  // Other scripts grow when encoded, and the encoded address is what loads.
+  const url = parsed.toString();
+  if (url.length > MAX_WEB_URL) return { ok: false, reason: LINK_TOO_LONG };
+  return { ok: true, url, parsed };
 }
 
 /**
@@ -305,7 +312,7 @@ function formatBrowserDisplayUrl(rawTrimmed: string, parsed: URL): string {
  */
 export function normalizeCmdkBrowserUrl(raw: string): { url: string; display: string } | null {
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 2048 || /\s/.test(trimmed)) return null;
+  if (!trimmed || trimmed.length > MAX_WEB_URL || /\s/.test(trimmed)) return null;
 
   // 1. Explicit http:// or https:// URL.
   if (EXPLICIT_HTTP_RE.test(trimmed)) {

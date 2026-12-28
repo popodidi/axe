@@ -190,6 +190,7 @@ export function RefChip({ view, onOpen, openHint, preview = true, className }: O
       className={cx(styles.chip, className)}
       data-kind={view.kind}
       data-status={view.status}
+      data-link={clickable ? view.ref : undefined}
       aria-label={refLabel(view)}
       aria-disabled={!clickable || undefined}
       // No preview card: the full ref shows as the native tooltip.
@@ -260,6 +261,7 @@ export function RefCard({ view, onOpen, action }: Omit<OpenProps, "openHint"> & 
       className={styles.card}
       data-kind={view.kind}
       data-status={view.status}
+      data-link={clickable ? view.ref : undefined}
       aria-label={refLabel(view)}
       aria-disabled={!clickable || undefined}
       onClick={(e) => {

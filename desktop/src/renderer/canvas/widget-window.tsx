@@ -8,6 +8,7 @@ import { AxeContext, useAxe } from "../api";
 import { createWorkspaceStore, useWorkspaceStore, WorkspaceContext, type WorkspaceState } from "../workspace-store";
 import { useCanvasBoxHost } from "./box-host";
 import { LinkDispatchContext, useLinkDispatch, type LinkDispatcher } from "./link-context";
+import { useLinkMenu, useOpenLinkMenu } from "../link-menu";
 import { PaneContent } from "./pane-renderer";
 import styles from "./canvas-workspace.module.css";
 
@@ -87,6 +88,7 @@ export function useWidgetWindows(profile: string | null, theme: WindowWidget["th
 
 function WidgetContent({ pane, manifest, theme }: WindowWidget) {
   const containerRef = useRef<HTMLDivElement>(null);
+  useLinkMenu(useOpenLinkMenu(useLinkDispatch()?.openLink));
   const host = useCanvasBoxHost({
     pane, theme, containerRef, visible: true, focused: true,
     reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,

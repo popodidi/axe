@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { CH, MAX_COPY, validate } from "../shared/ipc";
+import { LINK_HAS_LOGIN, LINK_TOO_LONG, MAX_WEB_URL } from "../shared/browser";
+import type { MenuChoice } from "./context-menu";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC } from "../shared/profiles";
 import type { ClientBridge } from "./client/client-bridge";
 import { DraftStore } from "./drafts";
@@ -51,12 +53,14 @@ function setup(serverUrl = "http://127.0.0.1:8790") {
   const opened: string[] = [];
   const copied: string[] = [];
   const drafts = new DraftStore(join(mkdtempSync(join(tmpdir(), "axe-ipc-")), "drafts.json"));
+  const menus: string[][] = [];
+  const pick: { id: MenuChoice | null } = { id: null };
   registerIpc(
     { handle: (c, fn) => void handlers.set(c, fn), on: (c, fn) => void listeners.set(c, fn) },
-    { mainSender: () => 1, bridge, drafts, profiles: { activator: { state: { activeId: "p1" } } } as unknown as ProfileDeps, app: { rendererFile }, openExternal: async (u) => void opened.push(u), copy: (t) => void copied.push(t) },
+    { mainSender: () => 1, bridge, drafts, profiles: { activator: { state: { activeId: "p1" } } } as unknown as ProfileDeps, app: { rendererFile }, openExternal: async (u) => void opened.push(u), copy: (t) => void copied.push(t), menu: async (entries) => (menus.push(entries.map((e) => e?.label ?? "-")), pick.id) },
   );
   const call = (ch: string, frame: unknown, ...args: unknown[]) => handlers.get(ch)!({ sender: { id: 1 }, senderFrame: frame } as never, ...args);
-  return { call, handlers, listeners, bridge, opened, copied, drafts };
+  return { call, handlers, listeners, bridge, opened, copied, drafts, menus, pick };
 }
 
 describe("IPC boundary", () => {
@@ -216,6 +220,46 @@ describe("IPC boundary", () => {
     for (const u of allowed) expect(await call(CH.openExternal, APP, u), u).toEqual({ ok: true, value: null });
     for (const u of refused) expect(await call(CH.openExternal, APP, u), u).toMatchObject({ ok: false });
     expect(opened).toEqual(allowed);
+  });
+
+  it("opens and mounts a 4,800-character link, and refuses one over the limit in plain words", async () => {
+    const { call, opened } = setup();
+    const long = "https://github.com/compare?q=".padEnd(4800, "x");
+    expect(await call(CH.openExternal, APP, long)).toEqual({ ok: true, value: null });
+    expect(opened).toEqual([long]);
+    expect(validate.browserMount("pane_1", { url: long })[1].url).toBe(long);
+    expect(validate.browserNavigate("pane_1", { url: long })[1].url).toBe(long);
+    const over = long.padEnd(MAX_WEB_URL + 1, "x");
+    expect(await call(CH.openExternal, APP, over)).toEqual({ ok: false, status: 400, error: LINK_TOO_LONG });
+    expect(() => validate.browserMount("pane_1", { url: over })).toThrow(LINK_TOO_LONG);
+    expect(await call(CH.openExternal, APP, "https://user:pw@example.com/")).toEqual({ ok: false, status: 403, error: LINK_HAS_LOGIN });
+  });
+
+  it("shows a link's menu, and copies its address exactly as written", async () => {
+    const { call, opened, copied, menus, pick } = setup("http://axe.hlab");
+    const menu = (link: unknown) => call(CH.linkMenu, APP, link);
+    const link = "https://example.com/\u6587\u4ef6?a=1%26b&q=%E6%96%87";
+    pick.id = "copy";
+    expect(await menu({ url: link })).toEqual({ ok: true, value: { act: "copy" } });
+    const over = "https://example.com/".padEnd(MAX_WEB_URL + 1, "x");
+    for (const l of [{ url: over }, { ref: "task:42" }, { ref: "doc:guides/\u6587.md" }, { ref: "chat:5" }]) await menu(l);
+    expect(copied).toEqual([link, over, "http://axe.hlab/tasks/42", "http://axe.hlab/d/guides/%E6%96%87.md", "chat:5"]);
+    expect(menus[0]).toEqual(["Open", "Open in browser", "-", "Copy link"]);
+    expect(menus.at(-1)).toEqual(["Open", "-", "Copy reference"]);
+    pick.id = "browser";
+    expect(await menu({ ref: "task:42" })).toEqual({ ok: true, value: { act: "browser" } });
+    expect(await menu({ url: over })).toEqual({ ok: true, value: { act: "browser", error: LINK_TOO_LONG } });
+    expect(await menu({ url: "javascript:alert(1)" })).toMatchObject({ value: { act: "browser", error: expect.stringContaining("only https links") } });
+    expect(opened).toEqual(["http://axe.hlab/tasks/42"]);
+    pick.id = "open";
+    expect(await menu({ url: link })).toEqual({ ok: true, value: { act: "open" } });
+    pick.id = "selected";
+    expect(await menu({ url: link, selected: "some text" })).toEqual({ ok: true, value: null });
+    expect(menus.at(-1)!.slice(0, 2)).toEqual(["Copy", "-"]);
+    expect(copied.at(-1)).toBe("some text");
+    pick.id = null;
+    expect(await menu({ url: link })).toEqual({ ok: true, value: null });
+    expect(await call(CH.linkMenu, { url: "https://evil.example/" }, { url: link })).toMatchObject({ ok: false, status: 403 });
   });
 
   it("copies text to the system clipboard exactly, for the app's renderer only", async () => {

@@ -256,6 +256,7 @@ export function TasksPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
                   data-selected={shownTaskId === t.id || undefined}
                   aria-current={shownTaskId === t.id ? "true" : undefined}
                   data-testid={`tasks-row-${t.id}`}
+                  data-link={`task:${t.id}`}
                   onClick={(e) => openTask(t.id, e)}
                   title={`#${t.id} · ${formatTaskStateLabel(t.state)}`}
                 >

@@ -266,7 +266,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
             <ol className={styles.list}>
               {artifacts.map((ev) => (
                 <li key={ev.id} className={styles.artifactRow}>
-                  <button data-command="link.open" type="button" className={styles.linkBtn} onClick={(e) => openHref(ev.body ?? undefined, e)}>
+                  <button data-command="link.open" type="button" className={styles.linkBtn} data-link={ev.body ?? undefined} onClick={(e) => openHref(ev.body ?? undefined, e)}>
                     {ev.body}
                   </button>
                   <span className={styles.metaText}>{fullDate(ev.at)}</span>

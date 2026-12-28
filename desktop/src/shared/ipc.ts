@@ -14,6 +14,7 @@ import type { RcAnswer, RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiR
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
 import type { DesktopRange } from "./desktop-compat";
+import { LINK_TOO_LONG, MAX_WEB_URL } from "./browser";
 import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
 import type { WindowWidget, WidgetRequest } from "./widget-window";
 import type { WidgetManifest } from "./canvas/contract";
@@ -193,6 +194,9 @@ export type AxeApi = {
   /** Puts `text` on the system clipboard through Main: the renderer's own
    * `navigator.clipboard` is refused by Main's permission handler. */
   copyText(text: string): Promise<Result<null>>;
+  /** The system menu of a link that was right-clicked. Main copies, or opens
+   * it in the browser; `open` is the caller's. Null when nothing was picked. */
+  linkMenu(link: MenuLink): Promise<Result<LinkMenuPick | null>>;
   /** The renderer URL of a blob, served by Main with the token attached. */
   blobUrl(sha256: string): string;
   /** A blob as text, for a preview (at most `MAX_BLOB_TEXT` bytes): the renderer's CSP refuses to fetch `blobUrl`. */
@@ -457,6 +461,7 @@ export const CH = {
   docComment: "axe:doc-comment",
   openExternal: "axe:open-external",
   copyText: "axe:copy-text",
+  linkMenu: "axe:link-menu",
   blobText: "axe:blob-text",
   getProfiles: "axe:get-profiles",
   profiles: "axe:profiles",
@@ -545,6 +550,11 @@ export const htmlFrameUrl = (nonce: string) => `${HTML_FRAME_SCHEME}://frame/?n=
 
 // ---- validators ------------------------------------------------------
 
+/** A right-clicked link: an address as written, or an axe ref (`task:42`). `selected`: the text selected over it. */
+export type MenuLink = ({ url: string } | { ref: string }) & { selected?: string };
+/** What was picked; `error`: why it did not work. */
+export type LinkMenuPick = { act: "open" | "browser" | "copy"; error?: string };
+
 export class InvalidPayload extends Error {}
 
 const id = (v: unknown, what: string): number => {
@@ -556,6 +566,12 @@ const optId = (v: unknown, what: string) => (v === undefined ? undefined : id(v,
 export const MAX_COPY = 1 << 20;
 const text = (v: unknown, what: string, max: number): string => {
   if (typeof v !== "string" || v.length > max) throw new InvalidPayload(`${what}: a string of at most ${max} characters`);
+  return v;
+};
+/** A web link: one over the limit is refused in words a person can read. */
+const webUrl = (v: unknown): string => {
+  if (typeof v !== "string") throw new InvalidPayload("url: a string");
+  if (v.length > MAX_WEB_URL) throw new InvalidPayload(LINK_TOO_LONG);
   return v;
 };
 const TASKS_LIST_SORTS = new Set(["updated", "created", "id"]);
@@ -1054,7 +1070,13 @@ export const validate = {
     return [ref === undefined ? undefined : text(ref, "ref", 300)] as const;
   },
   url(u: unknown) {
-    return [text(u, "url", 2048)] as const;
+    return [webUrl(u)] as const;
+  },
+  /** Any length up to a copy's: a link too long to open can still be copied. */
+  menuLink(v: unknown): readonly [MenuLink] {
+    const r = record(v, "link");
+    const selected = r.selected === undefined ? {} : { selected: text(r.selected, "selected", MAX_COPY) };
+    return [r.ref !== undefined ? { ref: text(r.ref, "ref", 300), ...selected } : { url: text(r.url, "url", MAX_COPY), ...selected }] as const;
   },
   sha256(v: unknown): [string] {
     if (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v)) throw new InvalidPayload("sha256: 64 hex digits");
@@ -1292,7 +1314,7 @@ export const validate = {
     const [pid] = validate.browserPaneId(paneId);
     const r = opts === undefined ? {} : record(opts, "opts");
     const out: BrowserMountOptions = {};
-    if (r.url !== undefined) out.url = text(r.url, "url", 2048);
+    if (r.url !== undefined) out.url = webUrl(r.url);
     if (r.tunnelId !== undefined) {
       const tid = text(r.tunnelId, "tunnelId", 128);
       if (!/^[a-z0-9][a-z0-9-]*$/i.test(tid)) throw new InvalidPayload("tunnelId: invalid id");
@@ -1319,7 +1341,7 @@ export const validate = {
     const [pid] = validate.browserPaneId(paneId);
     const r = record(target, "target");
     const out: BrowserNavigateTarget = {};
-    if (r.url !== undefined) out.url = text(r.url, "url", 2048);
+    if (r.url !== undefined) out.url = webUrl(r.url);
     if (r.tunnelId !== undefined) {
       const tid = text(r.tunnelId, "tunnelId", 128);
       if (!/^[a-z0-9][a-z0-9-]*$/i.test(tid)) throw new InvalidPayload("tunnelId: invalid id");

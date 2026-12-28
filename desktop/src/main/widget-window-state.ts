@@ -30,7 +30,7 @@ export function visibleBounds(saved: Placement, displays: Screen[], primary: Scr
   };
 }
 
-const reads = new Set<string>([CH.hubSubscribe, CH.hubUnsubscribe, CH.hubResync, CH.hubSetPaused, CH.widgetRequest]);
+const reads = new Set<string>([CH.hubSubscribe, CH.hubUnsubscribe, CH.hubResync, CH.hubSetPaused, CH.widgetRequest, CH.linkMenu]);
 const native = new Set<string>([CH.widgetMount, CH.widgetUpdateConfig, CH.widgetUpdateEnv, CH.widgetSetBounds, CH.widgetDestroy]);
 export function allowsWidgetIpc(owner: { id: string; store: boolean } | undefined, channel: string, args: unknown[]) {
   return !!owner && (reads.has(channel) || (!owner.store && channel === CH.hubTouch) || (owner.store && native.has(channel) && args[0] === owner.id));

@@ -220,6 +220,7 @@ export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: Canv
                       data-selected={shownTaskId === task.id || undefined}
                       aria-current={shownTaskId === task.id ? "true" : undefined}
                       data-testid={`attention-task-${task.id}`}
+                      data-link={`task:${task.id}`}
                       onClick={(e) => openTask(task.id, e)}
                       title={`#${task.id} · escalated`}
                     >
@@ -277,6 +278,7 @@ export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: Canv
                       type="button"
                       className={styles.row}
                       data-testid={`attention-card-${c.id}`}
+                      data-link={c.task !== null ? `task:${c.task}` : c.bot ? `bot:${c.bot}` : undefined}
                       onClick={(e) => openCard(c, e)}
                       title={c.task !== null ? `Task #${c.task}` : c.bot ? `Chat with ${c.bot}` : c.id}
                     >
