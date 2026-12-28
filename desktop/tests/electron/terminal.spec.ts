@@ -254,6 +254,7 @@ test("keys, the clipboard, links and wide text", async () => {
   await page.keyboard.type("echo ");
   await cdp.send("Input.imeSetComposition", { text: "zhong", selectionStart: 5, selectionEnd: 5 });
   await cdp.send("Input.insertText", { text: "中文" });
+  await rig.until("echo 中文");
   await page.keyboard.press("Enter");
   await expect.poll(() => rig.rows().innerText()).toMatch(/^中文/m);
 
