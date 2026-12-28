@@ -105,7 +105,8 @@ test.beforeAll(async () => {
   await axe.start();
   const bot = join(axe.dir, "cos.json");
   writeFileSync(bot, JSON.stringify({ name: "cos", agent: "claude-1" }));
-  axe.cli("bot", "add", "--file", bot);
+  // The server knows the runtime once the node has reported it.
+  await expect(() => axe.cli("bot", "add", "--file", bot)).toPass({ timeout: 30_000 });
   await axe.api("POST", "/api/chats/pair", { with: "cos" });
   axe.cli("task", "add", "--title", "Sweep the notes", "--owner", "bot:cos", "--no-repos", "--detail", "Sweep the notes.");
   await expect.poll(() => live("/api/bot-runs?bot=cos"), { timeout: 60_000 }).toEqual([[1, false]]);
