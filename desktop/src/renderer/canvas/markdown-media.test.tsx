@@ -559,3 +559,17 @@ describe("canvas Markdown canonical blob rendering", () => {
     });
   });
 });
+
+describe("an image while its pane reads again", () => {
+  it("stays the same element when the doc is read again after a store change", async () => {
+    const path = "guides/shot.md";
+    const doc = (content: string): DocBody => ({ path, version: "v1", kind: "doc", content });
+    const { api, workspace } = mountCanvasApp({ docs: { [path]: doc(`![Shot](blob:${SHA_A})\n\nBefore.`) } });
+    await openPane(workspace, "axe.doc", { path });
+    const img = await screen.findByAltText("Shot");
+    api.docs.set(path, doc(`![Shot](blob:${SHA_A})\n\nAfter.`));
+    act(() => api.emit({ type: "topics_changed", seq: 1, topics: ["docs"] }));
+    await screen.findByText("After.", undefined, { timeout: 5000 });
+    expect(screen.getByAltText("Shot")).toBe(img);
+  });
+});

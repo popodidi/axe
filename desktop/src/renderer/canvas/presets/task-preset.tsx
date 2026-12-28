@@ -17,7 +17,7 @@ import { useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
-import { CANVAS_MARKDOWN_ALLOW, CanvasMarkdownImage, canvasMarkdownUrlTransform } from "../markdown-media";
+import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownImg, canvasMarkdownUrlTransform } from "../markdown-media";
 import { TaskRunsSection } from "./task-run-trace";
 import styles from "./task-preset.module.css";
 
@@ -159,12 +159,7 @@ export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
           {children}
         </a>
       ),
-      img: ({ src, alt }) => (
-        <CanvasMarkdownImage
-          src={typeof src === "string" ? src : undefined}
-          alt={alt}
-        />
-      ),
+      img: canvasMarkdownImg,
     }),
     [openHref],
   );

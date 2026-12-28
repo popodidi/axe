@@ -27,7 +27,7 @@ import { unwrap, useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
-import { CANVAS_MARKDOWN_ALLOW, CanvasMarkdownImage, canvasMarkdownUrlTransform } from "../markdown-media";
+import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownImg, canvasMarkdownUrlTransform } from "../markdown-media";
 import { CodeViewer } from "./code-viewer";
 import styles from "./doc-preset.module.css";
 
@@ -236,12 +236,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
           {children}
         </a>
       ),
-      img: ({ src, alt }) => (
-        <CanvasMarkdownImage
-          src={typeof src === "string" ? src : undefined}
-          alt={alt}
-        />
-      ),
+      img: canvasMarkdownImg,
     };
 
     const renderFileBody = (filePath: string, content: string, contentType?: string, markdownText?: string) => {
