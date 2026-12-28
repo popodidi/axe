@@ -15,7 +15,7 @@ import { openSettings } from "../test/settings";
 /** A version with an address, whose user was not asked yet. */
 function asks(more: Partial<MockApi["privacyState"]> = {}) {
   const api = new MockApi();
-  api.privacyState = { ...api.privacyState, blocked: null, canSend: true, notice: true, question: { wording: 1, again: false }, ...more };
+  api.privacyState = { ...api.privacyState, blocked: null, notice: true, question: { wording: 1, again: false }, ...more };
   return api;
 }
 const told = (api: MockApi) => api.calls.filter((c) => c.method === "privacy.told").map((c) => c.args[0]);
@@ -191,7 +191,7 @@ describe("the question about Usage", () => {
 describe("the setup", () => {
   it("says what Axe sends, and Change opens the switches", async () => {
     const api = new MockApi(new Map(), false);
-    api.privacyState = { ...api.privacyState, blocked: null, canSend: true, notice: true, question: { wording: 2, again: false } };
+    api.privacyState = { ...api.privacyState, blocked: null, notice: true, question: { wording: 2, again: false } };
     const { user } = mountApp(api);
     // On the screen with the button that starts the sign-in.
     await user.click(await screen.findByRole("button", { name: /^ChatGPT/ }));
@@ -222,13 +222,10 @@ describe("the Privacy page", () => {
   it("changes each switch, and Usage goes with the version check", async () => {
     const api = asks({ usage: true });
     const { user, d } = await page(api);
-    await user.click(await box(d, "Agents can send sanitized reports"));
-    expect(api.privacyState.reports).toBe(true);
     await user.click(await box(d, "Version check and crash reports"));
     expect(api.privacyState).toMatchObject({ basic: false, usage: false });
     const usage = await box(d, "Usage");
     await waitFor(() => expect(usage.disabled).toBe(true));
-    expect((await box(d, "Agents can send sanitized reports")).disabled).toBe(true);
     expect(d.textContent).toContain("counts active installs");
     expect(d.textContent).not.toMatch(/daily/i);
   });
@@ -258,24 +255,26 @@ describe("the Privacy page", () => {
     expect((await screen.findByRole("dialog", { name: "Recorded on this Mac" })).textContent).toContain("pane=chat");
   });
 
-  it("lists every report with its code; a failed one can be sent again", async () => {
+  it("lists every report with its code, to review or delete", async () => {
     const api = asks();
-    const base = { at: 1766800000, by: null, report: { text: "It hangs" } };
+    const base = { at: 1766800000, by: null, agent: false, openedAt: null };
     api.keptReports = [
-      { ...base, code: "AX-2222", title: "It hangs", sent: "person", sentAt: null, failed: "Axe could not reach the server" },
-      { ...base, code: "AX-3333", title: "Slow, chat", sent: "automatic", sentAt: 1766800000, failed: null },
-      { ...base, code: "AX-4444", title: "A draft", sent: "agent", by: "cos", sentAt: null, failed: null },
+      { ...base, code: "AX-3333", title: "Slow chat", openedAt: 1766800000 },
+      { ...base, code: "AX-4444", title: "A draft", agent: true, by: "cos", text: "A draft" },
+      { ...base, code: "AX-5555", title: "Mine" },
     ];
     const { user, d } = await page(api);
-    await within(d).findByText(/AX-2222/);
-    expect(d.textContent).toContain("Not sent. Axe could not reach the server · ");
-    expect(d.textContent).toMatch(/Sent by an agent .* AX-3333/);
+    await within(d).findByText(/AX-3333/);
+    expect(d.textContent).toMatch(/Opened on GitHub .* AX-3333/);
     expect(d.textContent).toContain("Draft by cos");
-    await user.click(within(d).getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(within(d).queryByRole("button", { name: "Retry" })).toBeNull());
+    expect(d.textContent).toContain("Draft by you");
+    expect(d.textContent).not.toMatch(/sent by an agent|sanitized/i);
     await user.click(within(d).getByRole("button", { name: "Delete AX-3333" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(d.textContent).not.toContain("AX-3333"));
+    await user.click(within(d).getAllByRole("button", { name: "Review" })[0]);
+    const r = await screen.findByRole("dialog", { name: "Report a problem" });
+    expect(within(r).getByRole<HTMLTextAreaElement>("textbox", { name: /What happened/ }).value).toBe("A draft");
   });
 });
 
@@ -283,82 +282,83 @@ describe("a problem report", () => {
   const dialog = () => screen.findByRole("dialog", { name: "Report a problem" });
   const tick = (d: HTMLElement, name: RegExp) => within(d).getByRole<HTMLInputElement>("checkbox", { name });
 
-  it("of a person starts empty, with the safe parts only", async () => {
-    const api = asks({ notice: false, question: null });
-    api.reportParts.screenshot = "data:image/png;base64,AA==";
+  const words = (d: HTMLElement) => within(d).getByRole<HTMLTextAreaElement>("textbox", { name: /What happened/ });
+  const start = async (api: MockApi) => {
     const { user } = mountApp(api);
     await settle();
     act(() => api.menuReport());
-    const d = await dialog();
-    expect(d.textContent).toContain("Nothing is sent until you press Send.");
-    expect([/App and system/, /Last hour/, /Error messages/, /Screenshot/].map((n) => tick(d, n).checked)).toEqual([true, true, false, false]);
-    expect(tick(d, /Let agents send/).checked).toBe(false);
-    const send = within(d).getByRole<HTMLButtonElement>("button", { name: "Send report" });
-    expect(send.disabled).toBe(true);
+    return { user, d: await dialog() };
+  };
+
+  it("of a person says that the issue is public, and starts with the version only", async () => {
+    // Also in a version that sends nothing.
+    const api = new MockApi();
+    api.reportParts.screenshot = "data:image/png;base64,AA==";
+    const { user, d } = await start(api);
+    expect(d.textContent).toContain("public GitHub issue");
+    expect(d.textContent).toContain("Nothing is posted until you submit it there.");
+    expect([/App and system/, /Last hour/, /Error messages/, /Screenshot/].map((n) => tick(d, n).checked)).toEqual([true, false, false, false]);
+    expect(within(d).queryByText(/agents send/i)).toBeNull();
+    await user.clear(words(d));
+    const open = within(d).getByRole<HTMLButtonElement>("button", { name: "Open GitHub issue" });
+    expect(open.disabled).toBe(true);
     await user.click(within(d).getByRole("button", { name: "View error messages" }));
     expect(d.textContent).toContain("path hidden");
-    await user.type(within(d).getByRole("textbox", { name: /What happened/ }), "It hangs");
+    await user.type(words(d), "It hangs");
+    await user.click(open);
+    expect(api.calls.find((c) => c.method === "privacy.issue")!.args).toEqual([{ code: "AX-7K2M", text: "It hangs", parts: ["system"] }]);
+    const done = await screen.findByRole("dialog", { name: "Finish on GitHub" });
+    expect(done.textContent).toContain("public once you do");
+    expect(done.textContent).not.toContain("Drag");
+    await user.click(within(done).getByRole("button", { name: "Done" }));
+    // It is kept, so it is not the start of the next report.
+    act(() => api.menuReport());
+    expect(words(await dialog()).value).toBe("");
+  });
+
+  it("says what a link cannot carry, before and after it opens", async () => {
+    const api = asks({ notice: false, question: null });
+    api.reportParts.screenshot = "data:image/png;base64,AA==";
+    api.reportParts.activity = Array.from({ length: 200 }, (_, i) => `2026-12-15 09:00:${i} desktop pane pane=chat change=opened`);
+    api.issueFiles = ["last-hour.log"];
+    const { user, d } = await start(api);
+    await user.type(words(d), "It hangs");
+    expect(within(d).queryByTestId("report-apart")).toBeNull();
     await user.click(tick(d, /Last hour/));
-    await user.click(send);
-    expect(api.calls.find((c) => c.method === "privacy.finish")!.args).toEqual([{ id: "00", text: "It hangs", parts: ["system"] }, true]);
-    expect((await screen.findByRole("dialog", { name: "Report sent" })).textContent).toContain("AX-7K2M");
+    expect((await within(d).findByTestId("report-apart")).textContent).toContain("cannot carry the log. Axe opens a folder with that file");
+    await user.click(tick(d, /Screenshot/));
+    expect(within(d).getByTestId("report-apart").textContent).toContain("the log and the screenshot");
+    await user.click(within(d).getByRole("button", { name: "Open GitHub issue" }));
+    const done = await screen.findByRole("dialog", { name: "Finish on GitHub" });
+    expect(done.textContent).toContain("Drag these files");
+    expect(done.textContent).toContain("last-hour.log");
+    expect(done.textContent).toContain("screenshot.jpg");
   });
 
-  it("that failed says so, is kept, and offers Retry", async () => {
+  it("can be copied, or kept as a draft", async () => {
     const api = asks({ notice: false, question: null });
-    api.sendFails = "Axe could not reach the server";
-    const { user } = mountApp(api);
-    await settle();
-    act(() => api.menuReport());
-    const d = await dialog();
-    await user.type(within(d).getByRole("textbox", { name: /What happened/ }), "It hangs");
-    await user.click(within(d).getByRole("button", { name: "Send report" }));
-    expect((await within(d).findByRole("alert")).textContent).toMatch(/not sent: Axe could not reach the server.*draft AX-7K2M/);
-    // It is a draft now, not the start of the next report.
-    await user.type(within(d).getByRole("textbox", { name: /What happened/ }), "!");
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    act(() => api.menuReport());
-    expect(within(await dialog()).getByRole<HTMLTextAreaElement>("textbox", { name: /What happened/ }).value).toBe("");
-  });
-
-  it("goes out with Retry", async () => {
-    const api = asks({ notice: false, question: null });
-    api.sendFails = "Axe could not reach the server";
-    const { user } = mountApp(api);
-    await settle();
-    act(() => api.menuReport());
-    const d = await dialog();
-    await user.type(within(d).getByRole("textbox", { name: /What happened/ }), "It hangs");
-    await user.click(within(d).getByRole("button", { name: "Send report" }));
-    await within(d).findByRole("button", { name: "Retry" });
-    api.sendFails = null;
-    await user.click(within(d).getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("dialog", { name: "Report sent" })).toBeTruthy();
-  });
-
-  it("cannot be sent without an address: keep or copy it", async () => {
-    const api = new MockApi();
-    const { user } = mountApp(api);
-    await settle();
-    act(() => api.menuReport());
-    const d = await dialog();
-    await within(d).findByRole("button", { name: "Keep as draft" });
-    expect(within(d).queryByRole("button", { name: /Send/ })).toBeNull();
-    const text = within(d).getByRole("textbox", { name: /What happened/ });
-    await user.clear(text);
-    await user.type(text, "It hangs");
-    await user.click(within(d).getByRole("button", { name: "Copy report" }));
+    const { user, d } = await start(api);
+    await user.type(words(d), "It hangs");
+    await user.click(within(d).getByRole("button", { name: "Copy" }));
     expect(api.clipboard[0]).toContain("It hangs");
     expect(api.clipboard[0]).toContain("Axe 0.18.0");
     // Not ticked, so not in it.
     expect(api.clipboard[0]).not.toContain("ENOENT");
     await user.click(within(d).getByRole("button", { name: "Keep as draft" }));
-    expect(api.calls.find((c) => c.method === "privacy.finish")!.args[1]).toBe(false);
+    expect(api.calls.some((c) => c.method === "privacy.keep")).toBe(true);
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Report a problem" })).toBeNull());
+    expect(api.calls.some((c) => c.method === "privacy.issue")).toBe(false);
   });
 
-  it("text that was not sent is there next time", async () => {
+  it("about security goes to the private form", async () => {
+    const api = asks({ notice: false, question: null });
+    const link = vi.spyOn(api, "openExternal");
+    const { user, d } = await start(api);
+    await user.click(within(d).getByRole("button", { name: "Report it privately" }));
+    expect(link).toHaveBeenCalledWith("https://github.com/popodidi/axe/security/advisories/new");
+  });
+
+  it("text that was not kept is there next time", async () => {
     const api = asks({ notice: false, question: null });
     const { user } = mountApp(api);
     await settle();
@@ -373,7 +373,7 @@ describe("a problem report", () => {
 
   it("of an agent waits in the chat for Review, and never opens over someone's writing", async () => {
     const api = asks({ notice: false, question: null });
-    api.reportParts = { ...api.reportParts, text: "The pane hangs", agent: true, ticked: ["system", "activity", "errors"] };
+    api.reportParts = { ...api.reportParts, text: "The pane hangs", agent: true };
     const files = [{ sha256: "b".repeat(64), name: "problem-report.json", mime: DRAFT_TYPE, size: 40 }];
     api.say(1, "bot:cos", "I prepared a problem report about Axe.", { attachments: files });
     api.say(1, "owner", "not a bot", { attachments: [{ ...files[0], sha256: "c".repeat(64) }] });
@@ -387,8 +387,7 @@ describe("a problem report", () => {
     await user.click(within(cards[0]).getByRole("button", { name: "Review" }));
     const d = await dialog();
     expect(d.textContent).toContain("cos prepared this report.");
-    expect(tick(d, /Error messages/).checked).toBe(true);
-    expect(tick(d, /Error messages/)).toBeTruthy();
+    expect(tick(d, /Error messages/).checked).toBe(false);
     expect(api.calls.find((c) => c.method === "privacy.open")!.args).toEqual([{ blob: "b".repeat(64), by: "cos" }]);
   });
 

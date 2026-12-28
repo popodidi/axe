@@ -7,15 +7,15 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use axe_telemetry::report::{self as format, Sent};
-use clap::builder::PossibleValuesParser;
 use clap::{Subcommand, ValueEnum};
 use serde_json::{json, Value};
 
-use crate::client::{Client, ClientError};
+use crate::client::Client;
 use crate::config::{self, Config, Telemetry, TelemetryLevel};
+use axe_core::telemetry::child::Start as _;
 use axe_core::telemetry::choices::{self, Answer, Choices, Switch};
-use axe_core::telemetry::report::{self, Kept};
+use axe_core::telemetry::names::Program;
+use axe_core::telemetry::report::{self, Report};
 use axe_core::telemetry::{now, off_because, send};
 use axe_core::version::telemetry_url;
 
@@ -31,8 +31,6 @@ pub enum SwitchName {
     Basic,
     /// Which features are used and how fast they run
     Usage,
-    /// Agents may send problem reports without text on their own
-    Reports,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -43,33 +41,28 @@ pub enum OnOff {
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum ReportCmd {
-    /// Write a report yourself. It is a draft on this machine until you send it
+    /// Write a report yourself. It stays on this machine until you open it
     New {
-        /// What happened, in your words. It is sent as you write it
+        /// What happened, in your words. The first line is the issue's title
         #[arg(long)]
         text: String,
-        #[arg(long, value_parser = PossibleValuesParser::new(format::problems()), default_value = "other", hide_possible_values = true)]
-        problem: String,
-        #[arg(long, value_parser = PossibleValuesParser::new(format::areas()), default_value = "other", hide_possible_values = true)]
-        area: String,
-        /// Leave out the last hour of the local activity log
+        /// Add the last hour of the local activity log
         #[arg(long)]
-        no_activity: bool,
+        activity: bool,
         /// Leave out the version and the system
         #[arg(long)]
         no_system: bool,
     },
-    /// Prepare a report for the user, who looks at it in Axe (macOS) and sends it (for agents)
+    /// Open a report as a filled-in GitHub issue, which is public once you submit it there
+    ///
+    /// Without a browser on this machine it prints the link. What is too long
+    /// for a link is saved to a folder, for you to drag into the issue
+    Open { code: String },
+    /// Prepare a report for the user, who looks at it in Axe (macOS) and opens the issue (for agents)
     ///
     /// Posts it in the chat, where it has a Review button. Outside a chat it
-    /// is kept as a draft on this machine. Nothing is sent
+    /// is kept as a draft on this machine. Nothing is posted on GitHub
     Draft {
-        /// What kind of problem it is
-        #[arg(long, value_parser = PossibleValuesParser::new(format::problems()))]
-        problem: String,
-        /// Which part of Axe it is about
-        #[arg(long, value_parser = PossibleValuesParser::new(format::areas()))]
-        area: String,
         /// What happened. The user reads and can change it
         #[arg(long)]
         text: String,
@@ -77,27 +70,13 @@ pub enum ReportCmd {
         #[arg(long)]
         chat: Option<String>,
     },
-    /// Send a report without any text, if the user allowed it (for agents)
-    ///
-    /// It has the two names, the version, the system and the last hour of
-    /// the activity log. Each problem once a day, and five in all
-    Auto {
-        /// What kind of problem it is
-        #[arg(long, value_parser = PossibleValuesParser::new(format::problems()))]
-        problem: String,
-        /// Which part of Axe it is about
-        #[arg(long, value_parser = PossibleValuesParser::new(format::areas()))]
-        area: String,
-    },
-    /// The reports on this machine, newest first: drafts and what was sent
+    /// The reports on this machine, newest first
     List {
         #[arg(long)]
         json: bool,
     },
     /// Everything that is in a report
     Show { code: String },
-    /// Send a draft, or try again
-    Send { code: String },
     /// Delete a report from this machine
     Rm { code: String },
 }
@@ -312,8 +291,7 @@ pub fn status(as_json: bool) -> Result<()> {
     let why = why_not(&cfg);
     if as_json {
         let v = json!({
-            "basic": basic, "usage": usage, "reports": c.auto_reports,
-            "answered": c.usage.is_some(), "recording": off_because(&cfg).is_none(),
+            "basic": basic, "usage": usage, "answered": c.usage.is_some(), "recording": off_because(&cfg).is_none(),
             "maximum": cfg.send, "last_sent": last, "sending": send::describe(&cfg),
             "dir": dir(&cfg), "spec": telemetry_url(),
         });
@@ -325,10 +303,6 @@ pub fn status(as_json: bool) -> Result<()> {
     println!(
         "usage    {:<4} features used and how fast they run",
         on(usage)
-    );
-    println!(
-        "reports  {:<4} agents may send problem reports without text",
-        on(c.auto_reports)
     );
     if !why.is_empty() {
         println!("{why}");
@@ -363,7 +337,6 @@ pub fn set(actor: &str, switch: SwitchName, to: OnOff) -> Result<()> {
     let switch = match switch {
         SwitchName::Basic => Switch::Basic,
         SwitchName::Usage => Switch::Usage,
-        SwitchName::Reports => Switch::Reports,
     };
     Choices::change(&d, |c| c.set(switch, on, now()))?;
     status(false)
@@ -374,80 +347,55 @@ pub fn report(client: &dyn Fn() -> Client, actor: &str, command: &ReportCmd) -> 
     let cfg = load()?;
     let kept = report::dir(&cfg);
     let agent = by_agent(actor);
-    let who = || {
-        let bot = std::env::var("AXE_BOT").ok().filter(|b| !b.is_empty());
-        let task = std::env::var("AXE_TASK").ok().filter(|t| !t.is_empty());
-        bot.or_else(|| task.map(|t| format!("task {t}")))
-    };
     match command {
         ReportCmd::New {
             text,
-            problem,
-            area,
-            no_activity,
+            activity,
             no_system,
         } => {
             if agent {
                 bail!("a report in the user's name is theirs to write; `axe report draft` prepares one for them");
             }
-            let mut r = report::new(&cfg, Sent::Person, problem, area);
-            r.text = given(text)?;
-            if *no_activity {
-                r.activity.clear();
+            let mut r = report::new(&cfg, given(text)?);
+            if *activity {
+                r.activity = report::activity(&dir(&cfg), now());
             }
             if *no_system {
                 r.system = None;
             }
-            let k = Kept {
-                report: r.json(),
-                by: None,
-                sent_at: None,
-                failed: None,
-            };
-            r.write()?;
-            report::keep(&kept, &k)?;
-            println!("Draft {}. Look at all of it: axe report show {0}", k.code());
-            match send::allowed::destination(&cfg) {
-                Some(_) => println!("Send it: axe report send {}", k.code()),
-                None => println!("It stays here: this version of axe has no address to send to"),
-            }
+            report::keep(&kept, &r)?;
+            println!("Draft {0}. All of it: axe report show {0}", r.code);
+            println!("Open it as a GitHub issue: axe report open {}", r.code);
         }
-        ReportCmd::Draft {
-            problem,
-            area,
-            text,
-            chat,
-        } => {
+        ReportCmd::Open { code } => {
+            if agent {
+                bail!("the user opens the issue, not an agent");
+            }
+            open(&kept, report::show(&kept, code)?)?;
+        }
+        ReportCmd::Draft { text, chat } => {
             let text = given(text)?;
             let chat = match chat {
                 Some(c) => Some(crate::cli::chat_id(c)?),
                 None => crate::cli::context_chat(),
             };
             if let Some(chat) = chat {
-                let id = post_draft(&client(), chat, problem, area, &text)?;
-                println!("The user can review it in chat {chat} (#{id}). Nothing was sent");
+                let id = post_draft(&client(), chat, text)?;
+                println!("The user can review it in chat {chat} (#{id}). Nothing is on GitHub yet");
                 return Ok(());
             }
-            let mut r = report::new(&cfg, Sent::Agent, problem, area);
-            r.text = text;
-            r.write()?;
-            let k = Kept {
-                report: r.json(),
-                by: who(),
-                sent_at: None,
-                failed: None,
+            let set = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+            let r = Report {
+                agent: true,
+                by: set("AXE_BOT").or_else(|| set("AXE_TASK").map(|t| format!("task {t}"))),
+                ..report::new(&cfg, text)
             };
-            report::keep(&kept, &k)?;
+            report::keep(&kept, &r)?;
             println!(
-                "Draft {}. The user can review and send it in Axe (macOS) on this machine, under \
-                 Settings, Privacy. Nothing was sent",
-                k.code()
+                "Draft {}. The user can review it and open the issue in Axe (macOS) on this \
+                 machine, under Settings, Privacy. Nothing is on GitHub yet",
+                r.code
             );
-        }
-        ReportCmd::Auto { problem, area } => {
-            server_allows(&cfg, &client())?;
-            let k = report::automatic(&cfg, problem, area, who())?;
-            sent(&k)?;
         }
         ReportCmd::List { json: as_json } => {
             let all = report::list(&kept);
@@ -458,42 +406,18 @@ pub fn report(client: &dyn Fn() -> Client, actor: &str, command: &ReportCmd) -> 
             if all.is_empty() {
                 println!("no reports");
             }
-            for k in all {
-                let at = k.report["at"].as_u64().unwrap_or(0);
-                let state = match (k.sent_at, &k.failed) {
-                    (Some(at), _) => format!("sent {}", time(at)),
-                    (None, Some(why)) => format!("not sent: {why}"),
-                    (None, None) => "draft".into(),
+            for r in all {
+                let state = match r.opened_at {
+                    Some(at) => format!("opened on GitHub {}", time(at)),
+                    None => "draft".into(),
                 };
-                let by = k.by.as_ref().map_or(String::new(), |b| format!("  by {b}"));
-                println!("{}  {}  {}  ({state}){by}", k.code(), time(at), k.title());
+                let by = r.by.as_ref().map_or(String::new(), |b| format!("  by {b}"));
+                println!("{}  {}  {}  ({state}){by}", r.code, time(r.at), r.title());
             }
         }
         ReportCmd::Show { code } => {
-            let k = report::show(&kept, code)?;
-            println!("{}", serde_json::to_string_pretty(&k)?);
-        }
-        ReportCmd::Send { code } => {
-            let mut k = report::show(&kept, code)?;
-            match k.report()?.sent {
-                Sent::Automatic => {
-                    if agent {
-                        if let Some(why) = report::automatic_off(&cfg) {
-                            bail!("not sent: {why}");
-                        }
-                        server_allows(&cfg, &client())?;
-                    }
-                }
-                _ if agent => bail!("the user sends this one, not an agent"),
-                // The app hides names and paths in what an agent wrote, and
-                // shows the result first.
-                Sent::Agent => bail!(
-                    "an agent wrote {code}: review and send it in Axe (macOS), under Settings, Privacy"
-                ),
-                Sent::Person => {}
-            }
-            report::send(&cfg, &mut k)?;
-            sent(&k)?;
+            let r = report::show(&kept, code)?;
+            println!("{}", serde_json::to_string_pretty(&r)?);
         }
         ReportCmd::Rm { code } => {
             if agent {
@@ -506,52 +430,79 @@ pub fn report(client: &dyn Fn() -> Client, actor: &str, command: &ReportCmd) -> 
     Ok(())
 }
 
-/// The admin of the axe server this agent works for may allow less than its
-/// user does. A server that does not answer has allowed nothing.
-fn server_allows(cfg: &Telemetry, c: &Client) -> Result<()> {
-    if report::automatic_off(cfg).is_some() {
-        // That is the reason to give.
-        return Ok(());
+/// `axe report open`.
+fn open(kept: &std::path::Path, mut r: Report) -> Result<()> {
+    if r.agent {
+        // The app hides names and paths in what an agent wrote, and shows the
+        // result first.
+        bail!(
+            "an agent wrote {}: review it in Axe (macOS), under Settings, Privacy",
+            r.code
+        );
     }
-    let r = c.get_timeout::<Value>("/api/telemetry", &[], Some(Duration::from_secs(5)));
-    let code = |e: &anyhow::Error| e.downcast_ref::<ClientError>().and_then(|e| e.code);
-    let draft = "`axe report draft` prepares one for the user to look at and send";
-    match r {
-        Ok(v) if v["max"] == "usage" => Ok(()),
-        Ok(_) => bail!("not sent: {}. {draft}", report::SERVER_LESS),
-        // An older server has no maximum.
-        Err(e) if matches!(code(&e), Some(404 | 405)) => Ok(()),
-        Err(e) => bail!(
-            "not sent: the axe server did not say whether its admin allows it ({e:#}). {draft}"
-        ),
+    let issue = r.issue();
+    let files = report::attach(kept, &r.code, &issue.files)?;
+    r.opened_at = Some(now());
+    report::keep(kept, &r)?;
+    if browse(&issue.url) {
+        println!("A new GitHub issue is open in your browser.");
+    } else {
+        println!("Open this link for a new GitHub issue:\n\n{}\n", issue.url);
     }
+    println!("The issue is public once you submit it there.");
+    if let Some(folder) = files {
+        println!("\nThese files are not in the link. Drag them into the issue:");
+        for (name, _) in &issue.files {
+            println!("  {}", folder.join(name).display());
+        }
+    }
+    println!(
+        "\nFor a security problem, use the private form instead: {}",
+        report::SECURITY
+    );
+    Ok(())
 }
 
-fn given(text: &str) -> Result<String> {
+/// Opens `url` in the user's browser. False: there is none here.
+fn browse(url: &str) -> bool {
+    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    let program = match std::env::consts::OS {
+        "macos" if !set("SSH_CONNECTION") => "/usr/bin/open",
+        "linux" if set("DISPLAY") || set("WAYLAND_DISPLAY") => "xdg-open",
+        _ => return false,
+    };
+    let mut c = std::process::Command::new(program);
+    c.arg(url).stdin(std::process::Stdio::null());
+    c.stdout(std::process::Stdio::null());
+    c.stderr(std::process::Stdio::null());
+    let Ok(mut child) = c.spawn_as(Program::Tool) else {
+        return false;
+    };
+    // One that still runs after this is the browser itself.
+    for _ in 0..30 {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+fn given(text: &str) -> Result<&str> {
     let text = text.trim();
     if text.is_empty() {
         bail!("say what happened");
     }
-    if text.len() > format::MAX_TEXT {
-        bail!("the text is over {} bytes", format::MAX_TEXT);
+    if text.len() > report::MAX_TEXT {
+        bail!("the text is over {} bytes", report::MAX_TEXT);
     }
-    Ok(text.to_string())
-}
-
-fn sent(k: &Kept) -> Result<()> {
-    match &k.failed {
-        None => println!("Sent. Its code is {}", k.code()),
-        Some(why) => bail!(
-            "{} was not sent: {why}. It is kept as a draft; try again: axe report send {0}",
-            k.code()
-        ),
-    }
-    Ok(())
+    Ok(text)
 }
 
 /// The draft as a message with a file that Axe (macOS) shows as a card.
-fn post_draft(c: &Client, chat: i64, problem: &str, area: &str, text: &str) -> Result<Value> {
-    let draft = json!({"v": 1, "problem": problem, "area": area, "text": text}).to_string();
+fn post_draft(c: &Client, chat: i64, text: &str) -> Result<Value> {
+    let draft = json!({"v": 1, "text": text}).to_string();
     let part = std::env::temp_dir().join(format!("axe-report-{}.json", uuid::Uuid::new_v4()));
     std::fs::write(&part, &draft).with_context(|| format!("write {}", part.display()))?;
     let blob = c.put_blob(&part, DRAFT_TYPE);
@@ -560,7 +511,7 @@ fn post_draft(c: &Client, chat: i64, problem: &str, area: &str, text: &str) -> R
         "POST",
         &format!("/api/chats/{chat}/messages"),
         json!({
-            "text": "I prepared a problem report about Axe. Nothing is sent until you review it and press Send.",
+            "text": "I prepared a problem report about Axe. Review it, then open it as a GitHub issue. Nothing is public until you submit it there.",
             "attachments": [{"sha256": blob?["sha256"], "name": "problem-report.json",
                 "mime": DRAFT_TYPE, "size": draft.len()}],
             "idempotency_key": format!("report-{}", uuid::Uuid::new_v4()),

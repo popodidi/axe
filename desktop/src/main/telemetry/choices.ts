@@ -21,7 +21,6 @@ export type Choices = {
   basic_at?: number | null;
   usage?: boolean | null;
   usage_at?: number | null;
-  auto_reports?: boolean;
   wording?: number | null;
   /** When the question was shown: at most twice. */
   asked?: number[];
@@ -105,12 +104,11 @@ export const noticed = ({ notice_logged: _logged, ...c }: Choices, now: number):
 /** Who changes a switch has seen what it is about, so that counts as the notice. */
 export function withSwitch(before: Choices, which: Switch, on: boolean, now: number): Choices {
   const c = noticed(before, now);
-  if (which === "reports") return { ...c, auto_reports: on };
   if (which === "usage") return c.usage === on ? c : { ...c, usage: on, usage_at: now };
   const basic = (c.basic ?? true) === on ? c : { ...c, basic: on, basic_at: now };
   if (on) return basic;
   // Turning Basic off is a no to everything Axe sends by itself.
-  return { ...basic, auto_reports: false, ...(basic.usage === true && { usage: false, usage_at: now }) };
+  return { ...basic, ...(basic.usage === true && { usage: false, usage_at: now }) };
 }
 
 /** Whether to ask about Usage now, and if so whether for the second time. Never after a yes or a no, and not a third time. */

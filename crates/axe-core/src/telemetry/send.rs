@@ -19,7 +19,7 @@
 //! `store`); another one at the same time only records.
 pub mod allowed;
 mod batches;
-pub(super) mod carrier;
+mod carrier;
 mod outbox;
 
 use std::collections::HashSet;

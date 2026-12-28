@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe, axeBinary } from "./axe-server";
 import { dismissOffer } from "./dismiss-offer";
+import { gallery } from "./gallery";
 import events from "../../src/shared/telemetry-events.json" with { type: "json" };
 
 const MARK = "zq7marker";
@@ -226,5 +227,62 @@ test("either switch turns it off, and the limits are the ones of axe itself", as
     await page.waitForTimeout(2500);
     await app.close();
     expect(readdirSync(home, { recursive: true, encoding: "utf8" }).filter((f) => f.includes("telemetry"))).toEqual([]);
+  }
+});
+
+test("a problem report opens a filled-in GitHub issue and goes nowhere else", async () => {
+  const asked: string[] = [];
+  const host = createServer((req, res) => {
+    const parts: Buffer[] = [];
+    req.on("data", (d: Buffer) => parts.push(d)).on("end", () => (asked.push(`${req.method} ${req.url} ${Buffer.concat(parts).toString("latin1")}`), res.end("{}")));
+  });
+  await new Promise<void>((ok) => host.listen(0, "127.0.0.1", ok));
+  const home = mkdtempSync(join(tmpdir(), "axe-report-home-"));
+  mkdirSync(join(home, ".config", "axe"), { recursive: true });
+  writeFileSync(join(home, ".config", "axe", "config.toml"), `[telemetry]\nendpoint = "http://127.0.0.1:${(host.address() as { port: number }).port}"\n`);
+  const { app, page } = await launch(home, { AXE_DESKTOP_APP_MENU: "1" });
+  try {
+    // What leaves for the browser and the file manager: recorded, not opened.
+    await app.evaluate(({ shell }) => {
+      const g = globalThis as { __opened?: string[]; __folders?: string[] };
+      [g.__opened, g.__folders] = [[], []];
+      shell.openExternal = async (url: string) => void g.__opened!.push(url);
+      shell.openPath = async (path: string) => (g.__folders!.push(path), "");
+    });
+    const opened = () => app.evaluate(() => (globalThis as { __opened?: string[] }).__opened!);
+    const report = async () => {
+      expect(await app.evaluate(() => (globalThis as unknown as { __axeDesktop: { appMenu: { click(id: string): boolean } } }).__axeDesktop.appMenu.click("report-problem"))).toBe(true);
+      return page.getByRole("dialog", { name: "Report a problem" });
+    };
+    const words = `${MARK}: 停住了 & then #7\nsecond line`;
+    let dialog = await report();
+    await dialog.getByLabel("What happened?").fill(words);
+    await gallery(app, page, "app-dialog");
+    await dialog.getByRole("button", { name: "Open GitHub issue" }).click();
+    await expect(page.getByRole("dialog", { name: "Finish on GitHub" })).toBeVisible();
+    const [url, ...more] = (await opened()).map((u) => new URL(u));
+    expect(more).toEqual([]);
+    expect(url.origin + url.pathname).toBe("https://github.com/popodidi/axe/issues/new");
+    expect(url.searchParams.get("title")).toBe(`${MARK}: 停住了 & then #7`);
+    // Only what was ticked at first: the words, the version and the system.
+    expect(url.searchParams.get("body")).toMatch(new RegExp(`^### What happened\\?\n\n${words}\n\n### Version and system\n\n[^\n]+$`));
+    expect(await app.evaluate(() => (globalThis as { __folders?: string[] }).__folders)).toEqual([]);
+    await page.getByRole("button", { name: "Done" }).click();
+
+    dialog = await report();
+    await dialog.getByLabel("What happened?").fill(words);
+    await dialog.getByRole("checkbox", { name: /^Screenshot of this window/ }).check();
+    await dialog.getByRole("button", { name: "Open GitHub issue" }).click();
+    await expect(page.getByTestId("report-opened")).toContainText(/screenshot\.(jpg|png)/);
+    await gallery(app, page, "app-opened");
+    const [folder] = await app.evaluate(() => (globalThis as { __folders?: string[] }).__folders!);
+    expect(readdirSync(folder)).toEqual([expect.stringMatching(/^screenshot\.(jpg|png)$/)]);
+    await page.getByRole("button", { name: "Done" }).click();
+    await page.waitForTimeout(1500);
+    // The telemetry host hears of updates and usage, never of a report.
+    expect(asked.filter((a) => a.includes("report") || a.includes(MARK))).toEqual([]);
+  } finally {
+    await app.close();
+    await new Promise<void>((ok) => host.close(() => ok()));
   }
 });

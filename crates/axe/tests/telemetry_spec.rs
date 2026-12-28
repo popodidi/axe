@@ -497,12 +497,10 @@ fn the_logs_record_only_what_the_list_has() {
 }
 
 /// What a problem report may have: `report.json`, the last hour of every
-/// local log with what each field may hold. The kinds of problem and the
-/// areas in it are written by hand.
+/// local log with what each field may hold.
 #[test]
 fn a_report_holds_what_the_logs_do() {
     let path = "telemetry/report.json";
-    let mut report: Value = serde_json::from_str(&text(path)).unwrap();
     let mut events: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for path in [SERVER_EVENTS, DESKTOP_EVENTS] {
@@ -536,12 +534,7 @@ fn a_report_holds_what_the_logs_do() {
         }
     }
     names.insert("source_file".into(), source_files().into_iter().collect());
-    report["events"] = json!(events);
-    report["names"] = json!(names);
-    for list in ["problems", "areas"] {
-        let names = report[list].as_array().unwrap();
-        assert!(names.contains(&json!("other")), "{list}");
-    }
+    let report = json!({ "events": events, "names": names });
     let report = serde_json::to_string_pretty(&report).unwrap();
     generated(path, &format!("{report}\n"));
 }

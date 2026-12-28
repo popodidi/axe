@@ -85,14 +85,14 @@ for (const scheme of ["light", "dark"] as const) {
       await page.evaluate(() => {
         const { api } = (window as unknown as Lab).lab;
         const at = Math.floor(Date.now() / 1000) - 3600;
-        const base = { at, by: null, failed: null, sentAt: null, report: {} };
+        const base = { at, by: null, agent: false, openedAt: null };
         api.privacyState = { ...api.privacyState, notice: false, question: null, usage: true, lastSent: at };
         api.keptReports = [
-          { ...base, code: "AX-7K2M", title: "The chat pane stays empty after a restart", sent: "person", failed: "Axe could not reach the server" },
-          { ...base, code: "AX-Q4TD", title: "Slow, chat", sent: "automatic", sentAt: at },
-          { ...base, code: "AX-9HWB", title: "A task never leaves the queue", sent: "agent", by: "cos" },
-          { ...base, code: "AX-L3NG", title: "After I moved the window to the second display, the chat pane stayed empty and n…", sent: "person", failed: "Axe could not reach the server" },
-          { ...base, code: "AX-W2DE", title: "https://example.com/a-very-long-address-without-any-space/that-never-breaks/ind…", sent: "agent", by: "a-bot-with-a-long-name" },
+          { ...base, code: "AX-7K2M", title: "The chat pane stays empty after a restart", openedAt: at },
+          { ...base, code: "AX-Q4TD", title: "Chat is slow" },
+          { ...base, code: "AX-9HWB", title: "A task never leaves the queue", agent: true, by: "cos" },
+          { ...base, code: "AX-L3NG", title: "After I moved the window to the second display, the chat pane stayed empty and n…", openedAt: at },
+          { ...base, code: "AX-W2DE", title: "https://example.com/a-very-long-address-without-any-space/that-never-breaks/ind…", agent: true, by: "a-bot-with-a-long-name" },
         ];
         api.reportParts.activity = Array.from({ length: 60 }, (_, i) => `2026-12-24 09:${String(i).padStart(2, "0")}:12 desktop pane count=${i + 1} ms=${i * 31} pane=${["chat", "task", "doc"][i % 3]} change=opened`).reverse();
       });
@@ -137,7 +137,7 @@ for (const scheme of ["light", "dark"] as const) {
           expect(Math.abs(e.end - edges[0].end)).toBeLessThanOrEqual(1);
           expect(e.box).toBeLessThan(e.inside);
         }
-        for (const name of ["Version check and crash reports", "Usage", "Agents can send sanitized reports"]) {
+        for (const name of ["Version check and crash reports", "Usage"]) {
           const [title, control] = await Promise.all([d.getByText(name, { exact: true }), d.getByRole("switch", { name })].map(async (l) => (await l.boundingBox())!));
           expect(Math.abs(title.y + title.height / 2 - control.y - control.height / 2)).toBeLessThanOrEqual(1);
         }
@@ -159,42 +159,67 @@ for (const scheme of ["light", "dark"] as const) {
       await d.getByRole("button", { name: "Privacy", exact: true }).click();
       await d.getByTestId("privacy-blocked").waitFor();
       await shot(page, "privacy-no-address");
-      await d.getByRole("button", { name: "Report a problem…" }).click();
-      const r = page.getByRole("dialog", { name: "Report a problem" });
-      await r.getByRole("textbox").fill("The chat pane stays empty after a restart.");
-      await expect(r.getByRole("button", { name: /Send/ })).toHaveCount(0);
-      await shot(page, "report-no-address");
     });
 
-    test("the report of a person, and one that was not sent", async ({ page }) => {
-      await page.goto("/?privacy=1");
+    test("the report of a person, up to the issue", async ({ page }) => {
+      await page.goto("/");
       await page.getByTestId("hud-card").waitFor();
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByRole("combobox").fill("report a prob");
+      await page.getByText("Report a problem", { exact: true }).waitFor();
+      await shot(page, "report-search");
+      await page.keyboard.press("Escape");
       const picture = await page.evaluate(window1);
       await page.evaluate((screenshot) => {
         const { api } = (window as unknown as Lab).lab;
-        api.privacyState = { ...api.privacyState, notice: false, question: null };
         api.reportParts = { ...api.reportParts, screenshot, activity: Array.from({ length: 128 }, (_, i) => `2026-12-24 09:12:${String(i % 60).padStart(2, "0")} desktop pane count=1 pane=chat change=opened`) };
         api.menuReport();
       }, picture);
       const d = page.getByRole("dialog", { name: "Report a problem" });
       await d.waitFor();
-      await shot(page, "report-person");
+      await shot(page, "report-start");
       await d.getByRole("textbox").fill("The chat pane stays empty after a restart. I waited a minute and opened it again.");
-      for (const part of ["last hour of activity", "error messages", "screenshot of this window"]) await d.getByRole("button", { name: `View ${part}` }).click();
+      await shot(page, "report-person");
+      await d.getByRole("checkbox", { name: /Error messages/ }).check();
+      await expect(d.getByTestId("report-apart")).toHaveCount(0);
+      for (const part of ["last hour of the log", "error messages", "screenshot of this window"]) await d.getByRole("button", { name: `View ${part}` }).click();
       await shot(page, "report-parts");
-      for (const part of ["last hour of activity", "error messages", "screenshot of this window"]) await d.getByRole("button", { name: `Hide ${part}` }).click();
-      await page.evaluate(() => void ((window as unknown as Lab).lab.api.sendFails = "Axe could not reach the server"));
-      await d.getByRole("button", { name: "Send report" }).click();
-      await d.getByRole("alert").waitFor();
-      await d.getByRole("alert").scrollIntoViewIfNeeded();
-      await shot(page, "report-failed");
-      await page.setViewportSize({ width: 760, height: 560 });
-      await fits(page, "Report a problem");
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.evaluate(() => void ((window as unknown as Lab).lab.api.sendFails = null));
-      await d.getByRole("button", { name: "Retry" }).click();
-      await page.getByRole("dialog", { name: "Report sent" }).waitFor();
-      await shot(page, "report-sent");
+      for (const part of ["last hour of the log", "error messages", "screenshot of this window"]) await d.getByRole("button", { name: `Hide ${part}` }).click();
+      await d.getByRole("checkbox", { name: /Last hour/ }).check();
+      await d.getByRole("checkbox", { name: /Screenshot/ }).check();
+      await expect(d.getByTestId("report-apart")).toContainText("the log and the screenshot");
+      await shot(page, "report-long");
+      // The buttons stay on one line, also in the smallest window.
+      for (const size of [{ width: 760, height: 560 }, { width: 560, height: 480 }, { width: 1440, height: 900 }]) {
+        await page.setViewportSize(size);
+        await settled(page);
+        await fits(page, "Report a problem");
+        const tops = await Promise.all(["Cancel", "Keep as draft", "Copy", "Open GitHub issue"].map(async (name) => (await d.getByRole("button", { name, exact: true }).boundingBox())!.y));
+        expect(new Set(tops).size).toBe(1);
+      }
+      await page.evaluate(() => void ((window as unknown as Lab).lab.api.issueFiles = ["last-hour.log"]));
+      await d.getByRole("button", { name: "Open GitHub issue" }).click();
+      const done = page.getByRole("dialog", { name: "Finish on GitHub" });
+      await done.waitFor();
+      await fits(page, "Finish on GitHub");
+      await shot(page, "report-opened-files");
+      await done.getByRole("button", { name: "Done" }).click();
+      // One with the words and the version only: nothing to drag.
+      await page.evaluate(() => {
+        const { api } = (window as unknown as Lab).lab;
+        api.issueFiles = [];
+        api.menuReport();
+      });
+      await d.getByRole("textbox").fill("Search finds no task by its number.");
+      await d.getByRole("button", { name: "Open GitHub issue" }).click();
+      await done.waitFor();
+      await shot(page, "report-opened");
+      await done.getByRole("button", { name: "Done" }).click();
+      await page.evaluate(() => (window as unknown as Lab).lab.api.menuReport());
+      await d.getByRole("textbox").fill("Search finds no task by its number.");
+      await d.getByRole("button", { name: "Keep as draft" }).click();
+      await page.getByText("Kept as a draft: AX-7K2M").waitFor();
+      await shot(page, "report-draft");
     });
 
     test("the report of an agent", async ({ page }) => {
@@ -206,11 +231,10 @@ for (const scheme of ["light", "dark"] as const) {
         api.reportParts = {
           ...api.reportParts,
           agent: true,
-          ticked: ["system", "activity", "errors"],
           text: "The task list stays empty for about 20 seconds after the server restarts. It happened 3 times in the last hour.",
           errors: ["TypeError: Cannot read properties of undefined (reading 'panes')\n    at restore ([path hidden]:41:9)", "Error: 503 from [name hidden]: the server is starting"],
         };
-        api.say(1, "bot:cos", "I prepared a problem report about Axe. Nothing is sent until you review it and press Send.", { attachments: [{ sha256: "b".repeat(64), name: "problem-report.json", mime, size: 90 }] });
+        api.say(1, "bot:cos", "I prepared a problem report about Axe. Review it, then open it as a GitHub issue. Nothing is public until you submit it there.", { attachments: [{ sha256: "b".repeat(64), name: "problem-report.json", mime, size: 90 }] });
       }, DRAFT_TYPE);
       const card = page.getByTestId("report-card");
       await card.waitFor();

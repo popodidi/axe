@@ -1340,10 +1340,6 @@
       }
     },
     "VersionCheck": {
-      "auto_reports_on": {
-        "number": 8,
-        "type": "bool"
-      },
       "crashes": {
         "number": 6,
         "type": "uint32"
@@ -1499,6 +1495,8 @@
       "install-node-stt": 68,
       "install-runtime": 44,
       "install-update": 98,
+      "issue-report": 156,
+      "keep-report": 155,
       "list-bots": 39,
       "list-chats": 36,
       "list-messages": 49,
@@ -1869,15 +1867,19 @@
       "reply-cancel": 225,
       "reply-chip": 226,
       "reply-quote": 227,
+      "report-apart": 400,
       "report-cancel": 327,
       "report-card": 328,
       "report-copy": 329,
       "report-delete": 330,
       "report-dialog": 331,
+      "report-issue": 401,
       "report-keep": 332,
+      "report-opened": 402,
       "report-problem": 333,
       "report-retry": 334,
       "report-review": 335,
+      "report-security": 403,
       "report-send": 336,
       "report-view": 337,
       "report-view-part": 338,

@@ -273,12 +273,12 @@ enum Cmd {
         #[command(subcommand)]
         command: TelemetryCmd,
     },
-    /// Report a problem with axe: write, look at and send reports
+    /// Report a problem with axe: write a report and open it as a GitHub issue
     ///
-    /// A report is a file on this machine until it is sent: what you write,
-    /// the version and system, and the last hour of the activity log. You
-    /// see all of it first (`axe report show`). Agents prepare one with
-    /// `draft`, for you to review
+    /// A report is a file on this machine: what you write, and the version
+    /// and system. `axe report open` fills in a public GitHub issue with it,
+    /// in your browser, and you submit it there. Axe posts nothing itself.
+    /// Agents prepare one with `draft`, for you to review
     Report {
         #[command(subcommand)]
         command: crate::telemetry_cli::ReportCmd,
@@ -10214,11 +10214,10 @@ fn print_telemetry(
         if since.is_some_and(|t| at < t) || until.is_some_and(|t| at >= t) {
             continue;
         }
-        let line = if json {
-            row["process"] = json!(process);
-            row.to_string()
-        } else {
-            telemetry_line(process, &row)
+        row["process"] = json!(process);
+        let line = match json {
+            true => row.to_string(),
+            false => axe_core::telemetry::report::line_text(&row),
         };
         if writeln!(out, "{line}").is_err() {
             return Ok(());
@@ -10231,25 +10230,6 @@ fn print_telemetry(
 /// When a line was, in milliseconds since 1970.
 fn telemetry_at(row: &Value) -> i64 {
     row["at"].as_i64().unwrap_or(0) * 1000 + row["at_ms"].as_i64().unwrap_or(0)
-}
-
-/// `2026-12-24T05:00:00Z server op op=task.add ... count=3`.
-fn telemetry_line(process: &str, row: &Value) -> String {
-    let digits = match row["at_ms"].is_null() {
-        true => chrono::SecondsFormat::Secs,
-        false => chrono::SecondsFormat::Millis,
-    };
-    let at = chrono::DateTime::from_timestamp_millis(telemetry_at(row))
-        .map(|t| t.to_rfc3339_opts(digits, true))
-        .unwrap_or_default();
-    let mut line = format!("{at} {process} {}", row["event"].as_str().unwrap_or("?"));
-    for (k, v) in row.as_object().into_iter().flatten() {
-        if !matches!(k.as_str(), "at" | "at_ms" | "run" | "seq" | "event") {
-            let v = v.as_str().map_or_else(|| v.to_string(), String::from);
-            line.push_str(&format!(" {k}={v}"));
-        }
-    }
-    line
 }
 
 /// What `axe node` needs to replace itself (`[node] auto_upgrade`,

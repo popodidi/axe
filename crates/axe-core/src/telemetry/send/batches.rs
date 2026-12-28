@@ -157,7 +157,6 @@ pub fn basic(
                 "starts": runs(false),
                 "crashes": runs(true),
                 "usage_on": allowed.usage_since.is_some(),
-                "auto_reports_on": allowed.auto_reports,
             }),
         ));
     }

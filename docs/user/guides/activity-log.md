@@ -125,7 +125,7 @@ day, with no id.
 
 ```sh
 axe telemetry status               # the switches, and when data was last sent
-axe telemetry set usage on         # or off; also: basic, reports
+axe telemetry set usage on         # or off; also: basic
 axe telemetry ask                  # the question about Usage, if it is open
 axe telemetry inspect --outgoing   # the uploads that wait, as they will be sent
 ```
@@ -151,22 +151,25 @@ allows. See [`[telemetry]`](../reference/config.md).
 
 ```sh
 axe report new --text "The task list stays empty after a restart"
-axe report list                    # drafts, and what was sent, with their codes
 axe report show AX-7K2M            # everything that is in it
-axe report send AX-7K2M            # send it, or try again
+axe report open AX-7K2M            # open it as a GitHub issue
+axe report list                    # every report on this machine
 ```
 
-A report has your words, the version and system, and the last hour of this log
-(`--no-system` and `--no-activity` leave them out). It is a draft on your
-machine until you send it, and is kept for 90 days. One that did not go through
-stays a draft.
+`axe report open` opens a new GitHub issue in your browser, with the report
+filled in. Without a browser it prints the link. The issue is public once you
+submit it there; axe posts nothing itself. For a security problem, use the
+[private form](https://github.com/popodidi/axe/security/advisories/new)
+instead.
 
-An agent prepares one with `axe report draft`: it waits in the chat behind a
-**Review** button, or in **Settings → Privacy**, until you send it. If you turn
-on `reports`, `axe report auto` also lets it send one without asking: two names
-from the [public lists](../../../telemetry/README.md#problem-reports), the
-version, the system and the last hour, and no text. Each problem goes once a
-day, five in all.
+A report has your words and the version and system (`--no-system` leaves them
+out). `--activity` adds the last hour of this log. A log that is too long for a
+link is saved to a file, for you to drag into the issue. Reports stay on your
+machine for 90 days.
+
+An agent prepares one with `axe report draft --text`: it waits in the chat
+behind a **Review** button, or in **Settings → Privacy** of Axe (macOS). Only
+you can open the issue.
 
 ## Turn it off
 

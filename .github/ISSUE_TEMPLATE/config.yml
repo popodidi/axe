@@ -1,0 +1,6 @@
+# Axe opens its problem reports as a blank issue with the text filled in.
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/popodidi/axe/security/advisories/new
+    about: Report it privately. Only the maintainers see it.
