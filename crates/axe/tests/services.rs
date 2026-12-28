@@ -1117,8 +1117,19 @@ fn a_server_drain_holds_cron_runs_keeps_daemons_and_stop_services_stops_them() {
             w["body"].as_str().unwrap_or("").contains("is draining") && w["run_id"].is_i64()
         })
     });
-    // A scheduled service declared now would catch up at once: held.
+    // A scheduled service declared long ago would catch up at once: held. The
+    // node decides that when it first sees the declaration, so the trigger
+    // makes it old in the write that declares it, not in a later one.
     let runs = r.path("cron-runs");
+    {
+        let c = rusqlite::Connection::open(&r.srv.db).unwrap();
+        c.busy_timeout(Duration::from_secs(5)).unwrap();
+        c.execute_batch(
+            "CREATE TRIGGER declared_long_ago AFTER INSERT ON services WHEN NEW.name='c'
+             BEGIN UPDATE services SET updated_at='2024-06-01T00:00:00Z' WHERE name='c'; END",
+        )
+        .unwrap();
+    }
     r.srv.ok(&[
         "service",
         "set",
@@ -1130,15 +1141,6 @@ fn a_server_drain_holds_cron_runs_keeps_daemons_and_stop_services_stops_them() {
         "--cron",
         "0 0 1 1 *",
     ]);
-    {
-        let c = rusqlite::Connection::open(&r.srv.db).unwrap();
-        c.busy_timeout(Duration::from_secs(5)).unwrap();
-        c.execute(
-            "UPDATE services SET updated_at='2024-06-01T00:00:00Z' WHERE name='c'",
-            [],
-        )
-        .unwrap();
-    }
     std::thread::sleep(Duration::from_secs(4));
     assert!(
         lines(&runs).is_empty(),
