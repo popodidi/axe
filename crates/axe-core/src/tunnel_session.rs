@@ -161,11 +161,23 @@ pub fn finish(
     Ok(())
 }
 
-/// Ends the sessions a server that crashed left open, at the next start.
-pub fn end_left_over(conn: &Connection, now: i64) -> Result<usize> {
+/// The newest session still open in the log. At a start, before any new one
+/// opens, a server that crashed left it and those before it
+/// ([`end_left_over`]).
+pub fn left_over(conn: &Connection) -> Result<Option<i64>> {
+    Ok(conn.query_row(
+        "SELECT max(rowid) FROM tunnel_sessions WHERE ended_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+/// Ends the open sessions up to `last` ([`left_over`]).
+pub fn end_left_over(conn: &Connection, last: i64, now: i64) -> Result<usize> {
     Ok(conn.execute(
-        "UPDATE tunnel_sessions SET ended_at=?1, end_reason=?2 WHERE ended_at IS NULL",
-        params![crate::tunnel::at(now), End::ServerStopped.as_str()],
+        "UPDATE tunnel_sessions SET ended_at=?1, end_reason=?2
+         WHERE ended_at IS NULL AND rowid <= ?3",
+        params![crate::tunnel::at(now), End::ServerStopped.as_str(), last],
     )?)
 }
 
@@ -201,7 +213,12 @@ mod tests {
         finish(&conn, "s1", End::Idle, 3, 5, 1010).unwrap();
         // The first end stands.
         finish(&conn, "s1", End::Closed, 9, 9, 1020).unwrap();
-        assert_eq!(end_left_over(&conn, 1030).unwrap(), 1);
+        let last = left_over(&conn).unwrap().unwrap();
+        // One opened since then goes on.
+        begin(&conn, "s3", Protocol::Tcp, "node:n1", &by, 1025).unwrap();
+        assert_eq!(end_left_over(&conn, last, 1030).unwrap(), 1);
+        finish(&conn, "s3", End::Closed, 0, 0, 1040).unwrap();
+        assert_eq!(left_over(&conn).unwrap(), None);
         let row = |id: &str| -> (String, String, i64, String, String, i64, i64) {
             conn.query_row(
                 "SELECT protocol, principal, token_id, ended_at, end_reason, bytes_in, bytes_out
@@ -234,6 +251,7 @@ mod tests {
             )
         );
         assert_eq!(row("s2").4, "server_stopped");
+        assert_eq!(row("s3").4, "closed");
         let events: i64 = conn
             .query_row(
                 "SELECT count(*) FROM iam_events WHERE kind='tunnel_session' AND target='node:n1'
@@ -242,7 +260,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(events, 2);
+        assert_eq!(events, 3);
     }
 
     #[test]
