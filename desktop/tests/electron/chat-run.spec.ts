@@ -315,7 +315,7 @@ test("View run on a bot's message opens the run that wrote it, by the click rule
   // By keyboard: the menu, its item, and back.
   await bubble("Two notes are new").getByRole("button", { name: "More actions" }).focus();
   await page.keyboard.press("Enter");
-  await expect(item).toBeVisible();
+  await expect(item).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(modal().getByTestId(`run-view-bot-${wrote}`)).toBeVisible();
   await expect(item).toHaveCount(0);
