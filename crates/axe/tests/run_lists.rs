@@ -118,6 +118,7 @@ fn pages_reach_every_older_run_once() {
             let mut seen = Vec::new();
             while let Some(last) = page.last().copied() {
                 seen.extend(page);
+                assert!(seen.len() <= ROWS as usize, "{route} repeats rows");
                 page = ids(&srv, &format!("{route}?limit=9999&before={last}{range}"));
             }
             assert_eq!(seen, want, "{route}{range}");
