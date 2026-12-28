@@ -4154,7 +4154,7 @@ fn replayable(st: &State, req: &Request, id: &str) -> Response {
 }
 
 /// Why a retry cannot have the reply `resp` to `req` again: it shows a
-/// secret once, so [`replayable`] stores this error in its place. An
+/// secret, so [`replayable`] stores this error in its place. An
 /// operation whose reply gains such a secret is listed here (or, when
 /// running it twice is harmless, left out of the replay in `serve`).
 /// `None` for any other reply.
@@ -4166,6 +4166,20 @@ fn shown_once(req: &Request, resp: &Response) -> Option<String> {
     let (op, params) = axe_service::route(&req.method, &path)?;
     let v: serde_json::Value = serde_json::from_slice(&resp.body).unwrap_or_default();
     let (done, next) = match op.id {
+        // The provider's sign-in link and code; the node shows a running
+        // login again.
+        "runtimes.login"
+            if req
+                .json::<serde_json::Value>()
+                .is_ok_and(|b| b["method"] == "device") =>
+        {
+            let runtime = v["runtime"].as_str().unwrap_or("NAME");
+            return Some(format!(
+                "this request was already done: a sign-in of runtime {runtime} was started. Its \
+                 link and code are not kept for a retry: log in again (`axe runtimes login \
+                 {runtime} --method device`), which shows a sign-in that still runs"
+            ));
+        }
         "token.create" => {
             let id = &v["token"]["id"];
             (
@@ -4196,7 +4210,10 @@ fn shown_once(req: &Request, resp: &Response) -> Option<String> {
             let bot = bot.map_or("NAME", |(_, b)| b);
             (
                 format!("the Telegram channel of bot {bot} was changed and got a pairing link"),
-                format!("create a new link (`axe bot channel telegram pair {bot}`)"),
+                format!(
+                    "create a new link (`axe bot channel telegram pair {bot}`); the lost one \
+                     expires within 10 minutes"
+                ),
             )
         }
         _ => return None,

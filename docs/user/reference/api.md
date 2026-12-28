@@ -28,8 +28,9 @@ another site is refused (403), and on loopback so is a foreign `Host` (404):
 [Configuration](config.md).
 Expose the server only on a trusted network: reads include full agent logs. Bodies are JSON, errors are
 `{"error": "..."}`, and `X-Axe-Request-Id` makes a write retry-safe: a repeat within an hour gets the first reply and
-changes nothing. If that reply showed a new key, node join code or Telegram pairing link, which the server does not keep,
-the repeat gets `409` with what was made and how to replace it. A JSON body is at most 8 MiB. Without
+changes nothing. If that reply showed a new key, node join code, Telegram pairing link or runtime sign-in link, which the
+server does not keep, the repeat gets `409` with what was done and how to get a new one. Login links, Axe (macOS) pairing
+codes and the tokens of runs and services are made anew. A JSON body is at most 8 MiB. Without
 a credential it is at most 16 KiB (else `401`, or `413` on a call that needs none) and must arrive within 10 s (else `408`).
 
 ## Credentials and permissions

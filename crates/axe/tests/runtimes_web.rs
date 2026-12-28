@@ -348,6 +348,30 @@ fn a_portal_session_manages_runtimes_with_no_telegram() {
         "{again}"
     );
 
+    // Under a request id: the reply kept for a retry has no link or code.
+    let with_id = || {
+        let r = ureq::post(&format!("{}/api/runtimes/codex-1/login", srv.url))
+            .set("Authorization", &format!("Bearer {TOKEN}"))
+            .set("X-Axe-Request-Id", "device-login")
+            .send_json(json!({"method": "device", "via": "web"}));
+        match r {
+            Ok(r) => (r.status(), r.into_json::<Value>().unwrap()),
+            Err(ureq::Error::Status(c, r)) => (c, r.into_json().unwrap()),
+            Err(e) => panic!("{e}"),
+        }
+    };
+    let (status, first) = with_id();
+    assert_eq!(status, 200, "{first}");
+    assert_eq!(first["device"]["code"], "WXYZ-12AB3", "{first}");
+    common::assert_not_stored(&srv.db, "WXYZ-12AB3");
+    let (status, retry) = with_id();
+    assert_eq!(status, 409, "{retry}");
+    let why = retry["error"].as_str().unwrap();
+    assert!(
+        why.contains("already done") && why.contains("axe runtimes login codex-1 --method device"),
+        "{why}"
+    );
+
     // Retry and Remove.
     let (status, v) = p.write("POST", "/api/runtimes/codex-1/retry", json!({}));
     assert_eq!(status, 200, "{v}");
