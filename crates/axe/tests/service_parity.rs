@@ -550,6 +550,7 @@ impl Host for Db {
     fn node_view(&self, node: axe_core::node_bind::Node) -> Value {
         let mut v = serde_json::to_value(&node).unwrap_or_default();
         v["connected"] = json!(false);
+        v["sessions"] = json!(null);
         v["principal"] = json!(axe_core::node_bind::of_dispatcher(&node.name));
         v["build"] = node.last_build.unwrap_or_default();
         v["protocol"] = json!(node.last_protocol);
