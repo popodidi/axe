@@ -579,6 +579,34 @@ stream a client asks for that topic with `?topics=1&node_samples=1`
 service's `reported_at` is the last heartbeat of the node running it
 (`service::sync`, `admission::same_view`).
 
+### TCP and shell sessions
+
+`GET /api/tunnels/dial?protocol=tcp|shell` opens a session on a node as a
+WebSocket. This release has the connection only: a node answers both kinds
+with "not supported" (`502`) until it can serve them.
+
+| Parameter | Meaning |
+|---|---|
+| `protocol` | `tcp` or `shell` |
+| `node` | The node's id; may be left out when only one is connected |
+| `target` | For `tcp`: `<port>` or `<host>:<port>`, allowed by the node as for a [tunnel](../primitives/tunnel.md#what-a-tunnel-may-reach) |
+
+Only an API key of the owner opens one (`tunnel.tcp`, `tunnel.shell`, in no
+other role), also on a server without sign-in. A bot, a node, a run and a
+browser session are refused. Binary frames carry the bytes; text frames carry
+JSON control. A frame is at most 64 KiB.
+
+A refusal is a JSON error before the upgrade: `401` no key, `403` not the
+owner's or not allowed by the node, `501` a node to upgrade, `502` the node
+could not open it, `503` no such node connected or too many sessions (4 per
+node, 16 in all). The server ends an open session with
+`{"type":"error","code","message"}`: `idle`, `node_lost`, `key_revoked` (at
+once when the key that opened it is revoked) or `server_stopped`.
+
+Each session leaves one row in the server's session log and one audit event:
+who, which node, when, why it ended and bytes each way, never the content. The
+code is `crates/axe-server/src/server/tunnel_sessions.rs`.
+
 ## Service operations
 
 The nouns below are served by the service layer (`crates/axe-service`): one

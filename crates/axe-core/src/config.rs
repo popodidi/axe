@@ -456,6 +456,16 @@ pub struct Tunnels {
     /// no bot or server can change it (`axe-node` `tunnel.rs`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub allow: Vec<String>,
+    /// Node only: whether the owner may open a shell on this node.
+    pub shell: bool,
+    /// Node only: whether the owner may reach TCP ports through this node.
+    pub tcp: bool,
+    /// A shell session that moves no byte either way this long is closed.
+    pub shell_idle_seconds: u64,
+    /// A TCP session that moves no byte either way this long is closed.
+    pub tcp_idle_seconds: u64,
+    /// Node only: shell sessions on this node at once.
+    pub max_shell_sessions: u32,
 }
 
 impl Default for Tunnels {
@@ -471,6 +481,11 @@ impl Default for Tunnels {
             websocket_idle_seconds: 600,
             max_body_bytes: 64 * 1024 * 1024,
             allow: Vec::new(),
+            shell: true,
+            tcp: true,
+            shell_idle_seconds: 1800,
+            tcp_idle_seconds: 600,
+            max_shell_sessions: 16,
         }
     }
 }
@@ -491,6 +506,9 @@ impl Tunnels {
             ("http_idle_seconds", self.http_idle_seconds),
             ("websocket_idle_seconds", self.websocket_idle_seconds),
             ("max_body_bytes", self.max_body_bytes),
+            ("shell_idle_seconds", self.shell_idle_seconds),
+            ("tcp_idle_seconds", self.tcp_idle_seconds),
+            ("max_shell_sessions", u64::from(self.max_shell_sessions)),
         ] {
             if v == 0 {
                 bail!("tunnels.{k} must be >= 1");

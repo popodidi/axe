@@ -590,6 +590,8 @@ enum SourceFile {
   SOURCE_FILE_AXE_CORE_RC_WINDOW_RS = 177 [(name) = "axe-core/rc_window.rs"];
   SOURCE_FILE_AXE_CORE_DOC_REPO_RS = 178 [(name) = "axe-core/doc_repo.rs"];
   SOURCE_FILE_AXE_CORE_GIT_RS = 179 [(name) = "axe-core/git.rs"];
+  SOURCE_FILE_AXE_CORE_TUNNEL_SESSION_RS = 180 [(name) = "axe-core/tunnel_session.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_TUNNEL_SESSIONS_RS = 181 [(name) = "axe-server/server/tunnel_sessions.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.

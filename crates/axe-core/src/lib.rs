@@ -77,6 +77,7 @@ pub mod topic;
 pub mod trace;
 pub mod transcribe;
 pub mod tunnel;
+pub mod tunnel_session;
 pub mod tunnel_wire;
 pub mod url;
 pub mod usage;

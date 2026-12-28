@@ -15,6 +15,7 @@ use crate::telemetry::events::Event;
 use crate::telemetry::names::{DbConn, Name, OTHER};
 use crate::telemetry::recorder::Recorder;
 use crate::telemetry::timing::Timing;
+use crate::tunnel_session::Protocol;
 
 /// Bounds of the request and node operation histograms, in microseconds as
 /// all bounds here ([`Timing`] counts by them).
@@ -196,9 +197,9 @@ pub struct Metrics {
     blocking_in_flight: std::sync::atomic::AtomicU64,
     runtime: Mutex<Runtime>,
     snapshot: Mutex<(String, f64)>,
-    /// Bytes through tunnels: browser to app, app to browser.
-    tunnel_in: std::sync::atomic::AtomicU64,
-    tunnel_out: std::sync::atomic::AtomicU64,
+    /// Bytes through tunnels, by [`Protocol`]: to the node, from the node.
+    tunnel_in: [std::sync::atomic::AtomicU64; 3],
+    tunnel_out: [std::sync::atomic::AtomicU64; 3],
     /// Connections answered 503 because the server was at its cap.
     connections_rejected: std::sync::atomic::AtomicU64,
     /// Telegram board passes by bot name.
@@ -684,11 +685,11 @@ impl Metrics {
         Ok(())
     }
 
-    /// Adds one tunnelled request's bytes.
-    pub fn tunnel_bytes(&self, bytes_in: u64, bytes_out: u64) {
+    /// Adds bytes a tunnel moved.
+    pub fn tunnel_bytes(&self, protocol: Protocol, bytes_in: u64, bytes_out: u64) {
         use std::sync::atomic::Ordering::Relaxed;
-        self.tunnel_in.fetch_add(bytes_in, Relaxed);
-        self.tunnel_out.fetch_add(bytes_out, Relaxed);
+        self.tunnel_in[protocol as usize].fetch_add(bytes_in, Relaxed);
+        self.tunnel_out[protocol as usize].fetch_add(bytes_out, Relaxed);
     }
 
     /// Counts one Telegram board pass of bot `bot`.
@@ -855,18 +856,25 @@ impl Metrics {
             &mut out,
             "tunnel_connections",
             "gauge",
-            "Tunnelled connections in flight (requests and WebSockets).",
+            "Tunnelled connections in flight (requests, WebSockets, TCP and shell sessions).",
         );
         writeln!(out, "axe_tunnel_connections {tunnel_connections}").unwrap();
         header(
             &mut out,
             "tunnel_bytes_total",
             "counter",
-            "Bytes through tunnels: in is browser to app, out is app to browser.",
+            "Bytes through tunnels: in is towards the node, out is back from it.",
         );
         for (dir, n) in [("in", &self.tunnel_in), ("out", &self.tunnel_out)] {
-            let n = n.load(std::sync::atomic::Ordering::Relaxed);
-            writeln!(out, "axe_tunnel_bytes_total{{direction=\"{dir}\"}} {n}").unwrap();
+            for p in Protocol::ALL {
+                let n = n[p as usize].load(std::sync::atomic::Ordering::Relaxed);
+                let p = p.as_str();
+                writeln!(
+                    out,
+                    "axe_tunnel_bytes_total{{direction=\"{dir}\",protocol=\"{p}\"}} {n}"
+                )
+                .unwrap();
+            }
         }
         header(
             &mut out,

@@ -57,6 +57,7 @@ mod rc_hub;
 mod refusals;
 mod scheduler;
 mod tunnel_proxy;
+mod tunnel_sessions;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8790";
 
@@ -237,7 +238,9 @@ struct State {
     /// one alert each.
     conflicts: Mutex<std::collections::HashSet<String>>,
     /// Tunnelled connections in flight, per tunnel and in all.
-    tunnel_slots: tunnel_proxy::Slots,
+    tunnel_slots: Arc<tunnel_proxy::Slots>,
+    /// TCP and shell sessions open, per node and in all.
+    session_slots: Arc<tunnel_proxy::Slots>,
     /// Tunnel access lines queued for one group commit.
     tunnel_log: tunnel_proxy::AccessLog,
     /// Failed Desktop pairing-code redeems, for the rate limit
@@ -2529,7 +2532,8 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         tunnels_on: cfg.tunnels_enabled(),
         tunnel_codes: crate::login::Codes::default(),
         tunnel_streams: tunnel_proxy::Streams::default(),
-        tunnel_slots: tunnel_proxy::Slots::default(),
+        tunnel_slots: Arc::default(),
+        session_slots: Arc::default(),
         tunnel_log: tunnel_proxy::AccessLog::default(),
         min_protocol: min_protocol()?,
         node: Mutex::default(),
@@ -2544,6 +2548,7 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
         crate::metrics::spawn_named("forms", move || form_loop(&st));
     }
     channel_api::startup(&state);
+    axe_core::tunnel_session::end_left_over(&state.conn(), remote::epoch())?;
     state.metrics.refresh_from(&state.db)?;
     {
         let st = Arc::clone(&state);
@@ -3885,7 +3890,7 @@ fn serve(st: &State, req: &Request, w: &mut dyn Out, start: Instant) -> Result<(
     if read && req.path == ["metrics"] {
         let mut body = st.metrics.render(
             st.connections.load(Ordering::SeqCst),
-            st.tunnel_slots.in_flight(),
+            st.tunnel_slots.in_flight() + st.session_slots.in_flight(),
         );
         body.push_str(&crate::metrics::Metrics::render_threads());
         body.push_str(&st.changes.hub.render());
@@ -5032,6 +5037,8 @@ fn route_in(st: &State, req: &Request, path: &[&str]) -> Result<Response> {
                     "registered_at": db::now(),
                     // Its speech-to-text models (an older node sends none).
                     "stt": b["stt"],
+                    // Which sessions it takes (an older node says nothing).
+                    "tunnels": b["tunnels"],
                 }),
             );
             // The speech model the server set for it (`nodes.stt_model`).

@@ -36,7 +36,7 @@ use std::future::Future;
 use std::io::{Read, Write};
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::{Context as TaskContext, Poll};
 use std::time::{Duration, Instant};
@@ -59,7 +59,7 @@ use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
 use crate::blob;
 use crate::hosts::HostKind;
 
-use super::{access, chat_hub, node_link, tunnel_proxy};
+use super::{access, chat_hub, node_link, tunnel_proxy, tunnel_sessions};
 use super::{
     allowed, bearer_credential, body_limit, error, error_response, gate, parse_target,
     private_read, protocol_gate, serve, signed_in, write_head, write_response, Request, State,
@@ -262,7 +262,8 @@ async fn connection(
     mut stop: watch::Receiver<bool>,
 ) {
     let tcp = Arc::new(stream);
-    let peer = Peer(Arc::clone(&tcp));
+    let peer = Peer(Arc::clone(&tcp), Arc::default());
+    let sock = Sock::new(tcp, Arc::clone(&peer.1));
     let held = Held {
         _slot: Arc::new(slot),
     };
@@ -286,6 +287,9 @@ async fn connection(
                     Some(route) => tunnel_proxy::serve(st, req, route, stop).await,
                     None if node_link::is_link(&st, &req) => node_link::serve(st, req, stop).await,
                     None if chat_hub::is_chat(&st, &req) => chat_hub::serve(st, req, stop).await,
+                    None if tunnel_sessions::is_dial(&st, &req) => {
+                        tunnel_sessions::serve(st, req, stop).await
+                    }
                     None => tower::ServiceExt::oneshot(app, req).await?,
                 }
             };
@@ -310,7 +314,7 @@ async fn connection(
         .title_case_headers(true)
         .max_buf_size(MAX_HEADER_BYTES)
         .max_headers(MAX_HEADERS)
-        .serve_connection(TokioIo::new(Sock::new(tcp)), svc)
+        .serve_connection(TokioIo::new(sock), svc)
         .with_upgrades();
     tokio::pin!(conn);
     tokio::select! {
@@ -375,7 +379,7 @@ async fn metrics(ctx: Shared<Ctx>, req: axum::extract::Request) -> axum::respons
     let st = &ctx.st;
     let mut body = st.metrics.render(
         st.connections.load(Ordering::SeqCst),
-        st.tunnel_slots.in_flight(),
+        st.tunnel_slots.in_flight() + st.session_slots.in_flight(),
     );
     body.push_str(&crate::metrics::Metrics::render_threads());
     body.push_str(&st.changes.hub.render());
@@ -1020,7 +1024,17 @@ impl Write for ChannelWriter {
 /// The socket of a connection Hyper serves, in each of its requests'
 /// extensions: an event stream peeks at it to see its client leave.
 #[derive(Clone)]
-pub(super) struct Peer(pub(super) Arc<TcpStream>);
+pub(super) struct Peer(pub(super) Arc<TcpStream>, Arc<AtomicBool>);
+
+impl Peer {
+    /// For a connection with an idle limit of its own (a terminal, a TCP
+    /// session): its client may stop reading for a while, and small writes
+    /// go out at once.
+    pub(super) fn long_lived(&self) {
+        self.1.store(true, Ordering::Relaxed);
+        let _ = self.0.set_nodelay(true);
+    }
+}
 
 /// Whether `GET /api/stream` is an event stream here: on the portal (or
 /// any host with no `[server] domain`), from a client [`allowed`] to read
@@ -1617,11 +1631,17 @@ struct Sock {
     tcp: Arc<TcpStream>,
     /// When a write that has made no progress since fails.
     stalled: Option<Pin<Box<tokio::time::Sleep>>>,
+    /// No such limit ([`Peer::long_lived`]).
+    patient: Arc<AtomicBool>,
 }
 
 impl Sock {
-    fn new(tcp: Arc<TcpStream>) -> Sock {
-        Sock { tcp, stalled: None }
+    fn new(tcp: Arc<TcpStream>, patient: Arc<AtomicBool>) -> Sock {
+        Sock {
+            tcp,
+            stalled: None,
+            patient,
+        }
     }
 
     /// One write attempt with `write`; `Pending` until the socket takes
@@ -1643,6 +1663,7 @@ impl Sock {
                     Err(e) => return Poll::Ready(Err(e)),
                 },
                 Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Pending if self.patient.load(Ordering::Relaxed) => return Poll::Pending,
                 Poll::Pending => {
                     let timer = self
                         .stalled

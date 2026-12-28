@@ -1320,6 +1320,50 @@ fn migrates_v61_to_v62_service_node_not_null() {
     assert_eq!(node(&c, 8), "node:n2");
 }
 
+/// v67 only adds the log of TCP and shell sessions. A server from before it
+/// refuses the database, so going back means restoring the backup: that
+/// copy still opens, and upgrades again.
+#[test]
+fn migrates_v66_to_v67_tunnel_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("v66.db");
+    let c = db::open(&path).unwrap();
+    c.execute_batch(
+        "DROP TABLE tunnel_sessions;
+         INSERT INTO tasks (id, title, state, created_at, updated_at)
+           VALUES (7, 'kept', 'pending', 't', 't');
+         PRAGMA user_version=66;",
+    )
+    .unwrap();
+    drop(c);
+    let backup = dir.path().join("backup.db");
+    std::fs::copy(&path, &backup).unwrap();
+    for path in [&path, &path, &backup] {
+        let c = db::open(path).unwrap();
+        assert_eq!(user_version(&c), db::SCHEMA_VERSION);
+        assert_eq!(count(&c, "tasks"), 1);
+        c.execute(
+            "INSERT INTO tunnel_sessions (id, protocol, node, principal, token_id, started_at)
+             VALUES (lower(hex(randomblob(8))), 'shell', 'node:n1', 'owner', 1, 't')",
+            [],
+        )
+        .unwrap();
+        assert!(c
+            .execute(
+                "INSERT INTO tunnel_sessions (id, protocol, node, principal, token_id, started_at)
+                 VALUES ('x', 'http', 'node:n1', 'owner', 1, 't')",
+                [],
+            )
+            .is_err());
+    }
+    assert_eq!(count(&db::open(&path).unwrap(), "tunnel_sessions"), 2);
+    db::open(&path)
+        .unwrap()
+        .pragma_update(None, "user_version", db::SCHEMA_VERSION + 1)
+        .unwrap();
+    assert!(db::open(&path).is_err(), "a newer schema is refused");
+}
+
 /// A database one schema behind, with an old column still to drop.
 fn behind(path: &std::path::Path) {
     let c = db::open(path).unwrap();

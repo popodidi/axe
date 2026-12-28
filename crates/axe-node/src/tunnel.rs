@@ -1,26 +1,48 @@
 //! The node's half of a tunnel (design 2A c, 2B c): on `tunnel_open
 //! {stream, tunnel}` from the server's control socket it checks the target
 //! against its own policy, dials the target, dials the server back at
-//! `/api/dispatcher/tunnel/<stream>` with its token, and splices the two
-//! sockets. The server parses and rewrites HTTP; the node only moves bytes.
+//! `/api/dispatcher/tunnel/<stream>` with its token (a WebSocket, so it
+//! passes whatever the control socket passes), and joins the two. The
+//! server parses and rewrites HTTP; the node only moves bytes. A
+//! `protocol` of `tcp` or `shell` asks for a session of the owner's, which
+//! this node may turn off (`[tunnels] tcp`, `shell`).
 //!
 //! The policy is the node's alone: loopback, plus its own `[tunnels] allow`
 //! (never set by a bot or the server). A name is resolved once, and only
 //! the resolved addresses the policy allows are dialled (no second lookup
 //! for DNS rebinding to answer differently), and the server's own port is never a
 //! target. The node itself listens on no port.
-use std::io::{BufReader, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::atomic::AtomicU64;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::os::fd::{AsRawFd, RawFd};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axe_core::tunnel::{canonical, AllowEntry};
-use axe_core::tunnel_wire::{self, Activity};
+use axe_core::tunnel_session;
+use axe_core::tunnel_wire::Activity;
 use serde_json::{json, Value};
+use tungstenite::client::IntoClientRequest;
+use tungstenite::stream::MaybeTlsStream;
+use tungstenite::{Bytes, Message, WebSocket};
 
 /// How long dialling the target or the server may take.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the server has to take the last bytes of a stream.
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
+/// Bytes moved per read, and so the largest frame.
+const BUF: usize = 16 * 1024;
+/// Where clouds serve an instance's credentials: never a target, not even
+/// with `[tunnels] allow`.
+const METADATA: [IpAddr; 7] = [
+    IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
+    IpAddr::V4(Ipv4Addr::new(169, 254, 170, 2)),
+    IpAddr::V4(Ipv4Addr::new(169, 254, 170, 23)),
+    IpAddr::V4(Ipv4Addr::new(100, 100, 100, 200)),
+    IpAddr::V6(Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)),
+    IpAddr::V6(Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x23)),
+    IpAddr::V6(Ipv6Addr::new(0xfd20, 0xce, 0, 0, 0, 0, 0, 0x254)),
+];
 /// The server's default listen port, denied on loopback even when the node
 /// reaches the server elsewhere (a pod shares its loopback).
 const SERVER_DEFAULT_PORT: u16 = 8790;
@@ -42,10 +64,10 @@ pub struct Denied(pub String);
 
 impl Policy {
     /// The policy from the node's `[tunnels] allow` and the server URL it
-    /// talks to (`http://host:port`). Bad entries were refused when the
+    /// talks to (`http[s]://host:port`). Bad entries were refused when the
     /// config loaded; any left are skipped.
     pub fn new(allow: &[String], server: &str) -> Policy {
-        let (host, port) = split_url(server).unwrap_or_default();
+        let (host, port) = server_addr(server).unwrap_or_default();
         let mut deny_ports = vec![SERVER_DEFAULT_PORT];
         if port != 0 && port != SERVER_DEFAULT_PORT {
             deny_ports.push(port);
@@ -109,6 +131,11 @@ impl Policy {
         if ip.is_unspecified() {
             return Err(Denied(format!("{name} resolves to {ip}: not a target")));
         }
+        if METADATA.contains(&ip) {
+            return Err(Denied(format!(
+                "{name}:{port} ({ip}) is a cloud metadata address: never a tunnel target"
+            )));
+        }
         if !ip.is_loopback() && !self.allow.iter().any(|a| a.matches(name, ip, port)) {
             return Err(Denied(format!(
                 "{name}:{port} ({ip}) is not loopback and not in this node's [tunnels] allow"
@@ -126,51 +153,90 @@ fn unbracket(host: &str) -> &str {
 
 /// `http://host:port[/...]` as (host, port); host keeps IPv6 brackets.
 fn split_url(url: &str) -> Option<(String, u16)> {
-    let rest = url.strip_prefix("http://")?;
+    split_authority(url.strip_prefix("http://")?, 80)
+}
+
+/// The server's URL, `http://` or `https://`, as [`split_url`].
+fn server_addr(url: &str) -> Option<(String, u16)> {
+    match url.strip_prefix("https://") {
+        Some(rest) => split_authority(rest, 443),
+        None => split_url(url),
+    }
+}
+
+fn split_authority(rest: &str, default_port: u16) -> Option<(String, u16)> {
     let authority = rest.split('/').next()?;
     let (host, port) = match authority.rsplit_once(':') {
         Some((h, p)) if !h.ends_with(':') && (h.starts_with('[') || !h.contains(':')) => {
             (h, p.parse().ok()?)
         }
-        _ => (authority, 80),
+        _ => (authority, default_port),
     };
     (!host.is_empty()).then(|| (host.to_string(), port))
 }
 
-/// How the node reaches the server for reverse connections.
+/// How the node reaches the server for reverse connections, and what it
+/// opens for it.
 #[derive(Clone)]
 pub struct Server {
-    /// The server URL (`http://host:port`): v1 reverse connections are
-    /// plain TCP, so an `https://` server takes no tunnels.
+    /// The server URL (`http[s]://host:port`).
     pub base: String,
     /// The node's client: each dial carries its credential, made fresh (a
     /// node identity's signed token is short-lived).
     pub client: crate::client::Client,
-    /// How long a spliced connection may move no byte: the longest of the
+    /// How long a tunnelled connection may move no byte: the longest of the
     /// server's idle times (a WebSocket's); the server enforces its own.
     pub idle: Duration,
+    /// This node's `[tunnels] tcp` and `shell`.
+    pub tcp: bool,
+    pub shell: bool,
 }
 
 /// Handles a `tunnel_open` from the control socket: answers at once (the
-/// relay is lockstep) and does the work on its own thread.
+/// socket's loop serves everything else too) and does the work on its own
+/// thread.
 pub fn open(policy: &Arc<Policy>, server: &Server, q: &Value) -> Value {
     let stream = q["stream"].as_str().unwrap_or_default().to_string();
-    let target = q["tunnel"]["target"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
     if stream.is_empty()
         || !stream
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        || target.is_empty()
     {
-        return json!({"error":"tunnel_open needs a stream and a tunnel target"});
+        return json!({"error":"tunnel_open needs a stream"});
     }
+    let off = |kind: &str| {
+        let error =
+            format!("{kind} sessions are turned off on this node ([tunnels] {kind} = false)");
+        json!({"error": error, "denied": true})
+    };
+    let tcp = match q["protocol"].as_str().unwrap_or("http") {
+        "http" => false,
+        "tcp" if !server.tcp => return off("tcp"),
+        "tcp" => true,
+        "shell" if !server.shell => return off("shell"),
+        kind => return json!({"error": format!("{kind} sessions are not supported by this node")}),
+    };
+    let target = if tcp {
+        &q["target"]
+    } else {
+        &q["tunnel"]["target"]
+    };
+    let Some(target) = target.as_str().map(String::from) else {
+        return json!({"error":"tunnel_open needs a target"});
+    };
     let policy = Arc::clone(policy);
     let server = server.clone();
     std::thread::spawn(move || {
-        if let Err(e) = serve(&policy, &server, &stream, &target) {
+        let opened = if tcp {
+            // The policy decides before anything else is said of the target.
+            match policy.check(&target, &resolve) {
+                Ok(_) => Err((false, "tcp sessions are not supported by this node".into())),
+                Err(Denied(why)) => Err((true, why)),
+            }
+        } else {
+            connect(&policy, &target)
+        };
+        if let Err(e) = answer(&server, &stream, opened) {
             axe_core::warn!("axe node: tunnel stream {stream}: {e:#}");
         }
     });
@@ -181,116 +247,182 @@ fn resolve(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
     Ok((host, port).to_socket_addrs()?.collect())
 }
 
-fn serve(policy: &Policy, server: &Server, stream: &str, target: &str) -> anyhow::Result<()> {
-    let dialled = policy
-        .check(target, &resolve)
-        .map_err(|d| (true, d.0))
-        .and_then(|addrs| {
-            // The checked addresses only, in order; never a new lookup.
-            let mut last = None;
-            for addr in &addrs {
-                match TcpStream::connect_timeout(addr, DIAL_TIMEOUT) {
-                    Ok(s) => return Ok(s),
-                    Err(e) => last = Some(e),
-                }
-            }
-            let e = last.map(|e| e.to_string()).unwrap_or_default();
-            Err((false, format!("cannot connect to {target}: {e}")))
-        });
-    let up = match dialled {
-        Ok(up) => up,
-        Err((denied, error)) => {
-            // Tell the server, so the browser gets the reason at once.
-            let _ = dial_server(server, stream, Some((denied, &error)))?;
-            anyhow::bail!(error);
-        }
-    };
-    let down = dial_server(server, stream, None)?;
-    splice(up, down, server.idle);
-    Ok(())
+/// Dials `target` within `policy`; an error says whether the policy refused.
+fn connect(policy: &Policy, target: &str) -> Result<TcpStream, (bool, String)> {
+    let addrs = policy.check(target, &resolve).map_err(|d| (true, d.0))?;
+    // The checked addresses only, in order; never a new lookup.
+    dial(&addrs).map_err(|e| (false, format!("cannot connect to {target}: {e}")))
 }
 
-/// Dials the server's `/api/dispatcher/tunnel/<stream>`; with `failed`, only
-/// reports why the target is not reached.
-fn dial_server(
+/// The first of `addrs` that answers.
+fn dial(addrs: &[SocketAddr]) -> std::io::Result<TcpStream> {
+    let mut last = std::io::ErrorKind::AddrNotAvailable.into();
+    for addr in addrs {
+        match TcpStream::connect_timeout(addr, DIAL_TIMEOUT) {
+            Ok(s) => return Ok(s),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+/// Dials the server back for `stream` and joins it to the opened target, or
+/// reports why there is none, so its client gets the reason at once.
+fn answer(
     server: &Server,
     stream: &str,
-    failed: Option<(bool, &str)>,
-) -> anyhow::Result<BufReader<TcpStream>> {
-    let base = server.base.trim_end_matches('/');
-    let (host, port) = split_url(base).ok_or_else(|| {
-        anyhow::anyhow!(
-            "tunnels need an http:// server URL on the node in this version, not {base}"
-        )
-    })?;
-    let addr = (unbracket(&host), port)
-        .to_socket_addrs()?
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("{host} resolves to no address"))?;
-    let mut s = TcpStream::connect_timeout(&addr, DIAL_TIMEOUT)?;
-    s.set_read_timeout(Some(DIAL_TIMEOUT * 2))?;
-    s.set_write_timeout(Some(DIAL_TIMEOUT * 2))?;
-    let query = match failed {
-        Some((denied, error)) => format!(
-            "?error={}{}",
-            axe_core::channel::pct_encode(error),
-            if denied { "&denied=1" } else { "" }
-        ),
-        None => String::new(),
-    };
-    let auth = server
-        .client
-        .token()?
-        .map(|t| format!("Authorization: Bearer {t}\r\n"))
-        .unwrap_or_default();
-    let authority = if port == 80 {
-        host.clone()
-    } else {
-        format!("{host}:{port}")
-    };
-    write!(
-        s,
-        "GET /api/dispatcher/tunnel/{stream}{query} HTTP/1.1\r\nHost: {authority}\r\n{auth}{header}: {protocol}\r\nConnection: Upgrade\r\nUpgrade: axe-tunnel\r\nContent-Length: 0\r\n\r\n",
-        header = crate::version::PROTOCOL_HEADER,
-        protocol = crate::version::PROTOCOL,
-    )?;
-    s.flush()?;
-    let mut r = BufReader::new(s);
-    let act = Activity::new(DIAL_TIMEOUT * 2);
-    let head = tunnel_wire::read_head(&mut r, &act)?
-        .ok_or_else(|| anyhow::anyhow!("the server closed the tunnel stream"))?;
-    match (failed, head.status()) {
-        (None, Some(101)) => Ok(r),
-        (Some(_), _) => Ok(r),
-        (None, status) => anyhow::bail!("the server answered {status:?} for the tunnel stream"),
+    opened: Result<TcpStream, (bool, String)>,
+) -> anyhow::Result<()> {
+    match opened {
+        Ok(up) => {
+            relay(up, dial_server(server, stream)?, server.idle)?;
+            Ok(())
+        }
+        Err((denied, error)) => {
+            let path = format!("/api/dispatcher/tunnel/{stream}");
+            let denied = if denied { "1" } else { "" };
+            let _: Value = server
+                .client
+                .clone()
+                .fail_fast(DIAL_TIMEOUT)
+                .get(&path, &[("error", &error), ("denied", denied)])?;
+            anyhow::bail!(error)
+        }
     }
 }
 
-/// Copies both ways until either side ends or neither moves a byte for
-/// `idle`, then closes both.
-fn splice(up: TcpStream, down: BufReader<TcpStream>, idle: Duration) {
-    let act = Activity::new(idle);
-    let down_w = match down.get_ref().try_clone() {
-        Ok(s) => s,
-        Err(_) => return,
-    };
-    let count = AtomicU64::new(0);
-    for s in [&up, down.get_ref()] {
-        let _ = s.set_read_timeout(Some(act.tick()));
-        let _ = s.set_write_timeout(Some(idle));
+type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+/// The WebSocket to the server's `/api/dispatcher/tunnel/<stream>`.
+fn dial_server(server: &Server, stream: &str) -> anyhow::Result<Socket> {
+    let base = server.base.trim_end_matches('/');
+    let (host, port) =
+        server_addr(base).ok_or_else(|| anyhow::anyhow!("bad server URL {base:?}"))?;
+    let tcp = dial(&resolve(unbracket(&host), port)?)?;
+    tcp.set_read_timeout(Some(DIAL_TIMEOUT * 2))?;
+    tcp.set_write_timeout(Some(DIAL_TIMEOUT * 2))?;
+    tcp.set_nodelay(true)?;
+    let url = format!(
+        "{}/api/dispatcher/tunnel/{stream}",
+        base.replacen("http", "ws", 1)
+    );
+    let mut request = url.into_client_request()?;
+    let headers = request.headers_mut();
+    headers.insert(
+        crate::version::PROTOCOL_HEADER,
+        crate::version::PROTOCOL.into(),
+    );
+    if let Some(t) = server.client.token()? {
+        headers.insert("Authorization", format!("Bearer {t}").parse()?);
     }
-    let mut down = down;
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            let mut r = BufReader::new(&up);
-            let _ = tunnel_wire::pump(&mut r, &mut &down_w, &act, None, &count);
-            let _ = down_w.shutdown(std::net::Shutdown::Both);
-            let _ = up.shutdown(std::net::Shutdown::Both);
-        });
-        let _ = tunnel_wire::pump(&mut down, &mut &up, &act, None, &count);
-        let _ = up.shutdown(std::net::Shutdown::Both);
-        let _ = down_w.shutdown(std::net::Shutdown::Both);
-    });
+    let config = Some(tunnel_session::socket_config());
+    let (ws, _) = tungstenite::client_tls_with_config(request, tcp, config, None)
+        .map_err(|e| anyhow::anyhow!("the server refused the tunnel stream: {e}"))?;
+    Ok(ws)
+}
+
+fn tcp_of(ws: &Socket) -> anyhow::Result<&TcpStream> {
+    match ws.get_ref() {
+        MaybeTlsStream::Plain(s) => Ok(s),
+        MaybeTlsStream::Rustls(s) => Ok(&s.sock),
+        _ => anyhow::bail!("unsupported tunnel transport"),
+    }
+}
+
+/// Whether an I/O error only says to wait.
+fn waits(e: &std::io::Error) -> bool {
+    matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted)
+}
+
+/// Joins `up` and the WebSocket `ws`, bytes to binary frames and back, until
+/// either ends or neither moves a byte for `idle`; then closes both. One
+/// thread serves both ways, and reads a side only when the other took what
+/// was read last, so a slow side slows the other.
+fn relay(mut up: TcpStream, mut ws: Socket, idle: Duration) -> anyhow::Result<()> {
+    let act = Activity::new(idle);
+    up.set_nodelay(true)?;
+    up.set_nonblocking(true)?;
+    tcp_of(&ws)?.set_nonblocking(true)?;
+    let mut buf = vec![0; BUF];
+    // A frame on its way to `up`, and whether `ws` still holds bytes to send.
+    let mut frame = Bytes::new();
+    let mut unsent = false;
+    loop {
+        let mut moved = false;
+        if frame.is_empty() {
+            match ws.read() {
+                Ok(Message::Binary(b)) => (frame, moved) = (b, true),
+                Ok(Message::Close(_)) => break,
+                Ok(_) => moved = true,
+                Err(tungstenite::Error::Io(e)) if waits(&e) => {}
+                Err(_) => break,
+            }
+        }
+        if !frame.is_empty() {
+            match up.write(&frame) {
+                Ok(n) => {
+                    frame = frame.slice(n..);
+                    moved = true;
+                    act.touch();
+                }
+                Err(e) if waits(&e) => {}
+                Err(_) => break,
+            }
+        }
+        if !unsent {
+            match up.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    match ws.write(Message::binary(buf[..n].to_vec())) {
+                        Ok(()) => {}
+                        Err(tungstenite::Error::Io(e)) if waits(&e) => {}
+                        Err(_) => break,
+                    }
+                    (unsent, moved) = (true, true);
+                    act.touch();
+                }
+                Err(e) if waits(&e) => {}
+                Err(_) => break,
+            }
+        }
+        if unsent {
+            match ws.flush() {
+                Ok(()) => (unsent, moved) = (false, true),
+                Err(tungstenite::Error::Io(e)) if waits(&e) => {}
+                Err(_) => break,
+            }
+        }
+        if !moved {
+            if act.expired() {
+                break;
+            }
+            let on = |fd: RawFd, read: bool, write: bool| libc::pollfd {
+                // Nothing to do on it now: poll skips a negative descriptor.
+                fd: if read || write { fd } else { -1 },
+                events: if read { libc::POLLIN } else { 0 } | if write { libc::POLLOUT } else { 0 },
+                revents: 0,
+            };
+            let mut fds = [
+                on(tcp_of(&ws)?.as_raw_fd(), frame.is_empty(), unsent),
+                on(up.as_raw_fd(), !unsent, !frame.is_empty()),
+            ];
+            // SAFETY: both descriptors live through the call, and the array
+            // has the length given.
+            unsafe { libc::poll(fds.as_mut_ptr(), 2, act.tick().as_millis() as i32) };
+        }
+    }
+    // What the target sent last still goes out, then a close the server
+    // answers once it read all of it.
+    let tcp = tcp_of(&ws)?;
+    tcp.set_nonblocking(false)?;
+    tcp.set_read_timeout(Some(CLOSE_WAIT))?;
+    tcp.set_write_timeout(Some(CLOSE_WAIT))?;
+    let _ = up.shutdown(Shutdown::Both);
+    if ws.close(None).is_ok() {
+        let until = Instant::now() + CLOSE_WAIT;
+        while Instant::now() < until && ws.read().is_ok() {}
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -374,6 +506,28 @@ mod tests {
     }
 
     #[test]
+    fn metadata_addresses_are_refused_even_when_allowed() {
+        let allow = [
+            "0.0.0.0/0".to_string(),
+            "::/0".into(),
+            "meta.example".into(),
+        ];
+        let p = Policy::new(&allow, "https://axe.example");
+        assert!(p
+            .check("http://10.0.0.5:80", &fixed(vec!["10.0.0.5"]))
+            .is_ok());
+        for ip in [
+            "169.254.169.254",
+            "169.254.170.2",
+            "::ffff:169.254.169.254",
+            "fd00:ec2::254",
+        ] {
+            let e = p.check("http://meta.example:80", &fixed(vec![ip]));
+            assert!(e.unwrap_err().0.contains("metadata"), "{ip}");
+        }
+    }
+
+    #[test]
     fn a_name_is_resolved_once_and_that_address_is_dialled() {
         let p = Policy::new(&[], "http://127.0.0.1:8790");
         // A rebinding resolver: loopback first, the metadata server after.
@@ -433,5 +587,8 @@ mod tests {
         assert_eq!(split_url("http://a:1/x"), Some(("a".into(), 1)));
         assert_eq!(split_url("http://[::1]:2"), Some(("[::1]".into(), 2)));
         assert_eq!(split_url("https://a:1"), None);
+        assert_eq!(server_addr("https://a"), Some(("a".into(), 443)));
+        assert_eq!(server_addr("https://a:1/"), Some(("a".into(), 1)));
+        assert_eq!(server_addr("http://a:1"), Some(("a".into(), 1)));
     }
 }
