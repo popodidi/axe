@@ -307,11 +307,11 @@ fn log_truncates_long_body_lines_unless_full() {
     let text = axe_log(&srv, id, &[]);
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines[2].ends_with(": short"), "{text}");
-    assert_eq!(lines[3], format!("{}…", "é".repeat(300)));
+    assert_eq!(lines[3], format!("  | {}…", "é".repeat(300)));
     assert!(!text.contains(&long));
 
     let full = axe_log(&srv, id, &["--full"]);
-    assert!(full.lines().any(|l| l == long), "{full}");
+    assert!(full.lines().any(|l| l == format!("  | {long}")), "{full}");
 
     let json: serde_json::Value = serde_json::from_str(&axe_log(&srv, id, &["--json"])).unwrap();
     assert_eq!(json[2]["body"], body);
