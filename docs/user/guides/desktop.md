@@ -181,8 +181,10 @@ connects to Axe somewhere else instead:
 The address may be `https://` or plain `http://` on any host, for example a
 server whose `[server] domain` is a name that resolves to a private address
 (a wildcard-DNS name such as `10-0-0-5.nip.io`). Plain `http://` to a host
-that is not this Mac or a LAN name or address shows a note under the field
-that the API key and all traffic travel unencrypted; Connect still works.
+that is not this Mac or on a LAN shows a note under the field that the API key
+and all traffic travel unencrypted; Connect still works. A LAN host is a private
+address, a name without a dot, or a name ending in `.local`, `.lan`, `.internal`
+or `.home.arpa`.
 
 A connected server that has no bot yet shows the same steps inside its chat.
 They happen on one node: on Axe Cloud your hosted node, not this Mac.

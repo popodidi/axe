@@ -518,11 +518,10 @@
   pointer-events: auto;
 }
 
-/* Bounded K=4 inline thread sublayer under active/expanded chat */
+/* Bounded K=4 inline thread sublayer under active/expanded chat: names line
+   up with the bot's name, the unread dot and the search glyph stand left. */
 .sublayer {
-  margin: var(--space-2px) 0 var(--space-6px) var(--space-14px);
-  padding-left: var(--space-10px);
-  border-left: var(--border-subtle);
+  margin-left: var(--rail-thread-inset);
 }
 .threadList {
   position: relative;
@@ -567,6 +566,8 @@
 }
 .threadRowWrap[data-has-actions]:hover .side,
 .threadRowWrap[data-has-actions]:focus-within .side {
+  /* Out of the flow too: the name gets the room the actions leave. */
+  position: absolute;
   opacity: 0;
 }
 .threadRowActions {
@@ -622,7 +623,7 @@
   width: 100%;
   min-width: 0;
   height: var(--chat-rail-thread-height);
-  padding: 0 var(--space-1);
+  padding: 0 var(--space-1) 0 var(--rail-thread-lead);
   border: var(--pill-focus-border);
   border-radius: var(--radius-md);
   background: var(--surface-1);
@@ -633,7 +634,7 @@
 }
 .threadEditError {
   margin: 0;
-  padding: 0 var(--space-1);
+  padding: 0 var(--space-1) 0 calc(var(--rail-thread-lead) + 1px);
   color: var(--status-danger);
   font-size: var(--text-caption);
   line-height: 1.25;
@@ -691,11 +692,11 @@
 .allThreads {
   display: flex;
   align-items: center;
-  gap: var(--space-6px);
+  gap: var(--space-4px);
   width: 100%;
   min-width: 0;
   margin-top: var(--space-2px);
-  padding: var(--space-4px) var(--space-1);
+  padding: var(--space-4px) var(--space-1) var(--space-4px) calc(var(--rail-thread-lead) - var(--rail-mini-glyph) - var(--space-4px));
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;

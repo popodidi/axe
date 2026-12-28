@@ -170,6 +170,12 @@
   --rail-chevron-size: 12px;
   --rail-thread-dot: 5px;
   --rail-mini-glyph: 12px;
+  /* Where a bot's name starts in its row (border, padding, tile, gap), and
+     where its thread rows start so that their names line up with it: what
+     stands left of a thread's name is border, padding, dot, gap. */
+  --rail-name-inset: calc(1px + var(--space-10px) + var(--monogram-size) + var(--space-10px));
+  --rail-thread-lead: calc(var(--space-1) + var(--rail-thread-dot) + var(--space-1));
+  --rail-thread-inset: calc(var(--rail-name-inset) - var(--rail-thread-lead) - 1px);
   --rail-eye-glyph: 14px;
   --popover-thread-dot: 6px;
   /* Scoped Apple Liquid Glass selection pill tokens (expressive list-selection

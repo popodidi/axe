@@ -101,7 +101,10 @@ describe("multi-node contract (decision D, axe-multi-node-ux.md)", () => {
       expect(() => serverUrl(bad), bad).toThrow(InvalidPayload);
     expect(plainHttpRisk("http://10-0-0-5.nip.io:8790")).toBe(true);
     expect(plainHttpRisk("http://axe.example.com")).toBe(true);
-    for (const safe of ["https://axe.example.com", "http://axe.hlab", "http://mac.local:8790", "http://192.168.1.20:8790", "http://localhost:8790", "http://[::1]:8790", "", "not a url"])
+    // Only the standard private endings count as a LAN; any other name is
+    // accepted above and gets the warning.
+    expect(plainHttpRisk("http://axe.hlab")).toBe(true);
+    for (const safe of ["https://axe.example.com", "http://axe.local", "http://mac.local:8790", "http://192.168.1.20:8790", "http://10.0.0.5", "http://172.16.0.9:8790", "http://localhost:8790", "http://[::1]:8790", "", "not a url"])
       expect(plainHttpRisk(safe), safe).toBe(false);
   });
 

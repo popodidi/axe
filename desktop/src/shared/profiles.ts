@@ -261,10 +261,10 @@ const LOOPBACK = /^(127\.\d+\.\d+\.\d+|localhost|\[::1\])$/;
 const PRIVATE = /^(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)$/;
 
 /** Whether a host keeps plain `http:` on this Mac or a LAN: loopback, a
- * private address, or a LAN name (`axe.hlab`, `mac.local`, a single
+ * private address, or a LAN name (`mac.local`, `axe.lan`, a single
  * label). */
 export function lanHost(hostname: string): boolean {
-  return LOOPBACK.test(hostname) || PRIVATE.test(hostname) || !hostname.includes(".") || /\.(local|lan|hlab|internal|home\.arpa)$/.test(hostname);
+  return LOOPBACK.test(hostname) || PRIVATE.test(hostname) || !hostname.includes(".") || /\.(local|lan|internal|home\.arpa)$/.test(hostname);
 }
 
 /** A server URL: `https:` or `http:` on any host (a server may answer

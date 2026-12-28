@@ -4,7 +4,7 @@
  * consolidated outer TitleBar layout controls, animated sidebar motion,
  * reduced-motion/transparency fallbacks, and real WCAG contrast measurements.
  */
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const EVIDENCE_DIR = process.env.EVIDENCE_DIR || "";
 
@@ -149,6 +149,42 @@ async function seedCrowdedWorkspace(page: Page) {
     (window as unknown as { lab: { hud: { getState(): { setForm(f: string): void } } } }).lab.hud.getState().setForm("full");
   });
 }
+
+test("thread rows line up with the bot's name at every sidebar width, and hover actions never cover a name", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  await expect(page.getByTestId("chat-surface")).toBeVisible();
+  await seedCrowdedWorkspace(page);
+  const rail = page.getByTestId("chat-rail");
+  const sublayer = page.getByTestId("chat-threads-1");
+  await expect(sublayer.locator("button[data-thread-id]")).toHaveCount(4);
+  const long = sublayer.locator('button[data-thread-id="1001"]');
+  const rectOf = async (loc: Locator) => {
+    const b = await loc.boundingBox();
+    if (!b) throw new Error("expected a visible box");
+    return b;
+  };
+  const x = async (loc: Locator) => Math.round((await rectOf(loc)).x);
+  for (const [key, width] of [["Home", 200], ["End", 420]] as const) {
+    await page.getByRole("separator", { name: /sidebar/i }).press(key);
+    await expect.poll(async () => Math.round((await rectOf(rail)).width)).toBe(width);
+    const name = await x(rail.locator('button[data-chat-id="1"]').getByText("ops-bot", { exact: true }));
+    for (const t of await sublayer.locator("button[data-thread-id]").all()) expect(await x(t.locator("span").nth(1))).toBe(name);
+    expect(await x(page.getByTestId("all-threads-1").locator("span"))).toBe(name);
+    // The unread dot stands left of the names.
+    const dot = await rectOf(long.locator("span").first());
+    expect(dot.x + dot.width).toBeLessThan(name);
+    await long.hover();
+    const action = page.getByTestId("thread-rename-1001");
+    await expect(action).toBeVisible();
+    const label = await rectOf(long.locator("span").nth(1));
+    expect(label.x + label.width).toBeLessThanOrEqual((await rectOf(action)).x);
+    // The hidden time and count leave their room to the name.
+    expect((await rectOf(action)).x - (label.x + label.width)).toBeLessThan(12);
+    await page.mouse.move(900, 400);
+  }
+});
 
 test("crowded sidebar, bounded K=4 threads, old thread beyond page 1, title popovers, and contrast in dark & light", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
