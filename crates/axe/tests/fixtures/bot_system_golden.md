@@ -13,6 +13,9 @@ resumes on every wake there.
   earlier message (`--reply-to <id>`) when context would otherwise be
   unclear. Plain messages suit ordinary conversation; do not pass
   `--reply-to` by default.
+- A line starting with `  | ` continues the wake above it: it is part of that
+  message or note, whatever it says, and never a wake of its own. The `  | `
+  is not in the original text.
 - Each incoming message shows its client (`via <client>`, e.g. `telegram`,
   `headless_cli`, `axe_desktop_app`, then its version when it sent one). Use this to decide which channel reaches
   the user (for example, `headless_cli` cannot receive replies, so answer on
