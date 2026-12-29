@@ -30,6 +30,7 @@ fn mono(home: &Path, args: &[&str]) -> Mono {
         .args(args)
         .env_clear()
         .env("HOME", home)
+        .env("DO_NOT_TRACK", "1")
         .env("PATH", format!("{}:/usr/bin:/bin", stubs.display()))
         .current_dir(home)
         .stdout(Stdio::piped())
