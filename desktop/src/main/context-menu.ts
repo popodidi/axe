@@ -2,9 +2,10 @@
  * The app's right-click menus, as the system draws them: a picture (Open, Open
  * in canvas, Copy image, Save image as…, Copy link), a file, video or audio
  * (Save as…), a link (Open, Open in canvas, Open in browser, Copy link), a
- * message, a code block, a chat or thread in the list (`actionEntries`),
- * selected text (Copy) and text fields (Cut, Copy, Paste). What has no meaning
- * in a place is left out.
+ * message, a code block, a chat or thread in the list, a canvas tab, a pane's
+ * header (`actionEntries`), selected text (Copy, Look up) and text fields
+ * (spelling, Cut, Copy, Paste, Select all). What has no meaning in a place is
+ * left out.
  *
  * The renderer asks for the menu of what the app itself shows (`linkMenu`),
  * since only the page knows the address as it was written. What was clicked in
@@ -57,10 +58,17 @@ export function menuEntries(p: Pointed): MenuEntry[] {
   return grouped(groups);
 }
 
-/** The words and the order of what a message, a code block, and a chat or thread in the list can do. */
+/** The words and the order of what a message, a code block, a chat or thread in the list, a canvas tab and a pane can do. */
 const ACTIONS: { id: ItemAction; label: string }[][] = [
   [{ id: "code", label: "Copy code" }],
   [{ id: "open", label: "Open" }],
+  [
+    { id: "splitRight", label: "Split right" },
+    { id: "splitDown", label: "Split down" },
+    { id: "zoom", label: "Zoom" },
+    { id: "restore", label: "Restore split layout" },
+  ],
+  [{ id: "window", label: "Open in new window" }],
   [
     { id: "reply", label: "Reply" },
     { id: "thread", label: "Reply in thread" },
@@ -76,6 +84,7 @@ const ACTIONS: { id: ItemAction; label: string }[][] = [
     { id: "edit", label: "Edit" },
     { id: "delete", label: "Delete…" },
   ],
+  [{ id: "close", label: "Close" }],
 ];
 export const actionEntries = (does: ItemAction[]): MenuEntry[] => grouped(ACTIONS.map((g) => g.filter((a) => does.includes(a.id))));
 
@@ -115,6 +124,10 @@ export const overSelection = (p: Pick<ContextMenuParams, "x" | "y" | "selectionT
   const r = p.selectionRect;
   return !!p.selectionText.trim() && p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;
 };
+
+/** Whether a page's link has the one word selected that macOS selects under a right-click: nobody asked to copy that. */
+export const pressSelected = (p: Pick<ContextMenuParams, "linkURL" | "linkText" | "selectionText">, mac: boolean) =>
+  mac && !!p.linkURL && !/\s/.test(p.selectionText.trim()) && p.linkText.includes(p.selectionText.trim());
 
 /**
  * The last right-click on a picture in a stored HTML page, by window. The
@@ -161,16 +174,23 @@ export const chooser =
   (entries, at) =>
     new Promise((done) => popup(toTemplate(entries, done), () => setTimeout(() => done(null), waitMs), at));
 
-type Editor = { cut(): void; copy(): void; paste(): void };
+type Editor = { cut(): void; copy(): void; paste(): void; selectAll(): void; replaceMisspelling(word: string): void; showDefinitionForSelection(): void };
+type TextClick = Pick<ContextMenuParams, "isEditable" | "selectionText" | "editFlags" | "misspelledWord" | "dictionarySuggestions" | "spellcheckEnabled" | "formControlType">;
+const MAX_SUGGESTIONS = 5;
 
-/** The items for the text under the pointer; none where there is nothing to do. */
-export function textItems(wc: Editor, p: Pick<ContextMenuParams, "isEditable" | "selectionText" | "editFlags">): MenuItemConstructorOptions[] {
+/** The items for the text under the pointer; none where there is nothing to do. `shell`: it is a terminal's, which only copies and pastes. */
+export function textItems(wc: Editor, p: TextClick, { mac, shell = false }: { mac: boolean; shell?: boolean }): MenuItemConstructorOptions[] {
   if (p.isEditable) {
+    const spelling = p.misspelledWord && p.spellcheckEnabled && p.formControlType !== "input-password" ? p.dictionarySuggestions.slice(0, MAX_SUGGESTIONS) : [];
     return [
-      { id: "cut", label: "Cut", enabled: p.editFlags.canCut, click: () => wc.cut() },
+      ...spelling.map((word, i): MenuItemConstructorOptions => ({ id: `spelling-${i}`, label: word, click: () => wc.replaceMisspelling(word) })),
+      ...(spelling.length ? [{ type: "separator" as const }] : []),
+      ...(shell ? [] : [{ id: "cut", label: "Cut", enabled: p.editFlags.canCut, click: () => wc.cut() }]),
       { id: "copy-text", label: "Copy", enabled: p.editFlags.canCopy, click: () => wc.copy() },
       { id: "paste", label: "Paste", enabled: p.editFlags.canPaste, click: () => wc.paste() },
+      ...(p.editFlags.canSelectAll && !shell ? [{ id: "select-all", label: "Select all", click: () => wc.selectAll() }] : []),
     ];
   }
-  return p.selectionText.trim() ? [{ id: "copy-text", label: "Copy", click: () => wc.copy() }] : [];
+  if (!p.selectionText.trim()) return [];
+  return [{ id: "copy-text", label: "Copy", click: () => wc.copy() }, ...(mac && !shell ? [{ id: "look-up", label: "Look up", click: () => wc.showDefinitionForSelection() }] : [])];
 }

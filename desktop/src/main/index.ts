@@ -57,7 +57,7 @@ import { DraftStore } from "./drafts";
 import { MAX_UI_STATE_BYTES, ProfileStateStore } from "./profile-state-store";
 import { CardsView } from "./cards-view";
 import { BrowserViewManager } from "./browser-views";
-import { PageClicks, chooser, overSelection, pageMedia, textItems } from "./context-menu";
+import { PageClicks, chooser, overSelection, pageMedia, pressSelected, textItems } from "./context-menu";
 import { Originals } from "./originals";
 import { pictureToPng } from "./picture-png";
 import { registerPaneSeal } from "./pane-seal";
@@ -86,7 +86,7 @@ import { filePointers } from "./profile/pointers";
 import { ProfileActivator, type DrainAction, type DrainQuestion } from "./profile/profile-activator";
 import { ProfileStore } from "./profile/profile-store";
 import { memoryBox, safeStorageBox } from "./profile/secrets";
-import { WEB_PREFERENCES, csp, externalRefusal, htmlFrameNonce, isAppUrl } from "./security";
+import { SPELLCHECK, WEB_PREFERENCES, csp, externalRefusal, htmlFrameNonce, isAppUrl } from "./security";
 import { ServerController, healthy } from "./server/server-controller";
 import { AppSettingsStore } from "./settings";
 import { coreVersion, type BaseEnv } from "./supervisor/daemon-files";
@@ -308,6 +308,7 @@ const originals = new Originals({
   },
 });
 const pageClicks = new PageClicks();
+const mac = process.platform === "darwin";
 // Right-click, in every page the app shows (context-menu.ts).
 app.on("web-contents-created", (_e, wc) =>
   wc.on("context-menu", (_event, p) => {
@@ -321,7 +322,8 @@ app.on("web-contents-created", (_e, wc) =>
         ? [{ id: "copy", label: "Copy link", click: () => clipboard.writeText(p.linkURL) }]
         : [];
     // Text selected elsewhere is not what a picture's menu is about.
-    const text = p.mediaType === "none" || p.isEditable || overSelection(p) ? textItems(wc, p) : [];
+    const about = p.mediaType === "none" || p.isEditable || overSelection(p);
+    const text = about && !(pane && pressSelected(p, mac)) ? textItems(wc, p, { mac, shell: !!terminals?.hasKeyboard(wc.id) }) : [];
     if (items.length && text.length) text.push({ type: "separator" });
     if (items.length || text.length) popup([...text, ...items]);
   }),
@@ -375,7 +377,7 @@ function createWindow() {
     // switcher); macOS from the bundle's icon.icns (scripts/make_icons.mjs).
     ...(process.platform === "darwin" ? {} : { icon: appIcon }),
     ...windowChromeOptions(process.platform, nativeTheme.shouldUseDarkColors),
-    webPreferences: { ...WEB_PREFERENCES, preload: join(import.meta.dirname, "../preload/index.cjs") },
+    webPreferences: { ...WEB_PREFERENCES, spellcheck: SPELLCHECK, preload: join(import.meta.dirname, "../preload/index.cjs") },
   });
   telemetry.watchWindow(win);
   windowChrome = attachWindowChrome(win, {

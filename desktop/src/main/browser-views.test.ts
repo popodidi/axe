@@ -164,6 +164,11 @@ const at = (over: Partial<Parameters<BrowserViewManager["pageItems"]>[1]>) => ({
   srcURL: "",
   frameURL: "https://example.com/",
   pageURL: "https://example.com/",
+  isEditable: false,
+  x: 50,
+  y: 50,
+  selectionText: "",
+  selectionRect: { x: 0, y: 0, width: 0, height: 0 },
   ...over,
 });
 
@@ -284,8 +289,41 @@ describe("BrowserViewManager", () => {
     await pick("https://example.com/next", "pane");
     expect(events.at(-1)).toEqual({ type: "new_window", paneId: "pane_1", url: "https://example.com/next", disposition: "background-tab" });
     expect(mgr.pageItems(view.webContents, at({ linkURL: "javascript:alert(1)" })).map((i) => i.id)).toEqual(["copy"]);
-    expect(mgr.pageItems(view.webContents, at({}))).toEqual([]);
     expect(mgr.pageItems({}, at({ linkURL: long }))).toEqual([]);
+  });
+
+  it("offers Reload beside a page's text and links, and Back and Forward only where there is somewhere to go", async () => {
+    let view!: FakeView;
+    const mgr = new BrowserViewManager({
+      getActiveProfileId: () => "prof-a",
+      getServerUrl: () => "http://axe.lan",
+      requestTunnelAuthHandoff: vi.fn(async () => ({ ok: false as const, status: 404, error: "not found" })),
+      emit: () => {},
+      createView: (partition) => (view = new FakeView(partition)),
+      configurePartition: () => {},
+    });
+    mgr.attachWindow(new FakeHost());
+    await mgr.mount("pane_1", { url: "https://example.com/" });
+    const items = (over: Parameters<typeof at>[0] = {}) => mgr.pageItems(view.webContents, at(over));
+    const labels = (over?: Parameters<typeof at>[0]) => items(over).map((i) => i.label);
+    const pick = (id: string) => (items().find((i) => i.id === id)!.click as () => void)();
+    expect(labels()).toEqual(["Reload"]);
+    await mgr.navigate("pane_1", { url: "https://example.com/next" });
+    expect(labels()).toEqual(["Back", "Reload"]);
+    pick("back");
+    expect(view.webContents.getURL()).toBe("https://example.com/");
+    expect(labels()).toEqual(["Forward", "Reload"]);
+    pick("forward");
+    expect(view.webContents.getURL()).toBe("https://example.com/next");
+    const reload = vi.spyOn(view.webContents, "reload");
+    pick("reload");
+    expect(reload).toHaveBeenCalledOnce();
+
+    expect(labels({ isEditable: true })).toEqual([]);
+    const words = { selectionText: "words", selectionRect: { x: 40, y: 40, width: 40, height: 20 } };
+    expect(labels(words)).toEqual([]);
+    expect(labels({ ...words, y: 400 })).toEqual(["Back", "Reload"]);
+    expect(mgr.pageItems({}, at({}))).toEqual([]);
   });
 
   it("gives a page's picture and video their menus, read as the page got them", async () => {
@@ -318,9 +356,9 @@ describe("BrowserViewManager", () => {
     expect(labels(image())).toEqual(["Open", "Open in canvas", "-", "Copy image", "Save image as…", "Copy link"]);
     expect(labels(image({ srcURL: "data:image/png;base64,AA" }))).toEqual(["Copy image", "Save image as…"]);
     expect(labels(at({ mediaType: "video", srcURL: "https://example.com/a.mp4" }))).toEqual(["Open", "Open in canvas", "-", "Save as…", "Copy link"]);
-    // Nothing the page does not show, and no address the pane itself would refuse.
-    for (const srcURL of ["file:///etc/passwd", "blob:https://example.com/1", "https://user:pw@example.com/a.png", "data:text/html,x"]) expect(labels(image({ srcURL })), srcURL).toEqual([]);
-    expect(labels(image({ hasImageContents: false }))).toEqual([]);
+    // Only the page's own menu for what the page does not show, and no address the pane itself would refuse.
+    for (const srcURL of ["file:///etc/passwd", "blob:https://example.com/1", "https://user:pw@example.com/a.png", "data:text/html,x"]) expect(labels(image({ srcURL })), srcURL).toEqual(["Reload"]);
+    expect(labels(image({ hasImageContents: false }))).toEqual(["Reload"]);
 
     await pick(image(), "open");
     expect(events.at(-1)).toEqual({ type: "new_window", paneId: "pane_1", url: SRC });

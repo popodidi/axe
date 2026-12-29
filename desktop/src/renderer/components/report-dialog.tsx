@@ -205,7 +205,7 @@ function ReportForm({ parts, onClose }: { parts: ReportParts; onClose: () => voi
         )}
         <label className={styles.field}>
           What happened?
-          <textarea ref={area} className={styles.text} maxLength={9000} placeholder="What did you do, and what went wrong?" value={text} onChange={(e) => write(e.target.value)} />
+          <textarea ref={area} spellCheck className={styles.text} maxLength={9000} placeholder="What did you do, and what went wrong?" value={text} onChange={(e) => write(e.target.value)} />
         </label>
         {Object.values(has).some(Boolean) && (
           <div className={styles.sample} role="group" aria-label="What to include">

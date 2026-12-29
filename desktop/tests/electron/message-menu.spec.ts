@@ -13,7 +13,7 @@ import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
 import { dismissOffer } from "./dismiss-offer";
 import { galleryArgs } from "./gallery";
-import { SystemMenu, middle } from "./system-menu";
+import { FIELD, MAC, SystemMenu, WORDS, middle } from "./system-menu";
 
 const OTHERS = ["Reply", "Reply in thread", "-", "Copy text"];
 const OWN = [...OTHERS, "-", "Edit", "Delete…"];
@@ -76,7 +76,7 @@ test("a message has its buttons' actions, and Delete asks first", async () => {
   await sys.menu(right(mine), OWN, "Edit");
   const field = page.getByRole("textbox", { name: "Edit message" });
   await expect(field).toBeFocused();
-  await sys.menu(right(field), ["(Cut)", "(Copy)", "Paste"]);
+  await sys.menu(right(field), FIELD);
   await field.press("Escape");
   await sys.menu(right(mine), OWN, "Delete…");
   const ask = page.getByRole("alertdialog");
@@ -96,7 +96,7 @@ test("a code block, a link and selected text come before the message", async () 
   await sys.menu(right(theirs.getByRole("link", { name: "the guide" })), ["Open", "Open in canvas", "Open in browser", "-", "Copy link"]);
   const words = theirs.getByText("The rollout is ready");
   await words.dblclick({ position: { x: 45, y: 8 } });
-  await sys.menu(() => words.click({ button: "right", position: { x: 45, y: 8 } }), ["Copy"], "Copy");
+  await sys.menu(() => words.click({ button: "right", position: { x: 45, y: 8 } }), WORDS, "Copy");
   await expect.poll(async () => (await sys.text()).trim()).toBe("rollout");
   await sys.menu(() => words.click({ button: "right", position: { x: 200, y: 8 } }), OTHERS);
 });
@@ -122,11 +122,14 @@ test("the chat switcher and the list have their rows' menus, by pointer and by k
   await sys.screenshot("menu-chat-row", right(chat), await middle(chat));
   await sys.screenshot("menu-thread-row", right(thread), await middle(thread));
 
-  await thread.focus();
-  const [x, y] = await middle(thread);
-  await sys.menu(() => page.keyboard.press("Shift+F10"), THREAD, "Rename");
-  const asked = (await sys.asked())!;
-  expect(Math.abs(asked[0] - x) + Math.abs(asked[1] - y)).toBeLessThan(6);
+  if (MAC) await sys.menu(right(thread), THREAD, "Rename"); // It has no menu key.
+  else {
+    await thread.focus();
+    const [x, y] = await middle(thread);
+    await sys.menu(() => page.keyboard.press("Shift+F10"), THREAD, "Rename");
+    const asked = (await sys.asked())!;
+    expect(Math.abs(asked[0] - x) + Math.abs(asked[1] - y)).toBeLessThan(6);
+  }
   const field = rail.getByRole("textbox", { name: "Rename thread Rollout steps" });
   await expect(field).toBeFocused();
   await field.fill("Rollout, step by step");

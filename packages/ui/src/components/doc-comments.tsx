@@ -552,6 +552,7 @@ function Thread({
           }}
         >
           <textarea
+            spellCheck
             className={styles.input}
             aria-label="Reply"
             value={reply}
@@ -699,6 +700,7 @@ function Composer({ errorText, onAdd }: { errorText: CommentClient["errorText"];
       }}
     >
       <textarea
+        spellCheck
         ref={box}
         className={cx(styles.input, styles.general)}
         aria-label="Comment on this doc"
@@ -1046,6 +1048,7 @@ function InlineLayer({
         >
           <blockquote className={styles.quote}>{composing.anchor.quote}</blockquote>
           <textarea
+            spellCheck
             className={styles.input}
             aria-label="Comment"
             placeholder="Comment on this text…"
@@ -1174,6 +1177,7 @@ function AskBot({
           <label className={styles.field}>
             <span className={styles.label}>Note</span>
             <textarea
+              spellCheck
               className={styles.input}
               aria-label="Note to the bot"
               value={note}

@@ -1,18 +1,59 @@
 import { describe, expect, it, vi } from "vitest";
 import { ITEM_ACTIONS, type ItemAction } from "../shared/ipc";
-import { PageClicks, actionEntries, chooser, linkItems, overSelection, pageMedia, textItems, type PageMedia } from "./context-menu";
+import { PageClicks, actionEntries, chooser, linkItems, overSelection, pageMedia, pressSelected, textItems, type PageMedia } from "./context-menu";
 
 const flags = { canUndo: false, canRedo: false, canCut: true, canCopy: true, canPaste: true, canDelete: true, canSelectAll: true, canEditRichly: true };
 
-describe("text menus", () => {
-  const wc = { cut: vi.fn(), copy: vi.fn(), paste: vi.fn() };
-  const labels = (p: Parameters<typeof textItems>[1]) => textItems(wc, p).map((i) => (i.enabled === false ? `(${i.label})` : i.label));
+const text = { isEditable: false, selectionText: "", editFlags: flags, misspelledWord: "", dictionarySuggestions: [] as string[], spellcheckEnabled: true, formControlType: "none" as const };
 
-  it("a field cuts, copies and pastes what it can; selected text copies; a bare page has none", () => {
-    expect(labels({ isEditable: true, selectionText: "", editFlags: flags })).toEqual(["Cut", "Copy", "Paste"]);
-    expect(labels({ isEditable: true, selectionText: "", editFlags: { ...flags, canCut: false, canCopy: false } })).toEqual(["(Cut)", "(Copy)", "Paste"]);
-    expect(labels({ isEditable: false, selectionText: "words", editFlags: flags })).toEqual(["Copy"]);
-    expect(labels({ isEditable: false, selectionText: " \n", editFlags: flags })).toEqual([]);
+describe("text menus", () => {
+  const editor = () => ({ cut: vi.fn(), copy: vi.fn(), paste: vi.fn(), selectAll: vi.fn(), replaceMisspelling: vi.fn(), showDefinitionForSelection: vi.fn() });
+  type Click = Parameters<typeof textItems>[1];
+  const items = (p: Partial<Click>, on: Partial<Parameters<typeof textItems>[2]> = {}, wc = editor()) => textItems(wc, { ...text, ...p }, { mac: false, ...on });
+  const labels = (...a: Parameters<typeof items>) => items(...a).map((i) => (i.type === "separator" ? "|" : i.enabled === false ? `(${i.label})` : i.label)).join(", ");
+  const FIELD = "Cut, Copy, Paste, Select all";
+
+  it("a field cuts, copies and pastes what it can, and selects all where there is something", () => {
+    expect(labels({ isEditable: true })).toBe(FIELD);
+    expect(labels({ isEditable: true, editFlags: { ...flags, canCut: false, canCopy: false, canSelectAll: false } })).toBe("(Cut), (Copy), Paste");
+  });
+
+  it("selected text copies, and looks up only on the Mac; a bare page has none", () => {
+    expect(labels({ selectionText: "words" })).toBe("Copy");
+    expect(labels({ selectionText: "words" }, { mac: true })).toBe("Copy, Look up");
+    expect(labels({ selectionText: " \n" }, { mac: true })).toBe("");
+    const wc = editor();
+    (items({ selectionText: "words" }, { mac: true }, wc)[1]!.click as () => void)();
+    expect(wc.showDefinitionForSelection).toHaveBeenCalledOnce();
+  });
+
+  it("a misspelled word has its suggestions on top, and a pick replaces it", () => {
+    const wrong = { isEditable: true, misspelledWord: "relase", dictionarySuggestions: ["release", "relate"] };
+    expect(labels(wrong)).toBe(`release, relate, |, ${FIELD}`);
+    expect(labels({ ...wrong, dictionarySuggestions: ["a", "b", "c", "d", "e", "f"] })).toBe(`a, b, c, d, e, |, ${FIELD}`);
+    expect(labels({ ...wrong, dictionarySuggestions: [] })).toBe(FIELD);
+    const wc = editor();
+    (items(wrong, {}, wc)[1]!.click as () => void)();
+    expect(wc.replaceMisspelling).toHaveBeenCalledExactlyOnceWith("relate");
+  });
+
+  it("a password, and a field without spell check, have no suggestions", () => {
+    const wrong = { isEditable: true, misspelledWord: "relase", dictionarySuggestions: ["release"] };
+    expect(labels({ ...wrong, formControlType: "input-password" })).toBe(FIELD);
+    expect(labels({ ...wrong, spellcheckEnabled: false })).toBe(FIELD);
+  });
+
+  it("a shell only copies and pastes", () => {
+    expect(labels({ isEditable: true }, { shell: true, mac: true })).toBe("Copy, Paste");
+    expect(labels({ isEditable: true, editFlags: { ...flags, canCopy: false } }, { shell: true })).toBe("(Copy), Paste");
+  });
+
+  it("the word macOS selects under a right-click on a link is nobody's selection", () => {
+    const link = { linkURL: "https://example.com", linkText: "All the issues", selectionText: "issues" };
+    expect(pressSelected(link, true)).toBe(true);
+    expect(pressSelected(link, false)).toBe(false);
+    expect(pressSelected({ ...link, selectionText: "All the issues" }, true)).toBe(false);
+    expect(pressSelected({ ...link, linkURL: "" }, true)).toBe(false);
   });
 });
 
@@ -47,7 +88,7 @@ describe("the menu of each item in each place", () => {
   });
 });
 
-describe("the menu of a message, a code block, and a chat or thread in the list", () => {
+describe("the menu of a message, a code block, a chat or thread in the list, a tab and a pane", () => {
   it.each<[string, ItemAction[], string]>([
     ["one's own message, in whatever order it is asked", ["delete", "edit", "text", "thread", "reply"], "Reply, Reply in thread | Copy text | Edit, Delete…"],
     ["another's", ["reply", "thread", "text"], "Reply, Reply in thread | Copy text"],
@@ -57,6 +98,9 @@ describe("the menu of a message, a code block, and a chat or thread in the list"
     ["a thread one may manage", ["open", "rename", "archive"], "Open | Rename, Archive"],
     ["a chat with one bot", ["open", "renameBot"], "Open | Rename…"],
     ["any other row", ["open"], "Open"],
+    ["a canvas tab", ["close", "rename"], "Rename | Close"],
+    ["a pane", ["close", "window", "zoom", "splitDown", "splitRight"], "Split right, Split down, Zoom | Open in new window | Close"],
+    ["a zoomed pane that has no window", ["splitRight", "splitDown", "restore", "close"], "Split right, Split down, Restore split layout | Close"],
   ])("%s", (_name, does, want) => {
     expect(actionEntries(does).map((e) => e?.label ?? "|").join(", ").replaceAll(", |, ", " | ")).toBe(want);
   });

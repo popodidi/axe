@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
 import { dismissOffer } from "./dismiss-offer";
 import { gallery, galleryArgs } from "./gallery";
-import { SystemMenu, middle } from "./system-menu";
+import { SystemMenu, WORDS, middle } from "./system-menu";
 
 const LONG = "https://github.com/popodidi/axe/compare?q=1%262&body=".padEnd(4800, "x");
 const OVER = "https://github.com/popodidi/axe/compare?body=".padEnd(9000, "x");
@@ -98,12 +98,12 @@ test("a chat link's menu copies the address as written and opens it", async () =
 test("selected text copies, and the message field cuts, copies and pastes", async () => {
   const words = page.getByText("This one is too long");
   await words.dblclick({ position: { x: 5, y: 8 } });
-  await sys.menu(() => words.click({ button: "right", position: { x: 5, y: 8 } }), ["Copy"], "Copy");
+  await sys.menu(() => words.click({ button: "right", position: { x: 5, y: 8 } }), WORDS, "Copy");
   await expect.poll(async () => (await sys.text()).trim()).toBe("This");
   const field = page.locator("[data-composer-input]").first();
   await field.click();
   await app.evaluate(({ clipboard: c }) => c.writeText("pasted words"));
-  await sys.menu(() => field.click({ button: "right" }), ["(Cut)", "(Copy)", "Paste"], "Paste");
+  await sys.menu(() => field.click({ button: "right" }), ["(Cut)", "(Copy)", "Paste", "Select all"], "Paste");
   await expect(field).toContainText("pasted words");
   await field.press(process.platform === "darwin" ? "Meta+A" : "Control+A");
   await field.press("Backspace");
@@ -141,7 +141,7 @@ test("the address of a page that did not load copies whole", async () => {
   await expect(card).toBeVisible({ timeout: 15_000 });
   await gallery(app, page, "page-down");
   const address = page.getByTestId("preview-modal").getByRole("textbox", { name: "Address" });
-  await sys.menu(() => address.click({ button: "right" }), ["Cut", "Copy", "Paste"], "Copy");
+  await sys.menu(() => address.click({ button: "right" }), ["Cut", "Copy", "Paste", "Select all"], "Copy");
   await expect.poll(sys.text).toBe(DEAD);
   await app.evaluate(({ clipboard: c }) => c.writeText(""));
   await card.getByRole("button", { name: "Copy link" }).click();

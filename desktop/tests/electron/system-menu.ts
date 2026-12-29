@@ -8,6 +8,11 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const pictures = process.env.AXE_RC_GALLERY_DIR;
+export const MAC = process.platform === "darwin";
+/** What selected text offers; macOS also has its dictionary. */
+export const WORDS = ["Copy", ...(MAC ? ["Look up"] : [])];
+/** What a text field offers with nothing selected before the click; macOS selects the word there. */
+export const FIELD = [...(MAC ? ["Cut", "Copy"] : ["(Cut)", "(Copy)"]), "Paste", "Select all"];
 export type Point = [x: number, y: number];
 type Stand = { __menu?: Electron.Menu; __asked?: Point | null; __at?: Point; __outside: string[]; __saves: string[]; __savePath: string | null };
 
@@ -44,6 +49,16 @@ export class SystemMenu {
   asked = () => this.app.evaluate(() => (globalThis as unknown as Stand).__asked ?? null);
 
   forget = () => this.app.evaluate(() => void delete (globalThis as unknown as Stand).__menu);
+
+  /** The items of the menu that `open` brings up. */
+  async labelsAfter(open: () => Promise<unknown>): Promise<string[]> {
+    await this.forget();
+    await open();
+    await expect.poll(this.labels).not.toBeNull();
+    const labels = (await this.labels())!;
+    await this.app.evaluate(() => (globalThis as unknown as Stand).__menu!.closePopup());
+    return labels;
+  }
 
   /** The menu that `open` brings up; `pick` presses one of its items. */
   async menu(open: () => Promise<unknown>, want: string[], pick?: string) {

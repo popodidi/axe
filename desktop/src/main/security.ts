@@ -19,6 +19,13 @@ export const WEB_PREFERENCES = {
   spellcheck: false,
 } as const;
 
+/**
+ * Spell check in the app's window: only where the system checks. On macOS
+ * Electron asks the system's own checker; elsewhere it would download a
+ * dictionary from Google, so it stays off. Which fields have it: `index.html`.
+ */
+export const SPELLCHECK = process.platform === "darwin";
+
 /** The renderer's CSP: its own bundle only, blobs through Main. */
 export function csp(devServer?: string): string {
   const dev = devServer ? ` ${new URL(devServer).origin}` : "";

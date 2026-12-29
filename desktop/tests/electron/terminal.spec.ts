@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { axeBinary } from "./axe-server";
 import { RcApp } from "./rc-app";
+import { SystemMenu } from "./system-menu";
 
 const MAC = process.platform === "darwin";
 /** The app's modifier: a shell gets every Ctrl key on macOS. */
@@ -273,6 +274,20 @@ test("keys, the clipboard, links and wide text", async () => {
   await page.mouse.dblclick(word.x + 20, word.y + 8);
   await page.keyboard.press(MAC ? "Meta+c" : "Control+Shift+C");
   await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe("copy-me");
+
+  // The right-click menu does the same, also from outside the shell; what is a text field's alone is not there.
+  const sys = new SystemMenu(app, page);
+  await sys.standIn();
+  await app.evaluate(({ clipboard }) => clipboard.writeText("before"));
+  await page.mouse.dblclick(word.x + 20, word.y + 8);
+  await page.locator("[data-composer-input], [data-control=pane-zoom]").first().focus();
+  await sys.menu(() => page.mouse.click(word.x + 20, word.y + 8, { button: "right" }), ["Copy", "Paste"], "Copy");
+  await expect.poll(sys.text).toBe("copy-me");
+  await page.keyboard.type("echo from-");
+  await sys.menu(() => page.mouse.click(word.x + 20, word.y + 8, { button: "right" }), [MAC ? "Copy" : "(Copy)", "Paste"], "Paste");
+  await rig.until("echo from-copy-me");
+  await sys.screenshot("menu-terminal", () => page.mouse.click(word.x + 20, word.y + 8, { button: "right" }), [word.x + 20, word.y + 8]);
+  await page.keyboard.press("Enter");
 
   // A link opens by the app's click rule.
   await rig.run("clear; echo http://127.0.0.1:8/page");

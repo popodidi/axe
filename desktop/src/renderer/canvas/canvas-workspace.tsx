@@ -51,6 +51,7 @@ import {
 } from "./canvas-layout";
 import { CanvasTabRail } from "./canvas-tab-rail";
 import { windowOpenOptions } from "../link-router";
+import { itemMenu, type ItemActions } from "../link-menu";
 import { LinkDispatchProvider, useLinkDispatch } from "./link-context";
 import {
   closeActiveCanvasPane,
@@ -315,6 +316,18 @@ function PaneBox({
   const isDocPane = pane.widgetId === "axe.doc";
   const readingMode = isDocPane && pane.config.readingMode === true;
 
+  const zoom = () => store.getState().toggleZoom(pane.paneId);
+  /** What can be done with the pane now, for its header's buttons and right-click menu. */
+  const actions = {
+    splitRight: () => hudStore?.getState().openCmdkForSplit(pane.paneId, "right"),
+    splitDown: () => hudStore?.getState().openCmdkForSplit(pane.paneId, "bottom"),
+    ...(zoomed ? { restore: zoom } : { zoom }),
+    ...(api.syncWidgetWindow && manifest && supportsWindow(manifest) && !removed
+      ? { window: () => api.syncWidgetWindow?.(profile, pane.paneId, { pane, manifest, theme }, true) }
+      : {}),
+    close: () => store.getState().closePane(pane.paneId),
+  } satisfies ItemActions;
+
   const onDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (!draggedPaneId || draggedPaneId === pane.paneId) return;
     e.preventDefault();
@@ -365,7 +378,10 @@ function PaneBox({
           onDrop={onDrop}
         >
           <header
-            ref={headerRef}
+            ref={(el) => {
+              headerRef.current = el;
+              itemMenu(actions)(el);
+            }}
             className={styles.header}
             data-testid={`pane-header-${pane.paneId}`}
             data-custom-primary={hasCustomPrimary ? "" : undefined}
@@ -413,14 +429,14 @@ function PaneBox({
                   <ReadingModeIcon className={styles.actionIcon} />
                 </button>
               )}
-              {api.syncWidgetWindow && manifest && supportsWindow(manifest) && !removed && (
+              {actions.window && (
                 <button data-command="pane.window"
                   type="button"
                   data-control="pane-window"
                   className={styles.actionBtn}
                   aria-label="Open in new window"
                   title="Open in new window"
-                  onClick={() => api.syncWidgetWindow?.(profile, pane.paneId, { pane, manifest, theme }, true)}
+                  onClick={actions.window}
                 >
                   <ExternalOpenIcon className={styles.actionIcon} />
                 </button>
@@ -450,7 +466,7 @@ function PaneBox({
                         data-split-trigger=""
                         onClick={() => {
                           setOverflowOpen(false);
-                          hudStore?.getState().openCmdkForSplit(pane.paneId, "right");
+                          actions.splitRight();
                         }}
                       >
                         <SplitRightIcon className={styles.actionIcon} />
@@ -465,7 +481,7 @@ function PaneBox({
                         data-split-trigger=""
                         onClick={() => {
                           setOverflowOpen(false);
-                          hudStore?.getState().openCmdkForSplit(pane.paneId, "bottom");
+                          actions.splitDown();
                         }}
                       >
                         <SplitDownIcon className={styles.actionIcon} />
@@ -479,7 +495,7 @@ function PaneBox({
                         className={styles.overflowItem}
                         onClick={() => {
                           setOverflowOpen(false);
-                          store.getState().toggleZoom(pane.paneId);
+                          zoom();
                         }}
                       >
                         {zoomed ? (
@@ -503,11 +519,7 @@ function PaneBox({
                     aria-label={`Split ${label} right`}
                     title="Split right (⌘D)"
                     onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => {
-                      if (hudStore) {
-                        hudStore.getState().openCmdkForSplit(pane.paneId, "right");
-                      }
-                    }}
+                    onClick={actions.splitRight}
                   >
                     <SplitRightIcon className={styles.actionIcon} />
                   </button>
@@ -519,11 +531,7 @@ function PaneBox({
                     aria-label={`Split ${label} down`}
                     title="Split down (⌘⇧D)"
                     onPointerDown={(e) => e.stopPropagation()}
-                    onClick={() => {
-                      if (hudStore) {
-                        hudStore.getState().openCmdkForSplit(pane.paneId, "bottom");
-                      }
-                    }}
+                    onClick={actions.splitDown}
                   >
                     <SplitDownIcon className={styles.actionIcon} />
                   </button>
@@ -534,7 +542,7 @@ function PaneBox({
                     aria-label={zoomed ? `Exit zoom for ${label}` : `Zoom ${label}`}
                     aria-pressed={zoomed}
                     title={zoomed ? "Restore split layout (⌘⇧Z)" : "Zoom pane in canvas (⌘⇧Z)"}
-                    onClick={() => store.getState().toggleZoom(pane.paneId)}
+                    onClick={zoom}
                   >
                     {zoomed ? (
                       <ZoomRestoreIcon className={styles.actionIcon} />
@@ -550,7 +558,7 @@ function PaneBox({
                 className={styles.actionBtn}
                 aria-label={`Close ${label}`}
                 title="Close pane (⌘W)"
-                onClick={() => store.getState().closePane(pane.paneId)}
+                onClick={actions.close}
               >
                 <CloseIcon className={styles.actionIcon} />
               </button>

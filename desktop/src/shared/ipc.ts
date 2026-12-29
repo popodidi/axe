@@ -568,13 +568,13 @@ export type MenuLink = {
   shown?: "preview" | "pane";
   /** The text selected over it. */
   selected?: string;
-  /** A message, a code block or a chat in the list: what can be done with it here. */
+  /** A message, a code block, a chat in the list, a canvas tab or a pane: what can be done with it here. */
   does?: ItemAction[];
   /** Where to open the menu, when the keyboard asked for it (else at the pointer). */
   at?: [x: number, y: number];
 };
-/** What can be done with a message, a code block or a chat in the list; `main/context-menu.ts` has the words and the order. */
-export const ITEM_ACTIONS = ["code", "open", "reply", "thread", "text", "rename", "renameBot", "archive", "edit", "delete"] as const;
+/** What can be done with a message, a code block, a chat in the list, a canvas tab or a pane; `main/context-menu.ts` has the words and the order. */
+export const ITEM_ACTIONS = ["code", "open", "splitRight", "splitDown", "zoom", "restore", "window", "reply", "thread", "text", "rename", "renameBot", "archive", "edit", "delete", "close"] as const;
 export type ItemAction = (typeof ITEM_ACTIONS)[number];
 export type MenuItem = { kind: "image" | "file"; source: string; name?: string };
 /** What was picked; `url`: the clicked picture's own address, for `open` and `pane`; `error`: why it did not work. */

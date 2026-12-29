@@ -731,6 +731,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           "data-composer": variant,
           "data-composer-input": "true",
           "data-no-drag": "true",
+          spellcheck: "true",
           "data-placeholder": placeholder,
           "aria-placeholder": placeholder,
         },

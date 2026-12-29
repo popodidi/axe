@@ -309,7 +309,7 @@ export function TourCard({ tour, chat, thread, bot, local, drive, onThread, onCo
             if (about.trim()) void start(picked.kind, about.trim());
           }}
         >
-          <Input data-command="tour.take" className={styles.input} aria-label={picked.ask} placeholder={picked.hint} value={about} maxLength={1000} autoFocus onChange={(e) => setAbout(e.target.value)} />
+          <Input data-command="tour.take" className={styles.input} aria-label={picked.ask} spellCheck placeholder={picked.hint} value={about} maxLength={1000} autoFocus onChange={(e) => setAbout(e.target.value)} />
           <Button data-command="tour.take" data-control={CONTROL} type="submit" variant="primary" size="md" busy={busy} disabled={!about.trim()}>
             Start
           </Button>

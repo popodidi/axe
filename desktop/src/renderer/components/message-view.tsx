@@ -801,6 +801,7 @@ export const MessageView = memo(function MessageView({
         data-control="message-edit"
         className={styles.editor}
         aria-label="Edit message"
+        spellCheck
         value={editing}
         autoFocus
         onChange={(e) => setEditing(e.target.value)}

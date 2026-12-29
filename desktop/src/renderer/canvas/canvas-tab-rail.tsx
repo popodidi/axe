@@ -23,6 +23,7 @@ import type { PaneInstance } from "../../shared/canvas/contract";
 import { collectPaneIds } from "../../shared/canvas/split-tree";
 import { moveTabInList, type PaneTitle, type TabRailPlacement, type WorkspaceTab } from "../workspace-store";
 import { tabNumberKeycap, type TabNumber } from "../../shared/shortcuts";
+import { itemMenu, type ItemActions } from "../link-menu";
 import styles from "./canvas-tab-rail.module.css";
 
 function defaultPaneTitle(pane: PaneInstance): string {
@@ -424,7 +425,6 @@ export function CanvasTabRail({
   }, [menuOpen]);
 
   const startRename = (tab: WorkspaceTab) => {
-    if (isCollapsed) return;
     setEditingTabId(tab.id);
     setDraftTitle(tab.title ?? deriveTabLabel(tab, titles));
   };
@@ -438,6 +438,12 @@ export function CanvasTabRail({
     setEditingTabId(null);
     requestAnimationFrame(() => tabRefs.current.get(tabId)?.focus());
   };
+
+  /** What can be done with a tab now, for its row and its right-click menu. */
+  const tabActions = (tab: WorkspaceTab): ItemActions => ({
+    ...(isCollapsed || editingTabId === tab.id ? {} : { rename: () => startRename(tab) }),
+    close: () => onCloseTab(tab.id),
+  });
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLDivElement>, index: number, tab: WorkspaceTab) => {
     if (editingTabId === tab.id) return;
@@ -473,9 +479,10 @@ export function CanvasTabRail({
       onSelectTab(tab.id);
       return;
     }
-    if (e.key === "F2" && !isCollapsed) {
+    const { rename } = tabActions(tab);
+    if (e.key === "F2" && rename) {
       e.preventDefault();
-      startRename(tab);
+      rename();
     }
   };
 
@@ -655,6 +662,7 @@ export function CanvasTabRail({
           const tabNumber: TabNumber | null = idx < 8 ? ((idx + 1) as TabNumber) : idx === tabs.length - 1 ? 9 : null;
           const tabKey = tabNumber ? tabNumberKeycap(tabNumber) : null;
           const isEditing = editingTabId === tab.id && !isCollapsed;
+          const actions = tabActions(tab);
 
           return (
             <div data-command="tab.select"
@@ -662,6 +670,7 @@ export function CanvasTabRail({
               ref={(el) => {
                 if (el) tabRefs.current.set(tab.id, el);
                 else tabRefs.current.delete(tab.id);
+                itemMenu(actions)(el);
               }}
               role="tab"
               id={`canvas-tab-${tab.id}`}
@@ -683,7 +692,7 @@ export function CanvasTabRail({
                 e.preventDefault();
               }}
               onClick={() => onSelectTab(tab.id)}
-              onDoubleClick={() => startRename(tab)}
+              onDoubleClick={() => actions.rename?.()}
               onKeyDown={(e) => handleTabKeyDown(e, idx, tab)}
               onPointerDown={(e) => handleTabPointerDown(e, idx, tab)}
               onPointerMove={handleTabPointerMove}
@@ -734,7 +743,7 @@ export function CanvasTabRail({
                       title="Close tab"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onCloseTab(tab.id);
+                        actions.close?.();
                       }}
                     >
                       <CloseSmallIcon />

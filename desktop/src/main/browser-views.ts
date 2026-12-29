@@ -53,7 +53,7 @@ import {
   OVERLAY_NATIVE_VIEW_RADIUS,
 } from "../shared/browser";
 import type { Result } from "../shared/ipc";
-import { mediaLink, menuEntries, pageMedia, toTemplate, type MenuChoice, type PageMedia } from "./context-menu";
+import { mediaLink, menuEntries, overSelection, pageMedia, toTemplate, type MenuChoice, type PageMedia } from "./context-menu";
 import type { Original, Originals } from "./originals";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
 import { isChildViewAppKey, isClosePaneShortcut, isFocusAddressShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
@@ -189,6 +189,9 @@ export type BrowserViewDiagnostics = {
     error: string | null;
   }[];
 };
+
+/** What Chromium tells of a right-click in a page. */
+type PageClick = Pick<ContextMenuParams, "linkURL" | "mediaType" | "hasImageContents" | "srcURL" | "frameURL" | "pageURL" | "isEditable" | "x" | "y" | "selectionText" | "selectionRect">;
 
 const EMPTY_BOUNDS: BrowserBounds = { x: 0, y: 0, width: 0, height: 0 };
 
@@ -759,11 +762,20 @@ export class BrowserViewManager {
     this.emitState(m);
   }
 
-  /** The menu items of the link, picture or file right-clicked in a pane's page: Open is what a click on a link does. */
-  pageItems(contents: unknown, p: Pick<ContextMenuParams, "linkURL" | "mediaType" | "hasImageContents" | "srcURL" | "frameURL" | "pageURL">): MenuItemConstructorOptions[] {
+  /**
+   * The menu items of the link, picture or file right-clicked in a pane's page: Open is what a click on a link does.
+   * Beside those, and text, the pane's Back, Forward and Reload.
+   */
+  pageItems(contents: unknown, p: PageClick): MenuItemConstructorOptions[] {
     const m = [...this.views.values()].find((v) => v.view.webContents === contents);
     const media = pageMedia(p);
-    if (!m || (!p.linkURL && !media)) return [];
+    if (!m) return [];
+    if (!p.linkURL && !media) {
+      if (p.isEditable || overSelection(p)) return [];
+      const wc = m.view.webContents;
+      const nav: [BrowserNavAction, string, boolean][] = [["back", "Back", canBack(wc)], ["forward", "Forward", canForward(wc)], ["reload", "Reload", true]];
+      return nav.filter(([, , on]) => on).map(([id, label]) => ({ id, label, click: () => void this.action(m.paneId, id) }));
+    }
     // A picture inside a link opens, and copies, what the link names.
     const url = p.linkURL || mediaLink(media) || "";
     const web = /^https?:/i.test(url);
