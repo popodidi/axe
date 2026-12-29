@@ -28,6 +28,27 @@ fake.messages = [
   message(212, 21, "owner", "Good. Put it on staging first."),
 ];
 
+const GIB = 2 ** 30;
+fake.nodes = [
+  { name: "office-mini", state: "active", connected: true },
+  { name: "old-laptop", state: "active", connected: false },
+];
+fake.loads["office-mini"] = {
+  cpu_percent: 26,
+  cpu_cores: 8,
+  cpu_used_cores: 2.1,
+  mem_used_bytes: 21 * GIB,
+  mem_total_bytes: 32 * GIB,
+  disk_free_bytes: 60 * GIB,
+  disk_total_bytes: 500 * GIB,
+  runs: { task: {}, bot: { harbor: 2 }, service: {}, scheduled: {} },
+  node_version: "0.18.0",
+};
+fake.runtimes = [
+  { name: "claude-1", harness: "claude-code", state: "ok", healthy: true },
+  { name: "codex-1", harness: "codex", state: "needs_login", last_failure: { message: "The sign-in ran out" } },
+];
+
 // The sample data has one fixed moment as its present: move every time to now.
 const started = Date.now();
 const today = (json) => json.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => new Date(Date.parse(at) - NOW + started).toISOString());
