@@ -278,6 +278,73 @@ test("focus toggle glides the thread card's left edge both ways on the composito
   expect(Math.abs((await box(primary)).width - s.width)).toBeLessThan(2);
 });
 
+test("a focused thread stays focused going to another bot's thread and back, with no frame of the split and no motion", async ({ page }) => {
+  await openFocusThread(page);
+  const surface = page.getByTestId("chat-surface");
+  const primary = page.locator('[data-pane="primary"]');
+  const thread = page.locator('[data-pane="thread"]');
+  const rail = page.getByTestId("chat-rail");
+  const other = await page.evaluate(async () => {
+    const { api } = (window as unknown as { lab: { api: { chats: { id: number; title?: string; thread_summary?: unknown }[]; say(c: number, s: string, t: string): { id: number }; openThread(c: number, m: number): Promise<{ value: { id: number } }>; emit(e: unknown): void } } }).lab;
+    const { id } = (await api.openThread(2, api.say(2, "bot:ops", "The runner is back.").id)).value;
+    const t = api.chats.find((c) => c.id === id)!;
+    t.title = "Runner topic";
+    api.say(id, "bot:ops", "Runner reply");
+    for (const c of api.chats) if (c.id < 3) c.thread_summary = { total: 1, unread: 0, working: 0 };
+    api.emit({ type: "resync" });
+    return id;
+  });
+  await page.getByTestId("chat-expand-2").click();
+  const theirs = rail.locator(`button[data-thread-id="${other}"]`);
+  const ours = rail.getByTestId("chat-threads-1").locator("button[data-thread-id]");
+  await expect(theirs).toBeVisible();
+
+  // Beside its chat, a thread of another bot opens beside that chat.
+  await theirs.click();
+  await expect(thread).toContainText("Runner reply");
+  await expect(primary).toBeVisible();
+  await expect(surface).not.toHaveAttribute("data-thread-focus");
+
+  await thread.getByTestId("thread-focus-btn").click();
+  await expect(primary).toBeHidden();
+  await expect(surface).not.toHaveAttribute("data-focus-motion");
+  const full = await box(surface);
+  for (const [chat, row, text] of [[1, ours, "Focus reply #6"], [2, theirs, "Runner reply"]] as const) {
+    const expand = page.getByTestId(`chat-expand-${chat}`);
+    if ((await expand.getAttribute("aria-expanded")) === "false") await expand.click();
+    await expect(expand).toHaveAttribute("aria-expanded", "true");
+    await page.evaluate(() => {
+      const w = window as unknown as { __seen: string[]; __stop: boolean };
+      w.__seen = [];
+      w.__stop = false;
+      const tick = () => {
+        const el = document.querySelector<HTMLElement>('[data-testid="chat-surface"]');
+        const chat = el?.querySelector('[data-pane="primary"]');
+        const pane = el?.querySelector('[data-pane="thread"]');
+        w.__seen.push(JSON.stringify([el?.hasAttribute("data-thread-focus"), el?.dataset.focusMotion ?? null, el?.dataset.moving ?? null, chat && getComputedStyle(chat).visibility, Math.round(pane?.getBoundingClientRect().width ?? 0)]));
+        if (!w.__stop) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    await row.click();
+    await expect(thread).toContainText(text);
+    await page.waitForTimeout(400);
+    const seen = await page.evaluate(() => {
+      const w = window as unknown as { __seen: string[]; __stop: boolean };
+      w.__stop = true;
+      return w.__seen;
+    });
+    expect(seen.length).toBeGreaterThan(5);
+    expect([...new Set(seen)]).toEqual([JSON.stringify([true, null, null, "hidden", Math.round(full.width)])]);
+  }
+
+  // A chat alone is shown, not a focused thread.
+  await rail.locator('button[data-chat-id="1"]').first().click();
+  await expect(thread).toHaveCount(0);
+  await expect(primary).toBeVisible();
+  await expect(surface).not.toHaveAttribute("data-thread-focus");
+});
+
 test("focus toggle applies at once under prefers-reduced-motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openFocusThread(page);

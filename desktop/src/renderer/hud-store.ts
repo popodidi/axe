@@ -43,7 +43,8 @@
  * `threadFocus` (task 4197): in Full, the thread bar's focus button gives
  * the open thread the whole chat area; the main chat stays mounted under it
  * (scroll and draft kept). Pressing it again, Esc or closing the thread
- * returns to the side-by-side layout. It is kept with the open thread
+ * returns to the side-by-side layout; going to another thread, of this chat
+ * or another (`showChat`), keeps it. It is kept with the open thread
  * (`ui-state.ts`) and has no effect in Side, where the thread already
  * replaces the main chat.
  *
@@ -179,6 +180,9 @@ export type HudState = {
   takeOver(): boolean;
   setChat(id: number | null): void;
   openThread(id: number): void;
+  /** Shows chat `chat` with its thread `thread` open, or alone (null). From a
+   * focused thread, a thread of any chat stays focused. */
+  showChat(chat: number, thread: number | null): void;
   /** Opens a draft thread on message `root` of the current chat: nothing stored yet. */
   draftThread(root: number | "tour"): void;
   setTour(tour: Tour | null): void;
@@ -220,6 +224,10 @@ export type HudInit = Partial<Omit<Pick<HudState, "side" | "width" | "railWidth"
   form?: Form;
   lastExpanded?: ExpandedForm;
 };
+
+/** Chat `id` shown alone; what belonged to the last one (its reply, draft, focus) is dropped. */
+const otherChat = (id: number | null) =>
+  ({ chatId: id, threadId: null, threadDraft: null, threadFocus: false, composerFocus: null, reply: null, titlePopoverOpen: false }) satisfies Partial<HudState>;
 
 export function createHud(init: HudInit = {}) {
   const form = init.form ?? "side";
@@ -295,9 +303,18 @@ export function createHud(init: HudInit = {}) {
     setRailWidth: (railWidth) => set({ railWidth: clampRailWidth(railWidth) }),
     setRailResizing: (railResizing) => set({ railResizing }),
     takeOver: () => false,
-    setChat: (id) =>
-      set((s) => (s.chatId === id ? {} : { chatId: id, threadId: null, threadDraft: null, threadFocus: false, composerFocus: null, reply: null, titlePopoverOpen: false })),
+    setChat: (id) => set((s) => (s.chatId === id ? {} : otherChat(id))),
     openThread: (id) => set({ threadId: id, threadDraft: null, titlePopoverOpen: false }),
+    showChat: (chat, thread) => {
+      const s = get();
+      const open = s.threadId !== null || s.threadDraft !== null;
+      if (thread === null) {
+        if (s.chatId !== chat) s.setChat(chat);
+        else if (open) s.closeThread();
+      } else if (s.chatId === chat) s.openThread(thread);
+      // One update, so nothing sees the new chat without its thread.
+      else set({ ...otherChat(chat), threadId: thread, threadFocus: open && s.threadFocus });
+    },
     draftThread: (root) => set({ threadId: null, threadDraft: root, titlePopoverOpen: false }),
     setTour: (tour) => set({ tour }),
     closeThread: () => set((s) => ({ threadId: null, threadDraft: null, threadFocus: false, ...(s.reply && s.reply.chat === s.threadId ? { reply: null } : {}) })),

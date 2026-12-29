@@ -279,8 +279,9 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
   gives the thread the whole chat area as one rounded card, with the main
   chat kept as it was underneath (draft, scroll and selection). **Show main
   chat** (the same button), **Esc** or closing the thread returns to the
-  side-by-side layout. The card grows over the main chat and shrinks back
-  smoothly (`desktop/src/renderer/thread-focus-motion.ts`; at once under
+  side-by-side layout. Opening another thread, also one of another bot, keeps
+  the focus; opening a chat shows that chat. The card grows over the main chat
+  and shrinks back smoothly (`desktop/src/renderer/thread-focus-motion.ts`; at once under
   reduced motion). In **Side** the thread already replaces the main chat,
   so it has no focus button.
 - Very long sent messages — including tall attachment and image galleries

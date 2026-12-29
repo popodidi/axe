@@ -510,10 +510,8 @@ export function Hud({
     (t: Chat) => {
       setPickedThread(t);
       const s = store.getState();
-      if (t.parent_chat_id && s.chatId !== t.parent_chat_id) {
-        s.setChat(t.parent_chat_id);
-      }
-      s.openThread(t.id);
+      if (t.parent_chat_id) s.showChat(t.parent_chat_id, t.id);
+      else s.openThread(t.id);
       if (!isReadOnly(t, me)) s.focusComposer(t.id);
       if (railOverlay) s.setNarrowRailOpen(false);
     },
@@ -936,9 +934,7 @@ export function Hud({
                 return;
               }
               if (s.form === "hidden") s.open();
-              s.setChat(i.chat);
-              if (i.thread !== null) s.openThread(i.thread);
-              else if (s.threadId !== null || s.threadDraft !== null) s.closeThread();
+              s.showChat(i.chat, i.thread);
               if (!i.readonly) s.focusComposer(i.thread ?? i.chat);
               return;
             }
@@ -1025,8 +1021,7 @@ export function Hud({
               return;
             }
             if (s.form === "hidden") s.open();
-            s.setChat(i.chat);
-            if (i.thread !== null) s.openThread(i.thread);
+            s.showChat(i.chat, i.thread);
             if (!i.readonly) s.focusComposer(i.thread ?? i.chat);
           }}
         />

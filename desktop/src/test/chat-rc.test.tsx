@@ -163,6 +163,26 @@ describe("the chats", () => {
     expect(t.hud.getState()).toBe(was);
   });
 
+  it("keeps a focused thread focused when it opens a thread of another chat, not when it opens a chat", async () => {
+    const api = new MockApi();
+    const threadIn = async (chat: number) => {
+      const r = await api.openThread(chat, api.say(chat, "bot:cos", "A topic").id);
+      if (!r.ok) throw new Error(r.error);
+      return r.value.id;
+    };
+    const [ours, theirs] = [await threadIn(1), await threadIn(2)];
+    const t = await setup(api);
+    act(() => {
+      t.hud.getState().setForm("full");
+      t.hud.getState().showChat(1, ours);
+      t.hud.getState().setThreadFocus(true);
+    });
+    expect(await t.do("chat.open", { chat: theirs })).toMatchObject({ ok: true, body: { chat: 2, thread: theirs } });
+    expect(t.hud.getState()).toMatchObject({ chatId: 2, threadId: theirs, threadFocus: true });
+    expect(await t.do("chat.open", { chat: 1 })).toMatchObject({ ok: true });
+    expect(t.hud.getState()).toMatchObject({ chatId: 1, threadId: null, threadFocus: false });
+  });
+
   it("puts a draft in the message box and never sends it", async () => {
     const t = await setup();
     const sent = t.api.calls.length;
