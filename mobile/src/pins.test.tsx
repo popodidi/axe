@@ -6,7 +6,7 @@ import { renderRouter } from "expo-router/testing-library";
 import * as SecureStore from "expo-secure-store";
 // @ts-expect-error It has no types.
 import MockNativeMethods from "@react-native/jest-preset/jest/MockNativeMethods";
-import { AccessibilityInfo, AppState, Dimensions, Keyboard, Platform, StyleSheet, type AppStateStatus } from "react-native";
+import { BackHandler, AccessibilityInfo, AppState, Dimensions, Keyboard, Platform, StyleSheet, type AppStateStatus } from "react-native";
 import { SAMPLE_NOW, sampleLoad, sampleNodes, sampleRuntimes, sampleServices, sampleTasks } from "../../packages/client-core/src/widget-sample";
 import { follow } from "./links";
 import { session } from "./session";
@@ -354,6 +354,18 @@ test("pins from an open item's menu, and takes it off there", async () => {
   await press("Unpin", "menuitem");
   expect(await screen.findByText("Couldn’t unpin: not allowed")).toBeTruthy();
   expect(pinned()).toContain(TASKS);
+});
+
+test("Android's Back closes an open menu before what is open", async () => {
+  const added = jest.spyOn(BackHandler, "addEventListener");
+  await home();
+  await act(async () => router.push({ pathname: "/open", params: { to: "axe.tasks" } }));
+  await press("More");
+  expect(screen.getByRole("menuitem", { name: "Pin to home" })).toBeTruthy();
+  const pressed = added.mock.calls.at(-1)![1];
+  await act(async () => expect((pressed as () => boolean)()).toBe(true));
+  expect(screen.queryByRole("menuitem", { name: "Pin to home" })).toBeNull();
+  expect(screen.getByText("Tasks")).toBeTruthy();
 });
 
 test("pins a held search result", async () => {

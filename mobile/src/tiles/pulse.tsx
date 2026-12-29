@@ -29,9 +29,10 @@ function SmallGraph({ d, p, width, height, moving }: { d: PulseData; p: Pulse; w
   return <Graph width={width} height={height} bots={bots} nodes={nodes} strands={g.strands} moving={moving} />;
 }
 
+/** Each stays together when the line breaks. */
 const says = (p: Pulse) => ({
-  escalated: p.escalated ? `${p.escalated} escalated` : "",
-  queued: p.queued ? `${p.queued} queued` : "",
+  escalated: p.escalated ? `${p.escalated}\u00a0escalated` : "",
+  queued: p.queued ? `${p.queued}\u00a0queued` : "",
 });
 
 /** `moving`: the tile itself is on the screen, not scrolled away. */
@@ -146,7 +147,7 @@ function FullGraph({ d, p, moving }: { d: PulseData; p: Pulse; moving: boolean }
   const g = useMemo(() => pulseGraph(d, p, { few: 4, most: 8, nodes: 5 }), [d, p]);
   if (!g.bots.length && !g.nodes.length) return null;
   const height = Math.max(g.bots.length, g.nodes.length) * 48 * scale;
-  const words = inner * (scale > 1.3 ? 0.36 : 0.31);
+  const words = inner * (scale > 1.3 ? 0.4 : 0.31);
   const middle = inner - 2 * words - 20;
   const at = (list: PulseEnd[], x: number, r: number) => list.map((e, i): End => ({ key: e.key, x, y: shared(height, list.length, i), r, quiet: e.quiet && x < middle / 2 }));
   const side = (list: PulseEnd[], which: "left" | "right") => (

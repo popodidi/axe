@@ -4,7 +4,7 @@ import { actionIcons, controlHeight, headerIcons, radius, type Icon } from "@axe
 import type { TouchScope, ViewStatus } from "@axe-os/data-hub";
 import * as Clipboard from "expo-clipboard";
 import { createContext, useContext, useEffect, useState, type ReactElement, type ReactNode, type Ref } from "react";
-import { FlatList, Platform, Pressable, StyleSheet, View, type FlatListProps } from "react-native";
+import { BackHandler, FlatList, Platform, Pressable, StyleSheet, View, type FlatListProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { usePins, useSession } from "../hooks";
 import { copyOf, type Item } from "../links";
@@ -54,6 +54,15 @@ export function Top({ item, icon, title, subtitle, failed = false, state, menu =
   const [open, setOpen] = useState(false);
   /** What a menu item did, for a moment; what it could not do stays until the next. */
   const [said, setSaid] = useState<{ words: string; failed: boolean } | null>(null);
+  // Android's Back closes the menu first.
+  useEffect(() => {
+    if (!open) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setOpen(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [open]);
   const copy = item && copyOf(item);
   const pin = usePinItem(item, (words, failed) => setSaid({ words, failed }));
   useEffect(() => {

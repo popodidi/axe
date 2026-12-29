@@ -1,5 +1,5 @@
 /** What a tile is drawn with: its title, and the parts of a widget's blocks that fit its size. */
-import type { TilePart } from "@axe-os/client-core";
+import { TILE_LINE, type TilePart } from "@axe-os/client-core";
 import type { PinSize } from "@axe-os/api-types";
 import { StyleSheet, View } from "react-native";
 import { SignOf, wordColor } from "../item/blocks";
@@ -43,7 +43,8 @@ function Part({ part: p, size }: { part: TilePart; size: PinSize }) {
   switch (p.type) {
     case "stats":
       return (
-        <View style={s.stats}>
+        // Numbers whose words do not fit whole go to a second line, which is not seen.
+        <View style={[s.stats, { height: (TILE_LINE.stats + 1) * scale }]}>
           {p.items.map((i) => {
             const hot = wordColor(i.mark) === "statusDanger";
             return (
@@ -145,8 +146,8 @@ const s = StyleSheet.create({
   fill: { flex: 1 },
   title: { lineHeight: 22, flexShrink: 1 },
   number: { fontSize: 22, lineHeight: 26, fontVariant: ["tabular-nums"] },
-  stats: { flexDirection: "row", gap: 24 },
-  stat: { flexShrink: 1 },
+  stats: { flexDirection: "row", flexWrap: "wrap", columnGap: 24, rowGap: 100, overflow: "hidden" },
+  stat: { maxWidth: "100%" },
   line: { flexDirection: "row", alignItems: "center", gap: 8 },
   words: { fontSize: 15, lineHeight: 22 },
   bar: { gap: 7 },
