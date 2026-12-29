@@ -98,8 +98,9 @@ export default function Open() {
   if (!ready || !signedIn) return null;
   return (
     <Follow.Provider value={go}>
-      <View style={[height ? { height } : s.fill, { backgroundColor: theme.surface1, paddingBottom: buttons }]}>
-        {/* iOS stretches a list it finds by way of first children over the whole sheet, header and all. This one ends its search. */}
+      {/* iOS stretches a list it finds right under the sheet, or by way of first children, over the whole sheet, header and all.
+          A view of its own here (a background alone is none) and an empty first child keep it from ours. */}
+      <View collapsable={false} style={[height ? { height } : s.fill, { backgroundColor: theme.surface1, paddingBottom: buttons }]}>
         {Platform.OS === "ios" && <View collapsable={false} />}
         <Grabber />
         <SafeAreaInsetsContext.Provider value={inner}>

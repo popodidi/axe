@@ -69,7 +69,8 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "row-bot-9" }, timeout: 10000 }
 - takeScreenshot: 9-runs-${MODE}
 - tapOn: "Close"
-- tapOn: "Back"
+# The search page: an arrow on Android, a cross on iOS.
+- tapOn: "Back|Close search"
 - tapOn: "Server localhost.*"
 # Only a live socket says so.
 - extendedWaitUntil: { visible: "Connected", timeout: 10000 }
