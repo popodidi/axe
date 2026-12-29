@@ -1,0 +1,167 @@
+name: mobile
+
+# Test builds of the phone app (mobile/), Axe Edge, for both phones: an
+# unsigned iPhone simulator app and an Android APK that installs directly, each
+# started on a phone against a made-up server, with pictures of the main
+# screens, light and dark. Artifacts of the run:
+#   axe-edge-android     the APK, signed with the public test key of React
+#                        Native's template: for testing, never for a store
+#   axe-edge-simulator   the .app, for `xcrun simctl install`
+#   screens-android, screens-ios
+#
+# Runs on main when mobile/ or what it shares changed, and by hand on any
+# branch: gh workflow run mobile.yml --ref <branch>
+#
+# It reads no secret and signs nothing, and no pull request starts it.
+#
+# One run at a time per branch, and a waiting run gives way to a newer one, so
+# a commit overtaken while it waits never takes a macOS runner. edge-mac.yml
+# asks whether its commit is still the branch's head instead; here the head may
+# be a commit that changed nothing for the phones, and so has no run.
+on:
+  push:
+    branches: [main]
+    paths:
+      - mobile/**
+      - packages/**
+      - web/lib/api.ts
+      - .github/workflows/mobile.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EXPO_NO_TELEMETRY: '1'
+
+jobs:
+  # `<next minor>-edge.<run>.<sha>`, as image.yml names Axe Edge for the Mac;
+  # the build number is this workflow's run number.
+  version:
+    if: github.repository == 'popodidi/axe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: v
+        run: |
+          set -euo pipefail
+          next=$(python3 -c '
+          import tomllib
+          major, minor, _ = tomllib.load(open("crates/axe/Cargo.toml", "rb"))["package"]["version"].split("-")[0].split(".")
+          print(f"{major}.{int(minor) + 1}.0")')
+          sha=${GITHUB_SHA:0:7}
+          [[ $sha =~ ^[0-9]+$ ]] && sha="g$sha"
+          echo "version=$next-edge.$GITHUB_RUN_NUMBER.$sha" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      AXE_MOBILE_VERSION: ${{ needs.version.outputs.version }}
+      AXE_MOBILE_BUILD: ${{ github.run_number }}
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: npm ci
+      # arm64 for phones, x86_64 for the emulator.
+      - name: Build
+        run: |
+          npx expo prebuild -p android --no-install
+          (cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64)
+          mv android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/Axe-Edge-$AXE_MOBILE_VERSION.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axe-edge-android
+          path: ${{ runner.temp }}/*.apk
+          if-no-files-found: error
+      - name: Start an emulator
+        run: |
+          set -euo pipefail
+          sudo chmod 666 /dev/kvm
+          image='system-images;android-35;google_apis;x86_64'
+          tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          (yes || true) | "$tools/sdkmanager" emulator platform-tools "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_7
+          echo hw.ramSize=3072 >> ~/.android/avd/phone.avd/config.ini
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 300 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done' || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
+      - name: Screens
+        run: screens/screens.sh android "$RUNNER_TEMP"/*.apk "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: screens-android
+          path: ${{ runner.temp }}/screens
+
+  ios:
+    needs: version
+    # The image Expo SDK 58 (Xcode 26.4 or later) and the iPhone Duo need.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      AXE_MOBILE_VERSION: ${{ needs.version.outputs.version }}
+      AXE_MOBILE_BUILD: ${{ github.run_number }}
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      # "-" is no identity at all: it only seals the app, without which the
+      # simulator gives it no Keychain.
+      - name: Build
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          npx expo prebuild -p ios --no-install
+          (cd ios && pod install)
+          workspace=$(ls -d ios/*.xcworkspace)
+          xcodebuild -workspace "$workspace" -scheme "$(basename "$workspace" .xcworkspace)" -configuration Release \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/build" \
+            ARCHS=arm64 CODE_SIGN_IDENTITY=- build | xcbeautify --quiet --renderer github-actions
+          mkdir "$RUNNER_TEMP/app"
+          mv "$RUNNER_TEMP"/build/Build/Products/Release-iphonesimulator/*.app "$RUNNER_TEMP/app/Axe Edge.app"
+          # An artifact upload drops the executable bit; a tar keeps it.
+          tar -C "$RUNNER_TEMP/app" -czf "$RUNNER_TEMP/Axe-Edge-$AXE_MOBILE_VERSION-simulator.tar.gz" "Axe Edge.app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axe-edge-simulator
+          path: ${{ runner.temp }}/*-simulator.tar.gz
+          if-no-files-found: error
+      - name: Screens
+        run: screens/screens.sh ios "$RUNNER_TEMP/app/Axe Edge.app" "$RUNNER_TEMP/screens"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: screens-ios
+          path: ${{ runner.temp }}/screens

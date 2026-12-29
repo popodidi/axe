@@ -1,0 +1,43 @@
+/** The tests' made-up server (src/test/fake-server.ts) on a real port, for the app on an emulator or simulator. */
+import { createServer } from "node:http";
+import { WebSocketServer } from "ws";
+import { chat, FakeServer, message, NOW } from "../src/test/fake-server.ts";
+
+const PORT = Number(process.env.PORT ?? 8787);
+const fake = new FakeServer();
+fake.origin = `http://localhost:${PORT}`;
+fake.chats.push(
+  chat(5, ["quill"], 125, { thread_summary: { total: 3, unread: 0, working: 0 } }),
+  chat(6, ["mason"], 1500),
+  chat(22, ["harbor"], 64, { kind: "thread", title: "Calendar sync bug", parent_chat_id: 2, root_message_id: 202, unread: 1 }),
+);
+fake.messages = [
+  message(101, 1, "owner", "How did December go?"),
+  message(
+    102,
+    1,
+    "bot:ledger",
+    "December in one table:\n\n| Week | Bookings | Paid |\n|---|---:|---:|\n| 1 | 412 | 398 |\n| 2 | 530 | 517 |\n| 3 | 318 | 318 |\n\n1. The [full sheet](https://example.com/december) has every school.\n2. Three invoices are late:\n   - Northfield\n   - Oak Lane\n\n> Send a reminder on Monday, as we agreed.\n\nRun `ledger close 2026-12` when you agree.",
+  ),
+  message(200, 2, "owner", "Why was checkout slow?"),
+  message(201, 2, "bot:harbor", "Checkout is back to **0.3 s**. One question was missing an index.", { thread: { chat_id: 21, reply_count: 3, last_at: new Date(NOW - 6 * 60_000).toISOString(), unread: 0 } }),
+  message(202, 2, "bot:harbor", "The calendar feed skips the last day of a month."),
+  message(210, 21, "owner", "Is it safe while it builds?"),
+  message(211, 21, "bot:harbor", "Yes. It builds in the background and bookings keep working. On the copy it took four minutes."),
+  message(212, 21, "owner", "Good. Put it on staging first."),
+];
+
+// The sample data has one fixed moment as its present: move every time to now.
+const started = Date.now();
+const today = (json) => json.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => new Date(Date.parse(at) - NOW + started).toISOString());
+
+const http = createServer((req, res) => {
+  fake.answer(fake.origin + req.url, { method: req.method, headers: req.headers }).then(async (r) => {
+    res.writeHead(r.status, { "content-type": "application/json" });
+    res.end(today(await r.text()));
+  });
+});
+new WebSocketServer({ server: http, verifyClient: ({ req }) => req.headers.authorization === `Bearer ${fake.key}` }).on("connection", (ws, req) => {
+  for (const frame of fake.greeting(req.url)) ws.send(today(JSON.stringify(frame)));
+});
+http.listen(PORT, () => console.log(`made-up server on ${fake.origin}, key ${fake.key}`));
