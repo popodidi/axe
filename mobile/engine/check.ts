@@ -4,7 +4,7 @@
  * connect, a chat list, a live message, a drop and the catch-up, on fakes.
  */
 import { flagsOf, refsOf, type Chat, type ChatMessage } from "@axe-os/api-types";
-import { buildTranscript, chatRailItems, chatSubtitle, displayThreadTitle, DraftBook, draftKey, parseAppLink, refWords, ServerLink, type LinkSocket } from "@axe-os/client-core";
+import { buildTranscript, chatRailItems, chatSubtitle, cmdkAsks, cmdkResults, displayThreadTitle, DraftBook, draftKey, parseAppLink, refWords, ServerLink, type LinkSocket } from "@axe-os/client-core";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { colors, MARK } from "@axe-os/tokens";
 import { lexer } from "marked";
@@ -116,6 +116,10 @@ async function main() {
   writing.flush();
   same(book().get(mine), "Half a thought", "drafts");
   same(displayThreadTitle({ id: 3, title: "**Release** `4.2`" }), "Release 4.2", "titles");
+  const none = { q: "", kindsKey: "", items: [], facets: {}, loaded: false, error: null };
+  const rows = cmdkResults({ filter: null, asks: cmdkAsks("", null), me: "owner", fresh: [], chats: { q: "", chatKind: null, chats, next: null, loaded: true, error: null }, resources: none });
+  same(rows.map((r) => r.label), ["ledger", "scout"], "search");
+  same(cmdkAsks("#418", null).resources, { q: "418", kinds: ["task"], exactPrefix: "task" }, "what a search asks");
   same([Object.keys(colors), typeof MARK.d], [["dark", "light"], "string"], "tokens");
   same(lexer("# A\n\n- b **c**\n\n|x|y|\n|-|-|\n|1|2|").map((t) => t.type).filter((t) => t !== "space"), ["heading", "list", "table"], "Markdown");
   const engine = typeof HermesInternal === "undefined" ? "?" : HermesInternal.getRuntimeProperties()["OSS Release Version"];

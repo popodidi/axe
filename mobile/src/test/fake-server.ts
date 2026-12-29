@@ -2,7 +2,7 @@
  * An Axe server for the tests, behind the app's own `fetch` and `WebSocket`:
  * the made-up chats of a small company that runs a booking service.
  */
-import type { BotRun, Chat, ChatMessage } from "@axe-os/api-types";
+import type { BotRun, Chat, ChatMessage, SearchItem } from "@axe-os/api-types";
 
 const T0 = Date.parse("2026-12-28T09:41:00Z");
 export const NOW = T0;
@@ -127,6 +127,11 @@ export class FakeServer {
   blobs: Record<string, string> = { [SHA.chart]: "png", [SHA.note]: "Ring the school first.", [SHA.zip]: "zip", [SHA.page]: "<h1>Totals</h1>" };
   /** Desktops connected for remote control; null: this key may not ask. */
   desktops: { client_id: string; name: string; enabled: boolean }[] | null = [{ client_id: "mac-1", name: "Studio Mac", enabled: true }];
+  /** What a search finds beside chats, and the kinds this key may not read. */
+  items: SearchItem[] = [];
+  denied: string[] = [];
+  /** An answer waits for what this returns. */
+  wait?: (url: string) => Promise<void> | undefined;
   requests: { method: string; url: string; headers: Record<string, string>; body?: string }[] = [];
   sockets: { url: string; headers: Record<string, string>; ws: Listener & { readyState: number } }[] = [];
 
@@ -207,6 +212,7 @@ export class FakeServer {
   private async answer(url: string, init: { method: string; headers: Record<string, string>; body?: string }) {
     this.requests.push({ ...init, url });
     if (!this.up || !url.startsWith(`${this.origin}/`)) throw new TypeError("Network request failed");
+    await this.wait?.(url);
     const [path, query = ""] = url.slice(this.origin.length).split("?");
     const reply = (status: number, body: unknown) => ({ ok: status < 400, status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
     if (path === "/healthz") return reply(200, "ok");
@@ -217,11 +223,13 @@ export class FakeServer {
       const parent = Number(/parent_chat_id=(\d+)/.exec(query)?.[1] ?? 0);
       const q = new URLSearchParams(query);
       const words = q.get("q")?.toLowerCase() ?? "";
+      const named = (c?: Chat): boolean => !!c && ((c.title ?? "").toLowerCase().includes(words) || c.members.some((m) => m.principal.startsWith("bot:") && m.principal.slice(4).includes(words)));
+      const mine = (c: Chat) => Number(c.members.some((m) => m.principal === "owner"));
       const chats = this.chats
-        .filter((c) => (parent ? c.parent_chat_id === parent : true) && (q.get("archived") === "true" || !c.archived_at) && (c.title ?? "").toLowerCase().includes(words))
-        .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+        .filter((c) => (parent ? c.parent_chat_id === parent && (c.title ?? "").toLowerCase().includes(words) : named(c)) && (!q.get("kind") || c.kind === q.get("kind")) && (q.get("archived") === "true" || !c.archived_at))
+        .sort((a, b) => mine(b) - mine(a) || b.updated_at.localeCompare(a.updated_at));
       const last = (c: Chat) => Math.max(0, ...this.messages.filter((m) => m.chat_id === c.id).map((m) => m.id)) || null;
-      return reply(200, { chats: chats.map((c) => ({ ...c, last_message: last(c) })), next: null });
+      return reply(200, { chats: chats.map((c) => ({ ...c, last_message: last(c) ?? c.last_message })), next: null });
     }
     const list = /^\/api\/chats\/(\d+)\/messages$/.exec(path);
     if (list && init.method === "POST") {
@@ -285,6 +293,19 @@ export class FakeServer {
           return { ref, kind: ref.slice(0, at), id: ref.slice(at + 1), found: !!known, ...known };
         }),
       });
+    if (path === "/api/chats/pair") {
+      const { with: bot } = JSON.parse(init.body!) as { with: string };
+      const c = chat(60, [bot], 0);
+      this.chats.push(c);
+      return reply(200, c);
+    }
+    if (path === "/api/search") {
+      const words = q.get("q")?.toLowerCase() ?? "";
+      const kinds = q.get("kinds")!.split(",");
+      const found = this.items.filter((i) => kinds.includes(i.kind) && !this.denied.includes(i.kind) && `${i.title} ${i.path_or_id} ${i.subtitle}`.toLowerCase().includes(words));
+      const facets = Object.fromEntries(kinds.map((k) => [k, { status: this.denied.includes(k) ? "denied" : "ok", has_more: false, next_cursor: null, hint: null }]));
+      return reply(200, { q: q.get("q"), items: found, facets, next_cursor: null });
+    }
     if (path === "/api/nodes") return reply(200, []);
     const task = /^\/api\/tasks\/(\d+)(\/events)?$/.exec(path);
     if (task) {

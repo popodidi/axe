@@ -43,6 +43,8 @@ import {
   type ResolvedRef,
   type Result,
   type ServerVersion,
+  type SearchQuery,
+  type SearchResponse,
 } from "@axe-os/api-types";
 import { parseFrame, type BridgeEvent, type Frame } from "./frames";
 import type { RunKey, RunsQuery } from "@axe-os/data-hub";
@@ -678,6 +680,18 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     if (!r.ok) return r;
     const chats = Array.isArray(r.value?.chats) ? (r.value.chats as Chat[]) : [];
     return { ok: true, value: { chats, next: typeof r.value?.next === "string" ? r.value.next : null } };
+  }
+
+  /** `GET /api/search`: tasks, docs, blobs and bots by name and title. */
+  searchResources(q: SearchQuery, signal?: AbortSignal) {
+    const at = query([
+      ["q", q.q],
+      ["kinds", q.kinds?.length ? q.kinds.join(",") : undefined],
+      ["scope", q.scope || undefined],
+      ["limit", q.limit],
+      ["cursor", q.cursor || undefined],
+    ]);
+    return this.request<SearchResponse>("GET", `/api/search${at}`, undefined, signal);
   }
 
   pairChat(bot: string) {

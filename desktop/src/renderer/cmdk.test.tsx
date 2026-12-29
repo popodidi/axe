@@ -5,7 +5,7 @@
  * that have no chat last, pages loaded as the list nears its end, and a
  * search sent once per typing burst (~200 ms) with stale replies dropped.
  */
-import { cleanDisplayTitle } from "@axe-os/client-core";
+import { CMDK_DEBOUNCE_MS, CMDK_PAGE, cleanDisplayTitle, parseCmdkQuery } from "@axe-os/client-core";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Chat, ChatPage, ChatQuery } from "../shared/api-types";
@@ -13,7 +13,7 @@ import type { AxeApi, Result } from "../shared/ipc";
 import { botOf, chatOf, MockApi, withMockHub } from "../test/mock-api";
 import { eventually } from "../test/render";
 import { AxeContext } from "./api";
-import { CMDK_DEBOUNCE_MS, CMDK_PAGE, Cmdk, parseCmdkQuery, type CmdkItem } from "./components/cmdk";
+import { Cmdk, type CmdkItem } from "./components/cmdk";
 
 const at = (min: number) => new Date(Date.parse("2026-12-15T00:00:00Z") + min * 60_000).toISOString().replace(".000Z", "Z");
 

@@ -7,12 +7,11 @@
  * thread pane's remembered width and the scroll-to-latest button; and of
  * task 3697: the thread root scrolls with the replies, then "N replies".
  */
-import { ago, botState } from "@axe-os/client-core";
+import { ago, botState, cmdkItems } from "@axe-os/client-core";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockApi, botOf } from "../test/mock-api";
 import { composerValue, eventually, mountApp, settle } from "../test/render";
-import { cmdkItems } from "./components/cmdk";
 import { THREAD_DEFAULT, THREAD_MAX, THREAD_MIN, THREAD_WIDTH_KEY } from "./thread-width";
 
 const composer = () => document.querySelector<HTMLElement>('[data-pane="primary"] [data-composer="primary"]')!;

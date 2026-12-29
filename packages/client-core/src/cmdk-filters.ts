@@ -5,8 +5,10 @@
  * existing DataHub views (`chats.search`, `search.resources`, or the
  * bundled overviews plus the `widgets/` doc listing for widgets). No speculative kinds.
  */
-import type { ChatSearchKind, SearchKind } from "../../shared/api-types";
-import type { SEARCH_FILTERS } from "../../shared/search-filters";
+import type { ChatSearchKind, SearchKind } from "@axe-os/api-types";
+
+/** The kinds a search can filter to. */
+export const SEARCH_FILTERS = ["bot", "thread", "task", "doc", "blob", "widget"] as const;
 
 /** Supported ⌘K kind filters across chat and global resource search. */
 export type CmdkFilter = (typeof SEARCH_FILTERS)[number];

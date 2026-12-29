@@ -57,7 +57,7 @@
 import { createContext, useContext } from "react";
 import type { RunSource } from "@axe-os/data-hub";
 import type { ChatMessage } from "../shared/api-types";
-import type { SEARCH_FILTERS } from "../shared/search-filters";
+import type { SEARCH_FILTERS } from "@axe-os/client-core";
 import type { ChatShortcutCommand } from "../shared/shortcuts";
 import { createStore, useStore, type StoreApi } from "zustand";
 import { RAIL_WIDTH, SIDE_WIDTH, type CompanionSide } from "../shared/profiles";

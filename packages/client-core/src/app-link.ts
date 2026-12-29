@@ -27,6 +27,7 @@ export type ParsedUrl = {
   password: string;
   pathname: string;
   search: string;
+  hash: string;
   toString(): string;
 };
 
