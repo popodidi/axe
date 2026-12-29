@@ -185,6 +185,12 @@ jobs:
       - name: Clippy
         if: needs.rust-scope.outputs.clippy == 'true'
         run: cargo clippy --locked --all-targets -- -D warnings
+      # Each crate builds from its crates.io package alone: a file read from
+      # outside the crate is missing there. release.yml checks it only once the
+      # tag exists, and a tag cannot be moved.
+      - name: Crates build from their packages
+        if: needs.rust-scope.outputs.clippy == 'true'
+        run: cargo package --locked --workspace
       # Tunnels end to end with a real Vite dev server's hot reload
       # (tests/tunnel_e2e.rs; ignored without AXE_E2E_VITE).
       - name: Tunnel with a real Vite dev server
