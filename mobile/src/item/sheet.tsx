@@ -68,7 +68,7 @@ export function Top({ item, icon, title, subtitle, state, menu = [] }: { item: I
             )}
           </View>
           {!!(copied || subtitle) && (
-            <T size="small" color="textTertiary" numberOfLines={1} ellipsizeMode="middle" accessibilityLiveRegion={copied ? "polite" : "none"}>
+            <T size="small" color="textTertiary" numberOfLines={2} accessibilityLiveRegion={copied ? "polite" : "none"}>
               {copied ? "Copied" : subtitle}
             </T>
           )}
