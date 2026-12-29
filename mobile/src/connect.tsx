@@ -117,7 +117,7 @@ export function Connect({ address: known = "", onDone }: { address?: string; onD
               placeholder="Paste the key"
               secureTextEntry
               autoComplete="off"
-              textContentType="none"
+              textContentType="oneTimeCode"
               returnKeyType="go"
               onSubmitEditing={() => void connect()}
               trailing={

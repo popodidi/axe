@@ -17,13 +17,6 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "allow-http" }
 - takeScreenshot: 2-not-encrypted-${MODE}
 - tapOn: "Connect"
-# iOS offers to keep the key as a password. Nothing behind that can be read.
-# On a cold simulator the offer has come more than a minute late.
-- runFlow:
-    when: { platform: iOS }
-    commands:
-      - extendedWaitUntil: { visible: "Not Now", timeout: 150000, optional: true }
-      - tapOn: { text: "Not Now", optional: true }
 - extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 30000 }
 - tapOn: "Show threads of harbor"
 - extendedWaitUntil: { visible: "Slow checkout.*", timeout: 10000 }
@@ -75,3 +68,6 @@ appId: io.axeos.mobile.edge
 # Only a live socket says so.
 - extendedWaitUntil: { visible: "Connected", timeout: 10000 }
 - takeScreenshot: 10-server-${MODE}
+# The key is not a password for iOS to save. Its offer can come over a minute
+# late and hides the app, so it fails whichever step it meets, or this one.
+- assertNotVisible: "Save Password.*|Not Now"
