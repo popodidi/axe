@@ -25,8 +25,8 @@ export type HtmlFrameHost = {
   /** Whether `openLink` can open this link; one it cannot is shown as text. */
   opens: (href: string) => boolean;
   openLink: (href: string, modifiers: Modifiers) => void;
-  /** A right-click on a link. */
-  linkMenu?: (href: string) => void;
+  /** A right-click on a link, or on a picture, video or sound (`media`), which may be in one. */
+  menu?: (href: string | undefined, media: boolean) => void;
 };
 
 type FrameMessage = Partial<Modifiers> & {
@@ -36,6 +36,7 @@ type FrameMessage = Partial<Modifiers> & {
   top?: number;
   id?: string;
   href?: string;
+  media?: boolean;
   key?: string;
   code?: string;
   repeat?: boolean;
@@ -94,8 +95,8 @@ export function HtmlFrame({
         top.current = d.top;
       } else if (d.axeFrame === "link" && typeof d.href === "string") {
         host.openLink(d.href, held);
-      } else if (d.axeFrame === "menu" && typeof d.href === "string") {
-        host.linkMenu?.(d.href);
+      } else if (d.axeFrame === "menu" && (typeof d.href === "string" || d.media === true)) {
+        host.menu?.(typeof d.href === "string" ? d.href : undefined, d.media === true);
       } else if (d.axeFrame === "press") {
         // Events in a frame stop there. As one on the frame, a press focuses
         // the pane and closes an open menu, and a shortcut reaches the app.

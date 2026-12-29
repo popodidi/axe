@@ -295,7 +295,19 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       if (kind === "image") {
         const src = imageSrc(filePath, content, contentType);
         if (src) {
-          return <img className={styles.image} src={src} alt={filePath} data-doc-kind="image" />;
+          const folder = doc.kind === "folder";
+          const page = (folder ? `${doc.path}/${filePath}` : doc.path).split("/").map(encodeURIComponent).join("/");
+          return (
+            <img
+              className={styles.image}
+              src={src}
+              alt={filePath}
+              data-doc-kind="image"
+              data-item="image"
+              data-link={`/d/${page}${version ? `?version=${encodeURIComponent(version)}` : ""}`}
+              data-shown={folder ? undefined : ""}
+            />
+          );
         }
       }
       if (kind === "binary") {
@@ -330,7 +342,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
       );
     }
     return renderFileBody(doc.path, doc.content ?? "", doc.content_type, bodyText);
-  }, [api, bodyText, codeWrap, doc, htmlHost, jumpToHeading, links, setCodeWrap]);
+  }, [api, bodyText, codeWrap, doc, htmlHost, jumpToHeading, links, setCodeWrap, version]);
 
   if (!docSnap || docSnap.status === "loading" || docSnap.status === "idle") {
     return (

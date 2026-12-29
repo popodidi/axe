@@ -24,7 +24,7 @@ export function useHtmlFrameHost(): HtmlFrameHost {
         if (now.current) void now.current.openLink(href, linkOptions(held));
         else void api.openExternal(href);
       },
-      linkMenu: (href) => void now.current?.linkMenu?.(href),
+      menu: (href, media) => void now.current?.linkMenu?.(href, media ? { clicked: true } : {}),
     }),
     [api],
   );

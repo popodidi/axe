@@ -26,7 +26,7 @@
 import { appendFileSync, existsSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { homedir, hostname, userInfo } from "node:os";
-import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences } from "electron";
+import { BrowserWindow, ClipboardItem, Menu, Notification, app, clipboard, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import WebSocket from "ws";
 import { frameCsp, frameShell } from "@axe-os/ui/html-frame";
 import appIcon from "../../build/icons/512x512.png?asset";
@@ -57,7 +57,9 @@ import { DraftStore } from "./drafts";
 import { MAX_UI_STATE_BYTES, ProfileStateStore } from "./profile-state-store";
 import { CardsView } from "./cards-view";
 import { BrowserViewManager } from "./browser-views";
-import { chooser, textItems } from "./context-menu";
+import { PageClicks, chooser, overSelection, pageMedia, textItems } from "./context-menu";
+import { Originals } from "./originals";
+import { pictureToPng } from "./picture-png";
 import { registerPaneSeal } from "./pane-seal";
 import { WidgetWindows } from "./widget-windows";
 import { closeFocusedWidget } from "./widget-window-state";
@@ -292,18 +294,36 @@ function popup(template: Electron.MenuItemConstructorOptions[], closed?: () => v
   if (window) Menu.buildFromTemplate(template).popup({ window, callback: closed });
   else closed?.();
 }
+/** Copy image and Save as (originals.ts). */
+const originals = new Originals({
+  blob: (sha256, range) => bridge.blob(sha256, range),
+  blobMeta: (sha256) => bridge.getBlobMeta(sha256),
+  doc: (path, version) => bridge.getDoc(path, version),
+  toPng: pictureToPng,
+  writeImage: (png) => clipboard.write([new ClipboardItem({ "image/png": new Blob([png as Uint8Array<ArrayBuffer>], { type: "image/png" }) })]),
+  pickFile: async (name) => {
+    const window = BrowserWindow.getFocusedWindow() ?? win;
+    const r = window ? await dialog.showSaveDialog(window, { defaultPath: name }) : await dialog.showSaveDialog({ defaultPath: name });
+    return r.canceled || !r.filePath ? null : r.filePath;
+  },
+});
+const pageClicks = new PageClicks();
 // Right-click, in every page the app shows (context-menu.ts).
 app.on("web-contents-created", (_e, wc) =>
   wc.on("context-menu", (_event, p) => {
     // The app's own links ask for their menu (`linkMenu`): these are a web page's, or a store widget's.
-    const link = browserViews?.isPaneContents(wc)
-      ? browserViews.linkItems(wc, p.linkURL)
+    const pane = browserViews?.isPaneContents(wc);
+    // A stored HTML page: its frame asks for the menu of a picture, with the link around it.
+    if (!pane && p.mediaType !== "none" && p.frame && htmlFrameNonce(p.frame.url)) return pageClicks.put(wc.id, pageMedia(p));
+    const items = pane
+      ? browserViews.pageItems(wc, p)
       : /^https?:/i.test(p.linkURL)
         ? [{ id: "copy", label: "Copy link", click: () => clipboard.writeText(p.linkURL) }]
         : [];
-    const text = textItems(wc, p);
-    const items = [...link, ...(link.length && text.length ? [{ type: "separator" as const }] : []), ...text];
-    if (items.length) popup(items);
+    // Text selected elsewhere is not what a picture's menu is about.
+    const text = p.mediaType === "none" || p.isEditable || overSelection(p) ? textItems(wc, p) : [];
+    if (items.length && text.length) text.push({ type: "separator" });
+    if (items.length || text.length) popup([...text, ...items]);
   }),
 );
 
@@ -1016,6 +1036,8 @@ app.whenReady().then(async () => {
       return { ok: true, value: null };
     },
     copy: (t) => clipboard.writeText(t),
+    originals,
+    fetch: (partition, url, init) => session.fromPartition(partition).fetch(url, init),
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
     onNewTab: () => dispatchNewTab("child-view"),
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),
@@ -1114,6 +1136,9 @@ app.whenReady().then(async () => {
     layouts,
     copy: (t) => clipboard.writeText(t),
     menu: chooser(popup),
+    originals,
+    clicks: pageClicks,
+    fetchShown: (url) => session.defaultSession.fetch(url, { credentials: "omit" }),
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
     updates,
     transcriber: new Transcriber({ axe, model: () => localStt!.voiceModel() }),

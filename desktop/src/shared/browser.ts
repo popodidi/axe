@@ -69,7 +69,7 @@ export type BrowserErrorInfo = {
 };
 
 export type BrowserBlockedNotice = {
-  kind: "scheme" | "popup" | "external";
+  kind: "scheme" | "popup" | "external" | "picture";
   url: string;
   reason: string;
   at: number;

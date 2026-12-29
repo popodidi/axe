@@ -6,7 +6,7 @@
  * across the boundary.
  */
 import { validateInstall } from "../shared/cli";
-import { CH, InvalidPayload, validate, type LinkMenuPick, type OpenTarget, type Result, type WindowState } from "../shared/ipc";
+import { CH, InvalidPayload, validate, type LinkMenuPick, type MenuLink, type OpenTarget, type Result, type WindowState } from "../shared/ipc";
 import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesState } from "../shared/profiles";
 import { parseRef, portalPath } from "../shared/refs";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
@@ -21,7 +21,8 @@ import type { BrowserViewManager } from "./browser-views";
 import { isTouchScopeAuthorized } from "../shared/widget-sandbox";
 import { storeManifestDocPath } from "../shared/canvas/contract";
 import type { WidgetWindows } from "./widget-windows";
-import { hasPortalPage, linkItems, type ChooseMenu } from "./context-menu";
+import { hasPortalPage, linkItems, mediaLink, type ChooseMenu, type PageClicks, type PageMedia } from "./context-menu";
+import type { Original, Originals } from "./originals";
 import { allowsWidgetIpc } from "./widget-window-state";
 import type { WindowWidget, WidgetRequest } from "../shared/widget-window";
 import type { WidgetViewManager } from "./widget-views";
@@ -120,6 +121,11 @@ export type IpcDeps = {
   copy?: (text: string) => void;
   /** Shows a system menu; the id of what was picked. Absent: `linkMenu` answers 404. */
   menu?: ChooseMenu;
+  /** Copy image and Save as (`originals.ts`), and what was clicked in stored HTML pages. */
+  originals?: Pick<Originals, "copyImage" | "save">;
+  clicks?: PageClicks;
+  /** How a stored HTML page asks for its pictures. */
+  fetchShown?: (url: string) => Promise<Response>;
   /** Moves native keyboard focus back to the host window (e.g. opening chat from a child WebContentsView). */
   focusHost?: () => void;
   /** The owner's notifications on this Mac; absent: the calls answer 404. */
@@ -705,25 +711,44 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     }),
   );
 
-  handle(
-    CH.linkMenu,
+  const originalOf = (link: MenuLink, media: PageMedia | null): Original | null => {
+    if (link.item) {
+      const { source, name } = link.item;
+      if (source.startsWith("blob:")) return { from: "blob", sha256: source.slice(5), name };
+      const u = new URL(source, "http://axe.invalid");
+      const version = u.searchParams.get("version") ?? undefined;
+      return { from: "doc", path: u.pathname.slice(3).split("/").map(decodeURIComponent).join("/"), version };
+    }
+    return media && d.fetchShown ? { from: "page", url: media.url, fetch: d.fetchShown } : null;
+  };
+  handle(CH.linkMenu, (e, ...args) =>
     guard(async (l: unknown): Promise<Result<LinkMenuPick | null>> => {
       const [link] = validate.menuLink(l);
-      const { menu, copy } = d;
+      const { menu, copy, originals } = d;
       if (!menu || !copy) return refused(404, "No menu in this build");
-      const act = await menu(linkItems(link));
+      const media = link.clicked && e.sender ? ((await d.clicks?.take(e.sender.id)) ?? null) : null;
+      const url = link.url ?? (link.ref === undefined ? mediaLink(media) : undefined);
+      const entries = linkItems(link, media);
+      if (!entries.length) return { ok: true, value: null };
+      const act = await menu(entries);
       if (act === null) return { ok: true, value: null };
       if (act === "selected") {
         copy(link.selected ?? "");
         return { ok: true, value: null };
       }
-      if (act === "open") return { ok: true, value: { act } };
+      if (act === "open" || act === "pane") return { ok: true, value: { act, ...(link.clicked && url !== undefined ? { url } : {}) } };
+      if (act === "image" || act === "save") {
+        const from = originalOf(link, media);
+        if (!from || !originals) return refused(404, "Nothing to copy or save");
+        const done = await (act === "image" ? originals.copyImage(from) : originals.save(from, link.item?.kind ?? media?.kind ?? "file"));
+        return { ok: true, value: { act, ...(done.ok ? {} : { error: done.error }) } };
+      }
       // A chat has no Portal page: its ref is copied.
-      const at: Result<string> = "url" in link ? { ok: true, value: link.url } : hasPortalPage(link.ref) ? await portalAddress(link.ref) : { ok: true, value: link.ref };
+      const at: Result<string> = url !== undefined ? { ok: true, value: url } : hasPortalPage(link.ref!) ? await portalAddress(link.ref) : { ok: true, value: link.ref! };
       if (at.ok && act === "copy") copy(at.value);
       const done = at.ok && act === "browser" ? await open(at.value) : at;
       return { ok: true, value: { act, ...(done.ok ? {} : { error: done.error }) } };
-    }),
+    })(e, ...args),
   );
 
   // ---- profiles ----------------------------------------------------------

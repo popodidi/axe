@@ -98,7 +98,14 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   }
 
   return (
-    <div className={styles.root} data-testid={`blob-preset-${pane.paneId}`}>
+    <div
+      className={styles.root}
+      data-testid={`blob-preset-${pane.paneId}`}
+      data-item={kind === "image" ? "image" : "file"}
+      data-link={`blob:${sha256}`}
+      data-name={meta.name || boundName}
+      data-shown=""
+    >
       <div className={styles.toolbar}>
         <StoreFacts
           label="Blob details"

@@ -13,6 +13,7 @@
     "./styles/*": "./src/styles/*",
     "./doc-comments": "./src/lib/doc-comments.ts",
     "./html-frame": "./src/lib/html-frame.ts",
+    "./image-src": "./src/lib/image-src.ts",
     "./testing": "./src/testing/index.ts",
     "./lint": "./lint/index.mjs",
     "./lint/no-off-token-px": "./lint/no-off-token-px.mjs",

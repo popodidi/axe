@@ -3,10 +3,12 @@
 // shared between Web Portal (`/d`) and Axe Desktop (`axe.doc`).
 import { common, createLowlight } from "lowlight";
 import type { Element, Root, RootContent } from "hast";
+import { ext, IMAGES, imageSrc, mime } from "./image-src";
+
+export { imageSrc, imageType } from "./image-src";
 
 export type DocKind = "markdown" | "html" | "code" | "image" | "table" | "text" | "binary";
 
-const ext = (path: string) => (path.match(/\.([a-z0-9]{1,10})$/i)?.[1] || "").toLowerCase();
 const base = (path: string) => path.slice(path.lastIndexOf("/") + 1).toLowerCase();
 
 // Extension (or whole file name) to a highlight.js language in lowlight's
@@ -180,15 +182,6 @@ const MIME_LABELS: Record<string, string> = {
   "text/tab-separated-values": "TSV",
 };
 
-const IMAGES: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  svg: "image/svg+xml",
-};
-
 const CODE_TYPES: Record<string, string> = {
   "application/json": "json",
   "application/x-ndjson": "json",
@@ -217,7 +210,6 @@ const CODE_TYPES: Record<string, string> = {
   "application/sql": "sql",
 };
 
-const mime = (ct: string) => (ct.split(";")[0] ?? "").trim().toLowerCase();
 
 /** The highlight language for a path (or content type), or "" for none. */
 export function codeLanguage(path: string, contentType = ""): string {
@@ -243,12 +235,6 @@ export function codeLanguageLabel(path: string, contentType = ""): string {
   return "Plain text";
 }
 
-/** The image type a path or content type names, or "". */
-export function imageType(path: string, contentType = ""): string {
-  const ct = mime(contentType);
-  return ct.startsWith("image/") ? ct : IMAGES[ext(path)] || "";
-}
-
 /** Which renderer a file gets. Binary content wins over its name. */
 export function docKind(path: string, content: string, contentType = ""): DocKind {
   const ct = mime(contentType);
@@ -270,21 +256,6 @@ export function isBinary(content: string): boolean {
   if (head.includes("\0")) return true;
   const bad = head.split("\ufffd").length - 1;
   return head.length > 0 && bad / head.length > 0.05;
-}
-
-/** A data URL for an image doc: a stored data URL, base64 text, or SVG text.
- * SVG is only ever shown through <img>, where its scripts never run. */
-export function imageSrc(path: string, content: string, contentType = ""): string | null {
-  const type = imageType(path, contentType);
-  if (!type) return null;
-  const text = content.trim();
-  if (/^data:image\/[a-z0-9.+-]+(;[a-z0-9=.+-]+)*,/i.test(text)) return text;
-  if (type === "image/svg+xml" && /<svg[\s>]/i.test(text))
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
-  const b64 = text.replace(/\s+/g, "");
-  if (b64.length >= 8 && b64.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(b64))
-    return `data:${type};base64,${b64}`;
-  return null;
 }
 
 /** JSON pretty-printed with two spaces; anything unparseable is unchanged. */

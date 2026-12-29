@@ -87,11 +87,15 @@ const FRAME_HOST = `(() => {
   addEventListener("click", follow, true);
   addEventListener("auxclick", follow, true);
   addEventListener("contextmenu", (e) => {
-    const a = e.target instanceof Element && e.target.closest("a, area");
-    const href = a && (a.getAttribute("href") || a.getAttribute("xlink:href"));
-    if (!href || href.startsWith("#")) return;
-    e.preventDefault();
-    tell("menu", e, { href });
+    const at = e.target instanceof Element && e.target;
+    const a = at && at.closest("a, area");
+    const link = a && (a.getAttribute("href") || a.getAttribute("xlink:href"));
+    const href = link && !link.startsWith("#") ? link : undefined;
+    const media = !!at && at.matches("img, image, video, audio");
+    if (!href && !media) return;
+    // The app learns which picture it was from the browser's own event.
+    if (!media) e.preventDefault();
+    tell("menu", e, { href, media });
   }, true);
   addEventListener("pointerdown", (e) => tell("press", e), true);
   addEventListener("scroll", (e) => tell("scroll", e, { top: scrollY }), { passive: true });

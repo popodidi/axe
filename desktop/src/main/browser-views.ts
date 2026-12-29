@@ -22,13 +22,14 @@
  * - Layer-3/4 modal & floating-overlay occlusion hides all native views while
  *   preserving page state and restores exact bounds on dismiss.
  */
-import { WebContentsView, session, type BrowserWindow, type MenuItemConstructorOptions, type NativeImage } from "electron";
+import { WebContentsView, session, type BrowserWindow, type ContextMenuParams, type MenuItemConstructorOptions, type NativeImage } from "electron";
 import {
   browserPartitionForProfile,
   canonicalOrigin,
   clampBrowserZoom,
   deriveTunnelUrl,
   extractSafeLoginNext,
+  isActiveServerBlobOrigin,
   isControlPlaneLoginUrl,
   isControlPlaneUrl,
   matchBrowserZoomShortcut,
@@ -39,6 +40,7 @@ import {
   stripControlPlaneCookiesFromHeader,
   validateBrowserUrl,
   validateTunnelHandoffLocation,
+  type BrowserBlockedNotice,
   type BrowserBounds,
   type BrowserEvent,
   type BrowserMountOptions,
@@ -51,6 +53,8 @@ import {
   OVERLAY_NATIVE_VIEW_RADIUS,
 } from "../shared/browser";
 import type { Result } from "../shared/ipc";
+import { mediaLink, menuEntries, pageMedia, toTemplate, type MenuChoice, type PageMedia } from "./context-menu";
+import type { Original, Originals } from "./originals";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
 import { isChildViewAppKey, isClosePaneShortcut, isFocusAddressShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { WEB_PREFERENCES } from "./security";
@@ -127,6 +131,9 @@ export interface BrowserViewManagerDeps {
   /** Opens an address in the system browser, or says why not. */
   openExternal?: (url: string) => Promise<Result<null>>;
   copy?: (text: string) => void;
+  /** Copy image and Save as; a page's picture is asked for in the pane's own session. */
+  originals?: Pick<Originals, "copyImage" | "save">;
+  fetch?: (partition: string, url: string, init: RequestInit) => Promise<Response>;
   /** Dispatched when the user presses Cmd/Ctrl-W while a browser child view is focused. */
   onCloseActivePane?: (paneId: string) => void;
   /** Dispatched when the user presses Cmd/Ctrl-T while a browser child view is focused. */
@@ -739,27 +746,65 @@ export class BrowserViewManager {
     this.deps.emit(evicted ? { type: "destroyed", paneId, evicted } : { type: "destroyed", paneId });
   }
 
-  /** The menu items of the link right-clicked in a pane's page: Open is what a click there does. */
-  linkItems(contents: unknown, url: string): MenuItemConstructorOptions[] {
+  /** Forwards a safe target to the host's canvas router (never an unmanaged native popup). */
+  private openBeside(m: ManagedView, url: string, disposition?: string): void {
+    const checked = validateBrowserUrl(url);
+    if (!checked.ok) return this.block(m, "popup", url, checked.reason);
+    this.deps.emit({ type: "new_window", paneId: m.paneId, url: checked.url, ...(disposition ? { disposition } : {}) });
+  }
+
+  private block(m: ManagedView, kind: BrowserBlockedNotice["kind"], url: string, reason: string): void {
+    if (this.views.get(m.paneId) !== m) return;
+    m.state = { ...m.state, blocked: { kind, url, reason, at: this.now() } };
+    this.emitState(m);
+  }
+
+  /** The menu items of the link, picture or file right-clicked in a pane's page: Open is what a click on a link does. */
+  pageItems(contents: unknown, p: Pick<ContextMenuParams, "linkURL" | "mediaType" | "hasImageContents" | "srcURL" | "frameURL" | "pageURL">): MenuItemConstructorOptions[] {
     const m = [...this.views.values()].find((v) => v.view.webContents === contents);
-    if (!m || !url) return [];
+    const media = pageMedia(p);
+    if (!m || (!p.linkURL && !media)) return [];
+    // A picture inside a link opens, and copies, what the link names.
+    const url = p.linkURL || mediaLink(media) || "";
     const web = /^https?:/i.test(url);
-    const external = async () => {
-      const res = await this.deps.openExternal?.(url);
-      if (!res || res.ok || this.views.get(m.paneId) !== m) return;
-      m.state = { ...m.state, blocked: { kind: "external", url, reason: res.error, at: this.now() } };
-      this.emitState(m);
+    const entries = menuEntries({ kind: media?.kind ?? "link", open: web, pane: web, browser: web, bytes: !!media && !!this.deps.originals, copy: url ? "Copy link" : undefined });
+    const pick = async (act: MenuChoice) => {
+      if (act === "copy") this.deps.copy?.(url);
+      // A picture's own address opens over the page, not in place of it.
+      else if (act === "open") await (p.linkURL ? this.navigate(m.paneId, { url }) : this.openBeside(m, url));
+      else if (act === "pane") this.openBeside(m, url, "background-tab");
+      else if (act === "browser") {
+        const res = await this.deps.openExternal?.(url);
+        if (res && !res.ok) this.block(m, "external", url, res.error);
+      } else if (media && this.deps.originals) {
+        const from = this.originalOf(m, media, p.frameURL || p.pageURL);
+        const res = await (act === "image" ? this.deps.originals.copyImage(from) : this.deps.originals.save(from, media.kind));
+        const what = act === "image" ? "copy the image" : media.kind === "image" ? "save the image" : "save the file";
+        if (!res.ok) this.block(m, "picture", mediaLink(media) ?? "", `Could not ${what}. ${res.error}`);
+      }
     };
-    return [
-      ...(web
-        ? [
-            { id: "open", label: "Open", click: () => void this.navigate(m.paneId, { url }) },
-            { id: "browser", label: "Open in browser", click: () => void external() },
-            { type: "separator" as const },
-          ]
-        : []),
-      { id: "copy", label: "Copy link", click: () => this.deps.copy?.(url) },
-    ];
+    return toTemplate(entries, (act) => void pick(act));
+  }
+
+  /** The picture as its page got it: with that page's cookies only from its own site, and its origin as the referrer. */
+  private originalOf(m: ManagedView, { url }: PageMedia, page: string): Original {
+    const site = canonicalOrigin(page);
+    const server = this.deps.getServerUrl();
+    // The Control Plane's session never leaves its own pages: Main reads the server's blobs itself.
+    const sha256 = site && site === canonicalOrigin(server) && (canonicalOrigin(url) === site || isActiveServerBlobOrigin(url, server)) ? /^\/(?:api\/blobs|b)\/([0-9a-f]{64})(?:\/|$)/.exec(new URL(url).pathname)?.[1] : undefined;
+    if (sha256) return { from: "blob", sha256 };
+    const downgrade = site?.startsWith("https:") && /^http:/i.test(url);
+    return {
+      from: "page",
+      url,
+      fetch: (at) => {
+        if (!this.deps.fetch) throw new Error("no fetch in this build");
+        return this.deps.fetch(m.partition, at, {
+          credentials: canonicalOrigin(at) === site ? "include" : "omit",
+          headers: site && !downgrade ? { Referer: `${site}/` } : {},
+        });
+      },
+    };
   }
 
   /** Whether `contents` are a live pane's web contents (the sealing bridge's sender check). */
@@ -1045,17 +1090,7 @@ export class BrowserViewManager {
     });
 
     wc.setWindowOpenHandler(({ url, disposition }) => {
-      const checked = validateBrowserUrl(url);
-      if (!checked.ok) {
-        managed.state = {
-          ...managed.state,
-          blocked: { kind: "popup", url, reason: checked.reason, at: this.now() },
-        };
-        this.emitState(managed);
-        return { action: "deny" };
-      }
-      // Forward safe target to host canvas router (never spawn unmanaged native popup).
-      this.deps.emit({ type: "new_window", paneId, url: checked.url, ...(disposition ? { disposition } : {}) });
+      this.openBeside(managed, url, disposition);
       return { action: "deny" };
     });
 

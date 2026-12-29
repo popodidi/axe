@@ -91,6 +91,10 @@ function micError(e: unknown) {
 
 type Pending = PendingAttachment;
 
+/** An attachment's right-click menu (link-menu.ts), once the server has it. */
+const menuOf = (file: Pending, kind: "image" | "file") =>
+  file.status === "ready" && file.att?.sha256 ? { "data-item": kind, "data-link": `blob:${file.att.sha256}`, "data-name": file.name } : {};
+
 /** One attachment in the composer: an image pill opens its local preview; a long paste card can be moved back into the text field; other files show their name. */
 export function AttachmentChip({
   file,
@@ -111,7 +115,7 @@ export function AttachmentChip({
   if (file.pastedText) {
     const { title } = file.pastedText;
     return (
-      <li className={styles.file} data-status={file.status} data-kind="text">
+      <li className={styles.file} data-status={file.status} data-kind="text" {...menuOf(file, "file")}>
         <span className={styles.textIconBox} aria-hidden="true">
           <svg viewBox="0 0 16 16" className={styles.textIcon}>
             <path d="M5 2.5H3.5a1 1 0 0 0-1 1V5M11 2.5h1.5a1 1 0 0 1 1 1V5M5 13.5H3.5a1 1 0 0 1-1-1V11M11 13.5h1.5a1 1 0 0 0 1-1V11M5.5 6.5h5M5.5 9.5h3.5" />
@@ -180,7 +184,7 @@ export function AttachmentChip({
     </>
   );
   return (
-    <li className={styles.file} data-status={file.status} data-kind={isImage ? "image" : "file"}>
+    <li className={styles.file} data-status={file.status} data-kind={isImage ? "image" : "file"} {...menuOf(file, isImage ? "image" : "file")}>
       {onPreview && (isImage || (file.status === "ready" && !!file.att?.sha256)) ? (
         <button data-command="message.send"
           type="button"

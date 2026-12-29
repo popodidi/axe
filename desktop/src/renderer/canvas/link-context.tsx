@@ -27,12 +27,12 @@ export type LinkDispatcher = {
   openControlPlane(opts?: OpenControlPlaneOptions): Promise<DispatchOutcome>;
   /** Focuses or opens a bundled overview pane (`axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals`, `axe.pulse`). */
   openOverview(widgetId: OverviewWidgetId, opts?: OpenOverviewOptions): DispatchOutcome;
-  /** Shows the right-click menu of a link that is not in the window's own page. */
+  /** Shows the right-click menu of a link or picture that is not in the window's own page. */
   linkMenu?: OpenLinkMenu;
   originPaneId: string | null;
 };
 
-export type SayRefused = (title: string, message: string, target: string) => void;
+export type SayRefused = (title: string, message: string, target?: string) => void;
 
 /** Why a link did not open, and the way to take it elsewhere. */
 function RefusedLink({ message, copy }: { message: string; copy: () => void }) {
@@ -65,7 +65,7 @@ export function LinkDispatchProvider({
   const toast = useToast();
 
   const sayRefused = useCallback<SayRefused>(
-    (title, message, target) => toast.error(title, <RefusedLink message={message} copy={() => void api.copyText(target)} />),
+    (title, message, target) => toast.error(title, target === undefined ? message : <RefusedLink message={message} copy={() => void api.copyText(target)} />),
     [api, toast],
   );
 

@@ -198,8 +198,9 @@ export type AxeApi = {
   /** Puts `text` on the system clipboard through Main: the renderer's own
    * `navigator.clipboard` is refused by Main's permission handler. */
   copyText(text: string): Promise<Result<null>>;
-  /** The system menu of a link that was right-clicked. Main copies, or opens
-   * it in the browser; `open` is the caller's. Null when nothing was picked. */
+  /** The system menu of a link, picture or file that was right-clicked. Main
+   * copies, saves, or opens it in the browser; `open` and `pane` (Open in
+   * canvas) are the caller's. Null when nothing was picked. */
   linkMenu(link: MenuLink): Promise<Result<LinkMenuPick | null>>;
   /** The renderer URL of a blob, served by Main with the token attached. */
   blobUrl(sha256: string): string;
@@ -555,10 +556,22 @@ export const htmlFrameUrl = (nonce: string) => `${HTML_FRAME_SCHEME}://frame/?n=
 
 // ---- validators ------------------------------------------------------
 
-/** A right-clicked link: an address as written, or an axe ref (`task:42`). `selected`: the text selected over it. */
-export type MenuLink = ({ url: string } | { ref: string }) & { selected?: string };
-/** What was picked; `error`: why it did not work. */
-export type LinkMenuPick = { act: "open" | "browser" | "copy"; error?: string };
+/** What was right-clicked. A link: an address as written, or an axe ref (`task:42`). */
+export type MenuLink = {
+  url?: string;
+  ref?: string;
+  /** A picture or file of the server that the app shows: `blob:<sha256>`, or a doc's page (`/d/<path>[?version=]`). */
+  item?: MenuItem;
+  /** Something in a stored HTML page: Main knows which picture was clicked. */
+  clicked?: true;
+  /** The item is what this place shows, so opening it here says nothing. */
+  shown?: "preview" | "pane";
+  /** The text selected over it. */
+  selected?: string;
+};
+export type MenuItem = { kind: "image" | "file"; source: string; name?: string };
+/** What was picked; `url`: the clicked picture's own address, for `open` and `pane`; `error`: why it did not work. */
+export type LinkMenuPick = { act: "open" | "pane" | "browser" | "image" | "save" | "copy"; url?: string; error?: string };
 
 export class InvalidPayload extends Error {}
 
@@ -1080,8 +1093,21 @@ export const validate = {
   /** Any length up to a copy's: a link too long to open can still be copied. */
   menuLink(v: unknown): readonly [MenuLink] {
     const r = record(v, "link");
-    const selected = r.selected === undefined ? {} : { selected: text(r.selected, "selected", MAX_COPY) };
-    return [r.ref !== undefined ? { ref: text(r.ref, "ref", 300), ...selected } : { url: text(r.url, "url", MAX_COPY), ...selected }] as const;
+    const link: MenuLink = r.ref !== undefined ? { ref: text(r.ref, "ref", 300) } : r.url !== undefined || r.clicked !== true ? { url: text(r.url, "url", MAX_COPY) } : {};
+    if (r.selected !== undefined) link.selected = text(r.selected, "selected", MAX_COPY);
+    if (r.clicked === true) link.clicked = true;
+    if (r.shown !== undefined) {
+      if (r.shown !== "preview" && r.shown !== "pane") throw new InvalidPayload("shown: preview or pane");
+      link.shown = r.shown;
+    }
+    if (r.item !== undefined) {
+      const { kind, source, name } = record(r.item, "item");
+      if (kind !== "image" && kind !== "file") throw new InvalidPayload("item: an image or a file");
+      const from = text(source, "source", 4096);
+      if (!/^(blob:[0-9a-f]{64}$|\/d\/.)/.test(from)) throw new InvalidPayload("source: a blob or a doc");
+      link.item = { kind, source: from, ...(name === undefined ? {} : { name: text(name, "name", 1000) }) };
+    }
+    return [link] as const;
   },
   sha256(v: unknown): [string] {
     if (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v)) throw new InvalidPayload("sha256: 64 hex digits");

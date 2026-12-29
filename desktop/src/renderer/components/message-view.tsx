@@ -101,6 +101,8 @@ function Attachments({ list, by, at }: { list: Attachment[]; by: string; at: str
             <button data-command="link.open"
               data-control="attachment-image"
               data-link={`blob:${a.sha256}`}
+              data-item="image"
+              data-name={a.name}
               key={a.sha256}
               type="button"
               className={styles.thumb}
@@ -121,17 +123,16 @@ function Attachments({ list, by, at }: { list: Attachment[]; by: string; at: str
           a.mime === DRAFT_TYPE && by.startsWith("bot:") ? (
             <ReportCard key={a.sha256} blob={a.sha256} by={by.slice(4)} at={at} />
           ) : a.mime?.startsWith("video/") ? (
-            <video key={a.sha256} className={styles.video} src={api.blobUrl(a.sha256)} controls preload="metadata" />
+            <video key={a.sha256} data-item="file" data-link={`blob:${a.sha256}`} data-name={a.name} className={styles.video} src={api.blobUrl(a.sha256)} controls preload="metadata" />
           ) : a.mime?.startsWith("audio/") ? (
-            <div key={a.sha256} className={styles.audio} data-voice={isVoice(a) || undefined}>
+            <div key={a.sha256} data-item="file" data-link={`blob:${a.sha256}`} data-name={a.name} className={styles.audio} data-voice={isVoice(a) || undefined}>
               {!isVoice(a) && <span className={styles.fileName}>{a.name}</span>}
               <audio src={api.blobUrl(a.sha256)} controls preload="metadata" aria-label={isVoice(a) ? "Voice message" : a.name} />
             </div>
           ) : (
-            <div key={a.sha256} className={styles.file}>
+            <div key={a.sha256} data-item="file" data-link={`blob:${a.sha256}`} data-name={a.name} className={styles.file}>
               <button data-command="link.open"
                 data-control="attachment-file"
-                data-link={`blob:${a.sha256}`}
                 type="button"
                 className={styles.fileOpen}
                 aria-label={`Open file ${a.name}`}
@@ -145,7 +146,7 @@ function Attachments({ list, by, at }: { list: Attachment[]; by: string; at: str
                   {[a.mime, size(a.size)].filter(Boolean).join(" · ")}
                 </span>
               </button>
-              <a data-control="attachment-download" data-link={`blob:${a.sha256}`} className={styles.fileAction} href={api.blobUrl(a.sha256)} download={a.name}>
+              <a data-control="attachment-download" className={styles.fileAction} href={api.blobUrl(a.sha256)} download={a.name}>
                 Download
               </a>
             </div>

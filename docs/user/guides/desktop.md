@@ -382,12 +382,20 @@ store widgets, links a web page sends to a new window, and notifications
 - **Inside a web page**, links work as the page wrote them. One that asks for a
   new window previews, and **⌘-click** opens it in a pane; the page cannot tell
   Axe about **⌘⇧**, so that previews too.
-- **Right-click a link** for **Open** (what a click does), **Open in browser**
-  and **Copy link**: in chat, docs, canvas panes and the pages of a browser
-  pane. The copy is the address as it was written; a ref such as `doc:` or
-  `task:` copies its portal address. A link in a store widget has **Copy link**
-  only. Selected text has **Copy**, and text fields have **Cut**, **Copy** and
-  **Paste**.
+- **Right-click a link**, chip or row for **Open** (what a click does), **Open
+  in canvas** (what **⌘-click** does), **Open in browser** and **Copy link**: in
+  chat, docs, canvas panes and the pages of a browser pane. The copy is the
+  address as it was written; a ref such as `doc:` or `task:` copies its portal
+  address. A link in a store widget has **Copy link** only.
+- **Right-click a picture** for **Open**, **Open in canvas**, **Copy image**,
+  **Save image as…** and **Copy link**, and a file, video or audio for the same
+  with **Save as…**: in chat, the preview, docs, blob panes and web pages. The
+  copy is the picture at its full size, however small it shows; of an animated
+  one it is the first frame. A saved file has the original bytes. The preview
+  and a pane leave out opening what they already show. A picture inside a link
+  opens and copies the link. If a copy or save fails, Axe says why.
+- **Right-click text:** selected text has **Copy**, and text fields have
+  **Cut**, **Copy** and **Paste**.
 - **Long links** open up to 8,192 characters. For a longer one, or one with a
   user name or password in it, Axe says why it does not open it and offers
   **Copy link**. A page that did not load has **Copy link** too, and the

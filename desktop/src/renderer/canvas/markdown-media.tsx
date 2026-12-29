@@ -236,6 +236,7 @@ export function CanvasMarkdownImage({
         data-blob-image="ready"
         data-sha256={resolved.sha256}
         data-link={links ? `blob:${resolved.sha256}` : undefined}
+        data-item="image"
         onError={() => setFailedKey(instanceKey)}
         onClick={(e) => {
           if (!links || e.currentTarget.closest("a")) return;
