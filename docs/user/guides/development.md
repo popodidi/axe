@@ -141,6 +141,25 @@ Node global. The client passes in what its platform provides. The lint rule
 `packages/ui/lint/platform-free.mjs` fails on anything else
 (`npx eslint -c packages/eslint.config.mjs packages`).
 
+`packages/tokens` follows the same rule. `src/source.ts` is the one place the
+shared colors (dark and light), type, spacing, radii and motion are written,
+and `src/icons.ts` the shared icon shapes. After an edit to `source.ts` run
+`npm -w @axe-os/tokens run generate`: it writes the CSS Desktop and the portal
+load (`brand-tokens.css`, `accent-tokens.css` and `role-tokens.css` in
+`packages/ui/src/styles`, `chat-tokens.css` in `desktop/src/renderer/styles`)
+and `src/generated.ts`, the same values as plain numbers and hex colors for a
+client without CSS:
+
+```ts
+import { colors, kindIcons, space, text } from "@axe-os/tokens";
+
+const { textPrimary, bubbleOwn } = colors[dark ? "dark" : "light"];
+```
+
+CI runs `npm run check -w @axe-os/tokens`, which fails when a generated file
+differs from its source. Values one client alone uses (pane widths, the
+terminal's colors) stay in that client.
+
 ## Tagged release gate
 
 Tagged `v*` releases (`.github/workflows/release.yml`) run the reusable

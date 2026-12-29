@@ -1,6 +1,8 @@
 "use client";
+import { actionIcons } from "@axe-os/tokens";
 import { useEffect, useRef, useState } from "react";
 import { cx } from "./cx";
+import { IconShapes } from "./icon-shapes";
 import { Input } from "./field";
 import { Select, type Option } from "./select";
 import styles from "./inline-edit.module.css";
@@ -149,7 +151,7 @@ export function InlineEdit({
         {text || placeholder}
       </span>
       <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.pen}>
-        <path d="M10.5 2.5l3 3-8 8H2.5v-3z" />
+        <IconShapes icon={actionIcons.rename} />
       </svg>
     </button>
   );

@@ -1,0 +1,39 @@
+/* The chat and source-code colors Desktop shares with a phone app.
+ * Generated from packages/tokens/src/source.ts by `npm -w @axe-os/tokens run generate`.
+ * Do not edit: CI fails on a difference.
+ */
+:root {
+  --bubble-own: var(--surface-3);
+  --bubble-bot: var(--surface-1);
+  --reply-bubble-bg: #1e1e1e;
+  --reply-bubble-hover: var(--surface-selected);
+  --reply-bubble-border-color: #ffffff0f;
+  --code-bg: #181818;
+  --code-bar-bg: #1c1c1c;
+  --code-gutter-fg: #6f7681;
+  --code-syntax-keyword: #c9a0ff;
+  --code-syntax-string: #8fd19e;
+  --code-syntax-number: #f2b880;
+  --code-syntax-comment: #8b949e;
+  --code-syntax-function: #79c0ff;
+  --code-syntax-type: #e5c07b;
+  --code-syntax-attr: #9cdcfe;
+  --code-syntax-meta: #a5b4fc;
+}
+
+:root[data-theme="light"] {
+  --bubble-bot: var(--surface-2);
+  --reply-bubble-bg: var(--surface-nav);
+  --reply-bubble-border-color: #0000000d;
+  --code-bg: #f6f6f7;
+  --code-bar-bg: #efefef;
+  --code-gutter-fg: #767d87;
+  --code-syntax-keyword: #7c3aed;
+  --code-syntax-string: #1a7f37;
+  --code-syntax-number: #9a5000;
+  --code-syntax-comment: #656d76;
+  --code-syntax-function: #0550ae;
+  --code-syntax-type: #953800;
+  --code-syntax-attr: #0a3069;
+  --code-syntax-meta: #4f46e5;
+}

@@ -1,5 +1,7 @@
+import { stateIcons, type Icon } from "@axe-os/tokens";
 import type { ComponentProps, ReactNode } from "react";
 import { cx } from "./cx";
+import { IconShapes } from "./icon-shapes";
 import { Tooltip } from "./popover";
 import styles from "./badge.module.css";
 // Neutral tag for labels, agents, and event kinds.
@@ -68,30 +70,13 @@ export function LabelChips({
 }
 // Task-state symbols. Decorative: the
 // adjacent label carries the meaning. Running is static, never rotating.
-const icons: Record<string, ReactNode> = {
-  pending: <circle cx="8" cy="8" r="5.5" />,
-  in_progress: (
-    <>
-      <circle cx="8" cy="8" r="5.5" />
-      <path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" />
-    </>
-  ),
-  blocked: <path d="M6 4.5v7M10 4.5v7" />,
-  waiting: (
-    <>
-      <circle cx="8" cy="8" r="5.5" />
-      <path d="M8 5v3l2 1.5" />
-    </>
-  ),
-  escalated: <path d="M8 2l6 6-6 6-6-6z M8 5.5v3.5 M8 10.75v.5" />,
-  done: <path d="M3 8.5l3 3 7-7" />,
-};
+const icons: Record<string, Icon | undefined> = stateIcons;
 export function StatusIcon({ state }: { state: string }) {
   const icon = icons[state];
   if (!icon) return null;
   return (
     <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.icon}>
-      {icon}
+      <IconShapes icon={icon} />
     </svg>
   );
 }

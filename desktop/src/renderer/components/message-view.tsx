@@ -25,7 +25,8 @@
  * stays while its menu is open. A right-click has the same actions
  * (`actions`, link-menu.ts).
  */
-import { ActionMenu, AlertDialog, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
+import { actionIcons } from "@axe-os/tokens";
+import { ActionMenu, AlertDialog, IconShapes, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
 import { useLinkDispatch } from "../canvas/link-context";
 import type { LinkModifiers } from "../../shared/canvas/contract";
 import { itemMenu, type ItemActions } from "../link-menu";
@@ -315,43 +316,11 @@ function useRefParts(m: ChatMessage, text: string) {
   };
 }
 
-/** 16px stroke icons for the action bar. */
-const ICONS = {
-  react: (
-    <>
-      <circle cx="7.5" cy="8.5" r="5.5" />
-      <path d="M5.5 10.2c.5.7 1.2 1 2 1s1.5-.3 2-1M5.7 6.8h.01M9.3 6.8h.01M13 1.5v4M11 3.5h4" />
-    </>
-  ),
-  reply: <path d="M6 4 2.5 7.5 6 11M2.5 7.5H9a4.5 4.5 0 0 1 4.5 4.5v1" />,
-  thread: (
-    <>
-      <path d="M2.5 3.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7l-3 2.5v-2.5h-.5a1 1 0 0 1-1-1z" />
-      <path d="M5.5 5.5h5M5.5 8h3" />
-    </>
-  ),
-  show: <path d="M8 2.5v8.5M4 7.5 8 11.5l4-4M3 13.5h10" />,
-  copy: (
-    <>
-      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-      <path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5" />
-    </>
-  ),
-  check: <path d="m3 8.5 3.2 3L13 4.5" />,
-  chevronDown: <path d="m4 6 4 4 4-4" />,
-  more: (
-    <>
-      <circle cx="3.5" cy="8" r=".6" />
-      <circle cx="8" cy="8" r=".6" />
-      <circle cx="12.5" cy="8" r=".6" />
-    </>
-  ),
-};
-
-function Icon({ name }: { name: keyof typeof ICONS }) {
+/** An icon of the action bar. */
+function Icon({ name }: { name: keyof typeof actionIcons }) {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" className={styles.icon}>
-      {ICONS[name]}
+      <IconShapes icon={actionIcons[name]} />
     </svg>
   );
 }
