@@ -1270,11 +1270,14 @@ fn node_samples_ride_on_the_admission_report() {
     assert_eq!(m["points"][0]["task_max"], 1.0, "{m}");
     // The next sample waits for the interval: polls in between send none.
     d.poll().unwrap();
-    let n: i64 = env
-        .conn()
-        .query_row("SELECT count(*) FROM node_samples", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(n, 1);
+    let m = d.srv.get("/api/node/metrics?range=1h");
+    let n: i64 = m["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["n"].as_i64().unwrap())
+        .sum();
+    assert_eq!(n, 1, "{m}");
     env.go();
     while task(&env, id).state == "in_progress" {
         d.poll().unwrap();

@@ -418,6 +418,8 @@ hold up other requests, and writes it next to the database (a hidden
 `.axe-backup-*.db`, removed once sent), never in the temp dir: that
 directory needs room for one compacted copy. A backup that fails answers
 HTTP 500 with the reason, which `axe backup` prints and the server logs.
+The last 2.5 min of node CPU and memory samples and tokens' last use may still
+be in the server's memory and not in the copy.
 `axe backup` copies the database only. Keep `channel.key` (next to the
 database, 0600) with it: it seals the Telegram channel tokens, and a database
 restored without it starts with every channel at `token unreadable` until

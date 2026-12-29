@@ -907,9 +907,12 @@ fn time_of(t: Option<i64>) -> Option<String> {
 const COLS: &str = "id, principal_id, kind, label, role_override, run_id, context_id, expires_at,
  last_used_at, revoked_at, created_at, node";
 
-fn row(r: &rusqlite::Row) -> rusqlite::Result<Token> {
+/// A [`COLS`] row; `live` has the newer last uses ([`crate::live`]).
+fn row(r: &rusqlite::Row, live: Option<&crate::live::Live>) -> rusqlite::Result<Token> {
+    let id = r.get(0)?;
+    let used: Option<i64> = r.get(8)?;
     Ok(Token {
-        id: r.get(0)?,
+        id,
         principal: r.get(1)?,
         kind: r.get(2)?,
         label: r.get(3)?,
@@ -917,7 +920,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Token> {
         run_id: r.get(5)?,
         context_id: r.get(6)?,
         expires_at: time_of(r.get(7)?),
-        last_used_at: time_of(r.get(8)?),
+        last_used_at: time_of(live.map_or(used, |l| l.last_use(id, used))),
         revoked_at: time_of(r.get(9)?),
         created_at: crate::sealed::format_time(r.get(10)?),
         node: r.get(11)?,
@@ -925,8 +928,13 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Token> {
 }
 
 pub fn get(conn: &Connection, id: i64) -> Result<Option<Token>> {
+    let live = crate::live::of(conn);
     Ok(conn
-        .query_row(&format!("SELECT {COLS} FROM tokens WHERE id=?1"), [id], row)
+        .query_row(
+            &format!("SELECT {COLS} FROM tokens WHERE id=?1"),
+            [id],
+            |r| row(r, live.as_deref()),
+        )
         .optional()?)
 }
 
@@ -1038,6 +1046,14 @@ impl Resolved {
     }
 }
 
+/// `t` with its last use as a running server knows it ([`crate::live`]).
+fn with_live_use(conn: &Connection, mut t: Resolved) -> Resolved {
+    if let Some(live) = crate::live::of(conn) {
+        t.last_used_at = live.last_use(t.id, t.last_used_at);
+    }
+    t
+}
+
 /// A task run's context id.
 pub fn task_context(task: i64) -> String {
     format!("task:{task}")
@@ -1091,7 +1107,7 @@ pub fn resolve(conn: &Connection, secret: &str, now: i64) -> Result<Option<Resol
             },
         )
         .optional()?;
-    let Some(t) = found else {
+    let Some(t) = found.map(|t| with_live_use(conn, t)) else {
         return Ok(None);
     };
     if t.kind == RUN {
@@ -1142,7 +1158,8 @@ pub fn resolve_key(conn: &Connection, id: i64, now: i64) -> Result<Option<Resolv
                 })
             },
         )
-        .optional()?)
+        .optional()?
+        .map(|t| with_live_use(conn, t)))
 }
 
 /// Whether token `id` is live and of a kind that opens tunnel sessions: an
@@ -1160,11 +1177,16 @@ pub fn opens_sessions(conn: &Connection, id: i64, now: i64) -> Result<bool> {
     Ok(shell && opener_live(conn, id, now)?)
 }
 
-/// How stale `last_used_at` may get before a use writes it again.
+/// How stale `last_used_at` may get before a use records it again.
 pub const TOUCH_SECS: i64 = 60;
 
-/// Records a use of token `id` at `now`.
+/// Records a use of token `id` at `now`; a running server stores it with
+/// its next flush ([`crate::live`]).
 pub fn touch(conn: &Connection, id: i64, now: i64) -> Result<()> {
+    if let Some(live) = crate::live::of(conn) {
+        live.used(id, now);
+        return Ok(());
+    }
     conn.execute(
         "UPDATE tokens SET last_used_at=?2 WHERE id=?1",
         params![id, now],
@@ -1532,7 +1554,8 @@ pub fn list(conn: &Connection, all: bool, kind: Option<&str>, now: i64) -> Resul
            AND (?3 IS NULL OR kind = ?3)
          ORDER BY id DESC LIMIT 500"
     ))?;
-    let rows = stmt.query_map(params![all, now, kind], row)?;
+    let live = crate::live::of(conn);
+    let rows = stmt.query_map(params![all, now, kind], |r| row(r, live.as_deref()))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

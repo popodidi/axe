@@ -506,6 +506,10 @@ where
         relay.remove(&link.id);
         drop(relay);
         st.push.disconnected(&link.id, &link.connection);
+        // Stored at once: this node's lease runs out from here.
+        if let Err(e) = db(|| st.live.disconnected(&st.conn(), &link.id)) {
+            axe_core::warn!("axe server: node {}: storing its lease: {e:#}", link.id);
+        }
         st.changes.bump(&Topics::of([Topic::Node]));
     }
     result
