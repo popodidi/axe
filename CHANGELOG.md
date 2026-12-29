@@ -26,6 +26,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **A file opened from its reference shows its name.** Axe Desktop showed such a file under its hash; it now uses the name the server keeps.
 - **A harmless Codex warning no longer looks like a failed run.** Codex reports a deprecated or ignored setting in your own Codex config the way it reports a problem, more than once, so a healthy run began with red errors. A run now shows each such warning once, as a quiet notice that does not count under **Errors**. Real problems stay red.
 - **Runs says how many it shows.** The line under **Runs** in Axe (macOS) promised 100 task runs and 100 bot runs, while the list holds the latest 100 of both together. The line now gives the number that is there. Tasks found with ⌘K show their state as words, such as "In progress".
+- **A message with only code is as wide as its code.** In Axe (macOS), a chat message that was only a code block shrank to a narrow strip and cut every line. It now grows with its code up to the normal width, and **Copy** no longer covers the first line. The phone app hid the code of such a message of your own; it now shows it.
 
 ## v0.18.1
 
