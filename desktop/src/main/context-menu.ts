@@ -15,7 +15,7 @@
 import type { ContextMenuParams, MenuItemConstructorOptions } from "electron";
 import { validateBrowserUrl } from "../shared/browser";
 import type { ItemAction, LinkMenuPick, MenuLink } from "../shared/ipc";
-import { parseRef, portalPath } from "../shared/refs";
+import { parseRef, portalPath } from "@axe-os/client-core";
 
 export type MenuChoice = LinkMenuPick["act"] | "selected";
 export type MenuEntry = { id: MenuChoice; label: string } | null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NODE_PROTOCOL } from "@axe-os/client-core";
+import { NODE_PROTOCOL, portalPath } from "@axe-os/client-core";
 import type { HubAction } from "@axe-os/data-hub";
 import { flagsOf, isReadOnly, isVoice, refsOf } from "./api-types";
 import { authorizeTier2Capabilities, isTouchScopeAuthorized, TIER2_ALLOWED_VIEW_KINDS, validateTier2ViewSpec } from "./widget-sandbox";
@@ -7,7 +7,6 @@ import { HUB_ACTION_TYPES, InvalidPayload, validate } from "./ipc";
 import { chatWake, ruleText, rulesOf, workWake } from "./notify-rules";
 import { nodeSkew } from "../main/node/node-controller";
 import { joinCode, pairingLink, plainHttpRisk, serverUrl, shortKey, validateProfile } from "./profiles";
-import { portalPath } from "./refs";
 
 describe("wire helpers", () => {
   it("reads messages defensively", () => {

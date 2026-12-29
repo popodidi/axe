@@ -1,7 +1,8 @@
 import type { HubAction, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { AppState } from "react-native";
+import { AppState, Keyboard, Platform } from "react-native";
 import { session, type SessionState } from "./session";
+import type { Unsent } from "./writing";
 
 export const useSession = (): SessionState => useSyncExternalStore(session.subscribe, session.getState);
 
@@ -20,6 +21,16 @@ export function useView<S extends ViewSpec>(spec: S | null): ViewSnapshotFor<S> 
 
 export const act = <A extends HubAction>(a: A) => session.hub.action(a);
 
+/** The draft in a chat's message box. */
+export const useDraft = (chat: number): string => useSyncExternalStore(session.writing.subscribe, () => session.writing.draft(chat));
+
+/** A chat's messages on their way or not sent, oldest first. */
+export const useUnsent = (chat: number): Unsent[] => useSyncExternalStore(session.writing.subscribe, () => session.writing.unsentIn(chat));
+
+/** How many messages were not sent in these chats. */
+export const useNotSent = (chats: number[]): number =>
+  useSyncExternalStore(session.writing.subscribe, () => chats.reduce((n, c) => n + session.writing.unsentIn(c).filter((u) => u.state === "failed").length, 0));
+
 /** The time now, for "5m" in lists: a new one every half minute while the app is in front. */
 export function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
@@ -32,6 +43,17 @@ export function useNow(): number {
     };
   }, []);
   return now;
+}
+
+/** The keyboard is on the screen, or on its way there where the system tells. */
+export function useKeyboardShown(): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const ios = Platform.OS === "ios";
+    const subs = [Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => setOn(true)), Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setOn(false))];
+    return () => subs.forEach((s) => s.remove());
+  }, []);
+  return on;
 }
 
 /** The app is in front. */

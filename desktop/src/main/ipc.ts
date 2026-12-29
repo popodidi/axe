@@ -8,14 +8,13 @@
 import { validateInstall } from "../shared/cli";
 import { CH, InvalidPayload, validate, type ItemAction, type LinkMenuPick, type MenuLink, type OpenTarget, type Result, type WindowState } from "../shared/ipc";
 import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesState } from "../shared/profiles";
-import { parseRef, portalPath } from "../shared/refs";
+import { draftKey, parseRef, portalPath } from "@axe-os/client-core";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
 import { PairingError } from "./client/pairing";
 import { logPlace } from "./daemon-log";
 import { shellEnv } from "./cli/shell-env";
 import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
 import type { DraftStore } from "./drafts";
-import { draftKey } from "./drafts";
 import type { ProfileStateStore } from "./profile-state-store";
 import type { BrowserViewManager } from "./browser-views";
 import { isTouchScopeAuthorized } from "../shared/widget-sandbox";
@@ -242,7 +241,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
         // subscribes exclusively through WidgetViewManager's capability gate.
         const authorized = entry.store
           ? path && ((spec.kind === "doc.detail" && spec.path === path) || (spec.kind === "docs.list" && spec.prefix === path))
-          : manifest.requestedCapabilities.some((c) => c.view === spec.kind) || (manifest.id === "axe.runs" && spec.kind === "refs.batch");
+          : manifest.requestedCapabilities.some((c) => c.view === spec.kind);
         if (!authorized) return refused(403, "view unavailable to this widget");
       }
       return d.hub.subscribe(e.sender, spec);

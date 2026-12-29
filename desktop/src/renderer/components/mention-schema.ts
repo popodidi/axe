@@ -5,14 +5,14 @@
  */
 import { Node as PMNode, Schema } from "prosemirror-model";
 import type { EditorState } from "prosemirror-state";
-import type { MentionKind } from "../../shared/draft";
 import {
-  isValidMentionRef,
-  MENTION_CAP,
-  sanitizeCanonicalDraft,
   type CanonicalDraft,
   type DraftMention,
-} from "../../shared/draft";
+  isValidMentionRef,
+  MENTION_CAP,
+  type MentionKind,
+  sanitizeCanonicalDraft,
+} from "@axe-os/client-core";
 
 export const mentionSchema = new Schema({
   nodes: {

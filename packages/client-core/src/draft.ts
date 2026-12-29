@@ -7,8 +7,8 @@
  * `(kind, id)` identities and text offsets are stored; display labels are
  * always revalidated live via `GET /api/refs` under current permissions.
  */
-import type { Attachment, SearchItem, SearchKind } from "./api-types";
-import { isStoreWidgetId } from "./canvas/store-widgets";
+import type { Attachment, SearchItem, SearchKind } from "@axe-os/api-types";
+import { isStoreWidgetId } from "./store-widgets";
 
 export const MENTION_CAP = 32;
 export const ATTACHMENT_CAP = 10;

@@ -1,7 +1,8 @@
 import { controlHeight, headerIcons, radius } from "@axe-os/tokens";
 import type { ConnState } from "@axe-os/client-core";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { Pressable, StyleSheet, View, type PressableProps } from "react-native";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { GUTTER, useTheme, type Theme } from "../theme";
 import { Glyph, warningIcon } from "./glyphs";
 import { T } from "./text";
@@ -43,6 +44,25 @@ export function Header({ title, subtitle, onBack }: { title: string; subtitle?: 
         )}
       </View>
       <View style={s.balance} />
+    </View>
+  );
+}
+
+/** What scrolls fades out at the list's edge instead of being cut: lies over its top, or its bottom. */
+export function Fade({ bottom = false }: { bottom?: boolean }) {
+  const { bg } = useTheme();
+  const id = useId();
+  return (
+    <View pointerEvents="none" style={[s.fade, bottom ? s.fadeBottom : s.fadeTop]}>
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor={bg} stopOpacity={1} />
+            <Stop offset="1" stopColor={bg} stopOpacity={0} />
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" fill={`url(#${id})`} />
+      </Svg>
     </View>
   );
 }
@@ -111,6 +131,9 @@ const s = StyleSheet.create({
   back: { width: controlHeight.touch, height: controlHeight.touch, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   balance: { width: controlHeight.touch },
   titles: { flex: 1, alignItems: "center" },
+  fade: { position: "absolute", left: 0, right: 0, height: 20 },
+  fadeTop: { top: 0 },
+  fadeBottom: { bottom: 0, transform: [{ scaleY: -1 }] },
   note: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: GUTTER, paddingVertical: 8 },
   fill: { flex: 1 },
   retry: { minHeight: controlHeight.touch, minWidth: controlHeight.touch, justifyContent: "center", alignItems: "flex-end" },

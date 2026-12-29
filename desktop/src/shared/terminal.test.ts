@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AXE_TERMINAL_MANIFEST, createDefaultRegistry } from "./canvas/presets";
+import { bundledManifest, createDefaultRegistry } from "./canvas/presets";
 import { validateSchemaObject } from "./canvas/contract";
 import { isAppKeyInTerminal, parseTerminalCall } from "./terminal";
 
@@ -24,7 +24,7 @@ it("takes only the calls it knows, with only their own fields", () => {
 });
 
 it("binds a pane to where its shell runs, never to what it runs", () => {
-  const check = (v: unknown) => validateSchemaObject(AXE_TERMINAL_MANIFEST.bindingsSchema, v).length;
+  const check = (v: unknown) => validateSchemaObject(bundledManifest("axe.terminal").bindingsSchema, v).length;
   expect(check({})).toBe(0);
   expect(check({ source: "local" })).toBe(0);
   expect(check({ source: "node", nodeId: "build-box" })).toBe(0);

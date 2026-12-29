@@ -2,6 +2,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { DescribedWidgetId } from "@axe-os/client-core";
 import { EVENTS, LISTS, PROCESS_FIELDS, clean, eventsJson, type Kind } from "./telemetry";
 import controls from "./telemetry-controls.json";
 import { codePlace, controlName } from "./telemetry-note";
@@ -10,10 +11,18 @@ const src = join(import.meta.dirname, "..");
 const repo = join(src, "../..");
 const bless = process.env.AXE_BLESS === "1";
 
+/** The ids `blocks.tsx` builds from a described widget's name: which widget, then which parts of it. */
+const DRAWN: Record<DescribedWidgetId, string> = {
+  "axe.tasks": "preset strip list row",
+  "axe.runs": "preset strip list row",
+  "axe.services": "preset strip list row log",
+  "axe.fleet": "preset strip nodes node runtimes-on runtime",
+};
+
 /** `data-control`, `data-testid` and `testId` values in the window's code: whole ids, and the fixed start of those with a variable in them. */
 function registered() {
   const exact = new Set<string>();
-  const prefixes = new Set<string>();
+  const prefixes = new Set(Object.entries(DRAWN).flatMap(([id, parts]) => parts.split(" ").map((part) => `${id.slice("axe.".length)}-${part}-`)));
   for (const root of [join(src, "renderer"), join(repo, "packages/ui/src")])
     for (const f of readdirSync(root, { recursive: true, encoding: "utf8" })) {
       if (!f.endsWith(".tsx") || f.endsWith(".test.tsx")) continue;

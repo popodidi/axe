@@ -485,12 +485,15 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   }
 
   /** A write retried on network errors and 5xx with the same body (and so
-   * the same idempotency key): at most one message results. */
+   * the same idempotency key): at most one message results. Never on another
+   * server than the one it was for. */
   protected async retried<T>(method: string, path: string, body: unknown): Promise<Result<T>> {
+    const cfg = this.cfg;
     let r = await this.request<T>(method, path, body);
     for (const ms of SEND_RETRY_MS) {
       if (r.ok || (r.status !== 0 && r.status < 500)) return r;
       await new Promise<void>((res) => this.deps.timers.setTimeout(res, ms));
+      if (this.cfg !== cfg) return fail(0, "the connection changed");
       r = await this.request<T>(method, path, body);
     }
     return r;

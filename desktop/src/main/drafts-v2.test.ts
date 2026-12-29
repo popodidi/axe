@@ -2,8 +2,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { decodeDraftWire, encodeDraftWire } from "../shared/draft";
-import { DraftStore, draftKey } from "./drafts";
+import { decodeDraftWire, draftKey, encodeDraftWire } from "@axe-os/client-core";
+import { DraftStore } from "./drafts";
 
 describe("DraftStore v2 (canonical-only mentions)", () => {
   it("reads v1 strings transparently and persists canonical-only mentions without protected titles", () => {

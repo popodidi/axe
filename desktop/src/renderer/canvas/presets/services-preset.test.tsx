@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { serviceSummaries, type ServiceLogsSnapshot, type ServicesListSnapshot, type ViewSpec } from "@axe-os/data-hub";
 import type { Service } from "@axe-os/api-types";
 import { mountOverview } from "../../../test/overview-host";
-import { serviceCounts, serviceNodeLabel, serviceTime, ServicesPreset, stateWord } from "./services-preset";
+import { serviceCounts, serviceNodeLabel, services, serviceTime, stateWord } from "@axe-os/client-core";
+import { DescribedWidget } from "../described-widget";
 
 afterEach(() => {
   cleanup();
@@ -48,7 +49,7 @@ function setup(opts: { error?: string; config?: Record<string, unknown>; nodes?:
   vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
   return mountOverview(
     "axe.services",
-    ServicesPreset,
+    (p) => <DescribedWidget entry={services} {...p} />,
     (spec: ViewSpec) => {
       if (spec.kind === "services.list") {
         const snap: ServicesListSnapshot = opts.error

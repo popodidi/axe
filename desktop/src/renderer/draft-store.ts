@@ -18,7 +18,7 @@
 import { createContext, useContext } from "react";
 import { createStore, useStore, type StoreApi } from "zustand";
 import type { Attachment } from "../shared/api-types";
-import { decodeDraftWire, encodeDraftWire } from "../shared/draft";
+import { decodeDraftWire, encodeDraftWire, sendKeyFor, type SendKey } from "@axe-os/client-core";
 import { DRAFT_WIRE_CAP, type AxeApi } from "../shared/ipc";
 import { newKey, unwrap } from "./api";
 import type { HudStore } from "./hud-store";
@@ -43,13 +43,6 @@ export type PendingAttachment = {
   pastedText?: { raw: string; title: string };
   /** Raw bytes kept in memory while uploading or failed so Retry works for regular files too. */
   retryPayload?: { mime: string; bytes: Uint8Array };
-};
-
-export type SendKey = {
-  key: string;
-  text: string;
-  reply?: number;
-  atts: string;
 };
 
 export type ChatDraftEntry = {
@@ -83,10 +76,6 @@ export const EMPTY_CHAT_DRAFT: ChatDraftEntry = Object.freeze({
   lastTextSourceId: null,
   sending: false,
 });
-
-export function draftContextKey(profileId: string, principal: string, chatId: number): string {
-  return `${profileId}\u0000${principal}\u0000${chatId}`;
-}
 
 /** A local preview for an image file; none for other files (or without a URL API). */
 export function previewOf(f: File): string | undefined {
@@ -399,12 +388,9 @@ export function createDraftStore(initialProfileId = "default") {
 
       getOrCreateSendKey(key: string, text: string, reply: number | undefined, atts: string): string {
         const cur = entryOf(key);
-        if (cur.sendKey && cur.sendKey.text === text && cur.sendKey.reply === reply && cur.sendKey.atts === atts) {
-          return cur.sendKey.key;
-        }
-        const nextKey: SendKey = { key: newKey(), text, reply, atts };
-        patchEntry(key, (e) => ({ ...e, sendKey: nextKey }));
-        return nextKey.key;
+        const sendKey = sendKeyFor(cur.sendKey, text, reply, atts, newKey);
+        if (sendKey !== cur.sendKey) patchEntry(key, (e) => ({ ...e, sendKey }));
+        return sendKey.key;
       },
 
       setSending(key: string, sending: boolean) {

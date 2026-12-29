@@ -9,7 +9,7 @@ import { safeFetch, session } from "./session";
 import { useTheme } from "./theme";
 import { Glyph, warningIcon } from "./ui/glyphs";
 import { Action } from "./ui/parts";
-import { T } from "./ui/text";
+import { MONO, T } from "./ui/text";
 
 function Field({ label, trailing, inputRef, ...input }: { label: string; trailing?: ReactNode; inputRef?: Ref<ComponentRef<typeof TextInput>> } & TextInputProps) {
   const theme = useTheme();
@@ -129,7 +129,7 @@ export function Connect({ address: known = "", onDone }: { address?: string; onD
               }
             />
             <T size="sub" color="textTertiary">
-              On your server, run: axe token create --label phone
+              On your server, run: <T size="sub" color="textTertiary" style={s.command}>axe token create --label phone</T>
             </T>
           </View>
           {!!error && (
@@ -168,6 +168,8 @@ const s = StyleSheet.create({
   content: { paddingHorizontal: 24, paddingBottom: 24, gap: 26 },
   title: { textAlign: "center", paddingVertical: 14 },
   field: { gap: 8 },
+  /** Two dashes in a row join into one in the text font. */
+  command: { fontFamily: MONO },
   box: { flexDirection: "row", alignItems: "center", borderRadius: radius.lg, minHeight: 50 },
   input: { flex: 1, fontSize: 17, paddingHorizontal: 16, paddingVertical: 12, minHeight: 50 },
   paste: { minHeight: controlHeight.touch, minWidth: controlHeight.touch, paddingHorizontal: 16, justifyContent: "center" },

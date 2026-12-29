@@ -27,6 +27,7 @@
  *   `/d/widgets/<id>/manifest.json`) previews the live widget on a normal
  *   click and mounts it in a pane or new tab on ⌘-click / ⌘⇧-click.
  */
+import { widgetOf, type WIDGETS } from "@axe-os/client-core";
 import type { AxeApi, MenuLink } from "../shared/ipc";
 import {
   canonicalOrigin,
@@ -37,8 +38,16 @@ import {
 } from "../shared/browser";
 import type { LinkModifiers, ResourceOpenRef } from "../shared/canvas/contract";
 import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
-import { isStoreWidgetId, storeWidgetIdFromPath, storeWidgetManifestPath, storeWidgetRef } from "../shared/canvas/store-widgets";
-import { normalizeRef, parseRef, parseRunId, portalPath } from "../shared/refs";
+import {
+  isStoreWidgetId,
+  normalizeRef,
+  parseRef,
+  parseRunId,
+  portalPath,
+  storeWidgetIdFromPath,
+  storeWidgetManifestPath,
+  storeWidgetRef,
+} from "@axe-os/client-core";
 import { loadStoreWidget } from "./canvas/store-widgets";
 import type { HudStore, PaneView } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";
@@ -517,8 +526,8 @@ export function findExistingControlPlanePane(workspace: WorkspaceStoreApi, serve
   return ids.find(matches) ?? null;
 }
 
-/** Bundled widgets that open with no bindings: the read-only overviews, of which one per tab is enough, and Terminal. */
-export type OverviewWidgetId = "axe.tasks" | "axe.cost" | "axe.runs" | "axe.attention" | "axe.services" | "axe.fleet" | "axe.goals" | "axe.pulse" | "axe.terminal";
+/** Built-in widgets that open with no bindings, by name: the overviews, of which one per tab is enough, and Terminal. */
+export type OverviewWidgetId = Extract<(typeof WIDGETS)[number], { search: object }>["id"];
 
 export type OpenOverviewOptions = {
   originPaneId?: string | null;
@@ -527,8 +536,7 @@ export type OpenOverviewOptions = {
 };
 
 /**
- * Opens an overview pane (`axe.tasks`, `axe.cost`, `axe.runs`,
- * `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals`, `axe.pulse`):
+ * Opens an overview pane (`axe.tasks`, `axe.pulse`, ...):
  * focuses the one already in the active tab, else splits beside the origin (or fills an empty tab);
  * a split placement or `newTab` always opens a new pane, and so does Terminal (`axe.terminal`).
  */
@@ -537,7 +545,7 @@ export function openOverview(
   widgetId: OverviewWidgetId,
   opts: OpenOverviewOptions = {},
 ): DispatchOutcome {
-  if (!opts.splitPlacement && !opts.newTab && widgetId !== "axe.terminal") {
+  if (!opts.splitPlacement && !opts.newTab && widgetOf(widgetId)?.overview) {
     const ws = ctx.workspace.getState();
     const existing = ws.root ? collectPaneIds(ws.root).find((id) => ws.panes[id]?.widgetId === widgetId) : undefined;
     if (existing) {

@@ -10,7 +10,7 @@
 import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ResolvedRef } from "../shared/api-types";
-import { normalizeRef, portalPath, refWords } from "../shared/refs";
+import { normalizeRef, portalPath, refWords } from "@axe-os/client-core";
 import { MockApi, chatOf } from "../test/mock-api";
 import { eventually, mountApp, settle } from "../test/render";
 

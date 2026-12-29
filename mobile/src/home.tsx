@@ -7,11 +7,11 @@ import { useMemo, useState } from "react";
 import { FlatList, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Connect } from "./connect";
-import { act, useNow, useSession, useView } from "./hooks";
+import { act, useNotSent, useNow, useSession, useView } from "./hooks";
 import { session } from "./session";
 import { GUTTER, useTheme } from "./theme";
 import { Dot, Glyph, Mark, useScale } from "./ui/glyphs";
-import { Action, ConnNote, connLabel, Notice } from "./ui/parts";
+import { Action, ConnNote, connLabel, Fade, Notice } from "./ui/parts";
 import { T } from "./ui/text";
 
 const TILE = 38;
@@ -102,6 +102,9 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
   const time = bot !== null ? "New" : ago(item.at, now);
   const known = useMemo(() => (expanded ? chats.filter((c) => c.parent_chat_id === chatId) : []), [expanded, chats, chatId]);
 
+  const written = useMemo(() => (chatId === null ? [] : [chatId, ...chats.filter((c) => c.parent_chat_id === chatId).map((c) => c.id)]), [chats, chatId]);
+  const notSent = useNotSent(written);
+
   const press = async () => {
     if (chatId !== null) return openChat(chatId);
     if (bot === null) return;
@@ -132,7 +135,7 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
       </Pressable>
     );
 
-  const subtitle = chatSubtitle(item);
+  const subtitle = notSent ? `${notSent} ${notSent === 1 ? "message" : "messages"} not sent yet` : chatSubtitle(item);
   return (
     <View>
       <View style={[s.chat, { minHeight: ROW * scale }]}>
@@ -233,33 +236,36 @@ export function Home() {
         </Pressable>
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
-      <FlatList
-        data={lines}
-        keyExtractor={(l) => l.key}
-        contentContainerStyle={[s.list, !lines.length && s.grow]}
-        indicatorStyle={theme === colors.light ? "black" : "white"}
-        renderItem={({ item: l }) =>
-          "item" in l ? (
-            <ChatRow item={l.item} chats={chats?.chats ?? []} now={now} />
-          ) : (
-            <View style={s.section}>
-              <T size="sub" weight="500" color="textTertiary" accessibilityRole="header">
-                Read-only
-              </T>
-              <T size="sub" weight="500" color="textTertiary">
-                {l.count}
-              </T>
-            </View>
-          )
-        }
-        ListEmptyComponent={
-          conn.status === "offline" ? undefined : loading ? (
-            <Notice title={conn.status === "connected" ? "Loading chats…" : "Connecting…"} />
-          ) : (
-            <Notice title={chats.error ? "Couldn't load your chats" : "No chats yet"} detail={chats.error ?? "Bots on this server appear here."} />
-          )
-        }
-      />
+      <View style={s.fill}>
+        <FlatList
+          data={lines}
+          keyExtractor={(l) => l.key}
+          contentContainerStyle={[s.list, !lines.length && s.grow]}
+          indicatorStyle={theme === colors.light ? "black" : "white"}
+          renderItem={({ item: l }) =>
+            "item" in l ? (
+              <ChatRow item={l.item} chats={chats?.chats ?? []} now={now} />
+            ) : (
+              <View style={s.section}>
+                <T size="sub" weight="500" color="textTertiary" accessibilityRole="header">
+                  Read-only
+                </T>
+                <T size="sub" weight="500" color="textTertiary">
+                  {l.count}
+                </T>
+              </View>
+            )
+          }
+          ListEmptyComponent={
+            conn.status === "offline" ? undefined : loading ? (
+              <Notice title={conn.status === "connected" ? "Loading chats…" : "Connecting…"} />
+            ) : (
+              <Notice title={chats.error ? "Couldn't load your chats" : "No chats yet"} detail={chats.error ?? "Bots on this server appear here."} />
+            )
+          }
+        />
+        <Fade />
+      </View>
     </SafeAreaView>
   );
 }
@@ -272,7 +278,7 @@ const s = StyleSheet.create({
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16, paddingHorizontal: GUTTER, paddingTop: 10, paddingBottom: 10 },
   title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
   server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, flexShrink: 1 },
-  list: { paddingBottom: 32 },
+  list: { paddingTop: 8, paddingBottom: 32 },
   chat: { flexDirection: "row", alignItems: "stretch" },
   main: { flex: 1, flexDirection: "row", alignItems: "center", gap: GAP, paddingLeft: GUTTER, paddingRight: GUTTER, paddingVertical: 8 },
   tile: { flex: 1, borderWidth: 1, alignItems: "center", justifyContent: "center" },

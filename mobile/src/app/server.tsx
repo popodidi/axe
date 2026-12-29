@@ -24,7 +24,7 @@ export default function ServerScreen() {
   const { conn, server } = useSession();
   const { dot, label } = connLabel(conn);
   const leave = () =>
-    Alert.alert(`Disconnect from ${conn.host}?`, "The address and its key are removed from this phone.", [
+    Alert.alert(`Disconnect from ${conn.host}?`, "The address, its key and what you have not sent are removed from this phone.", [
       { text: "Cancel", style: "cancel" },
       { text: "Disconnect", style: "destructive", onPress: () => void session.disconnect().then(() => router.dismissTo("/")) },
     ]);

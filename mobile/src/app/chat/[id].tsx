@@ -1,20 +1,26 @@
-import { botsOf, isReadOnly, isThread, refsOf, type Chat, type ChatMessage } from "@axe-os/api-types";
+import { botsOf, flagsOf, isReadOnly, isThread, refsOf, type Chat, type ChatMessage } from "@axe-os/api-types";
 import { botState, chatTitle, displayThreadTitle, pluralThreads, STATE_LABEL } from "@axe-os/client-core";
 import { router, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useMemo } from "react";
-import { FlatList, StyleSheet, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { FlatList, KeyboardAvoidingView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openChat } from "../../home";
-import { act, useAttended, useSession, useView } from "../../hooks";
+import { act, useAttended, useKeyboardShown, useSession, useUnsent, useView } from "../../hooks";
 import { session } from "../../session";
 import { GUTTER } from "../../theme";
+import { notIn, type Unsent } from "../../writing";
+import { Composer } from "../../ui/composer";
 import { Mark } from "../../ui/glyphs";
-import { Message } from "../../ui/message";
-import { ConnNote, Header, Notice } from "../../ui/parts";
+import { Message, Pending } from "../../ui/message";
+import { ConnNote, Fade, Header, Notice } from "../../ui/parts";
 import { T } from "../../ui/text";
 
 const PAGE = 50;
 const none: ChatMessage[] = [];
+
+type Line = ChatMessage | Unsent;
+/** A message keeps its place in the list as it turns from sending to sent. */
+const keyOf = (l: Line) => ("key" in l ? l.key : (l.sender.startsWith("bot:") ? undefined : flagsOf(l).idempotency_key) ?? String(l.id));
 
 const back = () => (router.canGoBack() ? router.back() : router.replace("/"));
 
@@ -79,7 +85,20 @@ export default function ChatScreen() {
     if (attended && last && !readOnly && last.sender !== me) void act({ type: "markRead", chatId: id, seq: last.id });
   }, [attended, id, last, me, readOnly]);
 
-  const newestFirst = useMemo(() => [...messages].reverse(), [messages]);
+  // What was not sent stays below what was; one already in the list is not shown twice.
+  const written = useUnsent(id);
+  const unsent = useMemo(() => notIn(written, messages, me), [written, messages, me]);
+  useEffect(() => {
+    if (unsent !== written) session.writing.arrived(id, messages);
+  }, [id, messages, unsent, written]);
+  const lines = useMemo<Line[]>(() => [...messages, ...unsent].reverse(), [messages, unsent]);
+  const list = useRef<FlatList<Line>>(null);
+  const send = useCallback(() => {
+    session.writing.send(id);
+    list.current?.scrollToOffset({ offset: 0, animated: true });
+  }, [id]);
+  const retry = useCallback((key: string) => session.writing.retry(id, key), [id]);
+  const edit = useCallback((key: string) => session.writing.edit(id, key), [id]);
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const older = useCallback(() => {
     if (view?.hasMore && !view.loadingOlder) void act({ type: "loadOlderMessages", chatId: id });
@@ -91,43 +110,64 @@ export default function ChatScreen() {
   const subtitle = thread ? (parent ? chatTitle(parent, me) : chat && botsOf(chat)[0]) : readOnly && chat ? "Read-only" : total > 0 ? pluralThreads(total) : undefined;
   const loaded = view?.status === "ready";
 
+  // The keyboard covers the bottom inset: the box keeps no room for both.
+  const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardShown();
+
   return (
-    <SafeAreaView style={s.fill}>
+    <KeyboardAvoidingView behavior="padding" style={[s.fill, { paddingTop: insets.top }]}>
       <Header title={title} subtitle={subtitle} onBack={back} />
       <ConnNote conn={conn} onRetry={session.retry} />
-      {messages.length || root ? (
-        <FlatList
-          testID="messages"
-          inverted
-          data={newestFirst}
-          keyExtractor={(m) => String(m.id)}
-          contentContainerStyle={s.list}
-          maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
-          onEndReached={older}
-          onEndReachedThreshold={0.6}
-          renderItem={({ item: m }) => <Message m={m} me={me} refs={refs} quoted={m.reply_to != null ? byId.get(m.reply_to) : undefined} onThread={thread ? undefined : onThread} />}
-          ListFooterComponent={
-            root && !view?.hasMore ? (
-              <View>
-                <Message m={root} me={me} refs={refs} />
-                <T size="small" color="textTertiary" style={s.replies}>
-                  {messages.length ? `${messages.length} ${messages.length === 1 ? "reply" : "replies"}` : "No replies yet"}
-                </T>
-              </View>
-            ) : undefined
-          }
-        />
+      {lines.length || root ? (
+        <View style={s.fill}>
+          <FlatList
+            ref={list}
+            testID="messages"
+            inverted
+            data={lines}
+            keyExtractor={keyOf}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            contentContainerStyle={s.list}
+            maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
+            onEndReached={older}
+            onEndReachedThreshold={0.6}
+            renderItem={({ item: m }) => "key" in m ? <Pending u={m} onRetry={retry} onEdit={edit} /> : <Message m={m} me={me} refs={refs} quoted={m.reply_to != null ? byId.get(m.reply_to) : undefined} onThread={thread ? undefined : onThread} />}
+            ListFooterComponent={
+              root && !view?.hasMore ? (
+                <View>
+                  <Message m={root} me={me} refs={refs} />
+                  <T size="small" color="textTertiary" style={s.replies}>
+                    {messages.length ? `${messages.length} ${messages.length === 1 ? "reply" : "replies"}` : "No replies yet"}
+                  </T>
+                </View>
+              ) : undefined
+            }
+          />
+          <Fade />
+          <Fade bottom />
+        </View>
       ) : (
         <Notice title={view?.error ? "Couldn't load this chat" : loaded ? "No messages yet" : conn.status === "connected" ? "Loading…" : ""} detail={view?.error ?? undefined} />
       )}
-      {chat && !readOnly && <StatusLine chat={chat} />}
-    </SafeAreaView>
+      <View style={{ paddingBottom: keyboard ? 0 : insets.bottom }}>
+        {chat && !readOnly && <StatusLine chat={chat} />}
+        {chat && !readOnly && (chat.archived_at ? (
+          <T size="sub" color="textTertiary" style={s.archived}>
+            This thread is archived and cannot receive messages.
+          </T>
+        ) : (
+          <Composer chat={id} label={thread ? "Reply" : `Message ${title}`} sending={unsent.some((u) => u.state === "sending")} onSend={send} />
+        ))}
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const s = StyleSheet.create({
   fill: { flex: 1 },
   list: { paddingHorizontal: GUTTER, paddingVertical: 8 },
+  archived: { paddingHorizontal: GUTTER, paddingBottom: 12 },
   replies: { paddingTop: 14, paddingBottom: 6 },
   status: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingHorizontal: GUTTER, paddingVertical: 10 },
 });

@@ -4,6 +4,9 @@
  * loading view before it arrives. Pure, so Desktop and the portal render the
  * same words for the same server answer.
  */
+import { relTime } from "@axe-os/client-core/text";
+
+export { relTime };
 
 /** One `GET /api/refs?ids=` entry: `ref`, `found`, and the kind's fields. */
 export type ResolvedRef = {
@@ -49,17 +52,6 @@ export function byteSize(n: number | null): string {
   if (n < 1024) return `${n} B`;
   if (n < 1 << 20) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1 << 20)).toFixed(1)} MB`;
-}
-
-/** `in 18m`, `3h ago`: a coarse distance from `now` (ms). */
-export function relTime(at: string | number, now: number): string {
-  const t = typeof at === "number" ? at * 1000 : Date.parse(at);
-  if (!Number.isFinite(t)) return "";
-  const d = Math.round((t - now) / 60_000);
-  const abs = Math.abs(d);
-  const span = abs < 1 ? "now" : abs < 60 ? `${abs}m` : abs < 48 * 60 ? `${Math.round(abs / 60)}h` : `${Math.round(abs / 1440)}d`;
-  if (span === "now") return "now";
-  return d > 0 ? `in ${span}` : `${span} ago`;
 }
 
 const TASK_TONE: Record<string, RefTone> = {

@@ -1,10 +1,11 @@
 /** One chat message, read only: the words of Desktop's message-view.tsx, as native views. */
 import { actionIcons, controlHeight, kindIcons, radius, refIcons, type Icon } from "@axe-os/tokens";
 import { attachmentsOf, flagsOf, isVoice, refsOf, type Attachment, type ChatMessage, type ResolvedRef } from "@axe-os/api-types";
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { byteSize, refView } from "../../../packages/ui/src/components/ref-view";
 import { useTheme } from "../theme";
+import type { Unsent } from "../writing";
 import { Glyph } from "./glyphs";
 import { Markdown } from "./markdown";
 import { T } from "./text";
@@ -157,6 +158,53 @@ export const Message = memo(function Message({ m, me, quoted, refs, onThread }: 
   );
 });
 
+/** An answer usually takes less than this: no word that flashes up and goes. */
+const SLOW_MS = 700;
+
+/** One's own message on its way, or not sent. */
+export const Pending = memo(function Pending({ u, onRetry, onEdit }: { u: Unsent; onRetry: (key: string) => void; onEdit: (key: string) => void }) {
+  const theme = useTheme();
+  const failed = u.state === "failed";
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (failed) return;
+    const t = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => {
+      clearTimeout(t);
+      setSlow(false);
+    };
+  }, [failed]);
+  const button = (label: string, press: (key: string) => void) => (
+    <Pressable accessibilityRole="button" onPress={() => press(u.key)} style={({ pressed }) => [s.try, pressed && s.pressed]}>
+      <T size="sub" weight="600">
+        {label}
+      </T>
+    </Pressable>
+  );
+  return (
+    <View testID="pending" style={[s.message, s.own]}>
+      <View accessible accessibilityLabel={`You, ${failed ? "not sent" : "sending"}: ${u.text}`} style={[s.bubble, { backgroundColor: theme.bubbleOwn }, s.waiting]}>
+        <Markdown text={u.text} />
+      </View>
+      {failed ? (
+        <View style={s.failed}>
+          <T size="small" color="statusDanger" accessibilityRole="alert" style={s.shrink}>
+            {u.error ? `Not sent: ${u.error}` : "Not sent"}
+          </T>
+          {button("Edit", onEdit)}
+          {button("Retry", onRetry)}
+        </View>
+      ) : (
+        slow && (
+          <T size="small" color="textTertiary">
+            Sending…
+          </T>
+        )
+      )}
+    </View>
+  );
+});
+
 const s = StyleSheet.create({
   message: { paddingVertical: 10, gap: 6, alignItems: "stretch" },
   own: { alignItems: "flex-end" },
@@ -164,6 +212,9 @@ const s = StyleSheet.create({
   body: { gap: 8 },
   meta: { flexDirection: "row", alignItems: "baseline", gap: 8, flexWrap: "wrap" },
   name: { fontSize: 16, lineHeight: 21 },
+  waiting: { opacity: 0.6 },
+  failed: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", columnGap: 4, maxWidth: "100%" },
+  try: { minHeight: controlHeight.touch, minWidth: controlHeight.touch, paddingHorizontal: 8, alignItems: "center", justifyContent: "center" },
   quote: { flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "86%" },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 36, maxWidth: "100%" },
   thread: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch },

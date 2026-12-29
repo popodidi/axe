@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEBOUNCE_MS, DraftStore, draftKey } from "./drafts";
+import { DRAFT_DEBOUNCE_MS as DEBOUNCE_MS, draftKey } from "@axe-os/client-core";
+import { DraftStore } from "./drafts";
 
 function clock() {
   let q: { fn: () => void; at: number }[] = [];

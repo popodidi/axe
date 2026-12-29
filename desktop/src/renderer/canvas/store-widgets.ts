@@ -13,7 +13,7 @@ import {
   storeWidgetIdFromPath,
   storeWidgetRef,
   type StoreWidgetSummary,
-} from "../../shared/canvas/store-widgets";
+} from "@axe-os/client-core";
 import type { AxeApi } from "../../shared/ipc";
 import { useAxe } from "../api";
 import { hubClientFor, useHubDocsList } from "../hub-client";

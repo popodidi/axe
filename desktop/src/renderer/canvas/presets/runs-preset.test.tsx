@@ -10,8 +10,8 @@ import { HudContext, createHud } from "../../hud-store";
 import { WorkspaceContext, createWorkspaceStore, useWorkspace } from "../../workspace-store";
 import { ToastProvider } from "@axe-os/ui";
 import { LinkDispatchProvider } from "../link-context";
-import { contextLabel } from "./run-text";
-import { runCounts, RunsPreset } from "./runs-preset";
+import { contextLabel, runCounts, runs } from "@axe-os/client-core";
+import { DescribedWidget } from "../described-widget";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = class {
@@ -125,7 +125,7 @@ function setup({ error }: { error?: string } = {}) {
 
   function Live() {
     const pane = useWorkspace((s) => s.tabs.flatMap((t) => Object.values(t.panes)).find((p) => p.paneId === paneId));
-    return pane ? <RunsPreset pane={pane} host={host} /> : null;
+    return pane ? <DescribedWidget entry={runs} pane={pane} host={host} /> : null;
   }
 
   const utils = render(
@@ -172,8 +172,10 @@ describe("axe.runs preset", () => {
     expect(rows[0]!.textContent).toContain("5m 00s");
     expect(rows[1]!.textContent).toContain("cos");
     expect(rows[1]!.textContent).toContain("Chat 12");
-    expect(rows[2]!.getAttribute("data-outcome")).toBe("failed");
-    expect(rows[3]!.getAttribute("data-outcome")).toBe("interrupted");
+    expect(rows[2]!.getAttribute("data-tone")).toBe("failed");
+    expect(rows[2]!.textContent).toContain("Failed");
+    expect(rows[3]!.getAttribute("data-tone")).toBe("idle");
+    expect(rows[3]!.textContent).toContain("Interrupted");
     // Status is text, a dot and tone, never a colored left border (no inline styles at all).
     for (const r of rows) expect(r.getAttribute("style")).toBeNull();
 

@@ -36,17 +36,17 @@ import {
   useState,
 } from "react";
 import type { ResolvedRef, SearchKind } from "../../shared/api-types";
-import { matchesStoreWidget } from "../../shared/canvas/store-widgets";
-import { useStoreWidgets } from "../canvas/store-widgets";
 import {
   CLIPBOARD_MIME,
   decodeDraftWire,
   encodeDraftWire,
   isValidMentionRef,
+  matchesStoreWidget,
   MENTION_CAP,
-  sanitizeCanonicalDraft,
   type MentionItem,
-} from "../../shared/draft";
+  sanitizeCanonicalDraft,
+} from "@axe-os/client-core";
+import { useStoreWidgets } from "../canvas/store-widgets";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import type { LinkModifiers } from "../../shared/canvas/contract";

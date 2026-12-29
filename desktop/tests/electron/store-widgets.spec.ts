@@ -180,7 +180,7 @@ test("discovers, mounts, previews and removes store widgets", async () => {
     const box = await openWidgetSearch(page);
     const labels = page.locator('#cmdk-list [role="option"][data-kind="widget"] [data-label]');
     await expect(labels).toHaveText(["Deploy Board", "Ops Pulse", "Release Train"], { timeout: 15_000 });
-    await expect(page.locator('#cmdk-list [role="option"][data-kind="fleet"]')).toContainText("Built-in");
+    await expect(page.locator("#cmdk-open-fleet-view")).toContainText("Built-in");
     await page.waitForTimeout(400);
     shot("01-dark-cmdk-widgets");
 

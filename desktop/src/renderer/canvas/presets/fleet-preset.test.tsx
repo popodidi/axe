@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { NodeMetricsSnapshot, NodesListSnapshot, RuntimesListSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { NodeSample, NodeSeries, RuntimeReport } from "@axe-os/api-types";
 import { mountOverview } from "../../../test/overview-host";
-import { FleetPreset, nodeLoad, nodeRuns, nodeStatus, nodeTitle, runtimeStatus } from "./fleet-preset";
+import { fleet, nodeLoad, nodeRuns, nodeStatus, nodeTitle, runtimeStatus } from "@axe-os/client-core";
+import { DescribedWidget } from "../described-widget";
 
 afterEach(cleanup);
 
@@ -55,7 +56,7 @@ const MACBOOK = [runtime("claude-1", { display_name: "Claude team@example.com", 
 const UUID = NODES[0]!.name;
 
 function setup(opts: { nodesError?: string; nodes?: typeof NODES; failing?: string } = {}) {
-  return mountOverview("axe.fleet", FleetPreset, (spec: ViewSpec) => {
+  return mountOverview("axe.fleet", (p) => <DescribedWidget entry={fleet} {...p} />, (spec: ViewSpec) => {
     if (spec.kind === "nodes.list") {
       const snap: NodesListSnapshot = opts.nodesError
         ? { kind: "nodes.list", status: "error", nodes: [], error: opts.nodesError }
