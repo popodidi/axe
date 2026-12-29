@@ -10,6 +10,7 @@ import * as SecureStore from "expo-secure-store";
 import { flagsOf } from "@axe-os/api-types";
 import { AppState, type AppStateStatus } from "react-native";
 import { version } from "../package.json";
+import { forgetFiles } from "./files-kept";
 import { openSocket, type Sign } from "./socket";
 import { store } from "./store";
 import { Writing } from "./writing";
@@ -127,6 +128,7 @@ export class Session {
 
   /** Reads the saved server and connects to it; then follows the app in and out of the background. */
   async open() {
+    forgetFiles();
     const server = readServer(await SecureStore.getItemAsync(STORE, KEEP).catch(() => null));
     this.set({ ready: true, server });
     if (server) this.use(server);
@@ -145,15 +147,26 @@ export class Session {
     this.use(server);
   }
 
-  /** Forgets the server, its key and what was written for it. */
+  /** Forgets the server, its key, what was written for it and the files opened from it. */
   async disconnect() {
     if (this.snapshot.server) this.writing.forget(this.snapshot.server.url);
+    forgetFiles();
     await SecureStore.deleteItemAsync(STORE, KEEP);
     this.link.stop();
     this.hub.setConnected(false);
     this.hub.reset();
     this.set({ server: null });
   }
+
+  /** A stored file's bytes, as they come. */
+  file(sha256: string, signal: AbortSignal) {
+    const { server } = this.snapshot;
+    if (!server) return Promise.reject(new Error("Not connected"));
+    return fetch(`${server.url}/api/blobs/${sha256}`, { headers: { authorization: `Bearer ${server.key}` }, redirect: "error", signal });
+  }
+
+  desktops = (signal?: AbortSignal) => this.link.listDesktops(signal);
+  openOnDesktop = (clientId: string, target: string) => this.link.openOnDesktop(clientId, target);
 
   retry = () => void this.link.retry();
 

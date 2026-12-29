@@ -2,6 +2,7 @@ const preset = require("jest-expo/jest-preset");
 
 module.exports = {
   ...preset,
+  setupFiles: [...(preset.setupFiles ?? []), "<rootDir>/src/test/setup.tsx"],
   // The first test also loads React Native, which takes a while with a cold cache.
   testTimeout: 60_000,
   testMatch: ["<rootDir>/src/**/*.test.{ts,tsx}"],

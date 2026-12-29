@@ -33,7 +33,7 @@ test("the CSS keeps the names, so a theme or a page can still change one", () =>
 });
 
 test("every icon has shapes inside its 16 by 16 grid", () => {
-  for (const group of [tokens.refIcons, tokens.stateIcons, tokens.kindIcons, tokens.actionIcons, tokens.headerIcons])
+  for (const group of [tokens.refIcons, tokens.stateIcons, tokens.kindIcons, tokens.stepIcons, tokens.actionIcons, tokens.headerIcons])
     for (const [name, icon] of Object.entries(group) as [string, tokens.Icon][]) {
       expect(icon.length, name).toBeGreaterThan(0);
       for (const shape of icon) {

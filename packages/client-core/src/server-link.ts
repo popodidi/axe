@@ -32,6 +32,7 @@ import {
   type TaskEvent,
   type TaskRun,
   type Attachment,
+  type BotRun,
   type BotSummary,
   type Chat,
   type ChatMessage,
@@ -43,7 +44,7 @@ import {
   type ServerVersion,
 } from "@axe-os/api-types";
 import { parseFrame, type BridgeEvent, type Frame } from "./frames";
-import type { RunKey } from "./runs";
+import type { RunKey, RunsQuery } from "./runs";
 import { CAP, CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "./protocol";
 
 export type LinkConfig = { serverUrl: string; bearerToken?: string };
@@ -149,7 +150,11 @@ const realTimers: Timers = {
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
 
+const runsQuery = (q?: RunsQuery) => query([["bot", q?.bot || undefined], ["context", q?.context || undefined], ["live", q?.live ? 1 : undefined], ["limit", q?.limit]]);
 const runPath = ({ source, runId }: RunKey) => (source === "bot" ? `/api/bot-runs/${runId}` : `/api/runs/${runId}`);
+/** A Desktop connected to the server for remote control. */
+export type DesktopClient = { client_id: string; name: string };
+
 /** How long a blob link a ref chip opens stays valid: an hour, enough to
  * open and reload it, short-lived in the browser's history. */
 export const BLOB_LINK_TTL = 3600;
@@ -754,9 +759,8 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     const meta: BlobMeta = { sha256: sha };
     const ref = refRes.ok ? refRes.value[0] : undefined;
     if (ref) {
-      if (ref.status === "missing") return fail(404, `Blob ${sha.slice(0, 12)} not found`);
-      if (typeof ref.title === "string") meta.name = ref.title;
-      if (typeof ref.mime === "string") meta.content_type = ref.mime;
+      if (typeof ref.name === "string") meta.name = ref.name;
+      if (typeof ref.content_type === "string") meta.content_type = ref.content_type;
       if (typeof ref.size === "number") meta.size = ref.size;
     }
     if (!meta.content_type || meta.size === undefined) {
@@ -770,8 +774,8 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
             const parsed = Number(cl);
             if (Number.isFinite(parsed) && parsed >= 0) meta.size = parsed;
           }
-        } else if (!refRes.ok) {
-          return fail(head.status, `HTTP ${head.status}`);
+        } else if (!ref?.found) {
+          return fail(head.status, head.status === 404 ? `Blob ${sha.slice(0, 12)} not found` : `HTTP ${head.status}`);
         }
       } catch {
         if (!refRes.ok) return refRes;
@@ -792,6 +796,18 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   async listTaskRuns(taskId: number, signal?: AbortSignal): Promise<Result<TaskRun[]>> {
     const r = await this.request<unknown>("GET", `/api/runs?task=${taskId}&limit=200`, undefined, signal);
     return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as TaskRun[]) : [] } : r;
+  }
+
+  /** Task runs, newest first. */
+  async listRuns(q?: RunsQuery, signal?: AbortSignal): Promise<Result<TaskRun[]>> {
+    const r = await this.request<unknown>("GET", `/api/runs${runsQuery(q)}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as TaskRun[]) : [] } : r;
+  }
+
+  /** Bot runs, newest first. */
+  async listBotRuns(q?: RunsQuery, signal?: AbortSignal): Promise<Result<BotRun[]>> {
+    const r = await this.request<unknown>("GET", `/api/bot-runs${runsQuery(q)}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as BotRun[]) : [] } : r;
   }
 
   getRunLog(
@@ -835,5 +851,18 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     if (!r.ok) return r;
     const path = r.value?.path;
     return typeof path === "string" && path.startsWith(`/b/${sha256}?`) ? { ok: true, value: path } : fail(502, "the server sent no blob link");
+  }
+
+  /** The Desktops connected now that let others drive them. */
+  async listDesktops(signal?: AbortSignal): Promise<Result<DesktopClient[]>> {
+    const r = await this.request<{ clients?: unknown }>("GET", "/api/rc/clients", undefined, signal);
+    if (!r.ok) return r;
+    const all = Array.isArray(r.value?.clients) ? (r.value.clients as Partial<DesktopClient & { enabled: boolean }>[]) : [];
+    return { ok: true, value: all.flatMap((c) => (c?.enabled === true && c.client_id && c.name ? [{ client_id: c.client_id, name: c.name }] : [])) };
+  }
+
+  /** Opens a reference on a connected Desktop, as a click there would. */
+  openOnDesktop(clientId: string, target: string): Promise<Result<unknown>> {
+    return this.request("POST", `/api/rc/clients/${encodeURIComponent(clientId)}/actions/ui.preview`, { args: { target } });
   }
 }

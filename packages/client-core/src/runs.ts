@@ -20,3 +20,6 @@ export function runFailed(run: RunsListItem): boolean {
   if (reason && FAILED_REASONS.has(reason)) return true;
   return run.exit_code !== null && run.exit_code !== 0;
 }
+
+/** Which runs a list asks for; `bot` and `context` name bot runs only. */
+export type RunsQuery = { live?: boolean; limit?: number; bot?: string; context?: string };

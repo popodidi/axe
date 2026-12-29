@@ -2,17 +2,9 @@
 // run prompts): heading ids for rendered markdown, the entries to list and
 // the section the reader is in.
 
-// A heading's anchor like GitHub's: lower case, punctuation dropped, each
-// space a "-".
-export function slugify(text: string) {
-  return (
-    text
-      .toLowerCase()
-      .trim()
-      .replace(/[^\p{L}\p{N}\s_-]/gu, "")
-      .replace(/\s/g, "-") || "section"
-  );
-}
+import { slugify } from "@axe-os/client-core";
+
+export { slugify };
 
 // Minimal hast shapes (the rehype tree) this plugin reads.
 type HastNode = {

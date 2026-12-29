@@ -1,4 +1,4 @@
-import { controlHeight, headerIcons, radius } from "@axe-os/tokens";
+import { controlHeight, headerIcons, radius, type Icon } from "@axe-os/tokens";
 import type { ConnState } from "@axe-os/client-core";
 import { useId, type ReactNode } from "react";
 import { Pressable, StyleSheet, View, type PressableProps } from "react-native";
@@ -22,6 +22,41 @@ export function Action({ label, disabled, ...rest }: { label: string } & Omit<Pr
         {label}
       </T>
     </Pressable>
+  );
+}
+
+/** A second button: its words on a soft ground. */
+export function Soft({ label, icon, danger = false, disabled, ...rest }: { label: string; icon?: Icon; danger?: boolean } & Omit<PressableProps, "children" | "style">) {
+  const theme = useTheme();
+  const color = disabled ? "textTertiary" : danger ? "statusDanger" : "textPrimary";
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      {...rest}
+      style={({ pressed }) => [s.action, s.soft, { backgroundColor: theme.surface3 }, pressed && s.pressed]}
+    >
+      {icon && <Glyph icon={icon} color={color} />}
+      <T weight="600" color={color} style={s.center}>
+        {label}
+      </T>
+    </Pressable>
+  );
+}
+
+/** Words side by side, one of them picked; they wrap when the text is large. */
+export function Tabs<Id extends string>({ tabs, value, onChange }: { tabs: readonly { id: Id; label: string }[]; value: Id; onChange: (id: Id) => void }) {
+  return (
+    <View style={s.tabs} accessibilityRole="tablist">
+      {tabs.map((t) => (
+        <Pressable key={t.id} accessibilityRole="tab" accessibilityState={{ selected: t.id === value }} onPress={() => onChange(t.id)} style={({ pressed }) => [s.tab, pressed && s.pressed]}>
+          <T weight={t.id === value ? "600" : "400"} color={t.id === value ? "textPrimary" : "textTertiary"}>
+            {t.label}
+          </T>
+        </Pressable>
+      ))}
+    </View>
   );
 }
 
@@ -126,6 +161,9 @@ export function Notice({ title, detail, children }: { title: string; detail?: st
 
 const s = StyleSheet.create({
   action: { minHeight: 54, borderRadius: radius.lg, alignItems: "center", justifyContent: "center", paddingHorizontal: 20, paddingVertical: 12 },
+  soft: { flexDirection: "row", gap: 12 },
+  tabs: { flexDirection: "row", flexWrap: "wrap", columnGap: 22 },
+  tab: { minHeight: controlHeight.touch, justifyContent: "center" },
   pressed: { opacity: 0.6 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
   back: { width: controlHeight.touch, height: controlHeight.touch, borderRadius: 22, alignItems: "center", justifyContent: "center" },

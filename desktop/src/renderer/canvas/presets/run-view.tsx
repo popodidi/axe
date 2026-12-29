@@ -26,6 +26,7 @@ import {
   duration,
   epochMs,
   fullTime,
+  IconShapes,
   Markdown,
   runtimeOf,
   size,
@@ -42,10 +43,25 @@ import { Elapsed, WorkingGlyph } from "../../components/bot-status";
 import { nodeTitleOf } from "@axe-os/client-core";
 import { useCanvasMarkdown } from "../canvas-markdown";
 import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownUrlTransform } from "../markdown-media";
-import { asItem, OUTCOME_LABEL, runNotice, runOutcome, runStart, stepOf, stepTime, type RunNotice, type StepIcon } from "@axe-os/client-core";
+import {
+  asItem,
+  nothingText,
+  OUTCOME_LABEL,
+  RUN_FILTERS,
+  RUN_KEEPS,
+  runningSteps,
+  runNotice,
+  runOutcome,
+  runStart,
+  stepOf,
+  stepTime,
+  type RunFilter,
+  type RunNotice,
+  type StepIcon,
+} from "@axe-os/client-core";
+import { stepIcons } from "@axe-os/tokens";
 import styles from "./run-view.module.css";
 
-export type RunFilter = "all" | "messages" | "tools" | "errors";
 type PromptKind = "system_prompt" | "prompt";
 
 /** From this width the details show beside the steps, and are open at first. */
@@ -116,19 +132,10 @@ export function RunStatus({ data }: { data: RunData }) {
   );
 }
 
-const ICONS: Record<StepIcon, ReactNode> = {
-  shell: <path d="M2.75 5 5.5 7.75 2.75 10.5M8 11h5" />,
-  file: <path d="M4.25 2.5h5l3 3v8a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1ZM9.25 2.5v3h3" />,
-  search: <path d="M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9ZM10.25 10.25l3.25 3.25" />,
-  send: <path d="M13.5 2.5 2.75 6.75l4.5 2 2 4.5L13.5 2.5ZM7.25 8.75l2.5-2.5" />,
-  thinking: <path d="M4 8h.01M8 8h.01M12 8h.01" strokeWidth="2.2" />,
-  tool: <path d="M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3M4.1 4.1l1.4 1.4M10.5 10.5l1.4 1.4M4.1 11.9l1.4-1.4M10.5 5.5l1.4-1.4" />,
-};
-
 function Icon({ kind }: { kind: StepIcon }) {
   return (
     <svg className={styles.icon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {ICONS[kind]}
+      <IconShapes icon={stepIcons[kind]} />
     </svg>
   );
 }
@@ -430,20 +437,6 @@ function Details({ data, onPrompt }: { data: RunData; onPrompt: (p: PromptKind) 
 
 /* ---- The view ---- */
 
-const FILTERS: { id: RunFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "messages", label: "Messages" },
-  { id: "tools", label: "Tools" },
-  { id: "errors", label: "Errors" },
-];
-
-const KEEP: Record<RunFilter, (e: TranscriptEntry) => boolean> = {
-  all: () => true,
-  messages: (e) => e.kind === "message",
-  tools: (e) => e.kind === "tool",
-  errors: (e) => !!e.error,
-};
-
 function Notice({ notice, onRetry }: { notice: RunNotice; onRetry: () => void }) {
   return (
     <div className={styles.notice} role={notice.kind === "error" ? "alert" : "status"} data-state={notice.kind} data-testid="run-notice">
@@ -480,20 +473,10 @@ export function RunView({ data, host, lead }: { data: RunData; host: CanvasBoxHo
   const lines = log?.lines;
   const harness = runtimeOf(meta ?? undefined, run?.agent).harness;
   const entries = useMemo(() => buildTranscript(lines ?? [], harness), [lines, harness]);
-  const shown = useMemo(() => (filter === "all" ? entries : entries.filter(KEEP[filter])), [entries, filter]);
+  const shown = useMemo(() => (filter === "all" ? entries : entries.filter(RUN_KEEPS[filter])), [entries, filter]);
   const errors = useMemo(() => entries.reduce((n, e) => n + (e.error ? 1 : 0), 0), [entries]);
   const live = !!run && !run.ended_at;
-  // Steps with no result yet, after the last words: they are running now.
-  const running = useMemo(() => {
-    const keys = new Set<string>();
-    if (!live || log?.detached) return keys;
-    for (let i = entries.length - 1; i >= 0; i--) {
-      const e = entries[i]!;
-      if (e.kind === "message") break;
-      if (e.kind === "tool" && e.endAt === undefined && !e.error) keys.add(e.key);
-    }
-    return keys;
-  }, [entries, live, log?.detached]);
+  const running = useMemo(() => (live && !log?.detached ? runningSteps(entries) : new Set<string>()), [entries, live, log?.detached]);
 
   const loading = !log || log.status === "idle" || (log.status === "loading" && !log.lines.length);
   const notice = runNotice(log, data.machine);
@@ -584,7 +567,7 @@ export function RunView({ data, host, lead }: { data: RunData; host: CanvasBoxHo
       <div className={styles.toolbar}>
         {lead && <div className={styles.lead}>{lead}</div>}
         <div className={styles.filters} role="group" aria-label="Show">
-          {FILTERS.map((f) => (
+          {RUN_FILTERS.map((f) => (
             <button
               data-command="pane.press"
               data-control="run-filter"
@@ -676,7 +659,7 @@ export function RunView({ data, host, lead }: { data: RunData; host: CanvasBoxHo
               {loading && !notice && <Skeleton label="Loading the run…" lines={4} />}
               {notice && <Notice notice={notice} onRetry={reload} />}
               {!loading && !notice && !shown.length && !working && (
-                <p className={styles.nothing}>{empty ? "This run wrote no log." : filter === "errors" ? "No errors." : filter === "tools" ? "No tools used." : "No messages."}</p>
+                <p className={styles.nothing}>{nothingText(filter, empty)}</p>
               )}
             </div>
           )}

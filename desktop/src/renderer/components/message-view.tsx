@@ -54,7 +54,7 @@ import {
   type Attachment,
   type ChatMessage,
 } from "../../shared/api-types";
-import { parseRef, refWords } from "@axe-os/client-core";
+import { inlineRefs, parseRef } from "@axe-os/client-core";
 import { newKey, unwrap, useAxe } from "../api";
 import { useHubRefs as useRefs } from "../hub-client";
 import { useHud, useHudStore } from "../hud-store";
@@ -287,20 +287,12 @@ function useRefViews(m: ChatMessage) {
   return { refs, views, open };
 }
 
-/** Message text without code and link text, where a `kind:id` word stays
- * text (markdown.tsx): a ref named only there still docks. */
-const proseOf = (text: string) =>
-  text
-    .replace(/```[\s\S]*?(```|$)/g, " ")
-    .replace(/`[^`\n]*`/g, " ")
-    .replace(/\[[^\]\n]*\]\([^)\n]*\)/g, " ");
-
 /** The refs the text names inline (`known`), and the dock of the rest. */
 function useRefParts(m: ChatMessage, text: string) {
   const { refs, views, open } = useRefViews(m);
   const key = JSON.stringify(refs);
   const known = useMemo(() => new Set<string>(JSON.parse(key)), [key]);
-  const inline = useMemo(() => new Set(refWords(proseOf(text), known).map((w) => w.ref)), [text, known]);
+  const inline = useMemo(() => inlineRefs(text, known), [text, known]);
   return {
     known,
     renderRef: (ref: string) => {

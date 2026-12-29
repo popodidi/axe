@@ -571,26 +571,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     return { ok: true, value: opts?.state && opts.state !== "active" ? list.filter((t) => t.state === opts.state) : list };
   }
 
-  /** `GET /api/runs`: task runs, newest first (`live=1` for running ones only). */
-  async listRuns(
-    q?: import("@axe-os/data-hub").RunsQuery,
-    signal?: AbortSignal,
-  ): Promise<Result<import("@axe-os/api-types").TaskRun[]>> {
-    const r = await this.request<unknown>("GET", `/api/runs${runsParams(q)}`, undefined, signal);
-    if (!r.ok) return r;
-    return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").TaskRun[]) : [] };
-  }
-
-  /** `GET /api/bot-runs`: bot runs, newest first (`live=1` for running ones only). */
-  async listBotRuns(
-    q?: import("@axe-os/data-hub").RunsQuery,
-    signal?: AbortSignal,
-  ): Promise<Result<import("@axe-os/api-types").BotRun[]>> {
-    const r = await this.request<unknown>("GET", `/api/bot-runs${runsParams(q)}`, undefined, signal);
-    if (!r.ok) return r;
-    return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").BotRun[]) : [] };
-  }
-
   /** `GET /api/asks`: escalations and cards in a window (the server's default: 7 days). */
   async listAsks(
     q?: import("@axe-os/data-hub").AsksQuery,
@@ -791,15 +771,4 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     const qs = p.toString();
     return this.request<import("@axe-os/api-types").StatsData>("GET", `/api/stats/${metric}${qs ? `?${qs}` : ""}`, undefined, signal);
   }
-}
-
-/** The query for `GET /api/runs` and `GET /api/bot-runs` (`bot` and `context`: bot runs only). */
-function runsParams(q?: import("@axe-os/data-hub").RunsQuery): string {
-  const p = new URLSearchParams();
-  if (q?.bot) p.set("bot", q.bot);
-  if (q?.context) p.set("context", q.context);
-  if (q?.live) p.set("live", "1");
-  if (q?.limit !== undefined) p.set("limit", String(q.limit));
-  const qs = p.toString();
-  return qs ? `?${qs}` : "";
 }

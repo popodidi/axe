@@ -1,16 +1,18 @@
 import { botsOf, flagsOf, isReadOnly, isThread, refsOf, type Chat, type ChatMessage } from "@axe-os/api-types";
 import { botState, chatTitle, displayThreadTitle, pluralThreads, STATE_LABEL } from "@axe-os/client-core";
+import { controlHeight } from "@axe-os/tokens";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { FlatList, KeyboardAvoidingView, StyleSheet, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openChat } from "../../home";
 import { act, useAttended, useKeyboardShown, useSession, useUnsent, useView } from "../../hooks";
+import { follow } from "../../links";
 import { session } from "../../session";
 import { GUTTER } from "../../theme";
 import { notIn, type Unsent } from "../../writing";
 import { Composer } from "../../ui/composer";
-import { Mark } from "../../ui/glyphs";
+import { chevronIcon, Glyph, Mark } from "../../ui/glyphs";
 import { Message, Pending } from "../../ui/message";
 import { ConnNote, Fade, Header, Notice } from "../../ui/parts";
 import { T } from "../../ui/text";
@@ -24,20 +26,33 @@ const keyOf = (l: Line) => ("key" in l ? l.key : (l.sender.startsWith("bot:") ? 
 
 const back = () => (router.canGoBack() ? router.back() : router.replace("/"));
 
+/** What the bot does now; a tap opens that run, or the last one. */
 function StatusLine({ chat }: { chat: Chat }) {
   const state = botState(chat.status);
+  const working = state === "working";
   const bot = botsOf(chat)[0];
+  const run = useView(bot ? { kind: "runs.list", source: "bot", bot, context: `axe_chat:${chat.id}`, limit: 1 } : null)?.runs[0];
   if (!bot) return null;
+  // The chat's status can come before its new run: the last one is not what the bot does now.
+  const opens = !!run && run.live === working;
   return (
-    <View style={s.status} accessible accessibilityLabel={`${bot} ${STATE_LABEL[state]}`}>
-      <Mark working={state === "working"} color={state === "working" ? "textPrimary" : "textTertiary"} size={15} />
-      <T size="sub" weight="500" color={state === "working" ? "textPrimary" : "textSecondary"}>
+    <Pressable
+      accessible
+      accessibilityRole={opens ? "button" : undefined}
+      accessibilityLabel={`${bot} ${STATE_LABEL[state]}${opens ? `, open ${working ? "this run" : "the last run"}` : ""}`}
+      disabled={!opens}
+      onPress={() => run && void follow(`run:bot/${run.id}`)}
+      style={({ pressed }) => [s.status, pressed && s.pressed]}
+    >
+      <Mark working={working} color={working ? "textPrimary" : "textTertiary"} size={15} />
+      <T size="sub" weight="500" color={working ? "textPrimary" : "textSecondary"}>
         {bot}
       </T>
       <T size="sub" color="textTertiary">
         {STATE_LABEL[state]}
       </T>
-    </View>
+      {opens && <Glyph icon={chevronIcon} size={12} />}
+    </Pressable>
   );
 }
 
@@ -169,5 +184,6 @@ const s = StyleSheet.create({
   list: { paddingHorizontal: GUTTER, paddingVertical: 8 },
   archived: { paddingHorizontal: GUTTER, paddingBottom: 12 },
   replies: { paddingTop: 14, paddingBottom: 6 },
-  status: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingHorizontal: GUTTER, paddingVertical: 10 },
+  pressed: { opacity: 0.6 },
+  status: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingHorizontal: GUTTER, paddingVertical: 10, minHeight: controlHeight.touch },
 });

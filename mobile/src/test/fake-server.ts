@@ -31,6 +31,30 @@ export function chat(id: number, bots: string[], minutesAgo: number, more: Parti
 export const message = (id: number, chatId: number, sender: string, text: string, more: Partial<ChatMessage> = {}): ChatMessage =>
   ({ id, chat_id: chatId, sender, kind: "text", text, refs: [], attachments: [], reply_to: null, edit_of: null, cause: null, hops: 0, flags: {}, at: at(20), ...more }) as ChatMessage;
 
+export const SHA = { chart: "a1".repeat(32), note: "b2".repeat(32), zip: "c3".repeat(32), page: "d4".repeat(32) };
+
+/** A line of an agent's log, as Claude Code writes it. */
+const logged = (minutesAgo: number, type: "assistant" | "user", ...content: unknown[]) => JSON.stringify({ type, timestamp: at(minutesAgo), message: { role: type, content } });
+export const said = (minutesAgo: number, text: string) => logged(minutesAgo, "assistant", { type: "text", text });
+export const step = (minutesAgo: number, id: string, command: string, description: string) => logged(minutesAgo, "assistant", { type: "tool_use", id, name: "Bash", input: { command, description } });
+export const result = (minutesAgo: number, id: string, content: string, is_error = false) => logged(minutesAgo, "user", { type: "tool_result", tool_use_id: id, content, is_error });
+
+const task = (id: number, title: string, more = {}) => ({
+  id,
+  title,
+  detail: "",
+  state: "in_progress",
+  status: "in_progress",
+  owner: "bot:harbor",
+  repos: ["calendar"],
+  labels: [],
+  runs: 1,
+  created_at: at(900),
+  updated_at: at(6),
+  waiting_on: [],
+  ...more,
+});
+
 type Listener = { onopen?: () => void; onmessage?: (e: { data: string }) => void; onclose?: (e: { code: number; reason: string }) => void };
 
 export class FakeServer {
@@ -56,6 +80,43 @@ export class FakeServer {
   sends: ("lose-answer" | "lose" | "refuse")[] = [];
   /** Open sockets carry nothing any more and never close, as after a change of network. */
   mute = false;
+  /** What `/api/refs` knows, by reference. */
+  refs: Record<string, Record<string, unknown>> = {
+    "task:418": { title: "Speed up the booking calendar", state: "in_progress" },
+    "doc:ops/slow-checkout.md": { title: "Saturday’s slow checkout", version: "9f2c1ab7" },
+    "run:bot/90": { bot: "harbor", live: true, started_at: at(5) },
+    "service:nightly-backup": { state: "running", kind: "schedule" },
+    "widget:school-map": { title: "School map", version: 3 },
+    "chat:21": { title: "Slow checkout" },
+    [`blob:${SHA.chart}`]: { name: "checkout-times.png", content_type: "image/png", size: 84_000 },
+    [`blob:${SHA.note}`]: { name: "notes.txt", content_type: "text/plain", size: 24 },
+    [`blob:${SHA.zip}`]: { name: "export.zip", content_type: "application/zip", size: 2_400_000 },
+    [`blob:${SHA.page}`]: { name: "report.html", content_type: "text/html", size: 400 },
+  };
+  tasks = [
+    task(418, "Speed up the booking calendar", { detail: "## Outcome\n\nThe calendar opens in under half a second. See [the checklist](doc:ops/release.md)." }),
+    task(419, "Group bookings", { state: "escalated", status: "escalated", runs: 0 }),
+  ];
+  events = [
+    { id: 1, task_id: 418, at: at(30), actor: "bot:harbor", kind: "created", body: "Speed up the booking calendar" },
+    { id: 2, task_id: 418, at: at(8), actor: "agent", kind: "artifact", body: "doc:ops/release.md" },
+  ];
+  runs = [{ id: 77, task_id: 418, agent: "claude", mode: "fresh", session_id: null, claim: "c", started_at: at(20), ended_at: at(10) as string | null, exit_code: 0 as number | null, end_reason: "exit", log_path: "runs/77.jsonl", current_activity: null, last_activity_at: null, live: false }];
+  botRuns = [{ id: 90, bot: "harbor", agent: "claude", mode: "resume", context: "axe_chat:2", dispatcher: "node:office-mini", started_at: at(5), ended_at: null as string | null, exit_code: null as number | null, stop_reason: null as string | null, live: true }];
+  /** Each run's log lines, by `bot/90`. */
+  logs: Record<string, string[]> = {
+    "task/77": [said(19, "I time the calendar on a copy.")],
+    "bot/90": [said(5, "I build the index on staging."), step(4, "t1", "psql -f index.sql", "Start the index build"), result(4, "t1", "CREATE INDEX")],
+  };
+  docs: Record<string, { content?: string; content_type?: string; kind?: string; files?: { path: string; content: string }[] }> = {
+    "ops/slow-checkout.md": { content: "---\ntitle: Saturday’s slow checkout\n---\n\n# Saturday’s slow checkout\n\nIt took 6.8 s. The work is task 418: [open it](task:418)." },
+    "ops/release.md": { content: "# Release\n\n- [ ] The calendar fix is live\n\nWatch [the site](https://example.com/status)." },
+    "ops/hostile.html": { content: "<h1>Report</h1>", content_type: "text/html" },
+    "ops/totals.csv": { content: "Day,Seconds\nSat,6.8\nSun,0.4", content_type: "text/csv" },
+  };
+  blobs: Record<string, string> = { [SHA.chart]: "png", [SHA.note]: "Ring the school first.", [SHA.zip]: "zip", [SHA.page]: "<h1>Totals</h1>" };
+  /** Desktops connected for remote control; null: this key may not ask. */
+  desktops: { client_id: string; name: string; enabled: boolean }[] | null = [{ client_id: "mac-1", name: "Studio Mac", enabled: true }];
   requests: { method: string; url: string; headers: Record<string, string>; body?: string }[] = [];
   sockets: { url: string; headers: Record<string, string>; ws: Listener & { readyState: number } }[] = [];
 
@@ -145,6 +206,65 @@ export class FakeServer {
       return reply(200, { messages: this.messages.filter((m) => m.chat_id === Number(list[1]) && m.id < before) });
     }
     if (/^\/api\/chats\/\d+\/read$/.test(path)) return reply(200, {});
-    return reply(404, { error: "not found" });
+    const one = /^\/api\/chats\/(\d+)$/.exec(path);
+    if (one) return reply(200, this.chats.find((c) => c.id === Number(one[1])));
+    return this.item(path, new URLSearchParams(query), init, reply);
+  }
+
+  /** Tasks, runs, docs, files and connected Desktops. */
+  private item(path: string, q: URLSearchParams, init: { method: string; body?: string }, reply: (status: number, body: unknown) => object) {
+    const none = () => reply(404, { error: "not found" });
+    if (path === "/api/refs")
+      return reply(200, {
+        refs: q.get("ids")!.split(",").map((ref) => {
+          const at = ref.indexOf(":");
+          const known = this.refs[ref];
+          return { ref, kind: ref.slice(0, at), id: ref.slice(at + 1), found: !!known, ...known };
+        }),
+      });
+    if (path === "/api/nodes") return reply(200, []);
+    const task = /^\/api\/tasks\/(\d+)(\/events)?$/.exec(path);
+    if (task) {
+      if (task[2]) return reply(200, this.events.filter((e) => e.task_id === Number(task[1])));
+      const t = this.tasks.find((x) => x.id === Number(task[1]));
+      return t ? reply(200, t) : none();
+    }
+    if (path === "/api/runs") return reply(200, this.runs.filter((r) => r.task_id === Number(q.get("task"))));
+    if (path === "/api/bot-runs") return reply(200, this.botRuns);
+    const run = /^\/api\/(bot-runs|runs)\/(\d+)\/(log|meta)$/.exec(path);
+    if (run) {
+      const bot = run[1] === "bot-runs";
+      const r = (bot ? this.botRuns : this.runs).find((x) => x.id === Number(run[2]));
+      if (!r) return none();
+      if (run[3] === "meta") return reply(200, { run: r, start: { harness: "claude-code" }, ...(bot ? {} : { task: { id: 418, title: "Speed up the booking calendar", state: "in_progress" } }) });
+      let pos = 0;
+      const lines = this.logs[`${bot ? "bot" : "task"}/${r.id}`].map((text) => ({ start: pos, end: (pos += text.length + 1), text, fragment: false }));
+      const after = Number(q.get("after") ?? 0);
+      return reply(200, { run: r, log_complete: !!r.ended_at, page: { generation: "g", start: after, end: pos, size: pos, lines: lines.filter((l) => l.start >= after) } });
+    }
+    const stop = /^\/api\/bots\/([^/]+)\/stop$/.exec(path);
+    if (stop) {
+      const { context } = JSON.parse(init.body!) as { context: string };
+      const live = this.botRuns.find((r) => r.bot === stop[1] && r.context === context && !r.ended_at);
+      if (!live) return reply(409, { error: `${stop[1]} has no live run in ${context}` });
+      Object.assign(live, { ended_at: at(0), exit_code: 143, stop_reason: "kill", live: false });
+      return reply(200, {});
+    }
+    if (path === "/api/docs/file") {
+      const doc = this.docs[q.get("path")!];
+      return doc ? reply(200, { path: q.get("path"), kind: "file", version: q.get("version") ?? "v2", updated_at: at(11), ...doc }) : reply(404, { error: "no such doc" });
+    }
+    if (path === "/api/docs/log") return reply(200, [{ version: "v2", at: at(11), author: "bot:harbor" }, { version: "v1", at: at(400), author: "bot:scout" }]);
+    const blob = /^\/api\/blobs\/([0-9a-f]{64})$/.exec(path);
+    if (blob) {
+      const bytes = new TextEncoder().encode(this.blobs[blob[1]] ?? "");
+      if (!bytes.length) return none();
+      if (init.method === "HEAD") return { ok: true, status: 200, headers: new Headers({ "content-length": String(bytes.length) }), text: async () => "" };
+      let sent = false;
+      return { ok: true, status: 200, headers: new Headers(), body: { getReader: () => ({ read: async () => (sent ? { done: true } : ((sent = true), { done: false, value: bytes })) }) } };
+    }
+    if (path === "/api/rc/clients") return this.desktops ? reply(200, { clients: this.desktops }) : reply(403, { error: "forbidden: rc.read" });
+    if (path.startsWith("/api/rc/clients/")) return reply(200, { ok: true });
+    return none();
   }
 }

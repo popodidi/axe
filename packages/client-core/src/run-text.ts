@@ -175,6 +175,39 @@ export function stepOf(e: Pick<TranscriptEntry, "label" | "input">): Step {
   };
 }
 
+/* ---- Which steps ---- */
+
+export type RunFilter = "all" | "messages" | "tools" | "errors";
+
+export const RUN_FILTERS: { id: RunFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "messages", label: "Messages" },
+  { id: "tools", label: "Tools" },
+  { id: "errors", label: "Errors" },
+];
+
+export const RUN_KEEPS: Record<RunFilter, (e: TranscriptEntry) => boolean> = {
+  all: () => true,
+  messages: (e) => e.kind === "message",
+  tools: (e) => e.kind === "tool",
+  errors: (e) => !!e.error,
+};
+
+/** The steps of a live run with no result yet, after its last words: they are running now. */
+export function runningSteps(entries: TranscriptEntry[]): Set<string> {
+  const keys = new Set<string>();
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]!;
+    if (e.kind === "message") break;
+    if (e.kind === "tool" && e.endAt === undefined && !e.error) keys.add(e.key);
+  }
+  return keys;
+}
+
+/** A run with nothing to show under a filter; `empty` is one with no log at all. */
+export const nothingText = (filter: RunFilter, empty: boolean) =>
+  empty ? "This run wrote no log." : filter === "errors" ? "No errors." : filter === "tools" ? "No tools used." : "No messages.";
+
 /* ---- Why there is no log ---- */
 
 export type RunNotice = {

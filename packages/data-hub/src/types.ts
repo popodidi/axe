@@ -54,7 +54,7 @@ import type {
   TunnelDetail,
   WebLogin,
 } from "@axe-os/api-types";
-import type { RunKey, RunSource, RunsListItem } from "@axe-os/client-core";
+import type { RunKey, RunSource, RunsListItem, RunsQuery } from "@axe-os/client-core";
 
 export type HubClock = {
   now(): number;
@@ -151,7 +151,7 @@ export type HubEvent =
   | { type: "topics_changed"; seq: number; topics: string[] }
   | { type: "resync" };
 
-export type { RunKey, RunSource, RunsListItem };
+export type { RunKey, RunSource, RunsListItem, RunsQuery };
 
 /** Bounded view specifications that renderers (or Main consumers) subscribe to. */
 export type ViewSpec =
@@ -461,7 +461,6 @@ export type RunLogSnapshot = {
 };
 
 /** `GET /api/runs` / `GET /api/bot-runs` query. */
-export type RunsQuery = { live?: boolean; limit?: number; bot?: string; context?: string };
 
 /** `GET /api/asks` query. */
 export type AsksQuery = { since?: string; unrated?: boolean; bot?: string; label?: string };

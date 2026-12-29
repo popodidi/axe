@@ -9,20 +9,6 @@ import { store } from "./store";
 import { FakeServer, message, NOW } from "./test/fake-server";
 import { Writing } from "./writing";
 
-jest.mock("expo-secure-store", () => {
-  const kept = new Map<string, string>();
-  return {
-    WHEN_UNLOCKED_THIS_DEVICE_ONLY: 6,
-    kept,
-    getItemAsync: jest.fn(async (k: string) => kept.get(k) ?? null),
-    setItemAsync: jest.fn(async (k: string, v: string) => void kept.set(k, v)),
-    deleteItemAsync: jest.fn(async (k: string) => void kept.delete(k)),
-  };
-});
-jest.mock("expo-sqlite/kv-store", () => {
-  const saved = new Map<string, string>();
-  return { __esModule: true, default: { saved, getItemSync: (k: string) => saved.get(k) ?? null, setItemSync: (k: string, v: string) => void saved.set(k, v) } };
-});
 const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
 

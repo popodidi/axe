@@ -2,6 +2,7 @@
  * Shared types and pure security/routing helpers for the bundled `axe.browser`
  * canvas preset (Phase 2 — Main-managed isolated `WebContentsView`).
  */
+import { isBlobOrigin, isValidIpv4 } from "@axe-os/client-core";
 
 export type BrowserBounds = {
   x: number;
@@ -282,14 +283,7 @@ const NON_DOMAIN_FILE_EXTS = new Set([
 
 const LOCAL_BARE_TLDS = new Set(["local", "lan", "home", "internal", "localhost"]);
 const EXPLICIT_HTTP_RE = /^https?:\/\//i;
-const IPV4_HOST_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
-
-function isValidIpv4(host: string): boolean {
-  const m = IPV4_HOST_RE.exec(host);
-  if (!m) return false;
-  return m.slice(1).every((part) => Number(part) <= 255);
-}
 
 function formatBrowserDisplayUrl(rawTrimmed: string, parsed: URL): string {
   // Preserve explicit scheme/path/query/fragment cleanly without noisy trailing slash on bare origins.
@@ -495,31 +489,9 @@ export function isControlPlaneUrl(rawUrl: string | null | undefined, serverUrl: 
   return !!target && !!server && target === server;
 }
 
-/**
- * Returns `true` iff `rawUrl` is a credential-free `http:`/`https:` URL pointing
- * to the active server's blob host (`b.<activeHost>` or `b-<activeHost>`, per
- * axe's `b{sep}D` host model) with the exact same scheme and port as `serverUrl`.
- * Rejects IP literals, embedded credentials, scheme/port mismatches, and lookalike
- * third-party hosts (e.g. `b.axe.example.evil.com`, `other.axe.example`).
- */
-export function isActiveServerBlobOrigin(
-  rawUrl: string | null | undefined,
-  serverUrl: string | null | undefined,
-): boolean {
-  const targetOrigin = canonicalOrigin(rawUrl);
-  const serverOrigin = canonicalOrigin(serverUrl);
-  if (!targetOrigin || !serverOrigin) return false;
-
-  const target = new URL(targetOrigin);
-  const server = new URL(serverOrigin);
-  if (target.protocol !== server.protocol || target.port !== server.port) return false;
-
-  const serverHost = server.hostname.toLowerCase();
-  if (!serverHost || isValidIpv4(serverHost) || serverHost.startsWith("[")) return false;
-
-  const targetHost = target.hostname.toLowerCase();
-  return targetHost === `b.${serverHost}` || targetHost === `b-${serverHost}`;
-}
+/** Whether `rawUrl` is on the active server's host for files (client-core's app-link.ts). */
+export const isActiveServerBlobOrigin = (rawUrl: string | null | undefined, serverUrl: string | null | undefined): boolean =>
+  !!rawUrl && !!serverUrl && isBlobOrigin(rawUrl, serverUrl, (url) => new URL(url));
 
 /**
  * Returns `true` iff `rawUrl` is the Control Plane's `/login` route on the exact

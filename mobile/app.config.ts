@@ -25,6 +25,7 @@ const config: ExpoConfig = {
       // (src/address.ts has the same rule, for Android too).
       NSAppTransportSecurity: { NSAllowsArbitraryLoads: false, NSAllowsLocalNetworking: true },
       NSLocalNetworkUsageDescription: "Axe connects to the server whose address you enter, which can be on your own network.",
+      NSPhotoLibraryAddUsageDescription: "Axe adds a picture to your photos when you choose Save Image.",
       ITSAppUsesNonExemptEncryption: false,
     },
   },

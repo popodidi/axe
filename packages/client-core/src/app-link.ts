@@ -18,7 +18,17 @@ export type ParsedAppLink =
   | { kind: "denied"; reason: "unsafe_protocol" | "invalid_target" };
 
 /** The part of a parsed address this reads (a `URL`). */
-export type ParsedUrl = { protocol: string; host: string; pathname: string; search: string; toString(): string };
+export type ParsedUrl = {
+  protocol: string;
+  host: string;
+  hostname: string;
+  port: string;
+  username: string;
+  password: string;
+  pathname: string;
+  search: string;
+  toString(): string;
+};
 
 export type LinkOrigin = {
   /** The client's address parser; it throws on what is no address. */
@@ -28,6 +38,36 @@ export type LinkOrigin = {
   /** Whether an address is on the active server's host for files. */
   isBlobHost?: (url: string) => boolean;
 };
+
+/** Whether a host is an IPv4 address. */
+export function isValidIpv4(host: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  return !!m && m.slice(1).every((part) => Number(part) <= 255);
+}
+
+/**
+ * Whether `rawUrl` is a credential-free `http:`/`https:` URL on the server's
+ * host for files (`b.<host>` or `b-<host>`, per axe's `b{sep}D` host model)
+ * with the scheme and port of `serverUrl`. Rejects IP literals, embedded
+ * credentials, scheme and port mismatches and lookalike hosts (e.g.
+ * `b.axe.example.evil.com`, `other.axe.example`).
+ */
+export function isBlobOrigin(rawUrl: string, serverUrl: string, parseUrl: LinkOrigin["parseUrl"]): boolean {
+  let target: ParsedUrl;
+  let server: ParsedUrl;
+  try {
+    target = parseUrl(rawUrl.trim());
+    server = parseUrl(serverUrl.trim());
+  } catch {
+    return false;
+  }
+  for (const u of [target, server]) if ((u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password) return false;
+  if (target.protocol !== server.protocol || target.port !== server.port) return false;
+  const host = server.hostname.toLowerCase();
+  if (!host || isValidIpv4(host) || host.startsWith("[")) return false;
+  const at = target.hostname.toLowerCase();
+  return at === `b.${host}` || at === `b-${host}`;
+}
 
 /** A query's first value of `name`; null without one. */
 function queryValue(search: string, name: string): string | null {
