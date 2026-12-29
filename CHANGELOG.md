@@ -80,6 +80,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **A calmer chat list.** In Axe (macOS), the line beside a bot's threads is gone: thread names now start under the bot's name, with the unread dot to their left, and a name keeps more room while you point at its row.
 - **The plain HTTP warning knows only standard private names.** Axe (macOS) treated one more, non-standard name ending as a local network. For a server at `http://` it now leaves the warning out only for this Mac, private addresses, names without a dot, and `.local`, `.lan`, `.internal` and `.home.arpa`. Every other address still connects, with the warning. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
 - **An expanded thread stays expanded across bots.** In the full chat of Axe (macOS), a thread you gave the whole chat area with **Focus thread** went back beside its chat when you opened another bot's thread. It now stays expanded, from the chat list, ⌘K, links and notifications. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
+- **A button press counts once.** When the answer to a press on a bot’s button is lost and you press again, Axe no longer records a second press; it shows the one that arrived. Buttons on the message at the top of a thread now show the press made in the chat.
 
 ## v0.17.4
 

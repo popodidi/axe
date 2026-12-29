@@ -35,6 +35,7 @@ import {
   type BotRun,
   type BotSummary,
   type Chat,
+  type ChatEditBody,
   type ChatMessage,
   type ChatPage,
   type ChatQuery,
@@ -150,7 +151,6 @@ const realTimers: Timers = {
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
 
-const runsQuery = (q?: RunsQuery) => query([["bot", q?.bot || undefined], ["context", q?.context || undefined], ["live", q?.live ? 1 : undefined], ["limit", q?.limit]]);
 const runPath = ({ source, runId }: RunKey) => (source === "bot" ? `/api/bot-runs/${runId}` : `/api/runs/${runId}`);
 /** A Desktop connected to the server for remote control. */
 export type DesktopClient = { client_id: string; name: string };
@@ -166,6 +166,9 @@ const query = (pairs: [string, string | number | undefined][]) => {
   const set = pairs.filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(v!).replaceAll("%20", "+")}`);
   return set.length ? `?${set.join("&")}` : "";
 };
+
+/** The query for `GET /api/runs` and `GET /api/bot-runs` (`bot` and `context`: bot runs only). */
+export const runsQuery = (q?: RunsQuery) => query([["bot", q?.bot || undefined], ["context", q?.context || undefined], ["live", q?.live ? 1 : undefined], ["limit", q?.limit]]);
 
 export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   protected cfg: LinkConfig;
@@ -722,6 +725,10 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
         : {}),
       idempotency_key: idempotencyKey,
     });
+  }
+
+  updateChat(chatId: number, body: ChatEditBody) {
+    return this.request<Chat>("PATCH", `/api/chats/${chatId}`, body);
   }
 
   async markRead(chatId: number, seq: number): Promise<Result<null>> {

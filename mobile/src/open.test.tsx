@@ -64,6 +64,17 @@ test("a task opens from its row, and from there its runs", async () => {
   expect(screen.getByTestId("run-77")).toBeTruthy();
 });
 
+test("a run opens from the list of a bot's runs", async () => {
+  await chat("Runs.");
+  await act(async () => router.push("/runs/2"));
+  await later();
+  await fireEvent.press(await screen.findByTestId("run-90"));
+  expect(await screen.findByText("I build the index on staging.")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Stop run" })).toBeTruthy();
+  await tap("Close", "button");
+  expect(path()).toBe("/runs/2");
+});
+
 test("the words of a message name its references, as on Desktop", async () => {
   await chat("I work on task:418, see doc:ops/slow-checkout.md. Not `task:418`.", refs(["task", 418], ["doc", "ops/slow-checkout.md"]));
   const said = within(screen.getByTestId("message-230"));

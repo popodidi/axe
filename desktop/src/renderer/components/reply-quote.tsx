@@ -10,46 +10,13 @@
  */
 import { actionIcons } from "@axe-os/tokens";
 import { IconShapes } from "@axe-os/ui";
-import { attachmentsOf, flagsOf, isVoice, type ChatMessage } from "../../shared/api-types";
+import { quoteOf, replyingTo } from "@axe-os/client-core";
+import type { ChatMessage } from "../../shared/api-types";
 import styles from "./reply-quote.module.css";
-
-/** A sender as a chat shows it: "You", a bot by its name. */
-export const who = (p: string, me: string) => (p === me ? "You" : p.startsWith("bot:") ? p.slice(4) : p);
-
-/** At most this many characters of the original show in a quote. */
-const SNIPPET_CAP = 140;
-
-/** A message as one line of plain text: Markdown marks dropped, an attachment by its kind. */
-export function snippetOf(m: ChatMessage): string {
-  const f = flagsOf(m);
-  if (f.deleted) return "Message deleted";
-  if (m.kind === "button") return `Pressed ${f.press?.label ?? m.text}`;
-  if (f.form) return `Sealed form: ${f.form.purpose}`;
-  const text = m.text
-    .replace(/```[\s\S]*?(```|$)/g, " code ")
-    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
-    .replace(/[`*_~>#|]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (text) return text.length > SNIPPET_CAP ? `${text.slice(0, SNIPPET_CAP - 1)}…` : text;
-  const atts = attachmentsOf(m);
-  const a = atts[0];
-  if (!a) return "Message";
-  if (isVoice(a)) return f.transcript?.text?.trim() || "Voice message";
-  const kind = a.mime?.startsWith("image/") ? "Photo" : a.mime?.startsWith("video/") ? "Video" : a.mime?.startsWith("audio/") ? "Audio" : a.name;
-  return atts.length > 1 ? `${kind} and ${atts.length - 1} more` : kind;
-}
-
-/** What a quote shows for the original: found, deleted or not loaded. */
-function parts(original: ChatMessage | undefined, me: string) {
-  if (!original) return { name: "", text: "Earlier message", missing: true };
-  const deleted = !!flagsOf(original).deleted;
-  return { name: who(original.sender, me), text: snippetOf(original), missing: deleted };
-}
 
 /** The compact subdued reply bubble above a message: a click shows the original. */
 export function ReplyQuote({ original, me, onShow }: { original: ChatMessage | undefined; me: string; onShow: () => void }) {
-  const p = parts(original, me);
+  const p = quoteOf(original, me);
   return (
     <button data-command="chat.jump"
       type="button"
@@ -70,13 +37,12 @@ export function ReplyQuote({ original, me, onShow }: { original: ChatMessage | u
 
 /** The composer's chip while a reply is being written: × cancels. */
 export function ReplyChip({ original, me, onCancel }: { original: ChatMessage; me: string; onCancel: () => void }) {
-  const p = parts(original, me);
-  const name = original.sender === me ? "yourself" : p.name;
+  const p = quoteOf(original, me);
   return (
     <div className={styles.chip} data-axe-layer="" data-hud-layer="" data-testid="reply-chip" role="status">
       <div className={styles.chipBody}>
         <span className={styles.label}>
-          Replying to <span className={styles.name}>{name}</span>
+          Replying to <span className={styles.name}>{replyingTo(original.sender, me)}</span>
         </span>
         <span className={styles.text}>{p.text}</span>
       </div>

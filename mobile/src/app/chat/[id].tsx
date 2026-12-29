@@ -1,30 +1,55 @@
 import { botsOf, flagsOf, isReadOnly, isThread, refsOf, type Chat, type ChatMessage } from "@axe-os/api-types";
-import { botState, chatTitle, displayThreadTitle, pluralThreads, STATE_LABEL } from "@axe-os/client-core";
-import { controlHeight } from "@axe-os/tokens";
-import { router, useLocalSearchParams } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef } from "react";
-import { FlatList, KeyboardAvoidingView, Pressable, StyleSheet, View } from "react-native";
+import {
+  ACTION_WORDS,
+  botState,
+  canManageThread,
+  chatTitle,
+  DELETE_QUESTION,
+  displayThreadTitle,
+  hasReplies,
+  messageActions,
+  pluralReplies,
+  pluralThreads,
+  pressesIn,
+  QUICK_REACTIONS,
+  snippetOf,
+  STATE_LABEL,
+  type MessageAction,
+} from "@axe-os/client-core";
+import { actionIcons, controlHeight, kindIcons, type Icon } from "@axe-os/tokens";
+import * as Clipboard from "expo-clipboard";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, FlatList, KeyboardAvoidingView, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { openChat } from "../../home";
-import { act, useAttended, useKeyboardShown, useSession, useUnsent, useView } from "../../hooks";
+import { back } from "../../back";
+import { act, useAttended, useInlineThreads, useKeyboardShown, useNow, useSession, useUnsent, useView } from "../../hooks";
 import { follow } from "../../links";
 import { session } from "../../session";
 import { GUTTER } from "../../theme";
+import { AllThreadsRow, archive, openChat, ThreadRow } from "../../threads";
 import { notIn, type Unsent } from "../../writing";
-import { Composer } from "../../ui/composer";
+import { Composer, Editor } from "../../ui/composer";
 import { chevronIcon, Glyph, Mark } from "../../ui/glyphs";
+import { Menu, MenuItem, usePick } from "../../ui/menu";
 import { Message, Pending } from "../../ui/message";
 import { ConnNote, Fade, Header, Notice } from "../../ui/parts";
 import { T } from "../../ui/text";
 
 const PAGE = 50;
+/** How long a message a jump landed on stays marked. */
+const FLASH_MS = 1600;
 const none: ChatMessage[] = [];
+const noChats: Chat[] = [];
 
 type Line = ChatMessage | Unsent;
 /** A message keeps its place in the list as it turns from sending to sent. */
 const keyOf = (l: Line) => ("key" in l ? l.key : (l.sender.startsWith("bot:") ? undefined : flagsOf(l).idempotency_key) ?? String(l.id));
 
-const back = () => (router.canGoBack() ? router.back() : router.replace("/"));
+/** The message box of a thread that has no chat yet: the draft's place, apart from every chat's. */
+const boxOf = (root: number) => -root;
+
+const ICONS: Record<MessageAction, Icon> = { reply: actionIcons.reply, thread: actionIcons.thread, text: actionIcons.copy, edit: actionIcons.rename, delete: actionIcons.delete };
 
 /** What the bot does now; a tap opens that run, or the last one. */
 function StatusLine({ chat }: { chat: Chat }) {
@@ -56,34 +81,94 @@ function StatusLine({ chat }: { chat: Chat }) {
   );
 }
 
-/** A thread's first message, which lives in the chat above it. */
-function useRoot(chat: Chat | undefined, parentId: number | null): ChatMessage | undefined {
-  const rootId = chat?.root_message_id ?? null;
+/** A thread's first message, which lives in the chat above it, and that chat's messages. */
+function useRoot(rootId: number | null, parentId: number | null): { root: ChatMessage | undefined; above: ChatMessage[] } {
   const parent = useView(rootId !== null && parentId ? { kind: "chat.messages", chatId: parentId, limit: PAGE } : null);
-  const root = parent?.messages.find((m) => m.id === rootId);
+  const above = parent?.messages ?? none;
+  const root = above.find((m) => m.id === rootId);
   const missing = parent?.status === "ready" && !root && parent.hasMore;
   useEffect(() => {
     if (missing && parentId && rootId !== null) void act({ type: "loadMessagesUntil", chatId: parentId, targetId: rootId });
   }, [missing, parentId, rootId]);
-  return root;
+  return { root, above };
 }
 
+/** What the title opens: the chat's threads and its bot's runs, and what can be done with the open thread. */
+function TitleMenu({ chat, known, thread, at, onArchive, onClose }: { chat: Chat; known: Chat[]; thread: Chat | null; at: number; onArchive?: () => void; onClose: () => void }) {
+  const threads = useInlineThreads(chat.id, known);
+  const count = Math.max(chat.thread_summary?.total ?? 0, threads.length);
+  const now = useNow();
+  // From a thread, another one takes its place: Back leads to where the first was opened.
+  const open = (t: Chat) => {
+    if (t.id === thread?.id) return;
+    const to = { pathname: "/chat/[id]", params: { id: t.id, parent: chat.id } } as const;
+    if (thread) router.replace(to);
+    else router.push(to);
+  };
+  return (
+    <Menu label="Threads and runs" at={at} side="center" onClose={onClose}>
+      {count > 0 && (
+        <T size="sub" weight="500" color="textTertiary" accessibilityRole="header" style={s.section}>
+          Threads
+        </T>
+      )}
+      <Picked>
+        {(pick) => (
+          <>
+            {threads.map((t) => (
+              <ThreadRow key={t.id} t={t} now={now} onPress={() => pick(() => open(t))} />
+            ))}
+            {count > 0 && <AllThreadsRow count={count} inset={GUTTER + 26} onPress={() => pick(() => router.push({ pathname: "/threads/[id]", params: { id: chat.id } }))} />}
+          </>
+        )}
+      </Picked>
+      {count > 0 && <View style={s.gap} />}
+      <MenuItem icon={kindIcons.runs} label="Runs" onPress={() => router.push({ pathname: "/runs/[id]", params: { id: chat.id } })} />
+      {onArchive && <MenuItem icon={actionIcons.archive} label={ACTION_WORDS.archive} onPress={onArchive} />}
+    </Menu>
+  );
+}
+
+function Picked({ children }: { children: (pick: (then: () => void) => void) => React.ReactNode }) {
+  return children(usePick());
+}
+
+function Reactions({ mine, onPick }: { mine: string | undefined; onPick: (emoji: string) => void }) {
+  const pick = usePick();
+  return (
+    <View style={s.reactions}>
+      {QUICK_REACTIONS.map((e) => (
+        <Pressable key={e} accessibilityRole="button" accessibilityLabel={`React ${e}`} accessibilityState={{ selected: mine === e }} onPress={() => pick(() => onPick(e))} style={({ pressed }) => [s.reaction, pressed && s.pressed]}>
+          <T size="head">{e}</T>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+/**
+ * A chat, or a thread with its first message on top. With `root`, a thread that
+ * does not exist yet, on that message of chat `id`: the first send makes it.
+ */
 export default function ChatScreen() {
-  const params = useLocalSearchParams<{ id: string; parent?: string }>();
+  const params = useLocalSearchParams<{ id: string; parent?: string; root?: string; at?: string; jump?: string }>();
   const id = Number(params.id);
+  const draftRoot = params.root ? Number(params.root) : null;
   const { conn } = useSession();
   const me = conn.principal;
   const attended = useAttended();
   const summary = useView({ kind: "chats.summary" });
-  const direct = summary?.chats.find((c) => c.id === id);
-  const parentId = direct?.parent_chat_id ?? (params.parent ? Number(params.parent) : null);
+  const chats = summary?.chats ?? noChats;
+  const direct = chats.find((c) => c.id === id);
+  const parentId = draftRoot !== null ? id : (direct?.parent_chat_id ?? (params.parent ? Number(params.parent) : null));
   const threads = useView(!direct && parentId ? { kind: "chat.threads", parentChatId: parentId, archived: true, limit: 200 } : null);
   const chat = direct ?? threads?.chats.find((c) => c.id === id);
-  const parent = summary?.chats.find((c) => c.id === parentId);
-  const view = useView({ kind: "chat.messages", chatId: id, limit: PAGE });
+  const parent = chats.find((c) => c.id === parentId);
+  const view = useView(draftRoot !== null ? null : { kind: "chat.messages", chatId: id, limit: PAGE });
   const messages = view?.messages ?? none;
-  const thread = chat ? isThread(chat) : parentId !== null;
-  const root = useRoot(chat, thread ? parentId : null);
+  const thread = draftRoot !== null || (chat ? isThread(chat) : parentId !== null);
+  const { root, above } = useRoot(draftRoot ?? (thread ? (chat?.root_message_id ?? null) : null), thread ? parentId : null);
+  const box = draftRoot !== null ? boxOf(draftRoot) : id;
 
   const refKeys = useMemo(() => [...new Set((root ? [root, ...messages] : messages).flatMap(refsOf))].slice(-100), [messages, root]);
   const refs = useView(refKeys.length ? { kind: "refs.batch", refs: refKeys } : null)?.refs;
@@ -91,6 +176,7 @@ export default function ChatScreen() {
   // As Desktop: what is on the screen is read, unless it is one's own or a chat one only watches.
   const last = messages.at(-1);
   const readOnly = !chat || isReadOnly(parent ?? chat, me);
+  const locked = readOnly || !!chat.archived_at;
   useEffect(() => {
     if (!attended) return;
     session.hub.setViewing([id]);
@@ -101,37 +187,136 @@ export default function ChatScreen() {
   }, [attended, id, last, me, readOnly]);
 
   // What was not sent stays below what was; one already in the list is not shown twice.
-  const written = useUnsent(id);
+  const written = useUnsent(box);
   const unsent = useMemo(() => notIn(written, messages, me), [written, messages, me]);
   useEffect(() => {
     if (unsent !== written) session.writing.arrived(id, messages);
   }, [id, messages, unsent, written]);
   const lines = useMemo<Line[]>(() => [...messages, ...unsent].reverse(), [messages, unsent]);
   const list = useRef<FlatList<Line>>(null);
-  const send = useCallback(() => {
-    session.writing.send(id);
-    list.current?.scrollToOffset({ offset: 0, animated: true });
-  }, [id]);
+
+  const [problem, setProblem] = useState("");
+  const [creating, setCreating] = useState(false);
+  const send = useCallback(async () => {
+    setProblem("");
+    if (draftRoot === null) {
+      session.writing.send(id);
+      list.current?.scrollToOffset({ offset: 0, animated: true });
+      return;
+    }
+    // The text stays in the box until the thread is there; asking again finds the same one.
+    setCreating(true);
+    const r = await act({ type: "openThread", chatId: id, msgId: draftRoot });
+    setCreating(false);
+    if (!r.ok) return setProblem(r.status === 403 ? "Only members can start a thread here" : r.error);
+    session.writing.move(boxOf(draftRoot), r.value.id);
+    session.writing.send(r.value.id);
+    router.setParams({ id: String(r.value.id), parent: String(id), root: undefined });
+  }, [id, draftRoot]);
   const retry = useCallback((key: string) => session.writing.retry(id, key), [id]);
-  const edit = useCallback((key: string) => session.writing.edit(id, key), [id]);
+  const putBack = useCallback((key: string) => session.writing.edit(id, key), [id]);
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+  const presses = useMemo(() => pressesIn(messages), [messages]);
+  const rootPress = useMemo(() => (root ? pressesIn(above).get(root.id) : undefined), [above, root]);
   const older = useCallback(() => {
     if (view?.hasMore && !view.loadingOlder) void act({ type: "loadOlderMessages", chatId: id });
   }, [id, view?.hasMore, view?.loadingOlder]);
   const onThread = useCallback((to: number) => openChat(to, id), [id]);
 
-  const title = !chat ? "" : thread ? displayThreadTitle(chat) : chatTitle(chat, me);
+  // A jump to a message: older ones load first, then the list goes there and marks it.
+  const [target, setTarget] = useState<number | null>(null);
+  const [flash, setFlash] = useState<number | null>(null);
+  const jump = useCallback(
+    (to: number) =>
+      void act({ type: "loadMessagesUntil", chatId: id, targetId: to }).then((r) => {
+        if (r.ok && r.value.found) setTarget(to);
+      }),
+    [id],
+  );
+  const asked = params.at ? Number(params.at) : null;
+  useEffect(() => {
+    if (asked !== null) jump(asked);
+  }, [asked, params.jump, jump]);
+  const targetAt = target === null ? -1 : lines.findIndex((l) => "id" in l && l.id === target);
+  useEffect(() => {
+    if (targetAt < 0) return;
+    list.current?.scrollToIndex({ index: targetAt, viewPosition: 0.5, animated: true });
+    setFlash(target);
+    setTarget(null);
+  }, [target, targetAt]);
+  useEffect(() => {
+    if (flash === null) return;
+    const t = setTimeout(() => setFlash(null), FLASH_MS);
+    return () => clearTimeout(t);
+  }, [flash]);
+
+  // The chat above, at this thread's first message: the screen it was opened from, when that is the chat.
+  const navigation = useNavigation();
+  const showInChat = (at: number) => {
+    const params = { at: String(at), jump: String(Date.now()) };
+    const stack = navigation.getState();
+    const before = stack?.routes[stack.index - 1];
+    if (before?.name === "chat/[id]" && Number((before.params as { id?: string } | undefined)?.id) === parentId) {
+      navigation.dispatch({ type: "SET_PARAMS", payload: { params }, source: before.key });
+      router.back();
+    } else router.replace({ pathname: "/chat/[id]", params: { id: parentId!, ...params } });
+  };
+
+  // What is done with one message.
+  const [held, setHeld] = useState<{ m: ChatMessage; y: number } | null>(null);
+  const [failed, setFailed] = useState<{ id: number; error: string } | null>(null);
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const [saving, setSaving] = useState(false);
+  const change = useCallback(async (m: ChatMessage, body: { text: string } | { react: string } | { delete: true }) => {
+    setFailed(null);
+    const r = await act({ type: "editMessage", chatId: m.chat_id, msgId: m.id, body });
+    if (!r.ok) setFailed({ id: m.id, error: r.error });
+    return r.ok;
+  }, []);
+  const react = useCallback((m: ChatMessage, emoji: string) => void change(m, { react: emoji }), [change]);
+  const hold = useCallback((m: ChatMessage, y: number) => setHeld({ m, y }), []);
+  const save = async (text: string) => {
+    if (!editing) return;
+    setSaving(true);
+    const ok = await change(editing, { text });
+    setSaving(false);
+    if (ok) setEditing(null);
+  };
+  const run = (m: ChatMessage, a: MessageAction) => {
+    if (a === "reply") {
+      setEditing(null);
+      session.writing.setReply(id, { id: m.id, sender: m.sender, text: snippetOf(m) });
+    } else if (a === "thread") {
+      if (hasReplies(m)) onThread(m.thread!.chat_id);
+      else router.push({ pathname: "/chat/[id]", params: { id, root: m.id } });
+    } else if (a === "text") void Clipboard.setStringAsync(m.text);
+    else if (a === "edit") setEditing(m);
+    else
+      Alert.alert(DELETE_QUESTION.title, DELETE_QUESTION.detail, [
+        { text: "Cancel", style: "cancel" },
+        { text: DELETE_QUESTION.confirm, style: "destructive", onPress: () => void change(m, { delete: true }) },
+      ]);
+  };
+
+  const above_ = parent ?? chat;
+  const title = draftRoot !== null ? "Thread" : !chat ? "" : thread ? displayThreadTitle(chat) : chatTitle(chat, me);
   const total = chat?.thread_summary?.total ?? 0;
-  const subtitle = thread ? (parent ? chatTitle(parent, me) : chat && botsOf(chat)[0]) : readOnly && chat ? "Read-only" : total > 0 ? pluralThreads(total) : undefined;
+  const subtitle = thread ? (above_ ? (parent ? chatTitle(parent, me) : botsOf(above_)[0]) : undefined) : readOnly && chat ? "Read-only" : total > 0 ? pluralThreads(total) : undefined;
   const loaded = view?.status === "ready";
+  const [menu, setMenu] = useState(false);
+  const [header, setHeader] = useState(60);
+  const owner = thread ? parent : chat;
 
   // The keyboard covers the bottom inset: the box keeps no room for both.
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardShown();
+  const rootHeld = held !== null && held.m.id === root?.id;
 
   return (
     <KeyboardAvoidingView behavior="padding" style={[s.fill, { paddingTop: insets.top }]}>
-      <Header title={title} subtitle={subtitle} onBack={back} />
+      <View onLayout={(e) => setHeader(e.nativeEvent.layout.height)}>
+        <Header title={title} subtitle={subtitle} onBack={back} onTitle={owner ? () => setMenu(true) : undefined} titleHint="Threads and runs" />
+      </View>
       <ConnNote conn={conn} onRetry={session.retry} />
       {lines.length || root ? (
         <View style={s.fill}>
@@ -147,13 +332,38 @@ export default function ChatScreen() {
             maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 120 }}
             onEndReached={older}
             onEndReachedThreshold={0.6}
-            renderItem={({ item: m }) => "key" in m ? <Pending u={m} onRetry={retry} onEdit={edit} /> : <Message m={m} me={me} refs={refs} quoted={m.reply_to != null ? byId.get(m.reply_to) : undefined} onThread={thread ? undefined : onThread} />}
+            onScrollToIndexFailed={({ index, averageItemLength }) => {
+              // Not drawn yet: near it first, then to it.
+              list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+              setTimeout(() => list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true }), 120);
+            }}
+            renderItem={({ item: m }) =>
+              "key" in m ? (
+                <Pending u={m} me={me} onRetry={retry} onEdit={putBack} />
+              ) : (
+                <Message
+                  m={m}
+                  me={me}
+                  refs={refs}
+                  quoted={m.reply_to != null ? byId.get(m.reply_to) : undefined}
+                  onThread={thread ? undefined : onThread}
+                  busy={!!m.thread && chats.some((c) => c.id === m.thread!.chat_id && botState(c.status) === "working")}
+                  locked={locked}
+                  last={presses.get(m.id)}
+                  flash={flash === m.id}
+                  problem={failed?.id === m.id ? failed.error : undefined}
+                  onHold={hold}
+                  onQuoted={jump}
+                  onReact={react}
+                />
+              )
+            }
             ListFooterComponent={
               root && !view?.hasMore ? (
                 <View>
-                  <Message m={root} me={me} refs={refs} />
+                  <Message m={root} me={me} refs={refs} quoted={above.find((m) => m.id === root.reply_to)} locked={readOnly} last={rootPress} problem={failed?.id === root.id ? failed.error : undefined} onHold={hold} onReact={react} />
                   <T size="small" color="textTertiary" style={s.replies}>
-                    {messages.length ? `${messages.length} ${messages.length === 1 ? "reply" : "replies"}` : "No replies yet"}
+                    {messages.length ? pluralReplies(messages.length) : "No replies yet"}
                   </T>
                 </View>
               ) : undefined
@@ -166,24 +376,56 @@ export default function ChatScreen() {
         <Notice title={view?.error ? "Couldn't load this chat" : loaded ? "No messages yet" : conn.status === "connected" ? "Loading…" : ""} detail={view?.error ?? undefined} />
       )}
       <View style={{ paddingBottom: keyboard ? 0 : insets.bottom }}>
-        {chat && !readOnly && <StatusLine chat={chat} />}
-        {chat && !readOnly && (chat.archived_at ? (
-          <T size="sub" color="textTertiary" style={s.archived}>
-            This thread is archived and cannot receive messages.
+        {!!problem && (
+          <T size="sub" color="statusDanger" accessibilityRole="alert" style={s.problem}>
+            {problem}
           </T>
-        ) : (
-          <Composer chat={id} label={thread ? "Reply" : `Message ${title}`} sending={unsent.some((u) => u.state === "sending")} onSend={send} />
-        ))}
+        )}
+        {chat && !readOnly && draftRoot === null && <StatusLine chat={chat} />}
+        {chat &&
+          !readOnly &&
+          (chat.archived_at ? (
+            <T size="sub" color="textTertiary" style={s.problem}>
+              This thread is archived and cannot receive messages.
+            </T>
+          ) : editing ? (
+            <Editor key={editing.id} m={editing} busy={saving} onSave={(text) => void save(text)} onClose={() => setEditing(null)} />
+          ) : (
+            <Composer open={draftRoot !== null} chat={box} me={me} label={thread ? "Reply in thread" : `Message ${title}`} sending={creating || unsent.some((u) => u.state === "sending")} onSend={() => void send()} />
+          ))}
       </View>
+      {menu && owner && (
+        <TitleMenu
+          chat={owner}
+          known={chats}
+          thread={thread ? (chat ?? null) : null}
+          at={insets.top + header}
+          onArchive={thread && draftRoot === null && chat && canManageThread(chat, me) ? () => void archive(chat).then(setProblem) : undefined}
+          onClose={() => setMenu(false)}
+        />
+      )}
+      {held && (
+        <Menu label="Message actions" at={held.y} side={held.m.sender === me ? "right" : "left"} onClose={() => setHeld(null)}>
+          {!(rootHeld ? readOnly : locked) && <Reactions mine={flagsOf(held.m).reactions?.[me]} onPick={(e) => react(held.m, e)} />}
+          {rootHeld && parentId !== null && <MenuItem icon={actionIcons.show} label="Show in chat" onPress={() => showInChat(held.m.id)} />}
+          {messageActions(held.m, { me, readOnly: rootHeld ? readOnly : locked, inThread: thread, root: rootHeld }).map((a) => (
+            <MenuItem key={a} icon={ICONS[a]} label={ACTION_WORDS[a]} danger={a === "delete"} onPress={() => run(held.m, a)} />
+          ))}
+        </Menu>
+      )}
     </KeyboardAvoidingView>
   );
 }
 
 const s = StyleSheet.create({
   fill: { flex: 1 },
-  list: { paddingHorizontal: GUTTER, paddingVertical: 8 },
-  archived: { paddingHorizontal: GUTTER, paddingBottom: 12 },
-  replies: { paddingTop: 14, paddingBottom: 6 },
   pressed: { opacity: 0.6 },
+  list: { paddingHorizontal: GUTTER, paddingVertical: 8 },
+  problem: { paddingHorizontal: GUTTER, paddingBottom: 12 },
+  replies: { paddingTop: 14, paddingBottom: 6 },
   status: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingHorizontal: GUTTER, paddingVertical: 10, minHeight: controlHeight.touch },
+  section: { paddingHorizontal: GUTTER, paddingTop: 6, paddingBottom: 2 },
+  gap: { height: 12 },
+  reactions: { flexDirection: "row", justifyContent: "space-around", paddingHorizontal: 8 },
+  reaction: { minWidth: controlHeight.touch, minHeight: controlHeight.touch, alignItems: "center", justifyContent: "center" },
 });

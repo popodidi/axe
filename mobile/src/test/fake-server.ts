@@ -2,7 +2,7 @@
  * An Axe server for the tests, behind the app's own `fetch` and `WebSocket`:
  * the made-up chats of a small company that runs a booking service.
  */
-import type { Chat, ChatMessage } from "@axe-os/api-types";
+import type { BotRun, Chat, ChatMessage } from "@axe-os/api-types";
 
 const T0 = Date.parse("2026-12-28T09:41:00Z");
 export const NOW = T0;
@@ -55,6 +55,9 @@ const task = (id: number, title: string, more = {}) => ({
   ...more,
 });
 
+const run = (id: number, bot: string, context: string, minutesAgo: number, more: Partial<BotRun> = {}) =>
+  ({ id, bot, context, agent: "claude", started_at: at(minutesAgo), ended_at: at(minutesAgo - 2), live: false, ok: true, exit_code: 0, stop_reason: null, ...more }) as unknown as BotRun;
+
 type Listener = { onopen?: () => void; onmessage?: (e: { data: string }) => void; onclose?: (e: { code: number; reason: string }) => void };
 
 export class FakeServer {
@@ -78,6 +81,8 @@ export class FakeServer {
   bots = ["ledger", "harbor", "scout", "front-desk"];
   /** What becomes of the next sends: the answer or the message itself is lost, or it is refused. */
   sends: ("lose-answer" | "lose" | "refuse")[] = [];
+  /** What becomes of the next presses: the press is made and its answer lost, or it is refused. */
+  presses: ("lose-answer" | "refuse")[] = [];
   /** Open sockets carry nothing any more and never close, as after a change of network. */
   mute = false;
   /** What `/api/refs` knows, by reference. */
@@ -101,8 +106,13 @@ export class FakeServer {
     { id: 1, task_id: 418, at: at(30), actor: "bot:harbor", kind: "created", body: "Speed up the booking calendar" },
     { id: 2, task_id: 418, at: at(8), actor: "agent", kind: "artifact", body: "doc:ops/release.md" },
   ];
-  runs = [{ id: 77, task_id: 418, agent: "claude", mode: "fresh", session_id: null, claim: "c", started_at: at(20), ended_at: at(10) as string | null, exit_code: 0 as number | null, end_reason: "exit", log_path: "runs/77.jsonl", current_activity: null, last_activity_at: null, live: false }];
-  botRuns = [{ id: 90, bot: "harbor", agent: "claude", mode: "resume", context: "axe_chat:2", dispatcher: "node:office-mini", started_at: at(5), ended_at: null as string | null, exit_code: null as number | null, stop_reason: null as string | null, live: true }];
+  taskRuns = [{ id: 77, task_id: 418, agent: "claude", mode: "fresh", session_id: null, claim: "c", started_at: at(20), ended_at: at(10) as string | null, exit_code: 0 as number | null, end_reason: "exit", log_path: "runs/77.jsonl", current_activity: null, last_activity_at: null, live: false }];
+  botRuns: BotRun[] = [
+    run(90, "harbor", "axe_chat:2", 5, { ended_at: null, exit_code: null, live: true } as never),
+    run(9, "harbor", "axe_chat:21", 6, { ended_at: null, live: true, current_activity: "Reading the slow query log" } as never),
+    run(8, "harbor", "axe_chat:2", 20),
+    run(7, "harbor", "background", 90, { ok: false, exit_code: 1 } as never),
+  ];
   /** Each run's log lines, by `bot/90`. */
   logs: Record<string, string[]> = {
     "task/77": [said(19, "I time the calendar on a copy.")],
@@ -168,6 +178,28 @@ export class FakeServer {
     for (const s of this.open) this.send(s, { type: "message", chat_id: m.chat_id, message: m });
   }
 
+  /** Message `id` changed, by anyone. */
+  change(id: number, more: Partial<ChatMessage>) {
+    this.messages = this.messages.map((m) => (m.id === id ? { ...m, ...more } : m));
+    const m = this.messages.find((x) => x.id === id)!;
+    for (const s of this.open) this.send(s, { type: "message_updated", chat_id: m.chat_id, message: m });
+    return m;
+  }
+
+  /** `who` presses button `data` of message `id`; the same key is the same press. */
+  press(id: number, data: string, who = "owner", key = `${who}-${id}-${data}`): ChatMessage {
+    const same = this.byKey(key);
+    if (same) return same;
+    const of = this.messages.find((m) => m.id === id)!;
+    const label = (of.flags as { buttons: [string, string][] }).buttons.find(([, d]) => d === data)![0];
+    const m = message(this.next(), of.chat_id, who, data, { kind: "button", reply_to: id, flags: { press: { message: id, data, label }, idempotency_key: key } as never });
+    this.post(m);
+    return m;
+  }
+
+  private next = () => Math.max(...this.messages.map((x) => x.id)) + 1;
+  private byKey = (key: string) => this.messages.find((x) => (x.flags as { idempotency_key?: string }).idempotency_key === key);
+
   drop(code = 1006) {
     for (const s of this.open) (s.ws as unknown as { close(code: number): void }).close(code);
   }
@@ -183,7 +215,11 @@ export class FakeServer {
     if (path === "/api/bots") return reply(200, this.bots.map((name) => ({ name, agent: "claude", state: "active", archived: false, live_run: null })));
     if (path === "/api/chats") {
       const parent = Number(/parent_chat_id=(\d+)/.exec(query)?.[1] ?? 0);
-      const chats = this.chats.filter((c) => (parent ? c.parent_chat_id === parent : true));
+      const q = new URLSearchParams(query);
+      const words = q.get("q")?.toLowerCase() ?? "";
+      const chats = this.chats
+        .filter((c) => (parent ? c.parent_chat_id === parent : true) && (q.get("archived") === "true" || !c.archived_at) && (c.title ?? "").toLowerCase().includes(words))
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
       const last = (c: Chat) => Math.max(0, ...this.messages.filter((m) => m.chat_id === c.id).map((m) => m.id)) || null;
       return reply(200, { chats: chats.map((c) => ({ ...c, last_message: last(c) })), next: null });
     }
@@ -192,10 +228,10 @@ export class FakeServer {
       const how = this.sends.shift();
       if (how === "lose") throw new TypeError("Network request failed");
       if (how === "refuse") return reply(400, { error: "text is over 32768 bytes" });
-      const { text, idempotency_key } = JSON.parse(init.body!) as { text: string; idempotency_key: string };
-      let m = this.messages.find((x) => (x.flags as { idempotency_key?: string }).idempotency_key === idempotency_key);
+      const { text, idempotency_key, reply_to = null } = JSON.parse(init.body!) as { text: string; idempotency_key: string; reply_to?: number };
+      let m = this.byKey(idempotency_key);
       if (!m) {
-        m = message(Math.max(...this.messages.map((x) => x.id)) + 1, Number(list[1]), "owner", text, { flags: { idempotency_key } });
+        m = message(this.next(), Number(list[1]), "owner", text, { reply_to, flags: { idempotency_key } });
         this.post(m);
       }
       if (how === "lose-answer") throw new TypeError("Network request failed");
@@ -205,8 +241,35 @@ export class FakeServer {
       const before = Number(/before=(\d+)/.exec(query)?.[1] ?? Infinity);
       return reply(200, { messages: this.messages.filter((m) => m.chat_id === Number(list[1]) && m.id < before) });
     }
+    const one = /^\/api\/chats\/(\d+)(?:\/messages\/(\d+)(?:\/(press|thread))?)?$/.exec(path);
+    if (one && init.method !== "GET") {
+      const [, chatId, msgId, what] = one;
+      const body = JSON.parse(init.body ?? "{}") as { data: string; idempotency_key: string; archived?: boolean; text?: string; react?: string; delete?: boolean };
+      if (what === "press") {
+        const how = this.presses.shift();
+        if (how === "refuse") return reply(400, { error: `message ${msgId} has no button "${body.data}"` });
+        const m = this.press(Number(msgId), body.data, "owner", body.idempotency_key);
+        if (how === "lose-answer") throw new TypeError("Network request failed");
+        return reply(201, m);
+      }
+      if (what === "thread") {
+        let t = this.chats.find((c) => c.root_message_id === Number(msgId));
+        if (!t) this.chats.push((t = chat(50, ["harbor"], 0, { kind: "thread", parent_chat_id: Number(chatId), root_message_id: Number(msgId) })));
+        return reply(200, t);
+      }
+      if (msgId) {
+        const m = this.messages.find((x) => x.id === Number(msgId))!;
+        const flags = body.delete ? { deleted: true } : body.react !== undefined ? { ...(m.flags as object), reactions: body.react ? { owner: body.react } : {} } : { ...(m.flags as object), edited_at: at(0) };
+        return reply(200, this.change(m.id, { flags: flags as never, text: body.delete ? "" : (body.text ?? m.text) }));
+      }
+      this.chats = this.chats.map((c) => (c.id === Number(chatId) ? ({ ...c, archived_at: body.archived ? at(0) : null } as Chat) : c));
+      return reply(200, this.chats.find((c) => c.id === Number(chatId)));
+    }
+    if (path === "/api/bot-runs") {
+      const q = new URLSearchParams(query);
+      return reply(200, this.botRuns.filter((r) => (!q.get("bot") || r.bot === q.get("bot")) && (!q.get("context") || r.context === q.get("context"))));
+    }
     if (/^\/api\/chats\/\d+\/read$/.test(path)) return reply(200, {});
-    const one = /^\/api\/chats\/(\d+)$/.exec(path);
     if (one) return reply(200, this.chats.find((c) => c.id === Number(one[1])));
     return this.item(path, new URLSearchParams(query), init, reply);
   }
@@ -229,12 +292,11 @@ export class FakeServer {
       const t = this.tasks.find((x) => x.id === Number(task[1]));
       return t ? reply(200, t) : none();
     }
-    if (path === "/api/runs") return reply(200, this.runs.filter((r) => r.task_id === Number(q.get("task"))));
-    if (path === "/api/bot-runs") return reply(200, this.botRuns);
+    if (path === "/api/runs") return reply(200, this.taskRuns.filter((r) => r.task_id === Number(q.get("task"))));
     const run = /^\/api\/(bot-runs|runs)\/(\d+)\/(log|meta)$/.exec(path);
     if (run) {
       const bot = run[1] === "bot-runs";
-      const r = (bot ? this.botRuns : this.runs).find((x) => x.id === Number(run[2]));
+      const r = (bot ? this.botRuns : this.taskRuns).find((x) => x.id === Number(run[2]));
       if (!r) return none();
       if (run[3] === "meta") return reply(200, { run: r, start: { harness: "claude-code" }, ...(bot ? {} : { task: { id: 418, title: "Speed up the booking calendar", state: "in_progress" } }) });
       let pos = 0;

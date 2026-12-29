@@ -6,7 +6,7 @@ import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BackHandler, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import { initialWindowMetrics } from "react-native-safe-area-context";
-import { openChat } from "../home";
+import { openChat } from "../threads";
 import { useSession } from "../hooks";
 import { BlobView } from "../item/blob";
 import { DocView } from "../item/doc";

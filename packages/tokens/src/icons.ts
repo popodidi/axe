@@ -96,6 +96,7 @@ export const actionIcons = {
   more: [circle(3.5, 8, 0.6), circle(8, 8, 0.6), circle(12.5, 8, 0.6)],
   rename: [path("M10.5 2.5l3 3-8 8H2.5v-3z")],
   archive: [rect(2, 2.5, 12, 3, 0.75), path("M3.25 5.5v7.25a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V5.5"), path("M6.25 8.5h3.5")],
+  delete: [path("M2.5 4h11M6 4V2.75a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 .75.75V4"), path("M3.75 4l.6 8.6a1 1 0 0 0 1 .9h5.3a1 1 0 0 0 1-.9l.6-8.6M6.75 6.75v4M9.25 6.75v4")],
   search: [circle(7, 7, 4.25), path("M10.25 10.25 13.5 13.5")],
   mic: [path("M8 1.75a2.25 2.25 0 0 0-2.25 2.25v4a2.25 2.25 0 0 0 4.5 0V4A2.25 2.25 0 0 0 8 1.75ZM3.75 7.5v.5a4.25 4.25 0 0 0 8.5 0v-.5M8 12.25v2")],
 } as const satisfies Record<string, Icon>;

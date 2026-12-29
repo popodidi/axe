@@ -32,7 +32,7 @@ import {
 } from "../../shared/api-types";
 import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
 import { MAX_BLOB_TEXT, type DocCommentWrite, type DocCommentResult, type PlacementOf, type Result } from "../../shared/ipc";
-import { CAP, CLIENT_PROTOCOL, PROTOCOL_HEADER, ServerLink, type Frame, type LinkConfig, type LinkDeps, type LinkSocket } from "@axe-os/client-core";
+import { CAP, CLIENT_PROTOCOL, PROTOCOL_HEADER, runsQuery, ServerLink, type Frame, type LinkConfig, type LinkDeps, type LinkSocket } from "@axe-os/client-core";
 import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
 import { sttFrom, type SttView } from "../../shared/stt";

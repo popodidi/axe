@@ -5,7 +5,7 @@ import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { createContext } from "react";
 import { Linking } from "react-native";
-import { openChat } from "./home";
+import { openChat } from "./threads";
 import { session } from "./session";
 
 /** What the sheet shows. `other` is what this version cannot. */

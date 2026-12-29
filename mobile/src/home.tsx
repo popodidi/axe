@@ -1,93 +1,36 @@
 /** Desktop's chat list (chat-rail.tsx): the same rows, order and words, from client-core. */
 import { actionIcons, colors, controlHeight, kindIcons } from "@axe-os/tokens";
 import { unchatted, type Chat } from "@axe-os/api-types";
-import { ago, botInitials, botState, chatRailItems, chatSubtitle, displayThreadTitle, rankInlineThreads, type ChatRailItem } from "@axe-os/client-core";
+import { ago, chatRailItems, chatSubtitle, type ChatRailItem } from "@axe-os/client-core";
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { FlatList, Pressable, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Connect } from "./connect";
-import { act, useNotSent, useNow, useSession, useView } from "./hooks";
+import { act, useInlineThreads, useNotSent, useNow, useSession, useView } from "./hooks";
 import { session } from "./session";
 import { GUTTER, useTheme } from "./theme";
+import { AllThreadsRow, GAP, openChat, ThreadRow, TILE, Tile, Unread } from "./threads";
 import { Dot, Glyph, Mark, useScale } from "./ui/glyphs";
 import { Action, ConnNote, connLabel, Fade, Notice } from "./ui/parts";
 import { T } from "./ui/text";
 
-const TILE = 38;
-const GAP = 12;
 const ROW = 60;
-
-export const openChat = (id: number, parent?: number | null) => router.push({ pathname: "/chat/[id]", params: parent ? { id, parent } : { id } });
 
 /** Which chats show their threads; kept while the app runs. */
 const opened = new Set<number>();
 
-function Tile({ name, working }: { name: string; working: boolean }) {
-  const theme = useTheme();
-  const scale = useScale();
-  const px = TILE * scale;
-  const dot = 11 * scale;
+function Threads({ parent, total, known, now }: { parent: number; total: number; known: Chat[]; now: number }) {
+  const threads = useInlineThreads(parent, known);
+  const inset = GUTTER + TILE * useScale() + GAP;
   return (
-    <View style={{ width: px, height: px }}>
-      <View style={[s.tile, { borderRadius: 11 * scale, backgroundColor: theme.surface2, borderColor: theme.borderColor }]}>
-        <T allowFontScaling={false} weight="600" color="textSecondary" style={{ fontSize: 13.5 * scale, lineHeight: 18 * scale }}>
-          {botInitials(name)}
-        </T>
-      </View>
-      {working && <View style={{ position: "absolute", right: -3, bottom: -3, width: dot + 4, height: dot + 4, borderRadius: dot, borderWidth: 2, borderColor: theme.bg, backgroundColor: theme.textSecondary }} />}
-    </View>
+    <>
+      {threads.map((t) => (
+        <ThreadRow key={t.id} t={t} now={now} inset={inset} manage onPress={() => openChat(t.id, parent)} />
+      ))}
+      <AllThreadsRow count={Math.max(total, threads.length)} inset={inset} onPress={() => router.push({ pathname: "/threads/[id]", params: { id: parent } })} />
+    </>
   );
-}
-
-function Unread({ n }: { n: number }) {
-  const theme = useTheme();
-  const scale = useScale(3);
-  return (
-    <View accessibilityLabel={`${n} unread`} style={[s.unread, { minWidth: 22 * scale, height: 22 * scale, backgroundColor: theme.accentBlueBg, borderColor: theme.accentBlue + "66" }]}>
-      <T size="small" weight="600" color="accentBlue">
-        {n}
-      </T>
-    </View>
-  );
-}
-
-function ThreadRow({ t, now }: { t: Chat; now: number }) {
-  const unread = t.unread > 0;
-  const working = botState(t.status) === "working";
-  const title = displayThreadTitle(t);
-  const time = ago(t.updated_at, now);
-  const scale = useScale();
-  const inset = TILE * scale + GAP;
-  return (
-    <Pressable
-      testID={`thread-${t.id}`}
-      accessibilityRole="button"
-      accessibilityLabel={[title, working && "Working", unread && `${t.unread} unread`, time].filter(Boolean).join(", ")}
-      onPress={() => openChat(t.id, t.parent_chat_id)}
-      style={({ pressed }) => [s.thread, { minHeight: controlHeight.touch * scale }, pressed && s.pressed]}
-    >
-      <View style={[s.threadDot, { width: inset }]}>{unread && <Dot color="accentBlue" size={7} />}</View>
-      <T size="body" numberOfLines={scale > 1.3 ? 2 : 1} weight={unread ? "600" : "400"} color={unread ? "textPrimary" : "textSecondary"} style={s.fill}>
-        {title}
-      </T>
-      {working && <Mark working />}
-      {unread && <Unread n={t.unread} />}
-      <T size="sub" color="textTertiary" weight={unread ? "600" : "400"}>
-        {time}
-      </T>
-    </Pressable>
-  );
-}
-
-function Threads({ parent, known, now }: { parent: number; known: Chat[]; now: number }) {
-  const view = useView({ kind: "chat.threads", parentChatId: parent, limit: 12 });
-  const ranked = useMemo(() => {
-    const byId = new Map(known.map((t) => [t.id, t]));
-    for (const t of view?.chats ?? []) byId.set(t.id, t);
-    return rankInlineThreads([...byId.values()], parent);
-  }, [known, view, parent]);
-  return ranked.map((t) => <ThreadRow key={t.id} t={t} now={now} />);
 }
 
 function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now: number }) {
@@ -175,7 +118,7 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
           </Pressable>
         )}
       </View>
-      {expanded && <Threads parent={chatId} known={known} now={now} />}
+      {expanded && <Threads parent={chatId} total={item.threadTotal} known={known} now={now} />}
     </View>
   );
 }
@@ -278,15 +221,12 @@ const s = StyleSheet.create({
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16, paddingHorizontal: GUTTER, paddingTop: 10, paddingBottom: 10 },
   title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
   server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, flexShrink: 1 },
-  list: { paddingTop: 8, paddingBottom: 32 },
+  list: { paddingTop: 16, paddingBottom: 32 },
   chat: { flexDirection: "row", alignItems: "stretch" },
   main: { flex: 1, flexDirection: "row", alignItems: "center", gap: GAP, paddingLeft: GUTTER, paddingRight: GUTTER, paddingVertical: 8 },
-  tile: { flex: 1, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   side: { alignItems: "flex-end", justifyContent: "center", gap: 3 },
-  unread: { borderRadius: 40, borderWidth: 1, paddingHorizontal: 6, alignItems: "center", justifyContent: "center" },
   expand: { minWidth: controlHeight.touch, marginLeft: -GUTTER, paddingRight: GUTTER - 4, alignItems: "flex-end", justifyContent: "center" },
   thread: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: controlHeight.touch, paddingHorizontal: GUTTER, paddingVertical: 6 },
-  threadDot: { alignItems: "flex-end", paddingRight: 10, marginRight: -8 },
   eye: { alignItems: "center" },
   section: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: GUTTER, paddingTop: 22, paddingBottom: 6 },
 });

@@ -1,8 +1,11 @@
+import type { Chat, ChatMessage } from "@axe-os/api-types";
+import { rankInlineThreads, rankSidebarThreads, THREAD_PAGE_SIZE } from "@axe-os/client-core";
 import type { HubAction, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, Keyboard, Platform } from "react-native";
 import { session, type SessionState } from "./session";
-import type { Unsent } from "./writing";
+import type { Press } from "./presses";
+import type { Quoted, Unsent } from "./writing";
 
 export const useSession = (): SessionState => useSyncExternalStore(session.subscribe, session.getState);
 
@@ -26,6 +29,47 @@ export const act = <A extends HubAction>(a: A) => session.hub.action(a);
 
 /** The draft in a chat's message box. */
 export const useDraft = (chat: number): string => useSyncExternalStore(session.writing.subscribe, () => session.writing.draft(chat));
+
+/** What the text in a chat's message box replies to. */
+export const useReply = (chat: number): Quoted | undefined => useSyncExternalStore(session.writing.subscribe, () => session.writing.replyIn(chat));
+
+/** The press made on this phone of a message's buttons. */
+export const usePress = (m: ChatMessage): Press | undefined => useSyncExternalStore(session.presses.subscribe, () => session.presses.of(m));
+
+/** The few threads a chat shows under it; `known`: those already loaded. Null loads none. */
+export function useInlineThreads(parent: number | null, known: Chat[]): Chat[] {
+  const view = useView(parent === null ? null : { kind: "chat.threads", parentChatId: parent, limit: 12 });
+  return useMemo(() => {
+    if (parent === null) return [];
+    const byId = new Map(known.map((t) => [t.id, t]));
+    for (const t of view?.chats ?? []) byId.set(t.id, t);
+    return rankInlineThreads([...byId.values()], parent);
+  }, [known, view, parent]);
+}
+
+/** A typed filter goes to the server once typing rests this long. */
+const TYPING_MS = 200;
+
+/** All threads of a chat that match, a page at a time. The last list stays, filtered here, while the next one loads. */
+export function useAllThreads(parent: number, query: string, archived: boolean) {
+  const typed = query.trim();
+  const [asked, setAsked] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setAsked(typed), typed ? TYPING_MS : 0);
+    return () => clearTimeout(t);
+  }, [typed]);
+  const spec = { parentChatId: parent, ...(asked ? { q: asked } : {}), ...(archived ? { archived: true } : {}), limit: THREAD_PAGE_SIZE };
+  const view = useView({ kind: "chat.threads", ...spec });
+  const settled = view?.status === "ready" || view?.status === "error" ? view : null;
+  const [last, setLast] = useState(settled);
+  if (settled && settled !== last) setLast(settled);
+  const shown = settled ?? last;
+  const threads = useMemo(() => rankSidebarThreads(shown?.chats ?? [], parent, { query, includeArchived: archived }), [shown, parent, query, archived]);
+  const more = () => {
+    if (settled?.next && !settled.loadingMore) void act({ type: "loadMoreThreads", ...spec });
+  };
+  return { threads, more, next: !!settled?.next, loading: !settled || typed !== asked, loadingMore: !!settled?.loadingMore, error: settled?.error ?? null };
+}
 
 /** A chat's messages on their way or not sent, oldest first. */
 export const useUnsent = (chat: number): Unsent[] => useSyncExternalStore(session.writing.subscribe, () => session.writing.unsentIn(chat));

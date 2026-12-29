@@ -17,14 +17,17 @@ const plain = (s: string) => s.replace(/&(amp|lt|gt|quot|#39);/g, (e) => ENTITIE
 export type Known = { refs: ReadonlySet<string>; title: (ref: string) => string };
 const KnownRefs = createContext<Known | null>(null);
 
+/** Its text can be selected; not in a chat, where holding a message opens its actions. */
+const Selectable = createContext(true);
+
 /** What a doc shows for a picture that stands by itself; without it a picture is a link, as in a message. */
 export const Pictures = createContext<((src: string, alt: string) => ReactNode) | null>(null);
 
-type Env = { code: string; follow: (href: string) => void; known: Known | null };
+type Env = { code: string; selectable: boolean; follow: (href: string) => void; known: Known | null };
 
 function useEnv(): Env {
   const { surface2 } = useTheme();
-  return { code: surface2, follow: useContext(Follow), known: useContext(KnownRefs) };
+  return { code: surface2, selectable: useContext(Selectable), follow: useContext(Follow), known: useContext(KnownRefs) };
 }
 
 /** Inside a block, bare `Text` keeps the size, weight and colour of the block. */
@@ -86,6 +89,7 @@ function inline(tokens: Token[] | undefined, env: Env): ReactNode {
 
 function Code({ text }: { text: string }) {
   const theme = useTheme();
+  const selectable = useContext(Selectable);
   const [copied, setCopied] = useState(false);
   const copy = () =>
     void Clipboard.setStringAsync(text).then(() => {
@@ -95,7 +99,7 @@ function Code({ text }: { text: string }) {
   return (
     <View style={[s.pre, { backgroundColor: theme.codeBg }]}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.fill} contentContainerStyle={s.preText}>
-        <T size="sub" selectable style={{ fontFamily: MONO }}>
+        <T size="sub" selectable={selectable} style={{ fontFamily: MONO }}>
           {text}
         </T>
       </ScrollView>
@@ -120,7 +124,7 @@ function Table({ t }: { t: Tokens.Table }) {
         {rows.map((r, i) => (
           <View key={i} style={[s.tr, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.borderColor }]}>
             {r.map((c, j) => (
-              <T key={j} size="sub" selectable weight={i ? "400" : "600"} color={i ? "textPrimary" : "textSecondary"} style={[s.td, { width: widths[j], textAlign: t.align[j] ?? "left" }]}>
+              <T key={j} size="sub" selectable={env.selectable} weight={i ? "400" : "600"} color={i ? "textPrimary" : "textSecondary"} style={[s.td, { width: widths[j], textAlign: t.align[j] ?? "left" }]}>
                 {inline(c.tokens, env)}
               </T>
             ))}
@@ -197,7 +201,7 @@ export const Block = memo(function Block({ t, first = false, ...text }: { t: Tok
       return null;
     case "heading":
       return (
-        <T {...text} selectable accessibilityRole="header" size={(t as Tokens.Heading).depth <= 2 ? "head" : "body"} weight="600" style={!first && s.heading}>
+        <T {...text} selectable={env.selectable} accessibilityRole="header" size={(t as Tokens.Heading).depth <= 2 ? "head" : "body"} weight="600" style={!first && s.heading}>
           {inline(t.tokens, env)}
         </T>
       );
@@ -216,7 +220,7 @@ export const Block = memo(function Block({ t, first = false, ...text }: { t: Tok
       if (pictures) return <View style={s.blocks}>{pictures.map((p, i) => <View key={i}>{picture(p.href, p.text)}</View>)}</View>;
       const nested = "tokens" in t ? t.tokens : undefined;
       return (
-        <T {...text} selectable>
+        <T {...text} selectable={env.selectable}>
           {nested ? inline(nested, env) : words(plain(t.raw.trim()), env)}
         </T>
       );
@@ -255,11 +259,13 @@ export function headingAt(tokens: Token[], anchor: string): number {
 }
 const cellWords = (tokens: Token[]): string => tokens.map((t) => ("tokens" in t && t.tokens ? cellWords(t.tokens) : "text" in t ? String(t.text) : "")).join("");
 
-export const Markdown = memo(function Markdown({ text, known = null }: { text: string; known?: Known | null }) {
+export const Markdown = memo(function Markdown({ text, known = null, selectable = true }: { text: string; known?: Known | null; selectable?: boolean }) {
   const tokens = useMemo(() => readMarkdown(text), [text]);
   return (
     <KnownRefs.Provider value={known}>
-      <Blocks tokens={tokens} />
+      <Selectable.Provider value={selectable}>
+        <Blocks tokens={tokens} />
+      </Selectable.Provider>
     </KnownRefs.Provider>
   );
 });
