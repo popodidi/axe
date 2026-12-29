@@ -2,8 +2,8 @@
 import { mergeRuns, selectTasks, serviceSummaries, type NodeMetricsSnapshot, type NodesListSnapshot, type RuntimesListSnapshot, type ServiceLogsSnapshot } from "@axe-os/data-hub";
 import type { BotRun, NodeSample, NodeSeries, NodeSummary, RuntimeReport, Service, TaskRun, TaskSummary } from "@axe-os/api-types";
 import { describe, expect, it } from "vitest";
-import type { Block, BlockOf, BlockType, DescribedWidget, Values, WidgetData } from "./index";
-import { fleet, runs, services, tasks, widgetHeading, widgetOf, WIDGETS } from "./index";
+import type { Block, BlockOf, BlockType, DescribedWidget, Values, Widget, WidgetData } from "./index";
+import { fleet, runs, services, tasks, widgetHeading, WIDGETS } from "./index";
 
 const NOW = Date.parse("2026-12-21T10:00:00Z");
 const GIB = 2 ** 30;
@@ -286,7 +286,7 @@ describe("Fleet", () => {
 describe("the list", () => {
   it("has each widget once, and an overview opens by name", () => {
     expect(new Set(WIDGETS.map((w) => w.id)).size).toBe(WIDGETS.length);
-    for (const w of WIDGETS) if (w.overview) expect(widgetOf(w.id)?.search, w.id).toBeDefined();
+    for (const w of WIDGETS as readonly Widget[]) if (w.overview) expect(w.search, w.id).toBeDefined();
   });
 
   it("titles a frame by the item it shows, and one it does not know by its id", () => {
