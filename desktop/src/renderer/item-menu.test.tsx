@@ -257,9 +257,59 @@ describe("a chat or thread in the list", () => {
     await screen.findByTestId("rename-bot");
   });
 
+  it("the open chat's title renames its bot, and an open thread's header has its buttons' actions", async () => {
+    const t = await list();
+    does(t, await t.row("Rollout"), "open");
+    const pane = await waitFor(() => document.querySelector<HTMLElement>('[data-pane="thread"]')!.querySelector("header")!);
+    await waitFor(() => expect(does(t, pane, "rename")).toEqual(["rename", "archive"]));
+    expect(await within(pane).findByTestId("thread-title-input")).toBeTruthy();
+    does(t, pane, "archive");
+    await eventually(() => expect(t.sent("updateChat")).toEqual([[50, { archived: true }]]));
+    expect(does(t, screen.getByTestId("chat-title-trigger"), "renameBot")).toEqual(["renameBot"]);
+    await screen.findByTestId("rename-bot");
+  });
+
   it("the keyboard opens it at the focused row", async () => {
     const t = await list();
     fireEvent.contextMenu(await t.row("Rollout"), { button: -1, clientX: 90, clientY: 200 });
     expect(t.menus()).toEqual([{ does: ["open", "rename", "archive"], at: [90, 200] }]);
+  });
+});
+
+describe("a row of the search", () => {
+  const rows = async (t: Setup, q: string) => {
+    fireEvent.change(within(await screen.findByTestId("cmdk")).getByRole("combobox"), { target: { value: q } });
+  };
+  async function search(show: (t: Setup) => void) {
+    const t = setup({ form: "side", chatId: 1 });
+    t.api.searchCatalog = [
+      { ref: "doc:notes/a.md", kind: "doc", id: "notes/a.md", title: "Doc A", subtitle: "notes/a.md", path_or_id: "notes/a.md", owner: "bot:cos", archived: false, updated_at: "2026-12-19T00:00:00Z" },
+    ];
+    t.show();
+    act(() => show(t));
+    await rows(t, "Doc A");
+    return { ...t, row: await screen.findByRole("option", { name: /Doc A/ }) };
+  }
+
+  it("has the menu of what it opens, and Open is the click", async () => {
+    const t = await search((t) => t.hud.getState().setCmdk(true));
+    does(t, t.row, "open");
+    expect(t.menus()).toEqual([{ ref: "doc:notes/a.md" }]);
+    await screen.findByTestId("preview-modal");
+    expect(screen.queryByTestId("cmdk")).toBeNull();
+  });
+
+  it("only opens a chat, and has no menu on a command", async () => {
+    const t = await search((t) => t.hud.getState().setCmdk(true));
+    await rows(t, "cos");
+    const chat = await waitFor(() => screen.getAllByRole("option").find((o) => o.dataset.kind === "bot") ?? Promise.reject(new Error("no bot yet")));
+    expect(does(t, chat)).toEqual(["open"]);
+    await rows(t, "settings");
+    expect(does(t, (await screen.findAllByRole("option", { name: /settings/i }))[0]!)).toBeNull();
+  });
+
+  it("has none while it picks what goes into a new tab", async () => {
+    const t = await search((t) => t.hud.getState().openCmdkForNewTab());
+    expect(does(t, t.row)).toBeNull();
   });
 });

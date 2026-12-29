@@ -63,9 +63,10 @@ function actionsAt(at: EventTarget | null): Map<ItemAction, HTMLElement> {
   return found;
 }
 
+/** What opens an item on a click; a row of the search opens it as it picks it. */
+const OPENS = '[data-command="link.open"], [data-command="search.pick"]';
 /** What in `element` opens it on a click, if anything does. */
-const clicked = (element: Element | undefined) =>
-  element?.isConnected ? (element.matches('[data-command="link.open"]') ? element : element.querySelector('[data-command="link.open"]')) : null;
+const clicked = (element: Element | undefined) => (element?.isConnected ? (element.matches(OPENS) ? element : element.querySelector(OPENS)) : null);
 
 /** What is selected, and whether a person did: macOS selects the word under a right-click, after the press. */
 type Selected = { selection: Selection | null; byPress: boolean };

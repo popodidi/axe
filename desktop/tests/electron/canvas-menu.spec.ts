@@ -87,16 +87,15 @@ test("a pane's header has its buttons' actions", async () => {
   await page.keyboard.type("services");
   await search.getByRole("option", { name: /^Services/ }).first().click();
   await expect(box("axe.services")).toHaveCount(1);
+  await sys.screenshot("menu-pane-window", onHeader("axe.services"), await middle(header("axe.services")));
   await sys.menu(onHeader("axe.services"), pane("Zoom", WINDOW), "Open in new window");
   await expect.poll(() => app.windows().length).toBe(2);
   await app.windows()[1]!.close();
-  await sys.screenshot("menu-pane-window", onHeader("axe.services"), await middle(header("axe.services")));
   await sys.menu(onHeader("axe.services"), pane("Zoom", WINDOW), "Close");
   await expect(box("axe.services")).toHaveCount(0);
 });
 
 test("an empty place of a web page goes back, forward and reloads", async () => {
-  await right(link("the status page"))();
   await sys.menu(right(link("the status page")), ["Open", "Open in canvas", "Open in browser", "-", "Copy link"], "Open in canvas");
   const at = () => sys.inPage("location.pathname").catch(() => null);
   await expect.poll(at, { timeout: 15_000 }).toBe("/status");
@@ -131,6 +130,22 @@ test("a canvas tab renames and closes", async () => {
   await sys.screenshot("menu-tab", right(tabs.first()), await middle(tabs.first()));
   await sys.menu(right(tabs.last()), ["Rename", "-", "Close"], "Close");
   await expect(tabs).toHaveCount(0);
+});
+
+test("a row of the search has the menu of what it opens", async () => {
+  await page.keyboard.press(MAC ? "Meta+K" : "Control+K");
+  const search = page.getByTestId("cmdk");
+  await expect(search).toBeVisible();
+  await page.keyboard.type("release");
+  const row = search.locator('[data-resource-ref="doc:guides/release.md"]');
+  const items = ["Open", "Open in canvas", "Open in browser", "-", "Copy link"];
+  await sys.menu(right(row), items, "Copy link");
+  await expect.poll(sys.text).toBe(`${axe.url}/d/guides/release.md`);
+  await sys.screenshot("menu-search-row", right(row), await middle(row));
+  await sys.menu(right(row), items, "Open");
+  await expect(page.getByTestId("preview-modal")).toContainText("Release plan");
+  await expect(search).toHaveCount(0);
+  await page.getByTestId("preview-close").click();
 });
 
 test("a text field selects all, and only fields of prose check spelling", async () => {

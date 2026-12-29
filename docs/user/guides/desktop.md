@@ -402,8 +402,21 @@ store widgets, links a web page sends to a new window, and notifications
   **Open**. A chat with one bot has **Rename…**, which renames the bot; a thread
   in the sidebar has **Rename**, in place, and **Archive**, where its row has
   those buttons.
-- **Right-click text:** selected text has **Copy**, and text fields have
-  **Cut**, **Copy** and **Paste**.
+  The title of the open chat and the header of an open thread have the same.
+- **Right-click a canvas tab** for **Rename** and **Close**, and **a pane's
+  header** for **Split right**, **Split down**, **Zoom** (**Restore split
+  layout** once zoomed), **Open in new window**, where the pane can, and
+  **Close**. A saved canvas layout has **Open** and **Delete…**.
+- **Right-click a row in ⌘K** for the menu of what it opens.
+- **Right-click text:** selected text has **Copy** and, on a Mac, **Look up**,
+  the system's dictionary. Text fields have **Cut**, **Copy**, **Paste** and
+  **Select all**; the Terminal has **Copy** and **Paste**.
+- **Spelling:** on a Mac, the message box and other fields for prose underline
+  a misspelled word, and a right-click on it offers corrections. macOS checks
+  it, with the languages of your system settings; Axe downloads no dictionary
+  and sends no text. Addresses, keys and code are never checked.
+- **Right-click an empty place of a web page** for **Back** and **Forward**,
+  where there is somewhere to go, and **Reload**.
 - The most specific thing under the pointer decides: a picture, link or
   selected text in a message has its own menu. **Shift+F10** opens the menu of
   what has the focus, where the system has that key.

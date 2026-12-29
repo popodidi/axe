@@ -331,7 +331,10 @@ describe("the owner's own way to the same commands", () => {
 
     act(() => t.hud.getState().setLayouts(true));
     const again = await screen.findByRole("dialog", { name: "Canvas layouts" });
-    fireEvent.click(await within(again).findByRole("button", { name: "Delete Morning" }));
+    // The right-click menu of the row has what its buttons do.
+    t.api.menuPick = { act: "delete" };
+    fireEvent.contextMenu(await within(again).findByRole("button", { name: "Delete Morning" }));
+    expect(t.api.calls.findLast((c) => c.method === "linkMenu")?.args).toEqual([{ does: ["open", "delete"] }]);
     const sure = await screen.findByRole("alertdialog", { name: "Delete Morning?" });
     await act(async () => void fireEvent.click(within(sure).getByRole("button", { name: "Delete" })));
     await eventually(() => expect(again.textContent).toContain("No layouts yet"));

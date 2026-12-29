@@ -762,6 +762,7 @@ export function Hud({
         switcherMeta={isFull && activeThreadCount > 0 ? `${activeThreadCount} ${activeThreadCount === 1 ? "thread" : "threads"}` : undefined}
         switcherOpen={titlePopoverOpen}
         switcherRef={titleTriggerRef}
+        onRename={bot ? () => renameBot(bot) : undefined}
         titlePopover={titlePopover}
         draft={threadDraft}
         onOpenThread={handleOpenThread}

@@ -43,6 +43,7 @@ import type { SettingsSection } from "../../shared/ipc";
 import { shortcutKeycap } from "../../shared/shortcuts";
 import { useStoreWidgets } from "../canvas/store-widgets";
 import type { LinkModifiers } from "../../shared/canvas/contract";
+import { itemMenu } from "../link-menu";
 import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-router";
 import { useHubChatSearch, useHubResourceSearch } from "../hub-client";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
@@ -1050,6 +1051,10 @@ export function Cmdk({
     onPick(i, linkOptions(e));
   };
 
+  /** A row that opens something has the right-click menu of that thing; one that picks a place for a pane, or runs a command, has none. */
+  const opens = (i: CmdkItem) => !splitIntent && !newTabIntent && !i.action;
+  const linkOf = (i: CmdkItem) => (opens(i) && !i.controlPlane && i.kind !== "widget" ? (i.resource?.ref ?? i.url) : undefined);
+
   /** Commits a leading registered prefix (e.g. `bot:`, `tasks:`) into a filter
    * pill while keeping the independent free-text remainder intact. */
   const commitInput = useCallback(
@@ -1295,7 +1300,9 @@ export function Cmdk({
             {shown.map((i, n) => (
               <li data-command="search.pick"
                 key={i.id}
+                ref={itemMenu(opens(i) ? { open: () => pick(i, {}) } : {})}
                 id={`cmdk-${i.id}`}
+                data-link={linkOf(i)}
                 role="option"
                 data-control="cmdk-item"
                 aria-selected={n === activeIndex}

@@ -58,6 +58,7 @@ import { botsOf, flagsOf, isReadOnly, isThread, threadTitleProblem, type Chat, t
 import { CAP } from "../../shared/protocol";
 import { ApiError, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
+import { itemMenu, type ItemActions } from "../link-menu";
 import { linkOptions } from "../link-router";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
 import { hasReplies, useHubMessages as useMessages } from "../hub-client";
@@ -851,6 +852,8 @@ export type ChatSurfaceProps = {
   switcherOpen?: boolean;
   /** Ref attached to the title switcher button for outside-click & focus return. */
   switcherRef?: React.RefObject<HTMLButtonElement | null>;
+  /** Renames the chat's one bot, where its title's menu does. */
+  onRename?: () => void;
   /** Anchored local chat/thread popover rendered directly under the title trigger. */
   titlePopover?: React.ReactNode;
   /** The root message of a draft thread (nothing stored yet) in `chat`; `"tour"`:
@@ -892,6 +895,7 @@ export function ChatSurface({
   switcherMeta,
   switcherOpen = false,
   switcherRef,
+  onRename,
   titlePopover,
   onOpenThread,
   onDraftThread,
@@ -1014,6 +1018,8 @@ export function ChatSurface({
     }
   };
 
+  useLayoutEffect(() => itemMenu(onRename ? { renameBot: onRename } : {})(switcherRef?.current ?? null));
+
   const archiveActiveThread = async () => {
     if (!canManageThread || !shown?.thread || archivingThread) return;
     setArchivingThreadId(shown.thread.id);
@@ -1027,6 +1033,9 @@ export function ChatSurface({
       setArchivingThreadId(null);
     }
   };
+
+  /** What can be done with the open thread, for its header's buttons and right-click menu. */
+  const threadActions: ItemActions = canManageThread ? { rename: startTitleEdit, archive: () => void archiveActiveThread() } : {};
   /** The thread a draft's first send created: shown once that send is in. */
   const created = useRef<Chat | null>(null);
   const createThread = async () => {
@@ -1164,7 +1173,7 @@ export function ChatSurface({
           role="region"
           aria-label="Thread"
         >
-          <header className={styles.header}>
+          <header ref={itemMenu(threadActions)} className={styles.header}>
             <div className={styles.headerLeft}>
               <button data-command="thread.close" data-control="thread-back" type="button" className={styles.back} onClick={onCloseThread} aria-label={`Back to ${title}`}>
                 <span aria-hidden="true">←</span>
@@ -1209,7 +1218,7 @@ export function ChatSurface({
                     className={styles.threadTitleBtn}
                     aria-label={`Thread title: ${currentThreadTitle}. Edit`}
                     data-testid="thread-title-edit"
-                    onClick={startTitleEdit}
+                    onClick={() => threadActions.rename?.()}
                   >
                     <span className={styles.threadTitleText}>{currentThreadTitle}</span>
                     <PencilGlyph />
@@ -1230,7 +1239,7 @@ export function ChatSurface({
                   type="button"
                   className={styles.headerAction}
                   disabled={archivingThread}
-                  onClick={() => void archiveActiveThread()}
+                  onClick={() => threadActions.archive?.()}
                   aria-label="Archive thread"
                   title="Archive thread"
                   data-testid="thread-archive-btn"

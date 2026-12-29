@@ -11,6 +11,7 @@ import { useAxe } from "../api";
 import { useHud, useHudStore } from "../hud-store";
 import { canvasIsEmpty, deleteLayout, openLayout, saveLayout, useLayouts, type Layout } from "../layouts";
 import { revealCanvas } from "../link-router";
+import { itemMenu } from "../link-menu";
 import { useWorkspaceStore } from "../workspace-store";
 import styles from "./canvas-layouts.module.css";
 
@@ -87,17 +88,20 @@ function Layouts({ onClose }: { onClose: () => void }) {
       {list && !list.length && <p className={styles.none}>No layouts yet.</p>}
       {!!list?.length && (
         <ul className={styles.list} aria-label="Saved layouts">
-          {list.map((l) => (
-            <li key={l.name} className={styles.row}>
-              <button type="button" className={styles.open} data-command="layouts.open" onClick={() => void show(l)}>
-                <span className={styles.name}>{l.name}</span>
-                <span className={styles.about}>{about(l)}</span>
-              </button>
-              <Button variant="ghost" data-command="layouts.delete" aria-label={`Delete ${l.name}`} onClick={() => setDeleting(l.name)}>
-                Delete
-              </Button>
-            </li>
-          ))}
+          {list.map((l) => {
+            const actions = { open: () => void show(l), delete: () => setDeleting(l.name) };
+            return (
+              <li key={l.name} ref={itemMenu(actions)} className={styles.row}>
+                <button type="button" className={styles.open} data-command="layouts.open" onClick={actions.open}>
+                  <span className={styles.name}>{l.name}</span>
+                  <span className={styles.about}>{about(l)}</span>
+                </button>
+                <Button variant="ghost" data-command="layouts.delete" aria-label={`Delete ${l.name}`} onClick={actions.delete}>
+                  Delete
+                </Button>
+              </li>
+            );
+          })}
         </ul>
       )}
       <AlertDialog
