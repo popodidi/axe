@@ -106,6 +106,8 @@ jobs:
           sudo chmod 666 /dev/kvm
           image='system-images;android-35;google_apis;x86_64'
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          export PATH=$PATH:$ANDROID_HOME/platform-tools
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           (yes || true) | "$tools/sdkmanager" emulator platform-tools "$image" > /dev/null
           echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_7
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -memory 3072 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
