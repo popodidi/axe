@@ -18,7 +18,7 @@ import {
   storeWidgetIdFromPath,
   storeWidgetManifestPath,
   storeWidgetRef,
-} from "../shared/canvas/store-widgets";
+} from "@axe-os/client-core";
 import type { WidgetPaneState } from "../shared/widget-sandbox";
 import type { AxeApi } from "../shared/ipc";
 import { chatOf, FakeMic, MockApi } from "../test/mock-api";

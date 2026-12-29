@@ -6,7 +6,7 @@
  */
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLIPBOARD_MIME, sanitizeCanonicalDraft } from "../shared/draft";
+import { CLIPBOARD_MIME, sanitizeCanonicalDraft } from "@axe-os/client-core";
 import { MockApi } from "../test/mock-api";
 import { composerValue, eventually, mountApp } from "../test/render";
 import { computePickerPlacement } from "./components/mention-picker";

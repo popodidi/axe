@@ -18,7 +18,7 @@ import { useState } from "react";
 import { defaultUrlTransform, type Components } from "react-markdown";
 import type { MarkdownAllow } from "@axe-os/ui";
 import { canonicalOrigin, isActiveServerBlobOrigin } from "../../shared/browser";
-import { parseRef, REF_KINDS } from "../../shared/refs";
+import { parseRef, REF_KINDS } from "@axe-os/client-core";
 import { useAxe } from "../api";
 import { useProfileId } from "../draft-store";
 import { useConnection } from "../use-connection";

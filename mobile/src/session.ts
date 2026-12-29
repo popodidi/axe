@@ -7,9 +7,12 @@
 import { ServerLink, type ConnState } from "@axe-os/client-core";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import * as SecureStore from "expo-secure-store";
+import { flagsOf } from "@axe-os/api-types";
 import { AppState, type AppStateStatus } from "react-native";
 import { version } from "../package.json";
-import { openSocket } from "./socket";
+import { openSocket, type Sign } from "./socket";
+import { store } from "./store";
+import { Writing } from "./writing";
 
 /** `url` has the scheme it answered with: `http:` only after the person allowed it, so HTTPS never falls back. */
 export type Server = { url: string; key: string };
@@ -29,6 +32,9 @@ export const safeFetch = ((url: string, init: RequestInit) => fetch(url, { ...in
   url: string,
   init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal },
 ) => Promise<Response>;
+
+/** How long a message may take over the socket after the server has it. */
+const SETTLE_MS = 2_000;
 
 const HUB_EVENTS = new Set<string>([
   "resync",
@@ -56,6 +62,7 @@ export function readServer(text: string | null): Server | null {
 export class Session {
   private readonly link: ServerLink;
   readonly hub: AxeDataHub;
+  readonly writing: Writing;
   private listeners = new Set<() => void>();
   private snapshot: SessionState;
   private away = false;
@@ -71,6 +78,11 @@ export class Session {
       },
     );
     this.hub = new AxeDataHub({ transport: this.link, connected: false });
+    this.writing = new Writing(
+      store,
+      () => ({ server: this.snapshot.server?.url ?? "", principal: this.link.state.principal }),
+      (chatId, text, idempotencyKey) => this.hub.action({ type: "sendMessage", chatId, text, attachments: [], idempotencyKey }),
+    );
     this.snapshot = { ready: false, server: null, conn: this.link.state };
     this.link.onState((conn) => {
       this.hub.setPrincipal(conn.principal);
@@ -79,6 +91,7 @@ export class Session {
     });
     this.link.onEvent((e) => {
       if (HUB_EVENTS.has(e.type)) this.hub.applyEvent(e as HubEvent);
+      if (e.type === "message" && flagsOf(e.message).idempotency_key) this.writing.arrived(e.chat_id, [e.message]);
     });
   }
 
@@ -94,16 +107,22 @@ export class Session {
     for (const cb of this.listeners) cb();
   }
 
-  private async alive() {
+  /**
+   * Whether the socket still delivers. The server answering is not enough:
+   * after a change of network it does, over a new connection, while the socket
+   * is dead and says nothing. So it is asked for its newest messages, and one
+   * that still has not come over the socket a moment later never will.
+   */
+  private async alive(): Promise<Sign> {
     const ac = new AbortController();
     const t = setTimeout(() => ac.abort(), 5_000);
-    try {
-      return (await safeFetch(`${this.link.serverUrl}/healthz`, { method: "GET", headers: {}, signal: ac.signal })).ok;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(t);
-    }
+    const r = await this.link.pageChats({ limit: 5 }, ac.signal);
+    clearTimeout(t);
+    if (!r.ok) return "silent";
+    const newest = Math.max(0, ...r.value.chats.map((c) => c.last_message ?? 0));
+    if (newest <= this.link.lastMessageId) return "alive";
+    await new Promise((done) => setTimeout(done, SETTLE_MS));
+    return newest <= this.link.lastMessageId ? "alive" : "behind";
   }
 
   /** Reads the saved server and connects to it; then follows the app in and out of the background. */
@@ -126,8 +145,9 @@ export class Session {
     this.use(server);
   }
 
-  /** Forgets the server and its key. */
+  /** Forgets the server, its key and what was written for it. */
   async disconnect() {
+    if (this.snapshot.server) this.writing.forget(this.snapshot.server.url);
     await SecureStore.deleteItemAsync(STORE, KEEP);
     this.link.stop();
     this.hub.setConnected(false);
@@ -138,6 +158,7 @@ export class Session {
   retry = () => void this.link.retry();
 
   onAppState(s: AppStateStatus) {
+    if (s !== "active") this.writing.flush();
     // `inactive` is a glance at the app switcher or a system prompt: the socket stays.
     if (s === "background" && !this.away) {
       this.away = true;

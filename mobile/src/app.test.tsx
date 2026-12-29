@@ -2,9 +2,12 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { renderRouter } from "expo-router/testing-library";
 import * as SecureStore from "expo-secure-store";
+import Storage from "expo-sqlite/kv-store";
 import { AppState } from "react-native";
 import { session } from "./session";
+import { store } from "./store";
 import { FakeServer, message, NOW } from "./test/fake-server";
+import { Writing } from "./writing";
 
 jest.mock("expo-secure-store", () => {
   const kept = new Map<string, string>();
@@ -16,6 +19,11 @@ jest.mock("expo-secure-store", () => {
     deleteItemAsync: jest.fn(async (k: string) => void kept.delete(k)),
   };
 });
+jest.mock("expo-sqlite/kv-store", () => {
+  const saved = new Map<string, string>();
+  return { __esModule: true, default: { saved, getItemSync: (k: string) => saved.get(k) ?? null, setItemSync: (k: string, v: string) => void saved.set(k, v) } };
+});
+const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
 
 let server: FakeServer;
@@ -40,6 +48,7 @@ const shown = async () => expect(await screen.findByTestId("chat-c1", undefined,
 beforeEach(() => {
   jest.useFakeTimers({ now: NOW, advanceTimers: true });
   kept.clear();
+  saved.clear();
   appState = undefined as never;
   server = new FakeServer().install();
 });
@@ -173,4 +182,139 @@ test("a revoked key signs out and never shows the chats", async () => {
   expect(await screen.findByText("You are signed out of axe.example.com")).toBeTruthy();
   await fireEvent.press(screen.getByRole("button", { name: "Sign in again" }));
   expect(screen.getByLabelText("Address").props.value).toBe("https://axe.example.com");
+});
+
+/** Opens ledger's chat. */
+async function openLedger() {
+  await launch();
+  await shown();
+  await fireEvent.press(screen.getByTestId("chat-c1"));
+  await screen.findByText("318 bookings");
+}
+const box = () => screen.getByLabelText("Message ledger");
+async function write(text: string) {
+  await fireEvent.changeText(box(), text);
+  await fireEvent.press(screen.getByRole("button", { name: "Send" }));
+}
+const pass = (ms: number) => act(async () => jest.advanceTimersByTime(ms));
+const posted = () => server.messages.filter((m) => m.sender === "owner" && m.chat_id === 1).map((m) => m.text);
+
+test("a message is written, sent and shown once", async () => {
+  await openLedger();
+  expect(screen.getByRole("button", { name: "Send" }).props.accessibilityState.disabled).toBe(true);
+  await write("And January?");
+  await pass(0);
+  expect(await screen.findAllByText("And January?")).toHaveLength(1);
+  expect(screen.queryByTestId("pending")).toBeNull();
+  expect(box().props.value).toBe("");
+  expect(posted()).toEqual(["How did December go?", "And January?"]);
+});
+
+test("a send whose answers are lost, then sent again, is there once", async () => {
+  await openLedger();
+  server.mute = true;
+  server.sends = ["lose-answer", "lose-answer", "lose-answer"];
+  await write("Send the sheet.");
+  await pass(800);
+  expect(screen.getByText("Sending…")).toBeTruthy();
+  await pass(900);
+  expect(await screen.findByText("Not sent: the server is unreachable")).toBeTruthy();
+  await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  await pass(0);
+  await waitFor(() => expect(screen.queryByTestId("pending")).toBeNull());
+  expect(screen.getAllByText("Send the sheet.")).toHaveLength(1);
+  expect(posted()).toEqual(["How did December go?", "Send the sheet."]);
+});
+
+test("a send whose answer is lost is sent once its message comes over the socket", async () => {
+  await openLedger();
+  server.sends = ["lose-answer"];
+  await write("Send the sheet.");
+  await pass(0);
+  expect(await screen.findAllByText("Send the sheet.")).toHaveLength(1);
+  expect(screen.queryByTestId("pending")).toBeNull();
+  await pass(5000);
+  expect(screen.getAllByText("Send the sheet.")).toHaveLength(1);
+});
+
+test("a message that was refused goes back into the box, before what is there", async () => {
+  await openLedger();
+  server.sends = ["refuse"];
+  await write("Too long.");
+  expect(await screen.findByText("Not sent: text is over 32768 bytes")).toBeTruthy();
+  await fireEvent.changeText(box(), "Next.");
+  await fireEvent.press(screen.getByRole("button", { name: "Edit" }));
+  expect(box().props.value).toBe("Too long.\nNext.");
+  expect(screen.queryByTestId("pending")).toBeNull();
+});
+
+test("a draft and a message that was not sent are there after a restart", async () => {
+  await openLedger();
+  server.sends = ["lose", "lose", "lose"];
+  await write("Not yet.");
+  await pass(2000);
+  await screen.findByText(/^Not sent/);
+  await fireEvent.changeText(box(), "Half a thought");
+  await act(async () => appState("background"));
+
+  const place = () => ({ server: server.origin, principal: "owner" });
+  const sent: string[][] = [];
+  const again = new Writing(store, place, async (_, text, key) => (sent.push([text, key]), { ok: true, value: message(900, 1, "owner", text) }));
+  expect(again.draft(1)).toBe("Half a thought");
+  expect(again.draft(2)).toBe("");
+  const [u] = again.unsentIn(1);
+  expect(u).toMatchObject({ text: "Not yet.", state: "failed" });
+  again.retry(1, u!.key);
+  await act(async () => {});
+  const keys = server.requests.filter((r) => r.method === "POST" && r.url.endsWith("/messages")).map((r) => (JSON.parse(r.body!) as { idempotency_key: string }).idempotency_key);
+  expect(new Set(keys)).toEqual(new Set([u!.key]));
+  expect(sent).toEqual([["Not yet.", u!.key]]);
+  expect(again.unsentIn(1)).toEqual([]);
+
+  await act(async () => appState("active"));
+  await act(() => session.disconnect());
+  expect(new Writing(store, place, async () => ({ ok: false, status: 0, error: "" })).draft(1)).toBe("");
+});
+
+test("the message box: not in a chat one only reads, and the list tells what was not sent", async () => {
+  await openLedger();
+  server.sends = ["lose", "lose", "lose"];
+  await write("Not yet.");
+  await pass(2000);
+  await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+  expect(await screen.findByText("1 message not sent yet")).toBeTruthy();
+  await fireEvent.press(screen.getByTestId("chat-c4"));
+  expect(await screen.findByText("Read-only")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+});
+
+test("close code 4000 reconnects at once and reloads the chat", async () => {
+  await openLedger();
+  await act(async () => server.post(message(300, 1, "bot:ledger", "Before.")));
+  const reads = () => server.requests.filter((r) => r.method === "GET" && r.url.includes("/api/chats/1/messages")).length;
+  const before = reads();
+  server.messages = server.messages.map((m) => (m.id === 102 ? { ...m, text: "Edited while behind." } : m));
+  server.messages.push(message(301, 1, "bot:ledger", "While behind."));
+  await act(async () => server.drop(4000));
+  await pass(0);
+  expect(await screen.findByText("While behind.")).toBeTruthy();
+  expect(await screen.findByText("Edited while behind.")).toBeTruthy();
+  expect(screen.getAllByText("Before.")).toHaveLength(1);
+  expect(reads()).toBe(before + 1);
+  expect(server.open).toHaveLength(1);
+});
+
+test("a socket that is dead without closing is found out and replaced", async () => {
+  await openLedger();
+  await pass(16_000);
+  expect(server.sockets).toHaveLength(1);
+  server.mute = true;
+  server.messages.push(message(300, 1, "bot:ledger", "After the change of network."));
+  await pass(15_000);
+  server.mute = false;
+  await pass(3_000);
+  await pass(1_000);
+  expect(await screen.findByText("After the change of network.")).toBeTruthy();
+  expect(server.sockets).toHaveLength(2);
+  expect(server.open).toHaveLength(1);
 });

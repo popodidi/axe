@@ -5,10 +5,10 @@
  * (`RcApi`) has no such method.
  */
 import type { Chat } from "../shared/api-types";
-import { encodeDraftWire } from "../shared/draft";
+import { draftKey, encodeDraftWire } from "@axe-os/client-core";
 import type { AxeApi, Result } from "../shared/ipc";
 import { rcError, type RcUiReply } from "../shared/rc";
-import { draftContextKey, type DraftStoreApi } from "./draft-store";
+import { type DraftStoreApi } from "./draft-store";
 import { hubLoadUntil } from "./hub-client";
 import type { HudStore } from "./hud-store";
 import { showInMainChat } from "./link-router";
@@ -62,7 +62,7 @@ export async function draftMessage(api: RcApi, hud: HudStore, drafts: DraftStore
   if (s.recording) return taken("the owner is speaking a message");
   if (s.reply?.chat === id) return taken("the owner is writing a reply");
   const me = (await api.getState()).principal;
-  const key = draftContextKey(profile, me, id);
+  const key = draftKey(profile, me, id);
   if (!drafts.getState().entries[key]?.initialized) {
     const saved = await api.getDraft(id);
     drafts.getState().hydrateFromDisk(key, profile, saved, api, id);

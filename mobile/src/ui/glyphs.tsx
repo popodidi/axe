@@ -24,7 +24,8 @@ export function Glyph({ icon, size = 18, color = "textTertiary", rotate }: { ico
   );
 }
 
-/** Only the phone draws it so far. */
+/** Only the phone draws these so far. */
+export const sendIcon: Icon = [["path", { d: "M8 13V3.5M3.75 7.75 8 3.5l4.25 4.25" }]];
 export const warningIcon: Icon = [
   ["path", { d: "M8 2.6 14 13H2L8 2.6Z" }],
   ["path", { d: "M8 6.6v2.8M8 11.2v.01" }],

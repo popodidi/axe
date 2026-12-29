@@ -55,7 +55,7 @@ function Code({ text }: { text: string }) {
     });
   return (
     <View style={[s.pre, { backgroundColor: theme.codeBg }]}>
-      <ScrollView horizontal style={s.fill} contentContainerStyle={s.preText}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.fill} contentContainerStyle={s.preText}>
         <T size="sub" selectable style={{ fontFamily: MONO }}>
           {text}
         </T>
@@ -75,7 +75,7 @@ function Table({ t }: { t: Tokens.Table }) {
   const rows = [t.header, ...t.rows];
   const widths = t.header.map((_, c) => Math.min(Math.max(...rows.map((r) => cellText(r[c]?.tokens ?? []) * 8.4 + 20), 56), 230) * scale);
   return (
-    <ScrollView horizontal>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
       <View>
         {rows.map((r, i) => (
           <View key={i} style={[s.tr, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.borderColor }]}>

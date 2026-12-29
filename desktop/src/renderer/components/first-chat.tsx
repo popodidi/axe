@@ -7,7 +7,8 @@ import { Button } from "@axe-os/ui";
 import { useContext, useState } from "react";
 import type { Chat } from "../../shared/api-types";
 import { newKey, unwrap, useAxe } from "../api";
-import { draftContextKey, useDraftStore, useProfileId } from "../draft-store";
+import { draftKey } from "@axe-os/client-core";
+import { useDraftStore, useProfileId } from "../draft-store";
 import { useHudStore } from "../hud-store";
 import { CLOUD_CONSOLE } from "./profile-setup";
 import { TourContext, useTourPromise } from "./tour";
@@ -39,7 +40,7 @@ export function FirstChat({ chat, bot, me, local }: { chat: Chat; bot: string; m
     run(async () => {
       const path = local ? (await unwrap(api.pickFolder())).path : "";
       if (path === null) return;
-      const draft = draftContextKey(profileId, me, chat.id);
+      const draft = draftKey(profileId, me, chat.id);
       const written = drafts.getState().entries[draft]?.textWire.trim();
       const text = [path ? `Work in ${path}.` : "Work in the folder", written].filter(Boolean).join(" ");
       drafts.getState().setText(draft, profileId, `${text} `, api, chat.id, newKey());
