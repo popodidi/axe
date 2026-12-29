@@ -25,7 +25,7 @@ import { unwrap, useAxe } from "../api";
 import { installProblem, signInProblem, startProblem, type Problem } from "../first-run-words";
 import { useHubBots, useHubFallback, useHubNodes, useHubRuntimes, useHubTouch } from "../hub-client";
 import { useHudStore } from "../hud-store";
-import { useConnection } from "../use-connection";
+import { INITIAL, useConnection } from "../use-connection";
 import { SetupNotice } from "./privacy-notice";
 import { CLOUD_CONSOLE, PLAIN_HTTP_WARNING, probeMessage } from "./profile-setup";
 import { SealedFormFields } from "./sealed-form-fields";
@@ -327,7 +327,8 @@ export function FirstRun({ state, embedded = false, onCreate }: FirstRunProps) {
 /** Why Axe on this Mac is not up, once that is settled. */
 function failedStart(state: ProfilesState, conn: ConnState): { problem: Problem; part?: "server" | "node"; key?: true } | null {
   const a = state.activation;
-  if (a.phase === "switching") return null;
+  // Not known yet how the server answers: a refusal is the reason to give, not the node it stopped.
+  if (a.phase === "switching" || conn === INITIAL) return null;
   // It answers, and refuses this app: an Axe that was here already.
   if (conn.status === "unauthorized") return { problem: { title: "The Axe on this Mac needs its API key", text: "It was running here already and opens only with a key." }, key: true };
   if (conn.status === "client_too_old" || conn.status === "server_too_old" || conn.status === "use_stable")
