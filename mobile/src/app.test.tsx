@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { renderRouter } from "expo-router/testing-library";
 import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
-import { AppState } from "react-native";
+import { AppState, StyleSheet } from "react-native";
 import { session } from "./session";
 import { store } from "./store";
 import { FakeServer, message, NOW } from "./test/fake-server";
@@ -272,6 +272,16 @@ test("the message box: not in a chat one only reads, and the list tells what was
   await fireEvent.press(screen.getByTestId("chat-c4"));
   expect(await screen.findByText("Read-only")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+});
+
+test("a heading keeps its size and weight, and a marked quote is a callout", async () => {
+  await openLedger();
+  await act(async () => server.post(message(300, 1, "bot:ledger", "## Before\n\n> [!WARNING]\n> Stop at one second.")));
+  const own = StyleSheet.flatten((await screen.findByText("Before")).props.style) ?? {};
+  expect([own.fontSize, own.fontWeight]).toEqual([undefined, undefined]);
+  expect(screen.getByRole("header", { name: "Before" })).toHaveStyle({ fontSize: 18, fontWeight: "600" });
+  expect(screen.getByText("Warning")).toBeTruthy();
+  expect(screen.getByText("Stop at one second.")).toBeTruthy();
 });
 
 test("close code 4000 reconnects at once and reloads the chat", async () => {

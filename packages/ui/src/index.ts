@@ -137,7 +137,8 @@ export {
 export { Prose } from "./markdown/prose";
 export { CodeBlock, DiffBlock } from "./markdown/code-block";
 export { Callout } from "./markdown/callout";
-export { CALLOUTS, rehypeCallouts, type CalloutType } from "./markdown/callouts";
+export { rehypeCallouts } from "./markdown/callouts";
+export { CALLOUTS, type CalloutType } from "@axe-os/client-core";
 export { MathFormula } from "./markdown/math-formula";
 export { remarkMathSafe } from "./markdown/math";
 export { MermaidDiagram } from "./markdown/mermaid-diagram";

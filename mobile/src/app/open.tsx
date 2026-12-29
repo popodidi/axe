@@ -5,6 +5,7 @@
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BackHandler, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
+import { initialWindowMetrics } from "react-native-safe-area-context";
 import { openChat } from "../home";
 import { useSession } from "../hooks";
 import { BlobView } from "../item/blob";
@@ -43,7 +44,9 @@ function useShownHeight(): number | undefined {
     const on = nav.addListener as unknown as (type: string, cb: (e: { data: { index: number; stable: boolean } }) => void) => () => void;
     return on("sheetDetentChange", ({ data }) => data.stable && setAt(data.index));
   }, [nav]);
-  return Platform.OS === "android" ? height * (DETENTS[at] ?? 1) : undefined;
+  // At its fullest it ends below the status bar.
+  const full = height - (initialWindowMetrics?.insets.top ?? 0);
+  return Platform.OS === "android" ? Math.min(height * (DETENTS[at] ?? 1), full) : undefined;
 }
 
 export default function Open() {

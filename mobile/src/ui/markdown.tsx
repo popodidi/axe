@@ -2,11 +2,11 @@
 import { actionIcons, controlHeight, radius } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
 import { lexer, type Token, type Tokens } from "marked";
-import { refWords, slugify } from "@axe-os/client-core";
+import { CALLOUT_LABEL, CALLOUT_MARKER, refWords, slugify, type CalloutType } from "@axe-os/client-core";
 import { createContext, memo, useContext, useMemo, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Follow, leads } from "../links";
-import { useTheme } from "../theme";
+import { useTheme, type Theme } from "../theme";
 import { Glyph, useScale } from "./glyphs";
 import { MONO, T, type TProps } from "./text";
 
@@ -27,10 +27,11 @@ function useEnv(): Env {
   return { code: surface2, follow: useContext(Follow), known: useContext(KnownRefs) };
 }
 
+/** Inside a block, bare `Text` keeps the size, weight and colour of the block. */
 const Link = ({ to, env, children }: { to: string; env: Env; children: ReactNode }) => (
-  <T style={s.link} accessibilityRole="link" onPress={() => env.follow(to)}>
+  <Text style={s.link} accessibilityRole="link" onPress={() => env.follow(to)}>
     {children}
-  </T>
+  </Text>
 );
 
 function words(text: string, env: Env): ReactNode {
@@ -55,20 +56,20 @@ function inline(tokens: Token[] | undefined, env: Env): ReactNode {
   return tokens?.map((t, i) => {
     switch (t.type) {
       case "strong":
-        return <T key={i} style={s.strong}>{inline(t.tokens, env)}</T>;
+        return <Text key={i} style={s.strong}>{inline(t.tokens, env)}</Text>;
       case "em":
-        return <T key={i} style={s.em}>{inline(t.tokens, env)}</T>;
+        return <Text key={i} style={s.em}>{inline(t.tokens, env)}</Text>;
       case "del":
-        return <T key={i} style={s.del}>{inline(t.tokens, env)}</T>;
+        return <Text key={i} style={s.del}>{inline(t.tokens, env)}</Text>;
       case "codespan":
-        return <T key={i} style={[s.code, { backgroundColor: env.code }]}>{plain((t as Tokens.Codespan).text)}</T>;
+        return <Text key={i} style={[s.code, { backgroundColor: env.code }]}>{plain((t as Tokens.Codespan).text)}</Text>;
       case "br":
         return "\n";
       case "link":
       case "image": {
         const { href } = t as Tokens.Link;
         const text = t.type === "link" ? inline(t.tokens, { ...env, known: null }) : (t as Tokens.Image).text || "Image";
-        if (!leads(href)) return <T key={i}>{text}</T>;
+        if (!leads(href)) return <Text key={i}>{text}</Text>;
         return (
           <Link key={i} to={href} env={env}>
             {text}
@@ -77,7 +78,7 @@ function inline(tokens: Token[] | undefined, env: Env): ReactNode {
       }
       default: {
         const nested = (t as Tokens.Text).tokens;
-        return <T key={i}>{nested ? inline(nested, env) : words(plain("text" in t ? String(t.text) : t.raw), env)}</T>;
+        return <Text key={i}>{nested ? inline(nested, env) : words(plain("text" in t ? String(t.text) : t.raw), env)}</Text>;
       }
     }
   });
@@ -148,6 +149,35 @@ function List({ t }: { t: Tokens.List }) {
   );
 }
 
+const CALLOUTS: Record<CalloutType, [color: keyof Theme, back: keyof Theme]> = {
+  note: ["statusInfo", "statusInfoBg"],
+  tip: ["statusSuccess", "statusSuccessBg"],
+  important: ["accentPurple", "accentPurpleBg"],
+  warning: ["statusWarning", "statusWarningBg"],
+  caution: ["statusDanger", "statusDangerBg"],
+};
+
+function Quote({ t }: { t: Tokens.Blockquote }) {
+  const theme = useTheme();
+  const mark = CALLOUT_MARKER.exec(t.text);
+  if (!mark)
+    return (
+      <View style={s.quote}>
+        <Blocks tokens={t.tokens} color="textSecondary" />
+      </View>
+    );
+  const type = mark[1]!.toLowerCase() as CalloutType;
+  const [color, back] = CALLOUTS[type];
+  return (
+    <View style={[s.callout, { backgroundColor: theme[back] }]}>
+      <T size="sub" weight="600" color={color}>
+        {CALLOUT_LABEL[type]}
+      </T>
+      <Blocks tokens={readMarkdown(t.text.slice(mark[0].length))} />
+    </View>
+  );
+}
+
 type BlockText = Pick<TProps, "color">;
 
 /** The pictures of a paragraph that holds nothing else. */
@@ -178,11 +208,7 @@ export const Block = memo(function Block({ t, first = false, ...text }: { t: Tok
     case "table":
       return <Table t={t as Tokens.Table} />;
     case "blockquote":
-      return (
-        <View style={s.quote}>
-          <Blocks tokens={(t as Tokens.Blockquote).tokens} color="textSecondary" />
-        </View>
-      );
+      return <Quote t={t as Tokens.Blockquote} />;
     case "hr":
       return <View style={s.hr} />;
     default: {
@@ -254,6 +280,7 @@ const s = StyleSheet.create({
   list: { gap: 6 },
   item: { flexDirection: "row" },
   quote: { paddingLeft: 16 },
+  callout: { borderRadius: radius.md, paddingHorizontal: 16, paddingVertical: 14, gap: 6 },
   hr: { height: 8 },
   tr: { flexDirection: "row" },
   td: { paddingVertical: 8, paddingRight: 14 },

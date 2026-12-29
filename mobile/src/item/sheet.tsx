@@ -49,7 +49,11 @@ export function Top({ item, icon, title, subtitle, state, menu = [] }: { item: I
   return (
     <View style={s.over}>
       <View style={s.top}>
-        {back && <IconButton icon={headerIcons.back} label="Back" onPress={back} />}
+        {back && (
+          <View style={s.back}>
+            <IconButton icon={headerIcons.back} label="Back" onPress={back} />
+          </View>
+        )}
         <View style={s.lead}>{icon}</View>
         <View style={s.titles}>
           <View style={s.titleLine}>
@@ -143,12 +147,14 @@ export function Loading({ label }: { label: string }) {
 }
 
 export function Problem({ text, onRetry }: { text: string; onRetry?: () => void }) {
+  const { conn } = useSession();
   return (
     <View style={s.problem}>
       <T color="textSecondary" accessibilityRole="alert">
         {text}
       </T>
-      {onRetry && <Soft label="Retry" onPress={onRetry} />}
+      {/* Offline the header's line has it, for the connection and all that waits for it. */}
+      {onRetry && conn.status !== "offline" && <Soft label="Retry" onPress={onRetry} />}
     </View>
   );
 }
@@ -233,6 +239,8 @@ const s = StyleSheet.create({
   over: { zIndex: 1 },
   top: { flexDirection: "row", alignItems: "center", paddingLeft: GUTTER, paddingRight: 8, paddingTop: 20, paddingBottom: 8, gap: 4 },
   icon: { width: controlHeight.touch, height: controlHeight.touch, alignItems: "center", justifyContent: "center" },
+  // The chevron, not its touch area, stands on the edge of the text.
+  back: { marginLeft: -13 },
   lead: { minWidth: 28, alignItems: "flex-start" },
   titles: { flex: 1 },
   titleLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 10 },

@@ -222,7 +222,7 @@ test("a stored page is closed off: no script, no bridge, no way out but a tapped
   expect(p.source.headers).toBeUndefined();
   expect(p.source.html).not.toContain(server.key);
   expect(p.source.html).toMatch(/^<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; [^"]*script-src 'none'">/);
-  expect(p.source.html).not.toMatch(/http-equiv="refresh"|<base/);
+  expect(p.source.html).not.toMatch(/http-equiv="refresh"[^>]*>(?<!<x-meta[^>]*>)|<base/);
 
   await later();
   await act(async () => jest.advanceTimersByTime(2000));
@@ -238,6 +238,8 @@ test("a stored page is closed off: no script, no bridge, no way out but a tapped
 
 test("the closed page keeps what a page says, and a file keeps a safe name", () => {
   expect(closedPage('<a class="x" href="/tasks/4">t</a><a href="https://example.com/d/x">w</a>')).toMatch(/<a class="x" href="axe-own:\/tasks\/4">t<\/a><a href="https:\/\/example.com\/d\/x">w<\/a>$/);
+  // No form, and none put together from what a removed tag leaves behind.
+  expect(closedPage("<form action=x><FO<form>RM action=y></form>").slice(closedPage("").length)).toBe("<x-form action=x><FO<x-form>RM action=y></x-form>");
   expect(fileName("../../etc/pass wd", SHA.zip)).toBe("etc pass wd");
   expect(fileName("..", SHA.zip)).toBe("c3c3c3c3c3c3");
   expect(fileName(`${"a".repeat(300)}.pdf`, SHA.zip)).toMatch(/^a{96}\.pdf$/);

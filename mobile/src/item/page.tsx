@@ -8,6 +8,7 @@
  */
 import { frameCsp } from "@axe-os/client-core";
 import { useContext, useRef, useState } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { Follow } from "../links";
 
@@ -15,10 +16,15 @@ const BLANK = "about:blank";
 /** A link to the server's own pages: a page without an address cannot name them. */
 const OWN = "axe-own:";
 
+/**
+ * The document the web view gets. The page's own `meta` could reload it, its
+ * `base` could change where its links lead, and Android asks the app about a
+ * sent `form` before the CSP refuses it: none of them stays one.
+ */
 export function closedPage(html: string): string {
   const body = html
-    .replace(/<meta\b[^>]*\bhttp-equiv\b[^>]*>/gi, "")
-    .replace(/<base\b[^>]*>/gi, "")
+    // Renamed, not cut out: what is left on both sides of a cut can be a new tag.
+    .replace(/<(\/?)(meta|base|form)(?=[\s/>])/gi, "<$1x-$2")
     .replace(/(<a\b[^>]*?\shref\s*=\s*["']?)(\/(?:d|tasks|b)\/)/gi, `$1${OWN}$2`);
   return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${frameCsp()}"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">${body}`;
 }
@@ -29,6 +35,7 @@ const TOUCH_MS = 1500;
 export function ClosedPage({ html, label }: { html: string; label: string }) {
   const follow = useContext(Follow);
   const [round, setRound] = useState(0);
+  const { bottom } = useSafeAreaInsets();
   const touched = useRef(0);
   const open = (url: string) => follow(url.startsWith(OWN) ? url.slice(OWN.length) : url);
   return (
@@ -37,7 +44,7 @@ export function ClosedPage({ html, label }: { html: string; label: string }) {
       testID="page"
       accessibilityLabel={label}
       source={{ html: closedPage(html), baseUrl: BLANK }}
-      style={{ flex: 1, backgroundColor: "#fff" }}
+      style={{ flex: 1, marginBottom: bottom, backgroundColor: "#fff" }}
       originWhitelist={["*"]}
       javaScriptEnabled={false}
       javaScriptCanOpenWindowsAutomatically={false}
@@ -51,7 +58,7 @@ export function ClosedPage({ html, label }: { html: string; label: string }) {
       geolocationEnabled={false}
       mediaCapturePermissionGrantType="deny"
       allowsLinkPreview={false}
-      dataDetectorTypes="none"
+      dataDetectorTypes={["none"]}
       nestedScrollEnabled
       onTouchEnd={() => {
         touched.current = Date.now();

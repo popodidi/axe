@@ -1,18 +1,10 @@
 // A GitHub alert blockquote (`> [!NOTE]` ...) in Markdown, drawn as a callout
 // box: an icon and label in the type's color over the type's tint
 // (callouts.ts marks the blockquote).
+import { CALLOUT_LABEL, type CalloutType } from "@axe-os/client-core";
 import type { ReactNode } from "react";
-import type { CalloutType } from "./callouts";
 import { cx } from "../components/cx";
 import styles from "./callout.module.css";
-
-const LABEL: Record<CalloutType, string> = {
-  note: "Note",
-  tip: "Tip",
-  important: "Important",
-  warning: "Warning",
-  caution: "Caution",
-};
 
 // 16px stroke icons, decorative: the label carries the meaning.
 const ICON: Record<CalloutType, ReactNode> = {
@@ -50,7 +42,7 @@ export function Callout({ type, children }: { type: CalloutType; children: React
         <svg aria-hidden="true" viewBox="0 0 16 16" className={styles.icon}>
           {ICON[type]}
         </svg>
-        {LABEL[type]}
+        {CALLOUT_LABEL[type]}
       </p>
       {children}
     </div>
