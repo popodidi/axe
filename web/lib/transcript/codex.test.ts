@@ -131,6 +131,44 @@ test("Codex hook-trust startup advisory is preserved as a non-error notice while
     error: true,
   });
 });
+test("Codex config warnings show once each as a notice, and real problems stay errors", () => {
+  const item = (id: number, message: string, severity?: string) => ({
+    type: "item.completed",
+    item: { id: `item_${id}`, type: "error", message, severity },
+  });
+  const deprecated =
+    "`[features].multi_agent` is deprecated. It still controls the V1 fallback. `[agents].enabled = false` disables subagent tools even when the model selects a subagent version, unless `[features].multi_agent_v2` is enabled.";
+  const notices = [
+    deprecated,
+    "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.",
+    "`[features].web_search` is deprecated because web search is enabled by default. (Remove it.)",
+    "Under-development features enabled: foo. Under-development features are incomplete and may behave unpredictably.",
+    "Ignored unsupported project-local config keys in /w/.codex/config.toml: notify.",
+  ];
+  const shown = buildTranscript(
+    lines([...notices, ...notices].map((text, i) => item(i, text))),
+  );
+  expect(shown.map((e) => [e.kind, e.label, e.body])).toEqual(
+    notices.map((text) => ["system", "Notice", text]),
+  );
+  expect(shown.filter((e) => e.error)).toEqual([]);
+
+  // Codex marks these as warnings too.
+  const problems = [
+    "Falling back from WebSockets to HTTPS transport. request timed out",
+    "Hook PostToolUse failed: `foo` is deprecated",
+    "`--dangerously-bypass-hook-trust` is enabled. Hook execution failed.",
+  ];
+  const failed = buildTranscript(
+    lines([
+      item(0, deprecated),
+      item(1, deprecated),
+      ...problems.map((text, i) => item(i + 2, text, "warning")),
+    ]),
+  );
+  expect(failed.filter((e) => e.error).map((e) => e.body)).toEqual(problems);
+  expect(failed).toHaveLength(problems.length + 1);
+});
 test("Codex turns and tool completions are timed from when lines were seen", () => {
   const records = lines([
     { type: "thread.started", thread_id: "x" },
