@@ -1,4 +1,5 @@
 /** Desktop's chat list (chat-rail.tsx): the same rows, order and words, from client-core. */
+import { actionIcons, colors, controlHeight, kindIcons } from "@axe-os/tokens";
 import { unchatted, type Chat } from "@axe-os/api-types";
 import { ago, botInitials, botState, chatRailItems, chatSubtitle, displayThreadTitle, rankInlineThreads, type ChatRailItem } from "@axe-os/client-core";
 import { router } from "expo-router";
@@ -28,12 +29,12 @@ function Tile({ name, working }: { name: string; working: boolean }) {
   const dot = 11 * scale;
   return (
     <View style={{ width: px, height: px }}>
-      <View style={[s.tile, { borderRadius: 11 * scale, backgroundColor: theme.surface2, borderColor: theme.border }]}>
-        <T allowFontScaling={false} weight="600" color="text2" style={{ fontSize: 13.5 * scale, lineHeight: 18 * scale }}>
+      <View style={[s.tile, { borderRadius: 11 * scale, backgroundColor: theme.surface2, borderColor: theme.borderColor }]}>
+        <T allowFontScaling={false} weight="600" color="textSecondary" style={{ fontSize: 13.5 * scale, lineHeight: 18 * scale }}>
           {botInitials(name)}
         </T>
       </View>
-      {working && <View style={{ position: "absolute", right: -3, bottom: -3, width: dot + 4, height: dot + 4, borderRadius: dot, borderWidth: 2, borderColor: theme.bg, backgroundColor: theme.text2 }} />}
+      {working && <View style={{ position: "absolute", right: -3, bottom: -3, width: dot + 4, height: dot + 4, borderRadius: dot, borderWidth: 2, borderColor: theme.bg, backgroundColor: theme.textSecondary }} />}
     </View>
   );
 }
@@ -42,8 +43,8 @@ function Unread({ n }: { n: number }) {
   const theme = useTheme();
   const scale = useScale(3);
   return (
-    <View accessibilityLabel={`${n} unread`} style={[s.unread, { minWidth: 22 * scale, height: 22 * scale, backgroundColor: theme.blueBg, borderColor: theme.blue + "66" }]}>
-      <T size="small" weight="600" color="blue">
+    <View accessibilityLabel={`${n} unread`} style={[s.unread, { minWidth: 22 * scale, height: 22 * scale, backgroundColor: theme.accentBlueBg, borderColor: theme.accentBlue + "66" }]}>
+      <T size="small" weight="600" color="accentBlue">
         {n}
       </T>
     </View>
@@ -64,13 +65,13 @@ function ThreadRow({ t, now }: { t: Chat; now: number }) {
       onPress={() => openChat(t.id, t.parent_chat_id)}
       style={({ pressed }) => [s.thread, pressed && s.pressed]}
     >
-      <View style={[s.threadDot, { width: inset }]}>{unread && <Dot color="blue" size={7} />}</View>
-      <T size="body" numberOfLines={1} weight={unread ? "600" : "400"} color={unread ? "text" : "text2"} style={s.fill}>
+      <View style={[s.threadDot, { width: inset }]}>{unread && <Dot color="accentBlue" size={7} />}</View>
+      <T size="body" numberOfLines={1} weight={unread ? "600" : "400"} color={unread ? "textPrimary" : "textSecondary"} style={s.fill}>
         {title}
       </T>
       {working && <Mark working />}
       {unread && <Unread n={t.unread} />}
-      <T size="sub" color="text3" weight={unread ? "600" : "400"}>
+      <T size="sub" color="textTertiary" weight={unread ? "600" : "400"}>
         {time}
       </T>
     </Pressable>
@@ -118,12 +119,12 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
     return (
       <Pressable testID={`chat-${item.id}`} accessibilityRole="button" accessibilityLabel={`${item.label.replace("↔", "and")}, read-only, ${time}`} onPress={() => void press()} style={({ pressed }) => [s.thread, pressed && s.pressed]}>
         <View style={[s.eye, { width: TILE * scale }]}>
-          <Glyph name="eye" size={19} />
+          <Glyph icon={kindIcons.readonly} size={19} />
         </View>
-        <T size="body" numberOfLines={1} color="text2" style={[s.shrink, { marginLeft: GAP - 8 }]}>
+        <T size="body" numberOfLines={1} color="textSecondary" style={[s.shrink, { marginLeft: GAP - 8 }]}>
           {item.label}
         </T>
-        <T size="sub" color="text3">
+        <T size="sub" color="textTertiary">
           {time}
         </T>
       </Pressable>
@@ -142,16 +143,16 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
         >
           <Tile name={item.label} working={working} />
           <View style={s.fill}>
-            <T size="row" numberOfLines={1} weight={unread > 0 ? "600" : "500"} color={unread > 0 ? "text" : "text2"}>
+            <T size="row" numberOfLines={1} weight={unread > 0 ? "600" : "500"} color={unread > 0 ? "textPrimary" : "textSecondary"}>
               {item.label}
             </T>
-            <T size="sub" numberOfLines={1} color="text3">
+            <T size="sub" numberOfLines={1} color="textTertiary">
               {problem || subtitle}
             </T>
           </View>
           <View style={s.side}>
             {unread > 0 ? <Unread n={unread} /> : working ? <Mark working /> : null}
-            <T size="sub" color="text3">
+            <T size="sub" color="textTertiary">
               {time}
             </T>
           </View>
@@ -165,7 +166,7 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
             onPress={toggle}
             style={({ pressed }) => [s.expand, pressed && s.pressed]}
           >
-            <Glyph name="chevron" color="text2" rotate={expanded ? "90deg" : undefined} />
+            <Glyph icon={actionIcons.chevronDown} color="textSecondary" rotate={expanded ? undefined : "-90deg"} />
           </Pressable>
         )}
       </View>
@@ -216,17 +217,17 @@ export function Home() {
             Chats
           </T>
           {count > 0 && (
-            <T size="body" color="text3" maxFontSizeMultiplier={1.6}>
+            <T size="body" color="textTertiary" maxFontSizeMultiplier={1.6}>
               {count}
             </T>
           )}
         </View>
         <Pressable accessibilityRole="button" accessibilityLabel={`Server ${conn.host}, ${label}`} onPress={() => router.push("/server")} style={({ pressed }) => [s.server, pressed && s.pressed]}>
           <Dot color={dot} />
-          <T size="body" weight="500" color="text2" numberOfLines={1} maxFontSizeMultiplier={1.6} style={s.shrink}>
+          <T size="body" weight="500" color="textSecondary" numberOfLines={1} maxFontSizeMultiplier={1.6} style={s.shrink}>
             {conn.host}
           </T>
-          <Glyph name="chevron" size={15} rotate="90deg" />
+          <Glyph icon={actionIcons.chevronDown} size={15} />
         </Pressable>
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
@@ -234,16 +235,16 @@ export function Home() {
         data={lines}
         keyExtractor={(l) => l.key}
         contentContainerStyle={[s.list, !lines.length && s.grow]}
-        indicatorStyle={theme.bg === "#fafafa" ? "black" : "white"}
+        indicatorStyle={theme === colors.light ? "black" : "white"}
         renderItem={({ item: l }) =>
           "item" in l ? (
             <ChatRow item={l.item} chats={chats?.chats ?? []} now={now} />
           ) : (
             <View style={s.section}>
-              <T size="sub" weight="500" color="text3" accessibilityRole="header">
+              <T size="sub" weight="500" color="textTertiary" accessibilityRole="header">
                 Read-only
               </T>
-              <T size="sub" weight="500" color="text3">
+              <T size="sub" weight="500" color="textTertiary">
                 {l.count}
               </T>
             </View>
@@ -268,15 +269,15 @@ const s = StyleSheet.create({
   pressed: { opacity: 0.6 },
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16, paddingHorizontal: GUTTER, paddingTop: 10, paddingBottom: 10 },
   title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
-  server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: 44, flexShrink: 1 },
+  server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, flexShrink: 1 },
   list: { paddingBottom: 32 },
   chat: { flexDirection: "row", alignItems: "stretch", minHeight: 60 },
   main: { flex: 1, flexDirection: "row", alignItems: "center", gap: GAP, paddingLeft: GUTTER, paddingRight: GUTTER, paddingVertical: 8 },
   tile: { flex: 1, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   side: { alignItems: "flex-end", justifyContent: "center", gap: 3 },
   unread: { borderRadius: 40, borderWidth: 1, paddingHorizontal: 6, alignItems: "center", justifyContent: "center" },
-  expand: { minWidth: 44, marginLeft: -GUTTER, paddingRight: GUTTER - 4, alignItems: "flex-end", justifyContent: "center" },
-  thread: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, paddingHorizontal: GUTTER, paddingVertical: 6 },
+  expand: { minWidth: controlHeight.touch, marginLeft: -GUTTER, paddingRight: GUTTER - 4, alignItems: "flex-end", justifyContent: "center" },
+  thread: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: controlHeight.touch, paddingHorizontal: GUTTER, paddingVertical: 6 },
   threadDot: { alignItems: "flex-end", paddingRight: 10, marginRight: -8 },
   eye: { alignItems: "center" },
   section: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: GUTTER, paddingTop: 22, paddingBottom: 6 },

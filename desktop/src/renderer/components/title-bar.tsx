@@ -6,6 +6,8 @@
  * in the middle (activation-banner.module.css). On every screen, First-Run
  * (no controls) and the main window alike.
  */
+import { actionIcons } from "@axe-os/tokens";
+import { IconShapes } from "@axe-os/ui";
 import type { CommandId } from "../../shared/commands";
 import styles from "./title-bar.module.css";
 
@@ -79,8 +81,7 @@ const Svg = ({ children }: { children: React.ReactNode }) => (
 
 export const SearchGlyph = () => (
   <Svg>
-    <circle cx="7" cy="7" r="4.25" />
-    <path d="M10.25 10.25 13.5 13.5" />
+    <IconShapes icon={actionIcons.search} />
   </Svg>
 );
 export const SunGlyph = () => (

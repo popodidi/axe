@@ -1,4 +1,5 @@
 /** One chat message, read only: the words of Desktop's message-view.tsx, as native views. */
+import { actionIcons, controlHeight, kindIcons, radius, refIcons, type Icon } from "@axe-os/tokens";
 import { attachmentsOf, flagsOf, isVoice, refsOf, type Attachment, type ChatMessage, type ResolvedRef } from "@axe-os/api-types";
 import { memo } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -35,15 +36,15 @@ export function snippet(m: ChatMessage): string {
   return isVoice(a) ? f.transcript?.text?.trim() || "Voice message" : a.name;
 }
 
-function Row({ name, note }: { name: string; note?: string }) {
+function Row({ icon, name, note }: { icon: Icon; name: string; note?: string }) {
   return (
     <View style={s.row}>
-      <Glyph name="file" />
+      <Glyph icon={icon} />
       <T size="body" numberOfLines={2} style={s.shrink}>
         {name}
       </T>
       {!!note && (
-        <T size="small" color="text3">
+        <T size="small" color="textTertiary">
           {note}
         </T>
       )}
@@ -57,7 +58,7 @@ function Body({ m }: { m: ChatMessage }) {
   const f = flagsOf(m);
   if (f.deleted)
     return (
-      <T color="text3" style={s.italic}>
+      <T color="textTertiary" style={s.italic}>
         Message deleted
       </T>
     );
@@ -71,7 +72,7 @@ function Body({ m }: { m: ChatMessage }) {
     return (
       <T>
         Sealed form: {f.form.purpose}
-        <T color="text3">{`\n${f.form.state === "open" ? "Open it on your computer to answer." : f.form.state}`}</T>
+        <T color="textTertiary">{`\n${f.form.state === "open" ? "Open it on your computer to answer." : f.form.state}`}</T>
       </T>
     );
   const atts = attachmentsOf(m);
@@ -81,12 +82,12 @@ function Body({ m }: { m: ChatMessage }) {
     <>
       {!!m.text.trim() && <Markdown text={m.text} />}
       {voice && (
-        <T color={heard?.text?.trim() ? "text" : "text3"} selectable>
+        <T color={heard?.text?.trim() ? "textPrimary" : "textTertiary"} selectable>
           {!heard ? "Transcribing…" : heard.text?.trim() || `Transcription failed: ${heard.error ?? "no speech recognized"}`}
         </T>
       )}
       {atts.map((a) => (
-        <Row key={a.sha256} name={isVoice(a) ? "Voice message" : a.name} note={fileNote(a)} />
+        <Row key={a.sha256} icon={kindIcons.blob} name={isVoice(a) ? "Voice message" : a.name} note={fileNote(a)} />
       ))}
     </>
   );
@@ -112,8 +113,8 @@ export const Message = memo(function Message({ m, me, quoted, refs, onThread }: 
     <View testID={`message-${m.id}`} style={[s.message, own && s.own]}>
       {m.reply_to != null && !f.deleted && (
         <View style={s.quote}>
-          <Glyph name="reply" size={13} />
-          <T size="small" color="text3" numberOfLines={1} style={s.shrink}>
+          <Glyph icon={actionIcons.reply} size={13} />
+          <T size="small" color="textTertiary" numberOfLines={1} style={s.shrink}>
             {quoted ? `${who(quoted.sender, me)}  ${snippet(quoted)}` : "Earlier message"}
           </T>
         </View>
@@ -123,30 +124,30 @@ export const Message = memo(function Message({ m, me, quoted, refs, onThread }: 
           <T size="sub" weight="600" style={s.name}>
             {who(m.sender, me)}
           </T>
-          <T size="small" color="text3">
+          <T size="small" color="textTertiary">
             {clock(m.at)}
             {f.edited_at && !f.deleted ? "  edited" : ""}
           </T>
         </View>
       )}
-      <View accessible={own} accessibilityLabel={own ? `You, ${clock(m.at)}: ${snippet(m)}` : undefined} style={own ? [s.bubble, { backgroundColor: theme.surface3 }] : s.body}>
+      <View accessible={own} accessibilityLabel={own ? `You, ${clock(m.at)}: ${snippet(m)}` : undefined} style={own ? [s.bubble, { backgroundColor: theme.bubbleOwn }] : s.body}>
         <Body m={m} />
       </View>
       {!f.deleted &&
         refsOf(m).map((r) => {
           const got = refs?.[r];
           const v = refView(r, got ?? undefined);
-          return <Row key={r} name={v.title} note={[v.idText, v.note].filter(Boolean).join(" · ")} />;
+          return <Row key={r} icon={(refIcons as Record<string, Icon>)[v.kind] ?? refIcons.blob} name={v.title} note={[v.idText, v.note].filter(Boolean).join(" · ")} />;
         })}
       {reactions.length > 0 && !f.deleted && <T size="sub">{reactions.join(" ")}</T>}
       {thread && onThread && (
         <Pressable accessibilityRole="button" onPress={() => onThread(thread.chat_id)} style={({ pressed }) => [s.thread, pressed && s.pressed]}>
-          <Glyph name="replies" />
-          <T size="body" weight="500" color="text2">
+          <Glyph icon={kindIcons.thread} />
+          <T size="body" weight="500" color="textSecondary">
             {thread.reply_count} {thread.reply_count === 1 ? "reply" : "replies"}
           </T>
           {thread.last_at && (
-            <T size="sub" color="text3">
+            <T size="sub" color="textTertiary">
               {clock(thread.last_at)}
             </T>
           )}
@@ -159,13 +160,13 @@ export const Message = memo(function Message({ m, me, quoted, refs, onThread }: 
 const s = StyleSheet.create({
   message: { paddingVertical: 10, gap: 6, alignItems: "stretch" },
   own: { alignItems: "flex-end" },
-  bubble: { maxWidth: "86%", borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, gap: 6 },
+  bubble: { maxWidth: "86%", borderRadius: radius.xl, paddingHorizontal: 16, paddingVertical: 10, gap: 6 },
   body: { gap: 8 },
   meta: { flexDirection: "row", alignItems: "baseline", gap: 8, flexWrap: "wrap" },
   name: { fontSize: 16, lineHeight: 21 },
   quote: { flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "86%" },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 36, maxWidth: "100%" },
-  thread: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44 },
+  thread: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch },
   shrink: { flexShrink: 1 },
   italic: { fontStyle: "italic" },
   pressed: { opacity: 0.6 },

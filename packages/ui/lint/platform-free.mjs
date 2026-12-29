@@ -20,7 +20,7 @@ const elsewhereLiteral = `Literal[value=/${elsewhere.replaceAll("/", "\\/")}/]`;
 
 /** The ESLint config block for the shared packages' shipped code. */
 export const platformFree = {
-  files: ["**/client-core/src/**/*.ts", "**/data-hub/src/**/*.ts"],
+  files: ["**/client-core/src/**/*.ts", "**/data-hub/src/**/*.ts", "**/tokens/src/**/*.ts"],
   ignores: ["**/*.test.ts"],
   // No comment in a file switches this off.
   linterOptions: { noInlineConfig: true },

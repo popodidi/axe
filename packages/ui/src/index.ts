@@ -22,6 +22,7 @@ export {
   type ToastApi,
   type ToastKind,
 } from "./components/toast";
+export { IconShapes } from "./components/icon-shapes";
 export { InlineEdit } from "./components/inline-edit";
 export { useOptimisticAction } from "./hooks/use-optimistic-action";
 export {

@@ -7,6 +7,6 @@ const config = getDefaultConfig(__dirname);
 // they are named here and in tsconfig.json, not in package.json.
 config.watchFolders = [packages];
 config.resolver.nodeModulesPaths = [path.join(__dirname, "node_modules")];
-config.resolver.extraNodeModules = Object.fromEntries(["api-types", "client-core", "data-hub"].map((name) => [`@axe-os/${name}`, path.join(packages, name)]));
+config.resolver.extraNodeModules = Object.fromEntries(["api-types", "client-core", "data-hub", "tokens"].map((name) => [`@axe-os/${name}`, path.join(packages, name)]));
 
 module.exports = config;

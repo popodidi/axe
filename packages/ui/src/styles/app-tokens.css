@@ -1,7 +1,11 @@
 /*
- * Dashboard app tokens. Every value is derived from a theme token in
- * brand-tokens.css (the neutral axe theme). Intent: docs/design/dashboard.md.
+ * App tokens for dense chrome, panes and layers. Every value is derived from a
+ * theme token in brand-tokens.css (the neutral axe theme; its one source is
+ * packages/tokens). Intent: docs/design/dashboard.md.
  */
+@import "./base.css";
+@import "./role-tokens.css";
+
 :root {
   color-scheme: dark;
 
@@ -94,11 +98,6 @@
   --z-dialog: 30;
   --z-toast: 40;
 
-  /* Destructive confirm button: the Quiet danger role with the action
-     foreground (#181818 dark, #ffffff light) */
-  --action-danger-bg: var(--status-danger);
-  --action-danger-fg: var(--action-fg);
-
   /* Motion: shared Quiet timing tokens; reduced motion zeroes them */
   --transition-hover: var(--duration-fast) var(--ease-standard);
   --transition-feedback: var(--duration-feedback) var(--ease-standard);
@@ -106,31 +105,6 @@
   --transition-layout: var(--duration-layout) var(--ease-layout);
   --skeleton-delay: 150ms;
   --motion-toast: var(--duration-feedback);
-
-  /* Task states: restrained tinted labels (accent-tokens.css); escalated
-     keeps the Quiet danger role. Symbol and text always carry the meaning. */
-  --state-pending-fg: var(--accent-purple);
-  --state-pending-bg: var(--accent-purple-bg);
-  --state-in-progress-fg: var(--accent-blue);
-  --state-in-progress-bg: var(--accent-blue-bg);
-  --state-blocked-fg: var(--accent-amber);
-  --state-blocked-bg: var(--accent-amber-bg);
-  --state-escalated-fg: var(--status-danger);
-  --state-escalated-bg: var(--status-danger-bg);
-  --state-done-fg: var(--accent-teal);
-  --state-done-bg: var(--accent-teal-bg);
-
-  /* Data and selection accents */
-  --chart-fill: var(--accent-teal);
-  --option-selected-fg: var(--accent-blue);
-  --option-selected-bg: var(--accent-blue-bg);
-
-  /* Connection, run liveness, and diffs: live is teal, stale warns amber */
-  --live: var(--accent-teal);
-  --idle: var(--text-disabled);
-  --warn: var(--accent-amber);
-  --diff-add: var(--status-success);
-  --diff-remove: var(--status-danger);
 }
 
 :root[data-theme="light"] {

@@ -57,6 +57,11 @@ pub static SAMPLES: &[(&str, &[u8])] = &[
     ),
 ];
 
+/// `report.json`: what a line of the local log can hold, for problem reports.
+/// Here and not in axe-core, whose published package cannot read outside
+/// its own folder.
+pub const REPORT_LISTS: &str = include_str!("../report.json");
+
 const HOUR: u64 = 3600;
 const DAY: u64 = 86_400;
 

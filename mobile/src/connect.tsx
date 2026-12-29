@@ -1,3 +1,4 @@
+import { controlHeight, radius } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
 import { useRef, useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View, type TextInputProps } from "react-native";
@@ -6,7 +7,7 @@ import { parseAddress, validKey } from "./address";
 import { probe } from "./probe";
 import { safeFetch, session } from "./session";
 import { useTheme } from "./theme";
-import { Glyph } from "./ui/glyphs";
+import { Glyph, warningIcon } from "./ui/glyphs";
 import { Action } from "./ui/parts";
 import { T } from "./ui/text";
 
@@ -24,9 +25,9 @@ function Field({ label, trailing, inputRef, ...input }: { label: string; trailin
           autoCapitalize="none"
           autoCorrect={false}
           spellCheck={false}
-          placeholderTextColor={theme.text3}
-          selectionColor={theme.blue}
-          style={[s.input, { color: theme.text }]}
+          placeholderTextColor={theme.textTertiary}
+          selectionColor={theme.accentBlue}
+          style={[s.input, { color: theme.textPrimary }]}
           {...input}
         />
         {trailing}
@@ -124,27 +125,27 @@ export function Connect({ address: known = "", onDone }: { address?: string; onD
                 </Pressable>
               }
             />
-            <T size="sub" color="text3">
+            <T size="sub" color="textTertiary">
               On your server, run: axe token create --label phone
             </T>
           </View>
           {!!error && (
-            <T color="danger" accessibilityRole="alert">
+            <T color="statusDanger" accessibilityRole="alert">
               {error}
             </T>
           )}
           {offerHttp && (
             <View style={s.warning}>
               <View style={s.line}>
-                <Glyph name="warning" color="warning" size={19} />
-                <T weight="600" color="warning" style={s.fill}>
+                <Glyph icon={warningIcon} color="statusWarning" size={19} />
+                <T weight="600" color="statusWarning" style={s.fill}>
                   This connection is not encrypted
                 </T>
               </View>
-              <T color="text2">Others on the same network could read your chats and use your key. Continue only on a network you trust.</T>
+              <T color="textSecondary">Others on the same network could read your chats and use your key. Continue only on a network you trust.</T>
               <View style={s.line}>
                 <T style={s.fill}>Allow this address without encryption</T>
-                <Switch accessibilityLabel="Allow this address without encryption" value={allowed} onValueChange={setAllowed} trackColor={{ true: theme.teal, false: theme.surface3 }} thumbColor={Platform.OS === "android" ? theme.text : undefined} />
+                <Switch accessibilityLabel="Allow this address without encryption" value={allowed} onValueChange={setAllowed} trackColor={{ true: theme.accentTeal, false: theme.surface3 }} thumbColor={Platform.OS === "android" ? theme.textPrimary : undefined} />
               </View>
             </View>
           )}
@@ -162,11 +163,11 @@ const s = StyleSheet.create({
   content: { paddingHorizontal: 24, paddingBottom: 24, gap: 26 },
   title: { textAlign: "center", paddingVertical: 14 },
   field: { gap: 8 },
-  box: { flexDirection: "row", alignItems: "center", borderRadius: 16, minHeight: 50 },
+  box: { flexDirection: "row", alignItems: "center", borderRadius: radius.lg, minHeight: 50 },
   input: { flex: 1, fontSize: 17, paddingHorizontal: 16, paddingVertical: 12, minHeight: 50 },
-  paste: { minHeight: 44, minWidth: 44, paddingHorizontal: 16, justifyContent: "center" },
+  paste: { minHeight: controlHeight.touch, minWidth: controlHeight.touch, paddingHorizontal: 16, justifyContent: "center" },
   warning: { gap: 10 },
-  line: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44 },
+  line: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch },
   bottom: { paddingHorizontal: 24, paddingVertical: 12 },
   pressed: { opacity: 0.6 },
 });

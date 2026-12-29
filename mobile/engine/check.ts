@@ -6,6 +6,7 @@
 import { flagsOf, refsOf, type Chat, type ChatMessage } from "@axe-os/api-types";
 import { chatRailItems, chatSubtitle, displayThreadTitle, ServerLink, type LinkSocket } from "@axe-os/client-core";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
+import { colors, MARK } from "@axe-os/tokens";
 import { lexer } from "marked";
 
 declare const print: (s: string) => void;
@@ -101,6 +102,7 @@ async function main() {
   same(refsOf(live[0]), ["task:418"], "refs");
   same(flagsOf(live[0]).reactions, { owner: "ok" }, "flags");
   same(displayThreadTitle({ id: 3, title: "**Release** `4.2`" }), "Release 4.2", "titles");
+  same([Object.keys(colors), typeof MARK.d], [["dark", "light"], "string"], "tokens");
   same(lexer("# A\n\n- b **c**\n\n|x|y|\n|-|-|\n|1|2|").map((t) => t.type).filter((t) => t !== "space"), ["heading", "list", "table"], "Markdown");
   const engine = typeof HermesInternal === "undefined" ? "?" : HermesInternal.getRuntimeProperties()["OSS Release Version"];
   print(`ENGINE_OK Hermes ${String(engine)}`);

@@ -24,11 +24,11 @@ function StatusLine({ chat }: { chat: Chat }) {
   if (!bot) return null;
   return (
     <View style={s.status} accessible accessibilityLabel={`${bot} ${STATE_LABEL[state]}`}>
-      <Mark working={state === "working"} color={state === "working" ? "text" : "text3"} size={15} />
-      <T size="sub" weight="500" color={state === "working" ? "text" : "text2"}>
+      <Mark working={state === "working"} color={state === "working" ? "textPrimary" : "textTertiary"} size={15} />
+      <T size="sub" weight="500" color={state === "working" ? "textPrimary" : "textSecondary"}>
         {bot}
       </T>
-      <T size="sub" color="text3">
+      <T size="sub" color="textTertiary">
         {STATE_LABEL[state]}
       </T>
     </View>
@@ -110,7 +110,7 @@ export default function ChatScreen() {
             root && !view?.hasMore ? (
               <View>
                 <Message m={root} me={me} refs={refs} />
-                <T size="small" color="text3" style={s.replies}>
+                <T size="small" color="textTertiary" style={s.replies}>
                   {messages.length ? `${messages.length} ${messages.length === 1 ? "reply" : "replies"}` : "No replies yet"}
                 </T>
               </View>

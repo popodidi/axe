@@ -1,4 +1,5 @@
 /** A message's Markdown as native text. HTML stays text; a link opens in the browser, `http(s)` only. */
+import { actionIcons, controlHeight, radius } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
 import { lexer, type Token, type Tokens } from "marked";
 import { memo, useMemo, useState, type ReactNode } from "react";
@@ -53,14 +54,14 @@ function Code({ text }: { text: string }) {
       setTimeout(() => setCopied(false), 1500);
     });
   return (
-    <View style={[s.pre, { backgroundColor: theme.surface1 }]}>
+    <View style={[s.pre, { backgroundColor: theme.codeBg }]}>
       <ScrollView horizontal style={s.fill} contentContainerStyle={s.preText}>
         <T size="sub" selectable style={{ fontFamily: MONO }}>
           {text}
         </T>
       </ScrollView>
       <Pressable accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy code"} onPress={copy} style={s.copy}>
-        <Glyph name={copied ? "check" : "copy"} size={16} />
+        <Glyph icon={copied ? actionIcons.check : actionIcons.copy} size={16} />
       </Pressable>
     </View>
   );
@@ -77,9 +78,9 @@ function Table({ t }: { t: Tokens.Table }) {
     <ScrollView horizontal>
       <View>
         {rows.map((r, i) => (
-          <View key={i} style={[s.tr, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.border }]}>
+          <View key={i} style={[s.tr, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.borderColor }]}>
             {r.map((c, j) => (
-              <T key={j} size="sub" selectable weight={i ? "400" : "600"} color={i ? "text" : "text2"} style={[s.td, { width: widths[j], textAlign: t.align[j] ?? "left" }]}>
+              <T key={j} size="sub" selectable weight={i ? "400" : "600"} color={i ? "textPrimary" : "textSecondary"} style={[s.td, { width: widths[j], textAlign: t.align[j] ?? "left" }]}>
                 {inline(c.tokens, theme.surface2)}
               </T>
             ))}
@@ -96,7 +97,7 @@ function List({ t }: { t: Tokens.List }) {
     <View style={s.list}>
       {t.items.map((item, i) => (
         <View key={i} style={s.item}>
-          <T color="text3" style={{ minWidth: 17 * scale }}>
+          <T color="textTertiary" style={{ minWidth: 17 * scale }}>
             {item.task ? (item.checked ? "☑" : "☐") : t.ordered ? `${Number(t.start || 1) + i}.` : "•"}
           </T>
           <View style={s.fill}>
@@ -134,7 +135,7 @@ function Blocks({ tokens, tight = false, ...text }: { tokens: Token[]; tight?: b
           case "blockquote":
             return (
               <View key={i} style={s.quote}>
-                <Blocks tokens={(t as Tokens.Blockquote).tokens} color="text2" />
+                <Blocks tokens={(t as Tokens.Blockquote).tokens} color="textSecondary" />
               </View>
             );
           case "hr":
@@ -168,9 +169,9 @@ const s = StyleSheet.create({
   del: { textDecorationLine: "line-through" },
   link: { textDecorationLine: "underline" },
   code: { fontFamily: MONO, fontSize: 15 },
-  pre: { borderRadius: 12, flexDirection: "row", alignItems: "flex-start" },
+  pre: { borderRadius: radius.md, flexDirection: "row", alignItems: "flex-start" },
   preText: { padding: 14, paddingRight: 4 },
-  copy: { minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" },
+  copy: { minWidth: controlHeight.touch, minHeight: controlHeight.touch, alignItems: "center", justifyContent: "center" },
   list: { gap: 6 },
   item: { flexDirection: "row" },
   quote: { paddingLeft: 16 },

@@ -130,7 +130,8 @@ left edge glides between the two on the compositor
   that no longer resolves is dropped (`components/hud.tsx`,
   `workspace-store.ts` `pruneLayout`). Open layers, drag state and remote
   control prompts are never stored.
-- Tokens: `src/renderer/styles/desktop-tokens.css` (`--frame`,
+- Tokens: the shared ones in `packages/tokens`; Desktop's own in
+  `src/renderer/styles/desktop-tokens.css` (`--frame`,
   `--workspace-radius`, `--side-*`, `--shadow-companion`/`--shadow-docked`,
   `--companion-*`, and `--drive-*` for remote control's frame, flash and
   pill).

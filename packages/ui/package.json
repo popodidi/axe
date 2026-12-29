@@ -27,6 +27,7 @@
   },
   "dependencies": {
     "@axe-os/api-types": "*",
+    "@axe-os/tokens": "*",
     "@base-ui/react": "^1.9.0",
     "fast-check": "^4.11.0",
     "katex": "^0.19.1",

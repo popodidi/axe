@@ -1,11 +1,12 @@
 /**
  * `axe-widget://sandbox/tokens.css`: the Quiet tokens Desktop itself uses
- * (`@axe-os/ui` brand + accent tokens, inlined at build time) plus a thin
+ * (`@axe-os/ui` brand + accent tokens and base styles, inlined at build time) plus a thin
  * sandbox base, so a Tier-2 widget inherits Desktop's surfaces, text
  * tones, radii and spacing in both themes without bundling its own CSS.
  * The bootstrap sets `data-theme` on `<html>`, which the tokens key on.
  */
 import accentTokens from "@axe-os/ui/styles/accent-tokens.css?raw";
+import baseStyles from "@axe-os/ui/styles/base.css?raw";
 import brandTokens from "@axe-os/ui/styles/brand-tokens.css?raw";
 
 // The native view sits inside the pane rim on the focused pane surface.
@@ -34,4 +35,4 @@ body {
 }
 `;
 
-export const SANDBOX_TOKENS_CSS = `${brandTokens}\n${accentTokens}\n${SANDBOX_BASE}`;
+export const SANDBOX_TOKENS_CSS = `${brandTokens}\n${baseStyles}\n${accentTokens}\n${SANDBOX_BASE}`;

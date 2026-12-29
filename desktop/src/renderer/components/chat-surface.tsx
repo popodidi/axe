@@ -52,7 +52,8 @@
  * (`@axe-os/ui` SlidePane): wide, the boundary moves; narrow, the pane
  * slides over the primary chat from the right. Reduced motion: at once.
  */
-import { SlidePane, usePaneMotion } from "@axe-os/ui";
+import { actionIcons } from "@axe-os/tokens";
+import { IconShapes, SlidePane, usePaneMotion } from "@axe-os/ui";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { botsOf, flagsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
 import { CAP, chatTitle, cleanDisplayTitle } from "@axe-os/client-core";
@@ -804,9 +805,7 @@ function ArchivedThreadFooter({ parentTitle, onBack }: { parentTitle: string; on
 function ArchiveGlyph() {
   return (
     <svg className={styles.headerActionGlyph} viewBox="0 0 16 16" aria-hidden="true">
-      <rect x="2" y="2.5" width="12" height="3" rx="0.75" />
-      <path d="M3.25 5.5v7.25a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V5.5" />
-      <path d="M6.25 8.5h3.5" />
+      <IconShapes icon={actionIcons.archive} />
     </svg>
   );
 }
@@ -823,7 +822,7 @@ function FocusGlyph({ focused }: { focused: boolean }) {
 function PencilGlyph() {
   return (
     <svg className={styles.threadTitlePen} viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M10.5 2.5l3 3-8 8H2.5v-3z" />
+      <IconShapes icon={actionIcons.rename} />
     </svg>
   );
 }

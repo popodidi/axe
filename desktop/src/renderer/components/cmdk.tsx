@@ -23,6 +23,8 @@
  * stops (stale replies dropped).
  */
 import { ago, botState, type BotState, chatTitle, cleanDisplayTitle } from "@axe-os/client-core";
+import { kindIcons } from "@axe-os/tokens";
+import { IconShapes } from "@axe-os/ui";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   botsOf,
@@ -344,146 +346,11 @@ export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = [], f
 
 /** Distinct geometric glyphs per item type (non-mascot, recognizable without color). */
 function KindGlyph({ kind }: { kind: CmdkItemKind }) {
-  switch (kind) {
-    case "bot":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.75" />
-          <path d="M5.75 10.25 8 5.25l2.25 5M6.5 8.75h3" />
-        </svg>
-      );
-    case "thread":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M4.25 3.25v5.5a2 2 0 0 0 2 2h5.5" />
-          <path d="M9.5 8.5 11.75 10.75 9.5 13" />
-        </svg>
-      );
-    case "readonly":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M2.5 8s2.25-3.5 5.5-3.5S13.5 8 13.5 8s-2.25 3.5-5.5 3.5S2.5 8 2.5 8Z" />
-          <circle cx="8" cy="8" r="1.5" />
-        </svg>
-      );
-    case "task":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.25" />
-          <path d="M5.5 8.25 7.25 10 10.75 6" />
-        </svg>
-      );
-    case "doc":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M4.25 2.5h5l3 3v8a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z" />
-          <path d="M9.25 2.5v3h3M5.75 8.25h4.5M5.75 10.75h3" />
-        </svg>
-      );
-    case "blob":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M10.75 4.75 6.5 9a1.5 1.5 0 0 0 2.12 2.12l4.25-4.25a3 3 0 1 0-4.24-4.24L4.25 7a4.5 4.5 0 0 0 6.36 6.36l3.14-3.14" />
-        </svg>
-      );
-    case "widget":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="2.75" width="4.5" height="4.5" rx="1.25" />
-          <rect x="8.75" y="2.75" width="4.5" height="4.5" rx="1.25" />
-          <rect x="2.75" y="8.75" width="4.5" height="4.5" rx="1.25" />
-          <rect x="8.75" y="8.75" width="4.5" height="4.5" rx="2.25" />
-        </svg>
-      );
-    case "browser":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M2.75 8h10.5M8 2.5c1.65 1.55 2.5 3.4 2.5 5.5S9.65 11.95 8 13.5C6.35 11.95 5.5 10.1 5.5 8S6.35 4.05 8 2.5Z" />
-        </svg>
-      );
-    case "action":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M8.75 2.25 4.25 9h3.75l-.75 4.75L11.75 7H8l.75-4.75Z" />
-        </svg>
-      );
-    case "board":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M6.5 4.25h6.75M6.5 8h6.75M6.5 11.75h6.75" />
-          <path d="M2.75 4.25 3.5 5l1.25-1.5M2.75 8l.75.75L4.75 7.25M2.75 11.75l.75.75 1.25-1.5" />
-        </svg>
-      );
-    case "cost":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M2.75 13.25h10.5" />
-          <path d="M4.25 13.25v-4M7.25 13.25v-7M10.25 13.25v-5M13.25 13.25V3.5" />
-        </svg>
-      );
-    case "runs":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M1.75 8h2.5l1.5-4 3 8 1.75-4h3.75" />
-        </svg>
-      );
-    case "attention":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M8 2.25a4 4 0 0 0-4 4v2.5l-1.25 2.5h10.5L12 8.75v-2.5a4 4 0 0 0-4-4Z" />
-          <path d="M6.5 13.25a1.5 1.5 0 0 0 3 0" />
-        </svg>
-      );
-    case "services":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="2.75" width="10.5" height="4.25" rx="1.25" />
-          <rect x="2.75" y="9" width="10.5" height="4.25" rx="1.25" />
-          <path d="M5.25 4.875h.5M5.25 11.125h.5" />
-        </svg>
-      );
-    case "fleet":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <circle cx="8" cy="3.75" r="1.75" />
-          <circle cx="3.75" cy="12.25" r="1.75" />
-          <circle cx="12.25" cy="12.25" r="1.75" />
-          <path d="M7.2 5.35 4.6 10.65M8.8 5.35l2.6 5.3M5.5 12.25h5" />
-        </svg>
-      );
-    case "goals":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <circle cx="8" cy="8" r="5.5" />
-          <circle cx="8" cy="8" r="2.5" />
-        </svg>
-      );
-    case "pulse":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <circle cx="3.5" cy="4" r="1.5" />
-          <circle cx="3.5" cy="12" r="1.5" />
-          <circle cx="12.5" cy="8" r="1.75" />
-          <path d="M5 4c3 0 2.5 4 5.75 4M5 12c3 0 2.5-4 5.75-4" />
-        </svg>
-      );
-    case "terminal":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
-          <path d="m4.75 6 2 2-2 2M8.5 10.25h2.75" />
-        </svg>
-      );
-    case "settings":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M2.75 5h5.5M11.75 5h1.5M2.75 11h1.5M7.75 11h5.5" />
-          <circle cx="10" cy="5" r="1.75" />
-          <circle cx="6" cy="11" r="1.75" />
-        </svg>
-      );
-  }
+  return (
+    <svg className={styles.glyph} viewBox="0 0 16 16">
+      <IconShapes icon={kindIcons[kind]} />
+    </svg>
+  );
 }
 
 /** Bundled overview panes, and Terminal, reachable from ⌘K by name (shown when the query matches one of `words`). */

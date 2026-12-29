@@ -12,6 +12,8 @@
  * - Browser Back / Forward / Reload / External Open / HTTPS / HTTP share the
  *   exact same viewBox and stroke language.
  */
+import { headerIcons } from "@axe-os/tokens";
+import { IconShapes } from "@axe-os/ui";
 import type { ReactNode } from "react";
 
 function PaneIcon({
@@ -94,8 +96,7 @@ export function ReadingModeIcon({ className }: { className?: string }) {
 export function CloseIcon({ className }: { className?: string }) {
   return (
     <PaneIcon className={className}>
-      <path d="M4.5 4.5 11.5 11.5" />
-      <path d="M11.5 4.5 4.5 11.5" />
+      <IconShapes icon={headerIcons.close} />
     </PaneIcon>
   );
 }
@@ -103,9 +104,7 @@ export function CloseIcon({ className }: { className?: string }) {
 export function MoreIcon({ className }: { className?: string }) {
   return (
     <PaneIcon className={className}>
-      <circle cx="4" cy="8" r="1" fill="currentColor" stroke="none" />
-      <circle cx="8" cy="8" r="1" fill="currentColor" stroke="none" />
-      <circle cx="12" cy="8" r="1" fill="currentColor" stroke="none" />
+      <IconShapes icon={headerIcons.more} />
     </PaneIcon>
   );
 }
@@ -113,7 +112,7 @@ export function MoreIcon({ className }: { className?: string }) {
 export function BackIcon({ className }: { className?: string }) {
   return (
     <PaneIcon className={className}>
-      <path d="M9.75 3.75 5.5 8l4.25 4.25" />
+      <IconShapes icon={headerIcons.back} />
     </PaneIcon>
   );
 }
@@ -138,8 +137,7 @@ export function ReloadIcon({ className }: { className?: string }) {
 export function ExternalOpenIcon({ className }: { className?: string }) {
   return (
     <PaneIcon className={className}>
-      <path d="M5 11 11.5 4.5" />
-      <path d="M6.75 4.5h4.75v4.75" />
+      <IconShapes icon={headerIcons.external} />
     </PaneIcon>
   );
 }

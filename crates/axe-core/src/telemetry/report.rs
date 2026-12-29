@@ -223,8 +223,8 @@ fn lists() -> &'static Lists {
     }
     static LISTS: OnceLock<Lists> = OnceLock::new();
     LISTS.get_or_init(|| {
-        let text = include_str!("../../../../telemetry/report.json");
-        let File { events, names } = serde_json::from_str(text).expect("report.json");
+        let File { events, names } =
+            serde_json::from_str(axe_telemetry::REPORT_LISTS).expect("report.json");
         Lists { events, names }
     })
 }
