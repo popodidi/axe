@@ -125,9 +125,9 @@ export const overSelection = (p: Pick<ContextMenuParams, "x" | "y" | "selectionT
   return !!p.selectionText.trim() && p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height;
 };
 
-/** Whether a page's link has the one word selected that macOS selects under a right-click: nobody asked to copy that. */
+/** Whether only a page's link is selected, as macOS does under a right-click: nobody asked to copy that. */
 export const pressSelected = (p: Pick<ContextMenuParams, "linkURL" | "linkText" | "selectionText">, mac: boolean) =>
-  mac && !!p.linkURL && !/\s/.test(p.selectionText.trim()) && p.linkText.includes(p.selectionText.trim());
+  mac && !!p.linkURL && p.linkText.includes(p.selectionText.trim());
 
 /**
  * The last right-click on a picture in a stored HTML page, by window. The
@@ -175,13 +175,14 @@ export const chooser =
     new Promise((done) => popup(toTemplate(entries, done), () => setTimeout(() => done(null), waitMs), at));
 
 type Editor = { cut(): void; copy(): void; paste(): void; selectAll(): void; replaceMisspelling(word: string): void; showDefinitionForSelection(): void };
-type TextClick = Pick<ContextMenuParams, "isEditable" | "selectionText" | "editFlags" | "misspelledWord" | "dictionarySuggestions" | "spellcheckEnabled" | "formControlType">;
+type TextClick = Pick<ContextMenuParams, "isEditable" | "selectionText" | "editFlags" | "misspelledWord" | "dictionarySuggestions" | "formControlType">;
 const MAX_SUGGESTIONS = 5;
 
 /** The items for the text under the pointer; none where there is nothing to do. `shell`: it is a terminal's, which only copies and pastes. */
 export function textItems(wc: Editor, p: TextClick, { mac, shell = false }: { mac: boolean; shell?: boolean }): MenuItemConstructorOptions[] {
   if (p.isEditable) {
-    const spelling = p.misspelledWord && p.spellcheckEnabled && p.formControlType !== "input-password" ? p.dictionarySuggestions.slice(0, MAX_SUGGESTIONS) : [];
+    // A field without spell check has no misspelled word. (`spellcheckEnabled` is false on macOS even where it checks.)
+    const spelling = p.misspelledWord && p.formControlType !== "input-password" ? p.dictionarySuggestions.slice(0, MAX_SUGGESTIONS) : [];
     return [
       ...spelling.map((word, i): MenuItemConstructorOptions => ({ id: `spelling-${i}`, label: word, click: () => wc.replaceMisspelling(word) })),
       ...(spelling.length ? [{ type: "separator" as const }] : []),

@@ -101,7 +101,7 @@ test("an empty place of a web page goes back, forward and reloads", async () => 
   await expect.poll(at, { timeout: 15_000 }).toBe("/status");
   const empty = () => sys.rightClickInPage("#empty");
   await sys.menu(empty, ["Reload"]);
-  // No Copy of the word macOS selects under the press.
+  // No Copy of the link macOS selects under the press.
   await sys.menu(() => sys.rightClickInPage("a"), ["Open", "Open in canvas", "Open in browser", "-", "Copy link"], "Open");
   await expect.poll(at).toBe("/history");
   await sys.menu(empty, ["Back", "Reload"], "Back");
@@ -189,4 +189,14 @@ test("on the Mac a misspelled word has suggestions, and a pick replaces it", asy
   expect(items.slice(items.indexOf("-"))).toEqual(["-", "Cut", "Copy", "Paste", "Select all"]);
   await sys.menu(onWord, items, "release");
   await expect(field).toHaveText("Ship the release notes");
+  // The same word in a field that does not ask for it, as an address or a key.
+  await page.evaluate(() => {
+    const plain = document.body.appendChild(document.createElement("input"));
+    plain.id = "plain";
+    plain.style.cssText = "position:fixed;top:60px;left:20px;width:200px;z-index:9999";
+  });
+  await page.locator("#plain").click();
+  await page.keyboard.type("relase notes ");
+  await page.waitForTimeout(3000);
+  await sys.menu(() => page.locator("#plain").click({ button: "right", position: { x: 15, y: 8 } }), FIELD);
 });

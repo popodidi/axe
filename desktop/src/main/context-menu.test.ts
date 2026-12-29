@@ -4,7 +4,7 @@ import { PageClicks, actionEntries, chooser, linkItems, overSelection, pageMedia
 
 const flags = { canUndo: false, canRedo: false, canCut: true, canCopy: true, canPaste: true, canDelete: true, canSelectAll: true, canEditRichly: true };
 
-const text = { isEditable: false, selectionText: "", editFlags: flags, misspelledWord: "", dictionarySuggestions: [] as string[], spellcheckEnabled: true, formControlType: "none" as const };
+const text = { isEditable: false, selectionText: "", editFlags: flags, misspelledWord: "", dictionarySuggestions: [] as string[], formControlType: "none" as const };
 
 describe("text menus", () => {
   const editor = () => ({ cut: vi.fn(), copy: vi.fn(), paste: vi.fn(), selectAll: vi.fn(), replaceMisspelling: vi.fn(), showDefinitionForSelection: vi.fn() });
@@ -40,7 +40,7 @@ describe("text menus", () => {
   it("a password, and a field without spell check, have no suggestions", () => {
     const wrong = { isEditable: true, misspelledWord: "relase", dictionarySuggestions: ["release"] };
     expect(labels({ ...wrong, formControlType: "input-password" })).toBe(FIELD);
-    expect(labels({ ...wrong, spellcheckEnabled: false })).toBe(FIELD);
+    expect(labels({ ...wrong, misspelledWord: "" })).toBe(FIELD);
   });
 
   it("a shell only copies and pastes", () => {
@@ -48,11 +48,12 @@ describe("text menus", () => {
     expect(labels({ isEditable: true, editFlags: { ...flags, canCopy: false } }, { shell: true })).toBe("(Copy), Paste");
   });
 
-  it("the word macOS selects under a right-click on a link is nobody's selection", () => {
+  it("what macOS selects under a right-click on a link is nobody's selection", () => {
     const link = { linkURL: "https://example.com", linkText: "All the issues", selectionText: "issues" };
     expect(pressSelected(link, true)).toBe(true);
     expect(pressSelected(link, false)).toBe(false);
-    expect(pressSelected({ ...link, selectionText: "All the issues" }, true)).toBe(false);
+    expect(pressSelected({ ...link, selectionText: "All the issues" }, true)).toBe(true);
+    expect(pressSelected({ ...link, selectionText: "See All the issues" }, true)).toBe(false);
     expect(pressSelected({ ...link, linkURL: "" }, true)).toBe(false);
   });
 });
