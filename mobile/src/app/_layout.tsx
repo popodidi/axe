@@ -22,7 +22,8 @@ export default function Layout() {
             sheetInitialDetentIndex: 0,
             sheetGrabberVisible: true,
             sheetCornerRadius: Platform.OS === "android" ? 28 : undefined,
-            contentStyle: { backgroundColor: theme.surface1 },
+            // iOS gives what is in a sheet no height of its own unless its end is tied to the sheet's.
+            contentStyle: { backgroundColor: theme.surface1, ...(Platform.OS === "ios" && { bottom: 0 }) },
           }}
         />
       </Stack>

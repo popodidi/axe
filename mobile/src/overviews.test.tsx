@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { router } from "expo-router";
 import { renderRouter } from "expo-router/testing-library";
 import * as SecureStore from "expo-secure-store";
-import { AppState, type AppStateStatus } from "react-native";
+import { AppState, StyleSheet, type AppStateStatus } from "react-native";
 import { SAMPLE_NOW, sampleBotRuns, sampleLoad, sampleNodes, sampleRuntimes, sampleTaskRuns, sampleTasks } from "../../packages/client-core/src/widget-sample";
 import { session } from "./session";
 import { FakeServer, said } from "./test/fake-server";
@@ -253,4 +253,12 @@ test("a long list makes only the rows near the screen", async () => {
   await open("axe.tasks");
   await waitFor(() => expect(rows().length).toBeGreaterThan(5));
   expect(rows().length).toBeLessThan(60);
+});
+
+test("a filter's menu opens under the finger: a touch in an iPhone's sheet counts pageY from the sheet's top", async () => {
+  await open("axe.tasks");
+  await rest();
+  await fireEvent.press(screen.getByRole("button", { name: /^Owner: / }), { nativeEvent: { pageY: 130, screenY: 480 } });
+  const menu = screen.getByLabelText("Owner");
+  expect(StyleSheet.flatten(menu.props.style).top).toBe(500);
 });

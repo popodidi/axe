@@ -99,6 +99,8 @@ export default function Open() {
   return (
     <Follow.Provider value={go}>
       <View style={[height ? { height } : s.fill, { backgroundColor: theme.surface1, paddingBottom: buttons }]}>
+        {/* iOS stretches a list it finds by way of first children over the whole sheet, header and all. This one ends its search. */}
+        {Platform.OS === "ios" && <View collapsable={false} />}
         <Grabber />
         <SafeAreaInsetsContext.Provider value={inner}>
           <View style={s.fill}>

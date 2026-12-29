@@ -7,7 +7,7 @@
 import { same, taskTone, type Action, type Bar, type Block, type BlockOf, type BlockType, type Card, type Filter, type Mark as Sign, type Row as Item, type Tone, type Values } from "@axe-os/client-core";
 import { actionIcons, controlHeight, headerIcons, radius, stateIcons, type Icon } from "@axe-os/tokens";
 import { Fragment, memo, useState, type ReactElement } from "react";
-import { Pressable, StyleSheet, TextInput, View } from "react-native";
+import { Platform, Pressable, StyleSheet, TextInput, View, type GestureResponderEvent } from "react-native";
 import { useTheme, type Theme } from "../theme";
 import { chevronIcon, Dot, Glyph, Mark, useScale } from "../ui/glyphs";
 import { Menu, usePick } from "../ui/menu";
@@ -71,12 +71,18 @@ function Option({ label, picked, onPress }: { label: string; picked: boolean; on
   );
 }
 
+/** Where on the screen a touch was: on iOS `pageY` counts from the top of the sheet. A screen reader's press has no place. */
+function touchY({ nativeEvent: e }: GestureResponderEvent): number {
+  const y = Platform.OS === "ios" ? (e as { screenY?: number }).screenY : e.pageY;
+  return y ?? 200;
+}
+
 function Choose({ filter: f, ctx }: { filter: Exclude<Filter, { kind: "search" }>; ctx: BlockContext }) {
   const [at, setAt] = useState<number | null>(null);
   const label = f.options.find((o) => o.value === f.value)?.label ?? f.label;
   return (
     <>
-      <Pressable accessibilityRole="button" accessibilityLabel={`${f.label}: ${label}`} accessibilityState={{ expanded: at !== null }} onPress={(e) => setAt(e.nativeEvent.pageY + 20)} style={({ pressed }) => [s.choose, pressed && s.pressed]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${f.label}: ${label}`} accessibilityState={{ expanded: at !== null }} onPress={(e) => setAt(touchY(e) + 20)} style={({ pressed }) => [s.choose, pressed && s.pressed]}>
         <T size="sub" color="textSecondary" numberOfLines={1} style={s.shrink}>
           {label}
         </T>
