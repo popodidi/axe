@@ -11,6 +11,7 @@
  *   line follows the pointer, so nothing else moves; on drop the rows glide
  *   to their new slots. Alt/Option+Arrow moves the focused tab.
  */
+import { IconShapes } from "@axe-os/ui";
 import {
   useEffect,
   useLayoutEffect,
@@ -19,56 +20,12 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import type { PaneInstance } from "../../shared/canvas/contract";
+import { widgetHeading, widgetOf } from "@axe-os/client-core";
 import { collectPaneIds } from "../../shared/canvas/split-tree";
 import { moveTabInList, type PaneTitle, type TabRailPlacement, type WorkspaceTab } from "../workspace-store";
 import { tabNumberKeycap, type TabNumber } from "../../shared/shortcuts";
 import { itemMenu, type ItemActions } from "../link-menu";
 import styles from "./canvas-tab-rail.module.css";
-
-function defaultPaneTitle(pane: PaneInstance): string {
-  switch (pane.widgetId) {
-    case "axe.doc":
-      return String(pane.bindings.path ?? "Document");
-    case "axe.blob":
-      return String(
-        pane.bindings.name ??
-          (typeof pane.bindings.sha256 === "string" ? pane.bindings.sha256.slice(0, 12) : "Blob"),
-      );
-    case "axe.task":
-      return `Task #${String(pane.bindings.taskId ?? "")}`;
-    case "axe.chat":
-      return `Chat #${String(pane.bindings.chatId ?? "")}`;
-    case "axe.browser":
-      return typeof pane.bindings.tunnelId === "string"
-        ? `Tunnel ${pane.bindings.tunnelId}`
-        : String(pane.bindings.url ?? "Browser");
-    case "axe.tasks":
-      return "Tasks";
-    case "axe.cost":
-      return "Cost & Usage";
-    case "axe.runs":
-      return "Runs";
-    case "axe.run":
-      return pane.bindings.source === "bot" ? `Bot run #${String(pane.bindings.runId ?? "")}` : `Run #${String(pane.bindings.runId ?? "")}`;
-    case "axe.attention":
-      return "Attention";
-    case "axe.services":
-      return "Services";
-    case "axe.fleet":
-      return "Fleet";
-    case "axe.goals":
-      return "Goals";
-    case "axe.pulse":
-      return "Pulse";
-    case "axe.terminal":
-      return "Terminal";
-    default:
-      return pane.widgetId;
-  }
-}
-
-const OVERVIEWS = new Set(["axe.tasks", "axe.cost", "axe.runs", "axe.attention", "axe.services", "axe.fleet", "axe.goals", "axe.pulse"]);
 
 export function deriveTabLabel(tab: WorkspaceTab, titles: Record<string, PaneTitle>): string {
   if (tab.title) return tab.title;
@@ -81,8 +38,9 @@ export function deriveTabLabel(tab: WorkspaceTab, titles: Record<string, PaneTit
   const pane = primaryId ? tab.panes[primaryId] : undefined;
   if (!pane) return "Canvas";
   // Overview panes title their scope ("Active", "Last 7 days"); the tab names the view.
-  if (OVERVIEWS.has(pane.widgetId)) return defaultPaneTitle(pane);
-  return titles[pane.paneId]?.title ?? defaultPaneTitle(pane);
+  const widget = widgetOf(pane.widgetId);
+  const title = widget?.search ? widget.title : widgetHeading(pane.widgetId, pane.bindings);
+  return widget?.overview ? title : (titles[pane.paneId]?.title ?? title);
 }
 
 function primaryWidgetKind(tab: WorkspaceTab): string | null {
@@ -96,118 +54,22 @@ function primaryWidgetKind(tab: WorkspaceTab): string | null {
 }
 
 function TabKindIcon({ kind }: { kind: string | null }) {
-  switch (kind) {
-    case "axe.doc":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <path d="M4.25 2.5h5l3 3v8a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z" />
-          <path d="M9.25 2.5v3h3M5.75 8.25h4.5M5.75 10.75h3" />
-        </svg>
-      );
-    case "axe.task":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.25" />
-          <path d="M5.5 8.25 7.25 10 10.75 6" />
-        </svg>
-      );
-    case "axe.blob":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <path d="M10.75 4.75 6.5 9a1.5 1.5 0 0 0 2.12 2.12l4.25-4.25a3 3 0 1 0-4.24-4.24L4.25 7a4.5 4.5 0 0 0 6.36 6.36l3.14-3.14" />
-        </svg>
-      );
-    case "axe.chat":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <path d="M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7l-2.75 2V11H4.5A1.5 1.5 0 0 1 3 9.5v-5Z" />
-        </svg>
-      );
-    case "axe.browser":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M2.75 8h10.5M8 2.5c1.5 1.5 2.25 3.4 2.25 5.5S9.5 12 8 13.5C6.5 12 5.75 10.1 5.75 8S6.5 4 8 2.5Z" />
-        </svg>
-      );
-    case "axe.tasks":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <path d="M6.5 4.25h6.75M6.5 8h6.75M6.5 11.75h6.75" />
-          <path d="M2.75 4.25 3.5 5l1.25-1.5M2.75 8l.75.75L4.75 7.25M2.75 11.75l.75.75 1.25-1.5" />
-        </svg>
-      );
-    case "axe.cost":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <path d="M2.75 13.25h10.5" />
-          <path d="M4.25 13.25v-4M7.25 13.25v-7M10.25 13.25v-5M13.25 13.25V3.5" />
-        </svg>
-      );
-    case "axe.runs":
-    case "axe.run":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <path d="M1.75 8h2.5l1.5-4 3 8 1.75-4h3.75" />
-        </svg>
-      );
-    case "axe.attention":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <path d="M8 2.25a4 4 0 0 0-4 4v2.5l-1.25 2.5h10.5L12 8.75v-2.5a4 4 0 0 0-4-4Z" />
-          <path d="M6.5 13.25a1.5 1.5 0 0 0 3 0" />
-        </svg>
-      );
-    case "axe.services":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <rect x="2.75" y="2.75" width="10.5" height="4.25" rx="1.25" />
-          <rect x="2.75" y="9" width="10.5" height="4.25" rx="1.25" />
-          <path d="M5.25 4.875h.5M5.25 11.125h.5" />
-        </svg>
-      );
-    case "axe.fleet":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <circle cx="8" cy="3.75" r="1.75" />
-          <circle cx="3.75" cy="12.25" r="1.75" />
-          <circle cx="12.25" cy="12.25" r="1.75" />
-          <path d="M7.2 5.35 4.6 10.65M8.8 5.35l2.6 5.3M5.5 12.25h5" />
-        </svg>
-      );
-    case "axe.goals":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <circle cx="8" cy="8" r="5.5" />
-          <circle cx="8" cy="8" r="2.5" />
-        </svg>
-      );
-    case "axe.pulse":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-          <circle cx="3.5" cy="4" r="1.5" />
-          <circle cx="3.5" cy="12" r="1.5" />
-          <circle cx="12.5" cy="8" r="1.75" />
-          <path d="M5 4c3 0 2.5 4 5.75 4M5 12c3 0 2.5-4 5.75-4" />
-        </svg>
-      );
-    case "axe.terminal":
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
-          <path d="m4.75 6 2 2-2 2M8.5 10.25h2.75" />
-        </svg>
-      );
-    default:
-      return (
-        <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+  const icon = kind === null ? undefined : widgetOf(kind)?.icon;
+  const round = kind === "axe.terminal" ? "round" : undefined;
+  return (
+    <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap={round} strokeLinejoin={round} aria-hidden="true">
+      {icon ? (
+        <IconShapes icon={icon} />
+      ) : (
+        <>
           <rect x="2.75" y="2.75" width="4.25" height="4.25" rx="1" />
           <rect x="9" y="2.75" width="4.25" height="4.25" rx="1" />
           <rect x="2.75" y="9" width="4.25" height="4.25" rx="1" />
           <rect x="9" y="9" width="4.25" height="4.25" rx="1" />
-        </svg>
-      );
-  }
+        </>
+      )}
+    </svg>
+  );
 }
 
 function PlusIcon() {

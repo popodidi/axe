@@ -30,6 +30,7 @@
  * no runtime that can run work shows "No runtime connected on this Mac"
  * above the chat, with "Connect runtime ↗" to the Portal's Runtimes.
  */
+import { chatTitle } from "@axe-os/client-core";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@axe-os/ui";
 import { useCompanionLayout, useWindowSize } from "../companion-motion";
@@ -53,7 +54,7 @@ import { useProfiles } from "../profiles";
 import { useConnection } from "../use-connection";
 import { BotPicker } from "./bot-picker";
 import { ChatRail } from "./chat-rail";
-import { chatTitle, ChatSurface } from "./chat-surface";
+import { ChatSurface } from "./chat-surface";
 import { Cmdk } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
 import { createFree, FirstRun } from "./first-run";

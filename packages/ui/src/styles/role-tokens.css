@@ -1,0 +1,26 @@
+/* What the shared colors mean: states, data, liveness and diffs.
+ * Generated from packages/tokens/src/source.ts by `npm -w @axe-os/tokens run generate`.
+ * Do not edit: CI fails on a difference.
+ */
+:root {
+  --action-danger-bg: var(--status-danger);
+  --action-danger-fg: var(--action-fg);
+  --state-pending-fg: var(--accent-purple);
+  --state-pending-bg: var(--accent-purple-bg);
+  --state-in-progress-fg: var(--accent-blue);
+  --state-in-progress-bg: var(--accent-blue-bg);
+  --state-blocked-fg: var(--accent-amber);
+  --state-blocked-bg: var(--accent-amber-bg);
+  --state-escalated-fg: var(--status-danger);
+  --state-escalated-bg: var(--status-danger-bg);
+  --state-done-fg: var(--accent-teal);
+  --state-done-bg: var(--accent-teal-bg);
+  --chart-fill: var(--accent-teal);
+  --option-selected-fg: var(--accent-blue);
+  --option-selected-bg: var(--accent-blue-bg);
+  --live: var(--accent-teal);
+  --idle: var(--text-disabled);
+  --warn: var(--accent-amber);
+  --diff-add: var(--status-success);
+  --diff-remove: var(--status-danger);
+}

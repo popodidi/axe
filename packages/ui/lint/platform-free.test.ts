@@ -40,6 +40,7 @@ describe("a shared package may not use", () => {
   ])("%s", (_name, code) => {
     expect(lint(code)).toBeGreaterThan(0);
     expect(lint(code, "packages/data-hub/src/x.ts")).toBeGreaterThan(0);
+    expect(lint(code, "packages/tokens/src/x.ts")).toBeGreaterThan(0);
   });
 });
 
@@ -47,6 +48,7 @@ describe("a shared package may use", () => {
   test.each([
     ["its own files", 'export * from "./frames";'],
     ["the wire types", 'import type { Chat } from "@axe-os/api-types"; export type C = Chat;'],
+    ["the data views", 'import type { ViewSpec } from "@axe-os/data-hub"; export type V = ViewSpec;'],
     ["the language", "export const m = new Map<string, Promise<Partial<Record<string, number>>>>(); JSON.parse('1');"],
     ["timers and aborts", "const c = new AbortController(); export const t: ReturnType<typeof setTimeout> = setTimeout(() => c.abort(), 1); clearTimeout(t);"],
   ])("%s", (_name, code) => expect(lint(code)).toBe(0));

@@ -1597,7 +1597,7 @@ whose `id` matches the folder (`axe doc set widgets/<id>/manifest.json manifest.
 There is no widget registry or table on the server: the docs and blobs
 carry the same permission as any other doc (`doc.rw`, `blob.rw`), so the
 owner, bots and task runs can all publish, read and iterate on them, and
-`axe doc log` keeps every version (`desktop/src/shared/canvas/store-widgets.ts`).
+`axe doc log` keeps every version (`packages/client-core/src/store-widgets.ts`).
 
 - **Discovery:** Desktop lists `GET /api/docs?prefix=widgets` through its
   data hub (`docs.list`, refreshed whenever the server reports a docs

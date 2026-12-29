@@ -25,7 +25,8 @@
  * stays while its menu is open. A right-click has the same actions
  * (`actions`, link-menu.ts).
  */
-import { ActionMenu, AlertDialog, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
+import { actionIcons } from "@axe-os/tokens";
+import { ActionMenu, AlertDialog, IconShapes, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
 import { useLinkDispatch } from "../canvas/link-context";
 import type { LinkModifiers } from "../../shared/canvas/contract";
 import { itemMenu, type ItemActions } from "../link-menu";
@@ -53,20 +54,18 @@ import {
   type Attachment,
   type ChatMessage,
 } from "../../shared/api-types";
-import { parseRef, refWords } from "../../shared/refs";
+import { ACTION_WORDS, decisionOn, DELETE_QUESTION, hasReplies, inlineRefs, messageActions, parseRef, pluralReplies, pressedIn, PressKeys, QUICK_REACTIONS, who, type Decision } from "@axe-os/client-core";
 import { newKey, unwrap, useAxe } from "../api";
 import { useHubRefs as useRefs } from "../hub-client";
 import { useHud, useHudStore } from "../hud-store";
 import { isResizeDragging, onResizeDragEnd } from "../resize-drag";
 import { Markdown as MarkdownText } from "./markdown";
-import { ReplyQuote, who } from "./reply-quote";
+import { ReplyQuote } from "./reply-quote";
 import { DRAFT_TYPE } from "../../shared/privacy";
 import { ReportCard } from "./report-card";
 import { RetroCard } from "./retro-card";
 import { SealedFormCard } from "./sealed-form-card";
 import styles from "./message-view.module.css";
-
-export const QUICK_REACTIONS = ["👍", "👀", "✅", "❤️"];
 
 const TIME_FMT = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
 
@@ -74,8 +73,6 @@ const time = (at: string) => {
   const d = new Date(at);
   return Number.isNaN(d.getTime()) ? "" : TIME_FMT.format(d);
 };
-
-export { who };
 
 const size = (n?: number | null) =>
   n == null ? "" : n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`;
@@ -158,8 +155,8 @@ function Attachments({ list, by, at }: { list: Attachment[]; by: string; at: str
   );
 }
 
-/** The press a message's buttons got: from this view, or the server's record of it (a `button` message). */
-export type Decision = { data: string };
+/** Kept over a chat that closes: trying again never records a second press. */
+const pressKeys = new PressKeys(newKey);
 
 /**
  * A bot's buttons, the message's actions (option A of task 3755): a row of
@@ -176,7 +173,8 @@ function Buttons({ chatId, m, readOnly, decided }: { chatId: number; m: ChatMess
   const [state, setState] = useState<{ data: string; status: "pending" | "done" } | null>(null);
   const [error, setError] = useState("");
   if (!buttons.length) return null;
-  const chosen = state ?? (decided && buttons.some(([, d]) => d === decided.data) ? { data: decided.data, status: "done" as const } : null);
+  const recorded = decisionOn(m, decided);
+  const chosen = state ?? (recorded ? { data: recorded.data, status: "done" as const } : null);
   const press = async (data: string) => {
     // One press per message: a second click while one is in flight or done
     // sends nothing.
@@ -184,8 +182,8 @@ function Buttons({ chatId, m, readOnly, decided }: { chatId: number; m: ChatMess
     setState({ data, status: "pending" });
     setError("");
     try {
-      await unwrap(api.hubAction({ type: "pressButton", chatId, msgId: m.id, data, idempotencyKey: newKey() }));
-      setState({ data, status: "done" });
+      const answer = await unwrap(api.hubAction({ type: "pressButton", chatId, msgId: m.id, data, idempotencyKey: pressKeys.keyFor(m, decided) }));
+      setState({ data: pressedIn(answer, data), status: "done" });
     } catch (e) {
       setState(null);
       setError(e instanceof Error ? e.message : "The press failed");
@@ -286,20 +284,12 @@ function useRefViews(m: ChatMessage) {
   return { refs, views, open };
 }
 
-/** Message text without code and link text, where a `kind:id` word stays
- * text (markdown.tsx): a ref named only there still docks. */
-const proseOf = (text: string) =>
-  text
-    .replace(/```[\s\S]*?(```|$)/g, " ")
-    .replace(/`[^`\n]*`/g, " ")
-    .replace(/\[[^\]\n]*\]\([^)\n]*\)/g, " ");
-
 /** The refs the text names inline (`known`), and the dock of the rest. */
 function useRefParts(m: ChatMessage, text: string) {
   const { refs, views, open } = useRefViews(m);
   const key = JSON.stringify(refs);
   const known = useMemo(() => new Set<string>(JSON.parse(key)), [key]);
-  const inline = useMemo(() => new Set(refWords(proseOf(text), known).map((w) => w.ref)), [text, known]);
+  const inline = useMemo(() => inlineRefs(text, known), [text, known]);
   return {
     known,
     renderRef: (ref: string) => {
@@ -315,43 +305,11 @@ function useRefParts(m: ChatMessage, text: string) {
   };
 }
 
-/** 16px stroke icons for the action bar. */
-const ICONS = {
-  react: (
-    <>
-      <circle cx="7.5" cy="8.5" r="5.5" />
-      <path d="M5.5 10.2c.5.7 1.2 1 2 1s1.5-.3 2-1M5.7 6.8h.01M9.3 6.8h.01M13 1.5v4M11 3.5h4" />
-    </>
-  ),
-  reply: <path d="M6 4 2.5 7.5 6 11M2.5 7.5H9a4.5 4.5 0 0 1 4.5 4.5v1" />,
-  thread: (
-    <>
-      <path d="M2.5 3.5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1H7l-3 2.5v-2.5h-.5a1 1 0 0 1-1-1z" />
-      <path d="M5.5 5.5h5M5.5 8h3" />
-    </>
-  ),
-  show: <path d="M8 2.5v8.5M4 7.5 8 11.5l4-4M3 13.5h10" />,
-  copy: (
-    <>
-      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-      <path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5" />
-    </>
-  ),
-  check: <path d="m3 8.5 3.2 3L13 4.5" />,
-  chevronDown: <path d="m4 6 4 4 4-4" />,
-  more: (
-    <>
-      <circle cx="3.5" cy="8" r=".6" />
-      <circle cx="8" cy="8" r=".6" />
-      <circle cx="12.5" cy="8" r=".6" />
-    </>
-  ),
-};
-
-function Icon({ name }: { name: keyof typeof ICONS }) {
+/** An icon of the action bar. */
+function Icon({ name }: { name: keyof typeof actionIcons }) {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" className={styles.icon}>
-      {ICONS[name]}
+      <IconShapes icon={actionIcons[name]} />
     </svg>
   );
 }
@@ -847,9 +805,9 @@ export const MessageView = memo(function MessageView({
     );
   }
 
-  const showThreadAction = !inThread && !readOnly && !f.deleted && m.kind !== "button";
-  // A thread's root belongs to the main chat: its pane offers Show in chat instead.
-  const showReplyAction = !readOnly && !f.deleted && m.kind !== "button" && !onShowInChat;
+  // A thread's root offers Show in chat instead of Reply.
+  const may = messageActions(m, { me, readOnly, inThread, root: !!onShowInChat });
+  const showThreadAction = may.includes("thread");
   const more: ActionItem[] = [];
   if (f.run && links) more.push({ label: "View run", onSelect: (e) => void links.openLink(`run:bot/${f.run}`, linkOptions(e)) });
   const copy = () =>
@@ -863,16 +821,16 @@ export const MessageView = memo(function MessageView({
       .catch(() => {});
   // What this person may do with the message here: the buttons and the right-click menu both read it.
   const actions: ItemActions = {};
-  if (!f.deleted && editing === null) {
-    if (showReplyAction) actions.reply = () => replyTo(chatId, m);
+  if (editing === null) {
+    if (may.includes("reply")) actions.reply = () => replyTo(chatId, m);
     // Closing the thread gives the focus back to its button.
     if (showThreadAction && canThread) actions.thread = (at) => onOpenThread(m, at!.querySelector<HTMLElement>('[data-control="message-reply-in-thread"]') ?? at!);
-    if (m.text) actions.text = copy;
-    if (own && !readOnly && m.kind === "text" && !f.form) actions.edit = () => setEditing(m.text);
-    if (own && !readOnly) actions.delete = () => setConfirmDelete(true);
+    if (may.includes("text")) actions.text = copy;
+    if (may.includes("edit")) actions.edit = () => setEditing(m.text);
+    if (may.includes("delete")) actions.delete = () => setConfirmDelete(true);
   }
-  if (actions.edit) more.push({ label: "Edit", onSelect: () => actions.edit?.() });
-  if (actions.delete) more.push({ label: "Delete…", danger: true, onSelect: () => actions.delete?.() });
+  if (actions.edit) more.push({ label: ACTION_WORDS.edit, onSelect: () => actions.edit?.() });
+  if (actions.delete) more.push({ label: ACTION_WORDS.delete, danger: true, onSelect: () => actions.delete?.() });
   const hasReply = m.reply_to != null && !f.deleted;
   return (
     <article
@@ -902,9 +860,9 @@ export const MessageView = memo(function MessageView({
         {!f.deleted && refs.hasDock && refs.dock}
         {!f.deleted && <Buttons chatId={chatId} m={m} readOnly={readOnly} decided={decided} />}
         {!f.deleted && <Reactions chatId={chatId} m={m} me={me} readOnly={readOnly} />}
-        {!inThread && m.thread && m.thread.reply_count > 0 && (
+        {!inThread && m.thread && hasReplies(m) && (
           <button data-command="chat.open" data-control="message-open-thread" type="button" className={styles.threadPill} onClick={(e) => onOpenThread(m, e.currentTarget)}>
-            ↳ {m.thread.reply_count} {m.thread.reply_count === 1 ? "reply" : "replies"}
+            ↳ {pluralReplies(m.thread.reply_count)}
           </button>
         )}
         {error && (
@@ -988,9 +946,9 @@ export const MessageView = memo(function MessageView({
       <AlertDialog data-command="message.delete"
         open={confirmDelete}
         onOpenChange={setConfirmDelete}
-        title="Delete this message?"
-        description="It is replaced by “Message deleted” for everyone in the chat."
-        confirmLabel="Delete"
+        title={DELETE_QUESTION.title}
+        description={DELETE_QUESTION.detail}
+        confirmLabel={DELETE_QUESTION.confirm}
         onConfirm={() => unwrap(api.hubAction({ type: "editMessage", chatId, msgId: m.id, body: { delete: true } }))}
       />
     </article>

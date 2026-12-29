@@ -11,6 +11,7 @@
  */
 import { Menu } from "@base-ui/react/menu";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { actionIcons } from "@axe-os/tokens";
 import { Alert, Button, Panel, PanelHead, Select, Spinner } from "@axe-os/ui";
 import { megabytes, type LocalStt } from "../../shared/stt";
 import { VOICE_LANGUAGES, type VoiceLanguage } from "../../shared/voice";
@@ -38,7 +39,6 @@ function Icon({ d, filled }: { d: string; filled?: boolean }) {
     </svg>
   );
 }
-const MIC = "M8 1.75a2.25 2.25 0 0 0-2.25 2.25v4a2.25 2.25 0 0 0 4.5 0V4A2.25 2.25 0 0 0 8 1.75ZM3.75 7.5v.5a4.25 4.25 0 0 0 8.5 0v-.5M8 12.25v2";
 const CHEVRON = "M4.5 6.5 8 10l3.5-3.5";
 const CHECK = "M3.5 8.5 6.5 11.5 12.5 4.5";
 const CROSS = "M4.5 4.5l7 7M11.5 4.5l-7 7";
@@ -46,7 +46,7 @@ const CROSS = "M4.5 4.5l7 7M11.5 4.5l-7 7";
 export function MicButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
     <button data-command="voice.record" data-control="voice-start" type="button" className={styles.tool} aria-label="Start voice input" title="Voice input (hold ⌥Space)" disabled={disabled} onClick={onClick}>
-      <Icon d={MIC} />
+      <Icon d={actionIcons.mic[0][1].d} />
     </button>
   );
 }

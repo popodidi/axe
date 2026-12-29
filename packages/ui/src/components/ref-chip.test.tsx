@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { mount, settle } from "../test/dom";
 import { RefCard, RefChip, RefDock } from "./ref-chip";
 import { RESOLVED, SHA } from "../test/refs";
-import { refView, relTime, schedule, type ResolvedRef } from "./ref-view";
+import { refView, relTime, schedule, type ResolvedRef } from "@axe-os/client-core";
 
 const NOW = Date.parse("2026-12-16T10:00:00Z");
 const view = (ref: string) => refView(ref, RESOLVED[ref], NOW);

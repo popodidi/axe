@@ -1,5 +1,5 @@
 /** `GET /api/refs` entries per kind for the ref component tests. */
-import type { ResolvedRef } from "../components/ref-view";
+import type { ResolvedRef } from "@axe-os/client-core";
 
 export const SHA = "914d6d909879d783c64a9530837ab8555fd1baf576115308c84ed116b17db907";
 

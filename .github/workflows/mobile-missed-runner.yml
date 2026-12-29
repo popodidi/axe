@@ -1,0 +1,37 @@
+name: mobile-missed-runner
+
+# Runs the iPhone job of a `mobile` run again when GitHub had no macOS runner
+# for it: after about 15 minutes GitHub gives such a job up as cancelled,
+# without a step (edge-mac.yml has the details). Only a rerun can turn that run
+# green, and the Android job keeps its result. A run with a real failure stays
+# as it is, and four reruns are the most.
+on:
+  workflow_run:
+    workflows: [mobile]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    if: >-
+      github.repository == 'popodidi/axe' && github.event.workflow_run.run_attempt < 5
+      && github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - run: |
+          set -euo pipefail
+          missed=$(gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" --jq '
+            [.jobs[] | select(.conclusion != "success")]
+            | length > 0 and all(.[]; .name == "ios" and .conclusion == "cancelled" and (.steps | length) == 0)')
+          if [ "$missed" = true ]; then
+            gh run rerun "$RUN" --failed
+          fi
+          echo "Run $RUN, attempt $ATTEMPT: only missed a macOS runner: $missed" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -12,7 +12,8 @@ import ci_scope
 
 class ScopeTest(unittest.TestCase):
     def jobs(self, *paths):
-        needs = {'ui': ci_scope.needs_ui, 'desktop': ci_scope.needs_desktop, 'electron': ci_scope.needs_electron}
+        needs = {'ui': ci_scope.needs_ui, 'desktop': ci_scope.needs_desktop, 'electron': ci_scope.needs_electron,
+                 'mobile': ci_scope.needs_mobile}
         return {name for name, needed in needs.items() if needed(paths)}
 
     def test_server_and_node_code_select_the_electron_suite_alone(self):
@@ -28,9 +29,15 @@ class ScopeTest(unittest.TestCase):
         self.assertNotIn('ui', self.jobs('desktop/src/main/index.ts'))
 
     def test_shared_packages_the_build_and_ci_select_everything(self):
-        for path in ('packages/ui/src/index.ts', 'package-lock.json', 'Cargo.lock', 'crates/axe/Cargo.toml',
+        self.assertEqual(self.jobs('package-lock.json'), {'ui', 'desktop', 'electron'})
+        for path in ('packages/ui/src/index.ts', 'Cargo.lock', 'crates/axe/Cargo.toml',
                      '.github/actions/electron-e2e/action.yml', 'scripts/ci_scope.py'):
-            self.assertEqual(self.jobs(path), {'ui', 'desktop', 'electron'}, path)
+            self.assertEqual(self.jobs(path), {'ui', 'desktop', 'electron', 'mobile'}, path)
+
+    def test_the_phone_app_selects_its_own_jobs(self):
+        self.assertEqual(self.jobs('mobile/src/home.tsx'), {'mobile'})
+        self.assertIn('mobile', self.jobs('web/lib/api.ts'))
+        self.assertNotIn('mobile', self.jobs('desktop/src/main/index.ts'))
 
     def test_docs_rust_tests_and_the_dashboard_leave_the_electron_suite_off(self):
         self.assertEqual(self.jobs('docs/user/index.md', 'README.md', 'CHANGELOG.md'), set())
@@ -51,8 +58,8 @@ class ScopeTest(unittest.TestCase):
 
     def test_scope_writes_one_output_per_job(self):
         self.assertEqual(self.scope('pull_request', ['crates/axe-core/src/db.rs']),
-                         ['ui=false', 'desktop=false', 'electron=true'])
-        self.assertEqual(self.scope('push'), ['ui=true', 'desktop=true', 'electron=true'])
+                         ['ui=false', 'desktop=false', 'electron=true', 'mobile=false'])
+        self.assertEqual(self.scope('push'), ['ui=true', 'desktop=true', 'electron=true', 'mobile=true'])
 
 
 if __name__ == '__main__':

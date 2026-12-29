@@ -1,0 +1,889 @@
+/**
+ * ServerLink: how every Axe client talks to one server, over HTTP and one
+ * chat WebSocket. The client passes in `fetch`, the socket and its clock.
+ *
+ * A connect is a handshake: `GET /healthz` (offline vs alive),
+ * `GET /api/version` (protocol overlap and capabilities), then the single
+ * user-scoped chat socket `GET /api/chat/ws`, which opens with `hello`.
+ * Every request and the WebSocket upgrade carry `x-axe-protocol`. A drop
+ * reconnects with backoff and `after=` the newest message id seen, so no
+ * message is lost or repeated. A socket can also die without a close (a
+ * sleep, a network change: half-open), so the link pings every
+ * [`HEARTBEAT_MS`] and drops a socket that has sent nothing (no frame, ping
+ * or pong) for [`DEAD_MS`]; `wake()` probes it at once with a [`WAKE_MS`]
+ * deadline, or reconnects now when it is waiting out a backoff. A `4000`
+ * close (the client fell behind) reconnects at once and tells the client to
+ * refetch; `4004` (credential revoked) stops. A new config (another server)
+ * bumps the epoch: anything the old socket or old requests still deliver is
+ * dropped.
+ */
+import {
+  botsFrom,
+  nodesFrom,
+  resolvedFrom,
+  type BlobMeta,
+  type DocBody,
+  type DocVersion,
+  type NodeSummary,
+  type RunLogQuery,
+  type RunLogReply,
+  type RunMeta,
+  type Task,
+  type TaskEvent,
+  type TaskRun,
+  type Attachment,
+  type BotRun,
+  type BotSummary,
+  type Chat,
+  type ChatEditBody,
+  type ChatMessage,
+  type ChatPage,
+  type ChatQuery,
+  type MessageEditBody,
+  type ResolvedRef,
+  type Result,
+  type ServerVersion,
+  type SearchQuery,
+  type SearchResponse,
+} from "@axe-os/api-types";
+import { parseFrame, type BridgeEvent, type Frame } from "./frames";
+import type { RunKey, RunsQuery } from "@axe-os/data-hub";
+import { CAP, CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "./protocol";
+
+export type LinkConfig = { serverUrl: string; bearerToken?: string };
+
+/** `desktop_compat` as the server sends it: the Axe (macOS) versions it works with. */
+export type DesktopRange = { min: string; max: string; recommended: string };
+
+export type ConnStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "offline"
+  | "unauthorized"
+  | "client_too_old"
+  | "server_too_old"
+  /** Axe Edge and a release server on another protocol: Axe's server. */
+  | "use_stable";
+
+/** The connection as a client's screens see it. */
+export type ConnState = {
+  status: ConnStatus;
+  /** The server's host as shown to the user (no credentials). */
+  host: string;
+  /** The server's canonical origin (`scheme://host[:port]`, no credentials). */
+  serverUrl?: string;
+  principal: string;
+  capabilities: string[];
+  serverVersion: string;
+  serverProtocol: number;
+  /** The oldest node protocol the server serves (`min_node_protocol`, else
+   * `min_protocol`; a 426's own when the server refused this client): a bundled local node below it is
+   * paused until Desktop updates. 0 when unknown. */
+  minProtocol: number;
+  maxBlobBytes: number | null;
+  /** The Axe versions the server works with (`desktop_compat`); null or
+   * absent: unbounded (Desktop's `desktop-compat.ts`). */
+  desktopCompat?: DesktopRange | null;
+  /** Plain-language detail for a non-happy state. */
+  detail?: string;
+  /** `unauthorized` with no API key stored for the server (an imported
+   * profile signs in again): the client says "Sign in", not "rejected". */
+  keyless?: boolean;
+};
+
+/** Why a client does not connect to a server. */
+export type LinkRefusal = { status: "client_too_old" | "server_too_old" | "use_stable"; detail: string };
+
+/** The part of a WebSocket the link uses. */
+export type LinkSocket = {
+  on(ev: "open", cb: () => void): void;
+  on(ev: "message", cb: (data: unknown, binary?: boolean) => void): void;
+  on(ev: "close", cb: (code: number, reason: unknown) => void): void;
+  on(ev: "error", cb: (err: unknown) => void): void;
+  on(ev: "ping" | "pong", cb: () => void): void;
+  close(code?: number): void;
+  /** A WebSocket ping (the server answers with a pong). */
+  ping?(): void;
+  /** Drops the connection at once, with no closing handshake. */
+  terminate?(): void;
+  /** Sends a text frame. */
+  send?(data: string | Uint8Array): void;
+};
+
+/** The part of a `fetch` reply the link reads. */
+export type LinkReply = { ok: boolean; status: number; headers?: { get(name: string): string | null }; text(): Promise<string> };
+export type LinkRequest<B> = { method: string; headers: Record<string, string>; body?: B; signal: AbortSignal };
+
+export type Timers = {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(h: unknown): void;
+};
+
+export type LinkDeps<R extends LinkReply = LinkReply, B = string> = {
+  fetch: (url: string, init: LinkRequest<B | string>) => Promise<R>;
+  openWs: (url: string, headers: Record<string, string>) => LinkSocket;
+  /** The client's name, on every message it sends (`axe_desktop_app`). */
+  client: string;
+  /** This build's version, sent as `client_version` beside `client` so a
+   * bot's wake line reads `via axe_desktop_app <version>`. */
+  clientVersion?: string;
+  timers?: Timers;
+  /** Request timeout. */
+  timeoutMs?: number;
+  /** How often the link pings the chat socket. */
+  heartbeatMs?: number;
+  /** A socket silent this long is dead: dropped and reconnected. */
+  deadMs?: number;
+  /** After `wake()`, a socket silent this long is dead. */
+  wakeMs?: number;
+};
+
+export const RESYNC = 4000;
+export const REVOKED = 4004;
+export const BACKOFF_MS = [500, 1000, 2000, 4000, 8000, 15000];
+export const SEND_RETRY_MS = [300, 900];
+/** The server pings every 30 s too, so a live socket is never silent for
+ * [`DEAD_MS`] even when it carries no chat traffic. */
+export const HEARTBEAT_MS = 15_000;
+export const DEAD_MS = 45_000;
+export const WAKE_MS = 5_000;
+const realTimers: Timers = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+};
+
+const runPath = ({ source, runId }: RunKey) => (source === "bot" ? `/api/bot-runs/${runId}` : `/api/runs/${runId}`);
+/** A Desktop connected to the server for remote control. */
+export type DesktopClient = { client_id: string; name: string };
+
+/** How long a blob link a ref chip opens stays valid: an hour, enough to
+ * open and reload it, short-lived in the browser's history. */
+export const BLOB_LINK_TTL = 3600;
+
+const fail = <T>(status: number, error: string): Result<T> => ({ ok: false, status, error });
+
+/** `?a=1&b=2` of the pairs that have a value, else nothing. */
+const query = (pairs: [string, string | number | undefined][]) => {
+  const set = pairs.filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(v!).replaceAll("%20", "+")}`);
+  return set.length ? `?${set.join("&")}` : "";
+};
+
+/** The query for `GET /api/runs` and `GET /api/bot-runs` (`bot` and `context`: bot runs only). */
+export const runsQuery = (q?: RunsQuery) => query([["bot", q?.bot || undefined], ["context", q?.context || undefined], ["live", q?.live ? 1 : undefined], ["limit", q?.limit]]);
+
+export class ServerLink<R extends LinkReply = LinkReply, B = string> {
+  protected cfg: LinkConfig;
+  protected readonly deps: Required<LinkDeps<R, B>>;
+  protected epoch = 0;
+  protected ws: LinkSocket | null = null;
+  protected timer: unknown = null;
+  /** The live socket's heartbeat and deadline timers. */
+  protected beat: unknown = null;
+  protected deadline: unknown = null;
+  protected attempt = 0;
+  protected dropped = false;
+  protected stopped = true;
+  /** The newest message id delivered: the reconnect cursor (null until
+   * the first `hello` of this server). */
+  protected last: number | null = null;
+  /** The newest notification id delivered: `after_notif=` on a reconnect,
+   * so the unread ones missed meanwhile replay (null until the first
+   * `hello` that names the log). */
+  protected notif: number | null = null;
+  protected stateListeners = new Set<(s: ConnState) => void>();
+  protected eventListeners = new Set<(e: BridgeEvent) => void>();
+  state: ConnState;
+
+  constructor(cfg: LinkConfig, deps: LinkDeps<R, B>) {
+    this.cfg = cfg;
+    this.deps = { timers: realTimers, timeoutMs: 15_000, heartbeatMs: HEARTBEAT_MS, deadMs: DEAD_MS, wakeMs: WAKE_MS, clientVersion: "", ...deps };
+    this.state = this.blank("connecting");
+  }
+
+  // ---- what a client may do its own way ----------------------------------
+
+  /** The server's host as shown, and its origin. */
+  protected place(url: string): Pick<ConnState, "host" | "serverUrl"> {
+    const origin = /^https?:\/\/([^/?#]+)/i.exec(url);
+    return { host: origin?.[1] ?? url, serverUrl: origin?.[0] };
+  }
+
+  /** What to tell about a request that got no answer. */
+  protected unreachable(_error: unknown): string {
+    return `Can't reach ${this.state.host}`;
+  }
+
+  /** What to tell when there is no key for the server. */
+  protected noKey(): string {
+    return "No API key is stored for this server.";
+  }
+
+  /** Whether the client connects to this server; null: it does. */
+  protected refusal(ver: ServerVersion): LinkRefusal | null {
+    const c = compat(ver);
+    if (c.ok) return null;
+    const { host } = this.state;
+    return c.reason === "client_too_old"
+      ? { status: c.reason, detail: `${host} needs a newer Axe. Update the app.` }
+      : { status: c.reason, detail: `${host} runs Axe ${ver.version}, which is too old for this app (protocol ${c.have}, ${MIN_SERVER_PROTOCOL} needed). Update the server.` };
+  }
+
+  /** More of what the server's version says. */
+  protected facts(_ver: ServerVersion): Partial<ConnState> {
+    return {};
+  }
+
+  /** More query parameters for the chat socket. */
+  protected socketQuery(): [string, string][] {
+    return [];
+  }
+
+  /** The chat socket said hello. */
+  protected onHello(_ws: LinkSocket): void {}
+
+  /** A frame the link does not know; true: it is dealt with. */
+  protected onFrame(_ws: LinkSocket, _epoch: number, _frame: Frame): boolean {
+    return false;
+  }
+
+  /** The chat socket is gone. */
+  protected onSocketEnd(): void {}
+
+  // ---- the connection ----------------------------------------------------
+
+  protected blank(status: ConnState["status"]): ConnState {
+    return {
+      status,
+      ...this.place(this.cfg.serverUrl),
+      principal: "owner",
+      capabilities: [],
+      serverVersion: "",
+      serverProtocol: 0,
+      minProtocol: 0,
+      maxBlobBytes: null,
+    };
+  }
+
+  /** The epoch: bumped by every config change and stop. */
+  get generation() {
+    return this.epoch;
+  }
+
+  get lastMessageId() {
+    return this.last ?? 0;
+  }
+
+  get serverUrl() {
+    return this.cfg.serverUrl.replace(/\/+$/, "");
+  }
+
+  onState(cb: (s: ConnState) => void) {
+    this.stateListeners.add(cb);
+    return () => void this.stateListeners.delete(cb);
+  }
+
+  onEvent(cb: (e: BridgeEvent) => void) {
+    this.eventListeners.add(cb);
+    return () => void this.eventListeners.delete(cb);
+  }
+
+  protected set(patch: Partial<ConnState>) {
+    this.state = { ...this.state, ...patch };
+    for (const cb of this.stateListeners) cb(this.state);
+  }
+
+  protected emit(e: BridgeEvent) {
+    for (const cb of this.eventListeners) cb(e);
+  }
+
+  /** Connects (or reconnects) to the configured server. */
+  start() {
+    this.stopped = false;
+    return this.connect(this.epoch);
+  }
+
+  /** Closes the socket and cancels timers; late deliveries are dropped. */
+  stop() {
+    this.stopped = true;
+    this.epoch++;
+    this.clearTimer();
+    this.closeWs();
+  }
+
+  /** Closes the socket while nobody looks (a phone's background). The next
+   * `start()` catches up like after a drop: the messages since the last one
+   * seen, then a refetch of the rest. */
+  pause() {
+    this.stop();
+    this.dropped = true;
+  }
+
+  /** A new server (a profile switch): nothing of the old one leaks through. */
+  configure(cfg: LinkConfig) {
+    this.stop();
+    this.cfg = cfg;
+    this.last = null;
+    this.notif = null;
+    this.attempt = 0;
+    this.dropped = false;
+    this.state = this.blank("connecting");
+    for (const cb of this.stateListeners) cb(this.state);
+    return this.start();
+  }
+
+  /** A user's Retry: reconnect now. */
+  retry() {
+    this.clearTimer();
+    this.attempt = 0;
+    this.closeWs();
+    this.epoch++;
+    this.stopped = false;
+    return this.connect(this.epoch);
+  }
+
+  /** The machine woke, the screen unlocked or the window took focus: a
+   * socket that died meanwhile may still look open. Probe it now (a ping
+   * that must be answered within [`WAKE_MS`]); a reconnect waiting out its
+   * backoff runs now. */
+  wake() {
+    if (this.stopped) return;
+    const ws = this.ws;
+    if (ws) {
+      this.arm(ws, this.epoch, this.deps.wakeMs);
+      try {
+        ws.ping?.();
+      } catch {
+        // Not open yet: the deadline still covers it.
+      }
+      return;
+    }
+    if (this.timer !== null && this.state.status !== "connected") {
+      this.clearTimer();
+      this.attempt = 0;
+      void this.connect(this.epoch);
+    }
+  }
+
+  /** Closes the socket (if any) and stops its heartbeat. */
+  protected closeWs() {
+    this.clearBeat();
+    this.onSocketEnd();
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close(1000);
+  }
+
+  protected clearBeat() {
+    if (this.beat !== null) this.deps.timers.clearTimeout(this.beat);
+    if (this.deadline !== null) this.deps.timers.clearTimeout(this.deadline);
+    this.beat = null;
+    this.deadline = null;
+  }
+
+  /** (Re)starts `ws`'s deadline: dead unless it sends something within `ms`. */
+  protected arm(ws: LinkSocket, epoch: number, ms = this.deps.deadMs) {
+    if (this.deadline !== null) this.deps.timers.clearTimeout(this.deadline);
+    this.deadline = this.deps.timers.setTimeout(() => {
+      this.deadline = null;
+      if (epoch !== this.epoch || this.ws !== ws) return;
+      // Half-open: no close will ever come, so end it here.
+      if (ws.terminate) ws.terminate();
+      else ws.close(1000);
+      this.lost(ws, epoch, 1006);
+    }, ms);
+  }
+
+  /** Pings `ws` every [`HEARTBEAT_MS`] while it is the live socket. */
+  protected pulse(ws: LinkSocket, epoch: number) {
+    this.beat = this.deps.timers.setTimeout(() => {
+      this.beat = null;
+      if (epoch !== this.epoch || this.ws !== ws) return;
+      try {
+        ws.ping?.();
+      } catch {
+        // Not open: the deadline ends it.
+      }
+      this.pulse(ws, epoch);
+    }, this.deps.heartbeatMs);
+  }
+
+  protected clearTimer() {
+    if (this.timer !== null) this.deps.timers.clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  protected schedule(epoch: number) {
+    if (this.stopped || epoch !== this.epoch) return;
+    this.clearTimer();
+    const ms = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)]!;
+    this.attempt++;
+    this.timer = this.deps.timers.setTimeout(() => {
+      this.timer = null;
+      void this.connect(epoch);
+    }, ms);
+  }
+
+  protected headers(json: boolean): Record<string, string> {
+    const h: Record<string, string> = { [PROTOCOL_HEADER]: String(CLIENT_PROTOCOL) };
+    if (this.cfg.bearerToken) h.authorization = `Bearer ${this.cfg.bearerToken}`;
+    if (json) h["content-type"] = "application/json";
+    return h;
+  }
+
+  protected async raw(
+    method: string,
+    path: string,
+    body?: B | string,
+    contentType?: string,
+    externalSignal?: AbortSignal,
+  ): Promise<R> {
+    const ac = new AbortController();
+    const onExternalAbort = () => ac.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        ac.abort();
+      } else {
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+    }
+    const t = this.deps.timers.setTimeout(() => ac.abort(), this.deps.timeoutMs);
+    try {
+      const headers = this.headers(false);
+      if (contentType) headers["content-type"] = contentType;
+      return await this.deps.fetch(this.serverUrl + path, { method, headers, body, signal: ac.signal });
+    } finally {
+      this.deps.timers.clearTimeout(t);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    }
+  }
+
+  /** One JSON request as a result envelope; 401 and 426 also move the state. */
+  async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Result<T>> {
+    const epoch = this.epoch;
+    let res: R;
+    try {
+      res = await this.raw(
+        method,
+        path,
+        body === undefined ? undefined : JSON.stringify(body),
+        body === undefined ? undefined : "application/json",
+        signal,
+      );
+    } catch (e) {
+      if (signal?.aborted) return fail(0, "request cancelled");
+      return fail(0, e instanceof Error && e.name === "AbortError" ? "the server did not answer in time" : "the server is unreachable");
+    }
+    let parsed: unknown = null;
+    const text = await res.text().catch(() => "");
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        if (res.ok) return fail(502, "the server sent a malformed reply");
+      }
+    }
+    if (epoch !== this.epoch) return fail(0, "the connection changed");
+    if (!res.ok) {
+      const error =
+        parsed && typeof parsed === "object" && typeof (parsed as { error?: unknown }).error === "string"
+          ? (parsed as { error: string }).error
+          : `HTTP ${res.status}`;
+      if (res.status === 401) this.toState("unauthorized", error);
+      if (res.status === 426) {
+        const min = (parsed as { min_protocol?: unknown } | null)?.min_protocol;
+        if (typeof min === "number" && Number.isSafeInteger(min)) this.set({ minProtocol: min });
+        this.toState("client_too_old", error);
+      }
+      return fail(res.status, error);
+    }
+    return { ok: true, value: parsed as T };
+  }
+
+  protected toState(status: ConnState["status"], detail?: string) {
+    if (status === "unauthorized" || status === "client_too_old" || status === "server_too_old" || status === "use_stable") {
+      this.clearTimer();
+      this.closeWs();
+      this.epoch++;
+    }
+    // No key at all (an imported profile: keys stay with the app that made them).
+    if (status === "unauthorized" && !this.cfg.bearerToken) this.set({ status, keyless: true, detail: this.noKey() });
+    else this.set({ status, detail, keyless: undefined });
+  }
+
+  /** A write retried on network errors and 5xx with the same body (and so
+   * the same idempotency key): at most one message results. Never on another
+   * server than the one it was for. */
+  protected async retried<T>(method: string, path: string, body: unknown): Promise<Result<T>> {
+    const cfg = this.cfg;
+    let r = await this.request<T>(method, path, body);
+    for (const ms of SEND_RETRY_MS) {
+      if (r.ok || (r.status !== 0 && r.status < 500)) return r;
+      await new Promise<void>((res) => this.deps.timers.setTimeout(res, ms));
+      if (this.cfg !== cfg) return fail(0, "the connection changed");
+      r = await this.request<T>(method, path, body);
+    }
+    return r;
+  }
+
+  protected async connect(epoch: number) {
+    if (epoch !== this.epoch || this.stopped) return;
+    this.set({ status: this.dropped ? "reconnecting" : "connecting", detail: undefined });
+    let health: R;
+    try {
+      health = await this.raw("GET", "/healthz");
+    } catch (e) {
+      if (epoch !== this.epoch) return;
+      this.set({ status: "offline", detail: this.unreachable(e) });
+      return this.schedule(epoch);
+    }
+    if (epoch !== this.epoch) return;
+    if (!health.ok) {
+      this.set({ status: "offline", detail: `${this.state.host} answered HTTP ${health.status}` });
+      return this.schedule(epoch);
+    }
+    const v = await this.request<ServerVersion>("GET", "/api/version");
+    if (epoch !== this.epoch) return;
+    if (!v.ok) {
+      if (v.status === 401 || v.status === 426) return;
+      this.set({ status: "offline", detail: v.error });
+      return this.schedule(epoch);
+    }
+    const ver = v.value;
+    if (!ver || typeof ver !== "object" || typeof ver.version !== "string") {
+      this.set({ status: "offline", detail: "the server sent a malformed version" });
+      return this.schedule(epoch);
+    }
+    this.set({
+      serverVersion: ver.version,
+      serverProtocol: ver.protocol ?? 0,
+      minProtocol: ver.min_node_protocol ?? ver.min_protocol ?? 0,
+      capabilities: Array.isArray(ver.capabilities) ? ver.capabilities.filter((c) => typeof c === "string") : [],
+      maxBlobBytes: maxBlobBytes(ver),
+      ...this.facts(ver),
+    });
+    const no = this.refusal(ver);
+    if (no) return this.toState(no.status, no.detail);
+    this.openSocket(epoch);
+  }
+
+  protected openSocket(epoch: number) {
+    const base = this.serverUrl.replace(/^http/, "ws");
+    const topics = this.state.capabilities.includes(CAP.topics);
+    const q = query([
+      ...this.socketQuery(),
+      ["topics", topics ? "1" : undefined],
+      ["node_samples", topics && this.state.capabilities.includes(CAP.nodeSamples) ? "1" : undefined],
+      ["after", this.last ?? undefined],
+      ["after_notif", this.notif ?? undefined],
+    ]);
+    const url = `${base}/api/chat/ws${q}`;
+    let ws: LinkSocket;
+    try {
+      ws = this.deps.openWs(url, this.headers(false));
+    } catch {
+      this.set({ status: "reconnecting" });
+      return this.schedule(epoch);
+    }
+    this.ws = ws;
+    const resumed = this.dropped;
+    // Anything from the server proves the socket alive.
+    const heard = () => {
+      if (epoch === this.epoch && this.ws === ws) this.arm(ws, epoch);
+    };
+    this.clearBeat();
+    this.arm(ws, epoch);
+    this.pulse(ws, epoch);
+    ws.on("ping", heard);
+    ws.on("pong", heard);
+    ws.on("message", (data) => {
+      if (epoch !== this.epoch) return;
+      heard();
+      const f = parseFrame(typeof data === "string" ? data : String(data));
+      if (!f) return;
+      switch (f.type) {
+        case "hello":
+          if (f.protocol < 2) {
+            this.toState("server_too_old", `Server ${this.state.host} speaks chat protocol ${f.protocol}`);
+            return;
+          }
+          if (this.last === null) this.last = f.last;
+          this.attempt = 0;
+          this.dropped = false;
+          this.set({ status: "connected", principal: f.principal, capabilities: f.capabilities, detail: undefined });
+          this.onHello(ws);
+          if (resumed) this.emit({ type: "resync" });
+          if (f.notifications) {
+            if (this.notif === null) this.notif = f.notifications.last;
+            this.emit({ type: "notifications_sync", cursor: f.notifications });
+          }
+          return;
+        case "ready":
+          this.last = Math.max(this.last ?? 0, f.last);
+          return;
+        case "message":
+          // Ids are global and the server sends them in order: an id at or
+          // below the cursor is a duplicate or a stale reordering.
+          if (this.last !== null && f.message.id <= this.last) return;
+          this.last = f.message.id;
+          this.emit(f);
+          return;
+        case "notification":
+          this.notif = Math.max(this.notif ?? 0, f.notification.id);
+          this.emit(f);
+          return;
+        default:
+          if (!this.onFrame(ws, epoch, f)) this.emit(f as BridgeEvent);
+      }
+    });
+    ws.on("error", () => {});
+    ws.on("close", (code) => this.lost(ws, epoch, code));
+  }
+
+  /** `ws` closed (or was found dead): reconnect, unless it was revoked. */
+  protected lost(ws: LinkSocket, epoch: number, code: number) {
+    if (epoch !== this.epoch || this.ws !== ws) return;
+    this.clearBeat();
+    this.onSocketEnd();
+    this.ws = null;
+    if (code === REVOKED) return this.toState("unauthorized", "The server revoked this session");
+    if (this.stopped) return;
+    this.dropped = true;
+    if (code === RESYNC) {
+      this.attempt = 0;
+      this.set({ status: "reconnecting" });
+      void this.connect(epoch);
+      return;
+    }
+    this.set({ status: "reconnecting" });
+    this.schedule(epoch);
+  }
+
+  // ---- the chat API ------------------------------------------------------
+
+  async listChats(signal?: AbortSignal): Promise<Result<Chat[]>> {
+    const r = await this.request<{ chats: Chat[] }>("GET", "/api/chats", undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value?.chats) ? r.value.chats : [] } : r;
+  }
+
+  /** `GET /api/chats` with `q`/`kind`/`parent_chat_id`/`archived`/`cursor`/`limit`: one page by last activity. */
+  async pageChats(q: ChatQuery, signal?: AbortSignal): Promise<Result<ChatPage>> {
+    const at = query([
+      ["q", q.q?.trim() || undefined],
+      ["kind", q.kind],
+      ["parent_chat_id", q.parent_chat_id],
+      ["archived", q.archived ? "true" : undefined],
+      ["cursor", q.cursor || undefined],
+      ["limit", q.limit ?? 50],
+    ]);
+    const r = await this.request<{ chats?: unknown; next?: unknown }>("GET", `/api/chats${at}`, undefined, signal);
+    if (!r.ok) return r;
+    const chats = Array.isArray(r.value?.chats) ? (r.value.chats as Chat[]) : [];
+    return { ok: true, value: { chats, next: typeof r.value?.next === "string" ? r.value.next : null } };
+  }
+
+  /** `GET /api/search`: tasks, docs, blobs and bots by name and title. */
+  searchResources(q: SearchQuery, signal?: AbortSignal) {
+    const at = query([
+      ["q", q.q],
+      ["kinds", q.kinds?.length ? q.kinds.join(",") : undefined],
+      ["scope", q.scope || undefined],
+      ["limit", q.limit],
+      ["cursor", q.cursor || undefined],
+    ]);
+    return this.request<SearchResponse>("GET", `/api/search${at}`, undefined, signal);
+  }
+
+  pairChat(bot: string) {
+    return this.request<Chat>("POST", "/api/chats/pair", { with: bot });
+  }
+
+  async listBots(signal?: AbortSignal): Promise<Result<BotSummary[]>> {
+    const r = await this.request<unknown>("GET", "/api/bots", undefined, signal);
+    return r.ok ? { ok: true, value: botsFrom(r.value) } : r;
+  }
+
+  async listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }, signal?: AbortSignal): Promise<Result<ChatMessage[]>> {
+    const at = query([["after", q.after], ["before", q.before], ["limit", q.limit ?? 100]]);
+    const r = await this.request<{ messages: ChatMessage[] }>("GET", `/api/chats/${chatId}/messages${at}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value?.messages) ? r.value.messages : [] } : r;
+  }
+
+  sendMessage(m: { chatId: number; text: string; refs?: string[]; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }) {
+    return this.retried<ChatMessage>("POST", `/api/chats/${m.chatId}/messages`, {
+      text: m.text,
+      ...(m.refs?.length ? { refs: m.refs } : {}),
+      attachments: m.attachments,
+      idempotency_key: m.idempotencyKey,
+      ...(m.replyTo ? { reply_to: m.replyTo } : {}),
+      client: this.deps.client,
+      ...(this.deps.clientVersion ? { client_version: this.deps.clientVersion } : {}),
+    });
+  }
+
+  editMessage(chatId: number, msgId: number, body: MessageEditBody) {
+    return this.request<ChatMessage>("PATCH", `/api/chats/${chatId}/messages/${msgId}`, body);
+  }
+
+  openThread(chatId: number, msgId: number) {
+    return this.request<Chat>("POST", `/api/chats/${chatId}/messages/${msgId}/thread`, {});
+  }
+
+  pressButton(chatId: number, msgId: number, data: string, idempotencyKey: string) {
+    return this.retried<ChatMessage>("POST", `/api/chats/${chatId}/messages/${msgId}/press`, {
+      data,
+      client: this.deps.client,
+      // A press refuses unknown fields on servers before the capability.
+      ...(this.deps.clientVersion && this.state.capabilities.includes(CAP.clientVersion)
+        ? { client_version: this.deps.clientVersion }
+        : {}),
+      idempotency_key: idempotencyKey,
+    });
+  }
+
+  updateChat(chatId: number, body: ChatEditBody) {
+    return this.request<Chat>("PATCH", `/api/chats/${chatId}`, body);
+  }
+
+  async markRead(chatId: number, seq: number): Promise<Result<null>> {
+    const r = await this.request<unknown>("POST", `/api/chats/${chatId}/read`, { seq });
+    return r.ok ? { ok: true, value: null } : r;
+  }
+
+  /** Typed refs resolved in one batch (`GET /api/refs?ids=`), their links
+   * dropped: what chips and cards show. */
+  async resolveRefs(refs: string[], signal?: AbortSignal): Promise<Result<ResolvedRef[]>> {
+    const ids = refs.map(encodeURIComponent).join(",");
+    const r = await this.request<unknown>("GET", `/api/refs?ids=${ids}`, undefined, signal);
+    return r.ok ? { ok: true, value: resolvedFrom(r.value) } : r;
+  }
+
+  // ---- what opens over a chat: tasks, runs, docs and files -----------------
+
+  async listNodes(signal?: AbortSignal): Promise<Result<NodeSummary[]>> {
+    const r = await this.request<unknown>("GET", "/api/nodes", undefined, signal);
+    return r.ok ? { ok: true, value: nodesFrom(r.value) } : r;
+  }
+
+  getDoc(path: string, version?: string, signal?: AbortSignal) {
+    return this.request<DocBody>("GET", `/api/docs/file${query([["path", path], ["version", version || undefined]])}`, undefined, signal);
+  }
+
+  async getDocLog(path: string, signal?: AbortSignal): Promise<Result<DocVersion[]>> {
+    const r = await this.request<unknown>("GET", `/api/docs/log${query([["path", path]])}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as DocVersion[]) : [] } : r;
+  }
+
+  async getBlobMeta(sha256: string, signal?: AbortSignal): Promise<Result<BlobMeta>> {
+    const sha = sha256.toLowerCase();
+    const refRes = await this.resolveRefs([`blob:${sha}`], signal);
+    const meta: BlobMeta = { sha256: sha };
+    const ref = refRes.ok ? refRes.value[0] : undefined;
+    if (ref) {
+      if (typeof ref.name === "string") meta.name = ref.name;
+      if (typeof ref.content_type === "string") meta.content_type = ref.content_type;
+      if (typeof ref.size === "number") meta.size = ref.size;
+    }
+    if (!meta.content_type || meta.size === undefined) {
+      try {
+        const head = await this.raw("HEAD", `/api/blobs/${sha}`, undefined, undefined, signal);
+        if (head.ok) {
+          const ct = head.headers?.get("content-type");
+          const cl = head.headers?.get("content-length");
+          if (ct && !meta.content_type) meta.content_type = ct;
+          if (cl && meta.size === undefined) {
+            const parsed = Number(cl);
+            if (Number.isFinite(parsed) && parsed >= 0) meta.size = parsed;
+          }
+        } else if (!ref?.found) {
+          return fail(head.status, head.status === 404 ? `Blob ${sha.slice(0, 12)} not found` : `HTTP ${head.status}`);
+        }
+      } catch {
+        if (!refRes.ok) return refRes;
+      }
+    }
+    return { ok: true, value: meta };
+  }
+
+  getTask(taskId: number, signal?: AbortSignal) {
+    return this.request<Task>("GET", `/api/tasks/${taskId}`, undefined, signal);
+  }
+
+  async getTaskEvents(taskId: number, signal?: AbortSignal): Promise<Result<TaskEvent[]>> {
+    const r = await this.request<unknown>("GET", `/api/tasks/${taskId}/events`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as TaskEvent[]) : [] } : r;
+  }
+
+  async listTaskRuns(taskId: number, signal?: AbortSignal): Promise<Result<TaskRun[]>> {
+    const r = await this.request<unknown>("GET", `/api/runs?task=${taskId}&limit=200`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as TaskRun[]) : [] } : r;
+  }
+
+  /** Task runs, newest first. */
+  async listRuns(q?: RunsQuery, signal?: AbortSignal): Promise<Result<TaskRun[]>> {
+    const r = await this.request<unknown>("GET", `/api/runs${runsQuery(q)}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as TaskRun[]) : [] } : r;
+  }
+
+  /** Bot runs, newest first. */
+  async listBotRuns(q?: RunsQuery, signal?: AbortSignal): Promise<Result<BotRun[]>> {
+    const r = await this.request<unknown>("GET", `/api/bot-runs${runsQuery(q)}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as BotRun[]) : [] } : r;
+  }
+
+  getRunLog(
+    run: RunKey,
+    q?: RunLogQuery,
+    signal?: AbortSignal,
+  ): Promise<Result<RunLogReply>> {
+    const at = query([["after", q?.after], ["before", q?.before], ["generation", q?.generation || undefined]]);
+    return this.request<RunLogReply>(
+      "GET",
+      `${runPath(run)}/log${at}`,
+      undefined,
+      signal,
+    );
+  }
+
+  getRunMeta(run: RunKey, signal?: AbortSignal): Promise<Result<RunMeta>> {
+    return this.request<RunMeta>("GET", `${runPath(run)}/meta`, undefined, signal);
+  }
+
+  /** Stops the live run of each bot in this chat's own context (`axe_chat:<id>`), never its runs elsewhere. */
+  async stopRun(chatId: number): Promise<Result<{ stopped: boolean }>> {
+    const chat = await this.request<Chat>("GET", `/api/chats/${chatId}`);
+    if (!chat.ok) return chat;
+    const bots = chat.value.members.map((m) => m.principal).filter((p) => p.startsWith("bot:"));
+    const all = await Promise.all(
+      bots.map((p) => this.request<unknown>("POST", `/api/bots/${encodeURIComponent(p.slice("bot:".length))}/stop`, { context: `axe_chat:${chatId}` })),
+    );
+    // Not a failure: the bot has no run here now, or never had one.
+    const failed = all.find((r) => !r.ok && !/ has no (live run|context)\b/.test(r.error));
+    if (failed && !failed.ok) return failed;
+    return { ok: true, value: { stopped: all.some((r) => r.ok) } };
+  }
+
+  /** A signed link path to a blob (`/b/<sha>?exp=..&sig=..`, valid
+   * [`BLOB_LINK_TTL`] seconds) from the server's own signer
+   * (`POST /api/blobs/<sha>/link`, the same signature `axe blob add --link`
+   * and a message's blob links carry): what a `blob:` ref chip opens. */
+  async blobLink(sha256: string): Promise<Result<string>> {
+    const r = await this.request<{ path?: unknown }>("POST", `/api/blobs/${sha256}/link`, { ttl: BLOB_LINK_TTL });
+    if (!r.ok) return r;
+    const path = r.value?.path;
+    return typeof path === "string" && path.startsWith(`/b/${sha256}?`) ? { ok: true, value: path } : fail(502, "the server sent no blob link");
+  }
+
+  /** The Desktops connected now that let others drive them. */
+  async listDesktops(signal?: AbortSignal): Promise<Result<DesktopClient[]>> {
+    const r = await this.request<{ clients?: unknown }>("GET", "/api/rc/clients", undefined, signal);
+    if (!r.ok) return r;
+    const all = Array.isArray(r.value?.clients) ? (r.value.clients as Partial<DesktopClient & { enabled: boolean }>[]) : [];
+    return { ok: true, value: all.flatMap((c) => (c?.enabled === true && c.client_id && c.name ? [{ client_id: c.client_id, name: c.name }] : [])) };
+  }
+
+  /** Opens a reference on a connected Desktop, as a click there would. */
+  openOnDesktop(clientId: string, target: string): Promise<Result<unknown>> {
+    return this.request("POST", `/api/rc/clients/${encodeURIComponent(clientId)}/actions/ui.preview`, { args: { target } });
+  }
+}

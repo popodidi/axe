@@ -8,6 +8,7 @@
  * compact native traffic-light reveal while keeping the 40 px chrome strip's
  * traffic lights centered in windowed mode.
  */
+import { colors } from "@axe-os/tokens";
 import type { WindowState } from "../shared/ipc";
 import type { Theme } from "../shared/profiles";
 
@@ -19,8 +20,8 @@ import type { Theme } from "../shared/profiles";
 export const MAC_TRAFFIC_LIGHT_POSITION = { x: 14, y: 13 } as const;
 
 /** Shell frame surface (`--surface-nav`) in dark and light appearances. */
-export const SHELL_BG_DARK = "#141414";
-export const SHELL_BG_LIGHT = "#f8f8f8";
+export const SHELL_BG_DARK = colors.dark.surfaceNav;
+export const SHELL_BG_LIGHT = colors.light.surfaceNav;
 
 export type ChromeWindowOptions = {
   backgroundColor: string;

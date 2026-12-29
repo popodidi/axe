@@ -1,0 +1,15 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "types": ["jest", "node"],
+    "paths": {
+      "@axe-os/api-types": ["../packages/api-types/src/index.ts"],
+      "@axe-os/client-core": ["../packages/client-core/src/index.ts"],
+      "@axe-os/client-core/text": ["../packages/client-core/src/text.ts"],
+      "@axe-os/data-hub": ["../packages/data-hub/src/index.ts"],
+      "@axe-os/tokens": ["../packages/tokens/src/index.ts"]
+    }
+  },
+  "include": ["app.config.ts", "src/**/*.ts", "src/**/*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"]
+}

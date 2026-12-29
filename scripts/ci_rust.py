@@ -94,7 +94,7 @@ READERS = (
 # Known paths no Rust test reads. A new top-level file or script is not known,
 # so it runs everything until it is listed here or in READERS.
 NO_READER = (
-    'web/', 'desktop/', 'packages/', 'docs/', 'tools/',
+    'web/', 'desktop/', 'mobile/', 'packages/', 'docs/', 'tools/',
     'AGENTS.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'SECURITY.md', 'LICENSE-APACHE', 'LICENSE-MIT',
     'Dockerfile', '.dockerignore', '.gitignore', 'package.json', 'package-lock.json',
     'scripts/check_doc_links.py', 'scripts/check_telemetry.py', 'scripts/test_check_telemetry.py',

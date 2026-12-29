@@ -1,0 +1,369 @@
+/** One chat message: the words of Desktop's message-view.tsx, as native views. */
+import { actionIcons, controlHeight, kindIcons, radius, refIcons, type Icon } from "@axe-os/tokens";
+import { attachmentsOf, flagsOf, isVoice, refsOf, type Attachment, type ChatMessage, type ResolvedRef } from "@axe-os/api-types";
+import { byteSize, decisionOn, hasReplies, inlineRefs, pluralReplies, quoteOf, refView, snippetOf, who, type Decision, type RefView } from "@axe-os/client-core";
+import { memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
+import { usePress } from "../hooks";
+import { blobTarget, Follow, Hold, leads } from "../links";
+import { session } from "../session";
+import { useTheme } from "../theme";
+import type { Unsent } from "../writing";
+import { Dot, Glyph, Mark } from "./glyphs";
+import { Markdown } from "./markdown";
+import { T } from "./text";
+
+export function clock(at: string, now = new Date()): string {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString(undefined, { day: "numeric", month: "short" })}, ${time}`;
+}
+
+/** A thing under a message: a tap opens it. */
+function Row({ icon, id, name, note, to }: { icon: Icon; id?: string; name: string; note?: string; to: string | null }) {
+  const follow = useContext(Follow);
+  const hold = useContext(Hold);
+  return (
+    <Pressable
+      accessibilityRole={to ? "button" : "text"}
+      accessibilityLabel={[id, name, note].filter(Boolean).join(", ")}
+      disabled={!to}
+      onPress={() => to && follow(to)}
+      delayLongPress={350}
+      onLongPress={hold}
+      style={({ pressed }) => [s.row, pressed && s.pressed]}
+    >
+      <Glyph icon={icon} />
+      {!!id && (
+        <T size="sub" color="textTertiary">
+          {id}
+        </T>
+      )}
+      <T size="body" numberOfLines={2} color={to ? "textPrimary" : "textTertiary"} style={s.shrink}>
+        {name}
+      </T>
+      {!!note && (
+        <T size="small" color="textTertiary">
+          {note}
+        </T>
+      )}
+    </Pressable>
+  );
+}
+
+const fileNote = (a: Attachment) => byteSize(a.size ?? null);
+
+const inText = (v: RefView) => (v.status === "found" ? [v.kind === "task" || v.kind === "run" ? v.idText : "", v.title].filter(Boolean).join(" ") : v.ref);
+
+function Body({ m, views }: { m: ChatMessage; views: Map<string, RefView> }) {
+  const known = useMemo(() => ({ refs: new Set(views.keys()), title: (ref: string) => inText(views.get(ref)!) }), [views]);
+  const f = flagsOf(m);
+  if (f.deleted)
+    return (
+      <T color="textTertiary" style={s.italic}>
+        Message deleted
+      </T>
+    );
+  if (m.kind === "button")
+    return (
+      <T>
+        Pressed <T weight="600">{f.press?.label ?? m.text}</T>
+      </T>
+    );
+  if (f.form)
+    return (
+      <T>
+        Sealed form: {f.form.purpose}
+        <T color="textTertiary">{`\n${f.form.state === "open" ? "Open it on your computer to answer." : f.form.state}`}</T>
+      </T>
+    );
+  const atts = attachmentsOf(m);
+  const voice = atts.some(isVoice);
+  const heard = f.transcript;
+  return (
+    <>
+      {!!m.text.trim() && <Markdown text={m.text} known={known} selectable={false} />}
+      {voice && (
+        <T color={heard?.text?.trim() ? "textPrimary" : "textTertiary"}>
+          {!heard ? "Transcribing…" : heard.text?.trim() || `Transcription failed: ${heard.error ?? "no speech recognized"}`}
+        </T>
+      )}
+      {atts.map((a) => (
+        <Row key={a.sha256} icon={kindIcons.blob} name={isVoice(a) ? "Voice message" : a.name} note={fileNote(a)} to={blobTarget(a.sha256, a.name)} />
+      ))}
+    </>
+  );
+}
+
+/** A reply's quote: a smaller, dimmer bubble above it. */
+function Quote({ name, text, own, onPress }: { name: string; text: string; own: boolean; onPress?: () => void }) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      testID="quote"
+      accessibilityRole="button"
+      accessibilityLabel={name ? `Reply to ${name}: ${text}. Show the original` : "Reply to an earlier message. Show the original"}
+      disabled={!onPress}
+      onPress={onPress}
+      hitSlop={{ top: 8, bottom: 4 }}
+      style={({ pressed }) => [s.quote, own && s.quoteOwn, { backgroundColor: theme.surface2 }, pressed && s.pressed]}
+    >
+      <Glyph icon={actionIcons.reply} size={13} />
+      <T size="small" color="textTertiary" numberOfLines={1} style={s.shrink}>
+        {!!name && (
+          <T size="small" weight="600" color="textSecondary">
+            {name}
+            {"  "}
+          </T>
+        )}
+        {text}
+      </T>
+    </Pressable>
+  );
+}
+
+/** A bot's buttons, as Desktop's: the first one solid; after a press a check on the chosen one, and none can be pressed. */
+function Buttons({ m, locked, last }: { m: ChatMessage; locked: boolean; last?: Decision }) {
+  const theme = useTheme();
+  const large = useWindowDimensions().fontScale > 1.4;
+  const press = usePress(m);
+  const buttons = flagsOf(m).buttons ?? [];
+  if (!buttons.length) return null;
+  const recorded = decisionOn(m, last);
+  const chosen = recorded ? { state: "done" as const, data: recorded.data } : press?.state === "failed" ? undefined : press;
+  const off = locked || !!chosen;
+  return (
+    <View accessibilityLabel="Bot actions" style={[s.buttons, large && s.stacked]}>
+      {buttons.map(([label, data], i) => {
+        const mine = chosen?.data === data;
+        const busy = mine && chosen.state === "pending";
+        const first = i === 0 && !off;
+        return (
+          <Pressable
+            key={data}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityState={{ disabled: off, selected: mine, busy }}
+            disabled={off}
+            onPress={() => void session.presses.press(m, data, last)}
+            style={({ pressed }) => [s.button, { backgroundColor: first ? theme.actionBg : mine ? theme.surface3 : off ? theme.surface2 : theme.surface3 }, pressed && s.pressed]}
+          >
+            {busy ? <ActivityIndicator size="small" color={theme.textPrimary} /> : mine && <Glyph icon={actionIcons.check} color="textPrimary" size={16} />}
+            <T size="row" weight="600" color={first ? "actionFg" : mine || !off ? "textPrimary" : "textTertiary"} style={s.shrink}>
+              {label}
+            </T>
+          </Pressable>
+        );
+      })}
+      {!chosen && press?.state === "failed" && (
+        <T size="sub" color="statusDanger" accessibilityRole="alert" style={s.problem}>
+          {press.error}
+        </T>
+      )}
+    </View>
+  );
+}
+
+export type MessageProps = {
+  m: ChatMessage;
+  me: string;
+  /** The message it answers, when loaded. */
+  quoted?: ChatMessage;
+  refs?: Record<string, ResolvedRef | null | undefined>;
+  /** Opens the message's thread. */
+  onThread?: (chatId: number) => void;
+  /** A bot works in its thread. */
+  busy?: boolean;
+  /** The chat takes no writing: its reader only reads, or it is archived. */
+  locked: boolean;
+  /** The last press of its buttons, from here or anywhere. */
+  last?: Decision;
+  /** Briefly marked: a jump landed here. */
+  flash?: boolean;
+  /** Why the last thing done with it failed. */
+  problem?: string;
+  /** Held: opens its actions at this height of the screen. */
+  onHold: (m: ChatMessage, y: number) => void;
+  onQuoted?: (id: number) => void;
+  onReact: (m: ChatMessage, emoji: string) => void;
+};
+
+const ACTIONS = [{ name: "longpress", label: "Message actions" }];
+
+export const Message = memo(function Message({ m, me, quoted, refs, onThread, busy = false, locked, last, flash = false, problem, onHold, onQuoted, onReact }: MessageProps) {
+  const theme = useTheme();
+  const own = m.sender === me;
+  const f = flagsOf(m);
+  const views = useMemo(() => new Map(refsOf(m).map((r) => [r, refView(r, refs?.[r] ?? undefined)])), [m, refs]);
+  const inline = useMemo(() => inlineRefs(m.text, new Set(views.keys())), [m.text, views]);
+  const counts = new Map<string, number>();
+  for (const e of Object.values(f.reactions ?? {})) counts.set(e, (counts.get(e) ?? 0) + 1);
+  const thread = hasReplies(m) ? m.thread! : null;
+  const to = m.reply_to;
+  const quote = quoteOf(quoted, me);
+  const held = { accessibilityActions: ACTIONS, onAccessibilityAction: () => onHold(m, 200) };
+  const hold = useCallback((e: GestureResponderEvent) => onHold(m, e.nativeEvent.pageY), [m, onHold]);
+  return (
+    <Hold.Provider value={hold}>
+      <Pressable
+        testID={`message-${m.id}`}
+        accessible={false}
+        delayLongPress={350}
+        onLongPress={f.deleted ? undefined : hold}
+        style={[s.message, own && s.own, flash && { backgroundColor: theme.surface2 }]}
+      >
+        {to != null && !f.deleted && <Quote name={quote.name} text={quote.text} own={own} onPress={onQuoted && (() => onQuoted(to))} />}
+        {!own && (
+          <View style={s.meta} accessible {...held}>
+            <T size="sub" weight="600" style={s.name}>
+              {who(m.sender, me)}
+            </T>
+            <T size="small" color="textTertiary">
+              {clock(m.at)}
+              {f.edited_at && !f.deleted ? "  edited" : ""}
+            </T>
+          </View>
+        )}
+        <View accessible={own} accessibilityLabel={own ? `You, ${clock(m.at)}: ${snippetOf(m)}` : undefined} {...(own ? held : {})} style={own ? [s.bubble, { backgroundColor: theme.bubbleOwn }] : s.body}>
+          <Body m={m} views={views} />
+        </View>
+        {own && f.edited_at && !f.deleted && (
+          <T size="small" color="textTertiary">
+            edited
+          </T>
+        )}
+        {!f.deleted &&
+          [...views.values()]
+            .filter((v) => !inline.has(v.ref))
+            .map((v) => (
+              <Row
+                key={v.ref}
+                icon={(refIcons as Record<string, Icon>)[v.kind] ?? refIcons.blob}
+                id={v.kind === "task" && v.status === "found" ? v.idText : undefined}
+                name={v.title}
+                note={[v.kind === "task" ? "" : v.idText, v.note].filter(Boolean).join(" · ")}
+                to={v.status !== "missing" && leads(v.ref) ? v.ref : null}
+              />
+            ))}
+        {!f.deleted && <Buttons m={m} locked={locked} last={last} />}
+        {counts.size > 0 && !f.deleted && (
+          <View style={s.reactions}>
+            {[...counts].map(([emoji, n]) => {
+              const mine = f.reactions?.[me] === emoji;
+              return (
+                <Pressable
+                  key={emoji}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${emoji} ${n}`}
+                  accessibilityState={{ selected: mine, disabled: locked }}
+                  disabled={locked}
+                  hitSlop={8}
+                  onPress={() => onReact(m, mine ? "" : emoji)}
+                  style={({ pressed }) => [s.reaction, { backgroundColor: mine ? theme.surface3 : theme.surface2 }, pressed && s.pressed]}
+                >
+                  <T size="sub" color="textSecondary">
+                    {emoji} {n}
+                  </T>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+        {!!problem && (
+          <T size="sub" color="statusDanger" accessibilityRole="alert">
+            {problem}
+          </T>
+        )}
+        {thread && onThread && (
+          <Pressable accessibilityRole="button" onPress={() => onThread(thread.chat_id)} style={({ pressed }) => [s.thread, pressed && s.pressed]}>
+            <Glyph icon={kindIcons.thread} />
+            <T size="body" weight="500" color="textSecondary">
+              {pluralReplies(thread.reply_count)}
+            </T>
+            {thread.last_at && (
+              <T size="sub" color="textTertiary">
+                {clock(thread.last_at)}
+              </T>
+            )}
+            {thread.unread > 0 && <Dot color="accentBlue" size={7} />}
+            {busy && <Mark working />}
+          </Pressable>
+        )}
+      </Pressable>
+    </Hold.Provider>
+  );
+});
+
+/** An answer usually takes less than this: no word that flashes up and goes. */
+const SLOW_MS = 700;
+
+/** One's own message on its way, or not sent. */
+export const Pending = memo(function Pending({ u, me, onRetry, onEdit }: { u: Unsent; me: string; onRetry: (key: string) => void; onEdit: (key: string) => void }) {
+  const theme = useTheme();
+  const failed = u.state === "failed";
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (failed) return;
+    const t = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => {
+      clearTimeout(t);
+      setSlow(false);
+    };
+  }, [failed]);
+  const button = (label: string, press: (key: string) => void) => (
+    <Pressable accessibilityRole="button" onPress={() => press(u.key)} style={({ pressed }) => [s.try, pressed && s.pressed]}>
+      <T size="sub" weight="600">
+        {label}
+      </T>
+    </Pressable>
+  );
+  return (
+    <View testID="pending" style={[s.message, s.own]}>
+      {u.reply && <Quote name={who(u.reply.sender, me)} text={u.reply.text} own />}
+      <View accessible accessibilityLabel={`You, ${failed ? "not sent" : "sending"}: ${u.text}`} style={[s.bubble, { backgroundColor: theme.bubbleOwn }, s.waiting]}>
+        <Markdown text={u.text} />
+      </View>
+      {failed ? (
+        <View style={s.failed}>
+          <T size="small" color="statusDanger" accessibilityRole="alert" style={s.shrink}>
+            {u.error ? `Not sent: ${u.error}` : "Not sent"}
+          </T>
+          {button("Edit", onEdit)}
+          {button("Retry", onRetry)}
+        </View>
+      ) : (
+        slow && (
+          <T size="small" color="textTertiary">
+            Sending…
+          </T>
+        )
+      )}
+    </View>
+  );
+});
+
+const s = StyleSheet.create({
+  message: { paddingVertical: 10, gap: 6, alignItems: "stretch", borderRadius: radius.lg },
+  own: { alignItems: "flex-end" },
+  bubble: { maxWidth: "86%", borderRadius: radius.xl, paddingHorizontal: 16, paddingVertical: 10, gap: 6 },
+  body: { gap: 8 },
+  meta: { flexDirection: "row", alignItems: "baseline", gap: 8, flexWrap: "wrap" },
+  name: { fontSize: 16, lineHeight: 21 },
+  waiting: { opacity: 0.6 },
+  failed: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", columnGap: 4, maxWidth: "100%" },
+  try: { minHeight: controlHeight.touch, minWidth: controlHeight.touch, paddingHorizontal: 8, alignItems: "center", justifyContent: "center" },
+  quote: { flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "86%", alignSelf: "flex-start", borderRadius: radius.lg, paddingHorizontal: 12, paddingVertical: 5 },
+  quoteOwn: { alignSelf: "flex-end" },
+  buttons: { flexDirection: "row", flexWrap: "wrap", gap: 10, paddingTop: 6 },
+  stacked: { flexDirection: "column", flexWrap: "nowrap" },
+  button: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minHeight: controlHeight.touch, maxWidth: "100%", borderRadius: radius.lg, paddingHorizontal: 18, paddingVertical: 9 },
+  problem: { flexBasis: "100%" },
+  reactions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  reaction: { borderRadius: 16, minHeight: 30, minWidth: controlHeight.touch, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
+  row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch, maxWidth: "100%" },
+  thread: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: controlHeight.touch },
+  shrink: { flexShrink: 1 },
+  italic: { fontStyle: "italic" },
+  pressed: { opacity: 0.6 },
+});

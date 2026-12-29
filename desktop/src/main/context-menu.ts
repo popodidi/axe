@@ -15,7 +15,7 @@
 import type { ContextMenuParams, MenuItemConstructorOptions } from "electron";
 import { validateBrowserUrl } from "../shared/browser";
 import type { ItemAction, LinkMenuPick, MenuLink } from "../shared/ipc";
-import { parseRef, portalPath } from "../shared/refs";
+import { ACTION_WORDS, parseRef, portalPath } from "@axe-os/client-core";
 
 export type MenuChoice = LinkMenuPick["act"] | "selected";
 export type MenuEntry = { id: MenuChoice; label: string } | null;
@@ -70,19 +70,19 @@ const ACTIONS: { id: ItemAction; label: string }[][] = [
   ],
   [{ id: "window", label: "Open in new window" }],
   [
-    { id: "reply", label: "Reply" },
-    { id: "thread", label: "Reply in thread" },
+    { id: "reply", label: ACTION_WORDS.reply },
+    { id: "thread", label: ACTION_WORDS.thread },
   ],
-  [{ id: "text", label: "Copy text" }],
+  [{ id: "text", label: ACTION_WORDS.text }],
   [
     { id: "rename", label: "Rename" },
     // It asks for the name in a dialog.
     { id: "renameBot", label: "Rename…" },
-    { id: "archive", label: "Archive" },
+    { id: "archive", label: ACTION_WORDS.archive },
   ],
   [
-    { id: "edit", label: "Edit" },
-    { id: "delete", label: "Delete…" },
+    { id: "edit", label: ACTION_WORDS.edit },
+    { id: "delete", label: ACTION_WORDS.delete },
   ],
   [{ id: "close", label: "Close" }],
 ];

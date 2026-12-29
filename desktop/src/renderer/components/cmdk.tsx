@@ -4,7 +4,8 @@
  * it), read-only bot-to-bot chats after; last activity (newest first)
  * orders within a rank.
  *
- * Shared filter registry (`cmdk-filters.ts`):
+ * Filters, ranking and words are client-core's (`cmdk-filters.ts`,
+ * `cmdk-items.ts`), shared with the phone. The filters:
  * - Primary suggestions: Bots (`bot:`/`bots:`), Threads (`thread:`/`threads:`),
  *   Tasks (`task:`/`tasks:`).
  * - Additional searchable kinds in keyboard-accessible More: Docs
@@ -22,19 +23,35 @@
  * the next as the list nears its end, and a new search ~200 ms after typing
  * stops (stale replies dropped).
  */
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  botsOf,
-  isReadOnly,
-  isThread,
-  type BotSummary,
-  type Chat,
-  type ChatSearchKind,
-  type SearchItem,
-} from "../../shared/api-types";
+  ago,
+  CMDK_DEBOUNCE_MS,
+  CMDK_FILTER_MAP,
+  CMDK_PAGE,
+  CMDK_PLACEHOLDER,
+  CMDK_WORDS,
+  cmdkAsks,
+  cmdkEmptyMessage,
+  cmdkResults,
+  cmdkSettledFilter,
+  cmdkWebItem,
+  matchesStoreWidget,
+  matchLeadingCmdkPrefix,
+  MORE_CMDK_FILTERS,
+  PRIMARY_CMDK_FILTERS,
+  widgetOf,
+  WIDGETS,
+  type CmdkFilter,
+  type CmdkResult,
+  type CmdkResultKind,
+  type StoreWidgetSummary,
+} from "@axe-os/client-core";
+import { kindIcons } from "@axe-os/tokens";
+import { IconShapes } from "@axe-os/ui";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { BotSummary, ChatSearchKind } from "../../shared/api-types";
 import { normalizeCmdkBrowserUrl } from "../../shared/browser";
 import { SETTINGS_SECTIONS } from "../../shared/settings-sections";
-import { matchesStoreWidget, type StoreWidgetSummary } from "../../shared/canvas/store-widgets";
 import { commandList, type CommandId } from "../../shared/commands";
 import { commandOff, isRunnable } from "../commands";
 import { useLayouts } from "../layouts";
@@ -46,116 +63,23 @@ import type { LinkModifiers } from "../../shared/canvas/contract";
 import { itemMenu } from "../link-menu";
 import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-router";
 import { useHubChatSearch, useHubResourceSearch } from "../hub-client";
-import { botState, WorkingGlyph, type BotState } from "./bot-status";
+import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
-import { chatTitle } from "./chat-surface";
-import {
-  CMDK_FILTER_MAP,
-  CMDK_FILTERS,
-  matchLeadingCmdkPrefix,
-  MORE_CMDK_FILTERS,
-  parseCmdkQuery,
-  parseResourceSearchQuery,
-  PRIMARY_CMDK_FILTERS,
-  type CmdkFilter,
-  type CmdkFilterDef,
-  type CmdkResourceKind,
-  type ParsedCmdkQuery,
-} from "./cmdk-filters";
 import styles from "./cmdk.module.css";
 import { usePrivacyActions } from "../privacy";
 
-export {
-  CMDK_FILTER_MAP,
-  CMDK_FILTERS,
-  matchLeadingCmdkPrefix,
-  MORE_CMDK_FILTERS,
-  parseCmdkQuery,
-  parseResourceSearchQuery,
-  PRIMARY_CMDK_FILTERS,
-  type CmdkFilter,
-  type CmdkFilterDef,
-  type CmdkResourceKind,
-  type ParsedCmdkQuery,
-};
-
-/** Strips inline/prefix markdown syntax from display titles without mutating
- * stored content, while preserving plain/explicit titles (including snake_case
- * identifiers, math expressions, and punctuation). */
-export function cleanDisplayTitle(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return raw;
-  let s = trimmed;
-  s = s.replace(/^(?:>\s*)+/, "");
-  s = s.replace(/^#{1,6}\s+/, "");
-  s = s.replace(/!?\[([^\]]+)\]\([^)]*\)?/g, "$1");
-  for (let pass = 0; pass < 2; pass++) {
-    s = s.replace(/`([^`]+)`/g, "$1");
-    s = s.replace(/\*\*([^*]+)\*\*/g, "$1");
-    s = s.replace(/(^|[\s([{"'“‘])__([^_\s](?:[^_]*[^_\s])?)__(?=$|[\s.,;:!?)\]}"'”’])/g, "$1$2");
-    s = s.replace(/~~([^~]+)~~/g, "$1");
-    s = s.replace(/(^|[\s([{"'“‘])\*([^*\s](?:[^*]*[^*\s])?)\*(?=$|[\s.,;:!?)\]}"'”’])/g, "$1$2");
-    s = s.replace(/(^|[\s([{"'“‘])_([^_\s](?:[^_]*[^_\s])?)_(?=$|[\s.,;:!?)\]}"'”’])/g, "$1$2");
-  }
-  // Unclosed trailing bold/code markers from 80-char auto-derived truncation.
-  s = s.replace(/(^|[\s([{"'“‘])\*\*([^*\s][^*]*)$/, "$1$2");
-  s = s.replace(/(^|[\s([{"'“‘])`([^`\s][^`]*)$/, "$1$2");
-  s = s.replace(/\s+/g, " ").trim();
-  return s || trimmed;
-}
-
 /** Visual item kind for leading icon and metadata treatment. */
-export type CmdkItemKind =
-  | "bot"
-  | "thread"
-  | "readonly"
-  | "task"
-  | "doc"
-  | "blob"
-  | "widget"
-  | "browser"
-  | "action"
-  | "board"
-  | "cost"
-  | "runs"
-  | "attention"
-  | "services"
-  | "fleet"
-  | "goals"
-  | "pulse"
-  | "terminal"
-  | "settings";
+export type CmdkItemKind = CmdkResultKind | "widget" | "action" | "overview" | "settings";
 
-/** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
- * a global resource (`task`, `doc`, `blob`), a store widget (`widget`,
- * its manifest doc as `resource`), a validated browser URL (`browser`),
- * or a shell command (`action`). */
-export type CmdkItem = {
-  id: string;
+/** A row of ⌘K: what every client's search finds, or what only Desktop opens: a
+ * store widget (`widget`, its manifest doc as `resource`), an overview, a
+ * settings section or a shell command (`action`). */
+export type CmdkItem = Omit<CmdkResult, "kind"> & {
   kind: CmdkItemKind;
-  label: string;
-  /** Accessible / tooltip metadata (e.g. `Bot`, `Thread · cos`, `Task · #412 · in_progress`). */
-  hint: string;
-  /** Compact inline metadata shown in the row (parent bot for threads, kind/id/path/mime for resources). */
-  meta: string;
-  chat: number;
-  thread: number | null;
-  bot: string | null;
-  /** Optional global resource metadata for `task`, `doc`, `blob` items. */
-  resource?: {
-    ref: string;
-    kind: "task" | "doc" | "blob";
-    id: string;
-    name?: string;
-  };
-  /** Optional validated `http:`/`https:` URL for `browser` items. */
-  url?: string;
   /** True for the built-in Control Plane entry (`axe.browser` authenticated session). */
   controlPlane?: boolean;
-  /** A bundled overview pane to open (`board`: "Tasks", `cost`: "Cost & Usage", `runs`: "Runs", `attention`: "Attention", `services`, `fleet`, `goals`, `terminal`). */
+  /** The built-in widget an `overview` item opens by name. */
   overview?: OverviewWidgetId;
-  /** True for read-only bot-to-bot chats/threads. */
-  readonly?: boolean;
   /** Optional shell action ("take_over" for ⌘., "settings" for ⌘, "report", or a `command` of shared/commands.ts). */
   action?: "take_over" | "settings" | "report" | "command";
   command?: CommandId;
@@ -163,90 +87,7 @@ export type CmdkItem = {
   layout?: string;
   /** The section a `settings` action opens; without one, the section shown last. */
   section?: SettingsSection;
-  /** The sort key: -1 shell action, 0 writable (yours) / exact ref, 1 resources, 2 read-only (bot-to-bot). */
-  rank: number;
-  /** The bot's activity here, unread messages, the last activity. */
-  state: BotState;
-  unread: number;
-  at: string | null;
 };
-
-/** Converts deduplicated `search.resources` items (`task`, `doc`, `blob`) into ⌘K rows. */
-export function cmdkResourceItems(items: SearchItem[], query = "", exactPrefix: CmdkResourceKind | null = null): CmdkItem[] {
-  const out: CmdkItem[] = [];
-  const seen = new Set<string>();
-  const qNorm = query.trim().toLowerCase();
-  for (const item of items) {
-    if (item.kind !== "task" && item.kind !== "doc" && item.kind !== "blob") continue;
-    if (seen.has(item.ref)) continue;
-    seen.add(item.ref);
-    const exactId =
-      qNorm.length > 0 &&
-      (item.id.toLowerCase() === qNorm ||
-        item.path_or_id.toLowerCase() === qNorm ||
-        item.ref.toLowerCase() === qNorm ||
-        exactPrefix === item.kind);
-    if (item.kind === "task") {
-      const label = cleanDisplayTitle(item.title) || `Task #${item.id}`;
-      const detail = item.subtitle || `#${item.id}`;
-      const meta = `Task · ${detail}`;
-      out.push({
-        id: `r-${encodeURIComponent(item.ref)}`,
-        kind: "task",
-        label,
-        hint: meta,
-        meta,
-        chat: 0,
-        thread: null,
-        bot: null,
-        resource: { ref: item.ref, kind: "task", id: item.id },
-        rank: exactId ? 0 : 1,
-        state: "idle",
-        unread: 0,
-        at: item.updated_at || null,
-      });
-    } else if (item.kind === "doc") {
-      const label = item.title || item.path_or_id;
-      const path = item.path_or_id || item.id;
-      const meta = path && path !== label ? `Doc · ${path}` : "Doc";
-      out.push({
-        id: `r-${encodeURIComponent(item.ref)}`,
-        kind: "doc",
-        label,
-        hint: path ? `Doc · ${path}` : "Doc",
-        meta,
-        chat: 0,
-        thread: null,
-        bot: null,
-        resource: { ref: item.ref, kind: "doc", id: item.id },
-        rank: exactId ? 0 : 1,
-        state: "idle",
-        unread: 0,
-        at: item.updated_at || null,
-      });
-    } else {
-      const label = item.title || item.id.slice(0, 12);
-      const detail = item.subtitle || item.id.slice(0, 12);
-      const meta = `Blob · ${detail}`;
-      out.push({
-        id: `r-${encodeURIComponent(item.ref)}`,
-        kind: "blob",
-        label,
-        hint: meta,
-        meta,
-        chat: 0,
-        thread: null,
-        bot: null,
-        resource: { ref: item.ref, kind: "blob", id: item.id, ...(item.title ? { name: item.title } : {}) },
-        rank: exactId ? 0 : 1,
-        state: "idle",
-        unread: 0,
-        at: item.updated_at || null,
-      });
-    }
-  }
-  return out;
-}
 
 /** Store widgets matching `query` as ⌘K rows; picking one opens its
  * `widget:<id>` ref, which mounts the widget (as a chat ref ⌘-click does). */
@@ -271,304 +112,25 @@ export function cmdkWidgetItems(widgets: StoreWidgetSummary[], query = ""): Cmdk
     }));
 }
 
-/** Chats per page. */
-export const CMDK_PAGE = 50;
-/** The pause after typing before the server is asked. */
-export const CMDK_DEBOUNCE_MS = 200;
 /** Within this many px of the list's end, the next page loads. */
 const NEAR_END_PX = 120;
 /** ↓ within this many rows of the end loads the next page too. */
 const NEAR_END_ROWS = 5;
 
-/** "now", "5m", "3h", "2d": how long ago, short. */
-export function ago(at: string | null, now = Date.now()): string {
-  const t = at ? Date.parse(at) : NaN;
-  if (Number.isNaN(t)) return "";
-  const m = Math.floor(Math.max(0, now - t) / 60_000);
-  if (m < 1) return "now";
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
-}
-
-const activity = (c: Chat) => ({ state: botState(c.status), unread: c.unread, at: c.updated_at });
-
-/** Writable items first, read-only ones after, each rank in the order
- * given: `chats` in the server's order (it ranks the same way, then last
- * activity), then `fresh`, bots without a primary chat (`unchatted`), last
- * among the writable. When `filter` is set, enforces the type client-side as
- * defense-in-depth for older servers without `?kind=`. */
-export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = [], filter: CmdkFilter | null = null): CmdkItem[] {
-  if (filter !== null && filter !== "bot" && filter !== "thread") return [];
-  const out: CmdkItem[] = [];
-  for (const c of chats) {
-    if (c.archived_at) continue;
-    if (isThread(c)) {
-      if (filter === "bot") continue;
-      // Opened and never written in (task 3826): not a thread yet.
-      if (!c.parent_chat_id || c.last_message == null) continue;
-      const parent = chatTitle(c, me);
-      const ro = isReadOnly(c, me);
-      const title = c.title ? cleanDisplayTitle(c.title) : `Thread ${c.id}`;
-      out.push({
-        id: `t${c.id}`,
-        kind: "thread",
-        label: title,
-        hint: ro ? `Thread · ${parent} · Read-only` : `Thread · ${parent}`,
-        meta: ro ? `${parent} · Read-only` : parent,
-        chat: c.parent_chat_id,
-        thread: c.id,
-        bot: null,
-        readonly: ro,
-        rank: ro ? 2 : 0,
-        ...activity(c),
-      });
-    } else if (isReadOnly(c, me)) {
-      if (filter === "thread") continue;
-      if (botsOf(c).length < 2) continue;
-      out.push({
-        id: `c${c.id}`,
-        kind: "readonly",
-        label: chatTitle(c, me),
-        hint: "Read-only",
-        meta: "Read-only",
-        chat: c.id,
-        thread: null,
-        bot: null,
-        readonly: true,
-        rank: 2,
-        ...activity(c),
-        unread: 0,
-      });
-    } else if (c.kind === "direct") {
-      if (filter === "thread") continue;
-      out.push({
-        id: `c${c.id}`,
-        kind: "bot",
-        label: chatTitle(c, me),
-        hint: "Bot",
-        meta: "Bot",
-        chat: c.id,
-        thread: null,
-        bot: null,
-        rank: 0,
-        ...activity(c),
-      });
-    }
-  }
-  if (filter !== "thread") {
-    for (const b of fresh) {
-      out.push({
-        id: `b${b.name}`,
-        kind: "bot",
-        label: b.name,
-        hint: "Start a chat",
-        meta: "Start a chat",
-        chat: 0,
-        thread: null,
-        bot: b.name,
-        rank: 0,
-        state: b.live_run !== null ? "working" : "idle",
-        unread: 0,
-        at: null,
-      });
-    }
-  }
-  // Stable: each rank keeps the order above.
-  return out.sort((a, b) => a.rank - b.rank);
-}
-
 /** Distinct geometric glyphs per item type (non-mascot, recognizable without color). */
-function KindGlyph({ kind }: { kind: CmdkItemKind }) {
-  switch (kind) {
-    case "bot":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.75" />
-          <path d="M5.75 10.25 8 5.25l2.25 5M6.5 8.75h3" />
-        </svg>
-      );
-    case "thread":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M4.25 3.25v5.5a2 2 0 0 0 2 2h5.5" />
-          <path d="M9.5 8.5 11.75 10.75 9.5 13" />
-        </svg>
-      );
-    case "readonly":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M2.5 8s2.25-3.5 5.5-3.5S13.5 8 13.5 8s-2.25 3.5-5.5 3.5S2.5 8 2.5 8Z" />
-          <circle cx="8" cy="8" r="1.5" />
-        </svg>
-      );
-    case "task":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.25" />
-          <path d="M5.5 8.25 7.25 10 10.75 6" />
-        </svg>
-      );
-    case "doc":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M4.25 2.5h5l3 3v8a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z" />
-          <path d="M9.25 2.5v3h3M5.75 8.25h4.5M5.75 10.75h3" />
-        </svg>
-      );
-    case "blob":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M10.75 4.75 6.5 9a1.5 1.5 0 0 0 2.12 2.12l4.25-4.25a3 3 0 1 0-4.24-4.24L4.25 7a4.5 4.5 0 0 0 6.36 6.36l3.14-3.14" />
-        </svg>
-      );
-    case "widget":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="2.75" width="4.5" height="4.5" rx="1.25" />
-          <rect x="8.75" y="2.75" width="4.5" height="4.5" rx="1.25" />
-          <rect x="2.75" y="8.75" width="4.5" height="4.5" rx="1.25" />
-          <rect x="8.75" y="8.75" width="4.5" height="4.5" rx="2.25" />
-        </svg>
-      );
-    case "browser":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M2.75 8h10.5M8 2.5c1.65 1.55 2.5 3.4 2.5 5.5S9.65 11.95 8 13.5C6.35 11.95 5.5 10.1 5.5 8S6.35 4.05 8 2.5Z" />
-        </svg>
-      );
-    case "action":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M8.75 2.25 4.25 9h3.75l-.75 4.75L11.75 7H8l.75-4.75Z" />
-        </svg>
-      );
-    case "board":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M6.5 4.25h6.75M6.5 8h6.75M6.5 11.75h6.75" />
-          <path d="M2.75 4.25 3.5 5l1.25-1.5M2.75 8l.75.75L4.75 7.25M2.75 11.75l.75.75 1.25-1.5" />
-        </svg>
-      );
-    case "cost":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M2.75 13.25h10.5" />
-          <path d="M4.25 13.25v-4M7.25 13.25v-7M10.25 13.25v-5M13.25 13.25V3.5" />
-        </svg>
-      );
-    case "runs":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M1.75 8h2.5l1.5-4 3 8 1.75-4h3.75" />
-        </svg>
-      );
-    case "attention":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M8 2.25a4 4 0 0 0-4 4v2.5l-1.25 2.5h10.5L12 8.75v-2.5a4 4 0 0 0-4-4Z" />
-          <path d="M6.5 13.25a1.5 1.5 0 0 0 3 0" />
-        </svg>
-      );
-    case "services":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="2.75" width="10.5" height="4.25" rx="1.25" />
-          <rect x="2.75" y="9" width="10.5" height="4.25" rx="1.25" />
-          <path d="M5.25 4.875h.5M5.25 11.125h.5" />
-        </svg>
-      );
-    case "fleet":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <circle cx="8" cy="3.75" r="1.75" />
-          <circle cx="3.75" cy="12.25" r="1.75" />
-          <circle cx="12.25" cy="12.25" r="1.75" />
-          <path d="M7.2 5.35 4.6 10.65M8.8 5.35l2.6 5.3M5.5 12.25h5" />
-        </svg>
-      );
-    case "goals":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <circle cx="8" cy="8" r="5.5" />
-          <circle cx="8" cy="8" r="2.5" />
-        </svg>
-      );
-    case "pulse":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <circle cx="3.5" cy="4" r="1.5" />
-          <circle cx="3.5" cy="12" r="1.5" />
-          <circle cx="12.5" cy="8" r="1.75" />
-          <path d="M5 4c3 0 2.5 4 5.75 4M5 12c3 0 2.5-4 5.75-4" />
-        </svg>
-      );
-    case "terminal":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
-          <path d="m4.75 6 2 2-2 2M8.5 10.25h2.75" />
-        </svg>
-      );
-    case "settings":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M2.75 5h5.5M11.75 5h1.5M2.75 11h1.5M7.75 11h5.5" />
-          <circle cx="10" cy="5" r="1.75" />
-          <circle cx="6" cy="11" r="1.75" />
-        </svg>
-      );
-  }
+function KindGlyph({ kind, overview }: { kind: CmdkItemKind; overview?: OverviewWidgetId }) {
+  const icon = kind === "overview" ? widgetOf(overview ?? "")?.icon : kindIcons[kind];
+  return (
+    <svg className={styles.glyph} viewBox="0 0 16 16">
+      {icon && <IconShapes icon={icon} />}
+    </svg>
+  );
 }
 
-/** Bundled overview panes, and Terminal, reachable from ⌘K by name (shown when the query matches one of `words`). */
-export const CMDK_OVERVIEWS: readonly {
-  id: string;
-  overview: OverviewWidgetId;
-  kind: "board" | "cost" | "runs" | "attention" | "services" | "fleet" | "goals" | "pulse" | "terminal";
-  label: string;
-  hint: string;
-  words: string;
-}[] = [
-  { id: "open-tasks-view", overview: "axe.tasks", kind: "board", label: "Tasks", hint: "Task board", words: "tasks task board progress overview" },
-  { id: "open-cost-view", overview: "axe.cost", kind: "cost", label: "Cost & Usage", hint: "Spend and usage", words: "cost & usage spend tokens stats" },
-  { id: "open-runs-view", overview: "axe.runs", kind: "runs", label: "Runs", hint: "Task and bot runs", words: "runs run running activity live sessions" },
-  {
-    id: "open-attention-view",
-    overview: "axe.attention",
-    kind: "attention",
-    label: "Attention",
-    hint: "Escalations and asks",
-    words: "attention escalations escalated asks inbox waiting queue",
-  },
-  {
-    id: "open-services-view",
-    overview: "axe.services",
-    kind: "services",
-    label: "Services",
-    hint: "Long-running and scheduled services",
-    words: "services service daemons cron scheduled logs",
-  },
-  {
-    id: "open-fleet-view",
-    overview: "axe.fleet",
-    kind: "fleet",
-    label: "Fleet",
-    hint: "Nodes and runtimes",
-    words: "fleet nodes node machines runtimes logins load metrics",
-  },
-  { id: "open-goals-view", overview: "axe.goals", kind: "goals", label: "Goals", hint: "Goals and routines", words: "goals goal routines routine okr" },
-  {
-    id: "open-pulse-view",
-    overview: "axe.pulse",
-    kind: "pulse",
-    label: "Pulse",
-    hint: "Live work across bots and nodes",
-    words: "pulse live overview graph health status dashboard",
-  },
-  { id: "open-terminal", overview: "axe.terminal", kind: "terminal", label: "Terminal", hint: "A shell on this computer", words: "terminal shell console command line" },
-];
+/** The built-in widgets that open by name, the overviews and Terminal, reachable from ⌘K (shown when the query matches one of `words`). */
+export const CMDK_OVERVIEWS: readonly { overview: OverviewWidgetId; label: string; hint: string; words: string }[] = WIDGETS.flatMap((w) =>
+  "search" in w ? [{ overview: w.id, label: w.title, ...w.search }] : [],
+);
 
 /** Whether every token of `raw` is a word of `words` or a prefix of one of at least 4 characters
  * (case-insensitive), so a bot named `cos` never offers "Cost & Usage". */
@@ -580,8 +142,8 @@ export function matchesOverviewQuery(raw: string, words: string): boolean {
 }
 
 const cmdkOverviewItem = (v: (typeof CMDK_OVERVIEWS)[number]): CmdkItem => ({
-  id: v.id,
-  kind: v.kind,
+  id: `open-${v.overview.slice("axe.".length)}-view`,
+  kind: "overview",
   label: v.label,
   hint: `Open ${v.label} in canvas`,
   meta: v.hint,
@@ -714,12 +276,6 @@ function matchesControlPlaneQuery(raw: string): boolean {
   return tokens.length > 0 && tokens.every((tok) => "control plane portal".includes(tok));
 }
 
-function filterFromChatKind(kind: ChatSearchKind | null): CmdkFilter | null {
-  if (kind === "direct") return "bot";
-  if (kind === "thread") return "thread";
-  return null;
-}
-
 export function Cmdk({
   me,
   fresh = [],
@@ -775,18 +331,15 @@ export function Cmdk({
   const isWidgetFilter = activeFilterDef?.source === "widget";
   const chatEnabled = !isResourceFilter && !isWidgetFilter;
   const pages = useChatPages(q, activeFilterDef?.chatKind, chatEnabled);
-  const resQuery = useMemo(
-    () => parseResourceSearchQuery(q, activeFilterDef?.resourceKind ?? null),
-    [q, activeFilterDef?.resourceKind],
-  );
-  const resourceEnabled = isResourceFilter || (activeFilter === null && q.trim().length > 0);
-  const requestedResourceKindsKey = resQuery.kinds.join(",");
+  const asks = useMemo(() => cmdkAsks(q, activeFilter), [q, activeFilter]);
+  const resourceEnabled = asks.resources !== null;
+  const requestedResourceKindsKey = asks.resources?.kinds.join(",") ?? "";
   const resources = useHubResourceSearch({
     enabled: resourceEnabled,
-    q: resQuery.q,
-    kinds: resQuery.kinds,
+    q: asks.resources?.q ?? "",
+    kinds: asks.resources?.kinds,
     debounceMs: CMDK_DEBOUNCE_MS,
-    allowEmpty: isResourceFilter || resQuery.exactPrefix !== null,
+    allowEmpty: isResourceFilter || !!asks.resources?.exactPrefix,
   });
 
   // Store widgets: the whole (small) `widgets/` listing, matched here.
@@ -796,36 +349,26 @@ export function Cmdk({
   const workspace = useContext(WorkspaceContext);
   const layouts = useLayouts(!!onCommand && activeFilter === null && q.trim().length >= 3);
 
-  const settledChatFilter = chatEnabled ? filterFromChatKind(pages.chatKind) : null;
-  const chatDone = chatEnabled && pages.loaded && pages.next === null && pages.error === null;
+  const { q: chatsQ, chatKind, chats, next, loaded: chatsLoaded, error: chatsError } = pages;
+  const gotChats = useMemo(() => ({ q: chatsQ, chatKind, chats, next, loaded: chatsLoaded, error: chatsError }), [chatsQ, chatKind, chats, next, chatsLoaded, chatsError]);
+  const { q: resourcesQ, kindsKey, items: found, facets, loaded: resourcesLoaded, error: resourcesError } = resources;
+  const gotResources = useMemo(
+    () => ({ q: resourcesQ, kindsKey, items: found, facets, loaded: resourcesLoaded, error: resourcesError }),
+    [resourcesQ, kindsKey, found, facets, resourcesLoaded, resourcesError],
+  );
+  const settledChatFilter = cmdkSettledFilter(asks, gotChats);
   const resourceKindsMatch = resources.kindsKey === requestedResourceKindsKey;
-  const resourceQueryMatches =
-    resourceEnabled &&
-    resources.loaded &&
-    !resources.error &&
-    resourceKindsMatch &&
-    resources.q.trim().toLowerCase() === resQuery.q.trim().toLowerCase();
 
   const browserTarget = useMemo(() => (activeFilter === null ? normalizeCmdkBrowserUrl(q) : null), [activeFilter, q]);
 
   const shown = useMemo(() => {
-    if (isResourceFilter) {
-      if (!resourceQueryMatches) return [];
-      return cmdkResourceItems(resources.items, resQuery.q, resQuery.exactPrefix).filter((item) => item.kind === activeFilter);
-    }
     if (isWidgetFilter) {
       // Bundled first, so the selection stays put when the store's rows arrive.
       return [...cmdkBundledWidgetItems(q), ...(store.loaded ? cmdkWidgetItems(store.widgets, q) : [])];
     }
-    // Bots with no chat come after the last page, matched as the server
-    // matches a bot member (excluded when filtering to threads).
-    const term = pages.q.toLowerCase();
-    const bots = chatDone && settledChatFilter !== "thread" ? fresh.filter((b) => b.name.toLowerCase().includes(term)) : [];
-    const items = cmdkItems(pages.chats, me, bots, settledChatFilter);
-    if (activeFilter === null && resourceQueryMatches && settledChatFilter === null) {
-      items.push(...cmdkResourceItems(resources.items, resQuery.q, resQuery.exactPrefix));
-      items.sort((a, b) => a.rank - b.rank);
-    }
+    const items: CmdkItem[] = cmdkResults({ filter: activeFilter, asks, me, fresh, chats: gotChats, resources: gotResources });
+    if (isResourceFilter) return items;
+    const term = chatsQ.toLowerCase();
     if (activeFilter === null && settledChatFilter === null && widgetsEnabled && store.widgets.length > 0) {
       items.push(...cmdkWidgetItems(store.widgets, q));
       items.sort((a, b) => a.rank - b.rank);
@@ -860,21 +403,7 @@ export function Cmdk({
       items.unshift(...CMDK_OVERVIEWS.filter((v) => matchesOverviewQuery(q, v.words)).map(cmdkOverviewItem));
     }
     if (activeFilter === null && browserTarget) {
-      items.unshift({
-        id: "open-browser-url",
-        kind: "browser",
-        label: browserTarget.display,
-        hint: "Web page",
-        meta: "Web page",
-        chat: 0,
-        thread: null,
-        bot: null,
-        url: browserTarget.url,
-        rank: 0,
-        state: "idle",
-        unread: 0,
-        at: null,
-      });
+      items.unshift(cmdkWebItem(browserTarget));
     }
     // Preserve global RC takeover action only in unfiltered search so it is
     // never misclassified as a bot, thread, or resource result.
@@ -925,12 +454,13 @@ export function Cmdk({
     activeFilter,
     browserTarget,
     q,
-    pages.chats,
-    pages.q,
+    asks,
+    chatsQ,
+    gotChats,
+    gotResources,
     settledChatFilter,
     me,
     fresh,
-    chatDone,
     activeDriver,
     onTakeOver,
     onSettings,
@@ -939,10 +469,6 @@ export function Cmdk({
     newTabIntent,
     layouts,
     workspace,
-    resourceQueryMatches,
-    resources.items,
-    resQuery.q,
-    resQuery.exactPrefix,
   ]);
 
   const { more: moreChats } = pages;
@@ -1087,13 +613,6 @@ export function Cmdk({
     input.current?.focus();
   }, []);
 
-  const allResourcesDenied =
-    resourceEnabled &&
-    resources.loaded &&
-    resourceKindsMatch &&
-    !resources.error &&
-    Object.keys(resources.facets).length > 0 &&
-    Object.values(resources.facets).every((f) => f.status === "denied");
   const allLoaded =
     (!chatEnabled || pages.loaded) &&
     (!resourceEnabled || (resources.loaded && resourceKindsMatch)) &&
@@ -1104,16 +623,7 @@ export function Cmdk({
     (isWidgetFilter && !store.loaded);
   const widgetError = isWidgetFilter ? store.error : null;
 
-  const emptyMessage = useMemo(() => {
-    if (allResourcesDenied) {
-      return "No accessible matches";
-    }
-    if (activeFilterDef) {
-      const settledQ = isWidgetFilter ? q.trim() : isResourceFilter ? resources.q.trim() : pages.q.trim();
-      return activeFilterDef.emptyMessage(settledQ);
-    }
-    return "No matches";
-  }, [activeFilterDef, isWidgetFilter, isResourceFilter, q, pages.q, resources.q, allResourcesDenied]);
+  const emptyMessage = cmdkEmptyMessage(activeFilter, isWidgetFilter ? q : isResourceFilter ? resources.q : pages.q, asks, gotResources);
 
   const dialogLabel = splitIntent
     ? splitIntent.position === "right"
@@ -1186,7 +696,7 @@ export function Cmdk({
               aria-expanded="true"
               aria-controls="cmdk-list"
               aria-activedescendant={active ? `cmdk-${active.id}` : undefined}
-              placeholder={activeFilterDef ? activeFilterDef.placeholder : "Search chats, tasks, docs, and blobs…"}
+              placeholder={activeFilterDef ? activeFilterDef.placeholder : CMDK_PLACEHOLDER}
               value={q}
               onCompositionStart={() => {
                 composingRef.current = true;
@@ -1284,7 +794,7 @@ export function Cmdk({
           <ul id="cmdk-list" ref={list} role="listbox" className={styles.list} aria-label="Results" aria-busy={anyLoading} onScroll={nearEnd}>
             {!allLoaded && (!chatEnabled || pages.error === null) && (!resourceEnabled || resources.error === null) && widgetError === null && shown.length === 0 && (
               <li className={styles.empty} role="status">
-                <span>Loading…</span>
+                <span>{CMDK_WORDS.loading}</span>
               </li>
             )}
             {allLoaded && (!chatEnabled || pages.error === null) && (!resourceEnabled || resources.error === null) && widgetError === null && shown.length === 0 && (
@@ -1292,7 +802,7 @@ export function Cmdk({
                 <span>{emptyMessage}</span>
                 {activeFilter && (
                   <button data-command="search.query" type="button" className={styles.emptyAction} onClick={clearFilter}>
-                    Clear filter
+                    {CMDK_WORDS.clearFilter}
                   </button>
                 )}
               </li>
@@ -1321,7 +831,7 @@ export function Cmdk({
                     <BotMonogram name={i.label} size="cmdk" working={i.state === "working"} selected={n === activeIndex} />
                   ) : (
                     <span className={styles.icon} data-kind={i.kind} aria-hidden="true">
-                      <KindGlyph kind={i.kind} />
+                      <KindGlyph kind={i.kind} overview={i.overview} />
                     </span>
                   )}
                   <span className={styles.label} data-label="">
@@ -1357,13 +867,13 @@ export function Cmdk({
             )}
             {((chatEnabled && pages.loadingMore) || (resourceEnabled && resources.loadingMore)) && (
               <li className={styles.empty} role="status">
-                <span>Loading more…</span>
+                <span>{CMDK_WORDS.loadingMore}</span>
               </li>
             )}
-            {chatEnabled && pages.error !== null && <li className={styles.empty}>Could not load chats: {pages.error}</li>}
+            {chatEnabled && pages.error !== null && <li className={styles.empty}>{CMDK_WORDS.chatsFailed(pages.error)}</li>}
             {resourceEnabled && resources.error !== null && (
               <li className={styles.empty} data-testid="cmdk-resource-error">
-                Could not search resources: {resources.error}
+                {CMDK_WORDS.resourcesFailed(resources.error)}
               </li>
             )}
             {widgetError !== null && (

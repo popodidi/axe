@@ -1,7 +1,7 @@
-/* `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet` and `axe.goals`
-   overviews: Quiet, borderless, rounded inset
-   surfaces. Status is a dot, a pill or text tone; never a colored left edge
-   (owner #2079). Shares the `axe.tasks` board's strip, filter row and list. */
+/* The overviews: the widgets made of blocks (`axe.tasks`, `axe.runs`,
+   `axe.services`, `axe.fleet`), `axe.attention` and `axe.goals`. Quiet,
+   borderless, rounded inset surfaces. Status is a dot, an icon, a pill or
+   text tone; never a colored left edge (owner #2079). */
 .root {
   display: flex;
   flex-direction: column;
@@ -56,7 +56,8 @@
 }
 
 .stat[data-tone="failed"]:not([data-zero]) .statValue,
-.stat[data-tone="escalated"]:not([data-zero]) .statValue {
+.stat[data-tone="escalated"]:not([data-zero]) .statValue,
+.stat[data-task="escalated"]:not([data-zero]) .statValue {
   color: var(--state-escalated-fg);
 }
 
@@ -78,6 +79,14 @@
 
 .dot[data-tone="failed"],
 .dot[data-tone="escalated"] {
+  background: var(--state-escalated-fg);
+}
+
+.dot[data-task="in_progress"] {
+  background: var(--text-primary);
+}
+
+.dot[data-task="escalated"] {
   background: var(--state-escalated-fg);
 }
 
@@ -279,6 +288,11 @@
   color: var(--text-tertiary);
 }
 
+.lead[data-task="in_progress"] {
+  color: var(--text-primary);
+}
+
+.lead[data-task="escalated"],
 .lead[data-tone="escalated"] {
   color: var(--state-escalated-fg);
 }
@@ -341,7 +355,10 @@
 }
 
 .row[data-outcome="done"] .rowTitle,
-.row[data-outcome="interrupted"] .rowTitle {
+.row[data-outcome="interrupted"] .rowTitle,
+.row[data-tone="idle"] .rowTitle,
+.row[data-task="done"] .rowTitle,
+.row[data-task="pending"] .rowTitle {
   color: var(--text-secondary);
 }
 
@@ -371,10 +388,12 @@
   color: var(--text-secondary);
 }
 
+.status[data-task="in_progress"],
 .status[data-tone="running"] {
   color: var(--text-primary);
 }
 
+.status[data-task="escalated"],
 .status[data-tone="failed"] {
   color: var(--state-escalated-fg);
 }
@@ -391,6 +410,21 @@
 
 .status[data-tone="warn"] {
   color: var(--warn);
+}
+
+/* A task's row is one line around its state icon. */
+.row[data-task],
+.row[data-task] .line {
+  align-items: center;
+}
+
+.row[data-task] .lead {
+  width: auto;
+  height: auto;
+}
+
+.row[data-task] .rowMeta {
+  line-height: var(--lh-caption);
 }
 
 /* An ask's category: a tinted pill, never an edge. */
@@ -439,7 +473,8 @@
   }
 
   .status,
-  .num {
+  .num,
+  .row[data-task] .id {
     display: none;
   }
 }
@@ -715,4 +750,15 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* In a card or an open row the frame already has the padding. */
+.card .stateBox,
+.drawer .stateBox {
+  display: contents;
+}
+
+.card .more,
+.drawer .more {
+  padding: 0;
 }

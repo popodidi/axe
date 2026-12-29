@@ -6,7 +6,7 @@
  * already recorded (a `button` message naming it) shows decided on load; a
  * failed press unlocks the buttons again; the press shows its label.
  */
-import { within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
@@ -58,6 +58,33 @@ describe("bot buttons", () => {
     expect(g.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", true);
     expect(g.getByRole("button", { name: "Approve" }).dataset.primary).toBeUndefined();
     expect(article("Pressed")?.textContent).toContain("Pressed Later");
+  });
+
+  it("a press in the chat shows on the message at the top of its thread", async () => {
+    const api = new MockApi();
+    const asked = api.messages.get(1)!.find((m) => m.text.startsWith("Hello"))!;
+    api.say(1, "owner", "later:42", { kind: "button", flags: { press: { message: asked.id, data: "later:42", label: "Later" } } });
+    const app = mountApp(api);
+    await eventually(() => expect(article("Hello, I am")).toBeTruthy());
+    await app.user.click(within(article("Hello, I am")!).getByRole("button", { name: "Reply in thread" }));
+    const thread = within(await screen.findByRole("log", { name: "Thread messages" }));
+    await eventually(() => expect(thread.getByRole("button", { name: "Later" }).getAttribute("aria-pressed")).toBe("true"));
+    expect(thread.getByRole("button", { name: "Approve" })).toHaveProperty("disabled", true);
+  });
+
+  it("a press whose answer was lost keeps its key, whichever button is tried next", async () => {
+    const api = new MockApi();
+    api.failing.set("pressButton", { status: 0, error: "the server is unreachable" });
+    const app = mountApp(api);
+    await eventually(() => expect(group("Hello, I am")).toBeTruthy());
+    const g = within(group("Hello, I am")!);
+    await app.user.click(g.getByRole("button", { name: "Approve" }));
+    await eventually(() => expect(g.getByRole("alert")).toBeTruthy());
+    await app.user.click(g.getByRole("button", { name: "Later" }));
+    await eventually(() => expect(api.calls.filter((c) => c.method === "pressButton")).toHaveLength(2));
+    const [first, second] = api.calls.filter((c) => c.method === "pressButton").map((c) => c.args[3]);
+    expect(first).toBeTruthy();
+    expect(second).toBe(first);
   });
 
   it("a failed press unlocks the buttons and says why", async () => {

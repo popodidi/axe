@@ -37,7 +37,7 @@ import { createPrivateKey, createPublicKey } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { DESKTOP_PROTOCOL, PROTOCOL_HEADER } from "@axe-os/client-core";
+import { CLIENT_PROTOCOL, PROTOCOL_HEADER } from "@axe-os/client-core";
 import type { Profile, ProfileStore } from "../profile/profile-store";
 import { writeSecret, type BaseEnv } from "../supervisor/daemon-files";
 
@@ -205,7 +205,7 @@ export class NodeEnroller {
   private async call(p: Profile, method: string, path: string, body?: unknown): Promise<{ status: number; value: unknown; error: string }> {
     if (p.server.mode !== "remote") throw new EnrollError("only a remote server enrolls nodes");
     const key = this.d.store.secret(p.server.tokenRef);
-    const headers: Record<string, string> = { [PROTOCOL_HEADER]: String(DESKTOP_PROTOCOL) };
+    const headers: Record<string, string> = { [PROTOCOL_HEADER]: String(CLIENT_PROTOCOL) };
     if (key) headers.authorization = `Bearer ${key}`;
     if (body !== undefined) headers["content-type"] = "application/json";
     let res: Response;

@@ -23,7 +23,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
-import { CAP, DESKTOP_PROTOCOL, type BridgeEvent } from "@axe-os/client-core";
+import { CAP, CLIENT_PROTOCOL, type BridgeEvent } from "@axe-os/client-core";
 import { ClientBridge, DEAD_MS, WAKE_MS, type Timers, type WsLike } from "./client-bridge";
 
 const config = mbtConfig({ cases: 150, seed: 20261215 });
@@ -224,8 +224,8 @@ function expectedStatus(m: Model) {
 async function check(m: Model, r: Real) {
   const s = r.servers[m.server];
   for (const srv of r.servers) {
-    for (const q of srv.requests) expect(q.headers["x-axe-protocol"]).toBe(String(DESKTOP_PROTOCOL));
-    for (const w of srv.sockets) expect(w.headers["x-axe-protocol"]).toBe(String(DESKTOP_PROTOCOL));
+    for (const q of srv.requests) expect(q.headers["x-axe-protocol"]).toBe(String(CLIENT_PROTOCOL));
+    for (const w of srv.sockets) expect(w.headers["x-axe-protocol"]).toBe(String(CLIENT_PROTOCOL));
   }
   cov.invariant("protocol_header");
   expect(r.servers.flatMap((x) => x.sockets).filter((w) => !w.closed).length).toBeLessThanOrEqual(1);

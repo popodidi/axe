@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { chosenNode, escalatesOn, nodeIdOf, placementFrom, taskNodeOf, waitingFor } from "./placement";
+import { nodeIdOf, taskNodeOf } from "@axe-os/client-core";
+import { chosenNode, escalatesOn, placementFrom, waitingFor } from "./placement";
 
 // The reply `GET /api/runtime-config` returns
 // (crates/axe-server/src/server.rs `runtime_config_view`).

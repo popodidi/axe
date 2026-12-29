@@ -7,7 +7,7 @@
  */
 import { act, fireEvent } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CLIPBOARD_MIME } from "../shared/draft";
+import { CLIPBOARD_MIME } from "@axe-os/client-core";
 import { MockApi } from "../test/mock-api";
 import { composerValue, eventually, mountApp } from "../test/render";
 

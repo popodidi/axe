@@ -4,11 +4,11 @@
  * command (the source scan is main/cli-free-copy.test.ts), the defensive
  * read of `GET /api/bots`, the bots without a chat, and their ⌘K entries.
  */
+import { cmdkItems } from "@axe-os/client-core";
 import { describe, expect, it } from "vitest";
 import { botNameProblem, botsFrom, unchatted } from "../shared/api-types";
 import { CLI_TEXT } from "../test/cli-text";
 import { botOf, chatOf } from "../test/mock-api";
-import { cmdkItems } from "./components/cmdk";
 import { FIRST_BOT, setupNode } from "./components/first-run";
 import { renameProblem } from "./components/rename-bot";
 import { partText } from "./components/settings-dialog";

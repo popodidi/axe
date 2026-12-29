@@ -9,6 +9,6 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, "tests/**", "out/**", "test-results/**"],
     // Keep the Quiet token sheets Main serves to the widget sandbox
     // (`?raw` imports in src/main/widget-sandbox-tokens.ts) as real text.
-    css: { include: [/styles\/(brand|accent)-tokens\.css/] },
+    css: { include: [/styles\/(base|(brand|accent)-tokens)\.css/] },
   },
 });

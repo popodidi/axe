@@ -238,7 +238,14 @@ describe("the way to the bot", () => {
     const api = await fresh();
     api.setProfiles({ activation: { ...api.profiles.activation, server: "external", node: "failed", nodeError: "401" } });
     api.setConn({ status: "unauthorized", host: "127.0.0.1:8790", serverUrl: "http://127.0.0.1:8790" });
+    // The connection state comes after the profiles: until then no other reason is given.
+    let answer = () => {};
+    const known = new Promise<void>((resolve) => (answer = resolve));
+    vi.spyOn(api, "getState").mockImplementation(async () => (await known, api.state));
     const { user } = mountApp(api);
+    await screen.findByTestId("first-run");
+    expect(screen.queryByTestId("first-run-problem")).toBeNull();
+    await act(async () => answer());
     expect((await screen.findByTestId("first-run-problem")).textContent).toContain("needs its API key");
     await user.click(screen.getByRole("button", { name: "Enter its API key" }));
     expect(screen.getByLabelText<HTMLInputElement>("Address").value).toBe("http://127.0.0.1:8790");

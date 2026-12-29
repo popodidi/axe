@@ -21,24 +21,20 @@
  *   back on the same page after Full -> Side -> Full or hide -> show.
  * - Compact single-line read-only bot-to-bot rows with eye glyph.
  */
+import { ago, allThreadsLabel, botState, canManageThread, type ChatRailItem, chatRailItems, chatSubtitle, displayThreadTitle, INLINE_THREAD_LIMIT, nextRetainedUnreadThread, noThreads, pluralThreads, rankInlineThreads, rankSidebarThreads, type RetainedUnreadThread, sameRetainedUnread, THREAD_PAGE_SIZE } from "@axe-os/client-core";
+import { actionIcons, kindIcons } from "@axe-os/tokens";
+import { IconShapes } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { botsOf, isReadOnly, isThread, renameableBot, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
+import { isThread, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
 import { useAxe } from "../api";
 import { hubUpdateChat, useHubChatThreads } from "../hub-client";
 import { itemMenu, type ItemActions } from "../link-menu";
 import { overlayLayerOpen, useHudStore, type HudStore, type RailPage } from "../hud-store";
 import { chatOwnsKey } from "../key-scope";
-import { botState, WorkingGlyph, type BotState } from "./bot-status";
+import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
-import { chatTitle } from "./chat-surface";
-import { ago } from "./cmdk";
-import { displayThreadTitle } from "./title-popover";
 import styles from "./chat-rail.module.css";
 
-/** Maximum inline threads shown beneath an expanded chat in the sidebar. */
-export const INLINE_THREAD_LIMIT = 4;
-
-const THREAD_PAGE_SIZE = 50;
 const NEAR_END_PX = 120;
 const SECTION_UNMOUNT_MS = 220;
 const PAGE_EXIT_MS = 290;
@@ -728,242 +724,10 @@ function useSlidingSelection(
   return replan;
 }
 
-export type ChatRailItem = {
-  id: string;
-  label: string;
-  chatId: number | null;
-  bot: string | null;
-  /** The bot that renaming this chat renames, if it has one. */
-  renames?: string | null;
-  readOnly: boolean;
-  state: BotState;
-  unread: number;
-  threadTotal: number;
-  threadUnread: number;
-  threadWorking: number;
-  at: string | null;
-};
-
-function pluralThreads(n: number): string {
-  return n === 1 ? "1 thread" : `${n} threads`;
-}
-
-/** Honest second-line context subtitle derived strictly from real chat/thread metadata. */
-export function chatSubtitle(item: ChatRailItem): string {
-  if (item.bot !== null) return "Start a chat";
-  const working = item.state === "working" || item.threadWorking > 0;
-  if (item.threadTotal > 0) {
-    if (working) return `Working… · ${pluralThreads(item.threadTotal)}`;
-    if (item.threadUnread > 0) return `${pluralThreads(item.threadTotal)} · ${item.threadUnread} unread`;
-    return `${pluralThreads(item.threadTotal)} · Idle`;
-  }
-  if (working) return "Working…";
-  if (item.state === "waiting") return "Waiting to start";
-  return "Idle";
-}
-
-/**
- * Stable activity comparator for threads:
- * 1. Unread (`unread > 0`) first — or the currently active thread whose
- *    read-induced reorder is temporarily deferred until navigation away
- *    (`retainedUnreadThreadId`).
- * 2. Last active time descending (`updated_at DESC`).
- * 3. Stable ID tiebreak (`id DESC`).
- * Never promotes an already-read thread based on selection or focus.
- */
-export function compareThreadsByActivity(
-  a: Chat,
-  b: Chat,
-  retainedUnreadThreadId: number | null = null,
-): number {
-  const aUnread = a.unread > 0 || (retainedUnreadThreadId !== null && a.id === retainedUnreadThreadId) ? 1 : 0;
-  const bUnread = b.unread > 0 || (retainedUnreadThreadId !== null && b.id === retainedUnreadThreadId) ? 1 : 0;
-  if (aUnread !== bUnread) return bUnread - aUnread;
-  return b.updated_at.localeCompare(a.updated_at) || b.id - a.id;
-}
-
-/**
- * Shared thread filtering and ordering for both inline thread sublayers and
- * the full-sidebar thread browser page:
- * - Genuine removal, archive exclusion, and filter exclusion always win over
- *   temporary read-sort retention (never leaves ghost rows).
- * - Unread first (plus at most one active `retainedUnreadThreadId`), then
- *   last-active descending, with stable ID tiebreak.
- */
-export function rankSidebarThreads(
-  threads: Chat[],
-  parentChatId: number,
-  options: {
-    query?: string;
-    includeArchived?: boolean;
-    limit?: number;
-    retainedUnreadThreadId?: number | null;
-  } = {},
-): Chat[] {
-  const { query = "", includeArchived = false, limit, retainedUnreadThreadId = null } = options;
-  const term = query.trim().toLowerCase();
-  const byId = new Map<number, Chat>();
-  for (const t of threads) {
-    if (t.parent_chat_id !== parentChatId) continue;
-    if (!includeArchived && t.archived_at) continue;
-    if (t.last_message == null) continue;
-    if (term && !displayThreadTitle(t).toLowerCase().includes(term)) continue;
-    byId.set(t.id, t);
-  }
-  const sorted = [...byId.values()].sort((a, b) => compareThreadsByActivity(a, b, retainedUnreadThreadId));
-  return limit !== undefined ? sorted.slice(0, limit) : sorted;
-}
-
-/**
- * Ranks up to `limit` (`K = 4`) inline threads for a parent chat:
- * - Non-archived, non-empty threads belonging to `parentChatId`.
- * - Unread first (respecting deferred read-sort retention for an active
- *   previously-unread thread), then last-active descending, with stable ID tiebreak.
- * - Never injects or promotes an already-read selected/focused thread.
- */
-export function rankInlineThreads(
-  threads: Chat[],
-  parentChatId: number,
-  _activeThread?: Chat | null,
-  limit = INLINE_THREAD_LIMIT,
-  retainedUnreadThreadId: number | null = null,
-): Chat[] {
-  return rankSidebarThreads(threads, parentChatId, {
-    includeArchived: false,
-    limit,
-    retainedUnreadThreadId,
-  });
-}
-
-/**
- * Local-only presentation state that defers read-induced reordering for an
- * active thread that was unread when opened, until the user navigates away
- * (or the thread is archived / profile switches). Never persisted.
- */
-export type RetainedUnreadThread = {
-  profileId: string | undefined;
-  threadId: number;
-  parentChatId: number | null;
-};
-
-export function sameRetainedUnread(a: RetainedUnreadThread | null, b: RetainedUnreadThread | null): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  return a.profileId === b.profileId && a.threadId === b.threadId && a.parentChatId === b.parentChatId;
-}
-
-export function nextRetainedUnreadThread(
-  prev: RetainedUnreadThread | null,
-  params: {
-    profileId: string | undefined;
-    activeThread: Chat | null;
-    chats: Chat[];
-  },
-): RetainedUnreadThread | null {
-  const { profileId, activeThread, chats } = params;
-  const scopedPrev = prev && prev.profileId === profileId ? prev : null;
-  if (!activeThread) return null;
-
-  const live = chats.find((c) => c.id === activeThread.id) ?? activeThread;
-  if (live.archived_at) return null;
-
-  const parentChatId = live.parent_chat_id ?? activeThread.parent_chat_id ?? null;
-  if (scopedPrev && scopedPrev.threadId === activeThread.id) {
-    return scopedPrev.parentChatId === parentChatId
-      ? scopedPrev
-      : { profileId, threadId: activeThread.id, parentChatId };
-  }
-
-  if (live.unread > 0 || activeThread.unread > 0) {
-    return { profileId, threadId: activeThread.id, parentChatId };
-  }
-  return null;
-}
-
-/**
- * Writable primary chats first (unread first, then last-active descending,
- * stable ID tiebreak), then unchatted bots, then read-only bot-to-bot chats
- * (last-active descending, stable ID tiebreak).
- */
-export function chatRailItems(
-  chats: Chat[],
-  me: string,
-  fresh: BotSummary[] = [],
-  retainedUnreadParentId: number | null = null,
-): ChatRailItem[] {
-  const writable: ChatRailItem[] = [];
-  const readOnly: ChatRailItem[] = [];
-  for (const c of chats) {
-    if (c.archived_at || isThread(c)) continue;
-    const rollup = c.thread_summary ?? { total: 0, unread: 0, working: 0 };
-    if (isReadOnly(c, me)) {
-      if (botsOf(c).length < 2) continue;
-      readOnly.push({
-        id: `c${c.id}`,
-        label: chatTitle(c, me),
-        chatId: c.id,
-        bot: null,
-        readOnly: true,
-        state: botState(c.status),
-        unread: 0,
-        threadTotal: rollup.total,
-        threadUnread: 0,
-        threadWorking: rollup.working,
-        at: c.updated_at,
-      });
-    } else {
-      writable.push({
-        id: `c${c.id}`,
-        label: chatTitle(c, me),
-        chatId: c.id,
-        bot: null,
-        renames: renameableBot(c, me),
-        readOnly: false,
-        state: botState(c.status),
-        unread: c.unread,
-        threadTotal: rollup.total,
-        threadUnread: rollup.unread,
-        threadWorking: rollup.working,
-        at: c.updated_at,
-      });
-    }
-  }
-  writable.sort((a, b) => {
-    const aUnread =
-      a.unread + a.threadUnread > 0 || (retainedUnreadParentId !== null && a.chatId === retainedUnreadParentId) ? 1 : 0;
-    const bUnread =
-      b.unread + b.threadUnread > 0 || (retainedUnreadParentId !== null && b.chatId === retainedUnreadParentId) ? 1 : 0;
-    if (aUnread !== bUnread) return bUnread - aUnread;
-    const byAt = (b.at ?? "").localeCompare(a.at ?? "");
-    if (byAt !== 0) return byAt;
-    return (b.chatId ?? 0) - (a.chatId ?? 0);
-  });
-  readOnly.sort((a, b) => {
-    const byAt = (b.at ?? "").localeCompare(a.at ?? "");
-    if (byAt !== 0) return byAt;
-    return (b.chatId ?? 0) - (a.chatId ?? 0);
-  });
-  const unchattedItems: ChatRailItem[] = fresh.map((b) => ({
-    id: `b${b.name}`,
-    label: b.name,
-    chatId: null,
-    bot: b.name,
-    readOnly: false,
-    state: b.live_run !== null ? "working" : "idle",
-    unread: 0,
-    threadTotal: 0,
-    threadUnread: 0,
-    threadWorking: 0,
-    at: null,
-  }));
-  return [...writable, ...unchattedItems, ...readOnly];
-}
-
 function EyeGlyph() {
   return (
     <svg className={styles.eyeGlyph} viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M2.5 8s2.25-3.5 5.5-3.5S13.5 8 13.5 8s-2.25 3.5-5.5 3.5S2.5 8 2.5 8Z" />
-      <circle cx="8" cy="8" r="1.5" />
+      <IconShapes icon={kindIcons.readonly} />
     </svg>
   );
 }
@@ -996,7 +760,7 @@ function SearchMiniGlyph() {
 function RenameMiniGlyph() {
   return (
     <svg className={styles.miniGlyph} viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M10.5 2.5l3 3-8 8H2.5v-3z" />
+      <IconShapes icon={actionIcons.rename} />
     </svg>
   );
 }
@@ -1004,9 +768,7 @@ function RenameMiniGlyph() {
 function ArchiveMiniGlyph() {
   return (
     <svg className={styles.miniGlyph} viewBox="0 0 16 16" aria-hidden="true">
-      <rect x="2" y="2.5" width="12" height="3" rx="0.75" />
-      <path d="M3.25 5.5v7.25a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V5.5" />
-      <path d="M6.25 8.5h3.5" />
+      <IconShapes icon={actionIcons.archive} />
     </svg>
   );
 }
@@ -1288,7 +1050,7 @@ function ChatThreadSublayer({
           const title = displayThreadTitle(t);
           const working = botState(t.status) === "working";
           const time = ago(t.updated_at);
-          const canManage = !isReadOnly(t, me) && !t.archived_at;
+          const canManage = canManageThread(t, me);
           // The row's buttons and its right-click menu.
           const actions: ItemActions = { open: () => onSelectThread(t) };
           if (canManage) {
@@ -1437,7 +1199,7 @@ function ChatThreadSublayer({
         >
           <SearchMiniGlyph />
           <span className={styles.allThreadsLabel}>
-            All {count} {count === 1 ? "thread" : "threads"} · Filter…
+            {allThreadsLabel(count)}
           </span>
         </button>
       )}
@@ -1640,7 +1402,7 @@ function SidebarThreadsPage({
           </div>
         ) : threads.length === 0 ? (
           <div className={styles.pageEmpty} data-testid="sidebar-threads-empty">
-            {q.trim() ? `No threads matching "${q.trim()}"` : "No threads yet"}
+            {noThreads(q)}
           </div>
         ) : (
           <>

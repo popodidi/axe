@@ -17,10 +17,9 @@
  * this only presents them. The Electron glue is injected (`NotifyDeps`).
  */
 import type { AxeNotification, NotifCursor } from "../../shared/api-types";
-import type { BridgeEvent } from "@axe-os/client-core";
+import { type BridgeEvent, parseRef } from "@axe-os/client-core";
 import type { ChatTarget, OpenTarget, Result } from "../../shared/ipc";
 import type { NotificationPrefs } from "../../shared/profiles";
-import { parseRef } from "../../shared/refs";
 import { plainText } from "./plain-text";
 
 export const COALESCE_MS = 2500;

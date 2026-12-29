@@ -177,6 +177,8 @@ export type MessageFlags = {
   retro?: RetroCard;
   /** The bot run that posted it (`BotRun.id`): absent from older servers, on messages from people, and for a reader who may not read runs. */
   run?: number;
+  /** The key its sender's client gave it, so a retry is not a second message. */
+  idempotency_key?: string;
 };
 
 export type RetroItem = { ask: string; line: string; detail?: string; rec?: string; why?: string };
@@ -221,6 +223,7 @@ export function flagsOf(m: Pick<ChatMessage, "flags">): MessageFlags {
   if (f.hop_capped === true) out.hop_capped = true;
   if (typeof f.throttled === "string") out.throttled = f.throttled;
   if (typeof f.run === "number" && Number.isSafeInteger(f.run) && f.run > 0) out.run = f.run;
+  if (typeof f.idempotency_key === "string") out.idempotency_key = f.idempotency_key;
   if (isObject(f.press) && typeof f.press.message === "number" && typeof f.press.data === "string")
     out.press = {
       message: f.press.message,

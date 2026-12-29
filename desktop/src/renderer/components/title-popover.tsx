@@ -7,23 +7,18 @@
  *    backed by `useHubChatThreads` (`GET /api/chats?parent_chat_id=<id>&kind=thread`),
  *    with debounced search, `Include archived` toggle, and keyboard navigation.
  */
+import { ago, botState, chatTitle, displayThreadTitle, noThreads, THREAD_PAGE_SIZE } from "@axe-os/client-core";
+import { kindIcons } from "@axe-os/tokens";
+import { IconShapes } from "@axe-os/ui";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { botsOf, isReadOnly, isThread, renameableBot, type BotSummary, type Chat } from "../../shared/api-types";
 import { useHubChatThreads } from "../hub-client";
 import { itemMenu, type ItemActions } from "../link-menu";
-import { botState, WorkingGlyph } from "./bot-status";
+import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
-import { chatTitle } from "./chat-surface";
-import { ago, cleanDisplayTitle } from "./cmdk";
 import styles from "./title-popover.module.css";
 
-const THREAD_PAGE_SIZE = 50;
 const NEAR_END_PX = 120;
-
-export function displayThreadTitle(t: Pick<Chat, "id" | "title">): string {
-  const cleaned = t.title ? cleanDisplayTitle(t.title) : "";
-  return cleaned || `Thread #${t.id}`;
-}
 
 /** Shared outside-click dismiss hook (ignores clicks inside `containerRef` or `anchorRef`). */
 function useOutsideDismiss(
@@ -234,8 +229,7 @@ export function LocalChatSwitcher({
             ) : row.kind === "chat" && row.readOnly ? (
               <span className={styles.roGlyph} aria-hidden="true">
                 <svg viewBox="0 0 16 16" className={styles.svgIcon}>
-                  <path d="M2.5 8s2.25-3.5 5.5-3.5S13.5 8 13.5 8s-2.25 3.5-5.5 3.5S2.5 8 2.5 8Z" />
-                  <circle cx="8" cy="8" r="1.5" />
+                  <IconShapes icon={kindIcons.readonly} />
                 </svg>
               </span>
             ) : (
@@ -529,7 +523,7 @@ export function ScopedThreadPopover({
           </div>
         ) : allThreads.length === 0 ? (
           <div className={styles.empty} data-testid="scoped-threads-empty">
-            {q.trim() ? `No threads matching "${q.trim()}"` : "No threads yet"}
+            {noThreads(q)}
           </div>
         ) : (
           <>

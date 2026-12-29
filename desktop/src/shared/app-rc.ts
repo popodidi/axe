@@ -8,7 +8,7 @@
 import { MAX_WEB_URL } from "./browser";
 import { defineRc } from "./rc";
 import { RAIL_WIDTH } from "./profiles";
-import { SEARCH_FILTERS } from "./search-filters";
+import { SEARCH_FILTERS } from "@axe-os/client-core";
 import { MODEL_ID } from "./stt";
 import { THREAD_WIDTH } from "./thread-width";
 import { VOICE_LANGUAGES } from "./voice";

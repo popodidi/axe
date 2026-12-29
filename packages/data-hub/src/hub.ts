@@ -395,9 +395,9 @@ function overRunLogCap(lines: RunLogLine[]): boolean {
 function trimRunLog(lines: RunLogLine[]): RunLogLine[] {
   if (!overRunLogCap(lines)) return lines;
   let from = lines.length - 1;
-  let n = lineBytes(lines[from]);
+  let n = lineBytes(lines[from]!);
   while (from > 0 && lines.length - from < MAX_RUN_LOG_LINES * 0.75) {
-    n += lineBytes(lines[from - 1]);
+    n += lineBytes(lines[from - 1]!);
     if (n > MAX_RUN_LOG_BYTES * 0.75) break;
     from--;
   }
@@ -1940,7 +1940,7 @@ export class AxeDataHub {
       // Preserve messages that arrived via WS while REST was in flight (or older pages loaded).
       for (const id of slice.ids) {
         const rec = this.messages.get(id);
-        if (rec && (rec.liveRev > startSeq || (res.value.length > 0 && id < res.value[0].id))) {
+        if (rec && (rec.liveRev > startSeq || (res.value.length > 0 && id < res.value[0]!.id))) {
           idSet.add(id);
         }
       }
@@ -3256,9 +3256,9 @@ export class AxeDataHub {
     if (unobservedChats.length > this.maxUnobservedChats) {
       unobservedChats.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
       const excess = unobservedChats.length - this.maxUnobservedChats;
-      for (let i = 0; i < excess; i++) {
-        unobservedChats[i].inFlight?.controller.abort();
-        this.messagesByChat.delete(unobservedChats[i].chatId);
+      for (const old of unobservedChats.slice(0, excess)) {
+        old.inFlight?.controller.abort();
+        this.messagesByChat.delete(old.chatId);
       }
       if (unobservedChats.length > excess) hasUnobservedRemaining = true;
     } else if (unobservedChats.length > 0) {
@@ -3292,9 +3292,9 @@ export class AxeDataHub {
     if (unobservedSearches.length > this.maxUnobservedSearches) {
       unobservedSearches.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
       const excess = unobservedSearches.length - this.maxUnobservedSearches;
-      for (let i = 0; i < excess; i++) {
-        unobservedSearches[i].inFlight?.controller.abort();
-        this.chatSearches.delete(unobservedSearches[i].key);
+      for (const old of unobservedSearches.slice(0, excess)) {
+        old.inFlight?.controller.abort();
+        this.chatSearches.delete(old.key);
       }
       if (unobservedSearches.length > excess) hasUnobservedRemaining = true;
     } else if (unobservedSearches.length > 0) {
@@ -3315,9 +3315,9 @@ export class AxeDataHub {
     if (unobservedThreads.length > this.maxUnobservedSearches) {
       unobservedThreads.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
       const excess = unobservedThreads.length - this.maxUnobservedSearches;
-      for (let i = 0; i < excess; i++) {
-        unobservedThreads[i].inFlight?.controller.abort();
-        this.chatThreads.delete(unobservedThreads[i].key);
+      for (const old of unobservedThreads.slice(0, excess)) {
+        old.inFlight?.controller.abort();
+        this.chatThreads.delete(old.key);
       }
       if (unobservedThreads.length > excess) hasUnobservedRemaining = true;
     } else if (unobservedThreads.length > 0) {
@@ -3338,9 +3338,9 @@ export class AxeDataHub {
     if (unobservedResSearches.length > this.maxUnobservedSearches) {
       unobservedResSearches.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
       const excess = unobservedResSearches.length - this.maxUnobservedSearches;
-      for (let i = 0; i < excess; i++) {
-        unobservedResSearches[i].inFlight?.controller.abort();
-        this.resourceSearches.delete(unobservedResSearches[i].key);
+      for (const old of unobservedResSearches.slice(0, excess)) {
+        old.inFlight?.controller.abort();
+        this.resourceSearches.delete(old.key);
       }
       if (unobservedResSearches.length > excess) hasUnobservedRemaining = true;
     } else if (unobservedResSearches.length > 0) {
@@ -3361,7 +3361,7 @@ export class AxeDataHub {
     if (unobservedRefs.length > this.maxUnobservedRefs) {
       unobservedRefs.sort((a, b) => (a[1].lastUnobservedAt ?? 0) - (b[1].lastUnobservedAt ?? 0));
       const excess = unobservedRefs.length - this.maxUnobservedRefs;
-      for (let i = 0; i < excess; i++) this.refs.delete(unobservedRefs[i][0]);
+      for (const old of unobservedRefs.slice(0, excess)) this.refs.delete(old[0]);
       if (unobservedRefs.length > excess) hasUnobservedRemaining = true;
     } else if (unobservedRefs.length > 0) {
       hasUnobservedRemaining = true;
@@ -3381,9 +3381,9 @@ export class AxeDataHub {
     if (unobservedForms.length > this.maxUnobservedForms) {
       unobservedForms.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
       const excess = unobservedForms.length - this.maxUnobservedForms;
-      for (let i = 0; i < excess; i++) {
-        unobservedForms[i].inFlight?.controller.abort();
-        this.forms.delete(unobservedForms[i].formId);
+      for (const old of unobservedForms.slice(0, excess)) {
+        old.inFlight?.controller.abort();
+        this.forms.delete(old.formId);
       }
       if (unobservedForms.length > excess) hasUnobservedRemaining = true;
     } else if (unobservedForms.length > 0) {
@@ -3404,9 +3404,9 @@ export class AxeDataHub {
     if (unobservedNodeStt.length > this.maxUnobservedNodeStt) {
       unobservedNodeStt.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
       const excess = unobservedNodeStt.length - this.maxUnobservedNodeStt;
-      for (let i = 0; i < excess; i++) {
-        unobservedNodeStt[i].inFlight?.controller.abort();
-        this.nodeSttMap.delete(unobservedNodeStt[i].node);
+      for (const old of unobservedNodeStt.slice(0, excess)) {
+        old.inFlight?.controller.abort();
+        this.nodeSttMap.delete(old.node);
       }
       if (unobservedNodeStt.length > excess) hasUnobservedRemaining = true;
     } else if (unobservedNodeStt.length > 0) {
@@ -3427,9 +3427,9 @@ export class AxeDataHub {
     if (unobservedCanvas.length > MAX_UNOBSERVED_CANVAS_VIEWS) {
       unobservedCanvas.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
       const excess = unobservedCanvas.length - MAX_UNOBSERVED_CANVAS_VIEWS;
-      for (let i = 0; i < excess; i++) {
-        unobservedCanvas[i].inFlight?.controller.abort();
-        this.canvasViews.delete(unobservedCanvas[i].key);
+      for (const old of unobservedCanvas.slice(0, excess)) {
+        old.inFlight?.controller.abort();
+        this.canvasViews.delete(old.key);
       }
       if (unobservedCanvas.length > excess) hasUnobservedRemaining = true;
     } else if (unobservedCanvas.length > 0) {
@@ -3451,10 +3451,10 @@ export class AxeDataHub {
     if (unobservedRunLogs.length > MAX_UNOBSERVED_RUN_LOGS) {
       unobservedRunLogs.sort((a, b) => (a.lastUnobservedAt ?? 0) - (b.lastUnobservedAt ?? 0));
       const excess = unobservedRunLogs.length - MAX_UNOBSERVED_RUN_LOGS;
-      for (let i = 0; i < excess; i++) {
-        this.clearRunLogTimer(unobservedRunLogs[i]);
-        unobservedRunLogs[i].inFlight?.controller.abort();
-        this.runLogs.delete(unobservedRunLogs[i].key);
+      for (const old of unobservedRunLogs.slice(0, excess)) {
+        this.clearRunLogTimer(old);
+        old.inFlight?.controller.abort();
+        this.runLogs.delete(old.key);
       }
       if (unobservedRunLogs.length > excess) hasUnobservedRemaining = true;
     } else if (unobservedRunLogs.length > 0) {
@@ -4155,7 +4155,7 @@ export class AxeDataHub {
         }
       }
       if (req.kind && res.value.facets?.[req.kind]) {
-        nextFacets[req.kind] = res.value.facets[req.kind];
+        nextFacets[req.kind] = res.value.facets[req.kind]!;
       } else if (res.value.facets) {
         Object.assign(nextFacets, res.value.facets);
       }
@@ -4884,7 +4884,7 @@ export class AxeDataHub {
         } else {
           // Following drops the oldest lines past the cap; "older" reads them again.
           slice.lines = direction === "next" ? trimRunLog(combined) : combined;
-          slice.page = { ...p, start: slice.lines.length < combined.length ? slice.lines[0].start : start, end };
+          slice.page = { ...p, start: slice.lines.length < combined.length ? slice.lines[0]!.start : start, end };
         }
 
         const activePage = slice.page;
@@ -4976,7 +4976,7 @@ export class AxeDataHub {
 }
 
 function insertSortedUnique(sorted: number[], id: number): number[] {
-  if (sorted.length === 0 || id > sorted[sorted.length - 1]) {
+  if (sorted.length === 0 || id > sorted[sorted.length - 1]!) {
     return [...sorted, id];
   }
   const out = sorted.slice();
@@ -4984,7 +4984,7 @@ function insertSortedUnique(sorted: number[], id: number): number[] {
   let hi = out.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (out[mid] < id) lo = mid + 1;
+    if (out[mid]! < id) lo = mid + 1;
     else hi = mid;
   }
   if (out[lo] === id) return sorted;

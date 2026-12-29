@@ -1,0 +1,251 @@
+/** Desktop's chat list (chat-rail.tsx): the same rows, order and words, from client-core. */
+import { actionIcons, colors, controlHeight, kindIcons } from "@axe-os/tokens";
+import { unchatted, type Chat } from "@axe-os/api-types";
+import { ago, chatRailItems, chatSubtitle, type ChatRailItem } from "@axe-os/client-core";
+import { router } from "expo-router";
+import { useMemo, useState } from "react";
+import { FlatList, Platform, Pressable, StyleSheet, View } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { Connect } from "./connect";
+import { act, useInlineThreads, useNotSent, useNow, useSession, useView } from "./hooks";
+import { session } from "./session";
+import { openSearch } from "./search";
+import { GUTTER, useTheme } from "./theme";
+import { AllThreadsRow, GAP, openChat, ThreadRow, TILE, Tile, Unread } from "./threads";
+import { Dot, Glyph, Mark, useScale } from "./ui/glyphs";
+import { Action, ConnNote, connLabel, Fade, Notice } from "./ui/parts";
+import { T } from "./ui/text";
+
+const ROW = 60;
+/** The height of the bar that floats over the end of the list. */
+const BAR = 54;
+
+/** Which chats show their threads; kept while the app runs. */
+const opened = new Set<number>();
+
+function Threads({ parent, total, known, now }: { parent: number; total: number; known: Chat[]; now: number }) {
+  const threads = useInlineThreads(parent, known);
+  const inset = GUTTER + TILE * useScale() + GAP;
+  return (
+    <>
+      {threads.map((t) => (
+        <ThreadRow key={t.id} t={t} now={now} inset={inset} manage onPress={() => openChat(t.id, parent)} />
+      ))}
+      <AllThreadsRow count={Math.max(total, threads.length)} inset={inset} onPress={() => router.push({ pathname: "/threads/[id]", params: { id: parent } })} />
+    </>
+  );
+}
+
+function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now: number }) {
+  const [open, setOpen] = useState(item.chatId !== null && opened.has(item.chatId));
+  const [problem, setProblem] = useState("");
+  const scale = useScale();
+  const { chatId, bot } = item;
+  const hasThreads = chatId !== null && item.threadTotal > 0;
+  const expanded = open && hasThreads;
+  const unread = item.unread + (expanded ? 0 : item.threadUnread);
+  const working = item.state === "working" || item.threadWorking > 0;
+  const time = bot !== null ? "New" : ago(item.at, now);
+  const known = useMemo(() => (expanded ? chats.filter((c) => c.parent_chat_id === chatId) : []), [expanded, chats, chatId]);
+
+  const written = useMemo(() => (chatId === null ? [] : [chatId, ...chats.filter((c) => c.parent_chat_id === chatId).map((c) => c.id)]), [chats, chatId]);
+  const notSent = useNotSent(written);
+
+  const press = async () => {
+    if (chatId !== null) return openChat(chatId);
+    if (bot === null) return;
+    setProblem("");
+    const r = await act({ type: "pairChat", bot });
+    if (r.ok) openChat(r.value.id);
+    else setProblem(r.error);
+  };
+  const toggle = () => {
+    if (chatId === null) return;
+    if (open) opened.delete(chatId);
+    else opened.add(chatId);
+    setOpen(!open);
+  };
+
+  if (item.readOnly)
+    return (
+      <Pressable testID={`chat-${item.id}`} accessibilityRole="button" accessibilityLabel={`${item.label.replace("↔", "and")}, read-only, ${time}`} onPress={() => void press()} style={({ pressed }) => [s.thread, { minHeight: controlHeight.touch * scale }, pressed && s.pressed]}>
+        <View style={[s.eye, { width: TILE * scale }]}>
+          <Glyph icon={kindIcons.readonly} size={19} />
+        </View>
+        <T size="body" numberOfLines={1} color="textSecondary" style={[s.shrink, { marginLeft: GAP - 8 }]}>
+          {item.label}
+        </T>
+        <T size="sub" color="textTertiary">
+          {time}
+        </T>
+      </Pressable>
+    );
+
+  const subtitle = notSent ? `${notSent} ${notSent === 1 ? "message" : "messages"} not sent yet` : chatSubtitle(item);
+  return (
+    <View>
+      <View style={[s.chat, { minHeight: ROW * scale }]}>
+        <Pressable
+          testID={`chat-${item.id}`}
+          accessibilityRole="button"
+          accessibilityLabel={[item.label, subtitle, unread > 0 && `${unread} unread`, time].filter(Boolean).join(", ")}
+          onPress={() => void press()}
+          style={({ pressed }) => [s.main, pressed && s.pressed]}
+        >
+          <Tile name={item.label} working={working} />
+          <View style={s.fill}>
+            <T size="row" numberOfLines={1} weight={unread > 0 ? "600" : "500"} color={unread > 0 ? "textPrimary" : "textSecondary"}>
+              {item.label}
+            </T>
+            <T size="sub" numberOfLines={1} color="textTertiary">
+              {problem || subtitle}
+            </T>
+          </View>
+          <View style={s.side}>
+            {unread > 0 ? <Unread n={unread} /> : working ? <Mark working /> : null}
+            <T size="sub" color="textTertiary">
+              {time}
+            </T>
+          </View>
+        </Pressable>
+        {hasThreads && (
+          <Pressable
+            testID={`expand-${item.id}`}
+            accessibilityRole="button"
+            accessibilityLabel={`${expanded ? "Hide" : "Show"} threads of ${item.label}`}
+            accessibilityState={{ expanded }}
+            onPress={toggle}
+            style={({ pressed }) => [s.expand, pressed && s.pressed]}
+          >
+            <Glyph icon={actionIcons.chevronDown} color="textSecondary" rotate={expanded ? undefined : "-90deg"} />
+          </Pressable>
+        )}
+      </View>
+      {expanded && <Threads parent={chatId} total={item.threadTotal} known={known} now={now} />}
+    </View>
+  );
+}
+
+type Line = { key: string; item: ChatRailItem } | { key: "read-only"; count: number };
+
+export function Home() {
+  const theme = useTheme();
+  const { bottom } = useSafeAreaInsets();
+  const bar = BAR * useScale(1.4);
+  const { conn, server } = useSession();
+  const [signIn, setSignIn] = useState(false);
+  const now = useNow();
+  const chats = useView({ kind: "chats.summary" });
+  const bots = useView({ kind: "bots.list" });
+  const me = conn.principal;
+
+  const { lines, count } = useMemo(() => {
+    const all = chats?.chats ?? [];
+    const items = chatRailItems(all, me, chats?.status === "ready" ? unchatted(bots?.bots ?? [], all, me) : []);
+    const readOnly = items.filter((i) => i.readOnly);
+    const mine = items.filter((i) => !i.readOnly);
+    const lines: Line[] = mine.map((item) => ({ key: item.id, item }));
+    if (readOnly.length) lines.push({ key: "read-only", count: readOnly.length }, ...readOnly.map((item) => ({ key: item.id, item })));
+    return { lines, count: mine.length };
+  }, [chats, bots, me]);
+
+  if (conn.status === "unauthorized") {
+    if (signIn) return <Connect address={server?.url} onDone={() => setSignIn(false)} />;
+    return (
+      <SafeAreaView style={s.fill}>
+        <Notice title={`You are signed out of ${conn.host}`} detail="The server no longer accepts this phone's API key. Sign in again with a new one.">
+          <Action label="Sign in again" onPress={() => setSignIn(true)} />
+        </Notice>
+      </SafeAreaView>
+    );
+  }
+
+  const { dot, label } = connLabel(conn);
+  const loading = !chats || chats.status === "loading" || chats.status === "idle";
+  return (
+    <SafeAreaView style={s.fill} edges={["top", "left", "right"]}>
+      <View style={s.bar}>
+        <View style={s.title}>
+          <T size="title" weight="700" accessibilityRole="header" maxFontSizeMultiplier={1.4}>
+            Chats
+          </T>
+          {count > 0 && (
+            <T size="body" color="textTertiary" maxFontSizeMultiplier={1.6}>
+              {count}
+            </T>
+          )}
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Server ${conn.host}, ${label}`} onPress={() => router.push("/server")} style={({ pressed }) => [s.server, pressed && s.pressed]}>
+          <Dot color={dot} />
+          <T size="body" weight="500" color="textSecondary" numberOfLines={1} maxFontSizeMultiplier={1.6} style={s.shrink}>
+            {conn.host}
+          </T>
+          <Glyph icon={actionIcons.chevronDown} size={15} />
+        </Pressable>
+      </View>
+      <ConnNote conn={conn} onRetry={session.retry} />
+      <View style={s.fill}>
+        <FlatList
+          data={lines}
+          keyExtractor={(l) => l.key}
+          contentContainerStyle={[s.list, { paddingBottom: bar + Math.max(bottom, 12) + 24 }, !lines.length && s.grow]}
+          indicatorStyle={theme === colors.light ? "black" : "white"}
+          renderItem={({ item: l }) =>
+            "item" in l ? (
+              <ChatRow item={l.item} chats={chats?.chats ?? []} now={now} />
+            ) : (
+              <View style={s.section}>
+                <T size="sub" weight="500" color="textTertiary" accessibilityRole="header">
+                  Read-only
+                </T>
+                <T size="sub" weight="500" color="textTertiary">
+                  {l.count}
+                </T>
+              </View>
+            )
+          }
+          ListEmptyComponent={
+            conn.status === "offline" ? undefined : loading ? (
+              <Notice title={conn.status === "connected" ? "Loading chats…" : "Connecting…"} />
+            ) : (
+              <Notice title={chats.error ? "Couldn't load your chats" : "No chats yet"} detail={chats.error ?? "Bots on this server appear here."} />
+            )
+          }
+        />
+        <Fade />
+        <View style={s.foot} pointerEvents="box-none">
+          <Fade bottom size={bar + Math.max(bottom, 12) + 24} />
+          <Pressable
+            accessibilityRole="search"
+            accessibilityLabel="Search"
+            onPress={openSearch}
+            style={({ pressed }) => [s.search, { minHeight: bar, borderRadius: bar / 2, marginBottom: Math.max(bottom, 12), backgroundColor: Platform.OS === "android" ? theme.surface3 : theme.surface1, borderColor: theme.borderColor }, pressed && s.pressed]}
+          >
+            <Glyph icon={actionIcons.search} size={20} color="textPrimary" />
+            <T maxFontSizeMultiplier={1.6}>Search</T>
+          </Pressable>
+        </View>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const s = StyleSheet.create({
+  fill: { flex: 1 },
+  grow: { flexGrow: 1 },
+  shrink: { flexShrink: 1 },
+  pressed: { opacity: 0.6 },
+  bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16, paddingHorizontal: GUTTER, paddingTop: 10, paddingBottom: 10 },
+  title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
+  server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, flexShrink: 1 },
+  list: { paddingTop: 16 },
+  foot: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  search: { flexDirection: "row", alignItems: "center", gap: 14, marginHorizontal: GUTTER, paddingHorizontal: 22, borderWidth: Platform.OS === "android" ? 0 : StyleSheet.hairlineWidth },
+  chat: { flexDirection: "row", alignItems: "stretch" },
+  main: { flex: 1, flexDirection: "row", alignItems: "center", gap: GAP, paddingLeft: GUTTER, paddingRight: GUTTER, paddingVertical: 8 },
+  side: { alignItems: "flex-end", justifyContent: "center", gap: 3 },
+  expand: { minWidth: controlHeight.touch, marginLeft: -GUTTER, paddingRight: GUTTER - 4, alignItems: "flex-end", justifyContent: "center" },
+  thread: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: controlHeight.touch, paddingHorizontal: GUTTER, paddingVertical: 6 },
+  eye: { alignItems: "center" },
+  section: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: GUTTER, paddingTop: 22, paddingBottom: 6 },
+});

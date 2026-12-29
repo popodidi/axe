@@ -8,15 +8,15 @@ import { dispatchAppLink, parseAppLink } from "../../renderer/link-router";
 import { createWorkspaceStore } from "../../renderer/workspace-store";
 import { MockApi } from "../../test/mock-api";
 import { CANVAS_WIDGET_SCHEMA_VERSION, isStoreManifestUpdate, storeManifestDocPath, validateManifest } from "./contract";
-import { AXE_BROWSER_MANIFEST, AXE_DOC_MANIFEST, createDefaultRegistry, OPS_PULSE_CONTRACT_FIXTURE } from "./presets";
+import { bundledManifest, createDefaultRegistry, OPS_PULSE_CONTRACT_FIXTURE } from "./presets";
 import { collectPaneIds, computeMinCanvasSize, findDirectionalNeighbor } from "./split-tree";
 
 describe("canvas.widget.v1 unified contract", () => {
   it("validates bundled axe.doc preset and store ops-pulse fixture under one schema", () => {
     const registry = createDefaultRegistry();
-    expect(registry.get("axe.doc")?.manifest).toEqual(AXE_DOC_MANIFEST);
+    expect(registry.get("axe.doc")?.manifest).toEqual(bundledManifest("axe.doc"));
     expect(registry.get("axe.doc")?.trustTier).toBe(1);
-    expect(registry.get("axe.browser")?.manifest).toEqual(AXE_BROWSER_MANIFEST);
+    expect(registry.get("axe.browser")?.manifest).toEqual(bundledManifest("axe.browser"));
     expect(registry.get("axe.browser")?.trustTier).toBe(3);
 
     // axe.browser validates oneOf bindings (url OR tunnelId, not both or neither).

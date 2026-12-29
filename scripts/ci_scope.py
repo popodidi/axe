@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Decide whether a pull request's CI run needs the web, desktop and
-electron-e2e jobs.
+"""Decide whether a pull request's CI run needs the web, desktop,
+electron-e2e and mobile jobs.
 
-`scope` (ci.yml) writes `ui`, `desktop` and `electron` as `<name>=true|false`
+`scope` (ci.yml) writes `ui`, `desktop`, `electron` and `mobile` as `<name>=true|false`
 to $GITHUB_OUTPUT (stdout without it).
 
 A pull request sets `ui` when `web/`, the shared UI package (`packages/`), the
@@ -16,9 +16,10 @@ Portal icons its icon test checks (`web/app/icon.svg`, `favicon.ico`,
 change to `desktop/` alone leaves `ui` off. It sets `electron` (Desktop end to
 end against a real axe) with `desktop`, and when the Rust code that axe is
 built from changed (`crates/`, except the crates' own `tests/`) or the Electron
-download (`scripts/install_electron.mjs`). Changes to the build or to CI
+download (`scripts/install_electron.mjs`). It sets `mobile` when `mobile/`,
+`packages/` or the API types (`web/lib/api.ts`) changed. Changes to the build or to CI
 (`Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain*`, `.github/`,
-`scripts/ci_*`) set all three, and so does any other event: the release gate
+`scripts/ci_*`) set all four, and so does any other event: the release gate
 (ci.yml with `full: true`) runs the web and desktop jobs without asking, and
 the Electron suite in its own job.
 """
@@ -61,6 +62,11 @@ def needs_electron(paths):
         for p in paths)
 
 
+def needs_mobile(paths):
+    """Whether a pull request changing `paths` needs the mobile jobs."""
+    return any(runs_everything(p) or p.startswith(('mobile/', 'packages/')) or p == 'web/lib/api.ts' for p in paths)
+
+
 def changed_paths():
     # The pull_request checkout is the merge commit; its first parent is the base.
     base = git('rev-parse', 'HEAD^1').strip()
@@ -74,9 +80,10 @@ def changed_paths():
 def scope():
     if os.environ.get('GITHUB_EVENT_NAME') == 'pull_request':
         paths = changed_paths()
-        needs = {'ui': needs_ui(paths), 'desktop': needs_desktop(paths), 'electron': needs_electron(paths)}
+        needs = {'ui': needs_ui(paths), 'desktop': needs_desktop(paths), 'electron': needs_electron(paths),
+                 'mobile': needs_mobile(paths)}
     else:
-        needs = dict.fromkeys(('ui', 'desktop', 'electron'), True)
+        needs = dict.fromkeys(('ui', 'desktop', 'electron', 'mobile'), True)
     lines = ''.join(f'{name}={str(on).lower()}\n' for name, on in needs.items())
     print(lines, end='')
     if os.environ.get('GITHUB_OUTPUT'):
