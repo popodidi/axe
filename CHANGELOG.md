@@ -23,7 +23,9 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **The plain HTTP warning knows only standard private names.** Axe (macOS) treated one more, non-standard name ending as a local network. For a server at `http://` it now leaves the warning out only for this Mac, private addresses, names without a dot, and `.local`, `.lan`, `.internal` and `.home.arpa`. Every other address still connects, with the warning. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
 - **An expanded thread stays expanded across bots.** In the full chat of Axe (macOS), a thread you gave the whole chat area with **Focus thread** went back beside its chat when you opened another bot's thread. It now stays expanded, from the chat list, ⌘K, links and notifications. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
 
-## v0.18.0
+## v0.18.1
+
+The first release of v0.18: v0.18.0 was tagged but never published, and v0.18.1 carries all of it.
 
 Upgrading from v0.17: delete `push_dispatch` from every config, back up (`axe backup`), then upgrade the server first. It moves the database from schema 65 to 66 on first open, and v0.17 cannot open the result. The node and CLI protocol moves from 4 to 5, which only adds: v0.17 nodes, and Axe apps and CLIs from v0.14 on, keep working, so update them when you like. The steps are in [Upgrade to v0.18](https://github.com/popodidi/axe/blob/main/docs/user/getting-started/upgrade-to-v0.18.md). From a release before v0.17, follow the steps for v0.17 first.
 
