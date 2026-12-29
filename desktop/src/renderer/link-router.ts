@@ -27,7 +27,7 @@
  *   `/d/widgets/<id>/manifest.json`) previews the live widget on a normal
  *   click and mounts it in a pane or new tab on ⌘-click / ⌘⇧-click.
  */
-import { widgetOf, type WIDGETS } from "@axe-os/client-core";
+import { widgetOf, type NamedWidgetId } from "@axe-os/client-core";
 import type { AxeApi, MenuLink } from "../shared/ipc";
 import {
   canonicalOrigin,
@@ -343,7 +343,7 @@ export function findExistingControlPlanePane(workspace: WorkspaceStoreApi, serve
 }
 
 /** Built-in widgets that open with no bindings, by name: the overviews, of which one per tab is enough, and Terminal. */
-export type OverviewWidgetId = Extract<(typeof WIDGETS)[number], { search: object }>["id"];
+export type OverviewWidgetId = NamedWidgetId;
 
 export type OpenOverviewOptions = {
   originPaneId?: string | null;

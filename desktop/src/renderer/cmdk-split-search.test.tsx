@@ -158,7 +158,7 @@ describe("⌘K global search for tasks, docs, and blobs", () => {
     const opts = screen.getAllByRole("option");
     expect(opts.map((o) => o.getAttribute("data-kind"))).toEqual(["task", "doc", "blob"]);
     expect(opts[0].textContent).toContain("Quantum telemetry rollout");
-    expect(opts[0].textContent).toContain("Task · #501 · in_progress");
+    expect(opts[0].textContent).toContain("Task · #501 · In progress");
     expect(opts[1].textContent).toContain("Quantum Manual");
     expect(opts[1].textContent).toContain("Doc · guides/quantum-manual.md");
     expect(opts[2].textContent).toContain("quantum-trace.log");

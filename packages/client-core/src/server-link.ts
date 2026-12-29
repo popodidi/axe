@@ -21,16 +21,22 @@ import {
   botsFrom,
   nodesFrom,
   resolvedFrom,
+  runtimesFrom,
   type BlobMeta,
   type DocBody,
   type DocVersion,
+  type NodeSeries,
   type NodeSummary,
   type RunLogQuery,
   type RunLogReply,
   type RunMeta,
+  type RuntimesView,
+  type Service,
+  type ServiceLog,
   type Task,
   type TaskEvent,
   type TaskRun,
+  type TaskSummary,
   type Attachment,
   type BotRun,
   type BotSummary,
@@ -47,7 +53,7 @@ import {
   type SearchResponse,
 } from "@axe-os/api-types";
 import { parseFrame, type BridgeEvent, type Frame } from "./frames";
-import type { RunKey, RunsQuery } from "@axe-os/data-hub";
+import type { NodeMetricsQuery, RunKey, RunsQuery, ServicesQuery, TasksListQuery } from "@axe-os/data-hub";
 import { CAP, CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "./protocol";
 
 export type LinkConfig = { serverUrl: string; bearerToken?: string };
@@ -763,6 +769,63 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   async listNodes(signal?: AbortSignal): Promise<Result<NodeSummary[]>> {
     const r = await this.request<unknown>("GET", "/api/nodes", undefined, signal);
     return r.ok ? { ok: true, value: nodesFrom(r.value) } : r;
+  }
+
+  /**
+   * `GET /api/tasks?fields=list`, filtered by the server: `state: "active"`
+   * is the server's default (every task but done), any other state or none
+   * adds `all=1`; `owner`, `label`, `node` and `repo` pass through. The data
+   * hub filters the rows again, so a server that ignores one stays correct.
+   */
+  async listTasks(q?: TasksListQuery, signal?: AbortSignal): Promise<Result<TaskSummary[]>> {
+    const state = q?.state && q.state !== "active" ? q.state : undefined;
+    const at = query([
+      ["fields", "list"],
+      ["all", q?.state === "active" ? undefined : 1],
+      ["state", state],
+      ["owner", q?.owner || undefined],
+      ["label", q?.label || undefined],
+      ["node", q?.node || undefined],
+      ["repo", q?.repo || undefined],
+    ]);
+    const r = await this.request<{ tasks?: unknown } | unknown[]>("GET", `/api/tasks${at}`, undefined, signal);
+    if (!r.ok) return r;
+    const raw = Array.isArray(r.value) ? r.value : Array.isArray(r.value?.tasks) ? r.value.tasks : [];
+    const list = raw as TaskSummary[];
+    return { ok: true, value: state ? list.filter((t) => t.state === state) : list };
+  }
+
+  /** `GET /api/runtimes`: the runtimes of `node`, else of the server's default node. */
+  async getRuntimes(q: { node?: string } = {}, signal?: AbortSignal): Promise<Result<RuntimesView>> {
+    const r = await this.request<unknown>("GET", `/api/runtimes${query([["node", q.node || undefined]])}`, undefined, signal);
+    return r.ok ? { ok: true, value: runtimesFrom(r.value) } : r;
+  }
+
+  /** `GET /api/services`: every service with its status (`?owner=`, `?label=`). */
+  async listServices(q?: ServicesQuery, signal?: AbortSignal): Promise<Result<Service[]>> {
+    const r = await this.request<unknown>("GET", `/api/services${query([["owner", q?.owner || undefined], ["label", q?.label || undefined]])}`, undefined, signal);
+    if (!r.ok) return r;
+    return { ok: true, value: Array.isArray(r.value) ? (r.value as Service[]) : [] };
+  }
+
+  /** `GET /api/services/<name>/logs`: the last `lines` lines of its log, read on its node. */
+  async getServiceLog(name: string, lines?: number, signal?: AbortSignal): Promise<Result<ServiceLog>> {
+    const r = await this.request<unknown>("GET", `/api/services/${encodeURIComponent(name)}/logs${query([["lines", lines]])}`, undefined, signal);
+    if (!r.ok) return r;
+    const v = (typeof r.value === "object" && r.value !== null ? r.value : {}) as Record<string, unknown>;
+    // The reply also embeds the service declaration (with its env): only the text is kept.
+    return {
+      ok: true,
+      value: {
+        text: typeof v.text === "string" ? v.text : null,
+        unavailable: typeof v.text === "string" ? null : typeof v.unavailable === "string" ? v.unavailable : typeof v.error === "string" ? v.error : null,
+      },
+    };
+  }
+
+  /** `GET /api/node/metrics`: a node's samples over a range (`?node=`, `?range=`). */
+  getNodeMetrics(q?: NodeMetricsQuery, signal?: AbortSignal): Promise<Result<NodeSeries>> {
+    return this.request<NodeSeries>("GET", `/api/node/metrics${query([["range", q?.range ?? "1h"], ["node", q?.node || undefined]])}`, undefined, signal);
   }
 
   getDoc(path: string, version?: string, signal?: AbortSignal) {

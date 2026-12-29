@@ -2,11 +2,12 @@
 import { unchatted, type BotSummary } from "@axe-os/api-types";
 import {
   CMDK_DEBOUNCE_MS,
-  CMDK_FILTERS,
   CMDK_PAGE,
   CMDK_WORDS,
   cmdkAsks,
+  cmdkBundledWidgetItems,
   cmdkEmptyMessage,
+  cmdkOverviewItems,
   cmdkResults,
   cmdkWebItem,
   matchLeadingCmdkPrefix,
@@ -20,14 +21,11 @@ import type { ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import { router } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { act, useSession, useView } from "./hooks";
-
-/** The filters whose results this version opens. */
-export const FILTERS = CMDK_FILTERS.filter((f) => f.source !== "widget");
+import { shows } from "./links";
 
 /** Typed text as a filter and the words after it: `task: calendar`. Any other word with a colon stays as it is. */
 export function readTyped(text: string): { filter: CmdkFilter; rest: string } | null {
-  const hit = matchLeadingCmdkPrefix(text);
-  return hit && FILTERS.some((f) => f.id === hit.filter) ? hit : null;
+  return matchLeadingCmdkPrefix(text);
 }
 
 export const openSearch = () => router.navigate("/search");
@@ -104,12 +102,17 @@ export function useSearch(q: string, filter: CmdkFilter | null, inSight: boolean
   const found = useMemo(() => cmdkResults({ filter, asks, me, fresh, chats: gotChats, resources: gotResources }), [filter, asks, me, fresh, gotChats, gotResources]);
   // Offline no newer answer is on its way: what older words found is not the answer to these.
   const old = offline && !!c && !chats.current;
-  const results = useMemo(() => [...(web ? [cmdkWebItem(web)] : []), ...(old ? [] : found)], [web, old, found]);
+  // The built-in widgets are known here: they need no answer.
+  const overviews = useMemo(
+    () => (filter === "widget" ? cmdkBundledWidgetItems(q) : filter === null && !web ? cmdkOverviewItems(q) : []).filter((i) => shows(i.overview!)),
+    [filter, web, q],
+  );
+  const results = useMemo(() => [...(web ? [cmdkWebItem(web)] : []), ...overviews, ...(old ? [] : found)], [web, overviews, old, found]);
 
   const says: string[] = [];
   const failed = (c && gotChats.error !== null) || (r && gotResources.error !== null);
   if (!offline) {
-    if (!results.length && !failed) says.push(stale ? CMDK_WORDS.loading : cmdkEmptyMessage(filter, c ? gotChats.q : gotResources.q, asks, gotResources));
+    if (!results.length && !failed) says.push(stale ? CMDK_WORDS.loading : cmdkEmptyMessage(filter, c ? gotChats.q : r ? gotResources.q : q, asks, gotResources));
     if (chats.view?.loadingMore || resources.view?.loadingMore) says.push(CMDK_WORDS.loadingMore);
     if (c && gotChats.error !== null) says.push(CMDK_WORDS.chatsFailed(gotChats.error));
     if (r && gotResources.error !== null) says.push(CMDK_WORDS.resourcesFailed(gotResources.error));

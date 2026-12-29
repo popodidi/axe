@@ -233,6 +233,8 @@ export type WidgetId = Entry["id"];
 export type CustomWidgetId = Extract<Entry, { custom: true }>["id"];
 /** What a client gives for each of them, so a new one is not forgotten: its component, or a word that only Desktop has it. */
 export type CustomWidgets<Component> = Record<CustomWidgetId, Component | "desktop-only">;
+/** The widgets search finds by name; they open with no inputs. */
+export type NamedWidgetId = Extract<Entry, { search: object }>["id"];
 /** The widgets made of blocks. */
 export type DescribedWidgetId = Exclude<WidgetId, CustomWidgetId>;
 

@@ -31,16 +31,18 @@ import {
   CMDK_PLACEHOLDER,
   CMDK_WORDS,
   cmdkAsks,
+  cmdkBundledWidgetItems,
   cmdkEmptyMessage,
+  cmdkOverviewItems,
   cmdkResults,
   cmdkSettledFilter,
   cmdkWebItem,
+  matchesOverviewQuery,
   matchesStoreWidget,
   matchLeadingCmdkPrefix,
   MORE_CMDK_FILTERS,
   PRIMARY_CMDK_FILTERS,
   widgetOf,
-  WIDGETS,
   type CmdkFilter,
   type CmdkResult,
   type CmdkResultKind,
@@ -69,17 +71,15 @@ import styles from "./cmdk.module.css";
 import { usePrivacyActions } from "../privacy";
 
 /** Visual item kind for leading icon and metadata treatment. */
-export type CmdkItemKind = CmdkResultKind | "widget" | "action" | "overview" | "settings";
+export type CmdkItemKind = CmdkResultKind | "widget" | "action" | "settings";
 
 /** A row of ⌘K: what every client's search finds, or what only Desktop opens: a
- * store widget (`widget`, its manifest doc as `resource`), an overview, a
+ * store widget (`widget`, its manifest doc as `resource`), a
  * settings section or a shell command (`action`). */
 export type CmdkItem = Omit<CmdkResult, "kind"> & {
   kind: CmdkItemKind;
   /** True for the built-in Control Plane entry (`axe.browser` authenticated session). */
   controlPlane?: boolean;
-  /** The built-in widget an `overview` item opens by name. */
-  overview?: OverviewWidgetId;
   /** Optional shell action ("take_over" for ⌘., "settings" for ⌘, "report", or a `command` of shared/commands.ts). */
   action?: "take_over" | "settings" | "report" | "command";
   command?: CommandId;
@@ -127,44 +127,7 @@ function KindGlyph({ kind, overview }: { kind: CmdkItemKind; overview?: Overview
   );
 }
 
-/** The built-in widgets that open by name, the overviews and Terminal, reachable from ⌘K (shown when the query matches one of `words`). */
-export const CMDK_OVERVIEWS: readonly { overview: OverviewWidgetId; label: string; hint: string; words: string }[] = WIDGETS.flatMap((w) =>
-  "search" in w ? [{ overview: w.id, label: w.title, ...w.search }] : [],
-);
-
-/** Whether every token of `raw` is a word of `words` or a prefix of one of at least 4 characters
- * (case-insensitive), so a bot named `cos` never offers "Cost & Usage". */
-export function matchesOverviewQuery(raw: string, words: string): boolean {
-  const tokens = raw.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return false;
-  const list = words.split(" ");
-  return tokens.every((tok) => list.some((w) => w === tok || (tok.length >= 4 && w.startsWith(tok))));
-}
-
-const cmdkOverviewItem = (v: (typeof CMDK_OVERVIEWS)[number]): CmdkItem => ({
-  id: `open-${v.overview.slice("axe.".length)}-view`,
-  kind: "overview",
-  label: v.label,
-  hint: `Open ${v.label} in canvas`,
-  meta: v.hint,
-  chat: 0,
-  thread: null,
-  bot: null,
-  overview: v.overview,
-  rank: 0,
-  state: "idle",
-  unread: 0,
-  at: null,
-});
-
-/** The bundled overviews under the Widgets filter: all of them for an empty
- * `query`, else matched as store widgets are; "Built-in" sets the rows apart. */
-export function cmdkBundledWidgetItems(query = ""): CmdkItem[] {
-  return CMDK_OVERVIEWS.filter((v) => matchesStoreWidget({ id: v.overview, title: `${v.label} ${v.words}` }, query)).map((v) => ({
-    ...cmdkOverviewItem(v),
-    meta: `Built-in · ${v.hint}`,
-  }));
-}
+const inCanvas = (i: CmdkItem): CmdkItem => ({ ...i, hint: `Open ${i.label} in canvas` });
 
 const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 
@@ -364,7 +327,7 @@ export function Cmdk({
   const shown = useMemo(() => {
     if (isWidgetFilter) {
       // Bundled first, so the selection stays put when the store's rows arrive.
-      return [...cmdkBundledWidgetItems(q), ...(store.loaded ? cmdkWidgetItems(store.widgets, q) : [])];
+      return [...cmdkBundledWidgetItems(q).map(inCanvas), ...(store.loaded ? cmdkWidgetItems(store.widgets, q) : [])];
     }
     const items: CmdkItem[] = cmdkResults({ filter: activeFilter, asks, me, fresh, chats: gotChats, resources: gotResources });
     if (isResourceFilter) return items;
@@ -400,7 +363,7 @@ export function Cmdk({
         items.unshift(...found.first);
         items.push(...found.last);
       }
-      items.unshift(...CMDK_OVERVIEWS.filter((v) => matchesOverviewQuery(q, v.words)).map(cmdkOverviewItem));
+      items.unshift(...cmdkOverviewItems(q).map(inCanvas));
     }
     if (activeFilter === null && browserTarget) {
       items.unshift(cmdkWebItem(browserTarget));

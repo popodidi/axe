@@ -611,7 +611,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       it owns), top rows plus *Other*. Runs with no recorded usage are
       counted, not guessed.
     - `axe.runs` merges task runs (`GET /api/runs`) and bot runs
-      (`GET /api/bot-runs`), the latest 100 of each, newest start first:
+      (`GET /api/bot-runs`), the latest 100 of both together, newest start
+      first:
       counts of running runs (in tasks, in bots) and recent failures, a
       filter row (**All**, **Running**, **Failed**; task and bot runs, task
       runs or bot runs) and a list with each run's task (`#id` and title) or

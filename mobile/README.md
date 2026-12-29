@@ -47,8 +47,20 @@ Search on the chat list and in a chat's header is Desktop's ⌘K as a page
 (`src/app/search.tsx`, `src/search.ts`): the same questions to the server,
 filters, prefixes, order and words, from `packages/client-core`
 (`cmdk-filters.ts`, `cmdk-items.ts`). Both apps test them on one sample
-(`cmdk-sample.ts`). It lists only what the app can open, so there is no filter
-for widgets.
+(`cmdk-sample.ts`). It lists only what the app can open: under Widgets the
+built-in ones it draws, and none a bot made.
+
+## Overviews
+
+Tasks, Fleet, Runs and Services open from search in the same sheet as a link.
+They are the widgets Desktop shows, described once in `packages/client-core`
+(`widgets.ts`): what to read, the filters and the blocks to draw.
+`src/item/widget.tsx` reads that live while the sheet is in sight, and
+`src/item/blocks.tsx` has one native component for each type of block. A block
+type without one does not compile, nor does a widget with its own view on
+Desktop that `src/links.ts` neither shows nor calls "desktop-only". Both apps
+test the blocks on one sample (`widget-sample.ts`): the same words and the same
+things to press.
 
 ## What a link opens
 

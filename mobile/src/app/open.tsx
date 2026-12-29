@@ -2,6 +2,7 @@
  * The sheet over a chat that shows one opened item, with Back for what was
  * opened inside it. The chat stays as it is underneath: its place, its draft.
  */
+import { widgetOf, type DescribedWidget } from "@axe-os/client-core";
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BackHandler, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -14,6 +15,7 @@ import { OtherView } from "../item/other";
 import { RunView } from "../item/run";
 import { Grabber, SheetContext, type Sheet } from "../item/sheet";
 import { TaskView } from "../item/task";
+import { WidgetView } from "../item/widget";
 import { Follow, follow, itemOf, type Item } from "../links";
 import { DETENTS } from "../sheet-size";
 import { useTheme } from "../theme";
@@ -28,6 +30,8 @@ function ItemView({ item }: { item: Item }) {
       return <DocView item={item} />;
     case "blob":
       return <BlobView item={item} />;
+    case "widget":
+      return <WidgetView entry={widgetOf(item.id) as DescribedWidget} />;
     case "other":
       return <OtherView item={item} />;
   }

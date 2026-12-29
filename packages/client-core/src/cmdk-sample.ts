@@ -67,6 +67,11 @@ export const sampleSearches: { typed: string; finds: string[] }[] = [
   { typed: "bots:calendar", finds: ["bcalendar-sync", "c4"] },
   { typed: "doc:calendar", finds: ["r-doc%3Aguides%2Fcalendar"] },
   { typed: "Blob: before", finds: [`r-blob%3A${SAMPLE_SHA}`] },
+  // An overview comes first.
+  { typed: "fleet", finds: ["open-fleet-view"] },
+  { typed: "runs", finds: ["open-runs-view"] },
+  { typed: "tasks", finds: ["open-tasks-view"] },
+  { typed: "Widget: machines", finds: ["open-fleet-view"] },
   { typed: "error: timeout", finds: [] },
   { typed: "status.example.com/today", finds: ["open-browser-url"] },
 ];

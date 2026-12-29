@@ -78,10 +78,11 @@ export const useUnsent = (chat: number): Unsent[] => useSyncExternalStore(sessio
 export const useNotSent = (chats: number[]): number =>
   useSyncExternalStore(session.writing.subscribe, () => chats.reduce((n, c) => n + session.writing.unsentIn(c).filter((u) => u.state === "failed").length, 0));
 
-/** The time now, for "5m" in lists: a new one every half minute, or `every`, while the app is in front. */
-export function useNow(every = 30_000): number {
+/** The time now, for "5m" in lists: a new one every half minute, or `every`, while the app is in front; `null` leaves it. */
+export function useNow(every: number | null = 30_000): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (every === null) return;
     const t = setInterval(() => setNow(Date.now()), every);
     const s = AppState.addEventListener("change", (to) => to === "active" && setNow(Date.now()));
     return () => {

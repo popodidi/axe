@@ -14,7 +14,6 @@ import type { IncomingMessage } from "node:http";
 import {
   botsFrom,
   nodesFrom,
-  runtimesFrom,
   webLoginFrom,
   type Attachment,
   type BotSummary,
@@ -23,7 +22,6 @@ import {
   type FormSubmitted,
   type NewBot,
   type NodeSummary,
-  type RuntimesView,
   type ServerVersion,
   type WebLogin,
   type AxeNotification,
@@ -32,7 +30,7 @@ import {
 } from "../../shared/api-types";
 import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
 import { MAX_BLOB_TEXT, type DocCommentWrite, type DocCommentResult, type PlacementOf, type Result } from "../../shared/ipc";
-import { CAP, CLIENT_PROTOCOL, PROTOCOL_HEADER, runsQuery, ServerLink, type Frame, type LinkConfig, type LinkDeps, type LinkSocket } from "@axe-os/client-core";
+import { CAP, CLIENT_PROTOCOL, PROTOCOL_HEADER, ServerLink, type Frame, type LinkConfig, type LinkDeps, type LinkSocket } from "@axe-os/client-core";
 import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
 import { sttFrom, type SttView } from "../../shared/stt";
@@ -375,12 +373,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     return r.ok ? { ok: true, value: null } : r;
   }
 
-  /** `GET /api/runtimes`: the runtimes of `node`, else of the server's default node. */
-  async getRuntimes(q: { node?: string } = {}, signal?: AbortSignal): Promise<Result<RuntimesView>> {
-    const r = await this.request<unknown>("GET", `/api/runtimes${onNode(q.node)}`, undefined, signal);
-    return r.ok ? { ok: true, value: runtimesFrom(r.value) } : r;
-  }
-
   /** Adds a runtime of `harness` on `node` (else the only one); answers its name. */
   async addRuntime(harness: string, node?: string): Promise<Result<{ runtime: string }>> {
     const r = await this.request<{ runtime?: unknown }>("POST", `/api/runtimes${onNode(node)}`, { harness });
@@ -535,30 +527,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     return { ok: true, value: { comments, version: typeof v?.version === "string" ? v.version : version } };
   }
 
-  /**
-   * `GET /api/tasks?fields=list`, filtered by the server: `state: "active"`
-   * is the server's default (every task but done), any other state or none
-   * adds `all=1`; `owner`, `label`, `node` and `repo` pass through. The data
-   * hub filters the rows again, so a server that ignores one stays correct.
-   */
-  async listTasks(
-    opts?: import("@axe-os/data-hub").TasksListQuery,
-    signal?: AbortSignal,
-  ): Promise<Result<import("@axe-os/api-types").TaskSummary[]>> {
-    const p = new URLSearchParams({ fields: "list" });
-    if (opts?.state !== "active") p.set("all", "1");
-    if (opts?.state && opts.state !== "active") p.set("state", opts.state);
-    if (opts?.owner) p.set("owner", opts.owner);
-    if (opts?.label) p.set("label", opts.label);
-    if (opts?.node) p.set("node", opts.node);
-    if (opts?.repo) p.set("repo", opts.repo);
-    const r = await this.request<{ tasks?: unknown } | unknown[]>("GET", `/api/tasks?${p.toString()}`, undefined, signal);
-    if (!r.ok) return r;
-    const raw = Array.isArray(r.value) ? r.value : Array.isArray(r.value?.tasks) ? r.value.tasks : [];
-    const list = raw as import("@axe-os/api-types").TaskSummary[];
-    return { ok: true, value: opts?.state && opts.state !== "active" ? list.filter((t) => t.state === opts.state) : list };
-  }
-
   /** `GET /api/asks`: escalations and cards in a window (the server's default: 7 days). */
   async listAsks(
     q?: import("@axe-os/data-hub").AsksQuery,
@@ -573,47 +541,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     const r = await this.request<unknown>("GET", `/api/asks${qs ? `?${qs}` : ""}`, undefined, signal);
     if (!r.ok) return r;
     return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Ask[]) : [] };
-  }
-
-  /** `GET /api/services`: every service with its status (`?owner=`, `?label=`). */
-  async listServices(
-    q?: import("@axe-os/data-hub").ServicesQuery,
-    signal?: AbortSignal,
-  ): Promise<Result<import("@axe-os/api-types").Service[]>> {
-    const p = new URLSearchParams();
-    if (q?.owner) p.set("owner", q.owner);
-    if (q?.label) p.set("label", q.label);
-    const qs = p.toString();
-    const r = await this.request<unknown>("GET", `/api/services${qs ? `?${qs}` : ""}`, undefined, signal);
-    if (!r.ok) return r;
-    return { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").Service[]) : [] };
-  }
-
-  /** `GET /api/services/<name>/logs`: the last `lines` lines of its log, read on its node. */
-  async getServiceLog(name: string, lines?: number, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").ServiceLog>> {
-    const qs = lines !== undefined ? `?lines=${lines}` : "";
-    const r = await this.request<unknown>("GET", `/api/services/${encodeURIComponent(name)}/logs${qs}`, undefined, signal);
-    if (!r.ok) return r;
-    const v = (typeof r.value === "object" && r.value !== null ? r.value : {}) as Record<string, unknown>;
-    // The reply also embeds the service declaration (with its env): only the text is kept.
-    return {
-      ok: true,
-      value: {
-        text: typeof v.text === "string" ? v.text : null,
-        unavailable: typeof v.text === "string" ? null : typeof v.unavailable === "string" ? v.unavailable : typeof v.error === "string" ? v.error : null,
-      },
-    };
-  }
-
-  /** `GET /api/node/metrics`: a node's samples over a range (`?node=`, `?range=`). */
-  async getNodeMetrics(
-    q?: import("@axe-os/data-hub").NodeMetricsQuery,
-    signal?: AbortSignal,
-  ): Promise<Result<import("@axe-os/api-types").NodeSeries>> {
-    const p = new URLSearchParams();
-    p.set("range", q?.range ?? "1h");
-    if (q?.node) p.set("node", q.node);
-    return this.request<import("@axe-os/api-types").NodeSeries>("GET", `/api/node/metrics?${p.toString()}`, undefined, signal);
   }
 
   /** `GET /api/goals`: goals with their bots and budget (`?state=`, `?bot=`, `?label=`). */

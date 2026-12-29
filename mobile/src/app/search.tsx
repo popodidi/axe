@@ -3,7 +3,7 @@
  * returns to it with its words. The box is in reach of the thumb on iPhone and
  * on top on Android, as each system has it.
  */
-import { ago, CMDK_FILTER_MAP, CMDK_WORDS, type CmdkFilter, type CmdkResult } from "@axe-os/client-core";
+import { ago, CMDK_FILTER_MAP, CMDK_FILTERS, CMDK_WORDS, widgetOf, type CmdkFilter, type CmdkResult } from "@axe-os/client-core";
 import { controlHeight, headerIcons, actionIcons, kindIcons } from "@axe-os/tokens";
 import { router, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { back } from "../back";
 import { act, useKeyboardShown, useNow, useSession } from "../hooks";
 import { blobTarget, docTarget, follow } from "../links";
-import { FILTERS, marked, readTyped, useSearch } from "../search";
+import { marked, readTyped, useSearch } from "../search";
 import { session } from "../session";
 import { GUTTER, useTheme } from "../theme";
 import { openChat, Tile, Unread } from "../threads";
@@ -29,6 +29,7 @@ const PLACEHOLDER = "Search chats, tasks, docs…";
 /** Opens what a row names; what went wrong, or nothing. */
 async function open(i: CmdkResult): Promise<string> {
   if (i.url) await follow(i.url);
+  else if (i.overview) await follow(i.overview);
   else if (i.resource) {
     const { kind, id, name } = i.resource;
     await follow(kind === "doc" ? docTarget(id) : kind === "blob" ? blobTarget(id, name) : `task:${id}`);
@@ -59,7 +60,7 @@ function Result({ i, q, now }: { i: CmdkResult; q: string; now: number }) {
       style={({ pressed }) => [s.row, { minHeight: ROW * scale }, pressed && s.pressed]}
     >
       <View style={[s.lead, { width: LEAD * scale }]}>
-        {i.kind === "bot" ? <Tile name={i.label} working={working} size={LEAD} /> : <Glyph icon={kindIcons[i.kind]} size={20} color="textSecondary" />}
+        {i.kind === "bot" ? <Tile name={i.label} working={working} size={LEAD} /> : <Glyph icon={i.kind === "overview" ? widgetOf(i.overview!)!.icon : kindIcons[i.kind]} size={20} color="textSecondary" />}
       </View>
       <View style={s.fill}>
         <T size="row" numberOfLines={scale > 1.3 ? 2 : 1}>
@@ -88,7 +89,7 @@ function Filters({ onPick }: { onPick: (f: CmdkFilter) => void }) {
   const theme = useTheme();
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" style={s.filters} contentContainerStyle={s.filterRow} accessibilityLabel="Search filters">
-      {FILTERS.map((f) => (
+      {CMDK_FILTERS.map((f) => (
         <Pressable
           key={f.id}
           testID={`filter-${f.id}`}

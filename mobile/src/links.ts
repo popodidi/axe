@@ -1,6 +1,6 @@
 /** What a link in a message or an opened item names, and where it opens: the sheet, a chat, or the system's browser sheet. */
 import { chatWith } from "@axe-os/api-types";
-import { isBlobOrigin, parseAppLink, portalPath, type ParsedAppLink } from "@axe-os/client-core";
+import { isBlobOrigin, parseAppLink, portalPath, widgetOf, type CustomWidgetId, type CustomWidgets, type DescribedWidgetId, type ParsedAppLink, type Values, type WidgetId } from "@axe-os/client-core";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { createContext } from "react";
@@ -14,6 +14,8 @@ export type Item =
   | { kind: "run"; source: "task" | "bot"; runId: number }
   | { kind: "doc"; path: string; version?: string }
   | { kind: "blob"; sha256: string; name?: string }
+  /** A widget made of blocks; its id is its target too. */
+  | { kind: "widget"; id: DescribedWidgetId }
   | { kind: "other"; ref: string };
 
 const parseUrl = (url: string) => new URL(url);
@@ -29,35 +31,46 @@ export function leads(target: string): boolean {
   return l.kind !== "denied" && (l.kind !== "anchor" || l.hash !== "");
 }
 
+/** The widgets not made of blocks, each by what the sheet shows for it; a chat has a screen of its own. One without a line here does not compile. */
+const CUSTOM: CustomWidgets<((b: Values) => Item) | "screen"> = {
+  "axe.task": (b) => ({ kind: "task", id: Number(b.taskId) }),
+  "axe.run": (b) => ({ kind: "run", source: b.source === "bot" ? "bot" : "task", runId: Number(b.runId) }),
+  "axe.doc": (b) => ({ kind: "doc", path: String(b.path), version: b.version as string | undefined }),
+  "axe.blob": (b) => ({ kind: "blob", sha256: String(b.sha256), name: b.name as string | undefined }),
+  "axe.chat": "screen",
+  "axe.browser": "desktop-only",
+  "axe.cost": "desktop-only",
+  "axe.attention": "desktop-only",
+  "axe.goals": "desktop-only",
+  "axe.pulse": "desktop-only",
+  "axe.terminal": "desktop-only",
+};
+
+/** Whether this app shows a built-in widget: every one made of blocks, and those it has its own view for. */
+export const shows = (id: WidgetId): boolean => !widgetOf(id)?.custom || CUSTOM[id as CustomWidgetId] !== "desktop-only";
+
 /** The item a target names; null for a chat, a web page and what may not open. */
 export function itemOf(target: string): Item | null {
+  const named = widgetOf(target);
+  if (named && !named.custom) return { kind: "widget", id: target as DescribedWidgetId };
   const l = parseLink(target);
   if (l.kind === "portal_ref") return { kind: "other", ref: l.ref };
   if (l.kind === "widget") return { kind: "other", ref: `widget:${l.id}` };
   if (l.kind !== "preset") return null;
-  const b = l.bindings;
-  switch (l.widgetId) {
-    case "axe.task":
-      return { kind: "task", id: Number(b.taskId) };
-    case "axe.run":
-      return { kind: "run", source: b.source === "bot" ? "bot" : "task", runId: Number(b.runId) };
-    case "axe.doc":
-      return { kind: "doc", path: String(b.path), version: b.version as string | undefined };
-    case "axe.blob":
-      return { kind: "blob", sha256: String(b.sha256), name: b.name as string | undefined };
-    case "axe.browser":
-      return { kind: "other", ref: `tunnel:${String(b.tunnelId)}` };
-    default:
-      return null;
-  }
+  if (l.widgetId === "axe.browser") return { kind: "other", ref: `tunnel:${String(l.bindings.tunnelId)}` };
+  const show = CUSTOM[l.widgetId];
+  return typeof show === "function" ? show(l.bindings) : null;
 }
 
 const segments = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 export const docTarget = (path: string, version?: string) => `/d/${segments(path)}${version ? `?version=${encodeURIComponent(version)}` : ""}`;
 export const blobTarget = (sha256: string, name?: string) => `/b/${sha256}${name ? `/${encodeURIComponent(name)}` : ""}`;
 
-/** The item's page on the server; what has none is copied as its reference, as on Desktop. */
-export function copyOf(item: Item): { label: "Copy link" | "Copy reference"; text: string } {
+/** The item's page on the server; what has none is copied as its reference, as on Desktop. An overview has neither. */
+export function copyOf(item: Exclude<Item, { kind: "widget" }>): { label: "Copy link" | "Copy reference"; text: string };
+export function copyOf(item: Item): { label: "Copy link" | "Copy reference"; text: string } | null;
+export function copyOf(item: Item) {
+  if (item.kind === "widget") return null;
   const ref = item.kind === "other" ? item.ref : item.kind === "blob" ? `blob:${item.sha256}` : item.kind === "run" ? `run:${item.source}/${item.runId}` : item.kind === "task" ? `task:${item.id}` : `doc:${item.path}`;
   const path = item.kind === "doc" ? docTarget(item.path, item.version) : portalPath(ref);
   const server = session.getState().server?.url;
@@ -93,13 +106,14 @@ let last = 0;
 
 /** Opens what a link names. Inside the sheet, `inside` takes an item, and leaves it for a chat. */
 export async function follow(target: string, inside?: { push: (target: string) => void; toChat: (id: number, parent?: number) => void }) {
+  const item = itemOf(target);
   const l = parseLink(target);
-  if (l.kind === "denied" || l.kind === "anchor") return;
+  if (!item && (l.kind === "denied" || l.kind === "anchor")) return;
   const now = Date.now();
   if (now - last < AGAIN_MS && now >= last) return;
   last = now;
   if (l.kind === "external") return browse(l.url);
-  if (itemOf(target)) return inside ? inside.push(target) : router.push({ pathname: "/open", params: { to: target } });
+  if (item) return inside ? inside.push(target) : router.push({ pathname: "/open", params: { to: target } });
   const chat = await chatOf(l);
   if (chat) (inside?.toChat ?? openChat)(chat.id, chat.parent);
 }

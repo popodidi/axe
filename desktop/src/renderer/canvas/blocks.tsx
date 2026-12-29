@@ -5,7 +5,7 @@
  * (`presets/overview-preset.module.css`).
  */
 import { memo, type MouseEvent, type ReactNode } from "react";
-import type { Action, Block, BlockOf, BlockType, Card, Filter, Row, Values } from "@axe-os/client-core";
+import { same, type Action, type Block, type BlockOf, type BlockType, type Card, type Filter, type Row, type Values } from "@axe-os/client-core";
 import { Alert, Button, LiveDot, Search, Select, Skeleton, StatusIcon } from "@axe-os/ui";
 import type { LinkModifiers } from "../../shared/canvas/contract";
 import { Chevron, markData, Pills, StatTile } from "./presets/overview-parts";
@@ -27,14 +27,6 @@ export type BlockContext = {
 };
 
 type Drawn<T extends BlockType> = { block: BlockOf<T>; ctx: BlockContext };
-
-/** Whether two blocks, or parts of them, say the same. */
-export function same(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((k) => k in b && same(a[k as keyof typeof a], b[k as keyof typeof b]));
-}
 
 /** Of the context only the parts a row or card draws with. */
 const sameDrawn = (a: { of: string; ctx: BlockContext; item: unknown; selected?: boolean }, b: typeof a) =>

@@ -28,6 +28,11 @@ test("the exact id or name is first", () => {
   expect(cmdkResourceItems(sample.items, "guides/calendar").map((i) => i.rank)).toEqual([1, 1, 1, 0, 1]);
 });
 
+test("a task's state reads as everywhere else, whatever the server adds", () => {
+  const meta = (subtitle: string) => cmdkResourceItems([{ ...sample.items[0]!, subtitle }])[0]!.meta;
+  expect(["#418 · in_progress", "#418 · on_hold · cos", "#418", ""].map(meta)).toEqual(["Task · #418 · In progress", "Task · #418 · On hold · cos", "Task · #418", "Task · #418"]);
+});
+
 test("says what was not found, or not allowed", () => {
   const denied = { status: "denied", has_more: false, next_cursor: null, hint: null } as never;
   expect(cmdkEmptyMessage(null, "x", cmdkAsks("x", null), got("x", "task,doc,blob"))).toBe("No matches");

@@ -45,7 +45,7 @@ export function Top({ item, icon, title, subtitle, state, menu = [] }: { item: I
     const t = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(t);
   }, [copied]);
-  const items: MenuItem[] = [...menu, { label: copy.label, onPress: () => void Clipboard.setStringAsync(copy.text).then(() => setCopied(true)) }];
+  const items: MenuItem[] = [...menu, ...(copy ? [{ label: copy.label, onPress: () => void Clipboard.setStringAsync(copy.text).then(() => setCopied(true)) }] : [])];
   return (
     <View style={s.over}>
       <View style={s.top}>
@@ -73,7 +73,7 @@ export function Top({ item, icon, title, subtitle, state, menu = [] }: { item: I
             </T>
           )}
         </View>
-        <IconButton icon={headerIcons.more} label="More" expanded={open} onPress={() => setOpen(!open)} />
+        {items.length > 0 && <IconButton icon={headerIcons.more} label="More" expanded={open} onPress={() => setOpen(!open)} />}
         <IconButton icon={headerIcons.close} label="Close" onPress={close} />
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
@@ -130,7 +130,7 @@ export function Foot({ children }: { children: ReactNode }) {
 /** An answer usually takes less than this: no word that flashes up and goes. */
 const SLOW_MS = 300;
 
-export function Loading({ label }: { label: string }) {
+export function Loading({ label, bare = false }: { label: string; /** Among rows, which have the margin. */ bare?: boolean }) {
   const { conn } = useSession();
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -140,21 +140,21 @@ export function Loading({ label }: { label: string }) {
   // Offline nothing is on its way; the line in the header says so.
   if (!slow || conn.status === "offline") return null;
   return (
-    <T color="textTertiary" accessibilityLiveRegion="polite" style={s.word}>
+    <T color="textTertiary" accessibilityLiveRegion="polite" style={bare ? s.bare : s.word}>
       {label}
     </T>
   );
 }
 
-export function Problem({ text, onRetry }: { text: string; onRetry?: () => void }) {
+export function Problem({ text, label = "Retry", onRetry, bare = false }: { text: string; label?: string; onRetry?: () => void; bare?: boolean }) {
   const { conn } = useSession();
   return (
-    <View style={s.problem}>
+    <View style={bare ? [s.problem, s.bare] : s.problem}>
       <T color="textSecondary" accessibilityRole="alert">
         {text}
       </T>
       {/* Offline the header's line has it, for the connection and all that waits for it. */}
-      {onRetry && conn.status !== "offline" && <Soft label="Retry" onPress={onRetry} />}
+      {onRetry && conn.status !== "offline" && <Soft label={label} onPress={onRetry} />}
     </View>
   );
 }
@@ -252,6 +252,7 @@ const s = StyleSheet.create({
   foot: { paddingHorizontal: 16, paddingTop: 10, gap: 10 },
   word: { paddingHorizontal: GUTTER, paddingVertical: 12 },
   problem: { paddingHorizontal: GUTTER, paddingVertical: 12, gap: 16 },
+  bare: { paddingHorizontal: 0, paddingVertical: 12 },
   fact: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", columnGap: 20 },
   value: { flexShrink: 1, textAlign: "right", marginLeft: "auto" },
   output: { borderRadius: radius.md, padding: 14, gap: 10 },

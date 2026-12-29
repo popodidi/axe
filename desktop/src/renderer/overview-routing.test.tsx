@@ -4,7 +4,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { eventually, settle } from "../test/render";
 import { FakeMic, MockApi } from "../test/mock-api";
 import { App } from "./app";
-import { CMDK_OVERVIEWS, matchesOverviewQuery } from "./components/cmdk";
+import { CMDK_OVERVIEWS, matchesOverviewQuery } from "@axe-os/client-core";
 import { createHud } from "./hud-store";
 import { openOverview } from "./link-router";
 import { createWorkspaceStore } from "./workspace-store";

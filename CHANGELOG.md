@@ -82,6 +82,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **An expanded thread stays expanded across bots.** In the full chat of Axe (macOS), a thread you gave the whole chat area with **Focus thread** went back beside its chat when you opened another bot's thread. It now stays expanded, from the chat list, ⌘K, links and notifications. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
 - **A button press counts once.** When the answer to a press on a bot’s button is lost and you press again, Axe no longer records a second press; it shows the one that arrived. Buttons on the message at the top of a thread now show the press made in the chat.
 - **A file opened from its reference shows its name.** Axe Desktop showed such a file under its hash; it now uses the name the server keeps.
+- **Runs says how many it shows.** The line under **Runs** in Axe (macOS) promised 100 task runs and 100 bot runs, while the list holds the latest 100 of both together. The line now gives the number that is there. Tasks found with ⌘K show their state as words, such as "In progress".
 
 ## v0.17.4
 

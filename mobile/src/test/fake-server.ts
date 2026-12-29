@@ -2,7 +2,7 @@
  * An Axe server for the tests, behind the app's own `fetch` and `WebSocket`:
  * the made-up chats of a small company that runs a booking service.
  */
-import type { BotRun, Chat, ChatMessage, SearchItem } from "@axe-os/api-types";
+import type { BotRun, Chat, ChatMessage, NodeSample, NodeSummary, RuntimeReport, SearchItem, Service, TaskRun } from "@axe-os/api-types";
 
 const T0 = Date.parse("2026-12-28T09:41:00Z");
 export const NOW = T0;
@@ -113,6 +113,13 @@ export class FakeServer {
     run(8, "harbor", "axe_chat:2", 20),
     run(7, "harbor", "background", 90, { ok: false, exit_code: 1 } as never),
   ];
+  nodes: NodeSummary[] = [];
+  /** Each node's load now. */
+  loads: Record<string, NodeSample> = {};
+  runtimes: RuntimeReport[] = [];
+  services: Service[] = [];
+  /** The paths this key may not read. */
+  refused: string[] = [];
   /** Each run's log lines, by `bot/90`. */
   logs: Record<string, string[]> = {
     "task/77": [said(19, "I time the calendar on a copy.")],
@@ -183,6 +190,12 @@ export class FakeServer {
     for (const s of this.open) this.send(s, { type: "message", chat_id: m.chat_id, message: m });
   }
 
+  /** Something these topics name changed. */
+  touch(...topics: string[]) {
+    for (const s of this.open) this.send(s, { type: "topics_changed", seq: ++this.seq, topics });
+  }
+  private seq = 0;
+
   /** Message `id` changed, by anyone. */
   change(id: number, more: Partial<ChatMessage>) {
     this.messages = this.messages.map((m) => (m.id === id ? { ...m, ...more } : m));
@@ -217,7 +230,8 @@ export class FakeServer {
     const reply = (status: number, body: unknown) => ({ ok: status < 400, status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
     if (path === "/healthz") return reply(200, "ok");
     if (init.headers.authorization !== `Bearer ${this.key}`) return reply(401, { error: "unauthorized" });
-    if (path === "/api/version") return reply(200, { version: this.version, protocol: 6, min_protocol: 0, capabilities: ["chat_ws_user", "chat_threads"] });
+    if (path === "/api/version") return reply(200, { version: this.version, protocol: 6, min_protocol: 0, capabilities: ["chat_ws_user", "chat_threads", "chat_ws_topics"] });
+    if (this.refused.includes(path)) return reply(403, { error: "forbidden" });
     if (path === "/api/bots") return reply(200, this.bots.map((name) => ({ name, agent: "claude", state: "active", archived: false, live_run: null })));
     if (path === "/api/chats") {
       const parent = Number(/parent_chat_id=(\d+)/.exec(query)?.[1] ?? 0);
@@ -306,14 +320,22 @@ export class FakeServer {
       const facets = Object.fromEntries(kinds.map((k) => [k, { status: this.denied.includes(k) ? "denied" : "ok", has_more: false, next_cursor: null, hint: null }]));
       return reply(200, { q: q.get("q"), items: found, facets, next_cursor: null });
     }
-    if (path === "/api/nodes") return reply(200, []);
+    if (path === "/api/nodes") return reply(200, this.nodes);
+    if (path === "/api/node/metrics") return reply(200, { current: this.loads[q.get("node")!] ?? null, points: [] });
+    if (path === "/api/runtimes") return reply(200, { runtimes: this.nodes.length && q.get("node") !== this.nodes[0].name ? [] : this.runtimes, harnesses: [] });
+    if (path === "/api/services") return reply(200, this.services);
+    if (path === "/api/tasks") {
+      const state = q.get("state");
+      const tasks = this.tasks.filter((t) => (state ? t.state === state : q.get("all") || t.state !== "done") && (!q.get("owner") || t.owner === q.get("owner")));
+      return reply(200, { cursor: 1, full: true, tasks });
+    }
     const task = /^\/api\/tasks\/(\d+)(\/events)?$/.exec(path);
     if (task) {
       if (task[2]) return reply(200, this.events.filter((e) => e.task_id === Number(task[1])));
       const t = this.tasks.find((x) => x.id === Number(task[1]));
       return t ? reply(200, t) : none();
     }
-    if (path === "/api/runs") return reply(200, this.taskRuns.filter((r) => r.task_id === Number(q.get("task"))));
+    if (path === "/api/runs") return reply(200, this.taskRuns.filter((r) => !q.get("task") || r.task_id === Number(q.get("task"))));
     const run = /^\/api\/(bot-runs|runs)\/(\d+)\/(log|meta)$/.exec(path);
     if (run) {
       const bot = run[1] === "bot-runs";
