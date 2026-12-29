@@ -40,6 +40,7 @@ describe("a shared package may not use", () => {
   ])("%s", (_name, code) => {
     expect(lint(code)).toBeGreaterThan(0);
     expect(lint(code, "packages/data-hub/src/x.ts")).toBeGreaterThan(0);
+    expect(lint(code, "packages/tokens/src/x.ts")).toBeGreaterThan(0);
   });
 });
 

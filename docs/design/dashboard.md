@@ -6,8 +6,8 @@ browser tests are the reference for exact values and geometry.
 
 | What | Where |
 |---|---|
-| Colour, spacing, type and motion tokens (both themes) | `packages/ui/src/styles/brand-tokens.css`, `app-tokens.css` (the shared `@axe-os/ui` package) |
-| Accents for state and data | `packages/ui/src/styles/accent-tokens.css` |
+| Colour, spacing, type and motion tokens (both themes) | `packages/tokens/src/source.ts`, which `packages/ui/src/styles/brand-tokens.css` is generated from; `app-tokens.css` beside it (the shared `@axe-os/ui` package) |
+| Accents for state and data | `packages/tokens/src/source.ts`, which `packages/ui/src/styles/accent-tokens.css` is generated from |
 | Breakpoints | `packages/ui/src/styles/breakpoints.module.css` |
 | Primitives (buttons, fields, tables, dialogs, popovers, tooltips, menus, toasts) | `packages/ui/src/components/`, re-exported with the portal's own from `web/components/ui/index.ts` |
 | Enforcement | `npm run lint` (repository root): the shared stylelint config (`packages/ui/lint/`) rejects literal colours and off-token lengths outside the token files |

@@ -1,4 +1,5 @@
 /** `axe.runs`: task and bot runs in one feed, newest start first. */
+import { kindIcons } from "@axe-os/tokens";
 import { runFailed, type RefsBatchSnapshot, type RunsListItem, type RunsListSnapshot } from "@axe-os/data-hub";
 import type { Block, Choice, Row, Tone } from "./blocks";
 import { contextLabel, OUTCOME_LABEL, runOutcome } from "./runs";
@@ -64,7 +65,7 @@ function titleOf(d: RunsData, task: number): string {
 export const runs = described<RunsData>()({
   id: "axe.runs",
   title: "Runs",
-  icon: [{ path: "M1.75 8h2.5l1.5-4 3 8 1.75-4h3.75" }],
+  icon: kindIcons.runs,
   search: { hint: "Task and bot runs", words: "runs run running activity live sessions" },
   overview: true,
   heading: () => "Activity",

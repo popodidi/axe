@@ -1,6 +1,7 @@
 /** `axe.fleet`: each node's state, load and runs, then every node's runtimes with their login and health. */
 import type { NodeSummary, RuntimeReport } from "@axe-os/api-types";
 import type { NodeMetricsSnapshot, NodesListSnapshot, RuntimesListSnapshot } from "@axe-os/data-hub";
+import { kindIcons } from "@axe-os/tokens";
 import type { Block, Card, Row, Tone } from "./blocks";
 import { GROUP_NOTE, nodeLoad, nodeRuns, nodeStatus, nodeTitle, pctText, runtimeGroups, runtimeNodes, runtimeStatus } from "./nodes";
 import { described, NO_VALUES, waiting } from "./widget";
@@ -112,7 +113,7 @@ function runtimeBlocks(groups: ReturnType<typeof runtimeGroups>): Block[] {
 export const fleet = described<FleetData>()({
   id: "axe.fleet",
   title: "Fleet",
-  icon: [{ circle: [8, 3.75, 1.75] }, { circle: [3.75, 12.25, 1.75] }, { circle: [12.25, 12.25, 1.75] }, { path: "M7.2 5.35 4.6 10.65M8.8 5.35l2.6 5.3M5.5 12.25h5" }],
+  icon: kindIcons.fleet,
   search: { hint: "Nodes and runtimes", words: "fleet nodes node machines runtimes logins load metrics" },
   overview: true,
   heading: () => "Nodes and runtimes",

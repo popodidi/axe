@@ -11,6 +11,7 @@
  *   line follows the pointer, so nothing else moves; on drop the rows glide
  *   to their new slots. Alt/Option+Arrow moves the focused tab.
  */
+import { IconShapes } from "@axe-os/ui";
 import {
   useEffect,
   useLayoutEffect,
@@ -19,12 +20,11 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { widgetHeading, widgetOf, type IconShape } from "@axe-os/client-core";
+import { widgetHeading, widgetOf } from "@axe-os/client-core";
 import { collectPaneIds } from "../../shared/canvas/split-tree";
 import { moveTabInList, type PaneTitle, type TabRailPlacement, type WorkspaceTab } from "../workspace-store";
 import { tabNumberKeycap, type TabNumber } from "../../shared/shortcuts";
 import { itemMenu, type ItemActions } from "../link-menu";
-import { WidgetIcon } from "./widget-icon";
 import styles from "./canvas-tab-rail.module.css";
 
 export function deriveTabLabel(tab: WorkspaceTab, titles: Record<string, PaneTitle>): string {
@@ -53,11 +53,23 @@ function primaryWidgetKind(tab: WorkspaceTab): string | null {
   return primaryId ? (tab.panes[primaryId]?.widgetId ?? null) : null;
 }
 
-/** Four boxes: a widget that is not built in. */
-const OTHER_WIDGET: readonly IconShape[] = [{ box: [2.75, 2.75, 4.25, 4.25, 1] }, { box: [9, 2.75, 4.25, 4.25, 1] }, { box: [2.75, 9, 4.25, 4.25, 1] }, { box: [9, 9, 4.25, 4.25, 1] }];
-
 function TabKindIcon({ kind }: { kind: string | null }) {
-  return <WidgetIcon icon={(kind && widgetOf(kind)?.icon) || OTHER_WIDGET} className={styles.tabIcon} strokeWidth="1.4" />;
+  const icon = kind === null ? undefined : widgetOf(kind)?.icon;
+  const round = kind === "axe.terminal" ? "round" : undefined;
+  return (
+    <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap={round} strokeLinejoin={round} aria-hidden="true">
+      {icon ? (
+        <IconShapes icon={icon} />
+      ) : (
+        <>
+          <rect x="2.75" y="2.75" width="4.25" height="4.25" rx="1" />
+          <rect x="9" y="2.75" width="4.25" height="4.25" rx="1" />
+          <rect x="2.75" y="9" width="4.25" height="4.25" rx="1" />
+          <rect x="9" y="9" width="4.25" height="4.25" rx="1" />
+        </>
+      )}
+    </svg>
+  );
 }
 
 function PlusIcon() {

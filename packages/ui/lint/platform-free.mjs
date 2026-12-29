@@ -6,7 +6,7 @@
 // Both lists say what is allowed, so a new platform needs no new entry.
 
 /** The packages these may import; besides them, only their own files. */
-const packages = ["@axe-os/api-types", "@axe-os/client-core", "@axe-os/data-hub"];
+const packages = ["@axe-os/api-types", "@axe-os/client-core", "@axe-os/data-hub", "@axe-os/tokens"];
 
 /** Globals beyond the language's own that every client's engine has. */
 const globals = { AbortController: "readonly", AbortSignal: "readonly", clearTimeout: "readonly", setTimeout: "readonly" };
@@ -20,7 +20,7 @@ const elsewhereLiteral = `Literal[value=/${elsewhere.replaceAll("/", "\\/")}/]`;
 
 /** The ESLint config block for the shared packages' shipped code. */
 export const platformFree = {
-  files: ["**/client-core/src/**/*.ts", "**/data-hub/src/**/*.ts"],
+  files: ["**/client-core/src/**/*.ts", "**/data-hub/src/**/*.ts", "**/tokens/src/**/*.ts"],
   ignores: ["**/*.test.ts"],
   // No comment in a file switches this off.
   linterOptions: { noInlineConfig: true },

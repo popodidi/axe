@@ -1,0 +1,23 @@
+/* Base styles on the tokens. app-tokens.css loads this for an app. */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+h1 { font-size: var(--text-h1); line-height: var(--lh-h1); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-heading); }
+h2 { font-size: var(--text-h2); line-height: var(--lh-h2); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-heading); }
+h3 { font-size: var(--text-h3); line-height: var(--lh-h3); font-weight: var(--weight-semibold); }
+a { color: var(--link); text-decoration: underline; text-underline-offset: 0.18em; }
+a:hover { text-decoration-thickness: var(--space-2px); }
+code, pre { font-family: var(--font-mono); font-size: var(--text-control); }
+pre { background: var(--surface-2); border: 0; border-radius: var(--radius-md); padding: var(--space-2); overflow-x: auto; }
+/* No focus ring on any element, mouse or keyboard (owner msg #118, task 3674):
+   an owner call that trades off WCAG 2.4.7 focus-visible. Keyboard focus
+   shows only through non-ring cues (row and control backgrounds). */
+:focus, :focus-visible { outline: none; }
+::selection { background: var(--selection-bg); color: var(--selection-fg); }

@@ -8,6 +8,8 @@
  * composer the chip reads "Replying to <name>" with × (Esc also cancels it,
  * hud-store.ts).
  */
+import { actionIcons } from "@axe-os/tokens";
+import { IconShapes } from "@axe-os/ui";
 import { attachmentsOf, flagsOf, isVoice, type ChatMessage } from "../../shared/api-types";
 import styles from "./reply-quote.module.css";
 
@@ -58,7 +60,7 @@ export function ReplyQuote({ original, me, onShow }: { original: ChatMessage | u
       onClick={onShow}
     >
       <svg viewBox="0 0 16 16" aria-hidden="true" className={styles.icon}>
-        <path d="M6 4 2.5 7.5 6 11M2.5 7.5H9a4.5 4.5 0 0 1 4.5 4.5v1" />
+        <IconShapes icon={actionIcons.reply} />
       </svg>
       {p.name && <span className={styles.name}>{p.name}</span>}
       <span className={styles.text}>{p.text}</span>

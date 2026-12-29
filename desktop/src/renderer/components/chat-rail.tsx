@@ -21,6 +21,8 @@
  *   back on the same page after Full -> Side -> Full or hide -> show.
  * - Compact single-line read-only bot-to-bot rows with eye glyph.
  */
+import { actionIcons, kindIcons } from "@axe-os/tokens";
+import { IconShapes } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { botsOf, isReadOnly, isThread, renameableBot, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
 import { useAxe } from "../api";
@@ -962,8 +964,7 @@ export function chatRailItems(
 function EyeGlyph() {
   return (
     <svg className={styles.eyeGlyph} viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M2.5 8s2.25-3.5 5.5-3.5S13.5 8 13.5 8s-2.25 3.5-5.5 3.5S2.5 8 2.5 8Z" />
-      <circle cx="8" cy="8" r="1.5" />
+      <IconShapes icon={kindIcons.readonly} />
     </svg>
   );
 }
@@ -996,7 +997,7 @@ function SearchMiniGlyph() {
 function RenameMiniGlyph() {
   return (
     <svg className={styles.miniGlyph} viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M10.5 2.5l3 3-8 8H2.5v-3z" />
+      <IconShapes icon={actionIcons.rename} />
     </svg>
   );
 }
@@ -1004,9 +1005,7 @@ function RenameMiniGlyph() {
 function ArchiveMiniGlyph() {
   return (
     <svg className={styles.miniGlyph} viewBox="0 0 16 16" aria-hidden="true">
-      <rect x="2" y="2.5" width="12" height="3" rx="0.75" />
-      <path d="M3.25 5.5v7.25a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V5.5" />
-      <path d="M6.25 8.5h3.5" />
+      <IconShapes icon={actionIcons.archive} />
     </svg>
   );
 }

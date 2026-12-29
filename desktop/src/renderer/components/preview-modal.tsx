@@ -12,7 +12,8 @@
  * tab, or dismiss (`Esc` / backdrop click). Links inside it follow the same
  * rule: a click replaces the preview.
  */
-import { StateBadge, type Tone } from "@axe-os/ui";
+import { kindIcons, refIcons } from "@axe-os/tokens";
+import { IconShapes, StateBadge, type Tone } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { HubAction, HubActionResult, TouchScope, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import type {
@@ -146,24 +147,13 @@ function PreviewKindIcon({ kind }: { kind: PreviewModalItem["kind"] }) {
           <path d="M9.2 2v3.3h3.3M6 8.2h4M6 10.8h4" />
         </>
       ) : kind === "task" ? (
-        <>
-          <rect x="2.5" y="2.5" width="11" height="11" rx="2.5" />
-          <path d="m5.5 8.2 1.8 1.8 3.4-3.8" />
-        </>
+        <IconShapes icon={refIcons.task} />
       ) : kind === "run" ? (
-        <path d="M1.75 8h2.5l1.5-4 3 8 1.75-4h3.75" />
+        <IconShapes icon={kindIcons.runs} />
       ) : kind === "widget" ? (
-        <>
-          <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.25" />
-          <rect x="9" y="2.5" width="4.5" height="4.5" rx="1.25" />
-          <rect x="2.5" y="9" width="4.5" height="4.5" rx="1.25" />
-          <rect x="9" y="9" width="4.5" height="4.5" rx="2.25" />
-        </>
+        <IconShapes icon={refIcons.widget} />
       ) : kind === "browser" ? (
-        <>
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M2.5 8h11M8 2.5c1.6 1.5 2.3 3.3 2.3 5.5S9.6 12 8 13.5C6.4 12 5.7 10.2 5.7 8S6.4 4 8 2.5" />
-        </>
+        <IconShapes icon={refIcons.tunnel} />
       ) : (
         <>
           <rect x="2.5" y="3" width="11" height="10" rx="2" />

@@ -4,6 +4,7 @@
  * client brings its own component, or says that it has none.
  */
 import type { ViewSnapshot, ViewSpec, ViewStatus } from "@axe-os/data-hub";
+import type { Icon } from "@axe-os/tokens";
 import type { Block } from "./blocks";
 
 /** Minimal JSON Schema draft-2020-12 subset for widget config & bindings. */
@@ -24,12 +25,6 @@ export type JsonSchemaObject = {
   properties?: Readonly<Record<string, JsonSchemaProperty>>;
   oneOf?: readonly { required?: readonly string[] }[];
 };
-
-/** A line icon on a 16 by 16 grid: SVG paths (`round`: with round ends), circles (`cx cy r`) and rounded boxes (`x y width height radius`). */
-export type IconShape =
-  | { path: string; round?: boolean }
-  | { circle: readonly [number, number, number] }
-  | { box: readonly [number, number, number, number, number] };
 
 /** Values by key: a widget's inputs (what it shows) or settings (how). */
 export type Values = Readonly<Record<string, unknown>>;
@@ -55,7 +50,7 @@ type Common<Id extends string> = {
   title: string;
   /** The title where there is room for one word. */
   short?: string;
-  icon: readonly IconShape[];
+  icon: Icon;
   /** Search finds it by name: it opens with no inputs. */
   search?: { hint: string; words: string };
   /** Shows everything of its kind, so one at a time is enough. */

@@ -11,7 +11,6 @@ export {
   type CustomWidget,
   type DescribedWidget,
   type Head,
-  type IconShape,
   type JsonSchemaObject,
   type JsonSchemaProperty,
   type Values,

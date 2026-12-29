@@ -7,6 +7,8 @@
  *    backed by `useHubChatThreads` (`GET /api/chats?parent_chat_id=<id>&kind=thread`),
  *    with debounced search, `Include archived` toggle, and keyboard navigation.
  */
+import { kindIcons } from "@axe-os/tokens";
+import { IconShapes } from "@axe-os/ui";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { botsOf, isReadOnly, isThread, renameableBot, type BotSummary, type Chat } from "../../shared/api-types";
 import { useHubChatThreads } from "../hub-client";
@@ -234,8 +236,7 @@ export function LocalChatSwitcher({
             ) : row.kind === "chat" && row.readOnly ? (
               <span className={styles.roGlyph} aria-hidden="true">
                 <svg viewBox="0 0 16 16" className={styles.svgIcon}>
-                  <path d="M2.5 8s2.25-3.5 5.5-3.5S13.5 8 13.5 8s-2.25 3.5-5.5 3.5S2.5 8 2.5 8Z" />
-                  <circle cx="8" cy="8" r="1.5" />
+                  <IconShapes icon={kindIcons.readonly} />
                 </svg>
               </span>
             ) : (

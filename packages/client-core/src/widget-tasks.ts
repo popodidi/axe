@@ -1,6 +1,7 @@
 /** `axe.tasks`: the task board, with counts of the active states, filters and one row per task. */
 import type { TaskSummary } from "@axe-os/api-types";
 import type { TasksListSnapshot, TasksListSort } from "@axe-os/data-hub";
+import { kindIcons } from "@axe-os/tokens";
 import type { Block, Choice, Row } from "./blocks";
 import { formatTaskStateLabel, relTime } from "./text";
 import { botName, described, NO_VALUES, text, waiting, type Values } from "./widget";
@@ -62,7 +63,7 @@ function choicesOf(all: string, names: Iterable<string>, picked: string, say: (n
 export const tasks = described<TasksData>()({
   id: "axe.tasks",
   title: "Tasks",
-  icon: [{ path: "M6.5 4.25h6.75M6.5 8h6.75M6.5 11.75h6.75" }, { path: "M2.75 4.25 3.5 5l1.25-1.5M2.75 8l.75.75L4.75 7.25M2.75 11.75l.75.75 1.25-1.5" }],
+  icon: kindIcons.board,
   search: { hint: "Task board", words: "tasks task board progress overview" },
   overview: true,
   heading: () => "Overview",

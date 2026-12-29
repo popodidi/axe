@@ -16,7 +16,8 @@
   },
   "dependencies": {
     "@axe-os/api-types": "*",
-    "@axe-os/data-hub": "*"
+    "@axe-os/data-hub": "*",
+    "@axe-os/tokens": "*"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

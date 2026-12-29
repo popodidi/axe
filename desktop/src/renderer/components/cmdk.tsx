@@ -22,6 +22,8 @@
  * the next as the list nears its end, and a new search ~200 ms after typing
  * stops (stale replies dropped).
  */
+import { kindIcons } from "@axe-os/tokens";
+import { IconShapes } from "@axe-os/ui";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { widgetOf, WIDGETS } from "@axe-os/client-core";
 import {
@@ -43,7 +45,6 @@ import { WorkspaceContext } from "../workspace-store";
 import type { SettingsSection } from "../../shared/ipc";
 import { shortcutKeycap } from "../../shared/shortcuts";
 import { useStoreWidgets } from "../canvas/store-widgets";
-import { WidgetIcon } from "../canvas/widget-icon";
 import type { LinkModifiers } from "../../shared/canvas/contract";
 import { itemMenu } from "../link-menu";
 import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-router";
@@ -374,65 +375,12 @@ export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = [], f
 
 /** Distinct geometric glyphs per item type (non-mascot, recognizable without color). */
 function KindGlyph({ kind, overview }: { kind: CmdkItemKind; overview?: OverviewWidgetId }) {
-  const widget = widgetOf(kind === "overview" ? (overview ?? "") : `axe.${kind}`);
-  switch (kind) {
-    case "bot":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.75" />
-          <path d="M5.75 10.25 8 5.25l2.25 5M6.5 8.75h3" />
-        </svg>
-      );
-    case "thread":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M4.25 3.25v5.5a2 2 0 0 0 2 2h5.5" />
-          <path d="M9.5 8.5 11.75 10.75 9.5 13" />
-        </svg>
-      );
-    case "readonly":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M2.5 8s2.25-3.5 5.5-3.5S13.5 8 13.5 8s-2.25 3.5-5.5 3.5S2.5 8 2.5 8Z" />
-          <circle cx="8" cy="8" r="1.5" />
-        </svg>
-      );
-    case "task":
-    case "doc":
-    case "blob":
-    case "overview":
-      return widget && <WidgetIcon icon={widget.icon} className={styles.glyph} />;
-    case "widget":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="2.75" width="4.5" height="4.5" rx="1.25" />
-          <rect x="8.75" y="2.75" width="4.5" height="4.5" rx="1.25" />
-          <rect x="2.75" y="8.75" width="4.5" height="4.5" rx="1.25" />
-          <rect x="8.75" y="8.75" width="4.5" height="4.5" rx="2.25" />
-        </svg>
-      );
-    case "browser":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M2.75 8h10.5M8 2.5c1.65 1.55 2.5 3.4 2.5 5.5S9.65 11.95 8 13.5C6.35 11.95 5.5 10.1 5.5 8S6.35 4.05 8 2.5Z" />
-        </svg>
-      );
-    case "action":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M8.75 2.25 4.25 9h3.75l-.75 4.75L11.75 7H8l.75-4.75Z" />
-        </svg>
-      );
-    case "settings":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M2.75 5h5.5M11.75 5h1.5M2.75 11h1.5M7.75 11h5.5" />
-          <circle cx="10" cy="5" r="1.75" />
-          <circle cx="6" cy="11" r="1.75" />
-        </svg>
-      );
-  }
+  const icon = kind === "overview" ? widgetOf(overview ?? "")?.icon : kindIcons[kind];
+  return (
+    <svg className={styles.glyph} viewBox="0 0 16 16">
+      {icon && <IconShapes icon={icon} />}
+    </svg>
+  );
 }
 
 /** The built-in widgets that open by name, the overviews and Terminal, reachable from ⌘K (shown when the query matches one of `words`). */

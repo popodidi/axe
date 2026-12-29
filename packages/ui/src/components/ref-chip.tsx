@@ -18,87 +18,16 @@
  * clickable.
  */
 import { PreviewCard } from "@base-ui/react/preview-card";
-import { useContext, useState, type ReactNode } from "react";
+import { refIcons, type Icon } from "@axe-os/tokens";
+import { useContext, useState } from "react";
 import { cx } from "./cx";
 import { LayerHost } from "./dialog";
+import { IconShapes } from "./icon-shapes";
 import styles from "./ref-chip.module.css";
 import { taskTone, type RefView } from "./ref-view";
 
-/** 16px stroke glyphs per kind. */
-const GLYPHS: Record<string, ReactNode> = {
-  task: (
-    <>
-      <rect x="2.5" y="2.5" width="11" height="11" rx="2.5" />
-      <path d="m5.5 8.2 1.8 1.8 3.4-3.8" />
-    </>
-  ),
-  doc: (
-    <>
-      <path d="M4 1.5h5l3 3v10H4z" />
-      <path d="M9 1.5v3h3M6 8h4M6 10.5h4" />
-    </>
-  ),
-  folder: <path d="M1.5 4a1 1 0 0 1 1-1h3.5l1.5 1.5h6a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z" />,
-  blob: (
-    <>
-      <path d="M4 1.5h5l3 3v10H4z" />
-      <path d="M9 1.5v3h3" />
-    </>
-  ),
-  bot: (
-    <>
-      <rect x="2.5" y="5" width="11" height="8.5" rx="2.5" />
-      <path d="M8 2.5V5M6 9h.01M10 9h.01" />
-    </>
-  ),
-  chat: <path d="M2.5 3.5h11v7.5H7l-3 2.5v-2.5H2.5z" />,
-  goal: (
-    <>
-      <circle cx="8" cy="8" r="5.5" />
-      <circle cx="8" cy="8" r="2" />
-    </>
-  ),
-  routine: (
-    <>
-      <path d="M13 8a5 5 0 1 1-1.5-3.6" />
-      <path d="M11.8 1.8v2.8H9" />
-      <path d="M8 5.5V8l1.6 1" />
-    </>
-  ),
-  service: (
-    <>
-      <rect x="2.5" y="2.5" width="11" height="4.5" rx="1.5" />
-      <rect x="2.5" y="9" width="11" height="4.5" rx="1.5" />
-      <path d="M5 4.75h.01M5 11.25h.01" />
-    </>
-  ),
-  tunnel: (
-    <>
-      <circle cx="8" cy="8" r="5.5" />
-      <path d="M2.5 8h11M8 2.5c1.6 1.5 2.3 3.3 2.3 5.5S9.6 12 8 13.5C6.4 12 5.7 10.2 5.7 8S6.4 4 8 2.5" />
-    </>
-  ),
-  widget: (
-    <>
-      <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.25" />
-      <rect x="9" y="2.5" width="4.5" height="4.5" rx="1.25" />
-      <rect x="2.5" y="9" width="4.5" height="4.5" rx="1.25" />
-      <rect x="9" y="9" width="4.5" height="4.5" rx="2.25" />
-    </>
-  ),
-  missing: (
-    <>
-      <circle cx="8" cy="8" r="5.5" />
-      <path d="M8 5v3.5M8 10.75v.5" />
-    </>
-  ),
-  lock: (
-    <>
-      <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" />
-      <path d="M5.5 7V5.5a2.5 2.5 0 0 1 5 0V7" />
-    </>
-  ),
-};
+/** The shared glyph per kind; a kind of a newer server has none. */
+const GLYPHS: Record<string, Icon | undefined> = refIcons;
 
 const glyphName = (v: RefView) =>
   v.status === "missing" ? (v.kind === "chat" ? "lock" : "missing") : v.kind === "doc" && v.meta[0] === "Folder" ? "folder" : v.kind;
@@ -109,7 +38,7 @@ export function RefGlyph({ view, className }: { view: RefView; className?: strin
   if (!g) return null;
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" className={cx(styles.glyph, className)}>
-      {g}
+      <IconShapes icon={g} />
     </svg>
   );
 }

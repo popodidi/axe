@@ -1,6 +1,7 @@
 /** `axe.services`: every service with its state; a row opens the tail of its log. */
 import type { NodeSummary, ServiceSummary } from "@axe-os/api-types";
 import { serviceFailing, serviceState, type NodesListSnapshot, type ServiceLogsSnapshot, type ServicesListSnapshot } from "@axe-os/data-hub";
+import { kindIcons } from "@axe-os/tokens";
 import type { Block, Choice, Row, Tone } from "./blocks";
 import { nodeTitle } from "./nodes";
 import { botName, described, NO_VALUES, text, waiting, type Values } from "./widget";
@@ -147,7 +148,7 @@ function logOf(name: string, snap: ServiceLogsSnapshot | undefined): Block[] {
 export const services = described<ServicesData>()({
   id: "axe.services",
   title: "Services",
-  icon: [{ box: [2.75, 2.75, 10.5, 4.25, 1.25] }, { box: [2.75, 9, 10.5, 4.25, 1.25] }, { path: "M5.25 4.875h.5M5.25 11.125h.5" }],
+  icon: kindIcons.services,
   search: { hint: "Long-running and scheduled services", words: "services service daemons cron scheduled logs" },
   overview: true,
   heading: () => "All services",
