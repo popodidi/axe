@@ -153,10 +153,16 @@ test("loading, nothing found, not allowed, refused and offline say so", async ()
 
 test("offline it says so once, keeps no answer to older words, and goes on when the server is back", async () => {
   await open();
+  await type("calendar");
+  await waitFor(() => expect(rows().length).toBeGreaterThan(1));
+  const found = rows();
   server.up = false;
+  // The words are asked again while the line is dying.
+  await act(async () => void session.hub.touch({ kind: "chats.search", q: "calendar", limit: 50 }, { force: true }));
   await act(async () => server.drop());
   await rest(8000);
   expect(await screen.findByText(/Can't reach/)).toBeTruthy();
+  expect(rows()).toEqual(found);
   await type("checkout");
   expect(rows()).toEqual([]);
   expect(screen.queryByText("Loading…")).toBeNull();

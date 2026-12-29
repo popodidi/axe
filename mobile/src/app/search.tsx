@@ -69,7 +69,7 @@ function Result({ i, q, now }: { i: CmdkResult; q: string; now: number }) {
             </T>
           ))}
         </T>
-        <T size="small" numberOfLines={1} color={problem ? "statusDanger" : "textTertiary"} accessibilityRole={problem ? "alert" : undefined}>
+        <T size="small" numberOfLines={scale > 1.3 ? 2 : 1} color={problem ? "statusDanger" : "textTertiary"} accessibilityRole={problem ? "alert" : undefined}>
           {problem || i.meta}
         </T>
       </View>

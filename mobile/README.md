@@ -41,6 +41,15 @@ is committed. The default is **Axe Edge** (`io.axeos.mobile.edge`);
 On the server, `axe token create --label phone` prints a key. An Android
 emulator reaches the computer it runs on at `10.0.2.2`.
 
+## Search
+
+Search on the chat list and in a chat's header is Desktop's ⌘K as a page
+(`src/app/search.tsx`, `src/search.ts`): the same questions to the server,
+filters, prefixes, order and words, from `packages/client-core`
+(`cmdk-filters.ts`, `cmdk-items.ts`). Both apps test them on one sample
+(`cmdk-sample.ts`). It lists only what the app can open, so there is no filter
+for widgets.
+
 ## What a link opens
 
 A ref or link in a message opens in one sheet over the chat (`src/app/open.tsx`,

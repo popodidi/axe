@@ -38,8 +38,9 @@ type Asked = Extract<ViewSpec, { kind: "chats.search" | "search.resources" }>;
  * The answer to one question. Typed words are asked once typing rests; the
  * last answer stays until the next one is here, and an answer to older words
  * never takes the place of a newer one: only the view asked last is read.
+ * Without a connection a failed refresh does not empty what these words found.
  */
-function useAnswer<S extends Asked>(spec: S | null, inSight: boolean) {
+function useAnswer<S extends Asked>(spec: S | null, inSight: boolean, connected: boolean) {
   const key = spec && JSON.stringify(spec);
   const [rested, setRested] = useState(key);
   const wait = !!spec?.q;
@@ -50,7 +51,10 @@ function useAnswer<S extends Asked>(spec: S | null, inSight: boolean) {
   }, [key, wait]);
   const asked = wait ? rested : key;
   const view = useView(useMemo(() => asked && (JSON.parse(asked) as S), [asked]) || null, inSight);
-  const settled = view && (view.status === "ready" || view.status === "error") ? view : null;
+  const [good, setGood] = useState<{ asked: string; view: ViewSnapshotFor<S> } | null>(null);
+  if (view?.status === "ready" && view !== good?.view) setGood({ asked: asked!, view });
+  const lost = view?.status === "error" && !connected && good?.asked === asked;
+  const settled = lost ? good!.view : view?.status === "ready" || view?.status === "error" ? view : null;
   const [last, setLast] = useState<{ asked: string; view: ViewSnapshotFor<S> } | null>(null);
   if (key === null) {
     if (last) setLast(null);
@@ -78,8 +82,8 @@ export function useSearch(q: string, filter: CmdkFilter | null, inSight: boolean
   const offline = conn.status !== "connected" && conn.status !== "connecting" && conn.status !== "reconnecting";
   const asks = useMemo(() => cmdkAsks(q, filter), [q, filter]);
   const { chats: c, resources: r } = asks;
-  const chats = useAnswer(c && { kind: "chats.search", q: c.q, ...(c.kind ? { chatKind: c.kind } : {}), limit: CMDK_PAGE }, inSight);
-  const resources = useAnswer(r && { kind: "search.resources", q: r.q, kinds: r.kinds }, inSight);
+  const chats = useAnswer(c && { kind: "chats.search", q: c.q, ...(c.kind ? { chatKind: c.kind } : {}), limit: CMDK_PAGE }, inSight, conn.status === "connected");
+  const resources = useAnswer(r && { kind: "search.resources", q: r.q, kinds: r.kinds }, inSight, conn.status === "connected");
 
   const summary = useView({ kind: "chats.summary" }, inSight);
   const bots = useView({ kind: "bots.list" }, inSight)?.bots ?? noBots;
