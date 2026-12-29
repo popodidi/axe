@@ -3,7 +3,7 @@ import { replyingTo } from "@axe-os/client-core";
 import type { ChatMessage } from "@axe-os/api-types";
 import { controlHeight, headerIcons } from "@axe-os/tokens";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { Pressable, StyleSheet, TextInput, View } from "react-native";
+import { AppState, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
 import { useDraft, useReply } from "../hooks";
 import { session } from "../session";
 import { useTheme } from "../theme";
@@ -27,9 +27,15 @@ function Box({ label, button, text, onText, busy, onSend, chip, focus, open = fa
     if (focused.current === focus && !open) return;
     focused.current = focus;
     if (focus === undefined && !open) return;
-    // The menu this was picked in still has the focus.
-    const t = setTimeout(() => input.current?.focus(), 150);
-    return () => clearTimeout(t);
+    const go = () => input.current?.focus();
+    const timers = [setTimeout(go, 150)];
+    // The menu this was picked in has a window of its own on Android: no keyboard opens until the app's has the focus back.
+    const back = Platform.OS === "android" ? AppState.addEventListener("focus", go) : undefined;
+    timers.push(setTimeout(() => back?.remove(), 1500));
+    return () => {
+      timers.forEach(clearTimeout);
+      back?.remove();
+    };
   }, [focus, open]);
   return (
     <View style={[s.box, { backgroundColor: theme.surface1, borderColor: theme.borderColor }]}>

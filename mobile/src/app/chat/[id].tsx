@@ -108,6 +108,7 @@ function TitleMenu({ chat, known, thread, at, onArchive, onClose }: { chat: Chat
           </>
         )}
       </Picked>
+      {count > 0 && <View style={s.gap} />}
       <MenuItem icon={kindIcons.runs} label="Runs" onPress={() => router.push({ pathname: "/runs/[id]", params: { id: chat.id } })} />
       {onArchive && <MenuItem icon={actionIcons.archive} label={ACTION_WORDS.archive} onPress={onArchive} />}
     </Menu>
@@ -277,6 +278,7 @@ export default function ChatScreen() {
   const subtitle = thread ? (above_ ? (parent ? chatTitle(parent, me) : botsOf(above_)[0]) : undefined) : readOnly && chat ? "Read-only" : total > 0 ? pluralThreads(total) : undefined;
   const loaded = view?.status === "ready";
   const [menu, setMenu] = useState(false);
+  const [header, setHeader] = useState(60);
   const owner = thread ? parent : chat;
 
   // The keyboard covers the bottom inset: the box keeps no room for both.
@@ -286,7 +288,9 @@ export default function ChatScreen() {
 
   return (
     <KeyboardAvoidingView behavior="padding" style={[s.fill, { paddingTop: insets.top }]}>
-      <Header title={title} subtitle={subtitle} onBack={back} onTitle={owner ? () => setMenu(true) : undefined} titleHint="Threads and runs" />
+      <View onLayout={(e) => setHeader(e.nativeEvent.layout.height)}>
+        <Header title={title} subtitle={subtitle} onBack={back} onTitle={owner ? () => setMenu(true) : undefined} titleHint="Threads and runs" />
+      </View>
       <ConnNote conn={conn} onRetry={session.retry} />
       {lines.length || root ? (
         <View style={s.fill}>
@@ -369,7 +373,7 @@ export default function ChatScreen() {
           chat={owner}
           known={chats}
           thread={thread ? (chat ?? null) : null}
-          at={insets.top + 60}
+          at={insets.top + header}
           onArchive={thread && draftRoot === null && chat && canManageThread(chat, me) ? () => void archive(chat).then(setProblem) : undefined}
           onClose={() => setMenu(false)}
         />
@@ -395,6 +399,7 @@ const s = StyleSheet.create({
   replies: { paddingTop: 14, paddingBottom: 6 },
   status: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingHorizontal: GUTTER, paddingVertical: 10 },
   section: { paddingHorizontal: GUTTER, paddingTop: 6, paddingBottom: 2 },
+  gap: { height: 12 },
   reactions: { flexDirection: "row", justifyContent: "space-around", paddingHorizontal: 8 },
   reaction: { minWidth: controlHeight.touch, minHeight: controlHeight.touch, alignItems: "center", justifyContent: "center" },
 });

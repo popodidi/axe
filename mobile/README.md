@@ -1,8 +1,12 @@
 # Axe for iPhone and Android
 
 Connects to an Axe server with its address and an API key, shows Desktop's chat
-list, reads a chat live and sends messages. Drafts and messages that were not
-sent are kept on the phone (`src/writing.ts`).
+list, reads a chat live and sends messages. It opens and starts threads, replies
+to a message, lists all threads of a chat and the runs of its bot, and presses a
+bot's buttons. Drafts, replies and messages that were not sent are kept on the
+phone (`src/writing.ts`); a press that is tried again is still one press
+(`src/presses.ts`). What a message says and offers comes from
+`packages/client-core/src/messages.ts`, for Desktop too.
 
 Expo SDK 58, React Native 0.88.2 and `expo-router`, with no Expo cloud service.
 It has its own `npm install`: React Native needs one exact React version, which
