@@ -3362,6 +3362,7 @@ fn write_topics(st: &State, req: &Request, resp: &Response) -> Option<Topics> {
             Topics::of([Topic::Tunnels, Topic::Node])
         }
         ["api", "chats", ..] => Topics::of([Topic::Chats]),
+        ["api", "pins", ..] => Topics::of([Topic::Pins]),
         ["api", "bots"] => Topics::of([Topic::Bots, Topic::Node]),
         ["api", "bots", name]
         | ["api", "bots", name, "rename" | "archive" | "unarchive" | "pause" | "resume" | "stop" | "reset" | "channels"

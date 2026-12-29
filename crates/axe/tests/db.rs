@@ -1,5 +1,6 @@
 mod common;
 use axe::db::{self, Actor, Changes, Claim, NewTask};
+use axe::pin;
 
 fn new_task() -> NewTask<'static> {
     NewTask {
@@ -1362,6 +1363,43 @@ fn migrates_v66_to_v67_tunnel_sessions() {
         .pragma_update(None, "user_version", db::SCHEMA_VERSION + 1)
         .unwrap();
     assert!(db::open(&path).is_err(), "a newer schema is refused");
+}
+
+/// v68 only adds the pins, with Pulse in them, to a database of the last
+/// release (66) and of the schema before (67). Running it again changes
+/// nothing the owner did since.
+#[test]
+fn migrates_v66_and_v67_to_v68_pins() {
+    for (from, undo) in [
+        (66, "DROP TABLE pins; DROP TABLE tunnel_sessions;"),
+        (67, "DROP TABLE pins;"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        let c = db::open(&path).unwrap();
+        c.execute_batch(&format!(
+            "{undo}
+             INSERT INTO tasks (id, title, state, created_at, updated_at)
+               VALUES (7, 'kept', 'pending', 't', 't');
+             PRAGMA user_version={from};"
+        ))
+        .unwrap();
+        drop(c);
+        let mut c = db::open(&path).unwrap();
+        assert_eq!(user_version(&c), db::SCHEMA_VERSION);
+        assert_eq!(count(&c, "tasks"), 1);
+        assert_eq!(count(&c, "tunnel_sessions"), 0);
+        let pulse = pin::Pin {
+            item: "widget:axe.pulse".into(),
+            size: pin::Size::Wide,
+        };
+        assert_eq!(pin::list(&c).unwrap().pins, [pulse]);
+        pin::add(&mut c, "doc:a.md", pin::Size::Small, &pin::Place::Last).unwrap();
+        let left = pin::remove(&mut c, "widget:axe.pulse").unwrap();
+        c.pragma_update(None, "user_version", from).unwrap();
+        drop(c);
+        assert_eq!(pin::list(&db::open(&path).unwrap()).unwrap(), left);
+    }
 }
 
 /// A database one schema behind, with an old column still to drop.

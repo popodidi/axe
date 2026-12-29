@@ -13,6 +13,7 @@ export * from "./image-src";
 export * from "./node-title";
 export * from "./messages";
 export * from "./nodes";
+export * from "./pins";
 export * from "./protocol";
 export * from "./rc";
 export * from "./ref-view";

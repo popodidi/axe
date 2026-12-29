@@ -130,6 +130,7 @@ pub const PERMS: &[&str] = &[
     "admission.manage",
     "label.rename",
     "setup.rw",
+    "pin.rw",
     "owner.identity",
     "stats.read",
     "usage.rw",
@@ -142,7 +143,7 @@ pub const PERMS: &[&str] = &[
 /// config (store doc harvis/docs/decisions/axe-principal-isolation.md §2,
 /// §3.5): the IAM, node and owner-identity routes, login links (an owner
 /// link is an owner session), backups (the whole database), runtimes,
-/// admission, the repo registry and setup are the human's; bots read them
+/// admission, the repo registry, setup and pins are the human's; bots read them
 /// (`stats.read`). `rule.rw` reaches only a bot's own rules: the server's
 /// owned-work gate refuses any other (task 3422). `bot.self` reaches only the
 /// bot's own resources ([`effective_perm`]): no `bot.reach` or
@@ -1606,6 +1607,7 @@ mod tests {
             "admission.manage",
             "repo.rw",
             "setup.rw",
+            "pin.rw",
             "owner.identity",
         ] {
             assert!(!BOT_PERMS.contains(&p), "bots hold {p}");

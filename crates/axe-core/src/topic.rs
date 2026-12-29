@@ -48,6 +48,8 @@ pub enum Topic {
     Tunnels,
     /// Chat messages, threads and read cursors (also pushed on the chat WS).
     Chats,
+    /// The owner's pins.
+    Pins,
 }
 
 impl std::fmt::Display for Topic {
@@ -67,6 +69,7 @@ impl std::fmt::Display for Topic {
             Topic::Services => f.write_str("services"),
             Topic::Tunnels => f.write_str("tunnels"),
             Topic::Chats => f.write_str("chats"),
+            Topic::Pins => f.write_str("pins"),
         }
     }
 }

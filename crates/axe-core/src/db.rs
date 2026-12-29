@@ -14,7 +14,7 @@ pub const STATES: [&str; 5] = ["pending", "in_progress", "blocked", "escalated",
 pub const ESCALATION_CLASSES: [&str; 4] = ["decision", "capability", "coordination", "runtime"];
 pub const WORKLOADS: [&str; 4] = ["prod-bug", "infra", "feature", "ops"];
 
-pub const SCHEMA_VERSION: i64 = 67;
+pub const SCHEMA_VERSION: i64 = 68;
 /// The oldest schema this build opens ([`open`]).
 const SCHEMA_FLOOR: i64 = 50;
 
@@ -212,6 +212,8 @@ fn migrate_chain(tx: &Transaction) -> Result<()> {
     )?;
     // v67: the log of TCP and shell sessions (additive).
     tx.execute_batch(crate::tunnel_session::SCHEMA)?;
+    // v68: the owner's pins, with Pulse in them (additive).
+    crate::pin::migrate(tx)?;
     Ok(())
 }
 

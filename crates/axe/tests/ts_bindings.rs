@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use axe::{
-    ask, board, bot, bot_context, db, goal, iam, messaging, node_metrics, schedule, search,
+    ask, board, bot, bot_context, db, goal, iam, messaging, node_metrics, pin, schedule, search,
     service, tunnel, version,
 };
 use ts_rs::{Config, TS};
@@ -72,6 +72,9 @@ fn bindings() -> String {
         node_metrics::Point::decl(&cfg),
         node_metrics::Sample::decl(&cfg),
         node_metrics::Runs::decl(&cfg),
+        pin::Size::decl(&cfg),
+        pin::Pin::decl(&cfg),
+        pin::PinList::decl(&cfg),
         search::SearchKind::decl(&cfg),
         search::SearchItem::decl(&cfg),
         search::FacetStatus::decl(&cfg),

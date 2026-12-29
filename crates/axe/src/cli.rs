@@ -416,6 +416,13 @@ enum Cmd {
     },
     /// Download a consistent server-side snapshot of the database to a new file
     Backup { to: PathBuf },
+    /// The widgets and docs pinned above your chats on phones and tablets
+    ///
+    /// One list for all devices, in your order
+    Pin {
+        #[command(subcommand)]
+        command: PinCmd,
+    },
     /// Labels: rename one everywhere at once
     Label {
         #[command(subcommand)]
@@ -5268,6 +5275,94 @@ fn repo_sync(name: &str, dir: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+#[derive(Subcommand, Clone)]
+enum PinCmd {
+    /// The pins, in order
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Pin a widget or a doc (only the owner)
+    Add {
+        /// widget:axe.pulse (built in), widget:<id> (from the store) or doc:<path>
+        item: String,
+        #[arg(long, default_value = "small", value_parser = pin_size())]
+        size: String,
+        /// Put it before this pin [default: last]
+        #[arg(long, value_name = "ITEM")]
+        before: Option<String>,
+    },
+    /// Change a pin's size or place (only the owner)
+    #[command(group(clap::ArgGroup::new("change").required(true).multiple(true)))]
+    Set {
+        item: String,
+        #[arg(long, group = "change", value_parser = pin_size())]
+        size: Option<String>,
+        /// Move it before this pin
+        #[arg(long, group = "change", value_name = "ITEM")]
+        before: Option<String>,
+        /// Move it to the end
+        #[arg(long, group = "change", conflicts_with = "before")]
+        last: bool,
+    },
+    /// Unpin an item; the widget or doc itself stays (only the owner)
+    Rm { item: String },
+}
+
+fn pin_size() -> PossibleValuesParser {
+    PossibleValuesParser::new(crate::pin::Size::ALL.map(crate::pin::Size::as_str))
+}
+
+fn run_pin(c: &Client, command: PinCmd) -> Result<()> {
+    use crate::pin::{Pin, PinList};
+    use axe_service::ops::pin as op;
+    let size = |s: &str| crate::pin::Size::ALL.into_iter().find(|z| z.as_str() == s);
+    let list: PinList = match command {
+        PinCmd::List { json } => {
+            let list: PinList = c.get(&op::LIST.url(&[]), &[])?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&list)?);
+                return Ok(());
+            }
+            list
+        }
+        PinCmd::Add {
+            item,
+            size: s,
+            before,
+        } => c.send(
+            op::ADD.method(),
+            &op::ADD.url(&[]),
+            json!(op::Add {
+                item,
+                size: size(&s).unwrap_or_default(),
+                before,
+            }),
+        )?,
+        PinCmd::Set {
+            item,
+            size: s,
+            before,
+            last,
+        } => c.send(
+            op::SET.method(),
+            &op::SET.url(&[&item]),
+            json!(op::Set {
+                size: s.as_deref().and_then(size),
+                before: if last { Some(None) } else { before.map(Some) },
+            }),
+        )?,
+        PinCmd::Rm { item } => c.send(op::RM.method(), &op::RM.url(&[&item]), json!({}))?,
+    };
+    if list.pins.is_empty() {
+        println!("nothing pinned: pin a widget or doc with `axe pin add <item>`");
+    }
+    for Pin { item, size } in &list.pins {
+        println!("{item}\t{}", size.as_str());
+    }
+    Ok(())
+}
+
 fn run_repo(c: &Client, command: RepoCmd) -> Result<()> {
     use crate::repo::{NewRepo, Repo};
     use axe_service::ops::repo as repo_op;
@@ -9946,6 +10041,7 @@ const HELP_SECTIONS: &[(&str, &[&str])] = &[
             "ask",
             "form",
             "subscription",
+            "pin",
         ],
     ),
     (
@@ -10836,6 +10932,7 @@ fn run_cmd(cli: &Cli) -> Result<()> {
             command: RepoCmd::Sync { name, dir },
         } => repo_sync(name, dir.clone())?,
         Cmd::Repo { command } => run_repo(&client(), command.clone())?,
+        Cmd::Pin { command } => run_pin(&client(), command.clone())?,
         Cmd::Service { command } => run_service(&client(), command.clone())?,
         Cmd::Tunnel { command } => run_tunnel(&client(), command.clone())?,
         Cmd::Shell(args) => run_shell(&client(), args)?,

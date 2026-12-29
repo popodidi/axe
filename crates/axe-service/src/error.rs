@@ -108,6 +108,7 @@ impl From<anyhow::Error> for ServiceError {
         } else if e.downcast_ref::<axe_core::doc::Conflict>().is_some()
             || e.downcast_ref::<axe_core::doc::StillAttached>().is_some()
             || e.downcast_ref::<axe_core::bot::NotesConflict>().is_some()
+            || e.downcast_ref::<axe_core::pin::Conflict>().is_some()
             || e.downcast_ref::<axe_core::remote::OperationExpired>()
                 .is_some()
         {

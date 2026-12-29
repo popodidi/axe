@@ -1123,6 +1123,17 @@ service: { [key in string]: number },
  */
 scheduled: { [key in string]: number }, };
 
+export type PinSize = "small" | "wide" | "large";
+
+export type Pin = { 
+/**
+ * `widget:axe.<name>` (built in), `widget:<id>` (from the store) or
+ * `doc:<path>`.
+ */
+item: string, size: PinSize, };
+
+export type PinList = { pins: Array<Pin>, };
+
 export type SearchKind = "bot" | "task" | "doc" | "blob";
 
 export type SearchItem = { ref: string, kind: SearchKind, id: string, title: string, subtitle: string, path_or_id: string, owner: string, archived: boolean, updated_at: string, };

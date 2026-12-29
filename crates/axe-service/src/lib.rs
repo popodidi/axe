@@ -36,6 +36,7 @@ mod node_ops;
 mod notify_ops;
 mod op;
 mod owner_ops;
+mod pin_ops;
 mod rc_ops;
 mod repo_ops;
 mod routine_ops;
@@ -294,6 +295,10 @@ pub static OPS: &[&Op] = &[
     &setup_ops::UNDISMISS,
     &owner_ops::IDENTITIES,
     &owner_ops::IDENTITY_RM,
+    &pin_ops::LIST,
+    &pin_ops::ADD,
+    &pin_ops::SET,
+    &pin_ops::RM,
     &label_ops::RENAME,
     &run_ops::RUN_LIST,
     &run_ops::RUN_LOG,
@@ -439,6 +444,9 @@ pub mod ops {
     }
     pub mod owner {
         pub use crate::owner_ops::{IDENTITIES, IDENTITY_RM};
+    }
+    pub mod pin {
+        pub use crate::pin_ops::{Add, Set, ADD, LIST, RM, SET};
     }
     pub mod label {
         pub use crate::label_ops::{Rename, RENAME};

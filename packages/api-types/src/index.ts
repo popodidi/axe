@@ -17,6 +17,9 @@ import type {
   Member as WireMember,
   NodeSample as WireNodeSample,
   NodeSeries as WireNodeSeries,
+  Pin as WirePin,
+  PinList as WirePinList,
+  PinSize as WirePinSize,
   Run as WireRun,
   SearchFacet as WireSearchFacet,
   SearchItem as WireSearchItem,
@@ -806,6 +809,16 @@ export type DepRef = WireDepRef;
 export type Tunnel = WireTunnel;
 export type TunnelRequest = WireTunnelRequest;
 export type TunnelDetail = Tunnel & { requests?: TunnelRequest[] };
+
+/** A widget or doc pinned above the chats. */
+export type Pin = WirePin;
+export type PinSize = WirePinSize;
+/** `GET /api/pins`, and what every change of it answers. */
+export type PinList = WirePinList;
+/** Body of `POST /api/pins`: small and last unless it says otherwise. */
+export type PinAddBody = { item: string; size?: PinSize; before?: string | null };
+/** Body of `PATCH /api/pins/<item>`: `before: null` moves the pin to the end. */
+export type PinSetBody = { size?: PinSize; before?: string | null };
 
 export type DocFileEntry = { path: string; content: string };
 export type DocBody = {
