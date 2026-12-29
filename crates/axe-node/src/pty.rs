@@ -201,7 +201,7 @@ fn all_pids() -> Vec<libc::pid_t> {
 }
 
 #[cfg(target_os = "macos")]
-fn all_pids() -> Vec<libc::pid_t> {
+pub(crate) fn all_pids() -> Vec<libc::pid_t> {
     let mut pids: Vec<libc::pid_t> = vec![0; 32 * 1024];
     let bytes = std::mem::size_of_val(pids.as_slice()) as libc::c_int;
     // SAFETY: the buffer is `bytes` long.

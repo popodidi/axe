@@ -1,6 +1,7 @@
 /**
- * An Axe server for the tests, behind the app's own `fetch` and `WebSocket`:
- * the made-up chats of a small company that runs a booking service.
+ * An Axe server for the tests: the made-up chats of a small company that runs
+ * a booking service. Here it sits behind the app's own `fetch` and `WebSocket`;
+ * screens/server.mjs serves it to the app on a real phone.
  */
 import type { BotRun, Chat, ChatMessage, NodeSample, NodeSummary, RuntimeReport, SearchItem, Service, TaskRun } from "@axe-os/api-types";
 
@@ -158,11 +159,7 @@ export class FakeServer {
           if (!server.up || options.headers.authorization !== `Bearer ${server.key}`) return this.close(1006);
           this.readyState = 1;
           this.onopen?.();
-          const last = Math.max(0, ...server.messages.map((m) => m.id));
-          server.send(me, { type: "hello", protocol: 2, min_protocol: 0, capabilities: ["chat_ws_user", "chat_threads"], server_version: server.version, principal: "owner", last });
-          const after = /[?&]after=(\d+)/.exec(url)?.[1];
-          if (after) for (const m of server.messages) if (m.id > Number(after)) server.send(me, { type: "message", chat_id: m.chat_id, message: m });
-          server.send(me, { type: "ready", last });
+          for (const frame of server.greeting(url)) server.send(me, frame);
         });
       }
       ping() {}
@@ -178,6 +175,17 @@ export class FakeServer {
 
   get open() {
     return this.sockets.filter((s) => s.ws.readyState === 1);
+  }
+
+  /** What a new socket gets: hello, the messages since the last one it saw, ready. */
+  greeting(url: string): unknown[] {
+    const last = Math.max(0, ...this.messages.map((m) => m.id));
+    const after = /[?&]after=(\d+)/.exec(url)?.[1];
+    return [
+      { type: "hello", protocol: 2, min_protocol: 0, capabilities: ["chat_ws_user", "chat_threads"], server_version: this.version, principal: "owner", last },
+      ...(after ? this.messages.filter((m) => m.id > Number(after)).map((m) => ({ type: "message", chat_id: m.chat_id, message: m })) : []),
+      { type: "ready", last },
+    ];
   }
 
   private send(to: (typeof this.sockets)[number], frame: unknown) {
@@ -222,7 +230,7 @@ export class FakeServer {
     for (const s of this.open) (s.ws as unknown as { close(code: number): void }).close(code);
   }
 
-  private async answer(url: string, init: { method: string; headers: Record<string, string>; body?: string }) {
+  async answer(url: string, init: { method: string; headers: Record<string, string>; body?: string }) {
     this.requests.push({ ...init, url });
     if (!this.up || !url.startsWith(`${this.origin}/`)) throw new TypeError("Network request failed");
     await this.wait?.(url);

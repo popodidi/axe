@@ -96,6 +96,7 @@ export function Connect({ address: known = "", onDone }: { address?: string; onD
             Your own server
           </T>
           <Field
+            testID="address"
             label="Address"
             value={text}
             onChangeText={changeAddress}
@@ -108,6 +109,7 @@ export function Connect({ address: known = "", onDone }: { address?: string; onD
           />
           <View style={s.field}>
             <Field
+              testID="key"
               inputRef={keyInput}
               label="API key"
               value={key}
@@ -148,7 +150,7 @@ export function Connect({ address: known = "", onDone }: { address?: string; onD
                 <T style={s.fill} accessible={false} onPress={() => setAllowed(!allowed)}>
                   Allow this address without encryption
                 </T>
-                <Switch accessibilityLabel="Allow this address without encryption" value={allowed} onValueChange={setAllowed} trackColor={{ true: theme.accentTeal, false: theme.surface3 }} thumbColor={Platform.OS === "android" ? colors.light.surface1 : undefined} />
+                <Switch testID="allow-http" accessibilityLabel="Allow this address without encryption" value={allowed} onValueChange={setAllowed} trackColor={{ true: theme.accentTeal, false: theme.surface3 }} thumbColor={Platform.OS === "android" ? colors.light.surface1 : undefined} />
               </View>
             </View>
           )}

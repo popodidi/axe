@@ -9,15 +9,25 @@ const stable = process.env.AXE_MOBILE_VARIANT === "stable";
 const id = stable ? "io.axeos.mobile" : "io.axeos.mobile.edge";
 const icon = stable ? "./assets/icon.png" : "./assets/icon-edge.png";
 
+/**
+ * CI sets the build: `AXE_MOBILE_VERSION`, as `0.18.0` or for Edge
+ * `0.18.0-edge.<run>.<sha>`, and `AXE_MOBILE_BUILD`, a number that only grows.
+ * Apple takes three numbers only, so iOS drops what follows them.
+ */
+const appVersion = process.env.AXE_MOBILE_VERSION || version;
+const build = Number(process.env.AXE_MOBILE_BUILD || 1);
+
 const config: ExpoConfig = {
   name: stable ? "Axe" : "Axe Edge",
   slug: "axe-mobile",
-  version,
+  version: appVersion,
   scheme: id,
   orientation: "default",
   userInterfaceStyle: "automatic",
   icon,
   ios: {
+    version: appVersion.split("-")[0],
+    buildNumber: String(build),
     bundleIdentifier: id,
     supportsTablet: true,
     infoPlist: {
@@ -30,6 +40,7 @@ const config: ExpoConfig = {
     },
   },
   android: {
+    versionCode: build,
     package: id,
     allowBackup: false,
     adaptiveIcon: { foregroundImage: "./assets/icon-foreground.png", monochromeImage: "./assets/icon-foreground.png", backgroundColor: "#0b0c0d" },

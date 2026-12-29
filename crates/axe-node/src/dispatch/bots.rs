@@ -913,7 +913,7 @@ impl Dispatcher {
             // lease, so stop it, as a task run after its hand-back.
             if self.bot_settled(i) {
                 let mut run = self.bots.swap_remove(i);
-                if let Err(e) = kill_tree(&mut run.child) {
+                if let Err(e) = kill_tree(&mut run.child, None) {
                     axe_core::warn!(
                         "axe node: bot {} run {} stop after its result: {e:#}; killing its group",
                         run.name,
@@ -935,7 +935,7 @@ impl Dispatcher {
             };
             let reason = reason.clone();
             let mut run = self.bots.swap_remove(i);
-            if let Err(e) = kill_tree(&mut run.child) {
+            if let Err(e) = kill_tree(&mut run.child, None) {
                 axe_core::warn!(
                     "axe node: bot {} run {} kill: {e:#}; killing its group",
                     run.name,
