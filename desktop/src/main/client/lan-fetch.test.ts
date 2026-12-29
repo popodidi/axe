@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import { isConnectFailure, lanFetch } from "./lan-fetch";
 import { probeServer } from "./probe";
-import { CAP } from "../../shared/protocol";
+import { CAP } from "@axe-os/client-core";
 
 type Call = { who: "net" | "main"; url: string };
 

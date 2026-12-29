@@ -37,7 +37,7 @@ import { createPrivateKey, createPublicKey } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { DESKTOP_PROTOCOL, PROTOCOL_HEADER } from "../../shared/protocol";
+import { DESKTOP_PROTOCOL, PROTOCOL_HEADER } from "@axe-os/client-core";
 import type { Profile, ProfileStore } from "../profile/profile-store";
 import { writeSecret, type BaseEnv } from "../supervisor/daemon-files";
 

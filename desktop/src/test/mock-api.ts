@@ -12,7 +12,6 @@ import { AxeDataHub, type HubAction, type HubEvent, type TouchScope, type ViewPa
 import type { Attachment, BotSummary, Chat, ChatMessage, ChatPage, ChatQuery, FormState, FormSubmitted, Member, NewBot, NodeSummary, NotificationSink, Subscription, ResolvedRef, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
 import { HubIpcBridge, type WebContentsLike } from "../main/hub/hub-ipc-bridge";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
-import type { BridgeEvent } from "../shared/frames";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
 import { EMPTY_RC_DRIVE, type RcAnswer, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
 import type { AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, LinkMenuPick, MenuLink, MessageEditBody, NewTabCommand, OpenTarget, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
@@ -20,7 +19,7 @@ import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
 import { FRESH_UI_STATE } from "../shared/fresh-ui-state";
-import { CAP } from "../shared/protocol";
+import { CAP, type BridgeEvent } from "@axe-os/client-core";
 import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
 import type { Transcribed, VoiceAudio } from "../shared/voice";
 import type { LocalStt, SttModel, SttView } from "../shared/stt";

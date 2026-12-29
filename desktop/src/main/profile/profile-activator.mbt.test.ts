@@ -44,7 +44,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
 import { CH } from "../../shared/ipc";
 import { SWITCH_STEPS, type PartStatus, type ProfilesState, type SwitchStep } from "../../shared/profiles";
-import { CAP } from "../../shared/protocol";
+import { CAP } from "@axe-os/client-core";
 import { fakeBox } from "../../test/fake-box";
 import { FakeSupervisor, autoClock } from "../../test/fake-supervisor";
 import { ClientBridge, type Timers, type WsLike } from "../client/client-bridge";

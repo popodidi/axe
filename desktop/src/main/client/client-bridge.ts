@@ -46,10 +46,9 @@ import {
   type NotificationSink,
   type Subscription,
 } from "../../shared/api-types";
-import { parseFrame, type BridgeEvent } from "../../shared/frames";
 import { canonicalOrigin, parseControlPlaneSetCookie, type ControlPlaneSessionCookie } from "../../shared/browser";
 import { MAX_BLOB_TEXT, type DocCommentWrite, type DocCommentResult, type ConnState, type MessageEditBody, type PlacementOf, type Result } from "../../shared/ipc";
-import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, maxBlobBytes } from "../../shared/protocol";
+import { CAP, CLIENT, DESKTOP_PROTOCOL, PROTOCOL_HEADER, maxBlobBytes, parseFrame, type BridgeEvent } from "@axe-os/client-core";
 import { rangeOf, refusal, type AppGate } from "../../shared/desktop-compat";
 import type { RcRequest, RcResult, RcWatchEvent, RcWatchRequest } from "../../shared/rc";
 import { sttFrom, type SttView } from "../../shared/stt";

@@ -2,7 +2,7 @@
  * Edge's exact protocol against a stable server. */
 import { describe, expect, it } from "vitest";
 import { inRange, rangeFit, rangeOf, refusal } from "./desktop-compat";
-import { NODE_PROTOCOL } from "./protocol";
+import { NODE_PROTOCOL } from "@axe-os/client-core";
 
 const R = { min: "0.15.0", max: "0.17.0", recommended: "0.16.2" };
 const stable = (protocol: number, compat: unknown = R) => ({ version: "0.16.2", protocol, min_protocol: 0, build: { artifact: "v0.16.2" }, desktop_compat: compat });

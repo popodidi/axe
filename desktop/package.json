@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@axe-os/api-types": "*",
+    "@axe-os/client-core": "*",
     "@axe-os/data-hub": "*",
     "@axe-os/ui": "*",
     "@axe/sealed-form": "*",

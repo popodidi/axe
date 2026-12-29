@@ -1,0 +1,23 @@
+{
+  "name": "@axe-os/client-core",
+  "version": "0.1.0",
+  "description": "What every Axe client shares: protocol levels, the version handshake and chat WebSocket frame parsing, on no platform",
+  "license": "MIT OR Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@axe-os/api-types": "*"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^5.0.5"
+  }
+}

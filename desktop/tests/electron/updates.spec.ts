@@ -22,7 +22,7 @@ import { createServer, type Server } from "node:http";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { NODE_PROTOCOL } from "../../src/shared/protocol";
+import { NODE_PROTOCOL } from "@axe-os/client-core";
 import { FakeGithub } from "../../src/test/fake-github";
 
 let server: Server;

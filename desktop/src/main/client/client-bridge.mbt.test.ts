@@ -23,8 +23,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
-import type { BridgeEvent } from "../../shared/frames";
-import { CAP, DESKTOP_PROTOCOL } from "../../shared/protocol";
+import { CAP, DESKTOP_PROTOCOL, type BridgeEvent } from "@axe-os/client-core";
 import { ClientBridge, DEAD_MS, WAKE_MS, type Timers, type WsLike } from "./client-bridge";
 
 const config = mbtConfig({ cases: 150, seed: 20261215 });
