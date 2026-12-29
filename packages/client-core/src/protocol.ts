@@ -4,17 +4,17 @@
  * an overlap of levels, never a binary version match: a compatible server
  * with fewer capabilities degrades the features that need them.
  */
-export const DESKTOP_PROTOCOL = 2;
+/** The level of the HTTP and chat WebSocket API the clients speak. */
+export const CLIENT_PROTOCOL = 2;
 /** The protocol level of the bundled `axe` (crates/axe-core/src/version.rs
  * `PROTOCOL`; protocol.test.ts pins them): the local node speaks it, so a
  * server whose `min_node_protocol` is above it pauses the node (HTTP 426) until
  * Desktop updates. The node never replaces its own binary inside the app
  * (crates/axe-node/src/self_upgrade.rs `desktop_managed`). */
 export const NODE_PROTOCOL = 6;
-/** The oldest server protocol Desktop talks to. */
-export const DESKTOP_MIN_SERVER_PROTOCOL = 2;
+/** The oldest server protocol the clients talk to. */
+export const MIN_SERVER_PROTOCOL = 2;
 export const PROTOCOL_HEADER = "x-axe-protocol";
-export const CLIENT = "axe_desktop_app";
 
 export const CAP = {
   chatWs: "chat_ws_user",
@@ -41,8 +41,8 @@ export type Compat =
 export function compat(server: { protocol?: number; min_protocol?: number }): Compat {
   const protocol = server.protocol ?? 0;
   const min = server.min_protocol ?? 0;
-  if (DESKTOP_PROTOCOL < min) return { ok: false, reason: "client_too_old", need: min };
-  if (protocol < DESKTOP_MIN_SERVER_PROTOCOL) return { ok: false, reason: "server_too_old", have: protocol };
+  if (CLIENT_PROTOCOL < min) return { ok: false, reason: "client_too_old", need: min };
+  if (protocol < MIN_SERVER_PROTOCOL) return { ok: false, reason: "server_too_old", have: protocol };
   return { ok: true };
 }
 

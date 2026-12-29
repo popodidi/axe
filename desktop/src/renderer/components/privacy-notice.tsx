@@ -4,6 +4,7 @@
  * who never saw that, the same line with the question about Usage in one
  * dialog, once. The question waits for a quiet moment after a bot's answer.
  */
+import { botState } from "@axe-os/client-core";
 import { Button, Dialog, layerOpen } from "@axe-os/ui";
 import { useEffect, useRef, useState } from "react";
 import { NOTICE, WORDINGS, type PrivacyState, type SampleRow } from "../../shared/privacy";
@@ -14,7 +15,6 @@ import { useHud } from "../hud-store";
 import { usePrivacy, usePrivacyActions } from "../privacy";
 import { useConnection } from "../use-connection";
 import banners from "./activation-banner.module.css";
-import { botState } from "./bot-status";
 import styles from "./privacy.module.css";
 
 /** Under the last button of the setup. Shown is told: Main notes when. */

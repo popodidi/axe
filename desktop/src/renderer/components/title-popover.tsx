@@ -7,25 +7,19 @@
  *    backed by `useHubChatThreads` (`GET /api/chats?parent_chat_id=<id>&kind=thread`),
  *    with debounced search, `Include archived` toggle, and keyboard navigation.
  */
+import { ago, botState, chatTitle, displayThreadTitle } from "@axe-os/client-core";
 import { kindIcons } from "@axe-os/tokens";
 import { IconShapes } from "@axe-os/ui";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { botsOf, isReadOnly, isThread, renameableBot, type BotSummary, type Chat } from "../../shared/api-types";
 import { useHubChatThreads } from "../hub-client";
 import { itemMenu, type ItemActions } from "../link-menu";
-import { botState, WorkingGlyph } from "./bot-status";
+import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
-import { chatTitle } from "./chat-surface";
-import { ago, cleanDisplayTitle } from "./cmdk";
 import styles from "./title-popover.module.css";
 
 const THREAD_PAGE_SIZE = 50;
 const NEAR_END_PX = 120;
-
-export function displayThreadTitle(t: Pick<Chat, "id" | "title">): string {
-  const cleaned = t.title ? cleanDisplayTitle(t.title) : "";
-  return cleaned || `Thread #${t.id}`;
-}
 
 /** Shared outside-click dismiss hook (ignores clicks inside `containerRef` or `anchorRef`). */
 function useOutsideDismiss(

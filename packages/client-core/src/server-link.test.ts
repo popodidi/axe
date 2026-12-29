@@ -1,0 +1,64 @@
+import { expect, test } from "vitest";
+import { ServerLink, type LinkSocket } from "./server-link";
+
+/** A link on a fake server: `sockets` as opened, `tick` runs the timers that wait. */
+function rig() {
+  const timers = new Map<number, () => void>();
+  let n = 0;
+  const sockets: { url: string; closed: boolean; tell: (ev: string, ...a: unknown[]) => void }[] = [];
+  const asked: { url: string; headers: Record<string, string>; body?: string }[] = [];
+  const link = new ServerLink(
+    { serverUrl: "https://axe.example.com/", bearerToken: "key" },
+    {
+      client: "test",
+      timers: { setTimeout: (fn) => (timers.set(++n, fn), n), clearTimeout: (h) => void timers.delete(h as number) },
+      fetch: async (url, init) => {
+        asked.push({ url, headers: init.headers, body: init.body });
+        const body = url.endsWith("/api/version") ? { version: "0.18.0", protocol: 6, min_protocol: 0, capabilities: [] } : {};
+        return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+      },
+      openWs: (url) => {
+        const on: Record<string, ((...a: unknown[]) => void)[]> = {};
+        const s = { url, closed: false, tell: (ev: string, ...a: unknown[]) => on[ev]?.forEach((cb) => cb(...a)) };
+        sockets.push(s);
+        return { on: (ev: string, cb: () => void) => (on[ev] ??= []).push(cb), close: () => (s.closed = true) } as unknown as LinkSocket;
+      },
+    },
+  );
+  const events: string[] = [];
+  link.onEvent((e) => events.push(e.type));
+  const hello = (last: number) =>
+    sockets.at(-1)!.tell("message", JSON.stringify({ type: "hello", protocol: 2, min_protocol: 0, capabilities: [], server_version: "0.18.0", principal: "owner", last }));
+  const message = (id: number) =>
+    sockets.at(-1)!.tell("message", JSON.stringify({ type: "message", chat_id: 1, message: { id, chat_id: 1, sender: "bot:a", kind: "text", text: "x", at: "" } }));
+  return { link, sockets, asked, events, hello, message, waiting: () => timers.size };
+}
+
+test("a pause closes the socket, and the next start catches up like after a drop", async () => {
+  const r = rig();
+  await r.link.start();
+  r.hello(7);
+  r.message(8);
+  expect(r.link.state).toMatchObject({ status: "connected", host: "axe.example.com" });
+  expect(r.events).toEqual(["message"]);
+
+  r.link.pause();
+  expect(r.sockets[0]!.closed).toBe(true);
+  expect(r.waiting()).toBe(0);
+
+  await r.link.start();
+  expect(r.sockets).toHaveLength(2);
+  expect(r.sockets[1]!.url).toBe("wss://axe.example.com/api/chat/ws?after=8");
+  r.hello(9);
+  r.message(8);
+  r.message(9);
+  expect(r.events).toEqual(["message", "resync", "message"]);
+});
+
+test("every request carries the key and the protocol; a client names itself on what it sends", async () => {
+  const r = rig();
+  await r.link.start();
+  await r.link.sendMessage({ chatId: 1, text: "hi", attachments: [], idempotencyKey: "k" });
+  for (const a of r.asked) expect(a.headers).toMatchObject({ authorization: "Bearer key", "x-axe-protocol": "2" });
+  expect(r.asked.at(-1)!.body).toContain('"client":"test"');
+});

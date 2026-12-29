@@ -13,7 +13,7 @@
  * release (stable) server it connects only when the server speaks exactly
  * its protocol ([`NODE_PROTOCOL`]); otherwise the server belongs to Axe.
  */
-import { DESKTOP_MIN_SERVER_PROTOCOL, DESKTOP_PROTOCOL, NODE_PROTOCOL, compat } from "@axe-os/client-core";
+import { MIN_SERVER_PROTOCOL, CLIENT_PROTOCOL, NODE_PROTOCOL, compat, type DesktopRange } from "@axe-os/client-core";
 import { compareVersions } from "./semver";
 
 /** Opens (launches) Axe from Axe Edge (`main/index.ts` `takeLink`). */
@@ -23,8 +23,7 @@ export const DOWNLOAD_STABLE = "https://github.com/popodidi/axe/releases/latest"
 /** How to update a server (docs/user/getting-started/install.md). */
 export const UPGRADE_GUIDE = "https://github.com/popodidi/axe/blob/main/docs/user/getting-started/install.md#keeping-axe-and-its-skill-current";
 
-/** `desktop_compat` as the server sends it. */
-export type DesktopRange = { min: string; max: string; recommended: string };
+export type { DesktopRange };
 
 /** Which app is running: Axe (`stable`, releases) or Axe Edge (`edge`, `main`). */
 export type AppKind = "stable" | "edge";
@@ -103,12 +102,12 @@ export function refusal(server: ServerFacts, host: string, app: AppGate | null):
   const protocol = server.protocol ?? 0;
   const c = compat(server);
   if (!c.ok && c.reason === "client_too_old")
-    return { status: "client_too_old", title: refusalTitle("client_too_old", host), detail: `${host} requires protocol ${c.need} or newer (Axe speaks ${DESKTOP_PROTOCOL}).` };
+    return { status: "client_too_old", title: refusalTitle("client_too_old", host), detail: `${host} requires protocol ${c.need} or newer (Axe speaks ${CLIENT_PROTOCOL}).` };
   if (!c.ok)
     return {
       status: "server_too_old",
       title: refusalTitle("server_too_old", host),
-      detail: `${host} runs ${server.version}, protocol ${c.have}; Axe needs ${DESKTOP_MIN_SERVER_PROTOCOL} or newer. Update the server or switch profiles.`,
+      detail: `${host} runs ${server.version}, protocol ${c.have}; Axe needs ${MIN_SERVER_PROTOCOL} or newer. Update the server or switch profiles.`,
     };
   if (!app) return null;
   if (app.kind === "edge") return isStableBuild(server.build?.artifact) && protocol !== NODE_PROTOCOL ? edgeRefusal(host, server.version, protocol) : null;

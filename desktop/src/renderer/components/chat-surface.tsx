@@ -56,7 +56,7 @@ import { actionIcons } from "@axe-os/tokens";
 import { IconShapes, SlidePane, usePaneMotion } from "@axe-os/ui";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { botsOf, flagsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
-import { CAP } from "@axe-os/client-core";
+import { CAP, chatTitle, cleanDisplayTitle } from "@axe-os/client-core";
 import { ApiError, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { itemMenu, type ItemActions } from "../link-menu";
@@ -66,7 +66,6 @@ import { hasReplies, useHubMessages as useMessages } from "../hub-client";
 import { hubLoadUntil, hubThreadOf, hubUpdateChat } from "../hub-client";
 import { StatusLine } from "./bot-status";
 import { BotPlacement } from "./bot-placement";
-import { cleanDisplayTitle } from "./cmdk";
 import { Composer } from "./composer";
 import { FirstChat } from "./first-chat";
 import { COMPOSER_PLACEHOLDER } from "./slash-commands";
@@ -94,12 +93,6 @@ export function useWindowAttended(): boolean {
     };
   }, []);
   return on;
-}
-
-export function chatTitle(chat: Chat, me: string) {
-  const bots = botsOf(chat);
-  if (isReadOnly(chat, me) && bots.length >= 2) return `${bots[0]} ↔ ${bots[1]}`;
-  return bots[0] ?? chat.title ?? `chat ${chat.id}`;
 }
 
 /** Within this of the end, the list counts as at the end (and follows). */

@@ -5,7 +5,8 @@ name: rust-cache
 # by a pull request is invisible to the others, and one per pull request
 # filled GitHub's 10 GB. Runs no tests, and nothing waits for it. The key
 # holds the compiler version, Cargo.lock and the manifests, so most pushes
-# find their cache and stop after a few seconds.
+# find their cache and stop after a few seconds. The same for the phone app's
+# JavaScript engine, which ci.yml's mobile-engine job reads.
 on:
   push:
     branches: [main]
@@ -46,3 +47,22 @@ jobs:
           cargo test --locked --workspace --lib --no-run
           cargo test --locked --features ts --test ts_bindings --no-run
           cargo build --locked -p axe-os
+
+  hermes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The path and key of ci.yml's mobile-engine job.
+      - uses: actions/cache@v4
+        id: engine
+        with:
+          path: ~/hermes
+          key: hermes-ubuntu-24.04-${{ hashFiles('mobile/engine/hermes.sh') }}
+      - name: Build Hermes
+        if: steps.engine.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends cmake ninja-build libicu-dev
+          mobile/engine/hermes.sh ~/hermes/hermes

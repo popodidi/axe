@@ -45,7 +45,7 @@ export const timerAllowlist = [
     why: "reads the state of this machine's own daemons; it asks no server",
   },
   {
-    file: "desktop/src/main/client/client-bridge.ts",
+    file: "packages/client-core/src/server-link.ts",
     in: "arm",
     why: "ends a chat socket that went silent; it reads nothing, and the feed itself runs on that socket",
   },
@@ -55,7 +55,7 @@ export const timerAllowlist = [
     why: "keeps a node's shell open and ends one that went silent; it reads nothing",
   },
   {
-    file: "desktop/src/main/client/client-bridge.ts",
+    file: "packages/client-core/src/server-link.ts",
     in: "schedule",
     why: "connects the change feed again after it dropped, ever more slowly; it stops once connected",
   },

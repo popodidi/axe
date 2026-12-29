@@ -8,12 +8,11 @@
 import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type ChatEditBody, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
 import type { HubAction, HubActionResult, RunKey, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
-import type { BridgeEvent } from "@axe-os/client-core";
+import type { BridgeEvent, ConnState, ConnStatus } from "@axe-os/client-core";
 import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcAnswer, RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
 import type { UpdateState } from "./updates";
-import type { DesktopRange } from "./desktop-compat";
 import { LINK_TOO_LONG, MAX_WEB_URL } from "./browser";
 import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
 import type { WindowWidget, WidgetRequest } from "./widget-window";
@@ -30,41 +29,7 @@ import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, ty
 export type { MessageEditBody, Result };
 
 /** The connection as the renderer sees it. */
-export type ConnStatus =
-  | "connecting"
-  | "connected"
-  | "reconnecting"
-  | "offline"
-  | "unauthorized"
-  | "client_too_old"
-  | "server_too_old"
-  /** Axe Edge and a release server on another protocol: Axe's server. */
-  | "use_stable";
-
-export type ConnState = {
-  status: ConnStatus;
-  /** The server's host as shown to the user (no credentials). */
-  host: string;
-  /** The server's canonical origin (`scheme://host[:port]`, no credentials). */
-  serverUrl?: string;
-  principal: string;
-  capabilities: string[];
-  serverVersion: string;
-  serverProtocol: number;
-  /** The oldest node protocol the server serves (`min_node_protocol`, else
-   * `min_protocol`; a 426's own when the server refused this client): a bundled local node below it is
-   * paused until Desktop updates. 0 when unknown. */
-  minProtocol: number;
-  maxBlobBytes: number | null;
-  /** The Axe versions the server works with (`desktop_compat`); null or
-   * absent: unbounded (`desktop-compat.ts`). */
-  desktopCompat?: DesktopRange | null;
-  /** Plain-language detail for a non-happy state. */
-  detail?: string;
-  /** `unauthorized` with no API key stored for the profile (an imported
-   * profile signs in again): the HUD says "Sign in", not "rejected". */
-  keyless?: boolean;
-};
+export type { ConnState, ConnStatus };
 
 export type WindowState = {
   /** Whether the native window is currently in OS fullscreen mode. */
