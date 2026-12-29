@@ -7,6 +7,7 @@
  * unless the reader scrolled up. The log and details load from the data hub
  * only while the view is open; the hub keeps a bounded window of the log.
  */
+import { OUTCOME_LABEL, runOutcome } from "@axe-os/client-core";
 import {
   memo,
   useCallback,
@@ -42,7 +43,7 @@ import { Elapsed, WorkingGlyph } from "../../components/bot-status";
 import { nodeTitleOf } from "../../node-title";
 import { useCanvasMarkdown } from "../canvas-markdown";
 import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownUrlTransform } from "../markdown-media";
-import { asItem, OUTCOME_LABEL, runNotice, runOutcome, runStart, stepOf, stepTime, type RunNotice, type StepIcon } from "./run-text";
+import { asItem, runNotice, runStart, stepOf, stepTime, type RunNotice, type StepIcon } from "./run-text";
 import styles from "./run-view.module.css";
 
 export type RunFilter = "all" | "messages" | "tools" | "errors";

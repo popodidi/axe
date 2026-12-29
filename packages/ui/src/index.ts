@@ -66,7 +66,7 @@ export {
   TEXT_PREVIEW_BYTES,
   type PreviewKind,
 } from "./lib/store-utils";
-export { formatTaskStateLabel } from "./lib/task-status";
+export { formatTaskStateLabel } from "@axe-os/client-core/text";
 export { StateBadge, Facts, Chips, PaneSection, type Tone, type Fact } from "./components/side-pane-primitives";
 export { StoreFacts } from "./components/store-facts";
 export { NodeChain, type ChainNode } from "./components/node-chain";

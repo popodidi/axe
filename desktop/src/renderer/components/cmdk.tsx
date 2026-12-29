@@ -23,6 +23,7 @@
  * stops (stale replies dropped).
  */
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { widgetOf, WIDGETS } from "@axe-os/client-core";
 import {
   botsOf,
   isReadOnly,
@@ -42,6 +43,7 @@ import { WorkspaceContext } from "../workspace-store";
 import type { SettingsSection } from "../../shared/ipc";
 import { shortcutKeycap } from "../../shared/shortcuts";
 import { useStoreWidgets } from "../canvas/store-widgets";
+import { WidgetIcon } from "../canvas/widget-icon";
 import type { LinkModifiers } from "../../shared/canvas/contract";
 import { itemMenu } from "../link-menu";
 import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-router";
@@ -115,15 +117,7 @@ export type CmdkItemKind =
   | "widget"
   | "browser"
   | "action"
-  | "board"
-  | "cost"
-  | "runs"
-  | "attention"
-  | "services"
-  | "fleet"
-  | "goals"
-  | "pulse"
-  | "terminal"
+  | "overview"
   | "settings";
 
 /** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
@@ -152,7 +146,7 @@ export type CmdkItem = {
   url?: string;
   /** True for the built-in Control Plane entry (`axe.browser` authenticated session). */
   controlPlane?: boolean;
-  /** A bundled overview pane to open (`board`: "Tasks", `cost`: "Cost & Usage", `runs`: "Runs", `attention`: "Attention", `services`, `fleet`, `goals`, `terminal`). */
+  /** The built-in widget an `overview` item opens by name. */
   overview?: OverviewWidgetId;
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
@@ -379,7 +373,8 @@ export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = [], f
 }
 
 /** Distinct geometric glyphs per item type (non-mascot, recognizable without color). */
-function KindGlyph({ kind }: { kind: CmdkItemKind }) {
+function KindGlyph({ kind, overview }: { kind: CmdkItemKind; overview?: OverviewWidgetId }) {
+  const widget = widgetOf(kind === "overview" ? (overview ?? "") : `axe.${kind}`);
   switch (kind) {
     case "bot":
       return (
@@ -403,25 +398,10 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
         </svg>
       );
     case "task":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.25" />
-          <path d="M5.5 8.25 7.25 10 10.75 6" />
-        </svg>
-      );
     case "doc":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M4.25 2.5h5l3 3v8a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z" />
-          <path d="M9.25 2.5v3h3M5.75 8.25h4.5M5.75 10.75h3" />
-        </svg>
-      );
     case "blob":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M10.75 4.75 6.5 9a1.5 1.5 0 0 0 2.12 2.12l4.25-4.25a3 3 0 1 0-4.24-4.24L4.25 7a4.5 4.5 0 0 0 6.36 6.36l3.14-3.14" />
-        </svg>
-      );
+    case "overview":
+      return widget && <WidgetIcon icon={widget.icon} className={styles.glyph} />;
     case "widget":
       return (
         <svg className={styles.glyph} viewBox="0 0 16 16">
@@ -444,73 +424,6 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
           <path d="M8.75 2.25 4.25 9h3.75l-.75 4.75L11.75 7H8l.75-4.75Z" />
         </svg>
       );
-    case "board":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M6.5 4.25h6.75M6.5 8h6.75M6.5 11.75h6.75" />
-          <path d="M2.75 4.25 3.5 5l1.25-1.5M2.75 8l.75.75L4.75 7.25M2.75 11.75l.75.75 1.25-1.5" />
-        </svg>
-      );
-    case "cost":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M2.75 13.25h10.5" />
-          <path d="M4.25 13.25v-4M7.25 13.25v-7M10.25 13.25v-5M13.25 13.25V3.5" />
-        </svg>
-      );
-    case "runs":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M1.75 8h2.5l1.5-4 3 8 1.75-4h3.75" />
-        </svg>
-      );
-    case "attention":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <path d="M8 2.25a4 4 0 0 0-4 4v2.5l-1.25 2.5h10.5L12 8.75v-2.5a4 4 0 0 0-4-4Z" />
-          <path d="M6.5 13.25a1.5 1.5 0 0 0 3 0" />
-        </svg>
-      );
-    case "services":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="2.75" y="2.75" width="10.5" height="4.25" rx="1.25" />
-          <rect x="2.75" y="9" width="10.5" height="4.25" rx="1.25" />
-          <path d="M5.25 4.875h.5M5.25 11.125h.5" />
-        </svg>
-      );
-    case "fleet":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <circle cx="8" cy="3.75" r="1.75" />
-          <circle cx="3.75" cy="12.25" r="1.75" />
-          <circle cx="12.25" cy="12.25" r="1.75" />
-          <path d="M7.2 5.35 4.6 10.65M8.8 5.35l2.6 5.3M5.5 12.25h5" />
-        </svg>
-      );
-    case "goals":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <circle cx="8" cy="8" r="5.5" />
-          <circle cx="8" cy="8" r="2.5" />
-        </svg>
-      );
-    case "pulse":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <circle cx="3.5" cy="4" r="1.5" />
-          <circle cx="3.5" cy="12" r="1.5" />
-          <circle cx="12.5" cy="8" r="1.75" />
-          <path d="M5 4c3 0 2.5 4 5.75 4M5 12c3 0 2.5-4 5.75-4" />
-        </svg>
-      );
-    case "terminal":
-      return (
-        <svg className={styles.glyph} viewBox="0 0 16 16">
-          <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
-          <path d="m4.75 6 2 2-2 2M8.5 10.25h2.75" />
-        </svg>
-      );
     case "settings":
       return (
         <svg className={styles.glyph} viewBox="0 0 16 16">
@@ -522,53 +435,10 @@ function KindGlyph({ kind }: { kind: CmdkItemKind }) {
   }
 }
 
-/** Bundled overview panes, and Terminal, reachable from ⌘K by name (shown when the query matches one of `words`). */
-export const CMDK_OVERVIEWS: readonly {
-  id: string;
-  overview: OverviewWidgetId;
-  kind: "board" | "cost" | "runs" | "attention" | "services" | "fleet" | "goals" | "pulse" | "terminal";
-  label: string;
-  hint: string;
-  words: string;
-}[] = [
-  { id: "open-tasks-view", overview: "axe.tasks", kind: "board", label: "Tasks", hint: "Task board", words: "tasks task board progress overview" },
-  { id: "open-cost-view", overview: "axe.cost", kind: "cost", label: "Cost & Usage", hint: "Spend and usage", words: "cost & usage spend tokens stats" },
-  { id: "open-runs-view", overview: "axe.runs", kind: "runs", label: "Runs", hint: "Task and bot runs", words: "runs run running activity live sessions" },
-  {
-    id: "open-attention-view",
-    overview: "axe.attention",
-    kind: "attention",
-    label: "Attention",
-    hint: "Escalations and asks",
-    words: "attention escalations escalated asks inbox waiting queue",
-  },
-  {
-    id: "open-services-view",
-    overview: "axe.services",
-    kind: "services",
-    label: "Services",
-    hint: "Long-running and scheduled services",
-    words: "services service daemons cron scheduled logs",
-  },
-  {
-    id: "open-fleet-view",
-    overview: "axe.fleet",
-    kind: "fleet",
-    label: "Fleet",
-    hint: "Nodes and runtimes",
-    words: "fleet nodes node machines runtimes logins load metrics",
-  },
-  { id: "open-goals-view", overview: "axe.goals", kind: "goals", label: "Goals", hint: "Goals and routines", words: "goals goal routines routine okr" },
-  {
-    id: "open-pulse-view",
-    overview: "axe.pulse",
-    kind: "pulse",
-    label: "Pulse",
-    hint: "Live work across bots and nodes",
-    words: "pulse live overview graph health status dashboard",
-  },
-  { id: "open-terminal", overview: "axe.terminal", kind: "terminal", label: "Terminal", hint: "A shell on this computer", words: "terminal shell console command line" },
-];
+/** The built-in widgets that open by name, the overviews and Terminal, reachable from ⌘K (shown when the query matches one of `words`). */
+export const CMDK_OVERVIEWS: readonly { overview: OverviewWidgetId; label: string; hint: string; words: string }[] = WIDGETS.flatMap((w) =>
+  "search" in w ? [{ overview: w.id, label: w.title, ...w.search }] : [],
+);
 
 /** Whether every token of `raw` is a word of `words` or a prefix of one of at least 4 characters
  * (case-insensitive), so a bot named `cos` never offers "Cost & Usage". */
@@ -580,8 +450,8 @@ export function matchesOverviewQuery(raw: string, words: string): boolean {
 }
 
 const cmdkOverviewItem = (v: (typeof CMDK_OVERVIEWS)[number]): CmdkItem => ({
-  id: v.id,
-  kind: v.kind,
+  id: `open-${v.overview.slice("axe.".length)}-view`,
+  kind: "overview",
   label: v.label,
   hint: `Open ${v.label} in canvas`,
   meta: v.hint,
@@ -1321,7 +1191,7 @@ export function Cmdk({
                     <BotMonogram name={i.label} size="cmdk" working={i.state === "working"} selected={n === activeIndex} />
                   ) : (
                     <span className={styles.icon} data-kind={i.kind} aria-hidden="true">
-                      <KindGlyph kind={i.kind} />
+                      <KindGlyph kind={i.kind} overview={i.overview} />
                     </span>
                   )}
                   <span className={styles.label} data-label="">

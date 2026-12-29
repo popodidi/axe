@@ -10,7 +10,8 @@ import { HudContext, createHud } from "../../hud-store";
 import { WorkspaceContext, createWorkspaceStore, useWorkspace } from "../../workspace-store";
 import { ToastProvider } from "@axe-os/ui";
 import { LinkDispatchProvider } from "../link-context";
-import { stateCounts, TasksPreset } from "./tasks-preset";
+import { stateCounts, tasks } from "@axe-os/client-core";
+import { DescribedWidget } from "../described-widget";
 
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = class {
@@ -97,7 +98,7 @@ function setup({ error }: { error?: string } = {}) {
 
   function Live() {
     const pane = useWorkspace((s) => s.tabs.flatMap((t) => Object.values(t.panes)).find((p) => p.paneId === paneId));
-    return pane ? <TasksPreset pane={pane} host={host} /> : null;
+    return pane ? <DescribedWidget entry={tasks} pane={pane} host={host} /> : null;
   }
 
   const utils = render(

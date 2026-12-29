@@ -3,13 +3,13 @@
  * it cannot, and Owner access for the next node shell. It starts off each
  * time: nothing remembers it.
  */
+import { nodeTitle } from "@axe-os/client-core";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@axe-os/ui";
 import type { NodesListSnapshot } from "@axe-os/data-hub";
 import type { NodeSummary } from "../../../shared/api-types";
 import { sameSource, type TerminalSource } from "../../../shared/terminal";
 import settings from "../../components/settings-dialog.module.css";
-import { nodeTitle } from "./fleet-preset";
 import styles from "./terminal-preset.module.css";
 
 const LOCAL: TerminalSource = { source: "local" };
