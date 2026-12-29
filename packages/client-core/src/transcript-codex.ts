@@ -1,8 +1,19 @@
 import { count } from "./run-meta";
 import { obj, pretty, replay, str, type Parser } from "./transcript-shared";
 
-const HOOK_TRUST_NOTICE =
-  "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.";
+/**
+ * Codex's advisories about the user's config and flags. Codex reports them as
+ * `item.type == "error"`, like a failed hook or an unreachable model. The
+ * `severity: "warning"` it adds from 0.178 on does not tell those apart either,
+ * so go by Codex's own wording; any other text stays an error.
+ * `is_codex_notice` in crates/axe-core/src/activity.rs is the same rule.
+ */
+const NOTICES = [
+  /^`[^`]+` is deprecated/,
+  /^Under-development features enabled: /,
+  /^Ignored unsupported project-local config keys in /,
+  /^`--dangerously-bypass-hook-trust` is enabled\. Enabled hooks may run without review for this invocation\.$/,
+];
 
 /** Codex `exec --json`: items merged by id, turn usage, errors. */
 export const codex: Parser = (lines) =>
@@ -14,8 +25,10 @@ export const codex: Parser = (lines) =>
       const key = `codex:${str(item.id) || line.start}`;
       if (item.type === "error") {
         const message = str(item.message);
-        if (message.trim() === HOOK_TRUST_NOTICE) {
-          b.put(key, {
+        const notice = message.trim();
+        if (NOTICES.some((r) => r.test(notice))) {
+          // Codex sends each one more than once: keyed by its text, it shows once.
+          b.put(`notice:${notice}`, {
             kind: "system",
             label: "Notice",
             body: message,

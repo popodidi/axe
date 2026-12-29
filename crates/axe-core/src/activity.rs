@@ -166,15 +166,22 @@ fn tool_text(name: &str, input: &Value) -> String {
     }
 }
 
-/// Nonfatal startup advisory Codex emits as `item.completed`
-/// (`item.type == "error"`) when axe passes `--dangerously-bypass-hook-trust`
-/// for its own bot hooks. Codex attaches no severity field, so match this exact
-/// advisory rather than suppressing `item.type == "error"` broadly.
-const CODEX_HOOK_TRUST_NOTICE: &str =
-    "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.";
-
-fn is_codex_hook_trust_notice(msg: &str) -> bool {
-    msg.trim() == CODEX_HOOK_TRUST_NOTICE
+/// Whether a Codex `item.type == "error"` message is only an advisory about
+/// the user's config or flags. Codex reports those like a failed hook or an
+/// unreachable model, and the `severity: "warning"` it adds from 0.178 on does
+/// not tell them apart either, so go by Codex's own wording; any other text
+/// stays an error. `NOTICES` in packages/client-core/src/transcript-codex.ts
+/// is the same rule.
+fn is_codex_notice(msg: &str) -> bool {
+    let msg = msg.trim();
+    let deprecated = msg
+        .strip_prefix('`')
+        .and_then(|m| m.split_once('`'))
+        .is_some_and(|(name, rest)| !name.is_empty() && rest.starts_with(" is deprecated"));
+    deprecated
+        || msg.starts_with("Under-development features enabled: ")
+        || msg.starts_with("Ignored unsupported project-local config keys in ")
+        || msg == "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation."
 }
 
 fn codex_item(item: &Value) -> Option<String> {
@@ -202,7 +209,7 @@ fn codex_item(item: &Value) -> Option<String> {
         ),
         "error" => {
             let msg = item["message"].as_str().unwrap_or("");
-            if is_codex_hook_trust_notice(msg) {
+            if is_codex_notice(msg) {
                 return None;
             }
             format!("error: {msg}")
