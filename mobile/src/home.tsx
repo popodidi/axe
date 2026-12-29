@@ -300,7 +300,8 @@ export function Home() {
             )
           }
         />
-        <Fade />
+        {/* It would lie over the first tile's x. */}
+        {!arranging && <Fade />}
         <View style={s.foot} pointerEvents="box-none">
           <Fade bottom size={bar + Math.max(bottom, 12) + 24} />
           <Pressable

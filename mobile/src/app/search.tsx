@@ -72,39 +72,39 @@ function Result({ i, q, now, pins }: { i: CmdkResult; q: string; now: number; pi
   }, [said]);
   return (
     <>
-    <Pressable
-      testID={`result-${i.id}`}
-      accessibilityRole="button"
-      accessibilityLabel={[i.label, i.hint, working && "Working", i.unread > 0 && `${i.unread} unread`, time].filter(Boolean).join(", ")}
-      onPress={press}
-      onLongPress={pin ? (e) => (Keyboard.dismiss(), setMenu(e.nativeEvent.pageY + 12)) : undefined}
-      accessibilityActions={pin ? [{ name: "pin", label: on ? "Unpin" : "Pin to home" }] : undefined}
-      onAccessibilityAction={(e) => e.nativeEvent.actionName === "pin" && change()}
-      style={({ pressed }) => [s.row, { minHeight: ROW * scale }, pressed && s.pressed]}
-    >
-      <View style={[s.lead, { width: LEAD * scale }]}>
-        {i.kind === "bot" ? <Tile name={i.label} working={working} size={LEAD} /> : <Glyph icon={i.kind === "overview" ? widgetOf(i.overview!)!.icon : kindIcons[i.kind]} size={20} color="textSecondary" />}
-      </View>
-      <View style={s.fill}>
-        <T size="row" numberOfLines={scale > 1.3 ? 2 : 1}>
-          {marked(i.label, q).map((p, n) => (
-            <T key={n} size="row" weight={p.hit ? "700" : "400"}>
-              {p.text}
-            </T>
-          ))}
-        </T>
-        <T size="small" numberOfLines={scale > 1.3 ? 2 : 1} color={problem ? "statusDanger" : "textTertiary"} accessibilityRole={problem ? "alert" : undefined}>
-          {problem || said || i.meta}
-        </T>
-      </View>
-      {working && <Mark working />}
-      {i.unread > 0 && <Unread n={i.unread} />}
-      {!!time && (
-        <T size="sub" color="textTertiary">
-          {time}
-        </T>
-      )}
-    </Pressable>
+      <Pressable
+        testID={`result-${i.id}`}
+        accessibilityRole="button"
+        accessibilityLabel={[i.label, i.hint, working && "Working", i.unread > 0 && `${i.unread} unread`, time].filter(Boolean).join(", ")}
+        onPress={press}
+        onLongPress={pin ? (e) => (Keyboard.dismiss(), setMenu(e.nativeEvent.pageY + 12)) : undefined}
+        accessibilityActions={pin ? [{ name: "pin", label: on ? "Unpin" : "Pin to home" }] : undefined}
+        onAccessibilityAction={(e) => e.nativeEvent.actionName === "pin" && change()}
+        style={({ pressed }) => [s.row, { minHeight: ROW * scale }, pressed && s.pressed]}
+      >
+        <View style={[s.lead, { width: LEAD * scale }]}>
+          {i.kind === "bot" ? <Tile name={i.label} working={working} size={LEAD} /> : <Glyph icon={i.kind === "overview" ? widgetOf(i.overview!)!.icon : kindIcons[i.kind]} size={20} color="textSecondary" />}
+        </View>
+        <View style={s.fill}>
+          <T size="row" numberOfLines={scale > 1.3 ? 2 : 1}>
+            {marked(i.label, q).map((p, n) => (
+              <T key={n} size="row" weight={p.hit ? "700" : "400"}>
+                {p.text}
+              </T>
+            ))}
+          </T>
+          <T size="small" numberOfLines={scale > 1.3 ? 2 : 1} color={problem ? "statusDanger" : "textTertiary"} accessibilityRole={problem ? "alert" : undefined}>
+            {problem || said || i.meta}
+          </T>
+        </View>
+        {working && <Mark working />}
+        {i.unread > 0 && <Unread n={i.unread} />}
+        {!!time && (
+          <T size="sub" color="textTertiary">
+            {time}
+          </T>
+        )}
+      </Pressable>
       {menu !== null && (
         <Menu label={i.label} at={menu} side="left" onClose={() => setMenu(null)}>
           <MenuItem icon={chevronIcon} label="Open" onPress={press} />

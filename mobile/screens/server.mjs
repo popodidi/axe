@@ -41,12 +41,18 @@ fake.loads["office-mini"] = {
   mem_total_bytes: 32 * GIB,
   disk_free_bytes: 60 * GIB,
   disk_total_bytes: 500 * GIB,
-  runs: { task: {}, bot: { harbor: 2 }, service: {}, scheduled: {} },
+  runs: { task: { "bot:harbor": 1 }, bot: { harbor: 1 }, service: {}, scheduled: {} },
   node_version: "0.18.0",
 };
 fake.runtimes = [
   { name: "claude-1", harness: "claude-code", state: "ok", healthy: true },
   { name: "codex-1", harness: "codex", state: "needs_login", last_failure: { message: "The sign-in ran out" } },
+];
+
+fake.pins = [
+  { item: "widget:axe.pulse", size: "wide" },
+  { item: "widget:axe.fleet", size: "small" },
+  { item: "doc:ops/slow-checkout.md", size: "small" },
 ];
 
 // The sample data has one fixed moment as its present: move every time to now.

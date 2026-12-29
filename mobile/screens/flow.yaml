@@ -18,6 +18,8 @@ appId: io.axeos.mobile.edge
 - takeScreenshot: 2-not-encrypted-${MODE}
 - tapOn: "Connect"
 - extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 30000 }
+- extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 10000 }
+- extendedWaitUntil: { visible: "Fleet, .*", timeout: 10000 }
 - tapOn: "Show threads of harbor"
 - extendedWaitUntil: { visible: "Slow checkout.*", timeout: 10000 }
 - assertVisible: "Calendar sync bug.*"
@@ -31,6 +33,33 @@ appId: io.axeos.mobile.edge
 - assertVisible: "3 replies"
 - takeScreenshot: 5-thread-${MODE}
 - tapOn: "Back"
+- longPressOn: { id: "pin-widget:axe.fleet" }
+- extendedWaitUntil: { visible: "Unpin", timeout: 10000 }
+- takeScreenshot: 11-pin-menu-${MODE}
+- tapOn: { id: "size-wide" }
+- extendedWaitUntil: { notVisible: "Unpin", timeout: 10000 }
+- longPressOn: { id: "pin-widget:axe.fleet" }
+- extendedWaitUntil: { visible: "Unpin", timeout: 10000 }
+- tapOn: "Arrange"
+- extendedWaitUntil: { visible: { id: "unpin-widget:axe.fleet" }, timeout: 10000 }
+- takeScreenshot: 12-arrange-${MODE}
+- tapOn: { id: "unpin-widget:axe.fleet" }
+- extendedWaitUntil: { notVisible: { id: "pin-widget:axe.fleet" }, timeout: 10000 }
+- tapOn: { id: "arrange-done" }
+# Pin it again and put it back in its place: the dark walk meets the same pins.
+- tapOn: { id: "pin-more" }
+- tapOn: { id: "free-widget:axe.fleet" }
+- extendedWaitUntil: { visible: { id: "off-widget:axe.fleet" }, timeout: 10000 }
+- takeScreenshot: 13-pin-sheet-${MODE}
+- swipe: { from: { id: "grip-doc:ops/slow-checkout.md" }, direction: DOWN, duration: 1500 }
+- extendedWaitUntil: { visible: { id: "row-doc:ops/slow-checkout.md", below: { id: "row-widget:axe.fleet" } }, timeout: 10000 }
+- tapOn: "Close"
+- tapOn: { id: "pin-widget:axe.pulse" }
+- extendedWaitUntil: { visible: { id: "tab-widget:axe.fleet" }, timeout: 10000 }
+- takeScreenshot: 14-pulse-${MODE}
+- tapOn: { id: "tab-widget:axe.fleet" }
+- extendedWaitUntil: { visible: "office-mini", timeout: 10000 }
+- tapOn: "Close"
 - tapOn: "Search"
 - tapOn: { id: "search-input" }
 - inputText: "board"
