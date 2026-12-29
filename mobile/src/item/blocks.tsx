@@ -156,7 +156,7 @@ function Filters({ block, ctx }: { block: BlockOf<"filters">; ctx: BlockContext 
   );
 }
 
-/** The title, what is known about it below, and its time at the end; its state there where it has no time. */
+/** The title (else the name), what is known about it below, and its time at the end; its state there where it has no time. */
 function RowWords({ row: r }: { row: Item }) {
   const scale = useScale(3);
   const lead = s.lead.width * Math.min(scale, 1.7);
@@ -165,7 +165,7 @@ function RowWords({ row: r }: { row: Item }) {
       {r.state}
     </T>
   );
-  const facts = [r.id, r.name, r.time && state, r.by, r.where, r.took].filter(Boolean);
+  const facts = [r.id, r.title && r.name, r.time && state, r.by, r.where, r.took].filter(Boolean);
   return (
     <>
       <View style={[s.lead, { width: lead }]}>
@@ -173,7 +173,7 @@ function RowWords({ row: r }: { row: Item }) {
       </View>
       <View style={s.fill}>
         <T size="row" numberOfLines={r.whole ? undefined : scale > 1.3 ? 3 : 2}>
-          {r.title}
+          {r.title || r.name}
         </T>
         {facts.length > 0 && (
           <T size="sub" color="textTertiary" style={s.numbers}>

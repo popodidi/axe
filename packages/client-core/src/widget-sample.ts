@@ -31,6 +31,8 @@ export const sampleTaskRuns = [
 export const sampleBotRuns = [
   { id: 90, bot: "harbor", context: "axe_chat:2", agent: "claude-1", started_at: at(12), ended_at: at(10), exit_code: 0, stop_reason: "exit", live: false, current_activity: null },
   { id: 89, bot: "ledger", context: "background", agent: "claude-2", started_at: at(300), ended_at: at(299), exit_code: null, stop_reason: "reconciled", live: false, current_activity: null },
+  // An old one, from before runs had a context.
+  { id: 12, bot: "scout", context: null, agent: "claude-2", started_at: at(9000), ended_at: at(8999), exit_code: 0, stop_reason: "exit", live: false, current_activity: null },
 ] as unknown as BotRun[];
 
 export const sampleNodes = [

@@ -98,12 +98,12 @@ test("a task opens from its row, its run from there, and Back returns to the fil
 
 test("a run opens from its row, and Back returns", async () => {
   await open("axe.runs");
-  await waitFor(() => expect(rows()).toEqual(["task-77", "bot-90", "task-76", "bot-89"]));
-  expect(screen.getByText("The latest 4 runs of tasks and bots, newest first.")).toBeTruthy();
+  await waitFor(() => expect(rows()).toEqual(["task-77", "bot-90", "task-76", "bot-89", "bot-12"]));
+  expect(screen.getByText("The latest 5 runs of tasks and bots, newest first.")).toBeTruthy();
   await fireEvent.press(screen.getByTestId("row-task-77"));
   expect(await screen.findByText("I time the calendar on a copy.")).toBeTruthy();
   await press("Back");
-  expect(rows()).toHaveLength(4);
+  expect(rows()).toHaveLength(5);
 });
 
 test("the task filters: state, label, order and words, and one tap clears them", async () => {
@@ -128,14 +128,14 @@ test("the task filters: state, label, order and words, and one tap clears them",
 
 test("the run filters", async () => {
   await open("axe.runs");
-  await waitFor(() => expect(rows()).toHaveLength(4));
+  await waitFor(() => expect(rows()).toHaveLength(5));
   await press("Failed", "tab");
   await waitFor(() => expect(rows()).toEqual(["task-76"]));
-  expect(screen.getByText("From the latest 4 runs of tasks and bots, newest first.")).toBeTruthy();
+  expect(screen.getByText("From the latest 5 runs of tasks and bots, newest first.")).toBeTruthy();
   await choose(/^Runs of: /, "Bot runs");
   expect(screen.getByText("No failed runs recently.")).toBeTruthy();
   await press("Show all runs");
-  expect(rows()).toHaveLength(4);
+  expect(rows()).toHaveLength(5);
 });
 
 test("a change on the server shows without a touch", async () => {
