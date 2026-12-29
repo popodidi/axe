@@ -134,7 +134,8 @@ impl Dispatcher {
                     None => "killed by a signal".into(),
                 }),
                 None if Instant::now() >= pc.deadline => {
-                    if let Err(e) = kill_tree(&mut pc.child) {
+                    let folder = crate::run_workspace::task_dir(&self.cfg, pc.task_id);
+                    if let Err(e) = kill_tree(&mut pc.child, Some(&folder)) {
                         axe_core::warn!("axe node: pre-check kill unconfirmed: {e:#}");
                         i += 1;
                         continue;
@@ -203,7 +204,8 @@ impl Dispatcher {
     /// refunded, so the next claim runs the pre-check again.
     pub(super) fn stop_pre_checks(&mut self, why: &str) -> Result<()> {
         for mut pc in std::mem::take(&mut self.pre_checks) {
-            if let Err(e) = kill_tree(&mut pc.child) {
+            let folder = crate::run_workspace::task_dir(&self.cfg, pc.task_id);
+            if let Err(e) = kill_tree(&mut pc.child, Some(&folder)) {
                 axe_core::warn!("axe node: pre-check kill unconfirmed: {e:#}");
             }
             self.store.request::<bool>(

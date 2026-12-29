@@ -286,7 +286,14 @@ after `drain_abort_seconds` unprotected task runs are stopped and requeued on
 the same session. `axe task protect ID` marks the live run as inside a
 non-repeatable step (merge, deploy, migration) so the drain waits for it;
 `--clear` ends it. `axe task abort ID` force-stops a run remotely and exits zero
-only once termination is confirmed. An admission hold
+only once termination is confirmed. That covers every process the run started,
+also in a group or session of its own. macOS does not say which run a
+background process belongs to once its parent has exited. For a task it counts
+if it has the run's `AXE_WORKTREE` in its environment or, where macOS hides
+that (its own programs, such as `sh`), if it works in the run folder, whoever
+started it. Others go on running there, for example one that cleared its
+environment, a `sh` that left the folder, one of another user (`sudo`), an app
+the run opened, and what a bot run left. An admission hold
 (`axe admission hold --for 10m`) gives a quiet queue without aborting
 anything. It stops all task admission, so it is short: 30 min by default
 and at most, or up to 24 h with `--long` and a `--reason`. When it lapses the

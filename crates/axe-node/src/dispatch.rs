@@ -1972,6 +1972,13 @@ impl Dispatcher {
         Ok(false)
     }
 
+    /// Ends the process tree of task run `i` ([`kill_tree`]).
+    fn kill_run(&mut self, i: usize) -> Result<()> {
+        let run = &mut self.runs[i];
+        let folder = crate::run_workspace::task_dir(&self.cfg, run.task_id);
+        kill_tree(&mut run.child, Some(&folder))
+    }
+
     /// Aborts every task run the server does not hold as protected; the server
     /// returns each task to pending, in its session, with its budget intact.
     fn abort_unprotected(&mut self) -> Result<()> {
@@ -1987,7 +1994,7 @@ impl Dispatcher {
                 continue;
             }
             self.runs[i].drain_aborting = true;
-            if let Err(e) = kill_tree(&mut self.runs[i].child) {
+            if let Err(e) = self.kill_run(i) {
                 axe_core::warn!("axe node: run {run_id} drain abort unconfirmed: {e:#}");
                 i += 1;
                 continue;
@@ -2452,7 +2459,7 @@ impl Dispatcher {
                 continue;
             }
             if aborts.contains(&self.runs[i].run_id) {
-                if let Err(e) = kill_tree(&mut self.runs[i].child) {
+                if let Err(e) = self.kill_run(i) {
                     axe_core::warn!(
                         "axe node: run {} abort unconfirmed: {e:#}",
                         self.runs[i].run_id
@@ -2466,7 +2473,7 @@ impl Dispatcher {
             }
             if self.settled(i) {
                 let run_id = self.runs[i].run_id;
-                if let Err(e) = kill_tree(&mut self.runs[i].child) {
+                if let Err(e) = self.kill_run(i) {
                     axe_core::warn!("axe node: run {run_id} stop after hand-back: {e:#}");
                     i += 1;
                     continue;

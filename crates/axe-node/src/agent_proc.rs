@@ -305,8 +305,11 @@ impl Proc for Worker {
 
 /// Linux pidfds fence signals against PID reuse. Freeze the tree to prevent
 /// further forks before SIGKILL; never acknowledge an incomplete termination.
+///
+/// `folder`: the run folder the node gave the worker, where no other run or
+/// service works (a task's; none for a bot's). Only macOS needs it.
 #[cfg(target_os = "linux")]
-pub fn kill_tree(child: &mut impl Proc) -> Result<()> {
+pub fn kill_tree(child: &mut impl Proc, _folder: Option<&Path>) -> Result<()> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     struct Process {
         pid: i32,
@@ -435,9 +438,289 @@ pub fn kill_tree(child: &mut impl Proc) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn kill_tree(_child: &mut impl Proc) -> Result<()> {
-    anyhow::bail!("remote abort requires a Linux dispatcher with pidfd support")
+/// macOS has neither pidfds nor a subreaper, but every process has a unique
+/// id, never reused, and names the process that started it by that id
+/// ([`mac::Info`]). So a child stays in the tree whatever group or session it
+/// moved to. As on Linux, freeze the tree before SIGKILL and never
+/// acknowledge an incomplete termination.
+#[cfg(target_os = "macos")]
+pub fn kill_tree(child: &mut impl Proc, folder: Option<&Path>) -> Result<()> {
+    use mac::{Info, Tree};
+    let root = Info::of(child.pid() as i32)?
+        .ok_or_else(|| anyhow::anyhow!("worker exited before tree could be frozen"))?;
+    // The run can write there: a link to somewhere else is not its folder.
+    let folder = folder.and_then(|f| {
+        let real = axe_core::run_roots::real(f);
+        (real.file_name() == f.file_name()).then_some(real)
+    });
+    let mut tree = Tree(Vec::new());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    tree.freeze(root, deadline)?;
+    loop {
+        while tree.grow(&root, folder.as_deref(), deadline)? {}
+        tree.kill()?;
+        for p in &tree.0 {
+            while p.now()?.is_some() {
+                anyhow::ensure!(Instant::now() < deadline, "process termination unconfirmed");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        // A fork under way when its process was stopped may show up only now.
+        if !tree.grow(&root, folder.as_deref(), deadline)? {
+            break;
+        }
+    }
+    child.reap()?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A process, by the kernel's unique ids.
+    #[derive(Clone, Copy)]
+    pub struct Info {
+        pid: i32,
+        id: u64,
+        /// Who started it, also once that process exited. An exec after that
+        /// makes it launchd, as for what launchd started itself.
+        parent_id: u64,
+        ppid: u32,
+        group: u32,
+        uid: u32,
+        stopped: bool,
+    }
+
+    /// `struct proc_uniqidentifierinfo`, which the `libc` crate lacks.
+    #[repr(C)]
+    struct UniqueIds {
+        uuid: [u8; 16],
+        id: u64,
+        parent_id: u64,
+        versions: [i32; 2],
+        reserved: [u64; 2],
+    }
+    const PROC_PIDUNIQIDENTIFIERINFO: libc::c_int = 17;
+
+    /// `None` when there is no such process, or only its exit status.
+    ///
+    /// # Safety
+    /// `T` is the plain C struct that `flavor` fills.
+    unsafe fn pidinfo<T>(pid: i32, flavor: libc::c_int) -> std::io::Result<Option<T>> {
+        let mut out = std::mem::MaybeUninit::<T>::zeroed();
+        let size = std::mem::size_of::<T>() as libc::c_int;
+        let n = libc::proc_pidinfo(pid, flavor, 0, out.as_mut_ptr().cast(), size);
+        if n == size {
+            return Ok(Some(out.assume_init()));
+        }
+        match std::io::Error::last_os_error() {
+            e if n > 0 => Err(std::io::Error::other(format!("{n} of {size} bytes: {e}"))),
+            e if e.raw_os_error() == Some(libc::ESRCH) => Ok(None),
+            e => Err(e),
+        }
+    }
+
+    impl Info {
+        /// `None` once it exited, reaped or not.
+        pub fn of(pid: i32) -> Result<Option<Info>> {
+            // SAFETY: each flavor with its struct.
+            let (ids, short) = unsafe {
+                (
+                    pidinfo::<UniqueIds>(pid, PROC_PIDUNIQIDENTIFIERINFO),
+                    pidinfo::<libc::proc_bsdshortinfo>(pid, libc::PROC_PIDT_SHORTBSDINFO),
+                )
+            };
+            let failed = |e| anyhow::anyhow!("read process {pid}: {e}");
+            let (Some(ids), Some(short)) = (ids.map_err(failed)?, short.map_err(failed)?) else {
+                return Ok(None);
+            };
+            Ok(Some(Info {
+                pid,
+                id: ids.id,
+                parent_id: ids.parent_id,
+                ppid: short.pbsi_ppid,
+                group: short.pbsi_pgid,
+                uid: short.pbsi_uid,
+                stopped: short.pbsi_status == libc::SSTOP,
+            }))
+        }
+
+        /// This process as it is now, not another one with its pid.
+        pub fn now(&self) -> Result<Option<Info>> {
+            Ok(Info::of(self.pid)?.filter(|i| i.id == self.id))
+        }
+
+        fn signal(&self, signal: i32) -> Result<()> {
+            // SAFETY: a plain syscall on a single, positive pid.
+            if self.now()?.is_some() && unsafe { libc::kill(self.pid, signal) } != 0 {
+                let e = std::io::Error::last_os_error();
+                anyhow::ensure!(
+                    e.raw_os_error() == Some(libc::ESRCH),
+                    "signal process {}: {e}",
+                    self.pid
+                );
+            }
+            Ok(())
+        }
+    }
+
+    /// The processes of a run, stopped. On any error, dropping it kills what
+    /// was frozen, but does not confirm termination.
+    pub struct Tree(pub Vec<Info>);
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            for p in &self.0 {
+                let _ = p.signal(libc::SIGKILL);
+            }
+        }
+    }
+
+    impl Tree {
+        /// Freezes what it finds of the run beyond the tree; whether it found
+        /// anything.
+        pub fn grow(
+            &mut self,
+            root: &Info,
+            folder: Option<&Path>,
+            deadline: Instant,
+        ) -> Result<bool> {
+            let pids = crate::pty::all_pids();
+            let me = std::process::id() as i32;
+            anyhow::ensure!(pids.contains(&me), "could not list the processes");
+            let before = self.0.len();
+            for pid in pids {
+                if pid <= 1 || pid == me {
+                    continue;
+                }
+                let Some(p) = Info::of(pid)? else { continue };
+                if !self.has(p.id) && self.owns(&p, root, folder)? {
+                    self.freeze(p, deadline)?;
+                }
+            }
+            anyhow::ensure!(Instant::now() < deadline, "process tree did not quiesce");
+            Ok(self.0.len() > before)
+        }
+
+        fn has(&self, id: u64) -> bool {
+            self.0.iter().any(|p| p.id == id)
+        }
+
+        /// Whether `p` is of the run of `root`. For an orphan whose parent
+        /// exited before this looked, only the run's own folder tells.
+        fn owns(&self, p: &Info, root: &Info, folder: Option<&Path>) -> Result<bool> {
+            if self.has(p.parent_id) || p.group == root.pid as u32 {
+                return Ok(true);
+            }
+            // Another user's process cannot be read.
+            let candidate = p.ppid == 1 && p.id > root.id && p.uid == root.uid;
+            let Some(folder) = folder.filter(|_| candidate) else {
+                return Ok(false);
+            };
+            // One that is just starting is readable a moment later.
+            for _ in 0..20 {
+                if let Some(ours) = started_in(p.pid, folder) {
+                    return Ok(ours);
+                }
+                if p.now()?.is_none() {
+                    return Ok(false);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Most likely somebody else's: it must not block the abort.
+            axe_core::warn!(
+                "axe node: process {} cannot be read; not taken for the run's",
+                p.pid
+            );
+            Ok(false)
+        }
+
+        pub fn freeze(&mut self, p: Info, deadline: Instant) -> Result<()> {
+            p.signal(libc::SIGSTOP)?;
+            // One that exits meanwhile stays listed: its children name it.
+            self.0.push(p);
+            while p.now()?.is_some_and(|i| !i.stopped) {
+                anyhow::ensure!(Instant::now() < deadline, "process did not stop");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(())
+        }
+
+        pub fn kill(&self) -> Result<()> {
+            self.0.iter().try_for_each(|p| p.signal(libc::SIGKILL))
+        }
+    }
+
+    /// Whether the orphan `pid` was started by the run that works in
+    /// `folder`: by the `AXE_WORKTREE` it inherited. An app the run opened
+    /// has that too, but launchd gave it a service name of its own. macOS
+    /// hides the environment of its own programs (`sh`, `sleep`): one of
+    /// those counts if it works in the folder. `None` if it cannot be read.
+    fn started_in(pid: i32, folder: &Path) -> Option<bool> {
+        let env = env(pid)?;
+        if env.is_empty() {
+            return Some(cwd(pid)?.starts_with(folder));
+        }
+        let var = |name: &str| {
+            env.iter()
+                .find_map(|e| e.strip_prefix(name)?.strip_prefix('='))
+        };
+        let worktree = var("AXE_WORKTREE").map(|d| axe_core::run_roots::real(Path::new(d)));
+        Some(
+            worktree.is_some_and(|d| d == folder)
+                && var("XPC_SERVICE_NAME") == std::env::var("XPC_SERVICE_NAME").ok().as_deref(),
+        )
+    }
+
+    /// The working directory of a process of this user.
+    fn cwd(pid: i32) -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+        // SAFETY: the flavor with its struct.
+        let info: libc::proc_vnodepathinfo =
+            unsafe { pidinfo(pid, libc::PROC_PIDVNODEPATHINFO).ok()?? };
+        let path = info.pvi_cdir.vip_path.as_flattened();
+        let path: Vec<u8> = path
+            .iter()
+            .take_while(|c| **c != 0)
+            .map(|c| *c as u8)
+            .collect();
+        Some(std::ffi::OsStr::from_bytes(&path).into())
+    }
+
+    /// The environment a process of this user was started with, empty when
+    /// macOS hides it.
+    fn env(pid: i32) -> Option<Vec<String>> {
+        let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+        let mut args = vec![0u8; 1 << 20];
+        let mut len = args.len();
+        // SAFETY: the buffer is `len` long.
+        let rc = unsafe {
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                mib.len() as u32,
+                args.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        let args = args.get(..len).filter(|_| rc == 0)?;
+        // The number of arguments, the program, padding, arguments, then this.
+        let (count, rest) = args.split_first_chunk::<4>()?;
+        let count = usize::try_from(i32::from_ne_bytes(*count)).ok()?;
+        let program = rest.iter().position(|b| *b == 0)?;
+        // Nothing after the program: no argument, and an environment hidden.
+        let after = rest[program..].iter().position(|b| *b != 0);
+        let start = after.map_or(rest.len(), |n| program + n);
+        let env = rest[start..].split(|b| *b == 0).skip(count);
+        Some(
+            env.take_while(|e| !e.is_empty())
+                .map(|e| String::from_utf8_lossy(e).into_owned())
+                .collect(),
+        )
+    }
 }
 
 pub fn kill_child(child: &mut impl Proc) {
@@ -452,6 +735,7 @@ pub fn kill_child(child: &mut impl Proc) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axe_core::telemetry::{child::Start, names::Program};
 
     /// A long prompt is logged as its file, after the flag it is the value
     /// of (`agy --print=<prompt>`).
@@ -476,6 +760,116 @@ mod tests {
         assert_eq!(
             logged_cmd(&["x".into(), format!("--a b={long}")], p),
             ["x", "@/l/1.prompt.md"]
+        );
+    }
+
+    fn alive(pid: i32) -> bool {
+        if cfg!(target_os = "linux") {
+            // A zombie waits for whoever adopted it: it runs no more.
+            return std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|s| !s.rsplit_once(") ").unwrap().1.starts_with('Z'));
+        }
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    /// Kills what a failed test leaves behind.
+    struct Cleanup(Vec<i32>);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            for pid in &self.0 {
+                unsafe { libc::kill(*pid, libc::SIGKILL) };
+            }
+        }
+    }
+
+    /// A worker's tree goes as a whole, also after the worker changed its
+    /// directory: a child in a session of its own, a daemon whose parent has
+    /// exited, and one that became another program after that. Orphans of
+    /// somebody else in the same folder stay, older or younger.
+    #[test]
+    fn kill_tree_ends_the_whole_tree_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = r#"import os, subprocess, sys, time
+nap = [sys.executable, '-c', 'import time; time.sleep(300)']
+child = subprocess.Popen(['sleep', '300'], start_new_session=True)
+daemon = subprocess.check_output([sys.executable, '-c', "import subprocess; p=subprocess.Popen(['sleep','300'],start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); print(p.pid)"]).decode().strip()
+r, w = os.pipe()
+middle = os.fork()
+if middle == 0:
+    me = os.getpid()
+    if os.fork() == 0:
+        os.setsid()
+        while os.getppid() == me:
+            time.sleep(0.01)
+        os.write(w, str(os.getpid()).encode())
+        os.execv(nap[0], nap)
+    os._exit(0)
+os.waitpid(middle, 0)
+late = os.read(r, 20).decode()
+time.sleep(0.5)
+with open('pids.tmp', 'w') as f:
+    f.write(f'{os.getpid()} {child.pid} {daemon} {late}')
+os.rename('pids.tmp', 'pids')
+os.chdir('/')
+time.sleep(300)
+"#;
+        // Not the worker's: orphans, as its daemons are, in the same folder.
+        let orphan = |program: &str| -> i32 {
+            let out = Command::new("sh")
+                .args(["-c", &format!("{program} >/dev/null 2>&1 & echo $!")])
+                .current_dir(dir.path())
+                .env_remove("AXE_WORKTREE")
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
+        };
+        let older = orphan("sleep 300");
+        let mut cleanup = Cleanup(vec![older]);
+        let argv = ["python3".to_string(), "-c".into(), script.into()];
+        let log = File::create(dir.path().join("log")).unwrap();
+        let env = [("AXE_WORKTREE", dir.path().display().to_string())];
+        let mut worker = command(&argv, dir.path(), &[], &env, log)
+            .unwrap()
+            .spawn_as(Program::TaskRun)
+            .unwrap();
+        cleanup.0.push(worker.id() as i32);
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let pids = loop {
+            if let Ok(text) = std::fs::read_to_string(dir.path().join("pids")) {
+                break text;
+            }
+            assert!(Instant::now() < deadline, "the worker wrote no pids");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let tree: Vec<i32> = pids.split(' ').map(|p| p.parse().unwrap()).collect();
+        cleanup.0.extend(&tree);
+        let younger = orphan("exec python3 -c 'import time; time.sleep(300)'");
+        cleanup.0.push(younger);
+        // Nor does one that shows neither arguments nor environment block it.
+        let blank = orphan("cd / && exec bash -c \"exec -a '' yes\"");
+        cleanup.0.push(blank);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(tree.iter().all(|p| alive(*p)), "{tree:?}");
+        for (name, pid) in [("older", older), ("younger", younger), ("blank", blank)] {
+            assert!(alive(pid), "the {name} orphan did not start");
+        }
+
+        kill_tree(&mut worker, Some(dir.path())).unwrap();
+        // One killed is there until its new parent has read its status.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while tree.iter().any(|p| alive(*p)) {
+            assert!(Instant::now() < deadline, "of {tree:?} some still run");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(alive(blank), "killed a process that shows nothing");
+        assert!(
+            alive(older),
+            "killed an older process that is not the worker's"
+        );
+        assert!(
+            alive(younger),
+            "killed a younger process that is not the worker's"
         );
     }
 }
