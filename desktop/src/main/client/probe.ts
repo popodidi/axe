@@ -14,7 +14,7 @@
  */
 import type { ServerVersion } from "../../shared/api-types";
 import type { ProbeResult } from "../../shared/profiles";
-import { CAP, DESKTOP_PROTOCOL, PROTOCOL_HEADER } from "@axe-os/client-core";
+import { CAP, CLIENT_PROTOCOL, PROTOCOL_HEADER } from "@axe-os/client-core";
 import { refusal, type AppGate } from "../../shared/desktop-compat";
 import type { BridgeConfig } from "./client-bridge";
 import { withLocalNetworkHint } from "../local-network";
@@ -64,7 +64,7 @@ export function networkReason(e: unknown): string {
 export async function probeServer(cfg: BridgeConfig, fetch: typeof globalThis.fetch, timeoutMs = 8000, app: AppGate | null = null): Promise<ProbeResult> {
   const host = hostOf(cfg.serverUrl);
   const out: ProbeResult = { status: "offline", host, serverVersion: "", serverProtocol: 0, capabilities: [], missing: [] };
-  const headers: Record<string, string> = { [PROTOCOL_HEADER]: String(DESKTOP_PROTOCOL) };
+  const headers: Record<string, string> = { [PROTOCOL_HEADER]: String(CLIENT_PROTOCOL) };
   if (cfg.bearerToken) headers.authorization = `Bearer ${cfg.bearerToken}`;
   const get = (path: string) => fetch(cfg.serverUrl + path, { headers, signal: AbortSignal.timeout(timeoutMs) });
   const errorOf = async (res: Response) => {

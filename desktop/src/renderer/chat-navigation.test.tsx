@@ -1,20 +1,11 @@
 // @vitest-environment jsdom
+import { botInitials, chatRailItems, chatSubtitle, compareThreadsByActivity, INLINE_THREAD_LIMIT, nextRetainedUnreadThread, rankInlineThreads, rankSidebarThreads } from "@axe-os/client-core";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Chat } from "../shared/api-types";
 import { RAIL_WIDTH } from "../shared/profiles";
 import { MockApi } from "../test/mock-api";
 import { App } from "./app";
-import { botInitials } from "./components/bot-monogram";
-import {
-  chatRailItems,
-  chatSubtitle,
-  compareThreadsByActivity,
-  INLINE_THREAD_LIMIT,
-  nextRetainedUnreadThread,
-  rankInlineThreads,
-  rankSidebarThreads,
-} from "./components/chat-rail";
 import { createHud, executeChatCommand } from "./hud-store";
 
 function makeChat(id: number, overrides: Partial<Chat> = {}): Chat {

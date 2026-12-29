@@ -22,6 +22,7 @@
  * the next as the list nears its end, and a new search ~200 ms after typing
  * stops (stale replies dropped).
  */
+import { ago, botState, type BotState, chatTitle, cleanDisplayTitle } from "@axe-os/client-core";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   botsOf,
@@ -46,9 +47,8 @@ import type { LinkModifiers } from "../../shared/canvas/contract";
 import { itemMenu } from "../link-menu";
 import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-router";
 import { useHubChatSearch, useHubResourceSearch } from "../hub-client";
-import { botState, WorkingGlyph, type BotState } from "./bot-status";
+import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
-import { chatTitle } from "./chat-surface";
 import {
   CMDK_FILTER_MAP,
   CMDK_FILTERS,
@@ -78,31 +78,6 @@ export {
   type CmdkResourceKind,
   type ParsedCmdkQuery,
 };
-
-/** Strips inline/prefix markdown syntax from display titles without mutating
- * stored content, while preserving plain/explicit titles (including snake_case
- * identifiers, math expressions, and punctuation). */
-export function cleanDisplayTitle(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return raw;
-  let s = trimmed;
-  s = s.replace(/^(?:>\s*)+/, "");
-  s = s.replace(/^#{1,6}\s+/, "");
-  s = s.replace(/!?\[([^\]]+)\]\([^)]*\)?/g, "$1");
-  for (let pass = 0; pass < 2; pass++) {
-    s = s.replace(/`([^`]+)`/g, "$1");
-    s = s.replace(/\*\*([^*]+)\*\*/g, "$1");
-    s = s.replace(/(^|[\s([{"'“‘])__([^_\s](?:[^_]*[^_\s])?)__(?=$|[\s.,;:!?)\]}"'”’])/g, "$1$2");
-    s = s.replace(/~~([^~]+)~~/g, "$1");
-    s = s.replace(/(^|[\s([{"'“‘])\*([^*\s](?:[^*]*[^*\s])?)\*(?=$|[\s.,;:!?)\]}"'”’])/g, "$1$2");
-    s = s.replace(/(^|[\s([{"'“‘])_([^_\s](?:[^_]*[^_\s])?)_(?=$|[\s.,;:!?)\]}"'”’])/g, "$1$2");
-  }
-  // Unclosed trailing bold/code markers from 80-char auto-derived truncation.
-  s = s.replace(/(^|[\s([{"'“‘])\*\*([^*\s][^*]*)$/, "$1$2");
-  s = s.replace(/(^|[\s([{"'“‘])`([^`\s][^`]*)$/, "$1$2");
-  s = s.replace(/\s+/g, " ").trim();
-  return s || trimmed;
-}
 
 /** Visual item kind for leading icon and metadata treatment. */
 export type CmdkItemKind =
@@ -279,17 +254,6 @@ export const CMDK_DEBOUNCE_MS = 200;
 const NEAR_END_PX = 120;
 /** ↓ within this many rows of the end loads the next page too. */
 const NEAR_END_ROWS = 5;
-
-/** "now", "5m", "3h", "2d": how long ago, short. */
-export function ago(at: string | null, now = Date.now()): string {
-  const t = at ? Date.parse(at) : NaN;
-  if (Number.isNaN(t)) return "";
-  const m = Math.floor(Math.max(0, now - t) / 60_000);
-  if (m < 1) return "now";
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  return h < 24 ? `${h}h` : `${Math.floor(h / 24)}d`;
-}
 
 const activity = (c: Chat) => ({ state: botState(c.status), unread: c.unread, at: c.updated_at });
 

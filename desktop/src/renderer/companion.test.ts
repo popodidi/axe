@@ -6,9 +6,9 @@
  * - Shifted backslash priority prevents double firing across US/ISO keyboards.
  * - Esc closes topmost layer: `full -> side`, docked/hidden never hide chat.
  */
+import { chatRailItems } from "@axe-os/client-core";
 import { describe, expect, it } from "vitest";
 import { companionRect, flipFrom, workspaceInsets } from "./companion-geometry";
-import { chatRailItems } from "./components/chat-rail";
 import { createHud } from "./hud-store";
 import { matchChatShortcut, shortcutKeycap } from "../shared/shortcuts";
 import type { ChatMessage } from "../shared/api-types";

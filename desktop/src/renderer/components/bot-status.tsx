@@ -10,6 +10,7 @@
  * The status line is a button that opens the bot's run in this chat: the
  * live one, else the last. It reads the chat's runs only, never a log.
  */
+import { botState, type BotState, STATE_LABEL } from "@axe-os/client-core";
 import { duration, epochMs } from "@axe-os/ui";
 import type { BotRun } from "@axe-os/api-types";
 import type { ViewSpec } from "@axe-os/data-hub";
@@ -19,23 +20,6 @@ import { useLinkDispatch } from "../canvas/link-context";
 import { useHubView } from "../hub-client";
 import { linkOptions } from "../link-router";
 import styles from "./bot-status.module.css";
-
-export type BotState = "working" | "waiting" | "idle" | "archived";
-
-export const STATE_LABEL: Record<BotState, string> = {
-  working: "Working…",
-  waiting: "Waiting to start",
-  idle: "Idle",
-  archived: "Archived",
-};
-
-/** `queued` (a wake not yet delivered) reads as waiting. */
-export function botState(status: string | null | undefined): BotState {
-  if (status === "working") return "working";
-  if (status === "queued") return "waiting";
-  if (status === "archived") return "archived";
-  return "idle";
-}
 
 /** The two blades of `web/app/icon.svg`. */
 const MARK =
