@@ -18,6 +18,12 @@ appId: io.axeos.mobile.edge
 - takeScreenshot: 2-not-encrypted-${MODE}
 - tapOn: "Connect"
 - extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 30000 }
+# iOS offers to keep the key as a password, a moment after the list shows.
+- runFlow:
+    when: { platform: iOS }
+    commands:
+      - extendedWaitUntil: { visible: "Not Now", timeout: 15000, optional: true }
+      - tapOn: { text: "Not Now", optional: true }
 - tapOn: "Show threads of harbor"
 - extendedWaitUntil: { visible: "Slow checkout.*", timeout: 10000 }
 - takeScreenshot: 3-chats-${MODE}
