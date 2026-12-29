@@ -3,7 +3,7 @@
  * validated before anything acts on them: a malformed frame is dropped,
  * never half-applied.
  */
-import type { Chat, ChatMessage, AxeNotification, NotifCursor } from "./api-types";
+import type { Chat, ChatMessage, AxeNotification, NotifCursor } from "@axe-os/api-types";
 import type { RcCancel, RcClaimed, RcRequest, RcRunEnded, RcUnwatch, RcWatchRequest } from "./rc";
 
 type Tagged = { chat_id: number; parent_chat_id?: number; root_message_id?: number };

@@ -8,7 +8,7 @@
 import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type ChatEditBody, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
 import type { HubAction, HubActionResult, RunKey, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
-import type { BridgeEvent } from "./frames";
+import type { BridgeEvent } from "@axe-os/client-core";
 import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcAnswer, RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";

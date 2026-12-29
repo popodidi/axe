@@ -13,7 +13,7 @@
  * release (stable) server it connects only when the server speaks exactly
  * its protocol ([`NODE_PROTOCOL`]); otherwise the server belongs to Axe.
  */
-import { DESKTOP_MIN_SERVER_PROTOCOL, DESKTOP_PROTOCOL, NODE_PROTOCOL, compat } from "./protocol";
+import { DESKTOP_MIN_SERVER_PROTOCOL, DESKTOP_PROTOCOL, NODE_PROTOCOL, compat } from "@axe-os/client-core";
 import { compareVersions } from "./semver";
 
 /** Opens (launches) Axe from Axe Edge (`main/index.ts` `takeLink`). */

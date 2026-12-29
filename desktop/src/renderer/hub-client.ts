@@ -42,7 +42,7 @@ import { poll } from "@axe-os/ui";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BotSummary, Chat, ChatEditBody, ChatMessage, ChatSearchKind, FormState, NodeSummary, ResolvedRef, RuntimesView, SearchFacet, SearchItem, SearchKind, SttView } from "../shared/api-types";
 import type { AxeApi } from "../shared/ipc";
-import { CAP } from "../shared/protocol";
+import { CAP } from "@axe-os/client-core";
 import { unwrap, useAxe } from "./api";
 import { watchConnection } from "./use-connection";
 

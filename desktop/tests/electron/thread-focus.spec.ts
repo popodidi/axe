@@ -3,7 +3,7 @@
  * local axe, the thread bar's focus button gives the thread the whole chat
  * area as one rounded, padded card and back, in light and dark; focus and
  * both drafts survive a renderer reload; Esc and closing the thread return
- * to the split.
+ * to the split. A focused thread stays focused going to another bot's thread.
  *
  * Synthetic local fixtures only. On headless Linux run under `xvfb-run -a`.
  * `AXE_CAPTURE_GALLERY_DIR` saves split and focused screenshots there.
@@ -50,6 +50,15 @@ const box = async (loc: Locator) => (await loc.boundingBox())!;
 /** Lets the companion glide, the pane motion and debounced store writes land. */
 const quiet = (page: Page) => page.waitForTimeout(600);
 
+async function enterFull(page: Page) {
+  // The notification offer sits on the canvas: answer it before Full covers it.
+  const notNow = page.getByTestId("notify-offer").getByRole("button", { name: /Not now|Dismiss/i });
+  if (await notNow.waitFor({ timeout: 5_000 }).then(() => true, () => false)) await notNow.click();
+  const hud = page.getByTestId("hud-card").locator("xpath=ancestor::*[@data-form][1]");
+  if ((await hud.getAttribute("data-form")) !== "full") await page.getByTestId("chrome-chat-layout").click();
+  await expect(hud).toHaveAttribute("data-form", "full");
+}
+
 test.beforeAll(async () => {
   await axe.start();
   axe.cli("bot", "add", "cos");
@@ -78,12 +87,7 @@ test.afterAll(() => axe.stop());
 test("Full chat: focus a thread over the whole chat area and back, in light and dark, across a reload", async () => {
   const { app, page } = await launch();
   try {
-    // The notification offer sits on the canvas: answer it before Full covers it.
-    const notNow = page.getByTestId("notify-offer").getByRole("button", { name: /Not now|Dismiss/i });
-    if (await notNow.waitFor({ timeout: 5_000 }).then(() => true, () => false)) await notNow.click();
-    const hud = page.getByTestId("hud-card").locator("xpath=ancestor::*[@data-form][1]");
-    if ((await hud.getAttribute("data-form")) !== "full") await page.getByTestId("chrome-chat-layout").click();
-    await expect(hud).toHaveAttribute("data-form", "full");
+    await enterFull(page);
 
     const surface = page.getByTestId("chat-surface");
     const primary = page.locator('[data-pane="primary"]');
@@ -152,6 +156,52 @@ test("Full chat: focus a thread over the whole chat area and back, in light and 
     await expect(thread).toHaveCount(0);
     await expect(surface).not.toHaveAttribute("data-thread-focus");
     await expect(primary).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});
+
+test("Full chat: a focused thread stays focused going to another bot's thread and back", async () => {
+  axe.cli("bot", "add", "ops");
+  const ops = (await axe.api<{ id: number }>("POST", "/api/chats/pair", { with: "ops" })).id;
+  const root = await axe.api<{ id: number }>("POST", `/api/chats/${ops}/messages`, { text: "Is the nightly backup done?", client: "test" });
+  const other = await axe.api<{ id: number }>("POST", `/api/chats/${ops}/messages/${root.id}/thread`, {});
+  await axe.api("PATCH", `/api/chats/${other.id}`, { title: "Nightly backup" });
+  await axe.api("POST", `/api/chats/${other.id}/messages`, { text: "The backup finished and its restore test passed.", client: "test", actor: "bot:ops" });
+
+  const { app, page } = await launch();
+  try {
+    await enterFull(page);
+    const surface = page.getByTestId("chat-surface");
+    const primary = page.locator('[data-pane="primary"]');
+    const thread = page.locator('[data-pane="thread"]');
+    const rail = page.getByTestId("chat-rail");
+    const row = async (chat: number, title: string) => {
+      const r = rail.locator("button[data-thread-id]", { hasText: title });
+      if (!(await r.isVisible())) await page.getByTestId(`chat-expand-${chat}`).click();
+      await expect(r).toBeVisible();
+      await quiet(page);
+      return r;
+    };
+
+    await (await row(chatId, "Canvas rollout plan")).click();
+    await expect(thread).toContainText("Thread reply 5");
+    if (await primary.isVisible()) await thread.getByTestId("thread-focus-btn").click();
+    await expect(primary).toBeHidden();
+    const steps = [
+      [ops, "Nightly backup", "its restore test passed"],
+      [chatId, "Canvas rollout plan", "Thread reply 5"],
+    ] as const;
+    for (const [i, [chat, title, text]] of steps.entries()) {
+      const next = await row(chat, title);
+      await shot(page, `bots-${i + 1}-before`);
+      await next.click();
+      await expect(thread).toContainText(text);
+      await quiet(page);
+      await shot(page, `bots-${i + 1}-after`);
+      await expect(surface).toHaveAttribute("data-thread-focus", "true");
+      await expect(primary).toBeHidden();
+    }
   } finally {
     await app.close();
   }

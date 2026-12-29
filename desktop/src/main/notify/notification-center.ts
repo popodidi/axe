@@ -17,7 +17,7 @@
  * this only presents them. The Electron glue is injected (`NotifyDeps`).
  */
 import type { AxeNotification, NotifCursor } from "../../shared/api-types";
-import type { BridgeEvent } from "../../shared/frames";
+import type { BridgeEvent } from "@axe-os/client-core";
 import type { ChatTarget, OpenTarget, Result } from "../../shared/ipc";
 import type { NotificationPrefs } from "../../shared/profiles";
 import { parseRef } from "../../shared/refs";

@@ -9,7 +9,7 @@
 import { POLL_FLOOR_MS } from "@axe-os/ui";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CAP } from "../shared/protocol";
+import { CAP } from "@axe-os/client-core";
 import { botOf, MockApi } from "../test/mock-api";
 import { eventually, mountApp, settle } from "../test/render";
 import { BOTS_FRESH_MS, BOTS_REFRESH_DEBOUNCE_MS } from "./hub-client";

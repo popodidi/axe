@@ -21,6 +21,7 @@ GitHub release notes as "What's new" (`scripts/release_notes.py`).
 - **A screenshot you allow works at once.** In Axe (macOS), a bot's screenshot that you allowed in the dialog often failed with `rc_occluded`, and a picture of the whole window could show the dialog itself. Axe now takes the picture once the dialog is gone. A pane that something else covers is still refused. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
 - **A calmer chat list.** In Axe (macOS), the line beside a bot's threads is gone: thread names now start under the bot's name, with the unread dot to their left, and a name keeps more room while you point at its row.
 - **The plain HTTP warning knows only standard private names.** Axe (macOS) treated one more, non-standard name ending as a local network. For a server at `http://` it now leaves the warning out only for this Mac, private addresses, names without a dot, and `.local`, `.lan`, `.internal` and `.home.arpa`. Every other address still connects, with the warning. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
+- **An expanded thread stays expanded across bots.** In the full chat of Axe (macOS), a thread you gave the whole chat area with **Focus thread** went back beside its chat when you opened another bot's thread. It now stays expanded, from the chat list, ⌘K, links and notifications. See [Axe (macOS)](https://github.com/popodidi/axe/blob/main/docs/user/guides/desktop.md).
 
 ## v0.18.0
 

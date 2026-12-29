@@ -6,7 +6,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CAP } from "../shared/protocol";
+import { CAP } from "@axe-os/client-core";
 import type { ItemAction, MenuLink } from "../shared/ipc";
 import { FakeMic, MockApi, chatOf } from "../test/mock-api";
 import { eventually } from "../test/render";

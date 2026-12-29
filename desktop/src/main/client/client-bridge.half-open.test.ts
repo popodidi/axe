@@ -11,7 +11,7 @@ import { createServer, type Server } from "node:http";
 import { createServer as createTcpServer, connect, type AddressInfo, type Server as TcpServer, type Socket } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
-import type { BridgeEvent } from "../../shared/frames";
+import type { BridgeEvent } from "@axe-os/client-core";
 import { ClientBridge, type WsLike } from "./client-bridge";
 
 type Msg = { id: number; chat_id: number };

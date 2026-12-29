@@ -132,6 +132,15 @@ message says what to do.
 Over a budget, find the cause (a timer, a topic the view does not show, a
 query without an index) before you consider the number.
 
+## Shared packages
+
+`packages/client-core` (protocol levels, chat socket frames) and
+`packages/data-hub` hold what every client shares, so they run on no particular
+platform: no Electron, Next, React Native or Node import, and no browser or
+Node global. The client passes in what its platform provides. The lint rule
+`packages/ui/lint/platform-free.mjs` fails on anything else
+(`npx eslint -c packages/eslint.config.mjs packages`).
+
 ## Tagged release gate
 
 Tagged `v*` releases (`.github/workflows/release.yml`) run the reusable

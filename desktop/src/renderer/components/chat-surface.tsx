@@ -55,7 +55,7 @@
 import { SlidePane, usePaneMotion } from "@axe-os/ui";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { botsOf, flagsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
-import { CAP } from "../../shared/protocol";
+import { CAP } from "@axe-os/client-core";
 import { ApiError, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { itemMenu, type ItemActions } from "../link-menu";

@@ -4,7 +4,7 @@
  * protocol header on every request, and no key in any result.
  */
 import { describe, expect, it } from "vitest";
-import { CAP, NODE_PROTOCOL } from "../../shared/protocol";
+import { CAP, NODE_PROTOCOL } from "@axe-os/client-core";
 import { NO_KEY, networkReason, probeServer } from "./probe";
 
 const KEY = "axe_live_SECRET_probe";

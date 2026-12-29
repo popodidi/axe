@@ -11,6 +11,7 @@ import { companionRect, flipFrom, workspaceInsets } from "./companion-geometry";
 import { chatRailItems } from "./components/chat-rail";
 import { createHud } from "./hud-store";
 import { matchChatShortcut, shortcutKeycap } from "../shared/shortcuts";
+import type { ChatMessage } from "../shared/api-types";
 import { botOf, chatOf } from "../test/mock-api";
 
 const WIN = { w: 1440, h: 900 };
@@ -65,7 +66,44 @@ describe("companion store", () => {
     expect(h.getState().form).toBe("hidden");
   });
 
-  it("focuses a thread in Full; Esc, closing it or another chat return to the split (task 4197)", () => {
+  it("keeps a focused thread focused when a thread of another chat opens, in one update", () => {
+    const s = createHud({ form: "full", chatId: 2 });
+    s.getState().openThread(8);
+    s.getState().setThreadFocus(true);
+    s.getState().replyTo(8, { id: 80 } as ChatMessage);
+    s.getState().setTitlePopoverOpen(true);
+    const seen: unknown[] = [];
+    const stop = s.subscribe(({ chatId, threadId, threadFocus }) => seen.push({ chatId, threadId, threadFocus }));
+    s.getState().showChat(3, 9);
+    stop();
+    expect(seen).toEqual([{ chatId: 3, threadId: 9, threadFocus: true }]);
+    // The rest of the last chat is dropped, as by setChat.
+    expect(s.getState()).toMatchObject({ form: "full", reply: null, composerFocus: null, titlePopoverOpen: false });
+    s.getState().showChat(3, 10);
+    expect(s.getState()).toMatchObject({ chatId: 3, threadId: 10, threadFocus: true });
+    // From a focused draft too, which is left behind.
+    s.getState().draftThread(31);
+    s.getState().showChat(2, 8);
+    expect(s.getState()).toMatchObject({ chatId: 2, threadId: 8, threadDraft: null, threadFocus: true });
+    expect(s.getState().escape()).toBe("thread_focus");
+    // Beside its chat, it opens beside the other one.
+    s.getState().showChat(3, 9);
+    expect(s.getState()).toMatchObject({ chatId: 3, threadId: 9, threadFocus: false });
+  });
+
+  it("shows a chat without a thread alone, never focused", () => {
+    for (const chat of [2, 3]) {
+      const s = createHud({ form: "full", chatId: 2 });
+      s.getState().openThread(8);
+      s.getState().setThreadFocus(true);
+      s.getState().showChat(chat, null);
+      expect(s.getState()).toMatchObject({ chatId: chat, threadId: null, threadFocus: false });
+      s.getState().showChat(4, 9);
+      expect(s.getState()).toMatchObject({ chatId: 4, threadId: 9, threadFocus: false });
+    }
+  });
+
+  it("focuses a thread in Full; Esc, closing it or another chat alone return to the split (task 4197)", () => {
     const s = createHud({ form: "full", chatId: 2 });
     s.getState().setThreadFocus(true);
     expect(s.getState().threadFocus).toBe(false); // nothing open to focus

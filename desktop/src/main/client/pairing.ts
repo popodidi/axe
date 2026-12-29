@@ -5,7 +5,7 @@
  * comes back to Main only; the renderer never sees it. A refusal says what
  * to do next: every pairing failure falls back to typing an API key.
  */
-import { DESKTOP_PROTOCOL, PROTOCOL_HEADER } from "../../shared/protocol";
+import { DESKTOP_PROTOCOL, PROTOCOL_HEADER } from "@axe-os/client-core";
 import { networkReason } from "./probe";
 import { withLocalNetworkHint } from "../local-network";
 

@@ -14,7 +14,7 @@
  */
 import type { ServerVersion } from "../../shared/api-types";
 import type { ProbeResult } from "../../shared/profiles";
-import { CAP, DESKTOP_PROTOCOL, PROTOCOL_HEADER } from "../../shared/protocol";
+import { CAP, DESKTOP_PROTOCOL, PROTOCOL_HEADER } from "@axe-os/client-core";
 import { refusal, type AppGate } from "../../shared/desktop-compat";
 import type { BridgeConfig } from "./client-bridge";
 import { withLocalNetworkHint } from "../local-network";

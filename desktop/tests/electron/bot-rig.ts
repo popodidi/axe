@@ -10,7 +10,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { NODE_PROTOCOL } from "../../src/shared/protocol";
+import { NODE_PROTOCOL } from "@axe-os/client-core";
 import { axeBinary } from "./axe-server";
 
 export type BotRun = { run: number; fence: number; token: string; rcClients: unknown };

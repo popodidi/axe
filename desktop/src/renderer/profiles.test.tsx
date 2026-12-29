@@ -9,7 +9,7 @@
  */
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { CAP } from "../shared/protocol";
+import { CAP } from "@axe-os/client-core";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC } from "../shared/profiles";
 import { PLAIN_HTTP_WARNING } from "./components/profile-setup";
 import { shortcutKeycap } from "../shared/shortcuts";

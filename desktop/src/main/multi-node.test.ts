@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CH } from "../shared/ipc";
-import { CAP } from "../shared/protocol";
+import { CAP } from "@axe-os/client-core";
 import { fakeBox } from "../test/fake-box";
 import { ClientBridge, type BridgeDeps } from "./client/client-bridge";
 import { DraftStore } from "./drafts";

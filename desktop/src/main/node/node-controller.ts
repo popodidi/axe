@@ -51,7 +51,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ConnState } from "../../shared/ipc";
 import type { PartStatus } from "../../shared/profiles";
-import { NODE_PROTOCOL } from "../../shared/protocol";
+import { NODE_PROTOCOL } from "@axe-os/client-core";
 import type { NodeSkew } from "../../shared/updates";
 import { lastError, linesFrom, logMarks, type LogMarks } from "../daemon-log";
 import { identityFile } from "./node-enroller";

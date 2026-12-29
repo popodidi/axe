@@ -486,9 +486,7 @@ export function showInMainChat(hud: HudStore, chatId: number, threadId?: number 
   const s = hud.getState();
   s.setPreview(null);
   s.open();
-  s.setChat(chatId);
-  if (threadId) s.openThread(threadId);
-  else if (s.threadId !== null || s.threadDraft !== null) s.closeThread();
+  s.showChat(chatId, threadId || null);
 }
 
 /** Resolves the active profile's canonical Control Plane origin (`scheme://host[:port]`). */
