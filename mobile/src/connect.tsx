@@ -75,6 +75,8 @@ export function Connect({ address: known = "", onDone }: { address?: string; onD
     try {
       const r = await probe(address, key, offerHttp && allowed, safeFetch);
       if (r.ok) {
+        // iOS offers to save a hidden field's text as a password when the field goes away.
+        setKey("");
         await session.connect({ url: r.url, key });
         onDone?.();
         return;
@@ -82,6 +84,7 @@ export function Connect({ address: known = "", onDone }: { address?: string; onD
       if (r.reason === "insecure") setInsecure(true);
       setError(r.message);
     } catch {
+      setKey(key);
       setError("The key could not be saved on this phone. Try again.");
     } finally {
       setBusy(false);
@@ -117,7 +120,7 @@ export function Connect({ address: known = "", onDone }: { address?: string; onD
               placeholder="Paste the key"
               secureTextEntry
               autoComplete="off"
-              textContentType="oneTimeCode"
+              textContentType="none"
               returnKeyType="go"
               onSubmitEditing={() => void connect()}
               trailing={

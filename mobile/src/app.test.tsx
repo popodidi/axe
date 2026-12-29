@@ -54,6 +54,19 @@ test("connects with an address and a key, and keeps them in SecureStore", async 
   expect(SecureStore.setItemAsync).toHaveBeenLastCalledWith("axe.server", expect.any(String), { keychainAccessible: 6 });
 });
 
+test("the key's field is empty before the screen goes, and full again when the phone cannot keep the key", async () => {
+  await launch(false);
+  await fireEvent.changeText(await screen.findByLabelText("Address"), "axe.example.com");
+  await fireEvent.changeText(screen.getByLabelText("API key"), "key-1");
+  let fail = (_: Error) => {};
+  jest.mocked(SecureStore.setItemAsync).mockImplementationOnce(() => new Promise((_, no) => (fail = no)));
+  await fireEvent.press(screen.getByRole("button", { name: "Connect" }));
+  await waitFor(() => expect(screen.getByLabelText("API key").props.value).toBe(""));
+  await act(async () => fail(new Error("locked")));
+  expect(await screen.findByText("The key could not be saved on this phone. Try again.")).toBeTruthy();
+  expect(screen.getByLabelText("API key").props.value).toBe("key-1");
+});
+
 test("a wrong key and an unreachable server say so and save nothing", async () => {
   await launch(false);
   await fireEvent.changeText(await screen.findByLabelText("Address"), "axe.example.com");
