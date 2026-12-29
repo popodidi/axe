@@ -16,6 +16,25 @@ fn post(s: &Server, path: &str, body: Value) -> ureq::Response {
         .send_json(body)
         .unwrap()
 }
+#[cfg(target_os = "macos")]
+fn alive(pid: i32) -> bool {
+    // With arg 0, proc_pidinfo omits zombies.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = size_of_val(&info) as i32;
+    let n =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    if n == 0 {
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+        return false;
+    }
+    assert_eq!(n, size);
+    assert_ne!(info.pbi_status, libc::SSTOP, "pid {pid} left stopped");
+    info.pbi_status != libc::SZOMB
+}
+#[cfg(not(target_os = "macos"))]
 fn alive(pid: i32) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()
@@ -26,14 +45,39 @@ fn setup(dir: &std::path::Path) -> Server {
     let script = dir.join("worker.py");
     std::fs::write(
         &script,
-        r#"import os, subprocess, time
-child = subprocess.Popen(['sleep', '300'], start_new_session=True)
-# The intermediate parent exits. The worker's subreaper must retain this
-# detached grandchild so abort can still find it.
-daemon = subprocess.check_output(['python3', '-c', "import subprocess; p=subprocess.Popen(['sleep','300'],start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); print(p.pid)"]).decode().strip()
-with open(os.environ['PID_DIR'] + '/' + os.environ['AXE_TASK'], 'w') as f:
-    f.write(str(os.getpid()) + ' ' + str(child.pid) + ' ' + daemon)
-time.sleep(300)
+        r#"import os, subprocess, sys, time
+def sleep():
+    # Also exit on fixture cleanup if an assertion failed before abort.
+    deadline = time.monotonic() + 300
+    while os.path.isdir(os.environ['PID_DIR']) and time.monotonic() < deadline:
+        time.sleep(0.1)
+
+def detached():
+    return subprocess.Popen([sys.executable, __file__, 'sleep'], start_new_session=True)
+
+if sys.argv[1:] == ['sleep']:
+    sleep()
+elif sys.argv[1:] == ['middle']:
+    grandchild = detached()
+    print(grandchild.pid, flush=True)
+    # Linux retains the orphan through its subreaper. On macOS the
+    # intermediate parent must stay alive for this to remain a descendant.
+    if sys.platform == 'darwin':
+        grandchild.wait()
+else:
+    child = detached()
+    middle = subprocess.Popen([sys.executable, __file__, 'middle'], stdout=subprocess.PIPE)
+    grandchild = int(middle.stdout.readline())
+    pids = [str(os.getpid()), str(child.pid), str(grandchild)]
+    if sys.platform == 'darwin':
+        pids.append(str(middle.pid))
+    else:
+        middle.wait()
+    path = os.environ['PID_DIR'] + '/' + os.environ['AXE_TASK']
+    with open(path + '.tmp', 'w') as f:
+        f.write(' '.join(pids))
+    os.replace(path + '.tmp', path)
+    sleep()
 "#,
     )
     .unwrap();
@@ -106,6 +150,7 @@ fn remote_abort_kills_only_selected_tree_and_is_retry_safe() {
     assert!(out.contains("abort confirmed"), "{out}");
     assert!(target.iter().all(|p| !alive(*p)));
     assert!(other.iter().all(|p| alive(*p)));
+    assert_eq!(s.get("/api/tasks/2")["state"], "in_progress");
     assert_eq!(s.get("/api/tasks/1")["state"], "escalated");
     assert!(s.get("/api/runs?task=1")[0]["ended_at"].is_string());
     assert_eq!(s.get("/api/runs?task=1")[0]["end_reason"], "kill");

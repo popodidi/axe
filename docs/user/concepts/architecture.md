@@ -286,7 +286,11 @@ after `drain_abort_seconds` unprotected task runs are stopped and requeued on
 the same session. `axe task protect ID` marks the live run as inside a
 non-repeatable step (merge, deploy, migration) so the drain waits for it;
 `--clear` ends it. `axe task abort ID` force-stops a run remotely and exits zero
-only once termination is confirmed. An admission hold
+only once termination is confirmed. Linux and macOS nodes stop the worker
+and its descendants, including children in other process groups or sessions.
+Linux also keeps orphaned descendants under the worker. On macOS, a process
+already reparented outside the tree is beyond the node's reach.
+An admission hold
 (`axe admission hold --for 10m`) gives a quiet queue without aborting
 anything. It stops all task admission, so it is short: 30 min by default
 and at most, or up to 24 h with `--long` and a `--reason`. When it lapses the

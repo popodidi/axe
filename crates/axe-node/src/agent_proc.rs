@@ -206,6 +206,9 @@ pub enum Worker {
 /// A process [`kill_tree`] and [`kill_child`] end and reap.
 pub trait Proc {
     fn pid(&self) -> u32;
+    /// Checks for exit without blocking, retaining the status if reaped.
+    #[cfg(target_os = "macos")]
+    fn try_reap(&mut self) -> std::io::Result<Option<ExitStatus>>;
     /// Waits for it to exit (reaps it).
     fn reap(&mut self) -> std::io::Result<ExitStatus>;
 }
@@ -213,6 +216,10 @@ pub trait Proc {
 impl Proc for Child {
     fn pid(&self) -> u32 {
         self.id()
+    }
+    #[cfg(target_os = "macos")]
+    fn try_reap(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        self.try_wait()
     }
     fn reap(&mut self) -> std::io::Result<ExitStatus> {
         self.wait()
@@ -289,6 +296,10 @@ impl Proc for Worker {
             Worker::Spawned(c) => c.id(),
             Worker::Adopted { pid, .. } => *pid,
         }
+    }
+    #[cfg(target_os = "macos")]
+    fn try_reap(&mut self) -> std::io::Result<Option<ExitStatus>> {
+        self.try_wait()
     }
     fn reap(&mut self) -> std::io::Result<ExitStatus> {
         match self {
@@ -435,9 +446,14 @@ pub fn kill_tree(child: &mut impl Proc) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::kill_tree;
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn kill_tree(_child: &mut impl Proc) -> Result<()> {
-    anyhow::bail!("remote abort requires a Linux dispatcher with pidfd support")
+    anyhow::bail!("remote abort requires macOS or Linux with pidfd support")
 }
 
 pub fn kill_child(child: &mut impl Proc) {
