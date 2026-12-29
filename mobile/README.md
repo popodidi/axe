@@ -1,7 +1,7 @@
 # Axe for iPhone and Android
 
 Connects to an Axe server with its address and an API key, shows Desktop's chat
-list, reads a chat live and sends messages. Drafts and messages that were not
+list, reads a chat live, sends messages and opens what a message links to. Drafts and messages that were not
 sent are kept on the phone (`src/writing.ts`).
 
 Expo SDK 58, React Native 0.88.2 and `expo-router`, with no Expo cloud service.
@@ -36,6 +36,22 @@ is committed. The default is **Axe Edge** (`io.axeos.mobile.edge`);
 
 On the server, `axe token create --label phone` prints a key. An Android
 emulator reaches the computer it runs on at `10.0.2.2`.
+
+## What a link opens
+
+A ref or link in a message opens in one sheet over the chat (`src/app/open.tsx`,
+`src/item/`): a task and its runs, a doc, a run, a picture or another file. A
+link inside it opens on top, with Back. `src/links.ts` decides what a link is,
+by Desktop's rules in `packages/client-core`; a web address opens in the
+system's browser sheet. A kind this version does not show says so and offers
+the link.
+
+A stored HTML page opens in a web view of its own (`src/item/page.tsx`). No
+script runs in it, it has no bridge to the app, no origin, no cookies and no
+key. It may load styles, pictures, fonts and media over HTTP and HTTPS, as in
+Desktop (`packages/client-core/src/html-csp.ts`), and nothing else: no request,
+frame or form. It cannot go to another page; a link in it opens only when
+tapped. iOS also refuses plain HTTP there.
 
 ## Addresses
 

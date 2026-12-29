@@ -67,7 +67,7 @@ regenerate it from the repository root with
 | Settings → Runtimes: state, last error and the runtime actions | `components/dashboard/runtimes.tsx`, `lib/runtimes.ts` |
 | Get started checklist (Settings), the first-onboarding hint to Settings and the setup prompts where something is missing | `components/dashboard/start-panel.tsx`, `settings.tsx`, `lib/setup.ts` |
 | New bot, a bot's Settings tab (basics, Telegram card with pairing link and QR), list badge, Settings → Owner | `components/dashboard/new-bot.tsx`, `bot-settings.tsx`, `settings.tsx`, `lib/channels.ts`, `lib/portal-write.ts`, `components/ui/qr-code.tsx` |
-| Run page: trace with event times, conversation replay and the details rail | `components/dashboard/run-log.tsx`, `lib/run-log.ts`, `lib/transcript/` (one parser per harness; `index.ts` picks by the run's harness), `lib/run-meta.ts` |
+| Run page: trace with event times, conversation replay and the details rail | `components/dashboard/run-log.tsx`; in `packages/client-core/src`: `run-log.ts`, `transcript*.ts` (one parser per harness; `transcript.ts` picks by the run's harness), `run-meta.ts` |
 | Stats › Node tab: ranges, run kinds, time-series chart | `lib/node.ts`, `components/dashboard/node.tsx`, `node-chart.tsx` |
 | Stats, bot stats, cost and goal calculations | `lib/stats.ts`, `lib/bot-stats.ts`, `lib/cost.ts`, `lib/goals.ts` |
 | Store view, store previews and the read session | `components/dashboard/store.tsx`, `store-viewer.tsx`, `lib/store.ts` |

@@ -1,7 +1,7 @@
 {
   "name": "@axe-os/client-core",
   "version": "0.1.0",
-  "description": "What every Axe client shares: protocol levels, the version handshake, chat WebSocket frame parsing and the built-in widgets as blocks, on no platform",
+  "description": "What every Axe client shares: protocol levels, the version handshake, chat WebSocket frame parsing, links, runs and their transcripts, and the built-in widgets as blocks, on no platform",
   "license": "MIT OR Apache-2.0",
   "private": true,
   "type": "module",
