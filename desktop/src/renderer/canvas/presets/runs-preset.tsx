@@ -15,7 +15,7 @@ import { runFailed } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useRunPane } from "./overview-parts";
-import { contextLabel, OUTCOME_LABEL, runOutcome } from "./run-text";
+import { contextLabel, OUTCOME_LABEL, runOutcome } from "@axe-os/client-core";
 import styles from "./overview-preset.module.css";
 
 export type RunsFilter = "all" | "running" | "failed";

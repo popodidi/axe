@@ -12,7 +12,7 @@ import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "../testing";
 import { COMMAND, eventually, finish, mount, settle, SEED, timeoutFor } from "../test/dom";
 import { RefDock } from "./ref-chip";
 import { RESOLVED } from "../test/refs";
-import { refView } from "./ref-view";
+import { refView } from "@axe-os/client-core";
 
 type User = ReturnType<typeof mount>["user"];
 const config = mbtConfig({ seed: SEED });

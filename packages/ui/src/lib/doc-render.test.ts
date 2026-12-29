@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  codeLanguage,
-  codeLanguageLabel,
-  docKind,
-  HIGHLIGHT_CHARS,
-  highlightLines,
-} from "./doc-render";
+import { codeLanguage, codeLanguageLabel, docKind } from "@axe-os/client-core";
+import { HIGHLIGHT_CHARS, highlightLines } from "./doc-render";
 
 describe("@axe-os/ui doc-render", () => {
   it("maps extensions, basenames, and MIME types to languages and human-readable labels", () => {

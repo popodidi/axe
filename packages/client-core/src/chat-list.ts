@@ -77,8 +77,8 @@ export function botInitials(raw: string): string {
     .map((p) => p.trim())
     .filter(Boolean);
   if (parts.length >= 2) {
-    const a = Array.from(parts[0])[0] ?? "";
-    const b = Array.from(parts[1])[0] ?? "";
+    const a = Array.from(parts[0]!)[0] ?? "";
+    const b = Array.from(parts[1]!)[0] ?? "";
     return (a + b).toLocaleUpperCase();
   }
   const token = parts[0] ?? cleaned;
@@ -86,7 +86,7 @@ export function botInitials(raw: string): string {
   const camel = token.match(/[A-Z][a-z0-9]*|[a-z0-9]+|[^\x00-\x7F]+/g);
   if (camel && camel.length >= 2) {
     const a = Array.from(camel[0])[0] ?? "";
-    const b = Array.from(camel[1])[0] ?? "";
+    const b = Array.from(camel[1]!)[0] ?? "";
     return (a + b).toLocaleUpperCase();
   }
   const chars = Array.from(token);

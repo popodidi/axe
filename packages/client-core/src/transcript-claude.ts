@@ -1,4 +1,4 @@
-import { duration } from "../run-meta";
+import { duration } from "./run-meta";
 import {
   contentText,
   obj,
@@ -10,7 +10,7 @@ import {
   type Obj,
   type Parser,
   type TranscriptEntry,
-} from "./shared";
+} from "./transcript-shared";
 /** One-line harness events worth a place in the timeline; others stay out. */
 function systemEvent(
   v: Obj,

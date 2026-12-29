@@ -1,4 +1,4 @@
-import { count } from "../run-meta";
+import { count } from "./run-meta";
 import {
   num,
   obj,
@@ -7,7 +7,7 @@ import {
   str,
   toolLabel,
   type Parser,
-} from "./shared";
+} from "./transcript-shared";
 
 const ARGS = ["CommandLine", "Path", "query", "Url", "TaskId"];
 

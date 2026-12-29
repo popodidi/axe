@@ -44,7 +44,7 @@ export {
   type RefView,
   type RefTone,
   type ResolvedRef,
-} from "./components/ref-view";
+} from "@axe-os/client-core";
 export { TocRail, TocFold, useHeadings, useScrollSpy } from "./components/toc";
 export {
   slugify,
@@ -66,39 +66,25 @@ export {
   splitFrontmatter,
   TEXT_PREVIEW_BYTES,
   type PreviewKind,
-} from "./lib/store-utils";
-export { formatTaskStateLabel } from "./lib/task-status";
+} from "@axe-os/client-core";
+export { formatTaskStateLabel } from "@axe-os/client-core";
 export { StateBadge, Facts, Chips, PaneSection, type Tone, type Fact } from "./components/side-pane-primitives";
 export { StoreFacts } from "./components/store-facts";
 export { NodeChain, type ChainNode } from "./components/node-chain";
+export { nodeIdOf, taskNodeOf, type TaskNodeHow } from "@axe-os/client-core";
 export {
   placementFrom,
   chosenNode,
-  nodeIdOf,
-  taskNodeOf,
   waitingFor,
   escalatesOn,
   type NodeLink,
   type PlacementView,
-  type TaskNodeHow,
   type TupleItem,
   type TupleStatus,
   type Unplaced,
 } from "./lib/placement";
-export {
-  codeLanguage,
-  codeLanguageLabel,
-  docKind,
-  highlightLines,
-  HIGHLIGHT_CHARS,
-  imageSrc,
-  imageType,
-  isBinary,
-  parseDelimited,
-  prettyJson,
-  type DocKind,
-  type Token,
-} from "./lib/doc-render";
+export { codeLanguage, codeLanguageLabel, docKind, imageSrc, imageType, isBinary, parseDelimited, prettyJson, type DocKind } from "@axe-os/client-core";
+export { highlightLines, HIGHLIGHT_CHARS, type Token } from "./lib/doc-render";
 export {
   DocPageLayout,
   DocRailHeader,
@@ -117,7 +103,7 @@ export {
   type LogBlock,
   type LogLine,
   type LogPage,
-} from "./lib/run-log";
+} from "@axe-os/client-core";
 export {
   clock,
   count,
@@ -131,17 +117,17 @@ export {
   type RunFile,
   type RunMeta,
   type Runtime,
-} from "./lib/run-meta";
+} from "@axe-os/client-core";
 export { poll, POLL_FLOOR_MS } from "./lib/poll";
 export {
-  antigravity as parseAntigravityTranscript,
+  parseAntigravityTranscript,
   buildTranscript,
-  claude as parseClaudeTranscript,
-  codex as parseCodexTranscript,
-  opencode as parseOpencodeTranscript,
-  pi as parsePiTranscript,
+  parseClaudeTranscript,
+  parseCodexTranscript,
+  parseOpencodeTranscript,
+  parsePiTranscript,
   type TranscriptEntry,
-} from "./lib/transcript";
+} from "@axe-os/client-core";
 export {
   Markdown,
   markdownUrlTransform,

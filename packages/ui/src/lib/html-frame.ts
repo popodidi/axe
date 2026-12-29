@@ -8,6 +8,7 @@
 // (which have nothing to resolve against) become inert. A CSP forbids every
 // script but the frame's own, pinned by a nonce. The doc's own scripts and
 // handlers are removed before it renders.
+import { frameCsp } from "@axe-os/client-core";
 import { markHtmlHeadings, tocEntries, type TocEntry } from "./doc-toc";
 
 // The frame's scroll spy: posts the heading in view (the last past a line
@@ -108,10 +109,6 @@ const FRAME_HOST = `(() => {
   }, true);
 })();
 ${FRAME_WRITE}`;
-
-/** The frame's CSP: styles, pictures, fonts and media, and only the scripts with `nonce`. */
-export const frameCsp = (nonce: string) =>
-  `default-src 'none'; img-src data: http: https:; style-src 'unsafe-inline' data: http: https:; font-src data: http: https:; media-src data: http: https:; form-action 'none'; script-src 'nonce-${nonce}'`;
 
 /** The empty page an app serves with `frameCsp(nonce)`: it asks for its document and shows it. */
 export const frameShell = (nonce: string) =>

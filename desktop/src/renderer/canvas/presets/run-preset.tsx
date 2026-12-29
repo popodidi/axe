@@ -12,7 +12,7 @@ import type { RefsBatchSnapshot, RunsListSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useWorkspaceStore } from "../../workspace-store";
 import { PaneHeaderSlot } from "../pane-header-slot";
-import { asItem, contextLabel, OUTCOME_LABEL, runChatId, runNotice, runOutcome } from "./run-text";
+import { asItem, contextLabel, OUTCOME_LABEL, runChatId, runNotice, runOutcome } from "@axe-os/client-core";
 import { RunStatus, RunView, useRun } from "./run-view";
 import styles from "./run-view.module.css";
 

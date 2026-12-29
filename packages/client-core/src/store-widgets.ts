@@ -34,8 +34,8 @@ export function storeWidgetRef(id: string): string {
  */
 export function storeWidgetIdFromPath(path: string): string | null {
   const m = MANIFEST_PATH_RE.exec(path.trim().replace(/^\/+/, ""));
-  if (!m || m[1].startsWith("axe.")) return null;
-  return m[1];
+  const id = m?.[1];
+  return id && !id.startsWith("axe.") ? id : null;
 }
 
 /** A store widget found in the `widgets/` doc listing. */

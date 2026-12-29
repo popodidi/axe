@@ -12,7 +12,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream } from "node:stream/web";
 import type { BlobMeta, DocBody } from "@axe-os/api-types";
-import { imageSrc, mime } from "@axe-os/ui/image-src";
+import { imageSrc, mime } from "@axe-os/client-core";
 import type { Result } from "../shared/ipc";
 import type { PageMedia } from "./context-menu";
 

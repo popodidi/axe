@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Ask, BotRun, TaskRun } from "@axe-os/api-types";
+import { runFailed } from "@axe-os/client-core";
 import { viewKey } from "./diff";
 import { AxeDataHub } from "./hub";
-import { mergeRuns, runFailed, sortAsks } from "./runs-list";
+import { mergeRuns, sortAsks } from "./runs-list";
 import type { AsksListSnapshot, AsksQuery, AxeTransport, HubClock, RunsListSnapshot, RunsQuery } from "./types";
 
 function taskRun(id: number, over: Partial<TaskRun> = {}): TaskRun {

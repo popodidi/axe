@@ -1,4 +1,4 @@
-import type { NodeSummary } from "../shared/api-types";
+import type { NodeSummary } from "@axe-os/api-types";
 
 /** A node id's title: its host for a generated id (a UUID), else its name (as the portal's `nodeTitle`). */
 export function nodeTitleOf(id: string, nodes: NodeSummary[] | undefined): string {

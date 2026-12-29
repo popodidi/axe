@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BotRun, TaskRun } from "@axe-os/api-types";
-import type { RunLogSnapshot } from "@axe-os/data-hub";
-import { runNotice, runStart, stepOf, stepTime } from "./run-text";
+import { runNotice, runStart, stepOf, stepTime, type RunLogState } from "./run-text";
 
 const bot = { id: 5, bot: "cos", ended_at: null } as BotRun;
 const prompt = (text: string) => ({ files: { prompt: { text } }, wakes: { message: 1 } });
@@ -52,8 +51,8 @@ describe("one step as a line", () => {
 });
 
 describe("why there is no log", () => {
-  const snap = (over: Partial<RunLogSnapshot>) =>
-    ({ source: "bot", runId: 5, run: { ended_at: "2026-12-28T00:00:00Z" }, lines: [], pruned: false, unavailable: null, error: null, errorStatus: null, ...over }) as RunLogSnapshot;
+  const snap = (over: Partial<RunLogState>) =>
+    ({ source: "bot", runId: 5, run: { ended_at: "2026-12-28T00:00:00Z" }, lines: [], pruned: false, unavailable: null, error: null, errorStatus: null, ...over }) as RunLogState;
   it.each([
     ["pruned", { pruned: true, unavailable: "Log pruned by the node's log retention" }],
     ["offline", { unavailable: "Node unavailable", retryable: true }],
@@ -64,7 +63,7 @@ describe("why there is no log", () => {
     ["denied", { error: "Access denied (HTTP 403)", errorStatus: 403 }],
     ["missing", { error: "bot run 5 not found", errorStatus: 404 }],
     ["error", { error: "Failed", errorStatus: 500 }],
-  ] as [string, Partial<RunLogSnapshot>][])("%s", (kind, over) => {
+  ] as [string, Partial<RunLogState>][])("%s", (kind, over) => {
     expect(runNotice(snap(over), "studio")?.kind).toBe(kind);
   });
   it("says nothing while the log is there or still loading", () => {

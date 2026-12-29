@@ -4,6 +4,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, duration, epochMs, fullDate, LiveDot, PaneSection, Skeleton, Tag } from "@axe-os/ui";
+import { classifyRunState, runHintsFromEvents } from "@axe-os/client-core";
 import type { TaskEvent, TaskRun as TaskRunRow } from "@axe-os/api-types";
 import type { TaskRunsSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost } from "../../../shared/canvas/contract";
@@ -11,66 +12,6 @@ import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
 import { RunStatus, RunView, useRun } from "./run-view";
 import styles from "./task-runs.module.css";
-
-type RunStateTone = "running" | "completed" | "unknown" | "failed";
-
-export function classifyRunState(run: Pick<TaskRunRow, "ended_at" | "exit_code" | "end_reason"> | null | undefined): {
-  tone: RunStateTone;
-  label: string;
-} {
-  if (!run) return { tone: "unknown", label: "Loading run" };
-  if (!run.ended_at) return { tone: "running", label: "Running" };
-  if (run.exit_code === 0) return { tone: "completed", label: "Completed" };
-  if (run.exit_code === null) {
-    return {
-      tone: "unknown",
-      label: `Ended · ${run.end_reason || "exit unknown"}`,
-    };
-  }
-  return {
-    tone: "failed",
-    label:
-      run.end_reason && run.end_reason !== "exit"
-        ? `Failed · ${run.end_reason} (exit ${run.exit_code})`
-        : `Failed · exit ${run.exit_code}`,
-  };
-}
-
-/** Extracts optional runtime/model hint from `run_start` lifecycle events without inventing values. */
-function runHintsFromEvents(events: TaskEvent[]): Map<string, { model?: string; harness?: string }> {
-  const byClaimOrLog = new Map<string, { model?: string; harness?: string }>();
-  for (const ev of events) {
-    if (ev.kind !== "run_start" || !ev.body) continue;
-    try {
-      const parsed = JSON.parse(ev.body) as Record<string, unknown>;
-      if (!parsed || typeof parsed !== "object") continue;
-      const useStr = typeof parsed.use === "string" ? parsed.use : "";
-      const [useHarness = "", useModel = ""] = useStr.split(":");
-      const cmd = Array.isArray(parsed.cmd) ? parsed.cmd.map(String) : [];
-      let cmdModel = "";
-      for (let i = 0; i < cmd.length; i++) {
-        if ((cmd[i] === "--model" || cmd[i] === "-m") && i + 1 < cmd.length) {
-          cmdModel = cmd[i + 1];
-          break;
-        }
-        if (cmd[i].startsWith("--model=")) {
-          cmdModel = cmd[i].slice("--model=".length);
-          break;
-        }
-      }
-      const hint = {
-        harness: (typeof parsed.harness === "string" && parsed.harness) || useHarness || undefined,
-        model: useModel || cmdModel || undefined,
-      };
-      if (typeof parsed.log === "string" && parsed.log) {
-        byClaimOrLog.set(parsed.log, hint);
-      }
-    } catch {
-      /* Ignore malformed event JSON. */
-    }
-  }
-  return byClaimOrLog;
-}
 
 /** One of the task's runs, in place of the list. */
 function TaskRun({ runId, known, host, onBack }: { runId: number; known: TaskRunRow | null; host: CanvasBoxHost; onBack: () => void }) {

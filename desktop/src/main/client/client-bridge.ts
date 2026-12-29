@@ -85,11 +85,6 @@ const fail = <T>(status: number, error: string): Result<T> => ({ ok: false, stat
 /** The query that names the node a runtime route is about. */
 const onNode = (node: string | undefined) => (node ? `?${new URLSearchParams({ node }).toString()}` : "");
 
-const runPath = ({ source, runId }: import("@axe-os/data-hub").RunKey) => (source === "bot" ? `/api/bot-runs/${runId}` : `/api/runs/${runId}`);
-/** How long a blob link a ref chip opens stays valid: an hour, enough to
- * open and reload it, short-lived in the browser's history. */
-export const BLOB_LINK_TTL = 3600;
-
 /** The most a batch of telemetry may take, its answer with it, and the most of an answer that is read. */
 const RELAY_MS = 20_000;
 const RELAY_REPLY = 4096;
@@ -339,7 +334,7 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
 
   // ---- onboarding: nodes, runtimes, their logins -------------------------
 
-  async listNodes(signal?: AbortSignal): Promise<Result<NodeSummary[]>> {
+  override async listNodes(signal?: AbortSignal): Promise<Result<NodeSummary[]>> {
     const r = await this.request<unknown>("GET", "/api/nodes", undefined, signal);
     return r.ok ? { ok: true, value: nodesFrom(r.value, await this.machineId) } : r;
   }
@@ -461,20 +456,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     });
   }
 
-  /** Stops the live run of each bot in this chat's own context (`axe_chat:<id>`), never its runs elsewhere. */
-  async stopRun(chatId: number): Promise<Result<{ stopped: boolean }>> {
-    const chat = await this.request<Chat>("GET", `/api/chats/${chatId}`);
-    if (!chat.ok) return chat;
-    const bots = chat.value.members.map((m) => m.principal).filter((p) => p.startsWith("bot:"));
-    const all = await Promise.all(
-      bots.map((p) => this.request<unknown>("POST", `/api/bots/${encodeURIComponent(p.slice("bot:".length))}/stop`, { context: `axe_chat:${chatId}` })),
-    );
-    // Not a failure: the bot has no run here now, or never had one.
-    const failed = all.find((r) => !r.ok && !/ has no (live run|context)\b/.test(r.error));
-    if (failed && !failed.ok) return failed;
-    return { ok: true, value: { stopped: all.some((r) => r.ok) } };
-  }
-
   updateChat(chatId: number, body: import("@axe-os/api-types").ChatEditBody) {
     return this.request<Chat>("PATCH", `/api/chats/${chatId}`, body);
   }
@@ -499,17 +480,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     return { ok: true, value: { sha256: v.sha256, name: f.name, mime: f.mime, size: typeof v.size === "number" ? v.size : f.bytes.byteLength } };
   }
 
-  /** A signed link path to a blob (`/b/<sha>?exp=..&sig=..`, valid
-   * [`BLOB_LINK_TTL`] seconds) from the server's own signer
-   * (`POST /api/blobs/<sha>/link`, the same signature `axe blob add --link`
-   * and a message's blob links carry): what a `blob:` ref chip opens. */
-  async blobLink(sha256: string): Promise<Result<string>> {
-    const r = await this.request<{ path?: unknown }>("POST", `/api/blobs/${sha256}/link`, { ttl: BLOB_LINK_TTL });
-    if (!r.ok) return r;
-    const path = r.value?.path;
-    return typeof path === "string" && path.startsWith(`/b/${sha256}?`) ? { ok: true, value: path } : fail(502, "the server sent no blob link");
-  }
-
   /** A blob's bytes with the token attached (the `axe-blob:` handler). */
   blob(sha256: string, range?: string | null): Promise<Response> {
     const headers = this.headers(false);
@@ -530,19 +500,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     } catch {
       return fail(0, "the server cannot be reached");
     }
-  }
-
-  /** Canvas primitive reads (routed exclusively through Main's AxeDataHub). */
-  getDoc(path: string, version?: string, signal?: AbortSignal) {
-    const p = new URLSearchParams({ path });
-    if (version) p.set("version", version);
-    return this.request<import("@axe-os/api-types").DocBody>("GET", `/api/docs/file?${p}`, undefined, signal);
-  }
-
-  async getDocLog(path: string, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").DocVersion[]>> {
-    const p = new URLSearchParams({ path });
-    const r = await this.request<unknown>("GET", `/api/docs/log?${p}`, undefined, signal);
-    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").DocVersion[]) : [] } : r;
   }
 
   /** Docs under `prefix` (`GET /api/docs?prefix=`): path, size, version, updated_at. */
@@ -588,74 +545,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     }
     const comments = Array.isArray(v?.comments) ? (v.comments as import("@axe-os/api-types").DocComment[]) : [];
     return { ok: true, value: { comments, version: typeof v?.version === "string" ? v.version : version } };
-  }
-
-  async getBlobMeta(sha256: string, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").BlobMeta>> {
-    const sha = sha256.toLowerCase();
-    const refRes = await this.resolveRefs([`blob:${sha}`], signal);
-    const meta: import("@axe-os/api-types").BlobMeta = { sha256: sha };
-    if (refRes.ok && refRes.value.length > 0) {
-      const ref = refRes.value[0];
-      if (ref.status === "missing") return fail(404, `Blob ${sha.slice(0, 12)} not found`);
-      if (typeof ref.title === "string") meta.name = ref.title;
-      if (typeof ref.mime === "string") meta.content_type = ref.mime;
-      if (typeof ref.size === "number") meta.size = ref.size;
-    }
-    if (!meta.content_type || meta.size === undefined) {
-      try {
-        const head = await this.raw("HEAD", `/api/blobs/${sha}`, undefined, undefined, signal);
-        if (head.ok) {
-          const ct = head.headers.get("content-type");
-          const cl = head.headers.get("content-length");
-          if (ct && !meta.content_type) meta.content_type = ct;
-          if (cl && meta.size === undefined) {
-            const parsed = Number(cl);
-            if (Number.isFinite(parsed) && parsed >= 0) meta.size = parsed;
-          }
-        } else if (!refRes.ok) {
-          return fail(head.status, `HTTP ${head.status}`);
-        }
-      } catch {
-        if (!refRes.ok) return refRes;
-      }
-    }
-    return { ok: true, value: meta };
-  }
-
-  getTask(taskId: number, signal?: AbortSignal) {
-    return this.request<import("@axe-os/api-types").Task>("GET", `/api/tasks/${taskId}`, undefined, signal);
-  }
-
-  async getTaskEvents(taskId: number, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").TaskEvent[]>> {
-    const r = await this.request<unknown>("GET", `/api/tasks/${taskId}/events`, undefined, signal);
-    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").TaskEvent[]) : [] } : r;
-  }
-
-  async listTaskRuns(taskId: number, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").TaskRun[]>> {
-    const r = await this.request<unknown>("GET", `/api/runs?task=${taskId}&limit=200`, undefined, signal);
-    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as import("@axe-os/api-types").TaskRun[]) : [] } : r;
-  }
-
-  getRunLog(
-    run: import("@axe-os/data-hub").RunKey,
-    q?: import("@axe-os/api-types").RunLogQuery,
-    signal?: AbortSignal,
-  ): Promise<Result<import("@axe-os/api-types").RunLogReply>> {
-    const params = new URLSearchParams();
-    if (q?.after !== undefined) params.set("after", String(q.after));
-    if (q?.before !== undefined) params.set("before", String(q.before));
-    if (q?.generation) params.set("generation", q.generation);
-    const qs = params.toString();
-    return this.request<import("@axe-os/api-types").RunLogReply>(
-      "GET",
-      `${runPath(run)}/log${qs ? `?${qs}` : ""}`,
-      undefined,
-      signal,
-    );
-  }
-
-  getRunMeta(run: import("@axe-os/data-hub").RunKey, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").RunMeta>> {
-    return this.request<import("@axe-os/api-types").RunMeta>("GET", `${runPath(run)}/meta`, undefined, signal);
   }
 
   /**

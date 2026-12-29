@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Alert, formatTaskStateLabel, fullDate, Markdown, PaneSection, Skeleton, StatusIcon, Tabs, taskNodeOf } from "@axe-os/ui";
 import type { NodesListSnapshot, TaskDetailSnapshot, TaskEventsSnapshot, TaskRunsSnapshot } from "@axe-os/data-hub";
-import { nodeTitleOf } from "../../node-title";
+import { nodeTitleOf } from "@axe-os/client-core";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useCanvasMarkdown } from "../canvas-markdown";

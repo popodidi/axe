@@ -1,12 +1,18 @@
-import type { LogLine } from "../run-log";
-import { antigravity } from "./antigravity";
-import { claude } from "./claude";
-import { codex } from "./codex";
-import { opencode } from "./opencode";
-import { pi } from "./pi";
-import { obj, replay, str, type Parser } from "./shared";
-export type { TranscriptEntry } from "./shared";
-export { antigravity, claude, codex, opencode, pi };
+import type { LogLine } from "./run-log";
+import { antigravity } from "./transcript-antigravity";
+import { claude } from "./transcript-claude";
+import { codex } from "./transcript-codex";
+import { opencode } from "./transcript-opencode";
+import { pi } from "./transcript-pi";
+import { obj, replay, str, type Parser } from "./transcript-shared";
+export type { TranscriptEntry } from "./transcript-shared";
+export {
+  antigravity as parseAntigravityTranscript,
+  claude as parseClaudeTranscript,
+  codex as parseCodexTranscript,
+  opencode as parseOpencodeTranscript,
+  pi as parsePiTranscript,
+};
 
 /** Each harness's reader, by its name in `harness.rs`. */
 const PARSERS: Record<string, Parser> = {

@@ -10,7 +10,7 @@ import { HudContext, createHud } from "../../hud-store";
 import { WorkspaceContext, createWorkspaceStore, useWorkspace } from "../../workspace-store";
 import { ToastProvider } from "@axe-os/ui";
 import { LinkDispatchProvider } from "../link-context";
-import { contextLabel } from "./run-text";
+import { contextLabel } from "@axe-os/client-core";
 import { runCounts, RunsPreset } from "./runs-preset";
 
 if (typeof globalThis.ResizeObserver === "undefined") {

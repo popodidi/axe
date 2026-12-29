@@ -39,10 +39,10 @@ import type { BotRun, NodeSummary, TaskRun } from "@axe-os/api-types";
 import type { NodesListSnapshot, RunKey, RunLogSnapshot, RunMetaSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost } from "../../../shared/canvas/contract";
 import { Elapsed, WorkingGlyph } from "../../components/bot-status";
-import { nodeTitleOf } from "../../node-title";
+import { nodeTitleOf } from "@axe-os/client-core";
 import { useCanvasMarkdown } from "../canvas-markdown";
 import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownUrlTransform } from "../markdown-media";
-import { asItem, OUTCOME_LABEL, runNotice, runOutcome, runStart, stepOf, stepTime, type RunNotice, type StepIcon } from "./run-text";
+import { asItem, OUTCOME_LABEL, runNotice, runOutcome, runStart, stepOf, stepTime, type RunNotice, type StepIcon } from "@axe-os/client-core";
 import styles from "./run-view.module.css";
 
 export type RunFilter = "all" | "messages" | "tools" | "errors";

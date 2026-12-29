@@ -1,4 +1,4 @@
-import { formatLog, type LogLine } from "../run-log";
+import { formatLog, type LogLine } from "./run-log";
 export type Obj = Record<string, unknown>;
 export const obj = (v: unknown): Obj =>
   v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {};

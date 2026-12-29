@@ -3,7 +3,7 @@ import { actionIcons, controlHeight, kindIcons, radius, refIcons, type Icon } fr
 import { attachmentsOf, flagsOf, isVoice, refsOf, type Attachment, type ChatMessage, type ResolvedRef } from "@axe-os/api-types";
 import { memo, useEffect, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import { byteSize, refView } from "../../../packages/ui/src/components/ref-view";
+import { byteSize, refView } from "@axe-os/client-core";
 import { useTheme } from "../theme";
 import type { Unsent } from "../writing";
 import { Glyph } from "./glyphs";

@@ -15,7 +15,8 @@ export {
   serviceSummary,
   sortGoals,
 } from "./ops-lists";
-export { asksListKey, DEFAULT_RUNS_LIMIT, mergeRuns, runFailed, runsListKey, sortAsks } from "./runs-list";
+export { runFailed } from "@axe-os/client-core";
+export { asksListKey, DEFAULT_RUNS_LIMIT, mergeRuns, runsListKey, sortAsks } from "./runs-list";
 export { ACTIVE_TASKS, selectTasks, taskMatches, tasksListFetchKey } from "./tasks-list";
 export { TOPIC_PACE_MS, VIEW_TOPICS, viewsOf, type HubTopic } from "./topics";
 export type {
