@@ -41,28 +41,20 @@ import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
 import {
   isStoreWidgetId,
   normalizeRef,
+  parseAppLink as parseLink,
   parseRef,
   parseRunId,
   portalPath,
   storeWidgetIdFromPath,
   storeWidgetManifestPath,
   storeWidgetRef,
+  type ParsedAppLink,
 } from "@axe-os/client-core";
 import { loadStoreWidget } from "./canvas/store-widgets";
 import type { HudStore, PaneView } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";
 
-const SAFE_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 const SHA256_RE = /^[0-9a-f]{64}$/i;
-
-export type ParsedAppLink =
-  | { kind: "anchor"; hash: string }
-  | { kind: "preset"; widgetId: "axe.doc" | "axe.task" | "axe.run" | "axe.blob" | "axe.chat" | "axe.browser"; bindings: Record<string, unknown> }
-  | { kind: "bot"; bot: string }
-  | { kind: "widget"; id: string }
-  | { kind: "portal_ref"; ref: string }
-  | { kind: "external"; url: string }
-  | { kind: "denied"; reason: "unsafe_protocol" | "invalid_target" };
 
 /**
  * Extension hook for Phase 2 (`axe.browser`).
@@ -215,185 +207,9 @@ async function openInDefaultBrowser(rawTarget: string, parsed: ParsedAppLink, ap
   return ref ? { ok: true, action: "portal", ref } : { ok: true, action: "external", url: url! };
 }
 
-/** Parses a ref string or URL into a canonical app link target. */
+/** Parses a ref string or URL into a canonical app link target (client-core's app-link.ts). */
 export function parseAppLink(rawTarget: string, serverHost?: string, serverUrl?: string): ParsedAppLink {
-  const target = rawTarget.trim();
-  if (!target) return { kind: "denied", reason: "invalid_target" };
-
-  // 1. In-document anchor (`#heading-id`).
-  if (target.startsWith("#")) {
-    return { kind: "anchor", hash: target.slice(1) };
-  }
-
-  // 2. Typed axe ref (`doc:...`, `task:...`, `blob:...`, `chat:...`, etc.).
-  const ref = parseRef(target);
-  if (ref) {
-    switch (ref.kind) {
-      case "doc": {
-        const cleanPath = ref.id.split(/[#?]/)[0].replace(/^\/+/, "");
-        if (!cleanPath) return { kind: "denied", reason: "invalid_target" };
-        return { kind: "preset", widgetId: "axe.doc", bindings: { path: cleanPath } };
-      }
-      case "task": {
-        if (!/^\d+$/.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
-        const taskId = Number(ref.id);
-        if (!Number.isSafeInteger(taskId) || taskId <= 0) return { kind: "denied", reason: "invalid_target" };
-        return { kind: "preset", widgetId: "axe.task", bindings: { taskId } };
-      }
-      case "run": {
-        const run = parseRunId(ref.id);
-        return run ? { kind: "preset", widgetId: "axe.run", bindings: run } : { kind: "denied", reason: "invalid_target" };
-      }
-      case "blob": {
-        if (!SHA256_RE.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
-        return { kind: "preset", widgetId: "axe.blob", bindings: { sha256: ref.id.toLowerCase() } };
-      }
-      case "chat": {
-        const [rawId, search = ""] = ref.id.split("?");
-        if (!/^\d+$/.test(rawId)) return { kind: "denied", reason: "invalid_target" };
-        const chatId = Number(rawId);
-        if (!Number.isSafeInteger(chatId) || chatId <= 0) return { kind: "denied", reason: "invalid_target" };
-        const threadRaw = new URLSearchParams(search).get("thread");
-        const threadId = threadRaw && /^\d+$/.test(threadRaw) ? Number(threadRaw) : undefined;
-        return {
-          kind: "preset",
-          widgetId: "axe.chat",
-          bindings: { chatId, ...(threadId && Number.isSafeInteger(threadId) && threadId > 0 ? { threadId } : {}) },
-        };
-      }
-      case "bot": {
-        if (!/^[a-z0-9][a-z0-9-]{0,39}$/i.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
-        return { kind: "bot", bot: ref.id };
-      }
-      case "tunnel": {
-        if (!/^[a-z0-9][a-z0-9-]*$/i.test(ref.id)) return { kind: "denied", reason: "invalid_target" };
-        return { kind: "preset", widgetId: "axe.browser", bindings: { tunnelId: ref.id } };
-      }
-      case "widget":
-        return isStoreWidgetId(ref.id) ? { kind: "widget", id: ref.id } : { kind: "denied", reason: "invalid_target" };
-      default:
-        return { kind: "portal_ref", ref: `${ref.kind}:${ref.id}` };
-    }
-  }
-
-  // 3. Relative portal path (`/d/<path>`, `/tasks/<id>`, `/b/<sha256>`).
-  if (target.startsWith("/")) {
-    const mapped = parsePortalPathname(target);
-    if (mapped) return mapped;
-    return { kind: "denied", reason: "invalid_target" };
-  }
-
-  // 4. Full URL: enforce protocol allowlist first.
-  let parsed: URL;
-  try {
-    parsed = new URL(target);
-  } catch {
-    return { kind: "denied", reason: "invalid_target" };
-  }
-
-  if (!SAFE_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
-    return { kind: "denied", reason: "unsafe_protocol" };
-  }
-
-  // Recognize same-host portal links (`http(s)://<serverHost>/d/...`, `/tasks/...`, `/b/...`).
-  if ((parsed.protocol === "http:" || parsed.protocol === "https:") && serverHost) {
-    const normalizedServer = serverHost.replace(/^https?:\/\//i, "").replace(/\/.*$/, "").toLowerCase();
-    if (parsed.host.toLowerCase() === normalizedServer) {
-      const mapped = parsePortalPathname(parsed.pathname + parsed.search);
-      if (mapped) return mapped;
-    }
-  }
-
-  // Recognize active-server blob-host links (`b.<host>` / `b-<host>` serving `/b/<sha256>[/<name>]`).
-  if (serverUrl && isActiveServerBlobOrigin(parsed.toString(), serverUrl)) {
-    const mapped = parsePortalPathname(parsed.pathname + parsed.search);
-    if (mapped?.kind === "preset" && mapped.widgetId === "axe.blob") {
-      return mapped;
-    }
-  }
-
-  return { kind: "external", url: parsed.toString() };
-}
-
-function parsePortalPathname(pathWithQuery: string): ParsedAppLink | null {
-  const [pathname, search = ""] = pathWithQuery.split("?");
-  const params = new URLSearchParams(search);
-
-  // `/d/<doc path>`
-  if (pathname.startsWith("/d/")) {
-    const raw = pathname.slice(3);
-    const decoded = raw
-      .split("/")
-      .filter(Boolean)
-      .map((s) => {
-        try {
-          return decodeURIComponent(s);
-        } catch {
-          return s;
-        }
-      })
-      .join("/");
-    if (!decoded) return null;
-    const version = params.get("version") || undefined;
-    // A link to a widget's manifest names the widget; a pinned version stays the doc.
-    const widgetId = version ? null : storeWidgetIdFromPath(decoded);
-    if (widgetId) return { kind: "widget", id: widgetId };
-    return {
-      kind: "preset",
-      widgetId: "axe.doc",
-      bindings: { path: decoded, ...(version ? { version } : {}) },
-    };
-  }
-
-  // `/tasks/<id>`
-  const taskMatch = /^\/tasks\/(\d+)(?:\/|$)/.exec(pathname);
-  if (taskMatch) {
-    const taskId = Number(taskMatch[1]);
-    if (Number.isSafeInteger(taskId) && taskId > 0) {
-      return { kind: "preset", widgetId: "axe.task", bindings: { taskId } };
-    }
-  }
-
-  // `/b/<sha256>[/<name>]`
-  const blobMatch = /^\/b\/([0-9a-f]{64})(?:\/([^/]+))?/i.exec(pathname);
-  if (blobMatch) {
-    let name: string | undefined;
-    if (blobMatch[2]) {
-      try {
-        name = decodeURIComponent(blobMatch[2]);
-      } catch {
-        name = blobMatch[2];
-      }
-    }
-    return {
-      kind: "preset",
-      widgetId: "axe.blob",
-      bindings: { sha256: blobMatch[1].toLowerCase(), ...(name ? { name } : {}) },
-    };
-  }
-
-  // `/bots/<name>`
-  const botMatch = /^\/bots\/([a-z0-9][a-z0-9-]{0,39})(?:\/|$)/i.exec(pathname);
-  if (botMatch) {
-    return { kind: "bot", bot: botMatch[1] };
-  }
-
-  // `/chats/<id>`
-  const chatMatch = /^\/chats\/(\d+)(?:\/|$)/.exec(pathname);
-  if (chatMatch) {
-    const chatId = Number(chatMatch[1]);
-    if (Number.isSafeInteger(chatId) && chatId > 0) {
-      const threadRaw = params.get("thread");
-      const threadId = threadRaw && /^\d+$/.test(threadRaw) ? Number(threadRaw) : undefined;
-      return {
-        kind: "preset",
-        widgetId: "axe.chat",
-        bindings: { chatId, ...(threadId && Number.isSafeInteger(threadId) && threadId > 0 ? { threadId } : {}) },
-      };
-    }
-  }
-
-  return null;
+  return parseLink(rawTarget, { parseUrl: (url) => new URL(url), serverHost, isBlobHost: (url) => isActiveServerBlobOrigin(url, serverUrl) });
 }
 
 /** Opens a pane via strict manual split override, new workspace tab, or default right-hand auto-split. */

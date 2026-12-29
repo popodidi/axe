@@ -34,7 +34,7 @@ export const PORTAL_PAGES: Record<string, string> = { runtimes: "/settings?secti
  * blob has no unsigned page: Main asks the server to sign a link for it
  * (`ClientBridge.blobLink`). */
 export function portalPath(ref: string): string | null {
-  if (ref.startsWith("page:")) return Object.hasOwn(PORTAL_PAGES, ref.slice(5)) ? PORTAL_PAGES[ref.slice(5)] : null;
+  if (ref.startsWith("page:")) return Object.hasOwn(PORTAL_PAGES, ref.slice(5)) ? PORTAL_PAGES[ref.slice(5)]! : null;
   const r = parseRef(ref);
   if (!r) return null;
   const seg = (s: string) => s.split("/").filter(Boolean).map(encodeURIComponent).join("/");
@@ -105,3 +105,13 @@ export function refWords(text: string, known: ReadonlySet<string>): { start: num
   }
   return out;
 }
+
+/** Message text without code and link text, where a `kind:id` word stays text. */
+const proseOf = (text: string) =>
+  text
+    .replace(/```[\s\S]*?(```|$)/g, " ")
+    .replace(/`[^`\n]*`/g, " ")
+    .replace(/\[[^\]\n]*\]\([^)\n]*\)/g, " ");
+
+/** The refs a message's text names inline; one named only in code or a link shows under the text. */
+export const inlineRefs = (text: string, known: ReadonlySet<string>) => new Set(refWords(proseOf(text), known).map((w) => w.ref));

@@ -10,6 +10,8 @@ import * as SecureStore from "expo-secure-store";
 import { flagsOf } from "@axe-os/api-types";
 import { AppState, type AppStateStatus } from "react-native";
 import { version } from "../package.json";
+import { forgetFiles } from "./files-kept";
+import { Presses } from "./presses";
 import { openSocket, type Sign } from "./socket";
 import { store } from "./store";
 import { Writing } from "./writing";
@@ -63,6 +65,7 @@ export class Session {
   private readonly link: ServerLink;
   readonly hub: AxeDataHub;
   readonly writing: Writing;
+  readonly presses: Presses;
   private listeners = new Set<() => void>();
   private snapshot: SessionState;
   private away = false;
@@ -81,8 +84,9 @@ export class Session {
     this.writing = new Writing(
       store,
       () => ({ server: this.snapshot.server?.url ?? "", principal: this.link.state.principal }),
-      (chatId, text, idempotencyKey) => this.hub.action({ type: "sendMessage", chatId, text, attachments: [], idempotencyKey }),
+      (chatId, text, idempotencyKey, replyTo) => this.hub.action({ type: "sendMessage", chatId, text, attachments: [], idempotencyKey, replyTo }),
     );
+    this.presses = new Presses((m, data, idempotencyKey) => this.hub.action({ type: "pressButton", chatId: m.chat_id, msgId: m.id, data, idempotencyKey }));
     this.snapshot = { ready: false, server: null, conn: this.link.state };
     this.link.onState((conn) => {
       this.hub.setPrincipal(conn.principal);
@@ -127,6 +131,7 @@ export class Session {
 
   /** Reads the saved server and connects to it; then follows the app in and out of the background. */
   async open() {
+    forgetFiles();
     const server = readServer(await SecureStore.getItemAsync(STORE, KEEP).catch(() => null));
     this.set({ ready: true, server });
     if (server) this.use(server);
@@ -134,6 +139,7 @@ export class Session {
   }
 
   private use(server: Server) {
+    this.presses.forget();
     this.hub.setConnected(false);
     this.hub.reset();
     void this.link.configure({ serverUrl: server.url, bearerToken: server.key });
@@ -145,15 +151,26 @@ export class Session {
     this.use(server);
   }
 
-  /** Forgets the server, its key and what was written for it. */
+  /** Forgets the server, its key, what was written for it and the files opened from it. */
   async disconnect() {
     if (this.snapshot.server) this.writing.forget(this.snapshot.server.url);
+    forgetFiles();
     await SecureStore.deleteItemAsync(STORE, KEEP);
     this.link.stop();
     this.hub.setConnected(false);
     this.hub.reset();
     this.set({ server: null });
   }
+
+  /** A stored file's bytes, as they come. */
+  file(sha256: string, signal: AbortSignal) {
+    const { server } = this.snapshot;
+    if (!server) return Promise.reject(new Error("Not connected"));
+    return fetch(`${server.url}/api/blobs/${sha256}`, { headers: { authorization: `Bearer ${server.key}` }, redirect: "error", signal });
+  }
+
+  desktops = (signal?: AbortSignal) => this.link.listDesktops(signal);
+  openOnDesktop = (clientId: string, target: string) => this.link.openOnDesktop(clientId, target);
 
   retry = () => void this.link.retry();
 

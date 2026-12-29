@@ -4,19 +4,15 @@
 // and gets `data-callout="<type>"`, which the Markdown renderer draws as a
 // callout (callout.tsx). Markdown cannot set that property
 // itself, since raw HTML is not rendered and sanitizing runs first.
+import { CALLOUT_MARKER, type CalloutType } from "@axe-os/client-core";
 import type { Element, Root } from "hast";
-
-export const CALLOUTS = ["note", "tip", "important", "warning", "caution"] as const;
-export type CalloutType = (typeof CALLOUTS)[number];
-
-const MARKER = /^\[!(note|tip|important|warning|caution)\][ \t]*(?:\r?\n|$)/i;
 
 function callout(quote: Element): CalloutType | undefined {
   const p = quote.children.find((c) => c.type === "element");
   if (p?.type !== "element" || p.tagName !== "p") return undefined;
   const first = p.children[0];
   if (first?.type !== "text") return undefined;
-  const m = first.value.match(MARKER);
+  const m = first.value.match(CALLOUT_MARKER);
   if (!m) return undefined;
   first.value = first.value.slice(m[0].length);
   if (first.value === "") p.children.shift();

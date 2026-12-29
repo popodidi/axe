@@ -1,8 +1,12 @@
 # Axe for iPhone and Android
 
 Connects to an Axe server with its address and an API key, shows Desktop's chat
-list, reads a chat live and sends messages. Drafts and messages that were not
-sent are kept on the phone (`src/writing.ts`).
+list, reads a chat live and sends messages. It opens and starts threads, replies
+to a message, lists all threads of a chat and the runs of its bot, presses a
+bot's buttons and opens what a message links to. Drafts, replies and messages
+that were not sent are kept on the phone (`src/writing.ts`); a press that is
+tried again is still one press (`src/presses.ts`). What a message says and
+offers comes from `packages/client-core/src/messages.ts`, for Desktop too.
 
 Expo SDK 58, React Native 0.88.2 and `expo-router`, with no Expo cloud service.
 It has its own `npm install`: React Native needs one exact React version, which
@@ -56,6 +60,22 @@ tests. A new screen gets its steps there.
 The version is the next minor's, as for Axe Edge on the Mac, and the build
 number is the run's (`app.config.ts`). The iPhone app is not signed, and the APK
 has a public test key: neither is for a store.
+
+## What a link opens
+
+A ref or link in a message opens in one sheet over the chat (`src/app/open.tsx`,
+`src/item/`): a task and its runs, a doc, a run, a picture or another file. A
+link inside it opens on top, with Back. `src/links.ts` decides what a link is,
+by Desktop's rules in `packages/client-core`; a web address opens in the
+system's browser sheet. A kind this version does not show says so and offers
+the link.
+
+A stored HTML page opens in a web view of its own (`src/item/page.tsx`). No
+script runs in it, it has no bridge to the app, no origin, no cookies and no
+key. It may load styles, pictures, fonts and media over HTTP and HTTPS, as in
+Desktop (`packages/client-core/src/html-csp.ts`), and nothing else: no request,
+frame or form. It cannot go to another page; a link in it opens only when
+tapped. iOS also refuses plain HTTP there.
 
 ## Addresses
 

@@ -4,7 +4,7 @@
 // Portal (`/d` DocPage) and Axe Desktop (`axe.doc` canvas preset).
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { tocEntries, type TocEntry } from "../lib/doc-toc";
-import { fullDate } from "../lib/store-utils";
+import { fullDate } from "@axe-os/client-core";
 import { Button } from "./button";
 import { cx } from "./cx";
 import type { HtmlToc } from "./html-doc";

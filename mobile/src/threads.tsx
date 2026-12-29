@@ -1,0 +1,129 @@
+/** Threads in every list: a chat's few on the home screen and in its title's menu, and all of them on their own page. */
+import type { Chat } from "@axe-os/api-types";
+import { ACTION_WORDS, ago, allThreadsLabel, botInitials, botState, canManageThread, displayThreadTitle } from "@axe-os/client-core";
+import { actionIcons, controlHeight } from "@axe-os/tokens";
+import { router } from "expo-router";
+import { useState } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
+import { act, useSession } from "./hooks";
+import { GUTTER, useTheme } from "./theme";
+import { Dot, Glyph, Mark, useScale } from "./ui/glyphs";
+import { Menu, MenuItem } from "./ui/menu";
+import { T } from "./ui/text";
+
+export const TILE = 38;
+export const GAP = 12;
+
+export const openChat = (id: number, parent?: number | null) => router.push({ pathname: "/chat/[id]", params: parent ? { id, parent } : { id } });
+
+export function Tile({ name, working }: { name: string; working: boolean }) {
+  const theme = useTheme();
+  const scale = useScale();
+  const px = TILE * scale;
+  const dot = 11 * scale;
+  return (
+    <View style={{ width: px, height: px }}>
+      <View style={[s.tile, { borderRadius: 11 * scale, backgroundColor: theme.surface2, borderColor: theme.borderColor }]}>
+        <T allowFontScaling={false} weight="600" color="textSecondary" style={{ fontSize: 13.5 * scale, lineHeight: 18 * scale }}>
+          {botInitials(name)}
+        </T>
+      </View>
+      {working && <View style={{ position: "absolute", right: -3, bottom: -3, width: dot + 4, height: dot + 4, borderRadius: dot, borderWidth: 2, borderColor: theme.bg, backgroundColor: theme.textSecondary }} />}
+    </View>
+  );
+}
+
+export function Unread({ n }: { n: number }) {
+  const theme = useTheme();
+  const scale = useScale(3);
+  return (
+    <View accessibilityLabel={`${n} unread`} style={[s.unread, { minWidth: 22 * scale, height: 22 * scale, backgroundColor: theme.accentBlueBg, borderColor: theme.accentBlue + "66" }]}>
+      <T size="small" weight="600" color="accentBlue">
+        {n}
+      </T>
+    </View>
+  );
+}
+
+/** Archives a thread; what went wrong, or nothing. */
+export async function archive(t: Chat): Promise<string> {
+  const r = await act({ type: "updateChat", chatId: t.id, body: { archived: true } });
+  return r.ok ? "" : r.error || "Could not archive thread";
+}
+
+/** `inset`: the room before its name, where the dot of an unread one sits. */
+export function ThreadRow({ t, now, inset = GUTTER, manage = false, onPress }: { t: Chat; now: number; inset?: number; /** Held, it offers what Desktop's row does. */ manage?: boolean; onPress: () => void }) {
+  const me = useSession().conn.principal;
+  const [menu, setMenu] = useState<number | null>(null);
+  const [problem, setProblem] = useState("");
+  const scale = useScale();
+  const unread = t.unread > 0;
+  const working = botState(t.status) === "working";
+  const title = displayThreadTitle(t);
+  const time = ago(t.updated_at, now);
+  const held = manage && canManageThread(t, me);
+  return (
+    <>
+      <Pressable
+        testID={`thread-${t.id}`}
+        accessibilityRole="button"
+        accessibilityLabel={[title, t.archived_at && "Archived", working && "Working", unread && `${t.unread} unread`, time].filter(Boolean).join(", ")}
+        accessibilityActions={held ? [{ name: "longpress", label: "Thread actions" }] : undefined}
+        onAccessibilityAction={held ? () => setMenu(200) : undefined}
+        onPress={onPress}
+        onLongPress={held ? (e) => setMenu(e.nativeEvent.pageY) : undefined}
+        style={({ pressed }) => [s.thread, { minHeight: controlHeight.touch * scale }, pressed && s.pressed]}
+      >
+        <View style={[s.dot, { width: inset }]}>{unread && <Dot color="accentBlue" size={7} />}</View>
+        <T numberOfLines={scale > 1.3 ? 2 : 1} weight={unread ? "600" : "400"} color={unread ? "textPrimary" : t.archived_at ? "textTertiary" : "textSecondary"} style={s.fill}>
+          {title}
+        </T>
+        {t.archived_at && (
+          <T size="sub" color="textTertiary">
+            Archived
+          </T>
+        )}
+        {working && <Mark working />}
+        {unread && <Unread n={t.unread} />}
+        <T size="sub" color="textTertiary" weight={unread ? "600" : "400"}>
+          {time}
+        </T>
+      </Pressable>
+      {!!problem && (
+        <T size="sub" color="statusDanger" accessibilityRole="alert" style={{ paddingLeft: inset, paddingRight: GUTTER }}>
+          {problem}
+        </T>
+      )}
+      {menu !== null && (
+        <Menu label={title} at={menu} side="right" onClose={() => setMenu(null)}>
+          <MenuItem icon={actionIcons.archive} label={ACTION_WORDS.archive} onPress={() => void archive(t).then(setProblem)} />
+        </Menu>
+      )}
+    </>
+  );
+}
+
+/** Opens the page of all of a chat's threads. */
+export function AllThreadsRow({ count, inset = GUTTER, onPress }: { count: number; inset?: number; onPress: () => void }) {
+  const scale = useScale();
+  const label = allThreadsLabel(count);
+  return (
+    <Pressable testID="all-threads" accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.thread, { minHeight: controlHeight.touch * scale }, pressed && s.pressed]}>
+      <View style={[s.dot, { width: inset }]}>
+        <Glyph icon={actionIcons.search} size={15} />
+      </View>
+      <T size="body" color="textTertiary" style={s.fill}>
+        {label}
+      </T>
+    </Pressable>
+  );
+}
+
+const s = StyleSheet.create({
+  fill: { flex: 1 },
+  pressed: { opacity: 0.6 },
+  tile: { flex: 1, borderWidth: 1, alignItems: "center", justifyContent: "center" },
+  unread: { borderRadius: 40, borderWidth: 1, paddingHorizontal: 6, alignItems: "center", justifyContent: "center" },
+  thread: { flexDirection: "row", alignItems: "center", gap: 8, paddingRight: GUTTER, paddingVertical: 6 },
+  dot: { alignItems: "flex-end", paddingRight: 10, marginRight: -8 },
+});

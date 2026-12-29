@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../shared/api-types";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
-import { snippetOf } from "./components/reply-quote";
+import { snippetOf } from "@axe-os/client-core";
 
 const messages = () => [...screen.getByRole("log", { name: "Messages" }).querySelectorAll<HTMLElement>("article")];
 const byText = (t: string) => messages().find((a) => a.textContent?.includes(t));

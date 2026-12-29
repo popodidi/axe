@@ -1,4 +1,4 @@
-import { controlHeight, headerIcons, radius } from "@axe-os/tokens";
+import { actionIcons, controlHeight, headerIcons, radius, type Icon } from "@axe-os/tokens";
 import type { ConnState } from "@axe-os/client-core";
 import { useId, type ReactNode } from "react";
 import { Pressable, StyleSheet, View, type PressableProps } from "react-native";
@@ -25,24 +25,62 @@ export function Action({ label, disabled, ...rest }: { label: string } & Omit<Pr
   );
 }
 
+/** A second button: its words on a soft ground. */
+export function Soft({ label, icon, danger = false, disabled, ...rest }: { label: string; icon?: Icon; danger?: boolean } & Omit<PressableProps, "children" | "style">) {
+  const theme = useTheme();
+  const color = disabled ? "textTertiary" : danger ? "statusDanger" : "textPrimary";
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      {...rest}
+      style={({ pressed }) => [s.action, s.soft, { backgroundColor: theme.surface3 }, pressed && s.pressed]}
+    >
+      {icon && <Glyph icon={icon} color={color} />}
+      <T weight="600" color={color} style={s.center}>
+        {label}
+      </T>
+    </Pressable>
+  );
+}
+
+/** Words side by side, one of them picked; they wrap when the text is large. */
+export function Tabs<Id extends string>({ tabs, value, onChange }: { tabs: readonly { id: Id; label: string }[]; value: Id; onChange: (id: Id) => void }) {
+  return (
+    <View style={s.tabs} accessibilityRole="tablist">
+      {tabs.map((t) => (
+        <Pressable key={t.id} accessibilityRole="tab" accessibilityState={{ selected: t.id === value }} onPress={() => onChange(t.id)} style={({ pressed }) => [s.tab, pressed && s.pressed]}>
+          <T weight={t.id === value ? "600" : "400"} color={t.id === value ? "textPrimary" : "textTertiary"}>
+            {t.label}
+          </T>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 /** A pushed screen's header: back, and the title over its second line. No line under it. */
-export function Header({ title, subtitle, onBack }: { title: string; subtitle?: string; onBack: () => void }) {
+export function Header({ title, subtitle, onBack, onTitle, titleHint }: { title: string; subtitle?: string; onBack: () => void; /** Opens the title's menu. */ onTitle?: () => void; titleHint?: string }) {
   const theme = useTheme();
   return (
     <View style={s.header}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} style={({ pressed }) => [s.back, { backgroundColor: theme.surface1 }, pressed && s.pressed]}>
         <Glyph icon={headerIcons.back} color="textPrimary" size={20} />
       </Pressable>
-      <View style={s.titles}>
-        <T weight="600" numberOfLines={1} accessibilityRole="header">
-          {title}
-        </T>
+      <Pressable accessible={!!onTitle} accessibilityRole="button" accessibilityLabel={[title, subtitle].filter(Boolean).join(", ")} accessibilityHint={titleHint} disabled={!onTitle} onPress={onTitle} style={({ pressed }) => [s.titles, pressed && s.pressed]}>
+        <View style={s.titleLine}>
+          <T weight="600" numberOfLines={1} accessibilityRole="header" style={s.shrink}>
+            {title}
+          </T>
+          {onTitle && <Glyph icon={actionIcons.chevronDown} size={15} />}
+        </View>
         {!!subtitle && (
           <T size="small" color="textTertiary" numberOfLines={1}>
             {subtitle}
           </T>
         )}
-      </View>
+      </Pressable>
       <View style={s.balance} />
     </View>
   );
@@ -126,11 +164,16 @@ export function Notice({ title, detail, children }: { title: string; detail?: st
 
 const s = StyleSheet.create({
   action: { minHeight: 54, borderRadius: radius.lg, alignItems: "center", justifyContent: "center", paddingHorizontal: 20, paddingVertical: 12 },
+  soft: { flexDirection: "row", gap: 12 },
+  tabs: { flexDirection: "row", flexWrap: "wrap", columnGap: 22 },
+  tab: { minHeight: controlHeight.touch, justifyContent: "center" },
   pressed: { opacity: 0.6 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
   back: { width: controlHeight.touch, height: controlHeight.touch, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   balance: { width: controlHeight.touch },
-  titles: { flex: 1, alignItems: "center" },
+  titles: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: controlHeight.touch },
+  titleLine: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" },
+  shrink: { flexShrink: 1 },
   fade: { position: "absolute", left: 0, right: 0, height: 20 },
   fadeTop: { top: 0 },
   fadeBottom: { bottom: 0, transform: [{ scaleY: -1 }] },

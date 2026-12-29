@@ -73,6 +73,16 @@ export const kindIcons = {
   settings: [path("M2.75 5h5.5M11.75 5h1.5M2.75 11h1.5M7.75 11h5.5"), circle(10, 5, 1.75), circle(6, 11, 1.75)],
 } as const satisfies Record<string, Icon>;
 
+/** One step of a run, by what it did. */
+export const stepIcons = {
+  shell: [path("M2.75 5 5.5 7.75 2.75 10.5M8 11h5")],
+  file: [path("M4.25 2.5h5l3 3v8a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1ZM9.25 2.5v3h3")],
+  search: [path("M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9ZM10.25 10.25l3.25 3.25")],
+  send: [path("M13.5 2.5 2.75 6.75l4.5 2 2 4.5L13.5 2.5ZM7.25 8.75l2.5-2.5")],
+  thinking: [circle(4, 8, 1.1, dot), circle(8, 8, 1.1, dot), circle(12, 8, 1.1, dot)],
+  tool: [path("M8 2.5v3M8 10.5v3M2.5 8h3M10.5 8h3M4.1 4.1l1.4 1.4M10.5 10.5l1.4 1.4M4.1 11.9l1.4-1.4M10.5 5.5l1.4-1.4")],
+} as const satisfies Record<string, Icon>;
+
 /** What the user does in a chat: a message's actions, the chat's, the composer's. */
 export const actionIcons = {
   react: [circle(7.5, 8.5, 5.5), path("M5.5 10.2c.5.7 1.2 1 2 1s1.5-.3 2-1M5.7 6.8h.01M9.3 6.8h.01M13 1.5v4M11 3.5h4")],
@@ -86,6 +96,7 @@ export const actionIcons = {
   more: [circle(3.5, 8, 0.6), circle(8, 8, 0.6), circle(12.5, 8, 0.6)],
   rename: [path("M10.5 2.5l3 3-8 8H2.5v-3z")],
   archive: [rect(2, 2.5, 12, 3, 0.75), path("M3.25 5.5v7.25a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V5.5"), path("M6.25 8.5h3.5")],
+  delete: [path("M2.5 4h11M6 4V2.75a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 .75.75V4"), path("M3.75 4l.6 8.6a1 1 0 0 0 1 .9h5.3a1 1 0 0 0 1-.9l.6-8.6M6.75 6.75v4M9.25 6.75v4")],
   search: [circle(7, 7, 4.25), path("M10.25 10.25 13.5 13.5")],
   mic: [path("M8 1.75a2.25 2.25 0 0 0-2.25 2.25v4a2.25 2.25 0 0 0 4.5 0V4A2.25 2.25 0 0 0 8 1.75ZM3.75 7.5v.5a4.25 4.25 0 0 0 8.5 0v-.5M8 12.25v2")],
 } as const satisfies Record<string, Icon>;

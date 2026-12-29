@@ -77,8 +77,8 @@ export function botInitials(raw: string): string {
     .map((p) => p.trim())
     .filter(Boolean);
   if (parts.length >= 2) {
-    const a = Array.from(parts[0])[0] ?? "";
-    const b = Array.from(parts[1])[0] ?? "";
+    const a = Array.from(parts[0]!)[0] ?? "";
+    const b = Array.from(parts[1]!)[0] ?? "";
     return (a + b).toLocaleUpperCase();
   }
   const token = parts[0] ?? cleaned;
@@ -86,7 +86,7 @@ export function botInitials(raw: string): string {
   const camel = token.match(/[A-Z][a-z0-9]*|[a-z0-9]+|[^\x00-\x7F]+/g);
   if (camel && camel.length >= 2) {
     const a = Array.from(camel[0])[0] ?? "";
-    const b = Array.from(camel[1])[0] ?? "";
+    const b = Array.from(camel[1]!)[0] ?? "";
     return (a + b).toLocaleUpperCase();
   }
   const chars = Array.from(token);
@@ -115,6 +115,18 @@ export type ChatRailItem = {
 export function pluralThreads(n: number): string {
   return n === 1 ? "1 thread" : `${n} threads`;
 }
+
+/** The row under a chat's few threads that opens the page of all of them. */
+export const allThreadsLabel = (n: number) => `All ${pluralThreads(n)} · Filter…`;
+
+/** What the page of all threads says when it lists none. */
+export const noThreads = (query: string) => (query.trim() ? `No threads matching "${query.trim()}"` : "No threads yet");
+
+/** Threads on one page of that list. */
+export const THREAD_PAGE_SIZE = 50;
+
+/** Whether a person may archive (or rename) a thread. */
+export const canManageThread = (t: Chat, me: string) => !isReadOnly(t, me) && !t.archived_at;
 
 /** Honest second-line context subtitle derived strictly from real chat/thread metadata. */
 export function chatSubtitle(item: ChatRailItem): string {

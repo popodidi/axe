@@ -3,7 +3,7 @@
  * a booking service. Here it sits behind the app's own `fetch` and `WebSocket`;
  * screens/server.mjs serves it to the app on a real phone.
  */
-import type { Chat, ChatMessage } from "@axe-os/api-types";
+import type { BotRun, Chat, ChatMessage } from "@axe-os/api-types";
 
 const T0 = Date.parse("2026-12-28T09:41:00Z");
 export const NOW = T0;
@@ -32,6 +32,33 @@ export function chat(id: number, bots: string[], minutesAgo: number, more: Parti
 export const message = (id: number, chatId: number, sender: string, text: string, more: Partial<ChatMessage> = {}): ChatMessage =>
   ({ id, chat_id: chatId, sender, kind: "text", text, refs: [], attachments: [], reply_to: null, edit_of: null, cause: null, hops: 0, flags: {}, at: at(20), ...more }) as ChatMessage;
 
+export const SHA = { chart: "a1".repeat(32), note: "b2".repeat(32), zip: "c3".repeat(32), page: "d4".repeat(32) };
+
+/** A line of an agent's log, as Claude Code writes it. */
+const logged = (minutesAgo: number, type: "assistant" | "user", ...content: unknown[]) => JSON.stringify({ type, timestamp: at(minutesAgo), message: { role: type, content } });
+export const said = (minutesAgo: number, text: string) => logged(minutesAgo, "assistant", { type: "text", text });
+export const step = (minutesAgo: number, id: string, command: string, description: string) => logged(minutesAgo, "assistant", { type: "tool_use", id, name: "Bash", input: { command, description } });
+export const result = (minutesAgo: number, id: string, content: string, is_error = false) => logged(minutesAgo, "user", { type: "tool_result", tool_use_id: id, content, is_error });
+
+const task = (id: number, title: string, more = {}) => ({
+  id,
+  title,
+  detail: "",
+  state: "in_progress",
+  status: "in_progress",
+  owner: "bot:harbor",
+  repos: ["calendar"],
+  labels: [],
+  runs: 1,
+  created_at: at(900),
+  updated_at: at(6),
+  waiting_on: [],
+  ...more,
+});
+
+const run = (id: number, bot: string, context: string, minutesAgo: number, more: Partial<BotRun> = {}) =>
+  ({ id, bot, context, agent: "claude", started_at: at(minutesAgo), ended_at: at(minutesAgo - 2), live: false, ok: true, exit_code: 0, stop_reason: null, ...more }) as unknown as BotRun;
+
 type Listener = { onopen?: () => void; onmessage?: (e: { data: string }) => void; onclose?: (e: { code: number; reason: string }) => void };
 
 export class FakeServer {
@@ -55,8 +82,52 @@ export class FakeServer {
   bots = ["ledger", "harbor", "scout", "front-desk"];
   /** What becomes of the next sends: the answer or the message itself is lost, or it is refused. */
   sends: ("lose-answer" | "lose" | "refuse")[] = [];
+  /** What becomes of the next presses: the press is made and its answer lost, or it is refused. */
+  presses: ("lose-answer" | "refuse")[] = [];
   /** Open sockets carry nothing any more and never close, as after a change of network. */
   mute = false;
+  /** What `/api/refs` knows, by reference. */
+  refs: Record<string, Record<string, unknown>> = {
+    "task:418": { title: "Speed up the booking calendar", state: "in_progress" },
+    "doc:ops/slow-checkout.md": { title: "Saturday’s slow checkout", version: "9f2c1ab7" },
+    "run:bot/90": { bot: "harbor", live: true, started_at: at(5) },
+    "service:nightly-backup": { state: "running", kind: "schedule" },
+    "widget:school-map": { title: "School map", version: 3 },
+    "chat:21": { title: "Slow checkout" },
+    [`blob:${SHA.chart}`]: { name: "checkout-times.png", content_type: "image/png", size: 84_000 },
+    [`blob:${SHA.note}`]: { name: "notes.txt", content_type: "text/plain", size: 24 },
+    [`blob:${SHA.zip}`]: { name: "export.zip", content_type: "application/zip", size: 2_400_000 },
+    [`blob:${SHA.page}`]: { name: "report.html", content_type: "text/html", size: 400 },
+  };
+  tasks = [
+    task(418, "Speed up the booking calendar", { detail: "## Outcome\n\nThe calendar opens in under half a second. See [the checklist](doc:ops/release.md)." }),
+    task(419, "Group bookings", { state: "escalated", status: "escalated", runs: 0 }),
+  ];
+  events = [
+    { id: 1, task_id: 418, at: at(30), actor: "bot:harbor", kind: "created", body: "Speed up the booking calendar" },
+    { id: 2, task_id: 418, at: at(8), actor: "agent", kind: "artifact", body: "doc:ops/release.md" },
+  ];
+  taskRuns = [{ id: 77, task_id: 418, agent: "claude", mode: "fresh", session_id: null, claim: "c", started_at: at(20), ended_at: at(10) as string | null, exit_code: 0 as number | null, end_reason: "exit", log_path: "runs/77.jsonl", current_activity: null, last_activity_at: null, live: false }];
+  botRuns: BotRun[] = [
+    run(90, "harbor", "axe_chat:2", 5, { ended_at: null, exit_code: null, live: true } as never),
+    run(9, "harbor", "axe_chat:21", 6, { ended_at: null, live: true, current_activity: "Reading the slow query log" } as never),
+    run(8, "harbor", "axe_chat:2", 20),
+    run(7, "harbor", "background", 90, { ok: false, exit_code: 1 } as never),
+  ];
+  /** Each run's log lines, by `bot/90`. */
+  logs: Record<string, string[]> = {
+    "task/77": [said(19, "I time the calendar on a copy.")],
+    "bot/90": [said(5, "I build the index on staging."), step(4, "t1", "psql -f index.sql", "Start the index build"), result(4, "t1", "CREATE INDEX")],
+  };
+  docs: Record<string, { content?: string; content_type?: string; kind?: string; files?: { path: string; content: string }[] }> = {
+    "ops/slow-checkout.md": { content: "---\ntitle: Saturday’s slow checkout\n---\n\n# Saturday’s slow checkout\n\nIt took 6.8 s. The work is task 418: [open it](task:418)." },
+    "ops/release.md": { content: "# Release\n\n- [ ] The calendar fix is live\n\nWatch [the site](https://example.com/status)." },
+    "ops/hostile.html": { content: "<h1>Report</h1>", content_type: "text/html" },
+    "ops/totals.csv": { content: "Day,Seconds\nSat,6.8\nSun,0.4", content_type: "text/csv" },
+  };
+  blobs: Record<string, string> = { [SHA.chart]: "png", [SHA.note]: "Ring the school first.", [SHA.zip]: "zip", [SHA.page]: "<h1>Totals</h1>" };
+  /** Desktops connected for remote control; null: this key may not ask. */
+  desktops: { client_id: string; name: string; enabled: boolean }[] | null = [{ client_id: "mac-1", name: "Studio Mac", enabled: true }];
   requests: { method: string; url: string; headers: Record<string, string>; body?: string }[] = [];
   sockets: { url: string; headers: Record<string, string>; ws: Listener & { readyState: number } }[] = [];
 
@@ -115,6 +186,28 @@ export class FakeServer {
     for (const s of this.open) this.send(s, { type: "message", chat_id: m.chat_id, message: m });
   }
 
+  /** Message `id` changed, by anyone. */
+  change(id: number, more: Partial<ChatMessage>) {
+    this.messages = this.messages.map((m) => (m.id === id ? { ...m, ...more } : m));
+    const m = this.messages.find((x) => x.id === id)!;
+    for (const s of this.open) this.send(s, { type: "message_updated", chat_id: m.chat_id, message: m });
+    return m;
+  }
+
+  /** `who` presses button `data` of message `id`; the same key is the same press. */
+  press(id: number, data: string, who = "owner", key = `${who}-${id}-${data}`): ChatMessage {
+    const same = this.byKey(key);
+    if (same) return same;
+    const of = this.messages.find((m) => m.id === id)!;
+    const label = (of.flags as { buttons: [string, string][] }).buttons.find(([, d]) => d === data)![0];
+    const m = message(this.next(), of.chat_id, who, data, { kind: "button", reply_to: id, flags: { press: { message: id, data, label }, idempotency_key: key } as never });
+    this.post(m);
+    return m;
+  }
+
+  private next = () => Math.max(...this.messages.map((x) => x.id)) + 1;
+  private byKey = (key: string) => this.messages.find((x) => (x.flags as { idempotency_key?: string }).idempotency_key === key);
+
   drop(code = 1006) {
     for (const s of this.open) (s.ws as unknown as { close(code: number): void }).close(code);
   }
@@ -130,7 +223,11 @@ export class FakeServer {
     if (path === "/api/bots") return reply(200, this.bots.map((name) => ({ name, agent: "claude", state: "active", archived: false, live_run: null })));
     if (path === "/api/chats") {
       const parent = Number(/parent_chat_id=(\d+)/.exec(query)?.[1] ?? 0);
-      const chats = this.chats.filter((c) => (parent ? c.parent_chat_id === parent : true));
+      const q = new URLSearchParams(query);
+      const words = q.get("q")?.toLowerCase() ?? "";
+      const chats = this.chats
+        .filter((c) => (parent ? c.parent_chat_id === parent : true) && (q.get("archived") === "true" || !c.archived_at) && (c.title ?? "").toLowerCase().includes(words))
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
       const last = (c: Chat) => Math.max(0, ...this.messages.filter((m) => m.chat_id === c.id).map((m) => m.id)) || null;
       return reply(200, { chats: chats.map((c) => ({ ...c, last_message: last(c) })), next: null });
     }
@@ -139,10 +236,10 @@ export class FakeServer {
       const how = this.sends.shift();
       if (how === "lose") throw new TypeError("Network request failed");
       if (how === "refuse") return reply(400, { error: "text is over 32768 bytes" });
-      const { text, idempotency_key } = JSON.parse(init.body!) as { text: string; idempotency_key: string };
-      let m = this.messages.find((x) => (x.flags as { idempotency_key?: string }).idempotency_key === idempotency_key);
+      const { text, idempotency_key, reply_to = null } = JSON.parse(init.body!) as { text: string; idempotency_key: string; reply_to?: number };
+      let m = this.byKey(idempotency_key);
       if (!m) {
-        m = message(Math.max(...this.messages.map((x) => x.id)) + 1, Number(list[1]), "owner", text, { flags: { idempotency_key } });
+        m = message(this.next(), Number(list[1]), "owner", text, { reply_to, flags: { idempotency_key } });
         this.post(m);
       }
       if (how === "lose-answer") throw new TypeError("Network request failed");
@@ -152,7 +249,92 @@ export class FakeServer {
       const before = Number(/before=(\d+)/.exec(query)?.[1] ?? Infinity);
       return reply(200, { messages: this.messages.filter((m) => m.chat_id === Number(list[1]) && m.id < before) });
     }
+    const one = /^\/api\/chats\/(\d+)(?:\/messages\/(\d+)(?:\/(press|thread))?)?$/.exec(path);
+    if (one && init.method !== "GET") {
+      const [, chatId, msgId, what] = one;
+      const body = JSON.parse(init.body ?? "{}") as { data: string; idempotency_key: string; archived?: boolean; text?: string; react?: string; delete?: boolean };
+      if (what === "press") {
+        const how = this.presses.shift();
+        if (how === "refuse") return reply(400, { error: `message ${msgId} has no button "${body.data}"` });
+        const m = this.press(Number(msgId), body.data, "owner", body.idempotency_key);
+        if (how === "lose-answer") throw new TypeError("Network request failed");
+        return reply(201, m);
+      }
+      if (what === "thread") {
+        let t = this.chats.find((c) => c.root_message_id === Number(msgId));
+        if (!t) this.chats.push((t = chat(50, ["harbor"], 0, { kind: "thread", parent_chat_id: Number(chatId), root_message_id: Number(msgId) })));
+        return reply(200, t);
+      }
+      if (msgId) {
+        const m = this.messages.find((x) => x.id === Number(msgId))!;
+        const flags = body.delete ? { deleted: true } : body.react !== undefined ? { ...(m.flags as object), reactions: body.react ? { owner: body.react } : {} } : { ...(m.flags as object), edited_at: at(0) };
+        return reply(200, this.change(m.id, { flags: flags as never, text: body.delete ? "" : (body.text ?? m.text) }));
+      }
+      this.chats = this.chats.map((c) => (c.id === Number(chatId) ? ({ ...c, archived_at: body.archived ? at(0) : null } as Chat) : c));
+      return reply(200, this.chats.find((c) => c.id === Number(chatId)));
+    }
+    if (path === "/api/bot-runs") {
+      const q = new URLSearchParams(query);
+      return reply(200, this.botRuns.filter((r) => (!q.get("bot") || r.bot === q.get("bot")) && (!q.get("context") || r.context === q.get("context"))));
+    }
     if (/^\/api\/chats\/\d+\/read$/.test(path)) return reply(200, {});
-    return reply(404, { error: "not found" });
+    if (one) return reply(200, this.chats.find((c) => c.id === Number(one[1])));
+    return this.item(path, new URLSearchParams(query), init, reply);
+  }
+
+  /** Tasks, runs, docs, files and connected Desktops. */
+  private item(path: string, q: URLSearchParams, init: { method: string; body?: string }, reply: (status: number, body: unknown) => object) {
+    const none = () => reply(404, { error: "not found" });
+    if (path === "/api/refs")
+      return reply(200, {
+        refs: q.get("ids")!.split(",").map((ref) => {
+          const at = ref.indexOf(":");
+          const known = this.refs[ref];
+          return { ref, kind: ref.slice(0, at), id: ref.slice(at + 1), found: !!known, ...known };
+        }),
+      });
+    if (path === "/api/nodes") return reply(200, []);
+    const task = /^\/api\/tasks\/(\d+)(\/events)?$/.exec(path);
+    if (task) {
+      if (task[2]) return reply(200, this.events.filter((e) => e.task_id === Number(task[1])));
+      const t = this.tasks.find((x) => x.id === Number(task[1]));
+      return t ? reply(200, t) : none();
+    }
+    if (path === "/api/runs") return reply(200, this.taskRuns.filter((r) => r.task_id === Number(q.get("task"))));
+    const run = /^\/api\/(bot-runs|runs)\/(\d+)\/(log|meta)$/.exec(path);
+    if (run) {
+      const bot = run[1] === "bot-runs";
+      const r = (bot ? this.botRuns : this.taskRuns).find((x) => x.id === Number(run[2]));
+      if (!r) return none();
+      if (run[3] === "meta") return reply(200, { run: r, start: { harness: "claude-code" }, ...(bot ? {} : { task: { id: 418, title: "Speed up the booking calendar", state: "in_progress" } }) });
+      let pos = 0;
+      const lines = this.logs[`${bot ? "bot" : "task"}/${r.id}`].map((text) => ({ start: pos, end: (pos += text.length + 1), text, fragment: false }));
+      const after = Number(q.get("after") ?? 0);
+      return reply(200, { run: r, log_complete: !!r.ended_at, page: { generation: "g", start: after, end: pos, size: pos, lines: lines.filter((l) => l.start >= after) } });
+    }
+    const stop = /^\/api\/bots\/([^/]+)\/stop$/.exec(path);
+    if (stop) {
+      const { context } = JSON.parse(init.body!) as { context: string };
+      const live = this.botRuns.find((r) => r.bot === stop[1] && r.context === context && !r.ended_at);
+      if (!live) return reply(409, { error: `${stop[1]} has no live run in ${context}` });
+      Object.assign(live, { ended_at: at(0), exit_code: 143, stop_reason: "kill", live: false });
+      return reply(200, {});
+    }
+    if (path === "/api/docs/file") {
+      const doc = this.docs[q.get("path")!];
+      return doc ? reply(200, { path: q.get("path"), kind: "file", version: q.get("version") ?? "v2", updated_at: at(11), ...doc }) : reply(404, { error: "no such doc" });
+    }
+    if (path === "/api/docs/log") return reply(200, [{ version: "v2", at: at(11), author: "bot:harbor" }, { version: "v1", at: at(400), author: "bot:scout" }]);
+    const blob = /^\/api\/blobs\/([0-9a-f]{64})$/.exec(path);
+    if (blob) {
+      const bytes = new TextEncoder().encode(this.blobs[blob[1]] ?? "");
+      if (!bytes.length) return none();
+      if (init.method === "HEAD") return { ok: true, status: 200, headers: new Headers({ "content-length": String(bytes.length) }), text: async () => "" };
+      let sent = false;
+      return { ok: true, status: 200, headers: new Headers(), body: { getReader: () => ({ read: async () => (sent ? { done: true } : ((sent = true), { done: false, value: bytes })) }) } };
+    }
+    if (path === "/api/rc/clients") return this.desktops ? reply(200, { clients: this.desktops }) : reply(403, { error: "forbidden: rc.read" });
+    if (path.startsWith("/api/rc/clients/")) return reply(200, { ok: true });
+    return none();
   }
 }

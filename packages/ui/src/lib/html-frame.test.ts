@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { frameCsp, frameShell, prepareHtml } from "./html-frame";
+import { frameCsp } from "@axe-os/client-core";
+import { frameShell, prepareHtml } from "./html-frame";
 
 const NONCE = "0123456789abcdef0123456789abcdef";
 const parse = (html: string, opts: Parameters<typeof prepareHtml>[1] = {}) => {

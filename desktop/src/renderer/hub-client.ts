@@ -50,8 +50,6 @@ import { watchConnection } from "./use-connection";
 export const BOTS_FRESH_MS = DEFAULT_FRESH_MS.bots;
 /** Coalescing window for burst refresh triggers (⌘K, focus, reconnect). */
 export const BOTS_REFRESH_DEBOUNCE_MS = DEFAULT_COALESCE_MS;
-/** Whether message `m` has a thread with messages in it. */
-export const hasReplies = (m: Pick<ChatMessage, "thread">) => (m.thread?.reply_count ?? 0) > 0;
 
 function emptySnapshot(spec: ViewSpec): ViewSnapshot {
   switch (spec.kind) {

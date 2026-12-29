@@ -20,7 +20,7 @@ import { Select } from "./field";
 import { SlidePane, usePaneMotion, type PanePhase } from "./slide-pane";
 import { Tabs } from "./tabs";
 import { cx } from "./cx";
-import { fullDate } from "../lib/store-utils";
+import { fullDate } from "@axe-os/client-core";
 import {
   COMMENT_TABS,
   askNote,

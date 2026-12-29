@@ -8,25 +8,28 @@ import type { ChatMessage, Result } from "@axe-os/api-types";
 import { flagsOf } from "@axe-os/api-types";
 import { DraftBook, draftKey, sendKeyFor, type SendKey } from "@axe-os/client-core";
 
-export type Unsent = { key: string; text: string; state: "sending" | "failed"; error?: string };
+/** The message a reply is to, as its quote shows it: kept with the reply, so it does not need the chat's history. */
+export type Quoted = { id: number; sender: string; text: string };
+
+export type Unsent = { key: string; text: string; state: "sending" | "failed"; error?: string; reply?: Quoted };
 
 export type Store = { read(name: string): string | null; write(name: string, value: string): void };
 
 const DRAFTS = "axe.drafts";
 const UNSENT = "axe.unsent";
 const none: Unsent[] = [];
-const newKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+export const newKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
 
-type Saved = { unsent: Record<string, Unsent[]>; again: Record<string, SendKey> };
+type Saved = { unsent: Record<string, Unsent[]>; again: Record<string, SendKey>; replies: Record<string, Quoted> };
 
 /** What was on its way when the app ended may have arrived or not: Retry finds out. */
 function readUnsent(text: string | null): Saved {
   try {
     const v = JSON.parse(text ?? "") as Partial<Saved>;
     const unsent = Object.entries(v.unsent ?? {}).map(([at, list]) => [at, list.map((u) => ({ ...u, state: "failed" as const }))]);
-    return { unsent: Object.fromEntries(unsent), again: v.again ?? {} };
+    return { unsent: Object.fromEntries(unsent), again: v.again ?? {}, replies: v.replies ?? {} };
   } catch {
-    return { unsent: {}, again: {} };
+    return { unsent: {}, again: {}, replies: {} };
   }
 }
 
@@ -35,19 +38,21 @@ export class Writing {
   private unsent: Record<string, Unsent[]>;
   /** A message taken back into the box, sent again unchanged, keeps its key. */
   private again: Record<string, SendKey>;
+  /** What the text in a box replies to. */
+  private replies: Record<string, Quoted>;
   private listeners = new Set<() => void>();
 
   constructor(
     private readonly store: Store,
     /** The server and who is signed in there. */
     private readonly place: () => { server: string; principal: string },
-    private readonly post: (chat: number, text: string, key: string) => Promise<Result<ChatMessage>>,
+    private readonly post: (chat: number, text: string, key: string, replyTo: number | undefined) => Promise<Result<ChatMessage>>,
   ) {
     this.book = new DraftBook(store.read(DRAFTS), (book) => store.write(DRAFTS, book), {
       setTimeout: (fn, ms) => setTimeout(fn, ms),
       clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     });
-    ({ unsent: this.unsent, again: this.again } = readUnsent(store.read(UNSENT)));
+    ({ unsent: this.unsent, again: this.again, replies: this.replies } = readUnsent(store.read(UNSENT)));
   }
 
   subscribe = (cb: () => void) => {
@@ -72,7 +77,7 @@ export class Writing {
   }
 
   private save() {
-    this.store.write(UNSENT, JSON.stringify({ unsent: this.unsent, again: this.again }));
+    this.store.write(UNSENT, JSON.stringify({ unsent: this.unsent, again: this.again, replies: this.replies }));
   }
 
   draft = (chat: number) => this.book.get(this.at(chat));
@@ -83,28 +88,52 @@ export class Writing {
     this.tell();
   }
 
+  replyIn = (chat: number): Quoted | undefined => this.replies[this.at(chat)];
+
+  /** Makes the box's next message a reply; null: no longer. */
+  setReply(chat: number, to: Quoted | null) {
+    this.quote(this.at(chat), to ?? undefined);
+    this.save();
+    this.tell();
+  }
+
+  private quote(at: string, to: Quoted | undefined) {
+    const { [at]: _, ...rest } = this.replies;
+    this.replies = to ? { ...rest, [at]: to } : rest;
+  }
+
+  /** What was written before a thread had a chat goes to the new chat's box. */
+  move(from: number, to: number) {
+    this.book.set(this.at(to), this.book.get(this.at(from)));
+    this.book.set(this.at(from), "");
+    this.book.flush();
+    this.tell();
+  }
+
   /** Sends the box's text and empties the box. One at a time per chat, so they arrive in order. */
   send(chat: number) {
     const at = this.at(chat);
     const text = this.book.get(at);
     const list = this.unsent[at] ?? none;
     if (!text.trim() || list.some((u) => u.state === "sending")) return;
-    const { key } = sendKeyFor(this.again[at] ?? null, text, undefined, "", newKey);
+    const reply = this.replies[at];
+    const { key } = sendKeyFor(this.again[at] ?? null, text, reply?.id, "", newKey);
     delete this.again[at];
     // The message is saved before the box is emptied: an app that ends here loses neither.
-    this.put(at, [...list, { key, text, state: "sending" }]);
+    this.quote(at, undefined);
+    this.put(at, [...list, { key, text, state: "sending", reply }]);
     this.book.set(at, "");
     this.book.flush();
     this.tell();
-    void this.attempt(at, chat, key, text);
+    void this.attempt(at, chat, { key, text, reply });
   }
 
   retry(chat: number, key: string) {
     const at = this.at(chat);
     const u = this.unsent[at]?.find((x) => x.key === key);
     if (!u || u.state === "sending") return;
-    this.put(at, this.unsent[at].map((x) => (x.key === key ? { key, text: u.text, state: "sending" } : x)));
-    void this.attempt(at, chat, key, u.text);
+    this.put(at, this.unsent[at].map((x) => (x.key === key ? { key, text: u.text, state: "sending", reply: u.reply } : x)));
+    void this.attempt(at, chat, u);
   }
 
   /** Takes a message that was not sent back into the box, before what is there. */
@@ -113,17 +142,18 @@ export class Writing {
     const u = this.unsent[at]?.find((x) => x.key === key);
     if (!u || u.state === "sending") return;
     const now = this.book.get(at);
-    this.again[at] = { key, text: u.text, atts: "" };
+    this.again[at] = { key, text: u.text, reply: u.reply?.id, atts: "" };
+    if (u.reply) this.quote(at, u.reply);
     this.book.set(at, now.trim() ? `${u.text}\n${now}` : u.text);
     this.book.flush();
     this.put(at, this.unsent[at].filter((x) => x.key !== key));
   }
 
-  private async attempt(at: string, chat: number, key: string, text: string) {
-    const r = await this.post(chat, text, key).catch((e: unknown): Result<ChatMessage> => ({ ok: false, status: 0, error: e instanceof Error ? e.message : String(e) }));
+  private async attempt(at: string, chat: number, { key, text, reply }: Pick<Unsent, "key" | "text" | "reply">) {
+    const r = await this.post(chat, text, key, reply?.id).catch((e: unknown): Result<ChatMessage> => ({ ok: false, status: 0, error: e instanceof Error ? e.message : String(e) }));
     const list = this.unsent[at];
     if (!list?.some((u) => u.key === key)) return;
-    this.put(at, r.ok ? list.filter((u) => u.key !== key) : list.map((u) => (u.key === key ? { key, text, state: "failed", error: r.error } : u)));
+    this.put(at, r.ok ? list.filter((u) => u.key !== key) : list.map((u) => (u.key === key ? { key, text, state: "failed", error: r.error, reply } : u)));
   }
 
   /** These messages are on the server: one of them whose answer was lost was sent after all. */
@@ -145,6 +175,7 @@ export class Writing {
     const others = <T>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([at]) => !at.startsWith(`${server}\u0000`)));
     this.unsent = others(this.unsent);
     this.again = others(this.again);
+    this.replies = others(this.replies);
     this.save();
     this.book.drop(server);
     this.tell();

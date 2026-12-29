@@ -24,7 +24,7 @@ import { cx } from "./cx";
 import { LayerHost } from "./dialog";
 import { IconShapes } from "./icon-shapes";
 import styles from "./ref-chip.module.css";
-import { taskTone, type RefView } from "./ref-view";
+import { taskTone, type RefView } from "@axe-os/client-core";
 
 /** The shared glyph per kind; a kind of a newer server has none. */
 const GLYPHS: Record<string, Icon | undefined> = refIcons;

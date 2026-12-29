@@ -4,7 +4,7 @@
  * connect, a chat list, a live message, a drop and the catch-up, on fakes.
  */
 import { flagsOf, refsOf, type Chat, type ChatMessage } from "@axe-os/api-types";
-import { chatRailItems, chatSubtitle, displayThreadTitle, DraftBook, draftKey, refWords, ServerLink, type LinkSocket } from "@axe-os/client-core";
+import { buildTranscript, chatRailItems, chatSubtitle, displayThreadTitle, DraftBook, draftKey, parseAppLink, refWords, ServerLink, type LinkSocket } from "@axe-os/client-core";
 import { AxeDataHub, type HubEvent } from "@axe-os/data-hub";
 import { colors, MARK } from "@axe-os/tokens";
 import { lexer } from "marked";
@@ -102,6 +102,12 @@ async function main() {
   same(refsOf(live[0]), ["task:418"], "refs");
   same(flagsOf(live[0]).reactions, { owner: "ok" }, "flags");
   same(refWords("see task:418.", new Set(["task:418"])), [{ start: 4, end: 12, ref: "task:418" }], "refs in text");
+  const noUrl = () => {
+    throw new Error("not an address");
+  };
+  same(parseAppLink("/d/plans/launch%20day.md?version=abc", { parseUrl: noUrl }), { kind: "preset", widgetId: "axe.doc", bindings: { path: "plans/launch day.md", version: "abc" } }, "links");
+  const said = { start: 0, end: 1, fragment: false, text: JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Reading the plan" }] } }) };
+  same(buildTranscript([said], "claude-code").map((e) => e.body), ["Reading the plan"], "a run's transcript");
   let disk = "";
   const book = () => new DraftBook(disk, (s) => (disk = s), clock);
   const mine = draftKey("https://axe.example.com", "owner", 1);

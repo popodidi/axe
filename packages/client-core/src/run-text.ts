@@ -1,10 +1,12 @@
 /**
- * What a run's records say in words (the shared run view, `run-view.tsx`):
+ * What a run's records say in words (Desktop's `run-view.tsx`, the phone's run sheet):
  * what started it, what one step did, and why its log is not there. Pure.
  */
-import { duration, type RunMeta, type TranscriptEntry } from "@axe-os/ui";
-import type { RunLogSnapshot, RunSource, RunsListItem } from "@axe-os/data-hub";
-import type { BotRun, TaskRun } from "@axe-os/api-types";
+import type { BotRun, TaskEvent, TaskRun } from "@axe-os/api-types";
+import type { RunKey, RunSource, RunsListItem } from "@axe-os/data-hub";
+import type { RunMeta } from "./run-meta";
+import { duration } from "./text";
+import type { TranscriptEntry } from "./transcript";
 
 /** The chat a bot run answers in, or null. */
 export function runChatId(context: string | undefined): number | null {
@@ -62,7 +64,7 @@ function wakeStart(prompt: string): RunStart | null {
   if (!m) return null;
   const said = wake.slice(m[0].length);
   if (m[1] === "wake") {
-    const actor = /^ by (\S+)/.exec(m[2])?.[1] ?? "";
+    const actor = /^ by (\S+)/.exec(m[2]!)?.[1] ?? "";
     if (actor === "scheduler") return started("A schedule", clean(said));
     if (actor.startsWith("bot:")) return { label: `Started by ${actor.slice(4)}`, by: actor.slice(4), text: clean(said) };
     if (actor === "human" || actor === "owner") return started("You", clean(said));
@@ -70,7 +72,7 @@ function wakeStart(prompt: string): RunStart | null {
   }
   const from = /^\(from bot:([^,\s]+), not the owner\) /.exec(clean(said));
   if (from) return { label: `Started by a message from ${from[1]}`, by: `Message from ${from[1]}`, text: clean(clean(said).slice(from[0].length)) };
-  const by = { button: "Your button press", reaction: "Your reaction", edit: "Your edited message" }[m[1]] ?? "Your message";
+  const by = { button: "Your button press", reaction: "Your reaction", edit: "Your edited message" }[m[1]!] ?? "Your message";
   return started(by, clean(said));
 }
 
@@ -152,6 +154,39 @@ export function stepOf(e: Pick<TranscriptEntry, "label" | "input">): Step {
   };
 }
 
+/* ---- Which steps ---- */
+
+export type RunFilter = "all" | "messages" | "tools" | "errors";
+
+export const RUN_FILTERS: { id: RunFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "messages", label: "Messages" },
+  { id: "tools", label: "Tools" },
+  { id: "errors", label: "Errors" },
+];
+
+export const RUN_KEEPS: Record<RunFilter, (e: TranscriptEntry) => boolean> = {
+  all: () => true,
+  messages: (e) => e.kind === "message",
+  tools: (e) => e.kind === "tool",
+  errors: (e) => !!e.error,
+};
+
+/** The steps of a live run with no result yet, after its last words: they are running now. */
+export function runningSteps(entries: TranscriptEntry[]): Set<string> {
+  const keys = new Set<string>();
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]!;
+    if (e.kind === "message") break;
+    if (e.kind === "tool" && e.endAt === undefined && !e.error) keys.add(e.key);
+  }
+  return keys;
+}
+
+/** A run with nothing to show under a filter; `empty` is one with no log at all. */
+export const nothingText = (filter: RunFilter, empty: boolean) =>
+  empty ? "This run wrote no log." : filter === "errors" ? "No errors." : filter === "tools" ? "No tools used." : "No messages.";
+
 /* ---- Why there is no log ---- */
 
 export type RunNotice = {
@@ -162,8 +197,17 @@ export type RunNotice = {
   retry: boolean;
 };
 
+/** The part of the hub's `run.log` view that says so. */
+export type RunLogState = RunKey & {
+  run: TaskRun | BotRun | null;
+  pruned: boolean;
+  unavailable: string | null;
+  error: string | null;
+  errorStatus: number | null;
+};
+
 /** Why the log is not shown, or null when it is. `machine` names the run's node. */
-export function runNotice(s: RunLogSnapshot | null, machine: string): RunNotice | null {
+export function runNotice(s: RunLogState | null, machine: string): RunNotice | null {
   if (!s) return null;
   const where = machine || "its machine";
   if (s.error !== null) {
@@ -185,4 +229,67 @@ export function runNotice(s: RunLogSnapshot | null, machine: string): RunNotice 
   }
   if (s.run && !s.run.ended_at) return { kind: "starting", title: "Still starting", text: "The first steps show here in a moment.", retry: false };
   return { kind: "unavailable", title: "No log for this run", text: s.unavailable, retry: true };
+}
+
+/* ---- A task's runs ---- */
+
+export type RunStateTone = "running" | "completed" | "unknown" | "failed";
+
+export function classifyRunState(run: Pick<TaskRun, "ended_at" | "exit_code" | "end_reason"> | null | undefined): {
+  tone: RunStateTone;
+  label: string;
+} {
+  if (!run) return { tone: "unknown", label: "Loading run" };
+  if (!run.ended_at) return { tone: "running", label: "Running" };
+  if (run.exit_code === 0) return { tone: "completed", label: "Completed" };
+  if (run.exit_code === null) {
+    return {
+      tone: "unknown",
+      label: `Ended · ${run.end_reason || "exit unknown"}`,
+    };
+  }
+  return {
+    tone: "failed",
+    label:
+      run.end_reason && run.end_reason !== "exit"
+        ? `Failed · ${run.end_reason} (exit ${run.exit_code})`
+        : `Failed · exit ${run.exit_code}`,
+  };
+}
+
+/** Extracts optional runtime/model hint from `run_start` lifecycle events without inventing values. */
+export function runHintsFromEvents(events: TaskEvent[]): Map<string, { model?: string; harness?: string }> {
+  const byClaimOrLog = new Map<string, { model?: string; harness?: string }>();
+  for (const ev of events) {
+    if (ev.kind !== "run_start" || !ev.body) continue;
+    try {
+      const parsed = JSON.parse(ev.body) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== "object") continue;
+      const useStr = typeof parsed.use === "string" ? parsed.use : "";
+      const [useHarness = "", useModel = ""] = useStr.split(":");
+      const cmd = Array.isArray(parsed.cmd) ? parsed.cmd.map(String) : [];
+      let cmdModel = "";
+      for (let i = 0; i < cmd.length; i++) {
+        const arg = cmd[i]!;
+        if ((arg === "--model" || arg === "-m") && i + 1 < cmd.length) {
+          cmdModel = cmd[i + 1]!;
+          break;
+        }
+        if (arg.startsWith("--model=")) {
+          cmdModel = arg.slice("--model=".length);
+          break;
+        }
+      }
+      const hint = {
+        harness: (typeof parsed.harness === "string" && parsed.harness) || useHarness || undefined,
+        model: useModel || cmdModel || undefined,
+      };
+      if (typeof parsed.log === "string" && parsed.log) {
+        byClaimOrLog.set(parsed.log, hint);
+      }
+    } catch {
+      /* Ignore malformed event JSON. */
+    }
+  }
+  return byClaimOrLog;
 }

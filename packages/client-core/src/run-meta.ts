@@ -1,7 +1,6 @@
 // The run page's metadata panel: the server's `/api/runs/:id/meta` (or
 // `/api/bot-runs/:id/meta`) reply and the facts derived from it, plus the
 // time and size formats the trace and the panel share.
-export { duration } from "@axe-os/client-core/text";
 
 /** A file recorded beside the run's log on the node. */
 export type RunFile = {

@@ -4,9 +4,7 @@
  * loading view before it arrives. Pure, so Desktop and the portal render the
  * same words for the same server answer.
  */
-import { relTime } from "@axe-os/client-core/text";
-
-export { relTime };
+import { relTime } from "./text";
 
 /** One `GET /api/refs?ids=` entry: `ref`, `found`, and the kind's fields. */
 export type ResolvedRef = {

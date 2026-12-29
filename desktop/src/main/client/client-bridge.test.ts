@@ -4,7 +4,8 @@
  * bots reach the renderer.
  */
 import { describe, expect, it, vi } from "vitest";
-import { BLOB_LINK_TTL, ClientBridge } from "./client-bridge";
+import { BLOB_LINK_TTL } from "@axe-os/client-core";
+import { ClientBridge } from "./client-bridge";
 import { NO_KEY } from "./probe";
 
 function bridge(reply: () => Response) {

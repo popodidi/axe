@@ -343,7 +343,7 @@ export function computePatch(
       const { lines, ...rest } = next;
       // Following a log keeps the line objects it has, drops some from the
       // front and adds some at the end; anything else is sent whole.
-      const drop = lines.length ? p.lines.indexOf(lines[0]) : -1;
+      const drop = lines.length ? p.lines.indexOf(lines[0]!) : -1;
       const kept = drop < 0 ? 0 : p.lines.length - drop;
       if (p.source !== next.source || p.runId !== next.runId || drop < 0 || kept > lines.length || p.lines[p.lines.length - 1] !== lines[kept - 1]) {
         return { subId, prevRev, rev, kind: "snapshot", data: next };

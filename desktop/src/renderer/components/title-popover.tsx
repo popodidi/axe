@@ -7,7 +7,7 @@
  *    backed by `useHubChatThreads` (`GET /api/chats?parent_chat_id=<id>&kind=thread`),
  *    with debounced search, `Include archived` toggle, and keyboard navigation.
  */
-import { ago, botState, chatTitle, displayThreadTitle } from "@axe-os/client-core";
+import { ago, botState, chatTitle, displayThreadTitle, noThreads, THREAD_PAGE_SIZE } from "@axe-os/client-core";
 import { kindIcons } from "@axe-os/tokens";
 import { IconShapes } from "@axe-os/ui";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -18,7 +18,6 @@ import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import styles from "./title-popover.module.css";
 
-const THREAD_PAGE_SIZE = 50;
 const NEAR_END_PX = 120;
 
 /** Shared outside-click dismiss hook (ignores clicks inside `containerRef` or `anchorRef`). */
@@ -524,7 +523,7 @@ export function ScopedThreadPopover({
           </div>
         ) : allThreads.length === 0 ? (
           <div className={styles.empty} data-testid="scoped-threads-empty">
-            {q.trim() ? `No threads matching "${q.trim()}"` : "No threads yet"}
+            {noThreads(q)}
           </div>
         ) : (
           <>

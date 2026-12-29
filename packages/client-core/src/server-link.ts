@@ -19,10 +19,23 @@
  */
 import {
   botsFrom,
+  nodesFrom,
   resolvedFrom,
+  type BlobMeta,
+  type DocBody,
+  type DocVersion,
+  type NodeSummary,
+  type RunLogQuery,
+  type RunLogReply,
+  type RunMeta,
+  type Task,
+  type TaskEvent,
+  type TaskRun,
   type Attachment,
+  type BotRun,
   type BotSummary,
   type Chat,
+  type ChatEditBody,
   type ChatMessage,
   type ChatPage,
   type ChatQuery,
@@ -32,6 +45,7 @@ import {
   type ServerVersion,
 } from "@axe-os/api-types";
 import { parseFrame, type BridgeEvent, type Frame } from "./frames";
+import type { RunKey, RunsQuery } from "@axe-os/data-hub";
 import { CAP, CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "./protocol";
 
 export type LinkConfig = { serverUrl: string; bearerToken?: string };
@@ -96,7 +110,7 @@ export type LinkSocket = {
 };
 
 /** The part of a `fetch` reply the link reads. */
-export type LinkReply = { ok: boolean; status: number; text(): Promise<string> };
+export type LinkReply = { ok: boolean; status: number; headers?: { get(name: string): string | null }; text(): Promise<string> };
 export type LinkRequest<B> = { method: string; headers: Record<string, string>; body?: B; signal: AbortSignal };
 
 export type Timers = {
@@ -137,6 +151,14 @@ const realTimers: Timers = {
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 };
 
+const runPath = ({ source, runId }: RunKey) => (source === "bot" ? `/api/bot-runs/${runId}` : `/api/runs/${runId}`);
+/** A Desktop connected to the server for remote control. */
+export type DesktopClient = { client_id: string; name: string };
+
+/** How long a blob link a ref chip opens stays valid: an hour, enough to
+ * open and reload it, short-lived in the browser's history. */
+export const BLOB_LINK_TTL = 3600;
+
 const fail = <T>(status: number, error: string): Result<T> => ({ ok: false, status, error });
 
 /** `?a=1&b=2` of the pairs that have a value, else nothing. */
@@ -144,6 +166,9 @@ const query = (pairs: [string, string | number | undefined][]) => {
   const set = pairs.filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(v!).replaceAll("%20", "+")}`);
   return set.length ? `?${set.join("&")}` : "";
 };
+
+/** The query for `GET /api/runs` and `GET /api/bot-runs` (`bot` and `context`: bot runs only). */
+export const runsQuery = (q?: RunsQuery) => query([["bot", q?.bot || undefined], ["context", q?.context || undefined], ["live", q?.live ? 1 : undefined], ["limit", q?.limit]]);
 
 export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   protected cfg: LinkConfig;
@@ -389,7 +414,7 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   protected schedule(epoch: number) {
     if (this.stopped || epoch !== this.epoch) return;
     this.clearTimer();
-    const ms = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)];
+    const ms = BACKOFF_MS[Math.min(this.attempt, BACKOFF_MS.length - 1)]!;
     this.attempt++;
     this.timer = this.deps.timers.setTimeout(() => {
       this.timer = null;
@@ -702,6 +727,10 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     });
   }
 
+  updateChat(chatId: number, body: ChatEditBody) {
+    return this.request<Chat>("PATCH", `/api/chats/${chatId}`, body);
+  }
+
   async markRead(chatId: number, seq: number): Promise<Result<null>> {
     const r = await this.request<unknown>("POST", `/api/chats/${chatId}/read`, { seq });
     return r.ok ? { ok: true, value: null } : r;
@@ -713,5 +742,134 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     const ids = refs.map(encodeURIComponent).join(",");
     const r = await this.request<unknown>("GET", `/api/refs?ids=${ids}`, undefined, signal);
     return r.ok ? { ok: true, value: resolvedFrom(r.value) } : r;
+  }
+
+  // ---- what opens over a chat: tasks, runs, docs and files -----------------
+
+  async listNodes(signal?: AbortSignal): Promise<Result<NodeSummary[]>> {
+    const r = await this.request<unknown>("GET", "/api/nodes", undefined, signal);
+    return r.ok ? { ok: true, value: nodesFrom(r.value) } : r;
+  }
+
+  getDoc(path: string, version?: string, signal?: AbortSignal) {
+    return this.request<DocBody>("GET", `/api/docs/file${query([["path", path], ["version", version || undefined]])}`, undefined, signal);
+  }
+
+  async getDocLog(path: string, signal?: AbortSignal): Promise<Result<DocVersion[]>> {
+    const r = await this.request<unknown>("GET", `/api/docs/log${query([["path", path]])}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as DocVersion[]) : [] } : r;
+  }
+
+  async getBlobMeta(sha256: string, signal?: AbortSignal): Promise<Result<BlobMeta>> {
+    const sha = sha256.toLowerCase();
+    const refRes = await this.resolveRefs([`blob:${sha}`], signal);
+    const meta: BlobMeta = { sha256: sha };
+    const ref = refRes.ok ? refRes.value[0] : undefined;
+    if (ref) {
+      if (typeof ref.name === "string") meta.name = ref.name;
+      if (typeof ref.content_type === "string") meta.content_type = ref.content_type;
+      if (typeof ref.size === "number") meta.size = ref.size;
+    }
+    if (!meta.content_type || meta.size === undefined) {
+      try {
+        const head = await this.raw("HEAD", `/api/blobs/${sha}`, undefined, undefined, signal);
+        if (head.ok) {
+          const ct = head.headers?.get("content-type");
+          const cl = head.headers?.get("content-length");
+          if (ct && !meta.content_type) meta.content_type = ct;
+          if (cl && meta.size === undefined) {
+            const parsed = Number(cl);
+            if (Number.isFinite(parsed) && parsed >= 0) meta.size = parsed;
+          }
+        } else if (!ref?.found) {
+          return fail(head.status, head.status === 404 ? `Blob ${sha.slice(0, 12)} not found` : `HTTP ${head.status}`);
+        }
+      } catch {
+        if (!refRes.ok) return refRes;
+      }
+    }
+    return { ok: true, value: meta };
+  }
+
+  getTask(taskId: number, signal?: AbortSignal) {
+    return this.request<Task>("GET", `/api/tasks/${taskId}`, undefined, signal);
+  }
+
+  async getTaskEvents(taskId: number, signal?: AbortSignal): Promise<Result<TaskEvent[]>> {
+    const r = await this.request<unknown>("GET", `/api/tasks/${taskId}/events`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as TaskEvent[]) : [] } : r;
+  }
+
+  async listTaskRuns(taskId: number, signal?: AbortSignal): Promise<Result<TaskRun[]>> {
+    const r = await this.request<unknown>("GET", `/api/runs?task=${taskId}&limit=200`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as TaskRun[]) : [] } : r;
+  }
+
+  /** Task runs, newest first. */
+  async listRuns(q?: RunsQuery, signal?: AbortSignal): Promise<Result<TaskRun[]>> {
+    const r = await this.request<unknown>("GET", `/api/runs${runsQuery(q)}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as TaskRun[]) : [] } : r;
+  }
+
+  /** Bot runs, newest first. */
+  async listBotRuns(q?: RunsQuery, signal?: AbortSignal): Promise<Result<BotRun[]>> {
+    const r = await this.request<unknown>("GET", `/api/bot-runs${runsQuery(q)}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as BotRun[]) : [] } : r;
+  }
+
+  getRunLog(
+    run: RunKey,
+    q?: RunLogQuery,
+    signal?: AbortSignal,
+  ): Promise<Result<RunLogReply>> {
+    const at = query([["after", q?.after], ["before", q?.before], ["generation", q?.generation || undefined]]);
+    return this.request<RunLogReply>(
+      "GET",
+      `${runPath(run)}/log${at}`,
+      undefined,
+      signal,
+    );
+  }
+
+  getRunMeta(run: RunKey, signal?: AbortSignal): Promise<Result<RunMeta>> {
+    return this.request<RunMeta>("GET", `${runPath(run)}/meta`, undefined, signal);
+  }
+
+  /** Stops the live run of each bot in this chat's own context (`axe_chat:<id>`), never its runs elsewhere. */
+  async stopRun(chatId: number): Promise<Result<{ stopped: boolean }>> {
+    const chat = await this.request<Chat>("GET", `/api/chats/${chatId}`);
+    if (!chat.ok) return chat;
+    const bots = chat.value.members.map((m) => m.principal).filter((p) => p.startsWith("bot:"));
+    const all = await Promise.all(
+      bots.map((p) => this.request<unknown>("POST", `/api/bots/${encodeURIComponent(p.slice("bot:".length))}/stop`, { context: `axe_chat:${chatId}` })),
+    );
+    // Not a failure: the bot has no run here now, or never had one.
+    const failed = all.find((r) => !r.ok && !/ has no (live run|context)\b/.test(r.error));
+    if (failed && !failed.ok) return failed;
+    return { ok: true, value: { stopped: all.some((r) => r.ok) } };
+  }
+
+  /** A signed link path to a blob (`/b/<sha>?exp=..&sig=..`, valid
+   * [`BLOB_LINK_TTL`] seconds) from the server's own signer
+   * (`POST /api/blobs/<sha>/link`, the same signature `axe blob add --link`
+   * and a message's blob links carry): what a `blob:` ref chip opens. */
+  async blobLink(sha256: string): Promise<Result<string>> {
+    const r = await this.request<{ path?: unknown }>("POST", `/api/blobs/${sha256}/link`, { ttl: BLOB_LINK_TTL });
+    if (!r.ok) return r;
+    const path = r.value?.path;
+    return typeof path === "string" && path.startsWith(`/b/${sha256}?`) ? { ok: true, value: path } : fail(502, "the server sent no blob link");
+  }
+
+  /** The Desktops connected now that let others drive them. */
+  async listDesktops(signal?: AbortSignal): Promise<Result<DesktopClient[]>> {
+    const r = await this.request<{ clients?: unknown }>("GET", "/api/rc/clients", undefined, signal);
+    if (!r.ok) return r;
+    const all = Array.isArray(r.value?.clients) ? (r.value.clients as Partial<DesktopClient & { enabled: boolean }>[]) : [];
+    return { ok: true, value: all.flatMap((c) => (c?.enabled === true && c.client_id && c.name ? [{ client_id: c.client_id, name: c.name }] : [])) };
+  }
+
+  /** Opens a reference on a connected Desktop, as a click there would. */
+  openOnDesktop(clientId: string, target: string): Promise<Result<unknown>> {
+    return this.request("POST", `/api/rc/clients/${encodeURIComponent(clientId)}/actions/ui.preview`, { args: { target } });
   }
 }

@@ -12,7 +12,7 @@ import { NodeChain, nodeIdOf, placementFrom, Tooltip, type ChainNode, type Place
 import type { NodeSummary } from "../../shared/api-types";
 import { useAxe } from "../api";
 import { useHubActive, useHubBots, useHubNodes, useTopicRead } from "../hub-client";
-import { nodeTitleOf } from "../node-title";
+import { nodeTitleOf } from "@axe-os/client-core";
 import styles from "./bot-placement.module.css";
 
 /** The tuples in walk order as the chain shows them (`node/runtime`, by node title). */

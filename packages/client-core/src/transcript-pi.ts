@@ -1,4 +1,5 @@
-import { count, duration } from "../run-meta";
+import { count } from "./run-meta";
+import { duration } from "./text";
 import {
   contentText,
   num,
@@ -10,7 +11,7 @@ import {
   type Builder,
   type Obj,
   type Parser,
-} from "./shared";
+} from "./transcript-shared";
 
 const ARGS = ["description", "command", "path"];
 /** Lifecycle records with nothing to show; their content arrives elsewhere. */

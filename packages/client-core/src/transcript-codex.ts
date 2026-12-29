@@ -1,5 +1,5 @@
-import { count } from "../run-meta";
-import { obj, pretty, replay, str, type Parser } from "./shared";
+import { count } from "./run-meta";
+import { obj, pretty, replay, str, type Parser } from "./transcript-shared";
 
 const HOOK_TRUST_NOTICE =
   "`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation.";
