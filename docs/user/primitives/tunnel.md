@@ -84,8 +84,9 @@ system user, and `axe shell` exits with its exit code.
 - **Only you.** It needs your own API key; a bot or a task run is refused, and
   revoking the key closes the shells it opened.
 - **When it ends.** When you leave it, when the connection is lost (within 90
-  seconds) or after 30 minutes with nothing typed or shown. What ran in it ends
-  too: use `tmux` on the node to keep work going.
+  seconds) or after 30 minutes with nothing typed or shown. On Axe Cloud, a
+  session also ends after at most 24 hours and can end earlier during an
+  update. What ran in it ends too: run long work in `tmux` on the node.
 - **How many.** Four at once per node. A node with `shell = false` under
   `[tunnels]` in its config takes none.
 - **The log** has who, which node, when and how many bytes, never what you type
@@ -142,6 +143,10 @@ axe tunnel tcp 5432 --node devbox --listen 5432
 - **Which ports.** Any port on the node's loopback, and `HOST:PORT` elsewhere
   only when the node allows it ([below](#what-a-tunnel-may-reach)). A node
   with `tcp = false` under `[tunnels]` in its config takes none.
+- **When it ends.** When either side closes, when the connection is lost, or
+  after 10 minutes with no bytes moved. On Axe Cloud, a session lasts at most
+  24 hours and can end earlier during an update: run long work in `tmux` on the
+  node.
 - **How many.** Four connections at once per node, and 16 in all.
 - **The log** has who, which node, when and how many bytes, never the content.
 
