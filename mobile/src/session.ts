@@ -10,6 +10,7 @@ import * as SecureStore from "expo-secure-store";
 import { flagsOf } from "@axe-os/api-types";
 import { AppState, type AppStateStatus } from "react-native";
 import { version } from "../package.json";
+import { Presses } from "./presses";
 import { openSocket, type Sign } from "./socket";
 import { store } from "./store";
 import { Writing } from "./writing";
@@ -63,6 +64,7 @@ export class Session {
   private readonly link: ServerLink;
   readonly hub: AxeDataHub;
   readonly writing: Writing;
+  readonly presses: Presses;
   private listeners = new Set<() => void>();
   private snapshot: SessionState;
   private away = false;
@@ -81,8 +83,9 @@ export class Session {
     this.writing = new Writing(
       store,
       () => ({ server: this.snapshot.server?.url ?? "", principal: this.link.state.principal }),
-      (chatId, text, idempotencyKey) => this.hub.action({ type: "sendMessage", chatId, text, attachments: [], idempotencyKey }),
+      (chatId, text, idempotencyKey, replyTo) => this.hub.action({ type: "sendMessage", chatId, text, attachments: [], idempotencyKey, replyTo }),
     );
+    this.presses = new Presses((m, data, idempotencyKey) => this.hub.action({ type: "pressButton", chatId: m.chat_id, msgId: m.id, data, idempotencyKey }));
     this.snapshot = { ready: false, server: null, conn: this.link.state };
     this.link.onState((conn) => {
       this.hub.setPrincipal(conn.principal);
@@ -134,6 +137,7 @@ export class Session {
   }
 
   private use(server: Server) {
+    this.presses.forget();
     this.hub.setConnected(false);
     this.hub.reset();
     void this.link.configure({ serverUrl: server.url, bearerToken: server.key });

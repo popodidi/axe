@@ -116,6 +116,18 @@ export function pluralThreads(n: number): string {
   return n === 1 ? "1 thread" : `${n} threads`;
 }
 
+/** The row under a chat's few threads that opens the page of all of them. */
+export const allThreadsLabel = (n: number) => `All ${pluralThreads(n)} · Filter…`;
+
+/** What the page of all threads says when it lists none. */
+export const noThreads = (query: string) => (query.trim() ? `No threads matching "${query.trim()}"` : "No threads yet");
+
+/** Threads on one page of that list. */
+export const THREAD_PAGE_SIZE = 50;
+
+/** Whether a person may archive (or rename) a thread. */
+export const canManageThread = (t: Chat, me: string) => !isReadOnly(t, me) && !t.archived_at;
+
 /** Honest second-line context subtitle derived strictly from real chat/thread metadata. */
 export function chatSubtitle(item: ChatRailItem): string {
   if (item.bot !== null) return "Start a chat";

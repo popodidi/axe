@@ -1,4 +1,4 @@
-import { controlHeight, headerIcons, radius } from "@axe-os/tokens";
+import { actionIcons, controlHeight, headerIcons, radius } from "@axe-os/tokens";
 import type { ConnState } from "@axe-os/client-core";
 import { useId, type ReactNode } from "react";
 import { Pressable, StyleSheet, View, type PressableProps } from "react-native";
@@ -26,23 +26,26 @@ export function Action({ label, disabled, ...rest }: { label: string } & Omit<Pr
 }
 
 /** A pushed screen's header: back, and the title over its second line. No line under it. */
-export function Header({ title, subtitle, onBack }: { title: string; subtitle?: string; onBack: () => void }) {
+export function Header({ title, subtitle, onBack, onTitle, titleHint }: { title: string; subtitle?: string; onBack: () => void; /** Opens the title's menu. */ onTitle?: () => void; titleHint?: string }) {
   const theme = useTheme();
   return (
     <View style={s.header}>
       <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} style={({ pressed }) => [s.back, { backgroundColor: theme.surface1 }, pressed && s.pressed]}>
         <Glyph icon={headerIcons.back} color="textPrimary" size={20} />
       </Pressable>
-      <View style={s.titles}>
-        <T weight="600" numberOfLines={1} accessibilityRole="header">
-          {title}
-        </T>
+      <Pressable accessible={!!onTitle} accessibilityRole="button" accessibilityLabel={[title, subtitle].filter(Boolean).join(", ")} accessibilityHint={titleHint} disabled={!onTitle} onPress={onTitle} style={({ pressed }) => [s.titles, pressed && s.pressed]}>
+        <View style={s.titleLine}>
+          <T weight="600" numberOfLines={1} accessibilityRole="header" style={s.shrink}>
+            {title}
+          </T>
+          {onTitle && <Glyph icon={actionIcons.chevronDown} size={15} />}
+        </View>
         {!!subtitle && (
           <T size="small" color="textTertiary" numberOfLines={1}>
             {subtitle}
           </T>
         )}
-      </View>
+      </Pressable>
       <View style={s.balance} />
     </View>
   );
@@ -130,7 +133,9 @@ const s = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
   back: { width: controlHeight.touch, height: controlHeight.touch, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   balance: { width: controlHeight.touch },
-  titles: { flex: 1, alignItems: "center" },
+  titles: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: controlHeight.touch },
+  titleLine: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" },
+  shrink: { flexShrink: 1 },
   fade: { position: "absolute", left: 0, right: 0, height: 20 },
   fadeTop: { top: 0 },
   fadeBottom: { bottom: 0, transform: [{ scaleY: -1 }] },

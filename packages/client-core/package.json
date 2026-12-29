@@ -14,7 +14,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@axe-os/api-types": "*"
+    "@axe-os/api-types": "*",
+    "@axe-os/data-hub": "*"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

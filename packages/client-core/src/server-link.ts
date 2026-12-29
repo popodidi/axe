@@ -21,8 +21,10 @@ import {
   botsFrom,
   resolvedFrom,
   type Attachment,
+  type BotRun,
   type BotSummary,
   type Chat,
+  type ChatEditBody,
   type ChatMessage,
   type ChatPage,
   type ChatQuery,
@@ -31,6 +33,7 @@ import {
   type Result,
   type ServerVersion,
 } from "@axe-os/api-types";
+import type { RunsQuery } from "@axe-os/data-hub";
 import { parseFrame, type BridgeEvent, type Frame } from "./frames";
 import { CAP, CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "./protocol";
 
@@ -144,6 +147,9 @@ const query = (pairs: [string, string | number | undefined][]) => {
   const set = pairs.filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(v!).replaceAll("%20", "+")}`);
   return set.length ? `?${set.join("&")}` : "";
 };
+
+/** The query for `GET /api/runs` and `GET /api/bot-runs` (`bot` and `context`: bot runs only). */
+export const runsQuery = (q?: RunsQuery) => query([["bot", q?.bot || undefined], ["context", q?.context || undefined], ["live", q?.live ? 1 : undefined], ["limit", q?.limit]]);
 
 export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   protected cfg: LinkConfig;
@@ -700,6 +706,16 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
         : {}),
       idempotency_key: idempotencyKey,
     });
+  }
+
+  updateChat(chatId: number, body: ChatEditBody) {
+    return this.request<Chat>("PATCH", `/api/chats/${chatId}`, body);
+  }
+
+  /** `GET /api/bot-runs`: bot runs, newest first (`live`: running ones only). */
+  async listBotRuns(q?: RunsQuery, signal?: AbortSignal): Promise<Result<BotRun[]>> {
+    const r = await this.request<unknown>("GET", `/api/bot-runs${runsQuery(q)}`, undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as BotRun[]) : [] } : r;
   }
 
   async markRead(chatId: number, seq: number): Promise<Result<null>> {

@@ -56,7 +56,7 @@ function Code({ text }: { text: string }) {
   return (
     <View style={[s.pre, { backgroundColor: theme.codeBg }]}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.fill} contentContainerStyle={s.preText}>
-        <T size="sub" selectable style={{ fontFamily: MONO }}>
+        <T size="sub" style={{ fontFamily: MONO }}>
           {text}
         </T>
       </ScrollView>
@@ -80,7 +80,7 @@ function Table({ t }: { t: Tokens.Table }) {
         {rows.map((r, i) => (
           <View key={i} style={[s.tr, i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.borderColor }]}>
             {r.map((c, j) => (
-              <T key={j} size="sub" selectable weight={i ? "400" : "600"} color={i ? "textPrimary" : "textSecondary"} style={[s.td, { width: widths[j], textAlign: t.align[j] ?? "left" }]}>
+              <T key={j} size="sub" weight={i ? "400" : "600"} color={i ? "textPrimary" : "textSecondary"} style={[s.td, { width: widths[j], textAlign: t.align[j] ?? "left" }]}>
                 {inline(c.tokens, theme.surface2)}
               </T>
             ))}
@@ -122,7 +122,7 @@ function Blocks({ tokens, tight = false, ...text }: { tokens: Token[]; tight?: b
             return null;
           case "heading":
             return (
-              <T key={i} {...text} selectable accessibilityRole="header" size={(t as Tokens.Heading).depth <= 2 ? "head" : "body"} weight="600" style={i > 0 && s.heading}>
+              <T key={i} {...text} accessibilityRole="header" size={(t as Tokens.Heading).depth <= 2 ? "head" : "body"} weight="600" style={i > 0 && s.heading}>
                 {inline(t.tokens, code)}
               </T>
             );
@@ -143,7 +143,7 @@ function Blocks({ tokens, tight = false, ...text }: { tokens: Token[]; tight?: b
           default: {
             const nested = "tokens" in t ? t.tokens : undefined;
             return (
-              <T key={i} {...text} selectable>
+              <T key={i} {...text}>
                 {nested ? inline(nested, code) : plain(t.raw.trim())}
               </T>
             );

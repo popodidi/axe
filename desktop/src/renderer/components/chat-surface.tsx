@@ -55,21 +55,21 @@
 import { actionIcons } from "@axe-os/tokens";
 import { IconShapes, SlidePane, usePaneMotion } from "@axe-os/ui";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { botsOf, flagsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
-import { CAP, chatTitle, cleanDisplayTitle } from "@axe-os/client-core";
+import { botsOf, isReadOnly, isThread, threadTitleProblem, type Chat, type ChatMessage } from "../../shared/api-types";
+import { CAP, chatTitle, cleanDisplayTitle, hasReplies, pluralReplies, pressesIn, type Decision } from "@axe-os/client-core";
 import { ApiError, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { itemMenu, type ItemActions } from "../link-menu";
 import { linkOptions } from "../link-router";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
-import { hasReplies, useHubMessages as useMessages } from "../hub-client";
+import { useHubMessages as useMessages } from "../hub-client";
 import { hubLoadUntil, hubThreadOf, hubUpdateChat } from "../hub-client";
 import { StatusLine } from "./bot-status";
 import { BotPlacement } from "./bot-placement";
 import { Composer } from "./composer";
 import { FirstChat } from "./first-chat";
 import { COMPOSER_PLACEHOLDER } from "./slash-commands";
-import { MessageView, toggleMotion, type Decision } from "./message-view";
+import { MessageView, toggleMotion } from "./message-view";
 import { useThreadFocusMotion } from "../thread-focus-motion";
 import { EXPAND_PATH, RESTORE_PATH } from "./title-bar";
 import { TOUR_TITLE } from "../tour";
@@ -263,7 +263,7 @@ const MessageList = memo(function MessageList({
   onOpenThread: (m: ChatMessage, opener: HTMLElement) => void;
   empty: ReactNode;
   /** A thread's root message: first in the scroll, before the replies separator. */
-  root?: { chat: Chat; m: ChatMessage; readOnly: boolean; quoted?: ChatMessage };
+  root?: { chat: Chat; m: ChatMessage; readOnly: boolean; decided?: Decision; quoted?: ChatMessage };
   /** A draft thread: no chat yet, so no messages to load (`chat` is the parent). */
   draft?: boolean;
   /** Scroll to this message (loading older history first) and mark it. */
@@ -531,14 +531,7 @@ const MessageList = memo(function MessageList({
   }, [flash]);
   // The press each message got (a `button` message names it): its buttons show as decided.
   const byId = useMemo(() => new Map((list ?? []).map((x) => [x.id, x])), [list]);
-  const decided = useMemo(() => {
-    const out = new Map<number, Decision>();
-    for (const x of list ?? []) {
-      const p = x.kind === "button" ? flagsOf(x).press : undefined;
-      if (p) out.set(p.message, { data: p.data });
-    }
-    return out;
-  }, [list]);
+  const decided = useMemo(() => pressesIn(list ?? []), [list]);
   // A jump renders its target at once, with everything after it.
   const targetAt = target === null || !list ? -1 : list.findIndex((m) => m.id === target);
   if (targetAt >= 0 && list && list.length - targetAt > shownCount) {
@@ -640,6 +633,7 @@ const MessageList = memo(function MessageList({
               canThread={false}
               expanded={expandedIds.has(root.m.id)}
               onToggleExpand={handleToggleExpand}
+              decided={root.decided}
               quoted={root.quoted}
               onShowQuoted={onShowInChat}
               onShowInChat={onShowInChat && (() => onShowInChat(root.m.id))}
@@ -681,7 +675,7 @@ const MessageList = memo(function MessageList({
 
 /** Between a thread's root and its replies: "N replies" and a hairline rule. */
 function RepliesSeparator({ count }: { count: number }) {
-  const label = `${count} ${count === 1 ? "reply" : "replies"}`;
+  const label = pluralReplies(count);
   return (
     <div className={styles.replies} role="separator" aria-label={label} data-testid="thread-replies">
       <span className={styles.repliesLabel}>{label}</span>
@@ -1276,7 +1270,7 @@ export function ChatSurface({
                 canThread={false}
                 onOpenThread={() => {}}
                 empty="No replies yet"
-                root={root && { chat, m: root, readOnly, quoted: parent.data?.find((m) => m.id === root.reply_to) }}
+                root={root && { chat, m: root, readOnly, decided: pressesIn(parent.data ?? []).get(root.id), quoted: parent.data?.find((m) => m.id === root.reply_to) }}
                 onShowInChat={showInChat}
                 jump={shown.thread && jump?.chat === shown.thread.id ? jump : null}
               />

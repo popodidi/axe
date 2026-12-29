@@ -21,11 +21,11 @@
  *   back on the same page after Full -> Side -> Full or hide -> show.
  * - Compact single-line read-only bot-to-bot rows with eye glyph.
  */
-import { ago, botState, type ChatRailItem, chatRailItems, chatSubtitle, displayThreadTitle, INLINE_THREAD_LIMIT, nextRetainedUnreadThread, pluralThreads, rankInlineThreads, rankSidebarThreads, type RetainedUnreadThread, sameRetainedUnread } from "@axe-os/client-core";
+import { ago, allThreadsLabel, botState, canManageThread, type ChatRailItem, chatRailItems, chatSubtitle, displayThreadTitle, INLINE_THREAD_LIMIT, nextRetainedUnreadThread, noThreads, pluralThreads, rankInlineThreads, rankSidebarThreads, type RetainedUnreadThread, sameRetainedUnread, THREAD_PAGE_SIZE } from "@axe-os/client-core";
 import { actionIcons, kindIcons } from "@axe-os/tokens";
 import { IconShapes } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { isReadOnly, isThread, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
+import { isThread, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
 import { useAxe } from "../api";
 import { hubUpdateChat, useHubChatThreads } from "../hub-client";
 import { itemMenu, type ItemActions } from "../link-menu";
@@ -35,7 +35,6 @@ import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import styles from "./chat-rail.module.css";
 
-const THREAD_PAGE_SIZE = 50;
 const NEAR_END_PX = 120;
 const SECTION_UNMOUNT_MS = 220;
 const PAGE_EXIT_MS = 290;
@@ -1051,7 +1050,7 @@ function ChatThreadSublayer({
           const title = displayThreadTitle(t);
           const working = botState(t.status) === "working";
           const time = ago(t.updated_at);
-          const canManage = !isReadOnly(t, me) && !t.archived_at;
+          const canManage = canManageThread(t, me);
           // The row's buttons and its right-click menu.
           const actions: ItemActions = { open: () => onSelectThread(t) };
           if (canManage) {
@@ -1200,7 +1199,7 @@ function ChatThreadSublayer({
         >
           <SearchMiniGlyph />
           <span className={styles.allThreadsLabel}>
-            All {count} {count === 1 ? "thread" : "threads"} · Filter…
+            {allThreadsLabel(count)}
           </span>
         </button>
       )}
@@ -1403,7 +1402,7 @@ function SidebarThreadsPage({
           </div>
         ) : threads.length === 0 ? (
           <div className={styles.pageEmpty} data-testid="sidebar-threads-empty">
-            {q.trim() ? `No threads matching "${q.trim()}"` : "No threads yet"}
+            {noThreads(q)}
           </div>
         ) : (
           <>

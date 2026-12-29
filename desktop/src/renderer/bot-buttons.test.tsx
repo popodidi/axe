@@ -60,6 +60,21 @@ describe("bot buttons", () => {
     expect(article("Pressed")?.textContent).toContain("Pressed Later");
   });
 
+  it("a press whose answer was lost keeps its key, whichever button is tried next", async () => {
+    const api = new MockApi();
+    api.failing.set("pressButton", { status: 0, error: "the server is unreachable" });
+    const app = mountApp(api);
+    await eventually(() => expect(group("Hello, I am")).toBeTruthy());
+    const g = within(group("Hello, I am")!);
+    await app.user.click(g.getByRole("button", { name: "Approve" }));
+    await eventually(() => expect(g.getByRole("alert")).toBeTruthy());
+    await app.user.click(g.getByRole("button", { name: "Later" }));
+    await eventually(() => expect(api.calls.filter((c) => c.method === "pressButton")).toHaveLength(2));
+    const [first, second] = api.calls.filter((c) => c.method === "pressButton").map((c) => c.args[3]);
+    expect(first).toBeTruthy();
+    expect(second).toBe(first);
+  });
+
   it("a failed press unlocks the buttons and says why", async () => {
     const api = new MockApi();
     api.failing.set("pressButton", { status: 500, error: "server down" });
