@@ -108,7 +108,13 @@ jobs:
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
           export PATH=$PATH:$ANDROID_HOME/platform-tools
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          (yes || true) | "$tools/sdkmanager" emulator platform-tools "$image" > /dev/null
+          # The download breaks off now and then, and can leave an image without its files.
+          folder=$ANDROID_HOME/${image//;//}
+          for _ in 1 2 3; do
+            (yes || true) | "$tools/sdkmanager" emulator platform-tools "$image" > /dev/null || true
+            [ ! -f "$folder/system.img" ] || break
+            rm -rf "$folder"
+          done
           echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_7
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -memory 3072 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 300 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done' || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
