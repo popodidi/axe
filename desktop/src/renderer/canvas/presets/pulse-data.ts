@@ -21,7 +21,8 @@ import type {
   ViewSpec,
 } from "@axe-os/data-hub";
 import type { CanvasBoxHost } from "../../../shared/canvas/contract";
-import { useNodeRuntimes, type NodeRuntimes } from "./node-runtimes";
+import type { NodeRuntimes } from "@axe-os/client-core";
+import { useNodeRuntimes } from "./node-runtimes";
 import { DoneTracker } from "./pulse-done";
 import { DONE_MS, type Finished, type Samples } from "./pulse-model";
 import { dayKey, DAYS, digestAttention, digestCost, digestHistory, lastDays, taskOwners, type Attention, type Cost, type History } from "./pulse-stats";

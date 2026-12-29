@@ -3,37 +3,16 @@
  * what started it, what one step did, and why its log is not there. Pure.
  */
 import type { BotRun, TaskEvent, TaskRun } from "@axe-os/api-types";
-import { duration, type RunMeta } from "./run-meta";
-import { runFailed, type RunKey, type RunSource, type RunsListItem } from "./runs";
+import type { RunKey, RunSource, RunsListItem } from "@axe-os/data-hub";
+import type { RunMeta } from "./run-meta";
+import { duration } from "./text";
 import type { TranscriptEntry } from "./transcript";
-
-/** A bot run's context in words: `background`, `axe_chat:12` -> `Chat 12`, `telegram:…` -> `Telegram`. */
-export function contextLabel(context: string | undefined): string {
-  if (!context) return "";
-  if (context === "background") return "Background";
-  if (context.startsWith("axe_chat:")) return `Chat ${context.slice("axe_chat:".length)}`;
-  if (context.startsWith("telegram:")) return "Telegram";
-  return context;
-}
 
 /** The chat a bot run answers in, or null. */
 export function runChatId(context: string | undefined): number | null {
   const m = /^axe_chat:(\d+)$/.exec(context ?? "");
   return m ? Number(m[1]) : null;
 }
-
-export type RunOutcome = "running" | "failed" | "interrupted" | "done";
-
-/** A run's outcome for its text tone: running, failed, interrupted (the node stopped or reconciled it) or done. */
-export function runOutcome(run: RunsListItem): RunOutcome {
-  if (run.live) return "running";
-  if (runFailed(run)) return "failed";
-  const reason = run.source === "task" ? run.end_reason : run.stop_reason;
-  if (reason && reason !== "exit") return "interrupted";
-  return "done";
-}
-
-export const OUTCOME_LABEL = { running: "Running", failed: "Failed", interrupted: "Interrupted", done: "Done" } as const;
 
 /** `run` as an item of the runs list. */
 export const asItem = (source: RunSource, run: TaskRun | BotRun): RunsListItem => ({ ...run, live: !run.ended_at, source }) as RunsListItem;

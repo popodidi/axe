@@ -21,6 +21,7 @@ import {
   type DragEvent,
   type PointerEvent,
 } from "react";
+import { widgetHeading, widgetOf } from "@axe-os/client-core";
 import { StateBadge, type Tone } from "@axe-os/ui";
 import type { PaneInstance } from "../../shared/canvas/contract";
 import {
@@ -88,64 +89,10 @@ function badgeToTone(tone?: "neutral" | "info" | "warning" | "danger"): Tone {
   }
 }
 
-const KIND_LABEL: Record<string, string> = {
-  "axe.doc": "Doc",
-  "axe.blob": "Blob",
-  "axe.task": "Task",
-  "axe.chat": "Chat",
-  "axe.browser": "Browser",
-  "axe.tasks": "Tasks",
-  "axe.cost": "Cost",
-  "axe.runs": "Runs",
-  "axe.run": "Run",
-  "axe.attention": "Attention",
-  "axe.services": "Services",
-  "axe.fleet": "Fleet",
-  "axe.goals": "Goals",
-  "axe.pulse": "Pulse",
-  "axe.terminal": "Terminal",
-};
-
-function defaultTitle(pane: PaneInstance): string {
-  switch (pane.widgetId) {
-    case "axe.doc":
-      return String(pane.bindings.path ?? "Document");
-    case "axe.blob":
-      return String(
-        pane.bindings.name ??
-          (typeof pane.bindings.sha256 === "string" ? pane.bindings.sha256.slice(0, 12) : "Blob"),
-      );
-    case "axe.task":
-      return `Task #${String(pane.bindings.taskId ?? "")}`;
-    case "axe.chat":
-      return `Chat #${String(pane.bindings.chatId ?? "")}`;
-    case "axe.browser":
-      return typeof pane.bindings.tunnelId === "string"
-        ? `Tunnel ${pane.bindings.tunnelId}`
-        : String(pane.bindings.url ?? "Browser");
-    case "axe.tasks":
-      return "Overview";
-    case "axe.cost":
-      return "Usage";
-    case "axe.runs":
-      return "Activity";
-    case "axe.run":
-      return pane.bindings.source === "bot" ? `Bot run #${String(pane.bindings.runId ?? "")}` : `Run #${String(pane.bindings.runId ?? "")}`;
-    case "axe.attention":
-      return "Waiting on you";
-    case "axe.services":
-      return "All services";
-    case "axe.fleet":
-      return "Nodes and runtimes";
-    case "axe.goals":
-      return "Goals";
-    case "axe.pulse":
-      return "All bots";
-    case "axe.terminal":
-      return pane.bindings.source === "local" ? "Local" : "Choose a shell";
-    default:
-      return pane.widgetId;
-  }
+/** A widget's name in one word, beside its title. */
+function kindLabel(widgetId: string): string {
+  const widget = widgetOf(widgetId);
+  return widget?.short ?? widget?.title ?? widgetId;
 }
 
 function readTokenPx(name: string, fallback: number): number {
@@ -310,9 +257,9 @@ function PaneBox({
     containerRef,
   });
 
-  const label = titleInfo?.title ?? defaultTitle(pane);
+  const label = titleInfo?.title ?? widgetHeading(pane.widgetId, pane.bindings);
   const badge = titleInfo?.badge;
-  const kindText = KIND_LABEL[pane.widgetId] ?? pane.widgetId;
+  const kindText = kindLabel(pane.widgetId);
   const isDocPane = pane.widgetId === "axe.doc";
   const readingMode = isDocPane && pane.config.readingMode === true;
 
@@ -1152,7 +1099,7 @@ function CanvasTabSurface({
             {paneIds.map((id) => {
               const p = panes[id];
               if (!p) return null;
-              const title = titles[id]?.title ?? defaultTitle(p);
+              const title = titles[id]?.title ?? widgetHeading(p.widgetId, p.bindings);
               const selected = id === activePaneId;
               return (
                 <button data-command="pane.focus"
@@ -1164,7 +1111,7 @@ function CanvasTabSurface({
                   data-testid={`canvas-switcher-pill-${id}`}
                   onClick={() => store.getState().focusPane(id)}
                 >
-                  <span>{KIND_LABEL[p.widgetId] ?? p.widgetId}</span>
+                  <span>{kindLabel(p.widgetId)}</span>
                   <span>{title}</span>
                 </button>
               );

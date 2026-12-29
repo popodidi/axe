@@ -44,7 +44,7 @@ import {
   type ServerVersion,
 } from "@axe-os/api-types";
 import { parseFrame, type BridgeEvent, type Frame } from "./frames";
-import type { RunKey, RunsQuery } from "./runs";
+import type { RunKey, RunsQuery } from "@axe-os/data-hub";
 import { CAP, CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "./protocol";
 
 export type LinkConfig = { serverUrl: string; bearerToken?: string };

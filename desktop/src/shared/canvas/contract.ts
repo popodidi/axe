@@ -7,7 +7,10 @@
  * `axe.task`, `axe.chat`) and store/agent-generated widgets — uses this
  * exact contract. There is no parallel special-case built-in model.
  */
+import type { JsonSchemaObject, JsonSchemaProperty } from "@axe-os/client-core";
 import type { HubAction, HubActionResult, TouchScope, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
+
+export type { JsonSchemaObject, JsonSchemaProperty };
 
 export const CANVAS_WIDGET_SCHEMA_VERSION = "canvas.widget.v1" as const;
 export const MAX_PANE_UI_STATE_BYTES = 16 * 1024;
@@ -34,25 +37,6 @@ export type WidgetSizing = {
 export type RequestedCapability = {
   view: string;
   access: "read";
-};
-
-/** Minimal JSON Schema draft-2020-12 subset for widget config & bindings. */
-export type JsonSchemaProperty = {
-  type: "string" | "number" | "integer" | "boolean" | "object" | "array";
-  enum?: readonly (string | number | boolean)[];
-  minimum?: number;
-  maximum?: number;
-  minLength?: number;
-  maxLength?: number;
-  pattern?: string;
-};
-
-export type JsonSchemaObject = {
-  type: "object";
-  additionalProperties?: boolean;
-  required?: readonly string[];
-  properties?: Readonly<Record<string, JsonSchemaProperty>>;
-  oneOf?: readonly { required?: readonly string[] }[];
 };
 
 export type WidgetManifest = {

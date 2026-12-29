@@ -331,15 +331,7 @@
 .icon[data-kind="doc"],
 .icon[data-kind="blob"],
 .icon[data-kind="browser"],
-.icon[data-kind="board"],
-.icon[data-kind="cost"],
-.icon[data-kind="runs"],
-.icon[data-kind="attention"],
-.icon[data-kind="pulse"],
-.icon[data-kind="services"],
-.icon[data-kind="fleet"],
-.icon[data-kind="goals"],
-.icon[data-kind="terminal"] {
+.icon[data-kind="overview"] {
   border: var(--border-subtle);
   background: var(--surface-2);
   color: var(--text-secondary);
@@ -357,15 +349,7 @@
 .item[aria-selected="true"] .icon[data-kind="doc"],
 .item[aria-selected="true"] .icon[data-kind="blob"],
 .item[aria-selected="true"] .icon[data-kind="browser"],
-.item[aria-selected="true"] .icon[data-kind="board"],
-.item[aria-selected="true"] .icon[data-kind="cost"],
-.item[aria-selected="true"] .icon[data-kind="runs"],
-.item[aria-selected="true"] .icon[data-kind="attention"],
-.item[aria-selected="true"] .icon[data-kind="pulse"],
-.item[aria-selected="true"] .icon[data-kind="services"],
-.item[aria-selected="true"] .icon[data-kind="fleet"],
-.item[aria-selected="true"] .icon[data-kind="goals"],
-.item[aria-selected="true"] .icon[data-kind="terminal"] {
+.item[aria-selected="true"] .icon[data-kind="overview"] {
   background: var(--surface-3);
   color: var(--text-primary);
 }

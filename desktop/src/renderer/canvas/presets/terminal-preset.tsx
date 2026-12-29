@@ -4,6 +4,7 @@
  * a click or Enter there, or on Reconnect, starts one. After an app restart the pane
  * remembers that it had a shell (`uiState.ran`) and shows that it ended.
  */
+import { nodeTitle } from "@axe-os/client-core";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@axe-os/ui";
 import type { NodesListSnapshot } from "@axe-os/data-hub";
@@ -12,7 +13,6 @@ import { isMacPlatform } from "../../../shared/shortcuts";
 import { terminalSource, type TerminalEnd, type TerminalSource } from "../../../shared/terminal";
 import { useAxe } from "../../api";
 import { PaneHeaderSlot } from "../pane-header-slot";
-import { nodeTitle } from "./fleet-preset";
 import { TerminalPicker } from "./terminal-picker";
 import { TerminalView, type TerminalState } from "./terminal-view";
 import styles from "./terminal-preset.module.css";

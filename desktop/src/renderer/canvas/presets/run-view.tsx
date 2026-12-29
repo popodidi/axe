@@ -40,11 +40,11 @@ import type { BotRun, NodeSummary, TaskRun } from "@axe-os/api-types";
 import type { NodesListSnapshot, RunKey, RunLogSnapshot, RunMetaSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost } from "../../../shared/canvas/contract";
 import { Elapsed, WorkingGlyph } from "../../components/bot-status";
-import { nodeTitleOf } from "@axe-os/client-core";
 import { useCanvasMarkdown } from "../canvas-markdown";
 import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownUrlTransform } from "../markdown-media";
 import {
   asItem,
+  nodeTitleOf,
   nothingText,
   OUTCOME_LABEL,
   RUN_FILTERS,

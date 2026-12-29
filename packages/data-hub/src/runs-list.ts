@@ -14,6 +14,17 @@ type AsksListSpec = Extract<ViewSpec, { kind: "asks.list" }>;
 /** Rows a `runs.list` fetches from each source when the spec gives no limit. */
 export const DEFAULT_RUNS_LIMIT = 100;
 
+/** Why a run ended that counts as a failure (`exit` counts only with a non-zero code). */
+const FAILED_REASONS = new Set(["spawn_failed", "signal", "kill"]);
+
+/** Whether an ended run failed: a non-zero exit code, or it was killed or never spawned. */
+export function runFailed(run: RunsListItem): boolean {
+  if (run.live || !run.ended_at) return false;
+  const reason = run.source === "task" ? run.end_reason : run.stop_reason;
+  if (reason && FAILED_REASONS.has(reason)) return true;
+  return run.exit_code !== null && run.exit_code !== 0;
+}
+
 /** Task and bot runs in one list, newest start first (ties: live first, then the higher id). */
 export function mergeRuns(taskRuns: readonly TaskRun[], botRuns: readonly BotRun[], spec: RunsListSpec): RunsListItem[] {
   const out: RunsListItem[] = [];

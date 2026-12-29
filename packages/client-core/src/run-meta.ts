@@ -142,16 +142,6 @@ export function fullTime(ms: number) {
   });
 }
 
-/** `850ms`, `12s`, `3m 05s`, `1h 02m`. */
-export function duration(ms: number) {
-  if (!(ms >= 0)) return "";
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m ${pad(s % 60)}s`;
-  return `${Math.floor(s / 3600)}h ${pad(Math.floor((s % 3600) / 60))}m`;
-}
-
 /** `950`, `34.5k`, `1.2M`. */
 export function count(n: number) {
   if (n < 1000) return String(n);

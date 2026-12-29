@@ -1,4 +1,5 @@
-import { count, duration } from "./run-meta";
+import { count } from "./run-meta";
+import { duration } from "./text";
 import {
   contentText,
   num,

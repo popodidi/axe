@@ -54,7 +54,6 @@ import type {
   TunnelDetail,
   WebLogin,
 } from "@axe-os/api-types";
-import type { RunKey, RunSource, RunsListItem, RunsQuery } from "@axe-os/client-core";
 
 export type HubClock = {
   now(): number;
@@ -151,7 +150,11 @@ export type HubEvent =
   | { type: "topics_changed"; seq: number; topics: string[] }
   | { type: "resync" };
 
-export type { RunKey, RunSource, RunsListItem, RunsQuery };
+/** Which list of runs an id is from: task runs and bot runs are numbered separately. */
+export type RunSource = "task" | "bot";
+
+/** One run. An id alone does not name it. */
+export type RunKey = { source: RunSource; runId: number };
 
 /** Bounded view specifications that renderers (or Main consumers) subscribe to. */
 export type ViewSpec =
@@ -461,9 +464,13 @@ export type RunLogSnapshot = {
 };
 
 /** `GET /api/runs` / `GET /api/bot-runs` query. */
+export type RunsQuery = { live?: boolean; limit?: number; bot?: string; context?: string };
 
 /** `GET /api/asks` query. */
 export type AsksQuery = { since?: string; unrated?: boolean; bot?: string; label?: string };
+
+/** One row of `runs.list`: a task run or a bot run, tagged by `source`. */
+export type RunsListItem = (TaskRun & { source: "task" }) | (BotRun & { source: "bot" });
 
 export type RunsListSnapshot = {
   kind: "runs.list";

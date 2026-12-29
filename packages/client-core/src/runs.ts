@@ -1,25 +1,24 @@
-/** Which run, and how it ended: what every list and view of runs shares. */
-import type { BotRun, TaskRun } from "@axe-os/api-types";
+/** Runs in words, as every list and view of them says it. */
+import { runFailed, type RunsListItem } from "@axe-os/data-hub";
 
-/** Which list of runs an id is from: task runs and bot runs are numbered separately. */
-export type RunSource = "task" | "bot";
-
-/** One run. An id alone does not name it. */
-export type RunKey = { source: RunSource; runId: number };
-
-/** One row of `runs.list`: a task run or a bot run, tagged by `source`. */
-export type RunsListItem = (TaskRun & { source: "task" }) | (BotRun & { source: "bot" });
-
-/** Why a run ended that counts as a failure (`exit` counts only with a non-zero code). */
-const FAILED_REASONS = new Set(["spawn_failed", "signal", "kill"]);
-
-/** Whether an ended run failed: a non-zero exit code, or it was killed or never spawned. */
-export function runFailed(run: RunsListItem): boolean {
-  if (run.live || !run.ended_at) return false;
-  const reason = run.source === "task" ? run.end_reason : run.stop_reason;
-  if (reason && FAILED_REASONS.has(reason)) return true;
-  return run.exit_code !== null && run.exit_code !== 0;
+/** A bot run's context in words: `background`, `axe_chat:12` -> `Chat 12`, `telegram:…` -> `Telegram`. */
+export function contextLabel(context: string | undefined): string {
+  if (!context) return "";
+  if (context === "background") return "Background";
+  if (context.startsWith("axe_chat:")) return `Chat ${context.slice("axe_chat:".length)}`;
+  if (context.startsWith("telegram:")) return "Telegram";
+  return context;
 }
 
-/** Which runs a list asks for; `bot` and `context` name bot runs only. */
-export type RunsQuery = { live?: boolean; limit?: number; bot?: string; context?: string };
+export type RunOutcome = "running" | "failed" | "interrupted" | "done";
+
+/** A run's outcome for its text tone: running, failed, interrupted (the node stopped or reconciled it) or done. */
+export function runOutcome(run: RunsListItem): RunOutcome {
+  if (run.live) return "running";
+  if (runFailed(run)) return "failed";
+  const reason = run.source === "task" ? run.end_reason : run.stop_reason;
+  if (reason && reason !== "exit") return "interrupted";
+  return "done";
+}
+
+export const OUTCOME_LABEL = { running: "Running", failed: "Failed", interrupted: "Interrupted", done: "Done" } as const;

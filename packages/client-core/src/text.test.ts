@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatTaskStateLabel } from "./task-status";
+import { formatTaskStateLabel } from "./text";
 
 describe("formatTaskStateLabel", () => {
   it("formats known task states into human-readable labels", () => {

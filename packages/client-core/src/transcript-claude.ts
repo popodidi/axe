@@ -1,4 +1,4 @@
-import { duration } from "./run-meta";
+import { duration } from "./text";
 import {
   contentText,
   obj,

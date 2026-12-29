@@ -2,7 +2,7 @@
  * Shared types and pure security/routing helpers for the bundled `axe.browser`
  * canvas preset (Phase 2 — Main-managed isolated `WebContentsView`).
  */
-import { isBlobOrigin, isValidIpv4 } from "@axe-os/client-core";
+import { isBlobOrigin, isValidIpv4, MAX_WEB_URL } from "@axe-os/client-core";
 
 export type BrowserBounds = {
   x: number;
@@ -39,8 +39,7 @@ export function nativeSlotBounds(r: { left: number; top: number; right: number; 
 /** Corner radius (DIP) of the preview modal's browser view. */
 export const OVERLAY_NATIVE_VIEW_RADIUS = 10;
 
-/** The longest web link Axe opens, in characters: about what servers take. */
-export const MAX_WEB_URL = 8192;
+export { MAX_WEB_URL };
 export const LINK_TOO_LONG = `This link is longer than ${MAX_WEB_URL.toLocaleString("en-US")} characters, the most Axe can open.`;
 export const LINK_HAS_LOGIN = "This link has a user name or password in it, so Axe does not open it.";
 

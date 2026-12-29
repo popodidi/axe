@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { AXE_RUNS_MANIFEST } from "../shared/canvas/presets";
+import { bundledManifest } from "../shared/canvas/presets";
 import { WidgetWindows } from "./widget-windows";
 
 const bounds = { x: 80, y: 30, width: 900, height: 680 };
@@ -28,7 +28,7 @@ vi.mock("electron", () => ({
 }));
 
 const pane = { paneId: "pane_1", widgetId: "axe.runs", version: "1.0.0", configRev: 1, bindings: {}, config: {} };
-const widget = { pane, manifest: AXE_RUNS_MANIFEST, theme: "dark" as const };
+const widget = { pane, manifest: bundledManifest("axe.runs"), theme: "dark" as const };
 
 it("preserves native full screen across profile switch and relaunch, forgets a user close", () => {
   const userData = mkdtempSync(join(tmpdir(), "widget-windows-"));

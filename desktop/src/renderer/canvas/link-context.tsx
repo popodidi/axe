@@ -25,7 +25,7 @@ import { useWorkspaceStore } from "../workspace-store";
 export type LinkDispatcher = {
   openLink(target: string, opts?: AppLinkOptions): Promise<DispatchOutcome>;
   openControlPlane(opts?: OpenControlPlaneOptions): Promise<DispatchOutcome>;
-  /** Focuses or opens a bundled overview pane (`axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`, `axe.fleet`, `axe.goals`, `axe.pulse`). */
+  /** Focuses or opens a bundled overview pane, or opens a Terminal. */
   openOverview(widgetId: OverviewWidgetId, opts?: OpenOverviewOptions): DispatchOutcome;
   /** Shows the right-click menu of a link or picture that is not in the window's own page. */
   linkMenu?: OpenLinkMenu;
