@@ -1,9 +1,8 @@
 /**
- * What the `axe.pulse` overview shows of the live work (pure, no DOM): who
- * runs what on which node, the work around it, and how wide each part of the
- * graph may be. `pulse-canvas.ts` draws it.
+ * What the `axe.pulse` overview shows of the live work, for every client: who
+ * runs what on which node, the work around it, and the strands between them.
  */
-import { nodeTitle } from "@axe-os/client-core";
+import { nodeTitle } from "./nodes";
 import type { BotSummary, NodeSample, NodeSummary, ServiceSummary, TaskSummary } from "@axe-os/api-types";
 
 /** Finished work stays on screen this long. */
@@ -227,89 +226,6 @@ export function agentDetail(a: Agent): string {
   return parts.join(" · ");
 }
 
-// ---- Widths ----------------------------------------------------------------
-
-/** Queued and escalated tasks stay in one row up to this many dots. */
-export const ROW = 12;
-/** Dot spacing in the folded blocks of blocked and finished work, and the fork before them. */
-export const FOLD = 11;
-export const FORK = 18;
-const NARROW = 640;
-
-/** Rows of a folded block. */
-export const foldRows = (n: number) => (n <= 3 ? 1 : n <= 8 ? 2 : n <= 24 ? 3 : 4);
-const foldCols = (n: number) => Math.ceil(n / foldRows(n));
-
-export type Zones = {
-  /** Spacing of the queued and escalated dots. */
-  step: number;
-  /** Rows that many queued or escalated dots take. */
-  rows: (n: number) => number;
-  /** Widths of the queued and escalated dots. */
-  queued: number;
-  escalated: number;
-  /** Columns the finished block gets. */
-  doneCols: number;
-  /** Widths of the bots' and the nodes' columns, and of a node's label. */
-  left: number;
-  right: number;
-  nodeLabel: number;
-};
-
-/**
- * The graph's column widths. Widths follow the focus: queued and escalated
- * work stays in one row up to `ROW` dots, blocked and finished work folds into
- * blocks at the two ends. When the pane is tight, finished work gives way
- * before those rows fold. Every zone starts at the same x on each row, so the
- * columns line up.
- */
-export function zones({ agents, escalated, done }: Flow, width: number, labelWidth: number): Zones {
-  const narrow = width < NARROW;
-  const nodeLabel = Math.min(labelWidth, narrow ? 96 : 150);
-  const agentLabel = narrow ? 112 : 152;
-  const most = (l: number[]) => l.reduce((a, b) => Math.max(a, b), 0);
-  // Even steps: a single task coming or going moves nothing.
-  const even = (n: number) => n + (n % 2);
-  const queuedCounts = agents.map((a) => a.queued.length);
-  const escalatedCounts = [...escalated.values()].map((l) => l.length);
-  const blockedCols = most(agents.map((a) => foldCols(a.blocked.length)));
-  const allDone = most([...done.values()].map((l) => foldCols(l.length)));
-
-  const plan = (step: number, extra: number, keep: number): Zones => {
-    // Three or fewer never fold.
-    const rows = (n: number) => Math.max(1, Math.min(3, Math.ceil(n / ROW) + extra, Math.ceil(n / 3)));
-    const cols = (l: number[]) => even(most(l.map((n) => Math.ceil(n / rows(n)))));
-    const queuedCols = cols(queuedCounts);
-    const queued = queuedCols ? Math.max(narrow ? 1 : 3, queuedCols) * step : 0;
-    const held = cols(escalatedCounts) * step;
-    const left = agentLabel + 32 + queued + (blockedCols ? FORK + blockedCols * FOLD : 0);
-    const base = nodeLabel + 34 + held;
-    const fit = Math.floor((width * 0.7 - left - base - FORK) / FOLD);
-    const doneCols = Math.max(Math.min(allDone, keep), Math.min(allDone, fit));
-    return { step, rows, queued, escalated: held, doneCols, left, right: base + (doneCols ? FORK + doneCols * FOLD : 0), nodeLabel };
-  };
-  // Per step: dot spacing, extra rows, and how many finished columns must fit.
-  const steps: [number, number, number][] = [
-    [18, 0, allDone],
-    [15, 0, allDone],
-    [15, 0, 4],
-    [13, 0, 4],
-    [13, 1, 4],
-    [13, 2, 4],
-  ];
-  let z = plan(...steps[0]!);
-  for (const s of steps) {
-    z = plan(...s);
-    if (width - z.left - z.right >= width * 0.3) break;
-  }
-  // Too narrow for all of it: the finished block gives way first, then the blocked one.
-  const middle = Math.max(40, width * 0.12);
-  const over = () => z.left + z.right + middle - width;
-  if (over() > 0) z.right -= Math.min(over(), z.doneCols ? FORK + z.doneCols * FOLD : 0);
-  if (over() > 0) z.left -= Math.min(over(), blockedCols ? (blockedCols - 1) * (FOLD - 5) : 0);
-  return { ...z, left: Math.round(z.left), right: Math.round(z.right) };
-}
-
 /** A cron line in a word or two. */
 export function cronWords(cron: string): string {
   const f = cron.trim().split(/\s+/);
@@ -332,3 +248,61 @@ export function cronWords(cron: string): string {
   if (anyDay && /^\d+$/.test(h)) return /^(1-5|MON-FRI)$/i.test(dow) ? "weekdays" : /^\w+$/.test(dow) ? "weekly" : "some days";
   return dow === "*" && mon === "*" && /^\d+$/.test(dom) ? "monthly" : "custom";
 }
+
+export type TaskGroups = { running: TaskSummary[]; queued: TaskSummary[]; blocked: TaskSummary[]; escalated: TaskSummary[] };
+
+/** The open tasks by state; of one bot when it is named. */
+export function groupTasks(tasks: readonly TaskSummary[], bot = ""): TaskGroups {
+  const out: TaskGroups = { running: [], queued: [], blocked: [], escalated: [] };
+  for (const t of tasks) {
+    const state = workState(t);
+    if (state !== "done" && (!bot || ownerKey(t.owner) === bot)) out[state].push(t);
+  }
+  return out;
+}
+
+// ---- Strands ---------------------------------------------------------------
+
+/** A cubic curve: start, its two handles, end. */
+export type Curve = [number, number, number, number, number, number, number, number];
+export type DrawnStrand = Strand & { curve: Curve; seed: number; duration: number };
+
+export const hash = (s: string) => {
+  let h = 2166136261;
+  for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return h >>> 0;
+};
+
+/** The point at `t` (0 to 1) of a curve. */
+export const bezier = (p: Curve, t: number): [number, number] => {
+  const u = 1 - t;
+  const at = (a: number, b: number, c: number, d: number) => u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
+  return [at(p[0], p[2], p[4], p[6]), at(p[1], p[3], p[5], p[7])];
+};
+
+/**
+ * Each strand's curve from its bot to its node; several between the same two
+ * fan out. `ends` gives where one starts and ends (x, y, x, y), or null when
+ * either is not shown.
+ */
+export function strandCurves(strands: readonly Strand[], ends: (s: Strand) => readonly [number, number, number, number] | null): DrawnStrand[] {
+  const bundles = new Map<string, Strand[]>();
+  for (const s of strands) push(bundles, `${s.node}\n${s.agent}`, s);
+  const out: DrawnStrand[] = [];
+  for (const bundle of bundles.values()) {
+    const at = ends(bundle[0]!);
+    if (!at) continue;
+    const [x1, y1, x2, y2] = at;
+    const dx = (x2 - x1) / 2;
+    const gap = Math.min(7, 44 / Math.max(1, bundle.length - 1));
+    bundle.forEach((s, i) => {
+      const bend = (i - (bundle.length - 1) / 2) * gap;
+      const h = hash(s.node + s.agent + i);
+      out.push({ ...s, curve: [x1, y1, x1 + dx, y1 + bend, x2 - dx, y2 + bend * 0.9, x2, y2], seed: (h % 1000) / 1000, duration: 3400 + ((h >>> 10) % 1400) });
+    });
+  }
+  return out;
+}
+
+/** Where a strand's dot is at `clock` (ms), 0 to 1. */
+export const along = (s: Pick<DrawnStrand, "seed" | "duration">, clock: number) => (clock / s.duration + s.seed) % 1;

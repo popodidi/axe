@@ -1,64 +1,16 @@
-/** `axe.pulse`'s pure rules: who runs what where, how rows fold, and which part of the graph gives way when space is tight. */
+/** `axe.pulse`'s pure rules: who runs what where, and the strands between them. */
 import { describe, expect, it } from "vitest";
 import type { BotSummary, NodeSample, NodeSummary, ServiceSummary, TaskSummary } from "@axe-os/api-types";
-import { pulseSample, pulseTask } from "../../../test/pulse-fixture";
-import { age, agentDetail, buildFlow, cronWords, FOLD, FORK, nameStrands, NO_BOT, nodeName, ownerKey, ROW, runCount, since, workState, zones, type Finished, type Flow } from "./pulse-model";
-import { taskTone } from "@axe-os/ui";
+import { age, agentDetail, along, bezier, buildFlow, cronWords, groupTasks, nameStrands, NO_BOT, nodeName, ownerKey, runCount, since, strandCurves, workState, type Finished, type Flow, type Strand } from "./pulse";
+import { taskTone } from "./ref-view";
 
 const NODE: NodeSummary = { name: "studio", state: "active", connected: true };
 const bot = (name: string, over: Partial<BotSummary> = {}): BotSummary => ({ name, agent: "claude", state: "active", archived: false, live_run: null, ...over });
+const pulseTask = (id: number, state: string, owner: string, over: Partial<TaskSummary> = {}) =>
+  ({ id, title: `Task ${id}`, state, status: state, owner: `bot:${owner}`, labels: [], repos: [], updated_at: "2026-12-12T09:00:00Z", created_at: "2026-12-12T08:00:00Z", deps: { blocked_by: [], blocks: [] }, ...over }) as unknown as TaskSummary;
+const pulseSample = (runs: Record<string, Record<string, number>>) => ({ runs: { task: {}, bot: {}, service: {}, scheduled: {}, ...runs } });
 const many = (n: number, state: string, from = 1) => Array.from({ length: n }, (_, i) => pulseTask(from + i, state, "atlas", { pinned_node: "node:studio" } as Partial<TaskSummary>));
-const finished = (n: number): Finished[] => many(n, "done", 1000).map((task) => ({ task, at: Date.now(), fresh: false }));
 const flowOf = (tasks: TaskSummary[], done: Finished[] = []): Flow => buildFlow({ nodes: [NODE], nodesReady: true, samples: {}, bots: [bot("atlas")], tasks, done });
-
-describe("axe.pulse layout", () => {
-  it("keeps 12 queued or escalated dots in one row and folds 13", () => {
-    for (const state of ["pending", "escalated"]) {
-      const width = 1040;
-      const twelve = zones(flowOf(many(12, state)), width, 110);
-      expect(twelve.rows(ROW)).toBe(1);
-      const thirteen = zones(flowOf(many(13, state)), width, 110);
-      expect(thirteen.rows(13)).toBe(2);
-      // Two rows of 13 need fewer columns than one row of 12.
-      const part = state === "pending" ? "queued" : "escalated";
-      expect(thirteen[part] / thirteen.step).toBe(8);
-      expect(twelve[part] / twelve.step).toBe(12);
-    }
-  });
-
-  it("gives up finished columns before it folds escalated rows", () => {
-    const flow = flowOf(many(10, "escalated"), finished(60));
-    const all = zones(flow, 1040, 110);
-    expect(all.doneCols).toBe(15);
-    expect(all.rows(10)).toBe(1);
-    const tight = zones(flow, 780, 110);
-    expect(tight.doneCols).toBeLessThan(15);
-    expect(tight.doneCols).toBeGreaterThanOrEqual(4);
-    expect(tight.rows(10)).toBe(1);
-    // Tighter still, the rows fold too.
-    expect(zones(flow, 480, 110).rows(10)).toBeGreaterThan(1);
-  });
-
-  it("leaves a narrow pane a middle for the strands, the finished block giving way first", () => {
-    const flow = flowOf([...many(12, "pending"), ...many(9, "waiting", 100), ...many(12, "escalated", 200)], finished(40));
-    const width = 420;
-    const z = zones(flow, width, 200);
-    expect(z.nodeLabel).toBe(96);
-    const base = z.nodeLabel + 34 + z.escalated;
-    // Nothing is left of the finished block, while the escalated dots keep their width.
-    expect(z.right).toBe(base);
-    expect(z.right).toBeLessThan(base + FORK + z.doneCols * FOLD);
-  });
-
-  it("never folds three or fewer", () => {
-    expect(zones(flowOf(many(3, "pending")), 300, 110).rows(3)).toBe(1);
-  });
-
-  it("reserves nothing on an empty instance", () => {
-    const z = zones(flowOf([]), 900, 0);
-    expect([z.queued, z.escalated, z.doneCols]).toEqual([0, 0, 0]);
-  });
-});
 
 describe("axe.pulse model", () => {
   it("counts live runs per owner and node, and joins the ownerless into one row", () => {
@@ -129,5 +81,24 @@ describe("axe.pulse model", () => {
 
   it("shares the chat's task tones", () => {
     expect(["in_progress", "pending", "waiting", "blocked", "escalated", "done", "new-state"].map(taskTone)).toEqual(["info", "muted", "warning", "warning", "danger", "success", "muted"]);
+  });
+
+  it("groups open tasks by state, all or one bot's", () => {
+    const tasks = [...many(2, "in_progress"), pulseTask(5, "escalated", "beacon"), pulseTask(6, "done", "atlas"), pulseTask(7, "pending", "atlas", { status: "blocked" })];
+    const ids = (g: ReturnType<typeof groupTasks>) => Object.values(g).map((l) => l.map((t) => t.id));
+    expect(ids(groupTasks(tasks))).toEqual([[1, 2], [], [7], [5]]);
+    expect(ids(groupTasks(tasks, "beacon"))).toEqual([[], [], [], [5]]);
+  });
+
+  it("fans out the strands between one bot and one node, and leaves out those with an end that is not shown", () => {
+    const strand = (agent: string, node = "studio"): Strand => ({ agent, node, title: "", detail: "", task: null });
+    const drawn = strandCurves([strand("atlas"), strand("atlas"), strand("beacon"), strand("atlas", "gone")], (s) => (s.node === "studio" ? [0, s.agent === "atlas" ? 10 : 50, 100, 30] : null));
+    expect(drawn.map((s) => s.agent)).toEqual(["atlas", "atlas", "beacon"]);
+    expect(drawn.map((s) => [bezier(s.curve, 0), bezier(s.curve, 1)])).toEqual([[[0, 10], [100, 30]], [[0, 10], [100, 30]], [[0, 50], [100, 30]]]);
+    // The two of one bundle bend apart; a single one runs straight between its ends.
+    expect(drawn[0]!.curve[3]).toBeLessThan(10);
+    expect(drawn[1]!.curve[3]).toBeGreaterThan(10);
+    expect(drawn[2]!.curve[3]).toBe(50);
+    expect(drawn.every((s) => along(s, 123_456) >= 0 && along(s, 123_456) < 1)).toBe(true);
   });
 });

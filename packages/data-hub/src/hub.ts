@@ -25,6 +25,8 @@ import {
   type FormState,
   type FormSubmitted,
   type NodeSummary,
+  type Pin,
+  type PinList,
   type ResolvedRef,
   type Result,
   type RunLogLine,
@@ -63,6 +65,7 @@ import type {
   HubEvent,
   HubOptions,
   NodesListSnapshot,
+  PinsListSnapshot,
   NodeSttSnapshot,
   RefsBatchSnapshot,
   RunKey,
@@ -111,6 +114,7 @@ export const DEFAULT_FRESH_MS = {
   blobs: 60_000,
   tasks: 15_000,
   tunnels: 15_000,
+  pins: 60_000,
   stats: 30_000,
 } as const;
 
@@ -295,6 +299,7 @@ type CanvasResourceSpec = Extract<
   | { kind: "routines.list" }
   | { kind: "tunnels.list" }
   | { kind: "tunnels.detail" }
+  | { kind: "pins.list" }
   | { kind: "stats.cost" }
   | { kind: "stats.history" }
   | { kind: "stats.attention" }
@@ -335,6 +340,7 @@ function isCanvasResourceSpec(spec: { kind: string }): spec is CanvasResourceSpe
     case "routines.list":
     case "tunnels.list":
     case "tunnels.detail":
+    case "pins.list":
     case "stats.cost":
     case "stats.history":
     case "stats.attention":
@@ -456,6 +462,7 @@ export class AxeDataHub {
     blobs: number;
     tasks: number;
     tunnels: number;
+    pins: number;
     stats: number;
   };
   private readonly coalesceMs: number;
@@ -1105,6 +1112,10 @@ export class AxeDataHub {
       this.refreshCanvasViews((s) => s.kind === "tunnels.list" || s.kind === "tunnels.detail", force);
       return;
     }
+    if (scope === "pins") {
+      this.refreshCanvasViews((s) => s.kind === "pins.list", force);
+      return;
+    }
     if (scope === "stats") {
       this.refreshCanvasViews((s) => s.kind.startsWith("stats."), force);
       return;
@@ -1710,6 +1721,19 @@ export class AxeDataHub {
           this.touch("chats", { force: true });
         }
         return res as HubActionResult<A>;
+      }
+      case "addPin": {
+        const { item, size, before } = a;
+        const body = { item, ...(size ? { size } : {}), ...(before !== undefined ? { before } : {}) };
+        return (await this.changePins(() => this.transport.addPin?.(body))) as HubActionResult<A>;
+      }
+      case "setPin": {
+        const { item, size, before } = a;
+        const body = { ...(size ? { size } : {}), ...(before !== undefined ? { before } : {}) };
+        return (await this.changePins(() => this.transport.setPin?.(item, body))) as HubActionResult<A>;
+      }
+      case "removePin": {
+        return (await this.changePins(() => this.transport.removePin?.(a.item))) as HubActionResult<A>;
       }
       case "addRuntime": {
         if (!this.transport.addRuntime) {
@@ -3864,6 +3888,16 @@ export class AxeDataHub {
         };
         return snap;
       }
+      case "pins.list": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const snap: PinsListSnapshot = {
+          kind: "pins.list",
+          status: slice?.status ?? "idle",
+          pins: (slice?.data as PinsListSnapshot["pins"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
       case "tunnels.detail": {
         const slice = this.canvasViews.get(canvasKey(spec));
         const snap: TunnelsDetailSnapshot = {
@@ -4285,12 +4319,33 @@ export class AxeDataHub {
       case "tunnels.list":
       case "tunnels.detail":
         return this.freshMs.tunnels;
+      case "pins.list":
+        return this.freshMs.pins;
       case "stats.cost":
       case "stats.history":
       case "stats.attention":
       case "stats.flow":
         return this.freshMs.stats;
     }
+  }
+
+  /** Sends one change of the pins and shows the list its answer carries. */
+  private async changePins(send: () => Promise<Result<PinList>> | undefined): Promise<Result<PinList>> {
+    const epoch = this.epoch;
+    const slice = this.ensureCanvasViewSlice({ kind: "pins.list" });
+    const rev = slice.rev;
+    const res = await (send() ?? { ok: false as const, status: 501, error: "pins are not supported" });
+    if (!res.ok || this.disposed || epoch !== this.epoch) return res;
+    // A list read meanwhile may be older or newer than this answer.
+    const again = slice.inFlight !== null || slice.rev !== rev;
+    slice.data = res.value.pins;
+    slice.status = "ready";
+    slice.error = null;
+    slice.updatedAt = this.clock.now();
+    slice.rev++;
+    this.notifyCanvasView(slice.key);
+    if (again) this.refreshCanvasViews((s) => s.kind === "pins.list", true);
+    return res;
   }
 
   /** Recompute placements for every subscribed version, including sibling panes. */
@@ -4490,6 +4545,8 @@ export class AxeDataHub {
           return this.transport.listTunnels ? this.transport.listTunnels(signal) : null;
         case "tunnels.detail":
           return this.transport.getTunnel ? this.transport.getTunnel(spec.tunnelId, signal) : null;
+        case "pins.list":
+          return this.transport.listPins ? this.transport.listPins(signal).then(pinsFrom) : null;
         case "stats.cost":
           return this.transport.getStats
             ? this.transport.getStats(
@@ -5019,6 +5076,9 @@ function resourceSearchKey(spec: { q?: string; kinds?: SearchKind[]; scope?: str
 }
 
 /** A transport reply with its value reshaped (a refusal passes through). */
+/** A server without a pin list answers 404: null, which is no failure. */
+const pinsFrom = (r: Result<PinList>): Result<Pin[] | null> => (r.ok ? { ok: true, value: r.value.pins } : r.status === 404 ? { ok: true, value: null } : r);
+
 async function mapOk<T, U>(call: Promise<Result<T>>, f: (v: T) => U): Promise<Result<U>> {
   const r = await call;
   return r.ok ? { ok: true, value: f(r.value) } : r;

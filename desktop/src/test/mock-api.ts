@@ -266,6 +266,10 @@ export class MockApi implements AxeApi {
   /** By `task:<id>` or `bot:<id>`. */
   runMetas = new Map<string, import("@axe-os/api-types").RunMeta>();
   tunnels = new Map<string, import("@axe-os/api-types").TunnelDetail>();
+  /** The pins for the phone; null: a server without the list. */
+  pins: import("@axe-os/api-types").Pin[] | null = null;
+  /** What the server answers to every change of the pins. */
+  pinRefusal: { ok: false; status: number; error: string } | null = null;
   workspaces = new Map<string, unknown>();
   /** Per-profile companion/view state (Main's `ui-state.json`). */
   uiStates = new Map<string, unknown>();
@@ -448,6 +452,17 @@ export class MockApi implements AxeApi {
           if (f) return { ok: false, status: f.status, error: f.error };
           const m = this.runMetas.get(`${source}:${runId}`);
           return m ? { ok: true, value: structuredClone(m) } : { ok: false, status: 404, error: `run ${runId} not found` };
+        },
+        listPins: async () => (this.pins ? { ok: true, value: { pins: [...this.pins] } } : { ok: false, status: 404, error: "not found" }),
+        addPin: async ({ item, size = "small" }) => {
+          if (this.pinRefusal) return this.pinRefusal;
+          this.pins = [...(this.pins ?? []), { item, size }];
+          return { ok: true, value: { pins: this.pins } };
+        },
+        removePin: async (item) => {
+          if (this.pinRefusal) return this.pinRefusal;
+          this.pins = (this.pins ?? []).filter((p) => p.item !== item);
+          return { ok: true, value: { pins: this.pins } };
         },
         listTunnels: async () => {
           const key = "tunnels.list";

@@ -48,3 +48,6 @@ export { fleet, type FleetData } from "./widget-fleet";
 export { runCounts, runs, RUNS_LIMIT, type RunsData } from "./widget-runs";
 export { SERVICE_LOG_LINES, serviceCounts, serviceDetail, serviceNodeLabel, services, serviceTime, serviceTone, stateWord, type ServicesData } from "./widget-services";
 export { stateCounts, tasks, TASKS_ROW_LIMIT, type TasksData } from "./widget-tasks";
+export * from "./pulse";
+export * from "./tile";
+export { PULSE_DONE, pulseGraph, pulseLists, pulseOf, pulseReads, pulseStats, type Pulse, type PulseData, type PulseEnd, type PulseGraph } from "./widget-pulse";

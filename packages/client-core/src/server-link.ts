@@ -46,6 +46,9 @@ import {
   type ChatPage,
   type ChatQuery,
   type MessageEditBody,
+  type PinAddBody,
+  type PinList,
+  type PinSetBody,
   type ResolvedRef,
   type Result,
   type ServerVersion,
@@ -935,6 +938,23 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     if (!r.ok) return r;
     const path = r.value?.path;
     return typeof path === "string" && path.startsWith(`/b/${sha256}?`) ? { ok: true, value: path } : fail(502, "the server sent no blob link");
+  }
+
+  // Every answer about the pins is the whole list. A server without one answers 404.
+  listPins(signal?: AbortSignal) {
+    return this.request<PinList>("GET", "/api/pins", undefined, signal);
+  }
+
+  addPin(body: PinAddBody) {
+    return this.request<PinList>("POST", "/api/pins", body);
+  }
+
+  setPin(item: string, body: PinSetBody) {
+    return this.request<PinList>("PATCH", `/api/pins/${encodeURIComponent(item)}`, body);
+  }
+
+  removePin(item: string) {
+    return this.request<PinList>("DELETE", `/api/pins/${encodeURIComponent(item)}`);
   }
 
   /** The Desktops connected now that let others drive them. */

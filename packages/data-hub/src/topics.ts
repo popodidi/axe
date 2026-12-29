@@ -14,6 +14,7 @@ export type HubTopic =
   | "goals"
   | "node"
   | "node_samples"
+  | "pins"
   | "runtimes"
   | "services"
   | "tasks"
@@ -64,6 +65,7 @@ export const VIEW_TOPICS = {
   "routines.list": ["tasks"],
   "tunnels.list": ["tunnels"],
   "tunnels.detail": ["tunnels"],
+  "pins.list": ["pins"],
   "stats.cost": ["tasks", "activity", "runtimes"],
   "stats.history": ["tasks", "activity"],
   "stats.attention": ["tasks", "activity"],

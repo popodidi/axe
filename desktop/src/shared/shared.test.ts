@@ -275,6 +275,9 @@ describe("hubAction validation", () => {
       installNodeStt: { type: "installNodeStt", node: "local", model: "whisper-tiny" },
       cancelNodeStt: { type: "cancelNodeStt", node: "local", model: "whisper-tiny" },
       removeNodeStt: { type: "removeNodeStt", node: "local", model: "whisper-tiny" },
+      addPin: { type: "addPin", item: "widget:axe.tasks", size: "wide", before: null },
+      setPin: { type: "setPin", item: "doc:notes/plan.md", before: "widget:axe.pulse" },
+      removePin: { type: "removePin", item: "widget:axe.tasks" },
     };
 
     expect([...HUB_ACTION_TYPES].sort()).toEqual(Object.keys(samples).sort());
@@ -282,6 +285,10 @@ describe("hubAction validation", () => {
       const [validated] = validate.hubAction(action);
       expect(validated.type).toBe(action.type);
     }
+    expect(validate.hubAction(samples.addPin)).toEqual([samples.addPin]);
+    expect(validate.hubAction(samples.setPin)).toEqual([samples.setPin]);
+    for (const bad of [{ item: "task:12" }, { item: "widget:axe.doc" }, { item: "widget:axe.tasks", size: "huge" }, { item: "widget:axe.tasks", before: 4 }])
+      expect(() => validate.hubAction({ type: "setPin", ...bad })).toThrow(/item|size/);
   });
 });
 

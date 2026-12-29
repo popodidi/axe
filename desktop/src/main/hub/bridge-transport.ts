@@ -57,6 +57,10 @@ export function bridgeTransport(bridge: ClientBridge): AxeTransport {
     listRoutines: (q, signal) => bridge.listRoutines(q, signal),
     listTunnels: (signal) => bridge.listTunnels(signal),
     getTunnel: (tunnelId, signal) => bridge.getTunnel(tunnelId, signal),
+    listPins: (signal) => bridge.listPins(signal),
+    addPin: (body) => bridge.addPin(body),
+    setPin: (item, body) => bridge.setPin(item, body),
+    removePin: (item) => bridge.removePin(item),
     getStats: (metric, q, signal) => bridge.getStats(metric, q, signal),
   };
 }

@@ -45,6 +45,7 @@ const views: { [K in ViewSpec["kind"]]: Extract<ViewSpec, { kind: K }> } = {
   "routines.list": { kind: "routines.list" },
   "tunnels.list": { kind: "tunnels.list" },
   "tunnels.detail": { kind: "tunnels.detail", tunnelId: "t" },
+  "pins.list": { kind: "pins.list" },
   "stats.cost": { kind: "stats.cost" },
   "stats.history": { kind: "stats.history" },
   "stats.attention": { kind: "stats.attention" },

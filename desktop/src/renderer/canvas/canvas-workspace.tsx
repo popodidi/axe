@@ -73,6 +73,7 @@ import {
 } from "./pane-icons";
 import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "./pane-header-slot";
 import { PaneContent } from "./pane-renderer";
+import { usePhonePin } from "./phone-pin";
 import { noteChildViewFocus } from "../key-scope";
 import styles from "./canvas-workspace.module.css";
 
@@ -263,6 +264,7 @@ function PaneBox({
   const isDocPane = pane.widgetId === "axe.doc";
   const readingMode = isDocPane && pane.config.readingMode === true;
 
+  const phonePin = usePhonePin(pane, label);
   const zoom = () => store.getState().toggleZoom(pane.paneId);
   /** What can be done with the pane now, for its header's buttons and right-click menu. */
   const actions = {
@@ -272,6 +274,7 @@ function PaneBox({
     ...(api.syncWidgetWindow && manifest && supportsWindow(manifest) && !removed
       ? { window: () => api.syncWidgetWindow?.(profile, pane.paneId, { pane, manifest, theme }, true) }
       : {}),
+    ...phonePin,
     close: () => store.getState().closePane(pane.paneId),
   } satisfies ItemActions;
 

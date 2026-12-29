@@ -408,6 +408,12 @@ store widgets, links a web page sends to a new window, and notifications
   header** for **Split right**, **Split down**, **Zoom** (**Restore split
   layout** once zoomed), **Open in new window**, where the pane can, and
   **Close**. A saved canvas layout has **Open** and **Delete…**.
+- **Pin to phone**, in the same menu of a pane's header, puts a built-in
+  overview such as **Pulse** or **Tasks**, a store widget or a doc on the home
+  screen of the phone app; **Unpin from phone** takes it off. The server keeps
+  one list for all your phones and tablets, and `axe pin` changes it too. The
+  items are missing on a server older than this release, and in a pane that
+  shows one task, run, chat, file or web page.
 - **Right-click a row in ⌘K** for the menu of what it opens.
 - **Right-click text:** selected text has **Copy** and, on a Mac, **Look up**,
   the system's dictionary. Text fields have **Cut**, **Copy**, **Paste** and

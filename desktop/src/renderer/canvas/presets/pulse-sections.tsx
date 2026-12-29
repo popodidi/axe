@@ -1,12 +1,29 @@
 /** The `axe.pulse` overview's sections under the live graph: nodes and runtimes, stats, tasks, services and routines. */
-import { GROUP_NOTE, nodeLoad, nodeTitle, runtimeStatus, type NodeRuntimes } from "@axe-os/client-core";
+import {
+  age,
+  cronWords,
+  GROUP_NOTE,
+  nodeLoad,
+  nodeName,
+  nodeTitle,
+  openDeps,
+  ownerKey,
+  placeOf,
+  plural,
+  runtimeStatus,
+  serviceNode,
+  serviceOwner,
+  since,
+  type Finished,
+  type NodeRuntimes,
+  type TaskGroups,
+} from "@axe-os/client-core";
 import { memo, useMemo, useState, type ReactNode } from "react";
 import type { NodeSeries, NodeSummary, RoutineSummary, RuntimeReport, ServiceSummary, TaskSummary } from "@axe-os/api-types";
 import { serviceFailing, serviceState, type NodeMetricsSnapshot, type RoutinesListSnapshot, type ServicesListSnapshot } from "@axe-os/data-hub";
 import { TaskDot } from "@axe-os/ui";
 import type { LinkModifiers } from "../../../shared/canvas/contract";
 import { loadOf, type PulseData } from "./pulse-data";
-import { age, cronWords, nodeName, openDeps, ownerKey, placeOf, plural, serviceNode, serviceOwner, since, type Finished } from "./pulse-model";
 import { count, Empty, Heatmap, hourLabel, hourTotals, Meter, MoreList, shortDay, StackedDays, usd } from "./pulse-parts";
 import { DAYS, doneByDay, heatOf, spendByDay, stackDays, sum, type Lens } from "./pulse-stats";
 import styles from "./pulse-preset.module.css";
@@ -382,8 +399,6 @@ function HeatCard({ data, bot, lens, onLens }: { data: PulseData; bot: string; l
 }
 
 // ---- Tasks -----------------------------------------------------------------
-
-export type TaskGroups = { running: TaskSummary[]; queued: TaskSummary[]; blocked: TaskSummary[]; escalated: TaskSummary[] };
 
 export function TasksCard({ groups, done, now, shown, onOpen }: { groups: TaskGroups; done: readonly Finished[]; now: number; shown: number | null; onOpen: OpenTask }) {
   const waiting = useMemo(

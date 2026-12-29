@@ -3,14 +3,13 @@
  * with escalated and finished work on the right, and the canvas between them
  * (`pulse-canvas.ts`). Every label is a React text node.
  */
-import { nodeRuns, pctText } from "@axe-os/client-core";
+import { agentDetail, nodeName, nodeRuns, pctText, plural, type Flow, type Samples, type Strand } from "@axe-os/client-core";
 import { memo, useEffect, useRef } from "react";
 import { TaskDot, taskTone, type RefTone } from "@axe-os/ui";
 import type { NodeSummary } from "@axe-os/api-types";
 import type { CanvasBoxHost, LinkModifiers } from "../../../shared/canvas/contract";
 import { reducedMotion } from "../../components/dot-canvas";
 import { PulseCanvas, type Palette } from "./pulse-canvas";
-import { agentDetail, nodeName, plural, type Flow, type Samples, type Strand } from "./pulse-model";
 import styles from "./pulse-preset.module.css";
 
 /** One state per tone: the canvas takes its colors from these dots, so a task reads the same here and in chat. */

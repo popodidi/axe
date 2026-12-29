@@ -43,6 +43,7 @@ export type {
   HubOptions,
   NodesListDiff,
   NodesListSnapshot,
+  PinsListSnapshot,
   NodeSttSnapshot,
   RefsBatchDiff,
   RefsBatchSnapshot,

@@ -467,7 +467,10 @@
       "setNodeStt",
       "installNodeStt",
       "cancelNodeStt",
-      "removeNodeStt"
+      "removeNodeStt",
+      "addPin",
+      "setPin",
+      "removePin"
     ],
     "outcome": [
       "ok",

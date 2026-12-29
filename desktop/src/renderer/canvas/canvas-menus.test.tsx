@@ -23,8 +23,9 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function setup() {
+async function setup(prepare?: (api: MockApi) => void) {
   const api = new MockApi();
+  prepare?.(api);
   const syncWidgetWindow = vi.fn();
   Object.assign(api, { syncWidgetWindow });
   const hud = createHud({ form: "side", chatId: 1 });
@@ -50,7 +51,7 @@ async function setup() {
   };
   const doc = () => open("axe.doc", { path: "notes/a.md" });
   const tasks = () => open("axe.tasks", {});
-  return { api, hud, workspace, syncWidgetWindow, does, doc, tasks };
+  return { api, hud, workspace, syncWidgetWindow, does, open, doc, tasks };
 }
 
 const PANE = ["splitRight", "splitDown", "zoom", "close"];
@@ -95,6 +96,49 @@ describe("a pane's header", () => {
     const t = await setup();
     const { pane } = await t.doc();
     expect(t.does(screen.getByTestId(`canvas-pane-${pane}`).querySelector("[data-pane-body]")!)).toBeNull();
+  });
+});
+
+describe("Pin to phone", () => {
+  const pinned = (api: MockApi) => {
+    api.pins = [{ item: "widget:axe.pulse", size: "wide" }];
+  };
+
+  it("pins an overview or a doc, and then takes it off again", async () => {
+    const t = await setup(pinned);
+    for (const [pane, item] of [[await t.tasks(), "widget:axe.tasks"], [await t.doc(), "doc:notes/a.md"]] as const) {
+      await waitFor(() => expect(t.does(pane.header)).toContain("pinPhone"));
+      expect(t.does(pane.header)).not.toContain("unpinPhone");
+      t.does(pane.header, "pinPhone");
+      await waitFor(() => expect(t.does(pane.header)).toContain("unpinPhone"));
+      expect(t.api.pins!.map((p) => p.item)).toEqual(["widget:axe.pulse", item]);
+      t.does(pane.header, "unpinPhone");
+      await waitFor(() => expect(t.does(pane.header)).toContain("pinPhone"));
+      expect(t.api.pins!.map((p) => p.item)).toEqual(["widget:axe.pulse"]);
+    }
+  });
+
+  it("says why the server refused, and offers it again", async () => {
+    const t = await setup((api) => {
+      pinned(api);
+      api.pinRefusal = { ok: false, status: 409, error: "50 items are pinned already" };
+    });
+    const { header } = await t.tasks();
+    await waitFor(() => expect(t.does(header)).toContain("pinPhone"));
+    t.does(header, "pinPhone");
+    expect(await screen.findAllByText("50 items are pinned already")).not.toHaveLength(0);
+    expect(t.does(header)).toContain("pinPhone");
+  });
+
+  it("is not offered for one task, nor on a server without the list", async () => {
+    const t = await setup(pinned);
+    await waitFor(async () => expect(t.does((await t.tasks()).header)).toContain("pinPhone"));
+    expect(t.does((await t.open("axe.task", { taskId: 1 })).header)).not.toContain("pinPhone");
+    cleanup();
+    const old = await setup();
+    const { header } = await old.tasks();
+    await new Promise((done) => setTimeout(done, 100));
+    expect(old.does(header)!.filter((a) => /phone/i.test(a))).toEqual([]);
   });
 });
 

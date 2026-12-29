@@ -6,9 +6,10 @@
  * No tokens, server URLs with credentials, or Node handles ever cross it.
  */
 import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type ChatEditBody, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
+import type { PinSetBody } from "@axe-os/api-types";
 import type { HubAction, HubActionResult, RunKey, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
-import type { BridgeEvent, ConnState, ConnStatus } from "@axe-os/client-core";
+import { PIN_SIZES, pinSizes, type BridgeEvent, type ConnState, type ConnStatus } from "@axe-os/client-core";
 import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcAnswer, RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
@@ -539,7 +540,7 @@ export type MenuLink = {
   at?: [x: number, y: number];
 };
 /** What can be done with a message, a code block, a chat in the list, a canvas tab or a pane; `main/context-menu.ts` has the words and the order. */
-export const ITEM_ACTIONS = ["code", "open", "splitRight", "splitDown", "zoom", "restore", "window", "reply", "thread", "text", "rename", "renameBot", "archive", "edit", "delete", "close"] as const;
+export const ITEM_ACTIONS = ["code", "open", "splitRight", "splitDown", "zoom", "restore", "window", "pinPhone", "unpinPhone", "reply", "thread", "text", "rename", "renameBot", "archive", "edit", "delete", "close"] as const;
 export type ItemAction = (typeof ITEM_ACTIONS)[number];
 export type MenuItem = { kind: "image" | "file"; source: string; name?: string };
 /** What was picked; `url`: the clicked picture's own address, for `open` and `pane`; `error`: why it did not work. */
@@ -1227,6 +1228,8 @@ export const validate = {
         return [opsViewSpec(r)!] as const;
       case "tunnels.list":
         return [{ kind: "tunnels.list" }] as const;
+      case "pins.list":
+        return [{ kind: "pins.list" }] as const;
       case "tunnels.detail": {
         const tunnelId = text(r.tunnelId, "tunnelId", 128);
         if (!tunnelId) throw new InvalidPayload("tunnelId: required");
@@ -1407,6 +1410,7 @@ export const validate = {
       scope === "goals" ||
       scope === "routines" ||
       scope === "tunnels" ||
+      scope === "pins" ||
       scope === "stats"
     ) {
       parsedScope = scope;
@@ -1600,6 +1604,18 @@ export const validate = {
   },
 };
 
+/** What can be pinned to the phone: a widget or a doc, by its reference. */
+const pinItem = (v: unknown) => {
+  const item = text(v, "item", 1024);
+  if (!pinSizes(item).length) throw new InvalidPayload("item: a widget or doc that can be pinned");
+  return item;
+};
+const pinPlace = (r: Record<string, unknown>): PinSetBody => {
+  const size = PIN_SIZES.find((s) => s === r.size);
+  if (r.size !== undefined && !size) throw new InvalidPayload("size: small, wide or large");
+  return { ...(size ? { size } : {}), ...(r.before === null ? { before: null } : r.before !== undefined ? { before: pinItem(r.before) } : {}) };
+};
+
 /**
  * Compile-time exhaustive validator map for every `HubAction["type"]` in
  * `@axe-os/data-hub`. Adding a new hub action without adding its validator here
@@ -1753,6 +1769,15 @@ const hubActionValidators: HubActionValidators = {
   removeNodeStt(r) {
     const [node, model] = validate.nodeSttModel(r.node, r.model);
     return { type: "removeNodeStt", node, model };
+  },
+  addPin(r) {
+    return { type: "addPin", item: pinItem(r.item), ...pinPlace(r) };
+  },
+  setPin(r) {
+    return { type: "setPin", item: pinItem(r.item), ...pinPlace(r) };
+  },
+  removePin(r) {
+    return { type: "removePin", item: pinItem(r.item) };
   },
 };
 

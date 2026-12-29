@@ -93,6 +93,8 @@ export function viewKey(spec: ViewSpec): string {
       return "tunnels.list";
     case "tunnels.detail":
       return `tunnels.detail:${spec.tunnelId}`;
+    case "pins.list":
+      return "pins.list";
     case "stats.cost":
       return `stats.cost:${spec.since ?? ""}:${spec.until ?? ""}:${spec.breakdown ?? ""}:${spec.stepDays ?? ""}`;
     case "stats.history":
@@ -373,6 +375,7 @@ export function computePatch(
     case "routines.list":
     case "tunnels.list":
     case "tunnels.detail":
+    case "pins.list":
     case "stats.cost":
     case "stats.history":
     case "stats.attention":

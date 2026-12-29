@@ -70,6 +70,10 @@ const ACTIONS: { id: ItemAction; label: string }[][] = [
   ],
   [{ id: "window", label: "Open in new window" }],
   [
+    { id: "pinPhone", label: "Pin to phone" },
+    { id: "unpinPhone", label: "Unpin from phone" },
+  ],
+  [
     { id: "reply", label: ACTION_WORDS.reply },
     { id: "thread", label: ACTION_WORDS.thread },
   ],

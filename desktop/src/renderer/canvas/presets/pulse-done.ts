@@ -7,7 +7,7 @@
 import type { TaskSummary } from "@axe-os/api-types";
 import type { TasksListSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost } from "../../../shared/canvas/contract";
-import { DONE_MS, type Finished } from "./pulse-model";
+import { DONE_MS, type Finished } from "@axe-os/client-core";
 
 /** A task done this recently is seen to land. */
 const FRESH_MS = 120_000;

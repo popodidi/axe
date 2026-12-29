@@ -2,10 +2,9 @@
  * Pieces the `axe.pulse` sections share: meters, the hover tip, stacked days,
  * the day and hour heatmap and the lists that open past their first rows.
  */
-import { pctText } from "@axe-os/client-core";
+import { pctText, plural } from "@axe-os/client-core";
 import { memo, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { sharePct } from "./cost-preset";
-import { plural } from "./pulse-model";
 import { sum, type Heat, type Stack } from "./pulse-stats";
 import styles from "./pulse-preset.module.css";
 

@@ -10,20 +10,21 @@ import type { TaskSummary } from "@axe-os/api-types";
 import type { RefTone } from "@axe-os/ui";
 import {
   age,
+  along,
+  bezier,
   DONE_MS,
-  FOLD,
-  foldRows,
-  FORK,
+  hash,
   nodeId,
   openDeps,
   ownerKey,
   since,
-  zones,
+  strandCurves,
+  type DrawnStrand as PlacedStrand,
   type Finished,
   type Flow,
   type Strand,
-  type Zones,
-} from "./pulse-model";
+} from "@axe-os/client-core";
+import { FOLD, foldRows, FORK, zones, type Zones } from "./pulse-zones";
 
 export type Scene = { flow: Flow; strands: Strand[]; nodeName: (id: string) => string };
 export type Palette = { tones: Record<RefTone, string>; line: string; card: string };
@@ -38,10 +39,9 @@ export type PulseCanvasOptions = {
   onOpen: (taskId: number, e: MouseEvent) => void;
 };
 
-type Curve = [number, number, number, number, number, number, number, number];
 type Anchor = { x: number; y: number; r: number; left: number; width: number };
 type Line = { x: number; y: number; x2: number; y2: number; side: -1 | 0 | 1 };
-type DrawnStrand = Strand & { curve: Curve; points: [number, number][]; seed: number; duration: number };
+type DrawnStrand = PlacedStrand & { points: [number, number][] };
 type Bead = {
   task: TaskSummary;
   state: BeadState;
@@ -64,17 +64,7 @@ type Bead = {
 
 const TONE: Record<BeadState, RefTone> = { queued: "muted", blocked: "warning", escalated: "danger", done: "success" };
 const FULL = Math.PI * 2;
-const hash = (s: string) => {
-  let h = 2166136261;
-  for (const ch of s) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-  return h >>> 0;
-};
 const seedOf = (id: number) => (hash(`b${id}`) % 1000) / 1000;
-const bezier = (p: Curve, t: number): [number, number] => {
-  const u = 1 - t;
-  const at = (a: number, b: number, c: number, d: number) => u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d;
-  return [at(p[0], p[2], p[4], p[6]), at(p[1], p[3], p[5], p[7])];
-};
 
 export class PulseCanvas {
   private ctx: CanvasRenderingContext2D | null;
@@ -203,30 +193,11 @@ export class PulseCanvas {
   }
 
   private placeStrands(strands: Strand[], nodes: Map<string, Anchor>): void {
-    const bundles = new Map<string, Strand[]>();
-    for (const s of strands) {
-      const key = `${s.node}\n${s.agent}`;
-      const b = bundles.get(key);
-      if (b) b.push(s);
-      else bundles.set(key, [s]);
-    }
-    this.strands = [];
-    for (const bundle of bundles.values()) {
-      const node = nodes.get(bundle[0]!.node);
-      const agent = this.agents.get(bundle[0]!.agent);
-      if (!node || !agent) continue;
-      const x1 = agent.x + agent.r + 3;
-      const x2 = node.x - node.r - 3;
-      const dx = (x2 - x1) / 2;
-      const gap = Math.min(7, 44 / Math.max(1, bundle.length - 1));
-      bundle.forEach((s, i) => {
-        const bend = (i - (bundle.length - 1) / 2) * gap;
-        const h = hash(s.node + s.agent + i);
-        const curve: Curve = [x1, agent.y, x1 + dx, agent.y + bend, x2 - dx, node.y + bend * 0.9, x2, node.y];
-        const points = Array.from({ length: 25 }, (_, k) => bezier(curve, k / 24));
-        this.strands.push({ ...s, curve, points, seed: (h % 1000) / 1000, duration: 3400 + ((h >>> 10) % 1400) });
-      });
-    }
+    this.strands = strandCurves(strands, (s) => {
+      const node = nodes.get(s.node);
+      const agent = this.agents.get(s.agent);
+      return node && agent ? [agent.x + agent.r + 3, agent.y, node.x - node.r - 3, node.y] : null;
+    }).map((s) => ({ ...s, points: Array.from({ length: 25 }, (_, k) => bezier(s.curve, k / 24)) }));
     if (this.hoverStrand >= this.strands.length) this.clearHover();
   }
 
@@ -403,7 +374,7 @@ export class PulseCanvas {
 
   /** Where a strand's dot is now, 0 to 1. */
   private along(s: DrawnStrand): number {
-    return this.o.reduced() ? 0.5 : (this.clock / s.duration + s.seed) % 1;
+    return this.o.reduced() ? 0.5 : along(s, this.clock);
   }
 
   /** The hovered task and its open dependencies, both ways. */

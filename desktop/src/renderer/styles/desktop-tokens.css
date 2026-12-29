@@ -482,7 +482,7 @@
 }
 
 /* The Pulse overview (canvas/presets/pulse-preset.tsx). The agent label
-   widths match its graph's layout (pulse-model.ts `zones`). */
+   widths match its graph's layout (pulse-zones.ts). */
 :root {
   --pulse-page-width: 1100px;
   --pulse-headline-size: 30px;

@@ -30,6 +30,10 @@ import type {
   MessageEditBody,
   NewBot,
   NodeSummary,
+  Pin,
+  PinAddBody,
+  PinList,
+  PinSetBody,
   ResolvedRef,
   Result,
   RunLogLine,
@@ -134,6 +138,11 @@ export type AxeTransport = {
   listRoutines?(q?: RoutinesQuery, signal?: AbortSignal): Promise<Result<unknown[]>>;
   listTunnels?(signal?: AbortSignal): Promise<Result<Tunnel[]>>;
   getTunnel?(tunnelId: string, signal?: AbortSignal): Promise<Result<TunnelDetail>>;
+  /** The pinned widgets and docs; a server without a pin list answers 404. */
+  listPins?(signal?: AbortSignal): Promise<Result<PinList>>;
+  addPin?(body: PinAddBody): Promise<Result<PinList>>;
+  setPin?(item: string, body: PinSetBody): Promise<Result<PinList>>;
+  removePin?(item: string): Promise<Result<PinList>>;
   getStats?(metric: "cost" | "history" | "attention" | "flow", q?: StatsQuery, signal?: AbortSignal): Promise<Result<StatsData>>;
 };
 
@@ -238,6 +247,7 @@ export type ViewSpec =
   | { kind: "goals.list"; state?: string; bot?: string; label?: string }
   | { kind: "routines.list"; owner?: string; label?: string }
   | { kind: "tunnels.list" }
+  | { kind: "pins.list" }
   | { kind: "tunnels.detail"; tunnelId: string }
   | {
       kind: "stats.cost";
@@ -593,6 +603,15 @@ export type TunnelsDetailSnapshot = {
   error: string | null;
 };
 
+/** The pinned widgets and docs, in order. */
+export type PinsListSnapshot = {
+  kind: "pins.list";
+  status: ViewStatus;
+  /** Null until the server answered, and once `ready` on a server without a pin list. */
+  pins: Pin[] | null;
+  error: string | null;
+};
+
 export type StatsCostSnapshot = {
   kind: "stats.cost";
   since?: string;
@@ -667,6 +686,7 @@ export type ViewSnapshot =
   | RoutinesListSnapshot
   | TunnelsListSnapshot
   | TunnelsDetailSnapshot
+  | PinsListSnapshot
   | StatsCostSnapshot
   | StatsHistorySnapshot
   | StatsAttentionSnapshot
@@ -743,7 +763,9 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                                               ? StatsAttentionSnapshot
                                               : S extends { kind: "stats.flow" }
                                                 ? StatsFlowSnapshot
-                                                : never;
+                                                : S extends { kind: "pins.list" }
+                                                  ? PinsListSnapshot
+                                                  : never;
 
 export type ChatsSummaryDiff = {
   kind: "chats.summary";
@@ -851,6 +873,7 @@ export type TouchScope =
   | "goals"
   | "routines"
   | "tunnels"
+  | "pins"
   | "stats"
   | { kind: "chat.messages"; chatId: number }
   | { kind: "chats.search"; q: string; chatKind?: ChatSearchKind; limit?: number }
@@ -944,7 +967,10 @@ export type HubAction =
   | { type: "setNodeStt"; node: string; model: string | null }
   | { type: "installNodeStt"; node: string; model: string }
   | { type: "cancelNodeStt"; node: string; model: string }
-  | { type: "removeNodeStt"; node: string; model: string };
+  | { type: "removeNodeStt"; node: string; model: string }
+  | ({ type: "addPin" } & PinAddBody)
+  | ({ type: "setPin"; item: string } & PinSetBody)
+  | { type: "removePin"; item: string };
 
 export type HubActionResult<A extends HubAction = HubAction> =
   A extends { type: "sendMessage" }
@@ -991,7 +1017,9 @@ export type HubActionResult<A extends HubAction = HubAction> =
                                 ? Result<SttView>
                                 : A extends { type: "installNodeStt" | "cancelNodeStt" | "removeNodeStt" }
                                   ? Result<null>
-                                  : Result<unknown>;
+                                  : A extends { type: "addPin" | "setPin" | "removePin" }
+                                    ? Result<PinList>
+                                    : Result<unknown>;
 
 export type HubOptions = {
   transport: AxeTransport;
@@ -1015,6 +1043,7 @@ export type HubOptions = {
     blobs: number;
     tasks: number;
     tunnels: number;
+    pins: number;
     stats: number;
   }>;
   /** Coalescing window in ms for burst `touch()` calls (default: 250). */
