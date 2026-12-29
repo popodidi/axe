@@ -16,6 +16,7 @@ import { T } from "./ui/text";
 
 const TILE = 38;
 const GAP = 12;
+const ROW = 60;
 
 export const openChat = (id: number, parent?: number | null) => router.push({ pathname: "/chat/[id]", params: parent ? { id, parent } : { id } });
 
@@ -56,17 +57,18 @@ function ThreadRow({ t, now }: { t: Chat; now: number }) {
   const working = botState(t.status) === "working";
   const title = displayThreadTitle(t);
   const time = ago(t.updated_at, now);
-  const inset = TILE * useScale() + GAP;
+  const scale = useScale();
+  const inset = TILE * scale + GAP;
   return (
     <Pressable
       testID={`thread-${t.id}`}
       accessibilityRole="button"
       accessibilityLabel={[title, working && "Working", unread && `${t.unread} unread`, time].filter(Boolean).join(", ")}
       onPress={() => openChat(t.id, t.parent_chat_id)}
-      style={({ pressed }) => [s.thread, pressed && s.pressed]}
+      style={({ pressed }) => [s.thread, { minHeight: controlHeight.touch * scale }, pressed && s.pressed]}
     >
       <View style={[s.threadDot, { width: inset }]}>{unread && <Dot color="accentBlue" size={7} />}</View>
-      <T size="body" numberOfLines={1} weight={unread ? "600" : "400"} color={unread ? "textPrimary" : "textSecondary"} style={s.fill}>
+      <T size="body" numberOfLines={scale > 1.3 ? 2 : 1} weight={unread ? "600" : "400"} color={unread ? "textPrimary" : "textSecondary"} style={s.fill}>
         {title}
       </T>
       {working && <Mark working />}
@@ -117,7 +119,7 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
 
   if (item.readOnly)
     return (
-      <Pressable testID={`chat-${item.id}`} accessibilityRole="button" accessibilityLabel={`${item.label.replace("↔", "and")}, read-only, ${time}`} onPress={() => void press()} style={({ pressed }) => [s.thread, pressed && s.pressed]}>
+      <Pressable testID={`chat-${item.id}`} accessibilityRole="button" accessibilityLabel={`${item.label.replace("↔", "and")}, read-only, ${time}`} onPress={() => void press()} style={({ pressed }) => [s.thread, { minHeight: controlHeight.touch * scale }, pressed && s.pressed]}>
         <View style={[s.eye, { width: TILE * scale }]}>
           <Glyph icon={kindIcons.readonly} size={19} />
         </View>
@@ -133,7 +135,7 @@ function ChatRow({ item, chats, now }: { item: ChatRailItem; chats: Chat[]; now:
   const subtitle = chatSubtitle(item);
   return (
     <View>
-      <View style={s.chat}>
+      <View style={[s.chat, { minHeight: ROW * scale }]}>
         <Pressable
           testID={`chat-${item.id}`}
           accessibilityRole="button"
@@ -271,7 +273,7 @@ const s = StyleSheet.create({
   title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
   server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, flexShrink: 1 },
   list: { paddingBottom: 32 },
-  chat: { flexDirection: "row", alignItems: "stretch", minHeight: 60 },
+  chat: { flexDirection: "row", alignItems: "stretch" },
   main: { flex: 1, flexDirection: "row", alignItems: "center", gap: GAP, paddingLeft: GUTTER, paddingRight: GUTTER, paddingVertical: 8 },
   tile: { flex: 1, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   side: { alignItems: "flex-end", justifyContent: "center", gap: 3 },

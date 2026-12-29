@@ -59,8 +59,8 @@ export default function ServerScreen() {
 const s = StyleSheet.create({
   fill: { flex: 1 },
   body: { paddingHorizontal: GUTTER, paddingTop: 12 },
-  state: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: controlHeight.touch },
-  fact: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", columnGap: 16, minHeight: controlHeight.touch },
+  state: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8, minHeight: controlHeight.touch },
+  fact: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", columnGap: 16, paddingVertical: 8, minHeight: controlHeight.touch },
   value: { flexShrink: 1 },
   leave: { minHeight: controlHeight.touch, justifyContent: "center", marginTop: 12 },
   pressed: { opacity: 0.6 },

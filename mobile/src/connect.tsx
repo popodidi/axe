@@ -1,4 +1,4 @@
-import { controlHeight, radius } from "@axe-os/tokens";
+import { colors, controlHeight, radius } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
 import { useRef, useState, type ComponentRef, type ReactNode, type Ref } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, TextInput, View, type TextInputProps } from "react-native";
@@ -50,7 +50,7 @@ export function Connect({ address: known = "", onDone }: { address?: string; onD
 
   const address = parseAddress(text);
   const offerHttp = !!address?.local && (address.typedHttp || insecure);
-  const ready = !!address && !!key && !busy;
+  const ready = !!text.trim() && !!key && !busy;
 
   const changeAddress = (next: string) => {
     // Permission is for one address: another one asks again.
@@ -67,7 +67,8 @@ export function Connect({ address: known = "", onDone }: { address?: string; onD
   };
 
   const connect = async () => {
-    if (!address || busy) return;
+    if (busy) return;
+    if (!address) return setError("This is not a server address. Enter a name like axe.example.com, without a path.");
     if (!validKey(key)) return setError("This is not an API key. Copy it again from your server.");
     setBusy(true);
     setError("");
@@ -144,8 +145,10 @@ export function Connect({ address: known = "", onDone }: { address?: string; onD
               </View>
               <T color="textSecondary">Others on the same network could read your chats and use your key. Continue only on a network you trust.</T>
               <View style={s.line}>
-                <T style={s.fill}>Allow this address without encryption</T>
-                <Switch accessibilityLabel="Allow this address without encryption" value={allowed} onValueChange={setAllowed} trackColor={{ true: theme.accentTeal, false: theme.surface3 }} thumbColor={Platform.OS === "android" ? theme.textPrimary : undefined} />
+                <T style={s.fill} accessible={false} onPress={() => setAllowed(!allowed)}>
+                  Allow this address without encryption
+                </T>
+                <Switch accessibilityLabel="Allow this address without encryption" value={allowed} onValueChange={setAllowed} trackColor={{ true: theme.accentTeal, false: theme.surface3 }} thumbColor={Platform.OS === "android" ? colors.light.surface1 : undefined} />
               </View>
             </View>
           )}

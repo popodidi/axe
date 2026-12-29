@@ -2,7 +2,7 @@ import { Platform, Text, type TextProps } from "react-native";
 import { useTheme, type Theme } from "../theme";
 
 /** Point sizes at the phone's normal text size; the system scales them. */
-const SIZES = { title: [34, 41], head: [20, 26], body: [17, 24], row: [17, 22], sub: [14, 19], small: [13, 18] } as const;
+const SIZES = { title: [34, 41], head: [18, 24], body: [17, 24], row: [17, 22], sub: [14, 19], small: [13, 18] } as const;
 
 export const MONO = Platform.select({ ios: "Menlo", default: "monospace" });
 

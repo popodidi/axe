@@ -64,6 +64,10 @@ test("a wrong key and an unreachable server say so and save nothing", async () =
   await fireEvent.changeText(screen.getByLabelText("API key"), "wrong");
   await fireEvent.press(screen.getByRole("button", { name: "Connect" }));
   expect(await screen.findByText("The server rejected this API key.")).toBeTruthy();
+  await fireEvent.changeText(screen.getByLabelText("Address"), "axe.example.com/chats");
+  await fireEvent.press(screen.getByRole("button", { name: "Connect" }));
+  expect(screen.getByText(/This is not a server address/)).toBeTruthy();
+  await fireEvent.changeText(screen.getByLabelText("Address"), "axe.example.com");
   server.up = false;
   await fireEvent.press(screen.getByRole("button", { name: "Connect" }));
   expect(await screen.findByText(/Can't reach axe.example.com/)).toBeTruthy();
