@@ -36,7 +36,7 @@ import { useCompanionLayout, useWindowSize } from "../companion-motion";
 import { beginResizeDrag, endResizeDrag } from "../resize-drag";
 import { clampRailWidth, clampWidth, executeChatCommand, FULL_RAIL_MIN_WIDTH, focusActiveChatComposer, overlayLayerOpen } from "../hud-store";
 import { chatOwnsKey, trackKeySurface } from "../key-scope";
-import { botsOf, isReadOnly, isThread, unchatted, type Chat, type NewBot } from "../../shared/api-types";
+import { botsOf, isReadOnly, isThread, renameableBot, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import type { CommandId } from "../../shared/commands";
 import type { SettingsSection } from "../../shared/ipc";
 import { matchChatShortcut } from "../../shared/shortcuts";
@@ -699,13 +699,11 @@ export function Hud({
       chat.thread_summary?.total ??
       list.filter((c) => isThread(c) && c.parent_chat_id === chat.id && !c.archived_at && c.last_message != null).length;
     const activeThreadObj = thread && !isThread(chat) && thread.parent_chat_id === chat.id ? thread : null;
-    const bot = botsOf(chat).length === 1 && !isReadOnly(chat, me) ? botsOf(chat)[0] : null;
-    const onRename = bot
-      ? () => {
-          closeTitlePopover(false);
-          setRenaming(bot);
-        }
-      : undefined;
+    const bot = renameableBot(chat, me);
+    const renameBot = (name: string) => {
+      closeTitlePopover(false);
+      setRenaming(name);
+    };
     const titlePopover = titlePopoverOpen ? (
       isFull ? (
         <ScopedThreadPopover
@@ -719,7 +717,7 @@ export function Hud({
             closeTitlePopover(false);
             selectThread(t);
           }}
-          onRename={onRename}
+          onRename={bot ? () => renameBot(bot) : undefined}
           onClose={() => closeTitlePopover(true)}
         />
       ) : (
@@ -748,7 +746,7 @@ export function Hud({
             closeTitlePopover(false);
             store.getState().setCmdk(true);
           }}
-          onRename={onRename}
+          onRenameBot={renameBot}
           onClose={() => closeTitlePopover(true)}
         />
       )
@@ -860,6 +858,7 @@ export function Hud({
                       void openBot(botName);
                     }}
                     onSelectThread={selectThread}
+                    onRenameBot={setRenaming}
                     onClose={() => store.getState().setNarrowRailOpen(false)}
                   />
                 </div>

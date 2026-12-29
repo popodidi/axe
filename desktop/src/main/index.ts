@@ -288,10 +288,10 @@ type Hooks = { drainAnswer?: StopHow | "cancel"; asked: DrainQuestion[]; appMenu
 const hooks: Hooks | null = process.env.AXE_DESKTOP_TEST_HOOKS === "1" ? { asked: [] } : null;
 if (hooks) (globalThis as { __axeDesktop?: Hooks }).__axeDesktop = hooks;
 
-/** A system menu at the pointer. */
-function popup(template: Electron.MenuItemConstructorOptions[], closed?: () => void) {
+/** A system menu at the pointer, or at a point of the window (asked for with the keyboard). */
+function popup(template: Electron.MenuItemConstructorOptions[], closed?: () => void, at?: [x: number, y: number]) {
   const window = BrowserWindow.getFocusedWindow() ?? win;
-  if (window) Menu.buildFromTemplate(template).popup({ window, callback: closed });
+  if (window) Menu.buildFromTemplate(template).popup({ window, callback: closed, ...(at && { x: at[0], y: at[1], sourceType: "keyboard" as const }) });
   else closed?.();
 }
 /** Copy image and Save as (originals.ts). */

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { PageClicks, chooser, linkItems, overSelection, pageMedia, textItems, type PageMedia } from "./context-menu";
+import { ITEM_ACTIONS, type ItemAction } from "../shared/ipc";
+import { PageClicks, actionEntries, chooser, linkItems, overSelection, pageMedia, textItems, type PageMedia } from "./context-menu";
 
 const flags = { canUndo: false, canRedo: false, canCut: true, canCopy: true, canPaste: true, canDelete: true, canSelectAll: true, canEditRichly: true };
 
@@ -46,6 +47,25 @@ describe("the menu of each item in each place", () => {
   });
 });
 
+describe("the menu of a message, a code block, and a chat or thread in the list", () => {
+  it.each<[string, ItemAction[], string]>([
+    ["one's own message, in whatever order it is asked", ["delete", "edit", "text", "thread", "reply"], "Reply, Reply in thread | Copy text | Edit, Delete…"],
+    ["another's", ["reply", "thread", "text"], "Reply, Reply in thread | Copy text"],
+    ["one in a thread", ["reply", "text"], "Reply | Copy text"],
+    ["one in a read-only chat", ["text"], "Copy text"],
+    ["a code block of a message", ["code", "reply", "thread", "text"], "Copy code | Reply, Reply in thread | Copy text"],
+    ["a thread one may manage", ["open", "rename", "archive"], "Open | Rename, Archive"],
+    ["a chat with one bot", ["open", "renameBot"], "Open | Rename…"],
+    ["any other row", ["open"], "Open"],
+  ])("%s", (_name, does, want) => {
+    expect(actionEntries(does).map((e) => e?.label ?? "|").join(", ").replaceAll(", |, ", " | ")).toBe(want);
+  });
+
+  it("has words for every action", () => {
+    expect(actionEntries([...ITEM_ACTIONS]).flatMap((e) => (e ? [e.id] : [])).sort()).toEqual([...ITEM_ACTIONS].sort());
+  });
+});
+
 describe("what a page's right-click is on", () => {
   it("is only a picture, video or sound the page shows", () => {
     const p = { mediaType: "image" as const, hasImageContents: true, srcURL: "https://example.com/a.png" };
@@ -85,6 +105,12 @@ describe("chooser", () => {
       for (const f of order === "click first" ? [click, closed] : [closed, click]) f();
     }, 5);
     expect(await pick([{ id: "open", label: "Open" }, null, { id: "copy", label: "Copy link" }])).toBe("copy");
+  });
+
+  it("opens where the keyboard asked for it", async () => {
+    const at = vi.fn();
+    await chooser((_items, closed, point) => (at(point), closed()), 5)([{ id: "open", label: "Open" }], [90, 200]);
+    expect(at).toHaveBeenCalledWith([90, 200]);
   });
 
   it("answers null when the menu closes with nothing picked", async () => {

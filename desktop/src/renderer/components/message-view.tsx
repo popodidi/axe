@@ -22,11 +22,13 @@
  * for React, Reply (quote it in this chat's composer), Reply in thread (in
  * a thread's root: Show in chat; a thread's own messages: none) and Copy,
  * and an overflow menu for Edit and Delete (Delete asks first). The bar
- * stays while its menu is open.
+ * stays while its menu is open. A right-click has the same actions
+ * (`actions`, link-menu.ts).
  */
 import { ActionMenu, AlertDialog, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
 import { useLinkDispatch } from "../canvas/link-context";
 import type { LinkModifiers } from "../../shared/canvas/contract";
+import { itemMenu, type ItemActions } from "../link-menu";
 import { linkOptions, showInMainChat } from "../link-router";
 import {
   memo,
@@ -849,8 +851,6 @@ export const MessageView = memo(function MessageView({
   const showReplyAction = !readOnly && !f.deleted && m.kind !== "button" && !onShowInChat;
   const more: ActionItem[] = [];
   if (f.run && links) more.push({ label: "View run", onSelect: (e) => void links.openLink(`run:bot/${f.run}`, linkOptions(e)) });
-  if (own && !readOnly && m.kind === "text" && !f.form) more.push({ label: "Edit", onSelect: () => setEditing(m.text) });
-  if (own && !readOnly) more.push({ label: "Delete…", danger: true, onSelect: () => setConfirmDelete(true) });
   const copy = () =>
     void api
       .copyText(m.text)
@@ -860,9 +860,22 @@ export const MessageView = memo(function MessageView({
         setTimeout(() => setCopied(false), 1500);
       })
       .catch(() => {});
+  // What this person may do with the message here: the buttons and the right-click menu both read it.
+  const actions: ItemActions = {};
+  if (!f.deleted && editing === null) {
+    if (showReplyAction) actions.reply = () => replyTo(chatId, m);
+    // Closing the thread gives the focus back to its button.
+    if (showThreadAction && canThread) actions.thread = (at) => onOpenThread(m, at!.querySelector<HTMLElement>('[data-control="message-reply-in-thread"]') ?? at!);
+    if (m.text) actions.text = copy;
+    if (own && !readOnly && m.kind === "text" && !f.form) actions.edit = () => setEditing(m.text);
+    if (own && !readOnly) actions.delete = () => setConfirmDelete(true);
+  }
+  if (actions.edit) more.push({ label: "Edit", onSelect: () => actions.edit?.() });
+  if (actions.delete) more.push({ label: "Delete…", danger: true, onSelect: () => actions.delete?.() });
   const hasReply = m.reply_to != null && !f.deleted;
   return (
     <article
+      ref={itemMenu(actions)}
       className={styles.message}
       data-own={own || undefined}
       data-reply={hasReply || undefined}
@@ -933,8 +946,8 @@ export const MessageView = memo(function MessageView({
                     <Icon name="show" />
                   </BarButton>
                 )}
-                {showReplyAction && (
-                  <BarButton data-command="message.send" data-control="message-reply" label="Reply" onClick={() => replyTo(chatId, m)}>
+                {actions.reply && (
+                  <BarButton data-command="message.send" data-control="message-reply" label="Reply" onClick={() => actions.reply?.()}>
                     <Icon name="reply" />
                   </BarButton>
                 )}
@@ -943,14 +956,14 @@ export const MessageView = memo(function MessageView({
                     data-control="message-reply-in-thread"
                     label="Reply in thread"
                     tip={canThread ? "Reply in thread" : "This server does not support threads"}
-                    disabled={!canThread}
-                    onClick={(e) => onOpenThread(m, e.currentTarget)}
+                    disabled={!actions.thread}
+                    onClick={(e) => actions.thread?.(e.currentTarget)}
                   >
                     <Icon name="thread" />
                   </BarButton>
                 )}
-                {m.text && (
-                  <BarButton data-command="clipboard.copy" data-control="message-copy" label={copied ? "Copied" : "Copy"} onClick={copy}>
+                {actions.text && (
+                  <BarButton data-command="clipboard.copy" data-control="message-copy" label={copied ? "Copied" : "Copy"} onClick={() => actions.text?.()}>
                     <Icon name={copied ? "check" : "copy"} />
                   </BarButton>
                 )}

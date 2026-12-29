@@ -17,6 +17,7 @@ import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { isSafeAxeRefUrl } from "../canvas/markdown-media";
 import type { LinkModifiers } from "../../shared/canvas/contract";
+import { itemMenu } from "../link-menu";
 import { linkOptions } from "../link-router";
 import styles from "./markdown.module.css";
 
@@ -41,7 +42,7 @@ function CodeBlock({ children, ...props }: ComponentProps<"pre">) {
     if (r?.ok) timer.current = setTimeout(() => setCopied(false), 1500);
   };
   return (
-    <div className={styles.code}>
+    <div ref={itemMenu({ code: copy })} className={styles.code}>
       <button data-command="clipboard.copy" data-control="code-copy" type="button" className={styles.copy} onClick={copy}>
         {copied ? "Copied" : "Copy"}
       </button>

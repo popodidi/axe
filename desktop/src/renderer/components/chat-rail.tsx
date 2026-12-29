@@ -22,9 +22,10 @@
  * - Compact single-line read-only bot-to-bot rows with eye glyph.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { botsOf, isReadOnly, isThread, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
+import { botsOf, isReadOnly, isThread, renameableBot, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
 import { useAxe } from "../api";
 import { hubUpdateChat, useHubChatThreads } from "../hub-client";
+import { itemMenu, type ItemActions } from "../link-menu";
 import { overlayLayerOpen, useHudStore, type HudStore, type RailPage } from "../hud-store";
 import { chatOwnsKey } from "../key-scope";
 import { botState, WorkingGlyph, type BotState } from "./bot-status";
@@ -732,6 +733,8 @@ export type ChatRailItem = {
   label: string;
   chatId: number | null;
   bot: string | null;
+  /** The bot that renaming this chat renames, if it has one. */
+  renames?: string | null;
   readOnly: boolean;
   state: BotState;
   unread: number;
@@ -914,6 +917,7 @@ export function chatRailItems(
         label: chatTitle(c, me),
         chatId: c.id,
         bot: null,
+        renames: renameableBot(c, me),
         readOnly: false,
         state: botState(c.status),
         unread: c.unread,
@@ -1285,6 +1289,12 @@ function ChatThreadSublayer({
           const working = botState(t.status) === "working";
           const time = ago(t.updated_at);
           const canManage = !isReadOnly(t, me) && !t.archived_at;
+          // The row's buttons and its right-click menu.
+          const actions: ItemActions = { open: () => onSelectThread(t) };
+          if (canManage) {
+            actions.rename = () => startEdit(t);
+            if (archivingId !== t.id) actions.archive = () => void archiveThread(t);
+          }
           const isEditing = editingId === t.id;
           const err = rowError?.id === t.id ? rowError.message : null;
           return (
@@ -1329,7 +1339,7 @@ function ChatThreadSublayer({
                 </div>
               ) : (
                 <>
-                  <div className={styles.threadRowWrap} data-has-actions={canManage || undefined}>
+                  <div ref={itemMenu(actions)} className={styles.threadRowWrap} data-has-actions={canManage || undefined}>
                     <button data-command="chat.open"
                       data-control="sidebar-thread"
                       type="button"
@@ -1342,11 +1352,11 @@ function ChatThreadSublayer({
                       data-selection-radius="compact"
                       data-unread={t.unread > 0 || undefined}
                       title={title}
-                      onClick={() => onSelectThread(t)}
+                      onClick={() => actions.open?.()}
                       onKeyDown={(e) => {
-                        if (e.key === "F2" && canManage) {
+                        if (e.key === "F2" && actions.rename) {
                           e.preventDefault();
-                          startEdit(t);
+                          actions.rename();
                         }
                       }}
                     >
@@ -1384,7 +1394,7 @@ function ChatThreadSublayer({
                           data-testid={`thread-rename-${t.id}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            startEdit(t);
+                            actions.rename?.();
                           }}
                         >
                           <RenameMiniGlyph />
@@ -1392,13 +1402,13 @@ function ChatThreadSublayer({
                         <button data-command="chat.rename"
                           type="button"
                           className={styles.threadActionBtn}
-                          disabled={archivingId === t.id}
+                          disabled={!actions.archive}
                           aria-label={`Archive thread ${title}`}
                           title="Archive thread"
                           data-testid={`thread-archive-${t.id}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            void archiveThread(t);
+                            actions.archive?.();
                           }}
                         >
                           <ArchiveMiniGlyph />
@@ -1640,8 +1650,9 @@ function SidebarThreadsPage({
                 const title = displayThreadTitle(t);
                 const working = botState(t.status) === "working";
                 const time = ago(t.updated_at);
+                const open = () => onSelectThread(t);
                 return (
-                  <li key={t.id} data-reorder-key={`t${t.id}`} className={styles.row}>
+                  <li key={t.id} ref={itemMenu({ open })} data-reorder-key={`t${t.id}`} className={styles.row}>
                     <button data-command="chat.open"
                       data-control="sidebar-thread"
                       type="button"
@@ -1653,7 +1664,7 @@ function SidebarThreadsPage({
                       data-unread={t.unread > 0 || undefined}
                       data-archived={t.archived_at ? "" : undefined}
                       title={t.archived_at ? `${title} · Archived` : title}
-                      onClick={() => onSelectThread(t)}
+                      onClick={open}
                     >
                       <span className={styles.threadDot} data-unread={t.unread > 0 || undefined} aria-hidden="true" />
                       <span className={styles.threadLabel}>{title}</span>
@@ -1736,6 +1747,7 @@ export function ChatRail({
   onSelectChat,
   onSelectBot,
   onSelectThread,
+  onRenameBot,
   onClose,
 }: {
   chats: Chat[];
@@ -1748,6 +1760,8 @@ export function ChatRail({
   onSelectChat: (chatId: number, readOnly: boolean) => void;
   onSelectBot: (botName: string) => void;
   onSelectThread?: (thread: Chat) => void;
+  /** Asks for a new name for a chat's bot. */
+  onRenameBot?: (bot: string) => void;
   onClose?: () => void;
 }) {
   const [retainedUnread, setRetainedUnread] = useState<RetainedUnreadThread | null>(() =>
@@ -2032,9 +2046,18 @@ export function ChatRail({
     const activeAncestor = hasActiveChildThread;
     const time = ago(item.at);
 
+    const actions: ItemActions = {
+      open: () => {
+        if (item.bot !== null) onSelectBot(item.bot);
+        else if (item.chatId !== null) selectChat(item.chatId, item.readOnly);
+      },
+    };
+    const { renames } = item;
+    if (renames && onRenameBot) actions.renameBot = () => onRenameBot(renames);
+
     if (item.readOnly) {
       return (
-        <li key={item.id} data-reorder-key={item.id} className={styles.row}>
+        <li key={item.id} ref={itemMenu(actions)} data-reorder-key={item.id} className={styles.row}>
           <button data-command="chat.open"
             data-control="sidebar-archived-chat"
             type="button"
@@ -2046,9 +2069,7 @@ export function ChatRail({
             data-selection-radius="compact"
             data-readonly=""
             title={`${item.label} · Read-only`}
-            onClick={() => {
-              if (item.chatId !== null) selectChat(item.chatId, true);
-            }}
+            onClick={() => actions.open?.()}
           >
             <EyeGlyph />
             <span className={styles.label}>{item.label}</span>
@@ -2073,6 +2094,7 @@ export function ChatRail({
     return (
       <li key={item.id} data-reorder-key={item.id} className={styles.row}>
         <div
+          ref={itemMenu(actions)}
           className={styles.primaryWrap}
           data-selected={selected || undefined}
           data-active-ancestor={activeAncestor || undefined}
@@ -2091,10 +2113,7 @@ export function ChatRail({
             data-active-ancestor={activeAncestor || undefined}
             data-unread={totalUnread > 0 || undefined}
             title={item.label}
-            onClick={() => {
-              if (item.bot !== null) onSelectBot(item.bot);
-              else if (item.chatId !== null) selectChat(item.chatId, false);
-            }}
+            onClick={() => actions.open?.()}
           >
             <BotMonogram name={item.label} size="rail" working={working} selected={selected || activeAncestor} />
             <span className={styles.textCol}>

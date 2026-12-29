@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 const pictures = process.env.AXE_RC_GALLERY_DIR;
 export type Point = [x: number, y: number];
-type Stand = { __menu?: Electron.Menu; __at?: Point; __outside: string[]; __saves: string[]; __savePath: string | null };
+type Stand = { __menu?: Electron.Menu; __asked?: Point | null; __at?: Point; __outside: string[]; __saves: string[]; __savePath: string | null };
 
 export class SystemMenu {
   constructor(
@@ -32,12 +32,16 @@ export class SystemMenu {
       const popup = Menu.prototype.popup;
       Menu.prototype.popup = function (this: Electron.Menu, options) {
         g.__menu = this;
+        g.__asked = options?.x === undefined ? null : [options.x, options.y!];
         if (real) popup.call(this, { ...options, x: g.__at?.[0], y: g.__at?.[1] });
       };
     }, !!pictures);
   }
 
   labels = () => this.app.evaluate(() => (globalThis as unknown as Stand).__menu?.items.map((i) => (i.type === "separator" ? "-" : i.enabled ? i.label : `(${i.label})`)) ?? null);
+
+  /** Where the last menu was told to open; null: at the pointer. */
+  asked = () => this.app.evaluate(() => (globalThis as unknown as Stand).__asked ?? null);
 
   forget = () => this.app.evaluate(() => void delete (globalThis as unknown as Stand).__menu);
 

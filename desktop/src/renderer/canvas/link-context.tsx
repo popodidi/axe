@@ -18,7 +18,7 @@ import {
   type OpenOverviewOptions,
   type OverviewWidgetId,
 } from "../link-router";
-import { useLinkMenu, useOpenLinkMenu, type OpenLinkMenu } from "../link-menu";
+import { useItemMenus, useOpenLinkMenu, type OpenLinkMenu } from "../link-menu";
 import { useConnection } from "../use-connection";
 import { useWorkspaceStore } from "../workspace-store";
 
@@ -105,8 +105,8 @@ export function LinkDispatchProvider({
     () => ({ openLink, openControlPlane, openOverview, linkMenu, originPaneId }),
     [openLink, openControlPlane, openOverview, linkMenu, originPaneId],
   );
-  // The window's own provider answers a right-click on any link in it.
-  useLinkMenu(originPaneId === null ? linkMenu : null);
+  // The window's own provider answers the right-clicks in it.
+  useItemMenus(originPaneId === null ? linkMenu : null);
   return <LinkDispatchContext.Provider value={value}>{children}</LinkDispatchContext.Provider>;
 }
 

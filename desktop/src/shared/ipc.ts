@@ -198,9 +198,9 @@ export type AxeApi = {
   /** Puts `text` on the system clipboard through Main: the renderer's own
    * `navigator.clipboard` is refused by Main's permission handler. */
   copyText(text: string): Promise<Result<null>>;
-  /** The system menu of a link, picture or file that was right-clicked. Main
-   * copies, saves, or opens it in the browser; `open` and `pane` (Open in
-   * canvas) are the caller's. Null when nothing was picked. */
+  /** The system menu of what was right-clicked. Main copies, saves, or opens a
+   * link in the browser; `open`, `pane` (Open in canvas) and the actions of
+   * `does` are the caller's. Null when nothing was picked. */
   linkMenu(link: MenuLink): Promise<Result<LinkMenuPick | null>>;
   /** The renderer URL of a blob, served by Main with the token attached. */
   blobUrl(sha256: string): string;
@@ -568,10 +568,17 @@ export type MenuLink = {
   shown?: "preview" | "pane";
   /** The text selected over it. */
   selected?: string;
+  /** A message, a code block or a chat in the list: what can be done with it here. */
+  does?: ItemAction[];
+  /** Where to open the menu, when the keyboard asked for it (else at the pointer). */
+  at?: [x: number, y: number];
 };
+/** What can be done with a message, a code block or a chat in the list; `main/context-menu.ts` has the words and the order. */
+export const ITEM_ACTIONS = ["code", "open", "reply", "thread", "text", "rename", "renameBot", "archive", "edit", "delete"] as const;
+export type ItemAction = (typeof ITEM_ACTIONS)[number];
 export type MenuItem = { kind: "image" | "file"; source: string; name?: string };
 /** What was picked; `url`: the clicked picture's own address, for `open` and `pane`; `error`: why it did not work. */
-export type LinkMenuPick = { act: "open" | "pane" | "browser" | "image" | "save" | "copy"; url?: string; error?: string };
+export type LinkMenuPick = { act: "pane" | "browser" | "image" | "save" | "copy" | ItemAction; url?: string; error?: string };
 
 export class InvalidPayload extends Error {}
 
@@ -1093,6 +1100,15 @@ export const validate = {
   /** Any length up to a copy's: a link too long to open can still be copied. */
   menuLink(v: unknown): readonly [MenuLink] {
     const r = record(v, "link");
+    const at: Pick<MenuLink, "at"> = {};
+    if (r.at !== undefined) {
+      if (!Array.isArray(r.at) || r.at.length !== 2 || !r.at.every((n) => Number.isFinite(n) && Math.abs(n as number) < 1e5)) throw new InvalidPayload("at: a point");
+      at.at = [Math.round(r.at[0] as number), Math.round(r.at[1] as number)];
+    }
+    if (r.does !== undefined) {
+      if (!Array.isArray(r.does) || r.does.length > ITEM_ACTIONS.length || !r.does.every((d) => ITEM_ACTIONS.includes(d as ItemAction))) throw new InvalidPayload("does: a list of item actions");
+      return [{ does: r.does as ItemAction[], ...at }] as const;
+    }
     const link: MenuLink = r.ref !== undefined ? { ref: text(r.ref, "ref", 300) } : r.url !== undefined || r.clicked !== true ? { url: text(r.url, "url", MAX_COPY) } : {};
     if (r.selected !== undefined) link.selected = text(r.selected, "selected", MAX_COPY);
     if (r.clicked === true) link.clicked = true;
@@ -1107,7 +1123,7 @@ export const validate = {
       if (!/^(blob:[0-9a-f]{64}$|\/d\/.)/.test(from)) throw new InvalidPayload("source: a blob or a doc");
       link.item = { kind, source: from, ...(name === undefined ? {} : { name: text(name, "name", 1000) }) };
     }
-    return [link] as const;
+    return [{ ...link, ...at }] as const;
   },
   sha256(v: unknown): [string] {
     if (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v)) throw new InvalidPayload("sha256: 64 hex digits");

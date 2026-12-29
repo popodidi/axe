@@ -266,6 +266,20 @@ describe("IPC boundary", () => {
     expect(await call(CH.linkMenu, { url: "https://evil.example/" }, { url: link })).toMatchObject({ ok: false, status: 403 });
   });
 
+  it("shows the actions the window names in Axe's own words, and answers the one picked", async () => {
+    const { call, menus, pick, copied } = setup();
+    const menu = (link: unknown) => call(CH.linkMenu, APP, link);
+    pick.id = "delete";
+    expect(await menu({ does: ["delete", "reply"], at: [10.4, 20], url: "https://example.com" })).toEqual({ ok: true, value: { act: "delete" } });
+    expect(menus).toEqual([["Reply", "-", "Delete…"]]);
+    pick.id = null;
+    expect(await menu({ does: ["open"] })).toEqual({ ok: true, value: null });
+    expect(await menu({ does: [] })).toEqual({ ok: true, value: null });
+    expect(menus).toHaveLength(2);
+    for (const bad of [{ does: ["quit"] }, { does: "reply" }, { does: ["open"], at: [1] }, { does: ["open"], at: ["1", 2] }, { does: ["open"], at: [NaN, 2] }]) expect(await menu(bad)).toMatchObject({ ok: false, status: 400 });
+    expect(copied).toEqual([]);
+  });
+
   it("copies and saves the item that was clicked, and says why it could not", async () => {
     const { call, taken, took, pick, menus, copied } = setup("http://axe.lan");
     const menu = (link: unknown) => call(CH.linkMenu, APP, link);

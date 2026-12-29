@@ -394,8 +394,19 @@ store widgets, links a web page sends to a new window, and notifications
   one it is the first frame. A saved file has the original bytes. The preview
   and a pane leave out opening what they already show. A picture inside a link
   opens and copies the link. If a copy or save fails, Axe says why.
+- **Right-click a message** for the actions of its hover buttons: **Reply**,
+  **Reply in thread** and **Copy text**, and on your own **Edit** and
+  **Delete…**, which asks first. A code block adds **Copy code** at the top. A
+  read-only chat has only the copies.
+- **Right-click a chat or thread** in the sidebar or under the chat's name for
+  **Open**. A chat with one bot has **Rename…**, which renames the bot; a thread
+  in the sidebar has **Rename**, in place, and **Archive**, where its row has
+  those buttons.
 - **Right-click text:** selected text has **Copy**, and text fields have
   **Cut**, **Copy** and **Paste**.
+- The most specific thing under the pointer decides: a picture, link or
+  selected text in a message has its own menu. **Shift+F10** opens the menu of
+  what has the focus, where the system has that key.
 - **Long links** open up to 8,192 characters. For a longer one, or one with a
   user name or password in it, Axe says why it does not open it and offers
   **Copy link**. A page that did not load has **Copy link** too, and the

@@ -13,6 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { codeLanguage, codeLanguageLabel, cx, HIGHLIGHT_CHARS, highlightLines } from "@axe-os/ui";
 import { useAxe } from "../../api";
+import { itemMenu } from "../../link-menu";
 import styles from "./code-viewer.module.css";
 
 /** Above this line count on an unhighlighted large file, render one plain text
@@ -88,6 +89,7 @@ export function CodeViewer({ source, path, contentType, mode, wrap, onWrapChange
 
   return (
     <div
+      ref={itemMenu({ code: handleCopy })}
       className={styles.frame}
       data-doc-kind={mode}
       data-code-viewer=""

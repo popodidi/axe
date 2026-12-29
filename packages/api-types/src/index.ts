@@ -301,6 +301,12 @@ export const isThread = (chat: Pick<Chat, "kind">) => chat.kind === "thread";
 export const botsOf = (chat: Pick<Chat, "members">) =>
   chat.members.map((m) => m.principal).filter((p) => p.startsWith("bot:")).map((p) => p.slice(4));
 
+/** The bot a chat is renamed by: a chat with one bot has its name, and only a member renames it. */
+export const renameableBot = (chat: Pick<Chat, "kind" | "members">, principal = OWNER): string | null => {
+  const [bot, ...more] = botsOf(chat);
+  return bot !== undefined && !more.length && !isReadOnly(chat, principal) ? bot : null;
+};
+
 /** The owner's primary chat with `bot`, if one is listed. */
 export const chatWith = (chats: Chat[], bot: string, principal = OWNER) =>
   chats.find((c) => c.kind === "direct" && !c.archived_at && !isReadOnly(c, principal) && botsOf(c).includes(bot)) ?? null;

@@ -6,7 +6,7 @@
  * across the boundary.
  */
 import { validateInstall } from "../shared/cli";
-import { CH, InvalidPayload, validate, type LinkMenuPick, type MenuLink, type OpenTarget, type Result, type WindowState } from "../shared/ipc";
+import { CH, InvalidPayload, validate, type ItemAction, type LinkMenuPick, type MenuLink, type OpenTarget, type Result, type WindowState } from "../shared/ipc";
 import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesState } from "../shared/profiles";
 import { parseRef, portalPath } from "../shared/refs";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
@@ -21,7 +21,7 @@ import type { BrowserViewManager } from "./browser-views";
 import { isTouchScopeAuthorized } from "../shared/widget-sandbox";
 import { storeManifestDocPath } from "../shared/canvas/contract";
 import type { WidgetWindows } from "./widget-windows";
-import { hasPortalPage, linkItems, mediaLink, type ChooseMenu, type PageClicks, type PageMedia } from "./context-menu";
+import { actionEntries, hasPortalPage, linkItems, mediaLink, type ChooseMenu, type PageClicks, type PageMedia } from "./context-menu";
 import type { Original, Originals } from "./originals";
 import { allowsWidgetIpc } from "./widget-window-state";
 import type { WindowWidget, WidgetRequest } from "../shared/widget-window";
@@ -726,11 +726,15 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
       const [link] = validate.menuLink(l);
       const { menu, copy, originals } = d;
       if (!menu || !copy) return refused(404, "No menu in this build");
+      if (link.does) {
+        const act = link.does.length ? ((await menu(actionEntries(link.does), link.at)) as ItemAction | null) : null;
+        return { ok: true, value: act && { act } };
+      }
       const media = link.clicked && e.sender ? ((await d.clicks?.take(e.sender.id)) ?? null) : null;
       const url = link.url ?? (link.ref === undefined ? mediaLink(media) : undefined);
       const entries = linkItems(link, media);
       if (!entries.length) return { ok: true, value: null };
-      const act = await menu(entries);
+      const act = await menu(entries, link.at);
       if (act === null) return { ok: true, value: null };
       if (act === "selected") {
         copy(link.selected ?? "");

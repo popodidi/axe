@@ -1,7 +1,8 @@
 /**
  * The app's right-click menus, as the system draws them: a picture (Open, Open
  * in canvas, Copy image, Save image as…, Copy link), a file, video or audio
- * (Save as…), a link (Open, Open in canvas, Open in browser, Copy link),
+ * (Save as…), a link (Open, Open in canvas, Open in browser, Copy link), a
+ * message, a code block, a chat or thread in the list (`actionEntries`),
  * selected text (Copy) and text fields (Cut, Copy, Paste). What has no meaning
  * in a place is left out.
  *
@@ -12,13 +13,13 @@
  */
 import type { ContextMenuParams, MenuItemConstructorOptions } from "electron";
 import { validateBrowserUrl } from "../shared/browser";
-import type { LinkMenuPick, MenuLink } from "../shared/ipc";
+import type { ItemAction, LinkMenuPick, MenuLink } from "../shared/ipc";
 import { parseRef, portalPath } from "../shared/refs";
 
 export type MenuChoice = LinkMenuPick["act"] | "selected";
 export type MenuEntry = { id: MenuChoice; label: string } | null;
-/** Shows the entries (null: a separator) and answers the one picked, or null. */
-export type ChooseMenu = (entries: MenuEntry[]) => Promise<MenuChoice | null>;
+/** Shows the entries (null: a separator) at the pointer, or at `at`, and answers the one picked, or null. */
+export type ChooseMenu = (entries: MenuEntry[], at?: MenuLink["at"]) => Promise<MenuChoice | null>;
 
 /** Whether a ref has an address: a blob's is signed by the server, a chat has none. */
 export const hasPortalPage = (ref: string) => portalPath(ref) !== null || parseRef(ref)?.kind === "blob";
@@ -35,6 +36,9 @@ export type Pointed = {
   copy?: "Copy link" | "Copy reference";
 };
 
+/** Groups with a separator between them; empty ones are left out. */
+const grouped = (groups: { id: MenuChoice; label: string }[][]): MenuEntry[] => groups.filter((g) => g.length).flatMap((g, i) => (i ? [null, ...g] : g));
+
 export function menuEntries(p: Pointed): MenuEntry[] {
   const item = (on: unknown, id: MenuChoice, label: string) => (on ? [{ id, label }] : []);
   const groups = [
@@ -50,8 +54,30 @@ export function menuEntries(p: Pointed): MenuEntry[] {
       ...item(p.copy, "copy", p.copy ?? ""),
     ],
   ];
-  return groups.filter((g) => g.length).flatMap((g, i) => (i ? [null, ...g] : g));
+  return grouped(groups);
 }
+
+/** The words and the order of what a message, a code block, and a chat or thread in the list can do. */
+const ACTIONS: { id: ItemAction; label: string }[][] = [
+  [{ id: "code", label: "Copy code" }],
+  [{ id: "open", label: "Open" }],
+  [
+    { id: "reply", label: "Reply" },
+    { id: "thread", label: "Reply in thread" },
+  ],
+  [{ id: "text", label: "Copy text" }],
+  [
+    { id: "rename", label: "Rename" },
+    // It asks for the name in a dialog.
+    { id: "renameBot", label: "Rename…" },
+    { id: "archive", label: "Archive" },
+  ],
+  [
+    { id: "edit", label: "Edit" },
+    { id: "delete", label: "Delete…" },
+  ],
+];
+export const actionEntries = (does: ItemAction[]): MenuEntry[] => grouped(ACTIONS.map((g) => g.filter((a) => does.includes(a.id))));
 
 /** The menu of what the renderer names; `media`: the picture or file that was clicked in a stored HTML page. */
 export function linkItems(link: MenuLink, media: PageMedia | null = null): MenuEntry[] {
@@ -123,7 +149,7 @@ export class PageClicks {
   }
 }
 
-type Popup = (template: MenuItemConstructorOptions[], closed: () => void) => void;
+type Popup = (template: MenuItemConstructorOptions[], closed: () => void, at?: MenuLink["at"]) => void;
 
 export const toTemplate = (entries: MenuEntry[], pick: (id: MenuChoice) => void): MenuItemConstructorOptions[] =>
   entries.map((e) => (e ? { id: e.id, label: e.label, click: () => pick(e.id) } : { type: "separator" }));
@@ -132,8 +158,8 @@ export const toTemplate = (entries: MenuEntry[], pick: (id: MenuChoice) => void)
  * the close, so a close waits a moment for its click. */
 export const chooser =
   (popup: Popup, waitMs = 200): ChooseMenu =>
-  (entries) =>
-    new Promise((done) => popup(toTemplate(entries, done), () => setTimeout(() => done(null), waitMs)));
+  (entries, at) =>
+    new Promise((done) => popup(toTemplate(entries, done), () => setTimeout(() => done(null), waitMs), at));
 
 type Editor = { cut(): void; copy(): void; paste(): void };
 
