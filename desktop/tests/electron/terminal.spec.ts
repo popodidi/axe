@@ -52,7 +52,7 @@ class Rig {
     await expect(this.page.getByTestId("workspace")).toBeVisible({ timeout: 30_000 });
   }
 
-  async openTerminal() {
+  async openPicker() {
     const { page } = this;
     // The shortcut does nothing until the canvas is loaded.
     await expect(async () => {
@@ -62,7 +62,11 @@ class Rig {
     await page.keyboard.type("terminal");
     await page.getByRole("option", { name: /^Terminal/ }).first().click();
     await expect(this.local()).toBeFocused();
-    await page.keyboard.press("Enter");
+  }
+
+  async openTerminal() {
+    await this.openPicker();
+    await this.page.keyboard.press("Enter");
     await this.until("demo $");
   }
 
@@ -186,6 +190,37 @@ test("a shell opens without a server and lives as long as its pane", async () =>
   for (const file of execFileSync("grep", ["-rlE", "demo \\$|pid=|other=|late2", rig.dir, "--include=*"], { encoding: "utf8" }).split("\n").filter(Boolean)) {
     expect(file).toBe(join(rig.home, ".profile"));
   }
+});
+
+test("what is typed while a shell is still starting is not lost", async () => {
+  const { page, app } = rig;
+  // A login that takes its time, in an app too busy to answer at once.
+  writeFileSync(join(rig.home, ".profile"), "sleep 1; PS1='demo $ '; unset HISTFILE\n");
+  await app.evaluate(({ ipcMain }) => {
+    const [handle] = ipcMain.listeners("axe:terminal") as ((...args: unknown[]) => void)[];
+    ipcMain.removeAllListeners("axe:terminal");
+    ipcMain.on("axe:terminal", (...args) => void setTimeout(() => handle(...args), 500));
+  });
+  /** In one go with the start, as nobody can type sooner. */
+  const type = async (start: string, line: string) => {
+    await page.locator(`[data-control="${start}"]`).focus();
+    await rig.run(`\n${line}`);
+  };
+
+  await rig.openPicker();
+  await type("terminal-local", "echo first-$((40+2))");
+  await rig.until("first-42");
+
+  // In place of one that runs: the new shell gets it, the old one does not.
+  await rig.run("n=old");
+  await page.locator('[data-control="terminal-source"]').click();
+  await type("terminal-local", "echo second-$((40+2))-$n.");
+  await rig.until("second-42-.");
+
+  await rig.run("exit");
+  await expect(page.getByText("Session ended")).toBeVisible();
+  await type("terminal-reconnect", "echo third-$((40+2))");
+  await rig.until("third-42");
 });
 
 test("after a crash and a restart the pane waits for a click", async () => {
