@@ -351,7 +351,7 @@ export class FakeServer {
       if (!r) return none();
       if (run[3] === "meta") return reply(200, { run: r, start: { harness: "claude-code" }, ...(bot ? {} : { task: { id: 418, title: "Speed up the booking calendar", state: "in_progress" } }) });
       let pos = 0;
-      const lines = this.logs[`${bot ? "bot" : "task"}/${r.id}`].map((text) => ({ start: pos, end: (pos += text.length + 1), text, fragment: false }));
+      const lines = (this.logs[`${bot ? "bot" : "task"}/${r.id}`] ?? []).map((text) => ({ start: pos, end: (pos += text.length + 1), text, fragment: false }));
       const after = Number(q.get("after") ?? 0);
       return reply(200, { run: r, log_complete: !!r.ended_at, page: { generation: "g", start: after, end: pos, size: pos, lines: lines.filter((l) => l.start >= after) } });
     }
