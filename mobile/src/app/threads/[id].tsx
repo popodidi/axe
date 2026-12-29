@@ -1,9 +1,9 @@
 /** All threads of a chat: Desktop's page in its chat list, with the filter and the archived ones. */
 import { chatTitle, noThreads, pluralThreads } from "@axe-os/client-core";
-import { actionIcons, colors, controlHeight, headerIcons } from "@axe-os/tokens";
+import { actionIcons, colors, headerIcons } from "@axe-os/tokens";
 import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Switch, TextInput, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, Switch, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { back } from "../../back";
 import { useAllThreads, useKeyboardShown, useNow, useSession, useView } from "../../hooks";
@@ -11,7 +11,7 @@ import { session } from "../../session";
 import { GUTTER, useTheme } from "../../theme";
 import { openChat, ThreadRow, Tile } from "../../threads";
 import { Glyph } from "../../ui/glyphs";
-import { ConnNote, Fade, Notice } from "../../ui/parts";
+import { ConnNote, Fade, Notice, Round } from "../../ui/parts";
 import { T } from "../../ui/text";
 
 export default function ThreadsScreen() {
@@ -36,9 +36,7 @@ export default function ThreadsScreen() {
   return (
     <KeyboardAvoidingView behavior="padding" style={[s.fill, { paddingTop: insets.top }]}>
       <View style={s.header}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={back} style={({ pressed }) => [s.back, { backgroundColor: theme.surface1 }, pressed && s.pressed]}>
-          <Glyph icon={headerIcons.back} color="textPrimary" size={20} />
-        </Pressable>
+        <Round icon={headerIcons.back} label="Back" onPress={back} />
         <Tile name={title} working={false} />
         <View style={s.fill}>
           <T weight="600" numberOfLines={1} accessibilityRole="header">
@@ -101,9 +99,7 @@ export default function ThreadsScreen() {
 const s = StyleSheet.create({
   fill: { flex: 1 },
   grow: { flexGrow: 1 },
-  pressed: { opacity: 0.6 },
   header: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 8 },
-  back: { width: controlHeight.touch, height: controlHeight.touch, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   filter: { flexDirection: "row", alignItems: "center", gap: 10, marginHorizontal: 16, marginTop: 4, marginBottom: 4, borderRadius: 26, paddingHorizontal: 16, minHeight: 48 },
   input: { flex: 1, fontSize: 17, paddingVertical: 10 },
   list: { paddingVertical: 8 },

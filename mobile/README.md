@@ -61,6 +61,15 @@ The version is the next minor's, as for Axe Edge on the Mac, and the build
 number is the run's (`app.config.ts`). The iPhone app is not signed, and the APK
 has a public test key: neither is for a store.
 
+## Search
+
+Search on the chat list and in a chat's header is Desktop's ⌘K as a page
+(`src/app/search.tsx`, `src/search.ts`): the same questions to the server,
+filters, prefixes, order and words, from `packages/client-core`
+(`cmdk-filters.ts`, `cmdk-items.ts`). Both apps test them on one sample
+(`cmdk-sample.ts`). It lists only what the app can open, so there is no filter
+for widgets.
+
 ## What a link opens
 
 A ref or link in a message opens in one sheet over the chat (`src/app/open.tsx`,

@@ -28,6 +28,8 @@ export function Glyph({ icon, size = 18, color = "textTertiary", rotate }: { ico
 export const sendIcon: Icon = [["path", { d: "M8 13V3.5M3.75 7.75 8 3.5l4.25 4.25" }]];
 export const stopIcon: Icon = [["rect", { x: 3.75, y: 3.75, width: 8.5, height: 8.5, rx: 2 }]];
 export const chevronIcon: Icon = [["path", { d: "m6.2 4 4 4-4 4" }]];
+/** Android's way back out of a search. */
+export const arrowIcon: Icon = [["path", { d: "M13 8H3.25M7.5 3.5 3 8l4.5 4.5" }]];
 export const warningIcon: Icon = [
   ["path", { d: "M8 2.6 14 13H2L8 2.6Z" }],
   ["path", { d: "M8 6.6v2.8M8 11.2v.01" }],

@@ -13,6 +13,7 @@ export default function Layout() {
     <>
       <StatusBar style="auto" />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg } }}>
+        <Stack.Screen name="search" options={{ animation: "fade" }} />
         <Stack.Screen
           name="open"
           options={{

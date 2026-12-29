@@ -16,15 +16,16 @@ export const GAP = 12;
 
 export const openChat = (id: number, parent?: number | null) => router.push({ pathname: "/chat/[id]", params: parent ? { id, parent } : { id } });
 
-export function Tile({ name, working }: { name: string; working: boolean }) {
+export function Tile({ name, working, size = TILE }: { name: string; working: boolean; size?: number }) {
   const theme = useTheme();
   const scale = useScale();
-  const px = TILE * scale;
-  const dot = 11 * scale;
+  const px = size * scale;
+  const part = px / TILE;
+  const dot = Math.max(11 * part, 9 * scale);
   return (
     <View style={{ width: px, height: px }}>
-      <View style={[s.tile, { borderRadius: 11 * scale, backgroundColor: theme.surface2, borderColor: theme.borderColor }]}>
-        <T allowFontScaling={false} weight="600" color="textSecondary" style={{ fontSize: 13.5 * scale, lineHeight: 18 * scale }}>
+      <View style={[s.tile, { borderRadius: 11 * part, backgroundColor: theme.surface2, borderColor: theme.borderColor }]}>
+        <T allowFontScaling={false} weight="600" color="textSecondary" style={{ fontSize: 13.5 * part, lineHeight: 18 * part }}>
           {botInitials(name)}
         </T>
       </View>

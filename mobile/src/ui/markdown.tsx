@@ -1,10 +1,11 @@
 /** A message's or a doc's Markdown as native text. HTML stays text; links open as `Follow` says. */
-import { actionIcons, controlHeight, radius } from "@axe-os/tokens";
+import { actionIcons, controlHeight, ICON_VIEW_BOX, radius } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
 import { lexer, type Token, type Tokens } from "marked";
 import { CALLOUT_LABEL, CALLOUT_MARKER, refWords, slugify, type CalloutType } from "@axe-os/client-core";
 import { createContext, memo, useContext, useMemo, useState, type ContextType, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import Svg, { Path } from "react-native-svg";
 import { Follow, Hold, leads } from "../links";
 import { useTheme, type Theme } from "../theme";
 import { Glyph, useScale } from "./glyphs";
@@ -68,6 +69,8 @@ function inline(tokens: Token[] | undefined, env: Env): ReactNode {
         return <Text key={i} style={[s.code, { backgroundColor: env.code }]}>{plain((t as Tokens.Codespan).text)}</Text>;
       case "br":
         return "\n";
+      case "checkbox":
+        return null;
       case "link":
       case "image": {
         const { href } = t as Tokens.Link;
@@ -135,17 +138,42 @@ function Table({ t }: { t: Tokens.Table }) {
   );
 }
 
+/** A doc's checkbox: it shows the state and changes nothing. */
+function Checkbox({ checked }: { checked: boolean }) {
+  const theme = useTheme();
+  const scale = useScale(3);
+  const px = 22 * scale;
+  return (
+    <View
+      accessible
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked, disabled: true }}
+      style={[s.checkbox, { width: px, height: px, borderRadius: 6 * scale, marginRight: 13 * scale, marginTop: scale }, checked ? { backgroundColor: theme.surface3 } : { borderWidth: 1.5 * scale, borderColor: theme.textTertiary }]}
+    >
+      {checked && (
+        <Svg width={px * 0.75} height={px * 0.75} viewBox={ICON_VIEW_BOX}>
+          <Path d="m3.5 8.5 3 3L12.5 5" fill="none" stroke={theme.textPrimary} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
+      )}
+    </View>
+  );
+}
+
 function List({ t }: { t: Tokens.List }) {
   const scale = useScale(3);
   return (
-    <View style={s.list}>
+    <View style={[s.list, t.items.some((i) => i.task) && s.tasks]}>
       {t.items.map((item, i) => (
         <View key={i} style={s.item}>
+          {item.task ? (
+            <Checkbox checked={!!item.checked} />
+          ) : (
           <T color="textTertiary" style={{ minWidth: 17 * scale }}>
-            {item.task ? (item.checked ? "☑" : "☐") : t.ordered ? `${Number(t.start || 1) + i}.` : "•"}
+            {t.ordered ? `${Number(t.start || 1) + i}.` : "•"}
           </T>
+          )}
           <View style={s.fill}>
-            <Blocks tokens={item.tokens} tight />
+            <Blocks tokens={item.tokens} tight {...(item.task && item.checked ? { color: "textSecondary" as const } : {})} />
           </View>
         </View>
       ))}
@@ -284,6 +312,8 @@ const s = StyleSheet.create({
   preText: { padding: 14, paddingRight: 4 },
   copy: { minWidth: controlHeight.touch, minHeight: controlHeight.touch, alignItems: "center", justifyContent: "center" },
   list: { gap: 6 },
+  tasks: { gap: 14 },
+  checkbox: { alignItems: "center", justifyContent: "center" },
   item: { flexDirection: "row" },
   quote: { paddingLeft: 16 },
   callout: { borderRadius: radius.md, paddingHorizontal: 16, paddingVertical: 14, gap: 6 },

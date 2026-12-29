@@ -4,7 +4,8 @@
  * it), read-only bot-to-bot chats after; last activity (newest first)
  * orders within a rank.
  *
- * Shared filter registry (`cmdk-filters.ts`):
+ * Filters, ranking and words are client-core's (`cmdk-filters.ts`,
+ * `cmdk-items.ts`), shared with the phone. The filters:
  * - Primary suggestions: Bots (`bot:`/`bots:`), Threads (`thread:`/`threads:`),
  *   Tasks (`task:`/`tasks:`).
  * - Additional searchable kinds in keyboard-accessible More: Docs
@@ -22,20 +23,33 @@
  * the next as the list nears its end, and a new search ~200 ms after typing
  * stops (stale replies dropped).
  */
-import { ago, type BotState, botState, chatTitle, cleanDisplayTitle, matchesStoreWidget, type StoreWidgetSummary } from "@axe-os/client-core";
+import {
+  ago,
+  CMDK_DEBOUNCE_MS,
+  CMDK_FILTER_MAP,
+  CMDK_PAGE,
+  CMDK_PLACEHOLDER,
+  CMDK_WORDS,
+  cmdkAsks,
+  cmdkEmptyMessage,
+  cmdkResults,
+  cmdkSettledFilter,
+  cmdkWebItem,
+  matchesStoreWidget,
+  matchLeadingCmdkPrefix,
+  MORE_CMDK_FILTERS,
+  PRIMARY_CMDK_FILTERS,
+  widgetOf,
+  WIDGETS,
+  type CmdkFilter,
+  type CmdkResult,
+  type CmdkResultKind,
+  type StoreWidgetSummary,
+} from "@axe-os/client-core";
 import { kindIcons } from "@axe-os/tokens";
 import { IconShapes } from "@axe-os/ui";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { widgetOf, WIDGETS } from "@axe-os/client-core";
-import {
-  botsOf,
-  isReadOnly,
-  isThread,
-  type BotSummary,
-  type Chat,
-  type ChatSearchKind,
-  type SearchItem,
-} from "../../shared/api-types";
+import type { BotSummary, ChatSearchKind } from "../../shared/api-types";
 import { normalizeCmdkBrowserUrl } from "../../shared/browser";
 import { SETTINGS_SECTIONS } from "../../shared/settings-sections";
 import { commandList, type CommandId } from "../../shared/commands";
@@ -51,80 +65,21 @@ import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-rout
 import { useHubChatSearch, useHubResourceSearch } from "../hub-client";
 import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
-import {
-  CMDK_FILTER_MAP,
-  CMDK_FILTERS,
-  matchLeadingCmdkPrefix,
-  MORE_CMDK_FILTERS,
-  parseCmdkQuery,
-  parseResourceSearchQuery,
-  PRIMARY_CMDK_FILTERS,
-  type CmdkFilter,
-  type CmdkFilterDef,
-  type CmdkResourceKind,
-  type ParsedCmdkQuery,
-} from "./cmdk-filters";
 import styles from "./cmdk.module.css";
 import { usePrivacyActions } from "../privacy";
 
-export {
-  CMDK_FILTER_MAP,
-  CMDK_FILTERS,
-  matchLeadingCmdkPrefix,
-  MORE_CMDK_FILTERS,
-  parseCmdkQuery,
-  parseResourceSearchQuery,
-  PRIMARY_CMDK_FILTERS,
-  type CmdkFilter,
-  type CmdkFilterDef,
-  type CmdkResourceKind,
-  type ParsedCmdkQuery,
-};
-
 /** Visual item kind for leading icon and metadata treatment. */
-export type CmdkItemKind =
-  | "bot"
-  | "thread"
-  | "readonly"
-  | "task"
-  | "doc"
-  | "blob"
-  | "widget"
-  | "browser"
-  | "action"
-  | "overview"
-  | "settings";
+export type CmdkItemKind = CmdkResultKind | "widget" | "action" | "overview" | "settings";
 
-/** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
- * a global resource (`task`, `doc`, `blob`), a store widget (`widget`,
- * its manifest doc as `resource`), a validated browser URL (`browser`),
- * or a shell command (`action`). */
-export type CmdkItem = {
-  id: string;
+/** A row of ⌘K: what every client's search finds, or what only Desktop opens: a
+ * store widget (`widget`, its manifest doc as `resource`), an overview, a
+ * settings section or a shell command (`action`). */
+export type CmdkItem = Omit<CmdkResult, "kind"> & {
   kind: CmdkItemKind;
-  label: string;
-  /** Accessible / tooltip metadata (e.g. `Bot`, `Thread · cos`, `Task · #412 · in_progress`). */
-  hint: string;
-  /** Compact inline metadata shown in the row (parent bot for threads, kind/id/path/mime for resources). */
-  meta: string;
-  chat: number;
-  thread: number | null;
-  bot: string | null;
-  /** Optional global resource metadata for `task`, `doc`, `blob` items. */
-  resource?: {
-    ref: string;
-    kind: "task" | "doc" | "blob";
-    id: string;
-    name?: string;
-  };
-  /** Optional validated `http:`/`https:` URL for `browser` items. */
-  url?: string;
   /** True for the built-in Control Plane entry (`axe.browser` authenticated session). */
   controlPlane?: boolean;
   /** The built-in widget an `overview` item opens by name. */
   overview?: OverviewWidgetId;
-  /** True for read-only bot-to-bot chats/threads. */
-  readonly?: boolean;
   /** Optional shell action ("take_over" for ⌘., "settings" for ⌘, "report", or a `command` of shared/commands.ts). */
   action?: "take_over" | "settings" | "report" | "command";
   command?: CommandId;
@@ -132,90 +87,7 @@ export type CmdkItem = {
   layout?: string;
   /** The section a `settings` action opens; without one, the section shown last. */
   section?: SettingsSection;
-  /** The sort key: -1 shell action, 0 writable (yours) / exact ref, 1 resources, 2 read-only (bot-to-bot). */
-  rank: number;
-  /** The bot's activity here, unread messages, the last activity. */
-  state: BotState;
-  unread: number;
-  at: string | null;
 };
-
-/** Converts deduplicated `search.resources` items (`task`, `doc`, `blob`) into ⌘K rows. */
-export function cmdkResourceItems(items: SearchItem[], query = "", exactPrefix: CmdkResourceKind | null = null): CmdkItem[] {
-  const out: CmdkItem[] = [];
-  const seen = new Set<string>();
-  const qNorm = query.trim().toLowerCase();
-  for (const item of items) {
-    if (item.kind !== "task" && item.kind !== "doc" && item.kind !== "blob") continue;
-    if (seen.has(item.ref)) continue;
-    seen.add(item.ref);
-    const exactId =
-      qNorm.length > 0 &&
-      (item.id.toLowerCase() === qNorm ||
-        item.path_or_id.toLowerCase() === qNorm ||
-        item.ref.toLowerCase() === qNorm ||
-        exactPrefix === item.kind);
-    if (item.kind === "task") {
-      const label = cleanDisplayTitle(item.title) || `Task #${item.id}`;
-      const detail = item.subtitle || `#${item.id}`;
-      const meta = `Task · ${detail}`;
-      out.push({
-        id: `r-${encodeURIComponent(item.ref)}`,
-        kind: "task",
-        label,
-        hint: meta,
-        meta,
-        chat: 0,
-        thread: null,
-        bot: null,
-        resource: { ref: item.ref, kind: "task", id: item.id },
-        rank: exactId ? 0 : 1,
-        state: "idle",
-        unread: 0,
-        at: item.updated_at || null,
-      });
-    } else if (item.kind === "doc") {
-      const label = item.title || item.path_or_id;
-      const path = item.path_or_id || item.id;
-      const meta = path && path !== label ? `Doc · ${path}` : "Doc";
-      out.push({
-        id: `r-${encodeURIComponent(item.ref)}`,
-        kind: "doc",
-        label,
-        hint: path ? `Doc · ${path}` : "Doc",
-        meta,
-        chat: 0,
-        thread: null,
-        bot: null,
-        resource: { ref: item.ref, kind: "doc", id: item.id },
-        rank: exactId ? 0 : 1,
-        state: "idle",
-        unread: 0,
-        at: item.updated_at || null,
-      });
-    } else {
-      const label = item.title || item.id.slice(0, 12);
-      const detail = item.subtitle || item.id.slice(0, 12);
-      const meta = `Blob · ${detail}`;
-      out.push({
-        id: `r-${encodeURIComponent(item.ref)}`,
-        kind: "blob",
-        label,
-        hint: meta,
-        meta,
-        chat: 0,
-        thread: null,
-        bot: null,
-        resource: { ref: item.ref, kind: "blob", id: item.id, ...(item.title ? { name: item.title } : {}) },
-        rank: exactId ? 0 : 1,
-        state: "idle",
-        unread: 0,
-        at: item.updated_at || null,
-      });
-    }
-  }
-  return out;
-}
 
 /** Store widgets matching `query` as ⌘K rows; picking one opens its
  * `widget:<id>` ref, which mounts the widget (as a chat ref ⌘-click does). */
@@ -240,101 +112,10 @@ export function cmdkWidgetItems(widgets: StoreWidgetSummary[], query = ""): Cmdk
     }));
 }
 
-/** Chats per page. */
-export const CMDK_PAGE = 50;
-/** The pause after typing before the server is asked. */
-export const CMDK_DEBOUNCE_MS = 200;
 /** Within this many px of the list's end, the next page loads. */
 const NEAR_END_PX = 120;
 /** ↓ within this many rows of the end loads the next page too. */
 const NEAR_END_ROWS = 5;
-
-const activity = (c: Chat) => ({ state: botState(c.status), unread: c.unread, at: c.updated_at });
-
-/** Writable items first, read-only ones after, each rank in the order
- * given: `chats` in the server's order (it ranks the same way, then last
- * activity), then `fresh`, bots without a primary chat (`unchatted`), last
- * among the writable. When `filter` is set, enforces the type client-side as
- * defense-in-depth for older servers without `?kind=`. */
-export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = [], filter: CmdkFilter | null = null): CmdkItem[] {
-  if (filter !== null && filter !== "bot" && filter !== "thread") return [];
-  const out: CmdkItem[] = [];
-  for (const c of chats) {
-    if (c.archived_at) continue;
-    if (isThread(c)) {
-      if (filter === "bot") continue;
-      // Opened and never written in (task 3826): not a thread yet.
-      if (!c.parent_chat_id || c.last_message == null) continue;
-      const parent = chatTitle(c, me);
-      const ro = isReadOnly(c, me);
-      const title = c.title ? cleanDisplayTitle(c.title) : `Thread ${c.id}`;
-      out.push({
-        id: `t${c.id}`,
-        kind: "thread",
-        label: title,
-        hint: ro ? `Thread · ${parent} · Read-only` : `Thread · ${parent}`,
-        meta: ro ? `${parent} · Read-only` : parent,
-        chat: c.parent_chat_id,
-        thread: c.id,
-        bot: null,
-        readonly: ro,
-        rank: ro ? 2 : 0,
-        ...activity(c),
-      });
-    } else if (isReadOnly(c, me)) {
-      if (filter === "thread") continue;
-      if (botsOf(c).length < 2) continue;
-      out.push({
-        id: `c${c.id}`,
-        kind: "readonly",
-        label: chatTitle(c, me),
-        hint: "Read-only",
-        meta: "Read-only",
-        chat: c.id,
-        thread: null,
-        bot: null,
-        readonly: true,
-        rank: 2,
-        ...activity(c),
-        unread: 0,
-      });
-    } else if (c.kind === "direct") {
-      if (filter === "thread") continue;
-      out.push({
-        id: `c${c.id}`,
-        kind: "bot",
-        label: chatTitle(c, me),
-        hint: "Bot",
-        meta: "Bot",
-        chat: c.id,
-        thread: null,
-        bot: null,
-        rank: 0,
-        ...activity(c),
-      });
-    }
-  }
-  if (filter !== "thread") {
-    for (const b of fresh) {
-      out.push({
-        id: `b${b.name}`,
-        kind: "bot",
-        label: b.name,
-        hint: "Start a chat",
-        meta: "Start a chat",
-        chat: 0,
-        thread: null,
-        bot: b.name,
-        rank: 0,
-        state: b.live_run !== null ? "working" : "idle",
-        unread: 0,
-        at: null,
-      });
-    }
-  }
-  // Stable: each rank keeps the order above.
-  return out.sort((a, b) => a.rank - b.rank);
-}
 
 /** Distinct geometric glyphs per item type (non-mascot, recognizable without color). */
 function KindGlyph({ kind, overview }: { kind: CmdkItemKind; overview?: OverviewWidgetId }) {
@@ -495,12 +276,6 @@ function matchesControlPlaneQuery(raw: string): boolean {
   return tokens.length > 0 && tokens.every((tok) => "control plane portal".includes(tok));
 }
 
-function filterFromChatKind(kind: ChatSearchKind | null): CmdkFilter | null {
-  if (kind === "direct") return "bot";
-  if (kind === "thread") return "thread";
-  return null;
-}
-
 export function Cmdk({
   me,
   fresh = [],
@@ -556,18 +331,15 @@ export function Cmdk({
   const isWidgetFilter = activeFilterDef?.source === "widget";
   const chatEnabled = !isResourceFilter && !isWidgetFilter;
   const pages = useChatPages(q, activeFilterDef?.chatKind, chatEnabled);
-  const resQuery = useMemo(
-    () => parseResourceSearchQuery(q, activeFilterDef?.resourceKind ?? null),
-    [q, activeFilterDef?.resourceKind],
-  );
-  const resourceEnabled = isResourceFilter || (activeFilter === null && q.trim().length > 0);
-  const requestedResourceKindsKey = resQuery.kinds.join(",");
+  const asks = useMemo(() => cmdkAsks(q, activeFilter), [q, activeFilter]);
+  const resourceEnabled = asks.resources !== null;
+  const requestedResourceKindsKey = asks.resources?.kinds.join(",") ?? "";
   const resources = useHubResourceSearch({
     enabled: resourceEnabled,
-    q: resQuery.q,
-    kinds: resQuery.kinds,
+    q: asks.resources?.q ?? "",
+    kinds: asks.resources?.kinds,
     debounceMs: CMDK_DEBOUNCE_MS,
-    allowEmpty: isResourceFilter || resQuery.exactPrefix !== null,
+    allowEmpty: isResourceFilter || !!asks.resources?.exactPrefix,
   });
 
   // Store widgets: the whole (small) `widgets/` listing, matched here.
@@ -577,36 +349,26 @@ export function Cmdk({
   const workspace = useContext(WorkspaceContext);
   const layouts = useLayouts(!!onCommand && activeFilter === null && q.trim().length >= 3);
 
-  const settledChatFilter = chatEnabled ? filterFromChatKind(pages.chatKind) : null;
-  const chatDone = chatEnabled && pages.loaded && pages.next === null && pages.error === null;
+  const { q: chatsQ, chatKind, chats, next, loaded: chatsLoaded, error: chatsError } = pages;
+  const gotChats = useMemo(() => ({ q: chatsQ, chatKind, chats, next, loaded: chatsLoaded, error: chatsError }), [chatsQ, chatKind, chats, next, chatsLoaded, chatsError]);
+  const { q: resourcesQ, kindsKey, items: found, facets, loaded: resourcesLoaded, error: resourcesError } = resources;
+  const gotResources = useMemo(
+    () => ({ q: resourcesQ, kindsKey, items: found, facets, loaded: resourcesLoaded, error: resourcesError }),
+    [resourcesQ, kindsKey, found, facets, resourcesLoaded, resourcesError],
+  );
+  const settledChatFilter = cmdkSettledFilter(asks, gotChats);
   const resourceKindsMatch = resources.kindsKey === requestedResourceKindsKey;
-  const resourceQueryMatches =
-    resourceEnabled &&
-    resources.loaded &&
-    !resources.error &&
-    resourceKindsMatch &&
-    resources.q.trim().toLowerCase() === resQuery.q.trim().toLowerCase();
 
   const browserTarget = useMemo(() => (activeFilter === null ? normalizeCmdkBrowserUrl(q) : null), [activeFilter, q]);
 
   const shown = useMemo(() => {
-    if (isResourceFilter) {
-      if (!resourceQueryMatches) return [];
-      return cmdkResourceItems(resources.items, resQuery.q, resQuery.exactPrefix).filter((item) => item.kind === activeFilter);
-    }
     if (isWidgetFilter) {
       // Bundled first, so the selection stays put when the store's rows arrive.
       return [...cmdkBundledWidgetItems(q), ...(store.loaded ? cmdkWidgetItems(store.widgets, q) : [])];
     }
-    // Bots with no chat come after the last page, matched as the server
-    // matches a bot member (excluded when filtering to threads).
-    const term = pages.q.toLowerCase();
-    const bots = chatDone && settledChatFilter !== "thread" ? fresh.filter((b) => b.name.toLowerCase().includes(term)) : [];
-    const items = cmdkItems(pages.chats, me, bots, settledChatFilter);
-    if (activeFilter === null && resourceQueryMatches && settledChatFilter === null) {
-      items.push(...cmdkResourceItems(resources.items, resQuery.q, resQuery.exactPrefix));
-      items.sort((a, b) => a.rank - b.rank);
-    }
+    const items: CmdkItem[] = cmdkResults({ filter: activeFilter, asks, me, fresh, chats: gotChats, resources: gotResources });
+    if (isResourceFilter) return items;
+    const term = chatsQ.toLowerCase();
     if (activeFilter === null && settledChatFilter === null && widgetsEnabled && store.widgets.length > 0) {
       items.push(...cmdkWidgetItems(store.widgets, q));
       items.sort((a, b) => a.rank - b.rank);
@@ -641,21 +403,7 @@ export function Cmdk({
       items.unshift(...CMDK_OVERVIEWS.filter((v) => matchesOverviewQuery(q, v.words)).map(cmdkOverviewItem));
     }
     if (activeFilter === null && browserTarget) {
-      items.unshift({
-        id: "open-browser-url",
-        kind: "browser",
-        label: browserTarget.display,
-        hint: "Web page",
-        meta: "Web page",
-        chat: 0,
-        thread: null,
-        bot: null,
-        url: browserTarget.url,
-        rank: 0,
-        state: "idle",
-        unread: 0,
-        at: null,
-      });
+      items.unshift(cmdkWebItem(browserTarget));
     }
     // Preserve global RC takeover action only in unfiltered search so it is
     // never misclassified as a bot, thread, or resource result.
@@ -706,12 +454,13 @@ export function Cmdk({
     activeFilter,
     browserTarget,
     q,
-    pages.chats,
-    pages.q,
+    asks,
+    chatsQ,
+    gotChats,
+    gotResources,
     settledChatFilter,
     me,
     fresh,
-    chatDone,
     activeDriver,
     onTakeOver,
     onSettings,
@@ -720,10 +469,6 @@ export function Cmdk({
     newTabIntent,
     layouts,
     workspace,
-    resourceQueryMatches,
-    resources.items,
-    resQuery.q,
-    resQuery.exactPrefix,
   ]);
 
   const { more: moreChats } = pages;
@@ -868,13 +613,6 @@ export function Cmdk({
     input.current?.focus();
   }, []);
 
-  const allResourcesDenied =
-    resourceEnabled &&
-    resources.loaded &&
-    resourceKindsMatch &&
-    !resources.error &&
-    Object.keys(resources.facets).length > 0 &&
-    Object.values(resources.facets).every((f) => f.status === "denied");
   const allLoaded =
     (!chatEnabled || pages.loaded) &&
     (!resourceEnabled || (resources.loaded && resourceKindsMatch)) &&
@@ -885,16 +623,7 @@ export function Cmdk({
     (isWidgetFilter && !store.loaded);
   const widgetError = isWidgetFilter ? store.error : null;
 
-  const emptyMessage = useMemo(() => {
-    if (allResourcesDenied) {
-      return "No accessible matches";
-    }
-    if (activeFilterDef) {
-      const settledQ = isWidgetFilter ? q.trim() : isResourceFilter ? resources.q.trim() : pages.q.trim();
-      return activeFilterDef.emptyMessage(settledQ);
-    }
-    return "No matches";
-  }, [activeFilterDef, isWidgetFilter, isResourceFilter, q, pages.q, resources.q, allResourcesDenied]);
+  const emptyMessage = cmdkEmptyMessage(activeFilter, isWidgetFilter ? q : isResourceFilter ? resources.q : pages.q, asks, gotResources);
 
   const dialogLabel = splitIntent
     ? splitIntent.position === "right"
@@ -967,7 +696,7 @@ export function Cmdk({
               aria-expanded="true"
               aria-controls="cmdk-list"
               aria-activedescendant={active ? `cmdk-${active.id}` : undefined}
-              placeholder={activeFilterDef ? activeFilterDef.placeholder : "Search chats, tasks, docs, and blobs…"}
+              placeholder={activeFilterDef ? activeFilterDef.placeholder : CMDK_PLACEHOLDER}
               value={q}
               onCompositionStart={() => {
                 composingRef.current = true;
@@ -1065,7 +794,7 @@ export function Cmdk({
           <ul id="cmdk-list" ref={list} role="listbox" className={styles.list} aria-label="Results" aria-busy={anyLoading} onScroll={nearEnd}>
             {!allLoaded && (!chatEnabled || pages.error === null) && (!resourceEnabled || resources.error === null) && widgetError === null && shown.length === 0 && (
               <li className={styles.empty} role="status">
-                <span>Loading…</span>
+                <span>{CMDK_WORDS.loading}</span>
               </li>
             )}
             {allLoaded && (!chatEnabled || pages.error === null) && (!resourceEnabled || resources.error === null) && widgetError === null && shown.length === 0 && (
@@ -1073,7 +802,7 @@ export function Cmdk({
                 <span>{emptyMessage}</span>
                 {activeFilter && (
                   <button data-command="search.query" type="button" className={styles.emptyAction} onClick={clearFilter}>
-                    Clear filter
+                    {CMDK_WORDS.clearFilter}
                   </button>
                 )}
               </li>
@@ -1138,13 +867,13 @@ export function Cmdk({
             )}
             {((chatEnabled && pages.loadingMore) || (resourceEnabled && resources.loadingMore)) && (
               <li className={styles.empty} role="status">
-                <span>Loading more…</span>
+                <span>{CMDK_WORDS.loadingMore}</span>
               </li>
             )}
-            {chatEnabled && pages.error !== null && <li className={styles.empty}>Could not load chats: {pages.error}</li>}
+            {chatEnabled && pages.error !== null && <li className={styles.empty}>{CMDK_WORDS.chatsFailed(pages.error)}</li>}
             {resourceEnabled && resources.error !== null && (
               <li className={styles.empty} data-testid="cmdk-resource-error">
-                Could not search resources: {resources.error}
+                {CMDK_WORDS.resourcesFailed(resources.error)}
               </li>
             )}
             {widgetError !== null && (

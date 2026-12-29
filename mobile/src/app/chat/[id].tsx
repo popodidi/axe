@@ -27,6 +27,7 @@ import { act, useAttended, useInlineThreads, useKeyboardShown, useNow, useSessio
 import { follow } from "../../links";
 import { session } from "../../session";
 import { GUTTER } from "../../theme";
+import { openSearch } from "../../search";
 import { AllThreadsRow, archive, openChat, ThreadRow } from "../../threads";
 import { notIn, type Unsent } from "../../writing";
 import { Composer, Editor } from "../../ui/composer";
@@ -315,7 +316,7 @@ export default function ChatScreen() {
   return (
     <KeyboardAvoidingView behavior="padding" style={[s.fill, { paddingTop: insets.top }]}>
       <View onLayout={(e) => setHeader(e.nativeEvent.layout.height)}>
-        <Header title={title} subtitle={subtitle} onBack={back} onTitle={owner ? () => setMenu(true) : undefined} titleHint="Threads and runs" />
+        <Header title={title} subtitle={subtitle} onBack={back} onTitle={owner ? () => setMenu(true) : undefined} titleHint="Threads and runs" onSearch={openSearch} />
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
       {lines.length || root ? (

@@ -266,3 +266,12 @@ test("the closed page keeps what a page says, and a file keeps a safe name", () 
   expect(fileName("..", SHA.zip)).toBe("c3c3c3c3c3c3");
   expect(fileName(`${"a".repeat(300)}.pdf`, SHA.zip)).toMatch(/^a{96}\.pdf$/);
 });
+
+test("a doc's checkboxes are drawn, done or not", async () => {
+  server.docs["ops/release.md"].content = "- [ ] The fix is live\n- [x] The help page is approved\n\n1. [x] Loose, with a paragraph\n\n2. Last";
+  await chat("See [the checklist](doc:ops/release.md).");
+  await tap("the checklist");
+  expect(await screen.findByText("The help page is approved")).toBeTruthy();
+  expect(screen.getAllByRole("checkbox").map((c) => c.props.accessibilityState.checked)).toEqual([false, true, true]);
+  expect(screen.queryByText(/[☐☑]|\[.\]/)).toBeNull();
+});

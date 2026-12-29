@@ -5,7 +5,7 @@
 import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BackHandler, Platform, StyleSheet, useWindowDimensions, View } from "react-native";
-import { initialWindowMetrics } from "react-native-safe-area-context";
+import { initialWindowMetrics, SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { openChat } from "../threads";
 import { useSession } from "../hooks";
 import { BlobView } from "../item/blob";
@@ -55,6 +55,10 @@ export default function Open() {
   const { ready, server, conn } = useSession();
   const [stack, setStack] = useState<string[]>([to]);
   const height = useShownHeight();
+  const insets = useSafeAreaInsets();
+  // Android draws its navigation buttons over the sheet: what is shown ends above them, at every height.
+  const buttons = Platform.OS === "android" ? insets.bottom : 0;
+  const inner = useMemo(() => ({ ...insets, bottom: insets.bottom - buttons }), [insets, buttons]);
   const nav = useNavigation();
 
   const signedIn = !!server && conn.status !== "unauthorized";
@@ -90,11 +94,15 @@ export default function Open() {
   if (!ready || !signedIn) return null;
   return (
     <Follow.Provider value={go}>
-      <View style={[height ? { height } : s.fill, { backgroundColor: theme.surface1 }]}>
+      <View style={[height ? { height } : s.fill, { backgroundColor: theme.surface1, paddingBottom: buttons }]}>
         <Grabber />
-        {stack.map((target, i) => (
-          <Layer key={`${i}:${target}`} target={target} shown={i === stack.length - 1} back={i > 0 ? back : undefined} />
-        ))}
+        <SafeAreaInsetsContext.Provider value={inner}>
+          <View style={s.fill}>
+            {stack.map((target, i) => (
+              <Layer key={`${i}:${target}`} target={target} shown={i === stack.length - 1} back={i > 0 ? back : undefined} />
+            ))}
+          </View>
+        </SafeAreaInsetsContext.Provider>
       </View>
     </Follow.Provider>
   );

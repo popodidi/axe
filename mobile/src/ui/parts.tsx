@@ -60,14 +60,21 @@ export function Tabs<Id extends string>({ tabs, value, onChange }: { tabs: reado
   );
 }
 
-/** A pushed screen's header: back, and the title over its second line. No line under it. */
-export function Header({ title, subtitle, onBack, onTitle, titleHint }: { title: string; subtitle?: string; onBack: () => void; /** Opens the title's menu. */ onTitle?: () => void; titleHint?: string }) {
+/** A round button with an icon alone. */
+export function Round({ icon, label, onPress }: { icon: Icon; label: string; onPress: () => void }) {
   const theme = useTheme();
   return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.round, { backgroundColor: theme.surface1 }, pressed && s.pressed]}>
+      <Glyph icon={icon} color="textPrimary" size={20} />
+    </Pressable>
+  );
+}
+
+/** A pushed screen's header: back, the title over its second line, and Search where it is offered. No line under it. */
+export function Header({ title, subtitle, onBack, onTitle, titleHint, onSearch }: { title: string; subtitle?: string; onBack: () => void; /** Opens the title's menu. */ onTitle?: () => void; titleHint?: string; onSearch?: () => void }) {
+  return (
     <View style={s.header}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onBack} style={({ pressed }) => [s.back, { backgroundColor: theme.surface1 }, pressed && s.pressed]}>
-        <Glyph icon={headerIcons.back} color="textPrimary" size={20} />
-      </Pressable>
+      <Round icon={headerIcons.back} label="Back" onPress={onBack} />
       <Pressable accessible={!!onTitle} accessibilityRole="button" accessibilityLabel={[title, subtitle].filter(Boolean).join(", ")} accessibilityHint={titleHint} disabled={!onTitle} onPress={onTitle} style={({ pressed }) => [s.titles, pressed && s.pressed]}>
         <View style={s.titleLine}>
           <T weight="600" numberOfLines={1} accessibilityRole="header" style={s.shrink}>
@@ -81,17 +88,17 @@ export function Header({ title, subtitle, onBack, onTitle, titleHint }: { title:
           </T>
         )}
       </Pressable>
-      <View style={s.balance} />
+      {onSearch ? <Round icon={actionIcons.search} label="Search" onPress={onSearch} /> : <View style={s.balance} />}
     </View>
   );
 }
 
 /** What scrolls fades out at the list's edge instead of being cut: lies over its top, or its bottom. */
-export function Fade({ bottom = false }: { bottom?: boolean }) {
+export function Fade({ bottom = false, size = 20 }: { bottom?: boolean; size?: number }) {
   const { bg } = useTheme();
   const id = useId();
   return (
-    <View pointerEvents="none" style={[s.fade, bottom ? s.fadeBottom : s.fadeTop]}>
+    <View pointerEvents="none" style={[s.fade, { height: size }, bottom ? s.fadeBottom : s.fadeTop]}>
       <Svg width="100%" height="100%">
         <Defs>
           <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
@@ -169,12 +176,12 @@ const s = StyleSheet.create({
   tab: { minHeight: controlHeight.touch, justifyContent: "center" },
   pressed: { opacity: 0.6 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8 },
-  back: { width: controlHeight.touch, height: controlHeight.touch, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  round: { width: controlHeight.touch, height: controlHeight.touch, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   balance: { width: controlHeight.touch },
   titles: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: controlHeight.touch },
   titleLine: { flexDirection: "row", alignItems: "center", gap: 5, maxWidth: "100%" },
   shrink: { flexShrink: 1 },
-  fade: { position: "absolute", left: 0, right: 0, height: 20 },
+  fade: { position: "absolute", left: 0, right: 0 },
   fadeTop: { top: 0 },
   fadeBottom: { bottom: 0, transform: [{ scaleY: -1 }] },
   note: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: GUTTER, paddingVertical: 8 },

@@ -4,6 +4,7 @@
  * atomic filter pills, plural aliases, caret-position Backspace removal, paste/IME/unknown
  * prefix preservation, keyboard More menu, and Enter/Cmd-Enter/click/Cmd-click routing.
  */
+import { CMDK_DEBOUNCE_MS } from "@axe-os/client-core";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { botOf, chatOf, FakeMic, MockApi, withMockHub } from "../test/mock-api";
@@ -11,7 +12,7 @@ import { eventually } from "../test/render";
 import { normalizeCmdkBrowserUrl } from "../shared/browser";
 import { App } from "./app";
 import { AxeContext } from "./api";
-import { CMDK_DEBOUNCE_MS, Cmdk, type CmdkItem } from "./components/cmdk";
+import { Cmdk, type CmdkItem } from "./components/cmdk";
 import type { LinkPlace } from "./link-router";
 import { createHud } from "./hud-store";
 import { createWorkspaceStore } from "./workspace-store";

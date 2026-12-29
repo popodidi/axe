@@ -423,18 +423,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     return { ok: true, value: { state: typeof r.value?.state === "string" ? r.value.state : "", error: typeof r.value?.error === "string" ? r.value.error : null } };
   }
 
-  /** Shared metadata-only substring search (`GET /api/search`). */
-  searchResources(q: import("@axe-os/api-types").SearchQuery, signal?: AbortSignal) {
-    const params = new URLSearchParams();
-    if (q.q !== undefined) params.set("q", q.q);
-    if (q.kinds && q.kinds.length > 0) params.set("kinds", q.kinds.join(","));
-    if (q.scope) params.set("scope", q.scope);
-    if (q.limit !== undefined) params.set("limit", String(q.limit));
-    if (q.cursor) params.set("cursor", q.cursor);
-    const qs = params.toString();
-    return this.request<import("@axe-os/api-types").SearchResponse>("GET", `/api/search${qs ? `?${qs}` : ""}`, undefined, signal);
-  }
-
   startThread(m: {
     chatId: number;
     text: string;

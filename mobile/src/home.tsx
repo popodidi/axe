@@ -4,11 +4,12 @@ import { unchatted, type Chat } from "@axe-os/api-types";
 import { ago, chatRailItems, chatSubtitle, type ChatRailItem } from "@axe-os/client-core";
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
-import { FlatList, Pressable, StyleSheet, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { FlatList, Platform, Pressable, StyleSheet, View } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Connect } from "./connect";
 import { act, useInlineThreads, useNotSent, useNow, useSession, useView } from "./hooks";
 import { session } from "./session";
+import { openSearch } from "./search";
 import { GUTTER, useTheme } from "./theme";
 import { AllThreadsRow, GAP, openChat, ThreadRow, TILE, Tile, Unread } from "./threads";
 import { Dot, Glyph, Mark, useScale } from "./ui/glyphs";
@@ -16,6 +17,8 @@ import { Action, ConnNote, connLabel, Fade, Notice } from "./ui/parts";
 import { T } from "./ui/text";
 
 const ROW = 60;
+/** The height of the bar that floats over the end of the list. */
+const BAR = 54;
 
 /** Which chats show their threads; kept while the app runs. */
 const opened = new Set<number>();
@@ -127,6 +130,8 @@ type Line = { key: string; item: ChatRailItem } | { key: "read-only"; count: num
 
 export function Home() {
   const theme = useTheme();
+  const { bottom } = useSafeAreaInsets();
+  const bar = BAR * useScale(1.4);
   const { conn, server } = useSession();
   const [signIn, setSignIn] = useState(false);
   const now = useNow();
@@ -183,7 +188,7 @@ export function Home() {
         <FlatList
           data={lines}
           keyExtractor={(l) => l.key}
-          contentContainerStyle={[s.list, !lines.length && s.grow]}
+          contentContainerStyle={[s.list, { paddingBottom: bar + Math.max(bottom, 12) + 24 }, !lines.length && s.grow]}
           indicatorStyle={theme === colors.light ? "black" : "white"}
           renderItem={({ item: l }) =>
             "item" in l ? (
@@ -208,6 +213,18 @@ export function Home() {
           }
         />
         <Fade />
+        <View style={s.foot} pointerEvents="box-none">
+          <Fade bottom size={bar + Math.max(bottom, 12) + 24} />
+          <Pressable
+            accessibilityRole="search"
+            accessibilityLabel="Search"
+            onPress={openSearch}
+            style={({ pressed }) => [s.search, { minHeight: bar, borderRadius: bar / 2, marginBottom: Math.max(bottom, 12), backgroundColor: Platform.OS === "android" ? theme.surface3 : theme.surface1, borderColor: theme.borderColor }, pressed && s.pressed]}
+          >
+            <Glyph icon={actionIcons.search} size={20} color="textPrimary" />
+            <T maxFontSizeMultiplier={1.6}>Search</T>
+          </Pressable>
+        </View>
       </View>
     </SafeAreaView>
   );
@@ -221,7 +238,9 @@ const s = StyleSheet.create({
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16, paddingHorizontal: GUTTER, paddingTop: 10, paddingBottom: 10 },
   title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
   server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, flexShrink: 1 },
-  list: { paddingTop: 16, paddingBottom: 32 },
+  list: { paddingTop: 16 },
+  foot: { position: "absolute", left: 0, right: 0, bottom: 0 },
+  search: { flexDirection: "row", alignItems: "center", gap: 14, marginHorizontal: GUTTER, paddingHorizontal: 22, borderWidth: Platform.OS === "android" ? 0 : StyleSheet.hairlineWidth },
   chat: { flexDirection: "row", alignItems: "stretch" },
   main: { flex: 1, flexDirection: "row", alignItems: "center", gap: GAP, paddingLeft: GUTTER, paddingRight: GUTTER, paddingVertical: 8 },
   side: { alignItems: "flex-end", justifyContent: "center", gap: 3 },

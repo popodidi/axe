@@ -138,7 +138,7 @@ query without an index) before you consider the number.
 ## Shared packages
 
 `packages/client-core` (the server connection, drafts, refs, what a link opens,
-runs and their transcripts, and `WIDGETS`: each
+what search asks and lists, runs and their transcripts, and `WIDGETS`: each
 built-in widget once, as blocks a client draws with its own components) and
 `packages/data-hub` hold what every client shares, so they run on no particular
 platform: no Electron, Next, React Native or Node import, and no browser or
