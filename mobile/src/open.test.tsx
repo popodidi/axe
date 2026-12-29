@@ -75,6 +75,17 @@ test("a run opens from the list of a bot's runs", async () => {
   expect(path()).toBe("/runs/2");
 });
 
+test("holding a link or a row opens the message's actions, not the item", async () => {
+  await chat("I work on [the calendar](task:418).", refs(["doc", "ops/slow-checkout.md"]));
+  for (const held of [await screen.findByRole("link", { name: "the calendar" }), await screen.findByRole("button", { name: /slow checkout/ })]) {
+    await fireEvent(held, "longPress", { nativeEvent: { pageY: 300 } });
+    expect(await screen.findByText("Copy text")).toBeTruthy();
+    expect(path()).toBe("/chat/2");
+    await fireEvent.press(screen.getByRole("menuitem", { name: "Reply" }));
+    await waitFor(() => expect(screen.queryByText("Copy text")).toBeNull());
+  }
+});
+
 test("the words of a message name its references, as on Desktop", async () => {
   await chat("I work on task:418, see doc:ops/slow-checkout.md. Not `task:418`.", refs(["task", 418], ["doc", "ops/slow-checkout.md"]));
   const said = within(screen.getByTestId("message-230"));

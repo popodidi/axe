@@ -2,10 +2,10 @@
 import { actionIcons, controlHeight, kindIcons, radius, refIcons, type Icon } from "@axe-os/tokens";
 import { attachmentsOf, flagsOf, isVoice, refsOf, type Attachment, type ChatMessage, type ResolvedRef } from "@axe-os/api-types";
 import { byteSize, decisionOn, hasReplies, inlineRefs, pluralReplies, quoteOf, refView, snippetOf, who, type Decision, type RefView } from "@axe-os/client-core";
-import { memo, useContext, useMemo, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
+import { memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, useWindowDimensions, View, type GestureResponderEvent } from "react-native";
 import { usePress } from "../hooks";
-import { blobTarget, Follow, leads } from "../links";
+import { blobTarget, Follow, Hold, leads } from "../links";
 import { session } from "../session";
 import { useTheme } from "../theme";
 import type { Unsent } from "../writing";
@@ -23,12 +23,15 @@ export function clock(at: string, now = new Date()): string {
 /** A thing under a message: a tap opens it. */
 function Row({ icon, id, name, note, to }: { icon: Icon; id?: string; name: string; note?: string; to: string | null }) {
   const follow = useContext(Follow);
+  const hold = useContext(Hold);
   return (
     <Pressable
       accessibilityRole={to ? "button" : "text"}
       accessibilityLabel={[id, name, note].filter(Boolean).join(", ")}
       disabled={!to}
       onPress={() => to && follow(to)}
+      delayLongPress={350}
+      onLongPress={hold}
       style={({ pressed }) => [s.row, pressed && s.pressed]}
     >
       <Glyph icon={icon} />
@@ -200,92 +203,95 @@ export const Message = memo(function Message({ m, me, quoted, refs, onThread, bu
   const to = m.reply_to;
   const quote = quoteOf(quoted, me);
   const held = { accessibilityActions: ACTIONS, onAccessibilityAction: () => onHold(m, 200) };
+  const hold = useCallback((e: GestureResponderEvent) => onHold(m, e.nativeEvent.pageY), [m, onHold]);
   return (
-    <Pressable
-      testID={`message-${m.id}`}
-      accessible={false}
-      delayLongPress={350}
-      onLongPress={f.deleted ? undefined : (e) => onHold(m, e.nativeEvent.pageY)}
-      style={[s.message, own && s.own, flash && { backgroundColor: theme.surface2 }]}
-    >
-      {to != null && !f.deleted && <Quote name={quote.name} text={quote.text} own={own} onPress={onQuoted && (() => onQuoted(to))} />}
-      {!own && (
-        <View style={s.meta} accessible {...held}>
-          <T size="sub" weight="600" style={s.name}>
-            {who(m.sender, me)}
-          </T>
-          <T size="small" color="textTertiary">
-            {clock(m.at)}
-            {f.edited_at && !f.deleted ? "  edited" : ""}
-          </T>
-        </View>
-      )}
-      <View accessible={own} accessibilityLabel={own ? `You, ${clock(m.at)}: ${snippetOf(m)}` : undefined} {...(own ? held : {})} style={own ? [s.bubble, { backgroundColor: theme.bubbleOwn }] : s.body}>
-        <Body m={m} views={views} />
-      </View>
-      {own && f.edited_at && !f.deleted && (
-        <T size="small" color="textTertiary">
-          edited
-        </T>
-      )}
-      {!f.deleted &&
-        [...views.values()]
-          .filter((v) => !inline.has(v.ref))
-          .map((v) => (
-            <Row
-              key={v.ref}
-              icon={(refIcons as Record<string, Icon>)[v.kind] ?? refIcons.blob}
-              id={v.kind === "task" && v.status === "found" ? v.idText : undefined}
-              name={v.title}
-              note={[v.kind === "task" ? "" : v.idText, v.note].filter(Boolean).join(" · ")}
-              to={v.status !== "missing" && leads(v.ref) ? v.ref : null}
-            />
-          ))}
-      {!f.deleted && <Buttons m={m} locked={locked} last={last} />}
-      {counts.size > 0 && !f.deleted && (
-        <View style={s.reactions}>
-          {[...counts].map(([emoji, n]) => {
-            const mine = f.reactions?.[me] === emoji;
-            return (
-              <Pressable
-                key={emoji}
-                accessibilityRole="button"
-                accessibilityLabel={`${emoji} ${n}`}
-                accessibilityState={{ selected: mine, disabled: locked }}
-                disabled={locked}
-                hitSlop={8}
-                onPress={() => onReact(m, mine ? "" : emoji)}
-                style={({ pressed }) => [s.reaction, { backgroundColor: mine ? theme.surface3 : theme.surface2 }, pressed && s.pressed]}
-              >
-                <T size="sub" color="textSecondary">
-                  {emoji} {n}
-                </T>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
-      {!!problem && (
-        <T size="sub" color="statusDanger" accessibilityRole="alert">
-          {problem}
-        </T>
-      )}
-      {thread && onThread && (
-        <Pressable accessibilityRole="button" onPress={() => onThread(thread.chat_id)} style={({ pressed }) => [s.thread, pressed && s.pressed]}>
-          <Glyph icon={kindIcons.thread} />
-          <T size="body" weight="500" color="textSecondary">
-            {pluralReplies(thread.reply_count)}
-          </T>
-          {thread.last_at && (
-            <T size="sub" color="textTertiary">
-              {clock(thread.last_at)}
+    <Hold.Provider value={hold}>
+      <Pressable
+        testID={`message-${m.id}`}
+        accessible={false}
+        delayLongPress={350}
+        onLongPress={f.deleted ? undefined : hold}
+        style={[s.message, own && s.own, flash && { backgroundColor: theme.surface2 }]}
+      >
+        {to != null && !f.deleted && <Quote name={quote.name} text={quote.text} own={own} onPress={onQuoted && (() => onQuoted(to))} />}
+        {!own && (
+          <View style={s.meta} accessible {...held}>
+            <T size="sub" weight="600" style={s.name}>
+              {who(m.sender, me)}
             </T>
-          )}
-          {thread.unread > 0 && <Dot color="accentBlue" size={7} />}
-          {busy && <Mark working />}
-        </Pressable>
-      )}
-    </Pressable>
+            <T size="small" color="textTertiary">
+              {clock(m.at)}
+              {f.edited_at && !f.deleted ? "  edited" : ""}
+            </T>
+          </View>
+        )}
+        <View accessible={own} accessibilityLabel={own ? `You, ${clock(m.at)}: ${snippetOf(m)}` : undefined} {...(own ? held : {})} style={own ? [s.bubble, { backgroundColor: theme.bubbleOwn }] : s.body}>
+          <Body m={m} views={views} />
+        </View>
+        {own && f.edited_at && !f.deleted && (
+          <T size="small" color="textTertiary">
+            edited
+          </T>
+        )}
+        {!f.deleted &&
+          [...views.values()]
+            .filter((v) => !inline.has(v.ref))
+            .map((v) => (
+              <Row
+                key={v.ref}
+                icon={(refIcons as Record<string, Icon>)[v.kind] ?? refIcons.blob}
+                id={v.kind === "task" && v.status === "found" ? v.idText : undefined}
+                name={v.title}
+                note={[v.kind === "task" ? "" : v.idText, v.note].filter(Boolean).join(" · ")}
+                to={v.status !== "missing" && leads(v.ref) ? v.ref : null}
+              />
+            ))}
+        {!f.deleted && <Buttons m={m} locked={locked} last={last} />}
+        {counts.size > 0 && !f.deleted && (
+          <View style={s.reactions}>
+            {[...counts].map(([emoji, n]) => {
+              const mine = f.reactions?.[me] === emoji;
+              return (
+                <Pressable
+                  key={emoji}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${emoji} ${n}`}
+                  accessibilityState={{ selected: mine, disabled: locked }}
+                  disabled={locked}
+                  hitSlop={8}
+                  onPress={() => onReact(m, mine ? "" : emoji)}
+                  style={({ pressed }) => [s.reaction, { backgroundColor: mine ? theme.surface3 : theme.surface2 }, pressed && s.pressed]}
+                >
+                  <T size="sub" color="textSecondary">
+                    {emoji} {n}
+                  </T>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+        {!!problem && (
+          <T size="sub" color="statusDanger" accessibilityRole="alert">
+            {problem}
+          </T>
+        )}
+        {thread && onThread && (
+          <Pressable accessibilityRole="button" onPress={() => onThread(thread.chat_id)} style={({ pressed }) => [s.thread, pressed && s.pressed]}>
+            <Glyph icon={kindIcons.thread} />
+            <T size="body" weight="500" color="textSecondary">
+              {pluralReplies(thread.reply_count)}
+            </T>
+            {thread.last_at && (
+              <T size="sub" color="textTertiary">
+                {clock(thread.last_at)}
+              </T>
+            )}
+            {thread.unread > 0 && <Dot color="accentBlue" size={7} />}
+            {busy && <Mark working />}
+          </Pressable>
+        )}
+      </Pressable>
+    </Hold.Provider>
   );
 });
 

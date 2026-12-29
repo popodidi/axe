@@ -3,9 +3,9 @@ import { actionIcons, controlHeight, radius } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
 import { lexer, type Token, type Tokens } from "marked";
 import { CALLOUT_LABEL, CALLOUT_MARKER, refWords, slugify, type CalloutType } from "@axe-os/client-core";
-import { createContext, memo, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useMemo, useState, type ContextType, type ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { Follow, leads } from "../links";
+import { Follow, Hold, leads } from "../links";
 import { useTheme, type Theme } from "../theme";
 import { Glyph, useScale } from "./glyphs";
 import { MONO, T, type TProps } from "./text";
@@ -23,16 +23,16 @@ const Selectable = createContext(true);
 /** What a doc shows for a picture that stands by itself; without it a picture is a link, as in a message. */
 export const Pictures = createContext<((src: string, alt: string) => ReactNode) | null>(null);
 
-type Env = { code: string; selectable: boolean; follow: (href: string) => void; known: Known | null };
+type Env = { code: string; selectable: boolean; follow: (href: string) => void; hold: ContextType<typeof Hold>; known: Known | null };
 
 function useEnv(): Env {
   const { surface2 } = useTheme();
-  return { code: surface2, selectable: useContext(Selectable), follow: useContext(Follow), known: useContext(KnownRefs) };
+  return { code: surface2, selectable: useContext(Selectable), follow: useContext(Follow), hold: useContext(Hold), known: useContext(KnownRefs) };
 }
 
 /** Inside a block, bare `Text` keeps the size, weight and colour of the block. */
 const Link = ({ to, env, children }: { to: string; env: Env; children: ReactNode }) => (
-  <Text style={s.link} accessibilityRole="link" onPress={() => env.follow(to)}>
+  <Text style={s.link} accessibilityRole="link" onPress={() => env.follow(to)} onLongPress={env.hold}>
     {children}
   </Text>
 );

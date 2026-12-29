@@ -4,7 +4,7 @@ import { isBlobOrigin, parseAppLink, portalPath, type ParsedAppLink } from "@axe
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { createContext } from "react";
-import { Linking } from "react-native";
+import { Linking, type GestureResponderEvent } from "react-native";
 import { openChat } from "./threads";
 import { session } from "./session";
 
@@ -103,6 +103,9 @@ export async function follow(target: string, inside?: { push: (target: string) =
   const chat = await chatOf(l);
   if (chat) (inside?.toChat ?? openChat)(chat.id, chat.parent);
 }
+
+/** What holding a link does where it stands: in a chat, what holding its message does. */
+export const Hold = createContext<((e: GestureResponderEvent) => void) | undefined>(undefined);
 
 /** How a link opens from where it stands. */
 export const Follow = createContext<(target: string) => void>((target) => void follow(target));
