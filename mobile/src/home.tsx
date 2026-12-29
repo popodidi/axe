@@ -278,7 +278,7 @@ const s = StyleSheet.create({
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 16, paddingHorizontal: GUTTER, paddingTop: 10, paddingBottom: 10 },
   title: { flexDirection: "row", alignItems: "baseline", gap: 11 },
   server: { flexDirection: "row", alignItems: "center", gap: 7, minHeight: controlHeight.touch, flexShrink: 1 },
-  list: { paddingBottom: 32 },
+  list: { paddingTop: 8, paddingBottom: 32 },
   chat: { flexDirection: "row", alignItems: "stretch" },
   main: { flex: 1, flexDirection: "row", alignItems: "center", gap: GAP, paddingLeft: GUTTER, paddingRight: GUTTER, paddingVertical: 8 },
   tile: { flex: 1, borderWidth: 1, alignItems: "center", justifyContent: "center" },

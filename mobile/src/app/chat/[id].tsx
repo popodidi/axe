@@ -145,6 +145,7 @@ export default function ChatScreen() {
             }
           />
           <Fade />
+          <Fade bottom />
         </View>
       ) : (
         <Notice title={view?.error ? "Couldn't load this chat" : loaded ? "No messages yet" : conn.status === "connected" ? "Loading…" : ""} detail={view?.error ?? undefined} />

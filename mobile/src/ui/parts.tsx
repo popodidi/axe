@@ -48,12 +48,12 @@ export function Header({ title, subtitle, onBack }: { title: string; subtitle?: 
   );
 }
 
-/** What scrolls fades out under the header instead of being cut; over the top of the list. */
-export function Fade() {
+/** What scrolls fades out at the list's edge instead of being cut: lies over its top, or its bottom. */
+export function Fade({ bottom = false }: { bottom?: boolean }) {
   const { bg } = useTheme();
   const id = useId();
   return (
-    <View pointerEvents="none" style={s.fade}>
+    <View pointerEvents="none" style={[s.fade, bottom ? s.fadeBottom : s.fadeTop]}>
       <Svg width="100%" height="100%">
         <Defs>
           <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
@@ -131,7 +131,9 @@ const s = StyleSheet.create({
   back: { width: controlHeight.touch, height: controlHeight.touch, borderRadius: 22, alignItems: "center", justifyContent: "center" },
   balance: { width: controlHeight.touch },
   titles: { flex: 1, alignItems: "center" },
-  fade: { position: "absolute", top: 0, left: 0, right: 0, height: 28 },
+  fade: { position: "absolute", left: 0, right: 0, height: 20 },
+  fadeTop: { top: 0 },
+  fadeBottom: { bottom: 0, transform: [{ scaleY: -1 }] },
   note: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: GUTTER, paddingVertical: 8 },
   fill: { flex: 1 },
   retry: { minHeight: controlHeight.touch, minWidth: controlHeight.touch, justifyContent: "center", alignItems: "flex-end" },
