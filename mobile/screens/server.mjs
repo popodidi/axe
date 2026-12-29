@@ -31,13 +31,17 @@ fake.messages = [
 const started = Date.now();
 const today = (json) => json.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => new Date(Date.parse(at) - NOW + started).toISOString());
 
-const http = createServer((req, res) => {
-  fake.answer(fake.origin + req.url, { method: req.method, headers: req.headers }).then(async (r) => {
-    res.writeHead(r.status, { "content-type": "application/json" });
-    res.end(today(await r.text()));
-  });
+const http = createServer(async (req, res) => {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  const r = await fake.answer(fake.origin + req.url, { method: req.method, headers: req.headers, body });
+  res.writeHead(r.status, { "content-type": "application/json" });
+  res.end(today(await r.text()));
 });
 new WebSocketServer({ server: http, verifyClient: ({ req }) => req.headers.authorization === `Bearer ${fake.key}` }).on("connection", (ws, req) => {
-  for (const frame of fake.greeting(req.url)) ws.send(today(JSON.stringify(frame)));
+  const peer = { readyState: 1, onmessage: (e) => ws.send(today(e.data)) };
+  ws.on("close", () => (peer.readyState = 3));
+  fake.sockets.push({ url: req.url, headers: req.headers, ws: peer });
+  for (const frame of fake.greeting(req.url)) peer.onmessage({ data: JSON.stringify(frame) });
 });
 http.listen(PORT, () => console.log(`made-up server on ${fake.origin}, key ${fake.key}`));
