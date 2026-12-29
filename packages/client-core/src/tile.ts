@@ -61,10 +61,10 @@ const text = (words: string, size: PinSize) => ({ type: "text", text: words, lin
 
 const height = (p: TilePart): number => (p.type === "loading" ? TILE_LINE.text : p.type === "text" ? TILE_LINE.text * p.lines : TILE_LINE[p.type]);
 
-/** The parts of `blocks` a tile of this size shows. The first that does not fit ends it: nothing after it is more important. */
-export function tileParts(blocks: readonly Block[], size: PinSize): TilePart[] {
+/** The parts of `blocks` a tile of this size shows, or `room` of it. The first that does not fit ends it: nothing after it is more important. */
+export function tileParts(blocks: readonly Block[], size: PinSize, room: number = TILE_ROOM[size]): TilePart[] {
   const out: TilePart[] = [];
-  let left = TILE_ROOM[size];
+  let left = room;
   let heading: TilePart | null = null;
   for (const p of parts(blocks, size)) {
     if (p.type === "heading") {

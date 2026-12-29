@@ -1,7 +1,7 @@
 import { actionIcons, controlHeight, headerIcons, radius, type Icon } from "@axe-os/tokens";
 import type { ConnState } from "@axe-os/client-core";
 import { useId, type ReactNode } from "react";
-import { Pressable, StyleSheet, View, type PressableProps } from "react-native";
+import { Pressable, StyleSheet, useWindowDimensions, View, type PressableProps } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { GUTTER, useTheme, type Theme } from "../theme";
 import { Glyph, warningIcon } from "./glyphs";
@@ -127,11 +127,19 @@ export const connLabel = (c: ConnState) => STATE[c.status];
 /** What stops the app from being live, above what it still shows; nothing when connected. */
 export function ConnNote({ conn, onRetry }: { conn: ConnState; onRetry: () => void }) {
   const { status, host, detail } = conn;
+  const large = useWindowDimensions().fontScale > 1.3;
   if (status !== "offline" && status !== "client_too_old" && status !== "server_too_old" && status !== "use_stable") return null;
   const title = status === "offline" ? `Can't reach ${host}` : connLabel(conn).label;
   const more = detail && detail !== title ? detail : status === "offline" ? "What you see may be out of date." : "";
+  const retry = (
+    <Pressable accessibilityRole="button" onPress={onRetry} style={({ pressed }) => [s.retry, large && s.retryBelow, pressed && s.pressed]}>
+      <T size="body" weight="600">
+        Retry
+      </T>
+    </Pressable>
+  );
   return (
-    <View style={s.note} accessibilityRole="alert">
+    <View style={[s.note, large && s.noteLarge]} accessibilityRole="alert">
       <Glyph icon={warningIcon} color="accentAmber" size={20} />
       <View style={s.fill}>
         <T size="body" weight="600">
@@ -142,12 +150,10 @@ export function ConnNote({ conn, onRetry }: { conn: ConnState; onRetry: () => vo
             {more}
           </T>
         )}
+        {/* Beside large words it would leave them no room. */}
+        {large && retry}
       </View>
-      <Pressable accessibilityRole="button" onPress={onRetry} style={({ pressed }) => [s.retry, pressed && s.pressed]}>
-        <T size="body" weight="600">
-          Retry
-        </T>
-      </Pressable>
+      {!large && retry}
     </View>
   );
 }
@@ -186,6 +192,8 @@ const s = StyleSheet.create({
   fadeBottom: { bottom: 0, transform: [{ scaleY: -1 }] },
   note: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: GUTTER, paddingVertical: 8 },
   fill: { flex: 1 },
+  noteLarge: { alignItems: "flex-start" },
+  retryBelow: { alignItems: "flex-start" },
   retry: { minHeight: controlHeight.touch, minWidth: controlHeight.touch, justifyContent: "center", alignItems: "flex-end" },
   notice: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 32 },
   noticeAction: { alignSelf: "stretch", marginTop: 14 },

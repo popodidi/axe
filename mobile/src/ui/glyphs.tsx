@@ -30,6 +30,12 @@ export const stopIcon: Icon = [["rect", { x: 3.75, y: 3.75, width: 8.5, height: 
 export const chevronIcon: Icon = [["path", { d: "m6.2 4 4 4-4 4" }]];
 /** Android's way back out of a search. */
 export const arrowIcon: Icon = [["path", { d: "M13 8H3.25M7.5 3.5 3 8l4.5 4.5" }]];
+export const pinIcon: Icon = [["path", { d: "M5.75 2.25h4.5M6.25 2.25v4.5L4 9.25v.75h8v-.75l-2.25-2.5v-4.5M8 10v4" }]];
+export const codeIcon: Icon = [["path", { d: "M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5" }]];
+export const plusIcon: Icon = [["path", { d: "M8 3v10M3 8h10" }]];
+export const listIcon: Icon = [["path", { d: "M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" }]];
+/** Takes hold of a row to move it. */
+export const handleIcon: Icon = [["path", { d: "M2.5 6h11M2.5 10h11" }]];
 export const warningIcon: Icon = [
   ["path", { d: "M8 2.6 14 13H2L8 2.6Z" }],
   ["path", { d: "M8 6.6v2.8M8 11.2v.01" }],

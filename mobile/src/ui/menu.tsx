@@ -13,7 +13,8 @@ export const usePick = () => useContext(Pick);
 
 const EDGE = 8;
 
-export function Menu({ label, at, side, onClose, children }: { label: string; at: number; side: "left" | "center" | "right"; onClose: () => void; children: ReactNode }) {
+/** `lit`: what was held, drawn again where it is while all else is dimmed. With no room below `at` the menu ends at `over`, above it. */
+export function Menu({ label, at, side, x, over, lit, onClose, children }: { label: string; at: number; side: "left" | "center" | "right"; x?: number; over?: number; lit?: ReactNode; onClose: () => void; children: ReactNode }) {
   const theme = useTheme();
   const shadow = shadows[useColorScheme() === "light" ? "light" : "dark"].overlay;
   const insets = useSafeAreaInsets();
@@ -22,11 +23,17 @@ export function Menu({ label, at, side, onClose, children }: { label: string; at
   const [height, setHeight] = useState(0);
   const width = Math.min((side === "center" ? 340 : 250) * scale, window.width - 2 * GUTTER);
   const most = window.height - insets.top - insets.bottom - 2 * EDGE;
-  const top = Math.max(insets.top + EDGE, Math.min(at, window.height - insets.bottom - EDGE - height));
-  const left = side === "left" ? GUTTER : side === "right" ? window.width - GUTTER - width : (window.width - width) / 2;
+  const last = window.height - insets.bottom - EDGE - height;
+  const top = Math.max(insets.top + EDGE, over !== undefined && at > last && over - height >= insets.top + EDGE ? over - height : Math.min(at, last));
+  const left = x !== undefined ? Math.max(EDGE, Math.min(x, window.width - 2 * EDGE - width)) : side === "left" ? GUTTER : side === "right" ? window.width - GUTTER - width : (window.width - width) / 2;
   return (
     <Modal transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={StyleSheet.absoluteFill} />
+      <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={[StyleSheet.absoluteFill, !!lit && s.dim]} />
+      {lit && (
+        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={StyleSheet.absoluteFill}>
+          {lit}
+        </View>
+      )}
       <View
         accessibilityRole="menu"
         accessibilityLabel={label}
@@ -67,6 +74,7 @@ export function MenuItem({ icon, label, danger = false, onPress }: { icon: Icon;
 
 const s = StyleSheet.create({
   panel: { position: "absolute", borderRadius: radius.xl, borderWidth: StyleSheet.hairlineWidth, overflow: "hidden" },
+  dim: { backgroundColor: "rgba(0, 0, 0, 0.5)" },
   items: { paddingVertical: 8 },
   item: { flexDirection: "row", alignItems: "center", gap: 14, minHeight: controlHeight.touch, paddingHorizontal: GUTTER, paddingVertical: 8 },
   label: { flexShrink: 1 },

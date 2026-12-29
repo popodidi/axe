@@ -26,7 +26,7 @@ const readHub: ReadView = (spec, got) => {
 };
 
 /** The data `reads` asks for. Without a connection what was there stays, and the line in the header says why it is old. */
-function useWidgetData(entry: DescribedWidget, settings: Values, inSight: boolean): WidgetData {
+export function useWidgetData(entry: Pick<DescribedWidget, "reads">, settings: Values, inSight: boolean): WidgetData {
   const [got, setGot] = useState<WidgetData>({});
   const connected = useSession().conn.status === "connected";
   const data = useMemo<WidgetData>(

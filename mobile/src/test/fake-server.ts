@@ -3,7 +3,7 @@
  * a booking service. Here it sits behind the app's own `fetch` and `WebSocket`;
  * screens/server.mjs serves it to the app on a real phone.
  */
-import type { BotRun, Chat, ChatMessage, NodeSample, NodeSummary, RuntimeReport, SearchItem, Service, TaskRun } from "@axe-os/api-types";
+import type { BotRun, Chat, ChatMessage, NodeSample, NodeSummary, Pin, PinSize, RuntimeReport, SearchItem, Service, TaskRun } from "@axe-os/api-types";
 
 const T0 = Date.parse("2026-12-28T09:41:00Z");
 export const NOW = T0;
@@ -126,6 +126,10 @@ export class FakeServer {
     "task/77": [said(19, "I time the calendar on a copy.")],
     "bot/90": [said(5, "I build the index on staging."), step(4, "t1", "psql -f index.sql", "Start the index build"), result(4, "t1", "CREATE INDEX")],
   };
+  /** The home screen's pins; null: an older server, which has no such list. */
+  pins: Pin[] | null = null;
+  /** Why the next changes of the pins are refused, in their order. */
+  pinRefusals: { status: number; error: string }[] = [];
   docs: Record<string, { content?: string; content_type?: string; kind?: string; files?: { path: string; content: string }[] }> = {
     "ops/slow-checkout.md": { content: "---\ntitle: Saturday’s slow checkout\n---\n\n# Saturday’s slow checkout\n\nIt took 6.8 s. The work is task 418: [open it](task:418)." },
     "ops/release.md": { content: "# Release\n\n- [ ] The calendar fix is live\n\nWatch [the site](https://example.com/status)." },
@@ -203,6 +207,12 @@ export class FakeServer {
     for (const s of this.open) this.send(s, { type: "topics_changed", seq: ++this.seq, topics });
   }
   private seq = 0;
+
+  /** The pins changed, by this phone or another. */
+  setPins(pins: Pin[]) {
+    this.pins = pins;
+    this.touch("pins");
+  }
 
   /** Message `id` changed, by anyone. */
   change(id: number, more: Partial<ChatMessage>) {
@@ -315,6 +325,22 @@ export class FakeServer {
           return { ref, kind: ref.slice(0, at), id: ref.slice(at + 1), found: !!known, ...known };
         }),
       });
+    if (path === "/api/pins" || path.startsWith("/api/pins/")) {
+      if (!this.pins) return none();
+      if (init.method === "GET") return reply(200, { pins: this.pins });
+      const no = this.pinRefusals.shift();
+      if (no) return reply(no.status, { error: no.error });
+      const body = JSON.parse(init.body || "{}") as { item?: string; size?: PinSize; before?: string | null };
+      const item = body.item ?? decodeURIComponent(path.slice("/api/pins/".length));
+      const at = this.pins.findIndex((p) => p.item === item);
+      if (init.method === "POST" ? at >= 0 : at < 0) return reply(at < 0 ? 404 : 409, { error: at < 0 ? `pin ${item} not found` : `${item} is already pinned` });
+      const pin = { item, size: body.size ?? this.pins[at]?.size ?? "small" };
+      const rest = this.pins.filter((p) => p.item !== item);
+      const to = init.method === "PATCH" && body.before === undefined ? at : body.before ? rest.findIndex((p) => p.item === body.before) : rest.length;
+      if (to < 0) return reply(409, { error: `${body.before} is not pinned` });
+      this.setPins(init.method === "DELETE" ? rest : [...rest.slice(0, to), pin, ...rest.slice(to)]);
+      return reply(init.method === "POST" ? 201 : 200, { pins: this.pins });
+    }
     if (path === "/api/chats/pair") {
       const { with: bot } = JSON.parse(init.body!) as { with: string };
       const c = chat(60, [bot], 0);

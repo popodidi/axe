@@ -1,13 +1,26 @@
-import type { Chat, ChatMessage } from "@axe-os/api-types";
-import { rankInlineThreads, rankSidebarThreads, THREAD_PAGE_SIZE } from "@axe-os/client-core";
+import type { Chat, ChatMessage, Pin } from "@axe-os/api-types";
+import { parseRef, rankInlineThreads, refView, rankSidebarThreads, THREAD_PAGE_SIZE, widgetOf } from "@axe-os/client-core";
 import type { HubAction, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, Keyboard, Platform } from "react-native";
+import { withChanges } from "./pins";
 import { session, type SessionState } from "./session";
 import type { Press } from "./presses";
 import type { Quoted, Unsent } from "./writing";
 
 export const useSession = (): SessionState => useSyncExternalStore(session.subscribe, session.getState);
+
+/** Whether a server is there to show anything of; `leave` when the screen was open and it is gone. */
+export function useSignedIn(leave: () => void): boolean {
+  const { ready, server, conn } = useSession();
+  const on = ready && !!server && conn.status !== "unauthorized";
+  const go = useRef(leave);
+  go.current = leave;
+  useEffect(() => {
+    if (ready && !on) go.current();
+  }, [ready, on]);
+  return on;
+}
 
 /** One hub view, live; null without a spec and before its first snapshot. Out of sight it keeps its data and asks for nothing. */
 export function useView<S extends ViewSpec>(spec: S | null, inSight = true): ViewSnapshotFor<S> | null {
@@ -26,6 +39,41 @@ export function useView<S extends ViewSpec>(spec: S | null, inSight = true): Vie
 }
 
 export const act = <A extends HubAction>(a: A) => session.hub.action(a);
+
+/** The pins with this phone's own changes; null while they are not known, and on a server that keeps none. */
+export function usePins(inSight = true): { pins: readonly Pin[] | null; loading: boolean } {
+  const view = useView({ kind: "pins.list" }, inSight);
+  const changes = useSyncExternalStore(session.pins.subscribe, session.pins.changes);
+  const kept = view?.pins ?? null;
+  const pins = useMemo(() => kept && withChanges(kept, changes), [kept, changes]);
+  return { pins, loading: !pins && (!view || view.status === "idle" || view.status === "loading") };
+}
+
+export type PinName = { title: string; /** Nothing on the server has this name any more. */ gone: boolean };
+
+/** The built-in widget a pin shows, if it does. */
+export const builtIn = (item: string) => {
+  const ref = parseRef(item);
+  return ref?.kind === "widget" ? widgetOf(ref.id) : undefined;
+};
+
+/** What each pin is called. */
+export function usePinNames(pins: readonly Pin[] | null, inSight = true): (item: string) => PinName {
+  const refs = useMemo(() => (pins ?? []).map((p) => p.item).filter((i) => !builtIn(i)), [pins]);
+  const now = useView(refs.length ? { kind: "refs.batch", refs } : null, inSight)?.refs;
+  // One more pin asks anew for all of them: until then the others keep their names.
+  const [got, setGot] = useState(now);
+  if (now && now !== got && Object.values(now).some(Boolean)) setGot(now);
+  return useCallback(
+    (item) => {
+      const own = builtIn(item);
+      if (own) return { title: own.short ?? own.title, gone: false };
+      const v = refView(item, got?.[item] ?? undefined);
+      return { title: v.status === "found" ? v.title : (item.split(/[:/]/).pop() ?? item), gone: v.status === "missing" };
+    },
+    [got],
+  );
+}
 
 /** The draft in a chat's message box. */
 export const useDraft = (chat: number): string => useSyncExternalStore(session.writing.subscribe, () => session.writing.draft(chat));

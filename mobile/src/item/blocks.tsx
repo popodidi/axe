@@ -27,12 +27,12 @@ export type BlockContext = {
 const COLORS: Record<Tone, keyof Theme> = { ok: "accentTeal", warn: "accentAmber", failed: "statusDanger", idle: "textTertiary" };
 const colorOf = (mark: Sign): keyof Theme => ("task" in mark ? TONES[taskTone(mark.task)] : COLORS[mark.tone]);
 /** A state in words is coloured only where it asks for a look. */
-const wordColor = (mark: Sign): keyof Theme => {
+export const wordColor = (mark: Sign): keyof Theme => {
   const color = colorOf(mark);
   return color === "statusDanger" || color === "accentAmber" ? color : "textTertiary";
 };
 
-function SignOf({ mark }: { mark: Sign }) {
+export function SignOf({ mark }: { mark: Sign }) {
   if ("task" in mark) {
     const icon = (stateIcons as Record<string, Icon>)[mark.task];
     return icon ? <Glyph icon={icon} size={17} color={colorOf(mark)} /> : null;

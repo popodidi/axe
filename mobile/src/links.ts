@@ -4,7 +4,7 @@ import { isBlobOrigin, parseAppLink, portalPath, widgetOf, type CustomWidgetId, 
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { createContext } from "react";
-import { Linking, type GestureResponderEvent } from "react-native";
+import { Keyboard, Linking, Platform, type GestureResponderEvent } from "react-native";
 import { openChat } from "./threads";
 import { session } from "./session";
 
@@ -16,6 +16,8 @@ export type Item =
   | { kind: "blob"; sha256: string; name?: string }
   /** A widget made of blocks; its id is its target too. */
   | { kind: "widget"; id: DescribedWidgetId }
+  /** The one overview the phone draws itself. */
+  | { kind: "pulse" }
   | { kind: "other"; ref: string };
 
 const parseUrl = (url: string) => new URL(url);
@@ -42,7 +44,7 @@ const CUSTOM: CustomWidgets<((b: Values) => Item) | "screen"> = {
   "axe.cost": "desktop-only",
   "axe.attention": "desktop-only",
   "axe.goals": "desktop-only",
-  "axe.pulse": "desktop-only",
+  "axe.pulse": () => ({ kind: "pulse" }),
   "axe.terminal": "desktop-only",
 };
 
@@ -53,6 +55,10 @@ export const shows = (id: WidgetId): boolean => !widgetOf(id)?.custom || CUSTOM[
 export function itemOf(target: string): Item | null {
   const named = widgetOf(target);
   if (named && !named.custom) return { kind: "widget", id: target as DescribedWidgetId };
+  if (named?.overview) {
+    const own = CUSTOM[target as CustomWidgetId];
+    return typeof own === "function" ? own({}) : { kind: "other", ref: `widget:${target}` };
+  }
   const l = parseLink(target);
   if (l.kind === "portal_ref") return { kind: "other", ref: l.ref };
   if (l.kind === "widget") return { kind: "other", ref: `widget:${l.id}` };
@@ -62,15 +68,23 @@ export function itemOf(target: string): Item | null {
   return typeof show === "function" ? show(l.bindings) : null;
 }
 
+/** A pin opens full screen, with the others in reach. */
+export const openPin = (item: string) => {
+  const now = Date.now();
+  if (now - last < AGAIN_MS && now >= last) return;
+  last = now;
+  router.push({ pathname: "/pin", params: { item } });
+};
+
 const segments = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 export const docTarget = (path: string, version?: string) => `/d/${segments(path)}${version ? `?version=${encodeURIComponent(version)}` : ""}`;
 export const blobTarget = (sha256: string, name?: string) => `/b/${sha256}${name ? `/${encodeURIComponent(name)}` : ""}`;
 
 /** The item's page on the server; what has none is copied as its reference, as on Desktop. An overview has neither. */
-export function copyOf(item: Exclude<Item, { kind: "widget" }>): { label: "Copy link" | "Copy reference"; text: string };
+export function copyOf(item: Exclude<Item, { kind: "widget" | "pulse" }>): { label: "Copy link" | "Copy reference"; text: string };
 export function copyOf(item: Item): { label: "Copy link" | "Copy reference"; text: string } | null;
 export function copyOf(item: Item) {
-  if (item.kind === "widget") return null;
+  if (item.kind === "widget" || item.kind === "pulse") return null;
   const ref = item.kind === "other" ? item.ref : item.kind === "blob" ? `blob:${item.sha256}` : item.kind === "run" ? `run:${item.source}/${item.runId}` : item.kind === "task" ? `task:${item.id}` : `doc:${item.path}`;
   const path = item.kind === "doc" ? docTarget(item.path, item.version) : portalPath(ref);
   const server = session.getState().server?.url;
@@ -100,6 +114,30 @@ async function chatOf(l: ParsedAppLink): Promise<{ id: number; parent?: number }
   return typeof l.bindings.threadId === "number" ? { id: l.bindings.threadId, parent: id } : { id };
 }
 
+/** How long the keyboard may take to go away. */
+const KEYBOARD_MS = 600;
+
+/**
+ * Opens an item's sheet. On Android a sheet that comes up while the keyboard
+ * still goes down is laid out for the room between them and stays that way:
+ * its header ends up under the status bar, out of reach. So the keyboard goes first.
+ */
+async function openSheet(to: string) {
+  if (Platform.OS === "android" && Keyboard.isVisible()) {
+    await new Promise<void>((done) => {
+      const gone = Keyboard.addListener("keyboardDidHide", () => finish());
+      const late = setTimeout(() => finish(), KEYBOARD_MS);
+      const finish = () => {
+        clearTimeout(late);
+        gone.remove();
+        done();
+      };
+      Keyboard.dismiss();
+    });
+  }
+  router.push({ pathname: "/open", params: { to } });
+}
+
 /** Two quick taps open one sheet. */
 const AGAIN_MS = 500;
 let last = 0;
@@ -113,7 +151,7 @@ export async function follow(target: string, inside?: { push: (target: string) =
   if (now - last < AGAIN_MS && now >= last) return;
   last = now;
   if (l.kind === "external") return browse(l.url);
-  if (item) return inside ? inside.push(target) : router.push({ pathname: "/open", params: { to: target } });
+  if (item) return inside ? inside.push(target) : openSheet(target);
   const chat = await chatOf(l);
   if (chat) (inside?.toChat ?? openChat)(chat.id, chat.parent);
 }

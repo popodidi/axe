@@ -7,7 +7,7 @@ import { useCallback, useContext, useMemo, useRef, useState } from "react";
 import { FlatList, StyleSheet, View } from "react-native";
 import { useView } from "../hooks";
 import { docTarget, Follow, parseLink, type Item } from "../links";
-import { Glyph } from "../ui/glyphs";
+import { codeIcon, Glyph } from "../ui/glyphs";
 import { Block, headingAt, Pictures, readMarkdown } from "../ui/markdown";
 import { Soft } from "../ui/parts";
 import { MONO, T } from "../ui/text";
@@ -129,7 +129,7 @@ export function DocView({ item }: { item: Extract<Item, { kind: "doc" }> }) {
           icon={<Glyph icon={folder ? refIcons.folder : kindIcons.doc} size={20} color="textSecondary" />}
           title={title}
           subtitle={path === title ? undefined : path}
-          menu={kind === "html" ? [{ label: source ? "Show page" : "Show code", onPress: () => setSource(!source) }] : undefined}
+          menu={kind === "html" ? [{ label: source ? "Show page" : "Show code", icon: source ? kindIcons.doc : codeIcon, onPress: () => setSource(!source) }] : undefined}
         />
         {missing ??
           (kind === "html" && !source ? (

@@ -4,7 +4,7 @@ import { refIcons, type Icon } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { useView } from "../hooks";
+import { builtIn, useView } from "../hooks";
 import { copyOf, type Item } from "../links";
 import { session } from "../session";
 import { GUTTER } from "../theme";
@@ -28,12 +28,13 @@ export function OtherView({ item }: { item: Extract<Item, { kind: "other" }> }) 
   const { shown } = useSheet();
   const kind = ref.slice(0, ref.indexOf(":"));
   const names = NAMES[kind];
-  const got = useView(names ? { kind: "refs.batch", refs: [ref] } : null, shown)?.refs[ref];
-  const v = refView(ref, got ?? undefined);
+  const own = builtIn(ref);
+  const got = useView(names && !own ? { kind: "refs.batch", refs: [ref] } : null, shown)?.refs[ref];
+  const v = own ? { title: own.title, status: "found" as const, description: "" } : refView(ref, got ?? undefined);
   const [macs, setMacs] = useState<DesktopClient[]>([]);
   const [said, setSaid] = useState("");
   const [copied, setCopied] = useState(false);
-  const elsewhere = ON_DESKTOP.has(kind) && v.status === "found";
+  const elsewhere = !own && ON_DESKTOP.has(kind) && v.status === "found";
   useEffect(() => {
     if (!elsewhere) return;
     const ac = new AbortController();
@@ -49,10 +50,10 @@ export function OtherView({ item }: { item: Extract<Item, { kind: "other" }> }) 
   const copy = copyOf(item);
   return (
     <>
-      <Top item={item} icon={<Glyph icon={(refIcons as Record<string, Icon>)[kind] ?? refIcons.missing} size={20} color="textSecondary" />} title={v.title} subtitle={names?.[0]} />
+      <Top item={item} icon={<Glyph icon={own?.icon ?? (refIcons as Record<string, Icon>)[kind] ?? refIcons.missing} size={20} color="textSecondary" />} title={v.title} subtitle={names?.[0]} />
       <View style={s.body}>
         <T color="textSecondary">
-          {v.status === "missing" ? `${v.description}.` : `This version of Axe can’t show ${names?.[1] ?? "this link"} yet.`}
+          {v.status === "missing" ? `${v.description}.` : `This version of Axe can’t show ${own?.title ?? names?.[1] ?? "this link"} yet.`}
           {macs.length === 1 ? ` Axe is open on ${macs[0]!.name}.` : ""}
         </T>
         {macs.map((mac) => (
