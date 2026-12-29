@@ -8,14 +8,16 @@ name: ci
 # job when the dashboard or the shared UI package (packages/ui) changed, and
 # the desktop job when Axe Desktop (desktop/), the shared UI package or the
 # API types it reads changed, and the electron-e2e job when those or the
-# crates `axe` is built from changed (scripts/ci_scope.py).
+# crates `axe` is built from changed (scripts/ci_scope.py), and the mobile jobs
+# when mobile/ or a shared package changed.
 # release.yml calls this workflow with `full: true` on a v* tag (and on a
 # release-dry-run/* branch push): that builds the dashboard (web/out) before
 # the Rust checks, so they run on the embedded dashboard as releases ship it,
 # runs every Rust test with every random sequence and the S3 blob test against
 # a local S3 server, and always runs the web and desktop jobs. With `mbt_seed`
 # the model-based suites run that seed. It leaves out electron-e2e:
-# release-gate.yml has its own job for that suite.
+# release-gate.yml has its own job for that suite. It leaves out the mobile jobs
+# too: no release ships the app.
 # Pushes to main run no checks: the pull request's run covers the merged code.
 # rust-cache.yml saves the dependency cache there.
 # A pull request into a release branch (release/vX.Y, the release
@@ -369,6 +371,78 @@ jobs:
       - name: Browser lab
         if: inputs.full || steps.scope.outputs.desktop == 'true'
         run: cd desktop && npx playwright install chromium && npm run test:browser -- --workers=1
+
+  # The phone app (mobile/), which has its own npm install.
+  mobile:
+    if: ${{ !inputs.full }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # The pull_request merge commit and its base parent, for ci_scope.py.
+          fetch-depth: 2
+      - name: Select checks
+        id: scope
+        run: python3 scripts/ci_scope.py scope
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.mobile == 'true'
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Typecheck, unit and screen tests
+        if: steps.scope.outputs.mobile == 'true'
+        working-directory: mobile
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Bundle for iOS and Android
+        if: steps.scope.outputs.mobile == 'true'
+        working-directory: mobile
+        run: npm run bundle
+
+  # The shared packages in the JavaScript engine the app ships
+  # (mobile/engine). rust-cache.yml keeps the built engine for every branch.
+  mobile-engine:
+    if: ${{ !inputs.full }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select checks
+        id: scope
+        run: python3 scripts/ci_scope.py scope
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.mobile == 'true'
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/cache@v4
+        if: steps.scope.outputs.mobile == 'true'
+        id: engine
+        with:
+          path: ~/hermes
+          key: hermes-ubuntu-24.04-${{ hashFiles('mobile/engine/hermes.sh') }}
+      - name: Build Hermes
+        if: steps.scope.outputs.mobile == 'true' && steps.engine.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends cmake ninja-build libicu-dev
+          mobile/engine/hermes.sh ~/hermes/hermes
+      - name: Run the shared code
+        if: steps.scope.outputs.mobile == 'true'
+        working-directory: mobile
+        run: |
+          npm ci
+          npm run engine -- ~/hermes/hermes
 
   # Axe Desktop end to end against a real axe built from this tree
   # (desktop/tests/electron). The release gate runs the same action in its

@@ -13,7 +13,8 @@ npm install --prefix /tmp/vite --no-save vite@8.4.1 &&   # tunnels through a rea
 CI (`.github/workflows/ci.yml`) runs these on pull requests, plus the `web`,
 `desktop` and `electron-e2e` jobs when `scripts/ci_scope.py` says the dashboard
 or Axe Desktop is affected (`electron-e2e`, Desktop against a real `axe`, also
-runs when the crates change); the release gate first builds the dashboard (`web/out`),
+runs when the crates change), and the `mobile` and `mobile-engine` jobs for the
+phone app; the release gate first builds the dashboard (`web/out`),
 so the same checks run on the embedded dashboard. A pull request runs only the
 Rust tests it can affect, in up to three parallel jobs (`scripts/ci_rust.py`):
 those of the changed crates and every crate that depends on them, or of the
@@ -23,7 +24,8 @@ test and every sequence. A test that starts to read another repository file
 needs an entry in that script's `READERS`; `scripts/test_ci_rust.py` fails
 until it has one. The `rust` job is the result of all of them. Dashboard checks:
 [web/README.md](../../../web/README.md); Desktop checks:
-[desktop/README.md](../../../desktop/README.md).
+[desktop/README.md](../../../desktop/README.md); phone app checks:
+[mobile/README.md](../../../mobile/README.md).
 
 ## Many checkouts on one machine
 

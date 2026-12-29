@@ -139,7 +139,6 @@ const realTimers: Timers = {
 
 const fail = <T>(status: number, error: string): Result<T> => ({ ok: false, status, error });
 
-
 /** `?a=1&b=2` of the pairs that have a value, else nothing. */
 const query = (pairs: [string, string | number | undefined][]) => {
   const set = pairs.filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${encodeURIComponent(v!).replaceAll("%20", "+")}`);
@@ -283,6 +282,14 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     this.epoch++;
     this.clearTimer();
     this.closeWs();
+  }
+
+  /** Closes the socket while nobody looks (a phone's background). The next
+   * `start()` catches up like after a drop: the messages since the last one
+   * seen, then a refetch of the rest. */
+  pause() {
+    this.stop();
+    this.dropped = true;
   }
 
   /** A new server (a profile switch): nothing of the old one leaks through. */

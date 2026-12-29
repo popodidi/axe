@@ -1,0 +1,172 @@
+/** One chat message, read only: the words of Desktop's message-view.tsx, as native views. */
+import { attachmentsOf, flagsOf, isVoice, refsOf, type Attachment, type ChatMessage, type ResolvedRef } from "@axe-os/api-types";
+import { memo } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
+import { byteSize, refView } from "../../../packages/ui/src/components/ref-view";
+import { useTheme } from "../theme";
+import { Glyph } from "./glyphs";
+import { Markdown } from "./markdown";
+import { T } from "./text";
+
+export const who = (p: string, me: string) => (p === me ? "You" : p.startsWith("bot:") ? p.slice(4) : p);
+
+export function clock(at: string, now = new Date()): string {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return "";
+  const time = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === now.toDateString() ? time : `${d.toLocaleDateString(undefined, { day: "numeric", month: "short" })}, ${time}`;
+}
+
+/** A message as one line, for a reply's quote. */
+export function snippet(m: ChatMessage): string {
+  const f = flagsOf(m);
+  if (f.deleted) return "Message deleted";
+  if (m.kind === "button") return `Pressed ${f.press?.label ?? m.text}`;
+  if (f.form) return `Sealed form: ${f.form.purpose}`;
+  const text = m.text
+    .replace(/```[\s\S]*?(```|$)/g, " code ")
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
+    .replace(/[`*_~>#|]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (text) return text.slice(0, 140);
+  const [a] = attachmentsOf(m);
+  if (!a) return "Message";
+  return isVoice(a) ? f.transcript?.text?.trim() || "Voice message" : a.name;
+}
+
+function Row({ name, note }: { name: string; note?: string }) {
+  return (
+    <View style={s.row}>
+      <Glyph name="file" />
+      <T size="body" numberOfLines={2} style={s.shrink}>
+        {name}
+      </T>
+      {!!note && (
+        <T size="small" color="text3">
+          {note}
+        </T>
+      )}
+    </View>
+  );
+}
+
+const fileNote = (a: Attachment) => byteSize(a.size ?? null);
+
+function Body({ m }: { m: ChatMessage }) {
+  const f = flagsOf(m);
+  if (f.deleted)
+    return (
+      <T color="text3" style={s.italic}>
+        Message deleted
+      </T>
+    );
+  if (m.kind === "button")
+    return (
+      <T>
+        Pressed <T weight="600">{f.press?.label ?? m.text}</T>
+      </T>
+    );
+  if (f.form)
+    return (
+      <T>
+        Sealed form: {f.form.purpose}
+        <T color="text3">{`\n${f.form.state === "open" ? "Open it on your computer to answer." : f.form.state}`}</T>
+      </T>
+    );
+  const atts = attachmentsOf(m);
+  const voice = atts.some(isVoice);
+  const heard = f.transcript;
+  return (
+    <>
+      {!!m.text.trim() && <Markdown text={m.text} />}
+      {voice && (
+        <T color={heard?.text?.trim() ? "text" : "text3"} selectable>
+          {!heard ? "Transcribing…" : heard.text?.trim() || `Transcription failed: ${heard.error ?? "no speech recognized"}`}
+        </T>
+      )}
+      {atts.map((a) => (
+        <Row key={a.sha256} name={isVoice(a) ? "Voice message" : a.name} note={fileNote(a)} />
+      ))}
+    </>
+  );
+}
+
+export type MessageProps = {
+  m: ChatMessage;
+  me: string;
+  /** The message it answers, when loaded. */
+  quoted?: ChatMessage;
+  refs?: Record<string, ResolvedRef | null | undefined>;
+  /** Opens the message's thread. */
+  onThread?: (chatId: number) => void;
+};
+
+export const Message = memo(function Message({ m, me, quoted, refs, onThread }: MessageProps) {
+  const theme = useTheme();
+  const own = m.sender === me;
+  const f = flagsOf(m);
+  const reactions = Object.values(f.reactions ?? {});
+  const thread = m.thread && m.thread.reply_count > 0 ? m.thread : null;
+  return (
+    <View testID={`message-${m.id}`} style={[s.message, own && s.own]}>
+      {m.reply_to != null && !f.deleted && (
+        <View style={s.quote}>
+          <Glyph name="reply" size={13} />
+          <T size="small" color="text3" numberOfLines={1} style={s.shrink}>
+            {quoted ? `${who(quoted.sender, me)}  ${snippet(quoted)}` : "Earlier message"}
+          </T>
+        </View>
+      )}
+      {!own && (
+        <View style={s.meta}>
+          <T size="sub" weight="600" style={s.name}>
+            {who(m.sender, me)}
+          </T>
+          <T size="small" color="text3">
+            {clock(m.at)}
+            {f.edited_at && !f.deleted ? "  edited" : ""}
+          </T>
+        </View>
+      )}
+      <View accessible={own} accessibilityLabel={own ? `You, ${clock(m.at)}: ${snippet(m)}` : undefined} style={own ? [s.bubble, { backgroundColor: theme.surface3 }] : s.body}>
+        <Body m={m} />
+      </View>
+      {!f.deleted &&
+        refsOf(m).map((r) => {
+          const got = refs?.[r];
+          const v = refView(r, got ?? undefined);
+          return <Row key={r} name={v.title} note={[v.idText, v.note].filter(Boolean).join(" · ")} />;
+        })}
+      {reactions.length > 0 && !f.deleted && <T size="sub">{reactions.join(" ")}</T>}
+      {thread && onThread && (
+        <Pressable accessibilityRole="button" onPress={() => onThread(thread.chat_id)} style={({ pressed }) => [s.thread, pressed && s.pressed]}>
+          <Glyph name="replies" />
+          <T size="body" weight="500" color="text2">
+            {thread.reply_count} {thread.reply_count === 1 ? "reply" : "replies"}
+          </T>
+          {thread.last_at && (
+            <T size="sub" color="text3">
+              {clock(thread.last_at)}
+            </T>
+          )}
+        </Pressable>
+      )}
+    </View>
+  );
+});
+
+const s = StyleSheet.create({
+  message: { paddingVertical: 10, gap: 6, alignItems: "stretch" },
+  own: { alignItems: "flex-end" },
+  bubble: { maxWidth: "86%", borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10, gap: 6 },
+  body: { gap: 8 },
+  meta: { flexDirection: "row", alignItems: "baseline", gap: 8, flexWrap: "wrap" },
+  name: { fontSize: 16, lineHeight: 21 },
+  quote: { flexDirection: "row", alignItems: "center", gap: 6, maxWidth: "86%" },
+  row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 36, maxWidth: "100%" },
+  thread: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44 },
+  shrink: { flexShrink: 1 },
+  italic: { fontStyle: "italic" },
+  pressed: { opacity: 0.6 },
+});
