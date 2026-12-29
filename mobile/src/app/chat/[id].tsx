@@ -18,7 +18,7 @@ import {
 } from "@axe-os/client-core";
 import { actionIcons, controlHeight, kindIcons, type Icon } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, useNavigation } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, FlatList, KeyboardAvoidingView, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -236,6 +236,18 @@ export default function ChatScreen() {
     return () => clearTimeout(t);
   }, [flash]);
 
+  // The chat above, at this thread's first message: the screen it was opened from, when that is the chat.
+  const navigation = useNavigation();
+  const showInChat = (at: number) => {
+    const params = { at: String(at), jump: String(Date.now()) };
+    const stack = navigation.getState();
+    const before = stack?.routes[stack.index - 1];
+    if (before?.name === "chat/[id]" && Number((before.params as { id?: string } | undefined)?.id) === parentId) {
+      navigation.dispatch({ type: "SET_PARAMS", payload: { params }, source: before.key });
+      router.back();
+    } else router.replace({ pathname: "/chat/[id]", params: { id: parentId!, ...params } });
+  };
+
   // What is done with one message.
   const [held, setHeld] = useState<{ m: ChatMessage; y: number } | null>(null);
   const [failed, setFailed] = useState<{ id: number; error: string } | null>(null);
@@ -381,7 +393,7 @@ export default function ChatScreen() {
       {held && (
         <Menu label="Message actions" at={held.y} side={held.m.sender === me ? "right" : "left"} onClose={() => setHeld(null)}>
           {!(rootHeld ? readOnly : locked) && <Reactions mine={flagsOf(held.m).reactions?.[me]} onPick={(e) => react(held.m, e)} />}
-          {rootHeld && parentId !== null && <MenuItem icon={actionIcons.show} label="Show in chat" onPress={() => router.dismissTo({ pathname: "/chat/[id]", params: { id: parentId, at: held.m.id, jump: Date.now() } })} />}
+          {rootHeld && parentId !== null && <MenuItem icon={actionIcons.show} label="Show in chat" onPress={() => showInChat(held.m.id)} />}
           {messageActions(held.m, { me, readOnly: rootHeld ? readOnly : locked, inThread: thread, root: rootHeld }).map((a) => (
             <MenuItem key={a} icon={ICONS[a]} label={ACTION_WORDS[a]} danger={a === "delete"} onPress={() => run(held.m, a)} />
           ))}
