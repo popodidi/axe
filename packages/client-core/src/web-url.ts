@@ -117,7 +117,7 @@ export function typedWebUrl(raw: string, parseUrl: (url: string) => ParsedUrl): 
   const labels = lowerHost.split(".");
   if (labels.length < 2) return null;
   if (!labels.every((label) => DNS_LABEL_RE.test(label))) return null;
-  const tld = labels[labels.length - 1];
+  const tld = labels[labels.length - 1]!;
   if (!/^[a-z]{2,24}$/.test(tld)) return null;
   if (NON_DOMAIN_FILE_EXTS.has(tld)) return null;
 

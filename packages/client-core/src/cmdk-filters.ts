@@ -155,7 +155,7 @@ const HASH_TASK_RE = /^#(\d+)$/;
 export function matchLeadingCmdkPrefix(raw: string): { filter: CmdkFilter; rest: string } | null {
   const m = LEADING_TOKEN_RE.exec(raw);
   if (!m) return null;
-  const def = ALIAS_TO_FILTER.get(m[1].toLowerCase());
+  const def = ALIAS_TO_FILTER.get(m[1]!.toLowerCase());
   if (!def) return null;
   // Do not treat `scheme://` as a filter prefix even if a scheme ever matched.
   const afterColon = m[2] ?? "";
@@ -198,7 +198,7 @@ export function parseResourceSearchQuery(
   if (activeResourceKind !== null) {
     if (activeResourceKind === "task") {
       const h = HASH_TASK_RE.exec(trimmed);
-      if (h) return { q: h[1], kinds: ["task"], exactPrefix: "task" };
+      if (h) return { q: h[1]!, kinds: ["task"], exactPrefix: "task" };
     }
     return { q: trimmed, kinds: [activeResourceKind], exactPrefix: activeResourceKind };
   }
@@ -211,7 +211,7 @@ export function parseResourceSearchQuery(
   }
   const h = HASH_TASK_RE.exec(trimmed);
   if (h) {
-    return { q: h[1], kinds: ["task"], exactPrefix: "task" };
+    return { q: h[1]!, kinds: ["task"], exactPrefix: "task" };
   }
   return { q: trimmed, kinds: [...RESOURCE_KINDS], exactPrefix: null };
 }
