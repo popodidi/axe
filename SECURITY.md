@@ -19,8 +19,10 @@ Only the latest release receives security fixes.
 - Unless started with `--no-auth`, every `axe server` request needs a
   credential (an API key, a run token, the ops token for login links) or a
   browser session (`allowed` in `crates/axe-server/src/server.rs`), on any
-  listen address; only `/healthz`, `/metrics` and signed `/b/` links are
-  open. There is no shared instance token. A session (one-time `axe web
+  listen address; only `/healthz`, `/metrics`, `/login`, the static
+  sealed-form page, routes whose one-time code is the credential (node join,
+  Desktop pairing), signed `/b/` links and `--public` tunnels are open.
+  There is no shared instance token. A session (one-time `axe web
   login-link` codes or an owner API key on `/login`) lasts 30 days and is
   revoked with `axe token revoke`. Plain HTTP carries the cookie and keys in
   the clear, so keep the server on a trusted network.

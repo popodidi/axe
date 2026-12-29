@@ -79,8 +79,8 @@ that server alone (a profile kept in memory, never saved), with a key from
 `AXE_TOKEN` or `AXE_TOKEN_FILE` (default `~/.config/axe/token`); see
 `src/main/config.ts`. On Linux without a keyring, keys are refused unless
 `AXE_DESKTOP_BASIC_KEYSTORE=1` opts into Chromium's weak basic store.
-`AXE_DESKTOP_IPC_TRACE=<file>` writes every IPC reply and push as JSON lines
-(the end-to-end check greps it for keys).
+`AXE_DESKTOP_IPC_TRACE=<file>` writes every IPC reply and push as JSON lines,
+except the Terminal widget's (the end-to-end check greps it for keys).
 
 ## The companion
 
@@ -295,7 +295,7 @@ version above the running one, and holds back one whose schema is older
 than this Mac's data (`local-schema.ts`: `user_version` of each local
 server's `axe.db`, WAL included, and the build's own schema). A failed check (offline, GitHub's rate limit, a bad
 feed) keeps an offer already made and retries (at the rate-limit reset, or
-in 30 minutes). A build with a telemetry destination asks that host for the
+in 30 minutes). An installed build asks `telemetry.axe-os.io` for the
 newest version first (`newest-version.ts`); its "nothing newer" can only spare
 a 6-hour check the request to GitHub, for less than a day
 ([what is counted](../telemetry/README.md#update-checks)).

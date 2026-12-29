@@ -54,6 +54,7 @@ a phone each runtime is a card with the same facts and actions:
 - *Upgrade* when it is working (`POST /api/runtimes/upgrade` with
   `{"runtime": <name>}`, as `axe runtimes upgrade <runtime>`): its CLI moves
   to the newest release in axe's pinned line.
+- *Edit name*: its [display name](../concepts/runtimes.md#display-names).
 - *Remove…*, confirmed in a dialog; the node refuses a runtime with live runs.
 
 Each action's outcome shows as a notification (bottom right, at the top on
