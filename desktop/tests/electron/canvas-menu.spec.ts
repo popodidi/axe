@@ -171,7 +171,8 @@ test("a text field selects all, and only fields of prose check spelling", async 
 test("on the Mac a misspelled word has suggestions, and a pick replaces it", async () => {
   test.skip(!MAC, "the system's own checker");
   const words = page.getByText("The next version ships on Thursday.");
-  await sys.screenshot("menu-look-up", right(words), await middle(words));
+  const { x: left, y: top } = (await words.boundingBox())!;
+  await sys.screenshot("menu-look-up", () => words.click({ button: "right", position: { x: 45, y: 8 } }), [left + 45, top + 8]);
   const field = page.locator("[data-composer-input]").first();
   await field.press("ControlOrMeta+a");
   // At a person's pace: words that come all at once are not checked.

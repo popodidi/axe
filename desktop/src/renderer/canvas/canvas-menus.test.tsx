@@ -29,8 +29,10 @@ async function setup() {
   Object.assign(api, { syncWidgetWindow });
   const hud = createHud({ form: "side", chatId: 1 });
   const workspace = createWorkspaceStore();
+  const restored = vi.spyOn(workspace.getState(), "hydrate");
   render(<App api={api} hud={hud} workspace={workspace} recorder={new FakeMic()} />);
-  await screen.findByTestId("canvas-workspace-shell");
+  // The saved workspace replaces what is open.
+  await eventually(() => expect(restored).toHaveBeenCalled());
   /** Right-clicks `at`: the actions its menu offers, or null when Main is left to answer. */
   const does = (at: Element, pick: ItemAction | null = null): ItemAction[] | null => {
     api.menuPick = pick && { act: pick };
