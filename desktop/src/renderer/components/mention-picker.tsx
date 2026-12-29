@@ -10,7 +10,7 @@ import { RefGlyph, refView } from "@axe-os/ui";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SearchFacet } from "../../shared/api-types";
-import type { MentionItem, MentionKind } from "../../shared/draft";
+import type { MentionItem, MentionKind } from "@axe-os/client-core";
 import styles from "./mention-picker.module.css";
 
 export const PICKER_MAX_HEIGHT = 248;

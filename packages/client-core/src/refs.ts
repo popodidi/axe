@@ -3,7 +3,7 @@
  * where each opens in the Portal. `chat:N` is not a Portal link: Desktop
  * switches to that chat itself.
  */
-import { isStoreWidgetId, storeWidgetManifestPath } from "./canvas/store-widgets";
+import { isStoreWidgetId, storeWidgetManifestPath } from "./store-widgets";
 
 export const REF_KINDS = ["task", "doc", "blob", "service", "tunnel", "goal", "bot", "chat", "routine", "widget", "run"] as const;
 export type RefKind = (typeof REF_KINDS)[number];

@@ -24,7 +24,7 @@ import type {
   PaneInstance,
   ResourceOpenRef,
 } from "../../shared/canvas/contract";
-import { storeWidgetIdFromPath, storeWidgetRef } from "../../shared/canvas/store-widgets";
+import { storeWidgetIdFromPath, storeWidgetRef } from "@axe-os/client-core";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "../canvas/pane-header-slot";

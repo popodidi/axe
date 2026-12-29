@@ -22,7 +22,7 @@
  * the next as the list nears its end, and a new search ~200 ms after typing
  * stops (stale replies dropped).
  */
-import { ago, botState, type BotState, chatTitle, cleanDisplayTitle } from "@axe-os/client-core";
+import { ago, type BotState, botState, chatTitle, cleanDisplayTitle, matchesStoreWidget, type StoreWidgetSummary } from "@axe-os/client-core";
 import { kindIcons } from "@axe-os/tokens";
 import { IconShapes } from "@axe-os/ui";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -37,7 +37,6 @@ import {
 } from "../../shared/api-types";
 import { normalizeCmdkBrowserUrl } from "../../shared/browser";
 import { SETTINGS_SECTIONS } from "../../shared/settings-sections";
-import { matchesStoreWidget, type StoreWidgetSummary } from "../../shared/canvas/store-widgets";
 import { commandList, type CommandId } from "../../shared/commands";
 import { commandOff, isRunnable } from "../commands";
 import { useLayouts } from "../layouts";

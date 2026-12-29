@@ -37,8 +37,16 @@ import {
 } from "../shared/browser";
 import type { LinkModifiers, ResourceOpenRef } from "../shared/canvas/contract";
 import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
-import { isStoreWidgetId, storeWidgetIdFromPath, storeWidgetManifestPath, storeWidgetRef } from "../shared/canvas/store-widgets";
-import { normalizeRef, parseRef, parseRunId, portalPath } from "../shared/refs";
+import {
+  isStoreWidgetId,
+  normalizeRef,
+  parseRef,
+  parseRunId,
+  portalPath,
+  storeWidgetIdFromPath,
+  storeWidgetManifestPath,
+  storeWidgetRef,
+} from "@axe-os/client-core";
 import { loadStoreWidget } from "./canvas/store-widgets";
 import type { HudStore, PaneView } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";

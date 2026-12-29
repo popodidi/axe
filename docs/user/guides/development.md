@@ -136,7 +136,7 @@ query without an index) before you consider the number.
 
 ## Shared packages
 
-`packages/client-core` (protocol levels, chat socket frames) and
+`packages/client-core` (the server connection, drafts, refs) and
 `packages/data-hub` hold what every client shares, so they run on no particular
 platform: no Electron, Next, React Native or Node import, and no browser or
 Node global. The client passes in what its platform provides. The lint rule

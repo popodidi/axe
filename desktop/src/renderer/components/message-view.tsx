@@ -54,7 +54,7 @@ import {
   type Attachment,
   type ChatMessage,
 } from "../../shared/api-types";
-import { parseRef, refWords } from "../../shared/refs";
+import { parseRef, refWords } from "@axe-os/client-core";
 import { newKey, unwrap, useAxe } from "../api";
 import { useHubRefs as useRefs } from "../hub-client";
 import { useHud, useHudStore } from "../hud-store";

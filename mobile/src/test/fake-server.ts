@@ -21,7 +21,7 @@ export function chat(id: number, bots: string[], minutesAgo: number, more: Parti
     updated_at: at(minutesAgo),
     members: [...(bots.length > 1 ? [] : [person("owner")]), ...bots.map((b) => person(`bot:${b}`))],
     unread: 0,
-    last_message: { id, sender: `bot:${bots[0]}`, text: "Done.", at: at(minutesAgo) },
+    last_message: null,
     status: "idle",
     thread_summary: { total: 0, unread: 0, working: 0 },
     ...more,
@@ -52,6 +52,10 @@ export class FakeServer {
     message(210, 21, "owner", "Is it safe?"),
   ];
   bots = ["ledger", "harbor", "scout", "front-desk"];
+  /** What becomes of the next sends: the answer or the message itself is lost, or it is refused. */
+  sends: ("lose-answer" | "lose" | "refuse")[] = [];
+  /** Open sockets carry nothing any more and never close, as after a change of network. */
+  mute = false;
   requests: { method: string; url: string; headers: Record<string, string>; body?: string }[] = [];
   sockets: { url: string; headers: Record<string, string>; ws: Listener & { readyState: number } }[] = [];
 
@@ -94,7 +98,7 @@ export class FakeServer {
   }
 
   private send(to: (typeof this.sockets)[number], frame: unknown) {
-    to.ws.onmessage?.({ data: JSON.stringify(frame) });
+    if (!this.mute) to.ws.onmessage?.({ data: JSON.stringify(frame) });
   }
 
   /** A new message, to the sockets that are open. */
@@ -103,8 +107,8 @@ export class FakeServer {
     for (const s of this.open) this.send(s, { type: "message", chat_id: m.chat_id, message: m });
   }
 
-  drop() {
-    for (const s of this.open) (s.ws as unknown as { close(code: number): void }).close(1006);
+  drop(code = 1006) {
+    for (const s of this.open) (s.ws as unknown as { close(code: number): void }).close(code);
   }
 
   private async answer(url: string, init: { method: string; headers: Record<string, string>; body?: string }) {
@@ -119,9 +123,23 @@ export class FakeServer {
     if (path === "/api/chats") {
       const parent = Number(/parent_chat_id=(\d+)/.exec(query)?.[1] ?? 0);
       const chats = this.chats.filter((c) => (parent ? c.parent_chat_id === parent : true));
-      return reply(200, { chats, next: null });
+      const last = (c: Chat) => Math.max(0, ...this.messages.filter((m) => m.chat_id === c.id).map((m) => m.id)) || null;
+      return reply(200, { chats: chats.map((c) => ({ ...c, last_message: last(c) })), next: null });
     }
     const list = /^\/api\/chats\/(\d+)\/messages$/.exec(path);
+    if (list && init.method === "POST") {
+      const how = this.sends.shift();
+      if (how === "lose") throw new TypeError("Network request failed");
+      if (how === "refuse") return reply(400, { error: "text is over 32768 bytes" });
+      const { text, idempotency_key } = JSON.parse(init.body!) as { text: string; idempotency_key: string };
+      let m = this.messages.find((x) => (x.flags as { idempotency_key?: string }).idempotency_key === idempotency_key);
+      if (!m) {
+        m = message(Math.max(...this.messages.map((x) => x.id)) + 1, Number(list[1]), "owner", text, { flags: { idempotency_key } });
+        this.post(m);
+      }
+      if (how === "lose-answer") throw new TypeError("Network request failed");
+      return reply(201, m);
+    }
     if (list) {
       const before = Number(/before=(\d+)/.exec(query)?.[1] ?? Infinity);
       return reply(200, { messages: this.messages.filter((m) => m.chat_id === Number(list[1]) && m.id < before) });

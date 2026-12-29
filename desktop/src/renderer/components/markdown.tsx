@@ -12,7 +12,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { defaultUrlTransform, type Components } from "react-markdown";
 import { CodeBlock as SharedCodeBlock, Markdown as SharedMarkdown, type MarkdownAllow } from "@axe-os/ui";
-import { REF_KINDS, refWords } from "../../shared/refs";
+import { REF_KINDS, refWords } from "@axe-os/client-core";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { isSafeAxeRefUrl } from "../canvas/markdown-media";

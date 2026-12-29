@@ -1,14 +1,17 @@
 /**
  * React Native's WebSocket as the link's `LinkSocket`. It can send a ping but
- * never tells of a pong, so a ping also asks `GET /healthz`: an answer proves
- * the server and the network, which is what the link's silence deadline is for.
+ * never tells of a pong, so a ping also asks the client for a sign of life
+ * (session.ts `alive`).
  */
 import type { LinkSocket } from "@axe-os/client-core";
+
+/** `behind`: the server has messages this socket did not bring. */
+export type Sign = "alive" | "silent" | "behind";
 
 type NativeSocket = WebSocket & { ping?(): void };
 type Native = new (url: string, protocols: undefined, options: { headers: Record<string, string> }) => NativeSocket;
 
-export function openSocket(url: string, headers: Record<string, string>, alive: () => Promise<boolean>): LinkSocket {
+export function openSocket(url: string, headers: Record<string, string>, alive: () => Promise<Sign>): LinkSocket {
   const ws = new (WebSocket as unknown as Native)(url, undefined, { headers });
   const on = new Map<string, ((...args: never[]) => void)[]>();
   const tell = (ev: string, ...args: unknown[]) => {
@@ -20,6 +23,10 @@ export function openSocket(url: string, headers: Record<string, string>, alive: 
     ended = true;
     tell("close", code, reason);
   };
+  const terminate = () => {
+    ws.close();
+    end(1006);
+  };
   ws.onopen = () => tell("open");
   ws.onmessage = (e) => tell("message", e.data);
   ws.onerror = (e) => tell("error", e);
@@ -30,11 +37,12 @@ export function openSocket(url: string, headers: Record<string, string>, alive: 
     ping() {
       if (ws.readyState !== WebSocket.OPEN) return;
       ws.ping?.();
-      void alive().then((yes) => yes && !ended && tell("pong"));
+      void alive().then((sign) => {
+        if (ended) return;
+        if (sign === "alive") tell("pong");
+        else if (sign === "behind") terminate();
+      });
     },
-    terminate() {
-      ws.close();
-      end(1006);
-    },
+    terminate,
   };
 }
