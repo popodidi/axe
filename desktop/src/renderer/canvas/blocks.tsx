@@ -4,7 +4,7 @@
  * without a component here does not compile. Styles are the overviews'
  * (`presets/overview-preset.module.css`).
  */
-import { memo, type ReactNode } from "react";
+import { memo, type MouseEvent, type ReactNode } from "react";
 import type { Action, Block, BlockOf, BlockType, Card, Filter, Row, Values } from "@axe-os/client-core";
 import { Alert, Button, LiveDot, Search, Select, Skeleton, StatusIcon } from "@axe-os/ui";
 import type { LinkModifiers } from "../../shared/canvas/contract";
@@ -65,7 +65,7 @@ function FilterField({ filter: f, ctx }: { filter: Filter; ctx: BlockContext }) 
     );
   const pick = (value: string) => ctx.act({ set: { [f.key]: value } }, {});
   if (f.kind === "select") return <Select data-command="pane.settings" ariaLabel={f.label} value={f.value} options={[...f.options]} onChange={pick} />;
-  return <Pills label={f.label} options={f.options.map((o) => ({ id: o.value, label: o.label }))} value={f.value} onChange={pick} />;
+  return <Pills data-command="pane.settings" label={f.label} options={f.options.map((o) => ({ id: o.value, label: o.label }))} value={f.value} onChange={pick} />;
 }
 
 function FiltersBlock({ block, ctx }: Drawn<"filters">) {
@@ -136,23 +136,21 @@ const RowItem = memo(function RowItem({ item: row, of, selected, ctx }: { item: 
     );
   const link = "open" in action ? action.open : undefined;
   const folds = row.inside !== undefined;
+  const press = (e: MouseEvent<HTMLButtonElement>) => ctx.act(action, e);
+  const button = {
+    type: "button",
+    className: styles.row,
+    ...markData(row.mark),
+    "data-selected": selected || Boolean(row.inside) || undefined,
+    "aria-current": selected ? "true" : undefined,
+    "aria-expanded": folds ? row.inside !== null : undefined,
+    "data-testid": testId,
+    title: row.about,
+    children: <RowContent row={row} />,
+  } as const;
   return (
     <li className={folds ? styles.item : undefined}>
-      <button
-        data-command={link ? "link.open" : "pane.press"}
-        type="button"
-        className={styles.row}
-        {...markData(row.mark)}
-        data-selected={selected || Boolean(row.inside) || undefined}
-        aria-current={selected ? "true" : undefined}
-        aria-expanded={folds ? row.inside !== null : undefined}
-        data-testid={testId}
-        data-link={link}
-        onClick={(e) => ctx.act(action, e)}
-        title={row.about}
-      >
-        <RowContent row={row} />
-      </button>
+      {link ? <button data-command="link.open" data-link={link} onClick={press} {...button} /> : <button data-command="pane.press" onClick={press} {...button} />}
       {row.inside && (
         <div className={styles.drawer} data-testid={`${ctx.name}-log-${row.key}`}>
           <Blocks blocks={row.inside} ctx={ctx} />
@@ -241,16 +239,10 @@ function SectionBlock({ block, ctx }: Drawn<"section">) {
 
 function NoticeBlock({ block, ctx }: Drawn<"notice">) {
   const { action } = block;
-  const button = action && (
-    <Button
-      data-command={"reload" in action.action ? "pane.press" : "pane.settings"}
-      size="sm"
-      variant={block.kind === "empty" ? "ghost" : undefined}
-      onClick={(e) => ctx.act(action.action, e)}
-    >
-      {action.label}
-    </Button>
-  );
+  const press = (e: MouseEvent<HTMLButtonElement>) => action && ctx.act(action.action, e);
+  const look = { size: "sm", variant: block.kind === "empty" ? "ghost" : undefined, children: action?.label } as const;
+  const button =
+    action && ("reload" in action.action ? <Button data-command="pane.press" onClick={press} {...look} /> : <Button data-command="pane.settings" onClick={press} {...look} />);
   switch (block.kind) {
     case "error":
       return (
