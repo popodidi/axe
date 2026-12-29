@@ -36,6 +36,26 @@ is committed. The default is **Axe Edge** (`io.axeos.mobile.edge`);
 On the server, `axe token create --label phone` prints a key. An Android
 emulator reaches the computer it runs on at `10.0.2.2`.
 
+## Test builds and pictures from CI
+
+`.github/workflows/mobile.yml` builds Axe Edge for both phones when `main`
+changes it, and for any branch by hand:
+
+```sh
+gh workflow run mobile.yml --ref <branch>
+gh run download <run id>
+```
+
+Each run keeps an APK that installs on a phone, an app for the iPhone simulator
+(`xcrun simctl install booted "Axe Edge.app"`), and pictures of the main
+screens, light and dark. `screens/screens.sh` takes the same pictures here: it
+installs the app and follows `screens/flow.yaml` on the made-up server of the
+tests. A new screen gets its steps there.
+
+The version is the next minor's, as for Axe Edge on the Mac, and the build
+number is the run's (`app.config.ts`). The iPhone app is not signed, and the APK
+has a public test key: neither is for a store.
+
 ## Addresses
 
 HTTPS is tried first, for every address. Plain HTTP works only for a `.local`
