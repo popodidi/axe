@@ -50,7 +50,8 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: "Owner: harbor", timeout: 10000 }
 - tapOn: { id: "row-418" }
 - extendedWaitUntil: { visible: "#418.*", timeout: 10000 }
-- tapOn: "Back"
+# The page behind the sheet has a Back of its own.
+- tapOn: { id: "sheet-back" }
 - extendedWaitUntil: { visible: "Owner: harbor", timeout: 10000 }
 - tapOn: "Close"
 - tapOn: "Clear text"

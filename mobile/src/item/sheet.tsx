@@ -23,9 +23,9 @@ export type Sheet = {
 export const SheetContext = createContext<Sheet>({ shown: true, close: () => {} });
 export const useSheet = () => useContext(SheetContext);
 
-function IconButton({ icon, label, onPress, expanded }: { icon: Icon; label: string; onPress: () => void; expanded?: boolean }) {
+function IconButton({ icon, label, onPress, expanded, testID }: { icon: Icon; label: string; onPress: () => void; expanded?: boolean; testID?: string }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded }} onPress={onPress} style={({ pressed }) => [s.icon, pressed && s.pressed]}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded }} onPress={onPress} style={({ pressed }) => [s.icon, pressed && s.pressed]}>
       <Glyph icon={icon} size={19} color="textSecondary" />
     </Pressable>
   );
@@ -51,7 +51,7 @@ export function Top({ item, icon, title, subtitle, state, menu = [] }: { item: I
       <View style={s.top}>
         {back && (
           <View style={s.back}>
-            <IconButton icon={headerIcons.back} label="Back" onPress={back} />
+            <IconButton icon={headerIcons.back} label="Back" testID="sheet-back" onPress={back} />
           </View>
         )}
         <View style={s.lead}>{icon}</View>
