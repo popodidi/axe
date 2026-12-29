@@ -124,12 +124,22 @@ that connect over SSH all use it:
 Host devbox
   User me
   ProxyCommand axe tunnel tcp 22 --node %n --stdio
+  HostKeyAlias axe-devbox
   ServerAliveInterval 60
 ```
 
 `%n` is the name after `Host`, here also the node's id in `axe node list`.
 `ServerAliveInterval` keeps a quiet session open: one that moves no byte for
 10 minutes is closed.
+
+SSH looks up the host key under the name after `me@` regardless of
+`ProxyCommand`. If that name already stands for another machine or port in
+`~/.ssh/known_hosts` (for example, a host whose VM runs the node), SSH stops
+with `REMOTE HOST IDENTIFICATION HAS CHANGED`. Give each node its own name
+with `-o HostKeyAlias=axe-devbox` (or `HostKeyAlias axe-devbox` in
+`~/.ssh/config`, or an existing entry such as `[devbox]:2223` if that node's
+key is already saved there), and check the fingerprint on the node with
+`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` before accepting it.
 
 For other programs, `--listen` opens a port on your machine's `127.0.0.1`
 and forwards each connection until you stop it:
