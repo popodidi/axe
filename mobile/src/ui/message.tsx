@@ -88,7 +88,7 @@ function Quote({ name, text, own, onPress }: { name: string; text: string; own: 
       disabled={!onPress}
       onPress={onPress}
       hitSlop={{ top: 8, bottom: 4 }}
-      style={({ pressed }) => [s.quote, own && s.quoteOwn, { backgroundColor: theme.surface1 }, pressed && s.pressed]}
+      style={({ pressed }) => [s.quote, own && s.quoteOwn, { backgroundColor: theme.surface2 }, pressed && s.pressed]}
     >
       <Glyph icon={actionIcons.reply} size={13} />
       <T size="small" color="textTertiary" numberOfLines={1} style={s.shrink}>
@@ -128,7 +128,7 @@ function Buttons({ m, locked, last }: { m: ChatMessage; locked: boolean; last?: 
             accessibilityState={{ disabled: off, selected: mine, busy }}
             disabled={off}
             onPress={() => void session.presses.press(m, data, last)}
-            style={({ pressed }) => [s.button, { backgroundColor: first ? theme.actionBg : mine ? theme.surface3 : off ? theme.surface1 : theme.surface3 }, pressed && s.pressed]}
+            style={({ pressed }) => [s.button, { backgroundColor: first ? theme.actionBg : mine ? theme.surface3 : off ? theme.surface2 : theme.surface3 }, pressed && s.pressed]}
           >
             {busy ? <ActivityIndicator size="small" color={theme.textPrimary} /> : mine && <Glyph icon={actionIcons.check} color="textPrimary" size={16} />}
             <T size="row" weight="600" color={first ? "actionFg" : mine || !off ? "textPrimary" : "textTertiary"} style={s.shrink}>
@@ -188,7 +188,7 @@ export const Message = memo(function Message({ m, me, quoted, refs, onThread, bu
       accessible={false}
       delayLongPress={350}
       onLongPress={f.deleted ? undefined : (e) => onHold(m, e.nativeEvent.pageY)}
-      style={[s.message, own && s.own, flash && { backgroundColor: theme.surface1 }]}
+      style={[s.message, own && s.own, flash && { backgroundColor: theme.surface2 }]}
     >
       {to != null && !f.deleted && <Quote name={quote.name} text={quote.text} own={own} onPress={onQuoted && (() => onQuoted(to))} />}
       {!own && (
@@ -230,7 +230,7 @@ export const Message = memo(function Message({ m, me, quoted, refs, onThread, bu
                 disabled={locked}
                 hitSlop={8}
                 onPress={() => onReact(m, mine ? "" : emoji)}
-                style={({ pressed }) => [s.reaction, { backgroundColor: mine ? theme.surface3 : theme.surface1 }, pressed && s.pressed]}
+                style={({ pressed }) => [s.reaction, { backgroundColor: mine ? theme.surface3 : theme.surface2 }, pressed && s.pressed]}
               >
                 <T size="sub" color="textSecondary">
                   {emoji} {n}

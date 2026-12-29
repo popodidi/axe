@@ -1,10 +1,11 @@
 /**
- * Small parts the read-only operations overviews (`axe.services`,
- * `axe.fleet`, `axe.goals`) share: the summary stat, the filter pills, a
+ * Small parts the read-only overviews share, the ones made of blocks
+ * (`../blocks.tsx`) and the others (`axe.goals`): the summary stat, the filter pills, a
  * ticking clock and pane config patching. Styles live in
  * `overview-preset.module.css` with the other overviews.
  */
 import { useCallback, useEffect, useState } from "react";
+import type { Mark, Tone } from "@axe-os/client-core";
 import type { RunKey } from "@axe-os/data-hub";
 import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../../shared/canvas/contract";
 import { linkOptions } from "../../link-router";
@@ -12,8 +13,7 @@ import { useWorkspace, useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";
 import styles from "./overview-preset.module.css";
 
-/** A dot's or text's tone: `ok` running, `warn` waiting or degraded, `failed`, `idle` stopped or done. */
-export type Tone = "ok" | "warn" | "failed" | "idle";
+export type { Tone };
 
 /** `Date.now()`, refreshed every `intervalMs`. */
 export function useNow(intervalMs = 60_000): number {
@@ -106,19 +106,25 @@ export function useRunPane(pane: PaneInstance, host: CanvasBoxHost) {
   return { openRun, shown };
 }
 
-/** One summary number with its label; zero reads quiet, `failed` reads in the escalated tone. */
-export function Stat({ label, value, tone: asked }: { label: string; value: number | string | undefined; tone?: Tone }) {
-  // A zero count needs no attention: its dot goes quiet whatever it counts.
-  const tone = asked && value === 0 ? "idle" : asked;
+/** A mark's data attribute, which the styles colour by. */
+export const markData = (mark: Mark | undefined) => (!mark ? {} : "task" in mark ? { "data-task": mark.task } : { "data-tone": mark.tone });
+
+/** One summary number with its label; zero reads quiet. */
+export function StatTile({ label, value, mark }: { label: string; value: number | string | null; mark?: Mark }) {
   return (
-    <div className={styles.stat} data-tone={tone} data-zero={value === 0 || undefined}>
+    <div className={styles.stat} {...markData(mark)} data-zero={value === 0 || undefined}>
       <dt className={styles.statLabel}>
-        {tone && <span className={styles.dot} data-tone={tone} aria-hidden="true" />}
+        {mark && <span className={styles.dot} {...markData(mark)} aria-hidden="true" />}
         {label}
       </dt>
       <dd className={styles.statValue}>{value ?? "–"}</dd>
     </div>
   );
+}
+
+/** A count by tone; a zero count needs no attention, so its dot goes quiet whatever it counts. */
+export function Stat({ label, value, tone }: { label: string; value: number | string | undefined; tone?: Tone }) {
+  return <StatTile label={label} value={value ?? null} mark={tone && { tone: value === 0 ? "idle" : tone }} />;
 }
 
 /** A single-choice pill row. */

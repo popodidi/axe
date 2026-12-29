@@ -16,7 +16,7 @@ import {
   STATE_LABEL,
   type MessageAction,
 } from "@axe-os/client-core";
-import { actionIcons, controlHeight, kindIcons, stateIcons, type Icon } from "@axe-os/tokens";
+import { actionIcons, controlHeight, kindIcons, type Icon } from "@axe-os/tokens";
 import * as Clipboard from "expo-clipboard";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -48,7 +48,7 @@ const keyOf = (l: Line) => ("key" in l ? l.key : (l.sender.startsWith("bot:") ? 
 /** The message box of a thread that has no chat yet: the draft's place, apart from every chat's. */
 const boxOf = (root: number) => -root;
 
-const ICONS: Record<MessageAction, Icon> = { reply: actionIcons.reply, thread: actionIcons.thread, text: actionIcons.copy, edit: actionIcons.rename, delete: stateIcons.blocked };
+const ICONS: Record<MessageAction, Icon> = { reply: actionIcons.reply, thread: actionIcons.thread, text: actionIcons.copy, edit: actionIcons.rename, delete: actionIcons.delete };
 
 function StatusLine({ chat }: { chat: Chat }) {
   const state = botState(chat.status);
@@ -331,7 +331,7 @@ export default function ChatScreen() {
             ListFooterComponent={
               root && !view?.hasMore ? (
                 <View>
-                  <Message m={root} me={me} refs={refs} locked={readOnly} last={rootPress} problem={failed?.id === root.id ? failed.error : undefined} onHold={hold} onReact={react} />
+                  <Message m={root} me={me} refs={refs} quoted={above.find((m) => m.id === root.reply_to)} locked={readOnly} last={rootPress} problem={failed?.id === root.id ? failed.error : undefined} onHold={hold} onReact={react} />
                   <T size="small" color="textTertiary" style={s.replies}>
                     {messages.length ? pluralReplies(messages.length) : "No replies yet"}
                   </T>
@@ -361,7 +361,7 @@ export default function ChatScreen() {
           ) : editing ? (
             <Editor key={editing.id} m={editing} busy={saving} onSave={(text) => void save(text)} onClose={() => setEditing(null)} />
           ) : (
-            <Composer chat={box} me={me} label={thread ? "Reply in thread" : `Message ${title}`} sending={creating || unsent.some((u) => u.state === "sending")} onSend={() => void send()} />
+            <Composer open={draftRoot !== null} chat={box} me={me} label={thread ? "Reply in thread" : `Message ${title}`} sending={creating || unsent.some((u) => u.state === "sending")} onSend={() => void send()} />
           ))}
       </View>
       {menu && owner && (

@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { AXE_CHAT_MANIFEST, AXE_DOC_MANIFEST } from "../../shared/canvas/presets";
 import { CH } from "../../shared/ipc";
 import { Telemetry } from "./index";
 import { address, DESTINATION, logPlace } from "./config";
@@ -315,18 +314,18 @@ describe("panes", () => {
     const clock = { ms: 0 };
     const p = new Panes({ see } as unknown as Recorder, () => clock.ms);
     const took = () => see.mock.calls.splice(0).map(([, k, , s]) => [k.pane, k.change, s.ms]);
-    p.layout(layout({ 1: AXE_DOC_MANIFEST.id }), true);
+    p.layout(layout({ 1: "axe.doc" }), true);
     expect(took()).toEqual([["doc", "shown", 0]]);
     clock.ms = 1000;
-    p.layout(layout({ 1: AXE_DOC_MANIFEST.id, 2: "secret-widget" }));
+    p.layout(layout({ 1: "axe.doc", 2: "secret-widget" }));
     expect(took()).toEqual([["custom", "opened", 0], ["custom", "shown", 0]]);
-    p.layout(layout({ 1: AXE_DOC_MANIFEST.id, 2: "secret-widget" }, { zoomedPaneId: "2" }));
+    p.layout(layout({ 1: "axe.doc", 2: "secret-widget" }, { zoomedPaneId: "2" }));
     expect(took()).toEqual([["doc", "hidden", 1000]]);
     clock.ms = 3000;
     p.window(false);
     expect(took()).toEqual([["custom", "hidden", 2000]]);
     p.window(true);
-    p.layout(layout({ 1: AXE_DOC_MANIFEST.id, 3: AXE_CHAT_MANIFEST.id }));
+    p.layout(layout({ 1: "axe.doc", 3: "axe.chat" }));
     expect(took()).toEqual([["custom", "shown", 0], ["custom", "hidden", 0], ["custom", "closed", 0], ["chat", "opened", 0], ["doc", "shown", 0], ["chat", "shown", 0]]);
     // Another profile's canvas: nothing was closed or opened by hand.
     p.layout(null, true);

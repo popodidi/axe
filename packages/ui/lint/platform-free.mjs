@@ -6,7 +6,7 @@
 // Both lists say what is allowed, so a new platform needs no new entry.
 
 /** The packages these may import; besides them, only their own files. */
-const packages = ["@axe-os/api-types", "@axe-os/client-core"];
+const packages = ["@axe-os/api-types", "@axe-os/client-core", "@axe-os/data-hub", "@axe-os/tokens"];
 
 /** Globals beyond the language's own that every client's engine has. */
 const globals = { AbortController: "readonly", AbortSignal: "readonly", clearTimeout: "readonly", setTimeout: "readonly" };

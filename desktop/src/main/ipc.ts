@@ -241,7 +241,7 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
         // subscribes exclusively through WidgetViewManager's capability gate.
         const authorized = entry.store
           ? path && ((spec.kind === "doc.detail" && spec.path === path) || (spec.kind === "docs.list" && spec.prefix === path))
-          : manifest.requestedCapabilities.some((c) => c.view === spec.kind) || (manifest.id === "axe.runs" && spec.kind === "refs.batch");
+          : manifest.requestedCapabilities.some((c) => c.view === spec.kind);
         if (!authorized) return refused(403, "view unavailable to this widget");
       }
       return d.hub.subscribe(e.sender, spec);

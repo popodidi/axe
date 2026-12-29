@@ -26,7 +26,7 @@ export function Menu({ label, at, side, onClose, children }: { label: string; at
   const left = side === "left" ? GUTTER : side === "right" ? window.width - GUTTER - width : (window.width - width) / 2;
   return (
     <Modal transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: theme.backdrop }]} />
+      <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={StyleSheet.absoluteFill} />
       <View
         accessibilityRole="menu"
         accessibilityLabel={label}

@@ -338,7 +338,7 @@ version.
 | `src/preload/` | `index.ts` exposes `window.axe` (`src/shared/ipc.ts` `AxeApi`) and nothing else; `browser-pane.ts` gives only the connected server's Control Plane page `window.axeDesktop.seal` (`src/shared/pane-seal.ts`, Main half `src/main/pane-seal.ts`); `widget-sandbox.ts` hands a generated widget its port |
 | `src/renderer/` | React 19: the shell frame, canvas, companion, `<ChatSurface />`, `@axe-os/data-hub` (server data), Zustand (companion state) |
 | `build/` | The app icons: Axe in Light Porcelain (`icon.icns`, `icon.ico`, `icons/` for Linux and the window icon) and Axe Edge in Dark Porcelain with its EDGE pill (`icon-edge.icns`), and both apps in both looks for the Dock icon the user picks (`app-icons/`, `src/main/app-icon.ts`), drawn from the brand art in `brand/` and `web/app/icon.svg` by `node scripts/make_icons.mjs` (which also draws the Portal's favicon and touch icon); `src/main/app-icon.test.ts` fails when they drift |
-| `src/shared/` | Wire types (from `@axe-os/api-types`), IPC validators, profile views and validators, refs. Protocol levels and frame parsing are in `packages/client-core` (`@axe-os/client-core`) |
+| `src/shared/` | Wire types (from `@axe-os/api-types`), IPC validators, profile views and validators, refs. Protocol levels, frame parsing and the built-in widgets (`WIDGETS`, drawn by `canvas/blocks.tsx`) are in `packages/client-core` (`@axe-os/client-core`) |
 
 ## Checks
 

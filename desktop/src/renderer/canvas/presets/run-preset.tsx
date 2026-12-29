@@ -7,8 +7,8 @@
  * the config `follow` (opened from the chat) a pane goes on to the chat's next
  * run when one starts; the preview (`overlay`) stays on its run.
  */
+import { OUTCOME_LABEL, contextLabel, runOutcome } from "@axe-os/client-core";
 import { useCallback, useEffect, useState } from "react";
-import { contextLabel, OUTCOME_LABEL, runOutcome } from "@axe-os/client-core";
 import type { RefsBatchSnapshot, RunsListSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useWorkspaceStore } from "../../workspace-store";

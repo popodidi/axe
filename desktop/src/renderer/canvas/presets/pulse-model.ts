@@ -3,8 +3,8 @@
  * runs what on which node, the work around it, and how wide each part of the
  * graph may be. `pulse-canvas.ts` draws it.
  */
+import { nodeTitle } from "@axe-os/client-core";
 import type { BotSummary, NodeSample, NodeSummary, ServiceSummary, TaskSummary } from "@axe-os/api-types";
-import { nodeTitle } from "./fleet-preset";
 
 /** Finished work stays on screen this long. */
 export const DONE_MS = 3 * 3600_000;

@@ -14,23 +14,23 @@ const LINE = 22;
 const SEND = 36;
 
 type Chip = { title: string; text: string; close: string; onClose: () => void };
-type BoxProps = { label: string; button: string; text: string; onText: (t: string) => void; busy: boolean; onSend: () => void; chip?: Chip; /** The keyboard opens when this changes to something. */ focus?: string | number };
+type BoxProps = { label: string; button: string; text: string; onText: (t: string) => void; busy: boolean; onSend: () => void; chip?: Chip; /** The keyboard opens when this changes to something. */ focus?: number; /** The keyboard opens with the box. */ open?: boolean };
 
-function Box({ label, button, text, onText, busy, onSend, chip, focus }: BoxProps) {
+function Box({ label, button, text, onText, busy, onSend, chip, focus, open = false }: BoxProps) {
   const theme = useTheme();
   const scale = useScale(3);
   const size = SEND * useScale(1.4);
   const ready = !!text.trim() && !busy;
   const input = useRef<ComponentRef<typeof TextInput>>(null);
-  const focused = useRef(focus);
+  const focused = useRef(open ? undefined : focus);
   useEffect(() => {
-    if (focused.current === focus) return;
+    if (focused.current === focus && !open) return;
     focused.current = focus;
-    if (focus === undefined) return;
+    if (focus === undefined && !open) return;
     // The menu this was picked in still has the focus.
     const t = setTimeout(() => input.current?.focus(), 150);
     return () => clearTimeout(t);
-  }, [focus]);
+  }, [focus, open]);
   return (
     <View style={[s.box, { backgroundColor: theme.surface1, borderColor: theme.borderColor }]}>
       {chip && (
@@ -76,7 +76,7 @@ function Box({ label, button, text, onText, busy, onSend, chip, focus }: BoxProp
   );
 }
 
-export function Composer({ chat, me, label, sending, onSend }: { chat: number; me: string; label: string; sending: boolean; onSend: () => void }) {
+export function Composer({ chat, me, label, sending, open = false, onSend }: { chat: number; me: string; label: string; sending: boolean; /** With the keyboard, from the start. */ open?: boolean; onSend: () => void }) {
   const text = useDraft(chat);
   const reply = useReply(chat);
   return (
@@ -88,6 +88,7 @@ export function Composer({ chat, me, label, sending, onSend }: { chat: number; m
       busy={sending}
       onSend={onSend}
       focus={reply?.id}
+      open={open}
       chip={reply && { title: `Replying to ${replyingTo(reply.sender, me)}`, text: reply.text, close: "Cancel reply", onClose: () => session.writing.setReply(chat, null) }}
     />
   );
@@ -96,9 +97,7 @@ export function Composer({ chat, me, label, sending, onSend }: { chat: number; m
 /** The box while a sent message is changed; the draft waits under it. */
 export function Editor({ m, busy, onSave, onClose }: { m: ChatMessage; busy: boolean; onSave: (text: string) => void; onClose: () => void }) {
   const [text, setText] = useState(m.text);
-  const [open, setOpen] = useState(false);
-  useEffect(() => setOpen(true), []);
-  return <Box label="Edit message" button="Save" text={text} onText={setText} busy={busy} onSend={() => onSave(text)} focus={open ? m.id : undefined} chip={{ title: "Edit message", text: m.text.replace(/\s+/g, " "), close: "Cancel", onClose }} />;
+  return <Box label="Edit message" button="Save" text={text} onText={setText} busy={busy} onSend={() => onSave(text)} open chip={{ title: "Edit message", text: m.text.replace(/\s+/g, " "), close: "Cancel", onClose }} />;
 }
 
 const s = StyleSheet.create({

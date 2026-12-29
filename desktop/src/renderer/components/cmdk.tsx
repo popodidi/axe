@@ -26,6 +26,7 @@ import { ago, type BotState, botState, chatTitle, cleanDisplayTitle, matchesStor
 import { kindIcons } from "@axe-os/tokens";
 import { IconShapes } from "@axe-os/ui";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { widgetOf, WIDGETS } from "@axe-os/client-core";
 import {
   botsOf,
   isReadOnly,
@@ -91,15 +92,7 @@ export type CmdkItemKind =
   | "widget"
   | "browser"
   | "action"
-  | "board"
-  | "cost"
-  | "runs"
-  | "attention"
-  | "services"
-  | "fleet"
-  | "goals"
-  | "pulse"
-  | "terminal"
+  | "overview"
   | "settings";
 
 /** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
@@ -128,7 +121,7 @@ export type CmdkItem = {
   url?: string;
   /** True for the built-in Control Plane entry (`axe.browser` authenticated session). */
   controlPlane?: boolean;
-  /** A bundled overview pane to open (`board`: "Tasks", `cost`: "Cost & Usage", `runs`: "Runs", `attention`: "Attention", `services`, `fleet`, `goals`, `terminal`). */
+  /** The built-in widget an `overview` item opens by name. */
   overview?: OverviewWidgetId;
   /** True for read-only bot-to-bot chats/threads. */
   readonly?: boolean;
@@ -344,61 +337,19 @@ export function cmdkItems(chats: Chat[], me: string, fresh: BotSummary[] = [], f
 }
 
 /** Distinct geometric glyphs per item type (non-mascot, recognizable without color). */
-function KindGlyph({ kind }: { kind: CmdkItemKind }) {
+function KindGlyph({ kind, overview }: { kind: CmdkItemKind; overview?: OverviewWidgetId }) {
+  const icon = kind === "overview" ? widgetOf(overview ?? "")?.icon : kindIcons[kind];
   return (
     <svg className={styles.glyph} viewBox="0 0 16 16">
-      <IconShapes icon={kindIcons[kind]} />
+      {icon && <IconShapes icon={icon} />}
     </svg>
   );
 }
 
-/** Bundled overview panes, and Terminal, reachable from ⌘K by name (shown when the query matches one of `words`). */
-export const CMDK_OVERVIEWS: readonly {
-  id: string;
-  overview: OverviewWidgetId;
-  kind: "board" | "cost" | "runs" | "attention" | "services" | "fleet" | "goals" | "pulse" | "terminal";
-  label: string;
-  hint: string;
-  words: string;
-}[] = [
-  { id: "open-tasks-view", overview: "axe.tasks", kind: "board", label: "Tasks", hint: "Task board", words: "tasks task board progress overview" },
-  { id: "open-cost-view", overview: "axe.cost", kind: "cost", label: "Cost & Usage", hint: "Spend and usage", words: "cost & usage spend tokens stats" },
-  { id: "open-runs-view", overview: "axe.runs", kind: "runs", label: "Runs", hint: "Task and bot runs", words: "runs run running activity live sessions" },
-  {
-    id: "open-attention-view",
-    overview: "axe.attention",
-    kind: "attention",
-    label: "Attention",
-    hint: "Escalations and asks",
-    words: "attention escalations escalated asks inbox waiting queue",
-  },
-  {
-    id: "open-services-view",
-    overview: "axe.services",
-    kind: "services",
-    label: "Services",
-    hint: "Long-running and scheduled services",
-    words: "services service daemons cron scheduled logs",
-  },
-  {
-    id: "open-fleet-view",
-    overview: "axe.fleet",
-    kind: "fleet",
-    label: "Fleet",
-    hint: "Nodes and runtimes",
-    words: "fleet nodes node machines runtimes logins load metrics",
-  },
-  { id: "open-goals-view", overview: "axe.goals", kind: "goals", label: "Goals", hint: "Goals and routines", words: "goals goal routines routine okr" },
-  {
-    id: "open-pulse-view",
-    overview: "axe.pulse",
-    kind: "pulse",
-    label: "Pulse",
-    hint: "Live work across bots and nodes",
-    words: "pulse live overview graph health status dashboard",
-  },
-  { id: "open-terminal", overview: "axe.terminal", kind: "terminal", label: "Terminal", hint: "A shell on this computer", words: "terminal shell console command line" },
-];
+/** The built-in widgets that open by name, the overviews and Terminal, reachable from ⌘K (shown when the query matches one of `words`). */
+export const CMDK_OVERVIEWS: readonly { overview: OverviewWidgetId; label: string; hint: string; words: string }[] = WIDGETS.flatMap((w) =>
+  "search" in w ? [{ overview: w.id, label: w.title, ...w.search }] : [],
+);
 
 /** Whether every token of `raw` is a word of `words` or a prefix of one of at least 4 characters
  * (case-insensitive), so a bot named `cos` never offers "Cost & Usage". */
@@ -410,8 +361,8 @@ export function matchesOverviewQuery(raw: string, words: string): boolean {
 }
 
 const cmdkOverviewItem = (v: (typeof CMDK_OVERVIEWS)[number]): CmdkItem => ({
-  id: v.id,
-  kind: v.kind,
+  id: `open-${v.overview.slice("axe.".length)}-view`,
+  kind: "overview",
   label: v.label,
   hint: `Open ${v.label} in canvas`,
   meta: v.hint,
@@ -1151,7 +1102,7 @@ export function Cmdk({
                     <BotMonogram name={i.label} size="cmdk" working={i.state === "working"} selected={n === activeIndex} />
                   ) : (
                     <span className={styles.icon} data-kind={i.kind} aria-hidden="true">
-                      <KindGlyph kind={i.kind} />
+                      <KindGlyph kind={i.kind} overview={i.overview} />
                     </span>
                   )}
                   <span className={styles.label} data-label="">

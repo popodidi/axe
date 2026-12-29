@@ -11,7 +11,6 @@
  *   line follows the pointer, so nothing else moves; on drop the rows glide
  *   to their new slots. Alt/Option+Arrow moves the focused tab.
  */
-import { kindIcons, type Icon } from "@axe-os/tokens";
 import { IconShapes } from "@axe-os/ui";
 import {
   useEffect,
@@ -21,56 +20,12 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import type { PaneInstance } from "../../shared/canvas/contract";
+import { widgetHeading, widgetOf } from "@axe-os/client-core";
 import { collectPaneIds } from "../../shared/canvas/split-tree";
 import { moveTabInList, type PaneTitle, type TabRailPlacement, type WorkspaceTab } from "../workspace-store";
 import { tabNumberKeycap, type TabNumber } from "../../shared/shortcuts";
 import { itemMenu, type ItemActions } from "../link-menu";
 import styles from "./canvas-tab-rail.module.css";
-
-function defaultPaneTitle(pane: PaneInstance): string {
-  switch (pane.widgetId) {
-    case "axe.doc":
-      return String(pane.bindings.path ?? "Document");
-    case "axe.blob":
-      return String(
-        pane.bindings.name ??
-          (typeof pane.bindings.sha256 === "string" ? pane.bindings.sha256.slice(0, 12) : "Blob"),
-      );
-    case "axe.task":
-      return `Task #${String(pane.bindings.taskId ?? "")}`;
-    case "axe.chat":
-      return `Chat #${String(pane.bindings.chatId ?? "")}`;
-    case "axe.browser":
-      return typeof pane.bindings.tunnelId === "string"
-        ? `Tunnel ${pane.bindings.tunnelId}`
-        : String(pane.bindings.url ?? "Browser");
-    case "axe.tasks":
-      return "Tasks";
-    case "axe.cost":
-      return "Cost & Usage";
-    case "axe.runs":
-      return "Runs";
-    case "axe.run":
-      return pane.bindings.source === "bot" ? `Bot run #${String(pane.bindings.runId ?? "")}` : `Run #${String(pane.bindings.runId ?? "")}`;
-    case "axe.attention":
-      return "Attention";
-    case "axe.services":
-      return "Services";
-    case "axe.fleet":
-      return "Fleet";
-    case "axe.goals":
-      return "Goals";
-    case "axe.pulse":
-      return "Pulse";
-    case "axe.terminal":
-      return "Terminal";
-    default:
-      return pane.widgetId;
-  }
-}
-
-const OVERVIEWS = new Set(["axe.tasks", "axe.cost", "axe.runs", "axe.attention", "axe.services", "axe.fleet", "axe.goals", "axe.pulse"]);
 
 export function deriveTabLabel(tab: WorkspaceTab, titles: Record<string, PaneTitle>): string {
   if (tab.title) return tab.title;
@@ -83,8 +38,9 @@ export function deriveTabLabel(tab: WorkspaceTab, titles: Record<string, PaneTit
   const pane = primaryId ? tab.panes[primaryId] : undefined;
   if (!pane) return "Canvas";
   // Overview panes title their scope ("Active", "Last 7 days"); the tab names the view.
-  if (OVERVIEWS.has(pane.widgetId)) return defaultPaneTitle(pane);
-  return titles[pane.paneId]?.title ?? defaultPaneTitle(pane);
+  const widget = widgetOf(pane.widgetId);
+  const title = widget?.search ? widget.title : widgetHeading(pane.widgetId, pane.bindings);
+  return widget?.overview ? title : (titles[pane.paneId]?.title ?? title);
 }
 
 function primaryWidgetKind(tab: WorkspaceTab): string | null {
@@ -97,36 +53,13 @@ function primaryWidgetKind(tab: WorkspaceTab): string | null {
   return primaryId ? (tab.panes[primaryId]?.widgetId ?? null) : null;
 }
 
-/** The shared icon per widget; a tab's web page and a store widget have their own below. */
-const TAB_ICONS: Record<string, Icon | undefined> = {
-  "axe.doc": kindIcons.doc,
-  "axe.task": kindIcons.task,
-  "axe.blob": kindIcons.blob,
-  "axe.chat": kindIcons.chat,
-  "axe.tasks": kindIcons.board,
-  "axe.cost": kindIcons.cost,
-  "axe.runs": kindIcons.runs,
-  "axe.run": kindIcons.runs,
-  "axe.attention": kindIcons.attention,
-  "axe.services": kindIcons.services,
-  "axe.fleet": kindIcons.fleet,
-  "axe.goals": kindIcons.goals,
-  "axe.pulse": kindIcons.pulse,
-  "axe.terminal": kindIcons.terminal,
-};
-
 function TabKindIcon({ kind }: { kind: string | null }) {
-  const icon = kind === null ? undefined : TAB_ICONS[kind];
+  const icon = kind === null ? undefined : widgetOf(kind)?.icon;
   const round = kind === "axe.terminal" ? "round" : undefined;
   return (
     <svg className={styles.tabIcon} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap={round} strokeLinejoin={round} aria-hidden="true">
       {icon ? (
         <IconShapes icon={icon} />
-      ) : kind === "axe.browser" ? (
-        <>
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M2.75 8h10.5M8 2.5c1.5 1.5 2.25 3.4 2.25 5.5S9.5 12 8 13.5C6.5 12 5.75 10.1 5.75 8S6.5 4 8 2.5Z" />
-        </>
       ) : (
         <>
           <rect x="2.75" y="2.75" width="4.25" height="4.25" rx="1" />
