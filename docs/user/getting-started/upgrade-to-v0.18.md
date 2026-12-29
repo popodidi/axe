@@ -1,6 +1,6 @@
 ---
 title: "Upgrade to v0.18"
-description: "What v0.18.0 removes, what it still keeps for Axe apps and CLIs from v0.14 on, and what to use instead."
+description: "What v0.18 removes, what it still keeps for Axe apps and CLIs from v0.14 on, and what to use instead."
 ---
 
 **A server now works with the Axe apps and CLIs of the last two weeks of minor
@@ -9,6 +9,8 @@ upgrade them together. Nodes older than v0.17 stay paused, as with v0.17.
 
 From a release before v0.17, follow [Upgrade to v0.17](upgrade-to-v0.17.md)
 first.
+
+v0.18.1 is the first release of v0.18: v0.18.0 was tagged but never published.
 
 ## Upgrade, step by step
 
@@ -34,7 +36,7 @@ An agent can follow these steps. Upgrade the server first, then the nodes.
    environment of the server and of every node now
    ([what is sent](#new-a-daily-version-check)).
 4. Upgrade the server ([Install](install.md)), start it and check it:
-   `axe --version` on its host prints 0.18.0, and `GET /api/version` reports
+   `axe --version` on its host prints 0.18.1, and `GET /api/version` reports
    `"protocol": 5` and `"min_node_protocol": 4`.
 5. If a bot keeps shared skills or docs up to date, allow it once
    ([below](#bots-attach-docs-only-to-themselves)).
