@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix="axe-log-fixture-") as tmp:
     config = scratch / "config.toml"
     config.write_text('[server]\ncors_origins = ["http://127.0.0.1:18080"]\n')
     env = {k: v for k, v in os.environ.items() if not k.startswith("AXE_")}
-    env.update(AXE_CONFIG=str(config), AXE_DB=str(scratch / "axe.db"), AXE_TOKEN_FILE=str(scratch / "no-token"))
+    env.update(AXE_CONFIG=str(config), AXE_DB=str(scratch / "axe.db"), AXE_TOKEN_FILE=str(scratch / "no-token"), DO_NOT_TRACK="1")
     server = subprocess.Popen([str(root / "target/debug/axe"), "server", "--listen", "127.0.0.1:0"], env=env, stdout=subprocess.PIPE, text=True)
     try:
         url = server.stdout.readline().strip().split()[-1]
