@@ -170,9 +170,14 @@ test("a text field selects all, and only fields of prose check spelling", async 
 
 test("on the Mac a misspelled word has suggestions, and a pick replaces it", async () => {
   test.skip(!MAC, "the system's own checker");
+  const words = page.getByText("The next version ships on Thursday.");
+  await sys.screenshot("menu-look-up", right(words), await middle(words));
   const field = page.locator("[data-composer-input]").first();
-  const onWord = async () => {
-    const at = await page.evaluate(() => {
+  await field.press("ControlOrMeta+a");
+  // At a person's pace: words that come all at once are not checked.
+  await page.keyboard.type("Ship the relase notes ", { delay: 50 });
+  const at = () =>
+    page.evaluate((): [number, number] => {
       const text = document.createTreeWalker(document.querySelector("[data-composer-input]")!, NodeFilter.SHOW_TEXT).nextNode()!;
       const range = document.createRange();
       const from = text.textContent!.indexOf("relase");
@@ -181,12 +186,12 @@ test("on the Mac a misspelled word has suggestions, and a pick replaces it", asy
       const r = range.getBoundingClientRect();
       return [r.x + r.width / 2, r.y + r.height / 2];
     });
-    await page.mouse.click(at[0]!, at[1]!, { button: "right" });
-  };
+  const onWord = async () => page.mouse.click(...(await at()), { button: "right" });
   // The word is checked a moment after it is written.
   await expect(async () => expect(await sys.labelsAfter(onWord)).toContain("release")).toPass({ timeout: 20_000 });
   const items = (await sys.labels())!;
   expect(items.slice(items.indexOf("-"))).toEqual(["-", "Cut", "Copy", "Paste", "Select all"]);
+  await sys.screenshot("menu-spelling", onWord, await at());
   await sys.menu(onWord, items, "release");
   await expect(field).toHaveText("Ship the release notes");
   // The same word in a field that does not ask for it, as an address or a key.
@@ -196,7 +201,7 @@ test("on the Mac a misspelled word has suggestions, and a pick replaces it", asy
     plain.style.cssText = "position:fixed;top:60px;left:20px;width:200px;z-index:9999";
   });
   await page.locator("#plain").click();
-  await page.keyboard.type("relase notes ");
+  await page.keyboard.type("relase notes ", { delay: 50 });
   await page.waitForTimeout(3000);
   await sys.menu(() => page.locator("#plain").click({ button: "right", position: { x: 15, y: 8 } }), FIELD);
 });
