@@ -22,8 +22,9 @@ fake.messages = [
   message(200, 2, "owner", "Why was checkout slow?"),
   message(201, 2, "bot:harbor", "Checkout is back to **0.3 s**. One question was missing an index.", { thread: { chat_id: 21, reply_count: 3, last_at: new Date(NOW - 6 * 60_000).toISOString(), unread: 0 } }),
   message(202, 2, "bot:harbor", "The calendar feed skips the last day of a month."),
-  message(210, 21, "owner", "Is it safe while it builds?"),
-  message(211, 21, "bot:harbor", "Yes. It builds in the background and bookings keep working. On the copy it took four minutes."),
+  message(208, 21, "owner", "Is it safe while it builds?"),
+  message(209, 21, "bot:harbor", "Yes. It builds in the background and bookings keep working. On the copy it took four minutes."),
+  message(211, 22, "bot:harbor", "Found it: the feed ends at midnight."),
   message(212, 21, "owner", "Good. Put it on staging first."),
 ];
 

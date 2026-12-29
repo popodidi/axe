@@ -26,6 +26,7 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 30000 }
 - tapOn: "Show threads of harbor"
 - extendedWaitUntil: { visible: "Slow checkout.*", timeout: 10000 }
+- assertVisible: "Calendar sync bug.*"
 - takeScreenshot: 3-chats-${MODE}
 - tapOn: { id: "chat-c1" }
 - extendedWaitUntil: { visible: ".*Three invoices are late.*", timeout: 10000 }
