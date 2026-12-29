@@ -1,3 +1,4 @@
+Action.addPin = 28
 Action.addRuntime = 18
 Action.cancelNodeStt = 24
 Action.createBot = 17
@@ -17,10 +18,12 @@ Action.other = 1
 Action.pairChat = 8
 Action.pressButton = 4
 Action.removeNodeStt = 25
+Action.removePin = 30
 Action.renameBot = 26
 Action.resetRunLog = 13
 Action.sendMessage = 2
 Action.setNodeStt = 22
+Action.setPin = 29
 Action.startThread = 6
 Action.stopRun = 27
 Action.submitForm = 21

@@ -799,6 +799,9 @@ enum Action {
   ACTION_REMOVE_NODE_STT = 25 [(name) = "removeNodeStt"];
   ACTION_RENAMEBOT = 26 [(name) = "renameBot"];
   ACTION_STOPRUN = 27 [(name) = "stopRun"];
+  ACTION_ADDPIN = 28 [(name) = "addPin"];
+  ACTION_SETPIN = 29 [(name) = "setPin"];
+  ACTION_REMOVEPIN = 30 [(name) = "removePin"];
 }
 
 // A button or field of Axe (macOS), by the fixed id it has in the code. Its text is never sent.

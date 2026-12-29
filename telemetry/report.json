@@ -336,6 +336,7 @@
   },
   "names": {
     "action": [
+      "addPin",
       "addRuntime",
       "cancelNodeStt",
       "createBot",
@@ -354,10 +355,12 @@
       "pairChat",
       "pressButton",
       "removeNodeStt",
+      "removePin",
       "renameBot",
       "resetRunLog",
       "sendMessage",
       "setNodeStt",
+      "setPin",
       "startThread",
       "stopRun",
       "submitForm",
