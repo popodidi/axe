@@ -85,8 +85,8 @@ end_reason: string | null, log_path: string, current_activity: string | null, la
 
 export type Bot = { id: number, name: string, 
 /**
- * Derived: its first choice, the target of the first entry of the rule
- * naming it ([`crate::rule::first_targets`]), else the default agent.
+ * Derived: its first choice, the target of the first entry of its own
+ * rule ([`crate::rule::bot_rule`]), else the default agent.
  * On a claimed run, the runtime it runs on.
  */
 agent: string, identity: string, conduct: string, notes: string, 
@@ -144,7 +144,7 @@ retro: RetroConfig,
  */
 rotation: Rotation, 
 /**
- * Derived: the next different target in the rule naming it after
+ * Derived: the next different target in its own rule after
  * [`Bot::agent`] ([`crate::rule::first_targets`]). `None`: none.
  */
 backup?: string, 
@@ -211,8 +211,8 @@ why: string, };
 
 export type BotDetail = { wake_hold: WakeHold | null, id: number, name: string, 
 /**
- * Derived: its first choice, the target of the first entry of the rule
- * naming it ([`crate::rule::first_targets`]), else the default agent.
+ * Derived: its first choice, the target of the first entry of its own
+ * rule ([`crate::rule::bot_rule`]), else the default agent.
  * On a claimed run, the runtime it runs on.
  */
 agent: string, identity: string, conduct: string, notes: string, 
@@ -270,7 +270,7 @@ retro: RetroConfig,
  */
 rotation: Rotation, 
 /**
- * Derived: the next different target in the rule naming it after
+ * Derived: the next different target in its own rule after
  * [`Bot::agent`] ([`crate::rule::first_targets`]). `None`: none.
  */
 backup?: string, 

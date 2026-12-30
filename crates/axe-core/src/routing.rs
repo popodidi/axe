@@ -877,7 +877,8 @@ mod tests {
     fn a_runtime_only_a_channel_rule_names_is_used() {
         let v = view(&[("claude-1", "claude", "ok"), ("codex-1", "codex", "ok")]);
         let bots = [bot("a", "claude-1", None)];
-        let own = rule(1, &["bot=a"], "claude-1");
+        let mut own = rule(1, &["bot=a"], "claude-code");
+        own.uses = vec![crate::rule::Use::rule_entry("claude-1")];
         let mut channel = rule(2, &["bot=a", "channel=telegram"], "codex");
         channel.uses = vec![crate::rule::Use::rule_entry("codex-1")];
         assert!(!Routing::build(&v, &bots, std::slice::from_ref(&own)).used("codex-1", "codex"));
