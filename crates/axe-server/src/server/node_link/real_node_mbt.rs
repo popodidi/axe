@@ -1616,6 +1616,7 @@ const STORIES: &[(&str, Story)] = &[
     ("abort while the network is down", abort_while_cut_off),
     ("a claim answered too late, offered again", late_claim_offered),
     ("a claim answered too late, nothing offered", late_claim_alone),
+    ("a start answered after the outage", late_start),
 ];
 
 #[test]
@@ -1657,6 +1658,21 @@ impl Rig {
             true => self.step(&d),
             false => Err(format!("cannot be: {d}")),
         }
+    }
+
+    /// Lets everything go on until a node asks the server to do `ask` for
+    /// `w`: the node, and its request.
+    fn until_asked(&mut self, w: Work, ask: Ask) -> Result<(Node, u64), String> {
+        for _ in 0..20 {
+            self.all(Step::Later(1))?;
+            self.all(Step::Pass)?;
+            self.flow(|m, d| m.asks(d, w, ask))?;
+            let mut waits = self.requests().concat().into_iter();
+            if let Some(Do::Arrive(n, id, _)) = waits.find(|d| self.b.model.asks(d, w, ask)) {
+                return Ok((n, id));
+            }
+        }
+        Err(format!("nobody asks: {ask:?} of {w}"))
     }
 
     /// The process of the open run of `w`, and its node.
@@ -1730,20 +1746,7 @@ fn abort_while_cut_off(rig: &mut Rig) -> Result<(), String> {
 fn late_claim(rig: &mut Rig, offered: bool) -> Result<(), String> {
     let b = Work(Kind::Bot, 0);
     rig.boot()?;
-    let mut claim = None;
-    for _ in 0..20 {
-        rig.all(Step::Later(1))?;
-        rig.all(Step::Pass)?;
-        rig.flow(|m, d| m.asks(d, b, Ask::Claim))?;
-        let mut waits = rig.requests().concat().into_iter();
-        claim = waits.find(|d| rig.b.model.asks(d, b, Ask::Claim));
-        if claim.is_some() {
-            break;
-        }
-    }
-    let Some(Do::Arrive(n, id, _)) = claim else {
-        return Err("no claim".into());
-    };
+    let (n, id) = rig.until_asked(b, Ask::Claim)?;
     rig.step(&Do::Arrive(n, id, true))?;
     is!(rig.b.model.open(b).is_some());
     rig.all(Step::Silent(n))?;
@@ -1768,4 +1771,24 @@ fn late_claim_offered(rig: &mut Rig) -> Result<(), String> {
 
 fn late_claim_alone(rig: &mut Rig) -> Result<(), String> {
     late_claim(rig, false)
+}
+
+/// The answer to the start of a task's run is lost, and comes after a long
+/// outage: before the server hears which runs the node has.
+fn late_start(rig: &mut Rig) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    rig.boot()?;
+    let (n, id) = rig.until_asked(t, Ask::Start)?;
+    rig.step(&Do::Arrive(n, id, true))?;
+    rig.all(Step::Silent(n))?;
+    for _ in 0..10 {
+        rig.all(Step::Later(15))?;
+        rig.all(Step::Pass)?;
+    }
+    rig.all(Step::Back(n))?;
+    for _ in 0..12 {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, d| *d == Do::Hear(n))?;
+    }
+    rig.live(30)
 }

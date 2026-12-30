@@ -529,9 +529,7 @@ impl Supervisor {
             if !p.alive() && p.pending.is_none() {
                 p.svc = d.clone();
             }
-            // One that is turned off runs under its lease until it is gone: the
-            // self-fence still ends it.
-            if !refenced && (d.enabled || !p.alive()) {
+            if !refenced {
                 p.svc.fence = d.fence;
             }
             p.svc.enabled = d.enabled;

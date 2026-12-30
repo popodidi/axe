@@ -3230,6 +3230,7 @@ impl Dispatcher {
             );
         }
         self.services.stop_all();
+        self.store.push.service_pids.lock().unwrap().clear();
         self.on_service_link();
         self.report_services();
         self.send_service_notices();

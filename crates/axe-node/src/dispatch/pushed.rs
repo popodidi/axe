@@ -226,10 +226,9 @@ impl Dispatcher {
         let Some(c) = claimed else {
             return Ok("stale_fence");
         };
-        // Its own number, not the reply's: an answer that comes late may name
-        // that of a newer offer, or none.
-        self.store
-            .set_fence(format!("bot_run:{}", c.run), d.fence)?;
+        if let Some(f) = c.fence {
+            self.store.set_fence(format!("bot_run:{}", c.run), f)?;
+        }
         self.start_claimed_bot(c, pick, config)?;
         Ok("accepted")
     }
