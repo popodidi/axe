@@ -321,7 +321,7 @@ test("an external axe on a local profile's port is attached and never stopped", 
   note(`external axe ${external.pid} attached, still running after Stop, Restart and ⌘Q`);
 });
 
-test("a node that cannot start, or cannot reach its server, says why in Settings → Local Node (task 4199)", async () => {
+test("a node that cannot start, or cannot reach its server, says why in Settings → Nodes (task 4199)", async () => {
   const { app, page } = await launch();
   await ready(page, "external", "off");
   const shots = process.env.AXE_MACOS_EVIDENCE ? dirname(process.env.AXE_MACOS_EVIDENCE) : userData;
@@ -329,7 +329,8 @@ test("a node that cannot start, or cannot reach its server, says why in Settings
     await page.getByRole("button", { name: /^Profile: / }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
     const dialog = page.getByRole("dialog", { name: "Settings" });
-    await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Local Node" }).click();
+    await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Nodes" }).click();
+    await dialog.locator("[data-control=node-open]").first().click();
     const node = dialog.getByTestId("local-node");
     await node.screenshot({ path: join(shots, `${name}.png`) });
     const text = (await node.textContent()) ?? "";

@@ -26,8 +26,10 @@
  *   and another profile whose range stops below the offer is named;
  * - a release whose schema is older than this Mac's is held, never
  *   offered;
- * - the state is the model's: phase, release and channel; a profile switch
- *   decides from the release list already fetched; a fault keeps an offer
+ * - the state is the model's: phase, release, channel and, when up to date,
+ *   the version that waits for the server; a profile switch decides from the
+ *   release list already fetched, and from the one a check it dropped still
+ *   brings; a fault keeps an offer
  *   already made, else shows an error;
  * - a 6-hour check leaves GitHub out only when our host says "nothing
  *   newer", Axe is up to date and GitHub is asked again within the day;
@@ -233,6 +235,11 @@ async function check(m: Model, r: Real) {
       expect(compareVersions(s.capped.latest, m.current)).toBeGreaterThan(0);
       if (s.release && s.phase !== "held") expect(compareVersions(s.capped.latest, s.release.version)).toBeGreaterThan(0);
     }
+    // Up to date: whatever is newer on the list last read waits for the server.
+    if (s.phase === "up_to_date") {
+      const newer = m.range ? m.fetched.filter((x) => x.channel === "beta" && compareVersions(x.version, m.current) > 0).map((x) => x.version) : [];
+      expect(s.capped?.latest ?? null).toBe(newer.sort(compareVersions).at(-1) ?? null);
+    }
     cov.guard("capped", !!s.capped);
   }
   cov.invariant("server_range");
@@ -411,8 +418,9 @@ class Switch implements Cmd {
 }
 
 /** A profile switch while a check waits on a slow GitHub: Axe drops that
- * check and decides from the list it already has; the same range (or Axe
- * Edge) keeps the check that was running. */
+ * check and decides from the list it already has, then from the list that
+ * check still brings; the same range (or Axe Edge) keeps the check that was
+ * running. */
 class SwitchMidCheck implements Cmd {
   constructor(readonly to: number) {}
   check(m: Readonly<Model>) {
@@ -426,9 +434,10 @@ class SwitchMidCheck implements Cmd {
     r.svc.serverChanged();
     if (changed) {
       recheck(m, r.gh);
-      // The dropped check still read the list; the 6-hour timer stands.
+      // The dropped check still read the list, and Axe decides from it; the 6-hour timer stands.
       m.fetched = [...m.published];
       m.githubAt = m.now;
+      checkOk(m, true);
     } else checkOk(m);
     open();
     await old;

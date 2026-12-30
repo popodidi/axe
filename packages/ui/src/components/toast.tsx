@@ -65,10 +65,11 @@ export function ToastProvider({ children, errorAction }: { children: ReactNode; 
 }
 
 export type ToastApi = {
-  show: (kind: ToastKind, title: ReactNode, description?: ReactNode) => string;
-  info: (title: ReactNode, description?: ReactNode) => string;
-  success: (title: ReactNode, description?: ReactNode) => string;
-  error: (title: ReactNode, description?: ReactNode) => string;
+  /** `about`: what it is about. A newer toast about the same thing takes the place of the last. */
+  show: (kind: ToastKind, title: ReactNode, description?: ReactNode, about?: string) => string;
+  info: (title: ReactNode, description?: ReactNode, about?: string) => string;
+  success: (title: ReactNode, description?: ReactNode, about?: string) => string;
+  error: (title: ReactNode, description?: ReactNode, about?: string) => string;
   dismiss: (id: string) => void;
 };
 
@@ -76,13 +77,13 @@ export type ToastApi = {
 export function useToast(): ToastApi {
   const manager = BaseToast.useToastManager();
   return useMemo(() => {
-    const show = (kind: ToastKind, title: ReactNode, description?: ReactNode) =>
-      manager.add({ type: kind, title, description, priority: kind === "error" ? "high" : "low" });
+    const show = (kind: ToastKind, title: ReactNode, description?: ReactNode, about?: string) =>
+      manager.add({ ...(about === undefined ? {} : { id: about }), type: kind, title, description, priority: kind === "error" ? "high" : "low" });
     return {
       show,
-      info: (t, d) => show("info", t, d),
-      success: (t, d) => show("success", t, d),
-      error: (t, d) => show("error", t, d),
+      info: (t, d, about) => show("info", t, d, about),
+      success: (t, d, about) => show("success", t, d, about),
+      error: (t, d, about) => show("error", t, d, about),
       dismiss: (id) => manager.close(id),
     };
   }, [manager]);

@@ -26,6 +26,9 @@ export type Filter =
   | { kind: "pills" | "select"; key: string; label: string; value: string; options: readonly Choice[] }
   | { kind: "search"; key: string; label: string; value: string; placeholder: string };
 
+/** A node or a runtime that a client with a settings page for it opens there; the widget itself changes nothing. */
+export type Managed = { node: string; runtime?: string };
+
 export type Row = {
   /** Names the row in its list. */
   key: string;
@@ -52,12 +55,14 @@ export type Row = {
   about?: string;
   /** What a tap does. Without one the row is only read. */
   action?: Action;
+  /** What it is, for a client that has a settings page for it. */
+  manages?: Managed;
   /** A row that opens in place: what is in it, or `null` while it is closed. */
   inside?: readonly Block[] | null;
 };
 
 /** One thing with its state and what is known about it. */
-export type Card = { key: string; mark: Mark; state: string; title: string; note?: string; blocks: readonly Block[] };
+export type Card = { key: string; mark: Mark; state: string; title: string; note?: string; manages?: Managed; blocks: readonly Block[] };
 
 /** A share of a whole; `percent` is null when not known, `high` when it is close to full. */
 export type Bar = { label: string; about: string; percent: number | null; text: string; detail?: string; high?: boolean };

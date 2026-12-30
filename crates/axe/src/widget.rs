@@ -15,10 +15,10 @@ use serde_json::{json, Value};
 
 use crate::client::Client;
 
-/// The manifest contract Desktop validates (`desktop/src/shared/canvas/contract.ts`).
+/// The manifest contract Desktop and the phone validate (`packages/client-core/src/widget-contract.ts`).
 pub const SCHEMA_VERSION: &str = "canvas.widget.v1";
-/// Largest bundle Desktop mounts (`MAX_WIDGET_BUNDLE_BYTES`,
-/// `desktop/src/shared/widget-sandbox.ts`).
+/// Largest bundle they mount (`MAX_WIDGET_BUNDLE_BYTES`,
+/// `packages/client-core/src/widget-sandbox.ts`).
 pub const MAX_BUNDLE_BYTES: usize = 2 * 1024 * 1024;
 /// Where a widget's manifest doc lives in the store.
 pub const PREFIX: &str = "widgets/";
@@ -223,7 +223,7 @@ fn print_json<T: serde::Serialize>(v: &T) -> Result<()> {
 
 // ---------- ids and the manifest ----------
 
-/// `WIDGET_ID_RE` in `contract.ts`: `^[a-z0-9][a-z0-9._-]{0,63}$`, and
+/// `WIDGET_ID_RE` in `widget-contract.ts`: `^[a-z0-9][a-z0-9._-]{0,63}$`, and
 /// never the bundled `axe.*` namespace.
 pub fn check_id(id: &str) -> Result<()> {
     let ok = !id.is_empty()
@@ -299,7 +299,7 @@ fn is_semver(v: &str) -> bool {
         })
 }
 
-/// The store-manifest checks of `validateManifest` (`contract.ts`) that
+/// The store-manifest checks of `validateManifest` (`widget-contract.ts`) that
 /// need no schema engine, so a bad manifest fails here rather than in the
 /// pane. `entry` is set by pack and not checked.
 pub fn check_manifest(m: &Value) -> Result<()> {
@@ -861,6 +861,30 @@ mod tests {
         }
         for bad in ["1.0", "1.0.0.0", "v1.0.0", "1.0.0-", "1.a.0"] {
             assert!(!is_semver(bad), "{bad}");
+        }
+    }
+
+    /// The cases `validateManifest` is tested with too, so the two agree.
+    #[test]
+    fn the_same_rules_as_the_clients() {
+        let rules: Value = serde_json::from_str(include_str!(
+            "../../../packages/client-core/src/widget-rules.json"
+        ))
+        .unwrap();
+        assert_eq!(rules["schemaVersion"], SCHEMA_VERSION);
+        assert_eq!(rules["maxBundleBytes"], MAX_BUNDLE_BYTES);
+        for case in rules["cases"].as_array().unwrap() {
+            let mut m = rules["manifest"].as_object().unwrap().clone();
+            for (k, v) in case["change"].as_object().unwrap() {
+                if v.is_null() {
+                    m.remove(k);
+                } else {
+                    m.insert(k.clone(), v.clone());
+                }
+            }
+            let ok = case["ok"] == true || case["only"] == "client";
+            let got = check_manifest(&Value::Object(m));
+            assert_eq!(got.is_ok(), ok, "{}: {got:?}", case["name"]);
         }
     }
 

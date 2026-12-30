@@ -10,11 +10,11 @@
  * with the model missing opens the picker instead of downloading silently;
  * and cancelling a transcription kills it in Main.
  */
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { MockApi, sttModels } from "../test/mock-api";
 import { eventually, mountApp, settle } from "../test/render";
-import { openSettings } from "../test/settings";
+import { openNode, openSettings } from "../test/settings";
 import { MODEL_READY } from "./components/composer";
 import { reloadVoicePrefs } from "./voice-prefs";
 
@@ -99,7 +99,20 @@ describe("Settings → Voice (this Mac)", () => {
   });
 });
 
-describe("Settings → Speech-to-Text (a node)", () => {
+describe("Settings → Nodes → Speech-to-text", () => {
+  it("does not call a model in use that is not downloaded yet", async () => {
+    const api = new MockApi();
+    api.nodes = [{ name: "mac", state: "active", connected: true }];
+    const { user } = await ready(api);
+    const dialog = await openSettings(user);
+    api.nodeStt.set("mac", { configured: "whisper-small", active: "whisper-small", default: "sensevoice-small", models: sttModels() });
+    await openNode(user, dialog, "mac");
+    await user.click(await waitFor(() => dialog.querySelector<HTMLElement>("[data-part=speech]")!));
+    const list = await within(dialog).findByRole("radiogroup", { name: "Speech model on mac" });
+    expect(list.textContent).not.toContain("in use");
+    expect(within(list).getAllByRole("listitem")[1]!.textContent).toContain("chosen, not downloaded yet");
+  });
+
   it("shows only the node's reported models and sets one on the server", async () => {
     const api = new MockApi();
     api.nodes = [
@@ -108,21 +121,28 @@ describe("Settings → Speech-to-Text (a node)", () => {
     ];
     api.nodeStt.set("gpu-1", { configured: null, active: "sensevoice-small", default: "sensevoice-small", models: sttModels("sensevoice-small").slice(0, 2) });
     const { user } = await ready(api);
-    const dialog = await openSettings(user, "Speech-to-Text");
-    const list = await within(dialog).findByRole("radiogroup", { name: "Speech model on mac" });
+    const dialog = await openSettings(user);
+    const speech = async (node: string) => {
+      await openNode(user, dialog, node);
+      await user.click(await waitFor(() => dialog.querySelector<HTMLElement>("[data-part=speech]")!));
+      return within(dialog).findByRole("radiogroup", { name: `Speech model on ${node}` });
+    };
+    const list = await speech("mac");
     expect(within(list).getAllByRole("radio").length).toBe(3);
     // Another node: only what it reported.
-    await user.click(within(dialog).getByRole("combobox", { name: "Node" }));
-    await user.click(await screen.findByRole("option", { name: "gpu-1" }));
-    const gpu = await within(dialog).findByRole("radiogroup", { name: "Speech model on gpu-1" });
+    await user.click(within(dialog).getByRole("button", { name: "mac" }));
+    await user.click(within(dialog).getByRole("button", { name: "Nodes", current: false }));
+    const gpu = await speech("gpu-1");
     expect(within(gpu).getAllByRole("radio").map((r) => (r as HTMLInputElement).value)).toEqual(["sensevoice-small", "whisper-small"]);
+    expect(within(gpu).getAllByRole("listitem")[0]!.textContent).toContain("in use");
     // Picking one it lacks sets it and the node downloads it.
     await user.click(within(gpu).getAllByRole("radio")[1]);
     expect(calls(api, "setNodeStt")).toEqual([["gpu-1", "whisper-small"]]);
     await eventually(() => expect(within(gpu).getByRole("progressbar", { name: "Downloading Whisper Small" })).toBeTruthy());
     await user.click(within(gpu).getByRole("button", { name: "Cancel downloading Whisper Small" }));
     expect(calls(api, "cancelNodeStt")).toEqual([["gpu-1", "whisper-small"]]);
-    await user.click(within(dialog).getByRole("button", { name: "Use default" }));
+    // The default one follows the default again.
+    await user.click(within(gpu).getAllByRole("radio")[0]);
     expect(calls(api, "setNodeStt").at(-1)).toEqual(["gpu-1", null]);
   });
 });

@@ -205,7 +205,7 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
 - For **This Mac**, opening **Settings** from the profile menu shows
   **Connection** → **Server** → **Status**: **Running** (or **Running (started
   outside Desktop, which never stops it)** if attached to an external server),
-  and **Local Node** → **Status**: **Connected** with its count of active runs.
+  and **Nodes** → this Mac → **Status**: **Connected** with its count of active runs.
 - A **Remote Server** on your local network (for example `http://axe.lan` or
   `http://192.168.1.20`): macOS 15 and later asks once whether **Axe**
   may find and connect to devices on your local network. Click **Allow**; it
@@ -668,7 +668,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
       there are several, with their login and health (ready, rate limited,
       needs login, failing) and the last failure. A node that is offline or
       does not answer says so in its own group. Counts of nodes online, runs,
-      ready runtimes and those needing a look sit on top.
+      ready runtimes and those needing a look sit on top. It only shows: a
+      click on a node or a runtime opens it in [Settings](#nodes).
     - `axe.goals` has two tabs. **Goals** (`GET /api/goals`): open goals
       (or **All**), active ones first, with their state, intent, bots and
       this week's spend against the budget; an active goal with no next
@@ -947,7 +948,7 @@ shown last, also when the window was closed or a web page or widget has focus.
 
 | Group | Sections | Saves |
 |---|---|---|
-| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Reset…** for the paired Telegram account; **Delete Profile…**) and **Local Node**; **Bots** (applied at once; see [Bots](#bots)); **Runtimes** (applied at once; see [Runtimes](#runtimes)); **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Bots, Runtimes, Speech-to-Text & Notification Rules at once |
+| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Reset…** for the paired Telegram account; **Delete Profile…**); **Bots** (applied at once; see [Bots](#bots)); **Nodes** (this Mac's own node first; applied at once; see [Nodes](#nodes)); **Runtimes** (applied at once; see [Runtimes](#runtimes)); **Routing** (applied at once; see [Routing](#routing)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection with **Discard** / **Save** or **Save & Reconnect**; the others at once |
 | **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly; **App icon**, see [App icon](#app-icon); and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Privacy** (see [Step 6c](#6c-privacy-and-problem-reports)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
@@ -994,6 +995,40 @@ key may not do is off, with the reason, and what the server does not have is not
 shown. A bot can open these pages with `axe rc`, but only you can press the
 actions.
 
+#### Nodes
+
+**Settings → Nodes** shows the computers the profile's bots work on
+(`desktop/src/renderer/components/nodes-settings.tsx`): this Mac first, with the
+switch that turns its [node](../concepts/architecture.md) on and off, then the others with
+their state and load. A click on one opens its page: its load on top, then its
+bots, runtimes, services, speech-to-text model, labels, log, version and key.
+This Mac's page also has its key, its folder and why it is not connected. A
+click on a node in the **Fleet** widget opens the same page, and a click on a
+runtime there opens it under [Runtimes](#runtimes).
+
+| Action | What it does | Asks first |
+|---|---|---|
+| **Add node** | Shows one command to run on the other computer, with a code that works once and for 10 minutes, and waits until that computer is there. Without a name, the first new node counts as that computer; **Not this one** keeps waiting. The code is gone when you leave the page | No |
+| The switch of this Mac | On: this Mac works for the profile's server. Off: what runs finishes, its services stop, and it stays enrolled unless you check **Also remove** | To turn it off |
+| **Drain** | No new task and no scheduled service run starts there. What runs finishes, and its bots go on answering. **Also stop its services** stops those too, until you undrain it | Yes |
+| **Undrain** | It takes new work again, and starts the services that Drain stopped | No |
+| **Speech-to-text** | The model it reads voice messages with. One it lacks is downloaded there, with its progress; **Cancel** stops that, and **Remove** deletes one that is not in use. A node that is offline takes your choice for when it is back | No |
+| **Labels** | Words for your own overview, such as `gpu` or `room=lab` | No |
+| **Move bots…** | Moves every bot that lives there to another node. It checks first and moves none unless all can go. Their sessions start over and their tunnels there close. The services of a bot with one node move along; a bot that may work on more nodes keeps only the new one, and its services stop until they are set up again. Axe names each before you confirm | Yes |
+| **Change key…** | A new key, shown once. You choose how long the old ones still work. A node that joined with a code made its own key, which stays | Yes |
+| **Fix stuck runs…** | For a node that broke: ends the runs it left open, and their tasks come to you. It needs a reason, and the server refuses it while the node is there | Yes |
+| **Remove…** | Takes away its access. While bots live only there or runs are open, only **Remove it anyway** with a reason does it, and Axe names the bots that stop. This Mac is removed by the app itself, which also forgets its key here, and only once no bot lives only there | Yes |
+
+Dictation in this app does not use a node's model: it has its own, under
+**Voice** ([Step 5c](#5c-voice-input)).
+
+**⌘K** finds each node by its name, each thing on its page (`logs workshop`),
+`add node`, and `local node` or `speech to text` for this Mac. Without a
+connection the last data stays, with its age, and every action is off; nothing
+is saved up for later. What your key may not do is off, with the reason, and
+what the server does not have is not shown. A bot can open these pages with
+`axe rc`, but only you can press the actions.
+
 #### Runtimes
 
 **Settings → Runtimes** shows every [runtime](../concepts/runtimes.md) of the
@@ -1029,6 +1064,34 @@ off; nothing is saved up for later. With a key that may not change runtimes the
 actions are off and the page says so. An action the server does not have is not
 shown. A bot can open these pages with `axe rc`, but only you can press the
 actions.
+
+#### Routing
+
+**Settings → Routing** shows which runtime does which work and which one takes
+over (`desktop/src/renderer/components/routing-settings.tsx`): the
+[rules](../concepts/runtimes.md) for tasks, in the order the server applies them,
+then each bot with its runtime and backup. The first line that fits a task
+decides, so **Everything else** is last. Without a rule for it, a task starts on
+any Claude and then on what its bot runs on. A line says so when nothing in it is
+ready, no node has it, or another rule always comes first.
+
+| Action | What it does | Asks first |
+|---|---|---|
+| **Add rule** | For tasks with a label, on a repo, of a bot or of a goal, for a kind of work, or for everything else: the runtime that does it, and the fallbacks in order. Only runtimes your nodes have are offered. The page warns when a bot's tasks would be left without a runtime that is ready, and names the rules the new one goes before | No |
+| **Change…** | Puts a rule with other runtimes in the place of this one. Work is never without a rule in between | No |
+| **Remove…** | The question says what takes over. What runs now goes on, and a started task keeps the runtime it began on | Yes |
+| A bot's line | Its **Runtime** and **Backup**, the same page as under [Bots](#bots), and what the server tries for it, in order, with the reason. When runs on one channel have a rule of their own, you can look at each channel | On its page |
+| **Check a task** | Finds a task by number or title and shows what the server tries for it, in order, and which rule decides: the same as `axe rule explain` | No |
+
+A rule with several conditions, a model, an effort or a node, one for a channel,
+and one that a bot made are shown whole. Axe only removes those; to change one
+use [`axe rule`](../concepts/runtimes.md).
+
+**⌘K** finds `add rule`, `check a task`, and a bot's page by its name with
+`routing`. Without a connection the last rules stay, with their age, and every
+action is off; nothing is saved up for later. What your key may not do is off,
+with the reason, and what the server does not have is not shown. A bot can open
+these pages with `axe rc`, but only you can press the actions.
 
 #### App icon
 
@@ -1162,13 +1225,12 @@ rm`, **Nodes** in the portal), Desktop joins this Mac again as a new node
 (names are never reused, so it gets the next suffix). The node itself
 authenticates by its own key only: it needs no API key or `AXE_TOKEN`.
 
-Turning the node off (**Settings** → **Local Node**, then **Save & Reconnect**,
-or **Save** on an idle profile) asks
+Turning the node off (the switch of this Mac in **Settings** → **Nodes**) asks
 **Stop local node `<name>`?**: **Drain & stop** lets its runs finish, stops it
 and keeps it enrolled, so its bots wait for it and turning it on again uses
 the same node. Check **Also remove `<name>` from the server and revoke its
-key** to remove it on the server instead (a node with bots on it is refused:
-move them first). Deleting the profile offers the same choice. Only one
+key** to remove it on the server instead (not while a bot lives only there:
+move it first). Deleting the profile offers the same choice. Only one
 profile is active at a time: switching to another profile stops this node.
 
 **Connect from a link:** `axe token pair` on the server's owner CLI (or
@@ -1180,7 +1242,7 @@ trades the pairing code for this Mac's own API key (`POST
 stores it like a typed key, creates a remote profile for that server and,
 with **Let agents run on this Mac** checked, enrolls this Mac as a node with
 that key (the same choice as **Also run a local node on this Mac** in
-**Settings** → **Local Node**). No key is typed. The code works once and only for 10 minutes;
+**Settings** → **Nodes** → this Mac). No key is typed. The code works once and only for 10 minutes;
 when it is used, expired or the server is older, the dialog says so and
 asks for an API key instead (`axe token create`). The key appears in
 `axe token list` as `Axe (<host name>)`; revoke it there to unpair.
@@ -1194,8 +1256,8 @@ instance** only for an instance's own address (`https://<id>.axe-os.app`);
 any other, including an instance's tunnel and blob hosts and plain `http://`,
 is noted as **Not the address of an Axe Cloud instance**.
 
-**What you should see:** **Settings** → **Local Node** shows **Node name**
-(with **auto-suffixed** when it got a suffix), **Identity**
+**What you should see:** **Settings** → **Nodes** → this Mac shows **Node name**
+(with **auto-suffixed** when it got a suffix), **Key**
 `ed25519:xxxx…xxxx (Keychain)` and **Status** `Connected · N active runs`;
 the node is listed by `axe node list` on the server.
 
@@ -1359,11 +1421,12 @@ uses, and **Remove** deletes one not in use
 then a model that already is. It does not follow a node's model. Models live in `~/.cache/axe/stt`, shared
 with a node on this Mac, so nothing downloads twice.
 
-Settings → Profile → **Speech-to-Text** sets the model a node transcribes
+**Settings** → **Nodes** → a node → **Speech-to-text** sets the model a node transcribes
 its bots' voice messages with, on the active profile's server: it lists
 only what that node reported, picking one it lacks downloads it there
-(progress, **Cancel**), and **Use default** goes back to SenseVoice-Small
-(`NodeModels` in `speech-models.tsx`; the API is
+(progress, **Cancel**), and picking SenseVoice-Small, the default, clears the setting. **Follow the default** does the same where the
+default was set by name
+(`nodes-settings.tsx`; the API is
 [Speech-to-text models](../reference/api.md#speech-to-text-models)).
 
 ## 5d. Notifications
@@ -1458,7 +1521,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `companion.messages` | read-only, owner-only | visible chat/thread ids (`private`) |
 | `settings.theme` | `system`, `dark`, `light` | color theme (`settings`) |
 | `settings.appIcon` | `light`, `dark`, `auto` | the Dock icon on this Mac (`settings`) |
-| `settings.open` (action) | `section`: `connection`, `runtimes`, `node`, `speech`, `rules`, `general`, `remote`, `voice`, `notifications`, `cli`, `privacy`, `updates` | opens Settings on that section, or moves an open one there with its unsaved edits kept (`view`) |
+| `settings.open` (action) | `section`: `connection`, `bots`, `nodes`, `runtimes`, `rules`, `general`, `remote`, `voice`, `notifications`, `cli`, `privacy`, `updates`; `node` and `speech` still open this Mac's page in `nodes` and its speech-to-text model | opens Settings on that section, or moves an open one there with its unsaved edits kept (`view`) |
 | `settings.close` (action) | none | closes Settings; refused with `rc_unavailable` while you have unsaved edits there (`view`) |
 | `settings.rules.*`, `settings.notifications.*` | see [Notification settings](#notification-settings-over-remote-control) | the controls of **Notification Rules** and **Notifications** (`settings`) |
 | `profile.active` | read-only | active profile name (`view`) |
@@ -1617,7 +1680,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   bridge. Desktop enforces host-owned trust tiers and rejects forged `axe.*`
   or `bundled` identities from store manifests.
   - **Views a widget may read** (`TIER2_ALLOWED_VIEW_KINDS` in
-    `desktop/src/shared/widget-sandbox.ts`): stats, tasks, docs, blob
+    `packages/client-core/src/widget-sandbox.ts`): stats, tasks, docs, blob
     metadata, tunnels, bots, nodes, runtimes and, from the operations
     views, `services.list` (a summary without env, command or paths),
     `node.metrics`, `goals.list` and `routines.list` (a summary without the
@@ -1853,6 +1916,49 @@ axe widget rm ops-pulse
   version, bundle and title, flagging an invalid one; `axe widget rm ID`
   is `axe doc rm widgets/<id>`.
 
+#### What a widget's page cannot do
+
+The page has no network of any kind, WebRTC included, and cannot make a
+browser look up a name or connect early. So some elements do not exist in it:
+`link`, `meta`, `base`, `object`, `embed` and every kind of frame. An
+`innerHTML` or `createElement` that asks for one gets an inert element
+(`<x-link>`); `document.write` and `XSLTProcessor` are gone, and so is parsing
+XML with a `DOCTYPE`. Styles go in a `<style>` element, and pictures in
+`data:` URLs. The rules are in `packages/client-core/src/widget-guard.ts`.
+
+#### A widget on the phone
+
+The phone app opens the same widgets, from the same published bundle and with
+the same limits: from a chat or search in a sheet, from a pin over the whole
+screen. A widget made for Desktop works there; to make it a good one:
+
+- **Narrow screens.** A phone is 360 to 430 px wide, less than most panes. Lay
+  the widget out with flexible widths, and set `sizing.minWidth` in the
+  manifest to the width it really needs. On a narrower screen the page keeps
+  that width and moves sideways under the finger, so 320 fits every phone.
+- **Turning.** `host.onResize` reports the new size when the phone turns, as it
+  does when a pane is dragged. Draw a chart again there.
+- **No hover and no right click.** What shows only while a pointer rests on
+  something cannot be reached. Put values beside the bars, or show them on a
+  tap, and make what is tapped at least 44 px high.
+- **Scrolling.** The page scrolls as a whole. A part with its own scrollbar
+  fights with the sheet for the finger.
+- **Text size.** The `--text-*` and `--lh-*` tokens grow with the text size set
+  on the phone, up to twice; sizes in `px` do not. Give rows room to grow.
+- **Theme.** The colour tokens follow the phone's light or dark setting.
+- **Opening things.** `host.openResource` opens one item for one tap, as a click
+  does on Desktop, and nothing without one. A web page must be `https`, and the
+  phone shows its address and asks before it opens. A link (`<a href>`) goes
+  nowhere by itself: call `openResource` when it is tapped.
+- **Out of sight.** A widget behind another pin or an opened item gets no new
+  data, and `host.onVisibilityChange` says so. Closing it ends its page.
+- **Not there:** the clipboard, files, camera, location, full screen, and what
+  a pane has of its own: its bindings and settings. A widget whose
+  `bindingsSchema` has `required` fields opens on Desktop only.
+
+On the phone a widget that sends more than 600 messages at once, or keeps
+sending more than 100 a second, is stopped, with a way to start it again.
+
 ## 6. Updates and Check for Updates
 
 The app is the channel: **Axe** follows `v*` releases and **Axe Edge**
@@ -1871,7 +1977,8 @@ release server publishes `desktop_compat` (`min`, `max`: Axe versions
 `>= min` and `< max`) on `GET /api/version`; an edge (`sha-<commit>`) or
 older server publishes none and bounds nothing
 (`desktop/src/shared/desktop-compat.ts`). Switching profiles decides again
-from the release list already fetched. Axe Edge ignores ranges.
+from the release list already fetched, and from the one a check it
+interrupted still brings. Axe Edge ignores ranges.
 
 Axe asks our server (`telemetry.axe-os.io`) for the newest version first, also
 with telemetry off, and GitHub for the release itself:

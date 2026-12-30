@@ -605,6 +605,7 @@ enum SourceFile {
   SOURCE_FILE_AXE_CORE_PIN_RS = 185 [(name) = "axe-core/pin.rs"];
   SOURCE_FILE_AXE_SERVICE_PIN_OPS_RS = 186 [(name) = "axe-service/pin_ops.rs"];
   SOURCE_FILE_AXE_CORE_SHOWN_TEXT_RS = 187 [(name) = "axe-core/shown_text.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_HOLDER_LINK_MBT_RS = 188 [(name) = "axe-server/server/node_link/holder_link_mbt.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.
@@ -1334,6 +1335,57 @@ enum Control {
   CONTROL_TELEGRAM_SWITCH = 486 [(name) = "telegram-switch"];
   CONTROL_TELEGRAM_TOKEN = 487 [(name) = "telegram-token"];
   CONTROL_TELEGRAM_DONE = 488 [(name) = "telegram-done"];
+  CONTROL_JOIN_COMMAND = 489 [(name) = "join-command"];
+  CONTROL_NODE_ADD = 490 [(name) = "node-add"];
+  CONTROL_NODE_BOT = 491 [(name) = "node-bot"];
+  CONTROL_NODE_CODE = 492 [(name) = "node-code"];
+  CONTROL_NODE_CODE_COPY = 493 [(name) = "node-code-copy"];
+  CONTROL_NODE_DRAIN = 494 [(name) = "node-drain"];
+  CONTROL_NODE_JOINED = 495 [(name) = "node-joined"];
+  CONTROL_NODE_KEY = 496 [(name) = "node-key"];
+  CONTROL_NODE_KEY_COPY = 497 [(name) = "node-key-copy"];
+  CONTROL_NODE_KEY_DONE = 498 [(name) = "node-key-done"];
+  CONTROL_NODE_KEY_GO = 499 [(name) = "node-key-go"];
+  CONTROL_NODE_KEY_SAVE = 500 [(name) = "node-key-save"];
+  CONTROL_NODE_KEY_USE = 501 [(name) = "node-key-use"];
+  CONTROL_NODE_LABEL_ADD = 502 [(name) = "node-label-add"];
+  CONTROL_NODE_LABEL_REMOVE = 503 [(name) = "node-label-remove"];
+  CONTROL_NODE_LOAD = 504 [(name) = "node-load"];
+  CONTROL_NODE_LOG = 505 [(name) = "node-log"];
+  CONTROL_NODE_LOGS_REFRESH = 506 [(name) = "node-logs-refresh"];
+  CONTROL_NODE_MOVE_GO = 507 [(name) = "node-move-go"];
+  CONTROL_NODE_OPEN = 508 [(name) = "node-open"];
+  CONTROL_NODE_PART = 509 [(name) = "node-part"];
+  CONTROL_NODE_REMOVE = 510 [(name) = "node-remove"];
+  CONTROL_NODE_RUNTIME = 511 [(name) = "node-runtime"];
+  CONTROL_NODE_START_COPY = 512 [(name) = "node-start-copy"];
+  CONTROL_NODE_SWITCH = 513 [(name) = "node-switch"];
+  CONTROL_NODE_UNDRAIN = 514 [(name) = "node-undrain"];
+  CONTROL_NODE_VOICE = 515 [(name) = "node-voice"];
+  CONTROL_NODE_WAITING = 516 [(name) = "node-waiting"];
+  CONTROL_NODES = 517;
+  CONTROL_NODES_BACK = 518 [(name) = "nodes-back"];
+  CONTROL_NODES_DENIED = 519 [(name) = "nodes-denied"];
+  CONTROL_NODES_OFFLINE = 520 [(name) = "nodes-offline"];
+  CONTROL_NODE_SPEECH_DEFAULT = 521 [(name) = "node-speech-default"];
+  CONTROL_NODE_WAIT_ON = 522 [(name) = "node-wait-on"];
+  CONTROL_ROUTING = 523;
+  CONTROL_ROUTING_ALL = 524 [(name) = "routing-all"];
+  CONTROL_ROUTING_BACK = 525 [(name) = "routing-back"];
+  CONTROL_ROUTING_BOT = 526 [(name) = "routing-bot"];
+  CONTROL_ROUTING_BOTS = 527 [(name) = "routing-bots"];
+  CONTROL_ROUTING_CHANNEL = 528 [(name) = "routing-channel"];
+  CONTROL_ROUTING_CHECK = 529 [(name) = "routing-check"];
+  CONTROL_ROUTING_DENIED = 530 [(name) = "routing-denied"];
+  CONTROL_ROUTING_EXPLAIN = 531 [(name) = "routing-explain"];
+  CONTROL_ROUTING_OFFLINE = 532 [(name) = "routing-offline"];
+  CONTROL_ROUTING_SPECIAL = 533 [(name) = "routing-special"];
+  CONTROL_ROUTING_TASK = 534 [(name) = "routing-task"];
+  CONTROL_ROUTING_TASKS = 535 [(name) = "routing-tasks"];
+  CONTROL_RULE_ADD = 536 [(name) = "rule-add"];
+  CONTROL_RULE_ORDER = 537 [(name) = "rule-order"];
+  CONTROL_RULE_SAVE = 538 [(name) = "rule-save"];
+  CONTROL_RULE_USES = 539 [(name) = "rule-uses"];
 }
 
 // A key chord the app acts on. No other key is looked at.

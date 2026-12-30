@@ -9,9 +9,18 @@
  * overviews (`useTaskPane`). No actions: chat stays the mutation surface.
  */
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { buildFlow, groupTasks, nameStrands, ownerKey, plural, runCount } from "@axe-os/client-core";
+import {
+  buildFlow,
+  type CanvasBoxHost,
+  groupTasks,
+  type LinkModifiers,
+  nameStrands,
+  ownerKey,
+  type PaneInstance,
+  plural,
+  runCount,
+} from "@axe-os/client-core";
 import { usePageFind } from "../../find/find";
-import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../../shared/canvas/contract";
 import { useConfigure, useTaskPane } from "./overview-parts";
 import { loadOf, usePulseData } from "./pulse-data";
 import { PulseGraph } from "./pulse-graph";

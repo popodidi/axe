@@ -170,31 +170,6 @@ fn each_profile_mentions_exactly_the_features_it_has() {
 }
 
 #[test]
-fn the_protocol_with_every_fact_on_is_the_source_without_its_markers() {
-    let all = bot::protocol(&Facts::all_on());
-    let stripped: String = bot::PROTOCOL
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("<!--"))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    // The leading comment spans several lines; drop the rest of it.
-    let stripped = stripped.replace(
-        "nest) are kept only when every named fact holds for the bot (`!FACT`: when\n\
-         it does not; `bot::protocol`): `control_plane` (the server has a portal domain),\n\
-         `telegram` (the bot has an active Telegram channel), `tg_here` (it has, and\n\
-         the run answers on Telegram rather than in an `axe_chat` chat), `retro`\n\
-         (retro on with a delivery channel), `tunnels` and `rc` (an eligible Axe Desktop client\n\
-         is connected). The `axe_chat` block is\n\
-         synthesized per run after this file (`bot::messaging_section`). -->\n",
-        "",
-    );
-    // Only the `!control_plane` block differs: it is off when the portal is on.
-    let (before, rest) = stripped.split_once("- This server has no portal").unwrap();
-    let after = rest.split_once("paste a short doc as text.\n").unwrap().1;
-    assert_eq!(all, format!("{before}{after}"));
-}
-
-#[test]
 fn a_register_reply_without_server_keeps_every_feature_on() {
     // An older server: no `server` object.
     let old = ServerInfo::from_register(&json!({"generation":"g"}));

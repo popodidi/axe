@@ -21,7 +21,7 @@ function textsIn(root: Node): string[] {
 it.each(widgetSamples)("$name: says and does what the phone does", ({ blocks }) => {
   const did: Action[] = [];
   const type = vi.fn();
-  const ctx: BlockContext = { name: "sample", paneId: "p", shown: null, typed: {}, act: (a) => void did.push(a), type };
+  const ctx: BlockContext = { name: "sample", paneId: "p", shown: null, typed: {}, act: (a) => void did.push(a), type, manage: () => undefined };
   const { container } = render(<Blocks blocks={blocks} ctx={ctx} />);
   expect(sorted(textsIn(container))).toEqual(sorted(textsOf(blocks)));
 

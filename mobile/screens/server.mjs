@@ -1,7 +1,10 @@
 /** The tests' made-up server (src/test/fake-server.ts) on a real port, for the app on an emulator or simulator. */
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
+import { listen } from "../../packages/client-core/breakout/listener.mjs";
 import { chat, FakeServer, message, NOW } from "../src/test/fake-server.ts";
+import { addWidgets } from "./widgets/index.mjs";
+import { attempted } from "./said.mjs";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const fake = new FakeServer();
@@ -27,6 +30,17 @@ fake.messages = [
   message(211, 22, "bot:harbor", "Found it: the feed ends at midnight."),
   message(212, 21, "owner", "Good. Put it on staging first."),
 ];
+
+// Where the break-out widget tries to get to, as this phone reaches it, and
+// what each copy says of its attempts (breakout.yaml): held.mjs asks for both.
+const said = {};
+const OUT = Number(process.env.OUT_PORT ?? 8788);
+const near = process.env.OUT_HOST ?? "127.0.0.1";
+// An emulator reaches this machine's own localhost at 10.0.2.2.
+const at = near === "10.0.2.2" ? "127.0.0.1" : near;
+const outside = await listen(OUT, at);
+addWidgets(fake, { beacon: `http://${near}:${OUT}`, udp: `${near}:${OUT}` });
+fake.messages.push(message(213, 2, "bot:harbor", "How full the calendar is, live: widget:calendar-load", { refs: [{ kind: "widget", id: "calendar-load" }] }));
 
 const GIB = 2 ** 30;
 fake.nodes = [
@@ -60,9 +74,26 @@ const started = Date.now();
 const today = (json) => json.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => new Date(Date.parse(at) - NOW + started).toISOString());
 
 const http = createServer(async (req, res) => {
+  if (req.url === "/heard") {
+    const heard = [...outside.heard];
+    // One of its own shows that it hears.
+    await (await fetch(`http://${at}:${OUT}/seen`)).text();
+    return void res.end(JSON.stringify({ heard, hears: outside.heard.includes("GET /seen") }));
+  }
+  if (req.url === "/said") return void res.end(JSON.stringify(said));
   let body = "";
   for await (const chunk of req) body += chunk;
+  if (req.url.startsWith("/said/")) {
+    const all = await attempted(body);
+    if (!all) return void res.writeHead(400).end(console.error(`not a report of the break-out widget: ${body.slice(0, 200)}`));
+    said[req.url.slice("/said/".length)] = all;
+    return void res.end();
+  }
   const r = await fake.answer(fake.origin + req.url, { method: req.method, headers: req.headers, body });
+  if (r.body) {
+    const { value } = await r.body.getReader().read();
+    return void res.writeHead(r.status, { "content-type": "application/octet-stream" }).end(value);
+  }
   res.writeHead(r.status, { "content-type": "application/json" });
   res.end(today(await r.text()));
 });

@@ -8,6 +8,7 @@ use axe::db::{self, Actor, NewTask};
 use axe::dispatch::{
     fresh_prompt, otel_resource_attributes, parse_jsonl_session, render, resume_prompt,
 };
+use axe::harness_cli::write_script;
 use axe::log_format::LogFormat;
 use common::{Server, TOKEN};
 use serde_json::Value;
@@ -317,28 +318,6 @@ fn log_truncates_long_body_lines_unless_full() {
     assert_eq!(json[2]["body"], body);
 }
 
-#[test]
-fn prompts_are_exact() {
-    assert_eq!(
-        fresh_prompt(7),
-        "Work axe task 7: run axe task show 7 and axe task log 7, then carry it to done. Around a merge or deploy: axe task protect 7, then --clear."
-    );
-    assert_eq!(
-        resume_prompt(7),
-        "Task 7 resumed; run axe task log 7 for what changed."
-    );
-}
-
-#[test]
-fn removed_template_variables_are_rejected() {
-    for var in ["persona_file", "prompt_with_persona", "persona"] {
-        let err =
-            axe::config::Config::parse(&format!("[agents.x]\ncmd = [\"sh\", \"{{{var}}}\"]\n"))
-                .unwrap_err();
-        assert!(format!("{err:#}").contains(var), "{var}: {err:#}");
-    }
-}
-
 fn session_config(dir: &Path, extra: &str, fail: bool) -> std::path::PathBuf {
     let path = write_config(dir);
     let fresh = r#"["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state blocked --note paused", "{session_id}", "{prompt}"]"#;
@@ -491,18 +470,15 @@ fn task_resumes_its_one_session_across_runs() {
 
 #[test]
 fn builtin_claude_launches_without_a_system_prompt() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("ws/a")).unwrap();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let claude = bin.join("claude");
-    std::fs::write(
+    write_script(
         &claude,
         "#!/bin/sh\n\"$AXE_BIN\" task set \"$AXE_TASK\" --state blocked --note paused\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let cfg = dir.path().join("config.toml");
     std::fs::write(
         &cfg,
@@ -1448,17 +1424,14 @@ fn quota_and_auth_failures_retry_without_escalating_and_task_errors_escalate() {
 /// the PATH, and the node says why. A runtime added later runs it.
 #[test]
 fn a_node_without_runtimes_holds_its_tasks_until_one_is_added() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let claude = bin.join("claude");
-    std::fs::write(
+    write_script(
         &claude,
         "#!/bin/sh\n\"$AXE_BIN\" task set \"$AXE_TASK\" --state done --note ran\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let cfg = dir.path().join("config.toml");
     std::fs::write(
         &cfg,

@@ -23,9 +23,9 @@ import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
-import type { BotsPage, RuntimesPage, SettingsSection } from "../shared/settings-sections";
+import { placeOf, type SettingsPage, type SettingsSection } from "../shared/settings-sections";
 import { SettingsDialog } from "./components/settings-dialog";
-import { useRuntimesRequest } from "./runtimes-request";
+import { useSettingsRequest } from "./settings-request";
 import { useVoiceSettingsRequest } from "./stt";
 import {
   ChromeButton,
@@ -263,12 +263,12 @@ function Shell() {
   // Settings mounts afresh on each open, on the active profile.
   const [opened, setOpened] = useState(0);
   // An open Settings moves to the section asked for, its unsaved edits kept.
-  const [target, setTarget] = useState<{ section?: SettingsSection; page?: RuntimesPage | BotsPage }>({});
-  const openAt = useCallback((at?: SettingsSection, page?: RuntimesPage | BotsPage) => {
+  const [target, setTarget] = useState<{ section?: SettingsSection; page?: SettingsPage["page"] }>({});
+  const openAt = useCallback((at?: SettingsSection, page?: SettingsPage["page"]) => {
     // ⌘K would stay open under the dialog.
     if (store.getState().cmdk) store.getState().setCmdk(false);
-    // Bots or Runtimes asked for again starts at its list, not at the page left open.
-    setTarget({ section: at, ...(at === "runtimes" || at === "bots" ? { page: page ?? { k: "list" } } : {}) });
+    // Bots, Nodes, Runtimes or Routing asked for again starts at its list, not at the page left open.
+    setTarget({ section: at, ...(at === "runtimes" || at === "bots" || at === "nodes" || at === "routing" ? { page: page ?? { k: "list" } } : {}) });
     setSettings((wasOpen) => {
       if (!wasOpen) setOpened((n) => n + 1);
       return true;
@@ -286,10 +286,11 @@ function Shell() {
   /** Settings for remote control: `close` is refused while the owner has unsaved edits there. */
   const rcSettings = useMemo(
     () => ({
-      open: (at: SettingsSection) => {
-        if (loginRef.current) return false;
-        shownSectionRef.current = at;
-        openAt(at);
+      open: (name: string) => {
+        const at = placeOf(name);
+        if (loginRef.current || !at) return false;
+        shownSectionRef.current = at.section;
+        openAt(at.section, at.page);
         return true;
       },
       close: () => {
@@ -323,8 +324,8 @@ function Shell() {
   useProvidePrivacy(useMemo(() => ({ report, settings: () => openAt("privacy"), canReport: true }), [report, openAt]));
   // The voice menu's "Manage models…".
   useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
-  // Whatever waits on a runtime links to the place that fixes it.
-  useRuntimesRequest(useCallback((page) => openAt("runtimes", page), [openAt]));
+  // A runtime to fix, a node or runtime of the Fleet widget.
+  useSettingsRequest(useCallback((at) => openAt(at.section, at.page), [openAt]));
   // App chords pressed in a focused web or widget pane (⌘K and friends).
   useEffect(() => api.onAppKey?.((ev) => replayAppKey(ev)), [api]);
   useEffect(() => clickOnModifiedEnter(), []);
@@ -641,6 +642,7 @@ function Shell() {
           onCommand={command}
           local={active?.server.mode === "local"}
           nodeRunning={state.activation.node === "running"}
+          ownNode={active?.node.enrollment?.name ?? null}
           onWidth={(w) => void api.updateProfile(activeId, { sideWidth: w })}
           onRailWidth={(w) => void api.updateProfile(activeId, { railWidth: w })}
           drive={drive}

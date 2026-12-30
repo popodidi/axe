@@ -7,8 +7,15 @@
  */
 import { useToast } from "@axe-os/ui";
 import { useEffect } from "react";
-import { authorizeTier2Capabilities, type WidgetBlockedEvent, type WidgetDataPaused } from "../shared/widget-sandbox";
-import type { PaneInstance, ReadinessState, WidgetManifest, WidgetRegistry } from "../shared/canvas/contract";
+import type { WidgetDataPaused } from "../shared/widget-sandbox";
+import {
+  authorizeTier2Capabilities,
+  type PaneInstance,
+  type ReadinessState,
+  type WidgetBlockedEvent,
+  type WidgetManifest,
+  type WidgetRegistry,
+} from "@axe-os/client-core";
 import type { AxeApi, Result } from "../shared/ipc";
 import { ruleSettings, type RuleData } from "../shared/notify-rules";
 import type { CompanionSide } from "../shared/profiles";
@@ -116,7 +123,7 @@ export function windowSummary(store: HudStore, workspace?: WorkspaceStoreApi, se
 
 /** Settings as remote control reaches it: the dialog, and the notification rules on the server. */
 export type RcSettingsUi = {
-  open(section: SettingsSection): boolean | void;
+  open(section: string): boolean | void;
   /** False: the owner has unsaved edits there. */
   close(): boolean;
   /** The section shown; undefined: open, not on one yet; null: Settings is closed. */
@@ -887,7 +894,7 @@ export async function applyRc(
       const done = app && (await actApp(app, call.name, call.args));
       if (done) return done;
       if (settings && call.name === SETTINGS_OPEN.name) {
-        if (settings.open(call.args.section as SettingsSection) === false) return { ok: false, error: rcError(409, "rc_unavailable", "the owner is logging in a runtime or switching its bots", "wait until that is done") };
+        if (settings.open(String(call.args.section)) === false) return { ok: false, error: rcError(409, "rc_unavailable", "the owner is logging in a runtime or switching its bots", "wait until that is done") };
         return { ok: true, value: {} };
       }
       if (settings && call.name === SETTINGS_CLOSE.name) {

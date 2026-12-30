@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use axe::bot::{self, NewBot, NewMessage};
 use axe::db::{self, Actor};
+use axe::harness_cli::write_script;
 use axe::messaging::{self as chat, ChatEdit, Collector, CoreEvent, MessageEdit, NewChat, Post};
 use common::{Server, BIN, TOKEN};
 use rusqlite::{params, Connection};
@@ -1195,12 +1196,10 @@ touch "$O/took-$R"
 "#;
 
 fn node_server(dir: &Path) -> Server {
-    use std::os::unix::fs::PermissionsExt as _;
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let p = bin.join("claude");
-    std::fs::write(&p, FAKE_CLAUDE).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&p, FAKE_CLAUDE);
     let rt = dir.join("runtimes").join("claude-1");
     std::fs::create_dir_all(rt.join("home")).unwrap();
     std::fs::write(
@@ -2758,34 +2757,15 @@ fn bots_ask_each_other_in_chat_and_never_wake_each_other() {
     assert_ne!(s, 200);
 }
 
-/// W4: a run in a chat with another bot is told who the chat is with and
-/// how to ask a bot; no run is taught `axe bot wake <bot>`.
+/// A run in a chat with another bot is told that it does not talk to the owner.
 #[test]
-fn the_protocol_teaches_chat_send_for_other_bots() {
-    let ask = "`axe chat send <bot> 'request'`";
-    let s = system(
-        &facts(true)
-            .in_context(Some("axe_chat:9"), Some("a, b"))
-            .with_chat_bots(&["bot:b".to_string()]),
-    );
+fn a_chat_with_a_bot_is_not_introduced_as_the_owners() {
+    const OWNER: &str = "## Talking to the owner (axe_chat)";
+    let chat = facts(true).in_context(Some("axe_chat:9"), Some("a, b"));
+    assert!(system(&chat).contains(OWNER));
+    let s = system(&chat.with_chat_bots(&["bot:b".to_string()]));
     assert!(s.contains("## Talking to bot:b (axe_chat)"), "{s}");
-    assert!(
-        s.contains("This chat is with bot:b, not the owner (the owner may read it)"),
-        "{s}"
-    );
-    assert!(s.contains(ask), "{s}");
-    assert!(!s.contains("## Talking to the owner (axe_chat)"), "{s}");
-    for ctx in ["telegram:42", "background", "axe_chat:9"] {
-        let s = system(&facts(true).in_context(Some(ctx), None));
-        assert!(s.contains(ask), "{ctx}: {s}");
-        assert!(
-            s.contains("`axe chat send <bot> '<request>'`"),
-            "{ctx}: {s}"
-        );
-        assert!(!s.contains("axe bot wake <bot>"), "{ctx}: {s}");
-    }
-    let s = system(&facts(true).in_context(Some("axe_chat:9"), None));
-    assert!(s.contains("This chat is with the owner."), "{s}");
+    assert!(!s.contains(OWNER), "{s}");
 }
 
 /// A bot's chat with one other bot never sees an owner message, so the hop

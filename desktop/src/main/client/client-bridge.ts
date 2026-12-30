@@ -318,7 +318,7 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
 
   /** A bot's or task's runtime config with its placement (`plan`, `tuples`); read-only. */
   async placement(of: PlacementOf, signal?: AbortSignal): Promise<Result<unknown>> {
-    const q = "task" in of ? `task=${of.task}` : `bot=${encodeURIComponent(of.bot)}`;
+    const q = "task" in of ? `task=${of.task}` : `bot=${encodeURIComponent(of.bot)}${of.channel ? `&channel=${of.channel}` : ""}`;
     return this.request<unknown>("GET", `/api/runtime-config?${q}`, undefined, signal);
   }
 
@@ -387,19 +387,6 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
     } catch {
       return fail(0, "the server cannot be reached");
     }
-  }
-
-  /** Docs under `prefix` (`GET /api/docs?prefix=`): path, size, version, updated_at. */
-  async listDocs(prefix: string, signal?: AbortSignal): Promise<Result<import("@axe-os/api-types").DocEntry[]>> {
-    const p = new URLSearchParams({ prefix });
-    const r = await this.request<unknown>("GET", `/api/docs?${p}`, undefined, signal);
-    if (!r.ok) return r;
-    const raw = Array.isArray(r.value) ? r.value : [];
-    const docs = raw.filter(
-      (d): d is import("@axe-os/api-types").DocEntry =>
-        !!d && typeof d === "object" && typeof (d as { path?: unknown }).path === "string" && typeof (d as { version?: unknown }).version === "string",
-    );
-    return { ok: true, value: docs };
   }
 
   docComment(write: DocCommentWrite): Promise<Result<DocCommentResult>> {

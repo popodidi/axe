@@ -412,8 +412,6 @@ fn a_node_raises_notices_only_for_services_it_runs() {
         "--command",
         "sleep 30",
     ]);
-    let fa = a.report(&srv, json!({}), json!({}))["ys"]["fence"].clone();
-    assert!(fa.is_null(), "a bot on one node runs no fence: {fa}");
     let wakes = |srv: &Server| srv.get("/api/bots/y/wakes").as_array().unwrap().len();
     let before = wakes(&srv);
     let notice = |n: &Node, id: Option<&str>, bot: &str| {
@@ -430,6 +428,12 @@ fn a_node_raises_notices_only_for_services_it_runs() {
             Some(body),
         )
     };
+    // No node holds ys yet, and it is a's: refused, not failed. The node
+    // sends a failed notice again, and its later ones wait behind it.
+    let (s, v) = notice(&b, Some("b"), "y");
+    assert_eq!(s, 403, "{v}");
+    let fa = a.report(&srv, json!({}), json!({}))["ys"]["fence"].clone();
+    assert!(fa.is_null(), "a bot on one node runs no fence: {fa}");
     // b does not run ys: refused, by its own id, by none (its key's node)
     // or naming a (the node gate).
     for id in [Some("b"), None, Some("a")] {

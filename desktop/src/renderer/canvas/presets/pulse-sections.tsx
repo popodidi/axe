@@ -2,9 +2,12 @@
 import {
   age,
   cronWords,
+  type Finished,
   GROUP_NOTE,
+  type LinkModifiers,
   nodeLoad,
   nodeName,
+  type NodeRuntimes,
   nodeTitle,
   openDeps,
   ownerKey,
@@ -14,20 +17,17 @@ import {
   serviceNode,
   serviceOwner,
   since,
-  type Finished,
-  type NodeRuntimes,
   type TaskGroups,
 } from "@axe-os/client-core";
 import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import type { NodeSeries, NodeSummary, RoutineSummary, RuntimeReport, ServiceSummary, TaskSummary } from "@axe-os/api-types";
 import { serviceFailing, serviceState, type NodeMetricsSnapshot, type RoutinesListSnapshot, type ServicesListSnapshot } from "@axe-os/data-hub";
 import { TaskDot } from "@axe-os/ui";
-import type { LinkModifiers } from "../../../shared/canvas/contract";
 import { useFindFold } from "../../find/folds";
 import { loadOf, type PulseData } from "./pulse-data";
 import { count, Empty, Heatmap, hourLabel, hourTotals, Meter, MoreList, shortDay, StackedDays, usd } from "./pulse-parts";
 import { DAYS, doneByDay, heatOf, spendByDay, stackDays, sum, type Lens } from "./pulse-stats";
-import { requestRuntimes } from "../../runtimes-request";
+import { requestRuntimes } from "../../settings-request";
 import styles from "./pulse-preset.module.css";
 
 type OpenTask = (taskId: number, e: LinkModifiers) => void;

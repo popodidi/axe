@@ -24,7 +24,7 @@ import {
   type BrowserPaneState,
   type BrowserZoomAction,
 } from "../../../shared/browser";
-import type { CanvasBoxHost, PaneBadge, PaneInstance } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, PaneBadge, PaneInstance } from "@axe-os/client-core";
 import { useAxe } from "../../api";
 import { FindContext, useViewFind } from "../../find/find";
 import { useConnection } from "../../use-connection";

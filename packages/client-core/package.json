@@ -11,6 +11,8 @@
     "./bots": "./src/bots.ts",
     "./channels": "./src/channels.ts",
     "./fleet-nodes": "./src/fleet-nodes.ts",
+    "./node-manage": "./src/node-manage.ts",
+    "./routing": "./src/routing.ts",
     "./rules": "./src/rules.ts",
     "./runtimes": "./src/runtimes.ts",
     "./sealing": "./src/sealing.ts",

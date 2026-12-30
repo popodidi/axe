@@ -223,7 +223,8 @@ test("a web page: focus stays in the field, the page's own keys reach find, noth
   await press(url, "Escape");
   await expect(box.getByRole("search")).toHaveCount(0);
   await expect.poll(async () => (await view(url)).focused).toBe(true);
-  expect(await view(url)).toMatchObject({ keys: [], selection: "", scrollY: 0 });
+  // The count comes before the page's next frame, and only that scrolls to the match.
+  await expect.poll(() => view(url)).toMatchObject({ keys: [], selection: "", scrollY: 0 });
   await expect.poll(async () => alike(await painted(url), plain)).toBe(true);
   // With find closed those keys are the page's.
   await press(url, "Escape");

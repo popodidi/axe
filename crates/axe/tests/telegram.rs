@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use axe::bot::{self, NewMessage};
 use axe::db;
+use axe::harness_cli::write_script;
 use axe::telegram::{QUEUED_WORD, READ_DONE, RESTART_WORD, SPINNER, THINKING_WORDS};
 use common::{Server, Worker, TOKEN};
 use serde_json::{json, Value};
@@ -1974,14 +1975,8 @@ fn fake_stt(cache: &Path) {
     std::fs::write(model.join("model.int8.onnx"), "").unwrap();
     std::fs::write(model.join("tokens.txt"), "").unwrap();
     let engine = bin.join("sherpa-onnx-offline");
-    std::fs::write(
-        &engine,
-        "#!/bin/sh\necho 'Elapsed seconds: 0.1 s' >&2\n\
-         echo '{\"lang\": \"<|en|>\", \"emotion\": \"<|NEUTRAL|>\", \"text\": \"ship it on friday\", \"tokens\": []}'\n",
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&engine, "#!/bin/sh\necho 'Elapsed seconds: 0.1 s' >&2\n\
+         echo '{\"lang\": \"<|en|>\", \"emotion\": \"<|NEUTRAL|>\", \"text\": \"ship it on friday\", \"tokens\": []}'\n");
 }
 
 /// A voice message that arrives while a run is live is transcribed by the
@@ -2072,20 +2067,17 @@ fn a_voice_message_during_a_run_is_transcribed_and_taken_by_a_hook() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_voice_wakes_audio_and_plain_transcript_reach_the_bot() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let claude = bin.join("claude");
-    std::fs::write(
+    write_script(
         &claude,
         r#"#!/bin/sh
 for a; do p="$a"; done
 printf '%s' "$p" > "$VOICE_OUT/prompt-$AXE_BOT_RUN"
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let extra = format!(
         "\n[agents.fakeclaude]\ncmd = [{:?}, \"{{prompt}}\"]\nsession = \"preset\"\nbot_args = []\n",
         claude.display().to_string()
@@ -2288,17 +2280,9 @@ fn voice_messages_reach_the_bot_as_marked_transcripts() {
     std::fs::write(model.join("model.int8.onnx"), "").unwrap();
     std::fs::write(model.join("tokens.txt"), "").unwrap();
     let engine = bin.join("sherpa-onnx-offline");
-    std::fs::write(
-        &engine,
-        "#!/bin/sh\nfor a; do w=\"$a\"; done\ncp \"$w\" \"$VOICE_OUT/heard.wav\"\nprintf '%s\\n' \"$*\" > \"$VOICE_OUT/engine-args\"\n\
+    write_script(&engine, "#!/bin/sh\nfor a; do w=\"$a\"; done\ncp \"$w\" \"$VOICE_OUT/heard.wav\"\nprintf '%s\\n' \"$*\" > \"$VOICE_OUT/engine-args\"\n\
          echo 'Elapsed seconds: 0.1 s' >&2\n\
-         echo '{\"lang\": \"<|en|>\", \"emotion\": \"<|NEUTRAL|>\", \"text\": \"ship it on friday\", \"tokens\": []}'\n",
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+         echo '{\"lang\": \"<|en|>\", \"emotion\": \"<|NEUTRAL|>\", \"text\": \"ship it on friday\", \"tokens\": []}'\n");
 
     let ogg = std::fs::read(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/voice/en-fleurs.ogg"),
@@ -8245,14 +8229,12 @@ esac
 /// set its runtimes.
 #[test]
 fn runtimes_log_in_first_and_routing_is_view_only() {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     for name in ["claude", "codex"] {
         let p = bin.join(name);
-        std::fs::write(&p, FAKE_LOGIN_CLI).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&p, FAKE_LOGIN_CLI);
     }
     let reg = dir.path().join("runtimes");
     std::fs::create_dir_all(&reg).unwrap();
@@ -8598,13 +8580,11 @@ fn owner_commands_and_their_api_twins_record_the_same_actions() {
 /// A rig whose node has a runtime registry (empty) and fake `claude` and
 /// `codex` CLIs, with `cos` paused; returns it with the node running.
 fn registry_rig(dir: &Path) -> (Rig, Worker) {
-    use std::os::unix::fs::PermissionsExt as _;
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     for name in ["claude", "codex"] {
         let p = bin.join(name);
-        std::fs::write(&p, FAKE_LOGIN_CLI).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&p, FAKE_LOGIN_CLI);
     }
     let reg = dir.join("runtimes");
     std::fs::create_dir_all(&reg).unwrap();
@@ -8814,13 +8794,11 @@ esac
 /// for the code; a second attempt replaces the form the first left open.
 #[test]
 fn a_cli_device_login_sends_the_owner_the_link_and_one_form() {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let p = bin.join("claude");
-    std::fs::write(&p, FAKE_GIVE_UP_LOGIN).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&p, FAKE_GIVE_UP_LOGIN);
     let reg = dir.path().join("runtimes");
     std::fs::create_dir_all(&reg).unwrap();
     let rig = Rig::with(&format!(
@@ -10015,22 +9993,16 @@ fn pin_primary(c: &rusqlite::Connection, bot: &str, rt: &str) {
 /// backup, and runs fresh again when returning to primary.
 #[test]
 fn telegram_recovery_queued_message_resumes_once_and_sessions_reset() {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     let log_file = dir.path().join("runs.log");
     let claude_script = dir.path().join("fake-claude.sh");
     let codex_script = dir.path().join("fake-codex.sh");
     for (script, tag) in [(&claude_script, "claude"), (&codex_script, "codex")] {
-        std::fs::write(
-            script,
-            format!(
+        write_script(script, &format!(
                 "#!/bin/sh\nprintf '%s:%s\\n' '{tag}' \"$*\" >> '{}'\n\
                  printf '{{\"type\":\"result\",\"session_id\":\"sess-{tag}-new\",\"result\":\"ok\"}}\\n'\n",
                 log_file.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ));
     }
 
     let cfg = recovery_runtimes_cfg(

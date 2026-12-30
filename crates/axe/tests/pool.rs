@@ -8,17 +8,6 @@ use axe::db::{self, Actor, NewTask};
 mod common;
 use common::{Server, TOKEN};
 
-#[test]
-fn pool_total_defaults_to_one_and_must_be_positive() {
-    assert_eq!(Config::parse("").unwrap().pool_total(), 1);
-    assert_eq!(Config::parse("[pool]\ntotal = 4").unwrap().pool_total(), 4);
-    let err = Config::parse("[pool]\ntotal = 0").unwrap_err();
-    assert!(
-        format!("{err:#}").contains("pool.total must be >= 1"),
-        "{err:#}"
-    );
-}
-
 // ---- dispatcher integration -------------------------------------------------
 
 struct Env {

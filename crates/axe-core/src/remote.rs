@@ -479,8 +479,10 @@ pub fn operation_to(
             };
             match (&claimed, &ctx) {
                 (Some(c), _) => events.extend(messaging::run_context_event(&tx, c.run)?),
+                // Not claimed: the lease goes unless this node's live run in
+                // the context still backs it (a repeated claim).
                 (None, Some(c)) if taken => {
-                    lease::release(&tx, BOT, c, id)?;
+                    lease::settle_context(&tx, c.parse()?)?;
                 }
                 _ => {}
             }
@@ -795,7 +797,8 @@ pub use crate::task_policy::{retry_wait, QUOTA_RETRY_SECONDS};
 
 /// What node operation `v` ([`operation`]) changes, for the server's
 /// change signal (`topic.rs`): run activity lines touch only `activity`, a
-/// bot run's steps only its bot, task operations `tasks`. Anything else (and
+/// bot run's steps only its bot, its start and end also the lists that show
+/// it, task operations `tasks`. Anything else (and
 /// a bot that cannot be found) touches every topic. `None`: an activity line
 /// the run already shows, which `result` says changed nothing.
 pub fn topics(conn: &Connection, v: &Value, result: &Value) -> Option<Topics> {
@@ -812,15 +815,16 @@ fn topics_of(conn: &Connection, op: &str, v: &Value) -> Topics {
         Ok(Some(id)) => Topics::bot(id),
         _ => Topics::all(),
     };
+    // The bot list says what each has live, the node list counts it.
+    let run_of = |id| bot(id).with(Topic::Bots).with(Topic::Node);
     match op {
         "activity" | "bot_activity" | "run_token" => Topics::of([Topic::Activity]),
         "bot_claim" => match b["bot"].as_str() {
-            Some(name) => bot(crate::bot::id_of(conn, name)).with(Topic::Node),
+            Some(name) => run_of(crate::bot::id_of(conn, name)),
             None => Topics::all(),
         },
-        // The node list counts its live runs.
         "bot_finish" => match b["run"].as_i64() {
-            Some(run) => bot(crate::bot::id_of_run(conn, run)).with(Topic::Node),
+            Some(run) => run_of(crate::bot::id_of_run(conn, run)),
             None => Topics::all(),
         },
         "bot_started" | "bot_transcript" => match b["run"].as_i64() {

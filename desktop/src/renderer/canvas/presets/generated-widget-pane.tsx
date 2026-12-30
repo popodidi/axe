@@ -26,7 +26,7 @@ import {
   storeManifestDocPath,
   type CanvasBoxHost,
   type PaneInstance,
-} from "../../../shared/canvas/contract";
+} from "@axe-os/client-core";
 import type { WidgetBounds, WidgetPaneState } from "../../../shared/widget-sandbox";
 import { useAxe } from "../../api";
 import { useViewFind } from "../../find/find";

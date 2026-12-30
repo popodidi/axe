@@ -12,7 +12,7 @@ import type { BotSummary } from "../../shared/api-types";
 import type { BotsPage } from "../../shared/settings-sections";
 import { useLiveRuns, useView } from "../bots-data";
 import { moveDrafts } from "../bot-drafts";
-import { Refusal, useBotWrites, type BotWrites } from "../bot-writes";
+import { aboutBot, Refusal, useBotWrites, type BotWrites } from "../bot-writes";
 import { useHubBots } from "../hub-client";
 import type { ItemActions } from "../link-menu";
 import { RenameBot } from "./rename-bot";
@@ -46,8 +46,8 @@ export type BotActions = {
   dialogs: ReactNode;
 };
 
-export function useBotActions({ profile, active = true, onSettings, onRenamed, onArchived }: { profile: string; /** The profile is in use. */ active?: boolean; onSettings?: (page: BotsPage) => void; onRenamed?: (from: string, to: string) => void; onArchived?: (bot: string) => void }): BotActions {
-  const writes = useBotWrites(profile);
+export function useBotActions({ profile, active = true, says = false, onSettings, onRenamed, onArchived }: { profile: string; /** The profile is in use. */ active?: boolean; /** The page says what the key may not do. */ says?: boolean; onSettings?: (page: BotsPage) => void; onRenamed?: (from: string, to: string) => void; onArchived?: (bot: string) => void }): BotActions {
+  const writes = useBotWrites(profile, says);
   const [asked, setAsked] = useState<Asked | null>(null);
   // Another profile is in use now: nothing asked for on this one goes to it.
   if (asked && (asked.profile !== profile || !active)) setAsked(null);
@@ -125,7 +125,7 @@ function StopDialog({ k, bot, open, writes, onClose }: DialogProps & { k: "pause
       confirmDisabled={!writes.can(right) || working || (k !== "reset" && !ready) || (k === "stop" && b.live_run === null)}
       onConfirm={async () => {
         await writes.send({ type: right, bot });
-        toast.success(k === "pause" ? `${bot} is paused` : k === "stop" ? `Stopped what ${bot} was doing` : `${bot} starts fresh`);
+        toast.success(k === "pause" ? `${bot} is paused` : k === "stop" ? `Stopped what ${bot} was doing` : `${bot} starts fresh`, undefined, aboutBot(bot));
       }}
     />
   );
@@ -188,7 +188,7 @@ function ArchiveDialog({ bot, open, writes, onClose, onArchived }: DialogProps) 
           setMore(/\bowns (.*?)(?:;|$)/i.exec(e.said)?.[1] ?? "open work");
           throw new Error("It owns open work. Choose who gets it.");
         }
-        toast.success(`${bot} is archived`, target ? `Its open work is now ${target}'s.` : undefined);
+        toast.success(`${bot} is archived`, target ? `Its open work is now ${target}'s.` : undefined, aboutBot(bot));
         onArchived?.(bot);
       }}
     >

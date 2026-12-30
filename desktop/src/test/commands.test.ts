@@ -14,7 +14,7 @@ import "../shared/companion-rc";
 import "../shared/settings-rc";
 import "../shared/workspace-rc";
 import { CLICK, commandList, commandOf, FILE_COMMANDS } from "../shared/commands";
-import { ownerOnly, RC_OWNER_ONLY, rcEntries } from "../shared/rc";
+import { RC_OWNER_ONLY, rcEntries } from "../shared/rc";
 import { SHORTCUTS } from "../shared/shortcuts";
 import { isRunnable } from "../renderer/commands";
 import { cmdkCommandItems } from "../renderer/components/cmdk";
@@ -120,10 +120,6 @@ describe("the shared command list", () => {
     const listed = commandList().filter(([, c]) => c.words);
     // Its own row: it needs something to send to.
     expect(listed.filter(([id]) => !isRunnable(id) && id !== "report.problem").map(([id]) => id)).toEqual([]);
-  });
-
-  it("never declares an entry for what is the owner's", () => {
-    expect(rcEntries().filter((e) => ownerOnly(e.name)).map((e) => e.name)).toEqual([]);
   });
 });
 

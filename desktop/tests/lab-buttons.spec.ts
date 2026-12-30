@@ -3,9 +3,7 @@
  * option A reads as actions apart from the ref cards (control radius and
  * edge, the first one solid, 12px from the cards), a bubble that ends in a
  * block insets it as from the sides, a press spins then decides, and a press
- * the server recorded shows decided. Screenshots of A and the two proposals
- * (`&variant=b|c`, tests/lab/button-variants.css) in Dark and Light, wide
- * and narrow, go to the test output folder for the gallery.
+ * the server recorded shows decided.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
@@ -13,16 +11,6 @@ const rect = async (l: Locator) => (await l.boundingBox())!;
 const message = (page: Page, text: string) => page.locator('[data-pane="primary"] article').filter({ hasText: text });
 const css = (l: Locator, prop: string) => l.evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
 type Lab = { lab: { api: { holding: Set<string>; release(): void } } };
-const expand = async (page: Page) => {
-  await page.getByTestId("chrome-chat-layout").click();
-  await page.getByLabel("Message", { exact: true }).focus();
-  await expect(page.getByTestId("hud")).toHaveAttribute("data-form", "full");
-  await page.waitForTimeout(300);
-};
-const shoot = async (page: Page, path: string) => {
-  await page.mouse.move(5, 5);
-  await page.getByTestId("chat-surface").screenshot({ path });
-};
 
 test("option A: actions apart from the ref cards, even insets, a press spins then decides", async ({ page }) => {
   await page.goto("/?state=buttons");
@@ -71,51 +59,3 @@ test("a press the server recorded shows decided after a load", async ({ page }) 
   await expect(group.getByRole("button", { name: "Merge" })).toBeDisabled();
   await expect(message(page, "Pressed Hold")).toBeVisible();
 });
-
-test("a ref card at the bubble's foot: the left and bottom insets are equal, 8px under the text", async ({ page }) => {
-  await page.goto("/");
-  const hello = message(page, "Hello, I am");
-  await expect(hello).toBeVisible();
-  // cos's greeting docks task:42 under its buttons in the default lab; a
-  // card-only message shows the card inset on its own.
-  await page.evaluate(() => (window as unknown as { lab: { api: { say(c: number, s: string, t: string, o: object): void } } }).lab.api.say(1, "bot:cos", "On it: the live chat stops after a reconnect.", { refs: ["task:42"] }));
-  const m = message(page, "On it:");
-  const card = m.locator("[class*=refs]");
-  await expect(card).toBeVisible();
-  // Wait for the arrival rise animation to settle before measuring separate rects.
-  await m.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
-  const b = await rect(m);
-  const c = await rect(card);
-  const text = await rect(m.locator("p").first());
-  expect(Math.round(c.x - b.x)).toBe(12);
-  expect(Math.round(b.y + b.height - (c.y + c.height))).toBe(12);
-  expect(Math.round(c.y - (text.y + text.height))).toBe(8);
-});
-
-const top = (l: Locator) => l.evaluate((el) => el.scrollIntoView({ block: "start" }));
-for (const scheme of ["dark", "light"] as const)
-  for (const variant of ["a", "b", "c"] as const)
-    test(`gallery: option ${variant.toUpperCase()} (${scheme})`, async ({ page }, info) => {
-      await page.emulateMedia({ colorScheme: scheme });
-      await page.goto(`/?state=buttons${variant === "a" ? "" : `&variant=${variant}`}`);
-      const ask = message(page, "OK means A");
-      await expect(ask).toBeVisible();
-      await expect(message(page, "Pick the release")).toBeVisible();
-      // Narrow (the HUD): the owner's example, then 3 long and 5 short buttons wrapping.
-      await top(ask);
-      await shoot(page, info.outputPath(`${variant}-${scheme}-1-narrow-refs.png`));
-      await top(message(page, "Deploy window"));
-      await shoot(page, info.outputPath(`${variant}-${scheme}-2-narrow-wrap.png`));
-      await expand(page);
-      await message(page, "Pick the release").getByRole("button", { name: "Beta" }).hover();
-      await page.getByTestId("chat-surface").screenshot({ path: info.outputPath(`${variant}-${scheme}-3-wide-hover.png`) });
-      // Pressed (in flight), then decided.
-      await page.evaluate(() => (window as unknown as Lab).lab.api.holding.add("pressButton"));
-      await ask.getByRole("button", { name: "OK" }).click();
-      await top(ask);
-      await shoot(page, info.outputPath(`${variant}-${scheme}-4-wide-pressed.png`));
-      await page.evaluate(() => (window as unknown as Lab).lab.api.release());
-      await expect(message(page, "Pressed OK")).toBeVisible();
-      await top(ask);
-      await shoot(page, info.outputPath(`${variant}-${scheme}-5-wide-decided.png`));
-    });

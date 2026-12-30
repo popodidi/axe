@@ -7,6 +7,7 @@
 //! re-exec, resume. Each node runs from its own copy of the binary, so the
 //! swap never touches cargo's.
 mod common;
+use axe::harness_cli::copy_program;
 use axe::version::PROTOCOL;
 use common::{Server, BIN, TOKEN};
 use serde_json::Value;
@@ -331,7 +332,7 @@ struct Node {
 impl Node {
     fn start(s: &Server, dir: &Path, releases: &str) -> Node {
         let exe = dir.join("bin/axe");
-        std::fs::copy(BIN, &exe).unwrap();
+        copy_program(Path::new(BIN), &exe);
         let log = dir.join("node.log");
         let mut c = s.node_cmd(
             &exe,
@@ -343,7 +344,7 @@ impl Node {
         );
         c.stdout(std::fs::File::create(dir.join("node.out")).unwrap())
             .stderr(std::fs::File::create(&log).unwrap());
-        let child = spawn(&mut c);
+        let child = c.spawn().unwrap();
         Node { child, exe, log }
     }
 
@@ -369,18 +370,6 @@ impl Drop for Node {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
-}
-
-/// Spawns `c`, retrying while another test still has a fresh copy of the
-/// binary open for writing (ETXTBSY).
-fn spawn(c: &mut std::process::Command) -> Child {
-    for _ in 0..50 {
-        match c.spawn() {
-            Err(e) if e.raw_os_error() == Some(26) => std::thread::sleep(Duration::from_millis(50)),
-            r => return r.unwrap(),
-        }
-    }
-    panic!("binary stayed busy");
 }
 
 /// A read past any raised `min_protocol`.
@@ -439,7 +428,7 @@ fn node_build(s: &Server) -> String {
 /// The real binary the release's wrapper runs.
 fn real(dir: &Path) -> PathBuf {
     let real = dir.join("bin/real-axe");
-    std::fs::copy(BIN, &real).unwrap();
+    copy_program(Path::new(BIN), &real);
     real
 }
 

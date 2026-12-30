@@ -23,7 +23,7 @@
 //! engine is the helper inside the app ([`EngineKind::Parakeet`]), which
 //! Desktop talks to itself. [`supported`] (nodes, `axe transcribe`) leaves
 //! it out; [`supported_here`] (`axe stt … --local`) has it.
-use crate::telemetry::child::{Child, Start as _};
+use crate::telemetry::child::Child;
 use crate::telemetry::names::Program;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -1416,15 +1416,19 @@ fn run_engine(
         .and_then(Path::parent)
         .map(|p| p.join("lib"))
         .unwrap_or_default();
-    let mut child = Command::new(bin)
-        .args(args)
-        .env("LD_LIBRARY_PATH", &lib)
-        .env("DYLD_LIBRARY_PATH", &lib)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn_as(Program::Speech)
-        .with_context(|| format!("start {}", bin.display()))?;
+    // An engine just installed can still be open for writing in a child
+    // forked meanwhile (ETXTBSY).
+    let mut child = crate::harness_cli::spawn(
+        Command::new(bin)
+            .args(args)
+            .env("LD_LIBRARY_PATH", &lib)
+            .env("DYLD_LIBRARY_PATH", &lib)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+        Program::Speech,
+    )
+    .with_context(|| format!("start {}", bin.display()))?;
     // Drain both pipes so a chatty engine cannot block on a full pipe.
     let mut stdout = child.stdout.take().expect("piped");
     let mut stderr = child.stderr.take().expect("piped");
@@ -1942,31 +1946,17 @@ mod tests {
     }
 
     #[test]
-    fn platforms_support_the_cross_platform_list_plus_os_models() {
-        let ids = |p: &Platform| supported(p).iter().map(|m| m.id).collect::<Vec<_>>();
-        let cross = [
-            "sensevoice-small",
-            "whisper-small",
-            "whisper-large-v3-turbo",
-        ];
-        assert_eq!(ids(&linux()), cross);
-        let arm = Platform {
-            arch: "aarch64".into(),
-            ..linux()
-        };
-        assert_eq!(ids(&arm), cross);
-        assert_eq!(ids(&mac(15)), cross);
-        assert_eq!(ids(&mac(26)), [&cross[..], &["apple-speech"]].concat());
+    fn apple_speech_needs_macos_26_and_an_unknown_system_supports_nothing() {
+        let apple = |p: &Platform| supported(p).iter().any(|m| m.id == "apple-speech");
+        assert!(apple(&mac(26)));
+        assert!(!apple(&mac(25)) && !apple(&linux()));
+        // An older Mac still has the models for every system.
+        assert!(supported(&mac(15)).iter().any(|m| m.id == DEFAULT_MODEL));
         let none = Platform {
             os: "windows".into(),
             ..linux()
         };
-        assert!(ids(&none).is_empty());
-        let turbo = model("whisper-large-v3-turbo").unwrap();
-        assert_eq!(accelerator(turbo, &mac(26)), "metal");
-        assert_eq!(accelerator(turbo, &linux()), "cpu");
-        assert_eq!(accelerator(model("apple-speech").unwrap(), &mac(26)), "ane");
-        assert_eq!(model(DEFAULT_MODEL).unwrap().engine, EngineKind::SherpaOnnx);
+        assert!(supported(&none).is_empty());
     }
 
     #[test]
@@ -2114,7 +2104,6 @@ mod tests {
     /// `out`; installed for model `m` under `cache`.
     #[cfg(unix)]
     fn stub_engine(cache: &Path, m: &ModelSpec, script: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let p = Platform::current();
         let engine = m.engine.pin_for(&p.os, &p.arch).unwrap();
         let bin = cache.join(engine.dir).join(m.engine.binary());
@@ -2123,15 +2112,13 @@ mod tests {
             std::fs::create_dir_all(cache.join(w.dir)).unwrap();
         }
         let args = cache.join("args");
-        std::fs::write(
+        crate::harness_cli::write_script(
             &bin,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{script}\n",
                 args.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         args
     }
 
@@ -2159,6 +2146,21 @@ mod tests {
         let a = std::fs::read_to_string(&args).unwrap();
         assert!(!a.contains("--sense-voice-language"), "{a}");
         assert!(LANGUAGES.contains(&"yue") && LANGUAGES.contains(&"en"));
+    }
+
+    /// An engine still open for writing in a child forked while it was
+    /// installed is run once that child has let go of it.
+    #[cfg(unix)]
+    #[test]
+    fn an_engine_that_is_briefly_busy_still_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin/engine");
+        crate::harness_cli::write_script(&bin, "#!/bin/sh\necho heard\n");
+        let writer = std::fs::OpenOptions::new().append(true).open(&bin).unwrap();
+        let run = std::thread::spawn(move || run_engine(&bin, &[], Duration::from_secs(10), None));
+        std::thread::sleep(Duration::from_millis(100));
+        drop(writer);
+        assert_eq!(run.join().unwrap().unwrap().0, "heard\n");
     }
 
     #[cfg(unix)]

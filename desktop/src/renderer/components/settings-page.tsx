@@ -1,5 +1,5 @@
 /**
- * What the panes of Settings that have pages inside share (Bots, Runtimes):
+ * What the panes of Settings that have pages inside share (Bots, Nodes, Runtimes, Routing):
  * a page with its header, scroller and footer, the way back, and why its
  * actions are off.
  */
@@ -7,6 +7,7 @@ import { ago } from "@axe-os/client-core";
 import { headerIcons, type Icon } from "@axe-os/tokens";
 import { DialogClose, IconShapes } from "@axe-os/ui";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import bots from "./bots-settings.module.css";
 import own from "./runtimes-settings.module.css";
 import styles from "./settings-dialog.module.css";
 
@@ -28,6 +29,16 @@ export const pic = (icon: Icon, text: ReactNode) => (
   </span>
 );
 
+/** At the end of a line that opens a page. */
+export const Chevron = () => (
+  <svg className={bots.chevron} viewBox="0 0 16 16" aria-hidden="true">
+    <path d="M6 3.5 10.5 8 6 12.5" />
+  </svg>
+);
+
+/** The footer of a page with nothing to save. A small window leaves it out. */
+export const APPLIES = <span className={styles.hint}>Changes apply at once, on the server</span>;
+
 /** Where a page leads back to, when it is not its own pane's list. */
 export const BackTo = createContext<string | null>(null);
 
@@ -44,7 +55,8 @@ export function BackLabel({ children }: { children: string }) {
   );
 }
 
-export function PageShell({ back, title, sub, actions, foot, children }: { back?: ReactNode; title: string; sub: ReactNode; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
+/** `quiet`: a small window leaves the footer out. */
+export function PageShell({ back, title, sub, actions, foot, quiet = foot === undefined || foot === APPLIES, children }: { back?: ReactNode; title: string; sub: ReactNode; actions?: ReactNode; foot?: ReactNode; quiet?: boolean; children: ReactNode }) {
   return (
     <>
       <header className={styles.paneHead}>
@@ -61,7 +73,9 @@ export function PageShell({ back, title, sub, actions, foot, children }: { back?
         </div>
       </header>
       <div className={styles.scroll}>{children}</div>
-      <footer className={styles.footer}>{foot}</footer>
+      <footer className={styles.footer} data-quiet={quiet || undefined}>
+        {foot}
+      </footer>
     </>
   );
 }

@@ -3,9 +3,10 @@
  * widget lives in the axe store as a manifest doc at
  * `widgets/<id>/manifest.json` whose `entry.ref` names an immutable
  * `blob:<sha256>` bundle. Docs and blobs share the instance's doc permission;
- * there is no server registry, so Desktop discovers widgets by listing the
+ * there is no server registry, so a client finds widgets by listing the
  * `widgets/` doc prefix.
  */
+import { validateManifest } from "./widget-contract";
 
 /** Doc prefix every store widget lives under. */
 export const STORE_WIDGETS_PREFIX = "widgets";
@@ -58,4 +59,38 @@ export function matchesStoreWidget(c: Pick<StoreWidgetSummary, "id" | "title">, 
   if (!q) return true;
   const hay = `${c.title} ${c.id}`.toLowerCase();
   return q.split(/\s+/).every((tok) => hay.includes(tok));
+}
+
+/** The store widget a manifest doc describes, or null when it is not a valid one. */
+export function storeWidgetFromDoc(
+  path: string,
+  content: string | undefined,
+  docVersion: string,
+  updatedAt: string,
+): StoreWidgetSummary | null {
+  const id = storeWidgetIdFromPath(path);
+  if (!id || typeof content !== "string") return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return null;
+  }
+  const checked = validateManifest(parsed);
+  if (!checked.ok || checked.value.source !== "store" || checked.value.id !== id) return null;
+  return {
+    id,
+    title: checked.value.title,
+    version: checked.value.version,
+    path,
+    ref: storeWidgetRef(id),
+    docVersion,
+    updatedAt,
+  };
+}
+
+/** The bot that made a widget, from the versions of its manifest doc (newest first): the first bot to write it, or none. */
+export function widgetMaker(versions: readonly { author?: string }[]): string | null {
+  const by = versions.findLast((v) => v.author?.startsWith("bot:"))?.author;
+  return by ? by.slice("bot:".length) : null;
 }

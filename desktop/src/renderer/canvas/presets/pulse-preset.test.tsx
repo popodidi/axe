@@ -2,7 +2,7 @@
 /** The `axe.pulse` overview: its sections on a busy instance, empty and partial states, picking a bot, opening tasks, and stillness while hidden. */
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
 import { mountOverview } from "../../../test/overview-host";
 import { PULSE_EMPTY, pulseRespond, pulseRuntimes, pulseSample, pulseSeries, pulseTask, runtime } from "../../../test/pulse-fixture";
 import { PulsePreset } from "./pulse-preset";

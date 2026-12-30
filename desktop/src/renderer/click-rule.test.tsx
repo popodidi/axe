@@ -8,7 +8,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LinkModifiers, ResourceOpenRef } from "../shared/canvas/contract";
+import { type LinkModifiers, type ResourceOpenRef, resourceRefToLink } from "@axe-os/client-core";
 import { FakeMic, MockApi, botOf } from "../test/mock-api";
 import { eventually, settle } from "../test/render";
 import { App } from "./app";
@@ -16,7 +16,7 @@ import { useCanvasBoxHost } from "./canvas/box-host";
 import { LinkDispatchProvider } from "./canvas/link-context";
 import { AxeContext } from "./api";
 import { HudContext, createHud } from "./hud-store";
-import { resourceRefToLink, windowOpenOptions } from "./link-router";
+import { windowOpenOptions } from "./link-router";
 import { WorkspaceContext, createWorkspaceStore } from "./workspace-store";
 import { ToastProvider } from "@axe-os/ui";
 

@@ -33,25 +33,25 @@ import {
   cmdkAsks,
   cmdkBundledWidgetItems,
   cmdkEmptyMessage,
+  type CmdkFilter,
   cmdkOverviewItems,
+  type CmdkResult,
+  type CmdkResultKind,
   cmdkResults,
   cmdkSettledFilter,
   cmdkWebItem,
+  cmdkWidgetItems,
+  type LinkModifiers,
   matchesOverviewQuery,
-  matchesStoreWidget,
   matchLeadingCmdkPrefix,
   MORE_CMDK_FILTERS,
   PRIMARY_CMDK_FILTERS,
   widgetOf,
-  type CmdkFilter,
-  type CmdkResult,
-  type CmdkResultKind,
-  type StoreWidgetSummary,
 } from "@axe-os/client-core";
 import { kindIcons } from "@axe-os/tokens";
 import { IconShapes } from "@axe-os/ui";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { BotSummary, ChatSearchKind } from "../../shared/api-types";
+import type { BotSummary, ChatSearchKind, NodeSummary } from "../../shared/api-types";
 import { normalizeCmdkBrowserUrl } from "../../shared/browser";
 import { SETTINGS_SECTIONS } from "../../shared/settings-sections";
 import { commandList, type CommandId } from "../../shared/commands";
@@ -59,25 +59,24 @@ import { commandOff, isRunnable } from "../commands";
 import { useLayouts } from "../layouts";
 import { WorkspaceContext } from "../workspace-store";
 import type { SettingsSection } from "../../shared/ipc";
-import { BOT_PARTS, type BotsPage, type RuntimesPage } from "../../shared/settings-sections";
+import { BOT_PARTS, NODE_PARTS, type BotsPage, type NodesPage, type RoutingPage, type RuntimesPage, type SettingsPage } from "../../shared/settings-sections";
+import { mineOf, titleAmong } from "../nodes-data";
 import { menuOf, rowsOf, useRuntimes, type RuntimeRow } from "../runtimes-data";
 import { shortcutKeycap } from "../../shared/shortcuts";
 import { useStoreWidgets } from "../canvas/store-widgets";
-import type { LinkModifiers } from "../../shared/canvas/contract";
 import { itemMenu } from "../link-menu";
 import { useLinkDispatch } from "../canvas/link-context";
 import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-router";
-import { useHubBots, useHubChatSearch, useHubResourceSearch } from "../hub-client";
+import { useHubBots, useHubChatSearch, useHubNodes, useHubResourceSearch } from "../hub-client";
 import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import styles from "./cmdk.module.css";
 import { usePrivacyActions } from "../privacy";
 
 /** Visual item kind for leading icon and metadata treatment. */
-export type CmdkItemKind = CmdkResultKind | "widget" | "action" | "settings";
+export type CmdkItemKind = CmdkResultKind | "action" | "settings";
 
 /** A row of ⌘K: what every client's search finds, or what only Desktop opens: a
- * store widget (`widget`, its manifest doc as `resource`), a
  * settings section or a shell command (`action`). */
 export type CmdkItem = Omit<CmdkResult, "kind"> & {
   kind: CmdkItemKind;
@@ -90,32 +89,9 @@ export type CmdkItem = Omit<CmdkResult, "kind"> & {
   layout?: string;
   /** The section a `settings` action opens; without one, the section shown last. */
   section?: SettingsSection;
-  /** The page of Bots or Runtimes it opens. */
-  page?: RuntimesPage | BotsPage;
+  /** The page of Bots, Nodes or Runtimes it opens. */
+  page?: SettingsPage["page"];
 };
-
-/** Store widgets matching `query` as ⌘K rows; picking one opens its
- * `widget:<id>` ref, which mounts the widget (as a chat ref ⌘-click does). */
-export function cmdkWidgetItems(widgets: StoreWidgetSummary[], query = ""): CmdkItem[] {
-  const qNorm = query.trim().toLowerCase();
-  return widgets
-    .filter((c) => matchesStoreWidget(c, query))
-    .map((c) => ({
-      id: `widget-${c.id}`,
-      kind: "widget" as const,
-      label: c.title || c.id,
-      hint: `Widget · ${c.id} · v${c.version}`,
-      meta: `Widget · ${c.id}`,
-      chat: 0,
-      thread: null,
-      bot: null,
-      resource: { ref: `widget:${c.id}`, kind: "doc" as const, id: c.path },
-      rank: qNorm && (c.id === qNorm || c.title.toLowerCase() === qNorm) ? 0 : 1,
-      state: "idle" as const,
-      unread: 0,
-      at: c.updatedAt || null,
-    }));
-}
 
 /** Within this many px of the list's end, the next page loads. */
 const NEAR_END_PX = 120;
@@ -139,8 +115,7 @@ const words = (s: string) => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boo
 /** "Settings" and its sections matching `query`, typed words only: a section
  * by its title ("voice", "settings voice"), "Settings" alone for "settings"
  * or "preferences". Nothing for an empty query. Words match as the overviews'
- * do, and one of a title's must have at least 3 letters (not just the "to" of
- * Speech-to-Text). */
+ * do, and one of a title's must have at least 3 letters. */
 export function cmdkSettingsItems(query: string): CmdkItem[] {
   const typed = words(query);
   if (typed.length === 0) return [];
@@ -255,6 +230,88 @@ export function cmdkBotItems(query: string, bots: readonly BotSummary[]): CmdkIt
   return out;
 }
 
+/** Nodes and what can be done to them: the pages of Settings → Nodes whose words `query` has, all of them typed words. `mine`: this Mac's. */
+export function cmdkNodeItems(query: string, nodes: readonly NodeSummary[], mine: string | null): CmdkItem[] {
+  const typed = words(query);
+  if (!typed.some((w) => w.length >= 3)) return [];
+  const item = (id: string, label: string, meta: string, page: NodesPage): CmdkItem => ({
+    id: `nodes-${id}`,
+    kind: "settings",
+    label,
+    hint: "Settings · Nodes",
+    meta,
+    chat: 0,
+    thread: null,
+    bot: null,
+    action: "settings",
+    section: "nodes",
+    page,
+    rank: 1,
+    state: "idle",
+    unread: 0,
+    at: null,
+  });
+  const starts = (text: string, w: string) => words(text).some((o) => o.startsWith(w));
+  const has = (text: string) => typed.every((w) => starts(text, w));
+  const about = (text: string) => typed.some((w) => w.length >= 3 && starts(text, w));
+  const out: CmdkItem[] = [];
+  const pages = (node: string, title: string, named: string, meta: string, there: boolean, connected: boolean) => {
+    if (has(`${named} node settings page manage`)) out.push(item(node || "here", title, meta, { k: "detail", node }));
+    if (!there) return;
+    for (const [part, label] of NODE_PARTS) {
+      const words = `${label} ${part} ${part === "speech" ? "voice messages transcribe model" : ""}`;
+      if (about(words) && has(`${named} node ${words}`)) out.push(item(`${node || "here"}-${part}`, `${label} on ${title}`, meta, { k: "part", node, part }));
+    }
+    if (about("move key") && has(`${named} node move bots`)) out.push(item(`${node || "here"}-move`, `Move bots from ${title}`, meta, { k: "move", node }));
+    if (connected && about("move key") && has(`${named} node change key`)) out.push(item(`${node || "here"}-key`, `Change the key of ${title}`, meta, { k: "key", node }));
+  };
+  // An empty name is this Mac's node, also before it has one.
+  const here = nodes.find((n) => n.name === mine);
+  pages("", "This Mac", `this mac local ${here ? titleAmong(nodes, here.name) : ""}`, "This Mac's node", !!here, !!here?.connected);
+  for (const n of nodes) {
+    if (n === here) continue;
+    const title = titleAmong(nodes, n.name);
+    // "nodes" lists them; what a node has comes with its name.
+    pages(n.name, title, title, n.connected ? "Node" : "Offline", typed.some((w) => starts(title, w)), n.connected);
+  }
+  if (has("add new node computer join")) out.push(item("add", "Add node", "Settings", { k: "add" }));
+  return out;
+}
+
+/** Settings → Routing: what a bot runs on and why, a rule to add, a task to check. */
+export function cmdkRoutingItems(query: string, bots: readonly BotSummary[]): CmdkItem[] {
+  const typed = words(query);
+  if (!typed.some((w) => w.length >= 3)) return [];
+  const item = (id: string, label: string, meta: string, page: RoutingPage): CmdkItem => ({
+    id: `routing-${id}`,
+    kind: "settings",
+    label,
+    hint: "Settings · Routing",
+    meta,
+    chat: 0,
+    thread: null,
+    bot: null,
+    action: "settings",
+    section: "routing",
+    page,
+    rank: 1,
+    state: "idle",
+    unread: 0,
+    at: null,
+  });
+  const starts = (text: string, w: string) => words(text).some((o) => o.startsWith(w));
+  const has = (text: string) => typed.every((w) => starts(text, w));
+  const out: CmdkItem[] = [];
+  if (has("add new rule routing runtime fallback")) out.push(item("add", "Add rule", "Settings", { k: "add" }));
+  if (has("check a task routing why explain rule runs on")) out.push(item("check", "Check what a task runs on", "Settings", { k: "check" }));
+  const ABOUT = "routing why explain runs on";
+  for (const b of bots) {
+    if (b.archived || !typed.some((w) => starts(b.name, w)) || !typed.some((w) => w.length >= 3 && starts(ABOUT, w))) continue;
+    if (has(`${b.name} bot ${ABOUT}`)) out.push(item(b.name, `Routing of ${b.name}`, "Bot", { k: "bot", name: b.name }));
+  }
+  return out;
+}
+
 /** Words of commands that also begin many a chat's or a doc's name: alone they put no command first. */
 const PLAIN = new Set(["chat", "canvas", "side", "full", "show", "hide", "list", "open", "save", "saved", "mode", "check", "change", "version"]);
 
@@ -338,6 +395,7 @@ export function Cmdk({
   query = null,
   onTakeOver,
   onSettings,
+  ownNode = null,
   onCommand,
   onPick,
   onClose,
@@ -351,8 +409,10 @@ export function Cmdk({
   /** What to look for, as remote control asked; a new `n` types it again. */
   query?: { text: string; filter: CmdkFilter | null; n: number } | null;
   onTakeOver?: () => void;
+  /** The node the app enrolled for this server. */
+  ownNode?: string | null;
   /** Opens Settings on a section, or on the one shown last. */
-  onSettings?: (section?: SettingsSection, page?: RuntimesPage | BotsPage) => void;
+  onSettings?: (section?: SettingsSection, page?: SettingsPage["page"]) => void;
   /** Runs a command; `layout` is the saved layout to open. */
   onCommand?: (id: CommandId, layout?: string) => void;
   /** A result was picked, with the place its modifiers ask for (link-router.ts `linkOptions`). */
@@ -405,6 +465,7 @@ export function Cmdk({
   const runtimesEnabled = !!onSettings && activeFilter === null && q.trim().length >= 3;
   const runtimes = useRuntimes("", true, runtimesEnabled);
   const bots = useHubBots(runtimesEnabled).data;
+  const nodes = useHubNodes(runtimesEnabled).data;
 
   const { q: chatsQ, chatKind, chats, next, loaded: chatsLoaded, error: chatsError } = pages;
   const gotChats = useMemo(() => ({ q: chatsQ, chatKind, chats, next, loaded: chatsLoaded, error: chatsError }), [chatsQ, chatKind, chats, next, chatsLoaded, chatsError]);
@@ -418,7 +479,7 @@ export function Cmdk({
 
   const browserTarget = useMemo(() => (activeFilter === null ? normalizeCmdkBrowserUrl(q) : null), [activeFilter, q]);
 
-  const shown = useMemo(() => {
+  const shown = useMemo((): CmdkItem[] => {
     if (isWidgetFilter) {
       // Bundled first, so the selection stays put when the store's rows arrive.
       return [...cmdkBundledWidgetItems(q).map(inCanvas), ...(store.loaded ? cmdkWidgetItems(store.widgets, q) : [])];
@@ -454,6 +515,8 @@ export function Cmdk({
       if (onSettings) {
         items.unshift(...cmdkSettingsItems(q));
         items.push(...cmdkBotItems(q, bots ?? []));
+        items.push(...cmdkNodeItems(q, nodes ?? [], mineOf(nodes ?? [], ownNode)?.name ?? null));
+        items.push(...cmdkRoutingItems(q, bots ?? []));
         items.push(...cmdkRuntimeItems(q, rowsOf(runtimes.nodes, bots)));
       }
       if (onCommand && workspace && !splitIntent && !newTabIntent) {
@@ -526,6 +589,8 @@ export function Cmdk({
     onTakeOver,
     onSettings,
     runtimes,
+    nodes,
+    ownNode,
     bots,
     onCommand,
     splitIntent,

@@ -7,6 +7,8 @@
  * failing method. Drafts go to a `disk` map that outlives the API, so a
  * test can "restart" the app on the same disk.
  */
+import type { NodeDetail, Rule } from "@axe-os/api-types";
+import { nodeDetail } from "./nodes";
 import type { Field } from "@axe/sealed-form";
 import { type ManageAction, AxeDataHub, type HubAction, type HubEvent, type TouchScope, type ViewPatch, type ViewSpec } from "@axe-os/data-hub";
 import type { BotChannel, BotDetail } from "@axe-os/api-types";
@@ -68,6 +70,12 @@ export function sttModels(...installed: string[]): SttModel[] {
   return all.map(([id, label, blurb, sizeBytes]) => ({ id, label, blurb, sizeBytes, status: installed.includes(id) ? "installed" : "not_installed" }));
 }
 
+/** As `rule::list` orders them: the most conditions, then the highest priority, then the newest. */
+const inOrder = (rules: readonly Rule[]) => {
+  const keys = (r: Rule) => Object.values(r.match).filter(Boolean).length;
+  return [...rules].sort((a, b) => keys(b) - keys(a) || b.priority - a.priority || b.id - a.id);
+};
+
 export class MockApi implements AxeApi {
   chats: Chat[] = [];
   /** The server's bots (`GET /api/bots`); pairing with one opens its chat. */
@@ -100,6 +108,8 @@ export class MockApi implements AxeApi {
   nodes: NodeSummary[] = [{ name: "mac", state: "active", connected: true }];
   /** `GET /api/runtime-config` replies by `bot:<name>` / `task:<id>` (their `plan` and `tuples` are the placement); none: no placement. */
   placements = new Map<string, unknown>();
+  /** The rules (`GET /api/rules`), in any order: the mock lists them as the server does. */
+  rules: Rule[] = [];
   /** The node's runtimes: one signed in by default. */
   runtimes: RuntimeReport[] = [runtimeOf("claude-code", "claude-1", true)];
   /** `GET /api/runtimes?node=` by node; a node without an entry answers `runtimes`, `null` fails. */
@@ -262,6 +272,11 @@ export class MockApi implements AxeApi {
   /** `GET /api/services/<name>/logs` text by service name (absent: the node has none). */
   serviceLogs = new Map<string, string>();
   /** `GET /api/node/metrics` series by node name (`""`: the primary node). */
+  /** What `GET /api/nodes/<name>` says; a node listed without one has no page yet. */
+  nodeDetails = new Map<string, NodeDetail>();
+  /** The address the server knows for itself. */
+  publicAddress: string | null = "https://axe.example.com";
+  nodeLogs = new Map<string, string[]>();
   nodeMetrics = new Map<string, import("@axe-os/api-types").NodeSeries>();
   /** `GET /api/goals` rows. */
   goals: import("@axe-os/api-types").Goal[] = [];
@@ -346,8 +361,22 @@ export class MockApi implements AxeApi {
         installRuntime: async (h, node) => this.unnamed(node) ?? this.installRuntime(h),
         loginRuntime: async (n, how, node) => this.unnamed(node) ?? this.loginRuntime(n, how),
         manage: async (a) => ("node" in a || /Runtime$/.test(a.type) ? this.unnamed((a as { node?: string }).node) : null) ?? this.manage(a),
+        listRules: async () => {
+          const f = this.failing.get("rules.list");
+          return f ? { ok: false, status: f.status, error: f.error } : { ok: true, value: structuredClone(inOrder(this.rules)) };
+        },
         getForm: (id) => this.getForm(id),
         submitForm: (id, sealed) => this.submitForm(id, sealed),
+        getNode: async (name) => {
+          const f = this.failing.get("node.detail");
+          if (f) return { ok: false, status: f.status, error: f.error };
+          const n = this.nodes.find((x) => x.name === name);
+          return n ? { ok: true, value: structuredClone({ ...(this.nodeDetails.get(name) ?? nodeDetail(name)), state: n.state, connected: n.connected }) } : { ok: false, status: 404, error: `no node ${name}` };
+        },
+        getNodeLogs: async (name) => {
+          const lines = this.nodeLogs.get(name);
+          return lines ? { ok: true, value: { node: name, lines } } : { ok: false, status: 503, error: `node ${name} is not connected (start it with \`axe node\`)` };
+        },
         getNodeStt: (node) => this.getNodeStt(node),
         setNodeStt: (node, model) => this.setNodeStt(node, model),
         installNodeStt: (node, model) => this.installNodeStt(node, model),
@@ -1130,11 +1159,70 @@ export class MockApi implements AxeApi {
         return null;
     }
   }
+  /** A write of the Routing page, on this mock's rules. */
+  private manageRules(a: ManageAction): Result<unknown> | null {
+    if (a.type === "addRule") {
+      const rule: Rule = { ...a.rule, priority: a.rule.priority ?? 0, id: Math.max(0, ...this.rules.map((r) => r.id)) + 1, created_at: new Date().toISOString() };
+      this.rules = [...this.rules, rule];
+      return { ok: true, value: rule };
+    }
+    if (a.type !== "removeRule") return null;
+    if (!this.rules.some((r) => r.id === a.id)) return { ok: false, status: 404, error: `rule ${a.id} not found` };
+    this.rules = this.rules.filter((r) => r.id !== a.id);
+    return { ok: true, value: null };
+  }
+  /** A write of the Nodes page, on this mock's nodes. */
+  private manageNode(a: ManageAction): Result<unknown> | null {
+    if (a.type === "createJoinCode") return { ok: true, value: { code: "JOIN-7Q2X-M4KD", expires_at: Math.floor(Date.now() / 1000) + 600, name: a.name ?? null, server: this.publicAddress, command: `axe node join ${this.publicAddress ?? "<server>"} JOIN-7Q2X-M4KD` } };
+    if (!("node" in a) || !/Node(Key)?$/.test(a.type)) return null;
+    const n = this.nodes.find((x) => x.name === a.node);
+    if (!n) return { ok: false, status: 404, error: `no node ${a.node}` };
+    const d = this.nodeDetails.get(n.name) ?? nodeDetail(n.name);
+    this.nodeDetails.set(n.name, d);
+    const ok = (value: unknown = structuredClone({ ...d, state: n.state, connected: n.connected })) => ({ ok: true as const, value });
+    switch (a.type) {
+      case "drainNode":
+        n.state = "draining";
+        d.stop_services = a.stopServices === true;
+        return ok();
+      case "undrainNode":
+        n.state = "active";
+        d.stop_services = false;
+        return ok();
+      case "labelNode":
+        d.labels = [...d.labels.filter((l) => !a.remove.includes(l) && !a.add.some((x) => x.split("=")[0] === l.split("=")[0])), ...a.add];
+        return ok();
+      case "rotateNodeKey":
+        return ok({ node: n.name, token: 9, secret: "axe-node-EXAMPLE-SECRET", old_tokens: [4], grace_seconds: a.graceSeconds ?? 3600, server: "https://axe.example.com" });
+      case "reconcileNode":
+        if (n.connected) return { ok: false, status: 409, error: `node ${n.name} is live` };
+        Object.assign(d, { live_runs: 0, live_bot_runs: 0 });
+        return ok();
+      case "removeNode": {
+        const only = this.bots.filter((b) => (b.allowed_nodes ?? []).length > 0 && b.allowed_nodes!.every((x) => x === `node:${n.name}`)).map((b) => b.name);
+        if (only.length > 0 && !a.force) return { ok: false, status: 409, error: `node ${n.name} is the only node of ${only.join(", ")}` };
+        this.nodes = this.nodes.filter((x) => x !== n);
+        this.removedNodes.push(n.name);
+        return ok({ closed_forms: [], name: n.name, revoked_keys: [4], closed_tunnels: 0, paused_bots: only, unbound_bots: only, reconciled: false });
+      }
+      case "migrateNode": {
+        const moving = this.bots.filter((b) => !b.archived && b.allowed_nodes?.[0] === `node:${n.name}`);
+        const bots = moving.map((b) => ({ bot: b.name, ok: b.live_run === null || a.stop === true, live_run: b.live_run, problems: b.live_run !== null && !a.stop ? [`live run ${b.live_run}`] : [] }));
+        if (!a.dryRun) {
+          if (bots.some((b) => !b.ok)) return { ok: false, status: 409, error: "no bot was moved" };
+          for (const b of moving) b.allowed_nodes = [`node:${a.to}`];
+        }
+        return ok({ from: n.name, to: a.to, dry_run: a.dryRun === true, bots, moved: a.dryRun ? [] : bots.map((b) => b.bot) });
+      }
+      default:
+        return null;
+    }
+  }
   /** A write of the management screens, on this mock's bots and runtimes. */
   manage(a: ManageAction) {
     return this.reply(a.type, [a], (): Result<unknown> => {
       if (this.missingRoutes.has(a.type)) return { ok: false, status: 404, error: `no route for POST /api/${a.type}` };
-      const done = this.manageBot(a);
+      const done = this.manageBot(a) ?? this.manageRules(a) ?? this.manageNode(a);
       if (done) return done;
       if (a.type === "editBot") {
         const b = this.bots.find((x) => x.name === a.bot);
@@ -1258,7 +1346,7 @@ export class MockApi implements AxeApi {
   getPlacement(of: PlacementOf) {
     return this.reply("getPlacement", [of], (): Result<unknown> => ({
       ok: true,
-      value: this.placements.get("task" in of ? `task:${of.task}` : `bot:${of.bot}`) ?? { layers: [] },
+      value: this.placements.get("task" in of ? `task:${of.task}` : `bot:${of.bot}${of.channel ? `:${of.channel}` : ""}`) ?? { layers: {} },
     }));
   }
   getForm(form: string) {

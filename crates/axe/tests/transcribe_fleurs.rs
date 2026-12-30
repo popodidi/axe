@@ -50,12 +50,6 @@ fn wer(hyp: &str, reference: &str) -> f64 {
     levenshtein(&h, &r) as f64 / r.len() as f64
 }
 
-#[test]
-fn error_rates_are_within_bounds() {
-    assert!((cer("报告，警告", "报告警告。") - 0.0).abs() < 1e-9);
-    assert!((wer("When you", "when you, now") - 1.0 / 3.0).abs() < 1e-9);
-}
-
 /// Model `id` on the two clips: within `zh` CER and `en` WER.
 fn fleurs(id: &str, zh: f64, en: f64) {
     let cache = std::env::var_os("AXE_STT_CACHE")

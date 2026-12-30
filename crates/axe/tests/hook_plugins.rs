@@ -5,6 +5,7 @@ mod common;
 
 use std::path::Path;
 
+use axe::harness_cli::write_script;
 use common::{Server, TOKEN};
 use serde_json::{json, Value};
 
@@ -16,12 +17,10 @@ printf '%s' "$OPENCODE_CONFIG_CONTENT" > "$BOTTEST_OUT/opencode-config-$AXE_BOT_
 "#;
 
 fn rig(dir: &Path, agent: &str, harness: &str) -> Server {
-    use std::os::unix::fs::PermissionsExt as _;
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let fake = bin.join(agent);
-    std::fs::write(&fake, FAKE).unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&fake, FAKE);
     let ws = dir.join("ws");
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::create_dir_all(dir.join("out")).unwrap();

@@ -2,21 +2,22 @@
  * What a search finds and in which order: Desktop's ⌘K and the phone's search
  * ask the server the same (`cmdkAsks`) and list the same rows (`cmdkResults`).
  * Overviews are found by the same words in both; each client lists those it can
- * open. What only Desktop opens (store widgets, settings, commands) is added there.
+ * open. What only Desktop opens (settings, commands) is added there.
  */
 import { botsOf, isReadOnly, isThread, type BotSummary, type Chat, type ChatSearchKind, type SearchFacet, type SearchItem, type SearchKind } from "@axe-os/api-types";
 import { botState, chatTitle, cleanDisplayTitle, type BotState } from "./chat-list";
 import { formatTaskStateLabel } from "./text";
 import { WIDGETS, type NamedWidgetId } from "./widgets";
-import { matchesStoreWidget } from "./store-widgets";
+import { matchesStoreWidget, type StoreWidgetSummary } from "./store-widgets";
 import { CMDK_FILTER_MAP, parseResourceSearchQuery, type CmdkFilter, type CmdkResourceKind } from "./cmdk-filters";
 
 /** What a found row is. */
-export type CmdkResultKind = "bot" | "thread" | "readonly" | "task" | "doc" | "blob" | "browser" | "overview";
+export type CmdkResultKind = "bot" | "thread" | "readonly" | "task" | "doc" | "blob" | "browser" | "overview" | "widget";
 
 /** A chat (and thread) to show, a bot (`bot`) whose chat to open first,
- * a global resource (`task`, `doc`, `blob`), a web address (`browser`) or a
- * built-in widget opened by name (`overview`). */
+ * a global resource (`task`, `doc`, `blob`), a web address (`browser`), a
+ * built-in widget opened by name (`overview`) or a bot-made one (`widget`, its
+ * manifest doc as `resource`). */
 export type CmdkResult = {
   id: string;
   kind: CmdkResultKind;
@@ -333,6 +334,29 @@ export const cmdkOverviewItems = (query: string): CmdkResult[] => CMDK_OVERVIEWS
  * else matched as store widgets are; "Built-in" sets the rows apart. */
 export const cmdkBundledWidgetItems = (query = ""): CmdkResult[] =>
   CMDK_OVERVIEWS.filter((v) => matchesStoreWidget({ id: v.overview, title: `${v.label} ${v.words}` }, query)).map((v) => ({ ...overviewItem(v), meta: `Built-in · ${v.hint}` }));
+
+/** Bot-made widgets matching `query` as rows; picking one opens its
+ * `widget:<id>` ref, which mounts the widget . */
+export function cmdkWidgetItems(widgets: StoreWidgetSummary[], query = ""): CmdkResult[] {
+  const qNorm = query.trim().toLowerCase();
+  return widgets
+    .filter((c) => matchesStoreWidget(c, query))
+    .map((c) => ({
+      id: `widget-${c.id}`,
+      kind: "widget" as const,
+      label: c.title || c.id,
+      hint: `Widget · ${c.id} · v${c.version}`,
+      meta: `Widget · ${c.id}`,
+      chat: 0,
+      thread: null,
+      bot: null,
+      resource: { ref: `widget:${c.id}`, kind: "doc" as const, id: c.path },
+      rank: qNorm && (c.id === qNorm || c.title.toLowerCase() === qNorm) ? 0 : 1,
+      state: "idle" as const,
+      unread: 0,
+      at: c.updatedAt || null,
+    }));
+}
 
 /** What an empty list says; `q`: the words that were asked. */
 export function cmdkEmptyMessage(filter: CmdkFilter | null, q: string, asks: CmdkAsks, resources: CmdkResources): string {

@@ -11,9 +11,10 @@
 import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { PLAIN_HTTP_WARNING } from "./components/profile-setup";
-import { MockApi, runtimeOf } from "../test/mock-api";
+import { botOf, MockApi, runtimeOf } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
-import { openSettings } from "../test/settings";
+import { nodeDetail } from "../test/nodes";
+import { openNode, openSettings } from "../test/settings";
 
 
 /** A remote profile whose node enrolled as macbook-pro-2 (macbook-pro was taken). */
@@ -50,12 +51,18 @@ describe("first-run setup with this Mac and a hosted node online", () => {
   });
 });
 
-describe("Settings → Local Node on a remote profile", () => {
+const openMac = async (user: ReturnType<typeof mountApp>["user"]) => {
+  const dialog = await openSettings(user);
+  await openNode(user, dialog);
+  return dialog;
+};
+
+describe("Settings → Nodes → this Mac, on a remote profile", () => {
   it("shows the enrolled node: suffixed name, Keychain identity, status and the one-profile note", async () => {
     const api = await enrolledRemote();
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const node = within(await openSettings(user, "Local Node")).getByTestId("local-node");
+    const node = within(await openMac(user)).getByTestId("local-node");
     expect((within(node).getByRole("switch", { name: "Also run a local node on this Mac" }) as HTMLInputElement).checked).toBe(true);
     expect(node.textContent).toContain("Auto-enrolls with a local Ed25519 key stored in macOS Keychain.");
     expect(within(node).getByRole("note").textContent).toBe(
@@ -78,7 +85,7 @@ describe("Settings → Local Node on a remote profile", () => {
     const banner = screen.getByTestId("activation");
     await user.click(within(banner).getByRole("button", { name: "Copy" }));
     expect(api.clipboard[0]).toBe(`Local node: ${why}`);
-    const node = within(await openSettings(user, "Local Node")).getByTestId("local-node");
+    const node = within(await openMac(user)).getByTestId("local-node");
     expect(node.textContent).toContain("Failed to start");
     expect(within(node).getByTestId("node-error").textContent).toBe(why);
     // Running, still trying to reach its server.
@@ -95,9 +102,9 @@ describe("Settings → Local Node on a remote profile", () => {
     const api = await enrolledRemote();
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const dialog = await openSettings(user, "Local Node");
+    const dialog = await openMac(user);
     await user.click(within(dialog).getByRole("switch", { name: "Also run a local node on this Mac" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save & Reconnect" }));
+    // Nothing is sent before it is confirmed.
     expect(api.calls.find((c) => c.method === "updateProfile")).toBeUndefined();
     const ask = await screen.findByRole("alertdialog", { name: "Stop local node macbook-pro-2?" });
     expect(ask.textContent).toContain("By default, Desktop drains and stops the local node while keeping it enrolled on changhao.axe-os.app");
@@ -118,15 +125,42 @@ describe("Settings → Local Node on a remote profile", () => {
     const api = await enrolledRemote();
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const dialog = await openSettings(user, "Local Node");
+    const dialog = await openMac(user);
     await user.click(within(dialog).getByRole("switch", { name: "Also run a local node on this Mac" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save & Reconnect" }));
     const ask = await screen.findByRole("alertdialog", { name: "Stop local node macbook-pro-2?" });
     await user.click(within(ask).getByRole("checkbox", { name: /Also remove/ }));
-    await user.click(within(ask).getByRole("button", { name: "Drain & stop" }));
+    await user.click(within(ask).getByRole("button", { name: "Stop & remove" }));
     await eventually(() => expect(api.calls.find((c) => c.method === "updateProfile")?.args).toEqual(["axe-cloud", ["nodeEnabled", "removeNode"]]));
     expect(api.removedNodes).toEqual(["macbook-pro-2"]);
     await eventually(() => expect(within(dialog).getByTestId("local-node").textContent).not.toContain("macbook-pro-2"));
+  });
+
+  it("is not removed while a bot lives only there, and says so when the server refuses", async () => {
+    const api = await enrolledRemote();
+    api.nodes = [{ name: "macbook-pro-2", state: "active", connected: true }];
+    api.nodeDetails.set("macbook-pro-2", nodeDetail("macbook-pro-2", { bots: ["juniper"], live_runs: 1 }));
+    api.bots = [botOf("juniper", { allowed_nodes: ["node:macbook-pro-2"] })];
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const dialog = await openMac(user);
+    await user.click(within(dialog).getByRole("switch", { name: "Also run a local node on this Mac" }));
+    const ask = await screen.findByRole("alertdialog");
+    await user.click(within(ask).getByRole("checkbox", { name: /Also remove/ }));
+    await eventually(() => expect(ask.textContent).toContain("It cannot be removed yet: juniper lives only there. Move it first."));
+    expect(ask.textContent).not.toContain("keeping it enrolled");
+    const go = within(ask).getByRole<HTMLButtonElement>("button", { name: "Stop & remove" });
+    expect(go.disabled || go.getAttribute("aria-disabled") === "true").toBe(true);
+    // It may work elsewhere too: what goes with it is said, and what the server says to it.
+    await act(async () => {
+      api.bots = [botOf("juniper", { allowed_nodes: ["node:macbook-pro-2", "node:cloud"] })];
+      api.emit({ type: "topics_changed", seq: 1, topics: ["bots", "node"] });
+    });
+    await eventually(() => expect(ask.textContent).toContain("Its 1 run finishes first."));
+    expect(ask.textContent).toContain("juniper keeps working on its other nodes.");
+    api.failing.set("updateProfile", { status: 502, error: "bots still live on node macbook-pro-2: scout; move them (`axe bot set <bot> --node <other>`) or archive them first, or pass --force" });
+    await user.click(go);
+    await eventually(() => expect(ask.textContent).toContain("scout would have no node left. Move them first. It is off now, and still enrolled."));
+    expect(ask.textContent).not.toContain("axe bot set");
   });
 
   it("deleting the profile keeps the node enrolled unless asked to remove it", async () => {
@@ -188,7 +222,7 @@ describe("axe-desktop://connect", () => {
     await act(async () => api.pushPairing(LINK));
     const dialog = await screen.findByRole("dialog", { name: "Connect to changhao.axe-os.app?" });
     expect(dialog.textContent).toContain("Connects Axe on this Mac to an Axe Cloud instance.");
-    expect(dialog.textContent).toContain("That server's bots can then work here too. Change it any time in Settings → Local Node.");
+    expect(dialog.textContent).toContain("That server's bots can then work here too. Change it any time in Settings → Nodes.");
     // Plain words: none of the terms a new user has no way to know.
     expect(dialog.textContent).not.toMatch(/BYO|Ed25519|profile|axe-desktop:/i);
     // The link does not say whose instance it is, so neither does the dialog.

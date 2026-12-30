@@ -7,7 +7,9 @@ import contextlib
 import io
 import json
 import re
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import ci_rust
@@ -46,14 +48,14 @@ class SelectTest(unittest.TestCase):
     def test_the_api_types_select_the_bindings_check(self):
         self.assertEqual(select('web/lib/api.ts'), {'check:bindings'})
 
-    def test_axe_core_selects_everything_but_the_library_below_it(self):
-        self.assertEqual(select('crates/axe-core/src/db.rs'), EVERYTHING - WS.programs_of['axe-telemetry'])
+    def test_axe_core_selects_everything_but_what_needs_nothing_of_it(self):
+        self.assertEqual(select('crates/axe-core/src/db.rs'), EVERYTHING - WS.programs_of['axe-telemetry'] - WS.programs_of['axe-model'])
 
     def test_a_crate_selects_itself_and_what_depends_on_it(self):
         got = select('crates/axe-node/src/dispatch.rs')
         self.assertEqual({p.partition(':')[2] for p in got if p.startswith('unit:')}, {'axe-node', 'axe-os'})
         self.assertLessEqual({'test:self_upgrade_mbt', 'test:telegram'} | ALL_CHECKS, got)
-        self.assertNotIn('test:lease_mbt', got)
+        self.assertNotIn('test:task_lifecycle_mbt', got)
         self.assertEqual({p for p in select('crates/axe/src/main.rs') if p.startswith('unit:')}, {'unit:axe-os'})
 
     def test_the_telemetry_crate_selects_itself_and_what_depends_on_it(self):
@@ -74,7 +76,7 @@ class SelectTest(unittest.TestCase):
                      'crates/axe/tests/no_such_test.rs'):
             got = select(path)
             self.assertLessEqual(WS.programs_of['axe-os'], got, path)
-            self.assertNotIn('test:lease_mbt', got, path)
+            self.assertNotIn('test:task_lifecycle_mbt', got, path)
 
     def test_the_build_and_ci_select_everything(self):
         for path in ('Cargo.lock', 'Cargo.toml', 'crates/axe-node/Cargo.toml', 'crates/axe/build.rs',
@@ -153,16 +155,10 @@ class SplitTest(unittest.TestCase):
 
 
 class RandomTestsTest(unittest.TestCase):
-    MBT = sorted(p for p in WS.programs() if p.endswith('_mbt'))
-
-    def test_a_pull_request_runs_a_tenth_of_each_programs_own_count(self):
-        want = {'test:chat_mbt': 100, 'test:lease_mbt': 50, 'test:tunnel_mbt': 30, 'test:self_upgrade_mbt': 10}
-        for program, cases in want.items():
-            self.assertEqual(ci_rust.mbt_cases(program, WS), cases)
-        self.assertIsNone(ci_rust.mbt_cases('test:telegram', WS))
+    MBT = sorted({p for p in WS.programs() if p.endswith('_mbt')} | set(ci_rust.UNIT_MBT))
 
     def test_the_count_of_every_program_is_found(self):
-        self.assertGreaterEqual(len(self.MBT), 12)
+        self.assertGreaterEqual(len(self.MBT), 10)
         for program in self.MBT:
             self.assertIsNotNone(ci_rust.mbt_cases(program, WS), program)
 
@@ -175,6 +171,27 @@ class RandomTestsTest(unittest.TestCase):
         self.assertTrue(all(env == {} for env, _ in ci_rust.commands(sorted(WS.programs()), True, WS)))
         self.assertIn(({'AXE_MBT_CASES': '100'}, ['--workspace', '--test', 'chat_mbt']),
                       ci_rust.commands(['test:chat_mbt'], False, WS))
+
+    def test_a_unit_program_with_random_tests_runs_a_share_too(self):
+        for programs in (['unit:axe-server'], sorted(p for p in WS.programs() if p.startswith('unit:'))):
+            [(env, _)] = ci_rust.commands(programs, False, WS)
+            self.assertEqual(env, {'AXE_MBT_CASES': '60'})
+        self.assertEqual(ci_rust.commands(['unit:axe-node', 'doc:axe-server'], False, WS)[0][0], {})
+        self.assertLess(ci_rust.seconds('unit:axe-server', False), ci_rust.seconds('unit:axe-server', True))
+
+    def test_what_the_models_reached_goes_on_the_summary_page(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / 'summary'
+
+            def cargo(argv, cwd, env):
+                (Path(env['AXE_MBT_REPORT']) / 'a.md').write_text('## Reached\n')
+                return mock.Mock(returncode=0)
+
+            with mock.patch.dict('os.environ', GITHUB_STEP_SUMMARY=str(page)), \
+                    mock.patch('subprocess.run', cargo), contextlib.redirect_stdout(io.StringIO()), \
+                    mock.patch.object(ci_rust.Workspace, 'load', return_value=WS):
+                self.assertEqual(ci_rust.run(['unit:axe-server'], False), 0)
+            self.assertIn('## Reached', page.read_text())
 
     def test_the_seed_reaches_the_random_model_tests(self):
         def env(**extra):

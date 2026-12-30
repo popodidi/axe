@@ -192,6 +192,61 @@ describe("what stops work", () => {
   });
 });
 
+describe("a part opened again right after Save, on a server that is slow to read", () => {
+  const box = (name: string) => within(pane()).getByRole<HTMLInputElement>("checkbox", { name }).checked;
+  const radio = (name: RegExp) => within(pane()).getByRole<HTMLInputElement>("radio", { name }).checked;
+  it.each([
+    { part: "nodes", heading: "Nodes", change: (u: User) => u.click(within(pane()).getByRole("checkbox", { name: "May also work on studio" })), save: "Save", saved: () => box("May also work on studio") },
+    { part: "backup", heading: "Backup", change: (u: User) => u.click(within(pane()).getByRole("radio", { name: /^Codex 1/ })), save: "Change backup", saved: () => radio(/^Codex 1/) },
+    { part: "identity", heading: "Identity", change: (u: User) => u.type(within(pane()).getByRole("textbox"), " Also at night."), save: "Save", saved: () => within(pane()).getByRole<HTMLTextAreaElement>("textbox").value.endsWith("Also at night.") },
+  ])("$part: has the saved value", async ({ part, heading, change, save, saved }) => {
+    const api = server();
+    const { user } = await open(api, "cos", part);
+    const again = async () => {
+      if (title() !== heading) await user.click(pane().querySelector<HTMLElement>(`[data-part=${part}]`)!);
+    };
+    await change(user);
+    // The check before a text is written is a read too: only those after the write are slow.
+    const manage = api.manage.bind(api);
+    api.manage = (a) => {
+      for (const read of ["listBots", "getBot"]) api.holding.add(read);
+      return manage(a);
+    };
+    await user.click(button(save));
+    await settle();
+    expect(sent(api, "editBot")).toHaveLength(1);
+    await again();
+    expect(saved()).toBe(true);
+    api.holding.clear();
+    api.release();
+    await waitFor(() => expect(title()).toBe("cos"));
+    await again();
+    expect(saved()).toBe(true);
+    expect(button(save).disabled).toBe(true);
+  });
+});
+
+it("a label typed while the last one is still being saved stays", async () => {
+  const api = server();
+  const { user } = await open(api, "cos", "labels");
+  const input = within(pane()).getByRole<HTMLInputElement>("textbox", { name: "New label" });
+  await user.type(input, "gpu");
+  api.holding.add("listBots");
+  await user.click(button("Add"));
+  await waitFor(() => expect(within(pane()).getByText("gpu")).toBeTruthy());
+  await user.clear(input);
+  await user.type(input, "lab");
+  api.holding.clear();
+  api.release();
+  await waitFor(() => expect(button("Add").getAttribute("aria-busy")).not.toBe("true"));
+  await settle();
+  expect(input.value).toBe("lab");
+  await user.click(button("Add"));
+  await settle();
+  expect(input.value).toBe("");
+  expect(sent(api, "editBot")).toHaveLength(2);
+});
+
 describe("when what it stops is not known", () => {
   it("two nodes with one title: the move still asks, and tells them apart", async () => {
     const api = server();
@@ -421,6 +476,25 @@ describe("New bot", () => {
     await user.click(button("New bot"));
     await settle();
     expect(within(pane()).getByRole<HTMLInputElement>("textbox", { name: "Name" }).value).toBe("juno");
+  });
+});
+
+describe("what a bot runs on", () => {
+  it("is its own choice, also when a rule for one channel makes the server name another", async () => {
+    const api = server();
+    // As the server answers: the record names the runtime of the bot's most exact rule.
+    api.bots = api.bots.map((b) => (b.name === "harbor" ? { ...b, agent: "codex-1" } : b));
+    const rule = (id: number, match: object, harness: string) => ({ id, match, use: [{ harness }], priority: 0, created_at: ago(9) });
+    api.rules = [rule(1, { bot: "harbor" }, "claude-1"), rule(2, { bot: "harbor", channel: "telegram" }, "codex-1")];
+    const { user } = await open(api);
+    await waitFor(() => expect(line("harbor").textContent).toContain("Claude 1"));
+    expect(line("harbor").textContent).not.toContain("Codex 1");
+    await user.click(line("harbor").querySelector<HTMLElement>("[data-control=bot-open]")!);
+    await waitFor(() => expect(button(/^Runtime/).textContent).toContain("Claude 1"));
+    // The server would take Codex 1 and change nothing, so it cannot be picked.
+    await user.click(button(/^Runtime/));
+    expect(within(pane()).getByRole<HTMLInputElement>("radio", { name: /^Codex 1/ }).disabled).toBe(true);
+    expect(pane().textContent).toContain("Codex 1 cannot be chosen here while a rule for only some of harbor's runs names other runtimes. Remove that rule under Routing first.");
   });
 });
 

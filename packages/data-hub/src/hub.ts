@@ -42,7 +42,7 @@ import {
   type TaskRun,
 } from "@axe-os/api-types";
 import { viewKey } from "./diff";
-import { CHANGED, changedParts, MANAGE_SCOPES, type ManageAction } from "./manage";
+import { CHANGED, changedParts, MANAGE_SCOPES, SAVES, type ManageAction, type ManageScope } from "./manage";
 import { routineSummaries, serviceLogFrom, serviceSummaries, sortGoals } from "./ops-lists";
 import { DEFAULT_RUNS_LIMIT, mergeRuns, sortAsks } from "./runs-list";
 import { selectTasks, tasksListFetchKey } from "./tasks-list";
@@ -1836,7 +1836,7 @@ export class AxeDataHub {
     }
   }
 
-  /** Sends a management write and reads what it changed again. */
+  /** Sends a management write and reads what it changed again: a saved value (`SAVES`) before it answers. */
   private async manage(a: ManageAction): Promise<Result<unknown>> {
     if (!this.transport.manage) return { ok: false, status: 501, error: `${a.type} not supported` };
     // The server has no such check itself, so it is made right before the write.
@@ -1851,8 +1851,34 @@ export class AxeDataHub {
       }
     }
     const res = await this.transport.manage(a);
-    if (res.ok) for (const scope of MANAGE_SCOPES[a.type]) this.touch(scope, { force: true });
+    if (!res.ok) return res;
+    if (SAVES.has(a.type) && !(a.type === "migrateNode" && a.dryRun)) await Promise.all(MANAGE_SCOPES[a.type].map((scope) => this.readBack(scope)));
+    else for (const scope of MANAGE_SCOPES[a.type]) this.touch(scope, { force: true });
     return res;
+  }
+
+  /** Reads `scope` again, and waits until what is on show of it was read after this call. */
+  private async readBack(scope: ManageScope): Promise<void> {
+    const { list, view } = {
+      bots: { list: this.botsList, view: "bot.detail" },
+      nodes: { list: this.nodesList, view: "node.detail" },
+      runtimes: { list: this.runtimesSlice, view: "runtimes.list" },
+      rules: { list: null, view: "rules.list" },
+    }[scope];
+    // A list joins the read under way, which may have left before the write.
+    if (list) await this.settled(list);
+    this.executeTouch(scope, true);
+    const views = [...this.canvasViews.values()].filter((s) => s.spec.kind === view && s.refCount > 0);
+    await Promise.all([...(list ? [list] : []), ...views].map((s) => this.settled(s)));
+  }
+
+  /** Waits for `slice`'s read under way, or for the one that took its place meanwhile. */
+  private async settled(slice: { inFlight: InFlight | null }): Promise<void> {
+    for (let flight = slice.inFlight; flight; ) {
+      // A read that failed is told by its view; the write went through.
+      await flight.promise.catch(() => undefined);
+      flight = flight.controller.signal.aborted && slice.inFlight !== flight ? slice.inFlight : null;
+    }
   }
 
   private ensureEmptyThreadSlice(threadId: number): void {

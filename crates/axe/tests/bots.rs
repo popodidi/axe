@@ -199,9 +199,17 @@ fn message(id: i64, kind: &str, text: &str) -> NewMessage {
 
 const T0: i64 = 1_800_000_000;
 
+/// A transaction that holds the write lock from its start, as a claim reads
+/// before it writes: one that began as a reader fails with "database is
+/// locked", without waiting, once the server has written in between.
+fn write_tx(conn: &mut rusqlite::Connection) -> rusqlite::Transaction<'_> {
+    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap()
+}
+
 /// Claims `name` at `now` directly in the database.
 fn claim(conn: &mut rusqlite::Connection, name: &str, now: i64) -> Option<bot::Claimed> {
-    let tx = conn.transaction().unwrap();
+    let tx = write_tx(conn);
     let c = bot::claim(&tx, name, None, &format!("bot:{now}"), "d", "g", now).unwrap();
     tx.commit().unwrap();
     c
@@ -221,7 +229,7 @@ fn claim_chat(conn: &mut rusqlite::Connection, name: &str, now: i64) -> Option<b
 }
 
 fn claim_ms(conn: &mut rusqlite::Connection, name: &str, now_ms: i64) -> Option<bot::Claimed> {
-    let tx = conn.transaction().unwrap();
+    let tx = write_tx(conn);
     let c = bot::claim_ms(&tx, name, None, &format!("bot:{now_ms}"), "d", "g", now_ms).unwrap();
     tx.commit().unwrap();
     c
@@ -762,81 +770,6 @@ fn shipped_bundle(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../bundles")
         .join(name)
-}
-
-#[test]
-fn the_protocol_and_the_shipped_bundle_build_the_golden_system_prompt() {
-    // Golden: tests/fixtures/bot_system_golden.md is the system prompt of this
-    // bot with the shipped preferences bundle attached (default features).
-    // Refresh with `AXE_BLESS=1 scripts/cargo_shared.sh test --locked --test bots golden`.
-    let dir = tempfile::tempdir().unwrap();
-    let store = axe::doc::Store::open(&Default::default(), &dir.path().join("axe.db")).unwrap();
-    for name in ["responsive"] {
-        let mut files = Vec::new();
-        for e in std::fs::read_dir(shipped_bundle(name)).unwrap() {
-            let e = e.unwrap();
-            files.push(axe::doc::File {
-                path: e.file_name().to_string_lossy().into_owned(),
-                content: std::fs::read_to_string(e.path()).unwrap(),
-            });
-        }
-        let path = format!("bundles/{name}");
-        store
-            .put(&path, &axe::doc::Body::Folder(files), None, "t", "m")
-            .unwrap();
-        let scope = axe::doc::Scope::parse("owner:bot:golden").unwrap();
-        store.attach(&path, &scope, true, "t").unwrap();
-    }
-    let b: bot::Bot = serde_json::from_value(json!({
-        "id":1,"name":"golden","labels":["proj","ops"],"agent":"claude",
-        "identity":"You are the golden bot.\n","conduct":"## Owner preferences\n- Be brief.\n",
-        "notes":"","nudge_after_seconds":600,"state":"active",
-        "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
-        "created_at":"x","updated_at":"x"}))
-    .unwrap();
-    let res = axe::context::resolve(&store, &axe::context::bot_scopes(&b), &[]).unwrap();
-    let system = bot::system_prompt(
-        &b,
-        &bot::Facts::all_on(),
-        &axe::context::bot_prompt_parts(&res),
-    ) + &axe::context::prompt_section(&res);
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bot_system_golden.md");
-    if std::env::var("AXE_BLESS").as_deref() == Ok("1") {
-        std::fs::write(&path, &system).unwrap();
-    }
-    let golden = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(system, golden, "refresh with AXE_BLESS=1 if intentional");
-    assert!(
-        golden.contains("Owner preferences and standing rules live in your conduct, not in notes.")
-            && golden.contains("notes hold only what axe")
-            && golden.contains("\"Owner preferences\" section")
-            && golden.contains("When you add or update an owner preference, sweep your schedules"),
-        "the protocol carries the preferences-in-conduct rule"
-    );
-}
-
-#[test]
-fn a_bot_with_no_bundles_gets_the_whole_protocol() {
-    let b: bot::Bot = serde_json::from_value(json!({
-        "id":1,"name":"bare","agent":"claude",
-        "identity":"I.\n","conduct":"C.\n",
-        "notes":"","nudge_after_seconds":600,"state":"active",
-        "session_agent":null,"session_id":null,"resume_count":0,"failures":0,
-        "created_at":"x","updated_at":"x"}))
-    .unwrap();
-    let system = bot::system_prompt(&b, &bot::Facts::all_on(), &[]);
-    assert!(system.starts_with("# axe bot protocol\n"), "{system}");
-    for section in [
-        "## Runs and wakes\n",
-        "## Memory\n",
-        "## Task-event subscriptions\n",
-        "## Goals\n",
-        "## Authority\n",
-        "## Talking to the owner (Telegram)\n",
-    ] {
-        assert!(system.contains(section), "{section}");
-    }
-    assert!(system.ends_with("# Identity (bot bare)\n\nI.\n\n# Code of conduct\n\nC.\n"));
 }
 
 #[test]

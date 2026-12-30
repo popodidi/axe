@@ -4,10 +4,9 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, duration, epochMs, fullDate, LiveDot, PaneSection, Skeleton, Tag } from "@axe-os/ui";
-import { classifyRunState, runHintsFromEvents } from "@axe-os/client-core";
+import { type CanvasBoxHost, classifyRunState, runHintsFromEvents } from "@axe-os/client-core";
 import type { TaskEvent, TaskRun as TaskRunRow } from "@axe-os/api-types";
 import type { TaskRunsSnapshot } from "@axe-os/data-hub";
-import type { CanvasBoxHost } from "../../../shared/canvas/contract";
 import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
 import { RunStatus, RunView, useRun } from "./run-view";

@@ -37,6 +37,7 @@ import {
   type WebLogin,
   type BlobMeta,
   type DocBody,
+  type DocEntry,
   type DocVersion,
   type NodeSeries,
   type NodeSummary,
@@ -865,6 +866,14 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   /** `GET /api/node/metrics`: a node's samples over a range (`?node=`, `?range=`). */
   getNodeMetrics(q?: NodeMetricsQuery, signal?: AbortSignal): Promise<Result<NodeSeries>> {
     return this.request<NodeSeries>("GET", `/api/node/metrics${query([["range", q?.range ?? "1h"], ["node", q?.node || undefined]])}`, undefined, signal);
+  }
+
+  /** Docs under `prefix` (`GET /api/docs?prefix=`): path, size, version, updated_at. */
+  async listDocs(prefix: string, signal?: AbortSignal): Promise<Result<DocEntry[]>> {
+    const r = await this.request<unknown>("GET", `/api/docs${query([["prefix", prefix]])}`, undefined, signal);
+    if (!r.ok) return r;
+    const raw = (Array.isArray(r.value) ? r.value : []) as (Partial<DocEntry> | null)[];
+    return { ok: true, value: raw.filter((d): d is DocEntry => typeof d?.path === "string" && typeof d.version === "string") };
   }
 
   getDoc(path: string, version?: string, signal?: AbortSignal) {

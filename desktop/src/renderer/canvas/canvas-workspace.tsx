@@ -21,9 +21,8 @@ import {
   type DragEvent,
   type PointerEvent,
 } from "react";
-import { widgetHeading, widgetOf } from "@axe-os/client-core";
+import { type PaneInstance, widgetHeading, widgetOf } from "@axe-os/client-core";
 import { StateBadge, type Tone } from "@axe-os/ui";
-import type { PaneInstance } from "../../shared/canvas/contract";
 import {
   collectPaneIds,
   computeMinCanvasSize,

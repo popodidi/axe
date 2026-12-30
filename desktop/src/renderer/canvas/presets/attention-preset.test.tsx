@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { selectTasks, sortAsks, type AsksListSnapshot, type TasksListSnapshot, type ViewSnapshotFor, type ViewSpec } from "@axe-os/data-hub";
 import type { Ask, TaskSummary } from "@axe-os/api-types";
-import type { CanvasBoxHost, PaneBadge } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, PaneBadge } from "@axe-os/client-core";
 import { MockApi } from "../../../test/mock-api";
 import { AxeContext } from "../../api";
 import { HudContext, createHud } from "../../hud-store";

@@ -5,9 +5,11 @@
  */
 import { botsInOrder } from "@axe-os/client-core";
 import { liveRuns, type LiveRun } from "@axe-os/client-core/bots";
+import { ownChoice, type Served } from "@axe-os/client-core/routing";
 import type { ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { BotSummary } from "../shared/api-types";
+import type { Rule } from "@axe-os/api-types";
+import type { BotSummary, BotView } from "../shared/api-types";
 import { useHubBots, useHubChats, useHubView } from "./hub-client";
 import type { RuntimeRow, RuntimesData } from "./runtimes-data";
 import { useConnection } from "./use-connection";
@@ -42,6 +44,24 @@ export function useLast<T>(key: string, live: T | undefined, connected: boolean)
   return { value: live ?? (old?.value as T | undefined), since: connected ? null : (old?.at ?? null) };
 }
 
+/** The rules of `profile`'s server in the order it applies them; `error`: why they could not be read. */
+export function useRules(profile: string, enabled: boolean): { rules: Rule[] | undefined; since: number | null; error: string | null } {
+  const connected = useConnection().status === "connected";
+  const read = useView(enabled ? { kind: "rules.list" } : null);
+  const last = useLast<Rule[]>(`${profile} rules`, read && (read.status === "ready" || read.rules.length > 0) ? read.rules : undefined, connected);
+  return { rules: last.value, since: last.since, error: last.value ? null : (read?.error ?? null) };
+}
+/** A bot's record with what it runs on by its own rule; `served`: what the server's record names, where that differs. */
+export type OwnView = BotView & { served?: Served };
+export function useOwn(profile: string, view: BotView | undefined): OwnView | undefined {
+  const { rules } = useRules(profile, true);
+  return useMemo(() => {
+    if (!view) return undefined;
+    const { served, ...bot } = ownChoice(view.bot, rules);
+    return { ...view, bot: bot as BotView["bot"], ...(served ? { served } : {}) };
+  }, [view, rules]);
+}
+
 export type BotsData = {
   /** Not archived, in the side panel's order. */
   bots: BotSummary[];
@@ -61,7 +81,8 @@ export function useBots(profile: string, enabled: boolean): BotsData {
   const last = useLast(`${profile} bots`, enabled ? listed.data : undefined, connected);
   const runs = useView(enabled ? { kind: "runs.list", live: true } : null);
   const tasks = useView(enabled ? { kind: "tasks.list", state: "in_progress" } : null);
-  const all = last.value;
+  const { rules } = useRules(profile, enabled);
+  const all = useMemo(() => last.value?.map((b) => ownChoice(b, rules)), [last.value, rules]);
   const bots = useMemo(() => botsInOrder(all ?? [], chats.data ?? [], conn.principal), [all, chats.data, conn.principal]);
   const archived = useMemo(() => (all ?? []).filter((b) => b.archived).sort((a, b) => (b.archived_at ?? "").localeCompare(a.archived_at ?? "") || a.name.localeCompare(b.name)), [all]);
   return {

@@ -285,9 +285,10 @@ older server: unbounded), and connects only inside it
 (`src/shared/desktop-compat.ts`; the bridge and the probe run the same
 check). Each profile's last seen range is kept in
 `<userData>/server-ranges.json` (`src/main/updater/server-ranges.ts`): a
-profile switch decides again from the release list already fetched, and
-an offer past another profile's range names that profile. Axe Edge skips
-ranges and connects to a release server only on `NODE_PROTOCOL`.
+profile switch decides again from the release list already fetched (and
+from the one a check it interrupted still brings), and an offer past
+another profile's range names that profile. Axe Edge skips ranges and
+connects to a release server only on `NODE_PROTOCOL`.
 
 `UpdateService` (`src/main/updater/`) checks on launch, every 6 hours and on
 Check for Updates (`release-feed.ts`: the GitHub REST API with

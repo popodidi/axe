@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { NODE_PROTOCOL, portalPath } from "@axe-os/client-core";
+import {
+  authorizeTier2Capabilities,
+  forWidget,
+  isTouchScopeAuthorized,
+  NODE_PROTOCOL,
+  portalPath,
+  TIER2_ALLOWED_VIEW_KINDS,
+  validateTier2ViewSpec,
+} from "@axe-os/client-core";
 import { MANAGE_SCOPES, type HubAction, type ManageType } from "@axe-os/data-hub";
 import { flagsOf, isReadOnly, isVoice, refsOf } from "./api-types";
-import { authorizeTier2Capabilities, forWidget, isTouchScopeAuthorized, TIER2_ALLOWED_VIEW_KINDS, validateTier2ViewSpec } from "./widget-sandbox";
 import { HUB_ACTION_TYPES, InvalidPayload, validate } from "./ipc";
 import { chatWake, ruleText, rulesOf, workWake } from "./notify-rules";
 import { nodeSkew } from "../main/node/node-controller";
@@ -123,6 +130,8 @@ describe("notification rules", () => {
     expect(validate.rule({ chat: "*", wake: ["message", "mention"] })).toEqual([{ chat: "*", wake: ["message", "mention"] }]);
     expect(validate.rule({ all: true, wake: [] })).toEqual([{ all: true, wake: [] }]);
     expect(validate.removeRule({ bot: "cos" })).toEqual([{ bot: "cos" }]);
+    for (const ok of [{ task: 7 }, { bot: "cos" }, { bot: "cos", channel: "telegram" }] as const) expect(validate.placement(ok)).toEqual([ok]);
+    for (const bad of [{}, { task: 7, channel: "telegram" }, { channel: "telegram" }, { bot: "cos", task: 7 }, { bot: "cos", channel: "telegram&bot=x" }, { bot: "cos", more: 1 }]) expect(() => validate.placement(bad)).toThrow(InvalidPayload);
     for (const bad of [{ chat: "x", wake: [] }, { all: true, chat: "*", wake: [] }, { service: "db", wake: ["failed"] }, { all: true, wake: ["explode"] }, { label: "p", wake: [] }])
       expect(() => validate.rule(bad)).toThrow(InvalidPayload);
     expect(validate.sink({ sink: "telegram", enabled: true, config: { bot: "cos", delay_seconds: 300 } })).toEqual([{ sink: "telegram", enabled: true, config: { bot: "cos", delay_seconds: 300 } }]);

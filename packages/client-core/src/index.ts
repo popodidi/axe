@@ -30,7 +30,11 @@ export * from "./task-node";
 export * from "./text";
 export * from "./transcript";
 export * from "./web-url";
+export * from "./widget-contract";
+export * from "./widget-page";
 export * from "./widget-reads";
+export * from "./widget-sandbox";
+export * from "./widget-session";
 export * from "./widgets";
 export {
   custom,

@@ -30,7 +30,7 @@ import {
   type PaneBadge,
   type PaneInstance,
   type ReadinessState,
-} from "../shared/canvas/contract";
+} from "@axe-os/client-core";
 import { createDefaultRegistry } from "../shared/canvas/presets";
 import {
   clampRatio,

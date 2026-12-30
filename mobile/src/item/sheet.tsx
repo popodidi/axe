@@ -47,7 +47,7 @@ function usePinItem(item: Item | undefined, say: (words: string, failed: boolean
   return [{ label: on ? "Unpin" : "Pin to home", icon: on ? headerIcons.close : pinIcon, onPress: press }];
 }
 
-export function Top({ item, icon, title, subtitle, failed = false, state, menu = [] }: { item?: Item; icon?: ReactNode; title: string; subtitle?: string; /** `subtitle` says what went wrong. */ failed?: boolean; state?: { label: string; color: keyof Theme }; menu?: MenuItem[] }) {
+export function Top({ item, icon, title, subtitle, failed = false, state, menu = [], low = false }: { item?: Item; icon?: ReactNode; title: string; subtitle?: string; /** `subtitle` says what went wrong. */ failed?: boolean; state?: { label: string; color: keyof Theme }; menu?: MenuItem[]; /** One line, for a phone that is turned: only Close is left. */ low?: boolean }) {
   const theme = useTheme();
   const { back, close, full } = useSheet();
   const { conn } = useSession();
@@ -74,16 +74,16 @@ export function Top({ item, icon, title, subtitle, failed = false, state, menu =
   const line = said ?? (subtitle ? { words: subtitle, failed } : null);
   return (
     <View style={s.over}>
-      <View style={[s.top, full && s.topFull]}>
+      <View style={[s.top, full && s.topFull, low && s.topLow]}>
         {back && (
           <View style={s.back}>
             <IconButton icon={headerIcons.back} label="Back" testID="sheet-back" onPress={back} />
           </View>
         )}
         {icon && !full && <View style={s.lead}>{icon}</View>}
-        <View style={s.titles}>
+        <View style={[s.titles, low && s.titlesLow]}>
           <View style={s.titleLine}>
-            <T weight={state ? "400" : full ? "700" : "600"} color={state ? "textSecondary" : "textPrimary"} numberOfLines={2} maxFontSizeMultiplier={full ? 1.4 : 2} accessibilityRole="header" style={[s.shrink, full && !state && s.large]}>
+            <T weight={state ? "400" : full ? "700" : "600"} color={state ? "textSecondary" : "textPrimary"} numberOfLines={low ? 1 : 2} maxFontSizeMultiplier={full ? 1.4 : 2} accessibilityRole="header" style={[s.shrink, full && !state && !low && s.large]}>
               {title}
             </T>
             {state && (
@@ -99,7 +99,7 @@ export function Top({ item, icon, title, subtitle, failed = false, state, menu =
             </T>
           )}
         </View>
-        {items.length > 0 && <IconButton icon={headerIcons.more} label="More" expanded={open} onPress={() => setOpen(!open)} />}
+        {items.length > 0 && !low && <IconButton icon={headerIcons.more} label="More" expanded={open} onPress={() => setOpen(!open)} />}
         <IconButton icon={headerIcons.close} label="Close" onPress={close} />
       </View>
       <ConnNote conn={conn} onRetry={session.retry} />
@@ -266,6 +266,8 @@ const s = StyleSheet.create({
   over: { zIndex: 1 },
   top: { flexDirection: "row", alignItems: "center", paddingLeft: GUTTER, paddingRight: 8, paddingTop: 20, paddingBottom: 8, gap: 4 },
   topFull: { paddingTop: 10 },
+  topLow: { paddingTop: 0, paddingBottom: 0 },
+  titlesLow: { flexDirection: "row", alignItems: "baseline", gap: 10 },
   large: { fontSize: 22, lineHeight: 28 },
   icon: { width: controlHeight.touch, height: controlHeight.touch, alignItems: "center", justifyContent: "center" },
   // The chevron, not its touch area, stands on the edge of the text.

@@ -22,6 +22,7 @@ type SttLab = {
       sttChanged(): void;
       parakeetMac(...installed: string[]): void;
       sttFinish(id: string): void;
+      emit(event: unknown): void;
     };
   };
 };
@@ -62,7 +63,7 @@ for (const scheme of ["dark", "light"] as const) {
     expect(await list.locator("li").nth(2).evaluate((li) => getComputedStyle(li.children[1]).fontVariantNumeric)).toBe("tabular-nums");
     await shot("1-settings-voice");
 
-    // Settings → Speech-to-Text: a second node reported two models.
+    // Settings → Nodes → Speech-to-text: a second node reported two models.
     await page.evaluate(() => {
       const api = (window as unknown as SttLab).lab.api;
       api.nodes = [
@@ -71,10 +72,12 @@ for (const scheme of ["dark", "light"] as const) {
       ];
       const mac = api.nodeStt.get("mac")!;
       api.nodeStt.set("gpu-1", { ...structuredClone(mac), configured: "whisper-small", active: "whisper-small", models: structuredClone(mac.models.slice(0, 2)).map((m) => ({ ...m, status: "installed" })) });
+      // As the server says it: Settings has read the nodes by now.
+      api.emit({ type: "topics_changed", seq: 1, topics: ["node"] });
     });
-    await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Speech-to-Text" }).click();
-    await dialog.getByRole("combobox", { name: "Node" }).click();
-    await page.getByRole("option", { name: "gpu-1" }).click();
+    await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Nodes" }).click();
+    await dialog.locator('li[data-node="gpu-1"] [data-control=node-open]').click();
+    await dialog.locator("[data-part=speech]").click();
     const gpu = dialog.getByRole("radiogroup", { name: "Speech model on gpu-1" });
     await expect(gpu.getByRole("radio")).toHaveCount(2);
     await expect(gpu.getByRole("radio", { checked: true })).toHaveValue("whisper-small");

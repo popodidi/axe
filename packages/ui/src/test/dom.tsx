@@ -1,13 +1,14 @@
 /**
- * Rendered-component MBT plumbing for Vitest + jsdom (the *.mbt.test.tsx
- * suites): a fresh render per generated sequence, a user-event driver with
- * no artificial delays, a settle step for Base UI's open/close transitions,
- * and the end-of-run coverage gate. Test-only: not exported by the package.
+ * Rendered-component plumbing for Vitest + jsdom: a fresh render per test or
+ * generated sequence, a user-event driver with no artificial delays, a fake
+ * clock for delays, a settle step for Base UI's open/close transitions, and
+ * the model suites' (*.mbt.test.tsx) end-of-run coverage gate. Test-only: not
+ * exported by the package.
  */
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
-import { expect } from "vitest";
+import { afterEach, beforeEach, expect, vi } from "vitest";
 import { mbtSeeds, type Coverage, type MbtConfig } from "../testing";
 
 // jsdom has no layout: a no-op ResizeObserver (Tabs re-places its
@@ -39,6 +40,29 @@ export function mount(ui: ReactElement) {
   const user = userEvent.setup({ delay: null });
   const view = render(ui);
   return { user, ...view };
+}
+
+/**
+ * Fake timers for every test of the file or `describe` it is called in: time
+ * passes only through `pass`. Testing Library and user-event wait on timers
+ * themselves and look for `jest` to move a fake clock on, so it gets one.
+ */
+export function fakeClock() {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+}
+
+/** Let `ms` of the fake clock pass in short steps, so React commits and Base
+ * UI's transition frames run between timers. */
+export async function pass(ms: number) {
+  for (let left = ms; left > 0; left -= 10) await act(async () => void (await vi.advanceTimersByTimeAsync(Math.min(10, left))));
 }
 
 /** Let effects, microtasks and an animation frame run (Base UI unmounts a

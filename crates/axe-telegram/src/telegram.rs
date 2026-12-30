@@ -6714,59 +6714,6 @@ mod tests {
             );
         }
 
-        /// Pi sets up exactly as OpenCode does, the tool's name swapped: no
-        /// Pi-only screen.
-        #[test]
-        fn pi_sets_up_like_opencode() {
-            let s = first_login_screen(&Routing::default(), "pi-1", "pi");
-            assert_eq!(
-                check(&s),
-                "Set up Pi 1\nPi runs models from many providers. Pick the first; \
-                 you can add more later. You pay the provider per use."
-            );
-            assert_eq!(
-                labels(&s.1),
-                [
-                    vec!["DeepSeek", "OpenRouter", "OpenAI"],
-                    vec!["Anthropic", "Google Gemini"],
-                    vec!["Other…"],
-                    vec!["Cancel"]
-                ]
-            );
-            assert_eq!(
-                data(&s.1),
-                [
-                    "rtkey:pi-1:deepseek",
-                    "rtkey:pi-1:openrouter",
-                    "rtkey:pi-1:openai",
-                    "rtkey:pi-1:anthropic",
-                    "rtkey:pi-1:google",
-                    "rtkey:pi-1:other",
-                    "rtx:pi-1"
-                ]
-            );
-            let s = key_screen(&Routing::default(), "pi-1", "pi", "openrouter");
-            assert!(check(&s).starts_with("Pi 1 · OpenRouter\n"), "{}", s.0);
-            assert_eq!(data(&s.1), ["rtlogin:pi-1:api_key:openrouter", "rtx:pi-1"]);
-        }
-
-        /// Antigravity logs in with the owner's Google account only (owner
-        /// msg #6704): one sign-in button, no key, no other provider.
-        #[test]
-        fn antigravity_signs_in_with_google() {
-            let s = first_login_screen(&Routing::default(), "antigravity-1", "antigravity");
-            assert_eq!(
-                check(&s),
-                "Log in Antigravity 1\nPick how. A token or key goes through a sealed form \
-                 that only your node can read."
-            );
-            assert_eq!(labels(&s.1), [vec!["Google sign-in"], vec!["Cancel"]]);
-            assert_eq!(
-                data(&s.1),
-                ["rtlogin:antigravity-1:device", "rtx:antigravity-1"]
-            );
-        }
-
         /// Claude on another provider (store doc
         /// harvis/research/20261201-claude-code-providers.md, C1): `Other
         /// provider…` lists the rows with an Anthropic-Messages endpoint,

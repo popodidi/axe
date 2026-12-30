@@ -19,8 +19,8 @@ pub enum Topic {
     /// Bot row `id`'s messages, board items and views, wakes, events, runs
     /// and settings.
     Bot(i64),
-    /// Bot list lifecycle: create, rename, edit, archive, unarchive, pause,
-    /// resume, remove.
+    /// What the bot list shows: create, rename, edit, archive, unarchive,
+    /// pause, resume, remove, and a run's start and end.
     Bots,
     /// Tasks: state, escalation, approval, labels, notes, runs.
     Tasks,
