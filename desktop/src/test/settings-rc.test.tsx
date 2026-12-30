@@ -13,7 +13,7 @@ import type { NotificationPrefs } from "../shared/profiles";
 import { rcEntries, type RcResult, type RcWatchEvent } from "../shared/rc";
 import { SETTINGS_SECTIONS } from "../shared/settings-sections";
 import { clickControl } from "../renderer/rc-click";
-import { requestRuntimes } from "../renderer/runtimes-request";
+import { requestRuntimes } from "../renderer/settings-request";
 import { MockApi, runtimeOf } from "./mock-api";
 import { eventually, mountApp } from "./render";
 import { openSettings, rail } from "./settings";
@@ -72,6 +72,19 @@ describe("settings.open and settings.close", () => {
     await eventually(() => expect(dialog()).toBeNull());
     expect(await t.do("settings.open", { section: "keys" })).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(await t.do("settings.open")).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
+  });
+
+  it("leads the names of the old Local Node and Speech-to-Text tabs to their pages", async () => {
+    const t = await setup();
+    const page = () => dialog()!.querySelector('[data-testid="nodes"]')?.getAttribute("data-page");
+    expect(await t.do("settings.open", { section: "node" })).toMatchObject({ ok: true, body: { changed: "opened Settings on Nodes", window: { over: "settings:nodes" } } });
+    expect(shown()).toBe("Nodes");
+    expect(page()).toBe("detail");
+    expect(await t.do("settings.open", { section: "speech" })).toMatchObject({ ok: true, body: { window: { over: "settings:nodes" } } });
+    expect(page()).toBe("part");
+    // Its own name starts at the list.
+    await t.do("settings.open", { section: "nodes" });
+    expect(page()).toBe("list");
   });
 
   it("leaves the owner's runtime login alone", async () => {

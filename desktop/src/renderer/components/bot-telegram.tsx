@@ -13,7 +13,7 @@ import type { HubAction } from "@axe-os/data-hub";
 import { Alert, AlertDialog, Button, Input, Panel, PanelHead, QrCode, useToast } from "@axe-os/ui";
 import { useEffect, useState } from "react";
 import { useAxe } from "../api";
-import { Refusal, type BotWrites } from "../bot-writes";
+import { aboutBot, Refusal, type BotWrites } from "../bot-writes";
 import { Row, SwitchRow } from "./settings-parts";
 import styles from "./settings-dialog.module.css";
 import own from "./bots-settings.module.css";
@@ -44,7 +44,7 @@ export function BotTelegram({ bot, channel: c, writes, onHeld }: { bot: string; 
     try {
       const r = await writes.send<Partial<BotChannel> | undefined>(action);
       if (r?.pair_url && r.expires_at) setPair({ url: r.pair_url, expires: r.expires_at });
-      if (said) toast.success(said);
+      if (said) toast.success(said, undefined, aboutBot(bot));
       return true;
     } catch (e) {
       const r = e instanceof Refusal ? e : new Refusal(String(e), 0, "");
@@ -173,7 +173,7 @@ export function BotTelegram({ bot, channel: c, writes, onHeld }: { bot: string; 
           await writes.send(asking?.k === "disable" ? { type: "editTelegram", bot, edit: { enabled: false } } : { type: "disconnectTelegram", bot });
           setPair(null);
           setProblem(null);
-          toast.success(asking?.k === "disable" ? `${name} is off` : `${name} is disconnected`);
+          toast.success(asking?.k === "disable" ? `${name} is off` : `${name} is disconnected`, undefined, aboutBot(bot));
         }}
       />
     </>

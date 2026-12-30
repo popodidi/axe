@@ -11,7 +11,7 @@ import { CLI_TEXT } from "../test/cli-text";
 import { botOf, chatOf } from "../test/mock-api";
 import { FIRST_BOT, setupNode } from "./components/first-run";
 import { renameProblem } from "./components/rename-bot";
-import { partText } from "./components/settings-dialog";
+import { partText } from "./components/local-node";
 import { installProblem, signInProblem, startProblem } from "./first-run-words";
 
 describe("CLI-free copy", () => {

@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, renderHook, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NodeMetricsSnapshot, NodesListSnapshot, RuntimesListSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { NodeSample, NodeSeries, RuntimeReport } from "@axe-os/api-types";
 import { mountOverview } from "../../../test/overview-host";
 import { fleet, nodeLoad, nodeRuns, nodeStatus, nodeTitle, runtimeStatus } from "@axe-os/client-core";
 import { DescribedWidget } from "../described-widget";
+import { useSettingsRequest } from "../../settings-request";
 
 afterEach(cleanup);
 
@@ -117,9 +118,20 @@ describe("axe.fleet preset", () => {
     expect(screen.getByTestId(`fleet-runtime-${UUID}-codex-1`).textContent).toContain("Rate limited");
     expect(setTitle).toHaveBeenLastCalledWith("Nodes and runtimes", { text: "1 offline", tone: "danger" });
     expect(specs).toContainEqual({ kind: "node.metrics", node: "macbook", range: "1h" });
-    // Read-only: no buttons but none at all here, and no CLI hints.
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    // Read-only: a button per node and per runtime that opens it in Settings, no CLI hints.
+    expect(screen.getAllByRole("button").every((b) => b.dataset.command === "node.view")).toBe(true);
+    expect(screen.getAllByRole("button")).toHaveLength(3 + 5);
     expect(screen.queryByText(/axe (node|runtimes) /)).toBeNull();
+  });
+
+  it("opens a node, or a runtime of it, in Settings", async () => {
+    setup();
+    const asked = vi.fn();
+    renderHook(() => useSettingsRequest(asked));
+    fireEvent.click(screen.getByRole("button", { name: "macbook: open in Settings" }));
+    expect(asked).toHaveBeenLastCalledWith({ section: "nodes", page: { k: "detail", node: "macbook" } });
+    fireEvent.click(screen.getByTestId(`fleet-runtime-${UUID}-claude-2`));
+    expect(asked).toHaveBeenLastCalledWith({ section: "runtimes", page: { k: "detail", name: "claude-2", node: UUID } });
   });
 
   it("groups the runtimes by node, in the order of the cards, same names apart", () => {

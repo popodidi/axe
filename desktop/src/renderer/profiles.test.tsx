@@ -15,7 +15,7 @@ import { PLAIN_HTTP_WARNING } from "./components/profile-setup";
 import { shortcutKeycap } from "../shared/shortcuts";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp, settle } from "../test/render";
-import { goTo, inspect, openSettings, rail } from "../test/settings";
+import { goTo, inspect, openNode, openSettings, rail } from "../test/settings";
 
 const KEY = "axe_live_SECRET_typed_in_renderer";
 
@@ -193,14 +193,15 @@ describe("Settings", () => {
     expect(within(dialog).queryByText("The server rejected this API key")).toBeNull();
     expect(api.calls.find((c) => c.method === "testConnection")?.args).toEqual([undefined, "hlab"]);
 
-    // Edits on Connection and Local Node save together.
+    // The edit stays while another section is open; the node is turned on by itself.
     await user.type(key, KEY);
-    await goTo(user, dialog, "Local Node");
+    await openNode(user, dialog);
     await user.click(within(dialog).getByRole("switch", { name: "Also run a local node on this Mac" }));
+    await eventually(() => expect(api.calls.filter((c) => c.method === "updateProfile").map((c) => c.args)).toEqual([["hlab", ["nodeEnabled"]]]));
+    await goTo(user, dialog, "Connection");
     await user.click(within(dialog).getByRole("button", { name: "Save & Reconnect" }));
     await eventually(() => expect(within(dialog).getByText("Saved. Reconnecting…")).toBeTruthy());
-    expect(api.calls.find((c) => c.method === "updateProfile")?.args).toEqual(["hlab", ["apiKey", "nodeEnabled"]]);
-    await goTo(user, dialog, "Connection");
+    expect(api.calls.filter((c) => c.method === "updateProfile").at(-1)?.args).toEqual(["hlab", ["apiKey"]]);
     expect((within(dialog).getByLabelText("API Key") as HTMLInputElement).value).toBe("");
     keyNowhere(api);
   });
@@ -236,7 +237,7 @@ describe("Settings", () => {
     expect(within(dialog).getByText("Running (started outside Desktop, which never stops it)")).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Reveal" }));
     expect(api.calls.find((c) => c.method === "revealDir")?.args).toEqual(["this-mac", "server"]);
-    await goTo(user, dialog, "Local Node");
+    await openNode(user, dialog);
     expect(within(dialog).getByText("Not managed by Desktop")).toBeTruthy();
     // The local profile's node uses the same switch as a remote one's.
     expect((within(dialog).getByRole("switch", { name: "Run a local node on this Mac" }) as HTMLInputElement).checked).toBe(true);

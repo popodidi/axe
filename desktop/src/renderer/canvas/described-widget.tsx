@@ -9,6 +9,7 @@ import {
   type CanvasBoxHost,
   type DescribedWidget as Entry,
   type LinkModifiers,
+  type Managed,
   type PaneInstance,
   same,
   type Values,
@@ -16,10 +17,15 @@ import {
   WidgetReads,
 } from "@axe-os/client-core";
 import type { ViewSpec } from "@axe-os/data-hub";
+import { requestNodes, requestRuntimes } from "../settings-request";
 import { usePageFind } from "../find/find";
 import { Blocks, type BlockContext } from "./blocks";
 import { useConfigure, useRunPane, useTaskPane } from "./presets/overview-parts";
 import styles from "./presets/overview-preset.module.css";
+
+/** A node or runtime in Settings, where it can be changed. */
+const manage = ({ node, runtime }: Managed) =>
+  runtime === undefined ? requestNodes({ k: "detail", node }) : requestRuntimes({ k: "detail", name: runtime, node });
 
 /** The pause after typing before the data is asked for. */
 const TYPED_DEBOUNCE_MS = 200;
@@ -123,6 +129,7 @@ export function DescribedWidget({ entry, pane, host }: { entry: Entry; pane: Pan
     typed,
     act,
     type,
+    manage,
   };
   return (
     <div className={styles.root} data-testid={`${name}-preset-${pane.paneId}`}>

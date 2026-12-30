@@ -134,7 +134,7 @@ export function PairingDialog({ req, keyStore, onDone }: { req: PairingRequest; 
           <span className={styles.checkText}>
             <span id={`${id}-node`}>Let agents run on this Mac</span>
             <span id={`${id}-node-hint`} className={styles.hint}>
-              That server&apos;s bots can then work here too. Change it any time in Settings → Local Node.
+              That server&apos;s bots can then work here too. Change it any time in Settings → Nodes.
             </span>
           </span>
         </label>

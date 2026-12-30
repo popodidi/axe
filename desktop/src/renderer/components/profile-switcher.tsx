@@ -9,6 +9,7 @@ import { ActionMenu, type ActionItem } from "@axe-os/ui";
 import type { Activation, ProfilesState } from "../../shared/profiles";
 import { shortcutKeycap } from "../../shared/shortcuts";
 import { useAxe } from "../api";
+import { useConnection } from "../use-connection";
 import styles from "./profile-switcher.module.css";
 
 export function phaseText(a: Activation, name: (id: string) => string) {
@@ -22,13 +23,17 @@ export function ProfileSwitcher({ state, onNew, onSettings }: { state: ProfilesS
   const a = state.activation;
   const name = (id: string) => state.profiles.find((p) => p.id === id)?.name ?? id;
   const active = a.activeId ? name(a.activeId) : "No profile";
+  // As the profile card in Settings: green while the server answers, not just while the profile is chosen.
+  const { status } = useConnection();
+  const reached = a.phase === "ready" && status === "connected";
+  const away = a.phase === "ready" && !reached ? (status === "connecting" ? "Connecting" : "Offline") : null;
   const items: ActionItem[] = [
     ...state.profiles.map((p) => ({
       label: (
         <span className={styles.row} data-profile={p.id}>
-          <span className={styles.dot} data-active={p.id === a.activeId || undefined} aria-hidden />
+          <span className={styles.dot} data-active={(p.id === a.activeId && reached) || undefined} aria-hidden />
           <span className={styles.name}>{p.name}</span>
-          <span className={styles.tag}>{p.id === a.activeId ? "Active" : "Idle"}</span>
+          <span className={styles.tag}>{p.id === a.activeId ? (away ?? "Active") : "Idle"}</span>
         </span>
       ),
       onSelect: () => {
@@ -53,11 +58,11 @@ export function ProfileSwitcher({ state, onNew, onSettings }: { state: ProfilesS
   return (
     <div className={styles.anchor}>
       <ActionMenu
-        label={`Profile: ${active}`}
+        label={`Profile: ${active}${away ? `, ${away.toLowerCase()}` : ""}`}
         items={items}
         trigger={
-          <button data-control="profile-menu" type="button" className={styles.pill} data-phase={a.phase}>
-            <span className={styles.dot} data-active={a.phase === "ready" || undefined} data-phase={a.phase} aria-hidden />
+          <button data-control="profile-menu" type="button" className={styles.pill} data-phase={a.phase} title={away ? `${active}: ${away.toLowerCase()}` : undefined}>
+            <span className={styles.dot} data-active={reached || undefined} data-phase={a.phase} aria-hidden />
             <span className={styles.name}>{note ?? active}</span>
             <span className={styles.caret} aria-hidden>
               ▾

@@ -22,7 +22,7 @@ import type { BotSummary, BotView } from "../../shared/api-types";
 import { BOT_PARTS, type BotPart, type BotsPage } from "../../shared/settings-sections";
 import { unwrap, useAxe } from "../api";
 import { type Draft, draftKey, drafts, newBots } from "../bot-drafts";
-import { mayNot, Refusal, type BotRight, type BotWrites } from "../bot-writes";
+import { aboutBot, mayNot, Refusal, type BotRight, type BotWrites } from "../bot-writes";
 import { homeRuntimes, nodesOf, runtimeNamed, useBots, useLast, useView, type BotsData } from "../bots-data";
 import { decodeCost, usd } from "../canvas/presets/cost-preset";
 import { useHudStore, type HudStore } from "../hud-store";
@@ -34,13 +34,12 @@ import { BotTelegram } from "./bot-telegram";
 import { createProblem, EMPTY_BOT, NewBotForm, pickOf, works, type NewBotDraft } from "./new-bot";
 import { Waiting } from "./runtime-login";
 import { AddPage, LoginGate, useWrites } from "./runtimes-settings";
-import { BackLabel, BackTo, count, OfflineText, PageShell, pic, usePageFocus } from "./settings-page";
+import { APPLIES, BackLabel, BackTo, Chevron, count, OfflineText, PageShell, pic, usePageFocus } from "./settings-page";
 import own from "./runtimes-settings.module.css";
 import styles from "./settings-dialog.module.css";
 import bot from "./bots-settings.module.css";
 
 const LIST: BotsPage = { k: "list" };
-const APPLIES = <span className={styles.hint}>Changes apply at once, on the server</span>;
 const RIGHTS: readonly BotRight[] = ["createBot", "renameBot", "pauseBot", "resumeBot", "stopBot", "resetBot", "archiveBot", "unarchiveBot", "runtime", "nodes", "about", "names", "telegram"];
 
 /** Makes or finds the owner's chat with `name` and shows it, ready to type. */
@@ -146,12 +145,6 @@ function Back({ children, to, leaves = false }: { children: string; to: () => vo
     </button>
   );
 }
-
-const Chevron = () => (
-  <svg className={bot.chevron} viewBox="0 0 16 16" aria-hidden="true">
-    <path d="M6 3.5 10.5 8 6 12.5" />
-  </svg>
-);
 
 /** Why actions are off: the age of what is shown, or what the key may not do. `rights`: the ones of this page. */
 function Off({ writes, since, rights = RIGHTS }: { writes: BotWrites; since: number | null; rights?: readonly BotRight[] }) {
@@ -403,7 +396,7 @@ function Overview(p: OfBot & { up: ReactNode }) {
       await showChat(api, store, b.name);
       p.close();
     } catch (e) {
-      toast.error(`Could not open a chat with ${b.name}`, e instanceof Error ? e.message : String(e));
+      toast.error(`Could not open a chat with ${b.name}`, e instanceof Error ? e.message : String(e), aboutBot(b.name));
     } finally {
       setOpening(false);
     }
@@ -551,7 +544,7 @@ function useSave(writes: BotWrites) {
     setProblem(null);
     try {
       await writes.send({ type: "editBot", bot: name, edit, ...(expect ? { expect } : {}) });
-      toast.success(said);
+      toast.success(said, undefined, aboutBot(name));
       return true;
     } catch (e) {
       const r = e instanceof Refusal ? e : new Refusal(String(e), 0, "");
@@ -982,12 +975,12 @@ function NewBotPage({ profile, data, runtimes, rows, writes, go, close, onHeld }
       return;
     }
     newBots.delete(profile);
-    toast.success(`${made.name} is ready`);
+    toast.success(`${made.name} is ready`, undefined, aboutBot(made.name));
     try {
       await showChat(api, store, made.name);
       close();
     } catch (e) {
-      toast.error(`Could not open a chat with ${made.name}`, e instanceof Error ? e.message : String(e));
+      toast.error(`Could not open a chat with ${made.name}`, e instanceof Error ? e.message : String(e), aboutBot(made.name));
       go({ k: "detail", name: made.name });
     }
   };
