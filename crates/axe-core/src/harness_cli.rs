@@ -1193,13 +1193,19 @@ mod tests {
     #[test]
     fn a_written_program_is_never_busy() {
         use std::os::unix::process::CommandExt as _;
+        // macOS has it in /usr/bin only.
+        let program = ["/bin/true", "/usr/bin/true"]
+            .map(Path::new)
+            .into_iter()
+            .find(|p| p.exists())
+            .unwrap();
         let tmp = tempfile::tempdir().unwrap();
         let stop = std::sync::atomic::AtomicBool::new(false);
-        let busy: Vec<_> = std::thread::scope(|s| {
+        let failed: Vec<_> = std::thread::scope(|s| {
             for _ in 0..4 {
                 s.spawn(|| {
                     while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-                        let mut c = Command::new("/bin/true");
+                        let mut c = Command::new(program);
                         // Holds every file open at the fork a little longer.
                         // SAFETY: sleeping is async-signal-safe.
                         unsafe {
@@ -1214,20 +1220,21 @@ mod tests {
             }
             // Large, so that writing it takes a while.
             let body = format!("#!/bin/sh\nexit 0\n{}", "#".repeat(1 << 20));
-            let busy = (0..40)
+            let failed = (0..40)
                 .flat_map(|i| {
                     let script = tmp.path().join(format!("script-{i}"));
                     write_script(&script, &body);
                     let copy = tmp.path().join(format!("copy-{i}"));
-                    copy_program(Path::new("/bin/true"), &copy);
+                    copy_program(program, &copy);
                     [script, copy]
                 })
-                .filter_map(|p| Command::new(p).status().err())
+                .map(|p| Command::new(p).status())
+                .filter(|ran| !matches!(ran, Ok(status) if status.success()))
                 .collect();
             stop.store(true, std::sync::atomic::Ordering::SeqCst);
-            busy
+            failed
         });
-        assert!(busy.is_empty(), "{busy:?}");
+        assert!(failed.is_empty(), "{failed:?}");
     }
 
     /// A CLI still open for writing (ETXTBSY: an install finishing it, or a
