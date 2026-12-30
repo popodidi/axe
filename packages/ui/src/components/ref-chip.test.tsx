@@ -210,7 +210,9 @@ describe("RefDock", () => {
     expect(more.getAttribute("aria-expanded")).toBe("false");
     await user.click(more);
     expect(chips()).toHaveLength(7);
-    await user.click(within(dock).getByRole("button", { name: "Show less" }));
+    const less = within(dock).getByRole("button", { name: "Show less" });
+    expect(less.getAttribute("aria-expanded")).toBe("true");
+    await user.click(less);
     expect(chips()).toHaveLength(4);
   });
 

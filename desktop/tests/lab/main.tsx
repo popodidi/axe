@@ -871,14 +871,13 @@ if (new URLSearchParams(location.search).get("placement")) {
   if (t) Object.assign(t, { state: "pending", status: "pending", pinned_node: "node:mac" });
 }
 // `&privacy=1`: a version with an address to send to, whose user has not been
-// asked (&privacy=basic: the server's admin allows only Basic). Nothing runs,
-// which the question waits for.
+// asked. Nothing runs, which the question waits for.
 const privacy = new URLSearchParams(location.search).get("privacy");
 if (privacy) {
   api.runs = api.runs.filter((r) => !r.live);
   api.botRuns = api.botRuns.filter((r) => !r.live);
 }
-if (privacy) api.privacyState = { ...api.privacyState, blocked: null, notice: true, ...(privacy === "basic" ? { serverMax: "basic" as const } : { question: { wording: 1 as const, again: false } }) };
+if (privacy) api.privacyState = { ...api.privacyState, blocked: null, notice: true, question: { wording: 1, again: false } };
 // `&runs=1`: synthetic bot runs with logs (runs.ts), for the run view.
 const runs = new URLSearchParams(location.search).get("runs") ? seedRuns(api) : undefined;
 Object.assign(window, { lab: { api, hud, workspace, mic: fakeRecorder, runs } });

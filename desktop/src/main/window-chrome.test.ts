@@ -11,6 +11,7 @@ import {
   applyNativeTheme,
   attachWindowChrome,
   computeWindowState,
+  windowChromeOptions,
   type ChromeWindowLike,
 } from "./window-chrome";
 
@@ -68,6 +69,13 @@ function fakeWindow(initialFullScreen = false) {
     },
   };
 }
+
+describe("windowChromeOptions", () => {
+  it("hides the system title bar on macOS only", () => {
+    const bar = (platform: NodeJS.Platform) => windowChromeOptions(platform, true).titleBarStyle;
+    expect([bar("darwin"), bar("linux"), bar("win32")]).toEqual(["hidden", "default", "default"]);
+  });
+});
 
 describe("computeWindowState", () => {
   it("reserves traffic-light inset only in macOS windowed mode", () => {

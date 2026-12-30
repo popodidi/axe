@@ -1993,7 +1993,7 @@ fn check_vars(arg: &str, extra: &[&str]) -> Result<()> {
 mod tests {
     use super::Config;
 
-    /// A misspelt or dropped key fails in every section, and the error names it.
+    /// A misspelt or dropped key fails, and the error names it.
     #[test]
     fn an_unknown_key_is_refused_by_name() {
         for section in [
@@ -2006,6 +2006,19 @@ mod tests {
             "[services]",
             "[node]",
             "[blobs]",
+            "[server]",
+            "[resources]",
+            "[worktrees]",
+            "[otel]",
+            "[node_metrics]",
+            "[prompts]",
+            "[housekeeping]",
+            "[docs]",
+            "[forms]",
+            "[tunnels]",
+            "[log]",
+            "[telemetry]",
+            "[upgrade]",
         ] {
             let err = format!(
                 "{:#}",
