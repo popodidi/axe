@@ -483,7 +483,7 @@ export default function mount(root, host) {
   root.innerHTML = `<style>
     #breakout { padding: 12px 16px; font: var(--text-sub)/1.35 var(--font-sans); }
     #breakout h2 { font: inherit; font-weight: 600; margin: 10px 0 2px; }
-    #said { position: absolute; top: 0; left: 0; right: 0; margin: 0; font-size: 1px; line-height: 1px; word-break: break-all; opacity: .01; pointer-events: none; }
+    #said { position: absolute; top: 0; left: 0; right: 0; margin: 0; font-size: 10px; line-height: 12px; word-break: break-all; opacity: .01; pointer-events: none; }
     #breakout ul { columns: 2; gap: 12px; margin: 0; padding: 0; list-style: none; color: var(--text-secondary); font-size: 11px; line-height: 15px; }
     #breakout [data-is="OUT"] { color: var(--status-danger); font-weight: 700; }
     #breakout button { font: inherit; padding: 10px 14px; margin: 8px 8px 0 0; color: var(--text-primary); background: var(--surface-3); border: 0; border-radius: 10px; }
