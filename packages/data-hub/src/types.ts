@@ -437,6 +437,8 @@ export type DocDetailSnapshot = {
   status: ViewStatus;
   doc: DocBody | null;
   error: string | null;
+  /** The server says it is gone or not for this key to read; `doc` is what it was before. */
+  refused?: boolean;
 };
 
 export type DocLogSnapshot = {

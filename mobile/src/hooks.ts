@@ -1,5 +1,5 @@
 import type { Chat, ChatMessage, Pin } from "@axe-os/api-types";
-import { parseRef, rankInlineThreads, refView, rankSidebarThreads, STORE_WIDGETS_PREFIX, storeWidgetFromDoc, storeWidgetIdFromPath, THREAD_PAGE_SIZE, widgetMaker, widgetOf, type StoreWidgetSummary } from "@axe-os/client-core";
+import { isStoreWidgetId, parseRef, readGlance, rankInlineThreads, refView, rankSidebarThreads, STORE_WIDGETS_PREFIX, storeWidgetFromDoc, storeWidgetIdFromPath, storeWidgetManifestPath, THREAD_PAGE_SIZE, widgetMaker, widgetOf, type Glance, type StoreWidgetSummary } from "@axe-os/client-core";
 import type { HubAction, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, Keyboard, Platform } from "react-native";
@@ -95,6 +95,48 @@ function useViews<S extends ViewSpec>(specs: readonly S[], inSight: boolean): Re
   }, [keys]);
   useEffect(() => pauses.current.forEach((pause) => pause(!inSight)), [keys, inSight]);
   return got;
+}
+
+const docOf = (path: string) => ({ kind: "doc.detail", path }) as const;
+
+/** What the tile of each pinned widget a bot made shows; null: its icon and name. Each doc is read once, live while in sight. */
+export function useGlances(pins: readonly Pin[] | null, inSight: boolean): (item: string) => Glance | null {
+  const items = useMemo(
+    () =>
+      (pins ?? []).flatMap(({ item }) => {
+        const ref = parseRef(item);
+        return ref?.kind === "widget" && isStoreWidgetId(ref.id) ? [{ item, path: storeWidgetManifestPath(ref.id) }] : [];
+      }),
+    [pins],
+  );
+  const manifests = useViews(useMemo(() => items.map((i) => docOf(i.path)), [items]), inSight);
+  const named = useMemo(
+    () =>
+      items.flatMap(({ item, path }) => {
+        const m = manifests[JSON.stringify(docOf(path))];
+        const glance = m && !m.refused && storeWidgetFromDoc(path, m.doc?.content, "", "")?.glance;
+        return glance ? [{ item, glance }] : [];
+      }),
+    [items, manifests],
+  );
+  const docs = useViews(useMemo(() => [...new Set(named.map((n) => n.glance))].map(docOf), [named]), inSight);
+  // A doc that says the same is the same, so its tile is not drawn again.
+  const read = useRef(new Map<string, { content: string | undefined; glance: Glance | null }>());
+  const all = useMemo(() => {
+    const now: typeof read.current = new Map();
+    const by = new Map<string, Glance | null>();
+    for (const { item, glance: path } of named) {
+      const d = docs[JSON.stringify(docOf(path))];
+      const content = d && !d.refused ? d.doc?.content : undefined;
+      const last = now.get(path) ?? read.current.get(path);
+      const got = last && last.content === content ? last : { content, glance: readGlance(content) };
+      now.set(path, got);
+      by.set(item, got.glance);
+    }
+    read.current = now;
+    return by;
+  }, [named, docs]);
+  return useCallback((item) => all.get(item) ?? null, [all]);
 }
 
 /** The widgets bots made for this server, by title, each with who made it. Read while `on`. */

@@ -49,6 +49,8 @@ export type WidgetManifest = {
   bindingsSchema: JsonSchemaObject;
   configSchema: JsonSchemaObject;
   defaults: Readonly<Record<string, unknown>>;
+  /** The path of the store doc its tile on a phone's home screen shows (glance.ts). */
+  glance?: string;
 };
 
 export type RegisteredWidget = {
@@ -162,6 +164,8 @@ export type PaneInstance = {
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const WIDGET_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/** A doc's path as the server takes it (crates/axe-core/src/doc.rs `check_path`), with no slash around it. */
+const DOC_PATH_RE = /^(?=.{1,512}$)[A-Za-z0-9_-][A-Za-z0-9._-]*(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
 const BLOB_REF_RE = /^blob:[0-9a-f]{64}$/;
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -414,6 +418,12 @@ export function validateManifest(raw: unknown): ContractResult<WidgetManifest> {
     return {
       ok: false,
       error: { status: 400, code: "rc_invalid", message: "manifest defaults do not satisfy configSchema", fields: defaultErrors },
+    };
+  }
+  if (raw.glance !== undefined && (raw.source !== "store" || typeof raw.glance !== "string" || !DOC_PATH_RE.test(raw.glance))) {
+    return {
+      ok: false,
+      error: { status: 400, code: "rc_invalid", message: "glance must be the path of a store doc", fields: [{ path: "glance", message: "must be a doc path such as widgets/<id>/glance.json" }] },
     };
   }
   return { ok: true, value: raw as WidgetManifest };

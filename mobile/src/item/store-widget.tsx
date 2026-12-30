@@ -23,6 +23,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "r
 import { AccessibilityInfo, Alert, Platform, StyleSheet, useColorScheme, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ClosedWebView, sha256, type Closed, type ClosedWebViewRef } from "../../modules/closed-web-view";
+import { bytesOf } from "../files-kept";
 import { useAttended, useView } from "../hooks";
 import { Follow, type Item } from "../links";
 import { session } from "../session";
@@ -47,26 +48,8 @@ async function loadBundle(manifest: WidgetManifest, signal: AbortSignal) {
     async (sha) => {
       const r = await session.file(sha, signal);
       if (!r.ok || !r.body) return { ok: false, status: r.status, error: r.status === 404 ? "Its bundle is not on the server any more" : `The server answered ${r.status}` };
-      const reader = r.body.getReader();
-      const parts: Uint8Array[] = [];
-      let size = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        // One byte over is enough to be refused.
-        if (size > MAX_WIDGET_BUNDLE_BYTES) {
-          void reader.cancel?.();
-          return { ok: false, status: 413, error: "Its bundle is too large" };
-        }
-        parts.push(value);
-      }
-      const all = new Uint8Array(size);
-      let at = 0;
-      for (const p of parts) {
-        all.set(p, at);
-        at += p.byteLength;
-      }
+      const all = await bytesOf(r, MAX_WIDGET_BUNDLE_BYTES);
+      if (!all) return { ok: false, status: 413, error: "Its bundle is too large" };
       return { ok: true, value: all };
     },
     { maxBytes: MAX_WIDGET_BUNDLE_BYTES, sha256, decode: (bytes) => new TextDecoder("utf-8", { fatal: true }).decode(bytes) },

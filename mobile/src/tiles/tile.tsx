@@ -1,5 +1,5 @@
 /** One tile's ground and what is on it, by what the pin names. No part of it can be pressed on its own. */
-import { tileParts, TILE_LINE, TILE_ROOM, type DescribedWidget } from "@axe-os/client-core";
+import { tileParts, TILE_LINE, TILE_ROOM, type DescribedWidget, type Glance } from "@axe-os/client-core";
 import type { Pin } from "@axe-os/api-types";
 import { kindIcons } from "@axe-os/tokens";
 import { memo, useEffect, useMemo } from "react";
@@ -8,6 +8,7 @@ import { builtIn, useNow, type PinName } from "../hooks";
 import { useWidgetData } from "../item/widget";
 import { useTheme } from "../theme";
 import { Glyph } from "../ui/glyphs";
+import { GlanceTile } from "./glance";
 import { EDGE, PAD } from "./layout";
 import { Parts, sayParts, Title, useTileScale, WORDS } from "./parts";
 import { PulseTile } from "./pulse";
@@ -34,7 +35,7 @@ function BlocksTile({ entry, pin, inSight, label }: { entry: DescribedWidget; pi
   );
 }
 
-/** What has no content for a tile: a doc, a bot's widget, an overview this app does not draw. */
+/** What has no content for a tile: a doc, a bot's widget without a glance, an overview this app does not draw. */
 function NameTile({ pin, name, label }: { pin: Pin; name: PinName; label: (words: string) => void }) {
   const words = name.gone ? "No longer on this server" : "";
   useEffect(() => label(words), [label, words]);
@@ -55,18 +56,22 @@ function NameTile({ pin, name, label }: { pin: Pin; name: PinName; label: (words
   );
 }
 
-export const Tile = memo(function Tile({ pin, name, width, height, inSight, moving, label = nothing, lifted = false }: { pin: Pin; name: PinName; width: number; height: number; inSight: boolean; moving: boolean; label?: (words: string) => void; lifted?: boolean }) {
+export const Tile = memo(function Tile({ pin, name, glance = null, width, height, inSight, moving, label = nothing, lifted = false }: { pin: Pin; name: PinName; glance?: Glance | null; width: number; height: number; inSight: boolean; moving: boolean; label?: (words: string) => void; lifted?: boolean }) {
   const theme = useTheme();
   const entry = builtIn(pin.item);
-  const ground: ViewProps["style"] = [s.tile, { width, height, paddingHorizontal: pin.size === "small" ? 14 : EDGE + 1, backgroundColor: theme.surface2 }, lifted && s.lifted];
+  const side = pin.size === "small" ? 14 : EDGE + 1;
+  const named = <NameTile pin={pin} name={name} label={label} />;
+  const ground: ViewProps["style"] = [s.tile, { width, height, paddingHorizontal: side, backgroundColor: theme.surface2 }, lifted && s.lifted];
   return (
     <View style={ground}>
       {entry?.id === "axe.pulse" ? (
         <PulseTile size={pin.size} width={width} inSight={inSight} moving={moving} label={label} />
       ) : entry && !entry.custom ? (
         <BlocksTile entry={entry} pin={pin} inSight={inSight} label={label} />
+      ) : glance && !name.gone ? (
+        <GlanceTile glance={glance} title={name.title} size={pin.size} width={width - 2 * side} inSight={inSight} label={label} none={named} />
       ) : (
-        <NameTile pin={pin} name={name} label={label} />
+        named
       )}
     </View>
   );

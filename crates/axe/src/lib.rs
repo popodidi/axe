@@ -22,6 +22,7 @@ pub use axe_telegram::{telegram, tg_board};
 
 pub mod call;
 pub mod cli;
+mod glance;
 pub mod mcp;
 pub mod skill;
 pub mod telemetry_cli;

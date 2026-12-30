@@ -86,6 +86,7 @@ READERS = (
     ('skills/axe/', ('test:self_update', 'unit:axe-node', 'unit:axe-os')),
     ('packages/sealed-form/', ('package:axe-server',)),
     ('packages/client-core/src/widget-rules.json', ('unit:axe-os',)),
+    ('packages/client-core/src/glance-rules.json', ('unit:axe-os',)),
     ('web/lib/api.ts', ('check:bindings',)),
     ('scripts/owner_key.py', ('test:iam',)),
     ('scripts/cargo_shared.sh', ('test:fixture_lifecycle', 'check:install')),
