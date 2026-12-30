@@ -265,7 +265,9 @@ export class NodeEnroller {
     if (p.server.mode !== "remote" || origin(e.server) !== origin(p.server.url))
       throw new EnrollError(`${e.name} is enrolled on ${new URL(e.server).host}, not this profile's server: remove it there (Portal → Nodes)`);
     const r = await this.call(p, "DELETE", `/api/nodes/${encodeURIComponent(e.name)}`);
-    if (r.status !== 200 && r.status !== 204 && r.status !== 404) throw new EnrollError(`${e.name} was not removed on ${new URL(e.server).host}: ${r.error}`);
+    // 409 is also what it says of a node that is removed already.
+    const gone = r.status === 404 || (r.status === 409 && (await this.removedOnServer(p, e.name)));
+    if (r.status !== 200 && r.status !== 204 && !gone) throw new EnrollError(`${e.name} was not removed on ${new URL(e.server).host}: ${r.error}`);
     this.d.store.dropEnrollment(p.id);
     if (p.node.dir) rmSync(identityFile(p.node.dir), { force: true });
   }

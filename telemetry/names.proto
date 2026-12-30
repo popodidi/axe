@@ -1366,6 +1366,8 @@ enum Control {
   CONTROL_NODES_BACK = 518 [(name) = "nodes-back"];
   CONTROL_NODES_DENIED = 519 [(name) = "nodes-denied"];
   CONTROL_NODES_OFFLINE = 520 [(name) = "nodes-offline"];
+  CONTROL_NODE_SPEECH_DEFAULT = 521 [(name) = "node-speech-default"];
+  CONTROL_NODE_WAIT_ON = 522 [(name) = "node-wait-on"];
 }
 
 // A key chord the app acts on. No other key is looked at.

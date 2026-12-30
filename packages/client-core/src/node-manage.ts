@@ -74,7 +74,7 @@ export function removeHeld(n: Pick<NodeDetail, "live_runs" | "live_bot_runs">, o
 
 /** What removing a node takes with it; `force`: also what holds it back. `work`: the server says it holds work that is not among its open runs, a task between two of them. */
 export function removeAsk(title: string, n: NodeDetail, bots: { only: readonly string[]; also: readonly string[] }, force: boolean, work = false): Ask {
-  const claims = work && openRuns(n) === 0;
+  const claims = work && n.live_runs === 0;
   const held = [removeHeld(n, bots.only), claims ? "it still holds a task" : null].filter(Boolean).join(" and ");
   const runs = openRuns(n);
   const out: string[] = [];
@@ -82,7 +82,7 @@ export function removeAsk(title: string, n: NodeDetail, bots: { only: readonly s
   else {
     out.push(`This cannot be undone: ${title} loses its access and has to join again.`);
     if (runs > 0) out.push(`Ends ${count(runs, "open run")}${n.live_runs > 0 ? `; ${n.live_runs === 1 ? "its task comes" : "their tasks come"} to you as escalated` : ""}.`);
-    if (claims) out.push("What it still holds ends, and its tasks come to you as escalated.");
+    if (claims) out.push("The task it still holds ends and comes to you as escalated.");
     if (bots.only.length > 0) out.push(`${some(bots.only)} ${is(bots.only.length)} paused, ${s(bots.only.length, "lose")} ${bots.only.length === 1 ? "its" : "their"} session and ${s(bots.only.length, "need")} another node before ${bots.only.length === 1 ? "it works" : "they work"} again.`);
     if (bots.also.length > 0) out.push(`${some(bots.also)} ${s(bots.also.length, "keep")} working on ${bots.also.length === 1 ? "its" : "their"} other nodes.`);
     if (n.services.length > 0) out.push(`Its ${n.services.length === 1 ? "service" : "services"} ${some(n.services)} ${s(n.services.length, "stop")} there.`);

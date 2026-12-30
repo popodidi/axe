@@ -119,7 +119,7 @@ export function useLocalNode(p: ProfileView, state: ProfilesState, detail: NodeD
       await update({ nodeEnabled: false, removeNode: true });
     } catch (e) {
       const why = plainNodeRefusal(e instanceof Error ? e.message : String(e)).replace(/, or remove it anyway/, "");
-      throw new Error(was && !/still running/.test(why) ? `${why} It is off now, and still enrolled.` : why);
+      throw new Error(was && !/still running|did not stop/.test(why) ? `${why} It is off now, and still enrolled.` : why);
     }
     toast.success("This Mac's node was removed from the server", undefined, ABOUT);
   };

@@ -358,7 +358,7 @@ describe("one that is gone", () => {
     expect(dialog.textContent).toContain("It cannot be removed yet: it still holds a task.");
     api.failing.delete("removeNode");
     await user.click(within(dialog).getByRole("checkbox", { name: "Remove it anyway" }));
-    expect(dialog.textContent).toContain("its tasks come to you as escalated");
+    expect(dialog.textContent).toContain("The task it still holds ends and comes to you as escalated.");
     await user.type(within(dialog).getByRole("textbox", { name: "Reason" }), "Sold it");
     await confirm(user, "Remove anyway");
     expect(sent(api, "removeNode").at(-1)).toEqual({ type: "removeNode", node: "old-box", force: true, note: "Sold it" });

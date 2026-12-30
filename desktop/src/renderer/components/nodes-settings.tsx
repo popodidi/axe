@@ -63,7 +63,7 @@ export type NodesPaneProps = {
   onOpen: (at: SettingsPage | { section: "voice" }) => void;
 };
 
-type Asked = { k: "drain" | "fix" | "remove"; node: string; shown: boolean };
+type Asked = { k: "drain" | "fix" | "remove"; node: string; shown: boolean; /** Each opening starts anew. */ nth: number };
 
 type Shared = {
   p: ProfileView;
@@ -116,7 +116,7 @@ export function NodesPane({ profile: p, state, active, idle, target, onShown, on
 
   const pane = useRef<HTMLDivElement>(null);
   usePageFocus(pane, `${page.k} ${"node" in page ? page.node : ""} ${page.k === "part" ? page.part : ""}`);
-  const ask: Shared["ask"] = (k, id) => setAsked({ k, node: id, shown: true });
+  const ask: Shared["ask"] = (k, id) => setAsked((a) => ({ k, node: id, shown: true, nth: (a?.nth ?? 0) + 1 }));
   const shared: Shared = { p, state, data, bots, rows, local, writes, go: setPage, open: onOpen, ask, onHeld: setHeld };
 
   // An empty id is this Mac's; its speech model, without one, is the first node's.
@@ -130,7 +130,7 @@ export function NodesPane({ profile: p, state, active, idle, target, onShown, on
     <div ref={pane} className={`${own.pane} ${bot.pane}`} data-page={page.k} data-testid="nodes">
       {body}
       {local.dialogs}
-      {active && asked && <NodeDialog key={`${asked.k} ${asked.node}`} {...shared} {...asked} onClose={() => setAsked((a) => a && { ...a, shown: false })} />}
+      {active && asked && <NodeDialog key={asked.nth} {...shared} {...asked} onClose={() => setAsked((a) => a && { ...a, shown: false })} />}
     </div>
   );
 }
@@ -625,9 +625,11 @@ function SpeechPart({ n, title, mine, up, now, writes, open }: OfNode) {
   const may = writes.can("speech");
   const off = !may || writes.busy(id);
   const name = (m: string) => v?.models.find((x) => x.id === m)?.label ?? m;
+  // It fetches a model by itself only when that is set by name.
+  const waits = (m: string) => !n.connected && !!v && needsInstall(v, m);
   const choose = async (m: string) => {
     if (!v) return;
-    const done = await writes.run(id, { type: "setNodeStt", node: n.name, ...pickBody(v, m) }, () => `${title} transcribes with ${name(m)}`);
+    const done = await writes.run(id, { type: "setNodeStt", node: n.name, ...(waits(m) ? { model: m } : pickBody(v, m)) }, () => `${title} transcribes with ${name(m)}`);
     // Going back to the default names no model to fetch.
     if (done && n.connected && needsInstall(v, m)) await writes.run(id, { type: "installNodeStt", node: n.name, model: m }, () => `${title} downloads ${name(m)}`);
   };

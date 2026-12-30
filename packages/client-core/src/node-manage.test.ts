@@ -42,7 +42,7 @@ describe("what a node's changes say first", () => {
     expect(removeAsk("mini", node(), { only: [], also: [] }, false).description).toMatch(/^This cannot be undone: mini loses its access/);
     // Held by a task between two runs: only the server knows.
     expect(removeAsk("mini", node(), { only: [], also: [] }, false, true).description).toMatch(/^It cannot be removed yet: it still holds a task\./);
-    expect(removeAsk("mini", node(), { only: [], also: [] }, true, true)).toMatchObject({ confirm: "Remove anyway", description: expect.stringContaining("its tasks come to you as escalated") });
+    expect(removeAsk("mini", node(), { only: [], also: [] }, true, true)).toMatchObject({ confirm: "Remove anyway", description: expect.stringContaining("The task it still holds ends and comes to you as escalated.") });
     // A server that does not say where else a bot may run: it lives only there.
     expect(botsOn(n, [{ name: "harbor" }]).only).toEqual(["harbor", "scout"]);
   });
