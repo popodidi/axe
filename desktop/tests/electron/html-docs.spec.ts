@@ -128,13 +128,15 @@ const closeModal = async () => {
   await page.keyboard.press("Escape");
   await expect(modal()).toHaveCount(0);
 };
-/** ⌘W. The page that had the key can be gone before its key-up, which Playwright then waits for: so the pane's end is what counts. */
+/** Keys that end the page they are pressed in. It can be gone before its key-up, which Playwright then waits for: so its end is what counts. */
+const pressAway = async (keys: string[], gone: () => Promise<void>) => {
+  void page.keyboard.press(keys.join("+")).catch(() => undefined);
+  await gone();
+  for (const key of keys.toReversed()) await page.keyboard.up(key);
+};
 const closePane = async () => {
   const left = (await panes().count()) - 1;
-  void page.keyboard.press(`${MOD}+w`).catch(() => undefined);
-  await expect(panes()).toHaveCount(left);
-  await page.keyboard.up("w");
-  await page.keyboard.up(MOD);
+  await pressAway([MOD, "w"], () => expect(panes()).toHaveCount(left));
 };
 const closePanes = async () => {
   while (await panes().count()) await closePane();
@@ -252,8 +254,7 @@ test("the app's shortcuts work with focus inside the page", async () => {
   await pill(/guide\.html|guide/).click();
   await reached(frame().getByRole("heading", { name: "Region One" }));
   await frame().getByRole("heading", { name: "Region One" }).click();
-  await page.keyboard.press("Escape");
-  await expect(modal()).toHaveCount(0);
+  await pressAway(["Escape"], () => expect(modal()).toHaveCount(0));
 
   await pill(/other\.md|guide/).click({ modifiers: [MOD] });
   await expect(panes()).toHaveCount(1);
