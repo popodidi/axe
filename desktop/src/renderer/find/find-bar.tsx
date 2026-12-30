@@ -18,7 +18,8 @@ export function useFindBar(find: Find, width: number): { open: boolean; full: bo
 
 const number = (n: number) => n.toLocaleString("en-US");
 
-export function FindBar({ find, name }: { find: Find; name: string }) {
+/** `newestFirst`: the next match is the one above (a chat). */
+export function FindBar({ find, name, newestFirst = false }: { find: Find; name: string; newestFirst?: boolean }) {
   const { query, count, asked } = useFindState(find);
   const input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -34,10 +35,16 @@ export function FindBar({ find, name }: { find: Find; name: string }) {
     return () => clearTimeout(t);
   }, [count]);
 
-  const words = !query.trim() ? "" : !shown ? "Searching…" : shown.total ? `${number(shown.current)} of ${number(shown.total)}` : "No matches";
+  const found = !query.trim() ? "" : !shown ? "Searching…" : shown.total ? `${number(shown.current)} of ${number(shown.total)}` : "No matches";
+  const recent = !!found && !!shown?.recent;
   const none = !query.trim() || !shown?.total;
   const label = `Find in ${name}`;
   const again = shortcutKeycap("find").replace("F", "");
+  const next = `${again}G`;
+  const back = again.startsWith("⌘") ? "⌘⇧G" : "Ctrl+Shift+G";
+  const [up, down] = newestFirst
+    ? [{ step: 1, label: "Older match", keys: next } as const, { step: -1, label: "Newer match", keys: back } as const]
+    : [{ step: -1, label: "Previous match", keys: back } as const, { step: 1, label: "Next match", keys: next } as const];
   return (
     <div className={styles.bar} data-find-bar="" role="search" aria-label={label}>
       <label className={styles.field}>
@@ -55,6 +62,7 @@ export function FindBar({ find, name }: { find: Find; name: string }) {
           aria-label={label}
           autoComplete="off"
           spellCheck={false}
+          maxLength={1000}
           onChange={(e) => find.type(e.target.value)}
           onKeyDown={(e) => {
             if (e.key !== "Enter" || e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -62,14 +70,14 @@ export function FindBar({ find, name }: { find: Find; name: string }) {
             find.step(e.shiftKey ? -1 : 1);
           }}
         />
-        <span className={styles.count} role="status" data-find-count="">
-          {words}
+        <span className={styles.count} role="status" data-find-count="" title={recent ? "Older messages could not be searched" : undefined}>
+          {recent ? `${found} · recent only` : found}
         </span>
       </label>
-      <button data-command="find.step" type="button" className={styles.arrow} aria-label="Previous match" title={`Previous match (${again.startsWith("⌘") ? "⌘⇧G" : "Ctrl+Shift+G"})`} disabled={none} onClick={() => find.step(-1)}>
+      <button data-command="find.step" type="button" className={styles.arrow} aria-label={up.label} title={`${up.label} (${up.keys})`} disabled={none} onClick={() => find.step(up.step)}>
         <Arrow d="m4.5 9.75 3.5-3.5 3.5 3.5" />
       </button>
-      <button data-command="find.step" type="button" className={styles.arrow} aria-label="Next match" title={`Next match (${again}G)`} disabled={none} onClick={() => find.step(1)}>
+      <button data-command="find.step" type="button" className={styles.arrow} aria-label={down.label} title={`${down.label} (${down.keys})`} disabled={none} onClick={() => find.step(down.step)}>
         <Arrow d="m4.5 6.25 3.5 3.5 3.5-3.5" />
       </button>
       <button data-command="find.close" type="button" className={styles.done} title="Close find (Esc)" onClick={() => find.close()}>

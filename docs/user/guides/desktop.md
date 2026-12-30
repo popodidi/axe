@@ -868,7 +868,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 ### Find in a pane or a preview
 
 **⌘F** (**Ctrl+F** on Linux/Windows) searches the focused doc, task, run,
-overview, text file, web page or store widget, or the preview when one is open.
+chat, thread, overview, text file, web page or store widget, or the preview when
+one is open.
 Its header turns into the find field, with your last search there selected.
 
 - Every match is marked, the current one more strongly, and the field says
@@ -883,8 +884,21 @@ Its header turns into the find field, with your last search there selected.
 - Each pane keeps its own search, so find can be open in two panes at once.
 - In web pages and store widgets the marks have the browser's own colors.
 
-Chats, the Terminal and stored HTML pages cannot be searched this way yet, and
-**⌘F** does nothing there. To find an item by its name anywhere, use **⌘K**.
+In a chat or a thread, find covers the whole history, also the messages that are
+not loaded:
+
+- It starts at the newest match. **Enter**, **⌘G** and **↑** go to the older
+  one, **⇧Enter**, **⌘⇧G** and **↓** to the newer one. An older message is loaded
+  when you reach it, and a long message opens at its match.
+- It searches what messages show: their text, voice transcripts and the buttons
+  you pressed, not file names, formulas, diagrams or replied-to quotes.
+- A chat's find leaves out its threads. Each thread has its own.
+- While a match is current, new messages do not move the chat.
+- *recent only* beside the count means that older messages could not be
+  searched, for example because the server is older than the app.
+
+The Terminal and stored HTML pages cannot be searched this way yet, and **⌘F**
+does nothing there. To find an item by its name anywhere, use **⌘K**.
 
 ### Canvas layouts and undo
 

@@ -65,6 +65,7 @@ import { useRcUi } from "./rc-ui";
 import { companionPatch, parseUiState, pickUiState } from "./ui-state";
 import { useOverlayCoversCanvas } from "./native-occlusion";
 import { clickOnModifiedEnter, replayAppKey } from "./key-scope";
+import { findKeys } from "./find/find";
 import { isRunnable, runCommand, type CommandWindow, type RunnableCommand } from "./commands";
 import { CanvasLayouts } from "./components/canvas-layouts";
 import { openLayout } from "./layouts";
@@ -153,6 +154,13 @@ function Frame({
   const windowState = useWindowState();
   const workspaceRef = useRef<HTMLElement>(null);
   const lastInsetsRef = useRef<{ left: number; right: number } | null>(null);
+  const panes = useWorkspaceStore();
+
+  // ⌘F and its keys, for the chat, the focused pane and the preview above them.
+  useEffect(
+    () => findKeys(() => ({ form, paneId: showCanvas && !canvasLoading ? (panes.getState().focusedPaneId ?? null) : null })),
+    [form, panes, showCanvas, canvasLoading],
+  );
 
   useLayoutEffect(() => {
     const apply = (width: number, notifyDelta: boolean) => {

@@ -4,14 +4,15 @@
  * surface only says how its own content is searched:
  *
  * - `page-find.ts`: anything the app draws itself (docs, tasks, widgets);
- * - `view-find.ts`: native views (web pages, generated widgets).
+ * - `view-find.ts`: native views (web pages, generated widgets);
+ * - `chat-find.ts`: a chat's or a thread's messages, from the newest back.
  *
  * To make something findable, give its header a `useFind` and its content a
  * `useFindSource`. Without a source ⌘F opens nothing there.
  */
 
-/** `current` counts from 1. No matches: both 0. */
-export type FindCount = { current: number; total: number };
+/** `current` counts from 1. No matches: both 0. `recent`: older messages could not be searched. */
+export type FindCount = { current: number; total: number; recent?: boolean };
 
 export type FindSurface = {
   /** Searches for `query` from where the reader is, and shows the first match. Never blank: see `clear`. */

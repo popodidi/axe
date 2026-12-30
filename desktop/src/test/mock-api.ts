@@ -296,7 +296,7 @@ export class MockApi implements AxeApi {
       status: "connected",
       host: "127.0.0.1:8790",
       principal: "owner",
-      capabilities: [CAP.chatWs, CAP.threads, CAP.press, CAP.voiceWebm],
+      capabilities: [CAP.chatWs, CAP.threads, CAP.press, CAP.voiceWebm, CAP.chatFind],
       serverVersion: "0.12.0",
       serverProtocol: 2,
       minProtocol: 0,
@@ -314,6 +314,7 @@ export class MockApi implements AxeApi {
         listChats: () => this.listChats(),
         pageChats: (q) => this.pageChats(q),
         listMessages: (chatId, q) => this.listMessages(chatId, q),
+        findMessages: (chatId, q) => this.findMessages(chatId, q),
         resolveRefs: (refs) => this.resolveRefs(refs),
         searchResources: (q) => this.searchResources(q),
         sendMessage: (m) => this.sendMessage(m),
@@ -1163,6 +1164,19 @@ export class MockApi implements AxeApi {
       const got = list.filter((m) => (q.after === undefined || m.id > q.after) && (q.before === undefined || m.id < q.before));
       const cut = q.limit === undefined ? got : q.after === undefined ? got.slice(-q.limit) : got.slice(0, q.limit);
       return { ok: true as const, value: structuredClone(cut) };
+    });
+  }
+  /** Messages one `findMessages` page reads (the server: 20,000). */
+  findScan = 20_000;
+  /** As the server's `find`, for messages without Markdown. */
+  findMessages(chatId: number, { q, before }: { q: string; before?: number }) {
+    return this.reply("findMessages", [chatId, { q, before }], () => {
+      const list = this.messages.get(chatId);
+      if (!list) return { ok: false as const, status: 404, error: `chat ${chatId} not found` };
+      const rest = list.filter((m) => before === undefined || m.id < before).reverse();
+      const read = rest.slice(0, this.findScan);
+      const matches = read.map((m) => ({ id: m.id, count: m.text.toLowerCase().split(q.toLowerCase()).length - 1 })).filter((m) => m.count > 0);
+      return { ok: true as const, value: { matches, next: rest.length > read.length ? read[read.length - 1].id : null } };
     });
   }
   sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }) {

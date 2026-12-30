@@ -2,7 +2,7 @@
  * Find (⌘F), the same for every surface: one `Find` per header, which owns
  * the field's state, and one set of keys that goes to the surface in use.
  */
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from "react";
 import { isMacPlatform } from "../../shared/shortcuts";
 import { useAxe } from "../api";
 import { isEditableElement, MODAL_GUARD_SELECTOR } from "../canvas/close-active-pane";
@@ -125,8 +125,8 @@ export function useFind(id: string, memory: string = id): Find {
   return find;
 }
 
-export type FindScope = { find: Find; box: RefObject<HTMLElement | null> };
-/** From the header's owner to its content. `box`: the element around both. */
+export type FindScope = { id: string; find: Find; box: RefObject<HTMLElement | null> };
+/** From the header's owner to its content. `id`: as in `useFind`, `box`: the element around both. */
 export const FindContext = createContext<FindScope | null>(null);
 
 /** What ⌘F searches while this content is shown. */
@@ -151,15 +151,34 @@ export function useViewFind(paneId: string, on: boolean): void {
   useFindSource(useMemo(() => (on && api.findInView ? viewFind(api, paneId) : null), [api, paneId, on]));
 }
 
+/** The side or full chat; a chat in a pane goes by the pane's id. */
+export const CHAT = "chat";
+/** A chat and its open thread are searched apart: the keys ask which of the two is in use. */
+const chats = new Map<string, () => Find>();
+export function useChatFinds(id: string, inUse: () => Find): void {
+  const now = useRef(inUse);
+  useLayoutEffect(() => {
+    now.current = inUse;
+  });
+  useEffect(() => {
+    const ask = () => now.current();
+    chats.set(id, ask);
+    return () => {
+      if (chats.get(id) === ask) chats.delete(id);
+    };
+  }, [id]);
+}
+
 /* ---- Keys ---- */
 
-/** The find of the surface in use: the preview, else the focused pane. Nothing under another layer, and nothing yet in the chat. */
+/** The find of the surface in use: the preview, else the chat or the focused pane. Nothing under another layer. */
 function findFor(e: KeyboardEvent, form: string | null, paneId: string | null): Find | undefined {
   const layers = [...document.querySelectorAll(MODAL_GUARD_SELECTOR)];
   if (layers.some((l) => !l.matches("[data-preview-modal]"))) return undefined;
   if (layers.length) return finds.get(PREVIEW);
-  if (chatOwnsKey(e, form ?? "side") || !paneId) return undefined;
-  return finds.get(paneId);
+  const id = chatOwnsKey(e, form ?? "side") ? CHAT : paneId;
+  if (!id) return undefined;
+  return chats.get(id)?.() ?? finds.get(id);
 }
 
 /** ⌘F, ⌘G, ⌘⇧G and Esc (Ctrl for ⌘ elsewhere). Returns the cleanup. */

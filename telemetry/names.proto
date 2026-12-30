@@ -282,6 +282,7 @@ enum Operation {
   OPERATION_PIN_ADD = 262 [(name) = "pin.add"];
   OPERATION_PIN_SET = 263 [(name) = "pin.set"];
   OPERATION_PIN_RM = 264 [(name) = "pin.rm"];
+  OPERATION_CHAT_FIND = 265 [(name) = "chat.find"];
 }
 
 // The kind of address a request went to. `:id` stands for whatever was there; the real value is never sent.
@@ -603,6 +604,7 @@ enum SourceFile {
   SOURCE_FILE_AXE_TUNNEL_SHELL_RS = 184 [(name) = "axe/tunnel_shell.rs"];
   SOURCE_FILE_AXE_CORE_PIN_RS = 185 [(name) = "axe-core/pin.rs"];
   SOURCE_FILE_AXE_SERVICE_PIN_OPS_RS = 186 [(name) = "axe-service/pin_ops.rs"];
+  SOURCE_FILE_AXE_CORE_SHOWN_TEXT_RS = 187 [(name) = "axe-core/shown_text.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.
@@ -833,6 +835,7 @@ enum Action {
   ACTION_REMOVERUNTIME = 57 [(name) = "removeRuntime"];
   ACTION_ADDRULE = 58 [(name) = "addRule"];
   ACTION_REMOVERULE = 59 [(name) = "removeRule"];
+  ACTION_FINDMESSAGES = 60 [(name) = "findMessages"];
 }
 
 // A button or field of Axe (macOS), by the fixed id it has in the code. Its text is never sent.

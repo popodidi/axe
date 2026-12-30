@@ -1763,6 +1763,11 @@ const hubActionValidators: HubActionValidators = {
     if (limit !== undefined && limit > 500) throw new InvalidPayload("limit: at most 500");
     return { type: "loadOlderMessages", chatId, ...(limit !== undefined ? { limit } : {}) };
   },
+  findMessages(r) {
+    const chatId = id(r.chatId, "chatId");
+    const before = optId(r.before, "before");
+    return { type: "findMessages", chatId, q: text(r.q, "q", 4000), ...(before !== undefined ? { before } : {}) };
+  },
   loadMessagesUntil(r) {
     const chatId = id(r.chatId, "chatId");
     const targetId = id(r.targetId, "targetId");

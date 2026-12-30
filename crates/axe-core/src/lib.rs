@@ -69,6 +69,7 @@ pub mod sealed;
 pub mod search;
 pub mod service;
 pub mod setup;
+pub mod shown_text;
 pub mod subscription;
 pub mod task_policy;
 pub mod task_refs;

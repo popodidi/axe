@@ -1676,6 +1676,11 @@ export class AxeDataHub {
       case "loadOlderMessages": {
         return (await this.loadOlderMessages(a.chatId, a.limit ?? DEFAULT_HISTORY_LIMIT)) as HubActionResult<A>;
       }
+      case "findMessages": {
+        const { chatId, q, before } = a;
+        const none = { ok: false, status: 0, error: "This server cannot search a chat" } as const;
+        return ((await this.transport.findMessages?.(chatId, { q, ...(before !== undefined ? { before } : {}) })) ?? none) as HubActionResult<A>;
+      }
       case "loadMessagesUntil": {
         return (await this.loadMessagesUntil(a.chatId, a.targetId, a.limit ?? DEFAULT_HISTORY_LIMIT)) as HubActionResult<A>;
       }

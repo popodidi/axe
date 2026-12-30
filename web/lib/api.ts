@@ -1232,6 +1232,22 @@ export type ThreadSummary = { chat_id: number, reply_count: number, last_at: str
  */
 unread: number, };
 
+export type ChatMatch = { id: number, 
+/**
+ * How often the text is in it.
+ */
+count: number, };
+
+export type ChatFound = { 
+/**
+ * Newest first.
+ */
+matches: Array<ChatMatch>, 
+/**
+ * Older messages were not read yet: `before` for the next page.
+ */
+next: number | null, };
+
 export type ServerVersion = { 
 /**
  * What `axe --version` prints: the crate version, plus the short commit

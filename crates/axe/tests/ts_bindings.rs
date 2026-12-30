@@ -74,6 +74,8 @@ fn bindings() -> String {
         messaging::Policy::decl(&cfg),
         messaging::ChatMessage::decl(&cfg),
         messaging::ThreadSummary::decl(&cfg),
+        messaging::ChatMatch::decl(&cfg),
+        messaging::ChatFound::decl(&cfg),
         version::Version::decl(&cfg),
         version::Build::decl(&cfg),
         version::DesktopCompat::decl(&cfg),

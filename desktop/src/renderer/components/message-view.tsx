@@ -294,7 +294,9 @@ function useRefParts(m: ChatMessage, text: string) {
     known,
     renderRef: (ref: string) => {
       const v = views.get(ref);
-      return v ? <RefChip view={v} onOpen={open} openHint={refHint} className={styles.inlineRef} /> : ref;
+      return (
+        <span data-find-skip="">{v ? <RefChip view={v} onOpen={open} openHint={refHint} className={styles.inlineRef} /> : ref}</span>
+      );
     },
     dock: (
       <div className={styles.refs}>
@@ -749,7 +751,7 @@ export const MessageView = memo(function MessageView({
   if (f.deleted) body = <p className={styles.tombstone}>Message deleted</p>;
   else if (m.kind === "button")
     body = (
-      <p className={styles.press}>
+      <p className={styles.press} data-find-text="">
         Pressed <strong>{f.press?.label ?? m.text}</strong>
       </p>
     );
@@ -785,9 +787,13 @@ export const MessageView = memo(function MessageView({
             onToggle={handleToggleExpand}
             contentKey={`${prose}\0${transcriptText}\0${attachmentKey}`}
           >
-            {hasProse && <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} />}
+            {hasProse && (
+              <div data-find-text="">
+                <MarkdownText text={prose} refs={refs.known} renderRef={refs.renderRef} />
+              </div>
+            )}
             {voice && (
-              <p className={styles.transcript} aria-live="polite">
+              <p className={styles.transcript} aria-live="polite" data-find-text={transcript && transcript.text?.trim() ? "" : undefined}>
                 {transcript
                   ? transcript.text?.trim()
                     ? transcript.text
