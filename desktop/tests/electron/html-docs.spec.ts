@@ -124,7 +124,9 @@ const fit = (within: Locator) =>
     const [f, b] = [box.querySelector("iframe")!.getBoundingClientRect(), box.getBoundingClientRect()];
     return { scrolls: box.scrollHeight > box.clientHeight, gap: Math.round(b.bottom - f.bottom) };
   });
+/** The mouse leaves the chip it opened first: resting there, it would open the chip's card, over the next chip. */
 const closeModal = async () => {
+  await page.mouse.move(1, 1);
   await page.keyboard.press("Escape");
   await expect(modal()).toHaveCount(0);
 };
@@ -328,8 +330,7 @@ for (const kind of ["doc", "blob"] as const) {
     expect(page.url()).toBe(at);
 
     // Its links, whatever their target, open as the app opens links: in the preview.
-    // The preview takes the place of the page, which can be gone before its mouse-up, as in `pressAway`: so what
-    // opened counts. Not `click()`, which would try again once the page is back.
+    // The preview takes the place of the page, which can be gone before its mouse-up, as in `pressAway`: so what opened counts.
     await reached(inner.getByRole("link", { name: "top link" }));
     await page.mouse.down();
     void page.mouse.up().catch(() => undefined);
