@@ -328,7 +328,8 @@ for (const kind of ["doc", "blob"] as const) {
     expect(page.url()).toBe(at);
 
     // Its links, whatever their target, open as the app opens links: in the preview.
-    await inner.getByRole("link", { name: "top link" }).click();
+    // The preview takes the place of the page, which can be gone before its mouse-up, as in `pressAway`: so what opened counts.
+    void inner.getByRole("link", { name: "top link" }).click().catch(() => undefined);
     await expect(modal()).toHaveAttribute("data-kind", "browser");
     await expect.poll(() => hits).toContain("/top");
     expect(hits.filter((h) => h !== "/top" && h !== "/favicon.ico")).toEqual([]);
