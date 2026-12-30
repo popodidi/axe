@@ -236,6 +236,8 @@ struct Side {
     /// It said something of its services since they were last looked at.
     news: bool,
     sent: Option<Vec<Told>>,
+    /// How often the owner had changed a service by then.
+    changes: u64,
     seq: u64,
     asked: BTreeMap<Work, (i64, Secs)>,
     cancels: BTreeSet<(Work, Run)>,
@@ -438,6 +440,8 @@ pub struct System {
     /// when it last looked.
     look: bool,
     looked: Vec<(bool, Option<Node>, Option<i64>)>,
+    /// How often the owner changed a service.
+    changes: u64,
     /// Answers to offers, on their connection: they count at the next pass.
     said: Vec<(Node, u64, Work, i64, bool)>,
     /// What was known of connections that ended, for the next pass.
@@ -518,7 +522,7 @@ impl System {
                     on: true,
                     on_node: Some(i % NODES),
                     seen: None,
-                    key: false,
+                    key: None,
                 })
                 .collect(),
             nodes: vec![peer; NODES],
@@ -528,6 +532,7 @@ impl System {
             looked: vec![],
             said: vec![],
             ended: vec![],
+            changes: 0,
             left: BTreeMap::new(),
             fenced: vec![],
             undone: vec![],
@@ -594,7 +599,7 @@ impl System {
             Some(Event::GivenUp { node }) => {
                 self.left.insert(w, (node, false));
                 if w.0 == Kind::Service {
-                    self.services[w.1].key = false;
+                    self.services[w.1].key = None;
                 }
             }
             Some(Event::TakenAway { node }) => {
@@ -609,9 +614,9 @@ impl System {
                         }
                     }
                     Kind::Service => {
-                        if self.services[w.1].key && self.several() {
+                        if self.services[w.1].key.is_some() && self.several() {
                             self.cov.join("taken away, its key ends: service");
-                            self.services[w.1].key = false;
+                            self.services[w.1].key = None;
                         }
                     }
                 }
@@ -846,14 +851,19 @@ impl System {
                 }
             }
             let found = s.placement();
-            let changed = s.look && found != s.looked;
+            let any = s.nodes.iter().any(|p| p.link.connected());
+            let changed = any && s.look && found != s.looked;
             // It may have looked by itself: what it saw then is not new.
-            (s.look, s.looked) = (false, found);
+            if any {
+                (s.look, s.looked) = (false, found);
+            }
             for (n, told) in told.iter_mut().enumerate() {
                 let side = s.nodes[n].side.clone();
                 let surely = side.news || changed;
                 if side.report.is_some() && (surely || some & (1 << (gone + n)) != 0) {
                     let list = s.sync_node(n, &side, seen);
+                    // Another node may wait for what this one gave up.
+                    s.look = true;
                     told.extend(list.and_then(|l| s.push(n, l, seen)));
                 }
             }
@@ -1020,14 +1030,16 @@ impl System {
         let side = &mut self.nodes[n].side;
         let seq = side.seq + 1;
         let same = side.sent.as_ref() == Some(&list);
+        let again = side.changes != self.changes;
         let m = Msg::Services { seq, list };
         // The owner may have said the same again: it goes out again.
-        if same && !seen.sent[n].contains(&m) {
+        if same && !(again && seen.sent[n].contains(&m)) {
             return None;
         }
         side.seq = seq;
         if let Msg::Services { list, .. } = &m {
             side.sent = Some(list.clone());
+            side.changes = self.changes;
         }
         Some(m)
     }
@@ -1595,7 +1607,7 @@ impl System {
         };
         self.cov.guard("a number counts: service", holds);
         if ok && call.ask == Ask::Key {
-            self.services[call.work.1].key = true;
+            self.services[call.work.1].key = Some(n);
         }
         // Said again, it wakes nobody again.
         if ok && call.ask == Ask::Notice && call.answered != Some(Reply::Done) {
@@ -1722,7 +1734,6 @@ impl System {
                 let from = p.link.name();
                 self.cov.guard("a node may connect", !p.removed);
                 if p.removed {
-                    p.dialled = now;
                     return vec![];
                 }
                 p.dialled = now;
@@ -1864,12 +1875,14 @@ impl System {
                 }
             }
             Step::Move(s, n) => {
-                (self.services[s].on_node, self.services[s].key) = (Some(n), false);
+                (self.services[s].on_node, self.services[s].key) = (Some(n), None);
+                self.changes += 1;
                 self.look = true;
             }
             Step::Turn(s, on) => {
                 self.services[s].on = on;
-                self.services[s].key &= on;
+                self.services[s].key = self.services[s].key.filter(|_| on);
+                self.changes += 1;
                 self.look = true;
             }
             Step::Drain(n, on) => {
@@ -1945,17 +1958,17 @@ impl System {
         // Only what is open is settled at once; an offer runs out.
         let all = self.unresolved(n);
         for w in works().filter(|w| all || w.0 == Kind::Service) {
-            if self.hold[&w].node() == Some(n) {
+            let e = self.holder(w, "its node is removed", |h| h.removed(n));
+            if e.is_some() {
                 self.cov
                     .join(format!("node removed, taken away: {}", w.0.name()));
             }
-            let e = self.holder(w, "its node is removed", |h| h.removed(n));
             self.announced(w, e);
         }
         // The key goes whether or not another node may hold the service.
         for s in &mut self.services {
             if s.on_node == Some(n) {
-                (s.on_node, s.key) = (None, false);
+                (s.on_node, s.key) = (None, None);
                 // The bot is told its service has no node.
                 self.bots[0].woken = true;
             }
@@ -2001,7 +2014,7 @@ impl System {
             Step::Dial(n) => match peer(n).link.state {
                 Conn::Down => reach(n),
                 Conn::Connecting => false,
-                Conn::Refused => peer(n).dialled < self.now,
+                Conn::Refused => true,
                 _ => reach(n) && peer(n).dialled < self.now,
             },
             Step::Connect(n) => {
@@ -2391,7 +2404,6 @@ pub fn declared() -> Declared {
             "taken away, its wake waits again: bot",
             "taken away, taken by the other node: bot",
             "taken away, taken by the other node: service",
-            "taken away, taken by the other node: task",
         ]),
     }
 }

@@ -208,8 +208,8 @@ pub struct Service {
     /// What the server last took from a node: running (which process) or
     /// stopping.
     pub seen: Option<Seen>,
-    /// The holder has a key for it.
-    pub key: bool,
+    /// The node that holds a key for it.
+    pub key: Option<Node>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

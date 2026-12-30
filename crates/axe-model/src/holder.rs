@@ -225,13 +225,15 @@ impl Holder {
         }
     }
 
-    /// `node` was removed.
+    /// `node` was removed. An offer it had, or work it never opened, is
+    /// free again; nothing was taken away.
     pub fn removed(&mut self, node: Node) -> Option<Event> {
         if self.node() != Some(node) {
             return None;
         }
+        let open = self.is_open();
         self.state = State::Free;
-        Some(Event::TakenAway { node })
+        open.then_some(Event::TakenAway { node })
     }
 
     fn hold(&mut self, node: Node, number: i64, open: bool, now: Secs) {

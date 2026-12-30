@@ -47,7 +47,7 @@ use crate::topic::{Topic, Topics};
 /// too (pull requests). When it misses something after a change, look first
 /// why that no longer happens; then raise its weight ([`System::steps`]) or
 /// pick a seed that reaches it.
-const SEED: u64 = 307;
+const SEED: u64 = 342;
 const STEPS: u64 = 180;
 /// When the sequences begin (seconds since 1970).
 const BEGIN: i64 = 1_900_000_000;
@@ -787,7 +787,10 @@ impl Rig {
             "protocol": crate::version::PROTOCOL});
         let r = call(&st, "POST", "/api/dispatcher/register", &me);
         let removed = self.model.nodes[n].removed;
-        assert_eq!(r.status == 200, !removed, "{}", text(&r));
+        match removed {
+            true => assert!(text(&r).contains("was removed"), "{}", text(&r)),
+            false => assert_eq!(r.status, 200, "{}", text(&r)),
+        }
         let path = format!(
             "/api/dispatcher/connect?id={}&generation={}&instance=i",
             NODE[n], self.generation[n]
@@ -803,7 +806,8 @@ impl Rig {
         let link = handshake(&st, &req);
         self.dialled[n] = match removed {
             true => {
-                assert!(link.is_err(), "a removed node is let in");
+                let why = format!("{:#}", link.err().expect("a removed node is let in"));
+                assert!(why.contains("stale dispatcher ownership"), "{why}");
                 None
             }
             false => Some(link.unwrap()),
@@ -875,7 +879,9 @@ impl Rig {
                 let open = self.model.tasks[t].open;
                 let may = to == TaskState::Escalated || open.is_none_or(|o| !o.stopping);
                 match self.put(t, to, agent) {
-                    Err(_) if !may => Ok(()),
+                    Err(e) if !may && format!("{e:#}").contains("task must remain escalated") => {
+                        Ok(())
+                    }
                     Ok(()) if !may => Err("moved on although its run is being aborted".into()),
                     r => r.map_err(|e| format!("{e:#}")),
                 }
@@ -884,7 +890,8 @@ impl Rig {
                 let agent = Actor::new("agent");
                 let r = self.write(|c| remote::protect(c, self.tasks[t], !on, None, &agent));
                 match (self.model.protects(t, on), r) {
-                    (true, Ok(_)) | (false, Err(_)) => Ok(()),
+                    (true, Ok(_)) => Ok(()),
+                    (false, Err(e)) if format!("{e:#}").contains("is being aborted") => Ok(()),
                     (may, r) => Err(format!("allowed: {may}, answered {r:?}")),
                 }
             }
@@ -1159,25 +1166,23 @@ impl Rig {
             same(
                 format!("the number of live keys of service {s}"),
                 format!("{keys:?}"),
-                format!("{:?}", Some(i64::from(m.key))),
+                format!("{:?}", Some(i64::from(m.key.is_some()))),
             )?;
         }
-        for (s, _) in self.model.services.iter().enumerate().filter(|s| s.1.key) {
+        for (s, m) in self.model.services.iter().enumerate() {
             let on: Option<String> = conn
-                .query_row(
+                .prepare_cached(
                     "SELECT node FROM tokens WHERE context_id=?1 AND revoked_at IS NULL",
-                    [format!("service:{}", SERVICE[s])],
-                    |r| r.get(0),
                 )
+                .unwrap()
+                .query_row([format!("service:{}", SERVICE[s])], |r| r.get(0))
+                .optional()
                 .unwrap();
-            let holder = self.model.hold[&Work(Kind::Service, s)].node();
-            if let Some(n) = holder {
-                same(
-                    format!("the node of the key of service {s}"),
-                    format!("{on:?}"),
-                    format!("{:?}", Some(format!("node:{}", NODE[n]))),
-                )?;
-            }
+            same(
+                format!("the node of the key of service {s}"),
+                format!("{on:?}"),
+                format!("{:?}", m.key.map(|n| format!("node:{}", NODE[n]))),
+            )?;
         }
         for run in &self.model.undone {
             let run = self.runs[run];
