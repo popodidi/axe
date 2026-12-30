@@ -32,7 +32,7 @@ describe("Settings sheet", () => {
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     const dialog = await openSettings(user);
     const nav = rail(dialog);
-    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Connection", "Bots", "Nodes", "Runtimes", "Notification Rules", "General", "Remote Control", "Voice", "Notifications", "CLI", "Privacy", "Updates"]);
+    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Connection", "Bots", "Nodes", "Runtimes", "Routing", "Notification Rules", "General", "Remote Control", "Voice", "Notifications", "CLI", "Privacy", "Updates"]);
     expect(nav.textContent).toContain("ProfilePer server");
     expect(nav.textContent).toContain("AxeThis Mac");
     // One profile: named, no picker.

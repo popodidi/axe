@@ -40,7 +40,8 @@ import styles from "./settings-dialog.module.css";
 import bot from "./bots-settings.module.css";
 
 const LIST: BotsPage = { k: "list" };
-const RIGHTS: readonly BotRight[] = ["createBot", "renameBot", "pauseBot", "resumeBot", "stopBot", "resetBot", "archiveBot", "unarchiveBot", "runtime", "nodes", "about", "names", "telegram"];
+/** What a bot's menu does. */
+const MENU: readonly BotRight[] = ["renameBot", "pauseBot", "resumeBot", "stopBot", "archiveBot"];
 
 /** Makes or finds the owner's chat with `name` and shows it, ready to type. */
 async function showChat(api: ReturnType<typeof useAxe>, store: HudStore, name: string) {
@@ -90,6 +91,7 @@ export function BotsPane({ profile, active, idle, target, onShown, onLogin, onCl
   const actions = useBotActions({
     profile,
     active,
+    says: true,
     onRenamed: (from, to) => {
       setPage((p) => ("name" in p && p.name === from ? { ...p, name: to } : p));
     },
@@ -147,7 +149,7 @@ function Back({ children, to, leaves = false }: { children: string; to: () => vo
 }
 
 /** Why actions are off: the age of what is shown, or what the key may not do. `rights`: the ones of this page. */
-function Off({ writes, since, rights = RIGHTS }: { writes: BotWrites; since: number | null; rights?: readonly BotRight[] }) {
+function Off({ writes, since, rights }: { writes: BotWrites; since: number | null; rights: readonly BotRight[] }) {
   const refused = rights.filter((r) => writes.denied.has(r));
   if (writes.offline)
     return (
@@ -165,13 +167,13 @@ function Off({ writes, since, rights = RIGHTS }: { writes: BotWrites; since: num
 }
 
 /** A node's title; two with the same one also show their ids. */
-function place(runtimes: RuntimesData, name: string): string {
+export function place(runtimes: RuntimesData, name: string): string {
   const title = runtimes.nodes.find((n) => n.name === name)?.title || name;
   return title !== name && runtimes.nodes.some((n) => n.name !== name && (n.title || n.name) === title) ? `${title} (${name.slice(0, 8)})` : title;
 }
 
 /** A runtime by name, its dot, and what is wrong with it. */
-function RunsOn({ row, name, short = false }: { row: RuntimeRow | undefined; name: string; short?: boolean }) {
+export function RunsOn({ row, name, short = false }: { row: RuntimeRow | undefined; name: string; short?: boolean }) {
   const wrong = row && (row.group === "offline" ? "its node is offline" : row.problem);
   const text = `${row?.title ?? display(name)}${!short && wrong ? ` · ${wrong}` : ""}`;
   return (
@@ -202,7 +204,7 @@ function ListPage(p: Shared) {
       }
       foot={APPLIES}
     >
-      <Off writes={writes} since={data.since} />
+      <Off writes={writes} since={data.since} rights={MENU} />
       {data.loading ? (
         <Waiting testId="bots">Loading…</Waiting>
       ) : (
@@ -217,7 +219,7 @@ function ListPage(p: Shared) {
                 const facts = [now.text, now.since, many && node ? place(runtimes, node) : null].filter(Boolean).join(" · ");
                 return (
                   <li key={b.name} className={own.line} data-bot={b.name}>
-                    <BotMonogram name={b.name} size="rail" working={now.state === "working"} />
+                    <BotMonogram name={b.name} size="rail" working={now.state === "working" && data.connected} />
                     <button type="button" data-command="bot.view" data-control="bot-open" className={own.open} title={b.name} onClick={() => go({ k: "detail", name: b.name })}>
                       <span className={own.name}>{b.name}</span>
                       <span className={own.facts}>{facts}</span>
@@ -359,9 +361,24 @@ const firstLine = (text: string) =>
 
 const TELEGRAM = { none: "Not connected", pairing: "Waits to be paired", active: "Connected", error: "Not working", disabled: "Turned off" } as const;
 
-function Link({ label, part, go, name, children }: { label: string; part: BotPart; name: string; go: Shared["go"]; children: ReactNode }) {
+/** What a bot runs on, a line each that opens the page to change it (`RuntimePart`): here and in Settings → Routing. */
+export function RuntimeLinks({ d, mine, open }: { d: BotDetail; mine: readonly RuntimeRow[]; open: (part: "runtime" | "backup") => void }) {
   return (
-    <button type="button" data-command="bot.view" data-control="bot-part" data-part={part} className={bot.link} onClick={() => go({ k: "part", name, part })}>
+    <>
+      <PartLink label="Runtime" part="runtime" onOpen={() => open("runtime")}>
+        <RunsOn row={runtimeNamed(mine, d.agent)} name={d.agent} />
+      </PartLink>
+      <PartLink label="Backup" part="backup" onOpen={() => open("backup")}>
+        {d.backup ? <RunsOn row={runtimeNamed(mine, d.backup)} name={d.backup} /> : <Text text="" none="None" />}
+      </PartLink>
+    </>
+  );
+}
+
+const Link = ({ go, name, ...line }: { label: string; part: BotPart; name: string; go: Shared["go"]; children: ReactNode }) => <PartLink {...line} onOpen={() => go({ k: "part", name, part: line.part })} />;
+function PartLink({ label, part, onOpen, children }: { label: string; part: BotPart; onOpen: () => void; children: ReactNode }) {
+  return (
+    <button type="button" data-command="bot.view" data-control="bot-part" data-part={part} className={bot.link} onClick={onOpen}>
       <span className={bot.linkLabel}>{label}</span>
       <span className={bot.linkValue}>
         {children}
@@ -413,7 +430,7 @@ function Overview(p: OfBot & { up: ReactNode }) {
     <PageShell
       back={p.up}
       title={b.name}
-      sub={[now.text, now.since].filter(Boolean).join(" · ")}
+      sub={data.connected ? [now.text, now.since].filter(Boolean).join(" · ") : `Last known: ${now.text.toLowerCase()}`}
       actions={
         <>
           <Button data-command="bot.start" data-control="bot-open-chat" variant="ghost" disabled={writes.offline} busy={opening} onClick={() => void openChat()}>
@@ -440,17 +457,12 @@ function Overview(p: OfBot & { up: ReactNode }) {
       }
       foot={APPLIES}
     >
-      <Off writes={writes} since={p.since} />
+      <Off writes={writes} since={p.since} rights={[...MENU, "resetBot", "about"]} />
       <Work name={b.name} />
       <section className={own.group} aria-label="Runs on">
         <h3 className={own.groupHead}>Runs on</h3>
         <div className={`${own.card} ${bot.rows}`}>
-          <Link label="Runtime" part="runtime" name={b.name} go={go}>
-            <RunsOn row={runtimeNamed(mine, d.agent)} name={d.agent} />
-          </Link>
-          <Link label="Backup" part="backup" name={b.name} go={go}>
-            {d.backup ? <RunsOn row={runtimeNamed(mine, d.backup)} name={d.backup} /> : <Text text="" none="None" />}
-          </Link>
+          <RuntimeLinks d={d} mine={mine} open={(part) => go({ k: "part", name: b.name, part })} />
           {(nodes.length > 0 || b.allowed_nodes !== undefined) && (
             <Link label={nodes.length > 1 ? "Nodes" : "Node"} part="nodes" name={b.name} go={go}>
               <Text text={`${nodes.map((n) => place(runtimes, n)).join(", ")}${home && !home.online ? " · offline" : ""}`} none="None yet" />
@@ -559,7 +571,8 @@ function useSave(writes: BotWrites) {
 
 // ---- runtime and backup --------------------------------------------------------
 
-function RuntimePart({ b, view, mine, runtimes, writes, since, back, up, part }: OfBot & { up: ReactNode; part: "runtime" | "backup" }) {
+/** The one place that changes what a bot runs on; Settings → Routing opens it too. */
+export function RuntimePart({ b, view, mine, runtimes, writes, since, back, up, part }: Pick<OfBot, "b" | "view" | "mine" | "runtimes" | "writes" | "since" | "back"> & { up: ReactNode; part: "runtime" | "backup" }) {
   const group = useId();
   const d = view.bot;
   const other = runtimeNamed(mine, (part === "runtime" ? d.backup : d.agent) ?? "")?.r.name;

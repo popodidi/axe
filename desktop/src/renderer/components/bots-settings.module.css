@@ -165,7 +165,6 @@
 .also input {
   flex: none;
   margin: 0;
-  accent-color: var(--action-bg);
 }
 .choiceText {
   display: flex;

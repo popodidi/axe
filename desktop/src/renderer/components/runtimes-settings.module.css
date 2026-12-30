@@ -179,6 +179,9 @@
 .meter[data-over] {
   color: var(--status-danger);
 }
+.meter[data-old] {
+  color: var(--text-tertiary);
+}
 .track {
   fill: var(--surface-3);
 }
@@ -221,9 +224,6 @@
   min-width: 0;
   font-size: var(--text-body);
   line-height: var(--lh-body);
-}
-.bot input {
-  accent-color: var(--action-bg);
 }
 .bot[data-off] {
   color: var(--text-disabled);

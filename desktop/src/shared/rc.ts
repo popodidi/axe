@@ -273,6 +273,7 @@ export const RC_OWNER_ONLY: readonly { what: string; name: RegExp; hint?: string
   },
   { what: "changing a runtime", name: /^runtimes?\.(add|install|login|check|retry|switch|upgrade|name|rename|remove|cancel)([A-Z]|\.|$)/ },
   { what: "changing a node", name: /^nodes?\.(add|join|code|drain|undrain|migrate|move|set|label|key|rotate|reconcile|fix|remove|start|stop|speech|stt)s?([A-Z]|\.|$)/ },
+  { what: "changing a rule", name: /^(rules?|routing)\.(add|new|set|edit|change|save|order|move|replace|rm|remove|delete)([A-Z]|\.|$)/, hint: "a bot changes the rules for its own work with axe rule add and axe rule rm" },
   { what: "sending a message as the owner", name: /(^|\.)(send|submit|press|reply)([A-Z]|\.|$)/ },
   { what: "passwords and sealed forms", name: /(^|\.)(password|secret|seal|sealed|token|credential)s?([A-Z]|\.|$)/ },
   { what: "remote control's own permissions", name: /^(rc\.(?!leases$)|settings\.(rc|remote))/ },

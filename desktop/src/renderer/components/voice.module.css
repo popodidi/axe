@@ -227,9 +227,6 @@
   padding: var(--space-6px) 0;
   cursor: pointer;
 }
-.choice input {
-  accent-color: var(--action-bg);
-}
 .choiceText {
   display: flex;
   flex: 1;

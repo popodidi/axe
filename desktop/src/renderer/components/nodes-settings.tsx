@@ -27,7 +27,7 @@ import { NODE_PARTS, type NodePart, type NodesPage, type SettingsPage } from "..
 import { unwrap, useAxe } from "../api";
 import { nodesOf, useBots, useView, type BotsData } from "../bots-data";
 import { useHubTouch } from "../hub-client";
-import { aboutNode, heldBy, mayNotNode, NODE_RIGHTS, useNodeWrites, type NodeRight, type NodeWrites } from "../node-writes";
+import { aboutNode, heldBy, mayNotNode, useNodeWrites, type NodeRight, type NodeWrites } from "../node-writes";
 import { connectedSince, loadOf, osName, seenAgo, stateOf, useNode, useNodes, type NodeNow, type NodesData } from "../nodes-data";
 import { rowsOf, toneOf, useRuntimes, when, type RuntimeRow } from "../runtimes-data";
 import { Refusal } from "../server-writes";
@@ -105,7 +105,7 @@ export function NodesPane({ profile: p, state, active, idle, target, onShown, on
   const bots = useBots(p.id, active);
   const runtimes = useRuntimes(p.id, data.connected, active);
   const rows = rowsOf(runtimes.nodes, [...bots.bots, ...bots.archived]);
-  const writes = useNodeWrites(p.id);
+  const writes = useNodeWrites(p.id, true);
   const mine = useNode(p.id, active ? (data.mine?.name ?? null) : null, data.connected);
   const known = mine.detail && data.connected && !mine.error && !bots.loading && !bots.error;
   const local = useLocalNode(p, state, mine.detail, {
@@ -151,7 +151,7 @@ function Back({ children, to, leaves = false }: { children: string; to: () => vo
 }
 
 /** Why actions are off: the age of what is shown, or what the key may not do. `rights`: the ones of this page. */
-function Off({ writes, since, rights = NODE_RIGHTS }: { writes: NodeWrites; since: number | null; rights?: readonly NodeRight[] }) {
+function Off({ writes, since, rights }: { writes: NodeWrites; since: number | null; rights: readonly NodeRight[] }) {
   const refused = rights.filter((r) => writes.denied.has(r));
   if (writes.offline)
     return (
@@ -169,10 +169,10 @@ function Off({ writes, since, rights = NODE_RIGHTS }: { writes: NodeWrites; sinc
 }
 
 /** A share as a bar: `high` when it is close to full. */
-function Meter({ label, share }: { label: string; share: number | null }) {
+function Meter({ label, share, old = false }: { label: string; share: number | null; /** What was last known. */ old?: boolean }) {
   const now = share === null ? 0 : Math.min(100, Math.max(0, share));
   return (
-    <svg className={own.meter} viewBox="0 0 100 4" preserveAspectRatio="none" data-over={now >= 85 || undefined} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={share === null ? undefined : Math.round(now)}>
+    <svg className={own.meter} viewBox="0 0 100 4" preserveAspectRatio="none" data-over={now >= 85 || undefined} data-old={old || undefined} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={share === null ? undefined : Math.round(now)}>
       <rect width="100" height="4" className={own.track} />
       <rect width={now} height="4" fill="currentcolor" />
     </svg>
@@ -216,7 +216,7 @@ function ListPage(p: Shared & { idle: ReactNode }) {
       }
       foot={APPLIES}
     >
-      {idle || <Off writes={writes} since={data.since} />}
+      {idle || <Off writes={writes} since={data.since} rights={others.some((n) => !n.connected) ? ["remove"] : []} />}
       {data.error && <Alert>{data.error}</Alert>}
       {data.loading ? (
         <Waiting testId="nodes">Loading…</Waiting>
@@ -240,7 +240,9 @@ function NodeLine({ p, state, data, local, writes, go, ask, n, here = false }: S
   // The app's own node, off or not up yet, says so itself.
   const quiet = here && (!local.on ? !n?.connected : !n || local.state === "failed" || local.state === "waiting");
   const facts = quiet ? [local.status, ...(!local.on && n && now.detail?.bots.length ? [`${count(now.detail.bots.length, "bot")} ${now.detail.bots.length === 1 ? "waits" : "wait"} for it`] : [])] : [...factsOf(n!, now), ...(here && !local.on ? ["not started by this app"] : [])];
-  const tone = quiet ? (local.state === "failed" ? "failed" : local.state === "waiting" ? "warn" : local.on && active ? "ok" : "idle") : s!.tone;
+  // While the server is away its state is what was last known.
+  const old = !data.connected;
+  const tone = old && !quiet ? "idle" : quiet ? (local.state === "failed" ? "failed" : local.state === "waiting" ? "warn" : local.on && active ? "ok" : "idle") : s!.tone;
   const load = !quiet && s?.word !== "Offline" ? loadOf(now.sample) : null;
   return (
     <li className={own.line} data-node={n?.name ?? ""}>
@@ -257,7 +259,7 @@ function NodeLine({ p, state, data, local, writes, go, ask, n, here = false }: S
           <span className={own.quotaText}>
             {m.label} {pctText(m.pct)}
           </span>
-          <Meter label={`${m.label} of ${title} in use`} share={m.pct} />
+          <Meter label={`${m.label} of ${title} in use`} share={m.pct} old={old} />
         </span>
       ))}
       {here ? (
@@ -400,7 +402,7 @@ function versionText(d: NodeDetail, server: string | null): string {
 /** What it signs in with: the key it made when it joined, else how many it was given. */
 const keysOf = (d: NodeDetail) => (d.pubkey ? keyText(d as NodeView) : d.keys > 0 ? count(d.keys, "key") : "");
 
-function Load({ sample, title }: { sample: NodeSample | null; title: string }) {
+function Load({ sample, title, old }: { sample: NodeSample | null; title: string; old: boolean }) {
   const load = loadOf(sample);
   if (!load) return null;
   return (
@@ -410,7 +412,7 @@ function Load({ sample, title }: { sample: NodeSample | null; title: string }) {
           <dt>{m.label}</dt>
           <dd>{m.detail || pctText(m.pct)}</dd>
           <dd className={node.cellBar}>
-            <Meter label={`${m.label} of ${title} in use`} share={m.pct} />
+            <Meter label={`${m.label} of ${title} in use`} share={m.pct} old={old} />
           </dd>
         </div>
       ))}
@@ -444,7 +446,7 @@ function Overview(p: OfNode) {
     <PageShell
       back={typed ? <Back to={p.back} leaves>Nodes</Back> : up}
       title={title}
-      sub={offline ? ["Offline", seen ? `last seen ${seen}` : "has not connected yet"].join(" · ") : [s.word, since, ...(live > 0 ? [`${count(live, "run")} live`] : [])].filter(Boolean).join(" · ")}
+      sub={!data.connected ? `Last known: ${s.word.toLowerCase()}` : offline ? ["Offline", seen ? `last seen ${seen}` : "has not connected yet"].join(" · ") : [s.word, since, ...(live > 0 ? [`${count(live, "run")} live`] : [])].filter(Boolean).join(" · ")}
       actions={
         <>
           {n.state === "draining"
@@ -463,7 +465,7 @@ function Overview(p: OfNode) {
       }
       foot={APPLIES}
     >
-      <Off writes={writes} since={now.since} />
+      <Off writes={writes} since={now.since} rights={["drain", "undrain", "move", "key", "fix", "remove"]} />
       {n.state === "draining" && (
         <div className={styles.idle} role="note">
           <span>
@@ -471,7 +473,7 @@ function Overview(p: OfNode) {
           </span>
         </div>
       )}
-      {!offline && <Load sample={now.sample} title={title} />}
+      {!offline && <Load sample={now.sample} title={title} old={!data.connected} />}
       <div className={`${own.card} ${bot.rows}`}>
         <Link label="Bots" part="bots" id={id} go={go}>
           <Text text={d.bots.join(", ")} none="None" />
@@ -601,7 +603,7 @@ function ServicesPart({ d, title, up, now, writes }: OfNode) {
             const s = all?.services.find((x) => x.name === name);
             return (
               <li key={name} className={own.line}>
-                <span className={own.dot} data-tone={s ? SERVICE_TONE[serviceTone(s)] : "idle"} aria-hidden="true" />
+                <span className={own.dot} data-tone={s && !writes.offline ? SERVICE_TONE[serviceTone(s)] : "idle"} aria-hidden="true" />
                 <span className={node.static}>
                   <span className={own.name} title={name}>
                     {name}
@@ -652,7 +654,7 @@ function SpeechPart({ n, title, mine, up, now, writes, open }: OfNode) {
           {v.models.length === 0 ? (
             <p className={styles.hint}>It has not said which models it can run.</p>
           ) : writes.gone.has("speech") ? (
-            <p className={styles.hint}>In use: {inUse(v)}. This server is too old to change it here.</p>
+            <p className={styles.hint}>Set to {inUse(v)}. This server is too old to change it here.</p>
           ) : (
             <ModelList
               view={v}

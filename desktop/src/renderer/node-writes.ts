@@ -19,7 +19,6 @@ const MAY = {
   speech: "change a node's speech model",
 } as const;
 export type NodeRight = keyof typeof MAY;
-export const NODE_RIGHTS = Object.keys(MAY) as NodeRight[];
 
 const RIGHTS: Partial<Record<HubAction["type"], NodeRight>> = {
   createJoinCode: "add",
