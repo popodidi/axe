@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { InvalidPayload, validate } from "../../shared/ipc";
+import { MAX_LIVE_CHUNK } from "../../shared/voice";
 import { CANCELLED, LocalStt, parseTranscript, Transcriber } from "./transcriber";
 
 const audio = { bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 9, 9]), mime: "audio/webm;codecs=opus", language: "en" as const };
@@ -199,6 +200,15 @@ describe("validate.transcribe", () => {
     ["not an object", "x"],
   ])("refuses %s", (_, a) => {
     expect(() => validate.transcribe(a)).toThrow(InvalidPayload);
+  });
+});
+
+describe("validate live audio", () => {
+  const id = "0b7c9a52-live";
+  it("takes a recording's id and a bounded chunk of 16-bit audio", () => {
+    expect(validate.liveAudio(id, new Uint8Array(3200))).toEqual([id, new Uint8Array(3200)]);
+    for (const bad of ["", "short", "../../x-long-enough", 7, null]) expect(() => validate.liveId(bad)).toThrow(InvalidPayload);
+    for (const bad of [new Uint8Array(), new Uint8Array(3), new Uint8Array(MAX_LIVE_CHUNK + 2), [1, 2], "x"]) expect(() => validate.liveAudio(id, bad)).toThrow(InvalidPayload);
   });
 });
 

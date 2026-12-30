@@ -206,6 +206,15 @@ jobs:
               jfk.wav "ask not what your country can do for you" \
               short.wav "this is a test" long.wav "lazy dog" | tee -a "$GITHUB_STEP_SUMMARY"
           done
+      - name: Live text (a public recording and spoken sentences, at real speed)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          for clip in "11 jfk.wav" 60; do
+            # shellcheck disable=SC2086
+            python3 "$GITHUB_WORKSPACE/tools/parakeet/smoke.py" live \
+              "$GITHUB_WORKSPACE/tools/parakeet/dist/axe-parakeet" model $clip | tee -a "$GITHUB_STEP_SUMMARY"
+          done
 
   publish:
     needs: [whisper-linux, whisper-macos, apple-speech]

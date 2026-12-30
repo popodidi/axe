@@ -1200,28 +1200,44 @@ An app started on another data folder (`AXE_DESKTOP_USER_DATA`) uses
 ## 5c. Voice input
 
 The microphone button in the chat composer (or holding **⌥Space** in the
-field) dictates a message. Nothing is sent by voice input itself: you review
-the text and send it like typed text
-(`desktop/src/renderer/components/composer.tsx`, `voice.tsx`).
+field) dictates a message. With Parakeet the words appear in the message box
+while you speak (`desktop/src/renderer/components/composer.tsx`, `voice.tsx`).
 
 1. Click the microphone. The first time, macOS asks to allow the
    microphone for Axe. With no speech model on this Mac yet,
    **Choose a speech model** opens instead: pick one and click
    **Download & use** (progress and **Cancel**); nothing downloads before
    that.
-2. While it records, the field is replaced by a strip: a red dot and red
-   edge, a live level meter, the elapsed time, **✕** (cancel) and **✓**
-   (stop and transcribe). **Esc** cancels too; releasing **⌥Space** stops.
-3. **✓** transcribes the recording on this Mac and puts the text in the
-   field after anything you already typed. Edit it, then press **Enter** to
-   send.
+2. While it records, the message box has a red edge, and a level meter,
+   **✕**, **Stop** and **Send** take the microphone's place. What you typed
+   stays, and you can go on typing. The words you say follow it in gray
+   italics: they may still change, and are not saved or sent yet.
+3. End it with a button or a key:
+
+| | Button | Key |
+|---|---|---|
+| Stop: the words become normal text to edit | **Stop** | **⌥Space** again, or release it if you held it |
+| Send: finish the text and send the message | **Send** | **Enter** |
+| Cancel: drop the words | **✕** | **Esc** |
 
 **What you should see:**
-- **Cancel** or **Esc** drops the recording: no text, no message. During
-  **Transcribing…** it stops the transcription too.
+- After **Stop** or **Send**, a short wait for the final text: the recording is
+  transcribed once more as a whole, which corrects words. If that takes too
+  long, as with a long recording on a busy Mac, the text already on screen is
+  finished instead. **Send** pressed during this wait still sends.
+- **Send** posts what you typed and what you said as one text message, never
+  audio. If nothing was heard or the transcription failed, nothing is sent and
+  your typed text stays; words already on screen are then kept as text.
+- **✕** or **Esc** leaves only what you typed, also during this wait.
+- Opening another chat or closing the window stops the microphone and drops
+  the words.
+- Another model than Parakeet shows no words while you speak: they come after
+  **Stop** or **Send**.
 - A recording under one second shows **Too short to transcribe** and one
   with no sound shows **No sound from the microphone**; neither is
   transcribed. A recording with no speech adds nothing.
+- A recording stops by itself, as with **Stop**, just before five minutes;
+  Axe says so 30 seconds ahead.
 - The chevron beside the microphone opens **Voice input options**: the
   **Model** (the ones on this Mac; **Manage models…** opens Settings →
   **Voice**), the **Microphone** (System default or a connected input) and
@@ -1232,9 +1248,10 @@ the text and send it like typed text
 
 Transcription runs the bundled `axe transcribe --model ID` on this Mac
 (`desktop/src/main/voice/transcriber.ts`), or for Parakeet a helper inside the
-app (`tools/parakeet`, `desktop/src/main/voice/parakeet.ts`) that keeps the
-model loaded and ends after five minutes without a recording. The audio never
-leaves the Mac, and only the text you send is posted.
+app (`tools/parakeet`, `desktop/src/main/voice/parakeet.ts`) that gets the
+audio while you speak, in memory only, keeps the model loaded and ends after
+five minutes without a recording. The audio never leaves the Mac, and only the
+text you send is posted.
 
 **Parakeet v2** is the default on Apple silicon with macOS 14 or later; on
 macOS 13 it is SenseVoice-Small.
@@ -1253,7 +1270,8 @@ macOS 13 it is SenseVoice-Small.
   [Fluid Inference](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml),
   under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Axe runs it
   unchanged with [FluidAudio](https://github.com/FluidInference/FluidAudio)
-  (Apache 2.0).
+  (Apache 2.0). [Silero VAD](https://github.com/snakers4/silero-vad) (MIT)
+  finds the pauses between sentences.
 
 **Speech models.** Settings → **Voice** lists only the models this Mac
 supports (`axe stt list --local`; Parakeet on macOS 14 and later, Apple's

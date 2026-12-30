@@ -225,18 +225,28 @@ function removeText(row: RuntimeRow | undefined): string {
 // ---- the parts of a page -----------------------------------------------------
 
 function Page({ title, sub, onBack, leaves, actions, foot, children }: { title: string; sub: string; /** Going back ends a login: only the owner does. */ leaves?: boolean; onBack?: () => void; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
+  const toList = (
+    <>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <IconShapes icon={headerIcons.back} />
+      </svg>
+      Runtimes
+    </>
+  );
   return (
     <>
       <header className={styles.paneHead}>
         <div className={styles.paneTitle}>
-          {onBack && (
-            <button type="button" data-command={leaves ? "runtime.manage" : "runtime.view"} data-control="runtime-back" className={own.back} onClick={onBack}>
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <IconShapes icon={headerIcons.back} />
-              </svg>
-              Runtimes
-            </button>
-          )}
+          {onBack &&
+            (leaves ? (
+              <button type="button" data-command="runtime.manage" data-control="runtime-back" className={own.back} onClick={onBack}>
+                {toList}
+              </button>
+            ) : (
+              <button type="button" data-command="runtime.view" data-control="runtime-back" className={own.back} onClick={onBack}>
+                {toList}
+              </button>
+            ))}
           <h2 tabIndex={-1} className={own.title}>
             {title}
           </h2>

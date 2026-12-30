@@ -369,8 +369,8 @@ class StopVoice extends Cmd {
   check = (m: Readonly<Model>) => surface(m) && m.recording && !m.cmdk && !m.preview;
   async apply(m: Model, r: Real) {
     const before = r.api.calls.filter((c) => c.method === "sendMessage" || c.method === "transcribe").length;
-    await eventually(() => expect(screen.getByRole("button", { name: "Stop and transcribe" }).hasAttribute("disabled")).toBe(false));
-    fireEvent.click(screen.getByRole("button", { name: "Stop and transcribe" }));
+    await eventually(() => expect(screen.getByRole("button", { name: "Stop and edit" }).hasAttribute("disabled")).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Stop and edit" }));
     m.recording = false;
     await settle();
     expect(r.api.calls.filter((c) => c.method === "sendMessage" || c.method === "transcribe").length).toBe(before);

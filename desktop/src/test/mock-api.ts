@@ -21,7 +21,7 @@ import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPat
 import { FRESH_UI_STATE } from "../shared/fresh-ui-state";
 import { CAP, type BridgeEvent } from "@axe-os/client-core";
 import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
-import type { Transcribed, VoiceAudio } from "../shared/voice";
+import type { LiveText, Transcribed, VoiceAudio } from "../shared/voice";
 import { DEFAULT_STT_MODEL, localStt, PARAKEET, type LocalStt, type SttModel, type SttView } from "../shared/stt";
 import type { Microphone, Recorder, Recording } from "../renderer/recorder";
 import { titleOf } from "../shared/issue";
@@ -1424,7 +1424,49 @@ export class MockApi implements AxeApi {
     return this.reply<Transcribed>("transcribe", [a.mime, a.bytes.byteLength, a.language, a.model], () => ({ ok: true, value: { text: this.transcript, lang: "en", audioSecs: 2 } }));
   }
   cancelTranscribe() {
+    this.live = null;
     return this.reply("cancelTranscribe", [], () => ({ ok: true as const, value: null }));
+  }
+  /** The live recording in progress: its id and how much audio came. */
+  live: { id: string; bytes: number } | null = null;
+  private liveCbs = new Set<(t: LiveText) => void>();
+  private closeCbs = new Set<() => void>();
+  startLive(id: string) {
+    return this.reply("startLive", [], () => {
+      this.live = { id, bytes: 0 };
+      return { ok: true as const, value: null };
+    });
+  }
+  liveAudio(id: string, pcm: Uint8Array) {
+    if (this.live?.id === id) this.live.bytes += pcm.byteLength;
+  }
+  endLive(id: string) {
+    return this.reply<Transcribed>("endLive", [this.live?.bytes], () => {
+      if (this.live?.id !== id) return { ok: false as const, status: 409, error: "Transcription failed: this recording is over" };
+      this.live = null;
+      return { ok: true as const, value: { text: this.transcript, lang: "en" } };
+    });
+  }
+  onLiveText(cb: (t: LiveText) => void) {
+    this.liveCbs.add(cb);
+    return () => void this.liveCbs.delete(cb);
+  }
+  /** The helper heard more of the recording in progress. */
+  hears(fixed: string, text = "", id = this.live?.id) {
+    if (id) this.liveCbs.forEach((f) => f({ id, fixed, text }));
+  }
+  /** The helper died. */
+  liveCrash() {
+    const id = this.live?.id;
+    this.live = null;
+    if (id) this.liveCbs.forEach((f) => f({ id, fixed: "", text: "", error: "Voice input stopped unexpectedly: nothing was added. Try again" }));
+  }
+  onWindowClosed(cb: () => void) {
+    this.closeCbs.add(cb);
+    return () => void this.closeCbs.delete(cb);
+  }
+  closeWindow() {
+    this.closeCbs.forEach((f) => f());
   }
   /** Voice input's model, as Main picks it (`LocalStt.view`). */
   localStt(): LocalStt {
@@ -2109,16 +2151,22 @@ export class FakeMic implements Recorder {
   /** Starts fail with this (e.g. a NotAllowedError). */
   fail: Error | null = null;
   private cbs = new Set<() => void>();
-  async start({ deviceId }: { deviceId?: string }): Promise<Recording> {
+  /** Raw audio is not available (an old machine). */
+  noPcm = false;
+  async start({ deviceId, onPcm }: Parameters<Recorder["start"]>[0]): Promise<Recording> {
     this.starts.push(deviceId);
     if (this.fail) throw this.fail;
     const fellBack = !!deviceId && !this.mics.some((m) => m.id === deviceId);
     let done = false;
+    onPcm?.(this.noPcm ? null : new Uint8Array(3200));
     return {
       fellBack,
       level: () => this.level,
       stop: async () => {
-        if (!done) this.ended.push("stopped");
+        if (!done) {
+          this.ended.push("stopped");
+          if (!this.noPcm) onPcm?.(new Uint8Array(2));
+        }
         done = true;
         return { bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3]), mime: "audio/webm;codecs=opus" };
       },
