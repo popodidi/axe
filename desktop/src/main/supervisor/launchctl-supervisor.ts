@@ -22,7 +22,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DrainTimeout, type DaemonName, type DaemonSpec, type DaemonStatus, type DaemonSupervisor, type StopOptions } from "./daemon-supervisor";
+import { DrainTimeout, StatusUnknown, readStatus, type DaemonName, type DaemonSpec, type DaemonStatus, type DaemonSupervisor, type StopOptions } from "./daemon-supervisor";
 
 /** launchd's exit status for "Could not find service". */
 const NOT_FOUND = 113;
@@ -36,7 +36,7 @@ export const launchctl: Exec = (args) =>
   new Promise((res) => {
     execFile("/bin/launchctl", args, { timeout: 60_000 }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0;
-      res({ code, stdout: String(stdout), stderr: String(stderr) });
+      res({ code, stdout: String(stdout), stderr: err?.killed ? "no answer in 60 s" : String(stderr) });
     });
   });
 
@@ -160,7 +160,7 @@ export class LaunchctlSupervisor implements DaemonSupervisor {
   }
 
   async stop(name: DaemonName, opts: StopOptions = {}) {
-    const st = await this.status(name);
+    const st = await this.read(name);
     if (st.state === "absent") {
       rmSync(this.plistPath(name), { force: true });
       return;
@@ -170,7 +170,7 @@ export class LaunchctlSupervisor implements DaemonSupervisor {
       const until = this.now() + opts.drain.timeoutMs;
       for (;;) {
         await this.wait(this.pollMs);
-        if ((await this.status(name)).state !== "running") break;
+        if ((await this.read(name, until)).state !== "running") break;
         if (this.now() >= until) throw new DrainTimeout(`still draining after ${Math.round(opts.drain.timeoutMs / 1000)} s`);
       }
     }
@@ -185,7 +185,7 @@ export class LaunchctlSupervisor implements DaemonSupervisor {
   async status(name: DaemonName): Promise<DaemonStatus> {
     const r = await this.exec(["print", this.target(name)]);
     if (r.code === NOT_FOUND || (r.code !== 0 && /could not find service/i.test(r.stderr + r.stdout))) return { state: "absent" };
-    if (r.code !== 0) throw new Error(`launchctl print ${this.target(name)}: ${(r.stderr || r.stdout).trim()}`);
+    if (r.code !== 0) throw new StatusUnknown([`launchctl print ${this.target(name)}: exit ${r.code}`, (r.stderr || r.stdout).trim()].filter(Boolean).join(": "));
     const p = parsePrint(r.stdout);
     const file = this.plistPath(name);
     const text = existsSync(file) ? readFileSync(file, "utf8") : "";
@@ -199,13 +199,17 @@ export class LaunchctlSupervisor implements DaemonSupervisor {
     };
   }
 
+  private read(name: DaemonName, until?: number) {
+    return readStatus(this, name, { now: this.now, wait: this.wait }, until);
+  }
+
   /** `bootout` (SIGTERM, SIGKILL past `ExitTimeOut`), then waits until
    * launchd has let go of the label so a `bootstrap` can follow. */
   private async unload(name: DaemonName) {
-    if ((await this.status(name)).state === "absent") return;
+    if ((await this.read(name)).state === "absent") return;
     await this.run(["bootout", this.target(name)], [0, NOT_FOUND, 3, 36]);
     const until = this.now() + (EXIT_TIMEOUT + 10) * 1000;
-    while ((await this.status(name)).state !== "absent") {
+    while ((await this.read(name, until)).state !== "absent") {
       if (this.now() >= until) throw new Error(`launchd still has ${this.label(name)} after bootout`);
       await this.wait(this.pollMs);
     }

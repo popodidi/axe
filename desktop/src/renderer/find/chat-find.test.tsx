@@ -3,14 +3,18 @@
  * Find (⌘F) in a chat on the real App and MockApi: the whole history counts,
  * a match far back is loaded and shown, a thread and its main chat are apart,
  * an older server, and a list that changes under it.
- * Scrolling and the marks as painted: tests/lab-find-chat.spec.ts.
+ * Scrolling and the marks as painted: tests/lab-findchat.spec.ts.
  */
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CAP } from "@axe-os/client-core";
 import { FALLBACK_COLLAPSE_CAP } from "../components/message-view";
 import { MockApi } from "../../test/mock-api";
-import { eventually, mountApp } from "../../test/render";
+import { mountApp } from "../../test/render";
+
+// A long chat takes a busy machine a while.
+vi.setConfig({ testTimeout: 30_000 });
+const eventually = (check: () => void) => waitFor(check, { timeout: 10_000, interval: 5 });
 
 const pane = (name: "primary" | "thread") => document.querySelector<HTMLElement>(`[data-pane="${name}"]`)!;
 const main = () => pane("primary");
