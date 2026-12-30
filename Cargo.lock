@@ -214,6 +214,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "axe-model"
+version = "0.18.1"
+
+[[package]]
 name = "axe-node"
 version = "0.18.1"
 dependencies = [
@@ -274,6 +278,7 @@ version = "0.18.1"
 dependencies = [
  "anyhow",
  "axe-core",
+ "axe-model",
  "axe-service",
  "axe-telegram",
  "axe-telemetry",
@@ -288,6 +293,7 @@ dependencies = [
  "httparse",
  "hyper",
  "hyper-util",
+ "libc",
  "rand_core 0.6.4",
  "rusqlite",
  "rust-embed",

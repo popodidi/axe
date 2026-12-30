@@ -240,3 +240,9 @@ export const MANAGE_SCOPES: { [K in ManageType]: readonly ManageScope[] } = {
   addRule: ["rules", "bots"],
   removeRule: ["rules", "bots"],
 };
+
+/**
+ * The writes that save a value a page is edited from. They answer once it is
+ * read back, so no page opens on the old one, which could then be saved again.
+ */
+export const SAVES: ReadonlySet<ManageType> = new Set<ManageType>(["editBot", "migrateNode", "connectTelegram", "editTelegram", "labelNode", "nameRuntime", "addRule", "removeRule"]);

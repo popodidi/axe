@@ -11,7 +11,7 @@
 # axe-os (the `axe` binary, the CLI) on all of them. Each crate
 # states the release version itself (the deploy and release tooling read
 # crates/axe/Cargo.toml); tests/crates.rs keeps them equal.
-members = ["telemetry", "crates/axe-core", "crates/axe-service", "crates/axe-telegram", "crates/axe-node", "crates/axe-server", "crates/axe"]
+members = ["telemetry", "crates/axe-model", "crates/axe-core", "crates/axe-service", "crates/axe-telegram", "crates/axe-node", "crates/axe-server", "crates/axe"]
 resolver = "3"
 
 [workspace.package]

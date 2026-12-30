@@ -691,7 +691,8 @@ function LabelsPart({ n, d, title, up, now, writes }: OfNode) {
   const name = typed.trim();
   const edit = async (add: string[], remove: string[]) => {
     if (await writes.run(id, { type: "labelNode", node: n.name, add, remove }, () => (add[0] ? `${title} has the label ${add[0]}` : `The label ${remove[0]} is gone from ${title}`)))
-      if (add.length > 0) setTyped("");
+      // The next one may be typed already.
+      if (add.length > 0) setTyped((t) => (t.trim() === add[0] ? "" : t));
   };
   return (
     <PageShell back={up} title="Labels" sub={`What ${title} is good for`} foot={APPLIES}>

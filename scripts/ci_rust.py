@@ -11,7 +11,8 @@
 
 Only a pull request is selective. Any other event, the release gate
 (ci.yml with `full: true`) among them, runs every program with every random
-sequence, the `*_mbt` ones with the seed in $MBT_SEED when it is set.
+sequence, the random model tests (`*_mbt` and UNIT_MBT) with the seed in
+$MBT_SEED when it is set.
 
 A test program is `test:<name>` (a file in a crate's tests/), `unit:<package>`
 (the tests in src/) or `doc:<package>`. A changed path selects:
@@ -33,6 +34,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -43,8 +45,10 @@ SHARDS = 3
 # A job spends 2-3 minutes on setup and compiling, so a further shard has to
 # take over more than this many seconds of tests.
 MIN_SHARD_SECONDS = 90
-# Pull requests run this share of the random sequences of a `*_mbt` program.
+# Pull requests run this share of a random model test's sequences.
 MBT_SHARE = 10
+# Random model tests inside a crate's unit tests, to drive its private code.
+UNIT_MBT = {'unit:axe-server': 'crates/axe-server/src/server/node_link/holder_link_mbt.rs'}
 # What `plan` hands to `run` when it cannot even list the programs.
 EVERYTHING = 'everything'
 
@@ -56,9 +60,8 @@ SECONDS = {
     'test:telegram': 218, 'test:bot_contexts_mbt': 75, 'test:forms': 65, 'test:chat_mbt': 61,
     'unit:axe-node': 35, 'test:multi_node': 34, 'test:runtime_pick': 30, 'test:iam_mbt': 29,
     'test:push_services': 28, 'test:placement_mbt': 27, 'test:channels': 27, 'test:push_dispatch': 26,
-    'test:runtimes_web': 26, 'test:lease_mbt': 24, 'test:admission_dispatch': 20, 'test:services': 20,
-    'unit:axe-core': 20, 'test:service_lease_mbt': 19, 'test:service_push_mbt': 19,
-    'test:services_routines_mbt': 17, 'test:task_lifecycle_mbt': 17, 'test:self_upgrade_mbt': 3,
+    'test:runtimes_web': 26, 'test:admission_dispatch': 20, 'test:services': 20,
+    'unit:axe-core': 20, 'unit:axe-server': 105, 'test:services_routines_mbt': 17, 'test:task_lifecycle_mbt': 17, 'test:self_upgrade_mbt': 3,
     'test:node_upgrade': 16, 'test:services_tunnels_multi_node': 16, 'test:stt': 16, 'test:bots': 15,
     'test:dispatch': 15, 'test:metrics': 15, 'test:node_isolation': 15, 'test:runtimes': 14,
     'test:tunnel_mbt': 14, 'test:abort': 11, 'test:drain': 11, 'test:ingress': 11, 'test:run_roots': 8,
@@ -228,7 +231,7 @@ def select(ws, paths):
 
 def seconds(program, full):
     s = SECONDS.get(program, DEFAULT_SECONDS)
-    return s if full or not program.endswith('_mbt') else s / MBT_SHARE
+    return s if full or not (program.endswith('_mbt') or program in UNIT_MBT) else s / MBT_SHARE
 
 
 def split(programs, full, shards=SHARDS):
@@ -278,14 +281,12 @@ CASES = re.compile(r'"AXE_MBT_CASES"\)\s*\.ok\(\)\s*\.and_then\(\|v\| v\.parse\(
 def mbt_cases(program, ws):
     """A pull request's AXE_MBT_CASES for `program`: a share of its own
     default. None (the variable stays unset, so the full count) when it is no
-    `*_mbt` program or does not read the variable in the usual form."""
-    if not program.endswith('_mbt'):
+    random model test or does not read the variable in the usual form."""
+    files = {name: path for path, name in ws.files.items() if name.endswith('_mbt')} | UNIT_MBT
+    if program not in files:
         return None
-    for path, name in ws.files.items():
-        if name == program:
-            m = CASES.search((ws.root / path).read_text())
-            return max(1, int(m[1]) // MBT_SHARE) if m else None
-    return None
+    m = CASES.search((ws.root / files[program]).read_text())
+    return max(1, int(m[1]) // MBT_SHARE) if m else None
 
 
 def commands(programs, full, ws):
@@ -301,7 +302,10 @@ def commands(programs, full, ws):
         packages = sorted(p.partition(':')[2] for p in programs if p.startswith(kind + ':'))
         if packages:
             every = {f'{kind}:{p}' for p in packages} == {p for p in known if p.startswith(kind + ':')}
-            out.append(({}, (['--workspace'] if every else [a for p in packages for a in ('-p', p)]) + flags))
+            # One count for all of them: only one has random sequences.
+            cases = [c for p in programs if p in UNIT_MBT and kind == 'unit' and (c := mbt_cases(p, ws))]
+            env = {'AXE_MBT_CASES': str(cases[0])} if cases and not full else {}
+            out.append((env, (['--workspace'] if every else [a for p in packages for a in ('-p', p)]) + flags))
     by_cases = {}
     for p in programs:
         if p.startswith('test:'):
@@ -322,6 +326,11 @@ def run(programs, full):
     # Not AXE_MBT_SEED: node_isolation runs its fixed seed here.
     seed = os.environ.get('MBT_SEED')
     base = {'PROPTEST_RNG_SEED': seed} if seed else {}
+    # What the random model tests reached goes on the run's summary page.
+    summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    reports = Path(tempfile.mkdtemp(prefix='mbt-report-')) if summary else None
+    if reports:
+        base['AXE_MBT_REPORT'] = str(reports)
     for env, args in commands(programs, full, None if programs == [EVERYTHING] else Workspace.load()):
         env = {**base, **env}
         argv = ['cargo', 'test', '--locked', '--no-fail-fast'] + args
@@ -329,6 +338,9 @@ def run(programs, full):
         print(f'+ {line}', flush=True)
         if subprocess.run(argv, cwd=ROOT, env={**os.environ, **env}).returncode:
             failed.append(line)
+    if reports:
+        with open(summary, 'a') as out:
+            out.writelines(f'{p.read_text()}\n' for p in sorted(reports.glob('*.md')))
     for line in failed:
         print(f'::error::failed: {line}')
     return 1 if failed else 0
