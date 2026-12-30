@@ -1002,8 +1002,11 @@ for (const scheme of ["dark", "light"] as const) {
         expect(box.y).toBeGreaterThanOrEqual(0);
         expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
         expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
-        // The pane's title and footer never scroll away.
-        for (const part of [settings.getByRole("heading", { level: 2, name }), settings.locator("footer").last()]) {
+        // The pane's title and footer never scroll away. A small window drops a footer that has nothing to press.
+        const footer = settings.locator("footer").last();
+        const none = size === "narrow" && (await footer.getAttribute("data-quiet")) !== null;
+        await expect(footer).toBeVisible({ visible: !none });
+        for (const part of [settings.getByRole("heading", { level: 2, name }), ...(none ? [] : [footer])]) {
           const b = (await part.boundingBox())!;
           expect(b.y).toBeGreaterThanOrEqual(box.y);
           expect(b.y + b.height).toBeLessThanOrEqual(box.y + box.height + 1);
