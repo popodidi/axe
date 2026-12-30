@@ -1993,23 +1993,25 @@ fn check_vars(arg: &str, extra: &[&str]) -> Result<()> {
 mod tests {
     use super::Config;
 
-    /// Keys an earlier release dropped fail like any unknown key, and
-    /// the error names them.
+    /// A misspelt or dropped key fails in every section, and the error names it.
     #[test]
-    fn removed_keys_are_refused_by_name() {
-        for (text, key) in [
-            ("[defaults]\ntranscribe_voice = false\n", "transcribe_voice"),
-            ("[services]\nenabled = false\n", "enabled"),
-            ("[node]\nhousekeep = \"apply\"\n", "housekeep"),
-            ("[dispatcher]\nhousekeep = \"apply\"\n", "dispatcher"),
-            ("[cli]\nskill_refresh = false\n", "cli"),
-            ("[experimental]\naxe_chat = true\n", "experimental"),
-            ("[node]\npush_dispatch = false\n", "push_dispatch"),
-            ("[blobs]\npublic_url = \"http://x\"\n", "public_url"),
-            ("[blobs]\nlink_url = \"http://x\"\n", "link_url"),
+    fn an_unknown_key_is_refused_by_name() {
+        for section in [
+            "",
+            "[pool]",
+            "[defaults]",
+            "[[rule]]",
+            "[metrics]",
+            "[telegram]",
+            "[services]",
+            "[node]",
+            "[blobs]",
         ] {
-            let err = format!("{:#}", Config::parse(text).unwrap_err());
-            assert!(err.contains(&format!("unknown field `{key}`")), "{err}");
+            let err = format!(
+                "{:#}",
+                Config::parse(&format!("{section}\nbogus = 1\n")).unwrap_err()
+            );
+            assert!(err.contains("unknown field `bogus`"), "{section}: {err}");
         }
     }
 

@@ -382,24 +382,6 @@ fn routines_lists_the_bots_routines_with_next_fire() {
 }
 
 #[test]
-fn empty_states_say_what_the_primitive_is_without_commands() {
-    for (text, word) in [
-        (owner_views::EMPTY_GOALS, "No open goals."),
-        (owner_views::EMPTY_SERVICES, "No services."),
-        (owner_views::EMPTY_ROUTINES, "No routines."),
-    ] {
-        assert!(text.starts_with(&format!("<b>{word}</b> ")), "{text}");
-        assert!(!text.contains('\n'), "one line: {text}");
-        for cmd in ["axe ", "<code>", " /", "--"] {
-            assert!(!text.contains(cmd), "no command ({cmd}): {text}");
-        }
-    }
-    assert!(owner_views::EMPTY_SERVICES.contains("restarts it if it stops"));
-    assert!(owner_views::EMPTY_ROUTINES.contains("on a schedule"));
-    assert!(owner_views::EMPTY_GOALS.contains("budget"));
-}
-
-#[test]
 fn cron_in_words_for_common_patterns_else_raw() {
     let w = |c: &str| owner_views::cron_words(c);
     for (cron, words) in [

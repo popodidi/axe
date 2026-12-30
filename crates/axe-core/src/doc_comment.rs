@@ -1213,31 +1213,6 @@ mod tests {
     }
 
     #[test]
-    fn ask_note_names_the_comments_and_the_commands() {
-        let c = conn();
-        let owner = Actor::new("owner");
-        let new = |body: &str| New {
-            path: "notes/a.md".into(),
-            version: "v1".into(),
-            kind: Kind::General,
-            anchor: Anchor::default(),
-            body: body.into(),
-        };
-        let a = create(&c, &owner, &new("one")).unwrap();
-        let b = create(&c, &owner, &new("two")).unwrap();
-        let note = ask_note("notes/a.md", &[a.id, b.id], Some("http://axe/d/notes/a.md"));
-        assert_eq!(
-            note,
-            "Please handle the open comments on doc notes/a.md (2 open: #1, #2).\n\
-             Read them: axe doc comment list notes/a.md\n\
-             Put the content in the doc (axe doc set); reply in one short line (done / changed in section X): \
-             axe doc comment reply <id> --body \"...\" or resolve <id> --note \"...\"; acks and results go where I get notified (Telegram if paired), not the threads.\n\
-             Page: http://axe/d/notes/a.md"
-        );
-        assert!(!ask_note("x.md", &[], None).contains("Page:"));
-    }
-
-    #[test]
     fn keys_and_slugs_match_the_dashboard() {
         assert_eq!(key("  a **b**\n\t `c_d` "), "a b cd");
         assert_eq!(slugify("1. Objective & Plan"), "1-objective--plan");

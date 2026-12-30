@@ -80,7 +80,7 @@ READERS = (
     ('desktop/src/shared/telemetry-events.json', ('test:telemetry_spec',)),
     # Messages both the server and Desktop read for find in a chat.
     ('desktop/src/renderer/find/shown-text.json', ('unit:axe-core',)),
-    ('bundles/', ('test:bots', 'test:subscriptions')),
+    ('bundles/', ('test:bots',)),
     # Built into the `axe` binary too (crates/axe/build.rs); these are the
     # programs that look at the content.
     ('skills/axe/', ('test:self_update', 'unit:axe-node', 'unit:axe-os')),

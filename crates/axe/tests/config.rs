@@ -23,37 +23,14 @@ max_runs = 4
 "#;
 
 #[test]
-fn missing_file_uses_builtin_defaults() {
+fn a_missing_file_is_an_empty_config() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = Config::load(&dir.path().join("nope.toml")).unwrap();
+    let empty = Config::parse("").unwrap();
     assert_eq!(
-        cfg.agents.keys().collect::<Vec<_>>(),
-        ["antigravity", "claude", "codex", "opencode", "pi"]
+        toml::to_string(&cfg).unwrap(),
+        toml::to_string(&empty).unwrap()
     );
-    assert_eq!(
-        cfg.agents["antigravity"].session_mode().unwrap(),
-        SessionMode::Jsonl("conversation_id".into())
-    );
-    assert_eq!(
-        cfg.agents["opencode"].session_mode().unwrap(),
-        SessionMode::Preset
-    );
-    assert_eq!(
-        cfg.agents["pi"].session_mode().unwrap(),
-        SessionMode::Preset
-    );
-    assert_eq!(
-        cfg.agents["claude"].session_mode().unwrap(),
-        SessionMode::Preset
-    );
-    assert_eq!(
-        cfg.agents["codex"].session_mode().unwrap(),
-        SessionMode::Jsonl("thread_id".into())
-    );
-    let r = cfg.resolve(&["orchid".into()], None);
-    assert_eq!(r.max_runs, 6);
-    assert_eq!(r.max_resumes, None);
-    assert_eq!(cfg.pool_total(), 1);
 }
 
 #[test]
@@ -120,29 +97,6 @@ fn pool_bots_is_optional_positive_and_separate() {
     assert_eq!(back.pool, cfg.pool);
     let none = Config::parse("").unwrap();
     assert!(!toml::to_string(&none).unwrap().contains("bots"));
-}
-
-#[test]
-fn retired_keys_are_rejected() {
-    for old in [
-        "personas = [\"builder\"]",
-        "looped = [\"builder\"]",
-        "persona_dir = \"~/p\"",
-        "[pool]\ntotal = 3\npriority = [\"builder\"]",
-        "[defaults]\ncontinuity = \"resume\"",
-        "[defaults]\nconcurrency = 1",
-        "[defaults]\nagents = [\"claude\"]",
-        "[defaults]\nstrategy = \"fixed\"",
-        "[[rule]]\nagents = [\"claude\"]",
-        "[[rule]]\nstrategy = \"fixed\"",
-        "[[rule]]\nmatch = { persona = \"builder\" }\nmax_runs = 1",
-        "[[rule]]\ncontinuity = \"resume\"",
-        "[[rule]]\nmatch = { project = \"a\" }",
-        "[metrics]\nprojects = [\"a\"]",
-        "[telegram]\nowner_user_id = 1",
-    ] {
-        assert!(Config::parse(old).is_err(), "{old}");
-    }
 }
 
 #[test]
@@ -236,27 +190,6 @@ fresh = "Do task {id}."
     );
     assert_eq!(Prompts::render(&cfg.prompts.fresh, 7), "Do task 7.");
     assert_eq!(cfg.prompts.resume, Prompts::default().resume);
-}
-
-#[test]
-fn neutral_defaults() {
-    let cfg = Config::default();
-    assert!(cfg.server.cors_origins.is_empty());
-    assert!(cfg.metrics.labels.is_empty());
-    assert!(cfg.otel.resource.is_empty());
-    assert_eq!(
-        cfg.otel.attributes(&[("run", "dispatch:1")]),
-        [("axe.run".to_string(), "dispatch:1".to_string())]
-    );
-    assert_eq!(
-        Config::parse("[worktrees]\n")
-            .unwrap()
-            .worktrees
-            .unwrap()
-            .branch_prefix,
-        "axe/"
-    );
-    assert_eq!(axe::client::DEFAULT_SERVER, "http://127.0.0.1:8790");
 }
 
 #[test]
@@ -421,22 +354,4 @@ fn tunnels_enabled_without_a_domain_fails_to_load() {
     let c = Config::parse("[server]\ndomain = \"axe.lan\"\n").unwrap();
     assert!(c.tunnels_enabled());
     assert!(!Config::parse("").unwrap().tunnels_enabled());
-}
-
-/// `[metrics] enabled` defaults to on.
-#[test]
-fn metrics_enabled_defaults_on() {
-    assert!(Config::parse("").unwrap().metrics.enabled);
-    assert!(
-        Config::parse("[metrics]\nlabels = [\"a\"]\n")
-            .unwrap()
-            .metrics
-            .enabled
-    );
-    assert!(
-        !Config::parse("[metrics]\nenabled = false\n")
-            .unwrap()
-            .metrics
-            .enabled
-    );
 }

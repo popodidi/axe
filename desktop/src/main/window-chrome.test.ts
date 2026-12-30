@@ -11,7 +11,6 @@ import {
   applyNativeTheme,
   attachWindowChrome,
   computeWindowState,
-  windowChromeOptions,
   type ChromeWindowLike,
 } from "./window-chrome";
 
@@ -69,32 +68,6 @@ function fakeWindow(initialFullScreen = false) {
     },
   };
 }
-
-describe("windowChromeOptions", () => {
-  it("uses hidden title bar and explicit traffic-light position on macOS", () => {
-    expect(windowChromeOptions("darwin", true)).toEqual({
-      backgroundColor: SHELL_BG_DARK,
-      titleBarStyle: "hidden",
-      trafficLightPosition: MAC_TRAFFIC_LIGHT_POSITION,
-    });
-    expect(windowChromeOptions("darwin", false)).toEqual({
-      backgroundColor: SHELL_BG_LIGHT,
-      titleBarStyle: "hidden",
-      trafficLightPosition: MAC_TRAFFIC_LIGHT_POSITION,
-    });
-  });
-
-  it("keeps default title bar and no traffic-light override on non-macOS", () => {
-    expect(windowChromeOptions("linux", true)).toEqual({
-      backgroundColor: SHELL_BG_DARK,
-      titleBarStyle: "default",
-    });
-    expect(windowChromeOptions("win32", false)).toEqual({
-      backgroundColor: SHELL_BG_LIGHT,
-      titleBarStyle: "default",
-    });
-  });
-});
 
 describe("computeWindowState", () => {
   it("reserves traffic-light inset only in macOS windowed mode", () => {

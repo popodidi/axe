@@ -23,7 +23,6 @@ import "@axe-os/ui/styles/brand-tokens.css";
 import "@axe-os/ui/styles/accent-tokens.css";
 import "@axe-os/ui/styles/app-tokens.css";
 import "../../src/renderer/styles/desktop-tokens.css";
-import "./button-variants.css";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/renderer/app";
 import { createHud } from "../../src/renderer/hud-store";
@@ -109,11 +108,8 @@ if (state === "history") {
 // `?state=buttons`: bot buttons (task 3755) in cos's chat: the owner's
 // example (text, OK/Changes, a task card and a doc card), 3 and 5 buttons
 // with long labels, a message whose press the server already recorded
-// (decided), and buttons in the read-only bot-to-bot chat. `&variant=b|c`
-// shows a proposal that did not ship (button-variants.css).
+// (decided), and buttons in the read-only bot-to-bot chat.
 if (state === "buttons") {
-  const variant = new URLSearchParams(location.search).get("variant");
-  if (variant) document.documentElement.dataset.buttons = variant;
   api.messages.set(1, []);
   api.messages.set(3, []);
   const DOC = "doc:team/design/data-hub.md";

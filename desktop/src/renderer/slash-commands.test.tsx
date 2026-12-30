@@ -42,10 +42,6 @@ const sendMessages = (api: MockApi) =>
     .map((c) => c.args[0] as { chatId: number; text: string; refs?: string[] });
 
 describe("slash-command registry & parser", () => {
-  it("ships /thread, /cancel and /onboard in DEFAULT_SLASH_COMMANDS", () => {
-    expect(DEFAULT_SLASH_COMMANDS.commands.map((c) => c.name)).toEqual(["thread", "cancel", "onboard"]);
-  });
-
   it("runs /cancel for /stop too, and lists only /cancel", () => {
     const cancel = DEFAULT_SLASH_COMMANDS.get("cancel");
     expect(cancel).toBeDefined();

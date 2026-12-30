@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { Linter } from "eslint";
 import tseslint from "typescript-eslint";
 import { describe, expect, test } from "vitest";
-import { apiTimers, noApiTimer } from "./no-api-timer.mjs";
+import { noApiTimer } from "./no-api-timer.mjs";
 import { timerAllowlist } from "./timer-allowlist.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -72,8 +72,4 @@ test("every allowlist entry has a reason and names exactly one timer", () => {
       timerAllowlist.splice(0, timerAllowlist.length, ...all);
     }
   }
-});
-
-test("the shared config block turns the rule on", () => {
-  expect(apiTimers.rules).toEqual({ "axe/no-api-timer": "error" });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * ⌘K with many chats (task 3677): one line per row (the CSS: cmdk-css.test.ts), the server's
+ * ⌘K with many chats (task 3677): one line per row (the layout: tests/lab-cmdk.spec.ts), the server's
  * last-activity order across bots, threads and bot-to-bot chats with bots
  * that have no chat last, pages loaded as the list nears its end, and a
  * search sent once per typing burst (~200 ms) with stale replies dropped.

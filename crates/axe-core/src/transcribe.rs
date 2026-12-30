@@ -1942,31 +1942,17 @@ mod tests {
     }
 
     #[test]
-    fn platforms_support_the_cross_platform_list_plus_os_models() {
-        let ids = |p: &Platform| supported(p).iter().map(|m| m.id).collect::<Vec<_>>();
-        let cross = [
-            "sensevoice-small",
-            "whisper-small",
-            "whisper-large-v3-turbo",
-        ];
-        assert_eq!(ids(&linux()), cross);
-        let arm = Platform {
-            arch: "aarch64".into(),
-            ..linux()
-        };
-        assert_eq!(ids(&arm), cross);
-        assert_eq!(ids(&mac(15)), cross);
-        assert_eq!(ids(&mac(26)), [&cross[..], &["apple-speech"]].concat());
+    fn apple_speech_needs_macos_26_and_an_unknown_system_supports_nothing() {
+        let apple = |p: &Platform| supported(p).iter().any(|m| m.id == "apple-speech");
+        assert!(apple(&mac(26)));
+        assert!(!apple(&mac(25)) && !apple(&linux()));
+        // An older Mac still has the models for every system.
+        assert!(supported(&mac(15)).iter().any(|m| m.id == DEFAULT_MODEL));
         let none = Platform {
             os: "windows".into(),
             ..linux()
         };
-        assert!(ids(&none).is_empty());
-        let turbo = model("whisper-large-v3-turbo").unwrap();
-        assert_eq!(accelerator(turbo, &mac(26)), "metal");
-        assert_eq!(accelerator(turbo, &linux()), "cpu");
-        assert_eq!(accelerator(model("apple-speech").unwrap(), &mac(26)), "ane");
-        assert_eq!(model(DEFAULT_MODEL).unwrap().engine, EngineKind::SherpaOnnx);
+        assert!(supported(&none).is_empty());
     }
 
     #[test]

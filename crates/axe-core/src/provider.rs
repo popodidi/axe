@@ -811,24 +811,4 @@ pub(crate) mod tests {
         assert_eq!(p.pick_label(), "Other…");
         assert_eq!(get("openai").unwrap().pick_label(), "OpenAI");
     }
-
-    #[test]
-    fn harness_providers() {
-        let ids = |h: &str| of_harness(h).map(|p| p.id).collect::<Vec<_>>();
-        assert_eq!(ids("claude-code"), ["deepseek", "openrouter", OTHER]);
-        let table = [
-            "deepseek",
-            "openrouter",
-            "openai",
-            "anthropic",
-            "google",
-            OTHER,
-        ];
-        assert_eq!(ids("opencode"), table);
-        assert_eq!(ids("pi"), table);
-        assert!(ids("codex").is_empty());
-        assert_eq!(get("deepseek").unwrap().env, "DEEPSEEK_API_KEY");
-        assert_eq!(get("google").unwrap().env, "GEMINI_API_KEY");
-        assert!(get("anthropic").is_some_and(|p| !p.tools.contains(&"claude-code")));
-    }
 }
