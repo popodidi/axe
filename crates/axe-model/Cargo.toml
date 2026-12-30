@@ -1,0 +1,13 @@
+[package]
+name = "axe-model"
+version = "0.18.1"
+edition.workspace = true
+rust-version.workspace = true
+description = "Models of how axe's parts talk, for its tests only"
+license.workspace = true
+repository.workspace = true
+# Test code: no shipped program may depend on it (crates/axe/tests/crates.rs).
+publish = false
+
+# None, on purpose: a model knows no server code, clock, thread or file.
+[dependencies]

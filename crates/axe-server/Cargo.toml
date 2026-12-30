@@ -41,3 +41,6 @@ socket2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# By path alone: a test-only crate that is never published.
+axe-model = { path = "../axe-model" }
+libc.workspace = true
