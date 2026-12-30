@@ -96,9 +96,8 @@ def run(helper, model, clips):
     print(f"ended with its stdin; peak memory {peak / 1e6:.0f} MB")
 
 
-
-# One sentence each, told apart by its word.
-THINGS = """apple river garden window mountain bottle candle blanket elephant hammer island jacket kitchen ladder magnet
+# One sentence each, told apart by its word (none that sounds like another).
+THINGS = """apple river garden window mountain bottle candle blanket elephant hammer island jacket kitchen lamp magnet
 needle orange pencil rabbit saddle table umbrella village whistle yellow zebra basket camera dolphin engine feather guitar
 helmet insect jungle kettle lemon monkey napkin ocean pepper ribbon spider tunnel violin wagon anchor bridge castle desert
 eagle forest glacier harbor iceberg jewel kingdom lantern market notebook orchestra parrot quarry rocket sailor temple

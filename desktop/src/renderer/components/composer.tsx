@@ -2,11 +2,14 @@
  * The composer. Enter sends, Shift+Enter is a newline, the draft is saved
  * per chat as it is typed (Main debounces it to disk) and deleted on send.
  * Files arrive by paste or drag and drop and by the Attach picker. Voice
- * input never sends: the microphone button (or
- * holding Alt+Space) records, Done (or releasing the keys) transcribes the
- * recording on this Mac and puts the text in the field to edit, and the
- * user sends it as typed text; Cancel or Esc drops it (a transcription in
- * progress is killed). Before the first recording, voice input's speech
+ * input: the microphone button (or holding Alt+Space) records on this Mac.
+ * With a model that can (`hasLiveText`), the words show after the typed text
+ * while the user speaks; they are not in the draft, so never saved or sent.
+ * Stop (Alt+Space again, or releasing the keys) puts the final text in the
+ * field to edit; Send (Enter) waits for it and sends the message once, as
+ * text; Cancel or Esc drops it (a transcription in progress is killed), as do
+ * leaving the chat and closing the window. No final text: nothing is sent.
+ * Before the first recording, voice input's speech
  * model must be on this Mac: when it is not, the first-use picker asks
  * which one to download (voice.tsx `FirstUsePicker`). A recording under a
  * second, or with no sound, is dropped before transcription. A thread's
@@ -28,7 +31,7 @@
  * field reads "Replying to <name>" with the original's first line; × or
  * Esc cancels it, and a send clears it (a failed send keeps it).
  */
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { draftKey, sendKeyFor, type SendKey } from "@axe-os/client-core";
 import type { Chat } from "../../shared/api-types";
 import { MentionEditor, type MentionEditorHandle } from "./mention-editor";
@@ -53,9 +56,10 @@ import { useLinkDispatch } from "../canvas/link-context";
 import type { LinkModifiers } from "../../shared/canvas/contract";
 import { linkOptions } from "../link-router";
 import { useHud, useHudStore } from "../hud-store";
+import { LiveVoice } from "../live-voice";
 import { useRecorder, type Recording } from "../recorder";
 import { setVoicePrefs, voicePrefs } from "../voice-prefs";
-import { modelFor, modelLabel, PARAKEET, toOffer, type SttModel } from "../../shared/stt";
+import { hasLiveText, modelFor, modelLabel, PARAKEET, toOffer, type SttModel } from "../../shared/stt";
 import { AUTO_STOP_MS, MIN_VOICE_MS, PCM_MIME } from "../../shared/voice";
 import styles from "./composer.module.css";
 import {
@@ -66,7 +70,7 @@ import {
   titleOfPastedText,
 } from "./long-paste";
 import { ReplyChip } from "./reply-quote";
-import { FirstUsePicker, MicButton, ModelOffer, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
+import { FirstUsePicker, MicButton, ModelOffer, VOICE_STATE, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
 import { getLocalSttCached, setLocalSttCached } from "../stt";
 import { TourContext } from "./tour";
 
@@ -77,12 +81,12 @@ export const SILENT_LEVEL = 0.02;
 export const MODEL_READY = "The speech model is ready: click the microphone or hold ⌥Space to dictate";
 export const TOO_SHORT = "Too short to transcribe: hold for at least a second";
 export const NO_SOUND = "No sound from the microphone: check it in the voice options or in System Settings > Privacy & Security > Microphone";
+export const STOPS_SOON = "Voice input stops by itself in 30 seconds";
 export const NO_SPEECH = "No speech heard: nothing was added";
 /** Single-line editor host is ~29px (21px line-height + 8px padding; inline pills fit the line box);
  *  two lines is >= 48px. Observing past 38px avoids thrash and catches wrapped text cleanly. */
 const MULTILINE_HEIGHT_PX = 38;
 const now = () => Date.now();
-const bump = (run: { current: number }) => ++run.current;
 
 function micError(e: unknown) {
   if (e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "SecurityError"))
@@ -278,10 +282,26 @@ export function Composer({
     hud.getState().setRecording(!!v);
   };
   const rec = useRef<Recording | null>(null);
+  const live = useRef<LiveVoice | null>(null);
+  /** What the user is saying, shown after the typed text. */
+  const [liveText, setLiveText] = useState("");
   /** Bumped on cancel and on leaving: a late transcript is dropped. */
   const voiceRun = useRef(0);
   const peak = useRef(0);
   const held = useRef(false);
+  /** Ends voice input without a text: a transcription in progress is killed,
+   * not just ignored, and a late one is dropped. */
+  const dropVoice = useCallback(() => {
+    voiceRun.current++;
+    if (live.current) live.current.drop();
+    else if (voiceRef.current?.phase === "transcribing") void api.cancelTranscribe();
+    live.current = null;
+    rec.current?.cancel();
+    rec.current = null;
+    voiceRef.current = null;
+    setVoiceState(null);
+    setLiveText("");
+  }, [api]);
   /** Back to the field (caret at the end) once it shows again. */
   const refocus = useRef(false);
   useEffect(() => {
@@ -311,6 +331,8 @@ export function Composer({
     const host = rowRef.current?.querySelector<HTMLElement>("[data-composer-host]");
     if (!host) return;
     const sync = (height: number) => {
+      // Words that change while the user speaks never make the box shrink.
+      if (voiceRef.current) host.style.minHeight = `${Math.max(height, parseFloat(host.style.minHeight) || 0)}px`;
       const next = height > MULTILINE_HEIGHT_PX;
       setWrappedMultiline((prev) => (prev === next ? prev : next));
     };
@@ -326,7 +348,11 @@ export function Composer({
     return () => ro.disconnect();
   }, []);
 
-  const multiline = !voice && (text.includes("\n") || wrappedMultiline);
+  useLayoutEffect(() => {
+    if (!voice) rowRef.current?.querySelector<HTMLElement>("[data-composer-host]")?.style.removeProperty("min-height");
+  }, [voice]);
+
+  const multiline = text.includes("\n") || wrappedMultiline;
   /** Bumped on ephemeral draft-thread unmount so late upload completions cannot race. */
   const localGen = useRef(0);
   /** Per-attachment latest upload attempt token for ephemeral draft threads (`chatId === null`). */
@@ -396,16 +422,12 @@ export function Composer({
     return () => {
       live = false;
       // Leaving the chat drops a recording or a transcription in progress.
-      bump(voiceRun);
-      rec.current?.cancel();
-      rec.current = null;
       if (voiceRef.current) {
-        voiceRef.current = null;
-        setVoiceState(null);
+        dropVoice();
         hud.getState().setRecording(false);
       }
     };
-  }, [api, chatId, contextKey, drafts, hud, profileId]);
+  }, [api, chatId, contextKey, drafts, dropVoice, hud, profileId]);
 
   // Keep editor in sync when another view clears (after send) or updates the same chat's draft.
   useEffect(() => {
@@ -430,15 +452,20 @@ export function Composer({
   // Esc (the HUD's layer stack) cancelled voice input; the HUD already
   // cleared its flag.
   useEffect(() => {
-    if (!voiceRef.current) return;
-    if (voiceRef.current.phase === "transcribing") void api.cancelTranscribe();
-    voiceRun.current++;
-    rec.current?.cancel();
-    rec.current = null;
-    voiceRef.current = null;
-    setVoiceState(null);
-    // Only on a new cancel count (the api never changes).
-  }, [cancelled, api]);
+    if (voiceRef.current) dropVoice();
+    // Only on a new cancel count (the rest never changes).
+  }, [cancelled, dropVoice]);
+
+  // Closing the window hides it: the microphone never stays on behind it.
+  useEffect(
+    () =>
+      api.onWindowClosed(() => {
+        if (!voiceRef.current) return;
+        dropVoice();
+        hud.getState().setRecording(false);
+      }),
+    [api, hud, dropVoice],
+  );
 
   const handleEditorChange = (ser: SerializedComposer, draftWire: string) => {
     touched.current = true;
@@ -719,8 +746,13 @@ export function Composer({
     peak.current = 0;
     const run = ++voiceRun.current;
     setVoice({ phase: "starting" });
+    // The keys go on working: Enter sends, Esc cancels.
+    editor.current?.focusEnd();
+    // Before the microphone, which takes a moment to open: the model loads meanwhile.
+    const l = stt && hasLiveText(modelFor(stt, voicePrefs().language)) ? new LiveVoice(api, setLiveText) : null;
+    live.current = l;
     try {
-      const r = await recorder.start({ deviceId: voicePrefs().deviceId ?? undefined });
+      const r = await recorder.start({ deviceId: voicePrefs().deviceId ?? undefined, ...(l ? { onPcm: l.audio } : {}) });
       if (run !== voiceRun.current) return r.cancel();
       rec.current = r;
       if (r.fellBack) setNote("The chosen microphone is not connected: recording from the system default");
@@ -732,6 +764,7 @@ export function Composer({
       setVoice({ phase: "recording", started: now(), level });
     } catch (e) {
       if (run !== voiceRun.current) return;
+      dropVoice();
       setVoice(null);
       setError(micError(e));
     }
@@ -749,69 +782,93 @@ export function Composer({
   };
 
   const cancelVoice = () => {
-    // A transcription in progress is killed, not just ignored.
-    if (voiceRef.current?.phase === "transcribing") void api.cancelTranscribe();
-    voiceRun.current++;
-    rec.current?.cancel();
-    rec.current = null;
+    dropVoice();
     refocus.current = true;
     setVoice(null);
   };
 
-  /** Stops the recording and puts its transcript in the field; sends nothing. */
-  const stopVoice = async () => {
+  /** Puts dictated text after what is in the field. */
+  const insertHeard = (heard: string) => {
+    const cur = editor.current?.getSerialized().text ?? text;
+    editor.current?.focusEnd();
+    editor.current?.insertPlainText((cur && !/\s$/.test(cur) ? " " : "") + heard);
+  };
+
+  /** Stops the recording and puts its text in the field, then sends the
+   * message if asked to (also while the text is still on its way). */
+  const stopVoice = async (andSend = false) => {
     const v = voiceRef.current;
+    if (v?.phase === "transcribing" && andSend) return setVoice({ ...v, send: true });
     const r = rec.current;
     if (v?.phase !== "recording" || !r) return;
-    rec.current = null;
-    const run = voiceRun.current;
     // The meter may not have sampled yet: read the level once more.
     v.level();
     if (now() - v.started < MIN_VOICE_MS) {
-      r.cancel();
-      refocus.current = true;
-      setVoice(null);
+      cancelVoice();
       return setNote(TOO_SHORT);
     }
+    rec.current = null;
+    const run = voiceRun.current;
     refocus.current = true;
-    setVoice({ phase: "transcribing", since: now() });
+    setVoice({ phase: "transcribing", send: andSend });
+    setNote("");
+    const l = live.current;
+    const over = () => {
+      const send = voiceRef.current?.phase === "transcribing" && voiceRef.current.send;
+      live.current = null;
+      setLiveText("");
+      setVoice(null);
+      return send;
+    };
     try {
       const { bytes, mime } = await r.stop();
       if (run !== voiceRun.current) return;
       if (peak.current < SILENT_LEVEL || bytes.byteLength === 0) {
-        setVoice(null);
+        l?.drop();
+        over();
         return setNote(NO_SOUND);
       }
-      const { language } = voicePrefs();
-      const stt = getLocalSttCached(api);
-      const model = stt && modelFor(stt, language);
-      const audio = model === PARAKEET ? { bytes: await recorder.pcm(bytes), mime: PCM_MIME } : { bytes, mime };
+      let heard = await l?.end();
       if (run !== voiceRun.current) return;
-      const heard = await unwrap(api.transcribe({ ...audio, language, ...(model ? { model } : {}) }));
-      if (run !== voiceRun.current) return;
-      setVoice(null);
-      if (!heard.text) setNote(NO_SPEECH);
-      else {
-        const cur = editor.current?.getSerialized().text ?? text;
-        const prefix = cur && !/\s$/.test(cur) ? " " : "";
-        editor.current?.focusEnd();
-        editor.current?.insertPlainText(prefix + heard.text);
+      if (!heard) {
+        const { language } = voicePrefs();
+        const stt = getLocalSttCached(api);
+        const model = stt && modelFor(stt, language);
+        const audio = model === PARAKEET ? { bytes: await recorder.pcm(bytes), mime: PCM_MIME } : { bytes, mime };
+        if (run !== voiceRun.current) return;
+        heard = await unwrap(api.transcribe({ ...audio, language, ...(model ? { model } : {}) }));
+        if (run !== voiceRun.current) return;
       }
+      const send = over();
+      if (!heard.text) return setNote(NO_SPEECH);
+      insertHeard(heard.text);
+      if (send) await sendLatest.current();
     } catch (e) {
       if (run !== voiceRun.current) return;
-      setVoice(null);
+      over();
+      // What was on screen is better than nothing, but only the user sends it.
+      if (l?.text) insertHeard(l.text);
       setError(e instanceof Error ? e.message : "Transcription failed");
     }
   };
+  const sendLatest = useRef(send);
+  sendLatest.current = send;
 
-  // The engine takes at most five minutes: Done is pressed for the user a
+  // The engine takes at most five minutes: Stop is pressed for the user a
   // little before that (checked on the clock, so a sleep counts too).
   const stopLatest = useRef(stopVoice);
   stopLatest.current = stopVoice;
   const started = voice?.phase === "recording" ? voice.started : null;
   useEffect(() => {
     if (started === null) return;
-    const t = setInterval(() => now() - started >= AUTO_STOP_MS && void stopLatest.current(), 500);
+    let told = false;
+    const t = setInterval(() => {
+      const left = AUTO_STOP_MS - (now() - started);
+      if (left <= 0) return void stopLatest.current();
+      if (left > 30_000 || told) return;
+      told = true;
+      setNote(STOPS_SOON);
+    }, 500);
     return () => clearInterval(t);
   }, [started]);
 
@@ -826,8 +883,14 @@ export function Composer({
       if (voiceRef.current?.phase === "starting") return cancelVoice(), setNote(TOO_SHORT);
       void stopVoice();
     };
+    // The field keeps the focus: the held key writes no spaces into it.
+    const down = (e: globalThis.KeyboardEvent) => e.code === "Space" && e.repeat && e.preventDefault();
     window.addEventListener("keyup", up);
-    return () => window.removeEventListener("keyup", up);
+    window.addEventListener("keydown", down, true);
+    return () => {
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("keydown", down, true);
+    };
   });
 
   const onDrop = (e: DragEvent) => {
@@ -895,30 +958,25 @@ export function Composer({
         data-multiline={multiline ? "true" : undefined}
         data-voice={voice?.phase}
       >
-        {voice && <VoiceStrip voice={voice} now={now} onCancel={cancelVoice} onDone={() => void stopVoice()} />}
-        {!voice && (
-          <>
-            <button data-command="message.send" data-control="composer-attach" type="button" className={styles.tool} aria-label="Attach files" onClick={() => picker.current?.click()}>
-              +
-            </button>
-            <input data-command="message.send"
-              ref={picker}
-              type="file"
-              multiple
-              hidden
-              onChange={(e) => {
-                void upload([...(e.target.files ?? [])]);
-                e.target.value = "";
-              }}
-            />
-          </>
-        )}
+        <button data-command="message.send" data-control="composer-attach" type="button" className={styles.tool} aria-label="Attach files" onClick={() => picker.current?.click()}>
+          +
+        </button>
+        <input data-command="message.send"
+          ref={picker}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            void upload([...(e.target.files ?? [])]);
+            e.target.value = "";
+          }}
+        />
         <MentionEditor data-command="chat.write"
           ref={editor}
           variant={variant}
           chatId={chatId}
-          hidden={!!voice}
-          placeholder={placeholder}
+          liveText={voice ? liveText : ""}
+          placeholder={voice ? VOICE_STATE[voice.phase] : placeholder}
           ariaLabel={ariaLabel ?? (variant === "thread" ? "Reply in thread" : "Message")}
           ariaDescription={ariaDescription}
           composerContext={composerContext}
@@ -926,12 +984,14 @@ export function Composer({
           slashContext={slashContext}
           onSlashUnavailable={(reason) => setError(reason)}
           onChange={handleEditorChange}
-          onSubmit={() => void send()}
+          onSubmit={() => void (voiceRef.current ? stopVoice(true) : send())}
           onPasteFiles={(list) => void upload(list)}
           onLongPaste={attachLongPaste}
-          onVoiceShortcut={() => void startVoice(true)}
+          onVoiceShortcut={() => void (voiceRef.current ? stopVoice() : startVoice(true))}
         />
-        {!voice && (
+        {voice ? (
+          <VoiceStrip voice={voice} onCancel={cancelVoice} onStop={() => void stopVoice()} onSend={() => void stopVoice(true)} />
+        ) : (
           <>
             <MicButton data-command="voice.record" onClick={() => void startVoice()} />
             <VoiceMenu onModelMissing={() => setPicking(true)} />

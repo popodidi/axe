@@ -1,9 +1,9 @@
-/* Voice input (voice.tsx). The only color is the live dot and the field's
+/* Voice input (voice.tsx). The only color is the field's
  * edge while the microphone is on: a meaningful, local status (Quiet's
  * color budget); everything else stays neutral. */
 .tool,
 .chevron,
-.done {
+.send {
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
@@ -18,7 +18,7 @@
     color var(--duration-fast) var(--ease-standard);
 }
 .tool,
-.done {
+.send {
   width: var(--icon-button);
 }
 .chevron {
@@ -30,27 +30,25 @@
 .tool:focus-visible,
 .chevron:hover,
 .chevron:focus-visible,
-.chevron[data-popup-open],
-.done:hover,
-.done:focus-visible {
+.chevron[data-popup-open] {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
 .tool:disabled,
-.done:disabled {
+.send:disabled {
   color: var(--text-disabled);
   cursor: default;
 }
-.done {
+.send {
   background: var(--text-primary);
   color: var(--surface-1);
 }
-.done:hover,
-.done:focus-visible {
+.send:hover,
+.send:focus-visible {
   background: var(--text-secondary);
   color: var(--surface-1);
 }
-.done:disabled {
+.send:disabled {
   background: var(--surface-3);
 }
 .icon {
@@ -63,38 +61,61 @@
   stroke-linejoin: round;
 }
 
+.icon[data-filled] {
+  fill: currentcolor;
+}
+
 .strip {
   display: flex;
-  flex: 1;
+  flex-shrink: 0;
   align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  min-height: var(--icon-button);
+  gap: var(--space-2px);
 }
-.status {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-6px);
-  color: var(--text-primary);
-  font-size: var(--text-control);
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
   white-space: nowrap;
 }
-.strip[data-voice="transcribing"] .status {
-  flex: 1;
-  overflow: hidden;
-  color: var(--text-secondary);
-  text-overflow: ellipsis;
+/* As wide while it transcribes: nothing moves when the recording stops. */
+.meter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--voice-bar);
+  width: calc(var(--voice-bar) * 9);
+  height: var(--voice-meter-height);
+  margin-right: var(--space-4px);
 }
-.dot {
-  width: var(--status-dot);
-  height: var(--status-dot);
+.bar {
+  --share: 0.45;
+
+  width: var(--voice-bar);
+  height: 100%;
   flex-shrink: 0;
   border-radius: var(--radius-pill);
-  background: var(--text-tertiary);
+  background: var(--text-secondary);
+  transform: scaleY(max(0.15, calc(var(--level, 0) * var(--share))));
+  transition: transform var(--duration-fast) var(--ease-standard);
 }
-.dot[data-live] {
-  background: var(--status-danger);
+.bar:nth-child(2n) {
+  --share: 0.75;
 }
+.bar:nth-child(3) {
+  --share: 1;
+}
+
+/* No movement: the bars darken with the level instead. */
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    opacity: max(0.3, var(--level, 0));
+    transform: scaleY(var(--share));
+    transition: none;
+  }
+}
+
 .time {
   min-width: calc(var(--space-1) * 4);
   color: var(--text-secondary);
@@ -102,31 +123,6 @@
   font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
   text-align: right;
-}
-.meter {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--voice-bar);
-  height: var(--voice-meter-height);
-  min-width: 0;
-  overflow: hidden;
-}
-.bar {
-  width: var(--voice-bar);
-  height: 100%;
-  flex-shrink: 0;
-  border-radius: var(--radius-pill);
-  background: var(--text-secondary);
-  transform: scaleY(max(0.12, var(--level, 0)));
-  transition: transform var(--duration-fast) var(--ease-standard);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bar {
-    transition: none;
-  }
 }
 
 .positioner {

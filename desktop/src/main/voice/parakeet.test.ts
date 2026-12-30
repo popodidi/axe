@@ -30,12 +30,12 @@ const log = (s) => fs.appendFileSync(${JSON.stringify(log)}, s + "\\n");
 const say = (e) => process.stdout.write(JSON.stringify(e) + "\\n");
 log("start " + process.argv[2]);
 say({ event: "ready", ms: 1 });
-let bytes = 0;
+let bytes = 0, chunks = 0, heard = null;
 const rl = require("node:readline").createInterface({ input: process.stdin });
 rl.on("line", (l) => {
-  const { op, id, pcm } = JSON.parse(l);
-  if (op === "start") bytes = 0;
-  if (op === "audio") bytes += Buffer.from(pcm, "base64").length;
+  const { op, id, pcm, live } = JSON.parse(l);
+  if (op === "start") { bytes = 0; heard = live ? "so" : null; }
+  if (op === "audio") { bytes += Buffer.from(pcm, "base64").length; if (heard) say({ event: "partial", id, fixed: "", text: heard += " " + ++chunks }); }
   if (op === "cancel") { log("cancel " + id); say({ event: "cancelled", id }); }
   if (op === "end") { ${onEnd} }
 });
@@ -113,6 +113,91 @@ describe("the Parakeet helper", () => {
     vi.advanceTimersByTime(1);
     expect(kill).toHaveBeenCalledOnce();
     expect(spawn).toHaveBeenCalledOnce();
+  });
+});
+
+describe("live text", () => {
+  /** Its text so far is one number per chunk. */
+  const LIVE = `say({ event: "final", id, text: " all " + bytes + " ", whole: true });`;
+
+  it("audio goes in while it is recorded, text comes back, and the end gives the final text", async () => {
+    const h = helper(LIVE);
+    const got: { fixed: string; text: string }[] = [];
+    const r = h.p.live("/m", (t) => got.push(t));
+    r.audio(pcm(0.5));
+    r.audio(pcm(0.5));
+    await vi.waitFor(() => expect(got).toEqual([
+      { fixed: "", text: "so 1" },
+      { fixed: "", text: "so 1 2" },
+    ]));
+    r.end();
+    expect(await r.result).toEqual({ ok: true, value: { text: "all 32000", lang: "en" } });
+    // After the end nothing more goes in.
+    r.audio(pcm(1));
+    expect(await h.p.transcribe("/m", pcm(1))).toMatchObject({ value: { text: "all 32000" } });
+    expect(h.lines()).toEqual(["start /m"]);
+  });
+
+  it("cancel ends it at once, and it says nothing more", async () => {
+    const h = helper(LIVE);
+    const say = vi.fn();
+    const r = h.p.live("/m", say);
+    expect(h.p.cancel()).toBe(true);
+    r.audio(pcm(1));
+    r.end();
+    expect(await r.result).toEqual({ ok: false, status: 499, error: CANCELLED });
+    await h.p.transcribe("/m", pcm(1));
+    expect(say).not.toHaveBeenCalled();
+  });
+});
+
+describe("Transcriber with live text", () => {
+  const fake = () => {
+    let say: (t: { fixed: string; text: string }) => void = () => {};
+    let done: (r: { ok: true; value: { text: string } } | { ok: false; status: number; error: string }) => void = () => {};
+    const audio = vi.fn();
+    const end = vi.fn(() => done({ ok: true, value: { text: "final" } }));
+    const parakeet = {
+      transcribe: vi.fn(),
+      cancel: vi.fn(() => (done({ ok: false, status: 499, error: CANCELLED }), true)),
+      live: vi.fn((_: string, f: typeof say) => ((say = f), { audio, end, result: new Promise<Parameters<typeof done>[0]>((d) => (done = d)) })),
+    };
+    const said = vi.fn();
+    const t = new Transcriber({ axe: null, parakeet, dir: async () => "/m", say: said });
+    return { t, parakeet, audio, end, said, say: (fixed: string, text: string) => say({ fixed, text }), fail: (error: string) => done({ ok: false, status: 500, error }) };
+  };
+
+  it("passes on one recording's audio and text, by its id", async () => {
+    const f = fake();
+    expect(await f.t.startLive("one")).toEqual({ ok: true, value: null });
+    f.t.liveAudio("other", pcm(1));
+    expect(f.audio).not.toHaveBeenCalled();
+    f.t.liveAudio("one", pcm(1));
+    expect(f.audio).toHaveBeenCalledOnce();
+    f.say("A.", "b");
+    expect(f.said).toHaveBeenCalledWith({ id: "one", fixed: "A.", text: "b" });
+    expect(await f.t.endLive("other")).toMatchObject({ ok: false, status: 409 });
+    expect(await f.t.endLive("one")).toEqual({ ok: true, value: { text: "final" } });
+    expect(await f.t.endLive("one")).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("says when the helper dies, keeping the text so far", async () => {
+    const f = fake();
+    await f.t.startLive("one");
+    f.say("A.", "b");
+    f.fail(STOPPED);
+    await vi.waitFor(() => expect(f.said).toHaveBeenLastCalledWith({ id: "one", fixed: "A.", text: "b", error: STOPPED }));
+  });
+
+  it("a cancel is no error, and one that comes while it starts keeps it from starting", async () => {
+    const f = fake();
+    await f.t.startLive("one");
+    expect(f.t.cancel()).toBe(true);
+    const starting = f.t.startLive("two");
+    f.t.cancel();
+    expect(await starting).toMatchObject({ ok: false, status: 499 });
+    expect(f.parakeet.live).toHaveBeenCalledOnce();
+    expect(f.said).not.toHaveBeenCalled();
   });
 });
 

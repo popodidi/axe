@@ -1185,7 +1185,7 @@ for (const scheme of ["dark", "light"] as const) {
     await expect(strip.getByRole("status")).toHaveAttribute("aria-label", /^Recording 0:0[1-9]$/, { timeout: 4000 });
     await shot("3-recording");
 
-    await strip.getByRole("button", { name: "Stop and transcribe" }).click();
+    await strip.getByRole("button", { name: "Stop and edit" }).click();
     await expect(strip).toHaveAttribute("data-voice", "transcribing");
     await shot("4-transcribing");
     await page.evaluate(() => (window as unknown as VoiceLab).lab.api.release());

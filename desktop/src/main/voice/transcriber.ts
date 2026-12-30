@@ -6,7 +6,7 @@
  *   the folder. Cancel kills that child (`axe` then kills its engine). A
  *   model not installed is refused by `axe`, never downloaded: the composer
  *   asks first (the first-use picker). Parakeet goes to its own helper
- *   instead (`parakeet.ts`).
+ *   instead (`parakeet.ts`), also while the user still speaks (`startLive`).
  * - `LocalStt` lists, downloads (with progress; cancel kills the child,
  *   which leaves no partial files), and removes this Mac's models with
  *   `axe stt … --local`. They share `~/.cache/axe/stt` with a node on this
@@ -21,8 +21,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Result } from "../../shared/ipc";
 import { localStt, PARAKEET, sttFrom, type LocalStt as LocalSttView, type SttView } from "../../shared/stt";
-import { PCM_MIME, type Transcribed, type VoiceAudio } from "../../shared/voice";
-import type { Parakeet } from "./parakeet";
+import { PCM_MIME, type LiveText, type Transcribed, type VoiceAudio } from "../../shared/voice";
+import type { LiveRecording, Parakeet } from "./parakeet";
 
 /** What Main needs of a child process (`node:child_process` `spawn`). */
 export type Child = {
@@ -99,15 +99,20 @@ export const CANCELLED = "Transcription cancelled";
 
 export class Transcriber {
   private current: (() => void) | null = null;
+  private live: ({ id: string } & LiveRecording) | null = null;
+  /** Counts live recordings begun and cancels: one cancelled while it starts never does. */
+  private starts = 0;
 
   constructor(
     private o: {
       axe: string | null;
       spawn?: Spawn;
       tmp?: string;
-      parakeet?: Pick<Parakeet, "transcribe" | "cancel">;
+      parakeet?: Pick<Parakeet, "transcribe" | "cancel"> & Partial<Pick<Parakeet, "live">>;
       /** The folder of an installed model's files. */
       dir?: (model: string) => Promise<string | null>;
+      /** Live text for the window. */
+      say?: (t: LiveText) => void;
     },
   ) {}
 
@@ -145,10 +150,39 @@ export class Transcriber {
     return this.o.parakeet.transcribe(dir, a.bytes);
   }
 
+  /** Recording `id` begins: its audio comes in `liveAudio`, its text goes to `say`. */
+  async startLive(id: string): Promise<Result<null>> {
+    const n = ++this.starts;
+    const dir = await this.o.dir?.(PARAKEET);
+    if (n !== this.starts) return { ok: false, status: 499, error: CANCELLED };
+    if (!this.o.parakeet?.live || !dir) return { ok: false, status: 409, error: "Parakeet is not on this Mac" };
+    let last = { fixed: "", text: "" };
+    const r = this.o.parakeet.live(dir, (t) => this.o.say?.({ id, ...(last = t) }));
+    this.live = { id, ...r };
+    // It ended by itself: the window goes on recording and asks for the text at the end.
+    void r.result.then((x) => !x.ok && x.status !== 499 && this.o.say?.({ id, ...last, error: x.error }));
+    return { ok: true, value: null };
+  }
+
+  liveAudio(id: string, pcm: Uint8Array) {
+    if (this.live?.id === id) this.live.audio(pcm);
+  }
+
+  /** All audio of `id` was sent: its final text. */
+  async endLive(id: string): Promise<Result<Transcribed>> {
+    const live = this.live;
+    if (live?.id !== id) return { ok: false, status: 409, error: "Transcription failed: this recording is over" };
+    this.live = null;
+    live.end();
+    return live.result;
+  }
+
   /** Ends the transcription in progress (the composer's ✕ or Esc). */
   cancel(): boolean {
     const k = this.current;
     this.current = null;
+    this.live = null;
+    this.starts++;
     k?.();
     return this.o.parakeet?.cancel() || k !== null;
   }

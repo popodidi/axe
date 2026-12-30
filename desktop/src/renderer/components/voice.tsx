@@ -4,9 +4,8 @@
  * "Manage models…" opening Settings → Voice; microphone and language,
  * remembered), the first-use picker (no model installed yet: pick one and
  * download it, with progress and Cancel, instead of a silent download), and
- * the recording strip that replaces the text field while the microphone is
- * live (a red dot, a live level meter, the elapsed time, Cancel and Done)
- * or while the recording is being transcribed (Cancel kills it). Settings →
+ * the strip in the microphone button's place while voice input is on (a thin
+ * level meter, Cancel, Stop and Send), beside the text field, which stays. Settings →
  * Voice shows the microphone and language too (`VoiceDefaults`).
  */
 import { Menu } from "@base-ui/react/menu";
@@ -23,14 +22,9 @@ import { Progress } from "./speech-models";
 import { Row } from "./settings-parts";
 import styles from "./voice.module.css";
 
-const BARS = 48;
+const BARS = 5;
 /** How often the meter samples the level. */
 export const METER_MS = 60;
-
-export const elapsedText = (ms: number) => {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-};
 
 function Icon({ d, filled }: { d: string; filled?: boolean }) {
   return (
@@ -42,6 +36,8 @@ function Icon({ d, filled }: { d: string; filled?: boolean }) {
 const CHEVRON = "M4.5 6.5 8 10l3.5-3.5";
 const CHECK = "M3.5 8.5 6.5 11.5 12.5 4.5";
 const CROSS = "M4.5 4.5l7 7M11.5 4.5l-7 7";
+const STOP = "M5 5h6v6H5z";
+const UP = "M8 12.5v-9M4.25 7.25 8 3.5l3.75 3.75";
 
 export function MicButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
@@ -154,19 +150,11 @@ export function VoiceMenu({ onModelMissing }: { onModelMissing: () => void }) {
   );
 }
 
-/** The live level as bars, newest on the right. */
+/** The live level: a few thin bars, the middle ones highest. */
 function Meter({ level }: { level: () => number }) {
   const box = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const bars = [...el.children] as HTMLElement[];
-    const history: number[] = Array(BARS).fill(0);
-    const tick = () => {
-      history.shift();
-      history.push(level());
-      bars.forEach((b, i) => b.style.setProperty("--level", history[i].toFixed(3)));
-    };
+    const tick = () => box.current?.style.setProperty("--level", level().toFixed(3));
     tick();
     const t = setInterval(tick, METER_MS);
     return () => clearInterval(t);
@@ -180,45 +168,38 @@ function Meter({ level }: { level: () => number }) {
   );
 }
 
-export type VoicePhase = { phase: "starting" } | { phase: "recording"; started: number; level: () => number } | { phase: "transcribing"; since: number };
+/** `transcribing`: the recording is over and its final text on its way; `send`: the message goes out with it. */
+export type VoicePhase = { phase: "starting" } | { phase: "recording"; started: number; level: () => number } | { phase: "transcribing"; send: boolean };
+/** The state in words: in an empty field, and to screen readers. */
+export const VOICE_STATE: Record<VoicePhase["phase"], string> = { starting: "Starting…", recording: "Listening…", transcribing: "Transcribing…" };
 
-/** The strip in place of the text field while voice input is busy. */
-export function VoiceStrip({ voice, onCancel, onDone, now }: { voice: VoicePhase; onCancel: () => void; onDone: () => void; now: () => number }) {
-  const [, tick] = useState(0);
-  const done = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const t = setInterval(() => tick((n) => n + 1), 250);
-    return () => clearInterval(t);
-  }, []);
-  // Keyboard users land on Done: Enter stops, Esc cancels.
-  useEffect(() => {
-    if (voice.phase === "recording") done.current?.focus({ preventScroll: true });
-  }, [voice.phase]);
+const silent = () => 0;
+
+/** In place of the microphone button while voice input is on: the level, Cancel, Stop and Send. */
+export function VoiceStrip({ voice, onCancel, onStop, onSend }: { voice: VoicePhase; onCancel: () => void; onStop: () => void; onSend: () => void }) {
   const recording = voice.phase === "recording";
-  const elapsed = recording ? elapsedText(now() - voice.started) : "";
+  const transcribing = voice.phase === "transcribing";
   return (
     <div className={styles.strip} data-voice={voice.phase} data-axe-layer="" data-hud-layer="" data-testid="voice-strip">
-      <button data-command="voice.record" data-control="voice-cancel" type="button" className={styles.tool} aria-label={recording ? "Cancel voice input" : "Cancel transcription"} title="Cancel (Esc)" onClick={onCancel}>
-        <Icon d={CROSS} />
-      </button>
-      {voice.phase === "transcribing" ? (
-        <span className={styles.status} role="status">
+      <span className={styles.srOnly} role="status">
+        {VOICE_STATE[voice.phase]}
+      </span>
+      {transcribing ? (
+        <span className={styles.meter}>
           <Spinner />
-          Transcribing…
         </span>
       ) : (
-        <>
-          <span className={styles.dot} data-live={recording || undefined} aria-hidden="true" />
-          <span className={styles.status} role="status" aria-label={recording ? `Recording ${elapsed}` : "Starting the microphone"}>
-            {recording ? "Recording" : "Starting…"}
-          </span>
-          {recording && <Meter level={voice.level} />}
-          <span className={styles.time}>{elapsed}</span>
-          <button data-command="voice.record" data-control="voice-done" ref={done} type="button" className={styles.done} aria-label="Stop and transcribe" title="Stop and transcribe (Enter)" disabled={!recording} onClick={onDone}>
-            <Icon d={CHECK} />
-          </button>
-        </>
+        <Meter level={recording ? voice.level : silent} />
       )}
+      <button data-command="voice.record" data-control="voice-cancel" type="button" className={styles.tool} aria-label={transcribing ? "Cancel transcription" : "Cancel voice input"} title="Cancel (Esc)" onClick={onCancel}>
+        <Icon d={CROSS} />
+      </button>
+      <button data-command="voice.record" data-control="voice-done" type="button" className={styles.tool} aria-label="Stop and edit" title="Stop and edit (⌥Space)" disabled={!recording} onClick={onStop}>
+        <Icon d={STOP} filled />
+      </button>
+      <button data-command="message.send" data-control="voice-send" type="button" className={styles.send} aria-label="Send" title="Send (Enter)" disabled={!recording && !(transcribing && !voice.send)} onClick={onSend}>
+        <Icon d={UP} />
+      </button>
     </div>
   );
 }

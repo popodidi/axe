@@ -26,6 +26,9 @@ export type LocalStt = SttView & {
   voiceModel: string;
 };
 
+/** Whether model `id` gives text while the user speaks. */
+export const hasLiveText = (id: string | null | undefined) => id === PARAKEET;
+
 const has = (v: SttView, id: string) => v.models.some((m) => m.id === id && m.status === "installed");
 
 /** Without a pick: the default once it is on this Mac; until then a model
@@ -33,10 +36,11 @@ const has = (v: SttView, id: string) => v.models.some((m) => m.id === id && m.st
 export const automaticModel = (v: SttView) =>
   [v.default, DEFAULT_STT_MODEL].find((id) => has(v, id)) ?? v.models.find((m) => m.status === "installed")?.id ?? v.default;
 
-/** This Mac's models with voice input's own choice (`AppSettings.sttModel`). */
+/** This Mac's models, the default first, with voice input's own choice (`AppSettings.sttModel`). */
 export function localStt(v: SttView, setting: string | null): LocalStt {
   const voiceModel = v.models.some((m) => m.id === setting) ? setting! : automaticModel(v);
-  return { ...v, configured: setting, active: voiceModel, setting, voiceModel };
+  const models = [...v.models].sort((a, b) => Number(b.id === v.default) - Number(a.id === v.default));
+  return { ...v, models, configured: setting, active: voiceModel, setting, voiceModel };
 }
 
 const model = (s: SttView, id: string) => s.models.find((m) => m.id === id);

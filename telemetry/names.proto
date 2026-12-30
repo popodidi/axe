@@ -767,6 +767,11 @@ enum Channel {
   CHANNEL_LINK_MENU = 157 [(name) = "link-menu"];
   CHANNEL_TERMINAL = 158;
   CHANNEL_TERMINAL_EVENT = 159 [(name) = "terminal-event"];
+  CHANNEL_START_LIVE = 160 [(name) = "start-live"];
+  CHANNEL_LIVE_AUDIO = 161 [(name) = "live-audio"];
+  CHANNEL_END_LIVE = 162 [(name) = "end-live"];
+  CHANNEL_LIVE_TEXT = 163 [(name) = "live-text"];
+  CHANNEL_WINDOW_CLOSED = 164 [(name) = "window-closed"];
 }
 
 // What you did to the data the window shows.
@@ -1222,6 +1227,7 @@ enum Control {
   CONTROL_TERMINAL_SOURCE = 413 [(name) = "terminal-source"];
   CONTROL_TERMINAL_SWITCH = 414 [(name) = "terminal-switch"];
   CONTROL_STT_OFFER = 415 [(name) = "stt-offer"];
+  CONTROL_VOICE_SEND = 416 [(name) = "voice-send"];
 }
 
 // A key chord the app acts on. No other key is looked at.

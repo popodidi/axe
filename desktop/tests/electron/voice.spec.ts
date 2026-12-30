@@ -106,7 +106,7 @@ test("the composer records from a (fake) microphone, transcribes, and sends only
   const strip = page.getByTestId("voice-strip");
   await expect(strip).toHaveAttribute("data-voice", "recording", { timeout: 15_000 });
   await expect(strip.getByRole("status")).toHaveAttribute("aria-label", "Recording 0:02", { timeout: 10_000 });
-  await strip.getByRole("button", { name: "Stop and transcribe" }).click();
+  await strip.getByRole("button", { name: "Stop and edit" }).click();
   // The tone is not speech: the WebM decodes and the engine runs, but adds
   // no words (or a few); either way the field keeps the draft and nothing
   // is sent.
