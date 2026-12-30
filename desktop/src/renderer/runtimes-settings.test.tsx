@@ -372,6 +372,51 @@ describe("what must not happen by itself", () => {
     expect(sent(api, "loginRuntime")).toHaveLength(1);
   });
 
+  it("a login asked for before its node has answered waits for it, and is not taken as done", async () => {
+    const api = server();
+    two(api);
+    api.nodeRuntimes.set("studio", null);
+    await open(api);
+    await act(async () => requestRuntimes({ k: "login", name: "claude-1", node: "studio" }));
+    expect((await within(pane()).findByRole("alert")).textContent).toContain("studio could not be read");
+    expect(sent(api, "loginRuntime")).toEqual([]);
+    api.nodeRuntimes.set("studio", [rt("claude-code", "claude-1")]);
+    await news(api);
+    // It works already: only the owner's sign-in ends the page.
+    await within(pane()).findByLabelText("Code from Claude 1");
+    expect(sent(api, "loginRuntime")).toHaveLength(1);
+    await news(api);
+    expect(pane().dataset.page).toBe("login");
+  });
+
+  it("a login asked for as Settings opens starts with that press", async () => {
+    const api = server();
+    const { user } = await open(api);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByTestId("runtimes")).toBeNull());
+    await act(async () => requestRuntimes({ k: "login", name: "codex-1", node: "office-mini" }));
+    await within(await screen.findByTestId("runtimes")).findByTestId("device-code");
+    expect(within(pane()).queryByRole("button", { name: "Continue" })).toBeNull();
+  });
+
+  it("a switch that is left in the middle says who stayed", async () => {
+    const api = server();
+    api.bots = api.bots.map((b) => ({ ...b, live_run: null }));
+    const { user } = await open(api);
+    await user.click(button("Switch 2 bots…"));
+    api.holding.add("editBot");
+    await user.click(button("Switch 2 bots to Claude 1"));
+    // A bot in the window cannot leave it.
+    expect(button("Runtimes").dataset.command).toBe("runtime.manage");
+    await user.click(button("Runtimes"));
+    api.holding.delete("editBot");
+    await act(async () => api.release());
+    await settle();
+    expect((await screen.findAllByText("1 of 2 bots now on Claude 1")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("The other one stays on Claude 2.").length).toBeGreaterThan(0);
+    expect(sent(api, "editBot")).toHaveLength(1);
+  });
+
   it("the runtime picked to switch to never changes without a press", async () => {
     const api = server();
     api.runtimes.push(rt("claude-code", "claude-3", { uses: ["backup of harbor"] }));
@@ -410,6 +455,7 @@ describe("when the server does not take it", () => {
     await user.click(button("Runtimes"));
     expect(button("Switch 2 bots…").disabled).toBe(true);
     expect(button("Log in Codex 1").disabled).toBe(false);
+    expect(within(pane()).getByTestId("runtimes-denied").textContent).toBe("This key may not switch bots.");
   });
 
   it("offline: the last data stays with its age, every write is off, also when opened again", async () => {

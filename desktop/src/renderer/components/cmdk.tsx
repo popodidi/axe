@@ -66,7 +66,7 @@ import { useStoreWidgets } from "../canvas/store-widgets";
 import type { LinkModifiers } from "../../shared/canvas/contract";
 import { itemMenu } from "../link-menu";
 import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-router";
-import { useHubChatSearch, useHubResourceSearch } from "../hub-client";
+import { useHubBots, useHubChatSearch, useHubResourceSearch } from "../hub-client";
 import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import styles from "./cmdk.module.css";
@@ -359,7 +359,9 @@ export function Cmdk({
   const workspace = useContext(WorkspaceContext);
   const layouts = useLayouts(!!onCommand && activeFilter === null && q.trim().length >= 3);
 
-  const runtimes = useRuntimes("", true, !!onSettings && activeFilter === null && q.trim().length >= 3);
+  const runtimesEnabled = !!onSettings && activeFilter === null && q.trim().length >= 3;
+  const runtimes = useRuntimes("", true, runtimesEnabled);
+  const bots = useHubBots(runtimesEnabled).data;
 
   const { q: chatsQ, chatKind, chats, next, loaded: chatsLoaded, error: chatsError } = pages;
   const gotChats = useMemo(() => ({ q: chatsQ, chatKind, chats, next, loaded: chatsLoaded, error: chatsError }), [chatsQ, chatKind, chats, next, chatsLoaded, chatsError]);
@@ -408,7 +410,7 @@ export function Cmdk({
     if (activeFilter === null && settledChatFilter === null && !browserTarget) {
       if (onSettings) {
         items.unshift(...cmdkSettingsItems(q));
-        items.push(...cmdkRuntimeItems(q, rowsOf(runtimes.nodes)));
+        items.push(...cmdkRuntimeItems(q, rowsOf(runtimes.nodes, bots)));
       }
       if (onCommand && workspace && !splitIntent && !newTabIntent) {
         const found = cmdkCommandItems(q, layouts ?? [], (id) => isRunnable(id) && commandOff(id, { workspace }));
@@ -480,6 +482,7 @@ export function Cmdk({
     onTakeOver,
     onSettings,
     runtimes,
+    bots,
     onCommand,
     splitIntent,
     newTabIntent,

@@ -25,6 +25,8 @@ export type RuntimesData = {
   nodes: RuntimeNode[];
   /** The first answers are not in yet. */
   loading: boolean;
+  /** Which nodes there are is known. */
+  settled: boolean;
   /** Why the nodes could not be read. */
   error: string | null;
   /** When this was last true (ms); null while connected. */
@@ -94,6 +96,7 @@ export function useRuntimes(profile: string, connected: boolean, enabled = true)
   return {
     nodes: old && !has ? old.nodes : live,
     loading: connected && !has && !live.some((n) => n.error) && (!settled || live.length > 0),
+    settled,
     error: listed.error?.message ?? null,
     since: connected ? null : (old?.at ?? null),
   };

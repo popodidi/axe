@@ -22,7 +22,7 @@ import type { RuntimesPage } from "../../shared/settings-sections";
 import { useAxe } from "../api";
 import { useHubBots, useHubTouch } from "../hub-client";
 import { menuOf, rowsOf, useRuntimes, when, type Fix, type RuntimeNode, type RuntimeRow, type RuntimesData } from "../runtimes-data";
-import { useConnection } from "../use-connection";
+import { INITIAL, useConnection } from "../use-connection";
 import { RuntimeLogin, useRuntimeLogin, Waiting, type LoginHow } from "./runtime-login";
 import { Row } from "./settings-parts";
 import own from "./runtimes-settings.module.css";
@@ -89,7 +89,7 @@ const place = (node: RuntimeNode | undefined) => node?.title || "its node";
 const FIX: Record<Exclude<Fix, "switch">, string> = { login: "Log in", install: "Install", check: "Check", retry: "Retry" };
 const ACTION: Record<Exclude<Fix, "switch" | "login">, HubAction["type"]> = { install: "installRuntime", check: "checkRuntime", retry: "retryRuntime" };
 
-export function RuntimesPane({ profile, active, idle, target, onShown, onLogin }: { profile: string; active: boolean; /** What a profile not in use shows instead. */ idle: ReactNode; target?: { page?: RuntimesPage }; /** `target` was taken: it opens no page again. */ onShown?: (target: { page?: RuntimesPage }) => void; /** A login is open here: leaving would lose it. */ onLogin?: (open: boolean) => void }) {
+export function RuntimesPane({ profile, active, idle, target, onShown, onLogin }: { profile: string; active: boolean; /** What a profile not in use shows instead. */ idle: ReactNode; target?: { page?: RuntimesPage }; /** `target` was taken: it opens no page again. */ onShown?: (target: { page?: RuntimesPage }) => void; /** A login, or a switch of bots, is under way here: leaving would cut it short. */ onLogin?: (open: boolean) => void }) {
   const api = useAxe();
   const toast = useToast();
   const conn = useConnection();
@@ -113,7 +113,8 @@ export function RuntimesPane({ profile, active, idle, target, onShown, onLogin }
     setRemoving(null);
     setAdding(false);
   }
-  const login = active && (page.k === "login" || (page.k === "add" && adding));
+  const [switching, setSwitching] = useState(false);
+  const login = active && (page.k === "login" || (page.k === "add" && adding) || (page.k === "switch" && switching));
   useEffect(() => {
     onLogin?.(login);
     return () => onLogin?.(false);
@@ -154,15 +155,9 @@ export function RuntimesPane({ profile, active, idle, target, onShown, onLogin }
   let body: ReactNode;
   if (!active) body = <Page title="Runtimes" sub="The tools and logins your bots think with">{idle}</Page>;
   else if (page.k === "add") body = <AddPage onGoing={setAdding} data={data} writes={writes} onBack={back} connected={connected} />;
-  else if (page.k === "login" && !row && data.loading)
-    body = (
-      <Page title="Log in" sub="" onBack={back}>
-        <Waiting>Loading…</Waiting>
-      </Page>
-    );
-  else if (page.k === "login") body = <LoginPage key={`${page.node}/${page.name}`} harness={row?.r.harness ?? ""} name={page.name} node={data.nodes.find((n) => n.name === page.node)} row={row} writes={writes} connected={connected} onBack={back} />;
-  else if (page.k === "switch") body = <SwitchPage key={`${page.node}/${page.name}`} row={row} rows={rows} writes={writes} onBack={back} onAdd={() => setPage({ k: "add" })} />;
-  else if (page.k === "detail") body = <DetailPage key={`${page.node}/${page.name}`} row={row} data={data} rename={page.rename} writes={writes} go={go} onBack={back} />;
+  else if (page.k === "login") body = <LoginGate key={`${page.node}/${page.name}`} name={page.name} node={page.node} data={data} row={row} writes={writes} known={conn !== INITIAL} connected={connected} onBack={back} />;
+  else if (page.k === "switch") body = <SwitchPage key={`${page.node}/${page.name}`} onGoing={setSwitching} data={data} node={page.node} row={row} rows={rows} writes={writes} onBack={back} onAdd={() => setPage({ k: "add" })} />;
+  else if (page.k === "detail") body = <DetailPage key={`${page.node}/${page.name}`} node={page.node} row={row} data={data} rename={page.rename} writes={writes} go={go} onBack={back} />;
   else
     body = (
       <Page
@@ -175,7 +170,7 @@ export function RuntimesPane({ profile, active, idle, target, onShown, onLogin }
         }
         foot={<span className={styles.hint}>Changes apply at once, on the server</span>}
       >
-        <State data={data} denied={writes.denied} connected={connected} />
+        <State data={data} denied={writes.denied} noBots={writes.noBots} connected={connected} />
         <List data={data} rows={rows} writes={writes} go={go} />
       </Page>
     );
@@ -224,7 +219,7 @@ function removeText(row: RuntimeRow | undefined): string {
 
 // ---- the parts of a page -----------------------------------------------------
 
-function Page({ title, sub, onBack, leaves, actions, foot, children }: { title: string; sub: string; /** Going back ends a login: only the owner does. */ leaves?: boolean; onBack?: () => void; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
+function Page({ title, sub, onBack, leaves, actions, foot, children }: { title: string; sub: string; /** Going back ends a login or a switch: only the owner does. */ leaves?: boolean; onBack?: () => void; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
   const toList = (
     <>
       <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -264,7 +259,7 @@ function Page({ title, sub, onBack, leaves, actions, foot, children }: { title: 
 }
 
 /** Why the actions are off, with the age of what is shown. */
-function State({ data, denied, connected }: { data: RuntimesData; denied: boolean; connected: boolean }) {
+function State({ data, denied, noBots, connected }: { data: RuntimesData; denied: boolean; noBots: boolean; connected: boolean }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (connected) return;
@@ -285,7 +280,23 @@ function State({ data, denied, connected }: { data: RuntimesData; denied: boolea
         <span>{DENIED}</span>
       </div>
     );
+  if (noBots)
+    return (
+      <div className={styles.idle} role="status" data-testid="runtimes-denied">
+        <span>This key may not switch bots.</span>
+      </div>
+    );
   return null;
+}
+
+/** Instead of a runtime that is not on hand: whether it is gone, or its node has not told yet. */
+function Missing({ data, node: name }: { data: RuntimesData; node: string }) {
+  const node = data.nodes.find((n) => n.name === name);
+  if (node?.view || (data.settled && !node)) return <p className={styles.hint}>This runtime is not there any more.</p>;
+  if (data.since !== null) return <p className={styles.hint}>The server is offline.</p>;
+  if (node && !node.online) return <p className={styles.hint}>{place(node)} is offline.</p>;
+  if (node?.error) return <Alert>{`${place(node)} could not be read: ${node.error}`}</Alert>;
+  return <Waiting>Loading…</Waiting>;
 }
 
 function Bar({ bar }: { bar: QuotaBar }) {
@@ -442,11 +453,11 @@ function Line({ row, writes, go, many }: { row: RuntimeRow; writes: Writes; go: 
 
 // ---- a runtime's details -----------------------------------------------------
 
-function DetailPage({ row, data, rename, writes, go, onBack }: { row: RuntimeRow | undefined; data: RuntimesData; rename?: true; writes: Writes & { denied: boolean }; go: RowActions; onBack: () => void }) {
+function DetailPage({ row, node: nodeName, data, rename, writes, go, onBack }: { row: RuntimeRow | undefined; node: string; data: RuntimesData; rename?: true; writes: Writes & { denied: boolean }; go: RowActions; onBack: () => void }) {
   if (!row)
     return (
       <Page title="Runtime" sub="" onBack={onBack}>
-        {data.loading ? <Waiting>Loading…</Waiting> : <p className={styles.hint}>This runtime is not there any more.</p>}
+        <Missing data={data} node={nodeName} />
       </Page>
     );
   const { r, node, problem } = row;
@@ -460,7 +471,7 @@ function DetailPage({ row, data, rename, writes, go, onBack }: { row: RuntimeRow
   const live = !writes.off && row.group !== "offline";
   return (
     <Page title={row.title} sub={[tool, node.title].filter(Boolean).join(" · ")} onBack={onBack} foot={<span className={styles.hint}>Changes apply at once, on the server</span>}>
-      <State data={data} denied={writes.denied} connected={data.since === null} />
+      <State data={data} denied={writes.denied} noBots={writes.noBots} connected={data.since === null} />
       <Panel aria-label="State">
         <PanelHead label="State" meta={r.in_use > 0 ? `${count(r.in_use, "run")} live` : undefined} />
         <Row label={row.group === "off" ? "Turned off" : problem ? problem[0].toUpperCase() + problem.slice(1) : "Working"} hint={row.group === "offline" ? `${place(node)} is offline. This is its last report.` : (error ?? undefined)}>
@@ -537,7 +548,7 @@ function DetailPage({ row, data, rename, writes, go, onBack }: { row: RuntimeRow
             </Row>
           ) : (
             !writes.gone.has("removeRuntime") && (
-              <Row label="Remove this runtime" hint="Deletes its login. Asks first.">
+              <Row label="Remove this runtime" hint={r.default_login ? "Deletes the keys stored for it. Asks first." : "Deletes its login. Asks first."}>
                 <Button data-command="runtime.manage" data-control="runtime-remove" className={styles.dangerAction} disabled={!live} onClick={() => go.remove(row)}>
                   Remove…
                 </Button>
@@ -616,7 +627,7 @@ function AddPage({ data, writes, connected, onBack, onGoing }: { onGoing: (going
         </Button>
       }
     >
-      <State data={data} denied={writes.off && connected} connected={connected} />
+      <State data={data} denied={writes.off && connected} noBots={false} connected={connected} />
       {!node ? (
         data.loading ? (
           <Waiting>Loading…</Waiting>
@@ -643,8 +654,26 @@ function waysOf(r: RuntimeReport): Way[] {
 }
 const howOf = (w: Way): LoginHow => ({ method: w === "provider" ? "api_key" : w });
 
+/** The login of a runtime that is there already. It opens once its node has
+ * said how the runtime is: what counts as done depends on that. */
+function LoginGate({ name, node, data, row, writes, known, connected, onBack }: { name: string; node: string; data: RuntimesData; row: RuntimeRow | undefined; writes: Writes; /** Whether the server is reached is known. */ known: boolean; connected: boolean; onBack: () => void }) {
+  const at = data.nodes.find((n) => n.name === node);
+  const [ready, setReady] = useState(false);
+  /** The press came while it could not start: it takes another one. */
+  const [paused, setPaused] = useState(false);
+  if (known && !paused && !ready && (!connected || at?.online === false)) setPaused(true);
+  if (known && row && !ready) setReady(true);
+  if (!ready)
+    return (
+      <Page title="Log in" sub="" onBack={onBack} leaves>
+        <Missing data={data} node={node} />
+      </Page>
+    );
+  return <LoginPage harness={row?.r.harness ?? ""} name={name} node={at} row={row} paused={paused} writes={writes} connected={connected} onBack={onBack} />;
+}
+
 /** `name`: the runtime to log in; without one, it is added first. */
-function LoginPage({ harness, name: given, node, row, writes, connected, onBack }: { harness: string; name?: string; node: RuntimeNode | undefined; row?: RuntimeRow; writes: Writes; connected: boolean; onBack: () => void }) {
+function LoginPage({ harness, name: given, node, row, paused = false, writes, connected, onBack }: { paused?: boolean; harness: string; name?: string; node: RuntimeNode | undefined; row?: RuntimeRow; writes: Writes; connected: boolean; onBack: () => void }) {
   const [name, setName] = useState(given);
   /** Made for this login: a first one that fails takes the runtime with it, and a new try adds it again. */
   const [mine] = useState(() => (row ? row.r.pending : !given));
@@ -679,7 +708,7 @@ function LoginPage({ harness, name: given, node, row, writes, connected, onBack 
   const pending = !!r?.pending;
   const away = !connected || node?.online === false;
   /** Pressed with a connection. One that was lost before the login began needs another press. */
-  const [on_, setOn] = useState(!away);
+  const [on_, setOn] = useState(!away && !paused);
   return (
     <Page
       title={`Log in ${title}`}
@@ -797,7 +826,7 @@ function LoginBody(p: {
 
 // ---- moving its bots ---------------------------------------------------------
 
-function SwitchPage({ row, rows, writes, onBack, onAdd }: { row: RuntimeRow | undefined; rows: RuntimeRow[]; writes: Writes; onBack: () => void; onAdd: () => void }) {
+function SwitchPage({ data, node, row, rows, writes, onBack, onAdd, onGoing }: { data: RuntimesData; node: string; /** Bots are being moved. */ onGoing: (going: boolean) => void; row: RuntimeRow | undefined; rows: RuntimeRow[]; writes: Writes; onBack: () => void; onAdd: () => void }) {
   const api = useAxe();
   const toast = useToast();
   const uid = useId();
@@ -811,10 +840,14 @@ function SwitchPage({ row, rows, writes, onBack, onAdd }: { row: RuntimeRow | un
     open.current = true;
     return () => void (open.current = false);
   }, []);
+  useEffect(() => {
+    onGoing(busy);
+    return () => onGoing(false);
+  }, [busy, onGoing]);
   if (!row)
     return (
       <Page title="Switch bots" sub="" onBack={onBack}>
-        <p className={styles.hint}>This runtime is not there any more.</p>
+        <Missing data={data} node={node} />
       </Page>
     );
   const names = runtimeUses(row.r).primary;
@@ -834,7 +867,7 @@ function SwitchPage({ row, rows, writes, onBack, onAdd }: { row: RuntimeRow | un
     let moved = 0;
     for (const bot of chosen) {
       // Closed, or another server's window by now: the rest stay.
-      if (!open.current) return;
+      if (!open.current) break;
       const r = await api.hubAction({ type: "editBot", bot, edit: { agent: target.r.name } });
       if (r.ok) moved++;
       else {
@@ -847,7 +880,13 @@ function SwitchPage({ row, rows, writes, onBack, onAdd }: { row: RuntimeRow | un
       }
     }
     api.hubTouch("runtimes", { force: true });
-    if (!open.current) return;
+    if (!open.current) {
+      // Nobody sees the page any more: what did not move is told here.
+      const stay = chosen.length - moved;
+      if (stay > 0) toast.error(`${moved} of ${count(chosen.length, "bot")} now on ${target.title}`, `The other ${stay === 1 ? "one stays" : `${stay} stay`} on ${row.title}.`);
+      else toast.success(`${count(moved, "bot")} now on ${target.title}`);
+      return;
+    }
     setBusy(false);
     setFailed(not);
     if (moved > 0) toast.success(`${count(moved, "bot")} now on ${target.title}`);
@@ -858,6 +897,7 @@ function SwitchPage({ row, rows, writes, onBack, onAdd }: { row: RuntimeRow | un
       title={`Switch bots of ${row.title}`}
       sub={place(row.node)}
       onBack={onBack}
+      leaves={busy}
       foot={
         <Button data-command="runtime.manage" data-control="runtime-switch-go" variant="primary" busy={busy} disabled={writes.off || writes.noBots || !target || chosen.length === 0} onClick={() => void go()}>
           {target && chosen.length > 0 ? `Switch ${count(chosen.length, "bot")} to ${target.title}` : "Switch"}
@@ -870,7 +910,7 @@ function SwitchPage({ row, rows, writes, onBack, onAdd }: { row: RuntimeRow | un
       {others.length === 0 ? (
         <div className={styles.idle}>
           <span>No other runtime works on {place(row.node)}.</span>
-          <Button data-command="runtime.view" data-control="runtime-add" variant="ghost" onClick={onAdd}>
+          <Button data-command="runtime.view" data-control="runtime-add" variant="ghost" disabled={busy} onClick={onAdd}>
             Add runtime
           </Button>
         </div>

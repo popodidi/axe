@@ -887,7 +887,7 @@ export async function applyRc(
       const done = app && (await actApp(app, call.name, call.args));
       if (done) return done;
       if (settings && call.name === SETTINGS_OPEN.name) {
-        if (settings.open(call.args.section as SettingsSection) === false) return { ok: false, error: rcError(409, "rc_unavailable", "the owner is logging a runtime in", "wait until that is done") };
+        if (settings.open(call.args.section as SettingsSection) === false) return { ok: false, error: rcError(409, "rc_unavailable", "the owner is logging in a runtime or switching its bots", "wait until that is done") };
         return { ok: true, value: {} };
       }
       if (settings && call.name === SETTINGS_CLOSE.name) {
