@@ -529,7 +529,9 @@ impl Supervisor {
             if !p.alive() && p.pending.is_none() {
                 p.svc = d.clone();
             }
-            if !refenced {
+            // One that is turned off runs under its lease until it is gone: the
+            // self-fence still ends it.
+            if !refenced && (d.enabled || !p.alive()) {
                 p.svc.fence = d.fence;
             }
             p.svc.enabled = d.enabled;
@@ -1457,6 +1459,23 @@ mod tests {
         assert_eq!(r.state("s").last_exit.as_deref(), Some("signal 9"));
         r.sup.tick(r.at(100.0));
         assert_eq!(r.sup.alive(), 0);
+    }
+
+    #[test]
+    fn a_service_turned_off_stays_under_its_lease_until_it_is_gone() {
+        let mut r = Rig::new(cfg());
+        let mut s = svc("s", "trap '' TERM; echo up; sleep 60", "always");
+        s.fence = Some(3);
+        r.sup.apply(std::slice::from_ref(&s), r.at(0.0));
+        r.until(0.0, |s| s.state == "running");
+        let pid = r.state("s").pid.unwrap();
+        // The server leases it to nobody any more; it still runs.
+        (s.enabled, s.fence) = (false, None);
+        r.sup.apply(std::slice::from_ref(&s), r.at(1.0));
+        assert_eq!(r.sup.fenced_pids().get("s"), Some(&pid));
+        assert_eq!(r.sup.fence(), ["s"]);
+        assert!(r.sup.fenced_pids().is_empty());
+        r.sup.kill_all();
     }
 
     #[test]
