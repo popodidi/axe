@@ -1049,15 +1049,17 @@ impl System {
                 // Told to run it, it may start it again at any moment.
                 let last = side.sent.iter().flatten();
                 let told = last.clone().any(|t| t.service == i && t.on);
-                let settled = settled && !told;
                 if stopped {
                     self.cov
                         .guard("a service is given up: its last list was read", settled);
+                    self.cov
+                        .guard("a service is given up: that list is without it", !told);
+                    let settled = settled && !told;
                     if settled && report.stopped.contains_key(&i) {
                         self.cov.join("said to be stopped, it is given up: service");
                     }
                 }
-                if stopped && settled {
+                if stopped && settled && !told {
                     let number = self.hold[&w].number().unwrap_or_default();
                     let e = self.holder(w, "ends", |h| h.close(n, number));
                     self.announced(w, e);
@@ -2645,6 +2647,7 @@ pub fn declared() -> Declared {
             "a run its node does not know ends: task",
             "a service goes to its node",
             "a service is given up: its last list was read",
+            "a service is given up: that list is without it",
             "a step that must not be cut starts: no end waits",
             "a task is put elsewhere: no abort waits",
             "taken from a silent node: bot",

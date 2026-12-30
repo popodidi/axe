@@ -3053,13 +3053,14 @@ impl Dispatcher {
 
     /// Follows the last declarations. A node draining to exit, or drained
     /// with its services stopped, starts no new service and restarts none
-    /// for a changed definition.
+    /// for a changed definition; one it lost it still stops.
     fn apply_services(&mut self, now: Instant) {
-        if self.services_held() {
-            return;
-        }
+        let held = self.services_held();
         if let Some(d) = &self.declared {
-            self.services.apply(d, now);
+            match held {
+                true => self.services.apply_stops(d, now),
+                false => self.services.apply(d, now),
+            }
         }
     }
 
