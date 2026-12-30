@@ -115,6 +115,10 @@ pub enum Msg {
         yes: bool,
     },
     Room,
+    /// It takes no task any more; `bots`: but bots.
+    Full {
+        bots: bool,
+    },
     Runs(Vec<Listed>, Vec<Run>),
     Report(Report),
 }
@@ -142,7 +146,7 @@ impl Msg {
                 let all = r.runs.keys().chain(r.stopped.keys());
                 all.map(|s| Work(Kind::Service, *s)).collect()
             }
-            Msg::Beat | Msg::Read | Msg::Room => vec![],
+            Msg::Beat | Msg::Read | Msg::Room | Msg::Full { .. } => vec![],
         }
     }
 }
@@ -232,6 +236,8 @@ pub struct Proc {
 #[derive(Debug, Clone, Default)]
 struct Side {
     room: bool,
+    /// It takes no task, or no bot, although it has room.
+    full: (bool, bool),
     report: Option<Report>,
     /// It said something of its services since they were last looked at.
     news: bool,
@@ -427,6 +433,9 @@ pub struct Passed {
 #[derive(Debug, Clone)]
 pub struct System {
     pub now: Secs,
+    /// The nodes are real programs: what they do is passed in
+    /// (`node.rs`), and so is what the server's side of a link does.
+    pub real: bool,
     started: Secs,
     pub hold: BTreeMap<Work, Holder>,
     pub tasks: Vec<Task>,
@@ -500,6 +509,7 @@ impl System {
         };
         System {
             now: 0,
+            real: false,
             started: 0,
             hold: works().map(|w| (w, Holder::new(w.0.policy()))).collect(),
             tasks: QUEUES
@@ -673,21 +683,15 @@ impl System {
             {
                 self.cut(node, "gives up");
             }
+            if self.real {
+                self.unanswered(node, 1);
+                continue;
+            }
             if self.nodes[node].link.overdue(now) {
                 self.cut(node, "no answer");
                 out.push(Tick::Cut { node });
             }
-            let due: Vec<(Work, i64)> = self.nodes[node]
-                .side
-                .asked
-                .iter()
-                .filter(|(_, (_, at))| at + PATIENCE <= now)
-                .map(|(w, (number, _))| (*w, *number))
-                .collect();
-            for (work, number) in due {
-                self.nodes[node].side.asked.remove(&work);
-                let conn = self.nodes[node].conn;
-                self.said.push((node, conn, work, number, false));
+            for (work, number) in self.unanswered(node, 0) {
                 out.push(Tick::Unanswered { node, work, number });
             }
             if self.nodes[node].link.quiet(now) {
@@ -709,6 +713,23 @@ impl System {
             }
         }
         out
+    }
+
+    /// Offers `n` did not answer in time (and `more` seconds) count as a no.
+    fn unanswered(&mut self, n: Node, more: Secs) -> Vec<(Work, i64)> {
+        let (now, conn) = (self.now, self.nodes[n].conn);
+        let asked = &mut self.nodes[n].side.asked;
+        let due = |at: &Secs| at + PATIENCE + more <= now;
+        let late: Vec<(Work, i64)> = asked
+            .iter()
+            .filter(|(_, (_, at))| due(at))
+            .map(|(w, (number, _))| (*w, *number))
+            .collect();
+        for (work, number) in &late {
+            asked.remove(work);
+            self.said.push((n, conn, *work, *number, false));
+        }
+        late
     }
 
     /// The node heard nothing for too long: it stops what may be taken.
@@ -1074,7 +1095,11 @@ impl System {
         let p = &self.nodes[n];
         let its_own =
             w.0 != Kind::Task || (!p.draining && self.tasks[w.1].pinned.is_none_or(|to| to == n));
-        p.link.connected() && p.side.room && !p.side.asked.contains_key(&w) && its_own
+        let full = match w.0 {
+            Kind::Task => p.side.full.0,
+            _ => p.side.full.1,
+        };
+        p.link.connected() && p.side.room && !full && !p.side.asked.contains_key(&w) && its_own
     }
 
     /// Whether `w` must go out: a node is there for it that did not refuse
@@ -1232,6 +1257,9 @@ impl System {
         };
         self.arrived(n, &got);
         (self.nodes[n].heard, self.nodes[n].woke) = (now, false);
+        if self.real {
+            return;
+        }
         match got.message {
             Msg::Beat => {}
             Msg::Offer { work, number } => {
@@ -1361,7 +1389,12 @@ impl System {
                     self.said.push((n, conn, work, number, yes));
                 }
             }
-            Msg::Room if !old => self.nodes[n].side.room = true,
+            Msg::Room if !old => {
+                (self.nodes[n].side.room, self.nodes[n].side.full) = (true, (false, false));
+            }
+            Msg::Full { bots } if !old => {
+                (self.nodes[n].side.room, self.nodes[n].side.full) = (true, (true, !bots));
+            }
             Msg::Report(r) if !old => {
                 let side = &mut self.nodes[n].side;
                 if r.seq == 0 {
@@ -1486,7 +1519,9 @@ impl System {
             return Ok(reply);
         }
         self.nodes[n].calls.remove(at);
-        self.replied(n, &call, reply);
+        if !self.real {
+            self.replied(n, &call, reply);
+        }
         Ok(reply)
     }
 
@@ -1715,6 +1750,98 @@ impl System {
         }
     }
 
+    // --- What real nodes and the server's real loops were seen to do.
+
+    /// `n` says `m` on its connection.
+    pub fn says(&mut self, n: Node, m: Msg) {
+        let answer = m == Msg::Read;
+        self.nodes[n].link.say(m, self.now, answer);
+    }
+
+    /// `n` makes a request; its number here.
+    pub fn asks(
+        &mut self,
+        n: Node,
+        work: Work,
+        number: Option<i64>,
+        run: Option<Run>,
+        ask: Ask,
+    ) -> u64 {
+        self.call(n, work, number, run, ask);
+        self.ids
+    }
+
+    /// The server sent `n` a sign of life by itself: only to a quiet link.
+    pub fn beats(&mut self, n: Node) -> Res {
+        let now = self.now;
+        need!(
+            self.nodes[n].link.quiet(now),
+            "node {n} got a sign of life, {} s after the last word to it",
+            now - self.nodes[n].link.spoke
+        );
+        self.nodes[n].link.tell(Msg::Beat, now, true);
+        self.spoke(n);
+        Ok(())
+    }
+
+    /// The server ended the connection of `n` by itself: only one that owes
+    /// it an answer for too long.
+    pub fn hangs_up(&mut self, n: Node) -> Res {
+        need!(
+            self.nodes[n].link.overdue(self.now),
+            "the server ended the connection of node {n}, which owed it no answer"
+        );
+        self.cut(n, "no answer");
+        Ok(())
+    }
+
+    /// The server's side of a link, whatever its loop does: it is never
+    /// quiet for long, and does not wait for an answer for long. Its loop
+    /// may need up to `slack` seconds more.
+    pub fn attends(&self, slack: Secs) -> Res {
+        for (n, p) in self.nodes.iter().enumerate() {
+            let late = self.now.saturating_sub(slack + 1);
+            need!(
+                !p.link.overdue(late),
+                "the server still waits for an answer of node {n}"
+            );
+            need!(
+                !p.link.quiet(late) || p.link.overdue(self.now),
+                "the server does not speak to node {n} any more"
+            );
+        }
+        Ok(())
+    }
+
+    /// The connection of `n` broke, and both sides know.
+    pub fn broken(&mut self, n: Node) {
+        self.cut(n, "breaks");
+    }
+
+    /// The owner said that nothing of what `n` ran is alive: all it held is
+    /// free, its tasks wait for the owner.
+    pub fn reconciled(&mut self, n: Node) {
+        for w in works() {
+            if self.hold[&w].node() != Some(n) {
+                continue;
+            }
+            let e = self.holder(w, "its node starts anew", |h| h.removed(n));
+            if e.is_some() {
+                self.cov
+                    .join(format!("node starts anew, taken away: {}", w.0.name()));
+            }
+            self.announced(w, e);
+        }
+        for t in &mut self.tasks {
+            if t.claim.is_some_and(|c| c.0 == n) || t.open.is_some_and(|o| o.node == n) {
+                t.lost();
+            }
+        }
+        self.nodes[n].calls.clear();
+        self.nodes[n].known = (0, 0);
+        self.look = true;
+    }
+
     // --- The steps.
 
     /// Takes any step but a pass, an arrival and time going by (their own
@@ -1776,6 +1903,9 @@ impl System {
                 p.conn += 1;
                 (p.heard, p.woke) = (now, false);
                 (p.applied, p.told) = (0, None);
+                if self.real {
+                    return vec![];
+                }
                 p.link.say(Msg::Room, now, false);
                 self.list_runs(n, true);
                 self.report(n);
