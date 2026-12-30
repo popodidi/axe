@@ -106,6 +106,16 @@ pub const RENDER_CAP: usize = 20;
 pub const TEXT_CAP: usize = 32 * 1024;
 /// Messages a read returns at most.
 pub const READ_CAP: i64 = 500;
+/// The longest text [`find`] looks for, in characters.
+pub const FIND_QUERY_CAP: usize = 1000;
+/// Messages one [`find`] reads at most.
+pub const FIND_SCAN_CAP: usize = 20_000;
+/// Bytes of message text one [`find`] reads, give or take a message.
+pub const FIND_BYTES_CAP: usize = 8 * 1024 * 1024;
+/// Messages with a match one [`find`] returns at most.
+pub const FIND_MATCH_CAP: usize = 2000;
+/// How long one [`find`] reads, give or take a message.
+pub const FIND_TIME_CAP: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A change, told to the [`EventSink`] after its transaction commits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2595,6 +2605,82 @@ pub fn read(
     let mut rows = rows;
     attach_threads(conn, who, chat, &mut rows)?;
     Ok(rows)
+}
+
+/// A message with matches ([`find`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatMatch {
+    pub id: i64,
+    /// How often the text is in it.
+    pub count: i64,
+}
+
+/// One page of [`find`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatFound {
+    /// Newest first.
+    pub matches: Vec<ChatMatch>,
+    /// Older messages were not read yet: `before` for the next page.
+    pub next: Option<i64>,
+}
+
+/// Which messages of chat `chat` show the text `query`, and how often: any
+/// case, every character as it is, in what a reader sees
+/// ([`crate::shown_text`]). Reads from the newest message back (before id
+/// `before` when given), as far as the caps allow in one call. A main chat's
+/// threads are chats of their own and are not read.
+pub fn find(
+    conn: &Connection,
+    who: &str,
+    chat: i64,
+    query: &str,
+    before: Option<i64>,
+) -> Result<ChatFound> {
+    visible(conn, who, chat)?;
+    if query.trim().is_empty() || query.chars().count() > FIND_QUERY_CAP {
+        bail!("q: 1 to {FIND_QUERY_CAP} characters, not all spaces");
+    }
+    let query = crate::shown_text::fold(query);
+    let parse = |s: &str| serde_json::from_str(s).unwrap_or(Value::Null);
+    let mut found = ChatFound {
+        matches: Vec::new(),
+        next: None,
+    };
+    let since = std::time::Instant::now();
+    let (mut read, mut bytes, mut last) = (0, 0, 0);
+    let mut stmt = conn.prepare(
+        "SELECT id, kind, text, refs, attachments, flags FROM chat_messages
+         WHERE chat_id=?1 AND (?2 IS NULL OR id<?2) ORDER BY id DESC",
+    )?;
+    let mut rows = stmt.query(params![chat, before])?;
+    while let Some(r) = rows.next()? {
+        if read == FIND_SCAN_CAP
+            || bytes >= FIND_BYTES_CAP
+            || found.matches.len() == FIND_MATCH_CAP
+            || (read > 0 && since.elapsed() >= FIND_TIME_CAP)
+        {
+            found.next = Some(last);
+            break;
+        }
+        last = r.get(0)?;
+        let text = r.get_ref(2)?.as_str()?;
+        read += 1;
+        bytes += text.len();
+        let shown = crate::shown_text::of_message(
+            r.get_ref(1)?.as_str()?,
+            text,
+            &parse(r.get_ref(3)?.as_str()?),
+            &parse(r.get_ref(4)?.as_str()?),
+            &parse(r.get_ref(5)?.as_str()?),
+        );
+        let count = crate::shown_text::count(&shown, &query);
+        if count > 0 {
+            found.matches.push(ChatMatch { id: last, count });
+        }
+    }
+    Ok(found)
 }
 
 /// The live reader of everything a principal sees: the cursor behind the

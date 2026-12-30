@@ -41,6 +41,7 @@ export type {
   BotChannel,
   BotDetail,
   BotEdit,
+  ChatFound,
   NewRule,
   NodeDetail,
   NodeJoinCode,

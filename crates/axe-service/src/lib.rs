@@ -119,6 +119,7 @@ pub static OPS: &[&Op] = &[
     &chat_ops::SHOW,
     &chat_ops::SET,
     &chat_ops::LOG,
+    &chat_ops::FIND,
     &chat_ops::MESSAGE,
     &chat_ops::SEND,
     &chat_ops::THREAD,
@@ -349,8 +350,8 @@ pub mod ops {
     }
     pub mod chat {
         pub use crate::chat_ops::{
-            MemberAdd, Pair, Press, ReadCursor, ThreadOpen, ThreadStart, EDIT, EMPTY, LIST, LOG,
-            MEMBERS, MEMBER_ADD, MEMBER_RM, MESSAGE, NEW, PAIR, PRESS, PRUNE, READ, SEND, SET,
+            MemberAdd, Pair, Press, ReadCursor, ThreadOpen, ThreadStart, EDIT, EMPTY, FIND, LIST,
+            LOG, MEMBERS, MEMBER_ADD, MEMBER_RM, MESSAGE, NEW, PAIR, PRESS, PRUNE, READ, SEND, SET,
             SHOW, THREAD, THREAD_START,
         };
     }

@@ -259,6 +259,7 @@ pub static OPS: List = List::new(&[
     "chat.show",
     "chat.set",
     "chat.log",
+    "chat.find",
     "chat.message",
     "chat.send",
     "chat.thread",

@@ -229,11 +229,7 @@ test("doc comments keep their marks, and the preview above the canvas is what is
 test("what cannot be searched yet opens no field", async ({ page }) => {
   await start(page);
   await inLab(page, (lab) => void lab.api.docs.set("guides/page.html", { path: "guides/page.html", version: "1".repeat(40), kind: "file", content: "<h1>A stored page</h1>" }));
-  for (const open of [{ widgetId: "axe.doc", bindings: { path: "guides/page.html" } }, { widgetId: "axe.chat", bindings: { chatId: 1 } }]) {
-    await pane(page, open);
-    await page.keyboard.press("Control+f");
-  }
-  await page.locator('[data-composer-input]').first().click();
+  await pane(page, { widgetId: "axe.doc", bindings: { path: "guides/page.html" } });
   await page.keyboard.press("Control+f");
   await page.waitForTimeout(200);
   await expect(page.getByRole("search", { name: /^Find in/ })).toHaveCount(0);

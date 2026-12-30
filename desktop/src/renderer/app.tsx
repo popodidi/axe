@@ -66,6 +66,7 @@ import { useRcUi } from "./rc-ui";
 import { companionPatch, parseUiState, pickUiState } from "./ui-state";
 import { useOverlayCoversCanvas } from "./native-occlusion";
 import { clickOnModifiedEnter, replayAppKey } from "./key-scope";
+import { findKeys } from "./find/find";
 import { isRunnable, runCommand, type CommandWindow, type RunnableCommand } from "./commands";
 import { CanvasLayouts } from "./components/canvas-layouts";
 import { openLayout } from "./layouts";
@@ -154,6 +155,23 @@ function Frame({
   const windowState = useWindowState();
   const workspaceRef = useRef<HTMLElement>(null);
   const lastInsetsRef = useRef<{ left: number; right: number } | null>(null);
+  const panes = useWorkspaceStore();
+
+  // ⌘F and its keys, for the chat, the focused pane and the preview above them.
+  const canvasForm = useRef({ form, canvas: false });
+  useLayoutEffect(() => {
+    canvasForm.current = { form, canvas: showCanvas && !canvasLoading };
+  });
+  // Once, and before the effects that listen for Esc: a key replayed from a web
+  // page (`replayAppKey`) reaches the window's listeners in the order they came.
+  useLayoutEffect(
+    () =>
+      findKeys(() => {
+        const { form, canvas } = canvasForm.current;
+        return { form, paneId: canvas ? (panes.getState().focusedPaneId ?? null) : null };
+      }),
+    [panes],
+  );
 
   useLayoutEffect(() => {
     const apply = (width: number, notifyDelta: boolean) => {

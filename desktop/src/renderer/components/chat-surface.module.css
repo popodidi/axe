@@ -109,6 +109,13 @@
   gap: var(--space-1);
   min-width: 0;
 }
+/* Find's field takes their place. */
+.header [hidden] {
+  display: none;
+}
+.header:has([data-find-bar]) {
+  padding-inline: var(--space-1);
+}
 .headerRight {
   flex-shrink: 0;
   gap: var(--space-4px);

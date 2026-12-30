@@ -45,6 +45,7 @@ bzip2.workspace = true
 tar.workspace = true
 flate2.workspace = true
 unicode-normalization.workspace = true
+pulldown-cmark.workspace = true
 git2.workspace = true
 libz-sys.workspace = true
 

@@ -13,9 +13,9 @@ const BREAK = "\n";
 
 const SKIP = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "TEXTAREA", "INPUT", "SELECT", "IFRAME", "CANVAS", "VIDEO", "AUDIO", "svg", "SVG"]);
 
-/** Lower case, the same length: an index in one is an index in the other. */
+/** Lower case, the same length: an index in one is an index in the other. The server folds the same way (shown_text.rs). */
 export function fold(text: string): string {
-  const lower = text.toLowerCase();
+  const lower = text.toLowerCase().replace(/ς/g, "σ");
   if (lower.length === text.length) return lower;
   return Array.from({ length: text.length }, (_, i) => {
     const c = text[i].toLowerCase();
@@ -33,7 +33,8 @@ export class TextIndex {
   readonly text: string;
   private readonly pieces: Piece[] = [];
 
-  constructor(root: Element) {
+  /** `skip`: a selector of parts nobody searches for; no match runs across one. */
+  constructor(roots: Element | Iterable<Element>, skip?: string) {
     const out: string[] = [];
     let at = 0;
     const put = (s: string) => {
@@ -57,6 +58,10 @@ export class TextIndex {
           continue;
         }
         if (SKIP.has(child.tagName) || child.hasAttribute("data-comment-ui")) continue;
+        if (skip && child.matches(skip)) {
+          put(BREAK);
+          continue;
+        }
         const cs = getComputedStyle(child);
         if (cs.display === "none" || cs.visibility === "hidden" || unseen(cs)) continue;
         const block = !cs.display.startsWith("inline") && cs.display !== "contents";
@@ -72,7 +77,10 @@ export class TextIndex {
         if (block || closed) put(BREAK);
       }
     };
-    walk(root, false);
+    for (const root of roots instanceof Element ? [roots] : roots) {
+      walk(root, false);
+      put(BREAK);
+    }
     this.text = out.join("");
   }
 

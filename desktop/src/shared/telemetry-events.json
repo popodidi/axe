@@ -459,6 +459,7 @@
       "pairChat",
       "markRead",
       "loadOlderMessages",
+      "findMessages",
       "loadMessagesUntil",
       "loadOlderRunLog",
       "resetRunLog",

@@ -756,6 +756,7 @@ CLI and the registry against each other.
 | `chat.show` | Read | `GET /api/chats/{id}` | | `axe chat show` | `chat.member` | |
 | `chat.set` | Write | `PATCH /api/chats/{id}` | | `axe chat set` | `chat.member` | Collaboration |
 | `chat.log` | Read | `GET /api/chats/{id}/messages` | | `axe chat log` | `chat.member` | |
+| `chat.find` | Read | `GET /api/chats/{id}/find` | | | `chat.member` | |
 | `chat.message` | Read | `GET /api/chats/{id}/messages/{msg}` | | | `chat.member` | |
 | `chat.send` | Write | `POST /api/chats/{id}/messages` | | `axe chat send` | `chat.member` | Collaboration |
 | `chat.thread` | Write | `POST /api/chats/{id}/messages/{msg}/thread` | | | `chat.member` | Collaboration |
@@ -1254,8 +1255,8 @@ release a node fetches that build as: `v<tag>` for a release, else
 `sha-<commit>`), its `protocol` level, `min_protocol` and `min_node_protocol`, the oldest CLI
 (or Axe Desktop) and node level it still serves, its `capabilities` (optional features a client checks before using them:
 `CAPABILITIES` in `crates/axe-core/src/version.rs` — including `chat_ws_user`,
-`chat_ws_topics`, `node_samples_topic`, `rc` ([Remote control](#remote-control)), and
-`chat_kind_filter` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
+`chat_ws_topics`, `node_samples_topic`, `rc` ([Remote control](#remote-control)),
+`chat_kind_filter` and `chat_find` — plus `max_blob_bytes:<n>`) and `max_blob_bytes`, the
 largest blob `POST /api/blobs` takes; `version` and `commit` also stay at
 the top level. A release build (`artifact` `v<M>.<N>.<z>`) also reports
 `desktop_compat`, the Axe Desktop versions it works with: `min` and `max`

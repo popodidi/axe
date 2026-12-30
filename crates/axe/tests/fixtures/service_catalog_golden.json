@@ -3022,6 +3022,49 @@
       }
     },
     {
+      "id": "chat.find",
+      "kind": "read",
+      "summary": "Which messages of a chat show a text, newest first, and how often",
+      "http": {
+        "method": "GET",
+        "path": "/api/chats/{id}/find"
+      },
+      "outlets": {
+        "api": true,
+        "cli": false,
+        "call": true,
+        "mcp": true
+      },
+      "path_params": [
+        "id"
+      ],
+      "mcp_name": "chat_find",
+      "annotations": {
+        "title": "chat.find",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "description": "Path parameter `id`",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
       "id": "chat.message",
       "kind": "read",
       "summary": "Read one message in a chat",

@@ -43,7 +43,7 @@ function CodeBlock({ children, ...props }: ComponentProps<"pre">) {
   };
   return (
     <div ref={itemMenu({ code: copy })} className={styles.code}>
-      <button data-command="clipboard.copy" data-control="code-copy" type="button" className={styles.copy} onClick={copy}>
+      <button data-command="clipboard.copy" data-control="code-copy" data-find-skip="" type="button" className={styles.copy} onClick={copy}>
         {copied ? "Copied" : "Copy"}
       </button>
       <SharedCodeBlock {...props}>{children}</SharedCodeBlock>

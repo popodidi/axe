@@ -1,66 +1,17 @@
 /**
- * Find in what the app draws itself. Matches are painted with `CSS.highlights`,
- * so the page's own elements stay as React made them, and beside the comment
- * highlights of a doc (`@axe-os/ui` doc-comments.tsx), which have names of
- * their own. Several panes can be searched at once: each takes away only its
- * own marks.
+ * Find in what the app draws itself. Matches are marked (`marks.ts`) beside
+ * the comment highlights of a doc (`@axe-os/ui` doc-comments.tsx), which have
+ * names of their own. Several panes can be searched at once.
  */
 import { flushSync } from "react-dom";
+import { Painter, reveal } from "./marks";
 import type { FindSource, FindSurface } from "./surface";
 import { foldQuery, TextIndex } from "./text-index";
 
-/** In `styles/desktop-tokens.css`. */
-export const MATCH = "find-match";
-export const CURRENT = "find-current";
-/** Above the comments' highlights, which have priority 0. */
-const PRIORITY = { [MATCH]: 1, [CURRENT]: 2 };
-
-/** One turn of marking matches: short enough to type through. */
-const PAINT_MS = 6;
 /** The page changes in bursts (a run writes, a list loads): read it once they pause. */
 const CHANGED_MS = 120;
 /** Words still being typed do not open every fold on the way. */
 const OPEN_FOLD_MS = 350;
-/** A match this near an edge counts as out of sight. */
-const EDGE = 36;
-
-function marks(name: typeof MATCH | typeof CURRENT): Highlight | null {
-  if (typeof Highlight === "undefined" || !CSS.highlights) return null;
-  let h = CSS.highlights.get(name);
-  if (!h) {
-    h = new Highlight();
-    h.priority = PRIORITY[name];
-    CSS.highlights.set(name, h);
-  }
-  return h;
-}
-
-/** Brings `range` into view in everything that scrolls, up to `box`: to the middle, unless it can be seen already. */
-function reveal(range: StaticRange, box: Element): void {
-  const live = document.createRange();
-  live.setStart(range.startContainer, range.startOffset);
-  live.setEnd(range.endContainer, range.endOffset);
-  for (let el = range.startContainer.parentElement; el; el = el === box ? null : el.parentElement) {
-    const down = el.scrollHeight > el.clientHeight + 1;
-    const across = el.scrollWidth > el.clientWidth + 1;
-    if (!down && !across) continue;
-    const cs = getComputedStyle(el);
-    const r = live.getClientRects?.()[0];
-    if (!r) return;
-    const b = el.getBoundingClientRect();
-    const scrolls = (v: string) => v === "auto" || v === "scroll";
-    if (down && scrolls(cs.overflowY)) {
-      const edge = Math.min(EDGE, el.clientHeight / 4);
-      const y = r.top - b.top - el.clientTop;
-      if (y < edge || y + r.height > el.clientHeight - edge) el.scrollTo({ top: el.scrollTop + y - (el.clientHeight - r.height) / 2, behavior: "instant" });
-    }
-    if (across && scrolls(cs.overflowX)) {
-      const edge = Math.min(EDGE, el.clientWidth / 4);
-      const x = r.left - b.left - el.clientLeft;
-      if (x < 0 || x + r.width > el.clientWidth) el.scrollTo({ left: Math.max(0, el.scrollLeft + x - edge), behavior: "instant" });
-    }
-  }
-}
 
 /** Searches `box()`, or the part of it marked `data-find-root` (a doc's own text, without its Contents and details). */
 export function pageFind(box: () => HTMLElement | null): FindSource {
@@ -71,9 +22,8 @@ export function pageFind(box: () => HTMLElement | null): FindSource {
     let current = -1;
     /** Where the reader is: a new search starts here. */
     let from: { node: Node; offset: number } | null = null;
-    let painted: StaticRange[] = [];
-    let solid: StaticRange | null = null;
-    const timers: Record<"read" | "paint" | "fold", ReturnType<typeof setTimeout> | undefined> = { read: undefined, paint: undefined, fold: undefined };
+    const paint = new Painter((i) => index?.range(found[i], query.length) ?? null);
+    const timers: Record<"read" | "fold", ReturnType<typeof setTimeout> | undefined> = { read: undefined, fold: undefined };
     const stop = () => Object.values(timers).forEach(clearTimeout);
 
     /** How long the last read took. */
@@ -85,47 +35,6 @@ export function pageFind(box: () => HTMLElement | null): FindSource {
       observer?.takeRecords();
       cost = performance.now() - started;
       return index;
-    };
-
-    const unpaint = () => {
-      clearTimeout(timers.paint);
-      const h = marks(MATCH);
-      for (const r of painted) h?.delete(r);
-      painted = [];
-      if (solid) marks(CURRENT)?.delete(solid);
-      solid = null;
-    };
-    const paintCurrent = () => {
-      if (solid) marks(CURRENT)?.delete(solid);
-      solid = current < 0 ? null : (index?.range(found[current], query.length) ?? null);
-      if (solid) marks(CURRENT)?.add(solid);
-    };
-    /** The matches near the current one now, the rest in short turns. */
-    const paint = () => {
-      unpaint();
-      paintCurrent();
-      const h = marks(MATCH);
-      if (!h || !index) return;
-      let up = current;
-      let down = current + 1;
-      const add = (i: number) => {
-        const r = index?.range(found[i], query.length);
-        if (!r) return;
-        painted.push(r);
-        h.add(r);
-      };
-      const turn = () => {
-        const until = performance.now() + PAINT_MS;
-        while (up >= 0 || down < found.length) {
-          if (up >= 0) add(up--);
-          if (down < found.length) add(down++);
-          if (performance.now() > until) {
-            timers.paint = setTimeout(turn);
-            return;
-          }
-        }
-      };
-      turn();
     };
 
     const say = () => report({ current: current + 1, total: found.length });
@@ -143,7 +52,7 @@ export function pageFind(box: () => HTMLElement | null): FindSource {
         const after = index.opened(closed);
         const first = found.findIndex((at) => at >= after);
         current = found.length === 0 ? -1 : first < 0 ? Math.min(current, found.length - 1) : Math.min(first + nth, found.length - 1);
-        paint();
+        paint.all(found.length, current);
       }
       const range = index && current >= 0 ? index.range(found[current], query.length) : null;
       for (let el = range?.startContainer.parentElement; el && el !== box(); el = el.parentElement) {
@@ -172,7 +81,7 @@ export function pageFind(box: () => HTMLElement | null): FindSource {
       from = index.spot(found[current]);
       reveal(range, el);
       // Parts drawn only when seen get their real height now.
-      requestAnimationFrame(() => range === solid && reveal(range, el));
+      requestAnimationFrame(() => range === paint.solid && reveal(range, el));
     };
 
     const search = () => {
@@ -181,7 +90,7 @@ export function pageFind(box: () => HTMLElement | null): FindSource {
       found = it.find(query);
       current = found.length ? Math.max(0, found.findIndex((at) => at >= start)) : -1;
       from ??= it.spot(start);
-      paint();
+      paint.all(found.length, current);
       go(true);
       say();
     };
@@ -194,7 +103,7 @@ export function pageFind(box: () => HTMLElement | null): FindSource {
       const place = from && it.placeOf(from);
       const same = place === null ? -1 : found.findIndex((at) => at >= place);
       current = found.length === 0 ? -1 : same >= 0 ? same : Math.min(Math.max(old, 0), found.length - 1);
-      paint();
+      paint.all(found.length, current);
       say();
     };
 
@@ -226,7 +135,7 @@ export function pageFind(box: () => HTMLElement | null): FindSource {
         }
         if (!found.length) return;
         current = (current + direction + found.length) % found.length;
-        paintCurrent();
+        paint.current(current);
         go(false);
         say();
       },
@@ -235,12 +144,12 @@ export function pageFind(box: () => HTMLElement | null): FindSource {
         query = "";
         found = [];
         current = -1;
-        unpaint();
+        paint.clear();
       },
       close() {
         stop();
         observer.disconnect();
-        unpaint();
+        paint.clear();
       },
     };
   };

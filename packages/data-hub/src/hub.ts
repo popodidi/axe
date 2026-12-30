@@ -1676,6 +1676,11 @@ export class AxeDataHub {
       case "loadOlderMessages": {
         return (await this.loadOlderMessages(a.chatId, a.limit ?? DEFAULT_HISTORY_LIMIT)) as HubActionResult<A>;
       }
+      case "findMessages": {
+        const { chatId, q, before } = a;
+        const none = { ok: false, status: 0, error: "This server cannot search a chat" } as const;
+        return ((await this.transport.findMessages?.(chatId, { q, ...(before !== undefined ? { before } : {}) })) ?? none) as HubActionResult<A>;
+      }
       case "loadMessagesUntil": {
         return (await this.loadMessagesUntil(a.chatId, a.targetId, a.limit ?? DEFAULT_HISTORY_LIMIT)) as HubActionResult<A>;
       }
@@ -2083,7 +2088,8 @@ export class AxeDataHub {
       if (before === undefined || before < targetId) return { ok: true, value: { found: false } };
       const step = await this.loadOlderMessages(chatId, limit);
       if (!step.ok) return step;
-      if (step.value.loaded === 0) return { ok: true, value: { found: slice.ids.includes(targetId) } };
+      // Another load running beside this one can have brought the same page.
+      if (step.value.loaded === 0 && slice.ids[0] === before) return { ok: true, value: { found: slice.ids.includes(targetId) } };
     }
   }
 

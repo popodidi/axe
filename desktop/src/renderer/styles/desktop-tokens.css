@@ -559,7 +559,7 @@
   }
 }
 
-/* Find's marks (renderer/find/page-find.ts), the same in every surface. */
+/* Find's marks (renderer/find/marks.ts), the same in every surface. */
 ::highlight(find-match) {
   background-color: var(--find-match-bg);
 }
