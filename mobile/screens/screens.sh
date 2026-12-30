@@ -52,7 +52,9 @@ case $platform in
     adb shell settings put global window_animation_scale 0
     # The emulator captures its mobile network only, and a phone that just started puts Wi-Fi back on.
     # It writes the capture a few kilobytes at a time: the big packets push the lookup out.
-    look() { adb shell "svc wifi disable; ping -c 1 -W 1 $1; ping -c 4 -i 0.2 -s 1400 10.0.2.2" > /dev/null 2>&1 || true; }
+    look() { adb shell "svc wifi disable; svc data enable; ping -c 1 -W 1 $1; ping -c 4 -i 0.2 -s 1400 10.0.2.2" > /dev/null 2>&1 || true; }
+    # Now and then the mobile network does not come up after the start: its radio off and on.
+    radio() { adb shell "cmd connectivity airplane-mode enable; sleep 2; cmd connectivity airplane-mode disable; sleep 5" || true; }
     large() { adb shell settings put system font_scale 2.0; }
     mode() { adb shell cmd uimode night "$([ "$1" = dark ] && echo yes || echo no)"; }
     ;;
@@ -66,6 +68,7 @@ print(found[-1] if found else sys.exit("no such simulator: " + os.environ["DEVIC
     xcrun simctl install "$device" "$app"
     # A simulator asks through its Mac.
     look() { dscacheutil -q host -a name "$1" > /dev/null || true; }
+    radio() { :; }
     large() { xcrun simctl ui "$device" content_size accessibility-extra-extra-extra-large; }
     mode() { xcrun simctl ui "$device" appearance "$1"; }
     ;;
@@ -92,10 +95,12 @@ walk() { # <flow> <light|dark> <log dir> <seconds>
 # A lookup of our own, made until the capture shows it: only then does it show the widget's.
 control() {
   [ -n "${PACKETS:-}" ] || return 0
-  for _ in $(seq 20); do
+  local try
+  for try in $(seq 20); do
     look "$1.breakout.example"
     sleep 3
     ! LC_ALL=C grep -qa "$1.breakout" "$PACKETS" || return 0
+    [ $((try % 5)) != 0 ] || radio
   done
 }
 control before
