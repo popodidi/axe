@@ -431,8 +431,11 @@ test("without a connection the last rules stay with their age, and nothing is se
   await expect(pane().getByTestId("routing-offline")).toContainText("last updated", { timeout: 30_000 });
   expect(await lines()).toEqual(shown);
   await press("Actions for the rule for Repo shop");
+  // `all()` does not wait: Escape before the menu is drawn would close Settings instead.
+  await expect(page.getByRole("menuitem").first()).toBeVisible();
   for (const m of await page.getByRole("menuitem").all()) await expect(m).toBeDisabled();
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("menuitem")).toHaveCount(0);
   await shot("offline");
   for (const tab of ["Bots", "Nodes", "Runtimes"]) {
     await open(tab);
