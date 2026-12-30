@@ -391,6 +391,7 @@ impl Whole {
                 }
             }
             Do::All(Step::Drain(n, true)) => self.fault_on("node drained under", n),
+            Do::All(Step::Silent(n)) => self.fault_on("network goes silent under", n),
             Do::Connect(n) => {
                 let conn = self.sys.nodes[n].conn;
                 let m = &mut self.at[n];
@@ -1248,8 +1249,18 @@ impl Whole {
             Msg::Services { .. } => w.0 == Kind::Service,
             _ => false,
         });
+        // It has the list, but its loop waits for an answer.
+        let unread = w.0 == Kind::Service && self.at[n].unread;
         // A task's run is only taken from a node that did not list it.
-        told || (w.0 == Kind::Task && self.at[n].linked != Some(p.conn))
+        told || unread || (w.0 == Kind::Task && self.at[n].linked != Some(p.conn))
+    }
+
+    /// Whether `d` is the arrival of a request to do `ask` about `w`.
+    pub fn asks(&self, d: &Do, w: Work, ask: Ask) -> bool {
+        matches!(*d, Do::Arrive(n, id, _) if self.sys.nodes[n]
+            .calls
+            .iter()
+            .any(|c| c.id == id && c.work == w && c.ask == ask))
     }
 
     // --- The steps.

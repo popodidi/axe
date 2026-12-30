@@ -33,7 +33,7 @@ use std::sync::Arc;
 use axe_model::coverage::Coverage;
 use axe_model::explore::{explore, Config, Subject};
 use axe_model::node::{self, Do, Life, Pid, Saw, Whole, CUT_AFTER, PAUSE, STOP_AFTER};
-use axe_model::parts::{End, Kind, Run, Work};
+use axe_model::parts::{End, Kind, Run, TaskState, Work};
 use axe_model::system::{
     Ask, Listed, Msg, Passed, Process, Reply, Report, Step, NODES,
 };
@@ -608,11 +608,6 @@ impl Rig {
             *down = self.look_at_server(n)?;
             if let Some(c) = &mut self.at[n].child {
                 if let Some(how) = c.try_wait().unwrap() {
-                    if trace() {
-                        for p in &self.at[n].procs {
-                            println!("  DBG at exit {how:?}: {p} {:?}", std::fs::read_to_string(format!("/proc/{p}/stat")));
-                        }
-                    }
                     self.at[n].child = None;
                     self.at[n].held.clear();
                     let s = match how.code() {
@@ -1415,18 +1410,14 @@ impl Rig {
 }
 
 impl Rig {
-    /// `e`, with what the nodes wrote when asked for.
+    /// `e`, with what the nodes wrote.
     fn explain(&self, e: String) -> String {
-        if !trace() {
-            return e;
-        }
         let log = |n: &str| std::fs::read_to_string(self.path(n).join("node.log"));
-        let logs = NODE.map(|n| log(n).unwrap_or_default());
-        if std::env::var_os("STOP").is_some() {
-            println!("FAILED {e}\n{}", logs.join("\n----\n"));
-            std::process::exit(7);
+        let logs = NODE.map(|n| format!("-- node {n} wrote:\n{}", log(n).unwrap_or_default()));
+        match trace() {
+            true => format!("{e}\n{}", logs.join("\n")),
+            false => e,
         }
-        format!("{e}\n{}", logs.join("\n----\n"))
     }
 }
 
@@ -1447,7 +1438,7 @@ impl Subject for Rig {
     }
 
     fn step(&mut self, d: &Do) -> Result<(), String> {
-        if std::env::var_os("AXE_MBT_TRACE").is_some() {
+        if trace() {
             println!("{:>4} {d}", self.b.model.now);
         }
         self.checked(d).map_err(|e| self.explain(e))
@@ -1455,10 +1446,19 @@ impl Subject for Rig {
 
     fn end(&mut self) -> Result<(), String> {
         let said = |e: String| format!("then, with every node back and all said: {e}");
-        for _ in 0..14 {
+        // Some things take a hold's time to come right; then they stay so.
+        let mut right = 0;
+        for _ in 0..40 {
             for _ in 0..300 {
                 let Some(d) = self.calm() else { break };
                 self.step(&d).map_err(|e| said(format!("{d}: {e}")))?;
+            }
+            right = match self.b.model.agree() {
+                Ok(()) => right + 1,
+                Err(_) => 0,
+            };
+            if right == 4 {
+                return Ok(());
             }
             for s in [Step::Pass, Step::Later(6)] {
                 self.step(&Do::All(s)).map_err(|e| said(format!("{s}: {e}")))?;
@@ -1488,28 +1488,284 @@ fn number(var: &str) -> Option<u64> {
     std::env::var(var).ok().and_then(|v| v.parse().ok())
 }
 
+// --- The processes that run sequences.
+
+/// Set for a process that runs a share of the suite: `<seed> <cases>`, or
+/// the name of one of [`STORIES`].
+const SHARE: &str = "AXE_TEST_NODE_SHARE";
+/// Where it writes what it reached.
+const REACHED: &str = "AXE_TEST_NODE_REACHED";
+
+/// Not a test of its own: a share of the sequences, with a clock of its own.
 #[test]
-fn try_it() {
-    let Some(cases) = number("TRY") else { return };
-    if std::env::var_os("STOP").is_some() {
-        let old = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |i| {
-            old(i);
-            println!("FAILED by a panic");
-            std::process::exit(8);
-        }));
-    }
+fn a_share_of_the_suite() {
+    let Ok(share) = std::env::var(SHARE) else {
+        return;
+    };
     let dir = tempfile::tempdir().unwrap();
     let clock = Shared::create(&dir.path().join("clock"), BEGIN);
     let mut all = Coverage::default();
-    let config = Config {
-        seed: number("AXE_MBT_SEED").unwrap_or(SEED),
-        cases,
-        steps: STEPS,
+    let story = STORIES.iter().find(|(name, _)| *name == share);
+    let failed = match (story, share.split_once(' ')) {
+        (Some((_, story)), _) => {
+            let mut rig = Rig::new(clock);
+            let r = story(&mut rig).and_then(|()| rig.end());
+            all.merge(&rig.b.model.cov);
+            r.err()
+        }
+        (_, Some((seed, cases))) => {
+            let config = Config {
+                seed: seed.parse().unwrap(),
+                cases: cases.parse().unwrap(),
+                steps: STEPS,
+                tries: if trace() { 0 } else { 40 },
+            };
+            let new = || Rig::new(clock.clone());
+            let r = explore(config, new, |r: Rig| all.merge(&r.b.model.cov));
+            r.err().map(|f| f.to_string())
+        }
+        _ => panic!("no such share: {share}"),
     };
-    let r = explore(config, || Rig::new(clock.clone()), |r: Rig| all.merge(&r.b.model.cov));
-    if let Err(f) = r {
-        panic!("the nodes, the server and the model disagree\n{f}");
+    if let Some(why) = failed {
+        panic!("the nodes, the server and the models disagree\n{why}");
     }
-    println!("{}", all.report("x", &node::declared()));
+    if let Some(file) = std::env::var_os(REACHED) {
+        std::fs::write(file, all.text()).unwrap();
+    }
+}
+
+/// Runs each share in a process of its own, all at once; what they reached.
+fn run(shares: &[String]) -> Coverage {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |i: usize| dir.path().join(i.to_string());
+    let started: Vec<Child> = shares
+        .iter()
+        .enumerate()
+        .map(|(i, share)| {
+            let out = std::fs::File::create(file(i)).unwrap();
+            let mut c = Command::new(std::env::current_exe().unwrap());
+            c.args([&own("a_share_of_the_suite"), "--exact", "--nocapture"])
+                .env(SHARE, share)
+                .env(REACHED, file(i).with_extension("reached"))
+                .stdin(Stdio::null())
+                .stdout(out.try_clone().unwrap())
+                .stderr(out);
+            c.spawn().unwrap()
+        })
+        .collect();
+    let ended: Vec<bool> = started
+        .into_iter()
+        .map(|mut c| c.wait().unwrap().success())
+        .collect();
+    let mut all = Coverage::default();
+    for (i, ok) in ended.into_iter().enumerate() {
+        let read = |f: PathBuf| std::fs::read_to_string(f).unwrap_or_default();
+        assert!(ok, "{}: {}", shares[i], read(file(i)));
+        let reached = read(file(i).with_extension("reached"));
+        all.merge(&Coverage::read(&reached).unwrap());
+    }
+    all
+}
+
+/// The sequences are shared out: each process begins with its own seed.
+const PROCESSES: u64 = 4;
+
+fn sequences(seed: u64) -> Coverage {
+    let cases = std::env::var("AXE_MBT_CASES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(600);
+    // One takes as long as many of the suite beside, which this count is for.
+    let each = (cases / 5 / PROCESSES).max(1);
+    let shares: Vec<String> = (0..PROCESSES)
+        .map(|i| format!("{} {each}", seed.wrapping_add(i)))
+        .collect();
+    let reached = run(&shares);
+    let title = format!("Holder and Link, with the real node (seed {seed})");
+    let report = reached.report(&title, &node::declared());
+    if let Some(dir) = std::env::var_os("AXE_MBT_REPORT").map(PathBuf::from) {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("real-node-{seed}.md")), &report).unwrap();
+    }
+    println!("{report}");
+    reached
+}
+
+/// The pinned seed: every declared fault must really have hit a task, a bot
+/// and a service.
+#[test]
+fn real_nodes_and_the_server_agree_on_who_runs_what() {
+    let missing = sequences(SEED).missing(&node::declared());
+    assert!(missing.is_empty(), "never happened: {missing:#?}");
+}
+
+/// Another seed whenever one is given: it only has to agree.
+#[test]
+fn real_nodes_agree_with_another_seed_too() {
+    let seed = number("AXE_MBT_SEED").or_else(|| number("PROPTEST_RNG_SEED"));
+    if let Some(seed) = seed.filter(|s| *s != SEED) {
+        sequences(seed);
+    }
+}
+
+// --- Sequences with a name.
+
+type Story = fn(&mut Rig) -> Result<(), String>;
+
+const STORIES: &[(&str, Story)] = &[
+    ("abort while the network is down", abort_while_cut_off),
+    ("a claim answered too late, offered again", late_claim_offered),
+    ("a claim answered too late, nothing offered", late_claim_alone),
+];
+
+#[test]
+fn the_named_sequences_hold() {
+    let names: Vec<String> = STORIES.iter().map(|s| s.0.to_string()).collect();
+    run(&names);
+}
+
+impl Rig {
+    /// Delivers everything but what `held` names, until nothing waits.
+    fn flow(&mut self, held: impl Fn(&Whole, &Do) -> bool) -> Result<(), String> {
+        for _ in 0..300 {
+            let mut next: Vec<Do> = self.requests().concat();
+            next.extend((0..NODES).flat_map(|n| [Do::Hear(n), Do::Carry(n)]));
+            let next = next.into_iter().find(|d| self.can(d) && !held(&self.b.model, d));
+            let Some(d) = next else { return Ok(()) };
+            self.step(&d)?;
+        }
+        Err("messages without end".into())
+    }
+
+    fn boot(&mut self) -> Result<(), String> {
+        (0..NODES).try_for_each(|n| self.step(&Do::Boot(n)))
+    }
+
+    /// `secs` go by, with a pass and all delivered each second.
+    fn live(&mut self, secs: Secs) -> Result<(), String> {
+        for _ in 0..secs {
+            self.step(&Do::All(Step::Later(1)))?;
+            self.step(&Do::All(Step::Pass))?;
+            self.flow(|_, _| false)?;
+        }
+        Ok(())
+    }
+
+    fn all(&mut self, s: Step) -> Result<(), String> {
+        let d = Do::All(s);
+        match self.can(&d) {
+            true => self.step(&d),
+            false => Err(format!("cannot be: {d}")),
+        }
+    }
+
+    /// The process of the open run of `w`, and its node.
+    fn runs(&self, w: Work) -> Option<(Node, Pid)> {
+        let o = self.b.model.open(w)?;
+        Some((o.node, self.b.model.at[o.node].runs.get(&o.run)?.pid?))
+    }
+}
+
+macro_rules! is {
+    ($what:expr) => {
+        if !$what {
+            return Err(format!("not so: {}", stringify!($what)));
+        }
+    };
+}
+
+/// The network drops under a task; its owner aborts it, tries to resume it
+/// and is refused; the network comes back.
+fn abort_while_cut_off(rig: &mut Rig) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    let resume = |rig: &mut Rig| {
+        let now = rig.b.model.now;
+        rig.all(Step::Put(0, TaskState::Pending(now), false))
+    };
+    rig.boot()?;
+    rig.live(6)?;
+    let (n, pid) = rig.runs(t).ok_or("the task does not run")?;
+
+    // The network drops: in progress, still held, and the agent keeps
+    // running.
+    rig.all(Step::Silent(n))?;
+    for _ in 0..7 {
+        rig.all(Step::Later(15))?;
+        rig.all(Step::Pass)?;
+    }
+    is!(!rig.b.model.nodes[n].link.connected());
+    is!(rig.b.model.tasks[0].state == TaskState::InProgress);
+    is!(rig.b.model.hold[&t].node() == Some(n));
+    is!(rig.runs(t) == Some((n, pid)) && alive(pid));
+
+    // Its owner aborts: escalated, the abort waits, the node knows nothing.
+    rig.all(Step::Abort(0))?;
+    rig.all(Step::Pass)?;
+    is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+    is!(rig.b.model.tasks[0].open.is_some_and(|o| o.stopping));
+    is!(rig.runs(t) == Some((n, pid)) && alive(pid));
+
+    // Someone resumes: refused.
+    resume(rig)?;
+    is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+
+    // The network is back: the node stops the agent and says so, the run is
+    // over and the hold given up. Then it can be resumed.
+    rig.all(Step::Back(n))?;
+    rig.live(25)?;
+    is!(!alive(pid));
+    is!(rig.b.model.tasks[0].open.is_none());
+    is!(rig.b.model.hold[&t].node().is_none());
+    is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+    resume(rig)?;
+    is!(rig.b.model.tasks[0].state != TaskState::Escalated);
+    rig.live(15)?;
+    is!(rig.runs(t).is_some_and(|(_, p)| p != pid && alive(p)));
+    Ok(())
+}
+
+/// The answer to a bot's claim is lost, and its hold runs out before the
+/// node can ask again. `offered`: the server offers the node the bot anew
+/// before that.
+fn late_claim(rig: &mut Rig, offered: bool) -> Result<(), String> {
+    let b = Work(Kind::Bot, 0);
+    rig.boot()?;
+    let mut claim = None;
+    for _ in 0..20 {
+        rig.all(Step::Later(1))?;
+        rig.all(Step::Pass)?;
+        rig.flow(|m, d| m.asks(d, b, Ask::Claim))?;
+        let mut waits = rig.requests().concat().into_iter();
+        claim = waits.find(|d| rig.b.model.asks(d, b, Ask::Claim));
+        if claim.is_some() {
+            break;
+        }
+    }
+    let Some(Do::Arrive(n, id, _)) = claim else {
+        return Err("no claim".into());
+    };
+    rig.step(&Do::Arrive(n, id, true))?;
+    is!(rig.b.model.open(b).is_some());
+    rig.all(Step::Silent(n))?;
+    for _ in 0..5 {
+        rig.all(Step::Later(15))?;
+        rig.all(Step::Pass)?;
+    }
+    is!(rig.b.model.open(b).is_none());
+    rig.all(Step::Back(n))?;
+    for _ in 0..if offered { 20 } else { 0 } {
+        rig.all(Step::Later(1))?;
+        rig.all(Step::Pass)?;
+        rig.flow(|m, d| m.asks(d, b, Ask::Claim))?;
+    }
+    rig.live(40)?;
+    Ok(())
+}
+
+fn late_claim_offered(rig: &mut Rig) -> Result<(), String> {
+    late_claim(rig, true)
+}
+
+fn late_claim_alone(rig: &mut Rig) -> Result<(), String> {
+    late_claim(rig, false)
 }

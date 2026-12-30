@@ -519,11 +519,6 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 format!("{run:?}"),
                 format!("{:?}", m.open.map(|o| self.runs[&o.run])),
             )?;
-            if std::env::var_os("AXE_MBT_TRACE").is_some() && (wakes > Some(0)) != m.woken {
-                let mut q = conn.prepare("SELECT key,due_at,created_at,run_id,redelivered,body FROM bot_wakes WHERE context_id=?1").unwrap();
-                let rows = q.query_map([self.contexts[b]], |r| Ok(format!("{:?} {:?} {:?} {:?} {:?} {:?}", r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get::<_,String>(2)?, r.get::<_,Option<i64>>(3)?, r.get::<_,i64>(4)?, r.get::<_,String>(5)?))).unwrap();
-                for r in rows { println!("WAKE {}", r.unwrap()); }
-            }
             same(
                 format!("whether a wake waits for bot {b}"),
                 (wakes > Some(0)).to_string(),

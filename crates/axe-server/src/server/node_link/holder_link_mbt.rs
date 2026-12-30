@@ -568,6 +568,7 @@ fn run(seed: u64, cases: u64) -> Coverage {
         seed,
         cases,
         steps: STEPS,
+        tries: u64::MAX,
     };
     clock::set(Some(BEGIN));
     let r = explore(config, Rig::new, |rig: Rig| all.merge(&rig.model.cov));

@@ -462,7 +462,7 @@ pub struct System {
     /// How often the owner changed a service of each node.
     changes: [u64; NODES],
     /// Answers to offers, on their connection: they count at the next pass.
-    said: Vec<(Node, u64, Work, i64, bool)>,
+    said: Vec<(Node, u64, Work, i64, bool, bool)>,
     /// What was known of connections that ended, for the next pass.
     ended: Vec<(Node, Side)>,
     /// The node that last held each work it does not hold any more, and
@@ -748,7 +748,7 @@ impl System {
             .collect();
         for (work, number) in &late {
             asked.remove(work);
-            self.said.push((n, conn, *work, *number, false));
+            self.said.push((n, conn, *work, *number, false, true));
         }
         late
     }
@@ -779,7 +779,7 @@ impl System {
     /// The answers to offers count, each by its number.
     fn answers(&mut self) {
         let now = self.now;
-        for (n, conn, w, number, yes) in std::mem::take(&mut self.said) {
+        for (n, conn, w, number, yes, sure) in std::mem::take(&mut self.said) {
             if yes {
                 self.holder(w, "the node says yes", |h| h.accept(number, now));
             } else {
@@ -788,7 +788,7 @@ impl System {
             }
             let p = &mut self.nodes[n];
             if p.conn == conn {
-                match yes {
+                match yes && sure {
                     true => p.side.refused.remove(&w),
                     false => p.side.refused.insert(w, now),
                 };
@@ -887,7 +887,6 @@ impl System {
         let mut wrong = String::new();
         let mut fits: Option<(System, [Vec<Msg>; NODES])> = None;
         let reported = (0..NODES).filter(|n| self.nodes[*n].side.report.is_some());
-        if std::env::var_os("AXE_MBT_TRACE").is_some() { println!("  DBG reports {:?} ended {:?} last {} look {} seen {:?} hold {:?}", self.nodes.iter().map(|n| (&n.side.report, n.side.news, &n.side.sent)).collect::<Vec<_>>(), self.ended, self.last, self.look, seen.services, (0..SERVICES).map(|i| (self.services[i].on_node, self.hold[&Work(Kind::Service, i)].state)).collect::<Vec<_>>()); }
         let maybe: Vec<Node> = reported.chain(self.ended.iter().map(|e| e.0)).collect();
         for some in 0..(1u32 << (gone + NODES)) {
             let mut s = self.clone();
@@ -925,7 +924,6 @@ impl System {
                     None => fits = Some((s, told)),
                 },
                 // The least the server may do says it best.
-                Err(e) if std::env::var_os("AXE_MBT_TRACE").is_some() && { println!("  combination {some}: {e}"); false } => {}
                 Err(e) if wrong.is_empty() => wrong = e,
                 Err(_) => {}
             }
@@ -1399,7 +1397,6 @@ impl System {
     /// The server hears `m` of `n`; the messages it sends at once.
     fn heard(&mut self, n: Node, m: Msg, old: bool) -> Vec<Msg> {
         let now = self.now;
-        if std::env::var_os("AXE_MBT_TRACE").is_some() { println!("  DBG heard {n} {m:?} old {old}"); }
         let mut out = vec![];
         match m {
             Msg::Read if !old => self.nodes[n].known = (now + 60, now + 60),
@@ -1409,19 +1406,17 @@ impl System {
                 yes,
                 full,
             } if !old => {
-                if self.nodes[n]
-                    .side
-                    .asked
-                    .get(&work)
-                    .is_some_and(|a| a.0 == number)
-                {
+                let asked = self.nodes[n].side.asked.get(&work);
+                if let Some((_, at)) = asked.filter(|a| a.0 == number) {
+                    // At the last moment, the server may have given it up.
+                    let sure = !self.real || now < at + PATIENCE;
                     self.nodes[n].side.asked.remove(&work);
                     if let Some(full) = full {
                         (self.nodes[n].side.room, self.nodes[n].side.full) = (true, full);
                     }
                     self.nodes[n].known = (now + 60, now + 60);
                     let conn = self.nodes[n].conn;
-                    self.said.push((n, conn, work, number, yes));
+                    self.said.push((n, conn, work, number, yes, sure));
                 }
             }
             Msg::Room if !old => {
