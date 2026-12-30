@@ -21,20 +21,21 @@ const NEVER = () => ({ dispose() {} });
 /**
  * The add-on reads a wrapped line from its start for every match in it, and
  * fails on one of thousands of rows (a minified file): it gets such a line in
- * pieces of this many rows.
+ * pieces of a few rows, half of one longer than any match.
  */
-const PIECE = 64;
+const pieceFor = (query: string, cols: number) => Math.max(8, 4 * Math.ceil(query.length / cols));
 
 /** Every match of `query`, from the top. */
 export function terminalMatches(term: Terminal, query: string): Match[] {
   const { active } = term.buffer;
+  const piece = pieceFor(query, term.cols);
   // How many rows of its line are above each row. The oldest row can be the rest of a line whose start is gone.
   const above = new Uint32Array(active.length);
   for (let y = 1; y < active.length; y++) if (active.getLine(y)?.isWrapped) above[y] = above[y - 1] + 1;
-  const found = matches(term, query, (y) => above[y] % PIECE > 0);
-  if (!above.some((n) => n >= PIECE)) return found;
+  const found = matches(term, query, (y) => above[y] % piece > 0);
+  if (!above.some((n) => n >= piece)) return found;
   // Cut elsewhere, for the matches over a cut.
-  const more = matches(term, query, (y) => above[y] > 0 && above[y] % PIECE !== PIECE / 2);
+  const more = matches(term, query, (y) => above[y] > 0 && above[y] % piece !== piece / 2);
   const cell = (m: Match) => m.row * term.cols + m.col;
   let end = 0;
   return [...found, ...more]

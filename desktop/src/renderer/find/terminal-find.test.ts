@@ -94,6 +94,11 @@ it("finds what is left of a line whose start is gone, and in a very long line", 
   // Some of them over the end of a row, and of a piece.
   await write(`${"x".repeat(91)}needle`.repeat(9_000));
   expect(terminalMatches(term, "needle")).toHaveLength(9_000);
+  // Words over many rows, wherever they start.
+  term.reset();
+  const long = Array.from({ length: 20_000 }, (_, i) => `n${i}`).join(" ");
+  await write(long);
+  for (let i = 50_000; i < 52_000; i += 130) expect(terminalMatches(term, long.slice(i, i + 990))).toEqual([{ row: Math.floor(i / 100), col: i % 100, size: 990 }]);
   term.dispose();
   open(20, 5, 10);
   await write("needle".repeat(200));
