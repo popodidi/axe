@@ -278,6 +278,9 @@ pub struct Peer {
     known: (Secs, Secs),
     /// Its owner settled what it ran: it has to dial before it gets work.
     void: bool,
+    /// Its connection is older than that, or than its new sign-on: what it
+    /// says of its services does not count.
+    stale: bool,
     pub runs: BTreeMap<Work, Proc>,
     pub services: BTreeMap<usize, Process>,
     /// Services it was told of and does not run, by the number they had.
@@ -514,6 +517,7 @@ impl System {
             woke: false,
             known: (0, 0),
             void: false,
+            stale: false,
             runs: BTreeMap::new(),
             services: BTreeMap::new(),
             stopped: BTreeMap::new(),
@@ -1014,7 +1018,7 @@ impl System {
         let now = self.now;
         let report = side.report.clone()?;
         // Nothing said under a sign-on that is void counts.
-        if self.nodes[n].removed || self.nodes[n].void {
+        if self.nodes[n].removed || self.nodes[n].stale {
             return None;
         }
         let settled = side.sent.is_some() && report.seq == side.seq;
@@ -1966,6 +1970,7 @@ impl System {
         }
         self.nodes[n].calls.clear();
         (self.nodes[n].known, self.nodes[n].void) = ((0, 0), true);
+        self.nodes[n].stale = true;
         // What it said of its services last may not be looked at any more.
         for (_, side) in self.ended.iter_mut().filter(|(m, _)| *m == n) {
             side.news = false;
@@ -2010,7 +2015,7 @@ impl System {
                     return vec![];
                 }
                 p.dialled = now;
-                p.known = (now + 60, now + 60);
+                (p.known, p.void) = ((now + 60, now + 60), false);
                 if !p.link.connected() {
                     p.link.state = Conn::Connecting;
                     self.cov.moved("link", from, "dials", "connecting");
@@ -2022,8 +2027,7 @@ impl System {
                 let from = p.link.name();
                 let old = p.link.up.front().map(|s| s.message.clone());
                 let again = p.link.connected();
-                // An older connection stays void until now.
-                p.void = false;
+                p.stale = false;
                 let lost = p.link.connect(now);
                 self.cov.moved("link", from, "connects", "catching up");
                 if again {

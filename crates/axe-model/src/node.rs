@@ -239,7 +239,9 @@ impl Machine {
     /// Whether it may still start service `s` under `number`.
     fn told(&self, s: usize, number: Option<i64>) -> bool {
         let old = self.before.iter();
-        let old = old.filter(|_| self.leaves() || self.unread || self.unsure);
+        // One that goes takes nothing new, but what it lost it lost.
+        let keeps = self.leaves() && self.wants(s).is_some();
+        let old = old.filter(|_| keeps || self.unread || self.unsure);
         let mut all = self.declared.iter().chain(old);
         all.any(|t| t.service == s && t.on && t.number == number)
     }
@@ -966,7 +968,13 @@ impl Whole {
             let told = at.wants(work.1);
             return match ask {
                 Ask::Key => {
-                    need!(at.told(work.1, number), "{what}, but was told {told:?}");
+                    // It may not have seen yet that it needs no number now.
+                    let free = told.is_some_and(|t| t.number.is_none());
+                    let mine = |f| self.sys.hold[&work].counts(n, f);
+                    need!(
+                        at.told(work.1, number) || (free && number.is_some_and(mine)),
+                        "{what}, but was told {told:?}"
+                    );
                     Ok(())
                 }
                 _ => Ok(()),
@@ -1050,7 +1058,6 @@ impl Whole {
     }
 
     fn up(&mut self, n: Node, work: Work, run: Option<Run>, pid: Pid) -> Res {
-        let now = self.sys.now;
         let at = &mut self.at[n];
         need!(at.on(), "{work} starts on node {n}, which is off");
         if work.0 == Kind::Service {
@@ -1061,9 +1068,10 @@ impl Whole {
                 number.is_some(),
                 "{work} starts on node {n}, which has no new key for it"
             );
+            let free = at.wants(work.1).is_some_and(|t| t.number.is_none());
             let new = Serves {
                 pid,
-                number: number.flatten(),
+                number: number.flatten().filter(|_| !free),
                 stopping: false,
             };
             at.rests.remove(&work.1);

@@ -1802,6 +1802,10 @@ const STORIES: &[(&str, Story)] = &[
         crashed_and_moved,
     ),
     (
+        "a service that crashed goes from a node that drains",
+        crashed_on_a_draining_node,
+    ),
+    (
         "a service that does not stop, cut off",
         stubborn_service_cut_off,
     ),
@@ -2059,6 +2063,37 @@ fn crashed_and_moved(rig: &mut Rig) -> Result<(), String> {
     is!(alive(again) && runs(rig, 1 - n).is_none());
     rig.live(20)?;
     is!(!alive(again) && runs(rig, 1 - n).is_some());
+    Ok(())
+}
+
+/// The same on a node that drains to exit, and waits for a task: it takes no
+/// new list, but does not start what it lost.
+fn crashed_on_a_draining_node(rig: &mut Rig) -> Result<(), String> {
+    let s = 1;
+    rig.boot()?;
+    rig.live(6)?;
+    let mut tasks = (0..TASKS).filter_map(|t| Some((t, rig.runs(Work(Kind::Task, t))?.0)));
+    let (t, n) = tasks.next().ok_or("no task runs")?;
+    if rig.can(&Do::All(Step::Move(s, n))) {
+        rig.all(Step::Move(s, n))?;
+        rig.live(20)?;
+    }
+    let runs = |rig: &Rig, n: Node| rig.b.model.at[n].services.get(&s).map(|p| p.pid);
+    is!(runs(rig, n).is_some());
+    rig.all(Step::Protect(t, true))?;
+    rig.step(&Do::Leave(n))?;
+    rig.live(2)?;
+    // After the second crash it pauses for longer.
+    rig.step(&Do::Fail(n, s))?;
+    rig.live(PAUSE)?;
+    is!(runs(rig, n).is_some());
+    rig.step(&Do::Fail(n, s))?;
+    rig.live(1)?;
+    is!(runs(rig, n).is_none());
+    rig.all(Step::Move(s, 1 - n))?;
+    rig.live(30)?;
+    is!(runs(rig, n).is_none() && runs(rig, 1 - n).is_some());
+    is!(rig.runs(Work(Kind::Task, t)).is_some_and(|r| r.0 == n));
     Ok(())
 }
 
