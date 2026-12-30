@@ -541,6 +541,16 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     guard((a: unknown) => (d.transcriber ? d.transcriber.transcribe(...validate.transcribe(a)) : refused(404, "Voice input is not available in this build"))),
   );
   handle(CH.cancelTranscribe, guard(() => (d.transcriber?.cancel(), ok(null))));
+  handle(CH.startLive, guard((id: unknown) => (d.transcriber ? d.transcriber.startLive(...validate.liveId(id)) : refused(404, "Voice input is not available in this build"))));
+  handle(CH.endLive, guard((id: unknown) => (d.transcriber ? d.transcriber.endLive(...validate.liveId(id)) : refused(404, "Voice input is not available in this build"))));
+  on(CH.liveAudio, (e, id, pcm) => {
+    if (!validSender(e.senderFrame, d.app)) return;
+    try {
+      d.transcriber?.liveAudio(...validate.liveAudio(id, pcm));
+    } catch {
+      // Audio that is none is dropped.
+    }
+  });
   const noStt = () => refused(404, "Speech models are not available in this build");
   const local = d.localStt;
   handle(CH.getLocalStt, guard(() => (local ? local.view() : noStt())));

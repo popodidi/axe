@@ -158,6 +158,12 @@
   content: attr(data-placeholder);
 }
 
+/* Dictated words before they are final. */
+.liveText {
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
 .capNotice {
   font-size: var(--text-caption);
   color: var(--text-tertiary);

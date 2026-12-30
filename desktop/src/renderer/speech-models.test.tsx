@@ -189,9 +189,9 @@ describe("the voice menu and the first use", () => {
     api.holding.add("transcribe");
     const { user } = await ready(api);
     fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
-    await eventually(() => expect(screen.getByRole("button", { name: "Stop and transcribe" }).hasAttribute("disabled")).toBe(false));
+    await eventually(() => expect(screen.getByRole("button", { name: "Stop and edit" }).hasAttribute("disabled")).toBe(false));
     await new Promise((r) => setTimeout(r, 1100));
-    fireEvent.click(screen.getByRole("button", { name: "Stop and transcribe" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop and edit" }));
     await eventually(() => expect(screen.getByTestId("voice-strip").dataset.voice).toBe("transcribing"));
     await user.click(screen.getByRole("button", { name: "Cancel transcription" }));
     expect(calls(api, "cancelTranscribe")).toEqual([[]]);

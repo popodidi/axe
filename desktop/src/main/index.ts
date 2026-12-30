@@ -467,6 +467,7 @@ function createWindow() {
     if (process.platform === "darwin" && !quitting) {
       e.preventDefault();
       win?.hide();
+      send(CH.windowClosed, null);
     }
   });
   win.on("closed", () => {
@@ -1136,7 +1137,7 @@ app.whenReady().then(async () => {
     fetchShown: (url) => session.defaultSession.fetch(url, { credentials: "omit" }),
     cli: { installer, profilesRoot: join(userData, "profiles"), copy: (t) => clipboard.writeText(t) },
     updates,
-    transcriber: new Transcriber({ axe, parakeet, dir: (id) => localStt!.dir(id) }),
+    transcriber: new Transcriber({ axe, parakeet, dir: (id) => localStt!.dir(id), say: (t) => send(CH.liveText, t) }),
     localStt,
     profiles: {
       store,

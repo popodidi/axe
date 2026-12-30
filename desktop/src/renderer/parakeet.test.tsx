@@ -31,9 +31,9 @@ const OFFER = { name: "Use Parakeet v2 for English?" };
 /** Records for over a second and stops. */
 async function dictate() {
   press();
-  await eventually(() => expect(screen.getByRole("button", { name: "Stop and transcribe" }).hasAttribute("disabled")).toBe(false));
+  await eventually(() => expect(screen.getByRole("button", { name: "Stop and edit" }).hasAttribute("disabled")).toBe(false));
   await new Promise((r) => setTimeout(r, 1100));
-  fireEvent.click(screen.getByRole("button", { name: "Stop and transcribe" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop and edit" }));
   await eventually(() => expect(screen.queryByTestId("voice-strip")).toBeNull());
 }
 async function language(user: Awaited<ReturnType<typeof ready>>["user"], name: string) {
@@ -79,6 +79,11 @@ describe("which model voice input uses", () => {
     }
     // A model of many languages keeps them.
     expect(modelFor(view(true, "whisper-small", "whisper-small"), "ja")).toBe("whisper-small");
+  });
+
+  it("lists the default first", () => {
+    expect(view(true, null).models[0].id).toBe(PARAKEET);
+    expect(view(false, null).models[0].id).toBe("sensevoice-small");
   });
 
   it("offers it only to a user with no pick, a working model, and English", () => {
@@ -131,7 +136,7 @@ describe("the offer", () => {
     api.sttFinish(PARAKEET);
     await settle();
     await dictate();
-    expect(calls(api, "transcribe").at(-1)).toEqual([PCM_MIME, 14, "auto", PARAKEET]);
+    expect(calls(api, "endLive")).toEqual([[3202]]);
     expect(api.profiles.app.sttModel).toBeNull();
   });
 });
@@ -148,7 +153,7 @@ describe("the language", () => {
     expect(calls(api, "transcribe").at(-1)).toEqual(["audio/webm;codecs=opus", 7, "ja", "sensevoice-small"]);
     await language(user, "English");
     await dictate();
-    expect(calls(api, "transcribe").at(-1)).toEqual([PCM_MIME, 14, "auto", PARAKEET]);
+    expect(calls(api, "endLive")).toEqual([[3202]]);
     // No setting was touched on the way.
     expect(calls(api, "setAppSettings")).toEqual([]);
   });
@@ -195,8 +200,12 @@ describe("failures", () => {
   it("a helper crash shows its message and keeps the typed text", async () => {
     const { api, user } = await ready((a) => a.parakeetMac(PARAKEET));
     await setComposerValue(user, composer(), "typed before");
-    api.transcribe = async () => ({ ok: false, status: 500, error: "Voice input stopped unexpectedly: nothing was added. Try again" });
+    const error = "Voice input stopped unexpectedly: nothing was added. Try again";
+    api.failing.set("endLive", { status: 500, error });
+    api.failing.set("transcribe", { status: 500, error });
     await dictate();
+    // The whole recording got a second try.
+    expect(calls(api, "transcribe")).toEqual([[PCM_MIME, 14, "auto", PARAKEET]]);
     expect(screen.getByRole("alert").textContent).toContain("Voice input stopped unexpectedly");
     expect(composerValue(composer())).toBe("typed before");
   });

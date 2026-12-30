@@ -1131,12 +1131,14 @@ for (const scheme of ["dark", "light"] as const) {
 
 /**
  * Voice input in Dark and Light (task 3671): idle (microphone and its
- * options), the options menu, recording (red dot, the field's red edge, a
- * moving meter, the time, Cancel and Done), transcribing, and the
- * transcript in the field, unsent until Enter. The screenshots are the
- * visual check (`test-results/`).
+ * options), the options menu, recording (the field's red edge, a moving
+ * meter, Cancel, Stop and Send beside the field), transcribing, and the
+ * transcript in the field, unsent until Enter; then the same with Parakeet,
+ * whose words show while the user speaks. The screenshots are the visual
+ * check (`test-results/`).
  */
-type VoiceLab = { lab: { api: { calls: { method: string }[]; transcript: string; holding: Set<string>; release(): void } } };
+type VoiceApi = { calls: { method: string }[]; transcript: string; holding: Set<string>; disk: Map<string, string>; release(): void; parakeetMac(): void; sttFinish(m: string): void; hears(fixed: string, text?: string): void };
+type VoiceLab = { lab: { api: VoiceApi } };
 for (const scheme of ["dark", "light"] as const) {
   test(`voice input: recording state, review before send (${scheme})`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: scheme });
@@ -1167,8 +1169,8 @@ for (const scheme of ["dark", "light"] as const) {
     await page.getByRole("button", { name: "Start voice input" }).click();
     const strip = page.getByTestId("voice-strip");
     await expect(strip).toHaveAttribute("data-voice", "recording");
-    await expect(composer).toBeHidden();
-    // Unmistakable: the red dot and the field's red edge, a meter that moves.
+    // The typed text stays. Unmistakable: the field's red edge, a meter that moves.
+    await expect(composer).toHaveText("Quick note:");
     const danger = await page.evaluate(() => {
       const probe = document.createElement("span");
       probe.style.color = "var(--status-danger)";
@@ -1177,15 +1179,15 @@ for (const scheme of ["dark", "light"] as const) {
       probe.remove();
       return c;
     });
-    expect(await strip.locator("[data-live]").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(danger);
     await expect.poll(() => strip.evaluate((e) => getComputedStyle(e.parentElement!).borderTopColor)).toBe(danger);
     const bars = () => page.getByTestId("voice-meter").evaluate((e) => [...e.children].map((b) => getComputedStyle(b).transform).join("|"));
     const first = await bars();
     await expect.poll(bars).not.toBe(first);
-    await expect(strip.getByRole("status")).toHaveAttribute("aria-label", /^Recording 0:0[1-9]$/, { timeout: 4000 });
+    await expect(strip.getByRole("status")).toHaveText("Listening…");
+    await page.waitForTimeout(1000);
     await shot("3-recording");
 
-    await strip.getByRole("button", { name: "Stop and transcribe" }).click();
+    await strip.getByRole("button", { name: "Stop and edit" }).click();
     await expect(strip).toHaveAttribute("data-voice", "transcribing");
     await shot("4-transcribing");
     await page.evaluate(() => (window as unknown as VoiceLab).lab.api.release());
@@ -1195,6 +1197,94 @@ for (const scheme of ["dark", "light"] as const) {
     await shot("5-transcribed");
     await page.keyboard.press("Enter");
     await expect.poll(() => calls("sendMessage")).toBe(1);
+  });
+
+  test(`live text: words while speaking, nothing jumps, Send (${scheme})`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/");
+    const card = page.locator('[data-testid="hud-card"]');
+    const shot = (name: string) => card.screenshot({ path: info.outputPath(`${scheme}-live-${name}.png`) });
+    const composer = page.getByLabel("Message", { exact: true });
+    const row = page.locator('[data-composer-row]').first();
+    const strip = page.getByTestId("voice-strip");
+    const start = page.getByRole("button", { name: "Start voice input" });
+    const hears = (fixed: string, text = "") => page.evaluate(([f, t]) => (window as unknown as VoiceLab).lab.api.hears(f, t), [fixed, text]);
+    await expect(start).toBeVisible();
+    await page.evaluate(() => {
+      const { api } = (window as unknown as VoiceLab).lab;
+      api.parakeetMac();
+      api.sttFinish("parakeet-tdt-0.6b-v2");
+      api.transcript = "Could you ask the team to move the release to Thursday, because the last test run found two problems, and send me a short summary this evening?";
+      api.holding.add("endLive");
+    });
+
+    const idle = (await row.boundingBox())!;
+    await start.click();
+    await expect(strip).toHaveAttribute("data-voice", "recording");
+    await expect(composer).toBeFocused();
+    await shot("1-listening");
+    // Starting moves nothing: the box is as high as it was.
+    expect((await row.boundingBox())!.height).toBe(idle.height);
+    await strip.getByRole("button", { name: "Cancel voice input" }).click();
+    await expect(strip).toHaveCount(0);
+
+    await composer.fill("For Monday:");
+    await start.click();
+    await expect(strip).toHaveAttribute("data-voice", "recording");
+    const send = strip.getByRole("button", { name: "Send" });
+    const words = "Could you ask the team to move the release to Thursday because the last test run found two problems and".split(" ");
+    const live = composer.locator("[data-live-text]");
+    let [height, right] = [0, (await send.boundingBox())!.x];
+    for (let n = 1; n <= words.length; n++) {
+      await hears("", words.slice(0, n).join(" "));
+      await expect(live).toContainText(words[n - 1]);
+      const box = (await row.boundingBox())!;
+      // It only grows, upward and by whole lines, and the buttons stay under the pointer.
+      expect(box.height).toBeGreaterThanOrEqual(height);
+      expect(Math.abs(box.y + box.height - (idle.y + idle.height))).toBeLessThan(1);
+      expect((await send.boundingBox())!.x).toBe(right);
+      [height, right] = [box.height, (await send.boundingBox())!.x];
+      if (n === 4) await shot("2-words");
+    }
+    // Shorter again: the box keeps its height.
+    await hears("", words.slice(0, 5).join(" "));
+    expect((await row.boundingBox())!.height).toBe(height);
+    await hears("Could you ask the team to move the release to Thursday, because the last test run found two problems,", "and send me a short");
+    const style = await live.evaluate((e) => [getComputedStyle(e).fontStyle, getComputedStyle(e).color, getComputedStyle(e.parentElement!).color]);
+    expect(style[0]).toBe("italic");
+    expect(style[1]).not.toBe(style[2]);
+    await shot("3-long");
+    expect(await page.evaluate(() => [...(window as unknown as VoiceLab).lab.api.disk.values()].join())).not.toContain("release to Thursday");
+
+    await page.waitForTimeout(600);
+    await strip.getByRole("button", { name: "Stop and edit" }).click();
+    await expect(strip).toHaveAttribute("data-voice", "transcribing");
+    await expect(live).toContainText("send me a short");
+    await shot("4-finishing");
+    await page.evaluate(() => (window as unknown as VoiceLab).lab.api.release());
+    await expect(composer).toHaveText(/^For Monday: Could you .* this evening\?$/);
+    await expect(live).toHaveCount(0);
+    await expect(composer).toBeFocused();
+    await shot("5-text");
+    const sent = () => page.evaluate(() => (window as unknown as VoiceLab).lab.api.calls.filter((c) => c.method === "sendMessage").length);
+    expect(await sent()).toBe(0);
+
+    // The same with Send, by its key.
+    await composer.fill("");
+    await start.click();
+    await expect(strip).toHaveAttribute("data-voice", "recording");
+    await hears("", "Thanks a lot");
+    await page.evaluate(() => {
+      const { api } = (window as unknown as VoiceLab).lab;
+      api.transcript = "Thanks a lot!";
+      api.holding.clear();
+    });
+    await page.waitForTimeout(1100);
+    await page.keyboard.press("Enter");
+    await expect.poll(sent).toBe(1);
+    await expect(composer).toHaveText("");
+    await expect(strip).toHaveCount(0);
+    await shot("6-sent");
   });
 }
 

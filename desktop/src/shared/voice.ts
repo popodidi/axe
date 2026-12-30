@@ -31,6 +31,15 @@ export const MAX_VOICE_BYTES = 20 << 20;
 /** Raw audio, what the Parakeet helper takes: 16 kHz mono, 16-bit little-endian. */
 export const PCM_MIME = "audio/pcm;rate=16000";
 
+/** Text while the user speaks: `fixed` stays (but for the final pass over the
+ * whole recording), `text` is the sentence being spoken. With `error` there
+ * is no more of it. */
+export type LiveText = { id: string; fixed: string; text: string; error?: string };
+/** A live recording's id, made by the renderer. */
+export const LIVE_ID = /^[A-Za-z0-9-]{8,64}$/;
+/** More than a chunk of raw audio ever is (ten seconds). */
+export const MAX_LIVE_CHUNK = 320_000;
+
 /** `model`: the one to run (absent: `axe transcribe`'s default). */
 export type VoiceAudio = { bytes: Uint8Array; mime: string; language: VoiceLanguage; model?: string };
 /** What `axe transcribe` heard: the text (empty: no speech), and the detected language. */

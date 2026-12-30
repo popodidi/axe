@@ -24,7 +24,7 @@ import type { PrivacyApi } from "./privacy";
 import type { SettingsSection } from "./settings-sections";
 import type { TelemetryNote } from "./telemetry-note";
 import type { TerminalCall, TerminalEvent } from "./terminal";
-import { MAX_VOICE_BYTES, PCM_MIME, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
+import { LIVE_ID, MAX_LIVE_CHUNK, MAX_VOICE_BYTES, PCM_MIME, VOICE_LANGUAGES, type LiveText, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
 export type { MessageEditBody, Result };
 
@@ -149,8 +149,16 @@ export type AxeApi = {
   /** Transcribes a voice recording on this Mac (the bundled `axe
    * transcribe`); sends nothing. 404 without a bundled axe. */
   transcribe(a: VoiceAudio): Promise<Result<Transcribed>>;
-  /** Kills the transcription in progress (its `axe` child). */
+  /** Kills the transcription in progress (its `axe` child, or the live one). */
   cancelTranscribe(): Promise<Result<null>>;
+  /** Text while the user speaks (`hasLiveText` models): starts recording `id`,
+   * takes its audio as it is recorded (`PCM_MIME`), and ends with its final text. */
+  startLive(id: string): Promise<Result<null>>;
+  liveAudio(id: string, pcm: Uint8Array): void;
+  endLive(id: string): Promise<Result<Transcribed>>;
+  onLiveText(cb: (t: LiveText) => void): () => void;
+  /** The window was closed (hidden): voice input stops. */
+  onWindowClosed(cb: () => void): () => void;
   // Speech-to-text models (shared/stt.ts). This Mac's, for voice input
   // (the bundled `axe stt … --local`): a download's progress shows in
   // `getLocalStt` (`onLocalStt` says when to read it again).
@@ -431,6 +439,11 @@ export const CH = {
   resolveRefs: "axe:resolve-refs",
   transcribe: "axe:transcribe",
   cancelTranscribe: "axe:cancel-transcribe",
+  startLive: "axe:start-live",
+  liveAudio: "axe:live-audio",
+  endLive: "axe:end-live",
+  liveText: "axe:live-text",
+  windowClosed: "axe:window-closed",
   getLocalStt: "axe:get-local-stt",
   localStt: "axe:local-stt",
   installLocalStt: "axe:install-local-stt",
@@ -994,6 +1007,14 @@ export const validate = {
     if (!language) throw new InvalidPayload("language: one of the voice languages");
     const model = r.model === undefined ? {} : { model: validate.sttModel(r.model)[0] };
     return [{ bytes: r.bytes, mime: r.mime, language: language as VoiceLanguage, ...model }] as const;
+  },
+  liveId(id: unknown) {
+    if (typeof id !== "string" || !LIVE_ID.test(id)) throw new InvalidPayload("id: a live recording's id");
+    return [id] as const;
+  },
+  liveAudio(id: unknown, pcm: unknown) {
+    if (!(pcm instanceof Uint8Array) || pcm.byteLength === 0 || pcm.byteLength % 2 || pcm.byteLength > MAX_LIVE_CHUNK) throw new InvalidPayload("pcm: some 16-bit audio");
+    return [validate.liveId(id)[0], pcm] as const;
   },
   sttModel(m: unknown) {
     if (typeof m !== "string" || !MODEL_ID.test(m)) throw new InvalidPayload("model: a speech model id");

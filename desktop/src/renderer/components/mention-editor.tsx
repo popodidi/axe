@@ -22,7 +22,7 @@ import { actionIcons, refIcons } from "@axe-os/tokens";
 import { closeHistory, history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import type { Node as PMNode } from "prosemirror-model";
-import { EditorState, NodeSelection, Plugin, Selection, TextSelection } from "prosemirror-state";
+import { EditorState, NodeSelection, Plugin, PluginKey, Selection, TextSelection } from "prosemirror-state";
 import { Decoration, DecorationSet, EditorView, type NodeView } from "prosemirror-view";
 import {
   forwardRef,
@@ -102,7 +102,8 @@ export type MentionEditorProps = {
   /** Short recipient/context name exposed as `data-composer-context`. */
   composerContext?: string;
   disabled?: boolean;
-  hidden?: boolean;
+  /** Words being dictated, shown after the text; no part of it. */
+  liveText?: string;
   slashCommands?: SlashCommandRegistry;
   slashContext?: SlashCommandContext;
   onSlashUnavailable?: (reason: string) => void;
@@ -112,6 +113,8 @@ export type MentionEditorProps = {
   onLongPaste: (rawText: string) => void;
   onVoiceShortcut?: () => void;
 };
+
+const liveTextKey = new PluginKey<string>("live-text");
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -212,7 +215,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       ariaDescription,
       composerContext,
       disabled = false,
-      hidden = false,
+      liveText = "",
       slashCommands = DEFAULT_SLASH_COMMANDS,
       slashContext,
       onSlashUnavailable,
@@ -688,6 +691,25 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         },
       });
 
+      const liveTextPlugin = new Plugin<string>({
+        key: liveTextKey,
+        state: { init: () => "", apply: (tr, was) => (tr.getMeta(liveTextKey) as string | undefined) ?? was },
+        props: {
+          decorations(state) {
+            const words = liveTextKey.getState(state);
+            if (!words) return DecorationSet.empty;
+            const typed = state.doc.textContent;
+            const span = document.createElement("span");
+            span.className = styles.liveText;
+            span.setAttribute("data-live-text", "");
+            // The state is announced (VoiceStrip), not every changing word.
+            span.setAttribute("aria-hidden", "true");
+            span.textContent = (typed && !/\s$/.test(typed) ? " " : "") + words;
+            return DecorationSet.create(state.doc, [Decoration.widget(state.doc.content.size - 1, span, { side: 1, ignoreSelection: true })]);
+          },
+        },
+      });
+
       const backspaceCommand = chainCommands(atomicBackspace, deleteSelection, joinBackward);
       const deleteCommand = chainCommands(atomicDelete, deleteSelection, joinForward);
 
@@ -696,6 +718,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         plugins: [
           history(),
           slashCommandPlugin,
+          liveTextPlugin,
           keymap({
             "Mod-z": undo,
             "Mod-Shift-z": redo,
@@ -999,9 +1022,9 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
           },
           keydown(v, event) {
             // Alt+Space push-to-talk shortcut (composer.tsx contract)
-            if (event.altKey && !event.metaKey && !event.ctrlKey && event.code === "Space" && !event.repeat) {
+            if (event.altKey && !event.metaKey && !event.ctrlKey && event.code === "Space") {
               event.preventDefault();
-              callbacksRef.current.onVoiceShortcut?.();
+              if (!event.repeat) callbacksRef.current.onVoiceShortcut?.();
               return true;
             }
 
@@ -1111,11 +1134,19 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // Keep dynamic ARIA attributes and hidden state on ProseMirror DOM in sync.
+    useLayoutEffect(() => {
+      const view = viewRef.current;
+      const host = hostRef.current;
+      if (!view || !host || liveTextKey.getState(view.state) === liveText) return;
+      view.dispatch(view.state.tr.setMeta(liveTextKey, liveText));
+      // The newest words stay in sight.
+      if (liveText) host.scrollTop = host.scrollHeight;
+    }, [liveText]);
+
+    // Keep dynamic ARIA attributes on ProseMirror DOM in sync.
     useEffect(() => {
       const el = viewRef.current?.dom;
       if (!el) return;
-      el.hidden = hidden;
       el.setAttribute("aria-label", ariaLabel);
       if (ariaDescription) {
         el.setAttribute("aria-describedby", descId);
@@ -1157,7 +1188,6 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         el.removeAttribute("aria-activedescendant");
       }
     }, [
-      hidden,
       ariaLabel,
       ariaDescription,
       descId,
@@ -1319,10 +1349,9 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         <div
           ref={hostRef}
           className={styles.host}
-          hidden={hidden}
           data-composer-host={variant}
         >
-          {empty && <span className={styles.placeholder}>{placeholder}</span>}
+          {empty && !liveText && <span className={styles.placeholder}>{placeholder}</span>}
         </div>
         {capNotice && (
           <div className={styles.capNotice} role="status">
@@ -1339,7 +1368,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         </div>
         <SlashCommandPicker data-command="chat.write"
           id={slashPickerId}
-          open={slashPickerOpen && !hidden}
+          open={slashPickerOpen}
           caret={caretRect}
           paneRect={paneRect}
           query={slashTrigger?.query ?? ""}
@@ -1350,7 +1379,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
         />
         <MentionPicker data-command="chat.write"
           id={pickerId}
-          open={pickerOpen && !hidden}
+          open={pickerOpen}
           caret={caretRect}
           paneRect={paneRect}
           query={trigger?.query ?? ""}

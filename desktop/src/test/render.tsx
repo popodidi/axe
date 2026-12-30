@@ -69,7 +69,8 @@ export function composerValue(el: HTMLElement | null | undefined): string {
     return paras
       .map((p, paraIndex) => {
         let out = "";
-        const nodes = [...p.childNodes];
+        // Live dictation is shown in the field, not part of its text.
+        const nodes = [...p.childNodes].filter((n) => !(n instanceof HTMLElement && n.hasAttribute("data-live-text")));
         const meaningful = nodes.filter(
           (n) =>
             !(
@@ -94,6 +95,9 @@ export function composerValue(el: HTMLElement | null | undefined): string {
   }
   return el.textContent ?? "";
 }
+
+/** The dictated words on screen that are not text yet. */
+export const liveText = (el: HTMLElement | null | undefined) => el?.querySelector("[data-live-text]")?.textContent?.trim() ?? "";
 
 /** Replaces the plain-text contents of a MentionEditor in jsdom tests via real clipboard/keyboard events. */
 export async function setComposerValue(

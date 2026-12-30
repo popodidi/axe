@@ -269,9 +269,6 @@
 .row[data-voice="recording"]:focus-within {
   border-color: var(--status-danger);
 }
-.input[hidden] {
-  display: none;
-}
 .note {
   padding-inline: var(--composer-optical-indent);
   font-size: var(--text-label);
