@@ -247,6 +247,12 @@ impl Machine {
         self.pending || self.runs.values().any(|m| m.noted)
     }
 
+    /// All it has open are runs whose end it told, and it has some.
+    fn only_told(&self) -> bool {
+        let mut runs = self.runs.values();
+        !self.runs.is_empty() && self.claims.is_empty() && runs.all(|m| m.told)
+    }
+
     fn run_of(&self, pid: Pid) -> Option<Run> {
         let mut all = self.runs.iter();
         all.find(|(_, m)| m.pid == Some(pid)).map(|(r, _)| *r)
@@ -851,9 +857,11 @@ impl Whole {
             }
             // Told to stop while the server cannot be reached: it cannot
             // say what ended, and starts again only once that is settled.
-            Saw::Exits(false)
+            // It may end well when only the answers to that were lost.
+            Saw::Exits(well)
                 if matches!(self.at[n].life, Life::Stopping(_))
-                    && (self.at[n].busy || self.at[n].gave_up) =>
+                    && (self.at[n].busy || self.at[n].gave_up)
+                    && (!well || self.at[n].only_told()) =>
             {
                 self.left(n)?;
                 let at = &mut self.at[n];
