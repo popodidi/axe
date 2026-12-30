@@ -257,8 +257,8 @@ impl Host for Db {
     fn bot_selected_runtime_ok(&self, _: &str, _: &str, _: &str) -> Result<(), ServiceError> {
         Ok(())
     }
-    fn bot_wake_hold(&self, _: &axe_core::bot::Bot) -> Value {
-        Value::Null
+    fn bot_wake_hold(&self, _: &axe_core::bot::Bot) -> Option<axe_core::bot::WakeHold> {
+        None
     }
     fn bot_edit(
         &self,
@@ -589,7 +589,12 @@ impl Host for Db {
         ))
     }
     fn node_warn_drain(&self, _: &str, _: bool, _: i64) {}
-    fn node_migrate_plan(&self, _: &str, _: &str, _: bool) -> Result<Vec<Value>, ServiceError> {
+    fn node_migrate_plan(
+        &self,
+        _: &str,
+        _: &str,
+        _: bool,
+    ) -> Result<Vec<axe_core::node_bind::BotMove>, ServiceError> {
         Err(ServiceError::bad_request("not in this test"))
     }
     fn node_removed(&self, _: &str, _: i64) -> Vec<String> {

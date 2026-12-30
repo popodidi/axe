@@ -61,7 +61,7 @@ axe form ask --channel tg --bot ops --purpose "Deploy token" --field token:secre
   App button the server sends the owner, pasted into the chat, a `.sealed`
   file, or `axe form submit`.
 - The server keeps ciphertext in memory only, until the node takes the
-  reply (or 15 minutes pass), and records only names and outcomes. Open
+  reply (or the form expires), and records only names and outcomes. Open
   forms' signed specs (no reply, sealed or not) are kept in `forms.json`
   next to the database, so a server restart keeps their links working until
   they expire; a reply held at the restart is dropped and must be sent again
@@ -102,7 +102,7 @@ axe Desktop renders the card in chat
 field controls as runtime sign-in (`sealed-form-fields.tsx`):
 
 - It verifies the link's signed spec in the app and seals the values there
-  to the node's key (`desktop/src/shared/sealing.ts`, the shared
+  to the node's key (`packages/client-core/src/sealing.ts`, the shared
   [`packages/sealed-form`](../../../packages/sealed-form/README.md)); only the
   sealed reply crosses to the app's main process (up to 256 KiB, the
   server's cap) and to `POST /api/forms/<id>/submit`. A file is read in the
@@ -167,7 +167,7 @@ page = "auto"        # default; or "instance", "public"
   browser's WebCrypto and passkeys, which browsers give only to a secure
   context (HTTPS or `localhost`), and Telegram opens only HTTPS Mini Apps,
   so an `http` domain (a LAN name such as `axe.lan`) or no domain at all
-  (a Telegram-only server, `axe mono`) uses the public page.
+  (a Telegram-only server) uses the public page.
 - `instance`: always the instance page. It needs `[server] domain` over
   HTTPS, or a loopback domain for local testing (`localhost:8790`, where
   Telegram buttons cannot open it); the server refuses to start otherwise.

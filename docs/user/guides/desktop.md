@@ -412,7 +412,7 @@ store widgets, links a web page sends to a new window, and notifications
   overview such as **Pulse** or **Tasks**, a store widget or a doc on the home
   screen of the phone app; **Unpin from phone** takes it off. The server keeps
   one list for all your phones and tablets, and `axe pin` changes it too. The
-  items are missing on a server older than this release, and in a pane that
+  items are missing on a server without pins, and in a pane that
   shows one task, run, chat, file or web page.
 - **Right-click a row in ⌘K** for the menu of what it opens.
 - **Right-click text:** selected text has **Copy** and, on a Mac, **Look up**,
@@ -485,12 +485,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   Inner conversation headers hold only conversation and thread actions.
 - **Workspace (Canvas):** the inset card under the strip (`desktop/src/renderer/canvas/`).
   When empty it shows the dot canvas; when populated it renders a recursive
-  binary split-tree of bundled `canvas.widget.v1` presets (`axe.doc`,
-  `axe.blob`, `axe.task`, `axe.run`, `axe.chat`, `axe.browser`, `axe.terminal`,
-  and the overviews
-  `axe.tasks`, `axe.cost`, `axe.runs`, `axe.attention`, `axe.services`,
-  `axe.fleet`, `axe.goals` and `axe.pulse`) backed by the shared Main-hosted data hub
-  (`@axe-os/data-hub`):
+  binary split-tree of the built-in widgets (`WIDGETS` in
+  `packages/client-core/src/widgets.ts`) and those from the store, backed by the
+  shared Main-hosted data hub (`@axe-os/data-hub`):
   - **Out of sight, no traffic:** a pane in a background tab (or behind a
     zoomed one), and every view of a hidden or minimized window, loads nothing
     while hidden and keeps its last data, drafts, scroll and selection. When
@@ -600,7 +597,7 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     - An agent cannot type into a terminal or read its text. It sees one only
       in a screenshot, which [asks you as for any pane](#5e-remote-control).
       What a terminal shows is in no log.
-  - **Read-only overviews** (`desktop/src/renderer/canvas/presets/`), opened
+  - **Read-only overviews**, opened
     from **⌘K** (**Tasks**, **Cost & Usage**, **Runs**, **Attention**,
     **Services**, **Fleet**, **Goals**, **Pulse**) or
     with `workspace.pane.open`,

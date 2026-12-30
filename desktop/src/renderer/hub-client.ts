@@ -126,6 +126,13 @@ function emptySnapshot(spec: ViewSpec): ViewSnapshot {
         error: null,
         errorStatus: null,
       };
+    case "bot.detail":
+    case "node.detail":
+      return { ...spec, status: "loading", detail: null, error: null } as ViewSnapshot;
+    case "node.logs":
+      return { ...spec, status: "loading", log: null, error: null };
+    case "rules.list":
+      return { ...spec, status: "loading", rules: [], error: null };
     case "docs.list":
       return { kind: "docs.list", prefix: spec.prefix, status: "loading", docs: [], error: null };
     case "tasks.list":

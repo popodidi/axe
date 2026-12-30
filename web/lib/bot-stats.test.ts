@@ -8,17 +8,7 @@ import {
   trendOf,
   type BotData,
 } from "./bot-stats";
-import {
-  asRun,
-  botHold,
-  archiveSummary,
-  botStatus,
-  poolSummary,
-  visibleBots,
-  profileHistory,
-  type BotRun,
-  type Wake,
-} from "./bots";
+import { asRun, botHold, poolSummary, profileHistory, type BotRun, type Wake } from "./bots";
 const DAY = 86400000;
 const START = Date.UTC(2026, 10, 1);
 const range = { start: START, end: START + 7 * DAY };
@@ -235,29 +225,6 @@ describe("bot stats", () => {
   });
 });
 describe("bot model", () => {
-  it("labels attention before paused", () => {
-    expect(botStatus({ state: "paused", attention: true })).toBe("Needs attention");
-    expect(botStatus({ state: "paused", attention: false })).toBe("Paused");
-    expect(botStatus({ state: "active", attention: false })).toBe("Active");
-    expect(botStatus({ state: "paused", attention: true, archived: true })).toBe("Archived");
-  });
-  it("hides archived bots unless asked, and says what archiving did", () => {
-    const bots = [{ name: "a" }, { name: "b", archived: true }, { name: "c", archived: false }];
-    expect(visibleBots(bots, false).map((b) => b.name)).toEqual(["a", "c"]);
-    expect(visibleBots(bots, true)).toHaveLength(3);
-    const off = { bot: "b", state: "active", live_run: 7, wakes: 2, schedules: ["daily"], services: ["web", "db"], telegram: "active" };
-    // An archive now refuses a bot with services (open work): it lists none.
-    expect(archiveSummary("archive", { ...off, services: [], transfer_to: "bot:cos" })).toBe(
-      "Archived: open work given to bot:cos; live run #7 stopped; 2 queued wakes cancelled; schedules paused: daily; Telegram disabled.",
-    );
-    expect(archiveSummary("archive", { bot: "b", state: "paused", wakes: 0, schedules: [], services: [] })).toBe("Archived.");
-    expect(archiveSummary("unarchive", { bot: "b", state: "paused", wakes: 0, schedules: [], services: [] })).toBe(
-      "Unarchived: still paused.",
-    );
-    expect(archiveSummary("unarchive", { ...off, telegram: "active" })).toBe(
-      "Unarchived: active again; schedules resumed: daily; services started: web, db; Telegram back on.",
-    );
-  });
   it("maps bot runs to RunList runs", () => {
     const r = asRun(run(9, t(0), t(0, 1), { session_id: "abc" }));
     expect(r.task_id).toBe(0);

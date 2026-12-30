@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { resetOwnerAsk } from "@axe-os/client-core/bots";
 import { useLive } from "../../lib/live-load";
 import { getJson } from "../../lib/store";
 import { errorText, portalWrite } from "../../lib/portal-write";
@@ -11,7 +12,7 @@ import { PageHeader } from "./page-header";
 import { Runtimes, type RuntimesControls } from "./runtimes";
 import { RuntimesByNode, Rules } from "./fleet-settings";
 import { useBotNodes, useFleet, useNodeRuntimes } from "./nodes";
-import { enrolled } from "../../lib/nodes";
+import { enrolled } from "@axe-os/client-core/fleet-nodes";
 import { Checklist, ChecklistTitle } from "./start-panel";
 import styles from "./bot-settings.module.css";
 import stats from "./stats.module.css";
@@ -154,10 +155,10 @@ export function Settings({
         <AlertDialog
           open={confirm}
           onOpenChange={setConfirm}
-          title="Reset owner?"
-          description="Bots stop taking this account's messages as the owner's until someone pairs again."
+          title={resetOwnerAsk.title}
+          description={resetOwnerAsk.description}
           cancelLabel="Keep"
-          confirmLabel="Reset owner"
+          confirmLabel={resetOwnerAsk.confirm}
           errorText={errorText}
           onConfirm={reset}
         />

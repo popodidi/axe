@@ -13,6 +13,7 @@
     "test:browser": "playwright test"
   },
   "dependencies": {
+    "@axe-os/client-core": "*",
     "@axe-os/ui": "*",
     "@axe/sealed-form": "*",
     "next": "^16.0.0",

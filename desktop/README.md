@@ -204,7 +204,7 @@ component shows inside the chat card for a connected server without a bot.
 
 A login's form is verified and its secret sealed to the node's key in the
 renderer with the shared `@axe/sealed-form` module (`packages/sealed-form`,
-`src/shared/sealing.ts`); only the sealed reply crosses IPC
+`src/shared/sealing.ts`, `packages/client-core/src/sealing.ts`); only the sealed reply crosses IPC
 (`validate.submitForm`).
 
 Every new profile starts from `src/shared/fresh-ui-state.ts`: Full chat, the

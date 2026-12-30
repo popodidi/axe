@@ -1,4 +1,5 @@
 // Read shapes of the axe goals API (crates/axe-core/src/goal.rs, `goal_route` in crates/axe-server/src/server.rs).
+import type { Meter } from "@axe-os/client-core/runtimes";
 import { labelsOf, matchesScope, type Scope } from "./scope";
 export type BudgetWindow = { since: string; until: string; days: number };
 export type Budget = {
@@ -60,13 +61,6 @@ export const TRAJECTORY_LIMIT = 1000;
 const closedTaskStates = ["done"];
 export const usd = (n: number) => `$${n.toFixed(2)}`;
 /** Spent against a weekly limit; `null` limit is unlimited. */
-export type Meter = {
-  /** `$1.20/$5.00`, `3/4`, or the spend alone with no limit. */
-  text: string;
-  /** Filled share of the limit, 0..1; null without a limit. */
-  share: number | null;
-  over: boolean;
-};
 export function budgetMeter(spent: number, limit: number | null, fmt: (n: number) => string): Meter {
   if (limit === null)
     return { text: `${fmt(spent)} · no limit`, share: null, over: false };

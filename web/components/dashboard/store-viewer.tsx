@@ -81,8 +81,8 @@ export function StoreUnlock({ base, reason }: { base: string; reason: string }) 
         </Button>
       </div>
       <p className={styles.hint}>
-        The server swaps the token for a read-only session cookie (7 days) that
-        reads blobs and docs; this page does not keep the token.
+        The server swaps the token for a read-only session cookie that reads
+        blobs and docs; this page does not keep the token.
       </p>
       {error && <Alert>{error}</Alert>}
     </form>

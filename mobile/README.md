@@ -72,8 +72,10 @@ built-in ones it draws, then those bots made, with who made each.
 
 ## Overviews
 
-Tasks, Fleet, Runs and Services open from search in the same sheet as a link.
-They are the widgets Desktop shows, described once in `packages/client-core`
+Tasks, Fleet, Runs, Services and Pulse open from search in the same sheet as a
+link, and full screen from a pin above the chats (`src/tiles/`, `src/pins.ts`;
+the list is the server's: [Pins](../docs/user/reference/api.md#pins)). All but
+Pulse, which has its own view, are described once in `packages/client-core`
 (`widgets.ts`): what to read, the filters and the blocks to draw.
 `src/item/widget.tsx` reads that live while the sheet is in sight, and
 `src/item/blocks.tsx` has one native component for each type of block. A block

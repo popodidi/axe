@@ -12,6 +12,7 @@ import { viewKey, type AxeDataHub, type ViewSnapshot } from "@axe-os/data-hub";
 import { boundPaneUiState, type LinkModifiers, type PaneBadge, type ReadinessState, type ResourceOpenRef, type WidgetManifest } from "./widget-contract";
 import {
   authorizeTier2Capabilities,
+  forWidget,
   isTouchScopeAuthorized,
   validateLinkModifiers,
   validateOpenResourceRef,
@@ -133,7 +134,7 @@ export class WidgetSession {
   }
 
   private send(sub: Sub): void {
-    this.deps.post({ type: "hub_snapshot", subId: sub.subId, snapshot: sub.snapshot, rev: sub.rev });
+    this.deps.post({ type: "hub_snapshot", subId: sub.subId, snapshot: forWidget(sub.snapshot), rev: sub.rev });
   }
 
   private deny(subId: string, message: string): void {

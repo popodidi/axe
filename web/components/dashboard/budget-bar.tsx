@@ -1,4 +1,4 @@
-import type { Meter } from "../../lib/goals";
+import type { Meter } from "@axe-os/client-core/runtimes";
 import styles from "./budget-bar.module.css";
 // A spend against its weekly limit: the amount, then a track filled to the
 // share of the limit (danger once over). Shared by the Goals page and the bot

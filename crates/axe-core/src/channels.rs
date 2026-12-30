@@ -95,6 +95,7 @@ pub const OTHER_OWNER: &str = "This axe already has an owner.";
 /// rows written by older servers (with the removed `web_links`: portal links
 /// now follow `[server] domain`) still load.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "ChannelOptions"))]
 pub struct Options {
     /// The thinking status line adds the woken run's current activity.
     #[serde(default)]
@@ -103,6 +104,7 @@ pub struct Options {
 
 /// A channel as the API shows it: never its token.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Channel {
     pub id: i64,
     pub bot: String,
@@ -122,6 +124,33 @@ pub struct Channel {
     pub last_error: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+/// A channel as the API returns it: the stored row, whether its poller
+/// runs, and the link a pairing just started with.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BotChannel"))]
+pub struct View {
+    #[serde(flatten)]
+    pub channel: Channel,
+    pub running: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pair_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub expires_at: Option<String>,
+}
+
+impl View {
+    pub fn new(channel: Channel, running: bool) -> Self {
+        View {
+            channel,
+            running,
+            pair_url: None,
+            expires_at: None,
+        }
+    }
 }
 
 /// The instance owner on one channel kind.
