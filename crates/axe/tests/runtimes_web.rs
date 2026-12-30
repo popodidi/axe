@@ -9,6 +9,7 @@ mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use axe::harness_cli::write_script;
 use common::{Server, Worker, TOKEN};
 use serde_json::{json, Value};
 
@@ -60,13 +61,11 @@ fn rig(dir: &Path) -> (Server, Worker) {
 
 /// [`rig`] with more node environment (`env`).
 fn rig_with(dir: &Path, env: &[(&str, &str)]) -> (Server, Worker) {
-    use std::os::unix::fs::PermissionsExt as _;
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     for name in ["claude", "codex", "agy"] {
         let p = bin.join(name);
-        std::fs::write(&p, FAKE_CLI).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&p, FAKE_CLI);
     }
     let reg = dir.join("runtimes");
     std::fs::create_dir_all(&reg).unwrap();

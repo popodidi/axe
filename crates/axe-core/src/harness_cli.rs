@@ -1151,19 +1151,84 @@ pub fn put_first_on_path(dir: &Path) {
     }
 }
 
-/// Writes an executable script (tests).
+/// Writes an executable script (tests). Another process does the writing:
+/// a file this one has open for writing is also open in any child another
+/// thread forks meanwhile, until that child execs, and running the script
+/// before then fails with "Text file busy" (ETXTBSY).
 #[doc(hidden)]
 pub fn write_script(path: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt as _;
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let mut f = std::fs::File::create(path).unwrap();
-    f.write_all(body.as_bytes()).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut sh = tool("/bin/sh");
+    sh.args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped());
+    let mut child = sh.spawn_as(Program::Tool).unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(body.as_bytes()).unwrap();
+    drop(stdin);
+    assert!(child.wait().unwrap().success(), "write {}", path.display());
+}
+
+/// Copies a program that is run at once (tests), as [`write_script`]
+/// writes one.
+#[doc(hidden)]
+pub fn copy_program(from: &Path, to: &Path) {
+    let done = tool("cp").arg(from).arg(to).status_as(Program::Tool);
+    assert!(done.unwrap().success(), "copy to {}", to.display());
+}
+
+/// System program `name`, whatever `PATH` a test has set.
+fn tool(name: &str) -> Command {
+    let mut c = Command::new(name);
+    c.env("PATH", "/usr/bin:/bin");
+    c
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A script or a copied program runs at once, however many children
+    /// other threads have forked, and not yet exec'd, while it was written.
+    #[test]
+    fn a_written_program_is_never_busy() {
+        use std::os::unix::process::CommandExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let busy: Vec<_> = std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                        let mut c = Command::new("/bin/true");
+                        // Holds every file open at the fork a little longer.
+                        // SAFETY: sleeping is async-signal-safe.
+                        unsafe {
+                            c.pre_exec(|| {
+                                std::thread::sleep(Duration::from_millis(5));
+                                Ok(())
+                            });
+                        }
+                        c.status().unwrap();
+                    }
+                });
+            }
+            // Large, so that writing it takes a while.
+            let body = format!("#!/bin/sh\nexit 0\n{}", "#".repeat(1 << 20));
+            let busy = (0..40)
+                .flat_map(|i| {
+                    let script = tmp.path().join(format!("script-{i}"));
+                    write_script(&script, &body);
+                    let copy = tmp.path().join(format!("copy-{i}"));
+                    copy_program(Path::new("/bin/true"), &copy);
+                    [script, copy]
+                })
+                .filter_map(|p| Command::new(p).status().err())
+                .collect();
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            busy
+        });
+        assert!(busy.is_empty(), "{busy:?}");
+    }
 
     /// A CLI still open for writing (ETXTBSY: an install finishing it, or a
     /// process forked while it was written) is probed once it is closed,

@@ -6,6 +6,7 @@ mod common;
 
 use std::path::Path;
 
+use axe::harness_cli::write_script;
 use common::{Server, TOKEN};
 use serde_json::{json, Value};
 
@@ -41,13 +42,11 @@ fn rig(dir: &Path) -> Server {
 
 /// The server for [`rig`]'s node, before the node has run (no report).
 fn server(dir: &Path) -> Server {
-    use std::os::unix::fs::PermissionsExt as _;
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     for (name, script) in [("codex", FAKE_CODEX), ("claude", FAKE_CLAUDE)] {
         let p = bin.join(name);
-        std::fs::write(&p, script).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&p, script);
     }
     for (name, harness, agent) in [
         ("codex-1", "codex", "codex"),

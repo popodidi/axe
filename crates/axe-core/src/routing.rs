@@ -259,6 +259,9 @@ pub struct Routing {
     /// The owner's rules of any other shape (repo, workload, goal, owner,
     /// several keys): counted, not shown.
     pub other_rules: usize,
+    /// What rules for only some bot runs (a channel, a repo) name.
+    #[serde(skip)]
+    pub run_uses: Vec<Use>,
     /// The node manages its runtimes (runtimes can be added and removed).
     pub managed: bool,
     /// Harnesses whose CLI the node lacks: Add offers them no login.
@@ -423,6 +426,12 @@ impl Routing {
             tasks,
             bot_rules,
             other_rules,
+            run_uses: rules
+                .iter()
+                .filter(|r| !only_bot(r))
+                .filter(|r| r.matcher.bot.is_some() || r.matcher.channel.is_some())
+                .flat_map(|r| r.uses.clone())
+                .collect(),
             managed: view["managed"] == true,
             not_installed: view["not_installed"]
                 .as_array()
@@ -596,8 +605,8 @@ impl Routing {
     }
 
     /// Whether anything runs on runtime `name` of `harness`: a bot
-    /// (primary or backup, by name or resolved) or a task route of its
-    /// provider. It holds for a runtime the report does not list yet (a
+    /// (primary or backup, by name or resolved, or some of its runs) or a
+    /// task route of its provider. It holds for a runtime the report does not list yet (a
     /// login that just passed).
     pub fn used(&self, name: &str, harness: &str) -> bool {
         self.bots.iter().any(|b| {
@@ -606,10 +615,11 @@ impl Routing {
                 .flatten()
                 .any(|n| n == name || self.resolve(n).is_some_and(|r| r.name == name))
                 || b.uses.iter().any(|u| u.targets(name, harness))
-        }) || self
-            .tasks
-            .iter()
-            .any(|t| t.uses.iter().any(|u| u.targets(name, harness)))
+        }) || self.run_uses.iter().any(|u| u.targets(name, harness))
+            || self
+                .tasks
+                .iter()
+                .any(|t| t.uses.iter().any(|u| u.targets(name, harness)))
     }
 
     /// What changes when runtime `name` is down, against the same state
@@ -861,6 +871,18 @@ mod tests {
         assert_eq!(r.primary_of("claude-1"), ["a", "b"]);
         assert!(r.used("codex-1", "codex"));
         assert!(r.used("claude-9", "claude-code"), "tasks run on Claude");
+    }
+
+    #[test]
+    fn a_runtime_only_a_channel_rule_names_is_used() {
+        let v = view(&[("claude-1", "claude", "ok"), ("codex-1", "codex", "ok")]);
+        let bots = [bot("a", "claude-1", None)];
+        let mut own = rule(1, &["bot=a"], "claude-code");
+        own.uses = vec![crate::rule::Use::rule_entry("claude-1")];
+        let mut channel = rule(2, &["bot=a", "channel=telegram"], "codex");
+        channel.uses = vec![crate::rule::Use::rule_entry("codex-1")];
+        assert!(!Routing::build(&v, &bots, std::slice::from_ref(&own)).used("codex-1", "codex"));
+        assert!(Routing::build(&v, &bots, &[own, channel]).used("codex-1", "codex"));
     }
 
     #[test]

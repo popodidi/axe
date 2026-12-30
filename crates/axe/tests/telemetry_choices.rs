@@ -10,6 +10,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use axe::harness_cli::write_script;
 use common::{Server, TOKEN};
 use serde_json::{json, Value};
 
@@ -392,12 +393,10 @@ fn a_person_opens_a_report_as_a_github_issue_and_axe_sends_nothing() {
     let bin = m.dir.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let (tool, opened) = (bin.join("xdg-open"), m.dir.path().join("opened"));
-    std::fs::write(
+    write_script(
         &tool,
-        format!("#!/bin/sh\necho \"$@\" >> {}\n", opened.display()),
-    )
-    .unwrap();
-    std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        &format!("#!/bin/sh\necho \"$@\" >> {}\n", opened.display()),
+    );
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let desktop = [("DISPLAY", ":9"), ("PATH", path.as_str())];
     let server = [
