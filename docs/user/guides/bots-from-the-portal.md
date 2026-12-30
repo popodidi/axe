@@ -8,7 +8,8 @@ Paths in `web/` unless noted.
 The web portal creates bots and manages each bot's Telegram channel with no
 CLI and no config edit.
 `axe mono` on loopback needs no sign-in; otherwise sign in once per browser
-with `axe web login-link`.
+with `axe web login-link`. Axe (macOS) has the same in **Settings** → **Bots**
+([Bots in Axe](desktop.md#bots)).
 
 ## Create a bot
 
