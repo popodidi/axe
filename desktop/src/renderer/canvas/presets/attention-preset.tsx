@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "reac
 import { Alert, Button, relTime, Skeleton, StatusIcon } from "@axe-os/ui";
 import type { Ask, TaskSummary } from "@axe-os/api-types";
 import type { AsksListSnapshot, TasksListSnapshot } from "@axe-os/data-hub";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
 import { useWorkspaceStore } from "../../workspace-store";
 import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";

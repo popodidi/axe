@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskDetailSnapshot, TaskEventsSnapshot, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
-import type { CanvasBoxHost, PaneBadge, PaneInstance } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, PaneBadge, PaneInstance } from "@axe-os/client-core";
 import { MockApi } from "../../../test/mock-api";
 import { AxeContext } from "../../api";
 import { WorkspaceContext, createWorkspaceStore } from "../../workspace-store";

@@ -26,29 +26,31 @@
  */
 import { createHash } from "node:crypto";
 import { MessageChannelMain, WebContentsView, session, type BrowserWindow, type NativeImage } from "electron";
-import { viewKey, type AxeDataHub, type ViewSnapshot, type ViewSpec } from "@axe-os/data-hub";
-import { boundPaneUiState, validateManifest, type WidgetManifest, type PaneBadge, type ReadinessState } from "../shared/canvas/contract";
+import type { AxeDataHub } from "@axe-os/data-hub";
 import {
-  authorizeTier2Capabilities,
-  WIDGET_SANDBOX_CSP,
-  isTouchScopeAuthorized,
+  checkWidgetBundle,
   MAX_WIDGET_BUNDLE_BYTES,
-  MAX_INSPECT_BLOCKED_EVENTS,
-  validateLinkModifiers,
-  validateOpenResourceRef,
-  validateTier2ViewSpec,
+  SANDBOX_BOOTSTRAP_JS,
+  SANDBOX_HTML,
+  validateManifest,
+  WIDGET_SANDBOX_CSP,
+  WidgetSession,
+  type HostToSandboxMessage,
+  type ReadinessState,
   type WidgetBlockedEvent,
-  type WidgetDataPaused,
+  type WidgetManifest,
+} from "@axe-os/client-core";
+import { SANDBOX_TOKENS_CSS } from "@axe-os/tokens";
+import {
+  MAX_INSPECT_BLOCKED_EVENTS,
   type WidgetBounds,
+  type WidgetDataPaused,
   type WidgetEvent,
   type WidgetMountOptions,
   type WidgetPaneDiagnostics,
   type WidgetPaneState,
-  type HostToSandboxMessage,
-  type SandboxToHostMessage,
 } from "../shared/widget-sandbox";
 import { CANVAS_NATIVE_VIEW_RADIUS, OVERLAY_NATIVE_VIEW_RADIUS } from "../shared/browser";
-import { SANDBOX_TOKENS_CSS } from "./widget-sandbox-tokens";
 import type { Result } from "../shared/ipc";
 import { isChildViewAppKey, isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
@@ -112,23 +114,11 @@ export interface WidgetViewManagerDeps {
   now?: () => number;
 }
 
-type HubSubRecord = {
-  subId: string;
-  key: string;
-  spec: ViewSpec;
-  unsub: () => void;
-  setHubPaused: (paused: boolean) => void;
-  paused: boolean;
-  dirty: boolean;
-  latestSnapshot: ViewSnapshot;
-  latestRev: number;
-};
-
 type ManagedWidgetView = {
   paneId: string;
   partition: string;
   manifest: WidgetManifest;
-  authorizedViews: Set<string>;
+  session: WidgetSession;
   view: WidgetViewLike;
   port: MessagePortLike | null;
   bundleCode: string;
@@ -144,12 +134,7 @@ type ManagedWidgetView = {
   theme: "dark" | "light";
   reducedMotion: boolean;
   focused: boolean;
-  subs: Map<string, HubSubRecord>;
   state: WidgetPaneState;
-  portReady: boolean;
-  initSent: boolean;
-  /** When Main last saw a click or key press in this view; null once a link used it. */
-  pressedAt: number | null;
 };
 
 export type WidgetViewDiagnostics = {
@@ -174,252 +159,9 @@ export type WidgetViewDiagnostics = {
 
 const EMPTY_BOUNDS: WidgetBounds = { x: 0, y: 0, width: 0, height: 0 };
 const MAX_BLOCKED_EVENTS = 32;
-/** How long after a click or key press in a widget it may open a link. */
-export const LINK_PRESS_MS = 1000;
 /** Keys that ask for nothing by themselves. */
 const IDLE_KEYS = new Set(["Escape", "Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock"]);
-const BLOB_REF_RE = /^blob:([0-9a-f]{64})$/;
 const DOC_REF_RE = /^doc:(.+)$/;
-
-const SANDBOX_HTML = `<!doctype html>
-<html data-theme="dark">
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${WIDGET_SANDBOX_CSP}">
-<link rel="stylesheet" href="axe-widget://sandbox/tokens.css">
-</head>
-<body data-theme="dark">
-<div id="root"></div>
-<script src="axe-widget://sandbox/bootstrap.js"></script>
-</body>
-</html>`;
-
-/**
- * Bootstrap script served from `axe-widget://sandbox/bootstrap.js` ('self').
- * Wires the transferred `MessagePort` into a read-only `CanvasBoxHost` SDK
- * and dynamically imports the verified immutable widget bundle via a `blob:` URL.
- */
-const SANDBOX_BOOTSTRAP_JS = `(() => {
-  "use strict";
-  let port = null;
-  let cleanupFn = null;
-  let subSeq = 1;
-  const subHandlers = new Map();
-  const configListeners = new Set();
-  const visListeners = new Set();
-  const focusListeners = new Set();
-  const resizeListeners = new Set();
-
-  const env = {
-    paneId: "",
-    windowId: "main",
-    theme: "dark",
-    reducedMotion: false,
-    focused: false,
-    visible: true,
-    configRev: 1,
-    config: {},
-    bindings: {},
-    uiState: undefined,
-  };
-
-  // The modifiers of the click or key press being handled, so openResource can follow the click rule.
-  let held = null;
-  for (const type of ["click", "keydown"]) {
-    addEventListener(type, (e) => {
-      held = { metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey };
-      setTimeout(() => { held = null; }, 0);
-    }, true);
-  }
-
-  function post(msg) {
-    if (port) port.postMessage(msg);
-  }
-
-  function applyTheme(t) {
-    env.theme = t === "light" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", env.theme);
-    document.body.setAttribute("data-theme", env.theme);
-  }
-
-  const root = document.getElementById("root");
-  if (root && typeof ResizeObserver !== "undefined") {
-    const ro = new ResizeObserver((entries) => {
-      const rect = entries[0] && entries[0].contentRect;
-      if (!rect) return;
-      const payload = { width: Math.round(rect.width), height: Math.round(rect.height) };
-      for (const cb of resizeListeners) {
-        try { cb(payload); } catch {}
-      }
-    });
-    ro.observe(root);
-  }
-
-  function makeHost() {
-    return Object.freeze({
-      get paneId() { return env.paneId; },
-      get windowId() { return env.windowId; },
-      get theme() { return env.theme; },
-      get reducedMotion() { return env.reducedMotion; },
-      get focused() { return env.focused; },
-      get visible() { return env.visible; },
-      hub: Object.freeze({
-        subscribe(spec, onSnapshot) {
-          const subId = "s_" + (subSeq++);
-          subHandlers.set(subId, onSnapshot);
-          post({ type: "hub_subscribe", subId, spec });
-          return () => {
-            if (!subHandlers.delete(subId)) return;
-            post({ type: "hub_unsubscribe", subId });
-          };
-        },
-        touch(scope, opts) {
-          post({ type: "hub_touch", scope, force: !!(opts && opts.force) });
-        },
-      }),
-      setReadiness(state, detail) {
-        post({ type: "set_readiness", state, ...(detail ? { detail: String(detail) } : {}) });
-      },
-      setTitle(title, badge) {
-        post({ type: "set_title", title: String(title), ...(badge ? { badge } : {}) });
-      },
-      onResize(cb) {
-        resizeListeners.add(cb);
-        return () => void resizeListeners.delete(cb);
-      },
-      onVisibilityChange(cb) {
-        visListeners.add(cb);
-        return () => void visListeners.delete(cb);
-      },
-      onFocusChange(cb) {
-        focusListeners.add(cb);
-        return () => void focusListeners.delete(cb);
-      },
-      openResource(ref) {
-        post({ type: "open_resource", ref, ...(held ? { modifiers: held } : {}) });
-      },
-      getConfig() {
-        return { configRev: env.configRev, config: env.config, bindings: env.bindings };
-      },
-      onConfigChange(cb) {
-        configListeners.add(cb);
-        return () => void configListeners.delete(cb);
-      },
-      getState() {
-        return env.uiState;
-      },
-      setState(next) {
-        env.uiState = next;
-        if (next && typeof next === "object" && !Array.isArray(next)) {
-          post({ type: "set_state", next });
-        }
-      },
-    });
-  }
-
-  async function mountBundle(bundleCode) {
-    if (typeof cleanupFn === "function") {
-      try { cleanupFn(); } catch {}
-      cleanupFn = null;
-    }
-    root.innerHTML = "";
-    const blob = new Blob([bundleCode], { type: "text/javascript" });
-    const url = URL.createObjectURL(blob);
-    try {
-      const mod = await import(url);
-      const fn = mod && (typeof mod.default === "function" ? mod.default : typeof mod.mount === "function" ? mod.mount : null);
-      if (!fn) throw new Error("Widget bundle must export a default mount(root, host) function");
-      const ret = await fn(root, makeHost());
-      if (typeof ret === "function") cleanupFn = ret;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      post({ type: "runtime_error", message });
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
-
-  window.addEventListener("error", (e) => {
-    post({ type: "runtime_error", message: e.message || "Uncaught error" });
-  });
-  window.addEventListener("unhandledrejection", (e) => {
-    const r = e.reason;
-    post({ type: "runtime_error", message: r instanceof Error ? r.message : String(r) });
-  });
-
-  window.addEventListener("message", (event) => {
-    if (event.source !== window) return;
-    const data = event.data;
-    if (!data || data.type !== "__axe_widget_port__" || !event.ports || !event.ports[0]) return;
-    port = event.ports[0];
-    port.onmessage = (ev) => {
-      const msg = ev.data;
-      if (!msg || typeof msg !== "object") return;
-      if (msg.type === "init") {
-        env.paneId = msg.paneId;
-        env.windowId = msg.windowId || "main";
-        env.reducedMotion = !!msg.reducedMotion;
-        env.focused = !!msg.focused;
-        env.visible = !!msg.visible;
-        env.configRev = msg.configRev;
-        env.config = msg.config || {};
-        env.bindings = msg.bindings || {};
-        env.uiState = msg.uiState;
-        applyTheme(msg.theme);
-        void mountBundle(msg.bundleCode);
-        return;
-      }
-      if (msg.type === "config") {
-        env.configRev = msg.configRev;
-        env.config = msg.config || {};
-        env.bindings = msg.bindings || {};
-        const snap = { configRev: env.configRev, config: env.config, bindings: env.bindings };
-        for (const cb of configListeners) {
-          try { cb(snap); } catch (err) {
-            post({ type: "runtime_error", message: err instanceof Error ? err.message : String(err) });
-          }
-        }
-        return;
-      }
-      if (msg.type === "env") {
-        if (msg.theme !== undefined) applyTheme(msg.theme);
-        if (msg.reducedMotion !== undefined) env.reducedMotion = !!msg.reducedMotion;
-        if (msg.visible !== undefined && msg.visible !== env.visible) {
-          env.visible = !!msg.visible;
-          for (const cb of visListeners) {
-            try { cb(env.visible); } catch {}
-          }
-        }
-        if (msg.focused !== undefined && msg.focused !== env.focused) {
-          env.focused = !!msg.focused;
-          for (const cb of focusListeners) {
-            try { cb(env.focused); } catch {}
-          }
-        }
-        return;
-      }
-      if (msg.type === "hub_snapshot") {
-        const fn = subHandlers.get(msg.subId);
-        if (fn) {
-          try { fn(msg.snapshot, msg.rev); } catch (err) {
-            post({ type: "runtime_error", message: err instanceof Error ? err.message : String(err) });
-          }
-        }
-        return;
-      }
-      if (msg.type === "hub_denied") {
-        const fn = subHandlers.get(msg.subId);
-        if (fn) {
-          try { fn({ kind: "error", status: "error", error: msg.message || "rc_denied" }, 0); } catch {}
-        }
-      }
-    };
-    port.start();
-    post({ type: "ready_port" });
-  });
-
-  window.postMessage({ type: "__axe_sandbox_ready__" }, "*");
-})();`;
 
 /** The static files `axe-widget://sandbox/` serves; anything else is a 404. */
 export function sandboxAsset(url: string): { body: string; contentType: string } | null {
@@ -550,7 +292,7 @@ export class WidgetViewManager {
     if (this.windowHidden === hidden) return;
     this.windowHidden = hidden;
     for (const m of this.views.values()) {
-      this.syncPaused(m, !m.state.visible || hidden);
+      m.session.setPaused(!m.state.visible || hidden);
       this.syncSubCounts(m);
     }
   }
@@ -593,22 +335,11 @@ export class WidgetViewManager {
 
   /** Fetches and SHA-256 verifies an immutable `blob:<sha256>` JS bundle. */
   async loadImmutableBundle(blobRef: string): Promise<Result<string>> {
-    const m = BLOB_REF_RE.exec(blobRef.trim());
-    if (!m) {
-      return { ok: false, status: 400, error: "entry.ref must match blob:<64-hex>" };
-    }
-    const expectedSha = m[1].toLowerCase();
-    const res = await this.deps.fetchBlobBytes(expectedSha);
-    if (!res.ok) return res;
-    if (res.value.byteLength > MAX_WIDGET_BUNDLE_BYTES) {
-      return { ok: false, status: 413, error: `widget bundle exceeds ${MAX_WIDGET_BUNDLE_BYTES} byte limit` };
-    }
-    const actualSha = createHash("sha256").update(res.value).digest("hex");
-    if (actualSha !== expectedSha) {
-      return { ok: false, status: 409, error: `bundle integrity mismatch: expected ${expectedSha}, got ${actualSha}` };
-    }
-    const code = new TextDecoder("utf-8", { fatal: true }).decode(res.value);
-    return { ok: true, value: code };
+    return checkWidgetBundle(blobRef, this.deps.fetchBlobBytes, {
+      maxBytes: MAX_WIDGET_BUNDLE_BYTES,
+      sha256: (bytes) => createHash("sha256").update(bytes).digest("hex"),
+      decode: (bytes) => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    });
   }
 
   /** Mounts (or remounts) a verified Tier-2 generated widget in an isolated `WebContentsView`. */
@@ -636,9 +367,6 @@ export class WidgetViewManager {
 
     // Ephemeral non-persistent partition per paneId.
     const partition = `axe-widget-${paneId}`;
-    const authorized = authorizeTier2Capabilities(manifest);
-    const authorizedViews = new Set(authorized.map((c) => c.view));
-
     this.networkBlockedHandlers.set(partition, (url) => {
       const m = this.views.get(paneId);
       if (m) this.recordBlocked(m, "network", url);
@@ -658,7 +386,7 @@ export class WidgetViewManager {
       paneId,
       partition,
       manifest,
-      authorizedViews,
+      session: this.newSession(paneId, manifest, !opts.visible || this.windowHidden, () => managed),
       view,
       port: null,
       bundleCode: bundleRes.value,
@@ -673,10 +401,6 @@ export class WidgetViewManager {
       theme: opts.theme,
       reducedMotion: opts.reducedMotion,
       focused: opts.focused,
-      subs: new Map(),
-      portReady: false,
-      initSent: false,
-      pressedAt: null,
       state: {
         paneId,
         widgetId: manifest.id,
@@ -687,13 +411,14 @@ export class WidgetViewManager {
         attached: false,
         visible: opts.visible,
         osProcessId: null,
-        authorizedViews: [...authorizedViews],
+        authorizedViews: [],
         activeSubscriptions: 0,
         pausedSubscriptions: 0,
         blockedEvents: [],
       },
     };
 
+    managed.state.authorizedViews = [...managed.session.authorizedViews];
     this.views.set(paneId, managed);
     this.wireWebContents(managed);
     if (managed.overlay) this.syncAllVisibility();
@@ -737,7 +462,7 @@ export class WidgetViewManager {
     managed.configRev = next.configRev;
     managed.config = next.config;
     managed.bindings = next.bindings;
-    if (managed.port && managed.initSent) {
+    if (managed.session.running) {
       this.postToSandbox(managed, {
         type: "config",
         configRev: next.configRev,
@@ -760,7 +485,7 @@ export class WidgetViewManager {
     if (patch.focused !== undefined) managed.focused = patch.focused;
     if (patch.visible !== undefined) managed.visible = patch.visible;
     this.syncViewVisibility(managed);
-    if (managed.port && managed.initSent) {
+    if (managed.session.running) {
       this.postToSandbox(managed, { type: "env", ...patch });
     }
   }
@@ -875,7 +600,7 @@ export class WidgetViewManager {
       error: m.state.error,
       entryRef: m.manifest.entry.kind === "blob" ? m.manifest.entry.ref : "",
       blockedEvents: m.state.blockedEvents.slice(-MAX_INSPECT_BLOCKED_EVENTS),
-      activeSubscriptions: m.subs.size,
+      activeSubscriptions: m.session.subscriptions.active,
       dataPaused: this.dataPaused(m),
     };
   }
@@ -902,9 +627,9 @@ export class WidgetViewManager {
         visible: m.state.visible,
         bounds: m.bounds,
         osProcessId: m.state.osProcessId,
-        authorizedViews: [...m.authorizedViews],
-        activeSubscriptions: m.subs.size,
-        pausedSubscriptions: [...m.subs.values()].filter((s) => s.paused).length,
+        authorizedViews: [...m.session.authorizedViews],
+        activeSubscriptions: m.session.subscriptions.active,
+        pausedSubscriptions: m.session.subscriptions.paused,
         blockedEvents: [...m.state.blockedEvents],
       })),
     };
@@ -952,7 +677,7 @@ export class WidgetViewManager {
     wc.on("input-event", (_e: unknown, input: unknown) => {
       const { type, button = "left" } = input as { type?: string; button?: string };
       if (button !== "left" || (type !== "mouseDown" && type !== "mouseUp")) return;
-      this.notePress(managed, type === "mouseDown");
+      managed.session.notePress(type === "mouseDown");
     });
 
     wc.on("before-input-event", (e: unknown, input: unknown) => {
@@ -1002,20 +727,8 @@ export class WidgetViewManager {
         }
       }
       // The app claimed none of it: the key goes to the widget.
-      if (!inp.isAutoRepeat && !IDLE_KEYS.has(inp.key)) this.notePress(managed, inp.type === "keyDown");
+      if (!inp.isAutoRepeat && !IDLE_KEYS.has(inp.key)) managed.session.notePress(inp.type === "keyDown");
     });
-  }
-
-  /** A press lets the widget open one link. Its release (when `click` fires) renews an unused one. */
-  private notePress(managed: ManagedWidgetView, down: boolean): void {
-    if (down || managed.pressedAt !== null) managed.pressedAt = this.now();
-  }
-
-  /** Whether the widget may open a link now; uses up the press. */
-  private takePress(managed: ManagedWidgetView): boolean {
-    const at = managed.pressedAt;
-    managed.pressedAt = null;
-    return at !== null && this.now() - at <= LINK_PRESS_MS;
   }
 
   private attachMessagePort(managed: ManagedWidgetView): void {
@@ -1023,166 +736,53 @@ export class WidgetViewManager {
     const { port1, port2 } = makeChannel();
     managed.port = port1;
     port1.on("message", (event) => {
-      this.onSandboxMessage(managed, event.data);
+      managed.session.receive(event.data);
     });
     port1.start();
     managed.view.webContents.postMessage("axe:widget-port", null, [port2]);
   }
 
-  private onSandboxMessage(managed: ManagedWidgetView, raw: unknown): void {
-    if (this.views.get(managed.paneId) !== managed) return;
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
-    const msg = raw as SandboxToHostMessage;
-
-    switch (msg.type) {
-      case "ready_port": {
-        if (managed.initSent) return;
-        managed.portReady = true;
-        managed.initSent = true;
-        this.postToSandbox(managed, {
-          type: "init",
-          paneId: managed.paneId,
+  private newSession(paneId: string, manifest: WidgetManifest, paused: boolean, self: () => ManagedWidgetView): WidgetSession {
+    return new WidgetSession({
+      manifest,
+      hub: this.deps.hub,
+      now: () => this.now(),
+      paused,
+      post: (msg) => this.postToSandbox(self(), msg),
+      init: () => {
+        const m = self();
+        return {
+          paneId,
           windowId: "main",
-          theme: managed.theme,
-          reducedMotion: managed.reducedMotion,
-          focused: managed.focused,
-          visible: managed.state.visible,
-          configRev: managed.configRev,
-          config: managed.config,
-          bindings: managed.bindings,
-          ...(managed.uiState ? { uiState: managed.uiState } : {}),
-          authorizedViews: [...managed.authorizedViews],
-          bundleCode: managed.bundleCode,
-        });
-        return;
-      }
-      case "hub_subscribe": {
-        if (typeof msg.subId !== "string" || !msg.subId || managed.subs.has(msg.subId)) return;
-        const checked = validateTier2ViewSpec(msg.spec, managed.authorizedViews);
-        if (!checked.ok) {
-          this.recordBlocked(managed, "capability", checked.message);
-          this.postToSandbox(managed, {
-            type: "hub_denied",
-            subId: msg.subId,
-            code: "rc_denied",
-            message: checked.message,
-          });
-          return;
-        }
-        const spec = checked.spec;
-        const key = viewKey(spec);
-        const paused = !managed.state.visible || this.windowHidden;
-        let rec: HubSubRecord | null = null;
-        const { snapshot, rev, unsubscribe, setPaused } = this.deps.hub.subscribe(spec, (nextSnap, nextRev) => {
-          if (!rec || this.views.get(managed.paneId) !== managed) return;
-          rec.latestSnapshot = nextSnap;
-          rec.latestRev = nextRev;
-          if (rec.paused) {
-            rec.dirty = true;
-            return;
-          }
-          rec.dirty = false;
-          this.postToSandbox(managed, { type: "hub_snapshot", subId: rec.subId, snapshot: nextSnap, rev: nextRev });
-        });
-        rec = {
-          subId: msg.subId,
-          key,
-          spec,
-          unsub: unsubscribe,
-          setHubPaused: setPaused,
-          paused,
-          dirty: paused,
-          latestSnapshot: snapshot,
-          latestRev: rev,
+          theme: m.theme,
+          reducedMotion: m.reducedMotion,
+          focused: m.focused,
+          visible: m.state.visible,
+          configRev: m.configRev,
+          config: m.config,
+          bindings: m.bindings,
+          ...(m.uiState ? { uiState: m.uiState } : {}),
+          bundleCode: m.bundleCode,
         };
-        managed.subs.set(msg.subId, rec);
-        this.syncSubCounts(managed);
-        if (paused) {
-          setPaused(true);
-        } else {
-          this.postToSandbox(managed, { type: "hub_snapshot", subId: msg.subId, snapshot, rev });
-        }
-        return;
-      }
-      case "hub_unsubscribe": {
-        if (typeof msg.subId !== "string") return;
-        const rec = managed.subs.get(msg.subId);
-        if (!rec) return;
-        managed.subs.delete(msg.subId);
-        rec.unsub();
-        this.syncSubCounts(managed);
-        return;
-      }
-      case "hub_touch": {
-        if (!isTouchScopeAuthorized(msg.scope, managed.authorizedViews)) {
-          this.recordBlocked(managed, "capability", `unauthorized touch scope`);
-          return;
-        }
-        this.deps.hub.touch(msg.scope, { force: !!msg.force });
-        return;
-      }
-      case "set_readiness": {
-        if (msg.state !== "loading" && msg.state !== "ready" && msg.state !== "error" && msg.state !== "stale") return;
-        managed.state = {
-          ...managed.state,
-          status: msg.state === "error" ? "error" : msg.state === "loading" ? "loading" : "ready",
-          readiness: msg.state,
-          readinessDetail: typeof msg.detail === "string" ? msg.detail.slice(0, 300) : undefined,
-          error: msg.state === "error" ? (typeof msg.detail === "string" ? msg.detail.slice(0, 300) : "Widget error") : null,
-        };
-        this.emitState(managed);
-        return;
-      }
-      case "set_title": {
-        if (typeof msg.title !== "string" || !msg.title.trim()) return;
-        const badge: PaneBadge | undefined =
-          msg.badge && typeof msg.badge === "object" && typeof msg.badge.text === "string"
-            ? {
-                text: msg.badge.text.slice(0, 64),
-                tone:
-                  msg.badge.tone === "info" || msg.badge.tone === "warning" || msg.badge.tone === "danger" || msg.badge.tone === "neutral"
-                    ? msg.badge.tone
-                    : "neutral",
-              }
-            : undefined;
-        managed.state = {
-          ...managed.state,
-          title: msg.title.trim().slice(0, 140),
-          ...(badge ? { badge } : { badge: undefined }),
-        };
-        this.emitState(managed);
-        return;
-      }
-      case "open_resource": {
-        const ref = validateOpenResourceRef(msg.ref);
-        if (!ref) return;
-        if (!this.takePress(managed)) {
-          this.recordBlocked(managed, "link", `openResource ${ref.kind}: no click or key press in the widget just before`);
-          return;
-        }
-        const modifiers = validateLinkModifiers(msg.modifiers);
-        this.deps.emit({ type: "open_resource", paneId: managed.paneId, ref, ...(Object.keys(modifiers).length ? { modifiers } : {}) });
-        return;
-      }
-      case "set_state": {
-        const bounded = boundPaneUiState(msg.next);
-        if (!bounded) return;
-        managed.uiState = bounded;
-        this.deps.emit({ type: "ui_state", paneId: managed.paneId, uiState: bounded });
-        return;
-      }
-      case "runtime_error": {
-        const errText = typeof msg.message === "string" ? msg.message.slice(0, 400) : "Widget runtime error";
-        managed.state = {
-          ...managed.state,
-          status: "error",
-          readiness: "error",
-          error: errText,
-        };
-        this.emitState(managed);
-        return;
-      }
-    }
+      },
+      onHealth: (health) => {
+        const m = self();
+        m.state = { ...m.state, ...health };
+        this.emitState(m);
+      },
+      onTitle: (title, badge) => {
+        const m = self();
+        m.state = { ...m.state, title, badge };
+        this.emitState(m);
+      },
+      onOpen: (ref, modifiers) => this.deps.emit({ type: "open_resource", paneId, ref, ...(Object.keys(modifiers).length ? { modifiers } : {}) }),
+      onState: (uiState) => {
+        self().uiState = uiState;
+        this.deps.emit({ type: "ui_state", paneId, uiState });
+      },
+      onBlocked: (kind, detail) => this.recordBlocked(self(), kind, detail),
+      onSubscriptions: () => this.syncSubCounts(self()),
+    });
   }
 
   private postToSandbox(managed: ManagedWidgetView, msg: HostToSandboxMessage): void {
@@ -1194,14 +794,7 @@ export class WidgetViewManager {
   }
 
   private teardownPortAndSubs(managed: ManagedWidgetView): void {
-    for (const rec of managed.subs.values()) {
-      try {
-        rec.unsub();
-      } catch {
-        // Ignore cleanup errors.
-      }
-    }
-    managed.subs.clear();
+    managed.session.close();
     if (managed.port) {
       try {
         managed.port.removeAllListeners?.();
@@ -1211,8 +804,6 @@ export class WidgetViewManager {
       }
       managed.port = null;
     }
-    managed.portReady = false;
-    managed.initSent = false;
   }
 
   private hasVisibleOverlay(): boolean {
@@ -1270,41 +861,23 @@ export class WidgetViewManager {
     const nextVisible = shouldShow;
     const visChanged = managed.state.visible !== nextVisible;
     // Pause or resume all hub subscriptions for this pane on visibility transition.
-    if (visChanged) this.syncPaused(managed, !nextVisible || this.windowHidden);
+    if (visChanged) managed.session.setPaused(!nextVisible || this.windowHidden);
     if (visChanged || managed.state.attached !== managed.attached) {
       managed.state = {
         ...managed.state,
         visible: nextVisible,
         attached: managed.attached,
-        pausedSubscriptions: [...managed.subs.values()].filter((s) => s.paused).length,
+        pausedSubscriptions: managed.session.subscriptions.paused,
       };
       this.emitState(managed);
-    }
-  }
-
-  /** Pauses `managed`'s hub subscriptions (no request, no snapshot), or resumes them with the last data first. */
-  private syncPaused(managed: ManagedWidgetView, paused: boolean): void {
-    for (const rec of managed.subs.values()) {
-      if (rec.paused === paused) continue;
-      rec.paused = paused;
-      if (!paused && rec.dirty) {
-        rec.dirty = false;
-        this.postToSandbox(managed, {
-          type: "hub_snapshot",
-          subId: rec.subId,
-          snapshot: rec.latestSnapshot,
-          rev: rec.latestRev,
-        });
-      }
-      rec.setHubPaused(paused);
     }
   }
 
   private syncSubCounts(managed: ManagedWidgetView): void {
     managed.state = {
       ...managed.state,
-      activeSubscriptions: managed.subs.size,
-      pausedSubscriptions: [...managed.subs.values()].filter((s) => s.paused).length,
+      activeSubscriptions: managed.session.subscriptions.active,
+      pausedSubscriptions: managed.session.subscriptions.paused,
     };
     this.emitState(managed);
   }

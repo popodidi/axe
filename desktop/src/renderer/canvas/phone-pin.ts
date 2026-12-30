@@ -1,7 +1,6 @@
 /** "Pin to phone" and "Unpin from phone" for what a pane shows: the server keeps one list for all phones and tablets. */
-import { isPinned, pinSizes } from "@axe-os/client-core";
+import { isPinned, type PaneInstance, pinSizes } from "@axe-os/client-core";
 import { useToast } from "@axe-os/ui";
-import type { PaneInstance } from "../../shared/canvas/contract";
 import { useAxe } from "../api";
 import { useHubView } from "../hub-client";
 import type { ItemActions } from "../link-menu";

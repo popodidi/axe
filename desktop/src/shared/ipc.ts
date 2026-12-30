@@ -9,7 +9,7 @@ import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type ChatEditBody, type Mes
 import type { PinSetBody } from "@axe-os/api-types";
 import type { HubAction, HubActionResult, RunKey, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
-import { PIN_SIZES, pinSizes, type BridgeEvent, type ConnState, type ConnStatus } from "@axe-os/client-core";
+import { type BridgeEvent, type ConnState, type ConnStatus, PIN_SIZES, pinSizes, type WidgetManifest } from "@axe-os/client-core";
 import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcAnswer, RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
 import type { Activation, AppSettings, AppSettingsPatch, NewProfile, NodeLeave, PairingRequest, ProbeResult, ProfilePatch, ProfilesState, ProfileView } from "./profiles";
@@ -17,7 +17,6 @@ import type { UpdateState } from "./updates";
 import { LINK_TOO_LONG, MAX_WEB_URL } from "./browser";
 import type { BrowserBounds, BrowserEvent, BrowserMountOptions, BrowserNavAction, BrowserNavigateTarget, BrowserPaneState } from "./browser";
 import type { WindowWidget, WidgetRequest } from "./widget-window";
-import type { WidgetManifest } from "./canvas/contract";
 import type { WidgetBounds, WidgetEvent, WidgetMountOptions, WidgetPaneDiagnostics, WidgetPaneState } from "./widget-sandbox";
 import { MODEL_ID, NODE_NAME, type LocalStt, type SttView } from "./stt";
 import type { ChatShortcutCommand, TabNumber } from "./shortcuts";

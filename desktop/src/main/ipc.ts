@@ -8,7 +8,7 @@
 import { validateInstall } from "../shared/cli";
 import { CH, InvalidPayload, validate, type ItemAction, type LinkMenuPick, type MenuLink, type OpenTarget, type Result, type WindowState } from "../shared/ipc";
 import { validateProfile, type PairingRequest, type ProbeResult, type ProfilesState } from "../shared/profiles";
-import { draftKey, parseRef, portalPath } from "@axe-os/client-core";
+import { draftKey, isTouchScopeAuthorized, parseRef, portalPath, storeManifestDocPath } from "@axe-os/client-core";
 import { CliError, type CliInstaller } from "./cli/cli-installer";
 import { PairingError } from "./client/pairing";
 import { logPlace } from "./daemon-log";
@@ -17,8 +17,6 @@ import type { BridgeConfig, ClientBridge } from "./client/client-bridge";
 import type { DraftStore } from "./drafts";
 import type { ProfileStateStore } from "./profile-state-store";
 import type { BrowserViewManager } from "./browser-views";
-import { isTouchScopeAuthorized } from "../shared/widget-sandbox";
-import { storeManifestDocPath } from "../shared/canvas/contract";
 import type { WidgetWindows } from "./widget-windows";
 import { actionEntries, hasPortalPage, linkItems, mediaLink, type ChooseMenu, type PageClicks, type PageMedia } from "./context-menu";
 import type { Original, Originals } from "./originals";

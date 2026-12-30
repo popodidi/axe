@@ -38,27 +38,27 @@ import {
 } from "@axe-os/ui";
 import type { BotRun, NodeSummary, TaskRun } from "@axe-os/api-types";
 import type { NodesListSnapshot, RunKey, RunLogSnapshot, RunMetaSnapshot } from "@axe-os/data-hub";
-import type { CanvasBoxHost } from "../../../shared/canvas/contract";
-import { Elapsed, WorkingGlyph } from "../../components/bot-status";
-import { useCanvasMarkdown } from "../canvas-markdown";
-import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownUrlTransform } from "../markdown-media";
 import {
   asItem,
+  type CanvasBoxHost,
   nodeTitleOf,
   nothingText,
   OUTCOME_LABEL,
   RUN_FILTERS,
   RUN_KEEPS,
+  type RunFilter,
   runningSteps,
   runNotice,
+  type RunNotice,
   runOutcome,
   runStart,
+  type StepIcon,
   stepOf,
   stepTime,
-  type RunFilter,
-  type RunNotice,
-  type StepIcon,
 } from "@axe-os/client-core";
+import { Elapsed, WorkingGlyph } from "../../components/bot-status";
+import { useCanvasMarkdown } from "../canvas-markdown";
+import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownUrlTransform } from "../markdown-media";
 import { stepIcons } from "@axe-os/tokens";
 import styles from "./run-view.module.css";
 

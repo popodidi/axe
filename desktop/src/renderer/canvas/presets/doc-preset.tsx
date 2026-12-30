@@ -24,7 +24,7 @@ import {
   type HtmlToc,
 } from "@axe-os/ui";
 import type { DocCommentsSnapshot, DocDetailSnapshot, DocLogSnapshot } from "@axe-os/data-hub";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
 import { unwrap, useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { linkOptions } from "../../link-router";

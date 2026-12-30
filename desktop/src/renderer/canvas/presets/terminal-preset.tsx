@@ -4,11 +4,10 @@
  * a click or Enter there, or on Reconnect, starts one. After an app restart the pane
  * remembers that it had a shell (`uiState.ran`) and shows that it ended.
  */
-import { nodeTitle } from "@axe-os/client-core";
+import { type CanvasBoxHost, nodeTitle, type PaneInstance } from "@axe-os/client-core";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@axe-os/ui";
 import type { NodesListSnapshot } from "@axe-os/data-hub";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { isMacPlatform } from "../../../shared/shortcuts";
 import { terminalSource, type TerminalEnd, type TerminalSource } from "../../../shared/terminal";
 import { useAxe } from "../../api";

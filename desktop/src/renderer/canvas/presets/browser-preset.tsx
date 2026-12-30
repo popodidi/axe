@@ -23,7 +23,7 @@ import {
   type BrowserPaneState,
   type BrowserZoomAction,
 } from "../../../shared/browser";
-import type { CanvasBoxHost, PaneBadge, PaneInstance } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, PaneBadge, PaneInstance } from "@axe-os/client-core";
 import { useAxe } from "../../api";
 import { useConnection } from "../../use-connection";
 import { useWorkspaceStore } from "../../workspace-store";

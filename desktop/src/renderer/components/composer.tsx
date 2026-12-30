@@ -29,7 +29,7 @@
  * Esc cancels it, and a send clears it (a failed send keeps it).
  */
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
-import { draftKey, sendKeyFor, type SendKey } from "@axe-os/client-core";
+import { draftKey, type LinkModifiers, type SendKey, sendKeyFor } from "@axe-os/client-core";
 import type { Chat } from "../../shared/api-types";
 import { MentionEditor, type MentionEditorHandle } from "./mention-editor";
 import type { SerializedComposer } from "./mention-schema";
@@ -50,7 +50,6 @@ import {
   type PendingAttachment,
 } from "../draft-store";
 import { useLinkDispatch } from "../canvas/link-context";
-import type { LinkModifiers } from "../../shared/canvas/contract";
 import { linkOptions } from "../link-router";
 import { useHud, useHudStore } from "../hud-store";
 import { useRecorder, type Recording } from "../recorder";

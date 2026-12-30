@@ -5,9 +5,19 @@
  * (`presets/overview-preset.module.css`).
  */
 import { memo, type MouseEvent, type ReactNode } from "react";
-import { same, type Action, type Block, type BlockOf, type BlockType, type Card, type Filter, type Row, type Values } from "@axe-os/client-core";
+import {
+  type Action,
+  type Block,
+  type BlockOf,
+  type BlockType,
+  type Card,
+  type Filter,
+  type LinkModifiers,
+  type Row,
+  same,
+  type Values,
+} from "@axe-os/client-core";
 import { Alert, Button, LiveDot, Search, Select, Skeleton, StatusIcon } from "@axe-os/ui";
-import type { LinkModifiers } from "../../shared/canvas/contract";
 import { Chevron, markData, Pills, StatTile } from "./presets/overview-parts";
 import styles from "./presets/overview-preset.module.css";
 

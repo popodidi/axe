@@ -33,20 +33,20 @@ import {
   cmdkAsks,
   cmdkBundledWidgetItems,
   cmdkEmptyMessage,
+  type CmdkFilter,
   cmdkOverviewItems,
+  type CmdkResult,
+  type CmdkResultKind,
   cmdkResults,
   cmdkSettledFilter,
   cmdkWebItem,
+  cmdkWidgetItems,
+  type LinkModifiers,
   matchesOverviewQuery,
-  matchesStoreWidget,
   matchLeadingCmdkPrefix,
   MORE_CMDK_FILTERS,
   PRIMARY_CMDK_FILTERS,
   widgetOf,
-  type CmdkFilter,
-  type CmdkResult,
-  type CmdkResultKind,
-  type StoreWidgetSummary,
 } from "@axe-os/client-core";
 import { kindIcons } from "@axe-os/tokens";
 import { IconShapes } from "@axe-os/ui";
@@ -61,7 +61,6 @@ import { WorkspaceContext } from "../workspace-store";
 import type { SettingsSection } from "../../shared/ipc";
 import { shortcutKeycap } from "../../shared/shortcuts";
 import { useStoreWidgets } from "../canvas/store-widgets";
-import type { LinkModifiers } from "../../shared/canvas/contract";
 import { itemMenu } from "../link-menu";
 import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-router";
 import { useHubChatSearch, useHubResourceSearch } from "../hub-client";
@@ -71,10 +70,9 @@ import styles from "./cmdk.module.css";
 import { usePrivacyActions } from "../privacy";
 
 /** Visual item kind for leading icon and metadata treatment. */
-export type CmdkItemKind = CmdkResultKind | "widget" | "action" | "settings";
+export type CmdkItemKind = CmdkResultKind | "action" | "settings";
 
 /** A row of ⌘K: what every client's search finds, or what only Desktop opens: a
- * store widget (`widget`, its manifest doc as `resource`), a
  * settings section or a shell command (`action`). */
 export type CmdkItem = Omit<CmdkResult, "kind"> & {
   kind: CmdkItemKind;
@@ -88,29 +86,6 @@ export type CmdkItem = Omit<CmdkResult, "kind"> & {
   /** The section a `settings` action opens; without one, the section shown last. */
   section?: SettingsSection;
 };
-
-/** Store widgets matching `query` as ⌘K rows; picking one opens its
- * `widget:<id>` ref, which mounts the widget (as a chat ref ⌘-click does). */
-export function cmdkWidgetItems(widgets: StoreWidgetSummary[], query = ""): CmdkItem[] {
-  const qNorm = query.trim().toLowerCase();
-  return widgets
-    .filter((c) => matchesStoreWidget(c, query))
-    .map((c) => ({
-      id: `widget-${c.id}`,
-      kind: "widget" as const,
-      label: c.title || c.id,
-      hint: `Widget · ${c.id} · v${c.version}`,
-      meta: `Widget · ${c.id}`,
-      chat: 0,
-      thread: null,
-      bot: null,
-      resource: { ref: `widget:${c.id}`, kind: "doc" as const, id: c.path },
-      rank: qNorm && (c.id === qNorm || c.title.toLowerCase() === qNorm) ? 0 : 1,
-      state: "idle" as const,
-      unread: 0,
-      at: c.updatedAt || null,
-    }));
-}
 
 /** Within this many px of the list's end, the next page loads. */
 const NEAR_END_PX = 120;
@@ -324,7 +299,7 @@ export function Cmdk({
 
   const browserTarget = useMemo(() => (activeFilter === null ? normalizeCmdkBrowserUrl(q) : null), [activeFilter, q]);
 
-  const shown = useMemo(() => {
+  const shown = useMemo((): CmdkItem[] => {
     if (isWidgetFilter) {
       // Bundled first, so the selection stays put when the store's rows arrive.
       return [...cmdkBundledWidgetItems(q).map(inCanvas), ...(store.loaded ? cmdkWidgetItems(store.widgets, q) : [])];

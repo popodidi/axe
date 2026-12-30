@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { BrowserWindow, screen, type WebContents } from "electron";
-import { validateManifest } from "../shared/canvas/contract";
+import { validateManifest } from "@axe-os/client-core";
 import { CH, MAX_COPY } from "../shared/ipc";
 import { supportsWindow, type WindowWidget, type WidgetRequest } from "../shared/widget-window";
 import { isClosePaneShortcut } from "./close-pane-shortcut";

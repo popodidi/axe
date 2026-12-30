@@ -27,7 +27,22 @@
  *   `/d/widgets/<id>/manifest.json`) previews the live widget on a normal
  *   click and mounts it in a pane or new tab on ⌘-click / ⌘⇧-click.
  */
-import { widgetOf, type NamedWidgetId } from "@axe-os/client-core";
+import {
+  isStoreWidgetId,
+  type LinkModifiers,
+  type NamedWidgetId,
+  normalizeRef,
+  parseAppLink as parseLink,
+  type ParsedAppLink,
+  parseRef,
+  parseRunId,
+  portalPath,
+  type ResourceOpenRef,
+  storeWidgetIdFromPath,
+  storeWidgetManifestPath,
+  storeWidgetRef,
+  widgetOf,
+} from "@axe-os/client-core";
 import type { AxeApi, MenuLink } from "../shared/ipc";
 import {
   canonicalOrigin,
@@ -36,20 +51,7 @@ import {
   isControlPlaneUrl,
   validateBrowserUrl,
 } from "../shared/browser";
-import type { LinkModifiers, ResourceOpenRef } from "../shared/canvas/contract";
 import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
-import {
-  isStoreWidgetId,
-  normalizeRef,
-  parseAppLink as parseLink,
-  parseRef,
-  parseRunId,
-  portalPath,
-  storeWidgetIdFromPath,
-  storeWidgetManifestPath,
-  storeWidgetRef,
-  type ParsedAppLink,
-} from "@axe-os/client-core";
 import { loadStoreWidget } from "./canvas/store-widgets";
 import type { HudStore, PaneView } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";

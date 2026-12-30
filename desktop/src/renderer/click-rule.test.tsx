@@ -8,7 +8,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LinkModifiers, ResourceOpenRef } from "../shared/canvas/contract";
+import type { LinkModifiers, ResourceOpenRef } from "@axe-os/client-core";
 import { FakeMic, MockApi, botOf } from "../test/mock-api";
 import { eventually, settle } from "../test/render";
 import { App } from "./app";

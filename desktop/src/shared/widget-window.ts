@@ -1,4 +1,4 @@
-import type { ConfigureInput, PaneInstance, WidgetManifest } from "./canvas/contract";
+import type { ConfigureInput, PaneInstance, WidgetManifest } from "@axe-os/client-core";
 
 export type WindowWidget = {
   pane: PaneInstance;

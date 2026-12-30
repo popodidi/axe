@@ -11,14 +11,19 @@ import { ToastProvider } from "@axe-os/ui";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DocBody } from "../shared/api-types";
-import type { CanvasBoxHost, WidgetManifest, PaneInstance } from "../shared/canvas/contract";
-import { OPS_PULSE_CONTRACT_FIXTURE } from "../shared/canvas/presets";
 import {
+  cmdkWidgetItems,
+  storeWidgetFromDoc,
+  type CanvasBoxHost,
+  CMDK_OVERVIEWS,
   matchesStoreWidget,
+  type PaneInstance,
   storeWidgetIdFromPath,
   storeWidgetManifestPath,
   storeWidgetRef,
+  type WidgetManifest,
 } from "@axe-os/client-core";
+import { OPS_PULSE_CONTRACT_FIXTURE } from "../shared/canvas/presets";
 import type { WidgetPaneState } from "../shared/widget-sandbox";
 import type { AxeApi } from "../shared/ipc";
 import { chatOf, FakeMic, MockApi } from "../test/mock-api";
@@ -26,9 +31,7 @@ import { eventually } from "../test/render";
 import { AxeContext } from "./api";
 import { App } from "./app";
 import { GeneratedWidgetPane } from "./canvas/presets/generated-widget-pane";
-import { storeWidgetFromDoc } from "./canvas/store-widgets";
-import { CMDK_OVERVIEWS } from "@axe-os/client-core";
-import { cmdkWidgetItems, Cmdk, type CmdkItem } from "./components/cmdk";
+import { Cmdk, type CmdkItem } from "./components/cmdk";
 import { PreviewModal } from "./components/preview-modal";
 import { createHud, HudContext } from "./hud-store";
 import { dispatchAppLink } from "./link-router";

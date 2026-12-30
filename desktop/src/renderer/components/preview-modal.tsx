@@ -16,15 +16,16 @@ import { kindIcons, refIcons } from "@axe-os/tokens";
 import { IconShapes, StateBadge, type Tone } from "@axe-os/ui";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { HubAction, HubActionResult, TouchScope, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
-import type {
-  CanvasBoxHost,
-  LinkModifiers,
-  PaneBadge,
-  PaneConfigSnapshot,
-  PaneInstance,
-  ResourceOpenRef,
-} from "../../shared/canvas/contract";
-import { storeWidgetIdFromPath, storeWidgetRef } from "@axe-os/client-core";
+import {
+  type CanvasBoxHost,
+  type LinkModifiers,
+  type PaneBadge,
+  type PaneConfigSnapshot,
+  type PaneInstance,
+  type ResourceOpenRef,
+  storeWidgetIdFromPath,
+  storeWidgetRef,
+} from "@axe-os/client-core";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "../canvas/pane-header-slot";

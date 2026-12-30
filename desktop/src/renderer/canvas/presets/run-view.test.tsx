@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ToastProvider } from "@axe-os/ui";
 import type { BotRun, RunLogLine, RunLogReply, RunMeta, TaskRun } from "@axe-os/api-types";
 import type { RunSource } from "@axe-os/data-hub";
-import type { PaneInstance } from "../../../shared/canvas/contract";
+import type { PaneInstance } from "@axe-os/client-core";
 import { MockApi } from "../../../test/mock-api";
 import { AxeContext } from "../../api";
 import { createWorkspaceStore, useWorkspace, WorkspaceContext } from "../../workspace-store";

@@ -5,8 +5,14 @@
  * contract fixture proving shared schema validation without shipping
  * generated execution before Phase 3.
  */
-import { WIDGETS, type WidgetId } from "@axe-os/client-core";
-import { CANVAS_WIDGET_SCHEMA_VERSION, WidgetRegistry, type WidgetManifest, type WidgetSizing } from "./contract";
+import {
+  CANVAS_WIDGET_SCHEMA_VERSION,
+  type WidgetId,
+  type WidgetManifest,
+  WidgetRegistry,
+  WIDGETS,
+  type WidgetSizing,
+} from "@axe-os/client-core";
 
 const OVERVIEW: WidgetSizing = { minWidth: 320, minHeight: 240, preferredRatio: 0.5 };
 

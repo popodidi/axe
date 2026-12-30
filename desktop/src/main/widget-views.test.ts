@@ -7,17 +7,17 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { AxeDataHub, type AxeTransport } from "@axe-os/data-hub";
-import { CANVAS_WIDGET_SCHEMA_VERSION, type WidgetManifest } from "../shared/canvas/contract";
-import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
-import { WIDGET_SANDBOX_CSP, type WidgetEvent, type HostToSandboxMessage, type SandboxToHostMessage } from "../shared/widget-sandbox";
 import {
+  CANVAS_WIDGET_SCHEMA_VERSION,
+  type HostToSandboxMessage,
   LINK_PRESS_MS,
-  WidgetViewManager,
-  sandboxAsset,
-  type WidgetContentHostLike,
-  type WidgetViewLike,
-  type MessagePortLike,
-} from "./widget-views";
+  type SandboxToHostMessage,
+  WIDGET_SANDBOX_CSP,
+  type WidgetManifest,
+} from "@axe-os/client-core";
+import { CANVAS_NATIVE_VIEW_RADIUS } from "../shared/browser";
+import type { WidgetEvent } from "../shared/widget-sandbox";
+import { type MessagePortLike, sandboxAsset, type WidgetContentHostLike, type WidgetViewLike, WidgetViewManager } from "./widget-views";
 
 function sha256Hex(text: string): string {
   return createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");

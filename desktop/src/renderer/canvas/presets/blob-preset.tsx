@@ -11,7 +11,7 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, formatBytes, HtmlFrame, previewKind, Skeleton, StoreFacts, TEXT_PREVIEW_BYTES } from "@axe-os/ui";
 import type { BlobMetaSnapshot } from "@axe-os/data-hub";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
 import { unwrap, useAxe } from "../../api";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";

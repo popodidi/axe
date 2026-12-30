@@ -18,7 +18,7 @@ import type {
   ReadinessState,
   LinkModifiers,
   ResourceOpenRef,
-} from "../../shared/canvas/contract";
+} from "@axe-os/client-core";
 import { useAxe } from "../api";
 import { hubClientFor } from "../hub-client";
 import { useWorkspaceStore } from "../workspace-store";

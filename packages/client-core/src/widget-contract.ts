@@ -7,10 +7,8 @@
  * `axe.task`, `axe.chat`) and store/agent-generated widgets — uses this
  * exact contract. There is no parallel special-case built-in model.
  */
-import type { JsonSchemaObject, JsonSchemaProperty } from "@axe-os/client-core";
 import type { HubAction, HubActionResult, TouchScope, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
-
-export type { JsonSchemaObject, JsonSchemaProperty };
+import type { JsonSchemaObject, JsonSchemaProperty } from "./widget";
 
 export const CANVAS_WIDGET_SCHEMA_VERSION = "canvas.widget.v1" as const;
 export const MAX_PANE_UI_STATE_BYTES = 16 * 1024;

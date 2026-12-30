@@ -7,7 +7,7 @@ import { createHud } from "../../renderer/hud-store";
 import { dispatchAppLink, parseAppLink } from "../../renderer/link-router";
 import { createWorkspaceStore } from "../../renderer/workspace-store";
 import { MockApi } from "../../test/mock-api";
-import { CANVAS_WIDGET_SCHEMA_VERSION, isStoreManifestUpdate, storeManifestDocPath, validateManifest } from "./contract";
+import { CANVAS_WIDGET_SCHEMA_VERSION, isStoreManifestUpdate, storeManifestDocPath, validateManifest } from "@axe-os/client-core";
 import { bundledManifest, createDefaultRegistry, OPS_PULSE_CONTRACT_FIXTURE } from "./presets";
 import { collectPaneIds, computeMinCanvasSize, findDirectionalNeighbor } from "./split-tree";
 

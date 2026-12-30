@@ -41,6 +41,7 @@ import {
   decodeDraftWire,
   encodeDraftWire,
   isValidMentionRef,
+  type LinkModifiers,
   matchesStoreWidget,
   MENTION_CAP,
   type MentionItem,
@@ -49,7 +50,6 @@ import {
 import { useStoreWidgets } from "../canvas/store-widgets";
 import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
-import type { LinkModifiers } from "../../shared/canvas/contract";
 import { linkOptions } from "../link-router";
 import { useHubRefs, useHubResourceSearch } from "../hub-client";
 import { isLongPlainTextPaste } from "./long-paste";
