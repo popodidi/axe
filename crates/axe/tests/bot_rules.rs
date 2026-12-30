@@ -1034,7 +1034,7 @@ fn a_channel_rule_does_not_hide_a_bots_own_runtime() {
 }
 
 /// A rule for the bot and one of its repos decides all its runs, so its own
-/// rule would change nothing: refused, naming the rule.
+/// rule would change none of them: refused, naming the rule.
 #[test]
 fn a_rule_that_decides_every_run_refuses_a_runtime_change() {
     let dir = tempfile::tempdir().unwrap();
@@ -1062,7 +1062,32 @@ fn a_rule_that_decides_every_run_refuses_a_runtime_change() {
         );
         assert_eq!(runs_on(&s), before);
     }
-    s.ok(&["rule", "rm", &id.to_string()]);
-    s.ok(&["bot", "set", "x", "--agent", "codex-1", "--why", "test"]);
+    // What counts is the repos the same change leaves.
+    let go = |repos: &[&str]| {
+        let set = ["bot", "set", "x", "--agent", "codex-1", "--why", "test"];
+        s.run(&[&set[..], repos].concat()).status.success()
+    };
+    assert!(go(&["--no-repos"]));
     assert_eq!(runs_on(&s).0, "codex-1");
+    s.ok(&["bot", "set", "x", "--agent", "claude-1", "--why", "test"]);
+    assert!(!go(&["--repo", "web"]));
+    assert_eq!(runs_on(&s), before);
+    assert_eq!(s.get("/api/bots/x")["repos"], Value::Null);
+}
+
+/// A bot with only a channel rule: naming the default runtime writes it down.
+#[test]
+fn a_bot_without_its_own_rule_gets_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    seed_bot(&s.db, "x");
+    report(&s, json!([rt("claude", "claude-code", "ok")]));
+    for r in s.get("/api/rules").as_array().unwrap() {
+        s.ok(&["rule", "rm", &r["id"].to_string()]);
+    }
+    let m = ["--match", "bot=x", "--match", "channel=telegram"];
+    s.ok(&[&["rule", "add", "--use", "claude"], &m[..]].concat());
+    assert_eq!(runs_on(&s), (json!("claude"), Value::Null, vec![]));
+    s.ok(&["bot", "set", "x", "--agent", "claude", "--why", "test"]);
+    assert_eq!(runs_on(&s).2, ["claude"]);
 }

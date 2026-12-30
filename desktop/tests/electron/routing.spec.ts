@@ -86,7 +86,7 @@ const listed = () =>
     .map((r) => `${Object.entries(r.match).map(([k, v]) => `${k}=${v}`).join(" ") || "*"} -> ${r.use.map((u) => u.harness).join(", ")}`);
 type Why = { chosen: string | null; tuples: { tuple: string; runtime: string; chosen: boolean }[]; layers: { rule: { id: number } | null } };
 const explain = (...of: string[]) => JSON.parse(cli("rule", "explain", ...of, "--json")) as Why;
-/** A bot's own choice: `axe bot show` names its most exact rule's, here the one for Telegram. */
+/** A bot's own choice. */
 const own = (name: string) => rules().find((r) => r.match.bot === name && Object.keys(r.match).length === 1)?.use.map((u) => u.harness);
 const soon = <T,>(read: () => T) => expect.poll(read, { timeout: 30_000 });
 

@@ -1218,20 +1218,12 @@ pub fn edit(
     let mut changed = false;
     // Its runtimes live in its own rule (`crate::rule::put_bot_target`):
     // the primary is the first choice, the backup the next.
-    if e.agent.is_some() || e.backup.is_some() {
-        if let Some(r) = crate::rule::over_bot_rule(&tx, name)? {
-            bail!(
-                "bot {name} runs on rule {} ({}), which goes before its own runtime and backup: change or remove that rule first",
-                r.id,
-                r.matcher
-            );
-        }
-    }
     if let Some(new) = e.agent.as_deref().map(str::trim) {
         if new.is_empty() || new.chars().any(char::is_whitespace) {
             bail!("invalid agent {new:?}");
         }
-        if new != b.agent {
+        // Without a rule of its own, even the default is written down.
+        if new != b.agent || crate::rule::bot_rule(&tx, name)?.is_none() {
             if let Some(run) = b.live_run {
                 bail!("bot {name} has a live run ({run}); stop it or wait before switching its runtime");
             }
@@ -1584,6 +1576,16 @@ pub fn edit(
                 &format!("why: {why}\n{}", list_change(&labels, &new)),
             )?;
             changed = true;
+        }
+    }
+    // With the repos this edit leaves it.
+    if e.agent.is_some() || e.backup.is_some() {
+        if let Some(r) = crate::rule::over_bot_rule(&tx, name)? {
+            bail!(
+                "bot {name} runs on rule {} ({}), which goes before its own runtime and backup: change or remove that rule first",
+                r.id,
+                r.matcher
+            );
         }
     }
     // A bot axe paused only because it had no runtime resumes once it is

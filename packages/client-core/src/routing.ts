@@ -105,9 +105,9 @@ export const usesWords = (uses: readonly RuleUse[], listed: readonly Listed[], n
     .join(", then ");
 
 /**
- * What a bot runs on by its own rule. The server names the first runtime of
- * the most exact rule for the bot instead, which with a rule for one channel
- * is that one's. Without rules at hand, or none for it: as the server says.
+ * What a bot runs on by its own rule. An older server names the first runtime
+ * of the most exact rule for the bot instead, which with a rule for one
+ * channel is that one's. Without rules at hand, or none for it: as the server says.
  */
 export function ownChoice<B extends { name: string; agent: string; backup?: string | null }>(b: B, rules: readonly Rule[] | undefined): B & { served?: Served } {
   if (!rules?.some((r) => r.match.bot === b.name && !sameMatch(r.match, { bot: b.name }))) return b;
@@ -121,7 +121,7 @@ export function ownChoice<B extends { name: string; agent: string; backup?: stri
 /** What the server's record of a bot names, where that is not the bot's own choice. */
 export type Served = { agent: string; backup: string | null };
 /**
- * Whether the server would take `value` as a bot's runtime or backup and
+ * Whether an older server would take `value` as a bot's runtime or backup and
  * change nothing, or refuse it: it compares with its record, not with the
  * bot's own rule. `backup`: the bot's own; "": none.
  */
