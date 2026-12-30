@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { listen } from "../../packages/client-core/breakout/listener.mjs";
 import { chat, FakeServer, message, NOW } from "../src/test/fake-server.ts";
-import { addWidgets } from "./widgets/index.mjs";
+import { addTiles, addWidgets, TILES } from "./widgets/index.mjs";
 import { attempted } from "./said.mjs";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -63,11 +63,27 @@ fake.runtimes = [
   { name: "codex-1", harness: "codex", state: "needs_login", last_failure: { message: "The sign-in ran out" } },
 ];
 
-fake.pins = [
+const PINS = [
   { item: "widget:axe.pulse", size: "wide" },
   { item: "widget:axe.fleet", size: "small" },
   { item: "doc:ops/slow-checkout.md", size: "small" },
 ];
+fake.pins = PINS;
+
+/** What a walk changes on the server while the app looks on (scene.js). */
+const SCENES = {
+  pins: () => fake.setPins(PINS),
+  tiles: () => {
+    addTiles(fake);
+    fake.touch("docs");
+    fake.setPins(TILES);
+  },
+  fuller: () => {
+    const doc = fake.docs["widgets/storage/glance.json"];
+    doc.content = doc.content.replace('"percent":72', '"percent":81');
+    fake.touch("docs");
+  },
+};
 
 // The sample data has one fixed moment as its present: move every time to now.
 const started = Date.now();
@@ -83,6 +99,10 @@ const http = createServer(async (req, res) => {
   if (req.url === "/said") return void res.end(JSON.stringify(said));
   let body = "";
   for await (const chunk of req) body += chunk;
+  if (req.url.startsWith("/scene/")) {
+    SCENES[req.url.slice("/scene/".length)]();
+    return void res.end();
+  }
   if (req.url.startsWith("/said/")) {
     const all = await attempted(body);
     if (!all) return void res.writeHead(400).end(console.error(`not a report of the break-out widget: ${body.slice(0, 200)}`));

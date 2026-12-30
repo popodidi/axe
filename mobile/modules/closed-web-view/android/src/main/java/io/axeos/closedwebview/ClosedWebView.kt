@@ -3,6 +3,7 @@ package io.axeos.closedwebview
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -33,9 +34,11 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.net.http.SslError
+import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
@@ -73,8 +76,10 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
   private val onMessage by EventDispatcher<Map<String, Any>>()
   private val onTap by EventDispatcher<Map<String, Any>>()
   private val onClosed by EventDispatcher<Map<String, Any>>()
+  private val onDrawn by EventDispatcher<Unit>()
+  private val onHeight by EventDispatcher<Map<String, Any>>()
 
-  private var web: WebView? = null
+  private var web: Page? = null
   private var page: ClosedPage? = null
   private var port: WebMessagePort? = null
   /** The page itself is answered once: a second time it would be a reload, without its host. */
@@ -98,6 +103,37 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
     addView(view, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     if (paused) view.onPause()
     view.loadUrl("$ORIGIN/")
+    look(view)
+  }
+
+  /**
+   * Says once that the page is on the screen. Its text is there before its
+   * pixels, so these are looked at themselves: something is drawn when they
+   * are not all of one colour.
+   */
+  private fun look(view: Page) {
+    if (web !== view) return
+    if (paused || !isAttachedToWindow || !view.hasDrawn()) {
+      postDelayed({ look(view) }, 100)
+      return
+    }
+    // What is there now is in the next frame.
+    view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
+      override fun onComplete(id: Long) {
+        view.invalidate()
+        view.postOnAnimation { view.postOnAnimation { if (web === view) onDrawn(Unit) } }
+      }
+    })
+  }
+
+  /** Raises the lower stop of the sheet this is in: react-native-screens reads new ones only when it opens. */
+  fun raiseSheet(height: Double) {
+    var at: View? = this
+    while (at != null) {
+      val sheet = (at.layoutParams as? CoordinatorLayout.LayoutParams)?.behavior as? BottomSheetBehavior<*>
+      if (sheet != null) return sheet.setPeekHeight((height * resources.displayMetrics.density).toInt(), true)
+      at = at.parent as? View
+    }
   }
 
   fun setPaused(next: Boolean) {
@@ -180,6 +216,8 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
         return false
       }
     })
+    private var tall = 0
+    private var turns = 0
     private var nodes: Pair<AccessibilityNodeProvider, AccessibilityNodeProvider>? = null
 
     init {
@@ -212,6 +250,52 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
       setDownloadListener { _, _, _, _, _ -> }
       webViewClient = Client()
       webChromeClient = Chrome()
+    }
+
+    fun hasDrawn(): Boolean {
+      if (width < 2 || height < 2) return false
+      val small = Bitmap.createBitmap(width / 2, height / 2, Bitmap.Config.ARGB_8888)
+      val canvas = Canvas(small)
+      canvas.scale(0.5f, 0.5f)
+      canvas.translate(-scrollX.toFloat(), -scrollY.toFloat())
+      draw(canvas)
+      val pixels = IntArray(small.width * small.height)
+      small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+      small.recycle()
+      return pixels.any { it != pixels[0] }
+    }
+
+    /** Each change of the page's height comes with a new frame. */
+    override fun onDraw(canvas: Canvas) {
+      super.onDraw(canvas)
+      val now = computeVerticalScrollRange()
+      if (now == tall) return
+      tall = now
+      measure()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+      super.onSizeChanged(w, h, oldw, oldh)
+      measure()
+    }
+
+    /**
+     * Says how high the page is once it is laid out for the size its view has
+     * now: until then a page in a view that got lower is as high as the view was.
+     */
+    private fun measure() {
+      val turn = ++turns
+      postVisualStateCallback(0, object : VisualStateCallback() {
+        override fun onComplete(id: Long) {
+          postOnAnimation {
+            postOnAnimation {
+              if (turn != turns || web !== this@Page) return@postOnAnimation
+              val density = resources.displayMetrics.density.toDouble()
+              onHeight(mapOf("height" to computeVerticalScrollRange() / density, "view" to height / density))
+            }
+          }
+        }
+      })
     }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {

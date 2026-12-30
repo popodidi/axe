@@ -25,6 +25,8 @@ export type Sheet = {
   full?: boolean;
 };
 export const SheetContext = createContext<Sheet>({ shown: true, close: () => {} });
+/** Makes the sheet higher by this much, as far as it goes, and says how high it is then. Absent where nothing can grow. */
+export const Grow = createContext<((by: number) => number) | undefined>(undefined);
 export const useSheet = () => useContext(SheetContext);
 
 function IconButton({ icon, label, onPress, expanded, testID }: { icon: Icon; label: string; onPress: () => void; expanded?: boolean; testID?: string }) {

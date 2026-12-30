@@ -51,6 +51,8 @@ export type StoreWidgetSummary = {
   /** Manifest doc version (commit) and last change. */
   docVersion: string;
   updatedAt: string;
+  /** The doc its tile shows (glance.ts). */
+  glance?: string;
 };
 
 /** Case-insensitive match of a ⌘K term against a widget's title and id. */
@@ -86,6 +88,7 @@ export function storeWidgetFromDoc(
     ref: storeWidgetRef(id),
     docVersion,
     updatedAt,
+    ...(checked.value.glance === undefined ? {} : { glance: checked.value.glance }),
   };
 }
 

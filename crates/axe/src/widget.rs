@@ -58,7 +58,9 @@ pub enum WidgetCmd {
     ///
     /// The manifest doc is shared with everyone on the instance (the same
     /// permission as any doc); each publish that changes it is a new version
-    /// (`axe doc log widgets/<id>/manifest.json`)
+    /// (`axe doc log widgets/<id>/manifest.json`).
+    /// With a `glance` in the manifest, says what a phone's tile cannot show
+    /// of that doc
     Publish {
         #[command(flatten)]
         src: Source,
@@ -90,6 +92,9 @@ pub enum WidgetCmd {
         interval: u64,
     },
     /// The store's widgets: id, version, title and bundle
+    ///
+    /// Under a widget whose glance doc a phone's tile cannot show, or only in
+    /// part, says why
     List {
         #[arg(long)]
         json: bool,
@@ -192,6 +197,7 @@ pub fn run(client: &dyn Fn() -> Client, cmd: &WidgetCmd) -> Result<()> {
                         r["title"].as_str().unwrap_or("")
                     ),
                 }
+                print_glance(&r["glance"]);
             }
         }
         WidgetCmd::Rm { id, json } => {
@@ -345,6 +351,15 @@ pub fn check_manifest(m: &Value) -> Result<()> {
     }
     if !o.get("defaults").is_some_and(Value::is_object) {
         bail!("manifest.json: defaults must be an object");
+    }
+    if let Some(glance) = o.get("glance") {
+        // The path as the server keeps it: nothing around it.
+        let ok = glance
+            .as_str()
+            .is_some_and(|p| axe_core::doc::check_path(p).is_ok_and(|kept| kept == p));
+        if !ok {
+            bail!("manifest.json: glance must be the path of a store doc, such as \"{PREFIX}<id>/glance.json\" (no doc:, no web address)");
+        }
     }
     Ok(())
 }
@@ -594,7 +609,40 @@ pub fn publish(c: &Client, p: &Packed, message: Option<&str>) -> Result<Value> {
         "ref": format!("doc:{path}"),
         "doc_version": v["version"],
         "changed": v["changed"],
+        "glance": glance_state(c, &p.manifest),
     }))
+}
+
+/// The manifest's glance doc in the store, and what a phone's tile cannot
+/// show of it; null for a widget without one.
+fn glance_state(c: &Client, manifest: &Value) -> Value {
+    use axe_service::ops::doc as op;
+    let Some(path) = manifest["glance"].as_str() else {
+        return Value::Null;
+    };
+    let doc = c.get_private::<Value>(&op::SHOW.url(&[]), &[("path", path)]);
+    let problems = match doc {
+        Err(e) => vec![format!("not readable: {e:#}")],
+        Ok(doc) => match doc["content"].as_str().map(crate::glance::check) {
+            None => vec!["not a text doc".into()],
+            Some(Err(e)) => vec![e],
+            Some(Ok(blocks)) => blocks
+                .iter()
+                .map(|(i, e)| format!("blocks[{i}] is left out: {e}"))
+                .collect(),
+        },
+    };
+    json!({"path": path, "problems": problems})
+}
+
+fn print_glance(glance: &Value) {
+    for p in glance["problems"].as_array().into_iter().flatten() {
+        eprintln!(
+            "  glance {}: {}",
+            glance["path"].as_str().unwrap_or(""),
+            p.as_str().unwrap_or("")
+        );
+    }
 }
 
 fn print_published(v: &Value) {
@@ -610,6 +658,7 @@ fn print_published(v: &Value) {
         d[..d.len().min(12)].to_string()
     });
     println!("{}", s("ref"));
+    print_glance(&v["glance"]);
 }
 
 // ---------- list ----------
@@ -652,6 +701,7 @@ pub fn list(c: &Client) -> Result<Vec<Value>> {
                 "entry": m["entry"]["ref"],
                 "ref": format!("doc:{path}"),
                 "updated_at": d["updated_at"],
+                "glance": glance_state(c, &m),
             }),
             Err(e) => json!({"id": id, "ref": format!("doc:{path}"), "error": format!("{e:#}")}),
         });

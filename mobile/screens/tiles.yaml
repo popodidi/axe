@@ -1,0 +1,27 @@
+# Tiles with what bots put in them, in the app as flow.yaml leaves it.
+appId: io.axeos.mobile.edge
+---
+- runScript: { file: scene.js, env: { SCENE: "tiles" } }
+- launchApp
+- extendedWaitUntil: { visible: "Storage, .*72%.*", timeout: 60000 }
+- assertVisible: "Checkout, 0.4 s median.*2h old.*"
+- assertVisible: "Next release, Friday.*"
+- assertVisible: "Services, .*payments.*"
+- extendedWaitUntil: { visible: "Busy hours, Bookings by hour and day.*", timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 22-tiles-${MODE}
+# The doc changes and the tile with it.
+- runScript: { file: scene.js, env: { SCENE: "fuller" } }
+- extendedWaitUntil: { visible: "Storage, .*81%.*", timeout: 15000 }
+- longPressOn: { id: "pin-widget:busy-hours" }
+- extendedWaitUntil: { visible: "Unpin", timeout: 10000 }
+- takeScreenshot: 23-tile-menu-${MODE}
+- tapOn: { id: "size-wide" }
+- extendedWaitUntil: { notVisible: "Unpin", timeout: 10000 }
+- longPressOn: { id: "pin-widget:sales" }
+- extendedWaitUntil: { visible: "Unpin", timeout: 10000 }
+- tapOn: { id: "size-large" }
+- extendedWaitUntil: { notVisible: "Unpin", timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 24-tiles-sizes-${MODE}
+- runScript: { file: scene.js, env: { SCENE: "pins" } }

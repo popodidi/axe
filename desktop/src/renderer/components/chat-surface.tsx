@@ -253,6 +253,12 @@ function toArrival(
   return scrollLane(el, target, smooth, onStep, onDone);
 }
 
+/** Keeps the lane at its end; a first chat's hint is read from its top. */
+function pinLane(el: HTMLElement) {
+  if (el.querySelector("[data-greeting]")) el.scrollTop = 0;
+  else scrollLane(el, "end", false);
+}
+
 const MessageList = memo(function MessageList({
   chat,
   me,
@@ -475,7 +481,7 @@ const MessageList = memo(function MessageList({
     if (!fresh.length) {
       // Edits, reactions, first load, older history: at the end, stay there
       // at once (a glide under way is left to finish).
-      if (atEnd.current && !held.current && glide.current === null) scrollLane(el, "end", false);
+      if (atEnd.current && !held.current && glide.current === null) pinLane(el);
       return;
     }
     const mine = fresh.some((m) => m.sender === me);
@@ -514,7 +520,7 @@ const MessageList = memo(function MessageList({
     if (!el || typeof ResizeObserver !== "function") return;
     const ro = new ResizeObserver(() => {
       laneHeight.current = el.clientHeight;
-      if (atEnd.current && !held.current && glide.current === null) scrollLane(el, "end", false);
+      if (atEnd.current && !held.current && glide.current === null) pinLane(el);
     });
     ro.observe(el);
     if (column.current) ro.observe(column.current);
@@ -639,6 +645,7 @@ const MessageList = memo(function MessageList({
     });
   }
   const greets = greet && list && !q.hasMore && !list.some((m) => m.sender === me) ? greet : null;
+  const hintOnly = !!greets && !list?.length;
   return (
     <div className={styles.lane}>
       <div
@@ -684,7 +691,7 @@ const MessageList = memo(function MessageList({
           }
         }}
       >
-        <div ref={column} className={styles.column} data-greeting={(greets && !list?.length) || undefined}>
+        <div ref={column} className={styles.column} data-greeting={hintOnly || undefined}>
           {root && (
             <MessageView
               chatId={root.chat.id}
@@ -704,10 +711,10 @@ const MessageList = memo(function MessageList({
           )}
           {greets && <FirstChat chat={chat} bot={chatTitle(chat, me)} me={me} local={greets === "local"} />}
           {root && !!list?.length && <RepliesSeparator count={list.length} />}
-          {greets && !list?.length ? null : content}
+          {hintOnly ? null : content}
         </div>
       </div>
-      {away && (
+      {away && !hintOnly && (
         <button data-command="chat.expand"
           data-control="chat-to-end"
           type="button"

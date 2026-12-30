@@ -606,9 +606,10 @@ enum SourceFile {
   SOURCE_FILE_AXE_SERVICE_PIN_OPS_RS = 186 [(name) = "axe-service/pin_ops.rs"];
   SOURCE_FILE_AXE_CORE_SHOWN_TEXT_RS = 187 [(name) = "axe-core/shown_text.rs"];
   SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_HOLDER_LINK_MBT_RS = 188 [(name) = "axe-server/server/node_link/holder_link_mbt.rs"];
-  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_REAL_NODE_MBT_RS = 189 [(name) = "axe-server/server/node_link/real_node_mbt.rs"];
-  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_SERVER_BESIDE_RS = 190 [(name) = "axe-server/server/node_link/server_beside.rs"];
-  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_TEST_CLOCK_RS = 191 [(name) = "axe-server/server/node_link/test_clock.rs"];
+  SOURCE_FILE_AXE_GLANCE_RS = 189 [(name) = "axe/glance.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_REAL_NODE_MBT_RS = 190 [(name) = "axe-server/server/node_link/real_node_mbt.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_SERVER_BESIDE_RS = 191 [(name) = "axe-server/server/node_link/server_beside.rs"];
+  SOURCE_FILE_AXE_SERVER_SERVER_NODE_LINK_TEST_CLOCK_RS = 192 [(name) = "axe-server/server/node_link/test_clock.rs"];
 }
 
 // A call from Axe (macOS)'s window to the app's core.

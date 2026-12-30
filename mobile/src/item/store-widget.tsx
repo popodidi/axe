@@ -19,22 +19,31 @@ import {
   type WidgetManifest,
 } from "@axe-os/client-core";
 import { kindIcons } from "@axe-os/tokens";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { AccessibilityInfo, Alert, Platform, StyleSheet, useColorScheme, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ClosedWebView, sha256, type Closed, type ClosedWebViewRef } from "../../modules/closed-web-view";
+import { bytesOf } from "../files-kept";
 import { useAttended, useView } from "../hooks";
 import { Follow, type Item } from "../links";
 import { session } from "../session";
+import { useTheme } from "../theme";
 import { reloadIcon, Glyph } from "../ui/glyphs";
 import { Soft } from "../ui/parts";
 import { T } from "../ui/text";
-import { Foot, Loading, Problem, Top, useSheet } from "./sheet";
+import { Foot, Grow, Loading, Problem, Top, useSheet } from "./sheet";
 import { OtherView } from "./other";
 import { widgetPage } from "./widget-page";
 
 /** No widget on a phone needs more views at once than this. */
 const MOST_VIEWS = 64;
+const LOADING = "Loading the widget…";
+
+/** A widget that has run this long and still shows nothing at all is shown as it is. */
+const BLANK_MS = 10_000;
+
+/** A sheet follows a widget's height this many times: one that is always a little higher than its page would never end. */
+const MOST_STEPS = 12;
 
 /** What each widget keeps between two times it is open (`setState`), while the app runs. */
 const kept = new Map<string, Record<string, unknown>>();
@@ -47,26 +56,8 @@ async function loadBundle(manifest: WidgetManifest, signal: AbortSignal) {
     async (sha) => {
       const r = await session.file(sha, signal);
       if (!r.ok || !r.body) return { ok: false, status: r.status, error: r.status === 404 ? "Its bundle is not on the server any more" : `The server answered ${r.status}` };
-      const reader = r.body.getReader();
-      const parts: Uint8Array[] = [];
-      let size = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        // One byte over is enough to be refused.
-        if (size > MAX_WIDGET_BUNDLE_BYTES) {
-          void reader.cancel?.();
-          return { ok: false, status: 413, error: "Its bundle is too large" };
-        }
-        parts.push(value);
-      }
-      const all = new Uint8Array(size);
-      let at = 0;
-      for (const p of parts) {
-        all.set(p, at);
-        at += p.byteLength;
-      }
+      const all = await bytesOf(r, MAX_WIDGET_BUNDLE_BYTES);
+      if (!all) return { ok: false, status: 413, error: "Its bundle is too large" };
       return { ok: true, value: all };
     },
     { maxBytes: MAX_WIDGET_BUNDLE_BYTES, sha256, decode: (bytes) => new TextDecoder("utf-8", { fatal: true }).decode(bytes) },
@@ -105,13 +96,38 @@ function read(id: string, content: string | undefined): WidgetManifest | string 
   return checked.value;
 }
 
+/** Raises the sheet until the whole widget is in sight. */
+function useRoom(web: RefObject<ClosedWebViewRef | null>) {
+  const grow = useContext(Grow);
+  const at = useRef({ page: 0, view: 0, raised: -1, steps: 0 });
+  return (now: { page?: number; view?: number }) => {
+    const a = Object.assign(at.current, now);
+    // Raised, it says its new height first.
+    if (!grow || !a.view || a.page - a.view < 1 || a.view === a.raised || a.steps === MOST_STEPS) return;
+    a.raised = a.view;
+    a.steps++;
+    const height = grow(a.page - a.view);
+    if (Platform.OS === "android") void web.current?.raiseSheet?.(height).catch(() => {});
+  };
+}
+
 function Running({ manifest, code, inSight, onTitle, onTrouble }: { manifest: WidgetManifest; code: string; inSight: boolean; onTitle: (title: string) => void; onTrouble: (t: Trouble) => void }) {
-  const theme = useColorScheme() === "light" ? "light" : "dark";
+  const look = useColorScheme() === "light" ? "light" : "dark";
+  const theme = useTheme();
+  const { full } = useSheet();
   const { fontScale } = useWindowDimensions();
   const follow = useContext(Follow);
   const web = useRef<ClosedWebViewRef>(null);
-  const now = useRef<{ theme: "light" | "dark"; inSight: boolean; follow: typeof follow; onTitle: typeof onTitle; onTrouble: typeof onTrouble; reduced: boolean; reader: boolean }>({ theme, inSight, follow, onTitle, onTrouble, reduced: false, reader: false });
-  Object.assign(now.current, { theme, inSight, follow, onTitle, onTrouble });
+  const room = useRoom(web);
+  const [ran, setRan] = useState(false);
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => {
+    if (!ran || drawn || !inSight) return;
+    const t = setTimeout(() => setDrawn(true), BLANK_MS);
+    return () => clearTimeout(t);
+  }, [ran, drawn, inSight]);
+  const now = useRef<{ theme: "light" | "dark"; inSight: boolean; follow: typeof follow; onTitle: typeof onTitle; onTrouble: typeof onTrouble; reduced: boolean; reader: boolean }>({ theme: look, inSight, follow, onTitle, onTrouble, reduced: false, reader: false });
+  Object.assign(now.current, { theme: look, inSight, follow, onTitle, onTrouble });
   const page = useMemo(() => widgetPage({ minWidth: manifest.sizing.minWidth, scale: fontScale }), [manifest, fontScale]);
 
   const running = useMemo(() => {
@@ -165,8 +181,8 @@ function Running({ manifest, code, inSight, onTitle, onTrouble }: { manifest: Wi
   useEffect(() => () => running.s.close(), [running]);
   useEffect(() => {
     running.s.setPaused(!inSight);
-    if (running.s.running) running.post({ type: "env", theme, visible: inSight });
-  }, [running, inSight, theme]);
+    if (running.s.running) running.post({ type: "env", theme: look, visible: inSight });
+  }, [running, inSight, look]);
   useEffect(() => {
     const reduced = (on: boolean) => {
       now.current.reduced = on;
@@ -180,27 +196,42 @@ function Running({ manifest, code, inSight, onTitle, onTrouble }: { manifest: Wi
   }, [running]);
 
   return (
-    <ClosedWebView
-      ref={web}
-      testID="store-widget"
-      style={s.fill}
-      page={page}
-      paused={!inSight}
-      onMessage={({ nativeEvent: { data, at } }) => {
-        let message: unknown;
-        try {
-          message = JSON.parse(data);
-        } catch {
-          return;
-        }
-        running.s.receive(message, at);
-      }}
-      onTap={({ nativeEvent }) => running.s.notePress(true, nativeEvent.at)}
-      onClosed={({ nativeEvent: { why } }) => {
-        running.s.close();
-        onTrouble({ text: CLOSED[why] ?? CLOSED.crashed, retry: why !== "too_old" });
-      }}
-    />
+    <View style={s.fill}>
+      {/* On Android it is not hidden meanwhile: its web view loses a page's words for screen readers now and then as it is. */}
+      <View style={s.fill} accessibilityElementsHidden={!drawn}>
+        <ClosedWebView
+          ref={web}
+          testID={drawn ? "store-widget" : "store-widget-loading"}
+          style={s.fill}
+          page={page}
+          paused={!inSight}
+          onMessage={({ nativeEvent: { data, at } }) => {
+            let message: unknown;
+            try {
+              message = JSON.parse(data);
+            } catch {
+              return;
+            }
+            running.s.receive(message, at);
+            if (running.s.running) setRan(true);
+          }}
+          onTap={({ nativeEvent }) => running.s.notePress(true, nativeEvent.at)}
+          onClosed={({ nativeEvent: { why } }) => {
+            running.s.close();
+            onTrouble({ text: CLOSED[why] ?? CLOSED.crashed, retry: why !== "too_old" });
+          }}
+          onDrawn={() => setDrawn(true)}
+          // One as high as its view may be lower: that says nothing once the view is.
+          onHeight={({ nativeEvent: { height, view } }) => room({ page: height - view < 1 ? 0 : height })}
+          onLayout={({ nativeEvent }) => room({ view: nativeEvent.layout.height })}
+        />
+      </View>
+      {!drawn && (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: full ? theme.bg : theme.surface1 }]}>
+          <Loading label={LOADING} />
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -298,7 +329,7 @@ export function StoreWidgetView({ item }: { item: Extract<Item, { kind: "store" 
       ) : doc?.status === "error" && !doc.doc ? (
         <Problem text={`Couldn’t load this widget: ${doc.error ?? "Not found"}`} onRetry={again} />
       ) : (
-        <Loading label="Loading the widget…" />
+        <Loading label={LOADING} />
       )}
     </>
   );

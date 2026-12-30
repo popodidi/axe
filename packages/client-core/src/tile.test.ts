@@ -17,6 +17,12 @@ const said = (p: TilePart): string => {
       return p.failed ? `! ${p.text}` : p.text;
     case "loading":
       return "…";
+    case "trend":
+      return `line ${p.height}`;
+    case "picture":
+      return `picture ${p.height}`;
+    case "log":
+      return p.lines.join(" / ");
   }
 };
 const show = (name: string, size: "small" | "wide" | "large") => tileParts(widgetSamples.find((w) => w.name === name)!.blocks, size).map(said);
@@ -48,10 +54,9 @@ describe("what a tile shows", () => {
     expect(tileParts(five, "large").map(said)).toEqual([0, 1, 2, 3, 4].map(row));
   });
 
-  it("nothing to press: no filters, buttons or logs", () => {
+  it("nothing to press: no filters or buttons", () => {
     const blocks: Block[] = [
       { type: "filters", items: [{ kind: "search", key: "q", label: "Search", value: "", placeholder: "Search" }] },
-      { type: "log", label: "Log", text: "line" },
       { type: "notice", kind: "error", text: "Unable to load tasks: 403", action: { label: "Retry", action: { reload: "tasks" } } },
     ];
     expect(tileParts(blocks, "wide").map(said)).toEqual(["! Unable to load tasks: 403"]);
@@ -67,7 +72,7 @@ describe("what a tile shows", () => {
       for (const size of ["small", "wide", "large"] as const) {
         const parts = tileParts(blocks, size);
         expect(parts.length).toBeGreaterThan(0);
-        const used = parts.reduce((n, p, i) => n + (p.type === "loading" ? TILE_LINE.text : p.type === "text" ? TILE_LINE.text * p.lines : TILE_LINE[p.type]) + (parts[i - 1]?.type === "stats" ? TILE_GAP : 0), 0);
+        const used = parts.reduce((n, p, i) => n + (p.type === "loading" ? TILE_LINE.text : p.type === "text" ? TILE_LINE.text * p.lines : p.type === "log" ? TILE_LINE.log * p.lines.length : "height" in p ? p.height : TILE_LINE[p.type]) + (parts[i - 1]?.type === "stats" ? TILE_GAP : 0), 0);
         expect(used).toBeLessThanOrEqual(TILE_ROOM[size]);
         expect(parts.at(-1)!.type).not.toBe("heading");
       }

@@ -55,11 +55,18 @@ final class ClosedWebView: ExpoView {
   let onMessage = EventDispatcher()
   let onTap = EventDispatcher()
   let onClosed = EventDispatcher()
+  let onDrawn = EventDispatcher()
+  let onHeight = EventDispatcher()
 
   private let world = WKContentWorld.world(name: "axe")
   private var page: ClosedPage?
   private var web: WKWebView?
   private var guardian: Guardian?
+  /// Starts the page once this view has a size.
+  private var start: (() -> Void)?
+  private var heights: NSKeyValueObservation?
+  private var measured = CGSize.zero
+  private var turns = 0
   private var paused = false
   private var left = burst
   private var leftAt = ClosedWebView.now
@@ -77,8 +84,20 @@ final class ClosedWebView: ExpoView {
     WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "axe-closed-page", encodedContentRuleList: rules) { [weak self] list, _ in
       guard let self else { return }
       guard let list else { return self.stop("too_old") }
-      self.load(next, list)
+      self.start = { [unowned self] in self.load(next, list) }
+      self.setNeedsLayout()
     }
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if measured != bounds.size {
+      measured = bounds.size
+      measure()
+    }
+    guard bounds.width > 0, bounds.height > 0, let start else { return }
+    self.start = nil
+    start()
   }
 
   @available(iOS 17.0, *)
@@ -125,7 +144,57 @@ final class ClosedWebView: ExpoView {
     web = view
     addSubview(view)
     view.isHidden = paused
+    // WebKit sets it with every frame, changed or not.
+    heights = view.scrollView.observe(\.contentSize, options: [.old, .new]) { [weak self] _, change in
+      if change.oldValue != change.newValue { self?.measure() }
+    }
     view.load(URLRequest(url: URL(string: address)!))
+    look(view)
+  }
+
+  /// Says how high the page is once it is laid out for the size its view has now, which a picture of it
+  /// waits for: until then a page in a view that got lower is as high as the view was.
+  private func measure() {
+    guard let web else { return }
+    turns += 1
+    let turn = turns
+    let picture = WKSnapshotConfiguration()
+    picture.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
+    web.takeSnapshot(with: picture) { [weak self, weak web] _, _ in
+      // Laid out anew it has another height a moment later, and that starts another turn.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+        guard let self, let web, self.web === web, turn == self.turns else { return }
+        self.onHeight(["height": web.scrollView.contentSize.height, "view": web.scrollView.bounds.height])
+      }
+    }
+  }
+
+  /// Says once that the page is on the screen. WebKit has its text long before its pixels on a busy phone,
+  /// so these are looked at themselves: something is drawn when they are not all of one colour.
+  private func look(_ view: WKWebView) {
+    guard web === view else { return }
+    if !paused, window != nil, ClosedWebView.hasDrawn(view) { return onDrawn() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak view] in
+      if let view { self?.look(view) }
+    }
+  }
+
+  private static func hasDrawn(_ view: UIView) -> Bool {
+    let width = Int(view.bounds.width / 2), height = Int(view.bounds.height / 2)
+    guard width > 0, height > 0 else { return false }
+    let area = CGRect(x: 0, y: 0, width: width, height: height)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.preferredRange = .standard
+    let picture = UIGraphicsImageRenderer(bounds: area, format: format).image { _ in
+      _ = view.drawHierarchy(in: area, afterScreenUpdates: false)
+    }
+    var pixels = [UInt32](repeating: 0, count: width * height)
+    pixels.withUnsafeMutableBytes { bytes in
+      guard let image = picture.cgImage, let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+      context.draw(image, in: area)
+    }
+    return pixels.contains { $0 != pixels[0] }
   }
 
   func setPaused(_ next: Bool) {
@@ -143,6 +212,7 @@ final class ClosedWebView: ExpoView {
     guard let view = web else { return }
     web = nil
     guardian = nil
+    heights = nil
     view.stopLoading()
     view.navigationDelegate = nil
     view.uiDelegate = nil

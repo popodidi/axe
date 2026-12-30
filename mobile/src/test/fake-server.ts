@@ -136,7 +136,7 @@ export class FakeServer {
     "ops/hostile.html": { content: "<h1>Report</h1>", content_type: "text/html" },
     "ops/totals.csv": { content: "Day,Seconds\nSat,6.8\nSun,0.4", content_type: "text/csv" },
   };
-  blobs: Record<string, string> = { [SHA.chart]: "png", [SHA.note]: "Ring the school first.", [SHA.zip]: "zip", [SHA.page]: "<h1>Totals</h1>" };
+  blobs: Record<string, string | Uint8Array> = { [SHA.chart]: "png", [SHA.note]: "Ring the school first.", [SHA.zip]: "zip", [SHA.page]: "<h1>Totals</h1>" };
   /** Desktops connected for remote control; null: this key may not ask. */
   desktops: { client_id: string; name: string; enabled: boolean }[] | null = [{ client_id: "mac-1", name: "Studio Mac", enabled: true }];
   /** What a search finds beside chats, and the kinds this key may not read. */
@@ -402,7 +402,8 @@ export class FakeServer {
     if (path === "/api/docs/log") return reply(200, [{ version: "v2", at: at(11), author: "bot:harbor" }, { version: "v1", at: at(400), author: "bot:scout" }]);
     const blob = /^\/api\/blobs\/([0-9a-f]{64})$/.exec(path);
     if (blob) {
-      const bytes = new TextEncoder().encode(this.blobs[blob[1]] ?? "");
+      const kept = this.blobs[blob[1]] ?? "";
+      const bytes = typeof kept === "string" ? new TextEncoder().encode(kept) : kept;
       if (!bytes.length) return none();
       if (init.method === "HEAD") return { ok: true, status: 200, headers: new Headers({ "content-length": String(bytes.length) }), text: async () => "" };
       let sent = false;

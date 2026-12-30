@@ -8,6 +8,7 @@ export * from "./doc-kind";
 export * from "./draft";
 export * from "./draft-book";
 export * from "./frames";
+export * from "./glance";
 export * from "./html-csp";
 export * from "./image-src";
 export * from "./node-title";

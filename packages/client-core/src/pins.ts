@@ -16,8 +16,8 @@ export const PIN_SIZES: readonly PinSize[] = ["small", "wide", "large"];
 
 /**
  * The sizes an item has content for, smallest first; none when it cannot be
- * pinned. A built-in overview fills all three. A store widget and a doc show
- * only their icon and name.
+ * pinned. A built-in overview fills all three, a doc shows only its icon and
+ * name, and a store widget too unless its tile has content (`glanceSizes`).
  */
 export function pinSizes(item: string): readonly PinSize[] {
   const ref = parseRef(item);

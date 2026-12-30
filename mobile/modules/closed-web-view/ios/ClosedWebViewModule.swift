@@ -12,7 +12,7 @@ public final class ClosedWebViewModule: Module {
     }
 
     View(ClosedWebView.self) {
-      Events("onMessage", "onTap", "onClosed")
+      Events("onMessage", "onTap", "onClosed", "onDrawn", "onHeight")
 
       Prop("page") { (view: ClosedWebView, page: ClosedPage) in view.show(page) }
       Prop("paused") { (view: ClosedWebView, paused: Bool) in view.setPaused(paused) }

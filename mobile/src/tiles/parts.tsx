@@ -1,11 +1,13 @@
 /** What a tile is drawn with: its title, and the parts of a widget's blocks that fit its size. */
-import { TILE_LINE, type TilePart } from "@axe-os/client-core";
+import { tileGap, TILE_LINE, type TilePart } from "@axe-os/client-core";
 import type { PinSize } from "@axe-os/api-types";
+import { Fragment } from "react";
 import { StyleSheet, View } from "react-native";
 import { SignOf, wordColor } from "../item/blocks";
 import { useTheme } from "../theme";
 import { useScale } from "../ui/glyphs";
-import { T } from "../ui/text";
+import { MONO, T } from "../ui/text";
+import { Age, Picture, Trend } from "./glance";
 import { MOST } from "./layout";
 
 export const useTileScale = () => useScale(MOST);
@@ -19,9 +21,10 @@ export const Title = ({ text }: { text: string }) => (
   </T>
 );
 
-/** The words of the parts, for a screen reader. */
-export const sayParts = (parts: readonly TilePart[]): string =>
+/** The words of the parts, for a screen reader; a picture's are for the `theme` it is drawn in. */
+export const sayParts = (parts: readonly TilePart[], theme: "light" | "dark" = "dark"): string =>
   parts
+    .filter((p) => p.type !== "trend")
     .map((p) =>
       p.type === "stats"
         ? p.items.map((i) => `${i.value ?? "not known yet"} ${i.label}`).join(", ")
@@ -33,11 +36,18 @@ export const sayParts = (parts: readonly TilePart[]): string =>
               ? `${p.bar.label} ${p.bar.text}`
               : p.type === "text"
                 ? p.text
-                : "Loading…",
+                : p.type === "log"
+                  ? p.lines.join(", ")
+                  : p.type === "picture"
+                    ? p.picture[theme].alt
+                    : "Loading…",
     )
     .join(". ");
 
-function Part({ part: p, size }: { part: TilePart; size: PinSize }) {
+/** What only a bot-made widget's tile needs: how old it is, under what a small one shows, and what draws its picture. */
+type Glanced = { age?: string; width?: number; inSight?: boolean; onBad?: (sha256: string) => void };
+
+function Part({ part: p, size, age, width = 0, inSight = false, onBad = () => {} }: { part: TilePart; size: PinSize } & Glanced) {
   const theme = useTheme();
   const scale = useTileScale();
   switch (p.type) {
@@ -45,16 +55,16 @@ function Part({ part: p, size }: { part: TilePart; size: PinSize }) {
       return (
         // Numbers whose words do not fit whole go to a second line, which is not seen.
         <View style={[s.stats, { height: (TILE_LINE.stats + 1) * scale }]}>
-          {p.items.map((i) => {
+          {p.items.map((i, n) => {
             const hot = wordColor(i.mark) === "statusDanger";
             return (
-              <View key={i.label} style={s.stat}>
-                <T weight="700" maxFontSizeMultiplier={MOST} numberOfLines={1} color={i.value === 0 || i.value === null ? "textTertiary" : hot ? "statusDanger" : "textPrimary"} style={s.number}>
+              <View key={n} style={[s.stat, p.lead && n === 0 && s.lead]}>
+                <T weight="700" maxFontSizeMultiplier={MOST} numberOfLines={1} color={i.value === 0 || i.value === null ? "textTertiary" : hot ? "statusDanger" : "textPrimary"} style={[s.number, p.lead && n > 0 && s.lesser]}>
                   {i.value ?? "–"}
                 </T>
                 {/* Large text leaves a small tile a letter short of "Nodes online": a little smaller beats cut. */}
-                <T {...WORDS} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} color="textTertiary">
-                  {i.label}
+                <T {...WORDS} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} color={age ? "accentAmber" : "textTertiary"}>
+                  {age || i.label}
                 </T>
               </View>
             );
@@ -101,7 +111,7 @@ function Part({ part: p, size }: { part: TilePart; size: PinSize }) {
             <T weight="700" maxFontSizeMultiplier={MOST} numberOfLines={1} style={s.number}>
               {p.bar.text}
             </T>
-            {track}
+            {age ? <Age age={age} /> : track}
           </View>
         );
       return (
@@ -116,12 +126,36 @@ function Part({ part: p, size }: { part: TilePart; size: PinSize }) {
         </View>
       );
     }
-    case "text":
-      return (
-        <T maxFontSizeMultiplier={MOST} numberOfLines={p.lines} color={p.failed ? "textSecondary" : "textPrimary"} style={s.words}>
+    case "text": {
+      const words = (
+        <T maxFontSizeMultiplier={MOST} numberOfLines={age ? 1 : p.lines} color={p.failed ? "textSecondary" : "textPrimary"} style={[s.words, !!p.mark && s.fill]}>
           {p.text}
         </T>
       );
+      if (!p.mark) return words;
+      return (
+        <View style={s.noted}>
+          <View style={[s.sign, { height: 22 * scale }]}>
+            <SignOf mark={p.mark} />
+          </View>
+          {words}
+        </View>
+      );
+    }
+    case "log":
+      return (
+        <>
+          {(age ? p.lines.slice(-1) : p.lines).map((line, i) => (
+            <T key={i} maxFontSizeMultiplier={MOST} numberOfLines={1} color="textSecondary" style={s.log}>
+              {line}
+            </T>
+          ))}
+        </>
+      );
+    case "trend":
+      return <Trend values={p.values} width={width} height={p.height * scale} />;
+    case "picture":
+      return <Picture picture={p.picture} width={width} height={p.height * scale} inSight={inSight} onBad={onBad} />;
     case "loading":
       return (
         <T {...WORDS} color="textTertiary">
@@ -131,13 +165,17 @@ function Part({ part: p, size }: { part: TilePart; size: PinSize }) {
   }
 }
 
-export function Parts({ parts, size }: { parts: readonly TilePart[]; size: PinSize }) {
+export function Parts({ parts, size, ...glanced }: { parts: readonly TilePart[]; size: PinSize } & Glanced) {
+  const { age } = glanced;
   return (
     <>
       {parts.map((p, i) => (
-        <View key={i} style={i > 0 && parts[i - 1]!.type === "stats" && s.gap}>
-          <Part part={p} size={size} />
-        </View>
+        <Fragment key={i}>
+          <View style={{ marginTop: tileGap(parts[i - 1], p) }}>
+            <Part part={p} size={size} {...glanced} />
+          </View>
+          {!!age && p.type !== "stats" && p.type !== "bar" && <Age age={age} />}
+        </Fragment>
       ))}
     </>
   );
@@ -149,10 +187,14 @@ const s = StyleSheet.create({
   number: { fontSize: 22, lineHeight: 26, fontVariant: ["tabular-nums"] },
   stats: { flexDirection: "row", flexWrap: "wrap", columnGap: 24, rowGap: 100, overflow: "hidden" },
   stat: { maxWidth: "100%" },
+  lead: { flexGrow: 1 },
+  lesser: { fontSize: 17 },
+  noted: { flexDirection: "row", gap: 8 },
+  sign: { justifyContent: "center" },
+  log: { fontFamily: MONO, fontSize: 12, lineHeight: 18 },
   line: { flexDirection: "row", alignItems: "center", gap: 8 },
   words: { fontSize: 15, lineHeight: 22 },
   bar: { gap: 7 },
   track: { height: 6, borderRadius: 3, overflow: "hidden" },
   filled: { height: 6, borderRadius: 3 },
-  gap: { marginTop: 8 },
 });

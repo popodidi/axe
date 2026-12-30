@@ -97,21 +97,25 @@ Nothing else needs to be installed. Only work with git repositories needs
 `git`, which macOS gets with Apple's command line developer tools: a task with
 a repository says so on a Mac without them.
 
-**Create bot** then opens its chat in **Full** with a greeting and three ways to start:
+**Create bot** then opens its chat in **Full** with **Start with one thing on
+your list**: give the bot something you were going to do today, and say how
+you'd like to see the result. Four buttons help:
 
+- **Product** and **Launch** put an example in the message box: fixing a bug and
+  opening the preview, or drafting a launch post. Change the words in brackets,
+  then send it yourself.
 - **Show me around** starts [the tour](#the-tour): a few minutes to one real
   result about your own work.
 - **Work on a folder** lets you pick a folder on this Mac and puts its path in
-  the message box.
-- **Just chat** puts the cursor there.
+  the message box, in place of an example's **[project folder]**.
 
-The greeting stays until your first message. The list of bots opens by itself
+This hint stays until your first message. The list of bots opens by itself
 once you have a second chat, and **Turn on notifications** is offered after the
 first answer ([Notifications](#5d-notifications)). To change the bot, click its
 name at the top of the chat, then **Settings**; **Rename…** there keeps its
-chats, tasks and routines. Your bots work while this Mac is awake; on
-[Axe Cloud](https://cloud.axe-os.io) or your own server they go on while it
-sleeps.
+chats, tasks and routines. Work runs while this Mac is awake and
+Axe is running; on [Axe Cloud](https://cloud.axe-os.io) or your own server it
+goes on while the Mac sleeps.
 
 Quitting midway resumes where you were. A profile you had before stays as it
 is and never shows these screens.
@@ -1954,6 +1958,97 @@ screen. A widget made for Desktop works there; to make it a good one:
 
 On the phone a widget that sends more than 600 messages at once, or keeps
 sending more than 100 a second, is stopped, with a way to start it again.
+
+#### What a widget shows in its tile
+
+Pinned to the phone's home screen, a widget has a tile: its icon and name, or
+live content when its manifest names a **glance**, a small JSON doc in the
+store that the bot keeps up to date. The phone never runs the widget for its
+tile; it reads the glance doc while the home screen is in sight, and draws it
+again a moment after each change. An older app or Desktop ignores the field.
+
+```sh
+axe widget init sales
+```
+
+Add one line to `sales/manifest.json`, the path of the doc:
+
+```json
+"glance": "widgets/sales/glance.json"
+```
+
+Write the doc itself, `glance.json`:
+
+```json
+{
+  "updated_at": "2026-12-28T09:00:00Z",
+  "stale_after": "2h",
+  "blocks": [
+    {
+      "type": "stats",
+      "items": [
+        { "label": "+12% this week", "value": "$4,820", "trend": [310, 420, 380, 520, 460, 640] },
+        { "label": "schools paid", "value": 31 },
+        { "label": "average", "value": "$156" }
+      ]
+    },
+    {
+      "type": "list",
+      "rows": [
+        { "title": "Northfield School", "state": "paid", "tone": "ok" },
+        { "title": "Oak Lane Primary", "state": "3 days late", "tone": "warn" }
+      ]
+    }
+  ]
+}
+```
+
+Store it, publish the widget, and on the phone open the widget and choose
+**Pin to home** in its menu, or **Pin** on the home screen:
+
+```sh
+axe doc set widgets/sales/glance.json glance.json
+axe widget publish sales
+```
+
+From then on each `axe doc set` of the glance doc changes the tile. `axe widget
+publish` and `axe widget list` say what a tile cannot show of the doc as it is
+now, such as `blocks[1] is left out: rows[0]: title must be words`.
+
+| Field | What it is |
+|---|---|
+| `updated_at` | When the numbers were true, as RFC 3339 with a time zone |
+| `stale_after` | Optional: `"90m"`, `"2h"`, `"7d"`. After that long the tile shows its age in amber, such as **2h old** |
+| `blocks` | What to show, the most important first |
+
+| Block `type` | Fields |
+|---|---|
+| `stats` | `items`, up to 4: `value` (a number or words), `label`, optional `tone`, and optional `trend`, two numbers or more, drawn as a line (the last 60) |
+| `bars` | `items`, up to 6: `label`, `percent` from 0 to 100, optional `text` in place of the percent, optional `high: true` for a warning colour |
+| `list` | `rows`, up to 10: `title`, optional `state` and `tone` |
+| `text` | `text`, up to 4 lines of it |
+| `notice` | `text`, with a mark in its `tone` (`warn` when it has none) |
+| `log` | `text`; the last lines that fit |
+| `picture` | `light` and `dark`, each with an `image` (`blob:<sha256>`) and an `alt` that says in words what it shows |
+
+- `tone` is `ok`, `warn`, `failed` or `idle`.
+- **Sizes.** The person chooses **Small**, **Wide** or **Large** by holding the
+  tile. Large is offered only when it shows more than Wide. A tile draws as many whole blocks as
+  fit, from the first on, and larger text on the phone leaves room for fewer.
+  Small has room for about one: its first number, one bar, or a few words.
+- **Pictures** are for Wide and Large; Small shows the next block. Draw one for
+  the light and one for the dark look, about 1100 by 480 pixels for Large,
+  store each with `axe blob add heat-dark.png`, and use the `sha256` it prints. PNG or
+  JPEG, at most 1 MiB and 2000 pixels on a side, and not animated.
+- **Limits.** A doc has at most 16 KiB and 8 blocks. Long words are cut. It holds
+  plain text only: HTML and Markdown show as they are written, and a web address
+  is never loaded.
+- A block with a mistake in it, or of a type the app does not know, is left out
+  and the next one is shown. When the doc is missing, not JSON, too large or has
+  no valid `updated_at`, the tile shows the widget's icon and name.
+- Write the doc only when something changed. Each write that changes it is a new version.
+
+The rules are in `packages/client-core/src/glance.ts`.
 
 ## 6. Updates and Check for Updates
 

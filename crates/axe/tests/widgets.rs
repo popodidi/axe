@@ -110,3 +110,53 @@ fn init_publish_list_rm() {
     assert!(log.contains("v2"), "{log}");
     assert!(!srv.run(&["widget", "rm", "axe.tasks"]).status.success());
 }
+
+/// `glance`: a doc path or nothing, and publish and list say what a phone's
+/// tile cannot show of the doc.
+#[test]
+fn glance() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = Server::start(dir.path());
+    let comp = dir.path().join("sales");
+    let c = comp.to_str().unwrap();
+    srv.ok(&["widget", "init", c]);
+    let manifest = |glance: Value| {
+        let path = comp.join("manifest.json");
+        let mut m = json(&std::fs::read_to_string(&path).unwrap());
+        m["glance"] = glance;
+        std::fs::write(&path, m.to_string()).unwrap();
+    };
+
+    manifest("https://example.com/glance.json".into());
+    let out = srv.run(&["widget", "pack", c]);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("glance must be the path"), "{err}");
+
+    // Published before its doc is there: that works, and says so.
+    manifest("widgets/sales/glance.json".into());
+    let out = srv.run(&["widget", "publish", c]);
+    assert!(out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("glance widgets/sales/glance.json: "), "{err}");
+
+    let glance = dir.path().join("glance.json");
+    let write = |doc: &str| {
+        std::fs::write(&glance, doc).unwrap();
+        let path = glance.to_str().unwrap();
+        srv.ok(&["doc", "set", "widgets/sales/glance.json", path]);
+        let rows = json(&srv.ok(&["widget", "list", "--json"]));
+        rows[0]["glance"]["problems"].clone()
+    };
+    let wrong = write(
+        r#"{"updated_at": "2026-12-28T09:00:00Z", "blocks": [{"type": "text", "text": "Friday"}, {"type": "map"}]}"#,
+    );
+    assert_eq!(
+        wrong,
+        serde_json::json!(["blocks[1] is left out: \"map\" is no type this version knows"])
+    );
+    let none = write(
+        r#"{"updated_at": "2026-12-28T09:00:00Z", "blocks": [{"type": "text", "text": "Friday"}]}"#,
+    );
+    assert_eq!(none, serde_json::json!([]));
+}

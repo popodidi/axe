@@ -1,5 +1,5 @@
 /** The owner's pins above the chats: tiles to open, hold and arrange, and the way to pin more. */
-import { MAX_PINS, PIN_SIZES, pinSizes, resizePin } from "@axe-os/client-core";
+import { glanceSizes, MAX_PINS, PIN_SIZES, pinSizes, resizePin, type Glance } from "@axe-os/client-core";
 import type { Pin, PinSize } from "@axe-os/api-types";
 import { headerIcons } from "@axe-os/tokens";
 import { router } from "expo-router";
@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } 
 import { Pressable, StyleSheet, useWindowDimensions, View, type AccessibilityActionEvent } from "react-native";
 import type { PanGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { usePinNames, type PinName } from "../hooks";
+import { useGlances, usePinNames, type PinName } from "../hooks";
 import type { PinChange } from "../pins";
 import { openPin } from "../links";
 import { session } from "../session";
@@ -27,6 +27,12 @@ const FLAT = 52;
 
 const SIZE_WORDS: Record<PinSize, string> = { small: "Small", wide: "Wide", large: "Large" };
 const SHAPES: Record<PinSize, { width: number; height: number }> = { small: { width: 14, height: 14 }, wide: { width: 38, height: 14 }, large: { width: 38, height: 24 } };
+
+/** The sizes a pin can have, the one it has always among them. */
+const sizesOf = (pin: Pin, glance: Glance | null): readonly PinSize[] => {
+  const sizes = glance ? glanceSizes(glance) : pinSizes(pin.item);
+  return PIN_SIZES.filter((z) => z === pin.size || sizes.includes(z));
+};
 
 function Sizes({ sizes, now, onPick }: { sizes: readonly PinSize[]; now: PinSize; onPick: (size: PinSize) => void }) {
   const theme = useTheme();
@@ -78,6 +84,7 @@ type OneProps = {
   pin: Pin;
   at: Place;
   name: PinName;
+  glance: Glance | null;
   grip: PanGesture;
   held: boolean;
   arranging: boolean;
@@ -89,13 +96,13 @@ type OneProps = {
   move: (item: string, to: "earlier" | "later") => void;
 };
 
-function One({ pin, at, name, grip, held, arranging, inSight, moving, onMenu, onArrange, change, move }: OneProps) {
+function One({ pin, at, name, glance, grip, held, arranging, inSight, moving, onMenu, onArrange, change, move }: OneProps) {
   const theme = useTheme();
   const [words, setWords] = useState("");
   const ref = useRef<ComponentRef<typeof Pressable>>(null);
   const { item } = pin;
   const actions = [
-    ...pinSizes(item)
+    ...sizesOf(pin, glance)
       .filter((z) => z !== pin.size)
       .map((z) => ({ name: z, label: `${SIZE_WORDS[z]} size` })),
     ...MOVES,
@@ -123,7 +130,7 @@ function One({ pin, at, name, grip, held, arranging, inSight, moving, onMenu, on
           onLongPress={() => !arranging && ref.current?.measureInWindow((x, y, width, height) => onMenu(item, { x, y, width, height }))}
           style={({ pressed }) => pressed && !arranging && s.pressed}
         >
-          <Tile pin={pin} name={name} width={at.width} height={at.height} inSight={inSight} moving={moving} label={setWords} lifted={held} />
+          <Tile pin={pin} name={name} glance={glance} width={at.width} height={at.height} inSight={inSight} moving={moving} label={setWords} lifted={held} />
         </Pressable>
       </Grip>
       {arranging && !held && (
@@ -143,6 +150,7 @@ export function HomePins({ pins, inSight, moving, arranging, onArrange, onHoldin
   const grid = useMemo(() => gridOf(width, window.fontScale), [width, window.fontScale]);
   const lay = useCallback((p: readonly Pin[]) => layOut(p, grid), [grid]);
   const nameOf = usePinNames(pins, inSight);
+  const glanceOf = useGlances(pins, inSight);
   const [menu, setMenu] = useState<{ item: string; rect: Rect } | null>(null);
   const [problem, setProblem] = useState("");
   const inUse = useRef(true);
@@ -177,11 +185,11 @@ export function HomePins({ pins, inSight, moving, arranging, onArrange, onHoldin
   // A small place that is left takes it; with next to nothing pinned it has a row of its own.
   const more = arranging || pins.length >= MAX_PINS ? null : free ? { ...free, flat: false } : pins.length < 2 ? { x: 0, y: top, width, height: flat, flat: true } : null;
   const held = menu && pins.find((p) => p.item === menu.item);
-  const sizes = held ? pinSizes(held.item) : [];
+  const sizes = held ? sizesOf(held, glanceOf(held.item)) : [];
   return (
     <View style={{ marginHorizontal: EDGE }}>
       <Arranged pins={pins} lay={lay} holdMs={HOLD_MS} on={arranging} outline={22} extra={more?.flat ? top - height + flat : 0} onMove={onMove} onHolding={onHolding}>
-        {(pin, at, grip, held) => <One pin={pin} at={at} name={nameOf(pin.item)} grip={grip} held={held} arranging={arranging} inSight={inSight} moving={moving} onMenu={onMenu} onArrange={arrange} change={change} move={move} />}
+        {(pin, at, grip, held) => <One pin={pin} at={at} name={nameOf(pin.item)} glance={glanceOf(pin.item)} grip={grip} held={held} arranging={arranging} inSight={inSight} moving={moving} onMenu={onMenu} onArrange={arrange} change={change} move={move} />}
       </Arranged>
       {more && <PinTile rect={more} onPress={() => router.push("/pins")} />}
       {!!problem && (
@@ -203,7 +211,7 @@ export function HomePins({ pins, inSight, moving, arranging, onArrange, onHoldin
           x={menu.rect.x}
           lit={
             <View style={{ position: "absolute", left: menu.rect.x, top: menu.rect.y }}>
-              <Tile pin={held} name={nameOf(held.item)} width={menu.rect.width} height={menu.rect.height} inSight={inSight} moving={false} />
+              <Tile pin={held} name={nameOf(held.item)} glance={glanceOf(held.item)} width={menu.rect.width} height={menu.rect.height} inSight={inSight} moving={false} />
             </View>
           }
           onClose={() => setMenu(null)}

@@ -321,6 +321,8 @@ type CanvasViewSlice = {
   data: unknown;
   status: ViewStatus;
   error: string | null;
+  /** The last answer was 403 or 404. */
+  refused?: boolean;
   updatedAt: number;
   rev: number;
   inFlight: InFlight | null;
@@ -3750,6 +3752,7 @@ export class AxeDataHub {
           status: slice?.status ?? "idle",
           doc: (slice?.data as DocDetailSnapshot["doc"]) ?? null,
           error: slice?.error ?? null,
+          ...(slice?.refused ? { refused: true } : {}),
         };
         return snap;
       }
@@ -4713,11 +4716,13 @@ export class AxeDataHub {
         slice.data = res.value;
         slice.status = "ready";
         slice.error = null;
+        slice.refused = false;
         slice.updatedAt = loadedAt;
         slice.rev++;
       } else {
         slice.status = "error";
         slice.error = res.error;
+        slice.refused = res.status === 403 || res.status === 404;
         slice.rev++;
       }
       this.notifyCanvasView(slice.key);
