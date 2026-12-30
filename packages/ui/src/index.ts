@@ -60,11 +60,13 @@ export {
 export { DOCK_REACH, DOCK_GAIN, dockFalloff, dockPosition, dockFocus, dockLayout, type DockRow } from "./lib/toc-dock";
 export { tocPinKey, readTocPinned, writeTocPinned, useTocPinned } from "./lib/toc-pin";
 export {
+  embedKind,
   previewKind,
   formatBytes,
   fullDate,
   splitFrontmatter,
   TEXT_PREVIEW_BYTES,
+  type EmbedKind,
   type PreviewKind,
 } from "@axe-os/client-core";
 export { formatTaskStateLabel } from "@axe-os/client-core";

@@ -26,6 +26,18 @@ export function previewKind(contentType: string, name = ""): PreviewKind {
   return "download";
 }
 
+export type EmbedKind = "image" | "video" | "audio" | "pdf" | "file";
+
+/** How a blob embedded in Markdown previews, by its stored content type. */
+export function embedKind(contentType: string): EmbedKind {
+  const ct = (contentType.split(";")[0] ?? "").trim().toLowerCase();
+  if (ct.startsWith("image/")) return "image";
+  if (ct.startsWith("video/")) return "video";
+  if (ct.startsWith("audio/")) return "audio";
+  if (ct === "application/pdf") return "pdf";
+  return "file";
+}
+
 /** Text previews stop here; larger files download. */
 export const TEXT_PREVIEW_BYTES = 1024 * 1024;
 
