@@ -81,15 +81,21 @@ describe("Settings → Voice (this Mac)", () => {
     expect(within(list).getByRole("button", { name: "Retry Whisper Large v3 Turbo" })).toBeTruthy();
   });
 
-  it("automatic follows this Mac's node when its model runs here", async () => {
+  it("credits Parakeet where it runs, and only there", async () => {
     const api = new MockApi();
-    api.localModels = sttModels("sensevoice-small", "whisper-small");
-    api.followsNode = { node: "macbook-pro", model: "whisper-small" };
+    api.parakeetMac("sensevoice-small");
     const { user } = await ready(api);
     const dialog = await openSettings(user, "Voice");
-    const list = await within(dialog).findByRole("radiogroup", { name: "Speech model on this Mac" });
-    expect(within(list).getAllByRole("listitem")[1].textContent).toContain("in use");
-    expect(dialog.textContent).toContain("the model of macbook-pro, this Mac's node");
+    await eventually(() => expect(dialog.textContent).toContain("by NVIDIA, converted to Core ML by Fluid Inference, under CC BY 4.0"));
+    await user.click(within(dialog).getByRole("link", { name: "CC BY 4.0" }));
+    expect(calls(api, "openExternal")).toEqual([["https://creativecommons.org/licenses/by/4.0/"]]);
+  });
+
+  it("no credit without it", async () => {
+    const { user } = await ready();
+    const dialog = await openSettings(user, "Voice");
+    await within(dialog).findByRole("radiogroup", { name: "Speech model on this Mac" });
+    expect(dialog.textContent).not.toContain("NVIDIA");
   });
 });
 

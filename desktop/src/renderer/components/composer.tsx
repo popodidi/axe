@@ -53,8 +53,9 @@ import { useLinkDispatch } from "../canvas/link-context";
 import { linkOptions } from "../link-router";
 import { useHud, useHudStore } from "../hud-store";
 import { useRecorder, type Recording } from "../recorder";
-import { voicePrefs } from "../voice-prefs";
-import { AUTO_STOP_MS, MIN_VOICE_MS } from "../../shared/voice";
+import { setVoicePrefs, voicePrefs } from "../voice-prefs";
+import { modelFor, modelLabel, PARAKEET, toOffer, type SttModel } from "../../shared/stt";
+import { AUTO_STOP_MS, MIN_VOICE_MS, PCM_MIME } from "../../shared/voice";
 import styles from "./composer.module.css";
 import {
   LONG_PASTE_MIME,
@@ -64,7 +65,7 @@ import {
   titleOfPastedText,
 } from "./long-paste";
 import { ReplyChip } from "./reply-quote";
-import { FirstUsePicker, MicButton, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
+import { FirstUsePicker, MicButton, ModelOffer, VoiceMenu, VoiceStrip, voiceReady, type VoicePhase } from "./voice";
 import { getLocalSttCached, setLocalSttCached } from "../stt";
 import { TourContext } from "./tour";
 
@@ -267,6 +268,8 @@ export function Composer({
   const [voice, setVoiceState] = useState<VoicePhase | null>(null);
   /** The first-use picker is open: voice input's model is not on this Mac yet. */
   const [picking, setPicking] = useState(false);
+  /** The default model is being offered to a user of another one. */
+  const [offer, setOffer] = useState<{ from: string; model: SttModel } | null>(null);
   const voiceRef = useRef<VoicePhase | null>(null);
   const setVoice = (v: VoicePhase | null) => {
     voiceRef.current = v;
@@ -697,12 +700,18 @@ export function Composer({
   };
 
   const startVoice = async (hold = false) => {
-    if (voiceRef.current || picking) return;
+    if (voiceRef.current || picking || offer) return;
     setError("");
     setNote("");
     if ((await modelReady()) === false) {
       held.current = false;
       return setPicking(true);
+    }
+    const stt = getLocalSttCached(api);
+    const offered = stt && !voicePrefs().offerAnswered ? toOffer(stt, voicePrefs().language) : null;
+    if (stt && offered) {
+      held.current = false;
+      return setOffer({ from: modelLabel(stt, stt.voiceModel), model: offered });
     }
     if (voiceRef.current) return;
     held.current = hold;
@@ -725,6 +734,17 @@ export function Composer({
       setVoice(null);
       setError(micError(e));
     }
+  };
+
+  const answerOffer = async (yes: boolean) => {
+    if (!offer) return;
+    setOffer(null);
+    refocus.current = true;
+    setVoicePrefs({ offerAnswered: true });
+    if (!yes) return;
+    const r = await api.installLocalStt(offer.model.id);
+    if (r.ok) setNote(`Downloading ${offer.model.label}: voice input uses ${offer.from} until it is ready`);
+    else setError(r.error);
   };
 
   const cancelVoice = () => {
@@ -761,7 +781,12 @@ export function Composer({
         setVoice(null);
         return setNote(NO_SOUND);
       }
-      const heard = await unwrap(api.transcribe({ bytes, mime, language: voicePrefs().language }));
+      const { language } = voicePrefs();
+      const stt = getLocalSttCached(api);
+      const model = stt && modelFor(stt, language);
+      const audio = model === PARAKEET ? { bytes: await recorder.pcm(bytes), mime: PCM_MIME } : { bytes, mime };
+      if (run !== voiceRun.current) return;
+      const heard = await unwrap(api.transcribe({ ...audio, language, ...(model ? { model } : {}) }));
       if (run !== voiceRun.current) return;
       setVoice(null);
       if (!heard.text) setNote(NO_SPEECH);
@@ -861,6 +886,7 @@ export function Composer({
           }}
         />
       )}
+      {offer && <ModelOffer from={offer.from} model={offer.model} onAnswer={(yes) => void answerOffer(yes)} />}
       <div
         ref={rowRef}
         className={styles.row}
@@ -907,7 +933,7 @@ export function Composer({
         {!voice && (
           <>
             <MicButton data-command="voice.record" onClick={() => void startVoice()} />
-            <VoiceMenu />
+            <VoiceMenu onModelMissing={() => setPicking(true)} />
           </>
         )}
       </div>

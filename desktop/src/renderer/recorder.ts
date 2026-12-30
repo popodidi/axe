@@ -25,6 +25,8 @@ export type Recorder = {
   devices(): Promise<Microphone[]>;
   /** Calls `cb` when an input is plugged in or removed. */
   onDevicesChange(cb: () => void): () => void;
+  /** A finished recording as `PCM_MIME` audio (what Parakeet takes). */
+  pcm(bytes: Uint8Array): Promise<Uint8Array>;
 };
 
 export const VOICE_MIME = "audio/webm;codecs=opus";
@@ -119,6 +121,17 @@ export const microphone: Recorder = {
     const md = navigator.mediaDevices;
     md?.addEventListener?.("devicechange", cb);
     return () => md?.removeEventListener?.("devicechange", cb);
+  },
+  async pcm(bytes) {
+    // Decoding resamples to the context's rate.
+    const audio = await new OfflineAudioContext(1, 1, 16_000).decodeAudioData(new Uint8Array(bytes).buffer);
+    const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+    const out = new DataView(new ArrayBuffer(audio.length * 2));
+    for (let i = 0; i < audio.length; i++) {
+      const v = channels.reduce((sum, c) => sum + c[i], 0) / channels.length;
+      out.setInt16(i * 2, Math.max(-1, Math.min(1, v)) * 32767, true);
+    }
+    return new Uint8Array(out.buffer);
   },
 };
 

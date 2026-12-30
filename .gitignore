@@ -2,3 +2,6 @@
 /.tmp/
 __pycache__/
 node_modules/
+/tools/parakeet/.build/
+/tools/parakeet/dist/
+/tools/parakeet/Package.resolved

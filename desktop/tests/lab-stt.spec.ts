@@ -3,9 +3,12 @@
  * harvis/docs/decisions/axe-stt-model-choice.md §3.1): Settings → Voice
  * with a download in progress (a native progress bar, tabular sizes, every
  * row inside the sheet), Settings → Speech-to-Text on a node that reported
- * two models, the voice menu's Model group, and the first-use picker. Each
+ * two models, the voice menu's Model group, and the first-use picker; then
+ * Parakeet on a Mac that runs it: the offer, its download, the menu in English
+ * and another language, and its credit. Each
  * screen is written to the test's output folder (the gallery).
  */
+import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 
 type Model = { id: string; status: string; downloaded?: number; total?: number; sizeBytes: number };
@@ -17,6 +20,8 @@ type SttLab = {
       nodeStt: Map<string, { configured: string | null; active: string; default: string; models: Model[] }>;
       sttProgress(id: string, done: number): void;
       sttChanged(): void;
+      parakeetMac(...installed: string[]): void;
+      sttFinish(id: string): void;
     };
   };
 };
@@ -111,3 +116,85 @@ for (const scheme of ["dark", "light"] as const) {
     expect(p.x + p.width).toBeLessThanOrEqual(c.x + c.width + 0.5);
   });
 }
+
+for (const scheme of ["dark", "light"] as const) {
+  test(`Parakeet: the offer, Settings and the languages (${scheme})`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/");
+    const card = page.locator('[data-testid="hud-card"]');
+    const shot = (name: string, target = card) => target.screenshot({ path: info.outputPath(`${scheme}-parakeet-${name}.png`) });
+    await expect(page.getByRole("button", { name: "Start voice input" })).toBeVisible();
+    const id = "parakeet-tdt-0.6b-v2";
+    await page.evaluate(() => {
+      const { api } = (window as unknown as SttLab).lab;
+      api.parakeetMac("sensevoice-small");
+      api.sttChanged();
+    });
+    await page.getByRole("button", { name: "Start voice input" }).click();
+    const offer = page.getByRole("dialog", { name: "Use Parakeet v2 for English?" });
+    await expect(offer).toBeVisible();
+    expect(await inside(page, '[data-testid="stt-offer"] button', '[data-testid="stt-offer"]')).toBe(2);
+    await shot("1-offer");
+    await offer.getByRole("button", { name: /^Download/ }).click();
+    await expect(page.getByText(/^Downloading Parakeet v2/)).toBeVisible();
+
+    await page.getByRole("button", { name: /^Profile: / }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Voice" }).click();
+    await page.evaluate((id) => (window as unknown as SttLab).lab.api.sttProgress(id, 200_000_000), id);
+    await expect(dialog.getByRole("progressbar", { name: "Downloading Parakeet v2" })).toHaveAttribute("value", "43");
+    expect(await inside(page, '[role="radiogroup"] li', '[data-testid="settings"]')).toBe(4);
+    await shot("2-settings-downloading", dialog);
+    await page.evaluate((id) => (window as unknown as SttLab).lab.api.sttFinish(id), id);
+    await expect(dialog.getByText("Parakeet v2 understands English only")).toBeVisible();
+    await dialog.getByRole("link", { name: "CC BY 4.0" }).scrollIntoViewIfNeeded();
+    await shot("3-settings-in-use", dialog);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+
+    const menu = page.getByRole("menu");
+    await page.getByRole("button", { name: "Voice input options" }).click();
+    await expect(menu.getByRole("menuitemradio", { name: "Parakeet v2" })).toHaveAttribute("aria-checked", "true");
+    await expect(menu.getByRole("menuitemradio", { name: "English" })).toHaveAttribute("aria-checked", "true");
+    await shot("4-menu-english");
+    await menu.getByRole("menuitemradio", { name: "日本語" }).click();
+    await page.getByRole("button", { name: "Voice input options" }).click();
+    await expect(menu.getByRole("menuitemradio", { name: "SenseVoice Small" })).toHaveAttribute("aria-checked", "true");
+    await shot("5-menu-japanese");
+  });
+}
+
+test("a recording becomes the 16 kHz mono audio Parakeet takes", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Start voice input" })).toBeVisible();
+  // Needs a click: Chromium starts no sound without one.
+  await page.getByRole("button", { name: "Voice input options" }).click();
+  const heard = await page.evaluate(async (src) => {
+    const { microphone, VOICE_MIME } = await import(/* @vite-ignore */ src);
+    const ctx = new AudioContext();
+    const tone = new OscillatorNode(ctx, { frequency: 440 });
+    const out = ctx.createMediaStreamDestination();
+    tone.connect(out);
+    tone.start();
+    const rec = new MediaRecorder(out.stream, { mimeType: VOICE_MIME });
+    const chunks: Blob[] = [];
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    const done = new Promise((r) => (rec.onstop = r));
+    rec.start();
+    await new Promise((r) => setTimeout(r, 1500));
+    rec.stop();
+    await done;
+    const pcm: Uint8Array = await microphone.pcm(new Uint8Array(await new Blob(chunks).arrayBuffer()));
+    const v = new Int16Array(pcm.buffer);
+    // The middle: past the encoder's start.
+    const mid = v.slice(v.length / 4, (v.length * 3) / 4);
+    let rises = 0;
+    for (let i = 1; i < mid.length; i++) if (mid[i - 1] < 0 && mid[i] >= 0) rises++;
+    return { seconds: v.length / 16_000, hz: (rises * 16_000) / mid.length, peak: mid.reduce((a, b) => Math.max(a, Math.abs(b)), 0) };
+  }, "/@fs" + fileURLToPath(new URL("../src/renderer/recorder.ts", import.meta.url)));
+  expect(heard.seconds).toBeGreaterThan(0.8);
+  expect(heard.hz).toBeGreaterThan(420);
+  expect(heard.hz).toBeLessThan(460);
+  expect(heard.peak).toBeGreaterThan(10_000);
+});
