@@ -1,7 +1,6 @@
 "use client";
 import { useLive } from "../../lib/live-load";
 import {
-  age,
   coreCount,
   cores,
   count,
@@ -25,7 +24,9 @@ import {
   stale,
   type NodeRange,
   type NodeSeries,
+  stamp,
 } from "../../lib/node";
+import { age, byOwnFirst, nodeStatus, nodeTitle, type NodeView } from "@axe-os/client-core/fleet-nodes";
 import { getJson } from "../../lib/store";
 import {
   byteAxis,
@@ -39,8 +40,8 @@ import {
 } from "../../lib/node-tunnels";
 import { label as tunnelLabel, openTunnels } from "../../lib/tunnels";
 import { useTunnels, useTunnelStats } from "./tunnels";
-import { onNode, runtimeRows, type NodeRow, type RuntimesView } from "../../lib/runtimes";
-import { byOwnFirst, nodeStatus, nodeTitle, type NodeView } from "../../lib/nodes";
+import { onNode, type NodeRow } from "../../lib/runtimes";
+import { runtimeRows, type RuntimesView } from "@axe-os/client-core/runtimes";
 import { QuotaCell, useNodes, useOwnNode } from "./runtimes";
 import { timeZone } from "../../lib/local-time";
 import { Alert, EmptyState, Panel, PanelHead, Select, Skeleton, Table, Td, Th, cx } from "../ui";
@@ -88,7 +89,7 @@ function useRuntimes(base: string, node: string | null) {
 function Runtimes({ base, node }: { base: string; node: string | null }) {
   const state = useRuntimes(base, node);
   const v = state?.data;
-  const rows = v ? runtimeRows(v) : [];
+  const rows = v ? runtimeRows(v, stamp) : [];
   const meta = v?.stale
     ? v.report_age_seconds === null || v.report_age_seconds === undefined
       ? "no report yet"

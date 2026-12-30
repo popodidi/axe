@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   sparkPaths,
-  age,
   coreCount,
   cores,
   cpuCores,
@@ -25,6 +24,7 @@ import {
   type NodeSample,
   type NodeSeries,
 } from "./node";
+import { age } from "@axe-os/client-core/fleet-nodes";
 
 const point = (t: number, runs: Partial<Record<"task" | "bot" | "service" | "scheduled", number>> = {}): NodePoint => ({
   t,

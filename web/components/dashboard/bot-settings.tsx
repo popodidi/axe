@@ -12,9 +12,22 @@ import {
   type Channel,
   type Identity,
 } from "../../lib/channels";
-import { archiveSummary, type ArchiveChange, type Bot } from "../../lib/bots";
-import { botNodeId, onNode, type RuntimeReport, type RuntimesView } from "../../lib/runtimes";
-import { enrolled, nodeList, nodeStatus, platform, type NodeView } from "../../lib/nodes";
+import type { Bot } from "../../lib/bots";
+import {
+  archiveSummary,
+  type ArchiveChange,
+  archiveAsk,
+  DISCONNECT_NOTE,
+  moveCheck,
+  moveNotes,
+  moveWait,
+  nodeChoice,
+  RUNTIME_CHANGE_NOTE,
+} from "@axe-os/client-core/bots";
+import { onNode } from "../../lib/runtimes";
+import { botNodeId, nodeList } from "../../lib/nodes";
+import { type RuntimeReport, type RuntimesView } from "@axe-os/client-core/runtimes";
+import { enrolled, nodeStatus, platform, type NodeView } from "@axe-os/client-core/fleet-nodes";
 import {
   Alert,
   AlertDialog,
@@ -246,7 +259,7 @@ export function TelegramCard({
           ) : confirm ? (
             <div className={styles.actions} role="group" aria-label="Disconnect Telegram?">
               <span className={styles.note}>
-                Stops the poller and deletes the token and chats; message history stays.
+                {DISCONNECT_NOTE}
               </span>
               <Button onClick={() => setConfirm(false)}>Keep</Button>
               <Button
@@ -670,7 +683,7 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
             : node
               ? `It lives on node ${node} and uses only that node's runtimes. `
               : ""}
-          Changing the runtime starts a fresh session; notes and history stay. Manage logins in{" "}
+          {RUNTIME_CHANGE_NOTE} Manage logins in{" "}
           <Button variant="link" onClick={onOpenRuntimes}>
             Runtimes
           </Button>
@@ -690,20 +703,6 @@ function RuntimeCard({ base, bot, onOpenRuntimes }: { base: string; bot: Bot; on
       </form>
     </Panel>
   );
-}
-
-/** A node as the Pinned node select names it: `cloud (active · linux/amd64)`. */
-function nodeOption(n: NodeView) {
-  const s = nodeStatus(n);
-  const p = platform(n);
-  return { value: n.name, label: `${n.name} (${s.word.toLowerCase()}${p ? ` · ${p}` : ""})` };
-}
-
-/** Whether the bot's runtime `agent` is ready on a node, from its runtimes (`GET /api/runtimes?node=`). */
-function runtimeOn(agent: string, v: RuntimesView | null | undefined) {
-  const list = (v?.runtimes ?? []).filter((r) => !r.pending);
-  const r = list.find((x) => x.name === agent) ?? list.find((x) => x.harness === agent || x.harness.startsWith(`${agent}-`));
-  return r ? { name: r.display_name ?? r.name, ok: r.state === "ok", state: r.state.replace(/_/g, " ") } : null;
 }
 
 /**
@@ -783,12 +782,11 @@ function MoveCard({ base, bot }: { base: string; bot: Bot }) {
   }
   const to = nodes.find((n) => n.name === target);
   const from = current ?? "no node";
-  const rt = check?.node === target ? runtimeOn(bot.agent, check.view) : undefined;
-  const offline = !!to && !to.connected;
-  const draining = to?.state === "draining";
+  const runs = moveCheck(bot.agent, target, check?.node === target ? check.view : undefined);
+  const wait = moveWait(to);
   const options = [
     ...(current && !nodes.some((n) => n.name === current) ? [{ value: current, label: `${current} (removed)` }] : []),
-    ...nodes.map(nodeOption),
+    ...nodes.map(nodeChoice),
   ];
   const reset = () => {
     setTarget(current ?? "");
@@ -835,28 +833,11 @@ function MoveCard({ base, bot }: { base: string; bot: Bot }) {
               Moving <strong>{bot.name}</strong>: {from} → {target}
             </p>
             <ul className={styles.moveList}>
-              <li data-check={rt === undefined ? "pending" : rt?.ok ? "ok" : "bad"}>
-                Runtime check:{" "}
-                {rt === undefined
-                  ? `checking ${bot.agent} on ${target}…`
-                  : rt
-                    ? rt.ok
-                      ? `${rt.name} ready on ${target}`
-                      : `${rt.name} is ${rt.state} on ${target}`
-                    : check?.view
-                      ? `no ${bot.agent} runtime on ${target}; add one there first (the move is refused without it)`
-                      : `${target} has not reported its runtimes; checked when it does`}
-              </li>
-              {(offline || draining) && (
-                <li data-check="warn">
-                  {target} is {offline ? "offline" : "draining"}: the bot waits there until it {offline ? "connects" : "is undrained"}.
-                </li>
-              )}
-              <li>Its session resets; a fresh workspace is built on {target}. Notes and history stay.</li>
-              <li>
-                Its services and tunnels on {from} stop{" "}
-                and start again on {target}.
-              </li>
+              <li data-check={runs.check}>Runtime check: {runs.text}</li>
+              {wait && <li data-check="warn">{wait}</li>}
+              {moveNotes(from, target).map((n) => (
+                <li key={n}>{n}</li>
+              ))}
             </ul>
             <label className={styles.field}>
               <span>Reason (logged with the move and told to the bot)</span>
@@ -904,6 +885,7 @@ function ArchiveCard({ base, bot }: { base: string; bot: Bot }) {
   // The write's outcome shows at once, until the next read of the bot
   // moves off the value it had before the write.
   const [done, setDone] = useState<{ from: boolean; to: boolean } | null>(null);
+  const archive = archiveAsk(bot.name);
   const archived = done && done.from === !!bot.archived ? done.to : !!bot.archived;
   const write = async (action: "archive" | "unarchive") => {
     const c = await portalWrite<ArchiveChange>(base, "POST", `/api/bots/${enc(bot.name)}/${action}`);
@@ -944,17 +926,15 @@ function ArchiveCard({ base, bot }: { base: string; bot: Bot }) {
       <AlertDialog
         open={confirm}
         onOpenChange={setConfirm}
-        title={`Archive ${bot.name}?`}
+        title={archive.title}
         description={
           <>
-            Stops its live run, cancels queued wakes, pauses it and its schedules and its Telegram channel, and hides it
-            from lists. Nothing is deleted; Unarchive turns it back on. Refused while it owns open work (tasks, goals,
-            routines, services, tunnels): give that to another bot first with{" "}
+            {archive.description} with{" "}
             <code>axe bot archive {bot.name} --transfer-to bot:&lt;other&gt;</code>.
           </>
         }
         cancelLabel="Keep"
-        confirmLabel={`Archive ${bot.name}`}
+        confirmLabel={archive.confirm}
         errorText={errorText}
         onConfirm={() => write("archive")}
       />

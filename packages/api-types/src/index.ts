@@ -582,6 +582,8 @@ export type SttModel = {
   label: string;
   /** One line on the tradeoff. */
   blurb: string;
+  /** What it runs on (`metal`, `cpu`, `neural-engine`), when the machine says. */
+  accelerator?: string;
   /** Download size in bytes (engine and weights not yet on disk count). */
   sizeBytes: number;
   status: SttStatus;
@@ -598,6 +600,8 @@ export type SttView = {
   /** The model in use. */
   active: string;
   default: string;
+  /** Whether the node told its models since the server started; absent for this computer's own. */
+  reported?: boolean;
   models: SttModel[];
 };
 
