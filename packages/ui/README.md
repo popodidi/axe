@@ -46,7 +46,7 @@ ones have plain tests of what a user can notice.
 |---|---|
 | `src/markdown/markdown.test.tsx` (Vitest, jsdom), `tests/markdown.spec.ts` (Playwright, `tests/lab/markdown.html`) | The shared Markdown: math, callouts, sanitizing and each app hook; Mermaid drawn as an SVG in both themes, its whole parse error, the redraw on a theme switch |
 | `src/**/*.mbt.test.tsx` (Vitest, jsdom) | The models: Select/Filter, InlineEdit, Dialog, AlertDialog, ActionMenu, `useOptimisticAction` (hook and reducer) |
-| `src/components/*.test.tsx` (Vitest, jsdom) | Plain tests: Button, the display primitives, CopyButton, Tabs, Popover, Tooltip, AnchoredPopover, Toast, the ref chips; delays run on a fake clock (`useFakeClock`, `pass` in `src/test/dom.tsx`) |
+| `src/components/*.test.tsx` (Vitest, jsdom) | Plain tests: Button, the display primitives, CopyButton, Tabs, Popover, Tooltip, AnchoredPopover, Toast, the ref chips; delays run on a fake clock (`fakeClock`, `pass` in `src/test/dom.tsx`) |
 | `src/testing/transport.test.ts`, `tests/transport.spec.ts` (Playwright) | The transport mocks themselves: each HTTP fault as `fetch` sees it, replies on the page's paused clock, stale replies, SSE and WebSocket events, garbage, reordering, drops, reconnects and refusals |
 | `tests/overlays.mbt.spec.ts` (Playwright, `npm -w @axe-os/ui run test:browser`) | What needs a real browser, on a Vite-served lab page (`tests/lab`): layer order at each layer's center (toast > dialog > popover > sticky, popovers and menus inside a dialog above it), focus trap and return, collision flip, no sideways scroll, opaque overlays, reduced motion, the phone dialog dock, stable widths, toast hover pause and assertive errors |
 
