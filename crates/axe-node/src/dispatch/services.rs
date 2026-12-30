@@ -421,7 +421,7 @@ impl Supervisor {
     }
 
     /// The fence each service runs under (store doc ST-2 B), keyed by name:
-    /// those whose declaration carried one.
+    /// those with one; a service that is turned off keeps its own.
     pub fn fences(&self) -> BTreeMap<String, i64> {
         self.procs
             .iter()
@@ -531,7 +531,7 @@ impl Supervisor {
             }
             // One that is turned off runs under its lease until it is gone: the
             // self-fence still ends it.
-            if !refenced && (d.enabled || !p.alive()) {
+            if !refenced && d.enabled {
                 p.svc.fence = d.fence;
             }
             p.svc.enabled = d.enabled;
