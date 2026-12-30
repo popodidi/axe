@@ -74,8 +74,18 @@ esac
 
 walk() { # <flow> <light|dark> <log dir>
   mode "$2"
-  rm -rf "$out/$3"
-  "$tool/maestro/bin/maestro" --device "$device" test -e MODE="$2" --debug-output "$out/$3" --flatten-debug-output "$here/$1"
+  # Maestro can lose its helper on a simulator and then hangs for good (exit 142
+  # here): it starts over once. A walk that fails is not tried again.
+  local try end
+  for try in 1 2; do
+    rm -rf "$out/$3"
+    end=0
+    perl -e 'alarm shift; exec @ARGV' "${WALK_SECONDS:-900}" \
+      "$tool/maestro/bin/maestro" --device "$device" test -e MODE="$2" --debug-output "$out/$3" --flatten-debug-output "$here/$1" || end=$?
+    [ "$end" = 142 ] || break
+    echo "$1 hung (try $try)" >&2
+  done
+  [ "$end" = 0 ] || return "$end"
   mv "$out/$3"/*/takeScreenshot/*.png "$out"
 }
 # A lookup of our own, made until the capture shows it: only then does it show the widget's.

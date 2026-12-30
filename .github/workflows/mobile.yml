@@ -173,6 +173,8 @@ jobs:
           path: ${{ runner.temp }}/*-simulator.tar.gz
           if-no-files-found: error
       - name: Screens
+        # Under the job's own limit, which would drop the pictures and logs.
+        timeout-minutes: 60
         env:
           PACKETS: ${{ runner.temp }}/packets.pcap
         run: |
