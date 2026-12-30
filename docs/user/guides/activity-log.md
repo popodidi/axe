@@ -11,7 +11,7 @@ broke.
 **The log stays on your machine.** From v0.18 on, axe sends a small part of it
 unless you turn that off, and more only if you say yes, always after it told or
 asked you: [What can be sent](#what-can-be-sent). The
-[public event list](../../../telemetry/README.md) has every field.
+[public event list](../../../telemetry/events.proto) has every field.
 
 ## Read it
 
@@ -84,7 +84,7 @@ can be looked up right after:
 
 `press` numbers the presses. The last `stage` a press has is where it stopped:
 `received` (a view of the window got it), `pointer_down`, `pointer_up`,
-`click`. `control` is the fixed id of the button at or around that place,
+`pointer_cancel` or `click`. `control` is the fixed id of the button at or around that place,
 `unknown` when it has none. The button's text and the pointer's position are
 not recorded.
 

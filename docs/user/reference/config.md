@@ -244,8 +244,8 @@ are never a target, listed or not.
 
 TCP and shell sessions ([API](api.md#tcp-and-shell-sessions)) need no
 `[server] domain`. On the node, `tcp = false` or `shell = false` turns that
-kind off there (both are on by default), and `max_shell_sessions` (16) limits
-its shells. On the server, `tcp_idle_seconds` (600) and `shell_idle_seconds`
+kind off there (both are on by default), and `max_shell_sessions` below 4
+allows fewer shells than the server's [limit per node](../primitives/tunnel.md#ssh-and-other-tcp-ports). On the server, `tcp_idle_seconds` (600) and `shell_idle_seconds`
 (1800) close a session that moves no byte for that long.
 
 ```toml
@@ -262,7 +262,7 @@ max_body_bytes = 67108864
 tcp_idle_seconds = 600
 shell_idle_seconds = 1800
 # node: allow = ["devbox.lan:3000", "10.0.0.0/24"]
-# node: tcp = false, shell = false, max_shell_sessions = 16
+# node: tcp = false, shell = false, max_shell_sessions = 2
 ```
 
 `[node]` (node): whether the node replaces itself with its server's build

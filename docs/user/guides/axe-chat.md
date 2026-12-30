@@ -187,12 +187,7 @@ the text (plain with no `[server] domain`). Rules are in
 
 `GET /api/refs?ids=task:3089,doc:a/b.md,...` resolves up to 100 refs in one
 call for preview cards: per distinct ref, `found`, its portal `url` and its
-kind's fields (a task's `title`, `state`, `owner`; a doc's `title`,
-`description`; a blob's `name`, `size`; a service's `state`; a tunnel's
-`address`, `expires_at`; a goal's `objective`; a bot's `state`,
-`active_contexts`; a chat's `title`, `members`; a routine's `name`,
-`title`, `schedule` (its cron), `enabled`, `owner` and `next_at`; a widget's
-`title`, `version`, `description` and manifest `path`), or
+kind's fields (`meta` in `refs.rs`), or
 `found: false` with an `error` (a widget not in the store is not found).
 A widget's `url` (and its Telegram link) is its manifest's doc page: the
 portal is read only and never runs a widget. A chat resolves only for its members and the
@@ -270,11 +265,8 @@ and limits as the change stream ([API](../reference/api.md)); the hub is
 
 ## Desktop remote control
 
-When Axe Desktop connects on the chat WebSocket with `?rc=1` and Remote
-control enabled, bot runs claimed on the node receive the `rc` protocol
-block in their system prompt (and `AXE_RC_CLIENT` when exactly one eligible
-Desktop is connected; never for task runs), and a bot the owner always allows
-gets what the window shows in its prompt. If the owner takes over a
+Bot runs can drive a connected Axe Desktop
+([Driving a client](../primitives/bot.md#driving-a-client)). If the owner takes over a
 driving bot (`⌘.` or **Take over**), Desktop posts a short message
 (`Took over the window from <bot>`) into that bot's chat through the normal
 send path so the bot sees it on its next wake.
