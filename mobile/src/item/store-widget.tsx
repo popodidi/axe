@@ -197,7 +197,7 @@ function Running({ manifest, code, inSight, onTitle, onTrouble }: { manifest: Wi
 
   return (
     <View style={s.fill}>
-      {/* Not hidden from Android's screen readers: they would keep the page as it was then, empty. */}
+      {/* On Android it is not hidden meanwhile: its web view loses a page's words for screen readers now and then as it is. */}
       <View style={s.fill} accessibilityElementsHidden={!drawn}>
         <ClosedWebView
           ref={web}
