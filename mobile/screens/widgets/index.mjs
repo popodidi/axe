@@ -76,17 +76,35 @@ export const TILES = [
   ["calendar-load", "small"],
 ].map(([id, size]) => ({ item: `widget:${id}`, size }));
 
+const store = (fake, bytes) => {
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  fake.blobs[sha] = bytes;
+  return sha;
+};
+
+function add(fake, manifest, code, author) {
+  const path = `widgets/${manifest.id}/manifest.json`;
+  const glance = GLANCES[manifest.id] && `widgets/${manifest.id}/glance.json`;
+  fake.docs[path] = { content: JSON.stringify({ ...manifest, entry: { kind: "blob", ref: `blob:${store(fake, code)}` }, glance }), author };
+  fake.refs[`widget:${manifest.id}`] = { title: manifest.title, version: manifest.version, path };
+}
+
+/** Puts what the tiles show on `fake`, and the widgets that are there only for it. */
+export function addTiles(fake) {
+  const picture = (colors) => {
+    return { image: `blob:${store(fake, heat(colors))}`, alt: "Bookings by hour and day: most from 10 to 12" };
+  };
+  GLANCES["busy-hours"].blocks = [{ type: "picture", light: picture([[244, 244, 244], [45, 108, 223]]), dark: picture([[36, 36, 36], [130, 172, 240]]) }];
+  for (const [id, { title, old = 0, stale_after, blocks }] of Object.entries(GLANCES)) {
+    if (title) add(fake, chart(id, title, { stats: [], bars: [["Mon", 40], ["Tue", 80]], top: 100 }), bars, "bot:harbor");
+    fake.docs[`widgets/${id}/glance.json`] = { content: JSON.stringify({ updated_at: new Date(NOW - old).toISOString(), stale_after, blocks }), author: "bot:harbor" };
+  }
+}
+
 /** Puts them on `fake`; `beacon` and `udp`: where the break-out widget tries to get to. */
 export function addWidgets(fake, { beacon, udp }) {
-  const add = (manifest, code, author) => {
-    const sha = createHash("sha256").update(code).digest("hex");
-    fake.blobs[sha] = code;
-    const path = `widgets/${manifest.id}/manifest.json`;
-    const glance = GLANCES[manifest.id] && `widgets/${manifest.id}/glance.json`;
-    fake.docs[path] = { content: JSON.stringify({ ...manifest, entry: { kind: "blob", ref: `blob:${sha}` }, glance }), author };
-    fake.refs[`widget:${manifest.id}`] = { title: manifest.title, version: manifest.version, path };
-  };
   add(
+    fake,
     chart("sales", "Sales", {
       stats: [["$4,820", "this week"], ["+12%", "against last week"], ["31", "schools paid"]],
       bars: [["Tue", 640], ["Wed", 910], ["Thu", 720], ["Fri", 1180], ["Sat", 860], ["Sun", 210], ["Today", 300]],
@@ -99,6 +117,7 @@ export function addWidgets(fake, { beacon, udp }) {
     "bot:ledger",
   );
   add(
+    fake,
     chart("calendar-load", "Calendar load", {
       note: "Bookings opened per hour, today",
       stats: [["214", "so far"], ["0.4 s", "to open the calendar"]],
@@ -108,17 +127,6 @@ export function addWidgets(fake, { beacon, udp }) {
     bars,
     "bot:scout",
   );
-  add({ ...chart("wide-table", "Wide table", { stats: [["3", "rooms"]], bars: [["A", 40], ["B", 80], ["C", 20]], top: 100 }), sizing: { minWidth: 700, minHeight: 220 } }, bars, "bot:scout");
-  const picture = (colors) => {
-    const png = heat(colors);
-    const sha = createHash("sha256").update(png).digest("hex");
-    fake.blobs[sha] = png;
-    return { image: `blob:${sha}`, alt: "Bookings by hour and day: most from 10 to 12" };
-  };
-  GLANCES["busy-hours"].blocks = [{ type: "picture", light: picture([[244, 244, 244], [45, 108, 223]]), dark: picture([[36, 36, 36], [130, 172, 240]]) }];
-  for (const [id, { title, old = 0, stale_after, blocks }] of Object.entries(GLANCES)) {
-    if (title) add(chart(id, title, { stats: [], bars: [["Mon", 40], ["Tue", 80]], top: 100 }), bars, "bot:harbor");
-    fake.docs[`widgets/${id}/glance.json`] = { content: JSON.stringify({ updated_at: new Date(NOW - old).toISOString(), stale_after, blocks }), author: "bot:harbor" };
-  }
-  for (const [name, other] of [["breakout-a", "breakout-b"], ["breakout-b", "breakout-a"]]) add(manifestOf({ name, other, title: name, beacon, udp }), breakout, "bot:scout");
+  add(fake, { ...chart("wide-table", "Wide table", { stats: [["3", "rooms"]], bars: [["A", 40], ["B", 80], ["C", 20]], top: 100 }), sizing: { minWidth: 700, minHeight: 220 } }, bars, "bot:scout");
+  for (const [name, other] of [["breakout-a", "breakout-b"], ["breakout-b", "breakout-a"]]) add(fake, manifestOf({ name, other, title: name, beacon, udp }), breakout, "bot:scout");
 }

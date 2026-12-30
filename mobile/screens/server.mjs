@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
 import { listen } from "../../packages/client-core/breakout/listener.mjs";
 import { chat, FakeServer, message, NOW } from "../src/test/fake-server.ts";
-import { addWidgets, TILES } from "./widgets/index.mjs";
+import { addTiles, addWidgets, TILES } from "./widgets/index.mjs";
 import { attempted } from "./said.mjs";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -73,7 +73,11 @@ fake.pins = PINS;
 /** What a walk changes on the server while the app looks on (scene.js). */
 const SCENES = {
   pins: () => fake.setPins(PINS),
-  tiles: () => fake.setPins(TILES),
+  tiles: () => {
+    addTiles(fake);
+    fake.touch("docs");
+    fake.setPins(TILES);
+  },
   fuller: () => {
     const doc = fake.docs["widgets/storage/glance.json"];
     doc.content = doc.content.replace('"percent":72', '"percent":81');
