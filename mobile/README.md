@@ -92,6 +92,15 @@ rules, page, messages and limits, from `packages/client-core`
 `widget-session.ts`). `src/item/store-widget.tsx` loads it, gives it data from
 `data-hub` while it is in sight, and opens an item for a tap.
 
+Its tile never runs that code. It draws the doc the manifest names in `glance`
+([What a widget shows in its tile](../docs/user/guides/desktop.md#what-a-widget-shows-in-its-tile)),
+read as untrusted by `packages/client-core/src/glance.ts` and drawn by
+`src/tiles/glance.tsx` with the parts the built-in tiles have.
+
+The page is in sight only once it is drawn: the phone looks at the pixels of the
+web view (`onDrawn`), since WebKit reports a page's text before it paints it.
+The sheet grows with the page's height, which the phone measures too.
+
 It is somebody else's code, so its page is closed by the phone itself, in
 `modules/closed-web-view/`: a WKWebView or Android WebView with no network, no
 way to another page or window, no functions of the phone, storage that ends with

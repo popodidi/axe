@@ -1,10 +1,10 @@
 /** What a sheet's page stands in: its height, its ground and its grabber. */
 import { useNavigation } from "expo-router";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Platform, StyleSheet, useWindowDimensions, View } from "react-native";
 import { initialWindowMetrics, SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../theme";
-import { Grabber } from "./sheet";
+import { Grabber, Grow } from "./sheet";
 
 /** Android lays a sheet out at its full height, also while half of it is shown. */
 function useShownHeight(detents: readonly number[]): number | undefined {
@@ -20,8 +20,30 @@ function useShownHeight(detents: readonly number[]): number | undefined {
   return Platform.OS === "android" ? Math.min(height * (detents[at] ?? 1), full) : undefined;
 }
 
-export function SheetFrame({ detents, children }: { detents: readonly number[]; children: ReactNode }) {
+/** The sheet's heights, the lower one raised as far as what is in it asks: it never shrinks under the finger. */
+function useGrowing(from: readonly number[]) {
+  const nav = useNavigation();
+  const { height } = useWindowDimensions();
+  const [detents, setDetents] = useState(from);
+  const first = useRef(from[0]!);
+  // iOS counts from below the status bar.
+  const whole = Platform.OS === "ios" ? height - (initialWindowMetrics?.insets.top ?? 0) : height;
+  const grow = useCallback(
+    (by: number) => {
+      first.current = Math.min(1, first.current + by / whole);
+      const next = [first.current, 1];
+      setDetents(next);
+      nav.setOptions({ sheetAllowedDetents: next });
+      return first.current * whole;
+    },
+    [nav, whole],
+  );
+  return { detents, grow: from.length > 1 ? grow : undefined };
+}
+
+export function SheetFrame({ detents: from, children }: { detents: readonly number[]; children: ReactNode }) {
   const theme = useTheme();
+  const { detents, grow } = useGrowing(from);
   const height = useShownHeight(detents);
   const insets = useSafeAreaInsets();
   // Android draws its navigation buttons over the sheet: what is shown ends above them, at every height.
@@ -34,7 +56,9 @@ export function SheetFrame({ detents, children }: { detents: readonly number[]; 
       {Platform.OS === "ios" && <View collapsable={false} />}
       <Grabber />
       <SafeAreaInsetsContext.Provider value={inner}>
-        <View style={s.fill}>{children}</View>
+        <Grow.Provider value={grow}>
+          <View style={s.fill}>{children}</View>
+        </Grow.Provider>
       </SafeAreaInsetsContext.Provider>
     </View>
   );

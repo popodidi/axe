@@ -17,7 +17,11 @@ export type Page = {
 /** Why a page is gone: it sent too much, went elsewhere, its process ended, or this phone's web view cannot hold one. */
 export type Closed = "flood" | "left" | "crashed" | "too_old";
 
-export type ClosedWebViewRef = { post(message: string): Promise<void> };
+export type ClosedWebViewRef = {
+  post(message: string): Promise<void>;
+  /** Android only: raises the lower stop of the sheet it is in to this height. */
+  raiseSheet?(height: number): Promise<void>;
+};
 
 /** `at`: milliseconds, on one clock no page can set. */
 type At<T = object> = { nativeEvent: T & { at: number } };
@@ -31,6 +35,10 @@ export const ClosedWebView: ComponentType<
     /** A tap, seen by the phone itself. */
     onTap: (e: At) => void;
     onClosed: (e: { nativeEvent: { why: Closed } }) => void;
+    /** Once: something of the page is on the screen, in pixels. */
+    onDrawn: () => void;
+    /** How high the whole page is, each time that changes; at least as high as the view. */
+    onHeight: (e: { nativeEvent: { height: number } }) => void;
   }
 > = requireNativeView("ClosedWebView");
 

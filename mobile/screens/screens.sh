@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs a built app, walks through it on a made-up server and keeps a
-# picture of each main screen, light and dark, and of a widget at the largest text:
+# picture of each main screen, light and dark, and of a widget and the tiles at the largest text:
 #   screens/screens.sh android <file.apk> <out dir>   on the running emulator
 #   screens/screens.sh ios <Some.app> <out dir>       on a simulator it starts
 # and tries the widget that wants to get out of its closed page (breakout.yaml):
@@ -108,6 +108,8 @@ control() {
 control before
 walk flow.yaml light log-light 900
 walk flow.yaml dark log-dark 900
+walk tiles.yaml light log-tiles-light 480
+walk tiles.yaml dark log-tiles-dark 480
 # The last pictures are worth having whatever the break-out says.
 held=0
 walk breakout.yaml light log-breakout 480 || held=$?

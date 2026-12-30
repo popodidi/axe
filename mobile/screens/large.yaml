@@ -27,3 +27,10 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "tab-widget:calendar-load" }
 - extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 60000 }
 - takeScreenshot: 21-widget-pin-large
+- tapOn: "Close"
+- runScript: { file: scene.js, env: { SCENE: "tiles" } }
+- extendedWaitUntil: { visible: "Services, .*payments.*", timeout: 15000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- takeScreenshot: 25-tiles-large
+- swipe: { start: "50%,75%", end: "50%,30%", duration: 800 }
+- takeScreenshot: 26-tiles-large-below
