@@ -1068,7 +1068,8 @@ impl Whole {
                 number.is_some(),
                 "{work} starts on node {n}, which has no new key for it"
             );
-            let free = at.wants(work.1).is_some_and(|t| t.number.is_none());
+            let read = !at.unread && !at.unsure;
+            let free = read && at.wants(work.1).is_some_and(|t| t.number.is_none());
             let new = Serves {
                 pid,
                 number: number.flatten().filter(|_| !free),
