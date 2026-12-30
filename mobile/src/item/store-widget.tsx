@@ -12,8 +12,10 @@ import {
   resourceRefToLink,
   storeWidgetManifestPath,
   validateManifest,
+  validateWebUrl,
   widgetMaker,
   WidgetSession,
+  type ResourceOpenRef,
   type WidgetManifest,
 } from "@axe-os/client-core";
 import { kindIcons } from "@axe-os/tokens";
@@ -78,6 +80,14 @@ const CLOSED: Record<Closed, string> = {
   too_old: Platform.OS === "ios" ? "This iPhone can’t show a bot’s widget safely: that needs iOS 17 or later." : "This phone can’t show a bot’s widget safely until Android System WebView is updated.",
 };
 
+/** What a widget may open: an item of this server, or a page of the web over HTTPS. */
+function linkOf(ref: ResourceOpenRef): string | null {
+  const link = resourceRefToLink(ref);
+  if (!link || ref.kind !== "browser") return link;
+  const web = validateWebUrl(link, (url) => new URL(url));
+  return web.ok && web.parsed.protocol === "https:" ? web.url : null;
+}
+
 type Trouble = { text: string; retry: boolean };
 
 /** A manifest doc read as a widget this version can run, or why it is not one. */
@@ -106,13 +116,12 @@ function Running({ manifest, code, inSight, onTitle, onTrouble }: { manifest: Wi
 
   const running = useMemo(() => {
     const post = (m: object) => void web.current?.post(JSON.stringify(m)).catch(() => {});
-    /** A screen reader's press may not be seen as a tap: then the person says so. */
     let asking = false;
     const asked = (link: string) => {
-      if (!now.current.reader || asking || !now.current.inSight) return;
+      if (asking || !now.current.inSight) return;
       asking = true;
       const end = () => (asking = false);
-      Alert.alert(`${manifest.title} wants to open something`, link, [{ text: "Cancel", style: "cancel", onPress: end }, { text: "Open", onPress: () => (end(), now.current.follow(link)) }], { onDismiss: end });
+      Alert.alert(`${manifest.title} wants to open ${/^https:/.test(link) ? "a web page" : "something"}`, link, [{ text: "Cancel", style: "cancel", onPress: end }, { text: "Open", onPress: () => (end(), now.current.follow(link)) }], { onDismiss: end });
     };
     const s = new WidgetSession({
       manifest,
@@ -136,13 +145,17 @@ function Running({ manifest, code, inSight, onTitle, onTrouble }: { manifest: Wi
       onHealth: (h) => h.status === "error" && now.current.onTrouble({ text: `This widget had a problem: ${h.error ?? "unknown"}`, retry: true }),
       onTitle: (title) => now.current.onTitle(title),
       onOpen: (ref) => {
-        const link = resourceRefToLink(ref);
-        if (link && now.current.inSight) now.current.follow(link);
+        const link = linkOf(ref);
+        if (!link || !now.current.inSight) return;
+        // An address can carry what the widget has read: the person sees it first.
+        if (ref.kind === "browser") asked(link);
+        else now.current.follow(link);
       },
       onState: (state) => void kept.set(manifest.id, state),
       onBlocked: () => {},
+      // A screen reader's press may not be seen as a tap: then the person says so.
       onUnpressed: (ref) => {
-        const link = resourceRefToLink(ref);
+        const link = now.current.reader && linkOf(ref);
         if (link) asked(link);
       },
     });

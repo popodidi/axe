@@ -2,6 +2,8 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { renderRouter } from "expo-router/testing-library";
 import * as SecureStore from "expo-secure-store";
+import * as WebBrowser from "expo-web-browser";
+import { Alert } from "react-native";
 import { createHash } from "node:crypto";
 import * as closed from "../modules/closed-web-view";
 import { widgetPage } from "./item/widget-page";
@@ -99,6 +101,29 @@ test("opens one item for one tap, and none without", async () => {
   await act(async () => onTap({ nativeEvent: { at: 8000 } }));
   await say(task, 8100);
   expect(await screen.findByRole("header", { name: "#418" })).toBeTruthy();
+});
+
+test("a web address is shown before it opens, and nothing else passes for one", async () => {
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  await open();
+  await say({ type: "ready_port" });
+  await later();
+  const { onTap } = (await page()).props;
+  let at = 5000;
+  const tapTo = async (url: string) => {
+    await act(async () => onTap({ nativeEvent: { at: (at += 5000) } }));
+    await say({ type: "open_resource", ref: { kind: "browser", resource: { url } } }, at + 10);
+  };
+  for (const url of ["tel:5550100", "bot:harbor", "http://example.com/", "https://me:key@example.com/", "intent://x", `https://example.com/${"x".repeat(9000)}`]) await tapTo(url);
+  expect(alert).not.toHaveBeenCalled();
+  expect(WebBrowser.openBrowserAsync).not.toHaveBeenCalled();
+  await tapTo("https://example.com/map?of=418");
+  expect(alert).toHaveBeenCalledTimes(1);
+  expect(alert.mock.calls[0]!.slice(0, 2)).toEqual(["School map wants to open a web page", "https://example.com/map?of=418"]);
+  expect(WebBrowser.openBrowserAsync).not.toHaveBeenCalled();
+  await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
+  expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith("https://example.com/map?of=418");
+  alert.mockRestore();
 });
 
 test("what went wrong says so, and a retry loads it again", async () => {

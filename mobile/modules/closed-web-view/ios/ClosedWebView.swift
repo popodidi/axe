@@ -38,10 +38,12 @@ private let bridge = """
 })();
 """
 
-/// Blocks every request that is not the page's own.
+/// Blocks every request that is not the page's own. A filter knows no "or".
 private let rules = """
 [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
- {"trigger":{"url-filter":"^(axe-widget|blob|data):"},"action":{"type":"ignore-previous-rules"}}]
+ {"trigger":{"url-filter":"^axe-widget:"},"action":{"type":"ignore-previous-rules"}},
+ {"trigger":{"url-filter":"^blob:"},"action":{"type":"ignore-previous-rules"}},
+ {"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]
 """
 
 /**
