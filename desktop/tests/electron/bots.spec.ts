@@ -349,6 +349,7 @@ test("identity is saved, and a text the bot changed meanwhile is never overwritt
   await soon(() => show("harbor").identity.trim()).toBe("Runs the web shop and the stall.");
   await heading("harbor");
   await part("identity");
+  await expect(text).toHaveValue(/^Runs the web shop and the stall\.\s*$/);
   await text.fill("Mine.");
   writeFileSync(join(dir, "identity.md"), "Written by the bot.");
   cli("bot", "set", "harbor", "--identity-file", join(dir, "identity.md"), "--why", "test");
