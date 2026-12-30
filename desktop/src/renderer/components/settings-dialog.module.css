@@ -450,6 +450,23 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+/* A quiet link in the metadata: text, not a row button. */
+.value .statusMeta .metaLink {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: var(--space-2px);
+  cursor: pointer;
+}
+.value .statusMeta .metaLink:hover {
+  color: var(--text-primary);
+}
 .statusSep {
   color: var(--text-disabled);
 }

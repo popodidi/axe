@@ -302,6 +302,13 @@ describe("updateDialogSpec", () => {
       action: "download",
       buttons: ["Download DMG", "Later"],
     });
+    expect(updateDialogSpec(state({ mode: "signed", phase: "failed", release: RELEASE, failure: { count: 2, reason: "The connection was interrupted." } }))).toMatchObject({
+      type: "warning",
+      message: "Update download failed (v0.20.0)",
+      detail: "The connection was interrupted.",
+      action: "retry",
+      buttons: ["Retry", "Later"],
+    });
     expect(updateDialogSpec(state({ mode: "signed", phase: "ready", release: RELEASE }))).toMatchObject({
       type: "info",
       message: "Update ready (v0.20.0)",

@@ -3,7 +3,9 @@
  *
  * - unsigned build: "Update available (vX) — Download DMG ↗" (Main opens
  *   the `.dmg` in the browser; the user drags the new app over the old);
- * - signed build: "Update ready (vX) — Restart to install".
+ * - signed build: "Update ready (vX) — Restart to install", or "Update
+ *   download failed (vX) — Retry", which shows "Downloading…" while it
+ *   tries again.
  *
  * When the server paused the local node below its `min_node_protocol` (HTTP
  * 426, `nodeSkew`), the update is required: a card above the panes
@@ -11,7 +13,7 @@
  * "Update Axe", which installs a ready update, downloads an offered one, or
  * checks first. The bundled node never upgrades itself inside the app.
  *
- * Otherwise nothing shows while checking, downloading, up to date or after a failed
+ * Otherwise nothing shows while checking, downloading the first time, up to date or after a failed
  * check (Settings → Updates says why). `useUpdates` follows Main's state.
  */
 import { useEffect, useState } from "react";
@@ -39,20 +41,21 @@ export function UpdateBanner({ state }: { state: UpdateState | null }) {
   const [error, setError] = useState<string | null>(null);
   if (state?.nodeSkew) return null; // UpdateRequired says it
   const r = state?.release;
-  if (!state || !r || (state.phase !== "available" && state.phase !== "ready")) return null;
-  const ready = state.phase === "ready";
+  const phase = state?.phase;
+  const again = phase === "downloading" && !!state?.failure;
+  if (!r || (phase !== "available" && phase !== "failed" && phase !== "ready" && !again)) return null;
   const act = () =>
-    void (ready ? api.installUpdate() : api.downloadUpdate()).then((res) => setError(res.ok ? null : res.error));
+    void (phase === "ready" ? api.installUpdate() : phase === "failed" ? api.checkUpdates() : api.downloadUpdate()).then((res) => setError(res.ok ? null : res.error));
   return (
-    <div className={styles.banner} role="status" data-testid="update-banner" data-phase={state.phase}>
+    <div className={styles.banner} role="status" data-testid="update-banner" data-phase={phase}>
       {error ? (
         <span title={error}>{error}</span>
       ) : (
         // One line in the chrome strip: the version is cut first (whole on
         // hover); a narrow window drops the words to "Update vX".
-        <span className={styles.release} title={`v${r.version}`}>
+        <span className={styles.release} title={phase === "failed" ? `v${r.version}: ${state?.failure?.reason}` : `v${r.version}`}>
           <span>Update</span>
-          <span className={styles.wide}>{ready ? " ready (" : " available ("}</span>
+          <span className={styles.wide}>{phase === "ready" ? " ready (" : phase === "failed" ? " download failed (" : again ? " (" : " available ("}</span>
           <span className={styles.version} data-testid="update-version">
             v{r.version}
           </span>
@@ -62,14 +65,19 @@ export function UpdateBanner({ state }: { state: UpdateState | null }) {
       <span className={styles.wide} aria-hidden="true">
         —
       </span>
-      <button data-control="update-act" type="button" className={styles.action} onClick={act}>
-        {ready ? "Restart to install" : "Download DMG ↗"}
-      </button>
+      {again ? (
+        <span className={styles.progress}>Downloading…</span>
+      ) : (
+        <button data-control="update-act" type="button" className={styles.action} onClick={act}>
+          {phase === "ready" ? "Restart to install" : phase === "failed" ? "Retry" : "Download DMG ↗"}
+        </button>
+      )}
     </div>
   );
 }
 
-/** Installs a ready update, downloads an offered one, or checks first;
+/** Installs a ready update, opens an offered DMG, or checks first (which
+ * also retries a failed download);
  * what to say when none of these could start (null: it did). */
 export async function updateNow(api: ReturnType<typeof useAxe>, state: UpdateState): Promise<string | null> {
   let s: UpdateState = state;
@@ -87,6 +95,7 @@ export async function updateNow(api: ReturnType<typeof useAxe>, state: UpdateSta
     return r.ok ? null : r.error;
   }
   if (s.phase === "downloading") return "Downloading the update…";
+  if (s.phase === "failed") return `The update did not download. ${s.failure?.reason}`;
   return s.error ?? `No newer Axe on the ${s.channel} channel yet`;
 }
 

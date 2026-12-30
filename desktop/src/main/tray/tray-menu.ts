@@ -14,8 +14,8 @@
  * - With notifications on the active profile: the unread count and the
  *   newest jump rows, and Mute This Mac (1 hour, until tomorrow).
  * - Check for Updates (<channel>)… and, with an update, its action: Update
- *   Available (vX) — Download DMG ↗ (unsigned) or Update Ready (vX) —
- *   Restart to Install (signed); the icon then carries a badge
+ *   Available (vX) — Download DMG ↗ (unsigned), Update Ready (vX) —
+ *   Restart to Install or Update Download Failed (vX) — Retry (signed); the icon then carries a badge
  *   (`app-tray.ts`). Axe, for someone who chose Edge: Edge Builds Now Ship
  *   as Axe Edge — Download ↗ (no badge). Quit Axe (⌘Q: daemons keep running).
  */
@@ -31,7 +31,7 @@ export type TrayModel = {
   activation: Activation;
   conn: Pick<ConnState, "status" | "host" | "serverVersion">;
   cli: CliStatus | null;
-  update: Pick<UpdateState, "channel" | "phase" | "release" | "mode"> & { nodeSkew?: UpdateState["nodeSkew"] };
+  update: Pick<UpdateState, "channel" | "phase" | "release" | "mode"> & Partial<Pick<UpdateState, "nodeSkew" | "failure">>;
   home: string;
   /** The active profile's unread notifications (none when not connected). */
   notifications?: NotifyView;
@@ -60,6 +60,7 @@ export type TrayActions = {
   logs(part: "server" | "node"): void;
   checkUpdates(): void;
   downloadUpdate(): void;
+  retryUpdate(): void;
   installUpdate(): void;
   quit(): void;
   quitAndStop(): void;
@@ -217,6 +218,9 @@ export function trayMenu(m: TrayModel, act: TrayActions): MenuItemConstructorOpt
   if (u.nodeSkew) items.push(info("node-skew", `Local node paused: ${u.nodeSkew.host} needs protocol ${u.nodeSkew.need} — update Axe`));
   if (u.phase === "available" && u.release)
     items.push({ id: "update-download", label: `Update Available (v${u.release.version}) — Download DMG ↗`, click: () => act.downloadUpdate() });
+  if (u.phase === "failed" && u.release)
+    items.push({ id: "update-retry", label: `Update Download Failed (v${u.release.version}) — Retry`, click: () => act.retryUpdate() });
+  if (u.phase === "downloading" && u.failure && u.release) items.push(info("update-downloading", `Downloading Update (v${u.release.version})…`));
   if (u.phase === "moved" && u.release)
     items.push({ id: "update-axe-edge", label: "Edge Builds Now Ship as Axe Edge — Download ↗", click: () => act.downloadUpdate() });
   if (u.phase === "ready" && u.release)
