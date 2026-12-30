@@ -38,7 +38,7 @@ use std::sync::Arc;
 
 use axe_model::coverage::Coverage;
 use axe_model::explore::{explore, Config, Subject};
-use axe_model::node::{self, Do, Life, Pid, Saw, Whole, CUT_AFTER, PAUSE, STOP_AFTER};
+use axe_model::node::{self, Do, Life, Pid, Saw, Whole, CUT_AFTER, GOALS, PAUSE, STOP_AFTER};
 use axe_model::parts::{End, Kind, Run, TaskState, Work};
 use axe_model::system::{Ask, Listed, Msg, Passed, Process, Reply, Report, Step, NODES, TASKS};
 use axe_model::{Node, Secs};
@@ -52,8 +52,8 @@ use super::server_beside::{call, parsed, request, text, Beside, BEGIN, BOT, NODE
 use super::test_clock::{self as clock, Shared};
 use super::{handshake, Link};
 
-const SEED: u64 = 1;
-const STEPS: u64 = 160;
+const SEED: u64 = 331;
+const STEPS: u64 = 200;
 
 /// Set for a node's process: its folder.
 const AS_NODE: &str = "AXE_TEST_NODE_DIR";
@@ -1563,13 +1563,21 @@ fn a_share_of_the_suite() {
             r.err()
         }
         (_, Some((seed, cases))) => {
+            let seed: u64 = seed.parse().unwrap();
             let config = Config {
-                seed: seed.parse().unwrap(),
+                seed,
                 cases: cases.parse().unwrap(),
                 steps: STEPS,
                 tries: if trace() { 0 } else { 40 },
             };
-            let new = || Rig::new(clock.clone());
+            // The processes begin at different goals, and go round.
+            let from = seed % PROCESSES * GOALS.len() as u64 / PROCESSES;
+            let mut goals = GOALS.into_iter().cycle().skip(from as usize);
+            let new = || {
+                let mut rig = Rig::new(clock.clone());
+                rig.b.model.goal = goals.next();
+                rig
+            };
             let r = explore(config, new, |r: Rig| all.merge(&r.b.model.cov));
             r.err().map(|f| f.to_string())
         }

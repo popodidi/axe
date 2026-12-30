@@ -1153,7 +1153,10 @@ impl System {
         let last = (p.side.room, p.side.full);
         let mut said = p.side.maybe.iter().chain([&last]);
         let room = if sure { said.all(has) } else { said.any(has) };
-        p.link.connected() && !p.void && room && !p.side.asked.contains_key(&w) && its_own
+        // At the last moment, the server may have given an offer up.
+        let last = |at: Secs| self.real && !sure && at + PATIENCE <= self.now;
+        let asked = p.side.asked.get(&w).is_some_and(|(_, at)| !last(*at));
+        p.link.connected() && !p.void && room && !asked && its_own
     }
 
     /// Whether `w` must go out: a node is there for it that did not refuse

@@ -44,6 +44,25 @@ const RETRY: Secs = 12;
 /// A sequence is over by then, as in [`crate::system::LAST`].
 const LAST: Secs = 700;
 
+/// A fault, and the step that brings it to a node.
+pub type Goal = (&'static str, fn(Node) -> Do);
+
+/// Those a sequence can go for: every declared one that a single step brings.
+pub const GOALS: [Goal; 9] = [
+    ("connection breaks under", Do::Break),
+    ("connection half breaks under", Do::HalfBreak),
+    ("network goes silent under", |n| Do::All(Step::Silent(n))),
+    ("node dies under", Do::Kill),
+    ("node drained under", |n| Do::All(Step::Drain(n, true))),
+    ("node removed under", |n| Do::All(Step::Remove(n, true))),
+    ("node stopped under", Do::Halt),
+    ("node updated under", Do::Leave),
+    ("server restarts under", |_| Do::All(Step::Restart)),
+];
+/// A sequence goes for its goal after this many steps, up to so many.
+const GOAL_FROM: u64 = 30;
+const GOAL_TO: u64 = 150;
+
 /// The node's program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Life {
@@ -146,6 +165,8 @@ pub struct Machine {
     claims: BTreeMap<Work, (i64, bool)>,
     /// Its loop saw that the program is to go.
     saw: bool,
+    /// Since when it may have seen that: it had an answer after it was told.
+    may_saw: Option<Secs>,
     /// When it last asked to cut each run.
     cuts: BTreeMap<Run, Secs>,
     /// What it has not done yet: since when, on both clocks.
@@ -183,6 +204,7 @@ impl Machine {
             cancels: BTreeMap::new(),
             claims: BTreeMap::new(),
             saw: false,
+            may_saw: None,
             cuts: BTreeMap::new(),
             owed: BTreeMap::new(),
         }
@@ -190,6 +212,13 @@ impl Machine {
 
     pub fn on(&self) -> bool {
         self.life != Life::Off
+    }
+
+    /// Its loop does not wait any more, if only for a moment.
+    fn goes_on(&mut self, now: Secs) {
+        if matches!(self.life, Life::Draining(_)) && !self.saw {
+            self.may_saw.get_or_insert(now);
+        }
     }
 
     fn leaves(&self) -> bool {
@@ -353,6 +382,8 @@ macro_rules! need {
 pub struct Whole {
     pub sys: System,
     pub at: Vec<Machine>,
+    /// The fault this sequence brings about for sure ([`GOALS`]).
+    pub goal: Option<Goal>,
 }
 
 impl std::ops::Deref for Whole {
@@ -379,6 +410,7 @@ impl Whole {
         Whole {
             sys: System::of_real_nodes(),
             at: vec![Machine::new(); NODES],
+            goal: None,
         }
     }
 
@@ -471,6 +503,7 @@ impl Whole {
             }
             Do::Leave(n) => {
                 (self.at[n].life, self.at[n].saw) = (Life::Draining(now), false);
+                self.at[n].may_saw = None;
                 self.fault_on("node updated under", n);
             }
             Do::Halt(n) => {
@@ -483,15 +516,54 @@ impl Whole {
 
     /// Counts a fault for every kind of work alive on `n`.
     fn fault_on(&mut self, what: &str, n: Node) {
+        for k in self.kinds_on(n) {
+            self.fault(format!("{what} its work: {}", k.name()));
+        }
+    }
+
+    /// What is still to do for this sequence's goal: it begins at random,
+    /// then work gets going until one node has some of every kind, the fault
+    /// hits that node, and all goes on at random.
+    fn aims(&self) -> Option<Goal> {
+        let (what, step) = self.goal?;
+        let hit = |k: Kind| {
+            let f = format!("{what} its work: {}", k.name());
+            self.sys.cov.faults.contains_key(&f)
+        };
+        let due = (GOAL_FROM..GOAL_TO).contains(&self.sys.cov.steps);
+        (due && !Kind::ALL.into_iter().all(hit)).then_some((what, step))
+    }
+
+    /// Whether `d` helps work to get going.
+    fn helps(d: &Do) -> bool {
+        match d {
+            Do::All(s) => matches!(
+                s,
+                Step::Pass
+                    | Step::Later(1)
+                    | Step::Back(_)
+                    | Step::Drain(_, false)
+                    | Step::Put(_, TaskState::Pending(_), _)
+                    | Step::Wake(_)
+                    | Step::Turn(_, true)
+                    | Step::Move(..)
+            ),
+            Do::Arrive(_, _, lost) => !lost,
+            Do::Carry(_) | Do::Hear(_) | Do::Dial(_) | Do::Connect(_) => true,
+            Do::Boot(_) | Do::Reconcile(_) => true,
+            _ => false,
+        }
+    }
+
+    /// The kinds of work alive on `n`.
+    fn kinds_on(&self, n: Node) -> BTreeSet<Kind> {
         let m = &self.at[n];
         let runs = m.runs.values().filter(|r| r.pid.is_some());
         let mut kinds: BTreeSet<Kind> = runs.map(|r| r.work.0).collect();
         if !m.services.is_empty() {
             kinds.insert(Kind::Service);
         }
-        for k in kinds {
-            self.fault(format!("{what} its work: {}", k.name()));
-        }
+        kinds
     }
 
     /// Service `s` got no key on `n`: it rests, and asks anew.
@@ -621,6 +693,7 @@ impl Whole {
         let now = self.sys.now;
         let at = &mut self.at[n];
         at.busy = false;
+        at.goes_on(now);
         let refused = matches!(call, Some((_, Reply::Refused)));
         at.pending &= !at.wrote || refused;
         if let Some(m) = noted.and_then(|r| at.runs.get_mut(&r)) {
@@ -728,7 +801,12 @@ impl Whole {
                 at.pending |= noted;
             }
             Saw::GivesUp(None) => self.at[n].dialling = false,
-            Saw::GivesUp(Some(over)) => self.at[n].busy &= !over,
+            Saw::GivesUp(Some(over)) => {
+                self.at[n].busy &= !over;
+                if over {
+                    self.at[n].goes_on(now);
+                }
+            }
             Saw::Says(m) => self.said(n, m)?,
             Saw::Dials => {
                 let on = self.at[n].on() && self.at[n].linked.is_none();
@@ -876,15 +954,21 @@ impl Whole {
         }
         if matches!(ask, Ask::Start | Ask::GiveBack | Ask::Block) {
             let claim = at.claims.get(&work);
-            let held = claim.filter(|c| Some(c.0) == number);
-            let Some((_, refused)) = held else {
+            let held = claim.filter(|c| Some(c.0) == number).copied();
+            // Told to stop, it cannot say that a run ended, and hands its
+            // task over.
+            let mut runs = at.runs.values();
+            let told = stops
+                && ask == Ask::Block
+                && runs.any(|m| m.work == work && m.told && Some(m.number) == number);
+            let Some((_, refused)) = held.or(told.then_some((0, true))) else {
                 return Err(format!("{what}, but it claimed {claim:?}"));
             };
             // Nothing here makes its runtime sick; and what it could start
             // it does not hand to the owner.
             let may = match ask {
                 Ask::Start => !refused,
-                Ask::Block => *refused || stops,
+                Ask::Block => refused || stops,
                 _ => false,
             };
             need!(may, "{what}, with no reason to (refused: {refused})");
@@ -925,7 +1009,7 @@ impl Whole {
             }
             Ask::Cut => {
                 let after = match at.life {
-                    Life::Draining(since) => self.sys.now - since,
+                    Life::Draining(since) => self.sys.now - at.may_saw.unwrap_or(since),
                     _ => 0,
                 };
                 need!(after >= CUT_AFTER, "{what}, {after} s after it was told");
@@ -1446,7 +1530,7 @@ impl Whole {
                 _ => 1,
             };
             out.extend([
-                (60, Do::Carry(n)),
+                (40, Do::Carry(n)),
                 (60, Do::Hear(n)),
                 (busy, Do::Break(n)),
                 (busy, Do::HalfBreak(n)),
@@ -1463,7 +1547,11 @@ impl Whole {
             for r in requests {
                 out.push((60, *r));
                 if let Do::Arrive(n, id, false) = *r {
-                    out.push((9, Do::Arrive(n, id, true)));
+                    // Of a service's requests only a notice is made again.
+                    let calls = &self.sys.nodes[n].calls;
+                    let notice = calls.iter().any(|c| c.id == id && c.ask == Ask::Notice);
+                    let often = if notice { 40 } else { 12 };
+                    out.push((often, Do::Arrive(n, id, true)));
                 }
             }
             for w in works().filter(|w| w.0 != Kind::Service) {
@@ -1472,7 +1560,7 @@ impl Whole {
                 out.push((often, Do::End(n, w, End::Crash)));
             }
             for s in 0..SERVICES {
-                out.extend([(1, Do::Fail(n, s)), all(2, Step::Move(s, n))]);
+                out.extend([(3, Do::Fail(n, s)), all(2, Step::Move(s, n))]);
             }
         }
         for t in 0..TASKS {
@@ -1481,7 +1569,7 @@ impl Whole {
                 all(1, Step::Put(t, TaskState::Done, false)),
                 all(4, Step::Protect(t, true)),
                 all(1, Step::Protect(t, false)),
-                all(2, Step::Abort(t)),
+                all(5, Step::Abort(t)),
             ]);
         }
         for b in 0..crate::system::BOTS {
@@ -1492,11 +1580,18 @@ impl Whole {
         }
         if self.sys.now > 100 {
             for n in 0..NODES {
-                let tasks = self.at[n].runs.values().any(|m| m.work.0 == Kind::Task);
-                out.push(all(if tasks { 24 } else { 6 }, Step::Remove(n, true)));
+                out.push(all(3, Step::Remove(n, true)));
             }
         }
         out.retain(|(w, d)| *w > 0 && self.can(d));
+        if let Some((_, step)) = self.aims() {
+            let all = |n: &Node| self.kinds_on(*n).len() == Kind::ALL.len();
+            let hit = (0..NODES).filter(all).map(step).find(|d| self.can(d));
+            if let Some(d) = hit {
+                return vec![(1, d)];
+            }
+            out.retain(|(_, d)| Whole::helps(d));
+        }
         out
     }
 
