@@ -10,7 +10,7 @@ export default function mount(root, host) {
     .stats { display: flex; flex-wrap: wrap; gap: 10px 30px; margin-bottom: 26px; }
     .stats b { display: block; font-size: var(--text-h1); line-height: var(--lh-h1); font-weight: 600; }
     .stats span, .axis { color: var(--text-tertiary); font-size: var(--text-control); }
-    .chart { display: block; width: 100%; }
+    .chart { display: block; width: 100%; overflow: visible; }
     .chart text { fill: var(--text-tertiary); font-size: var(--text-label); font-family: inherit; }
     .chart .top { fill: var(--text-primary); font-weight: 600; }
     .chart line { stroke: var(--border-color); }
@@ -29,10 +29,13 @@ export default function mount(root, host) {
     const width = svg.parentElement.clientWidth - 40;
     const low = innerHeight < 500;
     const height = low ? Math.max(150, innerHeight - 100) : 215;
-    const left = 44;
-    const foot = 24;
+    // Room for the words as large as the phone's text makes them.
+    const size = parseFloat(getComputedStyle(root).getPropertyValue("--text-label")) || 12;
+    const left = size * 3.7;
+    const foot = size * 2;
     const y = (n) => height - foot - ((height - foot - 16) * n) / top;
     const step = (width - left) / bars.length;
+    const every = Math.ceil((size * 2.9) / step);
     const lines = [0, 1, 2, 3].map((i) => (top / 3) * i).filter((n) => n % 50 === 0);
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     svg.style.height = `${height}px`;
@@ -41,7 +44,7 @@ export default function mount(root, host) {
       bars
         .map(([of, n], i) => {
           const x = left + step * i;
-          return `<rect x="${x + step * 0.1}" width="${step * 0.8}" y="${y(n)}" height="${y(0) - y(n)}" rx="4"/><text x="${x + step / 2}" y="${height - 4}" text-anchor="middle">${of}</text>${n === most ? `<text class="top" x="${x + step / 2}" y="${y(n) - 7}" text-anchor="middle">${label(n)}</text>` : ""}`;
+          return `<rect x="${x + step * 0.1}" width="${step * 0.8}" y="${y(n)}" height="${y(0) - y(n)}" rx="4"/><text x="${x + step / 2}" y="${height - 4}" text-anchor="middle">${i % every ? "" : of}</text>${n === most ? `<text class="top" x="${x + step / 2}" y="${y(n) - 7}" text-anchor="middle">${label(n)}</text>` : ""}`;
         })
         .join("");
   };

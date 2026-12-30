@@ -33,7 +33,8 @@ export default function PinScreen() {
   const nameOf = usePinNames(pins, focused);
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const places = useRef<Record<string, number>>({});
-  const reveal = (to: string, animated: boolean) => list.current?.scrollTo({ x: Math.max(0, (places.current[to] ?? 0) - 60), animated });
+  // In the next frame: Android scrolls only as far as the row it has laid out.
+  const reveal = (to: string, animated: boolean) => requestAnimationFrame(() => list.current?.scrollTo({ x: Math.max(0, (places.current[to] ?? 0) - 60), animated }));
 
   const { width, height } = useWindowDimensions();
   const made = (x: string) => itemOf(targetOf(x))?.kind === "store";
@@ -71,7 +72,7 @@ export default function PinScreen() {
               { marginBottom: below, borderRadius: (BAR * scale) / 2, backgroundColor: Platform.OS === "android" ? theme.surface3 : theme.surface1, borderColor: theme.borderColor, boxShadow: `${shadow.x}px ${shadow.y}px ${shadow.blur}px ${shadow.color}` },
             ]}
           >
-            <ScrollView ref={list} testID="pin-bar" horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" style={{ borderRadius: (BAR * scale) / 2 }} contentContainerStyle={s.tabs} onContentSizeChange={() => reveal(now, false)}>
+            <ScrollView ref={list} testID="pin-bar" horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" style={{ borderRadius: (BAR * scale) / 2 }} contentContainerStyle={s.tabs} /* Either is known first. */ onContentSizeChange={() => reveal(now, false)}>
               {pins!.map((p) => {
                 const on = p.item === now;
                 const { title } = nameOf(p.item);
@@ -84,6 +85,7 @@ export default function PinScreen() {
                     accessibilityState={{ selected: on }}
                     onLayout={(e) => {
                       places.current[p.item] = e.nativeEvent.layout.x;
+                      if (on) reveal(p.item, false);
                     }}
                     onPress={() => {
                       show(p.item);
