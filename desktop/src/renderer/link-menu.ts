@@ -102,7 +102,7 @@ export function useOpenLinkMenu(openLink: LinkDispatcher["openLink"] | undefined
           const pane = act === "pane";
           const at = clicked(element);
           if (at) at.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: pane }));
-          else if (to) void openLink?.(to, { ...(pane ? { pane } : {}), ...(ask.item?.name ? { name: ask.item.name } : {}) });
+          else if (to) void openLink?.(to, { userGesture: true, ...(pane ? { pane } : {}), ...(ask.item?.name ? { name: ask.item.name } : {}) });
         } else if (error && act === "browser" && refusedLink(to ?? "")) void openLink?.(to!);
         // One that Axe never opens says why where the link would show, above any page on the canvas.
         else if (error && act === "browser") refused?.("Could not open in your browser", error, to);

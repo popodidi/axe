@@ -988,7 +988,7 @@ export function Hud({
             }
 
             if (links) {
-              const opts: AppLinkOptions = place.altKey ? { altKey: true } : {};
+              const opts: AppLinkOptions = { userGesture: place.userGesture, altKey: place.altKey };
               if (intent) {
                 opts.splitPlacement = {
                   anchorPaneId: intent.anchorPaneId,

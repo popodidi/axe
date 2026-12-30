@@ -520,7 +520,7 @@ describe("IPC boundary: profiles", () => {
     expect(await showLog()).toBe(join(dir, "log", "launchd.log"));
     writeFileSync(join(dir, "log", "server.log"), "x");
     expect(await showLog()).toBe(join(dir, "log", "server.log"));
-    expect(await call(CH.setAppSettings, APP, { theme: "light" })).toEqual({ ok: true, value: { theme: "light", appIcon: "light", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC } });
+    expect(await call(CH.setAppSettings, APP, { theme: "light" })).toEqual({ ok: true, value: { webLinks: "axe", theme: "light", appIcon: "light", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC } });
     expect(await call(CH.setAppSettings, APP, { appIcon: "auto" })).toMatchObject({ ok: true, value: { theme: "light", appIcon: "auto" } });
     expect(await call(CH.setAppSettings, APP, { appIcon: "blue" })).toMatchObject({ ok: false, status: 400 });
     // Deleting the active profile leaves none active.

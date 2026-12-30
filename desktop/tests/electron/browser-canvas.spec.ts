@@ -884,3 +884,49 @@ test("Option-click on a chat link opens the default browser, with no download, p
     await app.close();
   }
 });
+
+test("General changes where a chat web link opens immediately", async () => {
+  const { app, page } = await launchElectron(mkdtempSync(join(tmpdir(), "axe-web-links-")));
+  try {
+    await app.evaluate(({ shell }) => {
+      const opened: string[] = [];
+      Object.assign(globalThis, { opened });
+      shell.openExternal = async (url) => void opened.push(url);
+    });
+    const seen = () => app.evaluate(() => (globalThis as unknown as { opened: string[] }).opened);
+    const web = "https://example.invalid/guide";
+    await axe.api("POST", `/api/chats/${chatId}/messages`, { text: `[Test guide](${web})`, client: "test", actor: "bot:cos" });
+    const link = page.getByRole("link", { name: "Test guide" });
+    const preview = page.getByTestId("preview-modal");
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    const group = dialog.getByRole("radiogroup", { name: "Open web links in" });
+    for (const browser of [true, false]) {
+      await page.getByRole("button", { name: /^Profile:/ }).click();
+      await page.getByRole("menuitem", { name: "Settings" }).click();
+      await dialog.getByRole("button", { name: "General" }).click();
+      const selected = group.getByRole("radio", { checked: true });
+      await expect(selected).toHaveAccessibleName(browser ? "Axe" : "Default browser");
+      await selected.press(browser ? "ArrowRight" : "ArrowLeft");
+      await expect(selected).toHaveAccessibleName(browser ? "Default browser" : "Axe");
+      if (shotsDir) {
+        const theme = browser ? "Dark" : "Light";
+        const themeGroup = dialog.getByRole("radiogroup", { name: "Theme" });
+        await themeGroup.getByText(theme, { exact: true }).click();
+        await expect(themeGroup.getByRole("radio", { name: theme })).toBeChecked();
+        await dialog.screenshot({ path: join(shotsDir, `general-${theme}.png`), animations: "disabled" });
+      }
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await link.click();
+      if (browser) {
+        await expect.poll(seen).toEqual([web]);
+        await expect(preview).toHaveCount(0);
+      } else {
+        await expect(preview).toBeVisible();
+        expect(await seen()).toEqual([web]);
+      }
+    }
+  } finally {
+    await app.close();
+  }
+});

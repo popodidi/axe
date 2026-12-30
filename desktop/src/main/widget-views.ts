@@ -230,6 +230,7 @@ const SANDBOX_BOOTSTRAP_JS = `(() => {
   let held = null;
   for (const type of ["click", "keydown"]) {
     addEventListener(type, (e) => {
+      if (!e.isTrusted) return;
       held = { metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey };
       setTimeout(() => { held = null; }, 0);
     }, true);
@@ -1175,8 +1176,9 @@ export class WidgetViewManager {
           this.recordBlocked(managed, "link", `openResource ${ref.kind}: no click or key press in the widget just before`);
           return;
         }
+        // Preserve an unmodified click ({}), distinct from an open outside the event handler.
         const modifiers = validateLinkModifiers(msg.modifiers);
-        this.deps.emit({ type: "open_resource", paneId: managed.paneId, ref, ...(Object.keys(modifiers).length ? { modifiers } : {}) });
+        this.deps.emit({ type: "open_resource", paneId: managed.paneId, ref, ...(msg.modifiers && typeof msg.modifiers === "object" ? { modifiers } : {}) });
         return;
       }
       case "set_state": {

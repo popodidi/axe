@@ -108,6 +108,7 @@ export const COMMANDS = {
   "node.view": { area: "Settings", title: "Show a node, its pages, what runs on it, and the page that adds one", rc: [CLICK] },
   "runtime.view": { area: "Settings", title: "Show a runtime, and the page that adds one", rc: [CLICK] },
   "settings.close": { area: "Settings", title: "Close Settings", rc: ["settings.close", "ui.back"] },
+  "settings.webLinks": { area: "You only", title: "Choose where web links open", owner: "opening links outside Axe" },
   "settings.theme": { area: "Settings", title: "Choose the theme", rc: ["settings.theme"] },
   "settings.appIcon": { area: "Settings", title: "Choose the app icon", rc: ["settings.appIcon"] },
   "settings.notifications": {

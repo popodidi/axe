@@ -5,7 +5,7 @@
  * `settings.notifications.*` is Axe → Notifications (this Mac's settings.json).
  *
  * Voice and update settings are in app-rc.ts, the theme and the app icon in
- * companion-rc.ts. Connection, keys, the local node, the CLI, privacy,
+ * companion-rc.ts. Connection, keys, the local node, the CLI, web link destination, privacy,
  * installing an update and remote control's own permissions have no path:
  * they are the owner's alone (commands.ts says why).
  */

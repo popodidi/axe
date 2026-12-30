@@ -39,13 +39,44 @@ function setup() {
   return { api, hud, workspace, ctx, calls, untouched };
 }
 
+describe.each(["axe", "browser"] as const)("web links in %s", (webLinks) => {
+  it.each([
+    ["https://example.org/a", "external", "preview"],
+    ["http://example.org/a", "external", "preview"],
+    [SERVER + "/healthz", "external", "external"],
+    [`https://b.axe.example.com/b/${SHA}`, "portal", "portal"],
+    ["tunnel:7a2", "portal", "portal"],
+    ["doc:guide.md", "preview", "preview"],
+  ])("routes %s by gesture and placement", async (target, altAxe, altBrowser) => {
+    const plain = webLinks === "browser" && target === "https://example.org/a" ? "external" : "preview";
+    for (const [opts, action] of [
+      [{}, "preview"],
+      [linkOptions({}), plain],
+      [linkOptions({ metaKey: true }), "pane"],
+      [linkOptions({ metaKey: true, shiftKey: true }), "pane"],
+      [linkOptions({ altKey: true }), webLinks === "browser" ? altBrowser : altAxe],
+    ] as const) {
+      const t = setup();
+      const initialTab = t.workspace.getState().activeTabId;
+      const result = await dispatchAppLink(target, { ...t.ctx, webLinks }, opts);
+      expect(result, JSON.stringify(opts)).toMatchObject({ ok: true, action });
+      if (action === "external" || action === "portal") t.untouched();
+      else {
+        expect([...t.calls("openExternal"), ...t.calls("openPortal")]).toEqual([]);
+        expect(t.workspace.getState().activeTabId !== initialTab).toBe("newTab" in opts && opts.newTab === true);
+      }
+    }
+  });
+});
+
 describe("Option in the link router", () => {
   it("passes Option on beside the ⌘ / ⇧ mode", () => {
-    expect(linkOptions({})).toEqual({});
-    expect(linkOptions({ altKey: true })).toEqual({ altKey: true });
-    expect(linkOptions({ altKey: true, metaKey: true })).toEqual({ pane: true, altKey: true });
-    expect(linkOptions({ altKey: true, ctrlKey: true, shiftKey: true })).toEqual({ newTab: true, altKey: true });
-    expect(linkOptions({ metaKey: true, shiftKey: true })).toEqual({ newTab: true });
+    expect(linkOptions()).toEqual({});
+    expect(linkOptions({})).toEqual({ userGesture: true });
+    expect(linkOptions({ altKey: true })).toEqual({ userGesture: true, altKey: true });
+    expect(linkOptions({ altKey: true, metaKey: true })).toEqual({ userGesture: true, pane: true, altKey: true });
+    expect(linkOptions({ altKey: true, ctrlKey: true, shiftKey: true })).toEqual({ userGesture: true, newTab: true, altKey: true });
+    expect(linkOptions({ metaKey: true, shiftKey: true })).toEqual({ userGesture: true, newTab: true });
   });
 
   it.each<[string, AppLinkOptions]>([
@@ -198,6 +229,21 @@ describe("Option on each surface", () => {
     await eventually(() => expect(t.external).toHaveBeenCalledTimes(2));
     expect(t.hud.getState().preview).toMatchObject({ kind: "browser" });
     expect(t.panes()).toEqual([]);
+  });
+
+  it("⌘K shows and follows the current preference on Enter", async () => {
+    const t = await mount("hi");
+    act(() => t.hud.getState().setCmdk(true));
+    const box = await screen.findByRole("combobox");
+    fireEvent.change(box, { target: { value: "https://example.com/typed" } });
+    await screen.findByRole("option", { name: /example\.com\/typed/ });
+    await act(async () => { await t.api.setAppSettings({ webLinks: "browser" }); });
+    const footer = screen.getByTestId("cmdk-footer");
+    expect(footer.textContent).toContain("↵ Default browser");
+    expect(footer.textContent).toContain("⌥↵ Preview");
+    fireEvent.keyDown(box, { key: "Enter" });
+    await eventually(() => expect(t.external).toHaveBeenCalledWith("https://example.com/typed"));
+    expect(t.hud.getState().preview).toBeNull();
   });
 
   it("⌘K web result with ⌥↵", async () => {
