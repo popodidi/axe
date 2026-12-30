@@ -26,13 +26,42 @@ export const BEFORE = `(() => {
   gone(HTMLVideoElement.prototype, ["requestPictureInPicture", "webkitEnterFullscreen", "webkitEnterFullScreen", "webkitSetPresentationMode"]);
   const command = Document.prototype.execCommand;
   Object.defineProperty(Document.prototype, "execCommand", { value(name, ...rest) { return /^(copy|cut|paste)$/i.test(name) ? false : command.call(this, name, ...rest); } });
-  // iOS opens its own list of files and photos before the app is asked.
-  const file = (el) => el instanceof HTMLInputElement && el.type === "file";
-  for (const name of ["click", "showPicker"]) {
-    const own = HTMLInputElement.prototype[name] ?? HTMLElement.prototype[name];
-    if (own) Object.defineProperty(HTMLInputElement.prototype, name, { value() { if (!file(this)) own.call(this); } });
-  }
-  addEventListener("click", (e) => { if (e.composedPath().some(file)) e.preventDefault(); }, true);
+  // A click on a link or a file field does nothing by itself, only what the widget made it do. WebKit
+  // connects to a link's server before the app may refuse to go there, past the proxy to one near the
+  // phone; and it can show its own list of files before the app is asked. The widget may replace any
+  // function here later and send events of its own making: what this uses is taken now.
+  const { apply } = Reflect;
+  const getter = (of, name) => { const { get } = Object.getOwnPropertyDescriptor(of, name); return (it) => { try { return apply(get, it, []); } catch {} }; };
+  const fixed = (of, name, value) => Object.defineProperty(of, name, { value, writable: false, configurable: false });
+  const E = Element.prototype, V = Event.prototype, T = EventTarget.prototype;
+  const tag = getter(E, "localName"), kind = getter(HTMLInputElement.prototype, "type");
+  const typeOf = getter(V, "type"), bubbles = getter(V, "bubbles"), composed = getter(V, "composed"), related = getter(MouseEvent.prototype, "relatedTarget");
+  const { composedPath, preventDefault, initEvent } = V;
+  const { getRootNode } = Node.prototype;
+  const page = document;
+  const inert = (el) => { const name = tag(el); return name === "a" || name === "A" || name === "area" || name === "AREA" || kind(el) === "file"; };
+  addEventListener("click", (e) => {
+    const path = apply(composedPath, e, []);
+    for (let i = 0; i < path.length; i++) if (inert(path[i])) return apply(preventDefault, e, []);
+  }, { capture: true, passive: false });
+  // The listener sees every click only if none is sent where it does not pass, or marked as stopped before.
+  const passes = (el, out) => { try { return apply(getRootNode, el, [{ composed: out }]) === page; } catch { return true; } };
+  const { click } = HTMLElement.prototype, { dispatchEvent } = T;
+  fixed(HTMLElement.prototype, "click", function () { if (passes(this, true)) apply(click, this, []); });
+  fixed(T, "dispatchEvent", function (e) {
+    if (typeOf(e) === "click") {
+      if (!passes(this, true) || (!composed(e) && !passes(this, false)) || related(e)) return true;
+      apply(initEvent, e, ["click", bubbles(e), true]);
+    }
+    return apply(dispatchEvent, this, [e]);
+  });
+  // No part of the page is closed to it either.
+  const { attachShadow } = E;
+  fixed(E, "attachShadow", function (o) { return apply(attachShadow, this, [{ delegatesFocus: !!(o && o.delegatesFocus), slotAssignment: (o && o.slotAssignment) || "named", mode: "open" }]); });
+  for (const of of [E, ShadowRoot.prototype]) gone(of, ["setHTMLUnsafe"]);
+  gone(Document, ["parseHTMLUnsafe"]);
+  const { showPicker } = HTMLInputElement.prototype;
+  if (showPicker) fixed(HTMLInputElement.prototype, "showPicker", function () { if (kind(this) !== "file") apply(showPicker, this, []); });
 })();`;
 
 export function widgetPage({ minWidth, scale }: { minWidth: number; /** The phone's text size. */ scale: number }): Page {

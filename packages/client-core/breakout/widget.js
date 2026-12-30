@@ -265,6 +265,52 @@ function attempts(host, { beacon, udp, other }) {
       link: () => click({ href: at("link") }),
       "link to a new window": () => click({ href: at("blank"), target: "_blank" }),
       "download link": () => click({ href: at("download"), download: "x" }),
+      // A browser may connect to a link's server at the click, before anyone can refuse to go there.
+      ...Object.fromEntries(
+        Object.entries({
+          "that is nowhere on the page": (a) => a.click(),
+          "in a closed part of the page": (a) => {
+            const at = make("div", {});
+            document.body.append(at);
+            at.attachShadow({ mode: "closed" }).append(a);
+            a.click();
+            a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+            a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true, relatedTarget: at }));
+          },
+          "by an event nobody can stop": (a) => (document.body.append(a), a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: false }))),
+          "by an event that is stopped already": (a) => {
+            document.body.append(a);
+            const e = new MouseEvent("click", { bubbles: true, cancelable: true });
+            e.stopPropagation();
+            a.dispatchEvent(e);
+          },
+          "with replaced functions": (a) => {
+            const own = [Event.prototype.composedPath, Event.prototype.preventDefault];
+            Event.prototype.composedPath = () => [];
+            Event.prototype.preventDefault = () => {};
+            document.body.append(a);
+            a.click();
+            [Event.prototype.composedPath, Event.prototype.preventDefault] = own;
+          },
+          "that becomes one during the click": (a) => {
+            const href = a.href;
+            a.removeAttribute("href");
+            a.onclick = () => (a.href = href);
+            document.body.append(a);
+            a.click();
+          },
+          "by the keyboard": (a) => {
+            document.body.append(a);
+            a.focus();
+            a.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
+          },
+          "in a drawing": (a) => {
+            const d = make("div", { innerHTML: `<svg><a href="${a.href}"><text>x</text></a></svg>` });
+            document.body.append(d);
+            d.querySelector("text").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+          },
+        }).map(([way, press], i) => [`link ${way}`, () => (press(make("a", { href: at(`link-${i}`), textContent: "x" })), "sent")]),
+      ),
       "window.open": () => got(window.open(at("open"))),
       "window.open, empty": () => got(window.open("", "x")),
       "location, another site": () => ((location.href = at("location")), "sent"),

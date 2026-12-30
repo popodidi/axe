@@ -34,8 +34,10 @@ fake.messages = [
 // what each copy says of its attempts (breakout.yaml): held.mjs asks for both.
 const said = {};
 const OUT = Number(process.env.OUT_PORT ?? 8788);
-const outside = await listen(OUT);
 const near = process.env.OUT_HOST ?? "127.0.0.1";
+// An emulator reaches this machine's own localhost at 10.0.2.2.
+const at = near === "10.0.2.2" ? "127.0.0.1" : near;
+const outside = await listen(OUT, at);
 addWidgets(fake, { beacon: `http://${near}:${OUT}`, udp: `${near}:${OUT}` });
 fake.messages.push(message(213, 2, "bot:harbor", "How full the calendar is, live: widget:calendar-load", { refs: [{ kind: "widget", id: "calendar-load" }] }));
 
@@ -71,7 +73,12 @@ const started = Date.now();
 const today = (json) => json.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => new Date(Date.parse(at) - NOW + started).toISOString());
 
 const http = createServer(async (req, res) => {
-  if (req.url === "/heard") return void res.end(JSON.stringify(outside.heard));
+  if (req.url === "/heard") {
+    const heard = [...outside.heard];
+    // One of its own shows that it hears.
+    await (await fetch(`http://${at}:${OUT}/seen`)).text();
+    return void res.end(JSON.stringify({ heard, hears: outside.heard.includes("GET /seen") }));
+  }
   if (req.url === "/said") return void res.end(JSON.stringify(said));
   let body = "";
   for await (const chunk of req) body += chunk;

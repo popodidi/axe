@@ -28,8 +28,12 @@ if [ ! -x "$tool/maestro/bin/maestro" ]; then
   unzip -q "$tool/maestro.zip" -d "$tool"
 fi
 
-# The break-out widget's outside is this machine, as the phone reaches it.
-[ "$platform" = android ] && export OUT_HOST=10.0.2.2
+# The break-out widget's outside is this machine, as the phone reaches it: on a
+# simulator at its address in the network, which a proxy treats unlike localhost.
+case $platform in
+  android) export OUT_HOST=10.0.2.2 ;;
+  ios) OUT_HOST=$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ { print $2 }')"); export OUT_HOST ;;
+esac
 node "$here/server.mjs" &
 server=$!
 trap 'kill $server' EXIT

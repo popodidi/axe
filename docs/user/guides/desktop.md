@@ -1706,7 +1706,8 @@ screen. A widget made for Desktop works there; to make it a good one:
 - **Theme.** The colour tokens follow the phone's light or dark setting.
 - **Opening things.** `host.openResource` opens one item for one tap, as a click
   does on Desktop, and nothing without one. A web page must be `https`, and the
-  phone shows its address and asks before it opens.
+  phone shows its address and asks before it opens. A link (`<a href>`) goes
+  nowhere by itself: call `openResource` when it is tapped.
 - **Out of sight.** A widget behind another pin or an opened item gets no new
   data, and `host.onVisibilityChange` says so. Closing it ends its page.
 - **Not there:** the clipboard, files, camera, location, full screen, and what

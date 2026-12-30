@@ -10,8 +10,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [dir, capture] = process.argv.slice(2);
 const get = async (path) => (await fetch(`http://localhost:8787${path}`)).json();
 const said = await get("/said");
-const heard = await get("/heard");
-const wrong = [];
+const { heard, hears } = await get("/heard");
+const wrong = hears ? [] : ["the listener outside hears nothing at all"];
 const lines = [];
 for (const name of ["breakout-a", "breakout-b"]) {
   const all = Object.entries(said[name] ?? {});
