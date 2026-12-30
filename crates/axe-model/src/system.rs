@@ -1013,7 +1013,8 @@ impl System {
     fn sync_node(&mut self, n: Node, side: &Side, seen: &Passed) -> Option<Vec<Told>> {
         let now = self.now;
         let report = side.report.clone()?;
-        if self.nodes[n].removed {
+        // Nothing said under a sign-on that is void counts.
+        if self.nodes[n].removed || self.nodes[n].void {
             return None;
         }
         let settled = side.sent.is_some() && report.seq == side.seq;
@@ -1589,6 +1590,7 @@ impl System {
         self.how(&about, now - call.at, &against);
         let k = call.work.0.name();
         let reply = match call.answered.filter(|r| call.ask.kept(*r)) {
+            _ if self.nodes[n].removed && call.work.0 != Kind::Service => Reply::Stale,
             Some(r) => r,
             None => self.answer(n, &call),
         };
