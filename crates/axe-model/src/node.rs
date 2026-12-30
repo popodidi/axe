@@ -139,6 +139,10 @@ pub struct Machine {
     /// Said on this connection: that it has room (or not), its runs.
     said: (bool, bool),
     report: Option<Report>,
+    /// Runs it was told to end before it had them.
+    cancels: BTreeSet<Run>,
+    /// Its loop saw that the program is to go.
+    saw: bool,
     /// When it last asked to cut each run.
     cuts: BTreeMap<Run, Secs>,
     /// What it has not done yet: since when, on both clocks.
@@ -173,6 +177,8 @@ impl Machine {
             free: 0,
             said: (false, false),
             report: None,
+            cancels: BTreeSet::new(),
+            saw: false,
             cuts: BTreeMap::new(),
             owed: BTreeMap::new(),
         }
@@ -437,6 +443,7 @@ impl Whole {
                 m.busy = false;
                 m.services.clear();
                 m.keys.clear();
+                m.cancels.clear();
                 m.declared.clear();
                 m.before.clear();
                 m.rests.clear();
@@ -457,7 +464,7 @@ impl Whole {
                 (self.at[n].pending, self.at[n].doubt) = (false, false);
             }
             Do::Leave(n) => {
-                self.at[n].life = Life::Draining(now);
+                (self.at[n].life, self.at[n].saw) = (Life::Draining(now), false);
                 self.fault_on("node updated under", n);
             }
             Do::Halt(n) => {
@@ -498,6 +505,10 @@ impl Whole {
         }
         for m in self.at.iter_mut().filter(|m| m.on()) {
             m.free += u64::from(!m.busy);
+            m.saw |= !m.busy;
+            if let (Life::Draining(since), false) = (&mut m.life, m.saw) {
+                *since = now;
+            }
             let silence = now - m.heard;
             // The services it held by a number are forgotten, running or not.
             m.forgot |= silence >= SELF_FENCE;
@@ -532,9 +543,12 @@ impl Whole {
         match m {
             Msg::Offer { work, number } => at.offers.push_back((work, number)),
             Msg::Cancel { run, .. } => {
-                if let Some(m) = at.runs.get_mut(&run) {
-                    m.doomed = true;
-                    m.ends.extend([End::Stopped, End::NodeStopped]);
+                match at.runs.get_mut(&run) {
+                    Some(m) => {
+                        m.doomed = true;
+                        m.ends.extend([End::Stopped, End::NodeStopped]);
+                    }
+                    None => drop(at.cancels.insert(run)),
                 }
             }
             Msg::Services { seq, list } => {
@@ -603,7 +617,12 @@ impl Whole {
             m.noted = true;
         }
         let Some((c, reply)) = call else { return };
-        let mine = |run: Run, noted: bool| {
+        let mut cancels = std::mem::take(&mut at.cancels);
+        let mut mine = |run: Run, noted: bool| {
+            let ends = match cancels.remove(&run) {
+                true => BTreeSet::from([End::Stopped, End::NodeStopped]),
+                false => BTreeSet::new(),
+            };
             let m = Mine {
                 work: c.work,
                 number: c.number.unwrap_or_default(),
@@ -611,8 +630,8 @@ impl Whole {
                 noted,
                 pid: None,
                 over: false,
-                ends: BTreeSet::new(),
-                doomed: false,
+                doomed: !ends.is_empty(),
+                ends,
                 told: false,
             };
             (run, m)
@@ -650,6 +669,7 @@ impl Whole {
             }
             _ => {}
         }
+        self.at[n].cancels = cancels;
     }
 
     // --- What the node did.
@@ -925,8 +945,11 @@ impl Whole {
                 at.declared.retain(|t| t.number.is_none());
             }
             let lost = (fenced || at.forgot) && p.number.is_some();
+            // It started while its loop had not read the last list.
+            let told = at.wants(s);
+            let told = told.is_some_and(|t| p.number.is_none() || t.number == p.number);
             need!(
-                p.stopping || failed || lost || leaves,
+                p.stopping || !told || failed || lost || leaves,
                 "node {n} stopped service {s}, which it still holds"
             );
             if lost {
