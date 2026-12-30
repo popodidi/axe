@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
 import { dismissOffer } from "./dismiss-offer";
+import { reached } from "./frame-pointer";
 import { gallery, galleryArgs } from "./gallery";
 import { SystemMenu, WORDS, middle } from "./system-menu";
 
@@ -129,6 +130,7 @@ test("a link in an HTML doc has the menu", async () => {
   await chatLink("the guide").click();
   const link = page.getByTestId("preview-modal").frameLocator("iframe").getByRole("link", { name: "the changes" });
   await expect(link).toBeVisible({ timeout: 15_000 });
+  await reached(link);
   await sys.menu(() => link.click({ button: "right" }), LINK, "Copy link");
   await expect.poll(sys.text).toBe(WRITTEN);
   await sys.screenshot("menu-link-doc", () => link.click({ button: "right" }), await middle(link));
@@ -140,6 +142,8 @@ test("the address of a page that did not load copies whole", async () => {
   const card = page.getByTestId("preview-modal").getByTestId(/^browser-error-/);
   await expect(card).toBeVisible({ timeout: 15_000 });
   await gallery(app, page, "page-down");
+  // The menu offers Paste only with something to paste.
+  await app.evaluate(({ clipboard: c }) => c.writeText("pasted words"));
   const address = page.getByTestId("preview-modal").getByRole("textbox", { name: "Address" });
   await sys.menu(() => address.click({ button: "right" }), ["Cut", "Copy", "Paste", "Select all"], "Copy");
   await expect.poll(sys.text).toBe(DEAD);
