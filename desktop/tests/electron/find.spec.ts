@@ -101,6 +101,12 @@ const painted = (prefix: string) =>
     const wc = webContents.getAllWebContents().find((w) => w.id !== win.webContents.id && w.getURL().startsWith(prefix));
     return wc ? (await wc.capturePage()).toDataURL() : "";
   }, prefix);
+/** The same once it is at rest: a pane still opening paints another size. */
+const settled = async (prefix: string) => {
+  let last = "";
+  await expect.poll(async () => { const now = await painted(prefix); const same = now.length > 2000 && now === last; last = now; return same; }, { intervals: [250], timeout: 15_000 }).toBe(true);
+  return last;
+};
 /** A native key press in it, as a person's. */
 const press = (prefix: string, keyCode: string, mods: string[] = []) =>
   app.evaluate(
@@ -192,8 +198,7 @@ async function overView(box: Locator, prefix: string, words: string, want: strin
 test("a web page: focus stays in the field, the page's own keys reach find, nothing stays marked", async () => {
   const box = page.getByTestId(`canvas-pane-${open("widget=axe.browser", bind({ url }))}`);
   await expect.poll(async () => (await view(url).catch(() => null))?.scrollY).toBe(0);
-  await page.waitForTimeout(500);
-  const plain = await painted(url);
+  const plain = await settled(url);
   await overView(box, url, "heron", ["1 of 3", "2 of 3", "3 of 3", "1 of 3"], "web-page");
   // From the page: Cmd+G goes on, Esc closes find and the page has the keyboard again.
   await press(url, "G", [INPUT_MOD]);
@@ -219,9 +224,7 @@ test("a web page: focus stays in the field, the page's own keys reach find, noth
 test("a generated widget is searched the same way", async () => {
   const box = page.getByTestId(`canvas-pane-${open("widget=stock", "manifest=doc:widgets/stock/manifest.json")}`);
   const at = "axe-widget://";
-  await expect.poll(async () => (await painted(at)).length).toBeGreaterThan(2000);
-  await page.waitForTimeout(500);
-  const plain = await painted(at);
+  const plain = await settled(at);
   await overView(box, at, "copper", ["1 of 2", "2 of 2", "1 of 2"], "widget");
   await box.getByRole("button", { name: "Done" }).click();
   await expect(box.getByRole("search")).toHaveCount(0);

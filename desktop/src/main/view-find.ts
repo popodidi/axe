@@ -8,12 +8,17 @@ import type { FindInView } from "../shared/ipc";
 export interface FindContents {
   findInPage?(text: string, options?: { forward?: boolean; findNext?: boolean }): number;
   stopFindInPage?(action: "clearSelection"): void;
+  executeJavaScriptInIsolatedWorld?(world: number, scripts: { code: string }[]): Promise<unknown>;
   focus?(): void;
   isDestroyed(): boolean;
   on(event: string, listener: (...args: unknown[]) => void): unknown;
 }
 
 type Found = { requestId: number; activeMatchOrdinal: number; matches: number; finalUpdate: boolean };
+
+/** Apart from the page's own scripts, which cannot reach it. */
+const WORLD = 1179;
+const NEXT_FRAME = "new Promise((r) => requestAnimationFrame(() => setTimeout(r)))";
 
 export class ViewFind {
   /** Find is open on this view: ⌘G and Esc are find's (`isFindKey`). */
@@ -46,15 +51,27 @@ export class ViewFind {
     const first = text !== this.text || step === 0;
     this.text = text;
     if (text) this.ask(first, step !== -1);
-    else if (!this.wc.isDestroyed()) this.wc.stopFindInPage?.("clearSelection");
+    else this.unmark();
+  }
+
+  /**
+   * Chromium draws the mark of a step in the page's next frame, even when the
+   * search was stopped before that, and leaves it there. So stop once more
+   * after that frame.
+   */
+  private unmark(): void {
+    const stop = () => !this.text && !this.wc.isDestroyed() && this.wc.stopFindInPage?.("clearSelection");
+    stop();
+    if (!this.asked) return;
+    this.asked = 0;
+    if (!this.wc.isDestroyed()) this.wc.executeJavaScriptInIsolatedWorld?.(WORLD, [{ code: NEXT_FRAME }]).then(stop, () => {});
   }
 
   /** Every mark goes; the page stays where it is. */
   close(focus: boolean): void {
     this.open = false;
     this.text = "";
-    if (this.wc.isDestroyed()) return;
-    this.wc.stopFindInPage?.("clearSelection");
-    if (focus) this.wc.focus?.();
+    this.unmark();
+    if (focus && !this.wc.isDestroyed()) this.wc.focus?.();
   }
 }

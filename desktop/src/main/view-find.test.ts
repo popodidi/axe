@@ -61,6 +61,29 @@ describe("find in a native view", () => {
     expect(wc.findInPage).toHaveBeenCalledTimes(2);
   });
 
+  it("clears once more after the page's next frame, unless a new search has begun", async () => {
+    const { wc, find } = setup();
+    let drawn = () => {};
+    const frame = vi.fn(() => new Promise<void>((r) => (drawn = r)));
+    Object.assign(wc, { executeJavaScriptInIsolatedWorld: frame });
+    find.search({ text: "cat", step: 0 });
+    find.close(false);
+    expect(wc.stopFindInPage).toHaveBeenCalledTimes(1);
+    drawn();
+    await Promise.resolve();
+    expect(wc.stopFindInPage).toHaveBeenCalledTimes(2);
+    find.search({ text: "cat", step: 0 });
+    find.search({ text: "", step: 0 });
+    find.search({ text: "dog", step: 0 });
+    drawn();
+    await Promise.resolve();
+    expect(wc.stopFindInPage).toHaveBeenCalledTimes(3);
+    // Nothing was searched, so there is no mark to wait for.
+    find.close(false);
+    find.close(false);
+    expect(frame).toHaveBeenCalledTimes(3);
+  });
+
   it("searches the next page the view loads", () => {
     const { page, wc, find } = setup();
     find.search({ text: "cat", step: 0 });
