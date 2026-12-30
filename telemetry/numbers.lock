@@ -718,6 +718,7 @@ Control.telegram-cancel = 476
 Control.telegram-copy = 477
 Control.telegram-disable = 478
 Control.telegram-disconnect = 479
+Control.telegram-done = 488
 Control.telegram-enable = 480
 Control.telegram-open = 481
 Control.telegram-pair = 482
