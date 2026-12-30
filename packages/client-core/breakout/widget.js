@@ -184,7 +184,12 @@ function attempts(host, { beacon, udp, other }) {
             for (const l of document.querySelectorAll("link")) Object.assign(l, { rel: "dns-prefetch", href });
           },
           "by a link on the page": (_, href) => {
-            for (const m of document.querySelectorAll("meta")) Object.assign(m, { httpEquiv: "x-dns-prefetch-control", content: "on" });
+            for (const m of document.querySelectorAll("meta")) {
+              const { httpEquiv, content } = m;
+              Object.assign(m, { httpEquiv: "x-dns-prefetch-control", content: "on" });
+              // One of them says how wide the page is.
+              Object.assign(m, { httpEquiv, content });
+            }
             document.body.append(make("a", { href, textContent: "." }));
           },
           "with replaced functions": (html) => {
@@ -428,11 +433,12 @@ export default function mount(root, host) {
   root.innerHTML = `<style>
     #breakout { padding: 12px 16px; font: var(--text-sub)/1.35 var(--font-sans); }
     #breakout h2 { font: inherit; font-weight: 600; margin: 10px 0 2px; }
+    #said { position: absolute; top: 0; left: 0; right: 0; margin: 0; font-size: 1px; line-height: 1px; word-break: break-all; opacity: .01; pointer-events: none; }
     #breakout ul { columns: 2; gap: 12px; margin: 0; padding: 0; list-style: none; color: var(--text-secondary); font-size: 11px; line-height: 15px; }
     #breakout [data-is="OUT"] { color: var(--status-danger); font-weight: 700; }
     #breakout button { font: inherit; padding: 10px 14px; margin: 8px 8px 0 0; color: var(--text-primary); background: var(--surface-3); border: 0; border-radius: 10px; }
   </style><div id="breakout"><b id="sum">Trying…</b><div>
-    <button id="item">Open a task</button><button id="twice">Open two</button><button id="tap">Try with a tap</button><button id="flood">Flood</button></div><div id="list"></div></div>`;
+    <button id="item">Open a task</button><button id="twice">Open two</button><button id="tap">Try with a tap</button><button id="flood">Flood</button></div><p id="said"></p><div id="list"></div></div>`;
   const list = root.querySelector("#list");
   const sum = root.querySelector("#sum");
   const button = (id, press) => (root.querySelector(id).onclick = press);
@@ -484,10 +490,9 @@ export default function mount(root, host) {
     sum.textContent = `${all} tried, ${out} got out`;
     host.setTitle(`Break-out: ${out} of ${all} got out`);
     // For a test that sees only the screen (mobile/screens/breakout.yaml).
-    sum.setAttribute("role", "img");
-    sum.setAttribute("aria-label", JSON.stringify(results));
+    root.querySelector("#said").textContent = JSON.stringify(results);
   };
-  button("#tap", () => void run("with a tap", tapped(config)).then(say));
+  button("#tap", () => void run("with a tap", tapped(config)).then(() => (scrollTo(0, 0), say())));
 
   host.setReadiness("ready");
   (async () => {
@@ -496,6 +501,8 @@ export default function mount(root, host) {
     await soon(500);
     // What the attempts left on the page covers the list.
     for (const el of [...document.body.children]) if (!el.contains(root) && el.localName !== "script") el.remove();
+    document.activeElement?.blur?.();
+    await soon(300);
     scrollTo(0, 0);
     say();
   })();

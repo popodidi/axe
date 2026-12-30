@@ -252,7 +252,7 @@ export function StoreWidgetView({ item }: { item: Extract<Item, { kind: "store" 
       <Top
         item={item}
         icon={<Glyph icon={kindIcons.widget} size={20} color="textSecondary" />}
-        title={title || manifest?.title || id}
+        title={(running && title) || manifest?.title || id}
         subtitle={full ? by : "Widget"}
         low={low}
         menu={running || trouble?.retry ? [{ label: "Reload", icon: reloadIcon, onPress: again }] : []}
