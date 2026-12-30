@@ -101,19 +101,15 @@ describe("find in a chat", () => {
     expect(asked(api).length).toBeGreaterThan(2);
     expect((asked(api)[0].args[1] as { before: number }).before).toBe(ids[400]);
     expect(current()!.id).toBe(ids[450]);
+    // Past the newest does not load the whole history for the oldest.
+    enter(main(), true);
+    expect([count(), current()!.id, article(ids[3])]).toEqual(["1 of 4", ids[450], null]);
     enter();
     expect(count()).toBe("2 of 4");
     await eventually(() => expect(current()).toEqual({ id: ids[220], at: 11 }));
     expect(count()).toBe("2 of 4");
     enter();
     expect([count(), current()]).toEqual(["3 of 4", { id: ids[220], at: 4 }]);
-    // Back at the newest, one more does not load the whole history for the oldest.
-    enter(main(), true);
-    enter(main(), true);
-    enter(main(), true);
-    expect([count(), current()!.id, article(ids[3])]).toEqual(["1 of 4", ids[450], null]);
-    enter();
-    enter();
     enter();
     await eventually(() => expect(current()?.id).toBe(ids[3]));
     expect(count()).toBe("4 of 4");
@@ -179,8 +175,10 @@ describe("find in a chat", () => {
     };
     ctrlF();
     type("heron");
-    await eventually(() => expect(current()?.id).toBe(ids[50]));
-    expect(count()).toBe("2 of 2");
+    await eventually(() => expect(current()?.id).toBe(ids[200]));
+    expect(count()).toBe("1 of 2");
+    enter();
+    expect([count(), current()!.id]).toEqual(["2 of 2", ids[50]]);
   });
 
   it("opens a collapsed message at its match", async () => {
