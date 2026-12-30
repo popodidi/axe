@@ -46,7 +46,7 @@ import type { PlacementOf } from "../../shared/ipc";
 import type { RoutingPage, SettingsPage } from "../../shared/settings-sections";
 import { useAxe } from "../api";
 import { useBotWrites } from "../bot-writes";
-import { homeRuntimes, nodesOf, useBots, useLast, useView, type BotsData } from "../bots-data";
+import { homeRuntimes, nodesOf, useBots, useLast, useOwn, useRules, useView, type BotsData } from "../bots-data";
 import { useTopicRead } from "../hub-client";
 import { ABOUT_RULES, mayNotRule, useRuleWrites, type RuleRight, type RuleWrites } from "../routing-writes";
 import { rowsOf, useRuntimes, type RuntimeRow, type RuntimesData } from "../runtimes-data";
@@ -121,8 +121,7 @@ export function RoutingPane({ profile, active, idle, target, onShown, onOpen }: 
   const data = useBots(profile, active);
   const runtimes = useRuntimes(profile, connected, active);
   const rows = rowsOf(runtimes.nodes, [...data.bots, ...data.archived]);
-  const read = useView(active ? { kind: "rules.list" } : null);
-  const last = useLast<Rule[]>(`${profile} rules`, read && (read.status === "ready" || read.rules.length > 0) ? read.rules : undefined, connected);
+  const read = useRules(profile, active);
   const writes = useRuleWrites(profile);
   const listed = rows.filter((r) => !r.r.pending && r.group !== "off").map((r): Listed => ({ name: r.r.name, harness: r.r.harness, title: r.title, node: r.node.name, ready: r.group === "working" }));
   const complete = !runtimes.loading && runtimes.nodes.length > 0 && runtimes.nodes.every((n) => n.view);
@@ -131,9 +130,9 @@ export function RoutingPane({ profile, active, idle, target, onShown, onOpen }: 
   usePageFocus(pane, JSON.stringify(page));
   const shared: Shared = {
     profile,
-    rules: last.value,
-    error: last.value ? null : (read?.error ?? null),
-    since: last.since ?? data.since,
+    rules: read.rules,
+    error: read.error,
+    since: read.since ?? data.since,
     data,
     runtimes,
     rows,
@@ -159,7 +158,7 @@ export function RoutingPane({ profile, active, idle, target, onShown, onOpen }: 
   return (
     <div ref={pane} className={`${own.pane} ${bot.pane}`} data-page={page.k} data-testid="routing">
       {body}
-      {active && asked && <RemoveDialog key={asked.rule.id} {...shared} {...asked} then={last.value?.some((r) => r.id === asked.rule.id) ? last.value : [asked.rule, ...(last.value ?? [])]} onClose={() => setAsked((a) => a && { ...a, shown: false })} />}
+      {active && asked && <RemoveDialog key={asked.rule.id} {...shared} {...asked} then={read.rules?.some((r) => r.id === asked.rule.id) ? read.rules : [asked.rule, ...(read.rules ?? [])]} onClose={() => setAsked((a) => a && { ...a, shown: false })} />}
     </div>
   );
 }
@@ -490,12 +489,14 @@ function AddPage(p: Shared & { from: number | undefined; rest: boolean }) {
   const before = named && rules ? overtakes(match, priority, rules, replaces?.id) : [];
   const gone = from !== undefined && rules !== undefined && !rules.some((r) => r.id === from) && !busy;
 
-  const options = runtimeOptions(rows, runtimes);
+  const who = workersOf(data).filter((w) => kind !== "owner" || w.name === bare(typed));
+  // For one bot's tasks the server takes only what its nodes have.
+  const options = runtimeOptions(kind === "owner" && who.length === 1 ? rows.filter((r) => onNodes(who[0]!.nodes, r.node.name)) : rows, runtimes);
   const left = options.filter((o) => !uses.includes(o.name));
-  const picked = uses.map((n) => options.find((o) => o.name === n) ?? { name: n, title: display(n), facts: complete ? "No node has it" : "" });
+  const picked = uses.map((n) => options.find((o) => o.name === n) ?? { name: n, title: display(n), facts: !complete ? "" : kind === "owner" ? "Not on a node of this bot" : "No node has it" });
   const move = (i: number, to: number) => setUses((u) => u.map((x, n) => (n === i ? u[to]! : n === to ? u[i]! : x)));
   const list: RuleUse[] = uses.map((harness) => ({ harness }));
-  const who = workersOf(data).filter((w) => kind !== "owner" || w.name === bare(typed));
+  const lacks = complete && uses.some((n) => !options.some((o) => o.name === n));
   const warn = uses.length === 0 || !named ? [] : complete ? uncoveredText(uncovered(list, who, listed)) : ["Not every node says what runs on it, so whether this leaves work without a runtime is not known."];
   const changed = !old || old.use.length !== uses.length || old.use.some((u, i) => u.harness !== uses[i]);
   const about = kind === "label" || kind === "repo" ? tasks?.tasks.filter((t) => (kind === "label" ? t.labels : (t.repos ?? [])).includes(typed)).length : undefined;
@@ -537,7 +538,7 @@ function AddPage(p: Shared & { from: number | undefined; rest: boolean }) {
         <div className={own.foot}>
           <span className={styles.hint}>New work follows it. What runs now goes on, and a started task keeps its runtime.</span>
           {!writes.gone.has("add") && (
-            <Button data-command="routing.manage" data-control="rule-save" variant="primary" disabled={off || !named || uses.length === 0 || !changed || gone || !rules} busy={busy} onClick={() => void submit()}>
+            <Button data-command="routing.manage" data-control="rule-save" variant="primary" disabled={off || !named || uses.length === 0 || lacks || !changed || gone || !rules} busy={busy} onClick={() => void submit()}>
               {replaces ? "Change rule" : "Add rule"}
             </Button>
           )}
@@ -565,7 +566,7 @@ function AddPage(p: Shared & { from: number | undefined; rest: boolean }) {
           {kind !== "rest" && (
             <Row label={VALUE[kind]} hint={typed && !named ? "Letters, digits, dots, dashes and underscores." : about === undefined || !named ? undefined : about === 0 ? `No open task has this ${kind} now.` : `${about} open ${about === 1 ? "task has" : "tasks have"} it now.`}>
               {kind === "label" || kind === "repo" ? (
-                <Input data-command="routing.manage" aria-label={VALUE[kind]} value={value} maxLength={64} spellCheck={false} autoCapitalize="off" autoComplete="off" disabled={off} onChange={(e) => setValue(e.target.value)} />
+                <Input data-command="routing.manage" className={styles.input} aria-label={VALUE[kind]} value={value} maxLength={64} spellCheck={false} autoCapitalize="off" autoComplete="off" disabled={off} onChange={(e) => setValue(e.target.value)} />
               ) : (
                 <Select
                   data-command="routing.manage"
@@ -656,20 +657,21 @@ function BotPage(p: Shared & { name: string; part: "runtime" | "backup" | null }
   const { name, part, rules, data, runtimes, rows, writes, go } = p;
   const live = useView({ kind: "bot.detail", bot: name });
   const last = useLast<BotView>(`${p.profile} bot ${name}`, live?.detail ?? undefined, data.connected);
+  const view = useOwn(p.profile, last.value);
   const botWrites = useBotWrites(p.profile);
   const [channel, setChannel] = useState<RuleChannel | "">("");
   const b = data.bots.find((x) => x.name === name);
   const back = () => go(part ? { k: "bot", name } : LIST);
   const up = <Back to={back}>{part ? name : "Routing"}</Back>;
-  if (!b || !last.value)
+  if (!b || !view)
     return (
       <PageShell back={up} title={name} sub="">
         <Off writes={writes} since={p.since} rights={[]} />
-        {(data.error ?? (live?.status === "error" && b)) ? <Alert>{`${name} could not be read: ${data.error ?? live?.error}`}</Alert> : <p className={styles.hint}>{!b && !data.loading && data.connected ? "This bot is not there any more." : data.connected ? "Loading…" : "Nothing is known of it yet."}</p>}
+        {data.connected && (data.error ?? (live?.status === "error" && b)) ? <Alert>{`${name} could not be read: ${data.error ?? live?.error}`}</Alert> : <p className={styles.hint}>{!b && !data.loading && data.connected ? "This bot is not there any more." : data.connected ? "Loading…" : "Nothing is known of it yet."}</p>}
       </PageShell>
     );
   const mine = homeRuntimes(b, rows, runtimes);
-  if (part) return <RuntimePart key={part} b={b} view={last.value} mine={mine} runtimes={runtimes} writes={botWrites} since={last.since} back={back} up={up} part={part} />;
+  if (part) return <RuntimePart key={part} b={b} view={view} mine={mine} runtimes={runtimes} writes={botWrites} since={last.since} back={back} up={up} part={part} />;
   const chosen = ownRule(rules ?? [], name);
   // More than the two lines above it can say.
   const odd = chosen && (chosen.use.length > 2 || chosen.use.some((u) => u.node || u.model || u.effort)) ? [chosen] : [];
@@ -679,7 +681,7 @@ function BotPage(p: Shared & { name: string; part: "runtime" | "backup" | null }
       <Off writes={writes} since={last.since} rights={theirs.length > 0 ? ["remove"] : []} />
       <Group label="Runs on">
         <div className={`${own.card} ${bot.rows}`}>
-          <RuntimeLinks d={last.value.bot} mine={mine} open={(to) => go({ k: "choice", name, part: to })} />
+          <RuntimeLinks d={view.bot} mine={mine} open={(to) => go({ k: "choice", name, part: to })} />
         </div>
       </Group>
       <Explain key={channel} {...p} of={channel ? { bot: name, channel } : { bot: name }} channel={channel} onChannel={setChannel} />

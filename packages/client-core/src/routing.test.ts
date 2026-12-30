@@ -1,6 +1,6 @@
 import type { Rule, RuleMatch, RuleUse } from "@axe-os/api-types";
 import { describe, expect, it } from "vitest";
-import { afterRemoval, because, editable, entryWords, explainFrom, matchWords, neverUsed, overtakes, ownRule, removeRuleAsk, uncovered, uncoveredText, usesWords, type Listed } from "./routing";
+import { afterRemoval, because, editable, entryWords, explainFrom, matchWords, neverUsed, overtakes, ownChoice, ownRule, removeRuleAsk, uncovered, uncoveredText, usesWords, type Listed } from "./routing";
 
 const u = (harness: string, more: Partial<RuleUse> = {}): RuleUse => ({ harness, ...more });
 const rule = (id: number, match: RuleMatch, use: RuleUse[] = [u("claude-1")], more: Partial<Rule> = {}): Rule => ({ id, match, use, priority: 0, created_at: "", ...more });
@@ -33,6 +33,15 @@ describe("a rule in words", () => {
     expect(editable(rule(1, {}), LISTED)).toBe(true);
     for (const odd of [rule(1, { label: "x", repo: "y" }), rule(1, { bot: "atlas" }), rule(1, { channel: "telegram" }), rule(1, {}, [u("claude-code")]), rule(1, {}, [u("claude-1", { model: "opus" })]), rule(1, {}, [u("claude-1", { node: "desk" })]), rule(1, { label: "x" }, [u("claude-1")], { owner: "bot:atlas" })])
       expect(editable(odd, LISTED)).toBe(false);
+  });
+
+  it("knows what a bot runs on itself beside a rule for one channel", () => {
+    const bot = { name: "atlas", agent: "pi-1", backup: null };
+    const phone = rule(9, { bot: "atlas", channel: "telegram" }, [u("pi-1")]);
+    expect(ownChoice(bot, undefined)).toBe(bot);
+    expect(ownChoice(bot, [rule(5, { bot: "atlas" })])).toBe(bot);
+    expect(ownChoice(bot, [phone, rule(5, { bot: "atlas" }, [u("codex-1"), u("codex"), u("claude-1")])])).toEqual({ name: "atlas", agent: "codex-1", backup: "claude-1" });
+    expect(ownChoice(bot, [phone])).toEqual({ name: "atlas", agent: "claude-code", backup: null });
   });
 
   it("names the rules a new one goes before", () => {

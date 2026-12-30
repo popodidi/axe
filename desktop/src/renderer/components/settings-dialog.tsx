@@ -45,7 +45,10 @@ import axeLight from "../../../build/app-icons/axe-light-preview.png";
 import edgeDark from "../../../build/app-icons/edge-dark-preview.png";
 import edgeLight from "../../../build/app-icons/edge-light-preview.png";
 import { isMacPlatform } from "../../shared/shortcuts";
+import { useBots } from "../bots-data";
+import { useNodes } from "../nodes-data";
 import { keyStoreText } from "../profiles";
+import { useRuntimes } from "../runtimes-data";
 import { useConnection } from "../use-connection";
 import { BotsPane } from "./bots-settings";
 import { CliSettings, copiedText } from "./cli-path";
@@ -63,6 +66,14 @@ import { TelegramOwner } from "./telegram-owner";
 import { UpdateSettings } from "./update-settings";
 import { VoiceModels } from "./speech-models";
 import { VoiceDefaults } from "./voice";
+
+/** Bots, Nodes, Runtimes and Routing keep their last data from when Settings opens: one first looked at offline has it too, with its age. */
+function KeepData({ profile }: { profile: ProfileView }) {
+  const { connected } = useNodes(profile, true);
+  useBots(profile.id, true);
+  useRuntimes(profile.id, connected);
+  return null;
+}
 
 const isProfileSection = (s: SettingsSection) => PROFILE_SECTIONS.some(([id]) => id === s);
 
@@ -388,6 +399,7 @@ export function SettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={close} frame busy={working} title="Settings" className={styles.sheet}>
+      {isActive && <KeepData key={p.id} profile={p} />}
       {onHeld && <Held held={dirty || working || login} login={login} onHeld={onHeld} />}
       <div className={styles.layout} data-testid="settings">
         <nav className={styles.rail} aria-label="Settings sections">

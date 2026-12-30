@@ -23,7 +23,7 @@ import { BOT_PARTS, type BotPart, type BotsPage } from "../../shared/settings-se
 import { unwrap, useAxe } from "../api";
 import { type Draft, draftKey, drafts, newBots } from "../bot-drafts";
 import { aboutBot, mayNot, Refusal, type BotRight, type BotWrites } from "../bot-writes";
-import { homeRuntimes, nodesOf, runtimeNamed, useBots, useLast, useView, type BotsData } from "../bots-data";
+import { homeRuntimes, nodesOf, runtimeNamed, useBots, useLast, useOwn, useView, type BotsData } from "../bots-data";
 import { decodeCost, usd } from "../canvas/presets/cost-preset";
 import { useHudStore, type HudStore } from "../hud-store";
 import { rowsOf, toneOf, useRuntimes, when, type RuntimeRow, type RuntimesData } from "../runtimes-data";
@@ -307,17 +307,18 @@ function BotPage(p: Shared & { name: string; part: BotPart | null; onHeld: (held
   const { name, part, data, go, writes } = p;
   const live = useView({ kind: "bot.detail", bot: name });
   const last = useLast<BotView>(`${p.profile} bot ${name}`, live?.detail ?? undefined, data.connected);
+  const view = useOwn(p.profile, last.value);
   const b = [...data.bots, ...data.archived].find((x) => x.name === name);
   const back = () => go(part ? { k: "detail", name } : b?.archived ? { k: "archived" } : LIST);
   const title = part ? BOT_PARTS.find(([k]) => k === part)![1] : name;
   const up = <Back to={back} leaves={part === "telegram"}>{part ? name : b?.archived ? "Archived" : "Bots"}</Back>;
-  if (!b || !last.value || (part && b.archived))
+  if (!b || !view || (part && b.archived))
     return (
       <PageShell back={up} title={title} sub="">
         <Off writes={writes} since={data.since} rights={[]} />
         {b?.archived && part ? (
           <p className={styles.hint}>{name} is archived. Bring it back to change it.</p>
-        ) : data.error ?? (live?.status === "error" && b ? live.error : null) ? (
+        ) : data.connected && (data.error ?? (live?.status === "error" && b ? live.error : null)) ? (
           <Alert>{`${name} could not be read: ${data.error ?? live?.error}`}</Alert>
         ) : !b && !data.loading && data.connected ? (
           <p className={styles.hint}>This bot is not there any more.</p>
@@ -328,7 +329,7 @@ function BotPage(p: Shared & { name: string; part: BotPart | null; onHeld: (held
         )}
       </PageShell>
     );
-  const of: OfBot = { ...p, b, view: last.value, since: last.since, mine: homeRuntimes(b, p.rows, p.runtimes), back };
+  const of: OfBot = { ...p, b, view, since: last.since, mine: homeRuntimes(b, p.rows, p.runtimes), back };
   switch (part) {
     case null:
       return <Overview {...of} up={up} />;

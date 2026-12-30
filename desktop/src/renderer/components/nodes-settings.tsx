@@ -325,7 +325,7 @@ function NodePage(p: Shared & { id: string; page: Exclude<NodesPage, { k: "list"
     return (
       <PageShell back={up} title={part ?? title} sub="">
         <Off writes={writes} since={data.since} rights={[]} />
-        {data.error || (n && now.error) ? (
+        {data.connected && (data.error || (n && now.error)) ? (
           <Alert>{`${title} could not be read: ${data.error ?? now.error}`}</Alert>
         ) : !n && !data.loading && data.connected ? (
           <p className={styles.hint}>{id ? "This node is not there any more." : "No nodes on this server yet."}</p>

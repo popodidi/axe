@@ -16,7 +16,7 @@ export function plainRuleRefusal(error: string): string {
   const differs = /runtime (\S+) has different harnesses/.exec(error);
   if (differs) return `${differs[1]} is a different tool on each node, so one rule cannot name it for all of them.`;
   const unknown = /unknown harness or runtime:? *["'`]?([^\s"'`(;]+)/i.exec(error);
-  if (unknown) return `No node has ${unknown[1]} any more.`;
+  if (unknown) return `${unknown[1]} is not on a node this rule is for.`;
   if (/^no rule |^rule \S+ not found/i.test(error)) return "This rule is not there any more.";
   return sentence(withoutHints(error));
 }

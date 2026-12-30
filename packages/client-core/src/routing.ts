@@ -91,6 +91,18 @@ export const usesWords = (uses: readonly RuleUse[], listed: readonly Listed[], n
     .map((w) => (w.more ? `${w.text} (${w.more})` : w.text))
     .join(", then ");
 
+/**
+ * What a bot runs on by its own rule. The server names the first runtime of
+ * the most exact rule for the bot instead, which with a rule for one channel
+ * is that one's. Without rules at hand, or none for it: as the server says.
+ */
+export function ownChoice<B extends { name: string; agent: string; backup?: string | null }>(b: B, rules: readonly Rule[] | undefined): B {
+  if (!rules?.some((r) => r.match.bot === b.name && !sameMatch(r.match, { bot: b.name }))) return b;
+  const uses = ownRule(rules, b.name)?.use ?? [NO_RULE];
+  const agent = uses[0]?.harness ?? NO_RULE.harness;
+  return { ...b, agent, backup: uses.find((u) => !HARNESSES[u.harness] && u.harness !== agent)?.harness ?? null };
+}
+
 /** What work without any rule starts with (`harness::DEFAULT_HARNESS`). */
 export const NO_RULE: RuleUse = { harness: "claude-code" };
 
