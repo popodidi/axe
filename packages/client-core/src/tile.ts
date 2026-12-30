@@ -31,10 +31,10 @@ export type TilePart =
 export const TILE_LINE = { stats: 45, heading: 24, row: 22.5, bar: 22.5, text: 22.5, log: 18 } as const;
 /** The room under a tile's title. */
 export const TILE_ROOM: Record<PinSize, number> = { small: 45, wide: 45, large: 145 };
-/** Between numbers and what follows them. */
+/** After numbers, and around a line and a picture. */
 export const TILE_GAP = 8;
-/** Under this a line or a picture says nothing. */
-const LEAST = { trend: 32, picture: 60 } as const;
+/** Under this a line or a picture says little. */
+const LEAST = { trend: 32, picture: 80 } as const;
 /** Lines a text may take. */
 const MOST_LINES: Record<PinSize, number> = { small: 2, wide: 2, large: 4 };
 /** Letters in one line of text, by width. */
@@ -99,14 +99,18 @@ function height(p: TilePart): number {
   }
 }
 
-/** `p` in the room there is: a line and a picture take all of it, a log the last lines that fit. */
-function fill(p: TilePart, room: number): TilePart {
-  if (p.type === "trend" || p.type === "picture") return { ...p, height: room };
-  return p.type === "log" ? { ...p, lines: p.lines.slice(-Math.floor(room / TILE_LINE.log)) } : p;
-}
+/** `p` in the room there is: of a log the last lines that fit. */
+const fill = (p: TilePart, room: number): TilePart => (p.type === "log" ? { ...p, lines: p.lines.slice(-Math.floor(room / TILE_LINE.log)) } : p);
+/** Between a part and the one before it, or the title. */
+export const tileGap = (before: TilePart | undefined, p: TilePart): number => (p.type === "picture" || (before && (before.type === "stats" || stretches(before))) ? TILE_GAP : 0);
+const stretches = (p: TilePart) => p.type === "trend" || p.type === "picture";
 const taken = (p: TilePart): number => (p.type === "log" ? TILE_LINE.log * p.lines.length : height(p));
 
-/** The parts of `blocks` a tile of this size shows, or `room` of it. The first that does not fit ends it: nothing after it is more important. */
+/**
+ * The parts of `blocks` a tile of this size shows, or `room` of it. The first
+ * that does not fit ends it: nothing after it is more important. A line or a
+ * picture then takes what is left.
+ */
 export function tileParts(blocks: readonly TileBlock[], size: PinSize, room: number = TILE_ROOM[size]): TilePart[] {
   const out: TilePart[] = [];
   let left = room;
@@ -118,7 +122,7 @@ export function tileParts(blocks: readonly TileBlock[], size: PinSize, room: num
     }
     // In sight of something else, "loading" is only noise.
     if (p.type === "loading" && out.length > 0) continue;
-    const gap = out.length > 0 && (out.at(-1)!.type === "stats" || p.type === "picture") ? TILE_GAP : 0;
+    const gap = tileGap(out.at(-1), p);
     // A heading is there for what follows it, and only among other things.
     const head: number = heading && out.length > 0 ? TILE_LINE.heading : 0;
     if (gap + head + height(p) > left) break;
@@ -129,6 +133,9 @@ export function tileParts(blocks: readonly TileBlock[], size: PinSize, room: num
     left -= gap + head + taken(whole);
     if (size === "small") break;
   }
+  const high = out.findIndex(stretches);
+  const part = out[high];
+  if (part?.type === "trend" || part?.type === "picture") out[high] = { ...part, height: part.height + left };
   return out;
 }
 

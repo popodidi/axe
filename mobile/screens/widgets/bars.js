@@ -27,7 +27,8 @@ export default function mount(root, host) {
   const svg = root.querySelector("svg");
   const draw = () => {
     const width = svg.parentElement.clientWidth - 40;
-    const height = innerWidth > innerHeight ? Math.max(150, innerHeight - 100) : 215;
+    // A phone on its side is low.
+    const height = innerWidth > 500 ? Math.max(150, innerHeight - 100) : 215;
     // Room for the words as large as the phone's text makes them.
     const size = parseFloat(getComputedStyle(root).getPropertyValue("--text-label")) || 12;
     const left = size * 3.7;

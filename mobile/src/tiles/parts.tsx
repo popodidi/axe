@@ -1,5 +1,5 @@
 /** What a tile is drawn with: its title, and the parts of a widget's blocks that fit its size. */
-import { TILE_LINE, type TilePart } from "@axe-os/client-core";
+import { tileGap, TILE_LINE, type TilePart } from "@axe-os/client-core";
 import type { PinSize } from "@axe-os/api-types";
 import { Fragment } from "react";
 import { StyleSheet, View } from "react-native";
@@ -171,7 +171,7 @@ export function Parts({ parts, size, ...glanced }: { parts: readonly TilePart[];
     <>
       {parts.map((p, i) => (
         <Fragment key={i}>
-          <View style={i > 0 && (parts[i - 1]!.type === "stats" || p.type === "picture") && s.gap}>
+          <View style={{ marginTop: tileGap(parts[i - 1], p) }}>
             <Part part={p} size={size} {...glanced} />
           </View>
           {!!age && p.type !== "stats" && p.type !== "bar" && <Age age={age} />}
@@ -197,5 +197,4 @@ const s = StyleSheet.create({
   bar: { gap: 7 },
   track: { height: 6, borderRadius: 3, overflow: "hidden" },
   filled: { height: 6, borderRadius: 3 },
-  gap: { marginTop: 8 },
 });

@@ -93,8 +93,9 @@ describe("a bot-made widget's tile, small, wide and large", () => {
     ["rows", [{ type: "list", rows: [{ title: "payments", state: "failed 09:12", tone: "failed" }, { title: "web" }, { title: "worker" }] }], [["payments: failed 09:12"], ["payments: failed 09:12", "web: "], ["payments: failed 09:12", "web: ", "worker: "]]],
     ["a notice", [{ type: "notice", text: "No backup today" }], [["! No backup today (2)"], ["! No backup today (1)"], ["! No backup today (1)"]]],
     ["the last lines of a log", [{ type: "log", text: "a\nb\nc\nd" }], [["c / d"], ["c / d"], ["a / b / c / d"]]],
-    ["a picture, not in a small one", [picture], [[], ["beside: picture"], ["picture 145"]]],
-    ["a picture before a number", [picture, sales], [["$4,820 +12% this week"], ["beside: picture", "$4,820 +12% this week"], ["picture 145"]]],
+    ["a picture, not in a small one", [picture], [[], ["beside: picture"], ["picture 137"]]],
+    ["what follows a line, before the line is higher", [sales, { type: "list", rows: [{ title: "web" }, { title: "mail" }, { title: "api" }] }], [["$4,820 +12% this week"], ["beside: trend", "$4,820 +12% this week"], ["$4,820 +12% this week, 31 schools paid", "trend 39", "web: ", "mail: "]]],
+    ["a picture before a number", [picture, sales], [["$4,820 +12% this week"], ["beside: picture", "$4,820 +12% this week"], ["picture 84", "$4,820 +12% this week, 31 schools paid"]]],
     ["a picture after a number", [{ type: "stats", items: [{ label: "today", value: 214 }] }, picture], [["214 today"], ["214 today"], ["214 today", "picture 92"]]],
     ["a type it does not know, and the next one", [{ type: "map" }, { type: "text", text: "Friday" }], [["Friday (1)"], ["Friday (1)"], ["Friday (1)"]]],
   ];
