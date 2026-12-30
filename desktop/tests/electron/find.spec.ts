@@ -107,6 +107,12 @@ const settled = async (prefix: string) => {
   await expect.poll(async () => { const now = await painted(prefix); const same = now.length > 2000 && now === last; last = now; return same; }, { intervals: [250], timeout: 15_000 }).toBe(true);
   return last;
 };
+/** Whether two of them look the same: a letter's edge may be drawn a few shades apart, a mark is far from the page. */
+const alike = (a: string, b: string) =>
+  app.evaluate(({ nativeImage }, [a, b]) => {
+    const [one, two] = [a, b].map((url) => nativeImage.createFromDataURL(url!).toBitmap()) as [Buffer, Buffer];
+    return one.length > 0 && one.length === two.length && one.every((v, i) => Math.abs(v - two[i]!) <= 16);
+  }, [a, b]);
 /** A native key press in it, as a person's. */
 const press = (prefix: string, keyCode: string, mods: string[] = []) =>
   app.evaluate(
@@ -185,7 +191,7 @@ async function overView(box: Locator, prefix: string, words: string, want: strin
   await expect(field(box)).toHaveValue(words);
   await expect(field(box)).toBeFocused();
   await expect(count(box)).toHaveText(want[0]);
-  await expect.poll(async () => (await painted(prefix)) !== plain).toBe(true);
+  await expect.poll(async () => alike(await painted(prefix), plain)).toBe(false);
   await gallery(app, page, name);
   for (const [i, text] of want.slice(1).entries()) {
     if (i % 2) await page.keyboard.press(`${MOD}+g`);
@@ -209,7 +215,7 @@ test("a web page: focus stays in the field, the page's own keys reach find, noth
   await expect(box.getByRole("search")).toHaveCount(0);
   await expect.poll(async () => (await view(url)).focused).toBe(true);
   expect(await view(url)).toMatchObject({ keys: [], selection: "", scrollY: 0 });
-  await expect.poll(async () => (await painted(url)) === plain).toBe(true);
+  await expect.poll(async () => alike(await painted(url), plain)).toBe(true);
   // With find closed those keys are the page's.
   await press(url, "Escape");
   await expect.poll(async () => (await view(url)).keys).toEqual(["Escape"]);
@@ -229,7 +235,7 @@ test("a generated widget is searched the same way", async () => {
   await box.getByRole("button", { name: "Done" }).click();
   await expect(box.getByRole("search")).toHaveCount(0);
   await expect.poll(async () => (await view(at)).focused).toBe(true);
-  await expect.poll(async () => (await painted(at)) === plain).toBe(true);
+  await expect.poll(async () => alike(await painted(at), plain)).toBe(true);
   rc("do", "workspace.pane.close", `paneId=${await box.getAttribute("data-pane-id")}`);
 });
 
