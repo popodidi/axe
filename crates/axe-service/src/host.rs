@@ -195,7 +195,7 @@ pub trait Host: Send + Sync + 'static {
         agent: &str,
     ) -> Result<(), ServiceError>;
     /// Current wake-hold status for `bot` (`GET /api/bots`, `GET /api/bots/{name}`).
-    fn bot_wake_hold(&self, bot: &axe_core::bot::Bot) -> Value;
+    fn bot_wake_hold(&self, bot: &axe_core::bot::Bot) -> Option<axe_core::bot::WakeHold>;
     /// Edits bot `name` (`core::Axe::bot_edit`).
     fn bot_edit(
         &self,
@@ -409,7 +409,7 @@ pub trait Host: Send + Sync + 'static {
         from: &str,
         to: &str,
         stop: bool,
-    ) -> Result<Vec<Value>, ServiceError>;
+    ) -> Result<Vec<axe_core::node_bind::BotMove>, ServiceError>;
     /// Cleans up in-memory state, forms, metrics and link after a node is removed.
     fn node_removed(&self, name: &str, now: i64) -> Vec<String>;
 }

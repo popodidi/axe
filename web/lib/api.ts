@@ -200,6 +200,274 @@ node?: string,
  */
 allowed_nodes?: Array<string>, };
 
+export type WakeHold = { 
+/**
+ * `None`: no end (out of credit, it waits for a check).
+ */
+until: string | null, 
+/**
+ * `runtime limited` or `runtime out of credit`.
+ */
+why: string, };
+
+export type BotDetail = { wake_hold: WakeHold | null, id: number, name: string, 
+/**
+ * Derived: its first choice, the target of the first entry of the rule
+ * naming it ([`crate::rule::first_targets`]), else the default agent.
+ * On a claimed run, the runtime it runs on.
+ */
+agent: string, identity: string, conduct: string, notes: string, 
+/**
+ * Always 0: a v0.16 CLI or node requires the field when it parses a bot.
+ */
+heartbeat_seconds: number, nudge_after_seconds: number, state: string, 
+/**
+ * Derived: the session of the context that ran last (each context
+ * resumes its own, [`crate::bot_context`]).
+ */
+session_agent: string | null, session_id: string | null, resume_count: number, 
+/**
+ * Consecutive failed runs across its contexts; the bot pauses at
+ * [`FAILURES_PAUSE`].
+ */
+failures: number, created_at: string, updated_at: string, 
+/**
+ * Runs of its contexts that may be live at once (default 3).
+ */
+max_concurrent_runs: number, 
+/**
+ * The notebook's revision: every write bumps it, and a write given an
+ * older one is refused ([`set_notes`]).
+ */
+notes_rev: number, 
+/**
+ * The context a `background` run messages the owner in
+ * (`telegram:<chat_id>`), if set.
+ */
+home_context?: string, 
+/**
+ * Derived: live runs, one per context at most.
+ */
+live_runs: number, 
+/**
+ * Repos the bot works in: each run gets a run folder with one worktree
+ * per repo (`run_workspace.rs`). `None` (also an empty list): a run
+ * folder with no repos.
+ */
+repos: Array<string> | null, 
+/**
+ * What the bot works on (`bots.labels`, in order): its runs get the
+ * docs attached to `label:<l>` for each, an earlier label first
+ * (`context::bot_scopes`).
+ */
+labels?: Array<string>, 
+/**
+ * The bot's retro card settings (`bots.retro`): the stored ones, else
+ * the defaults.
+ */
+retro: RetroConfig, 
+/**
+ * The bot's session rotation settings ([`Rotation`]).
+ */
+rotation: Rotation, 
+/**
+ * Derived: the next different target in the rule naming it after
+ * [`Bot::agent`] ([`crate::rule::first_targets`]). `None`: none.
+ */
+backup?: string, 
+/**
+ * Derived: the live run, if any.
+ */
+live_run: number | null, 
+/**
+ * Derived: earliest undelivered wake.
+ */
+next_wake: string | null, 
+/**
+ * Derived: undelivered wakes.
+ */
+queued: number, 
+/**
+ * Derived: end of the latest finished run.
+ */
+last_run_end: string | null, 
+/**
+ * Derived: paused by repeated failures (needs the owner).
+ */
+attention: boolean, 
+/**
+ * Derived: the name the bot's folders on the node host are keyed
+ * by (run folder, logs, sealed form values): its first
+ * name, so a rename keeps them and the agent session that lives in them.
+ * `None` from servers that predate renames: the name.
+ */
+home: string | null, 
+/**
+ * Derived: archived ([`crate::bot_archive`]): hidden from lists, no
+ * runs, schedules, services or Telegram until unarchived. Kept as the
+ * latest `archive`/`unarchive` event, so it needs no column.
+ */
+archived: boolean, 
+/**
+ * Derived: when it was archived, while it is.
+ */
+archived_at: string | null, 
+/**
+ * The node it lives on (`bots.node`, `node_bind.rs`): `node:<id>`
+ * (`node:default` only until the first node registers, `node:none`
+ * after its node was force-removed). Only the human sets it. `None`
+ * from servers before v45.
+ */
+node?: string, 
+/**
+ * Its owner-approved allowed nodes in order (`bot_nodes`, v60), the
+ * first being [`Bot::node`] (store doc
+ * harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §1).
+ * Empty from servers before v60: [`Bot::node`] alone.
+ */
+allowed_nodes?: Array<string>, };
+
+export type BotEdit = { identity?: string, conduct?: string, nudge_after?: string, 
+/**
+ * Replaces the repo list; an empty list clears it (no repos).
+ */
+repos?: Array<string>, 
+/**
+ * Labels to add (after the ones it has) and to remove ([`Bot::labels`]).
+ */
+add_labels?: Array<string>, remove_labels?: Array<string>, 
+/**
+ * The owner decision the change rests on (`msg #N`); recorded on its
+ * event ([`crate::db::owner_ref`]).
+ */
+owner_ref?: string, 
+/**
+ * Switches the bot's runtime (an agent or runtime name the server has
+ * checked can run bots). The session ends so the next run starts fresh
+ * on it; notes, wakes and history stay. Refused during a live run.
+ */
+agent?: string, 
+/**
+ * Sets the bot's backup runtime ([`Bot::backup`]); `none` clears it.
+ * The session is kept: a run goes to the backup only while the primary
+ * is unhealthy.
+ */
+backup?: string, 
+/**
+ * Sets how many of its contexts may run at once
+ * ([`Bot::max_concurrent_runs`]).
+ */
+max_concurrent_runs?: number, 
+/**
+ * Sets its home context ([`Bot::home_context`]); `none` clears it.
+ */
+home_context?: string, 
+/**
+ * Binds it to a node ([`Bot::node`]): a node id or `node:<id>`. The
+ * human's alone.
+ */
+node?: string, 
+/**
+ * With [`Edit::node`]: stop its live runs to move it (else a move is
+ * refused while it runs).
+ */
+stop?: boolean, 
+/**
+ * Nodes to add to its allowed nodes, in order, after the ones it has
+ * (after [`Edit::node`] when both are given: `--node A --allow-node B`
+ * is `[A, B]`). The owner's alone (OD-1).
+ */
+allow_nodes?: Array<string>, 
+/**
+ * Nodes to remove from its allowed nodes; one must stay.
+ */
+disallow_nodes?: Array<string>, };
+
+export type BotArchiveChange = { bot: string, 
+/**
+ * The bot's state before archiving (`active` or `paused`); on
+ * unarchive, the state it is in now.
+ */
+state: string, 
+/**
+ * The live run the node kills (archive only).
+ */
+live_run?: number, 
+/**
+ * Queued wakes cancelled (archive) or dropped as backlog (unarchive).
+ */
+wakes: number, 
+/**
+ * Schedules paused (archive) or resumed (unarchive).
+ */
+schedules: Array<string>, 
+/**
+ * Services started (unarchive) that an archive from before task 3390
+ * stopped; an archive now refuses a bot with services.
+ */
+services: Array<string>, 
+/**
+ * The Telegram channel's state before it was disabled (archive), or
+ * the state it is back in (unarchive); `None`: left alone.
+ */
+telegram?: string, 
+/**
+ * The bot the open work went to (archive `--transfer-to`).
+ */
+transfer_to?: string, 
+/**
+ * The open work given to `transfer_to`.
+ */
+transferred?: OpenWork, };
+
+export type OpenWork = { 
+/**
+ * Tasks not done.
+ */
+tasks?: Array<number>, 
+/**
+ * Goals not done or dropped, by name.
+ */
+goals?: Array<string>, 
+/**
+ * Routines not archived, by id.
+ */
+routines?: Array<number>, 
+/**
+ * Services, by name.
+ */
+services?: Array<string>, 
+/**
+ * Open tunnels of its own (not a service's), by id.
+ */
+tunnels?: Array<string>, };
+
+export type Channel = { id: number, bot: string, bot_id: number, kind: string, external_id: string | null, username: string | null, state: string, ops: boolean, options: ChannelOptions, chats: Array<number>, 
+/**
+ * The instance owner's identity of this kind is set.
+ */
+owner_paired: boolean, 
+/**
+ * The channel holds a sealed token.
+ */
+has_token: boolean, last_ok_at: string | null, last_error: string | null, created_at: string, updated_at: string, };
+
+export type ChannelOptions = { 
+/**
+ * The thinking status line adds the woken run's current activity.
+ */
+thinking_activity: boolean, };
+
+export type BotChannel = { running: boolean, pair_url?: string, expires_at?: string, id: number, bot: string, bot_id: number, kind: string, external_id: string | null, username: string | null, state: string, ops: boolean, options: ChannelOptions, chats: Array<number>, 
+/**
+ * The instance owner's identity of this kind is set.
+ */
+owner_paired: boolean, 
+/**
+ * The channel holds a sealed token.
+ */
+has_token: boolean, last_ok_at: string | null, last_error: string | null, created_at: string, updated_at: string, };
+
 export type RetroConfig = { 
 /**
  * Whether the card goes out.
@@ -848,6 +1116,12 @@ export type ApiToken = { id: number, principal: string, kind: string, label: str
  */
 node?: string, };
 
+export type PairingCode = { id: number, code: string, expires_at: string | null, server: string | null, 
+/**
+ * Opens the app connected; none without a server address.
+ */
+link: string | null, };
+
 export type KeyPerm = { perm: string, resource: string, };
 
 export type KeyAccess = { token: number, 
@@ -1122,6 +1396,251 @@ service: { [key in string]: number },
  * Scheduled (cron) service runs in progress, per owning bot.
  */
 scheduled: { [key in string]: number }, };
+
+export type Node = { 
+/**
+ * The node id (`node:<name>` is its principal).
+ */
+name: string, state: string, created_at: string, last_seen_at: string | null, 
+/**
+ * Its lease (`dispatcher` row) is live: it heartbeated in the last 60 s.
+ */
+leased: boolean, 
+/**
+ * Bots bound to it, not archived.
+ */
+bots: Array<string>, 
+/**
+ * Archived bots still bound to it.
+ */
+archived_bots: Array<string>, 
+/**
+ * Task runs and bot runs it holds open.
+ */
+live_runs: number, live_bot_runs: number, 
+/**
+ * Services it runs: its bots'.
+ */
+services: Array<string>, 
+/**
+ * Open tunnels bound to it.
+ */
+tunnels: number, 
+/**
+ * Live API keys bound to it.
+ */
+keys: number, 
+/**
+ * What it said of itself at its last register (v53): its build
+ * (`version::build()`), protocol level, OS and CPU architecture.
+ */
+last_build: ServerBuild | null, last_protocol: number | null, os: string | null, arch: string | null, 
+/**
+ * The owner's labels (`gpu`, `lan`): informational.
+ */
+labels: Array<string>, 
+/**
+ * Its pinned Ed25519 public key (base64url), when it joined with one
+ * (`axe node join`); `None`: a legacy key node.
+ */
+pubkey: string | null, machine_id: string | null, 
+/**
+ * The highest reconnect epoch it proved.
+ */
+reconnect_epoch: number, removed_at: string | null, 
+/**
+ * Its drain stops its services too (`axe node drain --stop-services`).
+ */
+stop_services: boolean, 
+/**
+ * Its speech-to-text model (v56); `None`: the built-in default.
+ */
+stt_model: string | null, };
+
+export type NodeDetail = { 
+/**
+ * Its control link is up.
+ */
+connected: boolean, principal: string, 
+/**
+ * Its build and protocol level, as it last said them.
+ */
+build: ServerBuild | null, protocol: number | null, 
+/**
+ * What it said when it registered with this server run; absent until
+ * then, as the next two are.
+ */
+registered_at?: number | null, host?: string | null, 
+/**
+ * The oldest level it is served at: below it, it is paused.
+ */
+min_protocol?: number, 
+/**
+ * The tcp and shell sessions it takes; null from an older node.
+ */
+sessions: JsonValue, 
+/**
+ * Its speech-to-text setting and models (`axe stt list --json`).
+ */
+stt: JsonValue, 
+/**
+ * The node id (`node:<name>` is its principal).
+ */
+name: string, state: string, created_at: string, last_seen_at: string | null, 
+/**
+ * Its lease (`dispatcher` row) is live: it heartbeated in the last 60 s.
+ */
+leased: boolean, 
+/**
+ * Bots bound to it, not archived.
+ */
+bots: Array<string>, 
+/**
+ * Archived bots still bound to it.
+ */
+archived_bots: Array<string>, 
+/**
+ * Task runs and bot runs it holds open.
+ */
+live_runs: number, live_bot_runs: number, 
+/**
+ * Services it runs: its bots'.
+ */
+services: Array<string>, 
+/**
+ * Open tunnels bound to it.
+ */
+tunnels: number, 
+/**
+ * Live API keys bound to it.
+ */
+keys: number, 
+/**
+ * What it said of itself at its last register (v53): its build
+ * (`version::build()`), protocol level, OS and CPU architecture.
+ */
+last_build: ServerBuild | null, last_protocol: number | null, os: string | null, arch: string | null, 
+/**
+ * The owner's labels (`gpu`, `lan`): informational.
+ */
+labels: Array<string>, 
+/**
+ * Its pinned Ed25519 public key (base64url), when it joined with one
+ * (`axe node join`); `None`: a legacy key node.
+ */
+pubkey: string | null, machine_id: string | null, 
+/**
+ * The highest reconnect epoch it proved.
+ */
+reconnect_epoch: number, removed_at: string | null, 
+/**
+ * Its drain stops its services too (`axe node drain --stop-services`).
+ */
+stop_services: boolean, 
+/**
+ * Its speech-to-text model (v56); `None`: the built-in default.
+ */
+stt_model: string | null, };
+
+export type NodeLogs = { node: string, lines: Array<string>, };
+
+export type NodeJoinCode = { code: string, 
+/**
+ * Unix seconds.
+ */
+expires_at: number, 
+/**
+ * The name the node gets, when one was asked for.
+ */
+name: string | null, server: string | null, 
+/**
+ * What to run on the new computer.
+ */
+command: string, };
+
+export type NodeKey = { node: string, token: number, secret: string, 
+/**
+ * The keys that stop working after `grace_seconds`.
+ */
+old_tokens: Array<number>, grace_seconds: number, server: string | null, };
+
+export type BotMove = { bot: string, 
+/**
+ * The runtimes its rules name.
+ */
+runtimes: Array<string>, 
+/**
+ * Those the target node lacks.
+ */
+missing: Array<string>, live_run: number | null, ok: boolean, problems: Array<string>, };
+
+export type NodeMigration = { from: string, to: string, dry_run: boolean, bots: Array<BotMove>, 
+/**
+ * Empty on a dry run.
+ */
+moved: Array<string>, };
+
+export type NodeRemoved = { name: string, revoked_keys: Array<number>, closed_tunnels: number, 
+/**
+ * Bots paused and unbound (`--force`).
+ */
+paused_bots: Array<string>, 
+/**
+ * Archived bots unbound.
+ */
+unbound_bots: Array<string>, reconciled: boolean, };
+
+export type NodeRemoval = { closed_forms: Array<string>, name: string, revoked_keys: Array<number>, closed_tunnels: number, 
+/**
+ * Bots paused and unbound (`--force`).
+ */
+paused_bots: Array<string>, 
+/**
+ * Archived bots unbound.
+ */
+unbound_bots: Array<string>, reconciled: boolean, };
+
+export type RuleMatch = { workload?: string, 
+/**
+ * One of the task's (or bot's) repos.
+ */
+repo?: string, goal?: string, 
+/**
+ * One of the task's (or bot's) labels.
+ */
+label?: string, 
+/**
+ * A bot's runs. Only rules with `bot` or `channel` set apply to bots.
+ */
+bot?: string, owner?: string, 
+/**
+ * The channel of a bot run's context, one of [`CHANNELS`]. With no
+ * `bot`, every bot's runs there.
+ */
+channel?: string, };
+
+export type RuleUse = { 
+/**
+ * The node of a tuple entry (its id, as `axe node list` shows it);
+ * `None`: every allowed node. Never sent to a node: the server
+ * projects a list onto the asking node first
+ * ([`crate::runtime_config::Layers::of_task_on`]).
+ */
+node?: string, 
+/**
+ * A harness or, on a stored rule, an exact runtime name (or the agent
+ * template a runtime runs, `claude`). Keep the wire key: older nodes
+ * skip a name they do not serve.
+ */
+harness: string, model?: string, effort?: string, };
+
+export type NewRule = { match: RuleMatch, use: Array<RuleUse>, priority?: number, };
+
+export type Rule = { id: number, match: RuleMatch, use: Array<RuleUse>, priority: number, created_at: string, 
+/**
+ * The bot whose rule it is (`bot:<name>`); none: the human owner's.
+ */
+owner?: string, };
 
 export type PinSize = "small" | "wide" | "large";
 

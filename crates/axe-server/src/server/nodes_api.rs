@@ -16,40 +16,33 @@ use crate::{iam, node_bind, node_identity, node_metrics, remote};
 
 /// A node as the API returns it: its row ([`node_bind::Node`]) and what the
 /// server holds in memory of it.
-pub(super) fn view(st: &State, n: node_bind::Node) -> serde_json::Value {
-    let connected = node_link::is_connected(st, &n.name);
+pub(super) fn view(st: &State, mut n: node_bind::Node) -> serde_json::Value {
     let registered = st
         .node
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(&n.name)
         .cloned();
-    let mut v = serde_json::to_value(&n).unwrap_or_default();
-    v["connected"] = json!(connected);
-    v["principal"] = json!(node_bind::of_dispatcher(&n.name));
-    let mut sessions = serde_json::Value::Null;
-    if let Some(r) = registered {
-        sessions = r["tunnels"].clone();
-        // A node with a key of the server's has none on its row.
-        if n.machine_id.is_none() {
-            v["machine_id"] = r["machine_id"].clone();
-        }
-        v["build"] = r["build"].clone();
-        v["protocol"] = r["protocol"].clone();
-        v["registered_at"] = r["registered_at"].clone();
-        v["host"] = r["host"].clone();
-        // The oldest level it is served at: below it, it is paused.
-        v["min_protocol"] = json!(node_gate::min_level(st));
-    } else {
-        // Not registered since this server started: what it said last time.
-        v["build"] = n.last_build.clone().unwrap_or_default();
-        v["protocol"] = json!(n.last_protocol);
+    // A node with a key of the server's has no machine id on its row.
+    if let (None, Some(r)) = (&n.machine_id, &registered) {
+        n.machine_id = r["machine_id"].as_str().map(String::from);
     }
-    // The tcp and shell sessions it takes: null from an older node, or one
-    // not registered since this server started.
-    v["sessions"] = sessions;
-    v["stt"] = stt_view(st, &n);
-    v
+    let said = |k: &str| registered.as_ref().map(|r| r[k].clone());
+    let v = node_bind::View {
+        connected: node_link::is_connected(st, &n.name),
+        principal: node_bind::of_dispatcher(&n.name),
+        // Not registered since this server started: what it said last time.
+        build: said("build").unwrap_or_else(|| n.last_build.clone().unwrap_or_default()),
+        protocol: said("protocol").unwrap_or_else(|| json!(n.last_protocol)),
+        registered_at: said("registered_at"),
+        host: said("host"),
+        min_protocol: registered.is_some().then(|| node_gate::min_level(st)),
+        // Null too from one not registered since this server started.
+        sessions: said("tunnels").unwrap_or_default(),
+        stt: stt_view(st, &n),
+        node: n,
+    };
+    serde_json::to_value(&v).unwrap_or_default()
 }
 
 /// What node `name` last reported of its speech-to-text models: on its
@@ -292,14 +285,19 @@ pub(super) fn node_logs(st: &State, name: &str, lines: usize) -> Result<serde_js
         super::FORM_RELAY_TIMEOUT,
     )
     .map_err(|e| HttpError(503, format!("node {name}: {e}")))?;
-    if v.get("ok").is_some() || !v["lines"].is_array() {
+    let lines = v["lines"].as_array().filter(|_| v.get("ok").is_none());
+    let Some(lines) = lines else {
         return Err(HttpError(
             501,
             format!("node {name} is too old to relay its log; upgrade it"),
         )
         .into());
-    }
-    Ok(json!({"node": name, "lines": v["lines"]}))
+    };
+    let lines = lines.iter().filter_map(|l| l.as_str().map(String::from));
+    Ok(serde_json::to_value(node_bind::Logs {
+        node: name.into(),
+        lines: lines.collect(),
+    })?)
 }
 
 /// Cleans up in-memory state, forms, metrics and control link after node `name`
@@ -353,7 +351,7 @@ pub(super) fn migrate_plan(
     from: &str,
     to: &str,
     stop: bool,
-) -> Result<Vec<serde_json::Value>> {
+) -> Result<Vec<node_bind::BotMove>> {
     use crate::runtime_config::{Layers, Limits, RuntimeConfig};
     if from == to {
         return Err(HttpError(400, format!("{from} is already where its bots live")).into());
@@ -424,14 +422,14 @@ pub(super) fn migrate_plan(
         if let (Some(run), false) = (b.live_run, stop) {
             problems.push(format!("live run {run} (pass --stop to stop it and move)"));
         }
-        plan.push(json!({
-            "bot": b.name,
-            "runtimes": wants,
-            "missing": missing,
-            "live_run": b.live_run,
-            "ok": problems.is_empty(),
-            "problems": problems,
-        }));
+        plan.push(node_bind::BotMove {
+            bot: b.name,
+            runtimes: wants,
+            missing,
+            live_run: b.live_run,
+            ok: problems.is_empty(),
+            problems,
+        });
     }
     Ok(plan)
 }

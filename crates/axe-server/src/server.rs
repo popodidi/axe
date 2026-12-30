@@ -598,7 +598,7 @@ fn runtime_retry(st: &State, name: &str) -> Result<(String, Vec<i64>)> {
 
 /// Bot `b`'s wake hold (`runtime::wake_hold`) on the runtimes its own
 /// node reports, for the portal: `null` when nothing holds its wakes.
-fn wake_hold(st: &State, b: &bot::Bot) -> serde_json::Value {
+fn wake_hold(st: &State, b: &bot::Bot) -> Option<bot::WakeHold> {
     let node = b.node.as_deref().unwrap_or(node_bind::DEFAULT);
     let runtimes = crate::runtime::view(&st.node_admission(node));
     let list = runtimes["runtimes"]
@@ -624,7 +624,7 @@ fn wake_hold(st: &State, b: &bot::Bot) -> serde_json::Value {
         &rule_uses,
         remote::epoch(),
     )
-    .map_or(json!(null), |h| h.to_json())
+    .map(|h| h.for_api())
 }
 
 /// The node's runtimes ([`crate::runtime::view`]) with each one's uses:
@@ -1642,7 +1642,7 @@ impl axe_service::Host for State {
         bot_selected_runtime_ok(self, owner, node, agent).map_err(service_error)
     }
 
-    fn bot_wake_hold(&self, bot: &bot::Bot) -> serde_json::Value {
+    fn bot_wake_hold(&self, bot: &bot::Bot) -> Option<bot::WakeHold> {
         wake_hold(self, bot)
     }
 
@@ -2224,7 +2224,7 @@ impl axe_service::Host for State {
         from: &str,
         to: &str,
         stop: bool,
-    ) -> Result<Vec<serde_json::Value>, axe_service::ServiceError> {
+    ) -> Result<Vec<node_bind::BotMove>, axe_service::ServiceError> {
         nodes_api::migrate_plan(self, from, to, stop).map_err(service_error)
     }
 
