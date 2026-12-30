@@ -144,7 +144,10 @@ final class ClosedWebView: ExpoView {
     web = view
     addSubview(view)
     view.isHidden = paused
-    heights = view.scrollView.observe(\.contentSize) { [weak self] _, _ in self?.measure() }
+    // WebKit sets it with every frame, changed or not.
+    heights = view.scrollView.observe(\.contentSize, options: [.old, .new]) { [weak self] _, change in
+      if change.oldValue != change.newValue { self?.measure() }
+    }
     view.load(URLRequest(url: URL(string: address)!))
     look(view)
   }
