@@ -35,7 +35,7 @@ use axe_model::explore::{explore, Config, Subject};
 use axe_model::node::{self, Do, Life, Pid, Saw, Whole, CUT_AFTER, PAUSE, STOP_AFTER};
 use axe_model::parts::{End, Kind, Run, TaskState, Work};
 use axe_model::system::{
-    Ask, Listed, Msg, Passed, Process, Reply, Report, Step, NODES,
+    Ask, Listed, Msg, Passed, Process, Reply, Report, Step, NODES, TASKS,
 };
 use axe_model::{Node, Secs};
 use futures_util::{FutureExt, SinkExt, StreamExt};
@@ -1571,12 +1571,9 @@ fn run(shares: &[String]) -> Coverage {
 const PROCESSES: u64 = 4;
 
 fn sequences(seed: u64) -> Coverage {
-    let cases = std::env::var("AXE_MBT_CASES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(600);
-    // One takes as long as many of the suite beside, which this count is for.
-    let each = (cases / 5 / PROCESSES).max(1);
+    let cases = number("AXE_MBT_CASES").unwrap_or(600);
+    // One takes as long as many of the suite beside, whose count this is.
+    let each = 3 + cases / 30;
     let shares: Vec<String> = (0..PROCESSES)
         .map(|i| format!("{} {each}", seed.wrapping_add(i)))
         .collect();
@@ -1617,6 +1614,8 @@ const STORIES: &[(&str, Story)] = &[
     ("a claim answered too late, offered again", late_claim_offered),
     ("a claim answered too late, nothing offered", late_claim_alone),
     ("a start answered after the outage", late_start),
+    ("told to stop while cut off", stopped_while_cut_off),
+    ("a service that does not stop, cut off", stubborn_service_cut_off),
 ];
 
 #[test]
@@ -1790,5 +1789,62 @@ fn late_start(rig: &mut Rig) -> Result<(), String> {
         rig.all(Step::Later(1))?;
         rig.flow(|_, d| *d == Do::Hear(n))?;
     }
-    rig.live(30)
+    rig.live(30)?;
+    // The run is over for the server and its agent works on, by itself.
+    is!(rig.b.model.tasks[0].open.is_none());
+    is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+    let mut runs = rig.b.model.at[n].runs.values();
+    is!(runs.any(|m| m.work == t && m.pid.is_some_and(alive)));
+    Ok(())
+}
+
+/// A node waits for an answer, is told to stop and hears nothing more: what
+/// may be given to the other node ends before that can be.
+fn stopped_while_cut_off(rig: &mut Rig) -> Result<(), String> {
+    rig.boot()?;
+    rig.live(6)?;
+    let (n, bot) = rig.runs(Work(Kind::Bot, 0)).ok_or("the bot does not run")?;
+    let served: Vec<Pid> = rig.b.model.at[n].services.values().map(|p| p.pid).collect();
+    is!(!served.is_empty());
+    // An agent ends, and the loop says so in vain.
+    let other = (0..TASKS)
+        .map(|t| Work(Kind::Task, t))
+        .find(|t| rig.runs(*t).is_some_and(|(at, _)| at == n));
+    let t = other.ok_or("no task runs beside it")?;
+    rig.step(&Do::End(n, t, End::Clean))?;
+    rig.all(Step::Later(1))?;
+    is!(rig.b.model.at[n].busy);
+    rig.step(&Do::Halt(n))?;
+    rig.all(Step::Silent(n))?;
+    rig.all(Step::Later(47))?;
+    is!(!alive(bot));
+    is!(!served.into_iter().any(alive));
+    Ok(())
+}
+
+/// The owner turns off a service that does not stop when asked, and the
+/// node's loop waits for an answer in a network that is down.
+fn stubborn_service_cut_off(rig: &mut Rig) -> Result<(), String> {
+    let s = 1;
+    rig.boot()?;
+    rig.live(6)?;
+    let t = Work(Kind::Task, 0);
+    let (n, _) = rig.runs(t).ok_or("the task does not run")?;
+    if rig.can(&Do::All(Step::Move(s, n))) {
+        rig.all(Step::Move(s, n))?;
+        rig.live(20)?;
+    }
+    let runs = rig.b.model.at[n].services.get(&s);
+    let pid = runs.ok_or("the service does not run beside it")?.pid;
+    rig.all(Step::Turn(s, false))?;
+    rig.all(Step::Pass)?;
+    rig.step(&Do::Carry(n))?;
+    is!(alive(pid));
+    rig.step(&Do::End(n, t, End::Clean))?;
+    rig.all(Step::Later(1))?;
+    is!(rig.b.model.at[n].busy);
+    rig.all(Step::Silent(n))?;
+    rig.all(Step::Later(47))?;
+    is!(!alive(pid));
+    Ok(())
 }

@@ -459,6 +459,8 @@ pub struct System {
     /// have seen when it last looked.
     look: bool,
     looked: Vec<Placement>,
+    /// The runs of real nodes that ended because they did not list them.
+    pub dropped: Vec<Run>,
     /// How often the owner changed a service of each node.
     changes: [u64; NODES],
     /// Answers to offers, on their connection: they count at the next pass.
@@ -554,6 +556,7 @@ impl System {
             ids: 0,
             look: true,
             looked: vec![],
+            dropped: vec![],
             said: vec![],
             ended: vec![],
             changes: [0; NODES],
@@ -1469,6 +1472,9 @@ impl System {
                             // It was told of the run after it made this list.
                             p.unaware = true;
                             self.cov.join("told of the run too late, it is ended: task");
+                        }
+                        if self.real {
+                            self.dropped.push(o.run);
                         }
                         self.tasks[t].lost();
                         self.cov

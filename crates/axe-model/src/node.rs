@@ -7,7 +7,7 @@
 //! | Actions | [`Do`]: what the test does to the server, the network, the node's program and its agents |
 //! | Takes in | [`Saw`]: what the node was seen to do. The model does not say when; it says whether that may be, and what may not stay undone ([`Whole::owes`]) |
 //! | Rules | [`Whole::saw`], [`Whole::owes`], [`Whole::check`] |
-//! | Leaves out | what a removed node still runs until its own fence ends it (its bots and services may run twice for that long); a machine that sleeps; a node that updates itself; what an agent does |
+//! | Leaves out | what a removed node still runs until its own fence ends it: the server frees its holds at once, so its bots and services may run twice for that long. A task's run the node was told of only after an outage, just before the server hears the list it made earlier: the server ends that run as unknown, and nobody tells the node. A machine that sleeps; a node that updates itself; what an agent does |
 //!
 //! Who holds what, and what is on its way, is the central models' alone:
 //! [`Whole::sys`], told of the real node's words instead of making them up.
@@ -1211,9 +1211,10 @@ impl Whole {
                 if self.sys.nodes[n].removed {
                     continue;
                 }
-                let runs = at.runs.values();
+                let runs = at.runs.iter().filter(|(r, _)| !self.dropped(r));
                 on.extend(
-                    runs.filter(|m| m.work == w && m.pid.is_some() && !m.doomed)
+                    runs.map(|(_, m)| m)
+                        .filter(|m| m.work == w && m.pid.is_some() && !m.doomed)
                         .map(|m| (n, Some(m.number))),
                 );
                 if w.0 == Kind::Service {
@@ -1239,6 +1240,11 @@ impl Whole {
             }
         }
         Ok(())
+    }
+
+    /// The server ended `run` for good: the node had not said it has it.
+    fn dropped(&self, run: &Run) -> bool {
+        self.sys.dropped.contains(run)
     }
 
     /// Whether `n` cannot know yet that it lost `w`: that is still on its
@@ -1332,6 +1338,8 @@ impl Whole {
                 .iter()
                 .any(|p| !p.link.idle() && !p.link.silent);
         let long = if waits { 1 } else { 6 };
+        let mut runs = self.at.iter().flat_map(|m| m.runs.values());
+        let tasks = runs.any(|m| m.work.0 == Kind::Task && m.pid.is_some());
         let mut out = vec![
             all(30, Step::Pass),
             all(10, Step::Later(1)),
@@ -1339,35 +1347,44 @@ impl Whole {
             all(long, Step::Later(15)),
             all(long, Step::Later(47)),
             all(long / 3, Step::Later(125)),
-            all(1, Step::Restart),
+            all(if tasks { 4 } else { 1 }, Step::Restart),
         ];
         for n in 0..NODES {
-            let runs = self.at[n].runs.values().any(|m| m.pid.is_some());
-            let busy = if runs { 3 } else { 1 };
+            // A fault tells most when it hits work; tasks are the rarest.
+            let has = |k: Option<Kind>| {
+                let mut runs = self.at[n].runs.values();
+                runs.any(|m| m.pid.is_some() && k.is_none_or(|k| m.work.0 == k))
+            };
+            let busy: u64 = match (has(Some(Kind::Task)), has(None)) {
+                (true, _) => 6,
+                (_, true) => 2,
+                _ => 1,
+            };
             out.extend([
                 (60, Do::Carry(n)),
                 (60, Do::Hear(n)),
-                (2, Do::Break(n)),
-                (1, Do::HalfBreak(n)),
-                (1, Do::Kill(n)),
+                (busy, Do::Break(n)),
+                (busy, Do::HalfBreak(n)),
+                (busy.div_ceil(2), Do::Kill(n)),
                 (20, Do::Boot(n)),
                 (20, Do::Reconcile(n)),
                 (busy, Do::Leave(n)),
-                (1, Do::Halt(n)),
+                (busy.div_ceil(2), Do::Halt(n)),
                 all(busy, Step::Silent(n)),
                 all(5, Step::Back(n)),
-                all(1, Step::Drain(n, true)),
-                all(4, Step::Drain(n, false)),
+                all(busy.div_ceil(2), Step::Drain(n, true)),
+                all(8, Step::Drain(n, false)),
             ]);
             for r in &requests[n] {
                 out.push((60, *r));
                 if let Do::Arrive(n, id, false) = *r {
-                    out.push((5, Do::Arrive(n, id, true)));
+                    out.push((9, Do::Arrive(n, id, true)));
                 }
             }
             for w in works().filter(|w| w.0 != Kind::Service) {
-                out.push((4, Do::End(n, w, End::Clean)));
-                out.push((3, Do::End(n, w, End::Crash)));
+                let w0 = if w.0 == Kind::Task { 1 } else { 3 };
+                out.push((w0, Do::End(n, w, End::Clean)));
+                out.push((w0, Do::End(n, w, End::Crash)));
             }
             for s in 0..SERVICES {
                 out.extend([(1, Do::Fail(n, s)), all(2, Step::Move(s, n))]);
@@ -1375,11 +1392,11 @@ impl Whole {
         }
         for t in 0..TASKS {
             out.extend([
-                all(8, Step::Put(t, TaskState::Pending(self.sys.now), false)),
+                all(20, Step::Put(t, TaskState::Pending(self.sys.now), false)),
                 all(1, Step::Put(t, TaskState::Done, false)),
                 all(4, Step::Protect(t, true)),
                 all(1, Step::Protect(t, false)),
-                all(4, Step::Abort(t)),
+                all(2, Step::Abort(t)),
             ]);
         }
         for b in 0..crate::system::BOTS {
@@ -1390,7 +1407,8 @@ impl Whole {
         }
         if self.sys.now > 100 {
             for n in 0..NODES {
-                out.push(all(1, Step::Remove(n, true)));
+                let tasks = self.at[n].runs.values().any(|m| m.work.0 == Kind::Task);
+                out.push(all(if tasks { 8 } else { 2 }, Step::Remove(n, true)));
             }
         }
         out.retain(|(w, d)| *w > 0 && self.can(d));
@@ -1409,7 +1427,8 @@ impl Whole {
             );
             for w in works().filter(|w| w.0 != Kind::Service) {
                 let open = self.sys.open(w).filter(|o| o.node == n).map(|o| o.run);
-                let mut runs = at.runs.iter().filter(|(_, m)| m.work == w);
+                let runs = at.runs.iter().filter(|(r, _)| !self.dropped(r));
+                let mut runs = runs.filter(|(_, m)| m.work == w);
                 let has = runs.find(|(_, m)| m.pid.is_some()).map(|(r, _)| *r);
                 need!(
                     open == has,
@@ -1436,7 +1455,31 @@ impl Whole {
     }
 }
 
-/// What the pinned seed must reach.
+/// What the pinned seed must reach: every fault this layer adds, and every
+/// one of the central models that the network can bring about, for each kind
+/// of work.
 pub fn declared() -> Declared {
-    Declared::default()
+    let each = |l: &[&str]| -> Vec<String> {
+        l.iter()
+            .flat_map(|f| Kind::ALL.map(|k| format!("{f}: {}", k.name())))
+            .collect()
+    };
+    Declared {
+        faults: each(&[
+            "lost",
+            "late",
+            "crossed",
+            "repeated",
+            "connection breaks under its work",
+            "connection half breaks under its work",
+            "network goes silent under its work",
+            "node dies under its work",
+            "node drained under its work",
+            "node removed under its work",
+            "node stopped under its work",
+            "node updated under its work",
+            "server restarts under its work",
+        ]),
+        ..Declared::default()
+    }
 }
