@@ -2008,6 +2008,12 @@ GitHub alone.
     the update in the background, with
     **Restart to install** in Settings and the banner, and
     **Update Ready (v…) — Restart to Install** in the menu bar.
+  - **Download failed** on a signed build whose background download did not
+    finish, with the reason, such as "The connection was interrupted." **Retry**
+    in Settings, the title bar and the menu bar tries again at once, and Axe
+    tries again by itself after 30 minutes. It downloads the newest version
+    Axe may offer by then. When it fails twice or more in a row, Settings also
+    has **Download manually ↗**, which opens the `.dmg` in your browser.
   - **Up to date**, naming the server's host and the newer version, when that
     release is past the active server's range: Axe waits for the server.
   - A schema-hold message when the newest release has an older database

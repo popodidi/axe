@@ -38,7 +38,7 @@ export type UpdateDialogSpec = {
   buttons: string[];
   defaultId: number;
   cancelId: number;
-  action?: "download" | "install";
+  action?: "download" | "retry" | "install";
 };
 
 export function checkUpdatesMenuItem(update: AppMenuModel["update"], checkUpdates: () => void): MenuItemConstructorOptions {
@@ -135,6 +135,16 @@ export function updateDialogSpec(s: UpdateState): UpdateDialogSpec {
         defaultId: 0,
         cancelId: 1,
         action: "download",
+      };
+    case "failed":
+      return {
+        type: "warning",
+        message: s.release ? `Update download failed (v${s.release.version})` : "Update download failed",
+        detail: s.failure?.reason,
+        buttons: ["Retry", "Later"],
+        defaultId: 0,
+        cancelId: 1,
+        action: "retry",
       };
     case "ready":
       return {

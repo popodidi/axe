@@ -4,6 +4,7 @@
  * only when Desktop runs a local daemon, Switch Profile, both quits, and
  * the Template icon (the Axe mark, black with alpha, one look per state).
  */
+import { updateBadge } from "../../shared/updates";
 import type { MenuItemConstructorOptions } from "electron";
 import { inflateSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
@@ -33,7 +34,7 @@ function model(active: ProfileView | null, a: Partial<Activation> = {}, over: Pa
 
 type Mocked = { [K in keyof TrayActions]: ReturnType<typeof vi.fn> };
 const actions = (): Mocked & TrayActions =>
-  ({ open: vi.fn(), openPortal: vi.fn(), switchTo: vi.fn(), restart: vi.fn(), stop: vi.fn(), logs: vi.fn(), checkUpdates: vi.fn(), downloadUpdate: vi.fn(), installUpdate: vi.fn(), quit: vi.fn(), quitAndStop: vi.fn(), openNotification: vi.fn(), mute: vi.fn() }) as never;
+  ({ open: vi.fn(), openPortal: vi.fn(), switchTo: vi.fn(), restart: vi.fn(), stop: vi.fn(), logs: vi.fn(), checkUpdates: vi.fn(), downloadUpdate: vi.fn(), retryUpdate: vi.fn(), installUpdate: vi.fn(), quit: vi.fn(), quitAndStop: vi.fn(), openNotification: vi.fn(), mute: vi.fn() }) as never;
 
 const flat = (items: MenuItemConstructorOptions[]): MenuItemConstructorOptions[] =>
   items.flatMap((i) => [i, ...(Array.isArray(i.submenu) ? flat(i.submenu) : [])]);
@@ -196,6 +197,16 @@ describe("menu bar menu", () => {
       expect(byId(m, "update-download")).toBeUndefined();
       expect(byId(m, "update-install")).toBeUndefined();
     }
+    const failure = { count: 3, reason: "The connection was interrupted." };
+    const failed = trayMenu(model(REMOTE, {}, { update: { channel: "beta", phase: "failed", release, mode: "signed", failure } }), act);
+    expect(byId(failed, "update-retry")!.label).toBe("Update Download Failed (v0.12.0) — Retry");
+    expect(byId(failed, "update-download")).toBeUndefined();
+    click(byId(failed, "update-retry"));
+    expect(act.retryUpdate).toHaveBeenCalledTimes(1);
+    const again = trayMenu(model(REMOTE, {}, { update: { channel: "beta", phase: "downloading", release, mode: "signed", failure } }), act);
+    expect(byId(again, "update-downloading")).toMatchObject({ label: "Downloading Update (v0.12.0)…", enabled: false });
+    expect(byId(again, "update-retry")).toBeUndefined();
+    expect([updateBadge({ phase: "failed" }), updateBadge({ phase: "downloading", failure }), updateBadge({ phase: "downloading", failure: null })]).toEqual([true, true, false]);
     const moved = trayMenu(model(REMOTE, {}, { update: { channel: "beta", phase: "moved", release: { ...release, channel: "edge", version: "0.13.0-edge.9.ab12cd3" }, mode: "unsigned" } }), act);
     expect(byId(moved, "update-axe-edge")!.label).toBe("Edge Builds Now Ship as Axe Edge — Download ↗");
     expect(byId(moved, "update-download")).toBeUndefined();

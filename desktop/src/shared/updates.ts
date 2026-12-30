@@ -21,9 +21,10 @@ export type UpdateMode = "unsigned" | "signed" | "off";
  * - `checking`: a check is running.
  * - `up_to_date`: nothing newer on the channel inside the active server's
  *   range (`capped` names a newer one that waits for the server).
- * - `available`: a newer release (unsigned: "Download DMG"; signed: its
- *   download failed, so the DMG is offered instead).
+ * - `available`: unsigned, a newer release: "Download DMG".
  * - `downloading`: signed, the update downloads in the background.
+ * - `failed`: signed, the download failed (`failure`): "Retry", which is a
+ *   check (`checkUpdates`); Axe also tries again by itself.
  * - `ready`: signed, downloaded: "Restart to install".
  * - `held`: a newer version whose database schema is older than this
  *   Mac's data: not offered.
@@ -32,7 +33,7 @@ export type UpdateMode = "unsigned" | "signed" | "off";
  *   build; "Download Axe Edge" opens its `.dmg`).
  * - `error`: the check failed (offline, GitHub's rate limit, a bad feed).
  */
-export type UpdatePhase = "idle" | "checking" | "up_to_date" | "available" | "downloading" | "ready" | "held" | "moved" | "error";
+export type UpdatePhase = "idle" | "checking" | "up_to_date" | "available" | "downloading" | "failed" | "ready" | "held" | "moved" | "error";
 
 export type UpdateRelease = {
   version: string;
@@ -59,11 +60,14 @@ export type UpdateState = {
   /** This app's version. */
   current: string;
   phase: UpdatePhase;
-  /** The newer release (available, downloading, ready, held), or Axe Edge's build (moved). */
+  /** The newer release (available, downloading, failed, ready, held), or Axe Edge's build (moved). */
   release: UpdateRelease | null;
   /** `held`: the schemas that keep it back. */
   held: { local: number; remote: number } | null;
-  /** The last error, in plain words (also kept beside an offer it did not replace). */
+  /** The downloads that failed in a row and why the last one did, in plain
+   * words; kept while the next one runs. */
+  failure: { count: number; reason: string } | null;
+  /** The last error of a check, in plain words (also kept beside an offer it did not replace). */
   error: string | null;
   checkedAt: string | null;
   nextCheckAt: string | null;
@@ -87,6 +91,7 @@ export const UPDATE_IDLE = (mode: UpdateMode, channel: UpdateChannel, current: s
   phase: "idle",
   release: null,
   held: null,
+  failure: null,
   error: null,
   checkedAt: null,
   nextCheckAt: null,
@@ -96,5 +101,10 @@ export const UPDATE_IDLE = (mode: UpdateMode, channel: UpdateChannel, current: s
   elsewhere: [],
 });
 
-/** Whether the menu bar shows its badge: something to download or install. */
-export const updateBadge = (s: Pick<UpdateState, "phase"> & { nodeSkew?: NodeSkew | null }) => s.phase === "available" || s.phase === "ready" || !!s.nodeSkew;
+/** Whether the menu bar shows its badge: something to download, retry or
+ * install. It stays on while a failed download runs again. */
+export const updateBadge = (s: Pick<UpdateState, "phase"> & Partial<Pick<UpdateState, "nodeSkew" | "failure">>) =>
+  s.phase === "available" || s.phase === "failed" || s.phase === "ready" || (s.phase === "downloading" && !!s.failure) || !!s.nodeSkew;
+
+/** From the second failure in a row, Settings also links the `.dmg`. */
+export const offersManualDownload = (s: Pick<UpdateState, "phase" | "failure">) => s.phase === "failed" && (s.failure?.count ?? 0) >= 2;
