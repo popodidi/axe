@@ -226,6 +226,27 @@ describe("a part opened again right after Save, on a server that is slow to read
   });
 });
 
+it("a label typed while the last one is still being saved stays", async () => {
+  const api = server();
+  const { user } = await open(api, "cos", "labels");
+  const input = within(pane()).getByRole<HTMLInputElement>("textbox", { name: "New label" });
+  await user.type(input, "gpu");
+  api.holding.add("listBots");
+  await user.click(button("Add"));
+  await waitFor(() => expect(within(pane()).getByText("gpu")).toBeTruthy());
+  await user.clear(input);
+  await user.type(input, "lab");
+  api.holding.clear();
+  api.release();
+  await waitFor(() => expect(button("Add").getAttribute("aria-busy")).not.toBe("true"));
+  await settle();
+  expect(input.value).toBe("lab");
+  await user.click(button("Add"));
+  await settle();
+  expect(input.value).toBe("");
+  expect(sent(api, "editBot")).toHaveLength(2);
+});
+
 describe("when what it stops is not known", () => {
   it("two nodes with one title: the move still asks, and tells them apart", async () => {
     const api = server();

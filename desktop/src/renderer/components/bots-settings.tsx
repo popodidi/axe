@@ -868,7 +868,8 @@ function NamesPart({ b, view, writes, since, up, part }: OfBot & { up: ReactNode
     const said = to.add ? `${to.add} added` : `${to.remove} removed`;
     const r = part === "labels" ? await save(b.name, to.add ? { add_labels: [to.add] } : { remove_labels: [to.remove!] }, said) : await save(b.name, { repos: next }, said, { repos: all });
     if (r === true) {
-      if (to.add) setTyped("");
+      // The next one may be typed already.
+      if (to.add) setTyped((t) => (t.trim() === to.add ? "" : t));
     } else setLost(r.status === CHANGED);
   };
   return (
