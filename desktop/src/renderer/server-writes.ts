@@ -34,6 +34,8 @@ export class Refusal extends Error {
     message: string,
     readonly status: number,
     readonly said: string,
+    /** The key may not do this at all: the action is off now. */
+    readonly off = false,
   ) {
     super(message);
   }
@@ -73,7 +75,8 @@ export function serverWrites<R extends string>(kind: Kind<R>) {
     return `The key this app signed in with may not ${all.length > 1 ? `${all.slice(0, -1).join(", ")} or ${all[all.length - 1]}` : all[0]}.`;
   };
 
-  function useWrites(profile: string): Writes<R> {
+  /** `says`: the page these are used on tells what the key may not do, so no notice does. */
+  function useWrites(profile: string, says = false): Writes<R> {
     const api = useAxe();
     const toast = useToast();
     const conn = useConnection();
@@ -105,7 +108,7 @@ export function serverWrites<R extends string>(kind: Kind<R>) {
           refused.set(profile, r.status === 403 ? { ...now, denied: new Set(now.denied).add(right) } : { ...now, gone: new Set(now.gone).add(right) });
           changed();
         }
-        throw new Refusal(r.status === 403 ? mayNot([right]) : old ? "This server is too old for that. Update it to use it here." : kind.plain(r.error), r.status, r.error);
+        throw new Refusal(r.status === 403 ? mayNot([right]) : old ? "This server is too old for that. Update it to use it here." : kind.plain(r.error), r.status, r.error, r.status === 403);
       },
       [api, offline, profile],
     );
@@ -117,7 +120,7 @@ export function serverWrites<R extends string>(kind: Kind<R>) {
         toast.success(said(await send(action)), undefined, kind.about(action));
         return true;
       } catch (e) {
-        toast.error("That did not work", e instanceof Error ? e.message : String(e), kind.about(action));
+        if (!(says && e instanceof Refusal && e.off)) toast.error("That did not work", e instanceof Error ? e.message : String(e), kind.about(action));
         return false;
       } finally {
         going.current.delete(id);

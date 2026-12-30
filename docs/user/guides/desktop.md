@@ -944,7 +944,7 @@ shown last, also when the window was closed or a web page or widget has focus.
 
 | Group | Sections | Saves |
 |---|---|---|
-| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Reset…** for the paired Telegram account; **Delete Profile…**); **Bots** (applied at once; see [Bots](#bots)); **Nodes** (this Mac's own node first; applied at once; see [Nodes](#nodes)); **Runtimes** (applied at once; see [Runtimes](#runtimes)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection with **Discard** / **Save** or **Save & Reconnect**; the others at once |
+| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Reset…** for the paired Telegram account; **Delete Profile…**); **Bots** (applied at once; see [Bots](#bots)); **Nodes** (this Mac's own node first; applied at once; see [Nodes](#nodes)); **Runtimes** (applied at once; see [Runtimes](#runtimes)); **Routing** (applied at once; see [Routing](#routing)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection with **Discard** / **Save** or **Save & Reconnect**; the others at once |
 | **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly; **App icon**, see [App icon](#app-icon); and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Privacy** (see [Step 6c](#6c-privacy-and-problem-reports)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
@@ -1060,6 +1060,34 @@ off; nothing is saved up for later. With a key that may not change runtimes the
 actions are off and the page says so. An action the server does not have is not
 shown. A bot can open these pages with `axe rc`, but only you can press the
 actions.
+
+#### Routing
+
+**Settings → Routing** shows which runtime does which work and which one takes
+over (`desktop/src/renderer/components/routing-settings.tsx`): the
+[rules](../concepts/runtimes.md) for tasks, in the order the server applies them,
+then each bot with its runtime and backup. The first line that fits a task
+decides, so **Everything else** is last. Without a rule for it, a task starts on
+any Claude and then on what its bot runs on. A line says so when nothing in it is
+ready, no node has it, or another rule always comes first.
+
+| Action | What it does | Asks first |
+|---|---|---|
+| **Add rule** | For tasks with a label, on a repo, of a bot or of a goal, for a kind of work, or for everything else: the runtime that does it, and the fallbacks in order. Only runtimes your nodes have are offered. The page warns when a bot's tasks would be left without a runtime that is ready, and names the rules the new one goes before | No |
+| **Change…** | Puts a rule with other runtimes in the place of this one. Work is never without a rule in between | No |
+| **Remove…** | The question says what takes over. What runs now goes on, and a started task keeps the runtime it began on | Yes |
+| A bot's line | Its **Runtime** and **Backup**, the same page as under [Bots](#bots), and what the server tries for it, in order, with the reason. When runs on one channel have a rule of their own, you can look at each channel | On its page |
+| **Check a task** | Finds a task by number or title and shows what the server tries for it, in order, and which rule decides: the same as `axe rule explain` | No |
+
+A rule with several conditions, a model, an effort or a node, one for a channel,
+and one that a bot made are shown whole. Axe only removes those; to change one
+use [`axe rule`](../concepts/runtimes.md).
+
+**⌘K** finds `add rule`, `check a task`, and a bot's page by its name with
+`routing`. Without a connection the last rules stay, with their age, and every
+action is off; nothing is saved up for later. What your key may not do is off,
+with the reason, and what the server does not have is not shown. A bot can open
+these pages with `axe rc`, but only you can press the actions.
 
 #### App icon
 

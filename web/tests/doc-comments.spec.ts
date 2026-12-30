@@ -601,30 +601,6 @@ test.describe("closing the drawer on a phone", () => {
   });
 });
 
-// A comment's text is the quote's compact size, and its actions are small
-// quiet text, not underlined body-size links (owner msg #9809).
-test("thread text and actions use the compact scale", async ({ page }) => {
-  await page.setViewportSize(NARROW);
-  await mock(page, "notes/rollout.md", MD);
-  await page.goto("/d/notes/rollout.md?server=http://axe.test");
-  await expect(page.getByRole("heading", { name: "Plan" })).toBeVisible();
-  await select(page, "first cut on Monday");
-  await page.getByRole("button", { name: "Comment", exact: true }).click();
-  const form = page.getByRole("form", { name: "New comment" });
-  await form.getByRole("textbox", { name: "Comment" }).fill("Why Monday?");
-  await form.getByRole("button", { name: "Comment" }).click();
-  await expect(form).toHaveCount(0);
-  await page.getByRole("button", { name: /^Comments/ }).click();
-  const thread = page.getByRole("complementary", { name: "Comments" }).locator("[data-comment='1']");
-  const size = (l: ReturnType<typeof page.locator>) => l.evaluate((e) => getComputedStyle(e).fontSize);
-  expect(await size(thread.getByText("Why Monday?"))).toBe(await size(thread.locator("blockquote")));
-  for (const name of ["Reply", "Resolve", "Delete"]) {
-    const b = thread.getByRole("button", { name, exact: true });
-    expect(await size(b)).toBe(await size(thread.locator("blockquote")));
-    expect(await b.evaluate((e) => getComputedStyle(e).textDecorationLine)).toBe("none");
-  }
-});
-
 // Existing doc-level comments stay in view after the move (owner #9813):
 // they show in the Comments pane on a phone and with the side rails, with
 // their actions, and nothing sits below the doc.

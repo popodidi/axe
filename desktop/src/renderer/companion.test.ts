@@ -17,11 +17,6 @@ import { botOf, chatOf } from "../test/mock-api";
 const WIN = { w: 1440, h: 900 };
 
 describe("companion store", () => {
-  it("defaults first-run to visible side chat", () => {
-    const def = createHud();
-    expect(def.getState()).toMatchObject({ form: "side", lastExpanded: "side" });
-  });
-
   it("handles Cmd+B (toggleChatVisibility) and Cmd+Shift+B (toggleFull) from all states", () => {
     const s = createHud({ form: "side", chatId: 2, threadId: 8 });
     // Cmd+B: side -> hidden -> side

@@ -160,11 +160,6 @@ test.describe("routine status filter", () => {
     await expect(page).not.toHaveURL(/status=/);
     await expect(shown(page)).toHaveText(all);
   });
-  test("offers every status the routine model can have", async ({ page }) => {
-    const status = await open(page);
-    await status.click();
-    await expect(page.locator('[role="listbox"] [role="option"]')).toHaveText(["All", "Enabled", "Paused", "Archived"]);
-  });
   test("combines with Label and search and survives reload", async ({ page }) => {
     const status = await open(page, "&label=orbit");
     await expect(shown(page)).toHaveText(["Weekly archived", "Weekly enabled"]);

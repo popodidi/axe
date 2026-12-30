@@ -100,6 +100,19 @@ describe("Settings → Voice (this Mac)", () => {
 });
 
 describe("Settings → Nodes → Speech-to-text", () => {
+  it("does not call a model in use that is not downloaded yet", async () => {
+    const api = new MockApi();
+    api.nodes = [{ name: "mac", state: "active", connected: true }];
+    const { user } = await ready(api);
+    const dialog = await openSettings(user);
+    api.nodeStt.set("mac", { configured: "whisper-small", active: "whisper-small", default: "sensevoice-small", models: sttModels() });
+    await openNode(user, dialog, "mac");
+    await user.click(await waitFor(() => dialog.querySelector<HTMLElement>("[data-part=speech]")!));
+    const list = await within(dialog).findByRole("radiogroup", { name: "Speech model on mac" });
+    expect(list.textContent).not.toContain("in use");
+    expect(within(list).getAllByRole("listitem")[1]!.textContent).toContain("chosen, not downloaded yet");
+  });
+
   it("shows only the node's reported models and sets one on the server", async () => {
     const api = new MockApi();
     api.nodes = [
@@ -121,6 +134,7 @@ describe("Settings → Nodes → Speech-to-text", () => {
     await user.click(within(dialog).getByRole("button", { name: "Nodes", current: false }));
     const gpu = await speech("gpu-1");
     expect(within(gpu).getAllByRole("radio").map((r) => (r as HTMLInputElement).value)).toEqual(["sensevoice-small", "whisper-small"]);
+    expect(within(gpu).getAllByRole("listitem")[0]!.textContent).toContain("in use");
     // Picking one it lacks sets it and the node downloads it.
     await user.click(within(gpu).getAllByRole("radio")[1]);
     expect(calls(api, "setNodeStt")).toEqual([["gpu-1", "whisper-small"]]);

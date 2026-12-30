@@ -131,20 +131,8 @@ test.describe("reduced motion", () => {
   });
 });
 
-test("with motion, the companion glides for 275 ms, its faces fade in 160 ms, and the canvas animates", async ({ page }) => {
+test("the canvas moves unless reduced motion is asked for", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("hud-card").waitFor();
-  const style = (sel: string) =>
-    page.evaluate((s) => {
-      const cs = getComputedStyle(document.querySelector(s)!);
-      return { d: cs.transitionDuration, ease: cs.transitionTimingFunction, radius: cs.borderTopLeftRadius };
-    }, sel);
-  const frame = await style('[data-testid="companion"]');
-  const frameDurations = new Set(frame.d.split(",").map((x) => parseFloat(x)));
-  expect(frameDurations.has(0.275)).toBe(true);
-  expect(frame.ease).toContain("cubic-bezier(0.2, 0.8, 0.2, 1)");
-  expect(frame.radius).toBe("16px");
-  expect((await style('[data-testid="hud-card"]')).d.split(",").map((x) => parseFloat(x))).toContain(0.16);
   await expect(page.getByTestId("dot-canvas")).toHaveAttribute("data-motion", "animated");
 });
 

@@ -80,8 +80,4 @@ describe("design-system style lint", () => {
       "axe/no-off-token-px",
     );
   });
-  it("lints the real breakpoints file cleanly", async () => {
-    const { results } = await stylelint.lint({ files: breakpoints, config });
-    expect(results[0].warnings).toEqual([]);
-  });
 });

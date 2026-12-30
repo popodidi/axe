@@ -267,8 +267,8 @@ function Shell() {
   const openAt = useCallback((at?: SettingsSection, page?: SettingsPage["page"]) => {
     // ⌘K would stay open under the dialog.
     if (store.getState().cmdk) store.getState().setCmdk(false);
-    // Bots, Nodes or Runtimes asked for again starts at its list, not at the page left open.
-    setTarget({ section: at, ...(at === "runtimes" || at === "bots" || at === "nodes" ? { page: page ?? { k: "list" } } : {}) });
+    // Bots, Nodes, Runtimes or Routing asked for again starts at its list, not at the page left open.
+    setTarget({ section: at, ...(at === "runtimes" || at === "bots" || at === "nodes" || at === "routing" ? { page: page ?? { k: "list" } } : {}) });
     setSettings((wasOpen) => {
       if (!wasOpen) setOpened((n) => n + 1);
       return true;

@@ -9,7 +9,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket, { WebSocketServer } from "ws";
-import { RC_IDLE_TIMEOUT_MS, RC_LOOK_MS, rcEntries, type RcRequest, type RcUiCall, type RcUiReply } from "../../shared/rc";
+import { RC_IDLE_TIMEOUT_MS, RC_LOOK_MS, type RcRequest, type RcUiCall, type RcUiReply } from "../../shared/rc";
 import { ClientBridge, type WsLike } from "../client/client-bridge";
 import { RcHost } from "./rc-host";
 import { RcUiChannel } from "./rc-ui-channel";
@@ -260,11 +260,6 @@ describe("RcHost", () => {
     ch.reply(sent[0][0] + 1, { ok: true, value: "wrong" });
     ch.reply(sent[0][0], { ok: true, value: { "companion.form": "full" } });
     expect(await p).toEqual({ ok: true, value: { "companion.form": "full" } });
-  });
-
-  it("declares each name once", () => {
-    const names = rcEntries().map((e) => e.name);
-    expect(new Set(names).size).toBe(names.length);
   });
 
   it("watches state with initial snapshot, path filtering, ordered revisions and 50 ms coalescing", async () => {

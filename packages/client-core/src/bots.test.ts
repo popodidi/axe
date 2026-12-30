@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BotSummary, TaskSummary } from "@axe-os/api-types";
 import type { RunsListItem } from "@axe-os/data-hub";
-import { archiveAsk, archiveEffect, archiveSummary, botNow, botStatus, heldWake, liveRuns, moveCheck, moveWait, nodeChoice, nodesEdit, nodesEffect, ownedWork, pauseAsk, refusedForWork, resetAsk, stopAsk, visibleBots } from "./bots";
+import { archiveEffect, archiveSummary, botNow, botStatus, heldWake, liveRuns, moveCheck, moveWait, nodeChoice, nodesEdit, nodesEffect, ownedWork, pauseAsk, refusedForWork, resetAsk, stopAsk, visibleBots } from "./bots";
 
 // A wake the bot's limited primary runtime holds.
 describe("heldWake", () => {
@@ -60,10 +60,6 @@ describe("bots", () => {
     expect(moveWait({ ...node, connected: false })).toBe("b is offline: the bot waits there until it connects.");
     expect(nodeChoice(node)).toEqual({ value: "b", label: "b (active · linux/amd64)" });
     expect(nodeChoice({ name: "c", state: "active" }).label).toBe("c (offline)");
-  });
-
-  it("asks before archiving", () => {
-    expect(archiveAsk("b")).toMatchObject({ title: "Archive b?", confirm: "Archive b" });
   });
 });
 

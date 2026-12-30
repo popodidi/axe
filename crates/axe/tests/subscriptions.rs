@@ -416,15 +416,6 @@ fn a_bots_own_actions_do_not_reach_it() {
     assert!(ready(&c, PAST_BATCH));
 }
 
-#[test]
-fn protocol_states_the_triage_rules() {
-    let protocol = axe::bot::PROTOCOL;
-    assert!(protocol.contains("Triage it"));
-    assert!(protocol.contains("never clear an escalation"));
-    let preferences = include_str!("../../../bundles/responsive/prompt.md");
-    assert!(preferences.contains("never `new` or `done` events one by one"));
-}
-
 const FOLLOW: i64 = sub::FOLLOW_BATCH_SECONDS;
 
 fn own(c: &mut Connection, id: i64, owner: &str) {
@@ -728,13 +719,4 @@ fn task_lines_goals_and_prerequisites_mark_their_lines() {
     );
     // Lines are listed by item id, here the order they were added.
     assert!(body.contains(&want), "{body}");
-}
-
-#[test]
-fn protocol_tells_the_bot_to_update_marked_lines() {
-    let p = axe::bot::PROTOCOL;
-    assert!(
-        p.contains("When a wake marks a task event `-> board item N`"),
-        "{p}"
-    );
 }

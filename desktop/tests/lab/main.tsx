@@ -23,7 +23,6 @@ import "@axe-os/ui/styles/brand-tokens.css";
 import "@axe-os/ui/styles/accent-tokens.css";
 import "@axe-os/ui/styles/app-tokens.css";
 import "../../src/renderer/styles/desktop-tokens.css";
-import "./button-variants.css";
 import { createRoot } from "react-dom/client";
 import { App } from "../../src/renderer/app";
 import { createHud } from "../../src/renderer/hud-store";
@@ -109,11 +108,8 @@ if (state === "history") {
 // `?state=buttons`: bot buttons (task 3755) in cos's chat: the owner's
 // example (text, OK/Changes, a task card and a doc card), 3 and 5 buttons
 // with long labels, a message whose press the server already recorded
-// (decided), and buttons in the read-only bot-to-bot chat. `&variant=b|c`
-// shows a proposal that did not ship (button-variants.css).
+// (decided), and buttons in the read-only bot-to-bot chat.
 if (state === "buttons") {
-  const variant = new URLSearchParams(location.search).get("variant");
-  if (variant) document.documentElement.dataset.buttons = variant;
   api.messages.set(1, []);
   api.messages.set(3, []);
   const DOC = "doc:team/design/data-hub.md";
@@ -875,14 +871,13 @@ if (new URLSearchParams(location.search).get("placement")) {
   if (t) Object.assign(t, { state: "pending", status: "pending", pinned_node: "node:mac" });
 }
 // `&privacy=1`: a version with an address to send to, whose user has not been
-// asked (&privacy=basic: the server's admin allows only Basic). Nothing runs,
-// which the question waits for.
+// asked. Nothing runs, which the question waits for.
 const privacy = new URLSearchParams(location.search).get("privacy");
 if (privacy) {
   api.runs = api.runs.filter((r) => !r.live);
   api.botRuns = api.botRuns.filter((r) => !r.live);
 }
-if (privacy) api.privacyState = { ...api.privacyState, blocked: null, notice: true, ...(privacy === "basic" ? { serverMax: "basic" as const } : { question: { wording: 1 as const, again: false } }) };
+if (privacy) api.privacyState = { ...api.privacyState, blocked: null, notice: true, question: { wording: 1, again: false } };
 // `&runs=1`: synthetic bot runs with logs (runs.ts), for the run view.
 const runs = new URLSearchParams(location.search).get("runs") ? seedRuns(api) : undefined;
 Object.assign(window, { lab: { api, hud, workspace, mic: fakeRecorder, runs } });

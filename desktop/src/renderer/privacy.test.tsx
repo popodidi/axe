@@ -204,9 +204,9 @@ describe("the setup", () => {
     expect(await within(settings).findByRole("switch", { name: "Usage" })).toBeTruthy();
   });
 
-  it("says nothing that is not true", async () => {
-    const api = new MockApi(new Map(), false);
-    mountApp(api);
+  it("says nothing in a version without an address", async () => {
+    const { user } = mountApp(new MockApi(new Map(), false));
+    await user.click(await screen.findByRole("button", { name: /^ChatGPT/ }));
     await settle();
     expect(screen.queryByTestId("setup-notice")).toBeNull();
   });

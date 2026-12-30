@@ -254,7 +254,7 @@ function Missing({ data, node: name }: { data: RuntimesData; node: string }) {
   return <Waiting>Loading…</Waiting>;
 }
 
-function Bar({ bar }: { bar: QuotaBar }) {
+function Bar({ bar, old }: { bar: QuotaBar; /** What was last known. */ old: boolean | undefined }) {
   const share = bar.meter.share;
   return (
     <span className={own.quota} title={bar.note ?? undefined}>
@@ -262,7 +262,7 @@ function Bar({ bar }: { bar: QuotaBar }) {
         {bar.window} {bar.meter.text}
       </span>
       {share !== null && (
-        <svg className={own.meter} viewBox="0 0 100 4" preserveAspectRatio="none" data-over={bar.meter.over || undefined} aria-hidden="true">
+        <svg className={own.meter} viewBox="0 0 100 4" preserveAspectRatio="none" data-over={bar.meter.over || undefined} data-old={old || undefined} aria-hidden="true">
           <rect width="100" height="4" className={own.track} />
           <rect width={share * 100} height="4" fill="currentcolor" />
         </svg>
@@ -389,7 +389,7 @@ function Line({ row, writes, go, many }: { row: RuntimeRow; writes: Writes; go: 
         <span className={own.name}>{row.title}</span>
         <span className={own.facts}>{facts.join(" · ")}</span>
       </button>
-      {bar && <Bar bar={bar} />}
+      {bar && <Bar bar={bar} old={row.node.old} />}
       <FixButton row={row} writes={writes} go={go} />
       <Menu row={row} writes={writes} go={go} />
     </li>
@@ -434,7 +434,7 @@ function DetailPage({ row, node: nodeName, data, rename, writes, go, onBack }: {
         </Row>
         {bars.map((b) => (
           <Row key={b.window} label={b.window} hint={b.note ?? undefined}>
-            <Bar bar={{ ...b, window: "" }} />
+            <Bar bar={{ ...b, window: "" }} old={row.node.old} />
           </Row>
         ))}
       </Panel>

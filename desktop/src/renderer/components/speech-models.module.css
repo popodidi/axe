@@ -28,7 +28,6 @@
 }
 .pick input {
   margin: var(--space-4px) 0 0;
-  accent-color: var(--action-bg);
 }
 .pick input:disabled {
   cursor: not-allowed;

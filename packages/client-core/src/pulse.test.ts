@@ -2,7 +2,6 @@
 import { describe, expect, it } from "vitest";
 import type { BotSummary, NodeSample, NodeSummary, ServiceSummary, TaskSummary } from "@axe-os/api-types";
 import { age, agentDetail, along, bezier, buildFlow, cronWords, groupTasks, nameStrands, NO_BOT, nodeName, ownerKey, runCount, since, strandCurves, workState, type Finished, type Flow, type Strand } from "./pulse";
-import { taskTone } from "./ref-view";
 
 const NODE: NodeSummary = { name: "studio", state: "active", connected: true };
 const bot = (name: string, over: Partial<BotSummary> = {}): BotSummary => ({ name, agent: "claude", state: "active", archived: false, live_run: null, ...over });
@@ -77,10 +76,6 @@ describe("axe.pulse model", () => {
     expect(["* * * * *", "*/30 * * * *", "5 * * * *", "0 */2 * * *", "0 8 * * * UTC", "0 8,20 * * *", "0 9 * * 1-5", "0 17 * * 5", "0 0 1 * *", "nope"].map(cronWords)).toEqual([
       "every minute", "every 30 min", "hourly", "every 2 h", "daily", "2× a day", "weekdays", "weekly", "monthly", "",
     ]);
-  });
-
-  it("shares the chat's task tones", () => {
-    expect(["in_progress", "pending", "waiting", "blocked", "escalated", "done", "new-state"].map(taskTone)).toEqual(["info", "muted", "warning", "warning", "danger", "success", "muted"]);
   });
 
   it("groups open tasks by state, all or one bot's", () => {

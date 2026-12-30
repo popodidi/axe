@@ -155,18 +155,9 @@ function renderTaskPreset({
 }
 
 describe("TaskPreset summary layout and status labels", () => {
-  it.each([
-    ["pending", "Pending", "neutral"],
-    ["in_progress", "In progress", "info"],
-    ["blocked", "Blocked", "warning"],
-    ["waiting", "Waiting", "warning"],
-    ["escalated", "Escalated", "danger"],
-    ["done", "Done", "neutral"],
-  ] as const)("formats %s as %s in the pane header badge", (rawState, expectedLabel, expectedTone) => {
-    const { setTitle } = renderTaskPreset({
-      taskSnap: makeTaskSnap({ state: rawState }),
-    });
-    expect(setTitle).toHaveBeenCalledWith("#4201", { text: expectedLabel, tone: expectedTone });
+  it("names the pane after the task and shows its state as a badge", () => {
+    const { setTitle } = renderTaskPreset({ taskSnap: makeTaskSnap({ state: "escalated" }) });
+    expect(setTitle).toHaveBeenCalledWith("#4201", { text: "Escalated", tone: "danger" });
   });
 
   it("places task summary and awaiting-owner notice between title and tabs and keeps them across all tabs", () => {

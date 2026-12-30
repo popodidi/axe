@@ -46,8 +46,8 @@ export type BotActions = {
   dialogs: ReactNode;
 };
 
-export function useBotActions({ profile, active = true, onSettings, onRenamed, onArchived }: { profile: string; /** The profile is in use. */ active?: boolean; onSettings?: (page: BotsPage) => void; onRenamed?: (from: string, to: string) => void; onArchived?: (bot: string) => void }): BotActions {
-  const writes = useBotWrites(profile);
+export function useBotActions({ profile, active = true, says = false, onSettings, onRenamed, onArchived }: { profile: string; /** The profile is in use. */ active?: boolean; /** The page says what the key may not do. */ says?: boolean; onSettings?: (page: BotsPage) => void; onRenamed?: (from: string, to: string) => void; onArchived?: (bot: string) => void }): BotActions {
+  const writes = useBotWrites(profile, says);
   const [asked, setAsked] = useState<Asked | null>(null);
   // Another profile is in use now: nothing asked for on this one goes to it.
   if (asked && (asked.profile !== profile || !active)) setAsked(null);

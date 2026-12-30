@@ -318,7 +318,7 @@ export class ClientBridge extends ServerLink<Response, BodyInit> {
 
   /** A bot's or task's runtime config with its placement (`plan`, `tuples`); read-only. */
   async placement(of: PlacementOf, signal?: AbortSignal): Promise<Result<unknown>> {
-    const q = "task" in of ? `task=${of.task}` : `bot=${encodeURIComponent(of.bot)}`;
+    const q = "task" in of ? `task=${of.task}` : `bot=${encodeURIComponent(of.bot)}${of.channel ? `&channel=${of.channel}` : ""}`;
     return this.request<unknown>("GET", `/api/runtime-config?${q}`, undefined, signal);
   }
 
