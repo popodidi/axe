@@ -331,8 +331,9 @@ describe("the first chat", () => {
   it("greets in full chat without a model, and says when bots work", async () => {
     const { greeting, hud, api } = await chat();
     expect(hud.getState().form).toBe("full");
-    expect(within(greeting).getByRole("heading").textContent).toBe("Hi, I'm scout.");
-    expect(greeting.textContent).toContain("I work while this Mac is awake.");
+    expect(within(greeting).getByRole("heading").textContent).toBe("Start with one thing on your list.");
+    expect(greeting.textContent).toContain("Give scout something you were going to do today");
+    expect(greeting.textContent).toContain("Work runs while this Mac is awake and Axe is running.");
     expect(called(api, "sendMessage")).toEqual([]);
   });
 
@@ -367,10 +368,33 @@ describe("the first chat", () => {
     expect(called(api, "sendMessage")).toEqual([]);
   });
 
-  it("Just chat puts the cursor in the composer; the bot's own word leaves the starters", async () => {
+  it("an example fills the message box, sends nothing, and makes way for the other one", async () => {
     const { api, user } = await chat();
-    await user.click(starter(/^Just chat/));
+    await user.click(starter(/^Product/));
+    await eventually(() => expect(composer().textContent).toContain("Fix [bug] in [project folder] and open the preview."));
     await waitFor(() => expect(composer().contains(document.activeElement)).toBe(true));
+    await user.click(starter(/^Launch/));
+    await eventually(() => expect(composer().textContent).toContain("Draft the launch post from this week's changes in [project folder]"));
+    expect(composer().textContent).not.toContain("Fix [bug]");
+    api.folder = "/Users/me/Projects/site";
+    await user.click(starter(/^Work on a folder/));
+    await eventually(() => expect(composer().textContent).toContain("changes in /Users/me/Projects/site and open the draft."));
+    expect(composer().textContent).not.toContain("[project folder]");
+    expect(called(api, "sendMessage")).toEqual([]);
+  });
+
+  it("an example keeps what the owner already wrote", async () => {
+    const { api, user } = await chat();
+    api.folder = "/Users/me/Projects/site";
+    await user.click(starter(/^Work on a folder/));
+    await user.click(starter(/^Product/));
+    await eventually(() => expect(composer().textContent).toContain("Fix [bug]"));
+    expect(composer().textContent).toContain("Work in /Users/me/Projects/site.");
+    expect(called(api, "sendMessage")).toEqual([]);
+  });
+
+  it("the bot's own word leaves the hint", async () => {
+    const { api } = await chat();
     await act(async () => void api.say(1, "bot:scout", "Hello, I am here."));
     await eventually(() => expect(screen.getByText("Hello, I am here.")).toBeTruthy());
     expect(screen.getByTestId("first-chat")).toBeTruthy();

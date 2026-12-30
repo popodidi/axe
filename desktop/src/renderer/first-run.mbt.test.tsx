@@ -237,7 +237,7 @@ async function check(m: Model, r: Real) {
     expect(screen.getByTestId("chat-title-trigger").textContent).toContain(bot);
     if (m.window) {
       expect(r.api.profiles.profiles[0]!.setup).toBeUndefined();
-      expect(within(screen.getByTestId("first-chat")).getByRole("heading").textContent).toBe(`Hi, I'm ${bot}.`);
+      expect(screen.getByTestId("first-chat").textContent).toContain(`Give ${bot} something you were going to do today`);
     }
     cov.invariant("lands_in_chat");
     return;

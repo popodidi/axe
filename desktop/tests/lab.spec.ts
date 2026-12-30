@@ -279,10 +279,13 @@ for (const scheme of ["dark", "light"] as const)
 
       // Full chat, the list folded, the cursor in the composer.
       const greeting = page.getByTestId("first-chat");
-      await expect(greeting.getByRole("heading", { name: "Hi, I'm scout." })).toBeVisible();
+      await expect(greeting.getByRole("heading", { name: "Start with one thing on your list." })).toBeVisible();
       await expect(page.locator('[data-testid="hud"]')).toHaveAttribute("data-form", "full");
       await expect(page.locator('[data-pane="primary"] [data-composer="primary"]')).toBeFocused();
-      await expect(greeting.locator("[data-starter]")).toHaveCount(3);
+      await expect(greeting.locator("[data-starter]")).toHaveCount(4);
+      // A window too small for all of it shows the top, not the end.
+      await expect(greeting.getByRole("heading")).toBeInViewport({ ratio: 1 });
+      await expect(page.locator('[data-control="chat-to-end"]')).toHaveCount(0);
       expect(await greeting.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
       await page.screenshot({ path: info.outputPath("8-first-chat.png") });
 

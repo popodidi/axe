@@ -97,21 +97,25 @@ Nothing else needs to be installed. Only work with git repositories needs
 `git`, which macOS gets with Apple's command line developer tools: a task with
 a repository says so on a Mac without them.
 
-**Create bot** then opens its chat in **Full** with a greeting and three ways to start:
+**Create bot** then opens its chat in **Full** with **Start with one thing on
+your list**: give the bot something you were going to do today, and say how
+you'd like to see the result. Four buttons help:
 
+- **Product** and **Launch** put an example in the message box: fixing a bug and
+  opening the preview, or drafting a launch post. Change the words in brackets,
+  then send it yourself.
 - **Show me around** starts [the tour](#the-tour): a few minutes to one real
   result about your own work.
 - **Work on a folder** lets you pick a folder on this Mac and puts its path in
-  the message box.
-- **Just chat** puts the cursor there.
+  the message box, in place of an example's **[project folder]**.
 
-The greeting stays until your first message. The list of bots opens by itself
+This hint stays until your first message. The list of bots opens by itself
 once you have a second chat, and **Turn on notifications** is offered after the
 first answer ([Notifications](#5d-notifications)). To change the bot, click its
 name at the top of the chat, then **Settings**; **Rename…** there keeps its
-chats, tasks and routines. Your bots work while this Mac is awake; on
-[Axe Cloud](https://cloud.axe-os.io) or your own server they go on while it
-sleeps.
+chats, tasks and routines. Work runs while this Mac is awake and
+Axe is running; on [Axe Cloud](https://cloud.axe-os.io) or your own server it
+goes on while the Mac sleeps.
 
 Quitting midway resumes where you were. A profile you had before stays as it
 is and never shows these screens.
