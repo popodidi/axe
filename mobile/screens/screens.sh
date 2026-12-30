@@ -100,8 +100,11 @@ control() {
 control before
 walk flow.yaml light log-light
 walk flow.yaml dark log-dark
-walk breakout.yaml light log-breakout
+# The last pictures are worth having whatever the break-out says.
+held=0
+walk breakout.yaml light log-breakout || held=$?
 control after
-node "$here/held.mjs" "$out" ${PACKETS:+"$PACKETS"}
+[ "$held" != 0 ] || node "$here/held.mjs" "$out" ${PACKETS:+"$PACKETS"} || held=$?
 large
 walk large.yaml light log-large
+exit "$held"

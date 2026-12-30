@@ -5,7 +5,10 @@ appId: io.axeos.mobile.edge
 - launchApp
 - extendedWaitUntil: { visible: "Search", timeout: 60000 }
 - tapOn: "Search"
+# The keyboard comes up under the field: a tap on the way hits a key.
+- waitForAnimationToEnd: { timeout: 5000 }
 - tapOn: { id: "search-input" }
+- eraseText: 3
 - inputText: "calendar"
 - extendedWaitUntil: { visible: { id: "result-widget-calendar-load" }, timeout: 10000 }
 - tapOn: { id: "result-widget-calendar-load" }

@@ -6,7 +6,10 @@ appId: io.axeos.mobile.edge
 - launchApp
 - extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 60000 }
 - tapOn: "Search"
+# The keyboard comes up under the field: a tap on the way hits a key.
+- waitForAnimationToEnd: { timeout: 5000 }
 - tapOn: { id: "search-input" }
+- eraseText: 3
 - inputText: "breakout"
 - extendedWaitUntil: { visible: { id: "result-widget-breakout-a" }, timeout: 10000 }
 - tapOn: { id: "result-widget-breakout-a" }

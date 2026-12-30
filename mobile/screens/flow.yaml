@@ -94,7 +94,10 @@ appId: io.axeos.mobile.edge
 - tapOn: "Unpin"
 - extendedWaitUntil: { notVisible: { id: "pin-widget:sales" }, timeout: 10000 }
 - tapOn: "Search"
+# The keyboard comes up under the field: a tap on the way hits a key.
+- waitForAnimationToEnd: { timeout: 5000 }
 - tapOn: { id: "search-input" }
+- eraseText: 3
 - inputText: "wide"
 - tapOn: { id: "result-widget-wide-table" }
 - extendedWaitUntil: { visible: "rooms", timeout: 60000 }
