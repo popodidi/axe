@@ -119,7 +119,7 @@ export function UpdateSettings({ state }: { state: UpdateState | null }) {
               <div className={styles.statusMeta} data-testid="update-failure">
                 <span>{state.failure.reason}</span>
                 {offersManualDownload(state) && (
-                  <button type="button" className={styles.metaLink} data-command="updates.install" onClick={() => run(api.downloadUpdate())}>
+                  <button type="button" className={styles.metaLink} data-command="updates.install" data-control="update-manual" onClick={() => run(api.downloadUpdate())}>
                     Download manually ↗
                   </button>
                 )}
@@ -160,7 +160,7 @@ export function UpdateSettings({ state }: { state: UpdateState | null }) {
           Check Now
         </Button>
         {state?.phase === "available" && <Button data-command="updates.install" onClick={() => run(api.downloadUpdate())}>Download DMG ↗</Button>}
-        {state?.phase === "failed" && <Button data-command="updates.install" onClick={() => run(api.checkUpdates())}>Retry</Button>}
+        {state?.phase === "failed" && <Button data-command="updates.install" data-control="update-retry" onClick={() => run(api.checkUpdates())}>Retry</Button>}
         {state?.phase === "moved" && <Button data-command="updates.install" onClick={() => run(api.downloadUpdate())}>Download Axe Edge ↗</Button>}
         {state?.phase === "ready" && (
           <Button data-command="updates.install" data-control="update-install" variant="primary" onClick={() => run(api.installUpdate())}>
