@@ -767,6 +767,8 @@ enum Channel {
   CHANNEL_LINK_MENU = 157 [(name) = "link-menu"];
   CHANNEL_TERMINAL = 158;
   CHANNEL_TERMINAL_EVENT = 159 [(name) = "terminal-event"];
+  CHANNEL_FIND_IN_VIEW = 160 [(name) = "find-in-view"];
+  CHANNEL_FOUND_IN_VIEW = 161 [(name) = "found-in-view"];
 }
 
 // What you did to the data the window shows.
@@ -1274,6 +1276,7 @@ enum Shortcut {
   SHORTCUT_FOCUS_PANE = 16;
   SHORTCUT_RESIZE_PANE = 17;
   SHORTCUT_FOCUS_ADDRESS = 18;
+  SHORTCUT_FIND = 19;
 }
 
 // A type of pane. A widget you installed is only ever `custom`.
