@@ -280,7 +280,9 @@ export const voiceReady = (s: LocalStt | undefined | null) => {
 export function ModelOffer({ from, model, onAnswer }: { from: string; model: { label: string; sizeBytes: number }; onAnswer: (yes: boolean) => void }) {
   const no = useRef<HTMLButtonElement>(null);
   const answer = useRef(onAnswer);
-  answer.current = onAnswer;
+  useEffect(() => {
+    answer.current = onAnswer;
+  }, [onAnswer]);
   useEffect(() => {
     no.current?.focus({ preventScroll: true });
     const esc = (e: KeyboardEvent) => {
