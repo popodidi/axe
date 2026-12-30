@@ -564,9 +564,11 @@ const MessageList = memo(function MessageList({
   }
   const chatId = chat.id;
   const whole = draft || (!!list && !q.hasMore);
-  const facts = useRef({ whole, root: root?.m.id ?? null });
+  /** Every message is in the page: a long chat is drawn in chunks. */
+  const drawn = whole && shownCount >= total;
+  const facts = useRef({ whole: drawn, root: root?.m.id ?? null });
   useLayoutEffect(() => {
-    facts.current = { whole, root: root?.m.id ?? null };
+    facts.current = { whole: drawn, root: root?.m.id ?? null };
   });
   const findSource = useCallback<FindSource>(
     (report) =>

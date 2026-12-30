@@ -114,6 +114,8 @@ pub const FIND_SCAN_CAP: usize = 20_000;
 pub const FIND_BYTES_CAP: usize = 8 * 1024 * 1024;
 /// Messages with a match one [`find`] returns at most.
 pub const FIND_MATCH_CAP: usize = 2000;
+/// How long one [`find`] reads, give or take a message.
+pub const FIND_TIME_CAP: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// A change, told to the [`EventSink`] after its transaction commits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2646,6 +2648,7 @@ pub fn find(
         matches: Vec::new(),
         next: None,
     };
+    let since = std::time::Instant::now();
     let (mut read, mut bytes, mut last) = (0, 0, 0);
     let mut stmt = conn.prepare(
         "SELECT id, kind, text, refs, attachments, flags FROM chat_messages
@@ -2653,7 +2656,10 @@ pub fn find(
     )?;
     let mut rows = stmt.query(params![chat, before])?;
     while let Some(r) = rows.next()? {
-        if read == FIND_SCAN_CAP || bytes >= FIND_BYTES_CAP || found.matches.len() == FIND_MATCH_CAP
+        if read == FIND_SCAN_CAP
+            || bytes >= FIND_BYTES_CAP
+            || found.matches.len() == FIND_MATCH_CAP
+            || (read > 0 && since.elapsed() >= FIND_TIME_CAP)
         {
             found.next = Some(last);
             break;

@@ -241,8 +241,8 @@ the text without its Markdown marks, link addresses, formulas and diagrams, the
 transcript of a voice note and the label of a pressed button. Threads are chats
 of their own and are not included.
 
-One call reads at most 20,000 messages or about 8 MiB of text and returns at
-most 2,000 messages. When there is more, `next` is the `before` of the following
+One call reads at most 20,000 messages, about 8 MiB of text or for about five
+seconds, and returns at most 2,000 messages. When there is more, `next` is the `before` of the following
 page, also when this page has no match; it is `null` at the start of the chat.
 `q` has 1 to 1,000 characters and not only spaces; anything else is a 400.
 

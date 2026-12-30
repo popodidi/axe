@@ -104,23 +104,23 @@ fn without_form_links(text: &str) -> String {
     while let Some(at) = rest.find("http") {
         let (before, link) = rest.split_at(at);
         out.push_str(before);
-        let len = form_link(link);
-        let skip = if len > 0 { len } else { "http".len() };
-        if len == 0 {
-            out.push_str("http");
+        let (len, is_form) = address(link);
+        if !is_form {
+            out.push_str(&link[..len]);
         }
-        rest = &link[skip..];
+        rest = &link[len..];
     }
     out + rest
 }
 
-/// The length of the form link `s` starts with; 0: none.
-fn form_link(s: &str) -> usize {
+/// How far the address that `s` starts with goes, and whether it is a form
+/// link. One that is none holds no other: every byte is looked at once.
+fn address(s: &str) -> (usize, bool) {
     let Some(address) = ["http://", "https://"]
         .iter()
         .find_map(|p| s.strip_prefix(p))
     else {
-        return 0;
+        return ("http".len(), false);
     };
     let start = s.len() - address.len();
     let end = address
@@ -138,9 +138,9 @@ fn form_link(s: &str) -> usize {
             let token = at + mark.len();
             let spec = part(&run[token..]);
             let sig = part(run[token + spec..].strip_prefix('.')?);
-            (spec > 0 && sig > 0).then_some(start + token + spec + 1 + sig)
+            (spec > 0 && sig > 0).then_some((start + token + spec + 1 + sig, true))
         })
-        .unwrap_or(0)
+        .unwrap_or((start + end, false))
 }
 
 /// Where the `kind:id` words of `text` that name a ref in `known` are
@@ -360,6 +360,25 @@ mod tests {
         assert_eq!(fold("ÀÉ ΟΔΟΣ οδος ДА\u{a0}İ\tß"), "àé οδοσ οδοσ да İ ß");
         assert_eq!(count("aaaa", "aa"), 2);
         assert_eq!(count("aaaa", ""), 0);
+    }
+
+    #[test]
+    fn only_form_links_are_left_out() {
+        for (text, want) in [
+            ("a https://x/f#f=ab.cd b", "a  b"),
+            ("a https://x/http://y#f=ab.cd-http://z b", "a ://z b"),
+            ("a https://x/http://y b http", "a https://x/http://y b http"),
+            ("https://é http://#f=a.b", "https://é http://#f=a.b"),
+        ] {
+            assert_eq!(without_form_links(text), want, "{text}");
+        }
+        // As long as a message gets, in one run: read once, not once for each address.
+        let long = "http://".repeat(crate::messaging::TEXT_CAP / 7);
+        let since = std::time::Instant::now();
+        for _ in 0..100 {
+            assert_eq!(without_form_links(&long).len(), long.len());
+        }
+        assert!(since.elapsed().as_secs() < 5);
     }
 
     #[test]

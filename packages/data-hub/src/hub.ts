@@ -2088,7 +2088,8 @@ export class AxeDataHub {
       if (before === undefined || before < targetId) return { ok: true, value: { found: false } };
       const step = await this.loadOlderMessages(chatId, limit);
       if (!step.ok) return step;
-      if (step.value.loaded === 0) return { ok: true, value: { found: slice.ids.includes(targetId) } };
+      // Another load running beside this one can have brought the same page.
+      if (step.value.loaded === 0 && slice.ids[0] === before) return { ok: true, value: { found: slice.ids.includes(targetId) } };
     }
   }
 

@@ -36,7 +36,7 @@ export type ChatLane = {
   box(): HTMLElement | null;
   /** The first message when it is of another chat: a thread's root. */
   root(): number | null;
-  /** Every message of the chat is loaded. */
+  /** Every message of the chat is in the page. */
   whole(): boolean;
   /** Asks the server for the matches older than message `before`. Null: it cannot tell. */
   older: ((query: string, before: number | undefined) => Promise<OlderMatches | null>) | null;
@@ -80,8 +80,8 @@ export function chatFind(lane: ChatLane): FindSource {
     let asked = 0;
     /** Enter was pressed at the oldest match known so far. */
     let onward = false;
-    /** The match on its way into the page, and the way there. */
-    let coming: { direction: 1 | -1 } | null = null;
+    /** The match on its way into the page, and the way there. `within`: Enter went on inside its message since. */
+    let coming: { direction: 1 | -1; within: boolean } | null = null;
     let moves = 0;
     /** The page changed since it was read. */
     let dirty = false;
@@ -144,7 +144,7 @@ export function chatFind(lane: ChatLane): FindSource {
     };
 
     /** Shows the current match, loading the messages up to it first. */
-    const go = (direction: 1 | -1, typing: boolean) => {
+    const go = (direction: 1 | -1, typing: boolean, within = false) => {
       clearTimeout(timers.open);
       coming = null;
       const move = ++moves;
@@ -152,7 +152,7 @@ export function chatFind(lane: ChatLane): FindSource {
       const { id } = current;
       const article = articleOf(id);
       if (!article) {
-        coming = { direction };
+        coming = { direction, within };
         paint.current(-1);
         void lane.bring(id).then(
           (found) => {
@@ -199,8 +199,8 @@ export function chatFind(lane: ChatLane): FindSource {
     /** The match being loaded may be in the page now. */
     const arrived = () => {
       if (!coming || !current || !articleOf(current.id)) return;
-      const { direction } = coming;
-      const { id } = current;
+      const { direction, within } = coming;
+      const { id, nth } = current;
       coming = null;
       clearTimeout(timers.read);
       tally();
@@ -208,7 +208,8 @@ export function chatFind(lane: ChatLane): FindSource {
       // The page shows no match where the server saw one.
       if (i < 0) pass(id, direction);
       else {
-        set({ id, nth: direction > 0 ? hits[i].count - 1 : 0 });
+        const last = hits[i].count - 1;
+        set({ id, nth: within ? Math.min(nth, last) : direction > 0 ? last : 0 });
         mark();
         go(direction, false);
       }
@@ -225,6 +226,7 @@ export function chatFind(lane: ChatLane): FindSource {
     };
 
     const step = (direction: 1 | -1) => {
+      onward = false;
       const i = place();
       if (i < 0) return start();
       const nth = current!.nth - direction;
@@ -244,10 +246,11 @@ export function chatFind(lane: ChatLane): FindSource {
         else if (state !== "asking" && hits[0].text) to = { id: hits[0].id, nth: 0 };
         else return;
       }
+      const within = !!coming && to.id === current!.id;
       set(to);
       const now = to;
       paint.current(shown.findIndex((m) => m.hit.id === now.id && m.nth === now.nth));
-      go(direction, false);
+      go(direction, false, within);
       say();
     };
 

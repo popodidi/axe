@@ -127,6 +127,47 @@ describe("find in a chat", () => {
     expect(count()).toBe("1 of 1");
   });
 
+  it("keeps the presses made inside a message while it loads", async () => {
+    let go = () => {};
+    const { api, ids } = await open(400, { 390: "a heron", 90: "heron heron heron heron" });
+    const real = api.listMessages.bind(api);
+    const gate = new Promise<void>((r) => (go = r));
+    api.listMessages = async (...args) => (await gate, real(...args));
+    ctrlF();
+    type("heron");
+    await eventually(() => expect(count()).toBe("1 of 5"));
+    enter();
+    enter();
+    enter();
+    expect([count(), article(ids[90])]).toEqual(["4 of 5", null]);
+    go();
+    await eventually(() => expect(current()).toEqual({ id: ids[90], at: 6 }));
+    expect(count()).toBe("4 of 5");
+  });
+
+  it("forgets an Enter that waits for the server once you go the other way", async () => {
+    const pages: (() => void)[] = [];
+    const { api, ids } = await open(400, { 390: "new heron", 380: "heron", 90: "old heron" }, (api) => void (api.findScan = 250));
+    const real = api.findMessages.bind(api);
+    api.findMessages = async (...args) => {
+      await new Promise<void>((r) => pages.push(r));
+      return real(...args);
+    };
+    ctrlF();
+    type("heron");
+    await eventually(() => expect(pages).toHaveLength(1));
+    enter();
+    expect(current()!.id).toBe(ids[380]);
+    enter();
+    enter(main(), true);
+    expect(current()!.id).toBe(ids[390]);
+    pages[0]();
+    await eventually(() => expect(pages).toHaveLength(2));
+    pages[1]();
+    await eventually(() => expect(count()).toBe("1 of 3"));
+    expect(current()!.id).toBe(ids[390]);
+  });
+
   it("believes the page where the server saw something else", async () => {
     const { api, ids } = await open(400, { 200: "a **her**on", 50: "a heron" });
     // The mock's server reads Markdown as it is typed, so it misses the first; this one claims another.
