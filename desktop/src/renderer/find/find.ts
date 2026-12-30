@@ -189,7 +189,9 @@ export function findKeys(now: () => { form: string | null; paneId: string | null
     const primary = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     const key = e.key.toLowerCase();
     const esc = e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.shiftKey;
-    if (!esc && !(primary && (key === "g" || (key === "f" && !e.shiftKey)))) return;
+    // Without ⌘ a shell keeps Ctrl+F and Ctrl+G: there, as in other terminals, Ctrl+Shift+F opens find.
+    const shell = !mac && e.target instanceof Element && !!e.target.closest("[data-terminal] .xterm");
+    if (!esc && !(primary && (shell ? key === "f" && e.shiftKey : key === "g" || (key === "f" && !e.shiftKey)))) return;
     const { form, paneId } = now();
     const find = findFor(e, form, paneId);
     if (!find) return;

@@ -4,6 +4,7 @@
 // `HtmlDoc` adds the Rendered | Source switch.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TocEntry } from "../lib/doc-toc";
+import { frameFind, type FindMarks, type HtmlFind } from "../lib/frame-find";
 import { frameNonce, prepareHtml } from "../lib/html-frame";
 import { Tabs } from "./tabs";
 import styles from "./html-doc.module.css";
@@ -27,6 +28,8 @@ export type HtmlFrameHost = {
   openLink: (href: string, modifiers: Modifiers) => void;
   /** A right-click on a link, or on a picture, video or sound (`media`), which may be in one. */
   menu?: (href: string | undefined, media: boolean) => void;
+  /** The colors of find's marks now. */
+  findMarks: () => FindMarks;
 };
 
 type FrameMessage = Partial<Modifiers> & {
@@ -42,15 +45,26 @@ type FrameMessage = Partial<Modifiers> & {
   repeat?: boolean;
 };
 
+/** Brings the frame into view, for something inside it that is about to be. */
+function showFrame(f: HTMLIFrameElement | null, behavior: ScrollBehavior) {
+  if (!f) return;
+  const box = f.closest("[data-pane-body]")?.getBoundingClientRect();
+  const at = f.getBoundingClientRect();
+  if (at.top < (box?.top ?? 0) || (box && at.bottom > box.bottom)) f.scrollIntoView({ behavior });
+}
+
 export function HtmlFrame({
   title,
   html,
   onToc,
+  onFind,
   host,
 }: {
   title: string;
   html: string;
   onToc?: (toc: HtmlToc | null) => void;
+  /** Takes the page's own search while it is shown; needs a `host`. Keep it stable. */
+  onFind?: (find: HtmlFind | null) => void;
   host?: HtmlFrameHost;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -63,6 +77,21 @@ export function HtmlFrame({
   const [active, setActive] = useState("");
   const top = useRef(0);
   const ready = useRef(false);
+  const find = useMemo(
+    () =>
+      host &&
+      frameFind(
+        (message) => frame.current?.contentWindow?.postMessage(message, "*"),
+        () => showFrame(frame.current, "instant"),
+        host.findMarks,
+      ),
+    [host],
+  );
+  useEffect(() => {
+    if (!find || !onFind) return;
+    onFind(find.find);
+    return () => onFind(null);
+  }, [find, onFind]);
   // The served frame is sent its document when it asks, and each newer one
   // in place, at the same scroll position.
   const send = useRef(() => {});
@@ -87,6 +116,7 @@ export function HtmlFrame({
         f.dataset.sized = "";
       }
       if (!host) return;
+      find?.hear(d);
       const held: Modifiers = { metaKey: !!d.metaKey, ctrlKey: !!d.ctrlKey, shiftKey: !!d.shiftKey, altKey: !!d.altKey };
       if (d.axeFrame === "ready") {
         ready.current = true;
@@ -109,7 +139,7 @@ export function HtmlFrame({
     };
     addEventListener("message", listen);
     return () => removeEventListener("message", listen);
-  }, [host]);
+  }, [host, find]);
   useEffect(() => {
     if (!onToc) return;
     onToc(
@@ -120,12 +150,7 @@ export function HtmlFrame({
             jump: (id) => {
               const f = frame.current;
               if (!f) return;
-              const box = f.closest("[data-pane-body]")?.getBoundingClientRect();
-              const at = f.getBoundingClientRect();
-              if (at.top < (box?.top ?? 0) || (box && at.bottom > box.bottom)) {
-                const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-                f.scrollIntoView({ behavior: still ? "instant" : "smooth" });
-              }
+              showFrame(f, matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth");
               f.contentWindow?.postMessage({ axeToc: "jump", id }, "*");
             },
           }
@@ -152,6 +177,7 @@ export function HtmlDoc({
   html,
   source,
   onToc,
+  onFind,
   host,
 }: {
   path: string;
@@ -159,6 +185,8 @@ export function HtmlDoc({
   /** The file as code, for Source. */
   source: ReactNode;
   onToc?: (toc: HtmlToc | null) => void;
+  /** As in `HtmlFrame`: null while the source shows. */
+  onFind?: (find: HtmlFind | null) => void;
   host?: HtmlFrameHost;
 }) {
   const [view, setView] = useState("Rendered");
@@ -172,7 +200,7 @@ export function HtmlDoc({
         data-command={host && "pane.press"}
       />
       {view === "Rendered" ? (
-        <HtmlFrame title={`Rendered ${path}`} html={html} onToc={onToc} host={host} />
+        <HtmlFrame title={`Rendered ${path}`} html={html} onToc={onToc} onFind={onFind} host={host} />
       ) : (
         source
       )}
