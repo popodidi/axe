@@ -9,6 +9,7 @@ import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type ChatEditBody, type Mes
 import type { BotEdit, NewRule, PinSetBody } from "@axe-os/api-types";
 import type { BotExpect, HubAction, HubActionResult, RunKey, TelegramEdit, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
+import { CHANNELS, type RuleChannel } from "@axe-os/client-core/routing";
 import { PIN_SIZES, pinSizes, type BridgeEvent, type ConnState, type ConnStatus } from "@axe-os/client-core";
 import type { RuleBody, RuleTarget } from "./notify-rules";
 import type { RcAnswer, RcConsentDecision, RcDriveView, RcError, RcUiCall, RcUiReply } from "./rc";
@@ -40,7 +41,7 @@ export type WindowState = {
 };
 
 /** Whose placement to read: a bot's next wake or a task. */
-export type PlacementOf = { bot: string } | { task: number };
+export type PlacementOf = { bot: string; /** Its runs on one channel only. */ channel?: RuleChannel } | { task: number };
 
 /** A chat to open in the window: a thread opens over its parent. */
 export type ChatTarget = { chatId: number; threadId: number | null };
@@ -949,12 +950,14 @@ export const validate = {
   placement(of: unknown): [PlacementOf] {
     const r = record(of, "placement");
     const keys = Object.keys(r);
-    if (keys.length !== 1) throw new InvalidPayload("placement: one of bot or task");
-    if (keys[0] === "task") return [{ task: id(r.task, "task") }];
-    if (keys[0] !== "bot") throw new InvalidPayload("placement: one of bot or task");
+    if (keys.length === 1 && keys[0] === "task") return [{ task: id(r.task, "task") }];
+    if (!("bot" in r) || keys.some((k) => k !== "bot" && k !== "channel")) throw new InvalidPayload("placement: one of bot or task");
     const b = text(r.bot, "bot", 40);
     if (botNameProblem(b)) throw new InvalidPayload("bot: a bot name");
-    return [{ bot: b }];
+    if (r.channel === undefined) return [{ bot: b }];
+    const channel = CHANNELS.find(([c]) => c === r.channel)?.[0];
+    if (!channel) throw new InvalidPayload("placement: a channel");
+    return [{ bot: b, channel }];
   },
   pairChat(bot: unknown) {
     const b = text(bot, "bot", 80);

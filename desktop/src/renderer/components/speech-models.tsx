@@ -43,6 +43,9 @@ export function Progress({ model }: { model: SttModel }) {
   );
 }
 
+/** What the picked model is, truly: only one that is there is in use. `byDefault`: another badge says it is the default. */
+const chosenText = (m: SttModel, byDefault: boolean) => (m.status === "installed" ? "in use" : [...(byDefault ? [] : ["chosen"]), ...(m.status === "not_installed" ? ["not downloaded yet"] : [])].join(", "));
+
 export function ModelList({
   view,
   current,
@@ -53,7 +56,7 @@ export function ModelList({
   actions,
 }: {
   view: SttView;
-  /** The model in use (the checked radio). */
+  /** The model it is set to (the checked radio). */
   current: string;
   /** Whether picking a model not installed is allowed (a node then downloads it). */
   pickUninstalled: boolean;
@@ -85,7 +88,7 @@ export function ModelList({
                 <span className={styles.name}>
                   {m.label}
                   {m.id === view.default && <span className={styles.badge}>default</span>}
-                  {m.id === current && <span className={styles.badge}>in use</span>}
+                  {m.id === current && chosenText(m, m.id === view.default) && <span className={styles.badge}>{chosenText(m, m.id === view.default)}</span>}
                 </span>
                 <span className={styles.blurb} id={`${name}-${m.id}`}>
                   {m.status === "error" ? <span className={styles.error}>{m.error ?? "The download failed"}</span> : m.blurb}
@@ -164,6 +167,7 @@ export function VoiceModels() {
   const v = q.data;
   if (!v) return <p className={settings.hint}>Loading…</p>;
   const auto = modelLabel(v, automaticModel(v));
+  const there = v.models.find((m) => m.id === automaticModel(v))?.status === "installed";
   return (
     <Panel aria-label="Speech model">
       <PanelHead label="Speech model" meta="This Mac" />
@@ -185,7 +189,7 @@ export function VoiceModels() {
           onRemove: (id) => void run(() => unwrap(api.removeLocalStt(id))),
         }}
       />
-      <Row label="Automatic" hint={v.setting === null ? `In use: ${auto}` : `Use ${auto} instead of a fixed pick`}>
+      <Row label="Automatic" hint={v.setting === null ? `${there ? "In use" : "Not downloaded yet"}: ${auto}` : `Use ${auto} instead of a fixed pick`}>
         <Button data-command="voice.model" variant="ghost" disabled={busy || v.setting === null} onClick={() => void run(() => unwrap(api.setAppSettings({ sttModel: null })))}>
           {v.setting === null ? "Automatic" : "Use automatic"}
         </Button>

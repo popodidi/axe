@@ -9,6 +9,7 @@ export const PROFILE_SECTIONS = [
   ["bots", "Bots"],
   ["nodes", "Nodes"],
   ["runtimes", "Runtimes"],
+  ["routing", "Routing"],
   ["rules", "Notification Rules"],
 ] as const;
 /** This Mac's. */
@@ -73,8 +74,19 @@ export type NodesPage =
   | { k: "move"; node: string }
   | { k: "key"; node: string };
 
+/** A page inside Settings → Routing. */
+export type RoutingPage =
+  | { k: "list" }
+  /** A new rule; `from`: the one it takes the place of; `rest`: the one for everything else. */
+  | { k: "add"; from?: number; rest?: true }
+  /** What a bot runs on, and why. */
+  | { k: "bot"; name: string }
+  | { k: "choice"; name: string; part: "runtime" | "backup" }
+  /** What a task runs on, and why. */
+  | { k: "check"; task?: number };
+
 /** Where in Settings to go: a section, and one of its pages. */
-export type SettingsPage = { section: "runtimes"; page: RuntimesPage } | { section: "bots"; page: BotsPage } | { section: "nodes"; page: NodesPage };
+export type SettingsPage = { section: "runtimes"; page: RuntimesPage } | { section: "bots"; page: BotsPage } | { section: "nodes"; page: NodesPage } | { section: "routing"; page: RoutingPage };
 
 /** Sections that are pages of another one now: their names still lead there. */
 const MOVED: Readonly<Record<string, SettingsPage>> = {

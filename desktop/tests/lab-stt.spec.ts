@@ -22,6 +22,7 @@ type SttLab = {
       sttChanged(): void;
       parakeetMac(...installed: string[]): void;
       sttFinish(id: string): void;
+      emit(event: unknown): void;
     };
   };
 };
@@ -71,6 +72,8 @@ for (const scheme of ["dark", "light"] as const) {
       ];
       const mac = api.nodeStt.get("mac")!;
       api.nodeStt.set("gpu-1", { ...structuredClone(mac), configured: "whisper-small", active: "whisper-small", models: structuredClone(mac.models.slice(0, 2)).map((m) => ({ ...m, status: "installed" })) });
+      // As the server says it: Settings has read the nodes by now.
+      api.emit({ type: "topics_changed", seq: 1, topics: ["node"] });
     });
     await dialog.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Nodes" }).click();
     await dialog.locator('li[data-node="gpu-1"] [data-control=node-open]').click();

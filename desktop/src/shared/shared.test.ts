@@ -123,6 +123,8 @@ describe("notification rules", () => {
     expect(validate.rule({ chat: "*", wake: ["message", "mention"] })).toEqual([{ chat: "*", wake: ["message", "mention"] }]);
     expect(validate.rule({ all: true, wake: [] })).toEqual([{ all: true, wake: [] }]);
     expect(validate.removeRule({ bot: "cos" })).toEqual([{ bot: "cos" }]);
+    for (const ok of [{ task: 7 }, { bot: "cos" }, { bot: "cos", channel: "telegram" }] as const) expect(validate.placement(ok)).toEqual([ok]);
+    for (const bad of [{}, { task: 7, channel: "telegram" }, { channel: "telegram" }, { bot: "cos", task: 7 }, { bot: "cos", channel: "telegram&bot=x" }, { bot: "cos", more: 1 }]) expect(() => validate.placement(bad)).toThrow(InvalidPayload);
     for (const bad of [{ chat: "x", wake: [] }, { all: true, chat: "*", wake: [] }, { service: "db", wake: ["failed"] }, { all: true, wake: ["explode"] }, { label: "p", wake: [] }])
       expect(() => validate.rule(bad)).toThrow(InvalidPayload);
     expect(validate.sink({ sink: "telegram", enabled: true, config: { bot: "cos", delay_seconds: 300 } })).toEqual([{ sink: "telegram", enabled: true, config: { bot: "cos", delay_seconds: 300 } }]);

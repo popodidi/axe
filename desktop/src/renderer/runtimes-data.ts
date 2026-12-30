@@ -18,6 +18,8 @@ export type RuntimeNode = {
   title: string;
   /** The node is connected: its runtimes can be changed. */
   online: boolean;
+  /** The server is away: this is what was last known. */
+  old?: true;
   view: RuntimesView | undefined;
   error: string | null;
 };
@@ -93,8 +95,10 @@ export function useRuntimes(profile: string, connected: boolean, enabled = true)
     return keep;
   }, [profile, connected, enabled, has, live]);
   const old = connected ? null : lost;
+  const shown = old && !has ? old.nodes : live;
+  const nodes = useMemo(() => (connected ? shown : shown.map((n) => ({ ...n, old: true as const }))), [connected, shown]);
   return {
-    nodes: old && !has ? old.nodes : live,
+    nodes,
     loading: connected && !has && !live.some((n) => n.error) && (!settled || live.length > 0),
     settled,
     error: listed.error?.message ?? null,
@@ -181,9 +185,9 @@ export function rowsOf(nodes: readonly RuntimeNode[], bots: readonly BotSummary[
   );
 }
 
-/** The colour of its dot. */
+/** The colour of its dot; none while the server is away. */
 export const toneOf = (row: RuntimeRow): "idle" | "ok" | "failed" | "warn" =>
-  row.group === "offline" || row.group === "off" ? "idle" : !row.problem ? "ok" : row.fix === "login" || row.r.state === "degraded" || (row.r.healthy === false && row.r.state === "ok") ? "failed" : "warn";
+  row.node.old || row.group === "offline" || row.group === "off" ? "idle" : !row.problem ? "ok" : row.fix === "login" || row.r.state === "degraded" || (row.r.healthy === false && row.r.state === "ok") ? "failed" : "warn";
 
 /** What is wrong with it, in a few words. */
 function problemOf(r: RuntimeReport, fix: Fix | null, percent: number | undefined, now: number): string {

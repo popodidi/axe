@@ -51,6 +51,8 @@ export type {
   NodeRemoval,
   PairingCode,
   Rule,
+  RuleMatch,
+  RuleUse,
   WakeHold,
 } from "../../../web/lib/api";
 

@@ -59,7 +59,7 @@ import { commandOff, isRunnable } from "../commands";
 import { useLayouts } from "../layouts";
 import { WorkspaceContext } from "../workspace-store";
 import type { SettingsSection } from "../../shared/ipc";
-import { BOT_PARTS, NODE_PARTS, type BotsPage, type NodesPage, type RuntimesPage, type SettingsPage } from "../../shared/settings-sections";
+import { BOT_PARTS, NODE_PARTS, type BotsPage, type NodesPage, type RoutingPage, type RuntimesPage, type SettingsPage } from "../../shared/settings-sections";
 import { mineOf, titleAmong } from "../nodes-data";
 import { menuOf, rowsOf, useRuntimes, type RuntimeRow } from "../runtimes-data";
 import { shortcutKeycap } from "../../shared/shortcuts";
@@ -303,6 +303,40 @@ export function cmdkNodeItems(query: string, nodes: readonly NodeSummary[], mine
   return out;
 }
 
+/** Settings → Routing: what a bot runs on and why, a rule to add, a task to check. */
+export function cmdkRoutingItems(query: string, bots: readonly BotSummary[]): CmdkItem[] {
+  const typed = words(query);
+  if (!typed.some((w) => w.length >= 3)) return [];
+  const item = (id: string, label: string, meta: string, page: RoutingPage): CmdkItem => ({
+    id: `routing-${id}`,
+    kind: "settings",
+    label,
+    hint: "Settings · Routing",
+    meta,
+    chat: 0,
+    thread: null,
+    bot: null,
+    action: "settings",
+    section: "routing",
+    page,
+    rank: 1,
+    state: "idle",
+    unread: 0,
+    at: null,
+  });
+  const starts = (text: string, w: string) => words(text).some((o) => o.startsWith(w));
+  const has = (text: string) => typed.every((w) => starts(text, w));
+  const out: CmdkItem[] = [];
+  if (has("add new rule routing runtime fallback")) out.push(item("add", "Add rule", "Settings", { k: "add" }));
+  if (has("check a task routing why explain rule runs on")) out.push(item("check", "Check what a task runs on", "Settings", { k: "check" }));
+  const ABOUT = "routing why explain runs on";
+  for (const b of bots) {
+    if (b.archived || !typed.some((w) => starts(b.name, w)) || !typed.some((w) => w.length >= 3 && starts(ABOUT, w))) continue;
+    if (has(`${b.name} bot ${ABOUT}`)) out.push(item(b.name, `Routing of ${b.name}`, "Bot", { k: "bot", name: b.name }));
+  }
+  return out;
+}
+
 /** Words of commands that also begin many a chat's or a doc's name: alone they put no command first. */
 const PLAIN = new Set(["chat", "canvas", "side", "full", "show", "hide", "list", "open", "save", "saved", "mode", "check", "change", "version"]);
 
@@ -507,6 +541,7 @@ export function Cmdk({
         items.unshift(...cmdkSettingsItems(q));
         items.push(...cmdkBotItems(q, bots ?? []));
         items.push(...cmdkNodeItems(q, nodes ?? [], mineOf(nodes ?? [], ownNode)?.name ?? null));
+        items.push(...cmdkRoutingItems(q, bots ?? []));
         items.push(...cmdkRuntimeItems(q, rowsOf(runtimes.nodes, bots)));
       }
       if (onCommand && workspace && !splitIntent && !newTabIntent) {

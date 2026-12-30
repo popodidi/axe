@@ -330,6 +330,17 @@ describe("always the owner's", () => {
     ["node.speech.cancel", "changing a node"],
     ["node.speech.remove", "changing a node"],
     ["node.stt", "changing a node"],
+    ["rule.add", "changing a rule"],
+    ["rule.addRule", "changing a rule"],
+    ["rule.save", "changing a rule"],
+    ["rule.change", "changing a rule"],
+    ["rule.replace", "changing a rule"],
+    ["rule.order", "changing a rule"],
+    ["rule.rm", "changing a rule"],
+    ["rule.remove", "changing a rule"],
+    ["routing.add", "changing a rule"],
+    ["routing.change", "changing a rule"],
+    ["routing.remove", "changing a rule"],
   ];
   it.each(OWNERS)("refuses %s by name, to a bot and in steps, and it cannot be declared", async (name, what) => {
     expect(ownerOnly(name)).toBe(what);

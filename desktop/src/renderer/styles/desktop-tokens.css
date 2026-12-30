@@ -568,6 +568,11 @@
   color: var(--find-current-ink);
 }
 
+/* Checkboxes and radios are the app's black and white in both themes, in dialogs too. */
+input:is([type="checkbox"], [type="radio"]) {
+  accent-color: var(--action-bg);
+}
+
 html,
 body,
 #root {

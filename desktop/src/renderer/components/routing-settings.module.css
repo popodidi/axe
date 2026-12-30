@@ -1,0 +1,203 @@
+@value settingsStack from "../styles/breakpoints.module.css";
+
+/* Settings → Routing. The list, the dots and the way back are
+   runtimes-settings.module.css's, the lines that open a page bots-settings.module.css's. */
+.line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(58%) auto;
+  align-items: center;
+  gap: var(--space-2px) var(--space-2);
+  min-height: calc(var(--control-height-default) + 2 * var(--space-4px));
+  padding: var(--space-6px) 0;
+}
+.line + .line {
+  border-top: var(--border-subtle);
+}
+.who {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2px);
+  min-width: 0;
+}
+.words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4px) var(--space-1);
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+}
+.words > * {
+  min-width: 0;
+}
+.value {
+  overflow: hidden;
+  max-width: 100%;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note {
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  overflow-wrap: anywhere;
+}
+.note[data-warn] {
+  color: var(--status-warning);
+}
+.uses {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--space-1);
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+}
+.use {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.use[data-missing] {
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+.then,
+.more {
+  color: var(--text-tertiary);
+}
+.more {
+  font-size: var(--text-control);
+}
+/* A menu's place where a line has none, so the values end alike. */
+.noMenu {
+  width: var(--control-height-compact);
+}
+
+/* A bot's line, as wide as its card. */
+.bot {
+  align-items: center;
+  padding: var(--space-6px) 0;
+}
+.bot > :first-child {
+  max-width: 45%;
+}
+.botName {
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card > li + li {
+  border-top: var(--border-subtle);
+}
+
+/* The runtimes of a rule, in order. */
+.steps {
+  counter-reset: step;
+}
+.step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12px);
+  min-width: 0;
+  padding: var(--space-6px) 0;
+}
+.step + .step {
+  border-top: var(--border-subtle);
+}
+.place {
+  flex: none;
+  width: var(--space-5);
+  color: var(--text-tertiary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.stepText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.stepName {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.now {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.buttons {
+  display: flex;
+  flex: none;
+  gap: var(--space-2px);
+}
+.buttons button svg {
+  width: var(--space-12px);
+  height: var(--space-12px);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.why {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  overflow-wrap: anywhere;
+}
+.find {
+  width: 100%;
+}
+.segment {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.explain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/* A narrow window: what a line picks goes under what it is for. */
+@media settingsStack {
+  .line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .line > .uses {
+    grid-row: 2;
+    grid-column: 1;
+    justify-content: flex-start;
+  }
+  .line > :last-child:not(.uses, .who) {
+    grid-row: 1 / 3;
+    grid-column: 2;
+  }
+}
