@@ -479,8 +479,10 @@ pub fn operation_to(
             };
             match (&claimed, &ctx) {
                 (Some(c), _) => events.extend(messaging::run_context_event(&tx, c.run)?),
+                // Not claimed: the lease goes unless this node's live run in
+                // the context still backs it (a repeated claim).
                 (None, Some(c)) if taken => {
-                    lease::release(&tx, BOT, c, id)?;
+                    lease::settle_context(&tx, c.parse()?)?;
                 }
                 _ => {}
             }
