@@ -52,7 +52,7 @@ use super::server_beside::{call, parsed, request, text, Beside, BEGIN, BOT, NODE
 use super::test_clock::{self as clock, Shared};
 use super::{handshake, Link};
 
-const SEED: u64 = 331;
+const SEED: u64 = 502;
 const STEPS: u64 = 200;
 
 /// Set for a node's process: its folder.
