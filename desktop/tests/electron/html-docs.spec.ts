@@ -12,6 +12,7 @@ import { createServer, type Server } from "node:http";
 import { join, resolve } from "node:path";
 import { LocalAxe } from "./axe-server";
 import { dismissOffer } from "./dismiss-offer";
+import { reached } from "./frame-pointer";
 
 const axe = new LocalAxe();
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
@@ -220,6 +221,7 @@ test("links in the page follow the click rule", async () => {
   await settled();
   const link = (name: string) => frame().getByRole("link", { name });
   const opened = () => app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened);
+  await reached(link("other doc"));
   await link("other doc").click();
   await expect(modal()).toContainText("Plain words.");
   await expect(panes()).toHaveCount(1);

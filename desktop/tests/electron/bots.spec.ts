@@ -128,10 +128,10 @@ const show = (bot: string) => JSON.parse(cli("bot", "show", bot, "--json")) as S
 const names = () => (JSON.parse(cli("bot", "list", "--json")) as { name: string }[]).map((b) => b.name);
 const channel = () => cli("bot", "channel", "telegram", "status", "harbor");
 const soon = <T,>(read: () => T) => expect.poll(read, { timeout: 30_000 });
-/** Gives `bot` something to do that lasts. */
-async function work(bot: string) {
+/** Gives `bot` something to do that lasts, `when` (`--now`, or `--in` a while). */
+async function work(bot: string, ...when: string[]) {
   writeFileSync(hold, "");
-  cli("bot", "wake", bot, "--now", "--note", "count the stock");
+  cli("bot", "wake", bot, ...(when.length ? when : ["--now"]), "--note", "count the stock");
   await expect.poll(() => show(bot).live_run, { timeout: 30_000, message: cli("bot", "log", bot).slice(-1500) }).not.toBeNull();
 }
 const rest = () => rmSync(hold, { force: true });
@@ -297,7 +297,8 @@ test("the list says what each does now, and stop, pause and resume work from a b
   await soon(() => show("harbor").live_run).toBeNull();
   expect(show("harbor").state).toBe("active");
 
-  await work("harbor");
+  // Long after its wake was made: the run's start alone has to reach the window.
+  await work("harbor", "--in", "3s");
   await expect(pane().getByRole("button", { name: "Stop run" })).toBeVisible({ timeout: 30_000 });
   await press("Pause");
   await expect(ask()).toContainText("Ends its background run");
