@@ -172,7 +172,8 @@ export const SANDBOX_BOOTSTRAP_JS = `(() => {
   });
 
   window.addEventListener("message", (event) => {
-    if (event.source !== window) return;
+    // The host's port comes first, before the widget runs; a later one is the widget's own.
+    if (port || event.source !== window) return;
     const data = event.data;
     if (!data || data.type !== "__axe_widget_port__" || !event.ports || !event.ports[0]) return;
     port = event.ports[0];

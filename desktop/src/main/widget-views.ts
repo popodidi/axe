@@ -208,6 +208,10 @@ function defaultConfigurePartition(partition: string, onNetworkBlocked: (url: st
     // Protocol already registered on this session.
   }
 
+  // `webRequest` does not see WebRTC, and no CSP covers it. With the policy set
+  // on the view, it only goes through the proxy, and this one is not there.
+  void ses.setProxy({ mode: "fixed_servers", proxyRules: "socks5://127.0.0.1:1", proxyBypassRules: "<-loopback>" });
+
   // Block ALL outbound network protocols at Main level (fail-closed exfiltration guard).
   ses.webRequest.onBeforeRequest((details, callback) => {
     const url = details.url;
@@ -232,13 +236,16 @@ function defaultConfigurePartition(partition: string, onNetworkBlocked: (url: st
 }
 
 function defaultCreateView(partition: string, preloadPath: string): WidgetViewLike {
-  return new WebContentsView({
+  const view = new WebContentsView({
     webPreferences: {
       ...WEB_PREFERENCES,
       partition,
       preload: preloadPath,
     },
-  }) as unknown as WidgetViewLike;
+  });
+  // WebRTC through the partition's proxy or not at all (defaultConfigurePartition).
+  view.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+  return view as unknown as WidgetViewLike;
 }
 
 function defaultCreateChannel(): { port1: MessagePortLike; port2: unknown } {
