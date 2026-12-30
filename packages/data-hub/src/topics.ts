@@ -37,7 +37,13 @@ export const VIEW_TOPICS = {
   "refs.batch": [],
   "search.resources": ["bots", "tasks", "docs", "blobs"],
   "bots.list": ["bots"],
+  "bot.detail": ["bots", "bot"],
   "nodes.list": ["node"],
+  "node.detail": ["node"],
+  // A log is read when asked for: the node changes all the time.
+  "node.logs": [],
+  // A bot's runtime is a rule; other rule writes name no topic.
+  "rules.list": ["bots"],
   "runtimes.list": ["runtimes"],
   "form.detail": ["forms"],
   "node.stt": ["node"],

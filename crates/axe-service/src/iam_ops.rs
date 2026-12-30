@@ -507,13 +507,13 @@ fn token_pair(c: &Call) -> Result<Reply, ServiceError> {
     });
     Reply::with(
         201,
-        json!({
-            "id": code.id,
-            "code": secret,
-            "expires_at": code.expires_at,
-            "server": server,
-            "link": link,
-        }),
+        iam::PairingCode {
+            id: code.id,
+            code: secret,
+            expires_at: code.expires_at,
+            server,
+            link,
+        },
     )
 }
 

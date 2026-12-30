@@ -1222,6 +1222,19 @@ pub fn redeem_login(
     Ok(Some(session))
 }
 
+/// A one-time code a desktop or phone app connects with (`POST
+/// /api/tokens/pairing`), shown once.
+#[derive(Clone, serde::Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PairingCode {
+    pub id: i64,
+    pub code: String,
+    pub expires_at: Option<String>,
+    pub server: Option<String>,
+    /// Opens the app connected; none without a server address.
+    pub link: Option<String>,
+}
+
 /// Mints the owner's Desktop pairing code ([`PAIRING`], [`PAIRING_TTL`]):
 /// stored hashed, redeemed once by [`redeem_pairing`]. Only the owner
 /// pairs (the server checks the caller is the owner principal): the key it

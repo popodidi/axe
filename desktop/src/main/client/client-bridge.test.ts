@@ -188,6 +188,7 @@ describe("ClientBridge onboarding calls", () => {
     );
     const r = await b.getRuntimes();
     expect(r.ok && r.value).toEqual({
+      managed: true,
       runtimes: [
         {
           name: "claude-1",

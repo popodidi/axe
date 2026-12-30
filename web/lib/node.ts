@@ -121,15 +121,6 @@ export function stale(s: NodeSeries): boolean {
   return s.now - s.current.at > Math.max(60, 3 * s.sample_seconds);
 }
 
-/** Seconds as a short age: 12s, 4m, 3h, 2d. */
-export function age(secs: number): string {
-  const s = Math.max(0, Math.round(secs));
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h`;
-  return `${Math.floor(s / 86400)}d`;
-}
-
 /**
  * Index runs of points without an outage between them: a hole wider than
  * 2.5 steps (the node was down) splits lines and areas, never drawn as zero.

@@ -146,6 +146,14 @@ Node global. The client passes in what its platform provides. The lint rule
 `packages/ui/lint/platform-free.mjs` fails on anything else
 (`npx eslint -c packages/eslint.config.mjs packages`).
 
+What people read about bots, nodes, runtimes, rules and speech models (states,
+quota bars, what a confirmation says) is in `packages/client-core/src`
+(`bots.ts`, `fleet-nodes.ts`, `runtimes.ts`, `rules.ts`, `stt.ts`), and sealing
+a secret to a node is in `sealing.ts` there. The writes behind those screens
+are one table, `packages/data-hub/src/manage.ts`: each one's request, the views
+it changes, and which servers take it. A control for something newer than the
+oldest server asks `serverHas` and is hidden without it.
+
 `packages/tokens` follows the same rule. `src/source.ts` is the one place the
 shared colors (dark and light), type, spacing, radii and motion are written,
 and `src/icons.ts` the shared icon shapes. After an edit to `source.ts` run

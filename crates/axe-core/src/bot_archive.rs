@@ -37,6 +37,7 @@ use crate::service::{self, Tunnels};
 /// What [`archive`] turned off, or what [`unarchive`] turned back on. The
 /// body of the `archive` and `unarchive` events.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(rename = "BotArchiveChange"))]
 pub struct Change {
     pub bot: String,
     /// The bot's state before archiving (`active` or `paused`); on
@@ -44,6 +45,7 @@ pub struct Change {
     pub state: String,
     /// The live run the node kills (archive only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub live_run: Option<i64>,
     /// Queued wakes cancelled (archive) or dropped as backlog (unarchive).
     #[serde(default)]
@@ -58,32 +60,41 @@ pub struct Change {
     /// The Telegram channel's state before it was disabled (archive), or
     /// the state it is back in (unarchive); `None`: left alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub telegram: Option<String>,
     /// The bot the open work went to (archive `--transfer-to`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
     pub transfer_to: Option<String>,
     /// The open work given to `transfer_to`.
     #[serde(default, skip_serializing_if = "OpenWork::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<OpenWork>", optional))]
     pub transferred: OpenWork,
 }
 
 /// The open work a bot owns: what refuses its archive.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct OpenWork {
     /// Tasks not done.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<i64>>", optional))]
     pub tasks: Vec<i64>,
     /// Goals not done or dropped, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub goals: Vec<String>,
     /// Routines not archived, by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<i64>>", optional))]
     pub routines: Vec<i64>,
     /// Services, by name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub services: Vec<String>,
     /// Open tunnels of its own (not a service's), by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
     pub tunnels: Vec<String>,
 }
 

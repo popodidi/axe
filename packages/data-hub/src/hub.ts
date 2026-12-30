@@ -42,6 +42,7 @@ import {
   type TaskRun,
 } from "@axe-os/api-types";
 import { viewKey } from "./diff";
+import { MANAGE_SCOPES, type ManageAction } from "./manage";
 import { routineSummaries, serviceLogFrom, serviceSummaries, sortGoals } from "./ops-lists";
 import { DEFAULT_RUNS_LIMIT, mergeRuns, sortAsks } from "./runs-list";
 import { selectTasks, tasksListFetchKey } from "./tasks-list";
@@ -49,6 +50,7 @@ import { TOPIC_PACE_MS, viewsOf } from "./topics";
 import type {
   AxeTransport,
   BlobMetaSnapshot,
+  BotDetailSnapshot,
   BotsListSnapshot,
   ChatMessagesSnapshot,
   ChatsSearchSnapshot,
@@ -64,10 +66,13 @@ import type {
   HubClock,
   HubEvent,
   HubOptions,
+  NodeDetailSnapshot,
+  NodeLogsSnapshot,
   NodesListSnapshot,
   PinsListSnapshot,
   NodeSttSnapshot,
   RefsBatchSnapshot,
+  RulesListSnapshot,
   RunKey,
   RunLogSnapshot,
   RunMetaSnapshot,
@@ -280,6 +285,10 @@ type NodeSttSlice = {
 
 type CanvasResourceSpec = Extract<
   ViewSpec,
+  | { kind: "bot.detail" }
+  | { kind: "node.detail" }
+  | { kind: "node.logs" }
+  | { kind: "rules.list" }
   | { kind: "doc.detail" }
   | { kind: "doc.log" }
   | { kind: "doc.comments" }
@@ -321,6 +330,10 @@ type CanvasViewSlice = {
 
 function isCanvasResourceSpec(spec: { kind: string }): spec is CanvasResourceSpec {
   switch (spec.kind) {
+    case "bot.detail":
+    case "node.detail":
+    case "node.logs":
+    case "rules.list":
     case "doc.detail":
     case "doc.log":
     case "doc.comments":
@@ -1060,17 +1073,23 @@ export class AxeDataHub {
     }
     if (scope === "bots") {
       void this.fetchBotsList(force);
+      this.refreshCanvasViews((s) => s.kind === "bot.detail", force);
       return;
     }
     if (scope === "nodes") {
       void this.fetchNodesList(force);
       // Charts keep their own freshness: a list reload never forces them.
       this.refreshCanvasViews((s) => s.kind === "node.metrics", false);
+      this.refreshCanvasViews((s) => s.kind === "node.detail", force);
       return;
     }
     if (scope === "runtimes") {
       void this.fetchRuntimes(force);
       this.refreshCanvasViews((s) => s.kind === "runtimes.list", force);
+      return;
+    }
+    if (scope === "rules") {
+      this.refreshCanvasViews((s) => s.kind === "rules.list", force);
       return;
     }
     if (scope === "docs") {
@@ -1807,7 +1826,17 @@ export class AxeDataHub {
         if (res.ok) void this.fetchNodeStt(a.node, true);
         return res as HubActionResult<A>;
       }
+      default:
+        return (await this.manage(a)) as HubActionResult<A>;
     }
+  }
+
+  /** Sends a management write and reads what it changed again. */
+  private async manage(a: ManageAction): Promise<Result<unknown>> {
+    if (!this.transport.manage) return { ok: false, status: 501, error: `${a.type} not supported` };
+    const res = await this.transport.manage(a);
+    if (res.ok) for (const scope of MANAGE_SCOPES[a.type]) this.touch(scope, { force: true });
+    return res;
   }
 
   private ensureEmptyThreadSlice(threadId: number): void {
@@ -3838,6 +3867,46 @@ export class AxeDataHub {
         };
         return snap;
       }
+      case "bot.detail": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const snap: BotDetailSnapshot = {
+          ...spec,
+          status: slice?.status ?? "idle",
+          detail: (slice?.data as BotDetailSnapshot["detail"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "node.detail": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const snap: NodeDetailSnapshot = {
+          ...spec,
+          status: slice?.status ?? "idle",
+          detail: (slice?.data as NodeDetailSnapshot["detail"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "node.logs": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const snap: NodeLogsSnapshot = {
+          ...spec,
+          status: slice?.status ?? "idle",
+          log: (slice?.data as NodeLogsSnapshot["log"]) ?? null,
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
+      case "rules.list": {
+        const slice = this.canvasViews.get(canvasKey(spec));
+        const snap: RulesListSnapshot = {
+          ...spec,
+          status: slice?.status ?? "idle",
+          rules: (slice?.data as RulesListSnapshot["rules"]) ?? [],
+          error: slice?.error ?? null,
+        };
+        return snap;
+      }
       case "service.logs": {
         const slice = this.canvasViews.get(canvasKey(spec));
         const snap: ServiceLogsSnapshot = {
@@ -4313,7 +4382,12 @@ export class AxeDataHub {
       case "routines.list":
         return this.freshMs.tasks;
       case "node.metrics":
+      case "node.detail":
+      case "node.logs":
         return this.freshMs.nodes;
+      case "bot.detail":
+      case "rules.list":
+        return this.freshMs.bots;
       case "runtimes.list":
         return this.freshMs.runtimes;
       case "tunnels.list":
@@ -4511,6 +4585,14 @@ export class AxeDataHub {
             : null;
         case "service.logs":
           return this.transport.getServiceLog ? mapOk(this.transport.getServiceLog(spec.name, spec.lines, signal), serviceLogFrom) : null;
+        case "bot.detail":
+          return this.transport.getBot ? this.transport.getBot(spec.bot, signal) : null;
+        case "node.detail":
+          return this.transport.getNode ? this.transport.getNode(spec.node, signal) : null;
+        case "node.logs":
+          return this.transport.getNodeLogs ? mapOk(this.transport.getNodeLogs(spec.node, spec.lines, signal), (v) => v.lines) : null;
+        case "rules.list":
+          return this.transport.listRules ? this.transport.listRules(signal) : null;
         case "node.metrics":
           return this.transport.getNodeMetrics
             ? this.transport.getNodeMetrics(

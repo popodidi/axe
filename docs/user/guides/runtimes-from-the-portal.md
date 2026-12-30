@@ -60,7 +60,7 @@ a phone each runtime is a card with the same facts and actions:
 Each action's outcome shows as a notification (bottom right, at the top on
 a phone) for 4 seconds, longer while the pointer or focus is on it.
 
-**Quota** (`QuotaCell`, `lib/runtimes.ts` `quotaBar`; the Node view's
+**Quota** (`QuotaCell`, `packages/client-core/src/runtimes.ts` `quotaBar`; the Node view's
 Runtimes table shows the same cell) is the Goals page's budget bar
 (`budget-bar.tsx`) for the window the harness last reported (Claude, Codex
 and Antigravity report one; see [Runtimes](../concepts/runtimes.md)): its

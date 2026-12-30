@@ -21,7 +21,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { runtimeReady, type NewBot, type RuntimesView, type WebLogin } from "../../shared/api-types";
 import type { ConnState } from "../../shared/ipc";
 import { plainHttpRisk, type ProfilesState } from "../../shared/profiles";
-import { complete as allValid, openLoginForm, sealForm, type FormValue, type LoginForm } from "../../shared/sealing";
+import { complete as allValid, openLoginForm, sealForm, type FormValue, type OpenedForm } from "../../shared/sealing";
 import { unwrap, useAxe } from "../api";
 import { installProblem, signInProblem, startProblem, type Problem } from "../first-run-words";
 import { useHubBots, useHubFallback, useHubNodes, useHubRuntimes, useHubTouch } from "../hub-client";
@@ -78,7 +78,7 @@ export function signInFailure(view: RuntimesView | undefined, name: string, prio
 const failureAt = (view: RuntimesView | undefined, name: string) => (view?.failed_logins[name] ?? view?.runtimes.find((r) => r.name === name)?.last_failure)?.at ?? null;
 
 type How = { method: "device" } | { method: "api_key"; provider?: string };
-type Login = { runtime: string; login: WebLogin; form: LoginForm | null; bad: string | null; prior: number | null; at: number; seen: boolean };
+type Login = { runtime: string; login: WebLogin; form: OpenedForm | null; bad: string | null; prior: number | null; at: number; seen: boolean };
 /** Where one account's setup stands. `wait`, `install` and `provider` go on when the server's state says so. */
 type Flow =
   | { k: "wait" }
@@ -446,7 +446,7 @@ function AccountSetup({
         }
         if (n !== newest.current) return;
         const login = await unwrap(Promise.resolve(r));
-        let form: LoginForm | null = null;
+        let form: OpenedForm | null = null;
         let bad: string | null = null;
         if (login.form) {
           try {

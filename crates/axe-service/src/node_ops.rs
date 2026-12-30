@@ -15,21 +15,10 @@ fn named(name: &str) -> Result<String, ServiceError> {
     node_bind::name(name).map_err(|e| ServiceError::bad_request(format!("{e:#}")))
 }
 
-fn migrate_problems(bots: &Value) -> Vec<String> {
-    bots.as_array()
-        .into_iter()
-        .flatten()
-        .filter(|p| p["ok"] != true)
-        .map(|p| {
-            let bot = p["bot"].as_str().unwrap_or("?");
-            let errs: Vec<&str> = p["problems"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            format!("{bot}: {}", errs.join(", "))
-        })
+fn migrate_problems(bots: &[node_bind::BotMove]) -> Vec<String> {
+    bots.iter()
+        .filter(|p| !p.ok)
+        .map(|p| format!("{}: {}", p.bot, p.problems.join(", ")))
         .collect()
 }
 
@@ -292,13 +281,13 @@ pub static CODE: Op = Op {
         );
         Reply::with(
             201,
-            json!({
-                "code": code,
-                "expires_at": expires,
-                "name": b.name,
-                "server": server,
-                "command": command,
-            }),
+            node_bind::JoinCode {
+                code,
+                expires_at: expires,
+                name: b.name,
+                server,
+                command,
+            },
         )
     },
 };
@@ -438,62 +427,58 @@ pub static MIGRATE: Op = Op {
         }
         let actor = call.caller.writer(b.who.actor, b.who.session);
         let plan = call.host.node_migrate_plan(&from, &to, b.stop)?;
-        let blocked = plan.iter().any(|p| p["ok"] != true);
-        let mut out = json!({
-            "from": from,
-            "to": to,
-            "dry_run": b.dry_run,
-            "bots": plan,
-            "moved": [],
-        });
+        let blocked = plan.iter().any(|p| !p.ok);
+        let mut out = node_bind::Migration {
+            from,
+            to,
+            dry_run: b.dry_run,
+            bots: plan,
+            moved: vec![],
+        };
         if b.dry_run {
             return Reply::ok(out);
         }
         if blocked {
             return Err(ServiceError::new(
                 409,
-                format!(
-                    "no bot moved: {}",
-                    migrate_problems(&out["bots"]).join("; ")
-                ),
+                format!("no bot moved: {}", migrate_problems(&out.bots).join("; ")),
             ));
         }
-        let mut moved = vec![];
-        for p in out["bots"].as_array().cloned().unwrap_or_default() {
-            let bot_name = p["bot"].as_str().unwrap_or_default().to_string();
+        let (from, to) = (&out.from, &out.to);
+        for p in &out.bots {
+            let bot_name = &p.bot;
             let e = bot::Edit {
                 node: Some(to.clone()),
                 stop: b.stop,
                 ..Default::default()
             };
             let edit_why = format!("axe node migrate {from} {to}: {why}");
-            if let Err(err) = call.host.bot_edit(&actor, &bot_name, &e, &edit_why) {
-                let done = if moved.is_empty() {
+            if let Err(err) = call.host.bot_edit(&actor, bot_name, &e, &edit_why) {
+                let done = if out.moved.is_empty() {
                     "none moved".to_string()
                 } else {
-                    format!("moved before it: {}", moved.join(", "))
+                    format!("moved before it: {}", out.moved.join(", "))
                 };
                 return Err(ServiceError::new(
                     409,
                     format!("bot {bot_name} did not move ({done}): {err}"),
                 ));
             }
-            moved.push(bot_name);
+            out.moved.push(bot_name.clone());
         }
-        out["moved"] = json!(moved);
         let now = remote::epoch();
         iam::record(
             &call.host.conn(false),
             &call.caller.by,
             "node_migrate",
-            &node_bind::of_dispatcher(&from),
-            &json!({"to": to, "bots": out["moved"], "stop": b.stop}),
+            &node_bind::of_dispatcher(from),
+            &json!({"to": to, "bots": out.moved, "stop": b.stop}),
             Some(&why),
             now,
         )?;
         axe_core::info!(
             "axe server: node {from}: {} bot(s) moved to {to}",
-            out["moved"].as_array().map_or(0, Vec::len)
+            out.moved.len()
         );
         Reply::ok(out)
     },
@@ -533,14 +518,14 @@ pub static ROTATE_KEY: Op = Op {
         axe_core::info!("axe server: node {name}: new key {token}, old {old:?} (grace {grace} s)");
         Reply::with(
             201,
-            json!({
-                "node": name,
-                "token": token,
-                "secret": secret,
-                "old_tokens": old,
-                "grace_seconds": grace,
-                "server": call.host.portal_url(),
-            }),
+            node_bind::NewKey {
+                node: name,
+                token,
+                secret,
+                old_tokens: old,
+                grace_seconds: grace,
+                server: call.host.portal_url(),
+            },
         )
     },
 };
@@ -651,9 +636,10 @@ pub static RM: Op = Op {
         } else {
             axe_core::info!("axe server: node {name} removed");
         }
-        let mut v = removed_val;
-        v["closed_forms"] = json!(forms);
-        Reply::ok(v)
+        Reply::ok(node_bind::Removal {
+            removed,
+            closed_forms: forms,
+        })
     },
 };
 
