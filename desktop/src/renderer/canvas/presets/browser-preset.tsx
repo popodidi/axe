@@ -7,7 +7,8 @@
  * profile's `persist:axe-browser-<profile>` session partition (zero hub/privileged
  * IPC in the external web page).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import type { TunnelsDetailSnapshot } from "@axe-os/data-hub";
 import { StateBadge, type Tone } from "@axe-os/ui";
 import {
@@ -25,6 +26,7 @@ import {
 } from "../../../shared/browser";
 import type { CanvasBoxHost, PaneBadge, PaneInstance } from "@axe-os/client-core";
 import { useAxe } from "../../api";
+import { FindContext, useViewFind } from "../../find/find";
 import { useConnection } from "../../use-connection";
 import { useWorkspaceStore } from "../../workspace-store";
 import { hasBlockingModal } from "../close-active-pane";
@@ -167,7 +169,10 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
       (activeTunnelSnap?.status === "error" && /404|not found|expired|closed/i.test(activeTunnelSnap.error ?? "")));
 
   const hasError = !!browserState?.error;
-  const shouldShowNative = visible && !refused && !hasError && !isTunnelExpiredOrClosed;
+  const pageShown = !refused && !hasError && !isTunnelExpiredOrClosed;
+  const shouldShowNative = visible && pageShown;
+  useViewFind(pane.paneId, pageShown);
+  const find = useContext(FindContext)?.find;
 
   const applyZoom = useCallback(
     (next: number, opts?: { fromNative?: boolean }) => {
@@ -247,6 +252,8 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
         }
       } else if (ev.type === "focus_address" && ev.paneId === pane.paneId) {
         // ⌘L in the page: Main gave the host keyboard focus; onFocus selects the text.
+        // The find field may be in its place.
+        flushSync(() => find?.close());
         addressInputRef.current?.focus();
       } else if (ev.type === "destroyed" && ev.evicted && ev.paneId === pane.paneId) {
         setMountSeq((n) => n + 1);
@@ -256,7 +263,7 @@ export function BrowserPreset({ pane, host, overlay = false }: { pane: PaneInsta
         }
       }
     });
-  }, [api, applyZoom, host, pane.paneId, triggerZoomAction]);
+  }, [api, applyZoom, find, host, pane.paneId, triggerZoomAction]);
 
   // Renderer keyboard fallback for non-Electron environments (browser lab / unit tests).
   // In Electron, Main intercepts `before-input-event` with `preventDefault()` so this does not double-fire.

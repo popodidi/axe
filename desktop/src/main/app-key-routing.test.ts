@@ -148,12 +148,29 @@ describe("BrowserViewManager app key routing (task 4282)", () => {
 
   it("leaves the page's own shortcuts and typing alone", async () => {
     const { appKeys, events, press } = await setup();
-    for (const key of ["a", "c", "v", "f", "d", "[", "z", "Enter"]) expect(press(down(key, mod))).toBe(false);
+    for (const key of ["a", "c", "v", "g", "d", "[", "z", "Enter"]) expect(press(down(key, mod))).toBe(false);
     expect(press(down("z", { ...mod, shift: true }))).toBe(false);
     expect(press(down("k"))).toBe(false);
     expect(press(down("l"))).toBe(false);
     expect(appKeys).toEqual([]);
     expect(events.some((e) => e.type === "focus_address")).toBe(false);
+  });
+
+  it("claims Cmd/Ctrl+F always, Cmd/Ctrl+G and Escape only while find is open on the page", async () => {
+    for (const overlay of [false, true]) {
+      const { mgr, appKeys, events, press } = await setup(overlay);
+      expect(press(down("f", mod))).toBe(true);
+      expect(press(down("f", { ...mod, shift: true }))).toBe(false);
+      expect(press(down("g", mod))).toBe(false);
+      mgr.find("pane_web")!.search({ text: "a", step: 0 });
+      expect(press(down("g", mod))).toBe(true);
+      expect(press(down("G", { ...mod, shift: true }))).toBe(true);
+      expect(press(down("Escape"))).toBe(true);
+      expect(appKeys.map((k) => k.key)).toEqual(["f", "g", "G", "Escape"]);
+      expect(events.some((e) => e.type === "escape")).toBe(false);
+      mgr.find("pane_web")!.close(false);
+      expect(press(down("Escape"))).toBe(overlay);
+    }
   });
 
   it("Cmd/Ctrl+L moves keyboard focus to the host and asks the pane to focus its address field", async () => {

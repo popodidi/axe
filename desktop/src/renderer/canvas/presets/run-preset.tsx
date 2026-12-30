@@ -19,6 +19,7 @@ import {
   runNotice,
   runOutcome,
 } from "@axe-os/client-core";
+import { usePageFind } from "../../find/find";
 import { useWorkspaceStore } from "../../workspace-store";
 import { PaneHeaderSlot } from "../pane-header-slot";
 import { RunStatus, RunView, useRun } from "./run-view";
@@ -51,6 +52,7 @@ function Arrow({ to, onGo }: { to: "older" | "newer"; onGo?: () => void }) {
 }
 
 export function RunPreset({ pane, host, overlay = false }: { pane: PaneInstance; host: CanvasBoxHost; overlay?: boolean }) {
+  usePageFind();
   const workspace = useWorkspaceStore();
   const source = pane.bindings.source === "bot" ? "bot" : "task";
   const runId = Number(pane.bindings.runId ?? 0);

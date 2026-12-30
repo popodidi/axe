@@ -442,8 +442,10 @@
       "edit-message",
       "enable-notifications",
       "event",
+      "find-in-view",
       "finish-setup",
       "focus-host",
+      "found-in-view",
       "get-cli",
       "get-draft",
       "get-form",
@@ -1500,6 +1502,7 @@
     "shortcut": [
       "close_pane",
       "cycle_pane",
+      "find",
       "focus_address",
       "focus_pane",
       "new_tab",

@@ -38,6 +38,7 @@ import {
 } from "@axe-os/ui";
 import type { BotRun, NodeSummary, TaskRun } from "@axe-os/api-types";
 import type { NodesListSnapshot, RunKey, RunLogSnapshot, RunMetaSnapshot } from "@axe-os/data-hub";
+import { useFindFold } from "../../find/folds";
 import {
   asItem,
   type CanvasBoxHost,
@@ -202,6 +203,7 @@ function Line({
   time,
   quiet,
   live,
+  words,
   onToggle,
   children,
 }: {
@@ -211,14 +213,23 @@ function Line({
   time?: ReactNode;
   quiet?: boolean;
   live?: boolean;
+  /** What is inside, for find. */
+  words: string;
   onToggle: () => void;
   children?: () => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const toggle = () => {
+    onToggle();
+    setOpen((v) => !v);
+  };
+  useFindFold(button, open ? null : () => words, toggle);
   return (
     <>
       <button
+        ref={button}
         data-command="pane.press"
         data-control="run-step"
         type="button"
@@ -227,10 +238,7 @@ function Line({
         data-live={live || undefined}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => {
-          onToggle();
-          setOpen((v) => !v);
-        }}
+        onClick={toggle}
       >
         {live ? <LiveIcon /> : <Icon kind={icon} />}
         <span className={styles.label}>
@@ -267,7 +275,7 @@ const Row = memo(function Row({ entry: e, live, onToggle }: RowProps) {
   } else if (e.kind === "tool") {
     const step = stepOf(e);
     content = (
-      <Line {...step} live={live} onToggle={onToggle} time={live && e.at !== undefined ? <Elapsed from={e.at} words={stepTime} /> : e.error ? `Failed${time ? ` · ${time}` : ""}` : time}>
+      <Line {...step} words={[step.input, e.body].filter(Boolean).join("\n")} live={live} onToggle={onToggle} time={live && e.at !== undefined ? <Elapsed from={e.at} words={stepTime} /> : e.error ? `Failed${time ? ` · ${time}` : ""}` : time}>
         {() =>
           step.input.startsWith("$ ") ? (
             <pre className={styles.block}>
@@ -289,7 +297,7 @@ const Row = memo(function Row({ entry: e, live, onToggle }: RowProps) {
     );
   } else if (e.kind === "thinking") {
     content = (
-      <Line icon="thinking" label="Thinking" quiet time={time} onToggle={onToggle}>
+      <Line icon="thinking" label="Thinking" words={e.body} quiet time={time} onToggle={onToggle}>
         {() => <Text body={e.body} className={styles.thought} />}
       </Line>
     );
@@ -309,7 +317,7 @@ const Row = memo(function Row({ entry: e, live, onToggle }: RowProps) {
     );
   } else {
     content = (
-      <Line icon="tool" label={e.label} quiet onToggle={onToggle}>
+      <Line icon="tool" label={e.label} words={e.body} quiet onToggle={onToggle}>
         {() => <pre className={styles.block}>{e.body}</pre>}
       </Line>
     );

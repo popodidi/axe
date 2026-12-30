@@ -14,7 +14,7 @@ import { HubIpcBridge, type WebContentsLike } from "../main/hub/hub-ipc-bridge";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
 import { EMPTY_RC_DRIVE, type RcAnswer, type RcConsentDecision, type RcDriveView, type RcUiCall, type RcUiReply } from "../shared/rc";
-import type { AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, LinkMenuPick, MenuLink, MessageEditBody, NewTabCommand, OpenTarget, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
+import type { FindInView, FoundInView, AppKeyEvent, AxeApi, CloseActivePaneCommand, ConnState, LinkMenuPick, MenuLink, MessageEditBody, NewTabCommand, OpenTarget, PlacementOf, SelectTabCommand, Result, SettingsSection, SinkChange, WindowState } from "../shared/ipc";
 import { blobUrl } from "../shared/ipc";
 import { browserPartitionForProfile, clampBrowserZoom, validateBrowserUrl, type BrowserBounds, type BrowserEvent, type BrowserMountOptions, type BrowserNavAction, type BrowserNavigateTarget, type BrowserPaneState } from "../shared/browser";
 import { DEFAULT_NOTIFICATIONS, DEFAULT_RC, type Activation, type AppSettingsPatch, type NewProfile, type NodeEnrollment, type NodeLeave, type PairingRequest, type ProbeResult, type ProfilePatch, type ProfilesState, type ProfileView } from "../shared/profiles";
@@ -813,6 +813,15 @@ export class MockApi implements AxeApi {
     if (!cur) return { ok: false, status: 404, error: `no browser view for ${paneId}` };
     this.emitBrowserEvent({ type: "state", state: cur });
     return { ok: true, value: cur };
+  }
+  foundCbs = new Set<(event: FoundInView) => void>();
+  async findInView(paneId: string, req: FindInView | null, focus?: boolean): Promise<Result<null>> {
+    this.calls.push({ method: "findInView", args: [paneId, req, focus] });
+    return { ok: true, value: null };
+  }
+  onFoundInView(cb: (event: FoundInView) => void): () => void {
+    this.foundCbs.add(cb);
+    return () => void this.foundCbs.delete(cb);
   }
   browserSetBounds(paneId: string, bounds: BrowserBounds, visible: boolean): void {
     this.calls.push({ method: "browserSetBounds", args: [paneId, bounds, visible] });

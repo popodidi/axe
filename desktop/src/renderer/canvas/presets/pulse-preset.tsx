@@ -20,6 +20,7 @@ import {
   plural,
   runCount,
 } from "@axe-os/client-core";
+import { usePageFind } from "../../find/find";
 import { useConfigure, useTaskPane } from "./overview-parts";
 import { loadOf, usePulseData } from "./pulse-data";
 import { PulseGraph } from "./pulse-graph";
@@ -29,6 +30,7 @@ import type { Lens } from "./pulse-stats";
 import styles from "./pulse-preset.module.css";
 
 export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
+  usePageFind();
   const configure = useConfigure(pane, host);
   const bot = typeof pane.config.bot === "string" ? pane.config.bot : "";
   const lens: Lens = pane.config.lens === "runs" ? "runs" : "you";

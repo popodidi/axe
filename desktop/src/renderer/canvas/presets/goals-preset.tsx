@@ -10,11 +10,13 @@
  * one opens the task its latest firing created, by the click rule
  * (`useTaskPane`). No actions and no CLI hints.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Goal, RoutineSummary } from "@axe-os/api-types";
 import { Alert, Button, relTime, Skeleton } from "@axe-os/ui";
 import type { GoalsListSnapshot, RoutinesListSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
+import { usePageFind } from "../../find/find";
+import { useFindFold } from "../../find/folds";
 import { Chevron, Pills, Stat, useConfigure, useNow, useTaskPane, type Tone } from "./overview-parts";
 import styles from "./overview-preset.module.css";
 
@@ -93,6 +95,7 @@ const ownerName = (o: string | undefined) => (o?.startsWith("bot:") ? o.slice(4)
 type GoalsUiState = { open?: string; linkedPaneId?: string };
 
 export function GoalsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
+  usePageFind();
   const configure = useConfigure(pane, host);
   const tab = tabOf(pane.config.tab);
   const filter = filterOf(pane.config.filter);
@@ -189,47 +192,9 @@ export function GoalsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
           </div>
         ) : (
           <ul className={styles.list} aria-label="Goals" data-testid={`goals-list-${pane.paneId}`}>
-            {goalRows.map((g) => {
-              const tone = goalTone(g);
-              const isOpen = open === g.name;
-              const budget = budgetText(g);
-              return (
-                <li key={g.id} className={styles.item}>
-                  <button data-command="pane.press"
-                    type="button"
-                    className={styles.row}
-                    data-outcome={closed(g) ? "done" : undefined}
-                    data-selected={isOpen || undefined}
-                    aria-expanded={isOpen}
-                    data-testid={`goals-row-${g.name}`}
-                    onClick={() => setOpen(isOpen ? null : g.name)}
-                  >
-                    <span className={styles.lead} aria-hidden="true">
-                      <span className={styles.dot} data-tone={tone} />
-                    </span>
-                    <span className={styles.main}>
-                      <span className={styles.line}>
-                        <span className={styles.rowTitle}>{g.name}</span>
-                      </span>
-                      {g.intent && !isOpen && <span className={styles.detail}>{g.intent}</span>}
-                    </span>
-                    <span className={styles.rowMeta}>
-                      <span className={styles.status} data-tone={tone}>
-                        {g.state === "active" && g.idle_since ? `Idle ${relTime(g.idle_since, now).replace(/ ago$/, "")}` : goalStateWord(g)}
-                      </span>
-                      {g.bots.length > 0 && <span className={styles.owner}>{g.bots.join(", ")}</span>}
-                      {budget && (
-                        <span className={styles.num} data-over={overBudget(g) || undefined}>
-                          {budget}
-                        </span>
-                      )}
-                      <Chevron open={isOpen} />
-                    </span>
-                  </button>
-                  {isOpen && <GoalDetail goal={g} now={now} />}
-                </li>
-              );
-            })}
+            {goalRows.map((g) => (
+              <GoalRow key={g.id} goal={g} now={now} open={open === g.name} onOpen={(on) => setOpen(on ? g.name : null)} />
+            ))}
           </ul>
         )
       ) : routineRows.length === 0 ? (
@@ -304,21 +269,56 @@ export function GoalsPreset({ pane, host }: { pane: PaneInstance; host: CanvasBo
   );
 }
 
+function GoalRow({ goal: g, now, open: isOpen, onOpen }: { goal: Goal; now: number; open: boolean; onOpen: (open: boolean) => void }) {
+  const tone = goalTone(g);
+  const budget = budgetText(g);
+  const item = useRef<HTMLLIElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const facts = () => goalFacts(g, now).flat().join("\n");
+  // The intent shows either way; the facts only when open.
+  useFindFold(button, isOpen ? null : facts, () => onOpen(true), () => item.current?.querySelector("dl"));
+  return (
+    <li ref={item} className={styles.item}>
+      <button data-command="pane.press"
+        ref={button}
+        type="button"
+        className={styles.row}
+        data-outcome={closed(g) ? "done" : undefined}
+        data-selected={isOpen || undefined}
+        aria-expanded={isOpen}
+        data-testid={`goals-row-${g.name}`}
+        onClick={() => onOpen(!isOpen)}
+      >
+        <span className={styles.lead} aria-hidden="true">
+          <span className={styles.dot} data-tone={tone} />
+        </span>
+        <span className={styles.main}>
+          <span className={styles.line}>
+            <span className={styles.rowTitle}>{g.name}</span>
+          </span>
+          {g.intent && !isOpen && <span className={styles.detail}>{g.intent}</span>}
+        </span>
+        <span className={styles.rowMeta}>
+          <span className={styles.status} data-tone={tone}>
+            {g.state === "active" && g.idle_since ? `Idle ${relTime(g.idle_since, now).replace(/ ago$/, "")}` : goalStateWord(g)}
+          </span>
+          {g.bots.length > 0 && <span className={styles.owner}>{g.bots.join(", ")}</span>}
+          {budget && (
+            <span className={styles.num} data-over={overBudget(g) || undefined}>
+              {budget}
+            </span>
+          )}
+          <Chevron open={isOpen} />
+        </span>
+      </button>
+      {isOpen && <GoalDetail goal={g} now={now} />}
+    </li>
+  );
+}
+
 /** A goal in full: its intent, labels, deadline and this week's budget. */
 function GoalDetail({ goal, now }: { goal: Goal; now: number }) {
-  const b = goal.budget;
-  const facts: [string, string][] = [];
-  if (goal.owner) facts.push(["Owner", ownerName(goal.owner)]);
-  if (goal.bots.length) facts.push(["Bots", goal.bots.join(", ")]);
-  if (goal.labels?.length) facts.push(["Labels", goal.labels.join(", ")]);
-  if (goal.deadline) facts.push(["Deadline", `${goal.deadline.slice(0, 10)} (${relTime(goal.deadline, now)})`]);
-  if (b) {
-    facts.push(["Spend this week", b.cost_week !== null ? `${money(b.cost_spent)} of ${money(b.cost_week)}` : money(b.cost_spent)]);
-    if (b.attention_week !== null || b.attention_spent > 0) {
-      facts.push(["Attention this week", b.attention_week !== null ? `${b.attention_spent} of ${b.attention_week}` : String(b.attention_spent)]);
-    }
-  }
-  if (goal.idle_since) facts.push(["Idle since", relTime(goal.idle_since, now)]);
+  const facts = goalFacts(goal, now);
   return (
     <div className={styles.drawer} data-testid={`goals-detail-${goal.name}`}>
       {goal.intent && <p className={styles.drawerText}>{goal.intent}</p>}
@@ -334,4 +334,21 @@ function GoalDetail({ goal, now }: { goal: Goal; now: number }) {
       )}
     </div>
   );
+}
+
+function goalFacts(goal: Goal, now: number): [string, string][] {
+  const b = goal.budget;
+  const facts: [string, string][] = [];
+  if (goal.owner) facts.push(["Owner", ownerName(goal.owner)]);
+  if (goal.bots.length) facts.push(["Bots", goal.bots.join(", ")]);
+  if (goal.labels?.length) facts.push(["Labels", goal.labels.join(", ")]);
+  if (goal.deadline) facts.push(["Deadline", `${goal.deadline.slice(0, 10)} (${relTime(goal.deadline, now)})`]);
+  if (b) {
+    facts.push(["Spend this week", b.cost_week !== null ? `${money(b.cost_spent)} of ${money(b.cost_week)}` : money(b.cost_spent)]);
+    if (b.attention_week !== null || b.attention_spent > 0) {
+      facts.push(["Attention this week", b.attention_week !== null ? `${b.attention_spent} of ${b.attention_week}` : String(b.attention_spent)]);
+    }
+  }
+  if (goal.idle_since) facts.push(["Idle since", relTime(goal.idle_since, now)]);
+  return facts;
 }

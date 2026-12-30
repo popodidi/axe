@@ -29,6 +29,7 @@ import {
 } from "@axe-os/client-core";
 import type { WidgetBounds, WidgetPaneState } from "../../../shared/widget-sandbox";
 import { useAxe } from "../../api";
+import { useViewFind } from "../../find/find";
 import { useWorkspaceStore } from "../../workspace-store";
 import { noteChildViewFocus } from "../../key-scope";
 import { PaneHeaderSlot } from "../pane-header-slot";
@@ -71,6 +72,7 @@ export function GeneratedWidgetPane({ pane, host, overlay = false }: { pane: Pan
   const effectiveError = missingManifestError ?? mountError ?? compState?.error ?? null;
   const hasError = !!effectiveError || compState?.status === "error" || compState?.status === "crashed";
   const shouldShowNative = visible && !hasError && !removed;
+  useViewFind(pane.paneId, !hasError && !removed);
 
   // Watch the store manifest doc so the header can offer a newer bundle.
   useEffect(() => {

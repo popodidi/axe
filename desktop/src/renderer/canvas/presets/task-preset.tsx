@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, formatTaskStateLabel, fullDate, Markdown, PaneSection, Skeleton, StatusIcon, Tabs, taskNodeOf } from "@axe-os/ui";
 import type { NodesListSnapshot, TaskDetailSnapshot, TaskEventsSnapshot, TaskRunsSnapshot } from "@axe-os/data-hub";
 import { type CanvasBoxHost, nodeTitleOf, type PaneInstance } from "@axe-os/client-core";
+import { usePageFind } from "../../find/find";
 import { useWorkspaceStore } from "../../workspace-store";
 import { useCanvasMarkdown } from "../canvas-markdown";
 import { CANVAS_MARKDOWN_ALLOW, canvasMarkdownUrlTransform } from "../markdown-media";
@@ -34,6 +35,7 @@ function headerTone(state: string): "neutral" | "info" | "warning" | "danger" {
 }
 
 export function TaskPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
+  usePageFind();
   const workspace = useWorkspaceStore();
   const taskId = Number(pane.bindings.taskId ?? 0);
   const tab: TaskTab =

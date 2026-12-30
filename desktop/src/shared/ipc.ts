@@ -46,6 +46,13 @@ export type ChatTarget = { chatId: number; threadId: number | null };
 /** What a clicked notification opens: a chat in the main chat, or any other ref by the click rule. */
 export type OpenTarget = ({ kind: "chat" } & ChatTarget) | { kind: "ref"; ref: string };
 
+/** What to find in a native view: `step` 0 starts anew, 1 and -1 go to the next and the previous match. */
+export type FindInView = { text: string; step: 0 | 1 | -1 };
+/** `current` counts from 1. */
+export type FoundInView = { paneId: string; current: number; total: number };
+/** The longest words to find. */
+const MAX_FIND = 1000;
+
 export type AxeApi = {
   widgetWindows?(profile: string): Promise<string[]>;
   syncWidgetWindow?(profile: string, paneId: string, widget: WindowWidget | null, open: boolean): void;
@@ -85,6 +92,9 @@ export type AxeApi = {
   browserDestroy?(paneId: string): void;
   browserSetOccluded?(occluded: boolean): void;
   onBrowserEvent?(cb: (event: BrowserEvent) => void): () => void;
+  /** Find in a pane's native view (web page or generated widget). `null` ends it; `focus`: the view takes the keyboard back. */
+  findInView?(paneId: string, req: FindInView | null, focus?: boolean): Promise<Result<null>>;
+  onFoundInView?(cb: (event: FoundInView) => void): () => void;
   // Main-managed isolated WebContentsView Tier-2 generated widgets (Phase 3).
   widgetLoadManifest?(manifestRef: string): Promise<Result<WidgetManifest>>;
   widgetMount?(paneId: string, opts: WidgetMountOptions): Promise<Result<WidgetPaneState>>;
@@ -383,6 +393,8 @@ export const CH = {
   browserDestroy: "axe:browser-destroy",
   browserSetOccluded: "axe:browser-set-occluded",
   browserEvent: "axe:browser-event",
+  findInView: "axe:find-in-view",
+  foundInView: "axe:found-in-view",
   widgetLoadManifest: "axe:widget-load-manifest",
   widgetMount: "axe:widget-mount",
   widgetInspect: "axe:widget-inspect",
@@ -1430,6 +1442,15 @@ export const validate = {
     }
     if (!out.url && !out.tunnelId) throw new InvalidPayload("target: url or tunnelId required");
     return [pid, out] as const;
+  },
+  findInView(paneId: unknown, req: unknown, focus: unknown): readonly [string, FindInView | null, boolean] {
+    const [pid] = validate.browserPaneId(paneId);
+    if (focus !== undefined && typeof focus !== "boolean") throw new InvalidPayload("focus: boolean");
+    if (req === null) return [pid, null, focus === true] as const;
+    const { text: words, step } = (req ?? {}) as Partial<FindInView>;
+    if (typeof words !== "string" || words.length > MAX_FIND) throw new InvalidPayload(`text: at most ${MAX_FIND} characters`);
+    if (step !== 0 && step !== 1 && step !== -1) throw new InvalidPayload("step: 0, 1 or -1");
+    return [pid, { text: words, step }, false] as const;
   },
   browserAction(paneId: unknown, action: unknown): readonly [string, BrowserNavAction] {
     const [pid] = validate.browserPaneId(paneId);

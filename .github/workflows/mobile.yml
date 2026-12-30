@@ -157,7 +157,8 @@ jobs:
           set -euo pipefail
           xcodebuild -version
           npx expo prebuild -p ios --no-install
-          (cd ios && pod install)
+          # It downloads React Native itself, and that breaks off now and then.
+          (cd ios && (pod install || pod install))
           workspace=$(ls -d ios/*.xcworkspace)
           xcodebuild -workspace "$workspace" -scheme "$(basename "$workspace" .xcworkspace)" -configuration Release \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/build" \

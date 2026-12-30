@@ -210,7 +210,8 @@
   user-select: none;
 }
 
-.header[data-custom-primary] {
+.header[data-custom-primary],
+.header:has([data-find-bar]) {
   padding-left: var(--space-1);
 }
 
@@ -259,7 +260,11 @@
   color: var(--text-primary);
 }
 
-.actions {
+.actions[hidden] {
+  display: none;
+}
+
+.actions:not([hidden]) {
   display: flex;
   align-items: center;
   gap: var(--space-quarter);

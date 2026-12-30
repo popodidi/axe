@@ -47,7 +47,16 @@
   background: var(--surface-overlay);
 }
 
-.headerLeft {
+.header:has([data-find-bar]) {
+  padding-left: var(--space-1);
+}
+
+.headerLeft[hidden],
+.actions[hidden] {
+  display: none;
+}
+
+.headerLeft:not([hidden]) {
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -102,7 +111,7 @@
   flex-shrink: 0;
 }
 
-.actions {
+.actions:not([hidden]) {
   display: flex;
   align-items: center;
   gap: var(--space-4px);

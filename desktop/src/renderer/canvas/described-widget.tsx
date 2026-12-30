@@ -16,6 +16,7 @@ import {
   WidgetReads,
 } from "@axe-os/client-core";
 import type { ViewSpec } from "@axe-os/data-hub";
+import { usePageFind } from "../find/find";
 import { Blocks, type BlockContext } from "./blocks";
 import { useConfigure, useRunPane, useTaskPane } from "./presets/overview-parts";
 import styles from "./presets/overview-preset.module.css";
@@ -74,6 +75,7 @@ function useKept(pane: PaneInstance, host: CanvasBoxHost) {
 }
 
 export function DescribedWidget({ entry, pane, host }: { entry: Entry; pane: PaneInstance; host: CanvasBoxHost }) {
+  usePageFind();
   const configure = useConfigure(pane, host);
   const { now: typed, followed, keep } = useKept(pane, host);
   const settings = useMemo<Values>(() => ({ ...followed, ...pane.config }), [followed, pane.config]);

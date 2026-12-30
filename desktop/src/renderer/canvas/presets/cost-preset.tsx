@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Skeleton } from "@axe-os/ui";
 import type { StatsCostSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
+import { usePageFind } from "../../find/find";
 import { useWorkspaceStore } from "../../workspace-store";
 import styles from "./cost-preset.module.css";
 
@@ -115,6 +116,7 @@ function breakdownOf(v: unknown): CostBreakdown {
 }
 
 export function CostPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
+  usePageFind();
   const workspace = useWorkspaceStore();
   const range = rangeOf(pane.config.range);
   const breakdown = breakdownOf(pane.config.breakdown);
