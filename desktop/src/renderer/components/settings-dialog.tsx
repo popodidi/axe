@@ -126,7 +126,7 @@ export function SettingsDialog({
   /** The section shown changed (Shell remembers it for the next open). */
   onSectionChange?: (section: SettingsSection) => void;
   /** Whether closing would lose unsaved edits or interrupt a write (`settings.close` over remote control). */
-  onHeld?: (held: boolean) => void;
+  onHeld?: (held: boolean, login: boolean) => void;
 }) {
   // Mounted afresh on every open (app.tsx keys it), on the active profile.
   const api = useAxe();
@@ -134,6 +134,10 @@ export function SettingsDialog({
   const [pid, setPid] = useState<string | null>(state.activation.activeId);
   const [section, setSection] = useState<SettingsSection>(target?.section ?? "connection");
   const [shownTarget, setShownTarget] = useState(target);
+  /** A page is opened once: not again on the way back to Runtimes, nor on another profile. */
+  const [usedPage, setUsedPage] = useState<typeof target>(undefined);
+  /** A runtime's login is open. */
+  const [login, setLogin] = useState(false);
   if (target !== shownTarget) {
     setShownTarget(target);
     if (target?.section) setSection(target.section);
@@ -481,7 +485,7 @@ export function SettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={close} frame busy={working} title="Settings" className={styles.sheet}>
-      {onHeld && <Held held={dirty || working} onHeld={onHeld} />}
+      {onHeld && <Held held={dirty || working || login} login={login} onHeld={onHeld} />}
       <div className={styles.layout} data-testid="settings">
         <nav className={styles.rail} aria-label="Settings sections">
           <h2 className={styles.title}>Settings</h2>
@@ -516,7 +520,7 @@ export function SettingsDialog({
           </div>
         </nav>
         {section === "runtimes" ? (
-          <RuntimesPane key={p.id} profile={p.id} active={isActive} idle={idle} target={target} />
+          <RuntimesPane key={p.id} profile={p.id} active={isActive} idle={idle} target={target === usedPage ? undefined : target} onShown={setUsedPage} onLogin={setLogin} />
         ) : (
         <div className={styles.pane}>
           <header className={styles.paneHead}>
@@ -746,11 +750,11 @@ export function SettingsDialog({
 }
 
 /** Tells the shell while the open dialog has something to lose. */
-function Held({ held, onHeld }: { held: boolean; onHeld: (held: boolean) => void }) {
+function Held({ held, login, onHeld }: { held: boolean; login: boolean; onHeld: (held: boolean, login: boolean) => void }) {
   useEffect(() => {
-    onHeld(held);
-    return () => onHeld(false);
-  }, [held, onHeld]);
+    onHeld(held, login);
+    return () => onHeld(false, false);
+  }, [held, login, onHeld]);
   return null;
 }
 

@@ -351,9 +351,10 @@ test("switch the bot of a used-up runtime, then retry that runtime", async () =>
 test("upgrade", async () => {
   const before = readFileSync(join(flags, "codex-version"), "utf8").trim();
   await menu("codex-2", "Upgrade");
-  await expect.poll(() => one("codex-2")?.cli?.version, { timeout: 60_000 }).not.toBe(before);
+  // Unknown for a moment while it is installed.
+  await expect.poll(() => one("codex-2")?.cli?.version ?? before, { timeout: 60_000 }).not.toBe(before);
   await line("codex-2").getByRole("button").first().click();
-  await expect(pane()).toContainText(one("codex-2")!.cli!.version!, { timeout: 30_000 });
+  await expect(pane()).toContainText(readFileSync(join(flags, "codex-version"), "utf8").trim(), { timeout: 30_000 });
   await press("Runtimes");
 });
 
@@ -423,5 +424,7 @@ test("a key that is not allowed: nothing changes, and the actions go off with th
 
 test("the smallest window", async () => {
   await size(560, 480);
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(560);
+  await expect(line("claude-2").getByRole("button", { name: /^Actions for / })).toBeInViewport();
   await shot("smallest");
 });

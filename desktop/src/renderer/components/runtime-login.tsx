@@ -104,11 +104,11 @@ export type RuntimeLoginOptions = {
   offline?: boolean;
   onAdded?: (name: string) => void;
   onReady: (name: string) => void;
-  /** The server refused the change (403). */
-  onDenied?: () => void;
+  /** The server refused the change: no permission (403), or it does not have it. */
+  onRefused?: (r: { status: number; error: string }, type: "installRuntime" | "addRuntime" | "loginRuntime") => void;
 };
 
-export function useRuntimeLogin({ harness, account, runtime: given, signedIn, adds, again = false, view, node, how, asksProvider, other, offline = false, onAdded, onReady, onDenied }: RuntimeLoginOptions) {
+export function useRuntimeLogin({ harness, account, runtime: given, signedIn, adds, again = false, view, node, how, asksProvider, other, offline = false, onAdded, onReady, onRefused }: RuntimeLoginOptions) {
   const api = useAxe();
   const touch = useHubTouch();
   const [flow, setFlow] = useState<Flow>({ k: "wait" });
@@ -126,11 +126,13 @@ export function useRuntimeLogin({ harness, account, runtime: given, signedIn, ad
     [],
   );
 
+  /** The action on its way, for the words of a refusal. */
+  const doing = useRef<"installRuntime" | "addRuntime" | "loginRuntime">("loginRuntime");
   const step = async (fn: () => Promise<void>, failed: (e: unknown) => Problem) => {
     try {
       await fn();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 403) onDenied?.();
+      if (refusal(e)) onRefused?.({ status: (e as ApiError).status, error: message(e) }, doing.current);
       setFlow({ k: "failed", problem: refusal(e) ?? failed(e) });
     }
   };
@@ -140,6 +142,7 @@ export function useRuntimeLogin({ harness, account, runtime: given, signedIn, ad
       async () => {
         const stale = view?.clis[harness]?.error ?? null;
         setFlow({ k: "installing", stale });
+        doing.current = "installRuntime";
         await unwrap(api.hubAction({ type: "installRuntime", harness, ...on }));
         touch("runtimes", { force: true });
         if (stale !== null) setTimeout(() => setFlow((f) => (f.k === "installing" ? { ...f, stale: null } : f)), REPORT_MS);
@@ -148,6 +151,7 @@ export function useRuntimeLogin({ harness, account, runtime: given, signedIn, ad
     );
 
   const add = async () => {
+    doing.current = "addRuntime";
     const r = (await unwrap(api.hubAction({ type: "addRuntime", harness, ...on }))).runtime;
     touch("runtimes", { force: true });
     onAdded?.(r);
@@ -163,6 +167,9 @@ export function useRuntimeLogin({ harness, account, runtime: given, signedIn, ad
         // The one of this sign-in, on a new try.
         const old = login?.runtime ?? given;
         let runtime = old ?? (await add());
+        // Closed, or another server's window by now: nothing more is sent.
+        if (n !== newest.current) return;
+        doing.current = "loginRuntime";
         if (!how) {
           setFlow({ k: "added" });
           return;
@@ -177,7 +184,10 @@ export function useRuntimeLogin({ harness, account, runtime: given, signedIn, ad
         // The node dropped the unfinished runtime meanwhile: add it again.
         // The view may still show the dropped one's failure under its name.
         if (adds && !r.ok && !noRoute(r) && (r.status === 404 || /no runtime/.test(r.error))) {
+          if (n !== newest.current) return;
           runtime = await add();
+          if (n !== newest.current) return;
+          doing.current = "loginRuntime";
           prior = null;
           r = await ask();
         }
@@ -347,7 +357,7 @@ function DeviceCode({ code }: { code: string }) {
   const api = useAxe();
   const [copied, setCopied] = useState(false);
   return (
-    <div className={styles.code}>
+    <div className={styles.code} data-sealed-form="">
       <code className={styles.codeText} data-testid="device-code">
         {code}
       </code>
@@ -415,6 +425,8 @@ function LoginFields({ l, code, submit, where }: { l: RuntimeLoginState; code?: 
   return (
     <form
       className={styles.group}
+      // A bot's screenshot has it blacked out, also with the key shown.
+      data-sealed-form=""
       onSubmit={(e) => {
         e.preventDefault();
         void send();

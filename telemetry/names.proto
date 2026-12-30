@@ -1253,6 +1253,35 @@ enum Control {
   CONTROL_TERMINAL_SOURCE = 413 [(name) = "terminal-source"];
   CONTROL_TERMINAL_SWITCH = 414 [(name) = "terminal-switch"];
   CONTROL_STT_OFFER = 415 [(name) = "stt-offer"];
+  CONTROL_LOGIN_ACCEPT_KEY = 416 [(name) = "login-accept-key"];
+  CONTROL_LOGIN_COPY = 417 [(name) = "login-copy"];
+  CONTROL_LOGIN_DONE = 418 [(name) = "login-done"];
+  CONTROL_LOGIN_KEY_CHANGED = 419 [(name) = "login-key-changed"];
+  CONTROL_LOGIN_LOG = 420 [(name) = "login-log"];
+  CONTROL_LOGIN_OPEN = 421 [(name) = "login-open"];
+  CONTROL_LOGIN_PROBLEM = 422 [(name) = "login-problem"];
+  CONTROL_LOGIN_RENEW = 423 [(name) = "login-renew"];
+  CONTROL_LOGIN_RETRY = 424 [(name) = "login-retry"];
+  CONTROL_LOGIN_SEND = 425 [(name) = "login-send"];
+  CONTROL_PULSE_RUNTIME = 426 [(name) = "pulse-runtime"];
+  CONTROL_RUNTIME_ADD = 427 [(name) = "runtime-add"];
+  CONTROL_RUNTIME_ADD_GO = 428 [(name) = "runtime-add-go"];
+  CONTROL_RUNTIME_BACK = 429 [(name) = "runtime-back"];
+  CONTROL_RUNTIME_CANCEL = 430 [(name) = "runtime-cancel"];
+  CONTROL_RUNTIME_CHECK = 431 [(name) = "runtime-check"];
+  CONTROL_RUNTIME_FIX = 432 [(name) = "runtime-fix"];
+  CONTROL_RUNTIME_LOGIN = 433 [(name) = "runtime-login"];
+  CONTROL_RUNTIME_LOGIN_WAY = 434 [(name) = "runtime-login-way"];
+  CONTROL_RUNTIME_OPEN = 435 [(name) = "runtime-open"];
+  CONTROL_RUNTIME_REMOVE = 436 [(name) = "runtime-remove"];
+  CONTROL_RUNTIME_RENAME = 437 [(name) = "runtime-rename"];
+  CONTROL_RUNTIME_SWITCH = 438 [(name) = "runtime-switch"];
+  CONTROL_RUNTIME_SWITCH_GO = 439 [(name) = "runtime-switch-go"];
+  CONTROL_RUNTIME_UPGRADE = 440 [(name) = "runtime-upgrade"];
+  CONTROL_RUNTIMES = 441;
+  CONTROL_RUNTIMES_DENIED = 442 [(name) = "runtimes-denied"];
+  CONTROL_RUNTIMES_NONE = 443 [(name) = "runtimes-none"];
+  CONTROL_RUNTIMES_OFFLINE = 444 [(name) = "runtimes-offline"];
 }
 
 // A key chord the app acts on. No other key is looked at.

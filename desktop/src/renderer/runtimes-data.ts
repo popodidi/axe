@@ -8,7 +8,7 @@ import { nodeTitle, runtimeNodes } from "@axe-os/client-core";
 import { display, runtimeActions, runtimeUses, stateText, usesText, windowName } from "@axe-os/client-core/runtimes";
 import type { RuntimesListSnapshot } from "@axe-os/data-hub";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { NodeSummary, RuntimeReport, RuntimesView } from "../shared/api-types";
+import type { BotSummary, NodeSummary, RuntimeReport, RuntimesView } from "../shared/api-types";
 import { useAxe } from "./api";
 import { hubClientFor, useHubNodes } from "./hub-client";
 
@@ -141,9 +141,22 @@ export function when(at: number, now = Date.now()): string {
   return `${d.toLocaleDateString([], at * 1000 - now < 6 * 86_400_000 && at * 1000 > now ? { weekday: "short" } : { month: "short", day: "numeric" })} ${time}`;
 }
 
-export function rowsOf(nodes: readonly RuntimeNode[], now = Date.now()): RuntimeRow[] {
+/** `r` with the bots that only may move to this node as fallbacks: the server
+ * counts a bot on each of its nodes, and it lives on the first. */
+function homeUses(r: RuntimeReport, node: string, bots: readonly BotSummary[]): RuntimeReport {
+  const u = runtimeUses(r);
+  const away = new Set(bots.filter((b) => node && (b.allowed_nodes?.length ?? 0) > 1 && b.allowed_nodes![0].replace(/^node:/, "") !== node).map((b) => b.name));
+  if (![...u.primary, ...u.backup].some((b) => away.has(b))) return r;
+  const at = (role: string, names: string[]) => (names.length > 0 ? [`${role} of ${names.join(", ")}`] : []);
+  const home = (names: string[]) => names.filter((b) => !away.has(b));
+  const moved = [...u.primary, ...u.backup].filter((b) => away.has(b));
+  return { ...r, uses: [...at("primary", home(u.primary)), ...at("backup", home(u.backup)), ...at("fallback", [...u.fallback, ...moved].filter((b, i, all) => all.indexOf(b) === i)), ...(u.tasks ? ["tasks"] : [])] };
+}
+
+export function rowsOf(nodes: readonly RuntimeNode[], bots: readonly BotSummary[] = [], now = Date.now()): RuntimeRow[] {
   return nodes.flatMap((node) =>
-    (node.view?.runtimes ?? []).map((r): RuntimeRow => {
+    (node.view?.runtimes ?? []).map((reported): RuntimeRow => {
+      const r = homeUses(reported, node.name, bots);
       const failed = r.state === "ok" && !r.pending ? (node.view?.failed_logins[r.name] ?? null) : null;
       const fix = failed ? "login" : fixOf(r, now / 1000);
       const cli = node.view?.clis[r.harness];

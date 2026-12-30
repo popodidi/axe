@@ -248,15 +248,22 @@ function Shell() {
     });
   }, [store]);
   const heldRef = useRef(false);
-  const onHeld = useCallback((held: boolean) => void (heldRef.current = held), []);
+  /** A runtime's login is open there. */
+  const loginRef = useRef(false);
+  const onHeld = useCallback((held: boolean, login: boolean) => {
+    heldRef.current = held;
+    loginRef.current = login;
+  }, []);
   /** The Settings section on screen (undefined: open, not on one yet; null: closed). */
   const shownSectionRef = useRef<SettingsSection | null | undefined>(null);
   /** Settings for remote control: `close` is refused while the owner has unsaved edits there. */
   const rcSettings = useMemo(
     () => ({
       open: (at: SettingsSection) => {
+        if (loginRef.current) return false;
         shownSectionRef.current = at;
         openAt(at);
+        return true;
       },
       close: () => {
         if (heldRef.current) return false;

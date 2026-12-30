@@ -116,7 +116,7 @@ export function windowSummary(store: HudStore, workspace?: WorkspaceStoreApi, se
 
 /** Settings as remote control reaches it: the dialog, and the notification rules on the server. */
 export type RcSettingsUi = {
-  open(section: SettingsSection): void;
+  open(section: SettingsSection): boolean | void;
   /** False: the owner has unsaved edits there. */
   close(): boolean;
   /** The section shown; undefined: open, not on one yet; null: Settings is closed. */
@@ -887,7 +887,7 @@ export async function applyRc(
       const done = app && (await actApp(app, call.name, call.args));
       if (done) return done;
       if (settings && call.name === SETTINGS_OPEN.name) {
-        settings.open(call.args.section as SettingsSection);
+        if (settings.open(call.args.section as SettingsSection) === false) return { ok: false, error: rcError(409, "rc_unavailable", "the owner is logging a runtime in", "wait until that is done") };
         return { ok: true, value: {} };
       }
       if (settings && call.name === SETTINGS_CLOSE.name) {

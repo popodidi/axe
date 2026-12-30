@@ -50,6 +50,8 @@ export type RuntimeReport = {
   logins?: RuntimeLogin[];
   /** Who runs on it (`runtime::with_uses`). */
   uses?: string[];
+  /** It uses the CLI's own login on the machine, which outlives it. */
+  default_login?: boolean;
   /** The providers whose API key it takes (`"method": "api_key", "provider": id`). */
   login_providers?: LoginProvider[];
 };
@@ -375,12 +377,13 @@ export function nameList(names: readonly string[], most = 3): string {
 }
 
 /** What removing `r` stops, every bot by name: the confirm's text where the bots on it are known. */
-export function removeRuntimeEffect(r: Pick<RuntimeReport, "name" | "display_name" | "uses">, node: string): string {
+export function removeRuntimeEffect(r: Pick<RuntimeReport, "name" | "display_name" | "uses" | "default_login">, node: string): string {
   const u = runtimeUses(r);
-  const out = [`Its login stored on ${node} is deleted and cannot be brought back.`];
+  const out = [r.default_login ? `The keys stored for it on ${node} are deleted and cannot be brought back. The tool's own login on that machine stays.` : `Its login stored on ${node} is deleted and cannot be brought back.`];
   if (u.primary.length > 0) out.push(`${nameList(u.primary, Infinity)} ${u.primary.length === 1 ? "runs" : "run"} on it and ${u.primary.length === 1 ? "stops" : "stop"} answering unless a backup takes over.`);
   if (u.backup.length > 0) out.push(`${nameList(u.backup, Infinity)} ${u.backup.length === 1 ? "loses its" : "lose their"} backup.`);
   if (u.fallback.length > 0) out.push(`${nameList(u.fallback, Infinity)} can no longer fall back to it.`);
   if (u.tasks) out.push("Tasks no longer run on it.");
+  out.push("Conversations that ran on it start fresh elsewhere.");
   return out.join(" ");
 }

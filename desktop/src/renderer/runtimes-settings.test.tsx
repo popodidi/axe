@@ -320,7 +320,98 @@ describe("adding one", () => {
   });
 });
 
+describe("what must not happen by itself", () => {
+  const two = (api: MockApi) => {
+    api.nodes = [
+      { name: "office-mini", state: "active", connected: true },
+      { name: "studio", state: "active", connected: true },
+    ] as typeof api.nodes;
+    api.nodeRuntimes.set("studio", [rt("claude-code", "claude-1")]);
+  };
+
+  it("an add stays on the node it was pressed for when that one goes away", async () => {
+    const api = server();
+    two(api);
+    const { user } = await open(api);
+    await user.click(button("+ Add runtime"));
+    await user.click(button("Add and log in"));
+    await waitFor(() => expect(sent(api, "loginRuntime")).toHaveLength(1));
+    api.nodes = [{ ...api.nodes[0], connected: false }, api.nodes[1]];
+    await news(api);
+    expect(pane().textContent).toContain("office-mini");
+    api.nodes = [{ ...api.nodes[0], connected: true }, api.nodes[1]];
+    await news(api);
+    expect(sent(api, "addRuntime")).toHaveLength(1);
+    expect(sent(api, "loginRuntime")).toHaveLength(1);
+  });
+
+  it("a login page asked for opens once, not on the way back to Runtimes", async () => {
+    const api = server();
+    const { user } = await open(api);
+    await act(async () => requestRuntimes({ k: "login", name: "codex-1", node: "office-mini" }));
+    await within(pane()).findByTestId("device-code");
+    const nav = rail(screen.getByRole("dialog", { name: "Settings" }));
+    await user.click(within(nav).getByRole("button", { name: "Connection" }));
+    await user.click(within(nav).getByRole("button", { name: "Runtimes" }));
+    await settle();
+    expect(pane().dataset.page).toBe("list");
+    expect(sent(api, "loginRuntime")).toHaveLength(1);
+  });
+
+  it("a login opened offline waits for a press", async () => {
+    const api = server();
+    const { user } = await open(api);
+    await act(async () => api.setConn({ status: "offline" }));
+    await act(async () => requestRuntimes({ k: "login", name: "codex-1", node: "office-mini" }));
+    expect((await within(pane()).findByRole<HTMLButtonElement>("button", { name: "Continue" })).disabled).toBe(true);
+    await act(async () => api.setConn({ status: "connected" }));
+    await news(api);
+    expect(sent(api, "loginRuntime")).toEqual([]);
+    await user.click(button("Continue"));
+    await within(pane()).findByTestId("device-code");
+    expect(sent(api, "loginRuntime")).toHaveLength(1);
+  });
+
+  it("the runtime picked to switch to never changes without a press", async () => {
+    const api = server();
+    api.runtimes.push(rt("claude-code", "claude-3", { uses: ["backup of harbor"] }));
+    const { user } = await open(api);
+    await user.click(button("Switch 2 bots…"));
+    await user.click(within(pane()).getByRole("combobox", { name: "Switch to" }));
+    await user.click(await screen.findByRole("option", { name: "Claude 3" }));
+    expect(pane().textContent).toContain("Claude 3 is the backup of harbor, who then has none.");
+    api.runtimes = api.runtimes.filter((r) => r.name !== "claude-3");
+    await news(api);
+    expect(button("Switch").disabled).toBe(true);
+  });
+
+  it("a bot that lives on another node is not one this runtime's removal or switch is about", async () => {
+    const api = server();
+    two(api);
+    api.nodeRuntimes.set("studio", [rt("claude-code", "claude-1", { uses: ["primary of atlas, mason"] })]);
+    api.bots = [botOf("atlas", { allowed_nodes: ["node:office-mini", "node:studio"] }), botOf("mason", { allowed_nodes: ["node:studio"] })];
+    const { user } = await open(api);
+    const row = pane().querySelectorAll<HTMLElement>('[data-runtime="claude-1"]')[1];
+    await waitFor(() => expect(row.textContent).toContain("1 bot"));
+    await user.click(within(row).getByRole("button", { name: /^Actions/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove…" }));
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("mason runs on it and stops answering unless a backup takes over. atlas can no longer fall back to it.");
+  });
+});
+
 describe("when the server does not take it", () => {
+  it("a key that may not change bots keeps the runtime actions", async () => {
+    const api = server();
+    const { user } = await open(api);
+    api.failing.set("editBot", { status: 403, error: "missing_perm bot.control" });
+    await user.click(button("Switch 2 bots…"));
+    await user.click(button("Switch 1 bot to Claude 1"));
+    expect((await within(pane()).findByRole("alert")).textContent).toBe("harbor was not switched: not allowed with this key");
+    await user.click(button("Runtimes"));
+    expect(button("Switch 2 bots…").disabled).toBe(true);
+    expect(button("Log in Codex 1").disabled).toBe(false);
+  });
+
   it("offline: the last data stays with its age, every write is off, also when opened again", async () => {
     const api = server();
     const { user } = await open(api);

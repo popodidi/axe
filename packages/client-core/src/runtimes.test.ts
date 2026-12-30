@@ -288,7 +288,7 @@ describe("who a runtime serves", () => {
 
   it("says what a removal stops, every bot by name", () => {
     const text = removeRuntimeEffect(rt({ uses: ["primary of a, b, c, d", "backup of e", "tasks"] }), "office-mini");
-    expect(text).toBe("Its login stored on office-mini is deleted and cannot be brought back. a, b, c and d run on it and stop answering unless a backup takes over. e loses its backup. Tasks no longer run on it.");
-    expect(removeRuntimeEffect(rt({}), "office-mini")).toBe("Its login stored on office-mini is deleted and cannot be brought back.");
+    expect(text).toBe("Its login stored on office-mini is deleted and cannot be brought back. a, b, c and d run on it and stop answering unless a backup takes over. e loses its backup. Tasks no longer run on it. Conversations that ran on it start fresh elsewhere.");
+    expect(removeRuntimeEffect(rt({ default_login: true }), "office-mini")).toBe("The keys stored for it on office-mini are deleted and cannot be brought back. The tool's own login on that machine stays. Conversations that ran on it start fresh elsewhere.");
   });
 });

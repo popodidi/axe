@@ -422,6 +422,8 @@ export type RuntimeReport = {
   install?: string;
   /** Who runs on it: `primary of a, b`, `backup of c`, `fallback of d`, `tasks`; absent from a server that does not say. */
   uses?: string[];
+  /** It uses the CLI's own login on the machine, which outlives it. */
+  default_login?: boolean;
 };
 
 /**
@@ -524,6 +526,7 @@ export function runtimesFrom(v: unknown): RuntimesView {
         : {}),
       ...(typeof x.install === "string" ? { install: x.install } : {}),
       ...(Array.isArray(x.uses) ? { uses: strs(x.uses) } : {}),
+      ...(x.default_login === true ? { default_login: true } : {}),
     });
   }
   const harnesses = (Array.isArray(r.harnesses) ? r.harnesses : [])

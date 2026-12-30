@@ -12,7 +12,9 @@ import { validate } from "../shared/ipc";
 import type { NotificationPrefs } from "../shared/profiles";
 import { rcEntries, type RcResult, type RcWatchEvent } from "../shared/rc";
 import { SETTINGS_SECTIONS } from "../shared/settings-sections";
-import { MockApi } from "./mock-api";
+import { clickControl } from "../renderer/rc-click";
+import { requestRuntimes } from "../renderer/runtimes-request";
+import { MockApi, runtimeOf } from "./mock-api";
 import { eventually, mountApp } from "./render";
 import { openSettings, rail } from "./settings";
 
@@ -70,6 +72,23 @@ describe("settings.open and settings.close", () => {
     await eventually(() => expect(dialog()).toBeNull());
     expect(await t.do("settings.open", { section: "keys" })).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
     expect(await t.do("settings.open")).toMatchObject({ ok: false, error: { code: "rc_invalid" } });
+  });
+
+  it("leaves the owner's runtime login alone", async () => {
+    const api = new MockApi();
+    api.nodes = [{ name: "office-mini", state: "active", connected: true }] as typeof api.nodes;
+    api.runtimes = [runtimeOf("codex", "codex-1", false)];
+    const t = await setup(api);
+    await act(async () => requestRuntimes({ k: "login", name: "codex-1", node: "office-mini" }));
+    await screen.findByTestId("device-code");
+    for (const section of ["runtimes", "general"]) expect(await t.do("settings.open", { section })).toMatchObject({ ok: false, error: { code: "rc_unavailable" } });
+    expect(await t.do("settings.close")).toMatchObject({ ok: false, error: { code: "rc_unavailable" } });
+    expect(clickControl({ command: "runtime.view", label: "Runtimes" })).toMatchObject({ ok: false });
+    // Also with the key shown, a bot's picture has the login blacked out.
+    expect(screen.getByTestId("device-code").closest("[data-sealed-form]")).toBeTruthy();
+    expect(shown()).toBe("Runtimes");
+    await t.user.click(within(screen.getByTestId("runtimes")).getByRole("button", { name: "Runtimes" }));
+    expect(await t.do("settings.close")).toMatchObject({ ok: true });
   });
 
   it("goes back to a section the owner left, and keeps the owner's unsaved edits", async () => {
