@@ -27,6 +27,7 @@ function clean(v: unknown, ownIcon: AppIcon): AppSettings {
   const sttModel = typeof r.sttModel === "string" && MODEL_ID.test(r.sttModel) ? r.sttModel : null;
   const appIcon = r.appIcon === "light" || r.appIcon === "dark" || r.appIcon === "auto" ? r.appIcon : ownIcon;
   return {
+    webLinks: r.webLinks === "browser" ? "browser" : DEFAULT_APP.webLinks,
     theme,
     appIcon,
     notifications: notificationPrefs(r.notifications),

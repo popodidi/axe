@@ -449,6 +449,14 @@ export function SettingsDialog({
           />
         </Row>
       )}
+      <Row label="Open web links in" hint="Links to the connected server stay in Axe.">
+        <Segmented data-command="settings.webLinks"
+          name="Open web links in"
+          value={state.app.webLinks}
+          options={[["axe", "Axe"], ["browser", "Default browser"]]}
+          onChange={(webLinks) => void api.setAppSettings({ webLinks })}
+        />
+      </Row>
       {activeProfile && (
         <Row label="Companion side" hint={`Where the companion docks (⌘B), for ${activeProfile.name}`}>
           <Segmented<CompanionSide> data-command="chat.side"

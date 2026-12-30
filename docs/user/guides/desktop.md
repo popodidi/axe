@@ -355,30 +355,36 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
 
 #### Open an item: the click rule
 
-One rule holds everywhere an item opens: chat, canvas panes, overviews, **⌘K**,
+The same shortcuts work in chat, canvas panes, overviews, **⌘K**,
 store widgets, links a web page sends to a new window, and notifications
 (`desktop/src/renderer/link-router.ts`).
 
 | Input | Opens |
 |---|---|
-| Click or **Enter** | the **Preview Modal**, centered over the window; the canvas and the chat stay as they are |
+| Click or **Enter** | the **Preview Modal** by default, or your browser for external web links if you choose it below |
 | **⌘-click** or **⌘↵** (**Ctrl** on Linux/Windows) | a canvas pane |
 | **⌘⇧-click** or **⌘⇧↵** (**Ctrl+Shift**) | a new canvas tab |
-| **⌥-click** or **⌥↵** (**Alt**) on a web URL or tunnel | your default browser |
+| **⌥-click** or **⌥↵** (**Alt**) on a web URL or tunnel | the other destination for external links, or your default browser for server URLs and tunnels |
 
+- In **Settings → General → Open web links in**, choose **Axe** (the default)
+  or **Default browser**. The choice takes effect immediately across profiles.
+  With **Default browser**, clicking an external HTTPS link or pressing **Enter**
+  leaves the canvas, chat and any open preview alone. **⌥** previews it in Axe.
+  External HTTP links still preview in Axe. Links to the connected server,
+  blobs and Axe refs keep their usual behavior.
 - **Items** are docs, tasks, blobs, tunnels, widgets, `http:`/`https:` links,
   attachments, and `routine:`, `goal:` and `service:` refs (their Control Plane
   page, signed in). A `chat:` or `bot:` ref opens in the main chat instead of
   the modal, shown again if it was hidden.
 - **In the modal**, **Open in pane** and **New tab** move the item to the
-  canvas as you left it (a task keeps its tab and selected run). A link inside
-  it replaces the preview. **Esc**, **×** or a click outside closes only the
+  canvas as you left it (a task keeps its tab and selected run). A link that opens in Axe
+  replaces the preview. **Esc**, **×** or a click outside closes only the
   modal and gives the keyboard back to where you were.
 - **Panes** fill an empty canvas, else split beside the pane you came from in a
   BSP/Fibonacci spiral (**right** from a single pane or a vertical split,
   **bottom** from a horizontal one). Opening a pane or tab from **Full** chat
   switches to **Side** and keeps your conversation, draft and scroll position.
-- **⌥** wins over **⌘** and **⇧** and leaves the canvas and the preview alone;
+- **⌥** wins over **⌘** and **⇧**.
   `doc:`, `task:`, `run:`, `blob:`, `chat:`, `bot:` and `widget:` refs ignore it. Axe
   hands over any `https:` URL, but `http:` only for the connected server (a
   toast says so when it refuses).

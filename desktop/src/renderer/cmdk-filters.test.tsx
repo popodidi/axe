@@ -348,7 +348,11 @@ describe("⌘K discoverable filters and atomic filter pills", () => {
 
     expect(picks.slice(0, 2).map((p) => p.item)).toEqual([expect.objectContaining({ kind: "thread", thread: 3 }), expect.objectContaining({ kind: "thread", thread: 3 })]);
     for (const p of picks.slice(2)) expect(p.item).toMatchObject({ kind: "task", resource: { ref: "task:501" } });
-    expect(picks.map((p) => p.opts)).toEqual([{}, { pane: true }, {}, { pane: true }, { newTab: true }, { newTab: true }]);
+    expect(picks.map((p) => p.opts)).toEqual([
+      { userGesture: true }, { userGesture: true, pane: true },
+      { userGesture: true }, { userGesture: true, pane: true },
+      { userGesture: true, newTab: true }, { userGesture: true, newTab: true },
+    ]);
     // Zero direct renderer network calls.
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -468,14 +472,17 @@ describe("⌘K URL entry", () => {
     fireEvent.click(browserOpt, { metaKey: true });
 
     for (const p of picks) expect(p.item).toMatchObject({ kind: "browser", url: testUrl });
-    expect(picks.map((p) => p.opts)).toEqual([{}, { pane: true }, {}, { pane: true }]);
+    expect(picks.map((p) => p.opts)).toEqual([
+      { userGesture: true }, { userGesture: true, pane: true },
+      { userGesture: true }, { userGesture: true, pane: true },
+    ]);
 
     // Option-Enter and Option-click forward Option for the default browser; the footer says so.
     fireEvent.keyDown(box, { key: "Enter", altKey: true });
     fireEvent.click(browserOpt, { altKey: true, metaKey: true });
     expect(picks.slice(4).map((p) => p.opts)).toEqual([
-      { altKey: true },
-      { pane: true, altKey: true },
+      { userGesture: true, altKey: true },
+      { userGesture: true, pane: true, altKey: true },
     ]);
     expect(screen.getByTestId("cmdk-footer").textContent).toContain("⌥↵ Default browser");
 

@@ -3,9 +3,11 @@
  * app theme they carry. Server data resets atomically in Main's
  * `AxeDataHub` on profile switch (`ProfileActivator`).
  */
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { createContext, useEffect, useState, useSyncExternalStore } from "react";
 import type { KeyStore, ProfilesState, Theme } from "../shared/profiles";
 import { useAxe } from "./api";
+
+export const ProfilesContext = createContext<ProfilesState | null>(null);
 
 export function useProfiles(): ProfilesState | null {
   const api = useAxe();

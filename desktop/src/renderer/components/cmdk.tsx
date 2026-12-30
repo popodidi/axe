@@ -65,6 +65,7 @@ import { shortcutKeycap } from "../../shared/shortcuts";
 import { useStoreWidgets } from "../canvas/store-widgets";
 import type { LinkModifiers } from "../../shared/canvas/contract";
 import { itemMenu } from "../link-menu";
+import { useLinkDispatch } from "../canvas/link-context";
 import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-router";
 import { useHubBots, useHubChatSearch, useHubResourceSearch } from "../hub-client";
 import { WorkingGlyph } from "./bot-status";
@@ -611,6 +612,9 @@ export function Cmdk({
 
   const activeIndex = shown.length > 0 ? Math.min(sel, shown.length - 1) : -1;
   const active = activeIndex >= 0 ? shown[activeIndex] : undefined;
+  const links = useLinkDispatch();
+  const browser = active?.url && links?.prefersBrowser?.(active.url);
+  const plainWebAction = browser && /^https:/i.test(active?.url ?? "") ? "Default browser" : "Preview";
   useEffect(() => {
     if (active) document.getElementById(`cmdk-${active.id}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
@@ -965,7 +969,7 @@ export function Cmdk({
                     {active.overview || active.controlPlane || active.kind === "widget"
                       ? "Open in canvas"
                       : active.resource || active.url
-                        ? "Preview"
+                        ? plainWebAction
                         : "Open in chat"}
                   </span>
                   {!active.overview && !active.controlPlane && active.kind !== "widget" && (
@@ -978,7 +982,7 @@ export function Cmdk({
                   </span>
                   {active.url && (
                     <span>
-                      <kbd className={styles.kbd}>⌥↵</kbd> Default browser
+                      <kbd className={styles.kbd}>⌥↵</kbd> {browser ? "Preview" : "Default browser"}
                     </span>
                   )}
                 </>

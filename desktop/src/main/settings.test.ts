@@ -17,11 +17,15 @@ describe("AppSettingsStore", () => {
   it("defaults, saves and reloads", () => {
     const file = join(dir, "a", "settings.json");
     const s = new AppSettingsStore(file);
-    expect(s.app).toEqual({ theme: "system", appIcon: "light", notifications: N, sttModel: null, rc: R });
+    expect(s.app).toEqual({ webLinks: "axe", theme: "system", appIcon: "light", notifications: N, sttModel: null, rc: R });
     expect(existsSync(file)).toBe(false);
-    expect(s.set({ theme: "dark" })).toEqual({ theme: "dark", appIcon: "light", notifications: N, sttModel: null, rc: R });
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ theme: "dark", notifications: N, sttModel: null, rc: R });
+    expect(s.set({ theme: "dark" })).toEqual({ webLinks: "axe", theme: "dark", appIcon: "light", notifications: N, sttModel: null, rc: R });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ webLinks: "axe", theme: "dark", notifications: N, sttModel: null, rc: R });
     expect(new AppSettingsStore(file).app.theme).toBe("dark");
+    s.set({ webLinks: "browser" });
+    expect(new AppSettingsStore(file).app.webLinks).toBe("browser");
+    writeFileSync(file, JSON.stringify({ webLinks: "other" }));
+    expect(new AppSettingsStore(file).app.webLinks).toBe("axe");
   });
 
   it("the app icon is the app's own until another is chosen, which stays after a restart", () => {
@@ -50,7 +54,7 @@ describe("AppSettingsStore", () => {
     expect(new AppSettingsStore(file, { env: { AXE_DESKTOP_CHANNEL: "nightly" } }).envChannel).toBeNull();
     mkdirSync(join(dir, "c"));
     writeFileSync(file, JSON.stringify({ theme: "dark", updateChannel: "edge" }));
-    expect(new AppSettingsStore(file).app).toEqual({ theme: "dark", appIcon: "light", notifications: N, sttModel: null, rc: R });
+    expect(new AppSettingsStore(file).app).toEqual({ webLinks: "axe", theme: "dark", appIcon: "light", notifications: N, sttModel: null, rc: R });
   });
 
   it("a stored channel is kept as the user's choice, on every write (Axe Edge's import reads it)", () => {
@@ -75,10 +79,10 @@ describe("AppSettingsStore", () => {
     const file = join(sub, "settings.json");
     new AppSettingsStore(file).set({ theme: "dark" });
     writeFileSync(file, "{nope");
-    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", appIcon: "light", notifications: N, sttModel: null, rc: R });
+    expect(new AppSettingsStore(file).app).toEqual({ webLinks: "axe", theme: "system", appIcon: "light", notifications: N, sttModel: null, rc: R });
     expect(readdirSync(sub).some((f) => f.startsWith("settings.json.unreadable-"))).toBe(true);
     writeFileSync(file, JSON.stringify({ theme: "neon", updateChannel: "stable", sttModel: "../evil" }));
-    expect(new AppSettingsStore(file).app).toEqual({ theme: "system", appIcon: "light", notifications: N, sttModel: null, rc: R });
+    expect(new AppSettingsStore(file).app).toEqual({ webLinks: "axe", theme: "system", appIcon: "light", notifications: N, sttModel: null, rc: R });
   });
 
   it("notification prefs merge on a change; bad ones fall back one by one", () => {
