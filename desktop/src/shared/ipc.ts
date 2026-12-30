@@ -7,7 +7,7 @@
  */
 import { botNameProblem, CHAT_PAGE_MAX, RESOLVE_CAP, type ChatEditBody, type MessageEditBody, type Result, type NotificationSink, type Subscription, type Attachment, type BotSummary, type Chat, type ChatMessage, type ChatPage, type ChatQuery, type ChatSearchKind, type FormState, type FormSubmitted, type NewBot, type NodeSummary, type ResolvedRef, type RuntimesView, type WebLogin } from "./api-types";
 import type { BotEdit, NewRule, PinSetBody } from "@axe-os/api-types";
-import type { HubAction, HubActionResult, RunKey, TelegramEdit, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
+import type { BotExpect, HubAction, HubActionResult, RunKey, TelegramEdit, TouchScope, ViewPatch, ViewSnapshot, ViewSpec } from "@axe-os/data-hub";
 import type { CliInstallOptions, CliInstallResult, CliStatus } from "./cli";
 import { PIN_SIZES, pinSizes, type BridgeEvent, type ConnState, type ConnStatus } from "@axe-os/client-core";
 import type { RuleBody, RuleTarget } from "./notify-rules";
@@ -565,7 +565,7 @@ export type MenuLink = {
   at?: [x: number, y: number];
 };
 /** What can be done with a message, a code block, a chat in the list, a canvas tab or a pane; `main/context-menu.ts` has the words and the order. */
-export const ITEM_ACTIONS = ["code", "open", "splitRight", "splitDown", "zoom", "restore", "window", "pinPhone", "unpinPhone", "reply", "thread", "text", "rename", "renameBot", "archive", "edit", "delete", "close"] as const;
+export const ITEM_ACTIONS = ["code", "open", "botSettings", "splitRight", "splitDown", "zoom", "restore", "window", "pinPhone", "unpinPhone", "reply", "thread", "text", "rename", "pauseBot", "resumeBot", "stopBot", "renameBot", "archiveBot", "archive", "edit", "delete", "close"] as const;
 export type ItemAction = (typeof ITEM_ACTIONS)[number];
 export type MenuItem = { kind: "image" | "file"; source: string; name?: string };
 /** What was picked; `url`: the clicked picture's own address, for `open` and `pane`; `error`: why it did not work. */
@@ -765,6 +765,15 @@ const botEdit = (v: unknown): BotEdit => {
   if (runs !== undefined) out.max_concurrent_runs = runs;
   if (!Object.keys(out).some((k) => k !== "stop" && k !== "owner_ref")) throw new InvalidPayload("edit: nothing to change");
   return out as BotEdit;
+};
+/** What an edit was made from. */
+const botExpect = (v: unknown): BotExpect => {
+  const r = record(v, "expect");
+  return {
+    ...(r.identity !== undefined ? { identity: text(r.identity, "identity", TEXT_CAP) } : {}),
+    ...(r.conduct !== undefined ? { conduct: text(r.conduct, "conduct", TEXT_CAP) } : {}),
+    ...(r.repos !== undefined ? { repos: names(r.repos, "repos") } : {}),
+  };
 };
 /** A Telegram bot's token, never quoted in a refusal. */
 const telegramToken = (v: unknown) => required(v, "token", 256);
@@ -1900,7 +1909,7 @@ const hubActionValidators: HubActionValidators = {
     return { type: "removePin", item: pinItem(r.item) };
   },
   editBot(r) {
-    return { type: "editBot", bot: botName(r.bot, "bot"), edit: botEdit(r.edit) };
+    return { type: "editBot", bot: botName(r.bot, "bot"), edit: botEdit(r.edit), ...(r.expect !== undefined ? { expect: botExpect(r.expect) } : {}) };
   },
   pauseBot: (r) => ({ type: "pauseBot", bot: botName(r.bot, "bot") }),
   resumeBot: (r) => ({ type: "resumeBot", bot: botName(r.bot, "bot") }),

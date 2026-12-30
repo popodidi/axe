@@ -59,7 +59,7 @@ import { commandOff, isRunnable } from "../commands";
 import { useLayouts } from "../layouts";
 import { WorkspaceContext } from "../workspace-store";
 import type { SettingsSection } from "../../shared/ipc";
-import type { RuntimesPage } from "../../shared/settings-sections";
+import { BOT_PARTS, type BotsPage, type RuntimesPage } from "../../shared/settings-sections";
 import { menuOf, rowsOf, useRuntimes, type RuntimeRow } from "../runtimes-data";
 import { shortcutKeycap } from "../../shared/shortcuts";
 import { useStoreWidgets } from "../canvas/store-widgets";
@@ -89,8 +89,8 @@ export type CmdkItem = Omit<CmdkResult, "kind"> & {
   layout?: string;
   /** The section a `settings` action opens; without one, the section shown last. */
   section?: SettingsSection;
-  /** The page of Runtimes it opens. */
-  page?: RuntimesPage;
+  /** The page of Bots or Runtimes it opens. */
+  page?: RuntimesPage | BotsPage;
 };
 
 /** Store widgets matching `query` as ⌘K rows; picking one opens its
@@ -212,6 +212,48 @@ export function cmdkRuntimeItems(query: string, rows: readonly RuntimeRow[]): Cm
   return out;
 }
 
+/** Bots and what can be changed of them: the pages of Settings → Bots whose words `query` has, all of them typed words. */
+export function cmdkBotItems(query: string, bots: readonly BotSummary[]): CmdkItem[] {
+  const typed = words(query);
+  if (!typed.some((w) => w.length >= 3)) return [];
+  const item = (id: string, label: string, meta: string, page: BotsPage): CmdkItem => ({
+    id: `bots-${id}`,
+    kind: "settings",
+    label,
+    hint: "Settings · Bots",
+    meta,
+    chat: 0,
+    thread: null,
+    bot: null,
+    action: "settings",
+    section: "bots",
+    page,
+    rank: 1,
+    state: "idle",
+    unread: 0,
+    at: null,
+  });
+  const has = (text: string) => {
+    const own = words(text);
+    return typed.every((w) => own.some((o) => o.startsWith(w)));
+  };
+  const out: CmdkItem[] = [];
+  if (has("new bot add make create")) out.push(item("new", "New bot", "Settings", { k: "new" }));
+  for (const b of bots) {
+    // A name finds its chat first: the pages come with a word of theirs.
+    const byName = typed.some((w) => words(b.name).some((o) => o.startsWith(w)));
+    if (!byName) continue;
+    if (has(`${b.name} bot settings page manage`)) out.push(item(b.name, `${b.name} settings`, b.archived ? "Archived bot" : "Bot", { k: "detail", name: b.name }));
+    if (b.archived) continue;
+    for (const [part, title] of BOT_PARTS) {
+      const named = `${title} ${part}`;
+      if (typed.some((w) => w.length >= 3 && words(named).some((o) => o.startsWith(w))) && has(`${b.name} ${named} bot`)) out.push(item(`${b.name}-${part}`, `${title} of ${b.name}`, "Bot", { k: "part", name: b.name, part }));
+    }
+  }
+  if (bots.some((b) => b.archived) && has("archived bots bring back")) out.push(item("archived", "Archived bots", "Settings", { k: "archived" }));
+  return out;
+}
+
 /** Words of commands that also begin many a chat's or a doc's name: alone they put no command first. */
 const PLAIN = new Set(["chat", "canvas", "side", "full", "show", "hide", "list", "open", "save", "saved", "mode", "check", "change", "version"]);
 
@@ -309,7 +351,7 @@ export function Cmdk({
   query?: { text: string; filter: CmdkFilter | null; n: number } | null;
   onTakeOver?: () => void;
   /** Opens Settings on a section, or on the one shown last. */
-  onSettings?: (section?: SettingsSection, page?: RuntimesPage) => void;
+  onSettings?: (section?: SettingsSection, page?: RuntimesPage | BotsPage) => void;
   /** Runs a command; `layout` is the saved layout to open. */
   onCommand?: (id: CommandId, layout?: string) => void;
   /** A result was picked, with the place its modifiers ask for (link-router.ts `linkOptions`). */
@@ -410,6 +452,7 @@ export function Cmdk({
     if (activeFilter === null && settledChatFilter === null && !browserTarget) {
       if (onSettings) {
         items.unshift(...cmdkSettingsItems(q));
+        items.push(...cmdkBotItems(q, bots ?? []));
         items.push(...cmdkRuntimeItems(q, rowsOf(runtimes.nodes, bots)));
       }
       if (onCommand && workspace && !splitIntent && !newTabIntent) {

@@ -21,16 +21,17 @@
  *   back on the same page after Full -> Side -> Full or hide -> show.
  * - Compact single-line read-only bot-to-bot rows with eye glyph.
  */
-import { ago, allThreadsLabel, botState, canManageThread, type ChatRailItem, chatRailItems, chatSubtitle, displayThreadTitle, INLINE_THREAD_LIMIT, nextRetainedUnreadThread, noThreads, pluralThreads, rankInlineThreads, rankSidebarThreads, type RetainedUnreadThread, sameRetainedUnread, THREAD_PAGE_SIZE } from "@axe-os/client-core";
+import { ago, allThreadsLabel, botState, canManageThread, type ChatRailItem, chatRailItems, chatSubtitle, displayThreadTitle, INLINE_THREAD_LIMIT, nextRetainedUnreadThread, noThreads, pluralThreads, rankInlineThreads, rankSidebarThreads, type RetainedUnreadThread, sameRetainedUnread, THREAD_PAGE_SIZE, railBot, withBots } from "@axe-os/client-core";
 import { actionIcons, kindIcons } from "@axe-os/tokens";
-import { IconShapes } from "@axe-os/ui";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ActionMenu, IconShapes } from "@axe-os/ui";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from "react";
 import { isThread, threadTitleProblem, type BotSummary, type Chat } from "../../shared/api-types";
 import { useAxe } from "../api";
 import { hubUpdateChat, useHubChatThreads } from "../hub-client";
 import { itemMenu, type ItemActions } from "../link-menu";
 import { overlayLayerOpen, useHudStore, type HudStore, type RailPage } from "../hud-store";
 import { chatOwnsKey } from "../key-scope";
+import { menuItems, type BotActions } from "./bot-actions";
 import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import styles from "./chat-rail.module.css";
@@ -722,6 +723,19 @@ function useSlidingSelection(
   }, []);
 
   return replan;
+}
+
+/** The ··· of a row: there on hover, while it has the focus and while its menu is open. */
+function MoreButton(props: ComponentProps<"button">) {
+  return (
+    <button {...props} data-command="bot.manage" data-control="sidebar-bot-menu" type="button" className={styles.more}>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="3.5" cy="8" r="1" />
+        <circle cx="8" cy="8" r="1" />
+        <circle cx="12.5" cy="8" r="1" />
+      </svg>
+    </button>
+  );
 }
 
 function EyeGlyph() {
@@ -1509,7 +1523,9 @@ export function ChatRail({
   onSelectChat,
   onSelectBot,
   onSelectThread,
-  onRenameBot,
+  bots,
+  botActions,
+  onNewBot,
   onClose,
 }: {
   chats: Chat[];
@@ -1522,8 +1538,12 @@ export function ChatRail({
   onSelectChat: (chatId: number, readOnly: boolean) => void;
   onSelectBot: (botName: string) => void;
   onSelectThread?: (thread: Chat) => void;
-  /** Asks for a new name for a chat's bot. */
-  onRenameBot?: (bot: string) => void;
+  /** Every bot, once known: a paused one's row says so, an archived one's is not here. */
+  bots?: readonly BotSummary[];
+  /** What a row's menus offer. */
+  botActions?: Pick<BotActions, "items" | "native">;
+  /** Opens the page that makes a bot. */
+  onNewBot?: () => void;
   onClose?: () => void;
 }) {
   const [retainedUnread, setRetainedUnread] = useState<RetainedUnreadThread | null>(() =>
@@ -1610,8 +1630,8 @@ export function ChatRail({
   );
 
   const items = useMemo(
-    () => chatRailItems(chats, me, fresh, retainedUnreadParentId),
-    [chats, me, fresh, retainedUnreadParentId],
+    () => withBots(chatRailItems(chats, me, fresh, retainedUnreadParentId), bots),
+    [chats, me, fresh, retainedUnreadParentId, bots],
   );
   const writable = useMemo(() => items.filter((i) => !i.readOnly), [items]);
   const readOnly = useMemo(() => items.filter((i) => i.readOnly), [items]);
@@ -1808,14 +1828,14 @@ export function ChatRail({
     const activeAncestor = hasActiveChildThread;
     const time = ago(item.at);
 
+    const about = bots?.find((b) => b.name === railBot(item));
     const actions: ItemActions = {
+      ...(about ? botActions?.native(about) : {}),
       open: () => {
         if (item.bot !== null) onSelectBot(item.bot);
         else if (item.chatId !== null) selectChat(item.chatId, item.readOnly);
       },
     };
-    const { renames } = item;
-    if (renames && onRenameBot) actions.renameBot = () => onRenameBot(renames);
 
     if (item.readOnly) {
       return (
@@ -1852,6 +1872,7 @@ export function ChatRail({
     const totalUnread = item.unread + (isExpanded ? 0 : item.threadUnread);
     const working = item.state === "working" || item.threadWorking > 0;
     const subtitle = chatSubtitle(item);
+    const menu = about && botActions ? botActions.items(about, "menu") : [];
 
     return (
       <li key={item.id} data-reorder-key={item.id} className={styles.row}>
@@ -1861,6 +1882,7 @@ export function ChatRail({
           data-selected={selected || undefined}
           data-active-ancestor={activeAncestor || undefined}
           data-has-threads={hasThreads || undefined}
+          data-has-menu={menu.length > 0 || undefined}
           data-selection-target={selected && item.chatId !== null ? `c:${item.chatId}` : undefined}
           data-selection-radius="primary"
         >
@@ -1903,6 +1925,7 @@ export function ChatRail({
               )}
             </span>
           </button>
+          {menu.length > 0 && <ActionMenu data-command="bot.manage" label={`Actions for ${item.label}`} items={menuItems(menu)} trigger={<MoreButton />} />}
           {hasThreads && item.chatId !== null && (
             <button data-command="chat.expand"
               type="button"
@@ -1945,7 +1968,7 @@ export function ChatRail({
       className={styles.rail}
       data-overlay={overlay || undefined}
       data-testid="chat-rail"
-      aria-label="Chats"
+      aria-label="Bots"
       onKeyDown={onListKeyDown}
     >
       <div className={styles.viewport}>
@@ -1957,9 +1980,16 @@ export function ChatRail({
           inert={isPageActive}
         >
           <div className={styles.header}>
-            <span className={styles.title}>Chats</span>
+            <span className={styles.title}>Bots</span>
             <span className={styles.headerRight}>
               <span className={styles.count}>{writable.length}</span>
+              {onNewBot && (
+                <button data-command="bot.view" data-control="sidebar-new-bot" type="button" className={styles.plus} aria-label="New bot" title="New bot" onClick={onNewBot}>
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M8 3.25v9.5M3.25 8h9.5" />
+                  </svg>
+                </button>
+              )}
               {overlay && onClose && (
                 <button data-command="sidebar.toggle" data-control="sidebar-close" type="button" className={styles.close} aria-label="Close chat list" onClick={onClose}>
                   ×

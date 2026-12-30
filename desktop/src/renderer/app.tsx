@@ -23,7 +23,7 @@ import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
-import type { RuntimesPage, SettingsSection } from "../shared/settings-sections";
+import type { BotsPage, RuntimesPage, SettingsSection } from "../shared/settings-sections";
 import { SettingsDialog } from "./components/settings-dialog";
 import { useRuntimesRequest } from "./runtimes-request";
 import { useVoiceSettingsRequest } from "./stt";
@@ -254,12 +254,12 @@ function Shell() {
   // Settings mounts afresh on each open, on the active profile.
   const [opened, setOpened] = useState(0);
   // An open Settings moves to the section asked for, its unsaved edits kept.
-  const [target, setTarget] = useState<{ section?: SettingsSection; page?: RuntimesPage }>({});
-  const openAt = useCallback((at?: SettingsSection, page?: RuntimesPage) => {
+  const [target, setTarget] = useState<{ section?: SettingsSection; page?: RuntimesPage | BotsPage }>({});
+  const openAt = useCallback((at?: SettingsSection, page?: RuntimesPage | BotsPage) => {
     // ⌘K would stay open under the dialog.
     if (store.getState().cmdk) store.getState().setCmdk(false);
-    // Runtimes asked for again starts at its list, not at the page left open.
-    setTarget({ section: at, ...(at === "runtimes" ? { page: page ?? { k: "list" } } : {}) });
+    // Bots or Runtimes asked for again starts at its list, not at the page left open.
+    setTarget({ section: at, ...(at === "runtimes" || at === "bots" ? { page: page ?? { k: "list" } } : {}) });
     setSettings((wasOpen) => {
       if (!wasOpen) setOpened((n) => n + 1);
       return true;

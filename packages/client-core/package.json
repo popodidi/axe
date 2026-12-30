@@ -9,6 +9,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./bots": "./src/bots.ts",
+    "./channels": "./src/channels.ts",
     "./fleet-nodes": "./src/fleet-nodes.ts",
     "./rules": "./src/rules.ts",
     "./runtimes": "./src/runtimes.ts",

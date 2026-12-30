@@ -105,6 +105,8 @@ export type ChatRailItem = {
   renames?: string | null;
   readOnly: boolean;
   state: BotState;
+  /** The bot starts nothing until it is resumed. */
+  paused?: boolean;
   unread: number;
   threadTotal: number;
   threadUnread: number;
@@ -130,14 +132,16 @@ export const canManageThread = (t: Chat, me: string) => !isReadOnly(t, me) && !t
 
 /** Honest second-line context subtitle derived strictly from real chat/thread metadata. */
 export function chatSubtitle(item: ChatRailItem): string {
-  if (item.bot !== null) return "Start a chat";
+  if (item.bot !== null) return item.paused ? "Paused" : "Start a chat";
   const working = item.state === "working" || item.threadWorking > 0;
   if (item.threadTotal > 0) {
     if (working) return `Working… · ${pluralThreads(item.threadTotal)}`;
+    if (item.paused) return `${pluralThreads(item.threadTotal)} · Paused`;
     if (item.threadUnread > 0) return `${pluralThreads(item.threadTotal)} · ${item.threadUnread} unread`;
     return `${pluralThreads(item.threadTotal)} · Idle`;
   }
   if (working) return "Working…";
+  if (item.paused) return "Paused";
   if (item.state === "waiting") return "Waiting to start";
   return "Idle";
 }
@@ -337,4 +341,32 @@ export function chatRailItems(
     at: null,
   }));
   return [...writable, ...unchattedItems, ...readOnly];
+}
+
+/** The bot a row is about: the one its chat is with, or one without a chat yet. */
+export const railBot = (item: ChatRailItem): string | null => item.renames ?? item.bot;
+
+/**
+ * The rows for `bots`: a paused bot's says so, and an archived bot's is left
+ * out (it is brought back in Settings). Before the bots are known nothing is.
+ */
+export function withBots(items: readonly ChatRailItem[], bots: readonly BotSummary[] | undefined): ChatRailItem[] {
+  if (!bots) return [...items];
+  const by = new Map(bots.map((b) => [b.name, b]));
+  return items.flatMap((i) => {
+    const b = by.get(railBot(i) ?? "");
+    if (b?.archived) return [];
+    return [b?.state === "paused" ? { ...i, paused: true } : i];
+  });
+}
+
+/** The bots that are not archived, in the order of those rows. */
+export function botsInOrder(bots: readonly BotSummary[], chats: Chat[], me: string): BotSummary[] {
+  const there = bots.filter((b) => !b.archived);
+  const at = new Map<string, number>();
+  for (const i of chatRailItems(chats, me, [...there])) {
+    const name = railBot(i);
+    if (name !== null && !at.has(name)) at.set(name, at.size);
+  }
+  return [...there].sort((a, b) => (at.get(a.name) ?? 0) - (at.get(b.name) ?? 0));
 }

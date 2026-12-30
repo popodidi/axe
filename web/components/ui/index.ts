@@ -55,5 +55,5 @@ export { StatusPill } from "./status-pill";
 export { TocRail, TocFold, useHeadings, useScrollSpy } from "./toc";
 export { ThemeToggle } from "./theme-toggle";
 export { Wordmark } from "./wordmark";
-export { QrCode } from "./qr-code";
+export { QrCode } from "@axe-os/ui";
 export { BlobEmbed } from "./blob-embed";

@@ -14,6 +14,7 @@ export { cx } from "./components/cx";
 export { Dialog, AlertDialog, DialogClose, layerOpen } from "./components/dialog";
 export { Popover, AnchoredPopover, PopoverRow, Tooltip, TooltipProvider } from "./components/popover";
 export { ActionMenu, type ActionItem } from "./components/action-menu";
+export { QrCode } from "./components/qr-code";
 export {
   ToastProvider,
   useToast,

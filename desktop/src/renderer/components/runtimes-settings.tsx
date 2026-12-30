@@ -12,28 +12,27 @@
  */
 import { actionIcons, headerIcons, type Icon } from "@axe-os/tokens";
 import { display, modelBars, nameList, displayNameProblem, lastError, methodLabel, quotaBar, removeRuntimeEffect, runtimeUses, shortFingerprint, type QuotaBar } from "@axe-os/client-core/runtimes";
-import { ago } from "@axe-os/client-core";
 import { noRoute, type HubAction } from "@axe-os/data-hub";
-import { ActionMenu, Alert, AlertDialog, Button, DialogClose, IconShapes, Input, Panel, PanelHead, Select, useToast, type ActionItem } from "@axe-os/ui";
+import { ActionMenu, Alert, AlertDialog, Button, Input, Panel, PanelHead, Select, useToast, type ActionItem } from "@axe-os/ui";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { runtimeReady, type RuntimeReport } from "../../shared/api-types";
 import type { Result } from "../../shared/ipc";
 import type { RuntimesPage } from "../../shared/settings-sections";
 import { useAxe } from "../api";
 import { useHubBots, useHubTouch } from "../hub-client";
-import { menuOf, rowsOf, useRuntimes, when, type Fix, type RuntimeNode, type RuntimeRow, type RuntimesData } from "../runtimes-data";
+import { menuOf, rowsOf, toneOf, useRuntimes, when, type Fix, type RuntimeNode, type RuntimeRow, type RuntimesData } from "../runtimes-data";
 import { INITIAL, useConnection } from "../use-connection";
 import { RuntimeLogin, useRuntimeLogin, Waiting, type LoginHow } from "./runtime-login";
+import { aged, BackLabel, count, OfflineText, PageShell, pic, usePageFocus } from "./settings-page";
 import { Row } from "./settings-parts";
 import own from "./runtimes-settings.module.css";
 import styles from "./settings-dialog.module.css";
 
 const LIST: RuntimesPage = { k: "list" };
 const DENIED = "The key this app signed in with may look at runtimes, not change them.";
-const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** What the pages share: whether writes are on, and the one way to make them. */
-type Writes = {
+export type Writes = {
   /** No connection, or no permission: every action is off. */
   off: boolean;
   /** Actions the server turned out not to know. */
@@ -46,7 +45,7 @@ type Writes = {
   noBots: boolean;
 };
 
-function useWrites(offline: boolean): Writes & { denied: boolean } {
+export function useWrites(offline: boolean): Writes & { denied: boolean } {
   const api = useAxe();
   const toast = useToast();
   const [denied, setDenied] = useState(false);
@@ -127,15 +126,8 @@ export function RuntimesPane({ profile, active, idle, target, onShown, onLogin }
     setPage(LIST);
   };
 
-  // A page that replaces another one takes the focus to its title.
   const pane = useRef<HTMLDivElement>(null);
-  const place_ = `${page.k} ${"name" in page ? page.name : ""}`;
-  const first = useRef(place_);
-  useEffect(() => {
-    if (first.current === place_) return;
-    first.current = place_;
-    pane.current?.querySelector<HTMLElement>("h2")?.focus();
-  }, [place_]);
+  usePageFocus(pane, `${page.k} ${"name" in page ? page.name : ""}`);
 
   const act = (row: RuntimeRow, type: "installRuntime" | "checkRuntime" | "retryRuntime" | "upgradeRuntime" | "cancelAddRuntime") => {
     const { r, node, title } = row;
@@ -204,12 +196,6 @@ export function RuntimesPane({ profile, active, idle, target, onShown, onLogin }
   );
 }
 
-/** `4m ago`, `just now`: an age in seconds. */
-const aged = (seconds: number) => {
-  const t = ago(new Date(0).toISOString(), Math.max(0, seconds) * 1000);
-  return t === "now" ? "just now" : `${t} ago`;
-};
-
 /** What stops, by name; with work running on it, that it has to end first. */
 function removeText(row: RuntimeRow | undefined): string {
   if (!row) return "It is not there any more.";
@@ -219,61 +205,29 @@ function removeText(row: RuntimeRow | undefined): string {
 
 // ---- the parts of a page -----------------------------------------------------
 
-function Page({ title, sub, onBack, leaves, actions, foot, children }: { title: string; sub: string; /** Going back ends a login or a switch: only the owner does. */ leaves?: boolean; onBack?: () => void; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
-  const toList = (
-    <>
-      <svg viewBox="0 0 16 16" aria-hidden="true">
-        <IconShapes icon={headerIcons.back} />
-      </svg>
-      Runtimes
-    </>
-  );
-  return (
-    <>
-      <header className={styles.paneHead}>
-        <div className={styles.paneTitle}>
-          {onBack &&
-            (leaves ? (
-              <button type="button" data-command="runtime.manage" data-control="runtime-back" className={own.back} onClick={onBack}>
-                {toList}
-              </button>
-            ) : (
-              <button type="button" data-command="runtime.view" data-control="runtime-back" className={own.back} onClick={onBack}>
-                {toList}
-              </button>
-            ))}
-          <h2 tabIndex={-1} className={own.title}>
-            {title}
-          </h2>
-          <span className={styles.scope}>{sub}</span>
-        </div>
-        <div className={styles.paneActions}>
-          {actions}
-          <DialogClose />
-        </div>
-      </header>
-      <div className={styles.scroll}>{children}</div>
-      <footer className={styles.footer}>{foot}</footer>
-    </>
-  );
+function Page({ onBack, leaves, ...page }: { title: string; sub: string; /** Going back ends a login or a switch: only the owner does. */ leaves?: boolean; onBack?: () => void; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
+  const back =
+    onBack &&
+    (leaves ? (
+      <button type="button" data-command="runtime.manage" data-control="runtime-back" className={own.back} onClick={onBack}>
+        <BackLabel>Runtimes</BackLabel>
+      </button>
+    ) : (
+      <button type="button" data-command="runtime.view" data-control="runtime-back" className={own.back} onClick={onBack}>
+        <BackLabel>Runtimes</BackLabel>
+      </button>
+    ));
+  return <PageShell back={back} {...page} />;
 }
 
 /** Why the actions are off, with the age of what is shown. */
 function State({ data, denied, noBots, connected }: { data: RuntimesData; denied: boolean; noBots: boolean; connected: boolean }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (connected) return;
-    const t = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(t);
-  }, [connected]);
-  if (!connected) {
-    const age = data.since === null ? null : aged((now - data.since) / 1000);
+  if (!connected)
     return (
       <div className={styles.idle} role="status" data-testid="runtimes-offline">
-        <span>{age ? `Offline · last updated ${age}` : "Offline"}</span>
+        <OfflineText since={data.since} />
       </div>
     );
-  }
   if (denied)
     return (
       <div className={styles.idle} role="status" data-testid="runtimes-denied">
@@ -363,15 +317,6 @@ const icons = {
   cancel: headerIcons.close,
   remove: actionIcons.archive,
 } as const satisfies Record<string, Icon>;
-/** An item with its picture. */
-const pic = (icon: Icon, text: string) => (
-  <span className={own.item}>
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <IconShapes icon={icon} />
-    </svg>
-    {text}
-  </span>
-);
 
 function Menu({ row, writes, go }: { row: RuntimeRow; writes: Writes; go: RowActions }) {
   const can = menuOf(row);
@@ -437,10 +382,9 @@ function Line({ row, writes, go, many }: { row: RuntimeRow; writes: Writes; go: 
   const age = node.view?.report_age_seconds;
   const facts = [...(many ? [node.title] : []), ...(problem ? [problem] : []), ...row.facts, ...(row.group === "offline" && age !== undefined ? [`last report ${aged(age)}`] : [])].filter(Boolean);
   const bar = row.group === "working" ? quotaBar(r, when) : null;
-  const tone = row.group === "offline" || row.group === "off" ? "idle" : !problem ? "ok" : row.fix === "login" || r.state === "degraded" || r.healthy === false && r.state === "ok" ? "failed" : "warn";
   return (
     <li className={own.line} data-runtime={r.name} data-group={row.group}>
-      <span className={own.dot} data-tone={tone} aria-hidden="true" />
+      <span className={own.dot} data-tone={toneOf(row)} aria-hidden="true" />
       <button type="button" data-command="runtime.view" data-control="runtime-open" className={own.open} onClick={() => go.open({ k: "detail", ...at(row) })}>
         <span className={own.name}>{row.title}</span>
         <span className={own.facts}>{facts.join(" · ")}</span>
@@ -602,7 +546,7 @@ function NameRow({ row, focus, writes, live }: { row: RuntimeRow; focus?: true; 
 
 // ---- adding one, and logging in ----------------------------------------------
 
-function AddPage({ data, writes, connected, onBack, onGoing }: { onGoing: (going: boolean) => void; data: RuntimesData; writes: Writes; connected: boolean; onBack: () => void }) {
+export function AddPage({ data, writes, connected, onBack, onGoing }: { onGoing: (going: boolean) => void; data: RuntimesData; writes: Writes; connected: boolean; onBack: () => void }) {
   const nodes = data.nodes.filter((n) => n.online && n.view && n.view.managed !== false);
   const [picked, setPicked] = useState<string | null>(null);
   const [harness, setHarness] = useState<string | null>(null);
@@ -657,7 +601,7 @@ const howOf = (w: Way): LoginHow => ({ method: w === "provider" ? "api_key" : w 
 
 /** The login of a runtime that is there already. It opens once its node has
  * said how the runtime is: what counts as done depends on that. */
-function LoginGate({ name, node, data, row, writes, known, connected, onBack }: { name: string; node: string; data: RuntimesData; row: RuntimeRow | undefined; writes: Writes; /** Whether the server is reached is known. */ known: boolean; connected: boolean; onBack: () => void }) {
+export function LoginGate({ name, node, data, row, writes, known, connected, onBack }: { name: string; node: string; data: RuntimesData; row: RuntimeRow | undefined; writes: Writes; /** Whether the server is reached is known. */ known: boolean; connected: boolean; onBack: () => void }) {
   const at = data.nodes.find((n) => n.name === node);
   const [ready, setReady] = useState(false);
   /** The press came while it could not start: it takes another one. */

@@ -104,6 +104,7 @@ export const COMMANDS = {
 
   // Settings
   "settings.open": { area: "Settings", title: "Settings", keys: "settings", menu: "settings", rc: ["settings.open"] },
+  "bot.view": { area: "Settings", title: "Show a bot, its pages, and the page that makes one", rc: [CLICK] },
   "runtime.view": { area: "Settings", title: "Show a runtime, and the page that adds one", rc: [CLICK] },
   "settings.close": { area: "Settings", title: "Close Settings", rc: ["settings.close", "ui.back"] },
   "settings.theme": { area: "Settings", title: "Choose the theme", rc: ["settings.theme"] },
@@ -127,6 +128,11 @@ export const COMMANDS = {
   "thread.start": { area: "You only", title: "Start a thread", owner: WRITES_AS_YOU },
   "chat.rename": { area: "You only", title: "Rename or archive a chat, a thread or a bot", owner: `renaming in the window: ${SERVER}` },
   "bot.start": { area: "You only", title: "Start a chat with a bot", owner: SERVER },
+  "bot.manage": {
+    area: "You only",
+    title: "Make, pause, resume, stop, reset, move, change, archive or bring back a bot, and connect its Telegram",
+    owner: `changing a bot: ${SERVER}`,
+  },
   "runtime.manage": {
     area: "You only",
     title: "Add, install, log in, check, retry, upgrade, rename or remove a runtime, and switch its bots",
