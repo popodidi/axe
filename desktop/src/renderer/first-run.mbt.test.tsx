@@ -103,16 +103,13 @@ function signIn(m: Model) {
 function login(m: Model) {
   m.logins++;
   m.typed = false;
-  const armed = m.armed;
+  // A code typed on the provider's page needs no form, so there is none to forge.
+  const armed = m.harness === "codex" && !m.byKey ? "ok" : m.armed;
   m.armed = "ok";
-  // The page to open does not need the form yet: a bad one shows once it is open.
-  bad = armed;
-  if (!m.byKey && m.harness !== "opencode") m.screen = "signin";
-  else m.screen = armed === "ok" ? "key" : "bad_form";
+  // A form that does not hold is said at once: its page is not opened.
+  m.screen = armed !== "ok" ? "bad_form" : !m.byKey && m.harness !== "opencode" ? "signin" : "key";
   if (m.screen === "bad_form") cov.fault(armed === "forged" ? "form_forged" : "form_expired", true);
 }
-let bad: Model["armed"] = "ok";
-
 /** One press on an account, or Try again: as far as it goes by itself. */
 function begin(m: Model) {
   if (!m.online) m.screen = "wait";
@@ -179,14 +176,17 @@ async function check(m: Model, r: Real) {
         break;
       case "signin":
         expect(title).toBe(`Sign in to ${name}`);
-        expect(within(run()).getByRole("button", { name: "Sign in with your browser" }).dataset.ready).toBe("true");
+        expect(within(run()).getByRole("button", { name: "Open sign-in page ↗" }).dataset.ready).toBe("true");
+        expect(run().querySelector("ol[data-opened]")).toBeNull();
         break;
       case "code":
-        expect(title).toBe("Finish in your browser");
+        expect(title).toBe(`Sign in to ${name}`);
+        expect(run().querySelector("ol[data-opened]")).toBeTruthy();
         expect(within(run()).getByLabelText(`Code from ${name}`)).toBeTruthy();
         break;
       case "device":
-        expect(title).toBe("Finish in your browser");
+        expect(title).toBe(`Sign in to ${name}`);
+        expect(run().querySelector("ol[data-opened]")).toBeTruthy();
         expect(screen.getByTestId("device-code").textContent).toBe("WDXJ-9K4P");
         break;
       case "key":
@@ -361,19 +361,14 @@ class Retry extends Cmd {
   async apply(m: Model, r: Real) {
     const form = m.screen === "bad_form";
     await press(r, "Try again");
-    if (form && m.harness !== "opencode" && !m.byKey) {
-      // The page is opened again with the new sign-in.
-      login(m);
-      opened(m);
-    } else if (form) login(m);
+    if (form) login(m);
     else begin(m);
   }
 }
 
 /** The sign-in page is open: what the app waits for. */
 function opened(m: Model) {
-  m.screen = m.harness === "codex" ? "device" : bad === "ok" ? "code" : "bad_form";
-  if (m.screen === "bad_form") cov.fault(bad === "forged" ? "form_forged" : "form_expired", true);
+  m.screen = m.harness === "codex" ? "device" : "code";
 }
 
 class Open extends Cmd {
@@ -381,7 +376,7 @@ class Open extends Cmd {
   check = (m: Readonly<Model>) => m.screen === "signin";
   async apply(m: Model, r: Real) {
     const before = r.api.calls.length;
-    await press(r, "Sign in with your browser");
+    await press(r, "Open sign-in page ↗");
     await settle();
     expect(r.api.calls.slice(before)).toContainEqual({ method: "openExternal", args: [HARNESSES.find((h) => h.harness === m.harness)!.device.url] });
     opened(m);
@@ -581,6 +576,8 @@ type Setup = typeof setupArb extends fc.Arbitrary<infer T> ? T : never;
 export const REMOTE: ProfileView = { id: "remote", name: "axe.example.com", server: { mode: "remote", url: "https://axe.example.com", hasKey: true }, node: { enabled: false }, client: {} };
 
 async function arrange(setup: Setup): Promise<{ api: MockApi; model: Model; nodes: string[] }> {
+  // Another node, with a key of its own.
+  localStorage.clear();
   const api = new MockApi(new Map(), false);
   api.nodes = [];
   if (setup.window) {

@@ -15,6 +15,8 @@
  *     status. Turning it off asks first: it is drained and stopped, and
  *     stays enrolled unless "Also remove" is checked; deleting the profile
  *     asks the same.
+ *   - Runtimes: the tools and logins its bots think with, a pane of its own
+ *     with pages inside (runtimes-settings.tsx).
  *   - Speech-to-Text: a node's model for its voice messages
  *     (speech-models.tsx `NodeModels`, on the active profile's server).
  *   The header holds the profile's tools: Copy Shell Env and Open Portal.
@@ -35,7 +37,7 @@
 import { AlertDialog, Alert, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip, useToast } from "@axe-os/ui";
 import { useEffect, useState } from "react";
 import { plainHttpRisk, shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type AppIcon, type Theme, type CompanionSide } from "../../shared/profiles";
-import { APP_SECTIONS, PROFILE_SECTIONS, SECTION_TITLES, type SettingsSection } from "../../shared/settings-sections";
+import { APP_SECTIONS, PROFILE_SECTIONS, SECTION_TITLES, type RuntimesPage, type SettingsSection } from "../../shared/settings-sections";
 import type { UpdateState } from "../../shared/updates";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
@@ -52,6 +54,7 @@ import styles from "./settings-dialog.module.css";
 import { NotificationPrefsPanel, NotificationRules } from "./notification-settings";
 import { RcSettingsPanel } from "./rc-drive";
 import { PrivacySettings } from "./privacy-settings";
+import { RuntimesPane } from "./runtimes-settings";
 import { UpdateSettings } from "./update-settings";
 import { NodeModels, VoiceModels } from "./speech-models";
 import { VoiceDefaults } from "./voice";
@@ -119,7 +122,7 @@ export function SettingsDialog({
   state: ProfilesState;
   updates?: UpdateState | null;
   /** The section asked for: a new object moves an open dialog there, its unsaved edits kept. */
-  target?: { section?: SettingsSection };
+  target?: { section?: SettingsSection; /** The page of Runtimes. */ page?: RuntimesPage };
   /** The section shown changed (Shell remembers it for the next open). */
   onSectionChange?: (section: SettingsSection) => void;
   /** Whether closing would lose unsaved edits or interrupt a write (`settings.close` over remote control). */
@@ -467,6 +470,15 @@ export function SettingsDialog({
     </Button>
   );
 
+  const idle = !isActive && (
+    <div className={styles.idle} role="note">
+      <span>Idle · nothing runs for this profile until it is active.</span>
+      <Button data-command="profile.switch" data-control="settings-switch-profile" variant="ghost" onClick={() => void api.switchProfile(p.id)} disabled={working}>
+        Switch to this profile
+      </Button>
+    </div>
+  );
+
   return (
     <Dialog open={open} onOpenChange={close} frame busy={working} title="Settings" className={styles.sheet}>
       {onHeld && <Held held={dirty || working} onHeld={onHeld} />}
@@ -503,6 +515,9 @@ export function SettingsDialog({
             ))}
           </div>
         </nav>
+        {section === "runtimes" ? (
+          <RuntimesPane key={p.id} profile={p.id} active={isActive} idle={idle} target={target} />
+        ) : (
         <div className={styles.pane}>
           <header className={styles.paneHead}>
             <div className={styles.paneTitle}>
@@ -539,14 +554,7 @@ export function SettingsDialog({
             </div>
           </header>
           <div className={styles.scroll} data-scope={profileView ? "profile" : "app"}>
-            {profileView && !isActive && (
-              <div className={styles.idle} role="note">
-                <span>Idle · nothing runs for this profile until it is active.</span>
-                <Button data-command="profile.switch" data-control="settings-switch-profile" variant="ghost" onClick={() => void api.switchProfile(p.id)} disabled={working}>
-                  Switch to this profile
-                </Button>
-              </div>
-            )}
+            {profileView && idle}
             {section === "connection" && connection}
             {section === "node" && node}
             {section === "speech" && <NodeModels key={p.id} active={isActive} preferred={enrolled?.name} />}
@@ -629,6 +637,7 @@ export function SettingsDialog({
             )}
           </footer>
         </div>
+        )}
       </div>
       <AlertDialog data-command="connection.edit"
         open={discard !== null}

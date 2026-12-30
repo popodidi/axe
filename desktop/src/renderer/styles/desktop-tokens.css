@@ -354,7 +354,7 @@
   /* Settings (option A, axe-desktop-settings-design.md): a fixed sheet, a
      grouped rail on the left, inputs and selects sharing one control family. */
   --settings-width: 860px;
-  --settings-height: 610px;
+  --settings-height: 700px;
   --settings-rail-width: 224px;
   --settings-icon-preview: 20px;
   --settings-input-width: 288px;

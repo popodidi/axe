@@ -1,0 +1,224 @@
+@value settingsStack from "../styles/breakpoints.module.css";
+
+/* Settings → Runtimes. The pane's own header, scroller and footer are the
+   dialog's; here are the list and what only these pages have. */
+.pane {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-overlay);
+}
+.title:focus {
+  outline: none;
+}
+.back {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-4px);
+  margin-left: calc(-1 * var(--space-6px));
+  padding: 0 var(--space-6px);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  cursor: pointer;
+}
+.back:hover,
+.back:focus-visible {
+  background: var(--settings-nav-hover-bg);
+  color: var(--text-primary);
+  outline: none;
+}
+.back svg {
+  width: var(--space-12px);
+  height: var(--space-12px);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.groupHead {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  letter-spacing: normal;
+  line-height: var(--lh-caption);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0 var(--space-12px) 0 var(--space-2);
+  border: var(--card-border);
+  border-radius: var(--card-radius);
+  background: var(--card-bg);
+  list-style: none;
+}
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12px);
+  min-width: 0;
+  padding: var(--space-6px) 0;
+}
+.line + .line {
+  border-top: var(--border-subtle);
+}
+.dot {
+  flex: none;
+  width: var(--status-dot);
+  height: var(--status-dot);
+  border-radius: 50%;
+  background: var(--text-disabled);
+}
+.dot[data-tone="ok"] {
+  background: var(--status-success);
+}
+.dot[data-tone="warn"] {
+  background: var(--status-warning);
+}
+.dot[data-tone="failed"] {
+  background: var(--status-danger);
+}
+
+/* The name opens the details. */
+.open {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2px);
+  min-width: 0;
+  margin: 0 calc(-1 * var(--space-1));
+  padding: var(--space-4px) var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.open:hover,
+.open:focus-visible {
+  background: var(--settings-nav-hover-bg);
+  outline: none;
+}
+.name {
+  overflow: hidden;
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+  line-height: var(--lh-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.facts {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--text-caption);
+  line-height: var(--lh-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quota {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-4px);
+  width: calc(var(--space-8) + var(--space-3));
+}
+.quotaText {
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-caption);
+  white-space: nowrap;
+}
+.meter {
+  display: block;
+  width: 100%;
+  height: var(--space-4px);
+  border-radius: var(--radius-pill);
+  color: var(--status-info);
+  overflow: hidden;
+}
+.meter[data-over] {
+  color: var(--status-danger);
+}
+.track {
+  fill: var(--surface-3);
+}
+.names {
+  overflow-wrap: anywhere;
+}
+.rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.foot {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+}
+.ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+.bot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+}
+.bot[data-off] {
+  color: var(--text-disabled);
+}
+.botName {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot .facts {
+  flex: none;
+}
+.effect {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  text-wrap: pretty;
+}
+
+/* A narrow window: the quota goes, the name and the button stay. */
+@media settingsStack {
+  .line > .quota {
+    display: none;
+  }
+  .rename {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+}

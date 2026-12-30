@@ -420,6 +420,8 @@ export type RuntimeReport = {
   providers?: { id: string; state: string }[];
   /** Why its CLI is not installed. */
   install?: string;
+  /** Who runs on it: `primary of a, b`, `backup of c`, `fallback of d`, `tasks`; absent from a server that does not say. */
+  uses?: string[];
 };
 
 /**
@@ -464,7 +466,7 @@ export type RuntimesView = {
   not_installed: string[];
   /** CLI installs by harness: `state` is `ready`, `installing` or `missing`. */
   /** `percent`: how much of a running download is here, when its size is known. */
-  clis: Record<string, { state: string; error: string | null; percent?: number }>;
+  clis: Record<string, { state: string; error: string | null; percent?: number; version?: string }>;
   /** Why the last sign-in of a runtime name failed its check, also of a
    * runtime that was removed with it (none from a node before v0.18). */
   failed_logins: Record<string, { message: string; at: number }>;
@@ -521,6 +523,7 @@ export function runtimesFrom(v: unknown): RuntimesView {
         ? { providers: x.providers.flatMap((p) => (isObject(p) && typeof p.id === "string" ? [{ id: p.id, state: typeof p.state === "string" ? p.state : "" }] : [])) }
         : {}),
       ...(typeof x.install === "string" ? { install: x.install } : {}),
+      ...(Array.isArray(x.uses) ? { uses: strs(x.uses) } : {}),
     });
   }
   const harnesses = (Array.isArray(r.harnesses) ? r.harnesses : [])
@@ -531,7 +534,7 @@ export function runtimesFrom(v: unknown): RuntimesView {
     for (const [k, c] of Object.entries(r.clis))
       if (isObject(c) && typeof c.state === "string") {
         const last = isObject(c.last) ? c.last : {};
-        clis[k] = { state: c.state, error: typeof last.error === "string" ? last.error : null, ...(typeof c.percent === "number" ? { percent: c.percent } : {}) };
+        clis[k] = { state: c.state, error: typeof last.error === "string" ? last.error : null, ...(typeof c.percent === "number" ? { percent: c.percent } : {}), ...(typeof c.version === "string" && c.version ? { version: c.version } : {}) };
       }
   const failed_logins: RuntimesView["failed_logins"] = {};
   if (isObject(r.failed_logins))

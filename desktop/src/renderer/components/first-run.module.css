@@ -141,77 +141,14 @@
   border-radius: var(--radius-md);
   background: var(--status-danger-bg);
 }
-.problemTitle {
-  color: var(--status-danger);
-  font-size: var(--text-body);
-  font-weight: var(--weight-semibold);
-  line-height: var(--lh-body);
-}
-.problemText {
-  margin: var(--space-2px) 0 0;
-  color: var(--text-primary);
-  font-size: var(--text-control);
-  line-height: var(--lh-control);
-  text-wrap: pretty;
-}
-.problemDetail {
-  margin: var(--space-1) 0 0;
-  color: var(--text-secondary);
-  font-size: var(--text-caption);
-  line-height: var(--lh-caption);
-  overflow-wrap: anywhere;
-}
 .row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
-.wide {
-  justify-content: center;
-  width: 100%;
-  height: var(--first-run-button);
-  font-size: var(--text-body);
-}
 .privacy > p {
   text-wrap: pretty;
-}
-.meter {
-  height: var(--space-4px);
-  border-radius: var(--radius-pill);
-  background: var(--first-run-track);
-  overflow: hidden;
-}
-.meterFill {
-  display: block;
-  width: 100%;
-  height: 100%;
-  color: var(--text-primary);
-}
-.meterText {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-2);
-  color: var(--text-secondary);
-  font-size: var(--text-control);
-  font-variant-numeric: tabular-nums;
-  line-height: var(--lh-control);
-}
-.code {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-12px) var(--space-12px) var(--space-12px) var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--first-run-fill);
-}
-.codeText {
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: var(--text-h1);
-  font-weight: var(--weight-semibold);
-  line-height: var(--lh-h1);
 }
 .waiting {
   display: flex;
@@ -223,18 +160,6 @@
 }
 .waiting button {
   margin-left: auto;
-}
-.select {
-  width: 100%;
-}
-/* A static partial ring: in progress, without perpetual motion. */
-.ring {
-  flex: none;
-  width: var(--space-12px);
-  height: var(--space-12px);
-  border: var(--space-2px) solid var(--text-secondary);
-  border-right-color: transparent;
-  border-radius: 50%;
 }
 .sectionTitle {
   margin: 0;

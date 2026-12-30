@@ -26,6 +26,7 @@ import type { LinkModifiers } from "../../../shared/canvas/contract";
 import { loadOf, type PulseData } from "./pulse-data";
 import { count, Empty, Heatmap, hourLabel, hourTotals, Meter, MoreList, shortDay, StackedDays, usd } from "./pulse-parts";
 import { DAYS, doneByDay, heatOf, spendByDay, stackDays, sum, type Lens } from "./pulse-stats";
+import { requestRuntimes } from "../../runtimes-request";
 import styles from "./pulse-preset.module.css";
 
 type OpenTask = (taskId: number, e: LinkModifiers) => void;
@@ -220,7 +221,9 @@ function RuntimeRows({ group, list, on, now }: { group: NodeRuntimes; list: read
           <div key={r.name} className={styles.runtime} title={failure ? (on ? `${r.display_name ?? r.name} on ${on}: ${failure}` : failure) : undefined}>
             <div className={styles.runtimeHead}>
               <span className={styles.dot} data-tone={status.tone} aria-hidden="true" />
-              <span className={styles.runtimeName}>{r.display_name ?? r.name}</span>
+              <button type="button" data-command="runtime.view" data-control="pulse-runtime" className={styles.runtimeName} onClick={() => requestRuntimes({ k: "detail", name: r.name, node: group.key })}>
+                {r.display_name ?? r.name}
+              </button>
               <span className={styles.runtimeHarness}>{group.harnesses[r.harness] || r.harness}</span>
               <span className={styles.runtimeState} data-tone={status.tone}>
                 {status.word}

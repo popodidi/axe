@@ -7,7 +7,7 @@
  * open as it goes.
  */
 import { act, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FRESH_UI_STATE } from "../shared/fresh-ui-state";
 import { botOf, chatOf, MockApi, runtimeOf } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
@@ -18,6 +18,9 @@ const KEY = "axe_v1_api_SECRETkey";
 const run = () => screen.getByTestId("first-run");
 const called = (api: MockApi, method: string) => api.calls.filter((c) => c.method === method);
 const composer = () => document.querySelector<HTMLElement>('[data-testid="hud"] [data-pane="primary"] [data-composer="primary"]')!;
+
+// Each test has a node with a key of its own.
+beforeEach(() => localStorage.clear());
 
 describe("Axe somewhere else", () => {
   async function elsewhere(api: MockApi) {
@@ -84,13 +87,13 @@ describe("Axe on this Mac", () => {
     const activation = { activeId: "this-mac", phase: "failed", server: "failed", node: "off", error: "Server: Address already in use (os error 48)" } as const;
     api.setProfiles({ activation });
     const { user } = mountApp(api);
-    const problem = await screen.findByTestId("first-run-problem");
+    const problem = await screen.findByTestId("login-problem");
     expect(problem.textContent).toContain("Another program uses the port Axe needs.");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: /^Claude/ }).disabled).toBe(true);
     await user.click(screen.getByRole("button", { name: "Show log" }));
     expect(called(api, "revealDir")[0]!.args).toEqual(["this-mac", "server", "log"]);
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    await eventually(() => expect(screen.queryByTestId("first-run-problem")).toBeNull());
+    await eventually(() => expect(screen.queryByTestId("login-problem")).toBeNull());
     expect(called(api, "startSetup")).toHaveLength(1);
   });
 
@@ -109,14 +112,14 @@ describe("Axe on this Mac", () => {
       await user.click(await screen.findByRole("combobox", { name: "Provider" }));
       await user.click(await screen.findByRole("option", { name: "OpenRouter" }));
     }
-    const problem = await screen.findByTestId("first-run-problem");
+    const problem = await screen.findByTestId("login-problem");
     expect(problem.textContent).toContain(`The sign-in to ${name} could not start. Try again, or ${words}.`);
     expect(screen.queryAllByRole("button", { name: /instead$/ }).map((b) => b.textContent)).toEqual(way ? [way] : []);
     expect(screen.getByRole("button", { name: "Choose another account" })).toBeTruthy();
     if (!way) return;
     // By key the other way in is the browser.
     await user.click(screen.getByRole("button", { name: way }));
-    await eventually(() => expect(screen.getByTestId("first-run-problem").textContent).toContain("Try again, or sign in with your browser."));
+    await eventually(() => expect(screen.getByTestId("login-problem").textContent).toContain("Try again, or sign in with your browser."));
   });
 
   it("names one that runs already in one line, with Change", async () => {
@@ -222,13 +225,13 @@ describe("the way to the bot", () => {
     api.runtimes = [];
     api.oldNode = true;
     const { user } = await picked(api);
-    await user.click(await screen.findByRole("button", { name: "Sign in with your browser" }));
+    await user.click(await screen.findByRole("button", { name: "Open sign-in page ↗" }));
     api.probeFails = true;
     await user.type(await screen.findByLabelText("Code from Claude"), "wrong-code");
     await user.click(screen.getByRole("button", { name: "Finish signing in" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Claude did not accept the code.");
     await user.click(screen.getByRole("button", { name: "Try again" }));
-    await user.click(await screen.findByRole("button", { name: "Sign in with your browser" }));
+    await user.click(await screen.findByRole("button", { name: "Open sign-in page ↗" }));
     await user.type(await screen.findByLabelText("Code from Claude"), "right-code");
     await user.click(screen.getByRole("button", { name: "Finish signing in" }));
     await eventually(() => expect(screen.getByTestId("first-chat")).toBeTruthy());
@@ -244,9 +247,9 @@ describe("the way to the bot", () => {
     vi.spyOn(api, "getState").mockImplementation(async () => (await known, api.state));
     const { user } = mountApp(api);
     await screen.findByTestId("first-run");
-    expect(screen.queryByTestId("first-run-problem")).toBeNull();
+    expect(screen.queryByTestId("login-problem")).toBeNull();
     await act(async () => answer());
-    expect((await screen.findByTestId("first-run-problem")).textContent).toContain("needs its API key");
+    expect((await screen.findByTestId("login-problem")).textContent).toContain("needs its API key");
     await user.click(screen.getByRole("button", { name: "Enter its API key" }));
     expect(screen.getByLabelText<HTMLInputElement>("Address").value).toBe("http://127.0.0.1:8790");
   });
@@ -256,7 +259,7 @@ describe("the way to the bot", () => {
     api.setProfiles({ activation: { ...api.profiles.activation, server: "external" } });
     api.setConn({ status: "server_too_old", detail: "Update the server." });
     mountApp(api);
-    const problem = await screen.findByTestId("first-run-problem");
+    const problem = await screen.findByTestId("login-problem");
     expect(problem.textContent).toContain("has another version");
     expect(problem.textContent).toContain("Update the server.");
   });
@@ -272,15 +275,15 @@ describe("the way to the bot", () => {
     try {
       act(() => account.click());
       await act(async () => void vi.advanceTimersByTime(44_000));
-      expect(screen.queryByTestId("first-run-problem")).toBeNull();
+      expect(screen.queryByTestId("login-problem")).toBeNull();
       await act(async () => void vi.advanceTimersByTime(2000));
-      expect(screen.getByTestId("first-run-problem").textContent).toContain("cannot reach the server");
+      expect(screen.getByTestId("login-problem").textContent).toContain("cannot reach the server");
     } finally {
       vi.useRealTimers();
     }
     api.nodes = [{ name: "mac", state: "active", connected: true }] as typeof api.nodes;
     await act(async () => api.emit({ type: "topics_changed", seq: 1, topics: ["node", "runtimes"] }));
-    expect(await screen.findByRole("button", { name: "Sign in with your browser" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Open sign-in page ↗" })).toBeTruthy();
     app.unmount();
   });
 
@@ -301,7 +304,7 @@ describe("the way to the bot", () => {
     const api = await fresh();
     api.runtimes = [];
     const { user } = await picked(api);
-    await user.click(await screen.findByRole("button", { name: "Sign in with your browser" }));
+    await user.click(await screen.findByRole("button", { name: "Open sign-in page ↗" }));
     await user.type(await screen.findByLabelText("Code from Claude"), "half");
     act(() => api.setConn({ status: "reconnecting" }));
     act(() => api.setConn({ status: "connected" }));
