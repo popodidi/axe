@@ -366,11 +366,10 @@ impl Rig {
                     // the claim gives it back, unless this node's claim or
                     // open run still backs it (a repeated claim).
                     None if matches => {
-                        let backed = item != BOT_ITEM
-                            && self
-                                .live
-                                .get(&item)
-                                .is_some_and(|l| l.node == n && (l.claimed || l.run.is_some()));
+                        let backed = self
+                            .live
+                            .get(&item)
+                            .is_some_and(|l| l.node == n && (l.claimed || l.run.is_some()));
                         match backed {
                             true => self.leases.get_mut(&item).unwrap().state = "running".into(),
                             false => {
