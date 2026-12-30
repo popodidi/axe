@@ -1,7 +1,7 @@
 import type { BotView, NodeDetail, Rule } from "@axe-os/api-types";
 import { describe, expect, it, vi } from "vitest";
 import { AxeDataHub } from "./hub";
-import { CHANGED, MANAGE_SCOPES, type ManageAction } from "./manage";
+import { CHANGED, MANAGE_SCOPES, SAVES, type ManageAction } from "./manage";
 import type { AxeTransport } from "./types";
 
 const flush = async () => {
@@ -85,6 +85,91 @@ describe("a management write", () => {
         for (const [scope, f] of Object.entries(read))
           expect(t[f].mock.calls.length, `${a.type} ${scope}`).toBe(ok && (MANAGE_SCOPES[a.type] as readonly string[]).includes(scope) ? 2 : 1);
       }
+  });
+
+  it("that saves a value answers once it is read back, also past a read from before it", async () => {
+    // Every read answers with what the server has when it is asked, and only when let go.
+    let saved = "old";
+    let waiting: (() => void)[] = [];
+    let slow = false;
+    const read = <T,>(of: (v: string) => T) => async () => {
+      const value = of(saved);
+      if (slow) await new Promise<void>((r) => waiting.push(r));
+      return { ok: true as const, value };
+    };
+    const { hub } = open({
+      listBots: read((v) => [{ name: "cos", agent: v }]) as unknown as AxeTransport["listBots"],
+      listNodes: read((v) => [{ name: "studio", state: v }]) as unknown as AxeTransport["listNodes"],
+      getRuntimes: read((v) => ({ runtimes: [v] })) as unknown as AxeTransport["getRuntimes"],
+      getBot: read((v) => ({ bot: { name: "cos", identity: v }, channels: [] })) as unknown as AxeTransport["getBot"],
+      getNode: read((v) => ({ name: "studio", labels: [v] })) as unknown as AxeTransport["getNode"],
+      listRules: read((v) => [{ id: 1, use: [v] }]) as unknown as AxeTransport["listRules"],
+      manage: (async () => {
+        saved = "new";
+        return { ok: true, value: {} };
+      }) as unknown as AxeTransport["manage"],
+    });
+    const views = { bots: [{ kind: "bots.list" }, VIEWS[0]], nodes: [{ kind: "nodes.list" }, VIEWS[1]], runtimes: [{ kind: "runtimes.list" }, { kind: "runtimes.list", node: "studio" }], rules: [VIEWS[3]] } as const;
+    for (const v of Object.values(views).flat()) hub.subscribe(v, () => {});
+    await flush();
+    for (const type of SAVES) {
+      saved = "old";
+      slow = false;
+      for (const scope of MANAGE_SCOPES[type]) hub.touch(scope, { force: true });
+      await flush();
+      slow = true;
+      // These leave before the write, and answer after it.
+      for (const scope of MANAGE_SCOPES[type]) hub.touch(scope, { force: true });
+      const seen = () => MANAGE_SCOPES[type].flatMap((scope) => views[scope].map((v) => JSON.stringify(hub.snapshot(v))));
+      let answered = false;
+      const done = hub.action({ type, bot: "cos", node: "studio", name: "r", id: 1, edit: {} } as unknown as ManageAction).then((r) => {
+        answered = true;
+        expect(r, type).toEqual({ ok: true, value: {} });
+        for (const v of seen()) expect(v, type).toMatch(/"new"/);
+      });
+      await flush();
+      expect(answered, type).toBe(false);
+      while (!answered) {
+        for (const go of waiting.splice(0)) go();
+        await flush();
+      }
+      await done;
+    }
+    waiting = [];
+  });
+
+  it("waits for the read that takes the place of its own, and for no later one", async () => {
+    const reads: (() => void)[] = [];
+    let slow = false;
+    const getBot = async () => {
+      if (slow) await new Promise<void>((r) => reads.push(r));
+      return { ok: true as const, value: bot };
+    };
+    const { hub } = open({ getBot: getBot as unknown as AxeTransport["getBot"] });
+    hub.subscribe(VIEWS[0], () => {});
+    await flush();
+    slow = true;
+    let answered = false;
+    void hub.action({ type: "editBot", bot: "cos", edit: { identity: "Mine" } }).then(() => (answered = true));
+    await flush();
+    hub.touch("bots", { force: true });
+    expect(reads).toHaveLength(2);
+    reads[0]!();
+    await flush();
+    expect(answered).toBe(false);
+    reads[1]!();
+    hub.touch("rules", { force: true });
+    await flush();
+    expect(answered).toBe(true);
+  });
+
+  it("went through also when it cannot be read back", async () => {
+    let up = true;
+    const { hub } = open({ getBot: (async () => (up ? { ok: true, value: bot } : { ok: false, status: 0, error: "the server did not answer in time" })) as unknown as AxeTransport["getBot"] });
+    hub.subscribe(VIEWS[0], () => {});
+    await flush();
+    up = false;
+    expect(await hub.action({ type: "editBot", bot: "cos", edit: { identity: "Mine" } })).toEqual({ ok: true, value: {} });
   });
 
   it("hands a secret to its caller and keeps none", async () => {
