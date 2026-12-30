@@ -782,10 +782,10 @@ impl Rig {
                     work: *work,
                     number: *number,
                     yes: s == "accepted",
-                    full: match takes(&f["telemetry"]) {
+                    full: f.get("telemetry").map(|t| match takes(t) {
                         Msg::Full { bots } => (true, !bots),
                         _ => (false, false),
-                    },
+                    }),
                 },
                 (None, None) if f["ok"] == true => Msg::Read,
                 _ if e.is_none() => Msg::Read,

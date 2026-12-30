@@ -113,8 +113,9 @@ pub enum Msg {
         work: Work,
         number: i64,
         yes: bool,
-        /// Whether it takes no more tasks, and no more bots.
-        full: (bool, bool),
+        /// Whether it takes no more tasks, and no more bots; one that stops
+        /// may not say.
+        full: Option<(bool, bool)>,
     },
     Room,
     /// It takes no task any more; `bots`: but bots.
@@ -1301,7 +1302,7 @@ impl System {
                     self.call(n, work, Some(number), None, Ask::Claim);
                 } else {
                     let yes = false;
-                    p.link.say(Msg::Answer { work, number, yes, full: (false, false) }, now, false);
+                    p.link.say(Msg::Answer { work, number, yes, full: Some((false, false)) }, now, false);
                 }
                 return;
             }
@@ -1415,7 +1416,9 @@ impl System {
                     .is_some_and(|a| a.0 == number)
                 {
                     self.nodes[n].side.asked.remove(&work);
-                    (self.nodes[n].side.room, self.nodes[n].side.full) = (true, full);
+                    if let Some(full) = full {
+                        (self.nodes[n].side.room, self.nodes[n].side.full) = (true, full);
+                    }
                     self.nodes[n].known = (now + 60, now + 60);
                     let conn = self.nodes[n].conn;
                     self.said.push((n, conn, work, number, yes));
@@ -1747,7 +1750,7 @@ impl System {
                 if p.stage == Stage::Asked && peer.conn == call.conn && peer.link.connected() {
                     let number = p.number;
                     let work = w;
-                    peer.link.say(Msg::Answer { work, number, yes, full: (false, false) }, now, false);
+                    peer.link.say(Msg::Answer { work, number, yes, full: Some((false, false)) }, now, false);
                 }
                 match r {
                     Reply::Claimed(run) => {
@@ -1997,7 +2000,7 @@ impl System {
                 let p = &mut self.nodes[n];
                 let number = p.runs[&work].number;
                 let yes = true;
-                p.link.say(Msg::Answer { work, number, yes, full: (false, false) }, now, false);
+                p.link.say(Msg::Answer { work, number, yes, full: Some((false, false)) }, now, false);
             }
             Step::ClaimAgain(n, w) => self.ask(n, w, Ask::Claim),
             Step::GiveBack(n, w) => self.ask(n, w, Ask::GiveBack),

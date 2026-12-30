@@ -918,11 +918,11 @@ impl Whole {
         let service = at.services.iter().find(|(_, p)| p.pid == pid);
         if let Some((s, p)) = service.map(|(s, p)| (*s, *p)) {
             at.services.remove(&s);
+            let failed = at.rests.get(&s).is_some_and(|t| *t > now);
             // Fenced, it is forgotten until it is declared again.
-            if fenced {
+            if fenced && !failed {
                 at.declared.retain(|t| t.number.is_none());
             }
-            let failed = at.rests.get(&s).is_some_and(|t| *t > now);
             let lost = (fenced || at.forgot) && p.number.is_some();
             need!(
                 p.stopping || failed || lost || leaves,
