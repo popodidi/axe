@@ -192,6 +192,40 @@ describe("what stops work", () => {
   });
 });
 
+describe("a part opened again right after Save, on a server that is slow to read", () => {
+  const box = (name: string) => within(pane()).getByRole<HTMLInputElement>("checkbox", { name }).checked;
+  const radio = (name: RegExp) => within(pane()).getByRole<HTMLInputElement>("radio", { name }).checked;
+  it.each([
+    { part: "nodes", heading: "Nodes", change: (u: User) => u.click(within(pane()).getByRole("checkbox", { name: "May also work on studio" })), save: "Save", saved: () => box("May also work on studio") },
+    { part: "backup", heading: "Backup", change: (u: User) => u.click(within(pane()).getByRole("radio", { name: /^Codex 1/ })), save: "Change backup", saved: () => radio(/^Codex 1/) },
+    { part: "identity", heading: "Identity", change: (u: User) => u.type(within(pane()).getByRole("textbox"), " Also at night."), save: "Save", saved: () => within(pane()).getByRole<HTMLTextAreaElement>("textbox").value.endsWith("Also at night.") },
+  ])("$part: has the saved value", async ({ part, heading, change, save, saved }) => {
+    const api = server();
+    const { user } = await open(api, "cos", part);
+    const again = async () => {
+      if (title() !== heading) await user.click(pane().querySelector<HTMLElement>(`[data-part=${part}]`)!);
+    };
+    await change(user);
+    // The check before a text is written is a read too: only those after the write are slow.
+    const manage = api.manage.bind(api);
+    api.manage = (a) => {
+      for (const read of ["listBots", "getBot"]) api.holding.add(read);
+      return manage(a);
+    };
+    await user.click(button(save));
+    await settle();
+    expect(sent(api, "editBot")).toHaveLength(1);
+    await again();
+    expect(saved()).toBe(true);
+    api.holding.clear();
+    api.release();
+    await waitFor(() => expect(title()).toBe("cos"));
+    await again();
+    expect(saved()).toBe(true);
+    expect(button(save).disabled).toBe(true);
+  });
+});
+
 describe("when what it stops is not known", () => {
   it("two nodes with one title: the move still asks, and tells them apart", async () => {
     const api = server();

@@ -199,9 +199,17 @@ fn message(id: i64, kind: &str, text: &str) -> NewMessage {
 
 const T0: i64 = 1_800_000_000;
 
+/// A transaction that holds the write lock from its start, as a claim reads
+/// before it writes: one that began as a reader fails with "database is
+/// locked", without waiting, once the server has written in between.
+fn write_tx(conn: &mut rusqlite::Connection) -> rusqlite::Transaction<'_> {
+    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap()
+}
+
 /// Claims `name` at `now` directly in the database.
 fn claim(conn: &mut rusqlite::Connection, name: &str, now: i64) -> Option<bot::Claimed> {
-    let tx = conn.transaction().unwrap();
+    let tx = write_tx(conn);
     let c = bot::claim(&tx, name, None, &format!("bot:{now}"), "d", "g", now).unwrap();
     tx.commit().unwrap();
     c
@@ -221,7 +229,7 @@ fn claim_chat(conn: &mut rusqlite::Connection, name: &str, now: i64) -> Option<b
 }
 
 fn claim_ms(conn: &mut rusqlite::Connection, name: &str, now_ms: i64) -> Option<bot::Claimed> {
-    let tx = conn.transaction().unwrap();
+    let tx = write_tx(conn);
     let c = bot::claim_ms(&tx, name, None, &format!("bot:{now_ms}"), "d", "g", now_ms).unwrap();
     tx.commit().unwrap();
     c
