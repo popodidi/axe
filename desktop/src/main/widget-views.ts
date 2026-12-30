@@ -38,6 +38,7 @@ import {
   validateOpenResourceRef,
   validateTier2ViewSpec,
   type WidgetBlockedEvent,
+  type WidgetDataPaused,
   type WidgetBounds,
   type WidgetEvent,
   type WidgetMountOptions,
@@ -875,7 +876,16 @@ export class WidgetViewManager {
       entryRef: m.manifest.entry.kind === "blob" ? m.manifest.entry.ref : "",
       blockedEvents: m.state.blockedEvents.slice(-MAX_INSPECT_BLOCKED_EVENTS),
       activeSubscriptions: m.subs.size,
+      dataPaused: this.dataPaused(m),
     };
+  }
+
+  /** Why `m`'s hub subscriptions are paused, by the same test that pauses them. */
+  private dataPaused(m: ManagedWidgetView): WidgetDataPaused | null {
+    if (m.state.status === "error" || m.state.status === "crashed") return null;
+    if (this.windowHidden) return "window_hidden";
+    if (m.state.visible) return null;
+    return m.visible ? "covered" : "pane_hidden";
   }
 
   inspect(): WidgetViewDiagnostics {

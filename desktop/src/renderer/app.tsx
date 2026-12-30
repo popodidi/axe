@@ -68,6 +68,7 @@ import { clickOnModifiedEnter, replayAppKey } from "./key-scope";
 import { isRunnable, runCommand, type CommandWindow, type RunnableCommand } from "./commands";
 import { CanvasLayouts } from "./components/canvas-layouts";
 import { openLayout } from "./layouts";
+import { reloadMismatchedPanes } from "./canvas/store-widgets";
 import { revealCanvas } from "./link-router";
 import type { CommandId } from "../shared/commands";
 import { useOpenTargets } from "./open-targets";
@@ -369,6 +370,7 @@ function Shell() {
     ]).then(([saved, savedUi]) => {
       if (!live) return;
       workspace.getState().hydrate(saved ?? null);
+      void reloadMismatchedPanes(api, workspace, saved, () => live);
       store.getState().clearCmdkIntent();
       const ui = parseUiState(savedUi);
       if (ui) store.setState(companionPatch(ui));
