@@ -65,6 +65,8 @@ final class ClosedWebView: ExpoView {
   /// Starts the page once this view has a size.
   private var start: (() -> Void)?
   private var heights: NSKeyValueObservation?
+  private var measured = CGSize.zero
+  private var turns = 0
   private var paused = false
   private var left = burst
   private var leftAt = ClosedWebView.now
@@ -89,6 +91,10 @@ final class ClosedWebView: ExpoView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    if measured != bounds.size {
+      measured = bounds.size
+      measure()
+    }
     guard bounds.width > 0, bounds.height > 0, let start else { return }
     self.start = nil
     start()
@@ -138,11 +144,26 @@ final class ClosedWebView: ExpoView {
     web = view
     addSubview(view)
     view.isHidden = paused
-    heights = view.scrollView.observe(\.contentSize) { [weak self] scroll, _ in
-      self?.onHeight(["height": scroll.contentSize.height, "view": scroll.bounds.height])
-    }
+    heights = view.scrollView.observe(\.contentSize) { [weak self] _, _ in self?.measure() }
     view.load(URLRequest(url: URL(string: address)!))
     look(view)
+  }
+
+  /// Says how high the page is once it is laid out for the size its view has now, which a picture of it
+  /// waits for: until then a page in a view that got lower is as high as the view was.
+  private func measure() {
+    guard let web else { return }
+    turns += 1
+    let turn = turns
+    let picture = WKSnapshotConfiguration()
+    picture.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
+    web.takeSnapshot(with: picture) { [weak self, weak web] _, _ in
+      // Laid out anew it has another height a moment later, and that starts another turn.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+        guard let self, let web, self.web === web, turn == self.turns else { return }
+        self.onHeight(["height": web.scrollView.contentSize.height, "view": web.scrollView.bounds.height])
+      }
+    }
   }
 
   /// Says once that the page is on the screen. WebKit has its text long before its pixels on a busy phone,
