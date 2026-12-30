@@ -98,10 +98,7 @@ impl Coverage {
 
     /// As text, for [`Coverage::read`] in another process.
     pub fn text(&self) -> String {
-        let mut s = format!(
-            "count\t{}\t{}\t{}\n",
-            self.steps, self.idle, self.sequences
-        );
+        let mut s = format!("count\t{}\t{}\t{}\n", self.steps, self.idle, self.sequences);
         for (what, counts) in [
             ("state", &self.states),
             ("transition", &self.transitions),

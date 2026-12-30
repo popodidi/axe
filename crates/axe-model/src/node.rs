@@ -16,7 +16,8 @@ use crate::holder::State as Hold;
 use crate::link::State as Conn;
 use crate::parts::{End, Kind, Run, TaskState, Work};
 use crate::system::{
-    works, Ask, Listed, Msg, Process, Report, Step, System, Told, NODES, SELF_FENCE, SERVICES, TASKS,
+    works, Ask, Listed, Msg, Process, Report, Step, System, Told, NODES, SELF_FENCE, SERVICES,
+    TASKS,
 };
 use crate::{Node, Secs};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -733,7 +734,9 @@ impl Whole {
                 at.runs.retain(|_, m| m.noted);
                 at.owed.clear();
                 self.sys.nodes[n].calls.clear();
-                self.sys.cov.join("told to stop with no server, it stops all");
+                self.sys
+                    .cov
+                    .join("told to stop with no server, it stops all");
             }
             // Its server does not know it any more, and says so.
             Saw::Exits(_) if self.sys.nodes[n].removed => {
@@ -805,10 +808,7 @@ impl Whole {
             let told = at.wants(work.1);
             return match ask {
                 Ask::Key => {
-                    need!(
-                        at.told(work.1, number),
-                        "{what}, but was told {told:?}"
-                    );
+                    need!(at.told(work.1, number), "{what}, but was told {told:?}");
                     Ok(())
                 }
                 _ => Ok(()),
@@ -946,7 +946,11 @@ impl Whole {
         }
         // Each sign of life names the runs to abort, before the message
         // that says so.
-        if self.sys.open(work).is_some_and(|o| o.run == run && o.stopping) {
+        if self
+            .sys
+            .open(work)
+            .is_some_and(|o| o.run == run && o.stopping)
+        {
             m.ends.insert(End::Stopped);
         }
         // A program that goes ends its bots, and one told to stop all.
@@ -1318,10 +1322,7 @@ impl Whole {
             Do::Kill(n) => at(n).on() && reach(n),
             Do::Boot(n) => !at(n).on() && reach(n) && !peer(n).removed,
             Do::Reconcile(n) => {
-                !at(n).on()
-                    && reach(n)
-                    && !peer(n).removed
-                    && (self.stuck(n) || at(n).doubt)
+                !at(n).on() && reach(n) && !peer(n).removed && (self.stuck(n) || at(n).doubt)
             }
             Do::Leave(n) | Do::Halt(n) => at(n).life == Life::On && at(n).linked.is_some(),
         }
@@ -1349,7 +1350,7 @@ impl Whole {
             all(long / 3, Step::Later(125)),
             all(if tasks { 4 } else { 1 }, Step::Restart),
         ];
-        for n in 0..NODES {
+        for (n, requests) in requests.iter().enumerate() {
             // A fault tells most when it hits work; tasks are the rarest.
             let has = |k: Option<Kind>| {
                 let mut runs = self.at[n].runs.values();
@@ -1375,16 +1376,16 @@ impl Whole {
                 all(busy.div_ceil(2), Step::Drain(n, true)),
                 all(8, Step::Drain(n, false)),
             ]);
-            for r in &requests[n] {
+            for r in requests {
                 out.push((60, *r));
                 if let Do::Arrive(n, id, false) = *r {
                     out.push((9, Do::Arrive(n, id, true)));
                 }
             }
             for w in works().filter(|w| w.0 != Kind::Service) {
-                let w0 = if w.0 == Kind::Task { 1 } else { 3 };
-                out.push((w0, Do::End(n, w, End::Clean)));
-                out.push((w0, Do::End(n, w, End::Crash)));
+                let often = if w.0 == Kind::Task { 1 } else { 3 };
+                out.push((often, Do::End(n, w, End::Clean)));
+                out.push((often, Do::End(n, w, End::Crash)));
             }
             for s in 0..SERVICES {
                 out.extend([(1, Do::Fail(n, s)), all(2, Step::Move(s, n))]);

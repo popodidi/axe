@@ -98,7 +98,10 @@ impl Shared {
             let mut fds = [0 as RawFd; 2];
             // SAFETY: a place for two numbers. Inherited by the processes
             // this one starts; `join` ends that for theirs.
-            assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK) }, 0);
+            assert_eq!(
+                unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_NONBLOCK) },
+                0
+            );
             for (at, fd) in pipe.iter().zip(fds) {
                 at.store(fd.into(), SeqCst);
             }
@@ -177,7 +180,11 @@ pub fn join(file: &Path) {
 
 fn map(file: &Path) -> &'static Page {
     use std::os::fd::AsRawFd;
-    let f = std::fs::File::options().read(true).write(true).open(file).unwrap();
+    let f = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(file)
+        .unwrap();
     // SAFETY: the file is as long as a page, and all in it is atomic.
     unsafe {
         let at = libc::mmap(
@@ -289,7 +296,9 @@ extern "C" fn clock_nanosleep(
         // This one gives the error itself.
         None => match unsafe { libc::syscall(libc::SYS_clock_nanosleep, id, flags, t, left) } {
             0 => 0,
-            _ => std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EINTR),
+            _ => std::io::Error::last_os_error()
+                .raw_os_error()
+                .unwrap_or(libc::EINTR),
         },
     }
 }
@@ -318,7 +327,8 @@ extern "C" fn recv(
         let at = std::ptr::from_mut(&mut t).cast();
         unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_RCVTIMEO, at, &mut size) };
         let limit = t.tv_sec * SECOND + t.tv_usec * 1000;
-        if limit > 0 && flags & libc::MSG_DONTWAIT == 0 && !wait(p, Some(fd), limit, limit <= EXACT) {
+        if limit > 0 && flags & libc::MSG_DONTWAIT == 0 && !wait(p, Some(fd), limit, limit <= EXACT)
+        {
             return fail(libc::EAGAIN) as libc::ssize_t;
         }
     }
@@ -404,7 +414,11 @@ impl Threads {
                     continue;
                 };
                 let children = Thread::read(&k.children).unwrap_or_default();
-                left.extend(children.split_whitespace().filter_map(|c| c.parse::<i32>().ok()));
+                left.extend(
+                    children
+                        .split_whitespace()
+                        .filter_map(|c| c.parse::<i32>().ok()),
+                );
                 if tid != me {
                     let ran = Thread::read(&k.schedstat);
                     let ran = ran.and_then(|r| r.split_whitespace().last()?.parse().ok());

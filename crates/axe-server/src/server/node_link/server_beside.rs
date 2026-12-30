@@ -343,7 +343,10 @@ impl<M: DerefMut<Target = System>> Beside<M> {
     }
 
     /// `f` on the database, as one of the server's own writes.
-    pub fn write<T>(&self, f: impl FnOnce(&mut Connection) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    pub fn write<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
         let st = self.st();
         let out = f(&mut st.conn());
         st.changes.bump(&Topics::all());

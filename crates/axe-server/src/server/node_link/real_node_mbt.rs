@@ -34,9 +34,7 @@ use axe_model::coverage::Coverage;
 use axe_model::explore::{explore, Config, Subject};
 use axe_model::node::{self, Do, Life, Pid, Saw, Whole, CUT_AFTER, PAUSE, STOP_AFTER};
 use axe_model::parts::{End, Kind, Run, TaskState, Work};
-use axe_model::system::{
-    Ask, Listed, Msg, Passed, Process, Reply, Report, Step, NODES, TASKS,
-};
+use axe_model::system::{Ask, Listed, Msg, Passed, Process, Reply, Report, Step, NODES, TASKS};
 use axe_model::{Node, Secs};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -44,9 +42,7 @@ use tokio_tungstenite::tungstenite::{self, protocol::Role, Message};
 use tokio_tungstenite::WebSocketStream;
 
 use super::super::{Request, Response};
-use super::server_beside::{
-    call, parsed, request, text, Beside, BEGIN, BOT, NODE, SERVICE,
-};
+use super::server_beside::{call, parsed, request, text, Beside, BEGIN, BOT, NODE, SERVICE};
 use super::test_clock::{self as clock, Shared};
 use super::{handshake, Link};
 
@@ -445,7 +441,8 @@ bot_args = ["--bot"]
                 while !e.over {
                     match e.ws.next().now_or_never() {
                         Some(Some(Ok(f))) if f.is_text() => {
-                            e.down.push_back(serde_json::from_str(f.to_text().unwrap()).unwrap());
+                            e.down
+                                .push_back(serde_json::from_str(f.to_text().unwrap()).unwrap());
                             new = true;
                         }
                         Some(Some(Ok(_))) => {}
@@ -491,7 +488,6 @@ bot_args = ["--bot"]
         }
     }
 }
-
 
 /// What a request of a node is to the models.
 enum Heard {
@@ -929,9 +925,8 @@ impl Rig {
             if self.silent(n) {
                 continue;
             }
-            let quiet = |h: &Held| {
-                matches!(h.what, What::Loop(_) | What::Quiet | What::Connect(None))
-            };
+            let quiet =
+                |h: &Held| matches!(h.what, What::Loop(_) | What::Quiet | What::Connect(None));
             let Some(i) = self.at[n].held.iter().position(quiet) else {
                 continue;
             };
@@ -1167,7 +1162,8 @@ impl Rig {
     }
 
     fn pass(&mut self) -> Result<(), String> {
-        super::super::scheduler::pass(self.b.st()).map_err(|e| format!("the pass failed: {e:#}"))?;
+        super::super::scheduler::pass(self.b.st())
+            .map_err(|e| format!("the pass failed: {e:#}"))?;
         let sent = self.settle()?;
         let mut seen = Passed {
             sent,
@@ -1279,7 +1275,11 @@ impl Rig {
             Do::Connect(n) => self.connect(n),
             Do::End(n, w, end) => {
                 self.b.model.did(d);
-                let how = if end == End::Clean { "exit 0" } else { "exit 1" };
+                let how = if end == End::Clean {
+                    "exit 0"
+                } else {
+                    "exit 1"
+                };
                 self.tell(n, w, how);
                 self.nothing_new()
             }
@@ -1461,10 +1461,15 @@ impl Subject for Rig {
                 return Ok(());
             }
             for s in [Step::Pass, Step::Later(6)] {
-                self.step(&Do::All(s)).map_err(|e| said(format!("{s}: {e}")))?;
+                self.step(&Do::All(s))
+                    .map_err(|e| said(format!("{s}: {e}")))?;
             }
         }
-        self.b.model.agree().map_err(said).map_err(|e| self.explain(e))
+        self.b
+            .model
+            .agree()
+            .map_err(said)
+            .map_err(|e| self.explain(e))
     }
 }
 
@@ -1611,11 +1616,20 @@ type Story = fn(&mut Rig) -> Result<(), String>;
 
 const STORIES: &[(&str, Story)] = &[
     ("abort while the network is down", abort_while_cut_off),
-    ("a claim answered too late, offered again", late_claim_offered),
-    ("a claim answered too late, nothing offered", late_claim_alone),
+    (
+        "a claim answered too late, offered again",
+        late_claim_offered,
+    ),
+    (
+        "a claim answered too late, nothing offered",
+        late_claim_alone,
+    ),
     ("a start answered after the outage", late_start),
     ("told to stop while cut off", stopped_while_cut_off),
-    ("a service that does not stop, cut off", stubborn_service_cut_off),
+    (
+        "a service that does not stop, cut off",
+        stubborn_service_cut_off,
+    ),
 ];
 
 #[test]
@@ -1630,7 +1644,9 @@ impl Rig {
         for _ in 0..300 {
             let mut next: Vec<Do> = self.requests().concat();
             next.extend((0..NODES).flat_map(|n| [Do::Hear(n), Do::Carry(n)]));
-            let next = next.into_iter().find(|d| self.can(d) && !held(&self.b.model, d));
+            let next = next
+                .into_iter()
+                .find(|d| self.can(d) && !held(&self.b.model, d));
             let Some(d) = next else { return Ok(()) };
             self.step(&d)?;
         }

@@ -32,6 +32,8 @@ const LAYERS: &[(&str, &[&str])] = &[
             "axe-telegram",
             "axe-telemetry",
             "axe-model",
+            // For tests only: the server runs beside the real node.
+            "axe-node",
         ],
     ),
     (

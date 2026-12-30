@@ -1303,7 +1303,16 @@ impl System {
                     self.call(n, work, Some(number), None, Ask::Claim);
                 } else {
                     let yes = false;
-                    p.link.say(Msg::Answer { work, number, yes, full: Some((false, false)) }, now, false);
+                    p.link.say(
+                        Msg::Answer {
+                            work,
+                            number,
+                            yes,
+                            full: Some((false, false)),
+                        },
+                        now,
+                        false,
+                    );
                 }
                 return;
             }
@@ -1757,7 +1766,16 @@ impl System {
                 if p.stage == Stage::Asked && peer.conn == call.conn && peer.link.connected() {
                     let number = p.number;
                     let work = w;
-                    peer.link.say(Msg::Answer { work, number, yes, full: Some((false, false)) }, now, false);
+                    peer.link.say(
+                        Msg::Answer {
+                            work,
+                            number,
+                            yes,
+                            full: Some((false, false)),
+                        },
+                        now,
+                        false,
+                    );
                 }
                 match r {
                     Reply::Claimed(run) => {
@@ -2007,7 +2025,16 @@ impl System {
                 let p = &mut self.nodes[n];
                 let number = p.runs[&work].number;
                 let yes = true;
-                p.link.say(Msg::Answer { work, number, yes, full: Some((false, false)) }, now, false);
+                p.link.say(
+                    Msg::Answer {
+                        work,
+                        number,
+                        yes,
+                        full: Some((false, false)),
+                    },
+                    now,
+                    false,
+                );
             }
             Step::ClaimAgain(n, w) => self.ask(n, w, Ask::Claim),
             Step::GiveBack(n, w) => self.ask(n, w, Ask::GiveBack),
