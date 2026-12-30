@@ -10,7 +10,7 @@
   background: var(--surface-overlay);
 }
 /* Its buttons outside a card's rows: the size those have. */
-.pane :is(header, footer, li) button:not(.open, .back, [aria-label="Close"], [aria-haspopup]) {
+.pane :is(header, footer, li) button:not(.open, .back, [data-line], [aria-label="Close"], [aria-haspopup]) {
   min-height: var(--control-height-compact);
   padding-inline: var(--space-12px);
   border-radius: var(--settings-control-radius);
@@ -179,6 +179,9 @@
 .meter[data-over] {
   color: var(--status-danger);
 }
+.meter[data-old] {
+  color: var(--text-tertiary);
+}
 .track {
   fill: var(--surface-3);
 }
@@ -221,9 +224,6 @@
   min-width: 0;
   font-size: var(--text-body);
   line-height: var(--lh-body);
-}
-.bot input {
-  accent-color: var(--action-bg);
 }
 .bot[data-off] {
   color: var(--text-disabled);

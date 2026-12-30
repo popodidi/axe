@@ -1368,6 +1368,23 @@ enum Control {
   CONTROL_NODES_OFFLINE = 520 [(name) = "nodes-offline"];
   CONTROL_NODE_SPEECH_DEFAULT = 521 [(name) = "node-speech-default"];
   CONTROL_NODE_WAIT_ON = 522 [(name) = "node-wait-on"];
+  CONTROL_ROUTING = 523;
+  CONTROL_ROUTING_ALL = 524 [(name) = "routing-all"];
+  CONTROL_ROUTING_BACK = 525 [(name) = "routing-back"];
+  CONTROL_ROUTING_BOT = 526 [(name) = "routing-bot"];
+  CONTROL_ROUTING_BOTS = 527 [(name) = "routing-bots"];
+  CONTROL_ROUTING_CHANNEL = 528 [(name) = "routing-channel"];
+  CONTROL_ROUTING_CHECK = 529 [(name) = "routing-check"];
+  CONTROL_ROUTING_DENIED = 530 [(name) = "routing-denied"];
+  CONTROL_ROUTING_EXPLAIN = 531 [(name) = "routing-explain"];
+  CONTROL_ROUTING_OFFLINE = 532 [(name) = "routing-offline"];
+  CONTROL_ROUTING_SPECIAL = 533 [(name) = "routing-special"];
+  CONTROL_ROUTING_TASK = 534 [(name) = "routing-task"];
+  CONTROL_ROUTING_TASKS = 535 [(name) = "routing-tasks"];
+  CONTROL_RULE_ADD = 536 [(name) = "rule-add"];
+  CONTROL_RULE_ORDER = 537 [(name) = "rule-order"];
+  CONTROL_RULE_SAVE = 538 [(name) = "rule-save"];
+  CONTROL_RULE_USES = 539 [(name) = "rule-uses"];
 }
 
 // A key chord the app acts on. No other key is looked at.

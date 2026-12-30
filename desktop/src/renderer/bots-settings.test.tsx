@@ -424,6 +424,25 @@ describe("New bot", () => {
   });
 });
 
+describe("what a bot runs on", () => {
+  it("is its own choice, also when a rule for one channel makes the server name another", async () => {
+    const api = server();
+    // As the server answers: the record names the runtime of the bot's most exact rule.
+    api.bots = api.bots.map((b) => (b.name === "harbor" ? { ...b, agent: "codex-1" } : b));
+    const rule = (id: number, match: object, harness: string) => ({ id, match, use: [{ harness }], priority: 0, created_at: ago(9) });
+    api.rules = [rule(1, { bot: "harbor" }, "claude-1"), rule(2, { bot: "harbor", channel: "telegram" }, "codex-1")];
+    const { user } = await open(api);
+    await waitFor(() => expect(line("harbor").textContent).toContain("Claude 1"));
+    expect(line("harbor").textContent).not.toContain("Codex 1");
+    await user.click(line("harbor").querySelector<HTMLElement>("[data-control=bot-open]")!);
+    await waitFor(() => expect(button(/^Runtime/).textContent).toContain("Claude 1"));
+    // The server would take Codex 1 and change nothing, so it cannot be picked.
+    await user.click(button(/^Runtime/));
+    expect(within(pane()).getByRole<HTMLInputElement>("radio", { name: /^Codex 1/ }).disabled).toBe(true);
+    expect(pane().textContent).toContain("Codex 1 cannot be chosen here while a rule for only some of harbor's runs names other runtimes. Remove that rule under Routing first.");
+  });
+});
+
 describe("when the server does not take it", () => {
   it("offline: the last data stays with its age, every write is off and none is kept for later", async () => {
     const api = server();

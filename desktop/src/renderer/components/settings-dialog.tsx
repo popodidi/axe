@@ -15,6 +15,9 @@
  *     local-node.tsx).
  *   - Runtimes: the tools and logins its bots think with, a pane of its own
  *     with pages inside (runtimes-settings.tsx).
+ *   - Routing: which runtime does which work: the rules in the order the
+ *     server applies them, what each bot runs on, and why
+ *     (routing-settings.tsx).
  *   The header holds the profile's tools: Copy Shell Env and Open Portal.
  * - Axe Desktop (this Mac): General (theme, the Dock
  *   icon, and the active profile's
@@ -33,7 +36,7 @@
 import { AlertDialog, Alert, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip, useToast } from "@axe-os/ui";
 import { useEffect, useRef, useState } from "react";
 import { plainHttpRisk, type ProfilePatch, type ProfilesState, type ProfileView, type AppIcon, type Theme, type CompanionSide } from "../../shared/profiles";
-import { APP_SECTIONS, PROFILE_SECTIONS, SECTION_TITLES, type BotsPage, type NodesPage, type RuntimesPage, type SettingsPage, type SettingsSection } from "../../shared/settings-sections";
+import { APP_SECTIONS, PROFILE_SECTIONS, SECTION_TITLES, type BotsPage, type NodesPage, type RoutingPage, type RuntimesPage, type SettingsPage, type SettingsSection } from "../../shared/settings-sections";
 import type { UpdateState } from "../../shared/updates";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
@@ -42,7 +45,10 @@ import axeLight from "../../../build/app-icons/axe-light-preview.png";
 import edgeDark from "../../../build/app-icons/edge-dark-preview.png";
 import edgeLight from "../../../build/app-icons/edge-light-preview.png";
 import { isMacPlatform } from "../../shared/shortcuts";
+import { useBots } from "../bots-data";
+import { useNodes } from "../nodes-data";
 import { keyStoreText } from "../profiles";
+import { useRuntimes } from "../runtimes-data";
 import { useConnection } from "../use-connection";
 import { BotsPane } from "./bots-settings";
 import { CliSettings, copiedText } from "./cli-path";
@@ -54,11 +60,20 @@ import styles from "./settings-dialog.module.css";
 import { NotificationPrefsPanel, NotificationRules } from "./notification-settings";
 import { RcSettingsPanel } from "./rc-drive";
 import { PrivacySettings } from "./privacy-settings";
+import { RoutingPane } from "./routing-settings";
 import { RuntimesPane } from "./runtimes-settings";
 import { TelegramOwner } from "./telegram-owner";
 import { UpdateSettings } from "./update-settings";
 import { VoiceModels } from "./speech-models";
 import { VoiceDefaults } from "./voice";
+
+/** Bots, Nodes, Runtimes and Routing keep their last data from when Settings opens: one first looked at offline has it too, with its age. */
+function KeepData({ profile }: { profile: ProfileView }) {
+  const { connected } = useNodes(profile, true);
+  useBots(profile.id, true);
+  useRuntimes(profile.id, connected);
+  return null;
+}
 
 const isProfileSection = (s: SettingsSection) => PROFILE_SECTIONS.some(([id]) => id === s);
 
@@ -94,7 +109,7 @@ export function SettingsDialog({
   state: ProfilesState;
   updates?: UpdateState | null;
   /** The section asked for: a new object moves an open dialog there, its unsaved edits kept. */
-  target?: { section?: SettingsSection; /** The page of Bots, Nodes or Runtimes. */ page?: SettingsPage["page"] };
+  target?: { section?: SettingsSection; /** The page of Bots, Nodes, Runtimes or Routing. */ page?: SettingsPage["page"] };
   /** The section shown changed (Shell remembers it for the next open). */
   onSectionChange?: (section: SettingsSection) => void;
   /** Whether closing would lose unsaved edits or interrupt a write (`settings.close` over remote control). */
@@ -384,6 +399,7 @@ export function SettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={close} frame busy={working} title="Settings" className={styles.sheet}>
+      {isActive && <KeepData key={p.id} profile={p} />}
       {onHeld && <Held held={dirty || working || login} login={login} onHeld={onHeld} />}
       <div className={styles.layout} data-testid="settings">
         <nav className={styles.rail} aria-label="Settings sections">
@@ -420,6 +436,8 @@ export function SettingsDialog({
         </nav>
         {section === "runtimes" ? (
           <RuntimesPane key={p.id} profile={p.id} active={isActive} idle={idle} target={at === usedPage ? undefined : (at as { page?: RuntimesPage })} onShown={setUsedPage} onLogin={setLogin} />
+        ) : section === "routing" ? (
+          <RoutingPane key={p.id} profile={p.id} active={isActive} idle={idle} target={at === usedPage ? undefined : (at as { page?: RoutingPage })} onShown={setUsedPage} onOpen={goTo} />
         ) : section === "nodes" ? (
           <NodesPane key={p.id} profile={p} state={state} active={isActive} idle={idle} target={at === usedPage ? undefined : (at as { page?: NodesPage })} onShown={setUsedPage} onLogin={setLogin} onOpen={goTo} />
         ) : section === "bots" ? (

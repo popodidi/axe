@@ -161,7 +161,6 @@
   width: var(--check-size);
   height: var(--check-size);
   margin: 0;
-  accent-color: var(--text-primary);
 }
 .incText {
   display: grid;

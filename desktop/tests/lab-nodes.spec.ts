@@ -71,6 +71,8 @@ async function setup(page: Page, scheme: "dark" | "light", long: boolean) {
       for (const s of ["shop-site", "stock-sync"]) api.services.push({ name: s, bot: "harbor", home: "", enabled: true, status: { state: "running", restarts: 0, failures: 0 }, command: "true", restart: "always", node: big, ...at });
       const mac = api.nodeStt.get("mac");
       for (const n of ["office-mini", "studio-linux", LONG]) api.nodeStt.set(n, structuredClone(mac));
+      // Chosen, and not there yet.
+      Object.assign(api.nodeStt.get(LONG), { configured: "whisper-small", active: "whisper-small" });
       api.emit({ type: "topics_changed", seq: 1, topics: ["bots", "node", "runtimes", "services"] });
     },
     { theme: scheme, LONG, long },

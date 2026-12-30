@@ -1,5 +1,5 @@
 /**
- * What the panes of Settings that have pages inside share (Bots, Nodes, Runtimes):
+ * What the panes of Settings that have pages inside share (Bots, Nodes, Runtimes, Routing):
  * a page with its header, scroller and footer, the way back, and why its
  * actions are off.
  */
@@ -55,7 +55,8 @@ export function BackLabel({ children }: { children: string }) {
   );
 }
 
-export function PageShell({ back, title, sub, actions, foot, children }: { back?: ReactNode; title: string; sub: ReactNode; actions?: ReactNode; foot?: ReactNode; children: ReactNode }) {
+/** `quiet`: a small window leaves the footer out. */
+export function PageShell({ back, title, sub, actions, foot, quiet = foot === undefined || foot === APPLIES, children }: { back?: ReactNode; title: string; sub: ReactNode; actions?: ReactNode; foot?: ReactNode; quiet?: boolean; children: ReactNode }) {
   return (
     <>
       <header className={styles.paneHead}>
@@ -72,7 +73,7 @@ export function PageShell({ back, title, sub, actions, foot, children }: { back?
         </div>
       </header>
       <div className={styles.scroll}>{children}</div>
-      <footer className={styles.footer} data-quiet={foot === undefined || foot === APPLIES || undefined}>
+      <footer className={styles.footer} data-quiet={quiet || undefined}>
         {foot}
       </footer>
     </>

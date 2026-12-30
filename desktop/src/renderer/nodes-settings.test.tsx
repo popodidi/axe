@@ -401,13 +401,22 @@ describe("one that is gone", () => {
 describe("when it cannot be changed", () => {
   it("offline: the last data stays with its age, every write is off, nothing is kept for later", async () => {
     const api = server();
-    await open(api, "workshop");
+    const { user } = await open(api, "workshop");
     await offline(api);
     expect(screen.getByTestId("nodes-offline").textContent).toMatch(/offline/i);
     expect(pane().textContent).toContain("harbor, scout");
     expect(off(button("Drain"))).toBe(true);
+    // What was known is said as that, and nothing looks live.
+    expect(pane().textContent).toContain("Last known: online");
+    expect(pane().textContent).not.toContain("Online ·");
+    const tones = () => new Set([...pane().querySelectorAll<HTMLElement>("[data-tone]")].map((d) => d.dataset.tone));
+    expect(tones()).toEqual(new Set(["idle"]));
+    await user.click(button("Nodes"));
+    expect(tones()).toEqual(new Set(["idle"]));
+    expect(off(button("+ Add node"))).toBe(true);
     await act(async () => api.setConn({ status: "connected" }));
     await settle();
+    expect(off(button("+ Add node"))).toBe(false);
     expect(sent(api, "drainNode")).toEqual([]);
   });
 
@@ -418,8 +427,13 @@ describe("when it cannot be changed", () => {
     await user.click(button("Remove gpu"));
     await waitFor(() => expect(screen.getByTestId("nodes-denied").textContent).toContain("labels"));
     expect(off(button("Remove gpu"))).toBe(true);
+    // The page says it: no notice too, and not on the pages without that action.
+    expect(screen.queryByText("That did not work")).toBeNull();
     await user.click(button("workshop"));
     expect(off(button("Drain"))).toBe(false);
+    expect(screen.queryByTestId("nodes-denied")).toBeNull();
+    await user.click(button("Nodes"));
+    expect(screen.queryByTestId("nodes-denied")).toBeNull();
   });
 
   it("an older server without the route: the action is not there", async () => {
