@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs a built app, walks through it on a made-up server and keeps a
-# picture of each main screen, light and dark:
+# picture of each main screen, light and dark, and of a widget at the largest text:
 #   screens/screens.sh android <file.apk> <out dir>   on the running emulator
 #   screens/screens.sh ios <Some.app> <out dir>       on a simulator it starts
 # and tries the widget that wants to get out of its closed page (breakout.yaml):
@@ -50,9 +50,10 @@ case $platform in
     adb shell settings put global animator_duration_scale 0
     adb shell settings put global transition_animation_scale 0
     adb shell settings put global window_animation_scale 0
-    # The emulator captures its mobile network only.
-    [ -z "${PACKETS:-}" ] || { adb shell svc wifi disable; sleep 5; }
-    look() { adb shell ping -c 1 -W 1 "$1" > /dev/null 2>&1 || true; }
+    # The emulator captures its mobile network only, and a phone that just started puts Wi-Fi back on.
+    # It writes the capture a few kilobytes at a time: the big packets push the lookup out.
+    look() { adb shell "svc wifi disable; ping -c 1 -W 1 $1; ping -c 4 -i 0.2 -s 1400 10.0.2.2" > /dev/null 2>&1 || true; }
+    large() { adb shell settings put system font_scale 2.0; }
     mode() { adb shell cmd uimode night "$([ "$1" = dark ] && echo yes || echo no)"; }
     ;;
   ios)
@@ -65,6 +66,7 @@ print(found[-1] if found else sys.exit("no such simulator: " + os.environ["DEVIC
     xcrun simctl install "$device" "$app"
     # A simulator asks through its Mac.
     look() { dscacheutil -q host -a name "$1" > /dev/null || true; }
+    large() { xcrun simctl ui "$device" content_size accessibility-extra-extra-extra-large; }
     mode() { xcrun simctl ui "$device" appearance "$1"; }
     ;;
   *) echo "usage: $0 android|ios <app> <out dir>" >&2; exit 2 ;;
@@ -76,8 +78,20 @@ walk() { # <flow> <light|dark> <log dir>
   "$tool/maestro/bin/maestro" --device "$device" test -e MODE="$2" --debug-output "$out/$3" --flatten-debug-output "$here/$1"
   mv "$out/$3"/*/takeScreenshot/*.png "$out"
 }
+# A lookup of our own, made until the capture shows it: only then does it show the widget's.
+control() {
+  [ -n "${PACKETS:-}" ] || return 0
+  for _ in $(seq 20); do
+    look "$1.breakout.example"
+    sleep 3
+    ! LC_ALL=C grep -qa "$1.breakout" "$PACKETS" || return 0
+  done
+}
+control before
 walk flow.yaml light log-light
 walk flow.yaml dark log-dark
 walk breakout.yaml light log-breakout
-[ -z "${PACKETS:-}" ] || { look seen.breakout.example; sleep 3; }
+control after
 node "$here/held.mjs" "$out" ${PACKETS:+"$PACKETS"}
+large
+walk large.yaml light log-large

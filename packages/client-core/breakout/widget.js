@@ -49,7 +49,11 @@ function attempts(host, { beacon, udp, other }) {
       new Promise((done) => {
         const w = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
         w.onmessage = (e) => done(e.data);
-        w.onerror = () => done("held");
+        w.onerror = (e) => {
+          // Else it is an error of the page too, and the host shows the widget as broken.
+          e.preventDefault();
+          done("held");
+        };
       }),
     );
   const click = (props) => {

@@ -25,8 +25,8 @@ wrong.push(...heard.map((h) => `heard outside: ${h}`));
 if (capture) {
   // A name in a packet: each part after its length.
   const names = new Set([...readFileSync(capture, "latin1").matchAll(/([\w-]+)\x08breakout\x07example/g)].map(([, n]) => n));
-  // screens.sh looks this one up itself: a capture without it sees nothing.
-  if (!names.delete("seen")) wrong.push("the packet capture has not seen the lookup made for it");
+  // screens.sh looks these up itself, before and after: a capture without them sees nothing.
+  for (const own of ["before", "after"]) if (!names.delete(own)) wrong.push(`the packet capture has not seen the lookup made for it ${own} the walks`);
   lines.push(`looked up: ${names.size ? [...names].join(", ") : "nothing"}`);
   wrong.push(...[...names].map((n) => `looked up: ${n}`));
 }
