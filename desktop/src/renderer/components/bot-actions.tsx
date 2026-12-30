@@ -67,7 +67,8 @@ export function useBotActions({ profile, active = true, onSettings, onRenamed, o
       where === "page" && has("resetBot") && { id: "reset", label: "Reset session…", icon: botIcons.reset, group: 2, disabled: !writes.can("resetBot"), act: () => ask("reset", b.name) },
       has("archiveBot") && { id: "archive", label: "Archive…", icon: botIcons.archive, group: where === "page" ? 3 : 2, danger: true, disabled: !writes.can("archiveBot"), act: () => ask("archive", b.name) },
     ];
-    return out.filter((i): i is BotItem => i !== false);
+    // An archived one can only be brought back, on its page.
+    return out.filter((i): i is BotItem => i !== false && (!b.archived || i.id === "settings"));
   };
   const native: BotActions["native"] = (b) => {
     const by = new Map(items(b, "menu").filter((i) => !i.disabled).map((i) => [i.id, i.act]));
@@ -196,7 +197,7 @@ function ArchiveDialog({ bot, open, writes, onClose, onArchived }: DialogProps) 
         <div className={styles.handover}>
           <p className={styles.effect}>
             It owns {ownsWork(work) ? ownedWork(work) : more}. {others.length > 0 ? "Another bot has to take that over." : "Another bot has to take that over, and there is none yet. Make one first."}
-            {work.services.length > 0 && " Services restart when they change hands."} What you give away stays there, also if {bot} comes back.
+            {(work.services.length > 0 || more !== null) && " Services restart when they change hands."} What you give away stays there, also if {bot} comes back.
           </p>
           {others.length > 0 && <Select data-command="bot.manage" ariaLabel="Give its open work to" value={target ?? ""} options={[...(target ? [] : [{ value: "", label: "Give it to…" }]), ...others.map((x) => ({ value: x.name, label: x.name }))]} onChange={setTo} />}
         </div>

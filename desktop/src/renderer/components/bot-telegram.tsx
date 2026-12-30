@@ -263,6 +263,11 @@ function Pairing({ name, known, pair, off, busy, onNew, onDone }: { name: string
       {live ? "New link" : "Make a link"}
     </Button>
   );
+  const done = onDone && (
+    <Button data-command="bot.manage" data-control="telegram-done" variant="ghost" onClick={onDone}>
+      Done
+    </Button>
+  );
   return (
     <Panel aria-label="Pair your phone">
       <PanelHead label="Pair your phone" />
@@ -280,18 +285,17 @@ function Pairing({ name, known, pair, off, busy, onNew, onDone }: { name: string
                 Copy link
               </Button>
               {again}
-              {onDone && (
-                <Button data-command="bot.manage" data-control="telegram-done" variant="ghost" onClick={onDone}>
-                  Done
-                </Button>
-              )}
+              {done}
             </div>
           </div>
         </div>
       ) : (
         <div className={own.token}>
           <p className={own.effect}>{pair ? "The link is too old now." : `${name} does not know you yet. Make a link and open it on your phone.`}</p>
-          <div className={own.buttons}>{again}</div>
+          <div className={own.buttons}>
+            {again}
+            {done}
+          </div>
         </div>
       )}
     </Panel>

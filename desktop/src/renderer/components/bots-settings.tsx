@@ -460,7 +460,7 @@ function Overview(p: OfBot & { up: ReactNode }) {
           </Link>
           {(nodes.length > 0 || b.allowed_nodes !== undefined) && (
             <Link label={nodes.length > 1 ? "Nodes" : "Node"} part="nodes" name={b.name} go={go}>
-              <Text text={`${nodes.map((n) => place(runtimes, n)).join(", ")}${home && !home.online ? " · offline" : ""}`} none="None: it cannot work" />
+              <Text text={`${nodes.map((n) => place(runtimes, n)).join(", ")}${home && !home.online ? " · offline" : ""}`} none="None yet" />
             </Link>
           )}
         </div>

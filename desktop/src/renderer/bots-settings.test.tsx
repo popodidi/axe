@@ -6,17 +6,21 @@
  * token, and what happens offline, without permission and on a server
  * without a route.
  */
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Task, TaskRun } from "@axe-os/api-types";
+import { ToastProvider } from "@axe-os/ui";
 import type { RuntimeReport } from "../shared/api-types";
 import { botOf, MockApi, runtimeOf } from "../test/mock-api";
 import { mountApp, settle } from "../test/render";
 import { inspect, openSettings, rail } from "../test/settings";
+import { AxeContext } from "./api";
 import { draftKey, drafts, forgetBotDrafts, moveDrafts } from "./bot-drafts";
 import { forgetRefusals } from "./bot-writes";
 import { forgetBots } from "./bots-data";
 import { cmdkBotItems } from "./components/cmdk";
+import { useBotActions } from "./components/bot-actions";
+import { createHud, HudContext } from "./hud-store";
 import { clickControl } from "./rc-click";
 import { forgetRuntimes } from "./runtimes-data";
 
@@ -476,6 +480,21 @@ describe("when the server does not take it", () => {
     expect(title()).toBe("Bots");
     expect(pane().querySelector("[data-bot]")).toBeNull();
     expect(within(pane()).queryByRole("button", { name: "+ New bot" })).toBeNull();
+  });
+});
+
+describe("the side panel", () => {
+  it("an archived bot still unread offers only its settings", async () => {
+    const api = server();
+    let items: string[] = [];
+    function Probe() {
+      const { items: of } = useBotActions({ profile: "this-mac", onSettings: () => {} });
+      items = [...of(botOf("cos"), "menu"), ...of(botOf("juniper", { archived: true, state: "paused" }), "menu")].map((i) => i.id);
+      return null;
+    }
+    render(<AxeContext.Provider value={api}><HudContext.Provider value={createHud({ form: "side", chatId: 1 })}><ToastProvider><Probe /></ToastProvider></HudContext.Provider></AxeContext.Provider>);
+    await settle();
+    expect(items).toEqual(["settings", "pause", "stop", "rename", "archive", "settings"]);
   });
 });
 
