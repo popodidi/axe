@@ -292,6 +292,7 @@ function State({ data, denied, noBots, connected }: { data: RuntimesData; denied
 /** Instead of a runtime that is not on hand: whether it is gone, or its node has not told yet. */
 function Missing({ data, node: name }: { data: RuntimesData; node: string }) {
   const node = data.nodes.find((n) => n.name === name);
+  if (!node && data.error) return <Alert>{`The nodes could not be read: ${data.error}`}</Alert>;
   if (node?.view || (data.settled && !node)) return <p className={styles.hint}>This runtime is not there any more.</p>;
   if (data.since !== null) return <p className={styles.hint}>The server is offline.</p>;
   if (node && !node.online) return <p className={styles.hint}>{place(node)} is offline.</p>;
