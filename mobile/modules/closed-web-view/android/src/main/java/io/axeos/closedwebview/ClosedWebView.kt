@@ -13,6 +13,8 @@ import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.webkit.ClientCertRequest
@@ -121,7 +123,15 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
     view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
       override fun onComplete(id: Long) {
         view.invalidate()
-        view.postOnAnimation { view.postOnAnimation { if (web === view) onDrawn(Unit) } }
+        view.postOnAnimation {
+          view.postOnAnimation {
+            if (web !== view) return@postOnAnimation
+            onDrawn(Unit)
+            view.readAgain()
+            // The words may reach the readers' side a little after the pixels.
+            view.postDelayed({ if (web === view) view.readAgain() }, 1000)
+          }
+        }
       }
     })
   }
@@ -217,6 +227,7 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
       }
     })
     private var tall = 0
+    private var turns = 0
     private var nodes: Pair<AccessibilityNodeProvider, AccessibilityNodeProvider>? = null
 
     init {
@@ -270,9 +281,40 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
       val now = computeVerticalScrollRange()
       if (now == tall) return
       tall = now
-      val density = resources.displayMetrics.density.toDouble()
-      val sizes = mapOf("height" to now / density, "view" to height / density)
-      post { onHeight(sizes) }
+      measure()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+      super.onSizeChanged(w, h, oldw, oldh)
+      measure()
+    }
+
+    /**
+     * Says how high the page is once it is laid out for the size its view has
+     * now: until then a page in a view that got lower is as high as the view was.
+     */
+    private fun measure() {
+      val turn = ++turns
+      postVisualStateCallback(0, object : VisualStateCallback() {
+        override fun onComplete(id: Long) {
+          postOnAnimation {
+            postOnAnimation {
+              if (turn != turns || web !== this@Page) return@postOnAnimation
+              val density = resources.displayMetrics.density.toDouble()
+              onHeight(mapOf("height" to computeVerticalScrollRange() / density, "view" to height / density))
+            }
+          }
+        }
+      })
+    }
+
+    /** A screen reader may have kept the page as it was before its content came: it reads it again. */
+    fun readAgain() {
+      val manager = context.getSystemService(AccessibilityManager::class.java) ?: return
+      if (!manager.isEnabled) return
+      val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+      event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
+      sendAccessibilityEventUnchecked(event)
     }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
