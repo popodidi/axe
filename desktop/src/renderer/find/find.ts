@@ -55,6 +55,7 @@ export class Find {
       if (!this.state.open || this.source !== source) return;
       if (!source) return this.close();
       this.surface?.close(false);
+      if (source.ownWords && last.get(this.memory)?.source !== source) this.set({ query: "", count: NONE });
       this.start(source);
     });
   }

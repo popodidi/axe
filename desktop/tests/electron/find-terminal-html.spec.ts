@@ -241,13 +241,15 @@ test("a stored HTML page: searched in its frame, kept over a new version, and it
   await expect(field(box)).toHaveValue("heron");
   await expect(count(box)).toHaveText(/^\d of 6$/);
   await box.getByRole("tab", { name: "Rendered" }).click();
-  await expect(count(box)).toHaveText(/^\d of 5$/);
+  // Those words were searched in the Source: the page, a stranger, is not told them, now or when find opens again.
+  await expect(field(box)).toHaveValue("");
   await box.getByRole("button", { name: "Done" }).click();
-  // Those words were typed for the Source: the page, a stranger, is not told them by opening find.
   await header(box);
   await page.keyboard.press(`${MOD}+f`);
   await expect(field(box)).toBeFocused();
   await expect(field(box)).toHaveValue("");
+  await page.keyboard.type("reeds");
+  await expect(count(box)).toHaveText("1 of 60");
   await close(box);
 });
 

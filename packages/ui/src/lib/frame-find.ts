@@ -168,7 +168,7 @@ export const FRAME_FIND = String.raw`(() => {
         if (cs.position === "absolute" && ((cs.clip && cs.clip !== "auto") || (cs.clipPath && cs.clipPath !== "none"))) continue;
         const block = !cs.display.startsWith("inline") && cs.display !== "contents";
         if (block) put("\n");
-        walk(n, cs.whiteSpace.startsWith("pre") || cs.whiteSpace === "break-spaces");
+        walk(n, (cs.whiteSpace.startsWith("pre") && cs.whiteSpace !== "pre-line") || cs.whiteSpace === "break-spaces");
         if (block) put("\n");
       }
     };
