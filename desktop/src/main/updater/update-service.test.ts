@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { UpdateChannel } from "../../shared/profiles";
+import type { ServerRange } from "../../shared/updates";
 import { API, DL, FakeGithub } from "../../test/fake-github";
 import { ReleaseFeed } from "./release-feed";
 import { CHECK_EVERY_MS, UpdateError, UpdateService, type Clock } from "./update-service";
@@ -202,5 +203,66 @@ describe("our host, asked before GitHub", () => {
     gh.publish({ version: "0.18.1", channel: "beta", schema: 60 });
     expect((await svc.check()).phase).toBe("available");
     expect((await svc.check()).phase).toBe("available");
+  });
+});
+
+/** The server's range changes while a check waits on a slow GitHub: Axe
+ * decides at once from the list it has, and again from the one that check
+ * still brings. */
+describe("A server range that changes during a check", () => {
+  const cloud = (max: string): ServerRange => ({ profile: "cloud", host: "cloud.example", range: { min: "0.19.0", max, recommended: "0.20.0" } });
+
+  async function switchMidCheck(o: { signed?: boolean; before: string[]; during: string[]; to: ServerRange }) {
+    const gh = new FakeGithub();
+    const downloads: string[] = [];
+    let active: ServerRange | null = null;
+    const svc = new UpdateService({
+      mode: o.signed ? "signed" : "unsigned",
+      current: "0.20.0",
+      channel: "beta",
+      feed: new ReleaseFeed({ fetch: (u, i) => gh.fetch(u, i), now: clock.now, api: API }),
+      servers: () => ({ active, others: [] }),
+      localSchema: () => 60,
+      updater: {
+        download: async (r) => {
+          downloads.push(r.version);
+          throw new Error("signature check failed");
+        },
+        quitAndInstall: () => {},
+      },
+      clock,
+      openExternal: () => {},
+    });
+    await svc.check();
+    for (const version of o.before) gh.publish({ version, channel: "beta", schema: 60 });
+    if (o.before.length) await svc.check();
+    for (const version of o.during) gh.publish({ version, channel: "beta", schema: 60 });
+    const open = gh.hold();
+    const asked = svc.check();
+    active = o.to;
+    svc.serverChanged();
+    open();
+    const answer = await asked;
+    await svc.whenIdle();
+    expect(answer).toEqual(svc.state);
+    return { s: svc.state, gh, downloads };
+  }
+
+  it("names a new release that waits for the new server", async () => {
+    const { s, gh } = await switchMidCheck({ before: [], during: ["0.22.0"], to: cloud("0.22.0") });
+    expect(s).toMatchObject({ phase: "up_to_date", capped: { latest: "0.22.0", host: "cloud.example", max: "0.22.0" } });
+    expect(gh.requests.list).toBe(2);
+  });
+
+  it("offers a new release inside the new server's range", async () => {
+    const { s } = await switchMidCheck({ before: [], during: ["0.21.0"], to: cloud("0.22.0") });
+    expect(s).toMatchObject({ phase: "available", release: { version: "0.21.0" }, capped: null });
+  });
+
+  it("decides once when the list did not change", async () => {
+    const { s, downloads } = await switchMidCheck({ signed: true, before: ["0.21.0"], during: [], to: cloud("0.22.0") });
+    expect(s).toMatchObject({ phase: "available", release: { version: "0.21.0" } });
+    // The first offer's download, then the switch's.
+    expect(downloads).toEqual(["0.21.0", "0.21.0"]);
   });
 });

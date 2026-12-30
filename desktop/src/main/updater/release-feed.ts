@@ -130,6 +130,7 @@ export class ReleaseFeed {
   private cached: FeedRelease[] = [];
   private edgeApp: FeedRelease[] = [];
   private fetched = false;
+  private count = 0;
   private readonly api: string;
   private readonly repo: string;
 
@@ -144,6 +145,11 @@ export class ReleaseFeed {
     } catch (e) {
       throw new FeedError(`Could not reach GitHub (${e instanceof Error ? e.message : String(e)})`, "network");
     }
+  }
+
+  /** How many release lists were read (a 304 is not a new one). */
+  get lists(): number {
+    return this.count;
   }
 
   /** Every Desktop release on the feed, newest first as GitHub lists them;
@@ -170,6 +176,7 @@ export class ReleaseFeed {
     this.edgeApp = this.opts.app === "edge" ? [] : of("edge");
     this.etag = res.headers.get("etag");
     this.fetched = true;
+    this.count++;
     return this.cached;
   }
 

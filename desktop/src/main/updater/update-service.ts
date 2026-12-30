@@ -18,7 +18,8 @@
  * (`desktop_compat`, `servers`): a newer one is `capped` until that server
  * updates. Another profile's server never holds an update back: when its
  * range stops below the offer, the offer names it (`elsewhere`). A profile
- * switch (`serverChanged`) decides again from the list already fetched.
+ * switch (`serverChanged`) decides again from the list already fetched, and
+ * once more when a check it dropped brings a newer list.
  * Axe Edge ignores ranges (it follows `main`; `desktop-compat.ts`).
  *
  * - Unsigned (a dry run or a local build, and releases before v0.17): the offer
@@ -91,6 +92,8 @@ export type UpdateDeps = {
   channel: UpdateChannel;
   feed: {
     newest(channel: UpdateChannel, current: string, range?: DesktopRange | null, opts?: { cached?: boolean }): Promise<Candidate | null>;
+    /** How many release lists were read: a change means a new list. */
+    readonly lists?: number;
     /** The newest version above `current` in any range, from the last fetch. */
     latest?(channel: UpdateChannel, current: string): string | null;
     /** Axe: Axe Edge's newest build above `current`, from the last fetch. */
@@ -254,6 +257,7 @@ export class UpdateService {
     const range = active?.range ?? null;
     this.set({ server: active ? { ...active, fit: rangeFit(current, active.range) } : null });
     let found: Candidate | null;
+    const lists = this.d.feed.lists;
     try {
       let known = cached;
       if (hostWillDo) {
@@ -264,7 +268,7 @@ export class UpdateService {
       found = await this.d.feed.newest(channel, current, range, { cached: known });
       if (!known) this.githubAt = this.clock.now();
     } catch (e) {
-      if (gen !== this.gen) return this.state;
+      if (gen !== this.gen) return this.dropped(lists);
       const now = this.clock.now();
       const fe = e instanceof FeedError ? e : null;
       const message = fe?.kind === "rate_limited" ? "GitHub's rate limit: checking again when it resets" : e instanceof Error ? e.message : String(e);
@@ -280,7 +284,7 @@ export class UpdateService {
       this.schedule(retry);
       return this.state;
     }
-    if (gen !== this.gen) return this.state;
+    if (gen !== this.gen) return this.dropped(lists);
     const now = this.clock.now();
     // A profile switch decides from the last fetch: the 6-hour timer stands.
     if (!cached || this.timer === null) this.schedule(now + CHECK_EVERY_MS);
@@ -340,6 +344,15 @@ export class UpdateService {
     if (gen !== this.gen || this.offer !== found) return this.state;
     this.set({ phase: "ready" });
     return this.state;
+  }
+
+  /** A check that a profile switch dropped. The switch decided from the list
+   * of that moment; when a new one was read since (`lists`: the count before),
+   * decide from it too, else what it brought is missed until a later check. */
+  private async dropped(lists: number | undefined): Promise<UpdateState> {
+    if (this.d.feed.lists === lists) return this.state;
+    await this.inflight;
+    return this.check(true);
   }
 
   /** Axe Edge's newer build when Axe points at it (`toAxeEdge`), else null. */
