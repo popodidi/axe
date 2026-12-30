@@ -101,7 +101,8 @@ pub struct Machine {
     pub services: BTreeMap<usize, Serves>,
     /// What it was last told of its services, and in which message.
     pub declared: Vec<Told>,
-    /// And before that: a node that goes takes no new list.
+    /// The lists before, back to one its loop did read: a node that goes
+    /// takes no new one.
     before: Vec<Told>,
     /// It was unheard for so long that it may have forgotten the services
     /// it has a number for, until the next list.
@@ -123,6 +124,10 @@ pub struct Machine {
     old_offers: VecDeque<(Work, i64)>,
     /// Requests of its loop that wait for an answer: it does nothing else.
     pub busy: bool,
+    /// Told to stop, it gave a request up: it may not end well.
+    gave_up: bool,
+    /// What it wrote down then is not known: it may refuse to start.
+    doubt: bool,
     /// The request it waits for is one it writes down first.
     wrote: bool,
     /// Its loop has written down a request that was not done.
@@ -159,6 +164,8 @@ impl Machine {
             offers: VecDeque::new(),
             old_offers: VecDeque::new(),
             busy: false,
+            gave_up: false,
+            doubt: false,
             wrote: false,
             pending: false,
             free: 0,
@@ -436,13 +443,14 @@ impl Whole {
             Do::Boot(n) => {
                 let m = &mut self.at[n];
                 (m.life, m.heard, m.busy, m.fresh) = (Life::On, now, false, true);
+                m.gave_up = false;
                 m.old_offers.clear();
                 m.cuts.clear();
             }
             Do::Reconcile(n) => {
                 self.sys.reconciled(n);
                 self.at[n].runs.clear();
-                self.at[n].pending = false;
+                (self.at[n].pending, self.at[n].doubt) = (false, false);
             }
             Do::Leave(n) => {
                 self.at[n].life = Life::Draining(now);
@@ -526,7 +534,11 @@ impl Whole {
                 }
             }
             Msg::Services { seq, list } => {
-                at.before = std::mem::replace(&mut at.declared, list);
+                let old = std::mem::replace(&mut at.declared, list);
+                if !at.unread && !at.unsure {
+                    at.before.clear();
+                }
+                at.before.extend(old);
                 (at.seq, at.forgot, at.unread, at.unsure) = (seq, false, true, false);
                 // Its loop reads it at once, or when it has its answer.
                 self.stopping(n);
@@ -683,7 +695,12 @@ impl Whole {
             Saw::Dials => {
                 let on = self.at[n].on() && self.at[n].linked.is_none();
                 need!(on, "node {n} dials although it is connected, or off");
-                self.at[n].dialling = true;
+                let fresh = self.at[n].fresh && !self.at[n].dialling;
+                need!(
+                    !fresh || self.at[n].doubt || !self.stuck(n),
+                    "node {n} starts with something unresolved"
+                );
+                (self.at[n].dialling, self.at[n].doubt) = (true, false);
             }
             Saw::HangsUp => {
                 let deaf = self.at[n].linked.is_some() && silence >= DEAF;
@@ -701,11 +718,15 @@ impl Whole {
             }
             // Told to stop while the server cannot be reached: it cannot
             // say what ended, and starts again only once that is settled.
-            Saw::Exits(false) if matches!(self.at[n].life, Life::Stopping(_)) && self.at[n].busy => {
+            Saw::Exits(false)
+                if matches!(self.at[n].life, Life::Stopping(_))
+                    && (self.at[n].busy || self.at[n].gave_up) =>
+            {
                 let at = &mut self.at[n];
                 let left = at.runs.values().filter(|m| m.pid.is_some()).count();
                 need!(left == 0, "node {n} stopped and left {left} processes");
                 at.unlinked();
+                at.doubt = true;
                 (at.life, at.busy, at.declared) = (Life::Off, false, vec![]);
                 at.before.clear();
                 at.runs.retain(|_, m| m.noted);
@@ -743,7 +764,7 @@ impl Whole {
                 self.sys.cov.join("told to go, it ends with nothing open");
             }
             Saw::Refuses => {
-                let must = self.at[n].unresolved() || self.sys.unresolved(n);
+                let must = self.stuck(n) || self.at[n].doubt;
                 need!(must, "node {n} does not start, with nothing unresolved");
                 self.at[n].life = Life::Off;
                 self.sys
@@ -752,6 +773,11 @@ impl Whole {
             }
         }
         Ok(None)
+    }
+
+    /// Something of `n` is unresolved, in its books or the server's.
+    fn stuck(&self, n: Node) -> bool {
+        self.at[n].unresolved() || self.sys.unresolved(n)
     }
 
     fn may_ask(
@@ -772,6 +798,8 @@ impl Whole {
         // One told to stop makes no request a second time.
         let stops = matches!(at.life, Life::Stopping(_));
         need!(!at.busy || stops, "{what}, but it waits for another answer");
+        self.at[n].gave_up |= self.at[n].busy;
+        let at = &self.at[n];
         if work.0 == Kind::Service {
             let told = at.wants(work.1);
             return match ask {
@@ -1275,7 +1303,7 @@ impl Whole {
                 !at(n).on()
                     && reach(n)
                     && !peer(n).removed
-                    && (at(n).unresolved() || self.sys.unresolved(n))
+                    && (self.stuck(n) || at(n).doubt)
             }
             Do::Leave(n) | Do::Halt(n) => at(n).life == Life::On && at(n).linked.is_some(),
         }

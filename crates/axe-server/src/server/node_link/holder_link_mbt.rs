@@ -184,7 +184,9 @@ impl Rig {
                 let job = self.wires[n].as_mut().unwrap().waiting.pop_front();
                 self.answered(n, job.expect("a frame it answers"), json!({"ok": true}));
             }
-            Msg::Answer { work, number, yes } => {
+            Msg::Answer {
+                work, number, yes, ..
+            } => {
                 let w = self.wires[n].as_mut().unwrap();
                 if let Some(job) = w.offers.remove(&(*work, *number)) {
                     let status = if *yes { "accepted" } else { "busy" };

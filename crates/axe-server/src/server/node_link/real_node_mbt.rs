@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use axe_model::coverage::Coverage;
 use axe_model::explore::{explore, Config, Subject};
-use axe_model::node::{self, Do, Pid, Saw, Whole, CUT_AFTER, PAUSE, STOP_AFTER};
+use axe_model::node::{self, Do, Life, Pid, Saw, Whole, CUT_AFTER, PAUSE, STOP_AFTER};
 use axe_model::parts::{End, Kind, Run, Work};
 use axe_model::system::{
     Ask, Listed, Msg, Passed, Process, Reply, Report, Step, NODES,
@@ -782,6 +782,10 @@ impl Rig {
                     work: *work,
                     number: *number,
                     yes: s == "accepted",
+                    full: match takes(&f["telemetry"]) {
+                        Msg::Full { bots } => (true, !bots),
+                        _ => (false, false),
+                    },
                 },
                 (None, None) if f["ok"] == true => Msg::Read,
                 _ if e.is_none() => Msg::Read,
@@ -1392,15 +1396,34 @@ impl Rig {
             if !m.nodes[n].removed {
                 list.extend([Do::Reconcile(n), Do::Boot(n)]);
             }
-            list.extend(waits.into_iter().filter(|w| {
-                !m.nodes[n].removed
-            }));
+            list.extend(waits.into_iter().filter(|_| !m.nodes[n].removed));
             list.extend([Do::Hear(n), Do::Carry(n), Do::All(Step::Drain(n, false))]);
+            // A node that goes waits for its runs.
+            if m.at[n].life != Life::On {
+                let runs = m.at[n].runs.values();
+                list.extend(runs.map(|r| Do::End(n, r.work, End::Clean)));
+            }
         }
         for t in 0..self.b.tasks.len() {
             list.push(Do::All(Step::Protect(t, false)));
         }
         list.into_iter().find(|d| m.can(d))
+    }
+}
+
+impl Rig {
+    /// `e`, with what the nodes wrote when asked for.
+    fn explain(&self, e: String) -> String {
+        if !trace() {
+            return e;
+        }
+        let log = |n: &str| std::fs::read_to_string(self.path(n).join("node.log"));
+        let logs = NODE.map(|n| log(n).unwrap_or_default());
+        if std::env::var_os("STOP").is_some() {
+            println!("FAILED {e}\n{}", logs.join("\n----\n"));
+            std::process::exit(7);
+        }
+        format!("{e}\n{}", logs.join("\n----\n"))
     }
 }
 
@@ -1424,18 +1447,7 @@ impl Subject for Rig {
         if std::env::var_os("AXE_MBT_TRACE").is_some() {
             println!("{:>4} {d}", self.b.model.now);
         }
-        self.checked(d).map_err(|e| match std::env::var_os("AXE_MBT_TRACE") {
-            None => e,
-            Some(_) => {
-                let log = |n: &str| std::fs::read_to_string(self.path(n).join("node.log"));
-                let logs = NODE.map(|n| log(n).unwrap_or_default());
-                if std::env::var_os("STOP").is_some() {
-                    println!("FAILED {e}\n{}", logs.join("\n----\n"));
-                    std::process::exit(7);
-                }
-                format!("{e}\n{}", logs.join("\n----\n"))
-            }
-        })
+        self.checked(d).map_err(|e| self.explain(e))
     }
 
     fn end(&mut self) -> Result<(), String> {
@@ -1449,7 +1461,7 @@ impl Subject for Rig {
                 self.step(&Do::All(s)).map_err(|e| said(format!("{s}: {e}")))?;
             }
         }
-        self.b.model.agree().map_err(said)
+        self.b.model.agree().map_err(said).map_err(|e| self.explain(e))
     }
 }
 
