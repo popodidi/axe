@@ -13,8 +13,6 @@ import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.webkit.ClientCertRequest
@@ -128,8 +126,6 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
             if (web !== view) return@postOnAnimation
             onDrawn(Unit)
             view.readAgain()
-            // The words may reach the readers' side a little after the pixels.
-            view.postDelayed({ if (web === view) view.readAgain() }, 1000)
           }
         }
       }
@@ -308,14 +304,11 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
       })
     }
 
-    /** A screen reader may have kept the page as it was before its content came: it reads it again. */
-    fun readAgain() {
-      val manager = context.getSystemService(AccessibilityManager::class.java) ?: return
-      if (!manager.isEnabled) return
-      val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
-      event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
-      sendAccessibilityEventUnchecked(event)
-    }
+    /**
+     * Now and then the page is drawn and a screen reader finds nothing in it:
+     * the web view missed what came in. A part that was busy is read anew.
+     */
+    fun readAgain() = evaluateJavascript("document.body.ariaBusy = true; setTimeout(() => { document.body.ariaBusy = null; }, 50); 0", null)
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
       // In a sheet, which would take the drag for itself.
