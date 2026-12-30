@@ -3104,9 +3104,12 @@ pub struct WakeHold {
 }
 
 impl WakeHold {
-    /// `{"until": <RFC 3339 or null>, "why": ...}` for the API.
-    pub fn to_json(&self) -> Value {
-        json!({"until": self.until.map(crate::bot::ts), "why": self.why})
+    /// The hold for the API, its end in RFC 3339.
+    pub fn for_api(&self) -> crate::bot::WakeHold {
+        crate::bot::WakeHold {
+            until: self.until.map(crate::bot::ts),
+            why: self.why.into(),
+        }
     }
 }
 

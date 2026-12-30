@@ -52,10 +52,8 @@ fn bad(msg: impl Into<String>) -> anyhow::Error {
 }
 
 /// A channel for the API: the stored row plus whether its poller runs.
-fn view(st: &State, c: &Channel) -> Value {
-    let mut v = serde_json::to_value(c).unwrap_or(Value::Null);
-    v["running"] = json!(running(st, c.id));
-    v
+fn view(st: &State, c: &Channel) -> channels::View {
+    channels::View::new(c.clone(), running(st, c.id))
 }
 
 pub(super) fn running(st: &State, id: i64) -> bool {
@@ -380,8 +378,8 @@ fn connect(st: &State, name: &str, b: Connect, actor: Actor) -> Result<Response>
     changed(st);
     let mut out = view(st, &c);
     if let Some((code, expires)) = pairing {
-        out["pair_url"] = json!(pair_url(me.username.as_deref(), &code));
-        out["expires_at"] = json!(expires);
+        out.pair_url = Some(pair_url(me.username.as_deref(), &code));
+        out.expires_at = Some(expires);
     }
     ok(201, &out)
 }
@@ -501,8 +499,8 @@ fn patch(st: &State, name: &str, b: Patch, actor: Actor) -> Result<Response> {
     let c = channels::get(&st.conn(), c.id)?;
     let mut out = view(st, &c);
     if let Some((code, expires)) = pairing {
-        out["pair_url"] = json!(pair_url(c.username.as_deref(), &code));
-        out["expires_at"] = json!(expires);
+        out.pair_url = Some(pair_url(c.username.as_deref(), &code));
+        out.expires_at = Some(expires);
     }
     ok(200, &out)
 }
@@ -530,8 +528,8 @@ fn repair(st: &State, name: &str, actor: Actor) -> Result<Response> {
     };
     changed(st);
     let mut out = view(st, &c);
-    out["pair_url"] = json!(pair_url(c.username.as_deref(), &code));
-    out["expires_at"] = json!(expires);
+    out.pair_url = Some(pair_url(c.username.as_deref(), &code));
+    out.expires_at = Some(expires);
     ok(200, &out)
 }
 

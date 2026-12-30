@@ -123,6 +123,11 @@ pub fn check_bot_rule(owner: &str, r: &NewRule) -> Option<String> {
 /// What a rule matches. Every set key must hold; none set is the default rule.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(rename = "RuleMatch", optional_fields)
+)]
 pub struct Match {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workload: Option<String>,
@@ -273,6 +278,11 @@ impl fmt::Display for Match {
 /// a working login for that provider ([`Use::fits`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(
+    feature = "ts",
+    derive(ts_rs::TS),
+    ts(rename = "RuleUse", optional_fields)
+)]
 pub struct Use {
     /// The node of a tuple entry (its id, as `axe node list` shows it);
     /// `None`: every allowed node. Never sent to a node: the server
@@ -622,12 +632,14 @@ pub fn checked_uses<S: AsRef<str>>(entries: &[S]) -> Result<Vec<Use>> {
 /// A rule as written: what it matches, its `use` list and its priority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 pub struct NewRule {
     #[serde(rename = "match", default)]
     pub matcher: Match,
     #[serde(rename = "use", default)]
     pub uses: Vec<Use>,
     #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(as = "Option<i64>", optional))]
     pub priority: i64,
 }
 
@@ -660,6 +672,7 @@ impl NewRule {
 
 /// A stored rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(optional_fields))]
 pub struct Rule {
     pub id: i64,
     #[serde(rename = "match")]

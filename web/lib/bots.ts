@@ -1,3 +1,4 @@
+import type { WakeHold } from "@axe-os/client-core/bots";
 import type { ChannelBadge } from "./channels";
 import type { Run } from "./model";
 import { labelsOf } from "./scope";
@@ -148,14 +149,6 @@ export function poolSummary(a: Admission | null) {
   return `Bot slots ${slots(p.bots)}${auto} · Task slots ${slots(p.tasks)}`;
 }
 /** Why new bot runs are held (the resource floor), or null when they start. */
-/** Why a bot's wakes wait: `until` null is no end (out of credit). */
-export type WakeHold = { until: string | null; why: string };
-/** The wake a hold delays: due before the hold ends, so it waits (task 3126). */
-export function heldWake(b: Pick<BotSummary, "next_wake" | "wake_hold">): WakeHold | null {
-  const h = b.wake_hold;
-  if (!h || !b.next_wake) return null;
-  return !h.until || Date.parse(b.next_wake) < Date.parse(h.until) ? h : null;
-}
 export function botHold(a: Admission | null) {
   return a?.bots_admitting === false ? a.bots_reason || "unknown" : null;
 }
@@ -164,44 +157,6 @@ export const BOT_READ_LIMIT = 1000;
 // The board is first: what the owner should see about the bot
 // (crates/axe-core/src/board.rs), the same model a Telegram pin renders.
 export const botTabs = ["board", "profile", "wakes", "runs", "events", "stats", "settings"];
-export function botStatus(b: Pick<BotSummary, "state" | "attention" | "archived">) {
-  if (b.archived) return "Archived";
-  return b.attention ? "Needs attention" : b.state === "paused" ? "Paused" : "Active";
-}
-/** The bots a list shows: archived ones only when asked (task 3032). */
-export function visibleBots<T extends Pick<BotSummary, "archived">>(bots: T[], archived: boolean) {
-  return bots.filter((b) => archived || !b.archived);
-}
-/** What `POST /api/bots/<name>/archive` or `/unarchive` turned off or back on (`bot_archive::Change`). */
-export type ArchiveChange = {
-  bot: string;
-  state: string;
-  live_run?: number;
-  wakes: number;
-  schedules: string[];
-  services: string[];
-  telegram?: string;
-  /** The bot its open work went to (`axe bot archive --transfer-to`). */
-  transfer_to?: string;
-};
-/** One line on what an archive or unarchive did, for the settings card. */
-export function archiveSummary(action: "archive" | "unarchive", c: ArchiveChange) {
-  const parts: string[] = [];
-  const list = (l: string[]) => l.join(", ");
-  if (action === "archive") {
-    if (c.transfer_to) parts.push(`open work given to ${c.transfer_to}`);
-    if (c.live_run) parts.push(`live run #${c.live_run} stopped`);
-    if (c.wakes) parts.push(`${c.wakes} queued wake${c.wakes === 1 ? "" : "s"} cancelled`);
-    if (c.schedules.length) parts.push(`schedules paused: ${list(c.schedules)}`);
-    if (c.telegram) parts.push("Telegram disabled");
-    return `Archived${parts.length ? ": " + parts.join("; ") : ""}.`;
-  }
-  parts.push(c.state === "active" ? "active again" : "still paused");
-  if (c.schedules.length) parts.push(`schedules resumed: ${list(c.schedules)}`);
-  if (c.services.length) parts.push(`services started: ${list(c.services)}`);
-  if (c.telegram) parts.push("Telegram back on");
-  return `Unarchived: ${parts.join("; ")}.`;
-}
 /** A bot's labels. */
 export const botLabels = (b: Pick<BotSummary, "labels">) => labelsOf(b.labels);
 /** A bot run in the task-run shape, so `RunList` renders it unchanged. */

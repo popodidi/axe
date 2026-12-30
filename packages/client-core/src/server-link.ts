@@ -22,6 +22,18 @@ import {
   nodesFrom,
   resolvedFrom,
   runtimesFrom,
+  webLoginFrom,
+  type BotChannel,
+  type BotDetail,
+  type BotView,
+  type FormState,
+  type FormSubmitted,
+  type NewBot,
+  type NodeDetail,
+  type NodeLogs,
+  type Rule,
+  type SttView,
+  type WebLogin,
   type BlobMeta,
   type DocBody,
   type DocVersion,
@@ -56,8 +68,21 @@ import {
   type SearchResponse,
 } from "@axe-os/api-types";
 import { parseFrame, type BridgeEvent, type Frame } from "./frames";
-import type { NodeMetricsQuery, RunKey, RunsQuery, ServicesQuery, TasksListQuery } from "@axe-os/data-hub";
+import {
+  canSend,
+  manageRequest,
+  noRoute,
+  TOO_OLD,
+  type ManageAction,
+  type ManageResult,
+  type NodeMetricsQuery,
+  type RunKey,
+  type RunsQuery,
+  type ServicesQuery,
+  type TasksListQuery,
+} from "@axe-os/data-hub";
 import { CAP, CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, PROTOCOL_HEADER, compat, maxBlobBytes } from "./protocol";
+import { sttFrom } from "./stt";
 
 export type LinkConfig = { serverUrl: string; bearerToken?: string };
 
@@ -178,6 +203,9 @@ const query = (pairs: [string, string | number | undefined][]) => {
   return set.length ? `?${set.join("&")}` : "";
 };
 
+/** The query that names the node a runtime route is about. */
+const onNode = (node: string | undefined) => query([["node", node || undefined]]);
+
 /** The query for `GET /api/runs` and `GET /api/bot-runs` (`bot` and `context`: bot runs only). */
 export const runsQuery = (q?: RunsQuery) => query([["bot", q?.bot || undefined], ["context", q?.context || undefined], ["live", q?.live ? 1 : undefined], ["limit", q?.limit]]);
 
@@ -211,6 +239,9 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
   }
 
   // ---- what a client may do its own way ----------------------------------
+
+  /** The client's name in a bot's log ("renamed in Axe"). */
+  protected readonly product: string = "Axe";
 
   /** The server's host as shown, and its origin. */
   protected place(url: string): Pick<ConnState, "host" | "serverUrl"> {
@@ -938,6 +969,124 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     if (!r.ok) return r;
     const path = r.value?.path;
     return typeof path === "string" && path.startsWith(`/b/${sha256}?`) ? { ok: true, value: path } : fail(502, "the server sent no blob link");
+  }
+
+  // ---- bots, nodes, runtimes and routing: one of each, and the writes -------
+
+  /** One bot with its channels. */
+  async getBot(name: string, signal?: AbortSignal): Promise<Result<BotView>> {
+    const path = `/api/bots/${encodeURIComponent(name)}`;
+    const [bot, channels] = await Promise.all([
+      this.request<BotDetail>("GET", path, undefined, signal),
+      this.request<{ channels?: unknown }>("GET", `${path}/channels`, undefined, signal),
+    ]);
+    if (!bot.ok) return bot;
+    if (!channels.ok) return channels;
+    return { ok: true, value: { bot: bot.value, channels: Array.isArray(channels.value?.channels) ? (channels.value.channels as BotChannel[]) : [] } };
+  }
+
+  getNode(name: string, signal?: AbortSignal) {
+    return this.request<NodeDetail>("GET", `/api/nodes/${encodeURIComponent(name)}`, undefined, signal);
+  }
+
+  /** The end of a connected node's own log. */
+  getNodeLogs(name: string, lines?: number, signal?: AbortSignal) {
+    return this.request<NodeLogs>("GET", `/api/nodes/${encodeURIComponent(name)}/logs${query([["lines", lines]])}`, undefined, signal);
+  }
+
+  /** The selection rules in the order they win. */
+  async listRules(signal?: AbortSignal): Promise<Result<Rule[]>> {
+    const r = await this.request<unknown>("GET", "/api/rules", undefined, signal);
+    return r.ok ? { ok: true, value: Array.isArray(r.value) ? (r.value as Rule[]) : [] } : r;
+  }
+
+  /** Sends one management write, once: never tried again by itself. What the server is too old for is refused here (501). */
+  async manage<A extends ManageAction>(a: A): Promise<Result<ManageResult<A["type"]>>> {
+    if (!canSend(a, this.state.serverProtocol)) return fail(501, TOO_OLD);
+    const { method, path, body } = manageRequest(a, this.product);
+    const r = await this.request<ManageResult<A["type"]>>(method, path, body);
+    return !r.ok && noRoute(r) ? fail(501, TOO_OLD) : r;
+  }
+
+  /** Creates a bot on `bot.node`, else where the server places it. */
+  async createBot(bot: NewBot): Promise<Result<BotSummary>> {
+    const body = { bot: { name: bot.name, agent: bot.agent, ...(bot.identity.trim() ? { identity: bot.identity.trim() } : {}) }, ...(bot.node ? { node: bot.node } : {}) };
+    const r = await this.request<unknown>("POST", "/api/bots", body);
+    if (!r.ok) return r;
+    const [made] = botsFrom([r.value]);
+    return made ? { ok: true, value: made } : fail(502, "the server sent a malformed bot");
+  }
+
+  /** Renames a bot; its chats, tasks and notes stay. */
+  async renameBot(bot: string, to: string): Promise<Result<BotSummary>> {
+    const r = await this.request<{ bot?: unknown }>("POST", `/api/bots/${encodeURIComponent(bot)}/rename`, { to, why: `renamed in ${this.product}` });
+    if (!r.ok) return r;
+    const [made] = botsFrom([r.value?.bot]);
+    return made ? { ok: true, value: made } : fail(502, "the server sent a malformed bot");
+  }
+
+  /** Node `name`'s models (only what it supports) and the one it uses. */
+  async nodeStt(name: string, signal?: AbortSignal): Promise<Result<SttView>> {
+    const r = await this.request<{ stt?: unknown }>("GET", `/api/nodes/${encodeURIComponent(name)}`, undefined, signal);
+    if (!r.ok) return r;
+    const v = sttFrom(r.value?.stt);
+    return v ? { ok: true, value: v } : fail(502, "the server sent no speech models for that node (an older server)");
+  }
+
+  /** Sets node `name`'s model (`null`: the default); the node downloads it if missing. */
+  async setNodeStt(name: string, model: string | null): Promise<Result<SttView>> {
+    const r = await this.request<{ stt?: unknown }>("PATCH", `/api/nodes/${encodeURIComponent(name)}/stt`, { model });
+    if (!r.ok) return r;
+    const v = sttFrom(r.value?.stt);
+    return v ? { ok: true, value: v } : fail(502, "the server sent a malformed reply");
+  }
+
+  /** Starts (`install`) or stops (`cancel`) a download on node `name`. */
+  async nodeSttAction(name: string, action: "install" | "cancel", model: string): Promise<Result<null>> {
+    const r = await this.request<unknown>("POST", `/api/nodes/${encodeURIComponent(name)}/stt/${action}`, { model });
+    return r.ok ? { ok: true, value: null } : r;
+  }
+
+  /** Removes a model node `name` has cached (not its active one). */
+  async removeNodeStt(name: string, model: string): Promise<Result<null>> {
+    const r = await this.request<unknown>("DELETE", `/api/nodes/${encodeURIComponent(name)}/stt/${encodeURIComponent(model)}`);
+    return r.ok ? { ok: true, value: null } : r;
+  }
+
+  /** Adds a runtime of `harness` on `node` (else the only one); answers its name. */
+  async addRuntime(harness: string, node?: string): Promise<Result<{ runtime: string }>> {
+    const r = await this.request<{ runtime?: unknown }>("POST", `/api/runtimes${onNode(node)}`, { harness });
+    if (!r.ok) return r;
+    return typeof r.value?.runtime === "string" ? { ok: true, value: { runtime: r.value.runtime } } : fail(502, "the server named no runtime");
+  }
+
+  /** Has the node install a harness's (or a runtime's) CLI, in the background. */
+  async installRuntime(target: string, node?: string): Promise<Result<null>> {
+    const r = await this.request<unknown>("POST", `/api/runtimes/${encodeURIComponent(target)}/install${onNode(node)}`, {});
+    return r.ok ? { ok: true, value: null } : r;
+  }
+
+  /** Starts a web login: a device sign-in and/or the node-signed sealed form. */
+  async loginRuntime(name: string, how: { method: string; provider?: string }, node?: string): Promise<Result<WebLogin>> {
+    const body = { method: how.method, ...(how.provider ? { provider: how.provider } : {}), via: "web" };
+    const r = await this.request<unknown>("POST", `/api/runtimes/${encodeURIComponent(name)}/login${onNode(node)}`, body);
+    if (!r.ok) return r;
+    const l = webLoginFrom(r.value);
+    return l ? { ok: true, value: l } : fail(502, "the server sent a malformed login");
+  }
+
+  /** Sends a sealed reply (sealed in the renderer; the server relays it to the node). */
+  async submitForm(form: string, sealed: string): Promise<Result<FormSubmitted>> {
+    const r = await this.request<{ state?: unknown; error?: unknown }>("POST", `/api/forms/${form}/submit`, { sealed });
+    if (!r.ok) return r;
+    return { ok: true, value: { state: typeof r.value?.state === "string" ? r.value.state : "", error: typeof r.value?.error === "string" ? r.value.error : null } };
+  }
+
+  /** A form's state; `null` once the server no longer holds it (finished over an hour ago). */
+  async getForm(form: string, signal?: AbortSignal): Promise<Result<FormState>> {
+    const r = await this.request<{ state?: unknown; error?: unknown }>("GET", `/api/forms/${form}`, undefined, signal);
+    if (!r.ok) return r.status === 404 ? { ok: true, value: null } : r;
+    return { ok: true, value: { state: typeof r.value?.state === "string" ? r.value.state : "", error: typeof r.value?.error === "string" ? r.value.error : null } };
   }
 
   // Every answer about the pins is the whole list. A server without one answers 404.

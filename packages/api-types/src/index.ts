@@ -6,6 +6,8 @@
  * still type-check.
  */
 import type {
+  BotChannel,
+  BotDetail,
   BotRun as WireBotRun,
   Chat as WireChat,
   ChatMessage as WireMessage,
@@ -32,6 +34,27 @@ import type {
   Tunnel as WireTunnel,
   TunnelRequest as WireTunnelRequest,
 } from "../../../web/lib/api";
+
+// The management views and writes, as the server's Rust types say them.
+export type {
+  BotArchiveChange,
+  BotChannel,
+  BotDetail,
+  BotEdit,
+  NewRule,
+  NodeDetail,
+  NodeJoinCode,
+  NodeKey,
+  NodeLogs,
+  NodeMigration,
+  NodeRemoval,
+  PairingCode,
+  Rule,
+  WakeHold,
+} from "../../../web/lib/api";
+
+/** One bot with its channels (`GET /api/bots/<name>` and `/channels`). */
+export type BotView = { bot: BotDetail; channels: BotChannel[] };
 
 /** Result envelope used across transport and IPC boundaries (keeps HTTP status). */
 export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string };
@@ -367,7 +390,7 @@ export function nodesFrom(v: unknown, machineId: string | null = null): NodeSumm
 /** A login method `POST /api/runtimes/<name>/login` takes (`{method, label}`). */
 export type LoginMethod = { method: string; label: string };
 /** A provider whose API key a runtime takes (`"method": "api_key", "provider": id`). */
-export type LoginProvider = { id: string; label: string; custom: boolean };
+export type LoginProvider = { id: string; label: string; custom: boolean; console?: string };
 
 /** One runtime as the node reports it (`GET /api/runtimes` `runtimes[]`). */
 export type RuntimeReport = {
@@ -388,6 +411,15 @@ export type RuntimeReport = {
   in_use: number;
   /** While unhealthy: when it is expected back (Unix seconds); `null` when unknown or healthy. */
   until: number | null;
+  /** `window`, `spend` or `none`; absent from nodes older than the meter. */
+  meter?: string;
+  out_of_credit?: boolean;
+  /** What it cost in the last 7 days, in dollars. */
+  spend_7d?: number;
+  /** The providers it holds a key for. */
+  providers?: { id: string; state: string }[];
+  /** Why its CLI is not installed. */
+  install?: string;
 };
 
 /**
@@ -436,6 +468,14 @@ export type RuntimesView = {
   /** Why the last sign-in of a runtime name failed its check, also of a
    * runtime that was removed with it (none from a node before v0.18). */
   failed_logins: Record<string, { message: string; at: number }>;
+  /** False: the node takes no runtime changes. */
+  managed?: boolean;
+  /** The report is an old one (`report_age_seconds`): the node is not connected. */
+  stale?: boolean;
+  report_age_seconds?: number;
+  can_set_display_name?: boolean;
+  /** The node's form key: sealed forms are encrypted to it. */
+  key?: { fingerprint: string };
 };
 
 const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
@@ -463,7 +503,7 @@ export function runtimesFrom(v: unknown): RuntimesView {
         .map((m) => ({ method: m.method as string, label: typeof m.label === "string" ? m.label : (m.method as string) })),
       login_providers: (Array.isArray(x.login_providers) ? x.login_providers : [])
         .filter((p): p is Record<string, unknown> => isObject(p) && typeof p.id === "string")
-        .map((p) => ({ id: p.id as string, label: typeof p.label === "string" ? p.label : (p.id as string), custom: p.custom === true })),
+        .map((p) => ({ id: p.id as string, label: typeof p.label === "string" ? p.label : (p.id as string), custom: p.custom === true, ...(typeof p.console === "string" ? { console: p.console } : {}) })),
       quota: quotaFrom(x.quota),
       ...(Array.isArray(x.model_limits) && {
         model_limits: x.model_limits.flatMap((l): ModelLimit[] =>
@@ -474,6 +514,13 @@ export function runtimesFrom(v: unknown): RuntimesView {
       }),
       in_use: typeof x.in_use === "number" && Number.isSafeInteger(x.in_use) && x.in_use > 0 ? x.in_use : 0,
       until: num(x.until),
+      ...(typeof x.meter === "string" ? { meter: x.meter } : {}),
+      ...(typeof x.out_of_credit === "boolean" ? { out_of_credit: x.out_of_credit } : {}),
+      ...(num(x.spend_7d) !== null ? { spend_7d: x.spend_7d as number } : {}),
+      ...(Array.isArray(x.providers)
+        ? { providers: x.providers.flatMap((p) => (isObject(p) && typeof p.id === "string" ? [{ id: p.id, state: typeof p.state === "string" ? p.state : "" }] : [])) }
+        : {}),
+      ...(typeof x.install === "string" ? { install: x.install } : {}),
     });
   }
   const harnesses = (Array.isArray(r.harnesses) ? r.harnesses : [])
@@ -490,7 +537,18 @@ export function runtimesFrom(v: unknown): RuntimesView {
   if (isObject(r.failed_logins))
     for (const [k, f] of Object.entries(r.failed_logins))
       if (isObject(f) && typeof f.at === "number") failed_logins[k] = { message: typeof f.message === "string" ? f.message : "", at: f.at };
-  return { runtimes, harnesses, not_installed: strs(r.not_installed), clis, failed_logins };
+  return {
+    runtimes,
+    harnesses,
+    not_installed: strs(r.not_installed),
+    clis,
+    failed_logins,
+    ...(typeof r.managed === "boolean" ? { managed: r.managed } : {}),
+    ...(typeof r.stale === "boolean" ? { stale: r.stale } : {}),
+    ...(num(r.report_age_seconds) !== null ? { report_age_seconds: r.report_age_seconds as number } : {}),
+    ...(typeof r.can_set_display_name === "boolean" ? { can_set_display_name: r.can_set_display_name } : {}),
+    ...(isObject(r.key) && typeof r.key.fingerprint === "string" ? { key: { fingerprint: r.key.fingerprint } } : {}),
+  };
 }
 
 /** A runtime that can run work now (as the server's own check reads it). */
@@ -582,6 +640,8 @@ export type SttModel = {
   label: string;
   /** One line on the tradeoff. */
   blurb: string;
+  /** What it runs on (`metal`, `cpu`, `neural-engine`), when the machine says. */
+  accelerator?: string;
   /** Download size in bytes (engine and weights not yet on disk count). */
   sizeBytes: number;
   /** The languages it takes (codes), when reported. */
@@ -600,6 +660,8 @@ export type SttView = {
   /** The model in use. */
   active: string;
   default: string;
+  /** Whether the node told its models since the server started; absent for this computer's own. */
+  reported?: boolean;
   models: SttModel[];
 };
 

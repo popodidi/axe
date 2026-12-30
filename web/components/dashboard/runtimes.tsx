@@ -1,27 +1,27 @@
 "use client";
 import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { stamp } from "../../lib/node";
 import { useLive } from "../../lib/live-load";
+import { onNode, type NodeRow, sealedFor, type WebLogin } from "../../lib/runtimes";
 import {
   addChoices,
   display,
   managedRows,
   methodLabel,
-  onNode,
-  type NodeRow,
   providerLabel,
-  sealedFor,
   shortFingerprint,
   type RuntimeLogin,
   type RuntimeReport,
   type RuntimesView,
-  type WebLogin,
   type QuotaBar,
-} from "../../lib/runtimes";
+  displayNameProblem,
+  removeRuntimeAsk,
+} from "@axe-os/client-core/runtimes";
 import { StatusPill } from "@axe-os/ui";
 import { inlineFields, sealInline, sealPath, type SealPath } from "../../lib/seal-inline";
 import { getJson } from "../../lib/store";
 import { errorText, portalWrite } from "../../lib/portal-write";
-import { age } from "../../lib/node";
+import { age, nodeStatus, nodeTitle, type NodeView } from "@axe-os/client-core/fleet-nodes";
 import {
   Alert,
   AlertDialog,
@@ -42,7 +42,6 @@ import {
 import { BudgetBar } from "./budget-bar";
 import { useCopy } from "./copy-actions";
 import { StateBadge } from "./side-pane";
-import { nodeStatus, nodeTitle, type NodeView } from "../../lib/nodes";
 import stats from "./stats.module.css";
 import styles from "./runtimes.module.css";
 
@@ -521,7 +520,7 @@ export function Runtimes({
   const firstChoice = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const v = state?.data;
-  const rows = v ? managedRows(v) : [];
+  const rows = v ? managedRows(v, stamp) : [];
   const act = async (key: string, run: () => Promise<string>) => {
     setBusy(key);
     try {
@@ -771,9 +770,7 @@ export function Runtimes({
       )}
     </span>
   );
-  const nameError = draft && !draft.trim()
-    ? "Enter a name or leave the field empty."
-    : Array.from(draft.trim()).length > 80 ? "Use at most 80 characters." : null;
+  const nameError = displayNameProblem(draft);
   const nameDialog = editing && (
     <Dialog
       open
@@ -809,15 +806,16 @@ export function Runtimes({
       </form>
     </Dialog>
   );
+  const removeAsk = removeRuntimeAsk(removing ?? { name: "" });
   const removeDialog = (
     <AlertDialog
       open={removeOpen}
       onOpenChange={setRemoveOpen}
       finalFocus={() => shownTwin(removeFrom.current)}
-      title={`Remove ${removing ? removing.display_name ?? display(removing.name) : ""}?`}
-      description={`${removing?.display_name ? `Runtime ID ${removing.name}. ` : ""}Deletes its stored credentials on the node; a session that ran on it starts fresh elsewhere. The node refuses while it has live runs.`}
+      title={removeAsk.title}
+      description={removeAsk.description}
       cancelLabel="Keep"
-      confirmLabel={removing?.display_name ? "Remove" : `Remove ${removing ? display(removing.name) : ""}`}
+      confirmLabel={removeAsk.confirm}
       errorText={errorText}
       onConfirm={async () => {
         const name = removing!.name;

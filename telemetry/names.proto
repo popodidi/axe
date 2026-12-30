@@ -807,6 +807,35 @@ enum Action {
   ACTION_ADDPIN = 28 [(name) = "addPin"];
   ACTION_SETPIN = 29 [(name) = "setPin"];
   ACTION_REMOVEPIN = 30 [(name) = "removePin"];
+  ACTION_EDITBOT = 31 [(name) = "editBot"];
+  ACTION_PAUSEBOT = 32 [(name) = "pauseBot"];
+  ACTION_RESUMEBOT = 33 [(name) = "resumeBot"];
+  ACTION_STOPBOT = 34 [(name) = "stopBot"];
+  ACTION_RESETBOT = 35 [(name) = "resetBot"];
+  ACTION_ARCHIVEBOT = 36 [(name) = "archiveBot"];
+  ACTION_UNARCHIVEBOT = 37 [(name) = "unarchiveBot"];
+  ACTION_CONNECTTELEGRAM = 38 [(name) = "connectTelegram"];
+  ACTION_EDITTELEGRAM = 39 [(name) = "editTelegram"];
+  ACTION_PAIRTELEGRAM = 40 [(name) = "pairTelegram"];
+  ACTION_DISCONNECTTELEGRAM = 41 [(name) = "disconnectTelegram"];
+  ACTION_RESETTELEGRAMOWNER = 42 [(name) = "resetTelegramOwner"];
+  ACTION_CREATEJOINCODE = 43 [(name) = "createJoinCode"];
+  ACTION_CREATEPAIRINGCODE = 44 [(name) = "createPairingCode"];
+  ACTION_DRAINNODE = 45 [(name) = "drainNode"];
+  ACTION_UNDRAINNODE = 46 [(name) = "undrainNode"];
+  ACTION_MIGRATENODE = 47 [(name) = "migrateNode"];
+  ACTION_LABELNODE = 48 [(name) = "labelNode"];
+  ACTION_ROTATENODEKEY = 49 [(name) = "rotateNodeKey"];
+  ACTION_RECONCILENODE = 50 [(name) = "reconcileNode"];
+  ACTION_REMOVENODE = 51 [(name) = "removeNode"];
+  ACTION_CANCELADDRUNTIME = 52 [(name) = "cancelAddRuntime"];
+  ACTION_CHECKRUNTIME = 53 [(name) = "checkRuntime"];
+  ACTION_RETRYRUNTIME = 54 [(name) = "retryRuntime"];
+  ACTION_UPGRADERUNTIME = 55 [(name) = "upgradeRuntime"];
+  ACTION_NAMERUNTIME = 56 [(name) = "nameRuntime"];
+  ACTION_REMOVERUNTIME = 57 [(name) = "removeRuntime"];
+  ACTION_ADDRULE = 58 [(name) = "addRule"];
+  ACTION_REMOVERULE = 59 [(name) = "removeRule"];
 }
 
 // A button or field of Axe (macOS), by the fixed id it has in the code. Its text is never sent.
