@@ -21,6 +21,7 @@ pub mod coverage;
 pub mod explore;
 pub mod holder;
 pub mod link;
+pub mod node;
 pub mod parts;
 pub mod system;
 

@@ -56,7 +56,7 @@ struct Wire {
 }
 
 struct Rig {
-    beside: Beside,
+    beside: Beside<Box<System>>,
     wires: [Option<Wire>; NODES],
     /// A link let in and not connected yet.
     dialled: [Option<Link>; NODES],
@@ -67,14 +67,14 @@ struct Rig {
 }
 
 impl std::ops::Deref for Rig {
-    type Target = Beside;
-    fn deref(&self) -> &Beside {
+    type Target = Beside<Box<System>>;
+    fn deref(&self) -> &Beside<Box<System>> {
         &self.beside
     }
 }
 
 impl std::ops::DerefMut for Rig {
-    fn deref_mut(&mut self) -> &mut Beside {
+    fn deref_mut(&mut self) -> &mut Beside<Box<System>> {
         &mut self.beside
     }
 }
@@ -96,7 +96,7 @@ impl Rig {
     fn new() -> Rig {
         clock::set(Some(BEGIN));
         Rig {
-            beside: Beside::new(System::new()),
+            beside: Beside::new(Box::new(System::new())),
             wires: [None, None],
             dialled: [None, None],
             old: [None, None],

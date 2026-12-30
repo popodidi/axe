@@ -1,0 +1,1304 @@
+//! The node side, on top of [`System`]: what a real node program adds to
+//! [`Holder`](crate::holder) and [`Link`](crate::link).
+//!
+//! | | |
+//! |---|---|
+//! | Holds only | the processes that are alive or gone; what the node believes it holds (the runs it was told of, the services it was last told to run); what it still has to say |
+//! | Actions | [`Do`]: what the test does to the server, the network, the node's program and its agents |
+//! | Takes in | [`Saw`]: what the node was seen to do. The model does not say when; it says whether that may be, and what may not stay undone ([`Whole::owes`]) |
+//! | Rules | [`Whole::saw`], [`Whole::owes`], [`Whole::check`] |
+//! | Leaves out | what a removed node still runs until its own fence ends it (its bots and services may run twice for that long); a machine that sleeps; a node that updates itself; what an agent does |
+//!
+//! Who holds what, and what is on its way, is the central models' alone:
+//! [`Whole::sys`], told of the real node's words instead of making them up.
+use crate::coverage::Declared;
+use crate::holder::State as Hold;
+use crate::link::State as Conn;
+use crate::parts::{End, Kind, Run, TaskState, Work};
+use crate::system::{
+    works, Ask, Listed, Msg, Report, Step, System, Told, NODES, SELF_FENCE, SERVICES, TASKS,
+};
+use crate::{Node, Secs};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
+
+/// A process, by the number its machine gave it.
+pub type Pid = u64;
+
+/// A drained program cuts what may be cut after this long.
+pub const CUT_AFTER: Secs = 20;
+/// It asks again this often.
+const CUT_EVERY: Secs = 10;
+/// A node ends a connection on which it hears nothing for this long.
+const DEAF: Secs = 20;
+/// The loop of a node's program looks at everything at least this often; it
+/// may need two looks.
+const LOOK: Secs = 3;
+/// A service that failed is started again after a pause of at most this.
+pub const PAUSE: Secs = 4;
+/// A service told to stop is made to after this long.
+pub const STOP_AFTER: Secs = 5;
+/// Between two tries to reach the server.
+const RETRY: Secs = 12;
+/// A sequence is over by then, as in [`crate::system::LAST`].
+const LAST: Secs = 700;
+
+/// The node's program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Life {
+    Off,
+    On,
+    /// Told to go for an update: it takes no task, waits for its runs, and
+    /// cuts those it may.
+    Draining(Secs),
+    /// Told to stop: it stops everything, and says so.
+    Stopping(Secs),
+}
+
+/// A run the node was told of and has not been told is over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mine {
+    pub work: Work,
+    pub number: i64,
+    /// The server gave it a key.
+    pub key: Option<bool>,
+    /// The node wrote it down: it lists the run on a new connection.
+    pub noted: bool,
+    pub pid: Option<Pid>,
+    /// Its process is over.
+    pub over: bool,
+    /// The ends the node may tell of, by what happened to it.
+    pub ends: BTreeSet<End>,
+    /// The node knows it must end.
+    pub doomed: bool,
+    /// The node told of the end (the server may not have heard).
+    pub told: bool,
+}
+
+/// A process of a service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Serves {
+    pub pid: Pid,
+    pub number: Option<i64>,
+    pub since: Secs,
+    /// It was told to stop.
+    pub stopping: bool,
+}
+
+/// One node's machine.
+#[derive(Debug, Clone)]
+pub struct Machine {
+    pub life: Life,
+    /// The node's end of the connection, by [`crate::system::Peer::conn`].
+    pub linked: Option<u64>,
+    /// It wants a new one, and waits for it.
+    dialling: bool,
+    /// It was not connected since it started: it gives up if it cannot.
+    fresh: bool,
+    /// When its program last heard the server.
+    pub heard: Secs,
+    pub runs: BTreeMap<Run, Mine>,
+    pub services: BTreeMap<usize, Serves>,
+    /// What it was last told of its services, and in which message.
+    pub declared: Vec<Told>,
+    seq: u64,
+    /// The number each service last got a key for.
+    keys: BTreeMap<usize, Option<i64>>,
+    /// A service failed, or could not start: it may rest until then.
+    rests: BTreeMap<usize, Secs>,
+    /// Offers it read on this connection.
+    offers: VecDeque<(Work, i64)>,
+    /// Offers of the connection before: it may still claim those (they are
+    /// void, or it holds the work), and tells nobody.
+    old_offers: VecDeque<(Work, i64)>,
+    /// Requests of its loop that wait for an answer: it does nothing else.
+    pub busy: bool,
+    /// Its loop has written down a request nobody answered.
+    pending: bool,
+    /// How many seconds its loop was free.
+    free: Secs,
+    /// Said on this connection: that it has room (or not), its runs.
+    said: (bool, bool),
+    report: Option<Report>,
+    /// When it last asked to cut each run.
+    cuts: BTreeMap<Run, Secs>,
+    /// What it has not done yet: since when, on both clocks.
+    owed: BTreeMap<String, (Secs, Secs)>,
+}
+
+impl Machine {
+    fn new() -> Machine {
+        Machine {
+            life: Life::Off,
+            linked: None,
+            dialling: false,
+            fresh: false,
+            heard: 0,
+            runs: BTreeMap::new(),
+            services: BTreeMap::new(),
+            declared: vec![],
+            seq: 0,
+            keys: BTreeMap::new(),
+            rests: BTreeMap::new(),
+            offers: VecDeque::new(),
+            old_offers: VecDeque::new(),
+            busy: false,
+            pending: false,
+            free: 0,
+            said: (false, false),
+            report: None,
+            cuts: BTreeMap::new(),
+            owed: BTreeMap::new(),
+        }
+    }
+
+    pub fn on(&self) -> bool {
+        self.life != Life::Off
+    }
+
+    fn leaves(&self) -> bool {
+        matches!(self.life, Life::Draining(_) | Life::Stopping(_))
+    }
+
+    /// What it was told to run of service `s`.
+    fn wants(&self, s: usize) -> Option<Told> {
+        let t = self.declared.iter().find(|t| t.service == s && t.on);
+        t.copied()
+    }
+
+    /// It has something open in its own books: it does not start on them.
+    pub fn unresolved(&self) -> bool {
+        self.pending || self.runs.values().any(|m| m.noted)
+    }
+
+    fn run_of(&self, pid: Pid) -> Option<Run> {
+        let mut all = self.runs.iter();
+        all.find(|(_, m)| m.pid == Some(pid)).map(|(r, _)| *r)
+    }
+
+    /// Everything it knew of its connection is void.
+    pub fn unlinked(&mut self) {
+        self.linked = None;
+        self.dialling = false;
+        self.old_offers.extend(self.offers.drain(..));
+        self.said = (false, false);
+        self.report = None;
+        self.seq = 0;
+    }
+}
+
+/// What the test does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Do {
+    /// Something of the server, its owner, the network or the clock.
+    All(Step),
+    /// The node gets the oldest message to it.
+    Carry(Node),
+    /// The server gets the oldest message from it.
+    Hear(Node),
+    /// The server gets a request; `true`: the node does not get the answer.
+    Arrive(Node, u64, bool),
+    Dial(Node),
+    Connect(Node),
+    /// An agent's process ends by itself.
+    End(Node, Work, End),
+    /// A service's process fails.
+    Fail(Node, usize),
+    /// The connection breaks.
+    Break(Node),
+    /// Only the node notices.
+    HalfBreak(Node),
+    /// The program dies with all it runs.
+    Kill(Node),
+    /// The node's program starts.
+    Boot(Node),
+    /// The owner says that nothing of what it ran is alive.
+    Reconcile(Node),
+    /// The program is told to go for an update.
+    Leave(Node),
+    /// The program is told to stop.
+    Halt(Node),
+}
+
+impl fmt::Display for Do {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Do::All(s) => s.fmt(f),
+            Do::Carry(n) => write!(f, "node {n} gets a message"),
+            Do::Hear(n) => Step::Hear(n).fmt(f),
+            Do::Arrive(n, id, lost) => Step::Arrive(n, id, lost).fmt(f),
+            Do::Dial(n) => Step::Dial(n).fmt(f),
+            Do::Connect(n) => Step::Connect(n).fmt(f),
+            Do::End(n, w, e) => write!(f, "the process of {w} on node {n} ends: {}", e.name()),
+            Do::Fail(n, s) => write!(f, "the process of service {s} on node {n} fails"),
+            Do::Break(n) => write!(f, "the connection of node {n} breaks"),
+            Do::HalfBreak(n) => write!(f, "the connection of node {n} breaks, only it notices"),
+            Do::Kill(n) => write!(f, "the program of node {n} dies with all it runs"),
+            Do::Boot(n) => write!(f, "the program of node {n} starts"),
+            Do::Reconcile(n) => write!(f, "the owner says nothing of node {n} is alive"),
+            Do::Leave(n) => write!(f, "the program of node {n} is told to go for an update"),
+            Do::Halt(n) => write!(f, "the program of node {n} is told to stop"),
+        }
+    }
+}
+
+impl Do {
+    /// Its kind, for the report.
+    pub fn kind(&self) -> String {
+        match self {
+            Do::All(s) => s.kind(),
+            d => {
+                let s = format!("{d:?}");
+                s.split('(').next().unwrap_or_default().to_string()
+            }
+        }
+    }
+}
+
+/// What a node was seen to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Saw {
+    /// It makes a request; the models' number of it comes back.
+    Asks {
+        work: Work,
+        number: Option<i64>,
+        run: Option<Run>,
+        ask: Ask,
+    },
+    /// It makes request `0` again, word for word.
+    AsksAgain(u64),
+    /// Its loop makes a request the models do not know. `true`: one it
+    /// writes down first.
+    AsksOther(bool),
+    /// It does not wait any more for the answer to a request of its loop
+    /// (`Some(true)`: nor does it ask again), or to be connected.
+    GivesUp(Option<bool>),
+    Says(Msg),
+    /// It wants a new connection.
+    Dials,
+    /// It ended its end of the connection.
+    HangsUp,
+    /// A process is there.
+    Up(Work, Option<Run>, Pid),
+    /// A process is gone.
+    Gone(Pid),
+    /// The node's program ended; `true`: as it should.
+    Exits(bool),
+    /// It did not start: something is unresolved.
+    Refuses,
+}
+
+type Res<T = ()> = Result<T, String>;
+
+/// A duty of the loop of the program.
+fn looped(what: String) -> (String, Secs, bool) {
+    (what, LOOK, true)
+}
+
+macro_rules! need {
+    ($cond:expr, $($why:tt)+) => {
+        if !$cond {
+            return Err(format!($($why)+));
+        }
+    };
+}
+
+/// The server and the nodes: the central models, and a machine each.
+#[derive(Debug, Clone)]
+pub struct Whole {
+    pub sys: System,
+    pub at: Vec<Machine>,
+}
+
+impl std::ops::Deref for Whole {
+    type Target = System;
+    fn deref(&self) -> &System {
+        &self.sys
+    }
+}
+
+impl std::ops::DerefMut for Whole {
+    fn deref_mut(&mut self) -> &mut System {
+        &mut self.sys
+    }
+}
+
+impl Default for Whole {
+    fn default() -> Whole {
+        Whole::new()
+    }
+}
+
+impl Whole {
+    pub fn new() -> Whole {
+        Whole {
+            sys: System::of_real_nodes(),
+            at: vec![Machine::new(); NODES],
+        }
+    }
+
+    fn fault(&mut self, f: String) {
+        self.sys.cov.fault(f);
+    }
+
+    // --- What the test did.
+
+    /// Notes what `d` does to the nodes. Steps of the server and requests
+    /// go to [`System`] by themselves; this comes after.
+    pub fn did(&mut self, d: &Do) {
+        let now = self.sys.now;
+        match *d {
+            Do::All(Step::Remove(n, _)) if self.sys.nodes[n].removed => {
+                self.fault_on("node removed under", n);
+            }
+            Do::All(Step::Restart) => {
+                for n in 0..NODES {
+                    self.fault_on("server restarts under", n);
+                }
+            }
+            Do::All(Step::Drain(n, true)) => self.fault_on("node drained under", n),
+            Do::Connect(n) => {
+                let conn = self.sys.nodes[n].conn;
+                let m = &mut self.at[n];
+                m.unlinked();
+                // But one its loop is busy with, they are forgotten.
+                if !m.busy {
+                    m.old_offers.clear();
+                }
+                m.linked = Some(conn);
+                m.fresh = false;
+                m.heard = now;
+            }
+            Do::Break(n) => {
+                self.sys.broken(n);
+                self.at[n].unlinked();
+                self.fault_on("connection breaks under", n);
+            }
+            Do::HalfBreak(n) => {
+                self.at[n].unlinked();
+                self.fault_on("connection half breaks under", n);
+            }
+            Do::End(n, w, end) => {
+                let m = self.at[n].runs.values_mut();
+                for m in m.filter(|m| m.work == w && m.pid.is_some()) {
+                    m.ends.insert(end);
+                }
+            }
+            Do::Fail(n, s) => {
+                self.at[n].rests.insert(s, now + PAUSE);
+            }
+            Do::Kill(n) => {
+                self.fault_on("node dies under", n);
+                if self.sys.nodes[n].link.connected()
+                    || self.sys.nodes[n].link.state == Conn::Connecting
+                {
+                    self.sys.broken(n);
+                }
+                self.sys.nodes[n].calls.clear();
+                let m = &mut self.at[n];
+                m.unlinked();
+                m.life = Life::Off;
+                m.busy = false;
+                m.services.clear();
+                m.declared.clear();
+                m.rests.clear();
+                m.runs.values_mut().for_each(|r| r.pid = None);
+                m.runs.retain(|_, r| r.noted);
+                m.owed.clear();
+            }
+            Do::Boot(n) => {
+                let m = &mut self.at[n];
+                (m.life, m.heard, m.busy, m.fresh) = (Life::On, now, false, true);
+                m.old_offers.clear();
+                m.cuts.clear();
+            }
+            Do::Reconcile(n) => {
+                self.sys.reconciled(n);
+                self.at[n].runs.clear();
+                self.at[n].pending = false;
+            }
+            Do::Leave(n) => {
+                self.at[n].life = Life::Draining(now);
+                self.fault_on("node updated under", n);
+            }
+            Do::Halt(n) => {
+                self.at[n].life = Life::Stopping(now);
+                self.fault_on("node stopped under", n);
+            }
+            _ => {}
+        }
+    }
+
+    /// Counts a fault for every kind of work alive on `n`.
+    fn fault_on(&mut self, what: &str, n: Node) {
+        let m = &self.at[n];
+        let runs = m.runs.values().filter(|r| r.pid.is_some());
+        let mut kinds: BTreeSet<Kind> = runs.map(|r| r.work.0).collect();
+        if !m.services.is_empty() {
+            kinds.insert(Kind::Service);
+        }
+        for k in kinds {
+            self.fault(format!("{what} its work: {}", k.name()));
+        }
+    }
+
+    /// Service `s` got no key on `n`: it rests, and asks anew.
+    pub fn no_key(&mut self, n: Node, s: usize) {
+        self.at[n].rests.insert(s, self.sys.now + PAUSE);
+    }
+
+    /// One second passed.
+    pub fn second(&mut self) {
+        self.sys.second();
+        let now = self.sys.now;
+        for m in self.at.iter_mut().filter(|m| m.on()) {
+            m.free += u64::from(!m.busy);
+            let silence = now - m.heard;
+            // The services it held by a number are forgotten, running or not.
+            if silence > SELF_FENCE && !m.busy {
+                m.declared.retain(|t| t.number.is_none());
+            }
+            // A run that ended before, and its loop did not see yet, counts
+            // as ended by the fence too.
+            if silence >= SELF_FENCE {
+                let ended = m.runs.values_mut().filter(|r| r.over && !r.told);
+                for r in ended.filter(|r| r.work.0 == Kind::Bot) {
+                    r.ends.insert(End::NodeStopped);
+                }
+            }
+        }
+    }
+
+    /// The node gets the oldest message to it.
+    pub fn carried(&mut self, n: Node) {
+        let Some(m) = self.sys.nodes[n]
+            .link
+            .down
+            .front()
+            .map(|s| s.message.clone())
+        else {
+            return;
+        };
+        let now = self.sys.now;
+        self.sys.take(&Step::Read(n, true));
+        let at = &mut self.at[n];
+        at.heard = now;
+        match m {
+            Msg::Offer { work, number } => at.offers.push_back((work, number)),
+            Msg::Cancel { run, .. } => {
+                if let Some(m) = at.runs.get_mut(&run) {
+                    m.doomed = true;
+                    m.ends.extend([End::Stopped, End::NodeStopped]);
+                }
+            }
+            Msg::Services { seq, list } => {
+                (at.seq, at.declared) = (seq, list);
+                self.numbers(n);
+            }
+            _ => {}
+        }
+    }
+
+    /// A service that runs without a number has the one it is told of.
+    fn numbers(&mut self, n: Node) {
+        let at = &mut self.at[n];
+        let told: Vec<Told> = at.declared.clone();
+        for t in told.iter().filter(|t| t.on) {
+            if let Some(p) = at.services.get_mut(&t.service).filter(|p| !p.stopping) {
+                if p.number.is_none() || t.number.is_none() {
+                    p.number = t.number;
+                }
+            }
+        }
+        for (s, p) in &mut at.services {
+            let same = told
+                .iter()
+                .any(|t| t.service == *s && t.on && t.number == p.number);
+            p.stopping |= !same;
+        }
+    }
+
+    /// The node has the answer to a request of its loop. `reply`: what the
+    /// models make of it; `None`: one they do not know, which noted a bot's
+    /// run when `noted`.
+    pub fn replied(
+        &mut self,
+        n: Node,
+        call: Option<(&crate::system::Call, crate::system::Reply)>,
+        noted: Option<Run>,
+    ) {
+        use crate::system::Reply;
+        let now = self.sys.now;
+        let at = &mut self.at[n];
+        at.busy = false;
+        at.pending = false;
+        if let Some(m) = noted.and_then(|r| at.runs.get_mut(&r)) {
+            m.noted = true;
+        }
+        let Some((c, reply)) = call else { return };
+        let mine = |run: Run, noted: bool| {
+            let m = Mine {
+                work: c.work,
+                number: c.number.unwrap_or_default(),
+                key: None,
+                noted,
+                pid: None,
+                over: false,
+                ends: BTreeSet::new(),
+                doomed: false,
+                told: false,
+            };
+            (run, m)
+        };
+        match (c.ask, reply) {
+            (Ask::Claim, Reply::Claimed(Some(run))) => {
+                at.runs.extend([mine(run, false)]);
+            }
+            (Ask::Start, Reply::Started(run)) => {
+                at.runs.extend([mine(run, true)]);
+            }
+            (Ask::Key, r) if c.work.0 == Kind::Service => {
+                if r != Reply::Done {
+                    at.rests.insert(c.work.1, now + PAUSE);
+                }
+            }
+            (Ask::Key, r) => {
+                if let Some(m) = c.run.and_then(|r| at.runs.get_mut(&r)) {
+                    m.key = Some(r == Reply::Done);
+                    if r != Reply::Done {
+                        m.over = true;
+                        m.ends.extend([End::NodeStopped, End::Crash]);
+                    }
+                }
+            }
+            (Ask::Cut, Reply::Said(true)) => {
+                if let Some(m) = c.run.and_then(|r| at.runs.get_mut(&r)) {
+                    m.doomed = true;
+                    m.ends.insert(End::Drained);
+                }
+            }
+            (Ask::Finish(_), _) => {
+                if let Some(r) = c.run {
+                    at.runs.remove(&r);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // --- What the node did.
+
+    /// The node was seen to do `s`: whether that may be.
+    pub fn saw(&mut self, n: Node, s: Saw) -> Res<Option<u64>> {
+        let now = self.sys.now;
+        let silence = now - self.at[n].heard;
+        let fenced = silence >= SELF_FENCE;
+        match s {
+            Saw::Asks {
+                work,
+                number,
+                run,
+                ask,
+            } => {
+                self.may_ask(n, work, number, run, ask)?;
+                let at = &mut self.at[n];
+                at.busy = true;
+                at.pending |= !matches!(ask, Ask::Key | Ask::Activity | Ask::Notice);
+                match ask {
+                    Ask::Key if work.0 == Kind::Service => drop(at.keys.insert(work.1, number)),
+                    Ask::Finish(_) => at.runs.get_mut(&run.unwrap()).unwrap().told = true,
+                    Ask::Cut => drop(at.cuts.insert(run.unwrap(), now)),
+                    _ => {}
+                }
+                return Ok(Some(self.sys.asks(n, work, number, run, ask)));
+            }
+            Saw::AsksAgain(id) => {
+                let known = self.sys.nodes[n].calls.iter().any(|c| c.id == id);
+                need!(known, "node {n} makes request {id} again, which is over");
+                self.at[n].busy = true;
+            }
+            Saw::AsksOther(noted) => {
+                self.at[n].busy = true;
+                self.at[n].pending |= noted;
+            }
+            Saw::GivesUp(None) => self.at[n].dialling = false,
+            Saw::GivesUp(Some(over)) => self.at[n].busy &= !over,
+            Saw::Says(m) => self.said(n, m)?,
+            Saw::Dials => {
+                let on = self.at[n].on() && self.at[n].linked.is_none();
+                need!(on, "node {n} dials although it is connected, or off");
+                self.at[n].dialling = true;
+            }
+            Saw::HangsUp => {
+                let deaf = self.at[n].linked.is_some() && silence >= DEAF;
+                need!(
+                    deaf || self.at[n].leaves(),
+                    "node {n} ended its connection, {silence} s after it heard the server"
+                );
+                self.at[n].unlinked();
+            }
+            Saw::Up(work, run, pid) => self.up(n, work, run, pid, fenced)?,
+            Saw::Gone(pid) => self.gone(n, pid, fenced)?,
+            Saw::Exits(false) if self.at[n].fresh => {
+                self.at[n].unlinked();
+                self.at[n].life = Life::Off;
+            }
+            // Told to stop while the server cannot be reached: it cannot
+            // say what ended, and starts again only once that is settled.
+            Saw::Exits(false) if matches!(self.at[n].life, Life::Stopping(_)) && self.at[n].busy => {
+                let at = &mut self.at[n];
+                let left = at.runs.values().filter(|m| m.pid.is_some()).count();
+                need!(left == 0, "node {n} stopped and left {left} processes");
+                at.unlinked();
+                (at.life, at.busy, at.declared) = (Life::Off, false, vec![]);
+                at.runs.retain(|_, m| m.noted);
+                at.owed.clear();
+                self.sys.nodes[n].calls.clear();
+                self.sys.cov.join("told to stop with no server, it stops all");
+            }
+            Saw::Exits(well) => {
+                need!(
+                    well && self.at[n].leaves(),
+                    "the program of node {n} ended by itself (well: {well})"
+                );
+                let at = &self.at[n];
+                need!(
+                    at.runs.is_empty() && at.services.is_empty(),
+                    "the program of node {n} ended with {:?} and {:?} open",
+                    at.runs,
+                    at.services
+                );
+                let at = &mut self.at[n];
+                at.unlinked();
+                (at.life, at.busy, at.declared) = (Life::Off, false, vec![]);
+                at.owed.clear();
+                self.sys.cov.join("told to go, it ends with nothing open");
+            }
+            Saw::Refuses => {
+                let must = self.at[n].unresolved() || self.sys.unresolved(n);
+                need!(must, "node {n} does not start, with nothing unresolved");
+                self.at[n].life = Life::Off;
+                self.sys
+                    .cov
+                    .guard("a node starts: nothing is unresolved", false);
+            }
+        }
+        Ok(None)
+    }
+
+    fn may_ask(
+        &mut self,
+        n: Node,
+        work: Work,
+        number: Option<i64>,
+        run: Option<Run>,
+        ask: Ask,
+    ) -> Res {
+        let at = &self.at[n];
+        let what = format!("node {n} asks {ask:?} for {work} under {number:?} (run {run:?})");
+        need!(at.on(), "{what}, but it is off");
+        need!(!at.busy, "{what}, but it waits for another answer");
+        if work.0 == Kind::Service {
+            let told = at.wants(work.1);
+            return match ask {
+                Ask::Key => {
+                    need!(
+                        told.is_some_and(|t| t.number == number),
+                        "{what}, but was told {told:?}"
+                    );
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
+        }
+        if ask == Ask::Claim {
+            let offer = (work, number.unwrap_or_default());
+            let offered = at.offers.contains(&offer) || at.old_offers.contains(&offer);
+            need!(offered, "{what}, but was offered {:?}", at.offers);
+            return Ok(());
+        }
+        if ask == Ask::Start || ask == Ask::GiveBack {
+            return Ok(());
+        }
+        let ends = match at.life {
+            Life::Stopping(_) => true,
+            Life::Draining(_) => work.0 == Kind::Bot,
+            _ => false,
+        };
+        let mine = run.and_then(|r| self.at[n].runs.get_mut(&r));
+        // One it ends before its process was there.
+        if let Some(m) = mine.filter(|m| ends && m.pid.is_none()) {
+            m.ends.insert(End::NodeStopped);
+        }
+        let at = &self.at[n];
+        let mine = run.and_then(|r| at.runs.get(&r));
+        let Some(m) = mine else {
+            return Err(format!("{what}, which it does not have"));
+        };
+        need!(
+            Some(m.number) == number,
+            "{what}, but has it under number {}",
+            m.number
+        );
+        match ask {
+            Ask::Finish(end) => {
+                need!(!m.told, "{what}, and it told of its end before");
+                need!(
+                    m.ends.contains(&end) && m.pid.is_none(),
+                    "{what}, but it may only end {:?} (process {:?})",
+                    m.ends,
+                    m.pid
+                );
+                self.sys
+                    .cov
+                    .join(format!("the node tells of the end: {}", work.0.name()));
+            }
+            Ask::Cut => {
+                let after = match at.life {
+                    Life::Draining(since) => self.sys.now - since,
+                    _ => 0,
+                };
+                need!(after >= CUT_AFTER, "{what}, {after} s after it was told");
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn up(&mut self, n: Node, work: Work, run: Option<Run>, pid: Pid, fenced: bool) -> Res {
+        let now = self.sys.now;
+        let at = &mut self.at[n];
+        need!(at.on(), "{work} starts on node {n}, which is off");
+        if work.0 == Kind::Service {
+            let number = at.keys.get(&work.1).copied();
+            let told = at.wants(work.1);
+            // Its loop may start one it had asked the key for before it was
+            // long unheard: that ends at once ([`Whole::duties`]).
+            let late = fenced && number.is_some();
+            need!(
+                (late || told.is_some_and(|t| Some(t.number) == number)) && !at.leaves(),
+                "{work} starts on node {n} under {number:?}, which was told {told:?}"
+            );
+            let new = Serves {
+                pid,
+                number: number.flatten(),
+                since: now,
+                stopping: false,
+            };
+            let old = at.services.insert(work.1, new);
+            need!(old.is_none(), "{work} runs twice on node {n}");
+            return Ok(());
+        }
+        let m = run.and_then(|r| at.runs.get_mut(&r));
+        let Some(m) = m.filter(|m| m.work == work && m.key == Some(true)) else {
+            return Err(format!(
+                "{work} starts on node {n} as run {run:?}, which it has no key for"
+            ));
+        };
+        need!(
+            m.pid.is_none() && !m.over,
+            "run {run:?} of {work} starts twice on node {n}"
+        );
+        m.pid = Some(pid);
+        Ok(())
+    }
+
+    fn gone(&mut self, n: Node, pid: Pid, fenced: bool) -> Res {
+        let now = self.sys.now;
+        let at = &mut self.at[n];
+        let leaves = at.leaves();
+        let stopping = matches!(at.life, Life::Stopping(_));
+        let service = at.services.iter().find(|(_, p)| p.pid == pid);
+        if let Some((s, p)) = service.map(|(s, p)| (*s, *p)) {
+            at.services.remove(&s);
+            // Fenced, it is forgotten until it is declared again.
+            if fenced {
+                at.declared.retain(|t| t.number.is_none());
+            }
+            let failed = at.rests.get(&s).is_some_and(|t| *t > now);
+            let lost = fenced && p.number.is_some();
+            need!(
+                p.stopping || failed || lost || leaves,
+                "node {n} stopped service {s}, which it still holds"
+            );
+            if lost {
+                self.lost(n, Work(Kind::Service, s));
+            }
+            return Ok(());
+        }
+        let Some(run) = at.run_of(pid) else {
+            return Err(format!("node {n}: an unknown process {pid} ended"));
+        };
+        let m = at.runs.get_mut(&run).unwrap();
+        (m.pid, m.over) = (None, true);
+        let work = m.work;
+        let lost = fenced && work.0 == Kind::Bot;
+        if lost {
+            m.ends.insert(End::NodeStopped);
+        }
+        // Each sign of life names the runs to abort, before the message
+        // that says so.
+        if self.sys.open(work).is_some_and(|o| o.run == run && o.stopping) {
+            m.ends.insert(End::Stopped);
+        }
+        // A program that goes ends its bots, and one told to stop all.
+        if stopping || (leaves && work.0 == Kind::Bot) {
+            m.ends.insert(End::NodeStopped);
+        }
+        need!(
+            !m.ends.is_empty(),
+            "node {n} ended run {run} of {work}, which it still holds"
+        );
+        if lost {
+            self.lost(n, work);
+        }
+        Ok(())
+    }
+
+    fn lost(&mut self, _: Node, w: Work) {
+        self.sys
+            .cov
+            .join(format!("link lost, the node stops it: {}", w.0.name()));
+    }
+
+    fn said(&mut self, n: Node, m: Msg) -> Res {
+        let at = &mut self.at[n];
+        need!(
+            at.linked.is_some(),
+            "node {n} says {m:?} with no connection"
+        );
+        match &m {
+            Msg::Room | Msg::Full { .. } => at.said.0 = true,
+            Msg::Answer { work, number, .. } => {
+                let i = at.offers.iter().position(|o| *o == (*work, *number));
+                let Some(i) = i else {
+                    return Err(format!(
+                        "node {n} answers {m:?}, which it was not asked on this connection"
+                    ));
+                };
+                at.offers.remove(i);
+            }
+            Msg::Runs(listed, open) => {
+                let noted = || at.runs.iter().filter(|(_, m)| m.noted);
+                let mut want: Vec<Listed> = noted()
+                    .map(|(r, m)| Listed {
+                        work: m.work,
+                        run: *r,
+                        number: m.number,
+                    })
+                    .collect();
+                let mut got = listed.clone();
+                want.sort_by_key(|l| l.run);
+                got.sort_by_key(|l| l.run);
+                // Now and then it lists only its task runs, for the server
+                // to end the others.
+                need!(
+                    got == want || (got.is_empty() && at.said.1),
+                    "node {n} says it runs {got:?}, not {want:?}"
+                );
+                let tasks: BTreeSet<Run> = noted()
+                    .filter(|(_, m)| m.work.0 == Kind::Task)
+                    .map(|(r, _)| *r)
+                    .collect();
+                let open: BTreeSet<Run> = open.iter().copied().collect();
+                need!(
+                    open == tasks,
+                    "node {n} says its open task runs are {open:?}, not {tasks:?}"
+                );
+                at.said.1 = true;
+            }
+            Msg::Report(r) => {
+                need!(
+                    r.seq <= at.seq,
+                    "node {n} answers list {} of its services; it got {}",
+                    r.seq,
+                    at.seq
+                );
+                for (s, p) in &r.runs {
+                    // `0`: it is about to start.
+                    let real = at.services.get(s);
+                    need!(
+                        p.process == 0 || real.is_none_or(|q| q.pid == p.process),
+                        "node {n} says service {s} is process {}, not {real:?}",
+                        p.process
+                    );
+                }
+                for s in r.stopped.keys() {
+                    need!(
+                        !at.services.contains_key(s),
+                        "node {n} says service {s} does not run, but it does"
+                    );
+                }
+                at.report = Some(r.clone());
+            }
+            _ => {}
+        }
+        let p = &self.sys.nodes[n];
+        if p.link.connected() && Some(p.conn) == self.at[n].linked {
+            self.sys.says(n, m);
+        }
+        Ok(())
+    }
+
+    // --- The rules.
+
+    /// What node `n` still has to do now, how long it may take, and
+    /// whether that is its loop's (which may wait for an answer).
+    fn duties(&self, n: Node) -> Vec<(String, Secs, bool)> {
+        let at = &self.at[n];
+        let now = self.sys.now;
+        let mut out = vec![];
+        if !at.on() {
+            return out;
+        }
+        for (w, number) in &at.offers {
+            out.push(looped(format!("answer the offer of {w} under {number}")));
+        }
+        for (run, m) in &at.runs {
+            let w = m.work;
+            if m.over && !m.told {
+                out.push(looped(format!("tell that run {run} of {w} ended")));
+            } else if m.doomed && m.pid.is_some() {
+                out.push(looped(format!("end run {run} of {w}")));
+            } else if m.pid.is_none() && !m.over {
+                out.push(looped(format!("start run {run} of {w}")));
+            }
+        }
+        for s in 0..SERVICES {
+            let want = at.wants(s).filter(|_| !at.leaves());
+            let has = at.services.get(&s);
+            let rests = at.rests.get(&s).is_some_and(|t| *t >= now);
+            let forgets = |t: &Told| t.number.is_some() && now - at.heard >= SELF_FENCE;
+            match (want, has) {
+                (Some(t), None) if !rests && !forgets(&t) => {
+                    out.push(looped(format!("start service {s} under {:?}", t.number)));
+                }
+                (Some(t), Some(p)) if p.number != t.number => {
+                    let what = format!("stop service {s}, now under {:?}", t.number);
+                    out.push((what, LOOK + STOP_AFTER, true));
+                }
+                (None, Some(_)) if !at.leaves() => {
+                    out.push((format!("stop service {s}"), LOOK + STOP_AFTER, true));
+                }
+                _ => {}
+            }
+        }
+        if at.linked.is_some() {
+            if !at.said.0 {
+                out.push(looped("say that it has room".into()));
+            }
+            let r = at.report.as_ref();
+            if r.is_none_or(|r| r.seq != at.seq) {
+                out.push(looped(format!("answer list {} of its services", at.seq)));
+            }
+            for (s, p) in &at.services {
+                let told = r.and_then(|r| r.runs.get(s));
+                if !told.is_some_and(|t| t.process == p.pid && t.number == p.number) {
+                    out.push(looped(format!("say that service {s} is process {}", p.pid)));
+                }
+            }
+            let gone = r.iter().flat_map(|r| &r.runs);
+            for (s, p) in gone.filter(|(s, _)| !at.services.contains_key(s)) {
+                if p.process != 0 {
+                    out.push(looped(format!(
+                        "say that process {} of service {s} is gone",
+                        p.process
+                    )));
+                }
+            }
+            if !at.said.1 {
+                out.push(("say which runs it has".into(), LOOK, false));
+            }
+        }
+        if let Life::Draining(since) = at.life {
+            for (run, m) in &at.runs {
+                let last = at
+                    .cuts
+                    .get(run)
+                    .map_or(since + CUT_AFTER, |t| t + CUT_EVERY);
+                if m.work.0 == Kind::Task && m.pid.is_some() && last <= now {
+                    out.push((format!("ask to cut run {run} ({last})"), LOOK, true));
+                }
+            }
+        }
+        // Whatever its loop waits for.
+        if now - at.heard >= SELF_FENCE {
+            for m in at.runs.values().filter(|m| m.work.0 == Kind::Bot) {
+                if let Some(pid) = m.pid {
+                    out.push((
+                        format!("end process {pid} of {}, long unheard", m.work),
+                        2,
+                        false,
+                    ));
+                }
+            }
+            for (s, p) in at.services.iter().filter(|(_, p)| p.number.is_some()) {
+                out.push((
+                    format!("end process {} of service {s}, long unheard", p.pid),
+                    2,
+                    false,
+                ));
+            }
+        }
+        let peer = &self.sys.nodes[n];
+        let stops = matches!(at.life, Life::Stopping(_));
+        if at.linked.is_none() && !at.dialling && !stops && !peer.link.silent && !peer.removed {
+            out.push(("dial again".into(), RETRY, false));
+        }
+        if at.linked.is_some() && now - at.heard >= DEAF {
+            out.push(("end its deaf connection".into(), 2, false));
+        }
+        out
+    }
+
+    /// Nothing a node has to do may stay undone while it could do it.
+    pub fn owes(&mut self) -> Res {
+        let now = self.sys.now;
+        for n in 0..NODES {
+            let duties = self.duties(n);
+            let free = self.at[n].free;
+            // While it ends its services it does nothing else.
+            let ends = if self.at[n].leaves() { STOP_AFTER } else { 0 };
+            let owed = std::mem::take(&mut self.at[n].owed);
+            for (what, limit, loops) in duties {
+                let (since, was) = owed.get(&what).copied().unwrap_or((now, free));
+                let late = match loops {
+                    true => free - was,
+                    false => now - since,
+                };
+                need!(
+                    late < limit + ends * u64::from(loops),
+                    "node {n} did not {what}, for {late} s in which it could"
+                );
+                self.at[n].owed.insert(what, (since, was));
+            }
+        }
+        Ok(())
+    }
+
+    /// No piece of work runs twice, and none without its hold.
+    pub fn check(&self) -> Res {
+        self.sys.attends(1)?;
+        let now = self.sys.now;
+        for w in works() {
+            let mut on: Vec<(Node, Option<i64>)> = vec![];
+            for (n, at) in self.at.iter().enumerate() {
+                // It is told nothing any more: its own fence ends it.
+                if self.sys.nodes[n].removed {
+                    continue;
+                }
+                let runs = at.runs.values();
+                on.extend(
+                    runs.filter(|m| m.work == w && m.pid.is_some() && !m.doomed)
+                        .map(|m| (n, Some(m.number))),
+                );
+                if w.0 == Kind::Service {
+                    // One just started may have been given up meanwhile.
+                    let p = at.services.get(&w.1).filter(|p| p.since + 2 <= now);
+                    on.extend(p.map(|p| (n, p.number)));
+                }
+            }
+            let nodes: BTreeSet<Node> = on.iter().map(|o| o.0).collect();
+            need!(nodes.len() < 2, "{w} runs on both nodes");
+            for (n, number) in on {
+                let h = &self.sys.hold[&w];
+                let holds = match number {
+                    Some(f) => h.counts(n, f),
+                    None => h.node() == Some(n),
+                };
+                need!(
+                    holds || self.unaware(n, w),
+                    "node {n} runs {w} under number {number:?}; it is {:?}",
+                    h.state
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `n` cannot know yet that it lost `w`: that is still on its
+    /// way to it.
+    fn unaware(&self, n: Node, w: Work) -> bool {
+        let p = &self.sys.nodes[n];
+        let told = p.link.down.iter().any(|m| match &m.message {
+            Msg::Cancel { work, .. } => *work == w,
+            Msg::Services { .. } => w.0 == Kind::Service,
+            _ => false,
+        });
+        // A task's run is only taken from a node that did not list it.
+        told || (w.0 == Kind::Task && self.at[n].linked != Some(p.conn))
+    }
+
+    // --- The steps.
+
+    pub fn can(&self, d: &Do) -> bool {
+        let at = |n: Node| &self.at[n];
+        let peer = |n: Node| &self.sys.nodes[n];
+        let reach = |n: Node| !peer(n).link.silent;
+        // Both ends are the same connection.
+        let whole = |n: Node| peer(n).link.connected() && at(n).linked == Some(peer(n).conn);
+        match *d {
+            Do::All(s) => match s {
+                Step::Pass | Step::Restart => true,
+                Step::Later(s) => self.sys.now + s <= LAST,
+                Step::Silent(_) | Step::Back(_) => self.sys.can(&s),
+                Step::Put(t, to, agent) => {
+                    let v = &self.sys.tasks[t];
+                    let same = match (v.state, to) {
+                        (TaskState::Pending(_), TaskState::Pending(_)) => true,
+                        (a, b) => a == b,
+                    };
+                    !same && !agent
+                }
+                Step::Protect(..)
+                | Step::Abort(_)
+                | Step::Wake(_)
+                | Step::StopBot(_)
+                | Step::Move(..)
+                | Step::Turn(..)
+                | Step::Drain(..)
+                | Step::Remove(..) => self.sys.can(&s),
+                _ => false,
+            },
+            Do::Carry(n) => reach(n) && whole(n) && !peer(n).link.down.is_empty(),
+            Do::Hear(n) => reach(n) && peer(n).link.connected() && !peer(n).link.up.is_empty(),
+            // The driver knows what is there.
+            Do::Arrive(n, ..) | Do::Dial(n) | Do::Connect(n) => reach(n) && at(n).on(),
+            Do::End(n, w, _) => {
+                let mut runs = at(n).runs.values();
+                w.0 != Kind::Service
+                    && runs.any(|m| m.work == w && m.pid.is_some() && m.ends.is_empty())
+            }
+            Do::Fail(n, s) => at(n).services.get(&s).is_some_and(|p| !p.stopping),
+            Do::Break(n) | Do::HalfBreak(n) => reach(n) && whole(n),
+            Do::Kill(n) => at(n).on() && reach(n),
+            Do::Boot(n) => !at(n).on() && reach(n) && !peer(n).removed,
+            Do::Reconcile(n) => {
+                !at(n).on()
+                    && reach(n)
+                    && !peer(n).removed
+                    && (at(n).unresolved() || self.sys.unresolved(n))
+            }
+            Do::Leave(n) | Do::Halt(n) => at(n).life == Life::On && at(n).linked.is_some(),
+        }
+    }
+
+    /// Every step that can be taken now, with its weight; `requests`: what
+    /// waits between each node and the server.
+    pub fn steps(&self, requests: &[Vec<Do>; NODES]) -> Vec<(u64, Do)> {
+        let all = |w: u64, s: Step| (w, Do::All(s));
+        let waits = requests.iter().any(|r| !r.is_empty())
+            || self
+                .sys
+                .nodes
+                .iter()
+                .any(|p| !p.link.idle() && !p.link.silent);
+        let long = if waits { 1 } else { 6 };
+        let mut out = vec![
+            all(30, Step::Pass),
+            all(10, Step::Later(1)),
+            all(long, Step::Later(4)),
+            all(long, Step::Later(15)),
+            all(long, Step::Later(47)),
+            all(long / 3, Step::Later(125)),
+            all(1, Step::Restart),
+        ];
+        for n in 0..NODES {
+            let runs = self.at[n].runs.values().any(|m| m.pid.is_some());
+            let busy = if runs { 3 } else { 1 };
+            out.extend([
+                (60, Do::Carry(n)),
+                (60, Do::Hear(n)),
+                (2, Do::Break(n)),
+                (1, Do::HalfBreak(n)),
+                (1, Do::Kill(n)),
+                (20, Do::Boot(n)),
+                (20, Do::Reconcile(n)),
+                (busy, Do::Leave(n)),
+                (1, Do::Halt(n)),
+                all(busy, Step::Silent(n)),
+                all(5, Step::Back(n)),
+                all(1, Step::Drain(n, true)),
+                all(4, Step::Drain(n, false)),
+            ]);
+            for r in &requests[n] {
+                out.push((60, *r));
+                if let Do::Arrive(n, id, false) = *r {
+                    out.push((5, Do::Arrive(n, id, true)));
+                }
+            }
+            for w in works().filter(|w| w.0 != Kind::Service) {
+                out.push((4, Do::End(n, w, End::Clean)));
+                out.push((3, Do::End(n, w, End::Crash)));
+            }
+            for s in 0..SERVICES {
+                out.extend([(1, Do::Fail(n, s)), all(2, Step::Move(s, n))]);
+            }
+        }
+        for t in 0..TASKS {
+            out.extend([
+                all(8, Step::Put(t, TaskState::Pending(self.sys.now), false)),
+                all(1, Step::Put(t, TaskState::Done, false)),
+                all(4, Step::Protect(t, true)),
+                all(1, Step::Protect(t, false)),
+                all(4, Step::Abort(t)),
+            ]);
+        }
+        for b in 0..crate::system::BOTS {
+            out.extend([all(6, Step::Wake(b)), all(3, Step::StopBot(b))]);
+        }
+        for s in 0..SERVICES {
+            out.extend([all(1, Step::Turn(s, false)), all(4, Step::Turn(s, true))]);
+        }
+        if self.sys.now > 100 {
+            for n in 0..NODES {
+                out.push(all(1, Step::Remove(n, true)));
+            }
+        }
+        out.retain(|(w, d)| *w > 0 && self.can(d));
+        out
+    }
+
+    /// Everything calmed down: server and nodes agree on who runs what.
+    pub fn agree(&self) -> Res {
+        for (n, at) in self.at.iter().enumerate() {
+            if self.sys.nodes[n].removed {
+                continue;
+            }
+            need!(
+                self.sys.nodes[n].link.state == Conn::Live && at.life == Life::On,
+                "node {n} is not back"
+            );
+            for w in works().filter(|w| w.0 != Kind::Service) {
+                let open = self.sys.open(w).filter(|o| o.node == n).map(|o| o.run);
+                let mut runs = at.runs.iter().filter(|(_, m)| m.work == w);
+                let has = runs.find(|(_, m)| m.pid.is_some()).map(|(r, _)| *r);
+                need!(
+                    open == has,
+                    "{w}: the server has run {open:?} on node {n}, which has {has:?}"
+                );
+            }
+            for i in 0..SERVICES {
+                let s = &self.sys.services[i];
+                let want = s.on && s.on_node == Some(n);
+                let runs = at.services.contains_key(&i);
+                need!(
+                    runs == want,
+                    "service {i} on node {n}: runs {runs}, wanted {want}"
+                );
+                let h = &self.sys.hold[&Work(Kind::Service, i)];
+                need!(
+                    !want || matches!(h.state, Hold::Held { node, .. } if node == n),
+                    "service {i} runs on node {n}, and it is {:?}",
+                    h.state
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What the pinned seed must reach.
+pub fn declared() -> Declared {
+    Declared::default()
+}

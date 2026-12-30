@@ -12,7 +12,7 @@
 //! All else in the test program keeps the real time.
 use std::cell::Cell;
 use std::os::fd::RawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicPtr, AtomicU64, Ordering::SeqCst};
 
 const SECOND: i64 = 1_000_000_000;
@@ -30,7 +30,7 @@ const SLOTS: usize = 64;
 
 thread_local! {
     static OWN: Cell<Option<i64>> = const { Cell::new(None) };
-    /// This thread keeps the real time: it moves the shared clock.
+    /// This thread does not wait by the shared clock: it moves it.
     static REAL: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -59,7 +59,7 @@ fn page() -> Option<&'static Page> {
     unsafe { PAGE.load(SeqCst).as_ref() }
 }
 
-/// The shared clock, when this thread goes by it.
+/// The shared clock, when this thread waits by it.
 fn shared() -> Option<&'static Page> {
     page().filter(|_| {
         !REAL.try_with(Cell::get).unwrap_or(true)
@@ -71,16 +71,21 @@ fn now() -> Option<i64> {
     OWN.try_with(Cell::get)
         .ok()
         .flatten()
-        .or_else(|| shared().map(|p| p.now.load(SeqCst)))
+        .or_else(|| page().map(|p| p.now.load(SeqCst)))
 }
 
 /// Whoever moves the shared clock.
-pub struct Shared(&'static Page);
+#[derive(Clone)]
+pub struct Shared {
+    page: &'static Page,
+    /// Where it is kept.
+    pub file: PathBuf,
+}
 
 impl Shared {
     /// Puts this process on a new clock kept in `file`, which starts at
-    /// `begin`; the calling thread keeps the real time. Processes it starts
-    /// [`join`] the clock.
+    /// `begin`; the calling thread reads it too, but really waits
+    /// where it waits. Processes it starts [`join`] the clock.
     pub fn create(file: &Path, begin: i64) -> Shared {
         let len = std::mem::size_of::<Page>() as u64;
         std::fs::File::create(file).unwrap().set_len(len).unwrap();
@@ -97,11 +102,20 @@ impl Shared {
         }
         page.now.store(begin * SECOND, SeqCst);
         PAGE.store(std::ptr::from_ref(page).cast_mut(), SeqCst);
-        Shared(page)
+        Shared {
+            page,
+            file: file.into(),
+        }
     }
 
     pub fn now(&self) -> i64 {
-        self.0.now.load(SeqCst) / SECOND
+        self.page.now.load(SeqCst) / SECOND
+    }
+
+    /// Starts again at `to`, once no other process is on the clock.
+    pub fn reset(&self, to: i64) {
+        self.page.now.store(to * SECOND, SeqCst);
+        self.page.ends.iter().for_each(|e| e.store(0, SeqCst));
     }
 
     /// Lets time pass up to `end` (seconds), or until the first exact sleep
@@ -109,25 +123,34 @@ impl Shared {
     /// come goes on.
     pub fn pass(&self, end: i64) -> bool {
         let end = end * SECOND;
-        let ends = self.0.ends.iter().map(|e| e.load(SeqCst));
+        // One that is over and still here is of a process that died.
+        let now = self.page.now.load(SeqCst);
+        let ends = self.page.ends.iter().map(|e| {
+            let at = e.load(SeqCst);
+            if at <= now {
+                e.store(0, SeqCst);
+                return 0;
+            }
+            at
+        });
         let next = ends.filter(|e| *e != 0).min().unwrap_or(end).min(end);
-        self.0.now.store(next, SeqCst);
+        self.page.now.store(next, SeqCst);
         self.nudge();
         next == end
     }
 
     /// Ends the short waits: every loop looks again.
     pub fn nudge(&self) {
-        let turn = self.0.turn.load(SeqCst);
+        let turn = self.page.turn.load(SeqCst);
         let end = |pipe: u64, side: usize| {
-            self.0.pipes[(pipe % 2) as usize][side].load(SeqCst) as RawFd
+            self.page.pipes[(pipe % 2) as usize][side].load(SeqCst) as RawFd
         };
         let mut b = [0u8; 8];
         // SAFETY: both pipes stay open as long as this process.
         unsafe {
             // The pipe of the next turn is empty again before that begins.
             while libc::read(end(turn, 0), b.as_mut_ptr().cast(), b.len()) > 0 {}
-            self.0.turn.store(turn + 1, SeqCst);
+            self.page.turn.store(turn + 1, SeqCst);
             assert_eq!(libc::write(end(turn + 1, 1), b.as_ptr().cast(), 1), 1);
         }
     }

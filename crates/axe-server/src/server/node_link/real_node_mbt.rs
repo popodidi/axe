@@ -1,35 +1,77 @@
-//! proof
-use std::collections::BTreeMap;
+//! The real server and the real node's program beside the Holder and Link
+//! models (`axe_model::node`): random sequences of what the owner, the
+//! agents, the network and the clock do, with tasks, bots and services on
+//! two nodes at once.
+//!
+//! What is real: the server's state, its scheduler's pass, its handlers and
+//! the loop of each link; and each node, a process of its own that runs the
+//! program's store, link and loop (`axe_node`), with its journal and real
+//! child processes. The test's own are:
+//!
+//! - the clock ([`test_clock`](super::test_clock)): time stands still for
+//!   the server and the nodes until a step moves it. A step is over when
+//!   every thread of every process sleeps, so a seed repeats;
+//! - the network: each request and each message waits in the test until a
+//!   step delivers it, loses it or breaks the connection;
+//! - the agents and services: a small script that does nothing until told.
+//!
+//! What this cannot see: threads of one program that race each other within
+//! a step (whichever is first, it waits until all are done), the start of
+//! the program as `axe node` does it before it opens its store, macOS, and
+//! the parts of a node no sequence touches (updates, forms, tunnels).
+//!
+//! The program that runs sequences is this test program again: its clock
+//! must not reach the other tests.
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::Duration;
 
+use axe_model::coverage::Coverage;
+use axe_model::explore::{explore, Config, Subject};
+use axe_model::node::{self, Do, Pid, Saw, Whole, CUT_AFTER, PAUSE, STOP_AFTER};
+use axe_model::parts::{End, Kind, Run, Work};
+use axe_model::system::{
+    Ask, Call, Listed, Msg, Passed, Process, Reply, Report, Step, NODES,
+};
+use axe_model::{Node, Secs};
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::{self, protocol::Role, Message};
 use tokio_tungstenite::WebSocketStream;
 
-use super::super::{Request, State};
-use super::server_beside::{call, server, template, text, BEGIN, NODE};
-use super::{handshake, test_clock as clock};
+use super::super::{Request, Response};
+use super::server_beside::{
+    call, parsed, request, text, Beside, BEGIN, BOT, NODE, SERVICE,
+};
+use super::test_clock::{self as clock, Shared};
+use super::{handshake, Link};
 
-const ROLE: &str = "AXE_TEST_NODE_DIR";
+const SEED: u64 = 1;
+const STEPS: u64 = 160;
 
-/// Not a test of its own: what a node's process runs (`Machine::start`).
+/// Set for a node's process: its folder.
+const AS_NODE: &str = "AXE_TEST_NODE_DIR";
+/// The clock it goes by.
+const CLOCK: &str = "AXE_TEST_CLOCK";
+/// And the owner's note, to declare what it ran dead.
+const NOTE: &str = "AXE_TEST_NODE_NOTE";
+
+/// Not a test of its own: a node's program, as `axe node` runs it.
 #[test]
 fn a_node_of_the_suite() {
-    let Some(dir) = std::env::var_os(ROLE).map(PathBuf::from) else {
+    let Some(dir) = std::env::var_os(AS_NODE).map(PathBuf::from) else {
         return;
     };
-    clock::join(&dir.join("../clock"));
+    clock::join(&PathBuf::from(std::env::var_os(CLOCK).unwrap()));
     let cfg = axe_core::config::Config::load(&dir.join("config.toml")).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
+    signal(libc::SIGTERM, &stop);
     let client = axe_core::client::Client::from_env("dispatcher".into());
-    let note = std::env::var("AXE_TEST_NODE_NOTE").ok();
+    let note = std::env::var(NOTE).ok();
     let store = axe_node::node_link::Store::open_adopting(
         &cfg,
         client,
@@ -38,235 +80,1400 @@ fn a_node_of_the_suite() {
         &[],
         note.is_none(),
     );
-    let store = match store {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("refused: {e:#}");
-            std::process::exit(3);
-        }
-    };
+    let store = store.unwrap_or_else(|e| {
+        eprintln!("not started: {e:#}");
+        std::process::exit(REFUSED)
+    });
     if note.is_some() {
         std::process::exit(0);
     }
-    store.start_control(&cfg).unwrap();
+    signal(libc::SIGUSR1, &store.draining);
+    if let Err(e) = store.start_control(&cfg) {
+        eprintln!("not connected: {e:#}");
+        std::process::exit(1);
+    }
     let mut d = axe_node::dispatch::Dispatcher::new(cfg, store);
-    d.run(false, stop).unwrap();
+    d.adopt(&[]).unwrap();
+    if let Err(e) = d.run(false, stop) {
+        eprintln!("ended: {e:#}");
+        std::process::exit(1);
+    }
     std::process::exit(0);
 }
 
-struct Http {
+/// The exit code of a node that does not start on what is unresolved.
+const REFUSED: i32 = 3;
+
+/// `signal` sets `flag`.
+fn signal(signal: libc::c_int, flag: &Arc<AtomicBool>) {
+    use std::sync::atomic::{AtomicPtr, Ordering::SeqCst};
+    static FLAGS: [AtomicPtr<AtomicBool>; 32] =
+        [const { AtomicPtr::new(std::ptr::null_mut()) }; 32];
+    extern "C" fn set(signal: libc::c_int) {
+        // SAFETY: a flag below, never freed.
+        if let Some(f) = unsafe { FLAGS[signal as usize].load(SeqCst).as_ref() } {
+            f.store(true, SeqCst);
+        }
+    }
+    FLAGS[signal as usize].store(Arc::into_raw(Arc::clone(flag)).cast_mut(), SeqCst);
+    let set: extern "C" fn(libc::c_int) = set;
+    // SAFETY: the handler only stores to an atomic.
+    unsafe { libc::signal(signal, set as libc::sighandler_t) };
+}
+
+/// What each agent and service runs: it says that it is there, and does
+/// what it is told. The second service does not stop when asked.
+const AGENT: &str = r#"
+service=
+case "$1" in s0|s1) service=$1;; esac
+[ "$service" = s1 ] && trap '' TERM
+mkfifo "$AXE_TEST_PROCS/$$.in"
+echo "$AXE_TASK|$AXE_BOT_RUN|$service" > "$AXE_TEST_PROCS/$$.new"
+mv "$AXE_TEST_PROCS/$$.new" "$AXE_TEST_PROCS/$$.up"
+read -r how < "$AXE_TEST_PROCS/$$.in"
+eval "$how"
+"#;
+
+/// A request a node made, not answered yet.
+struct Held {
     s: TcpStream,
     buf: Vec<u8>,
     req: Option<Request>,
+    what: What,
 }
 
-impl Http {
-    fn poll(&mut self) {
+enum What {
+    /// Not all of it is here.
+    Unread,
+    /// One the models know, by their number.
+    Known(u64),
+    /// Of the node's loop; it is made again when it fails.
+    Loop(bool),
+    /// Of the node's link.
+    Register,
+    Connect(Option<Box<Link>>),
+    Quiet,
+}
+
+impl Held {
+    /// Reads what came. `false`: the node does not wait any more.
+    fn read(&mut self) -> bool {
         let mut b = [0u8; 65536];
-        while let Ok(n) = self.s.read(&mut b) {
-            if n == 0 {
-                break;
+        loop {
+            match self.s.read(&mut b) {
+                Ok(0) => return false,
+                Ok(n) => self.buf.extend_from_slice(&b[..n]),
+                Err(e) => return e.kind() == std::io::ErrorKind::WouldBlock,
             }
-            self.buf.extend_from_slice(&b[..n]);
         }
-        if self.req.is_some() {
-            return;
-        }
-        let Some(end) = self.buf.windows(4).position(|w| w == b"\r\n\r\n") else {
-            return;
-        };
-        let head = String::from_utf8(self.buf[..end].to_vec()).unwrap();
+    }
+
+    fn whole(&self) -> Option<Request> {
+        let end = self.buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+        let head = std::str::from_utf8(&self.buf[..end]).unwrap();
         let mut lines = head.split("\r\n");
-        let first: Vec<&str> = lines.next().unwrap().split(' ').collect();
-        let headers: BTreeMap<String, String> = lines
-            .filter_map(|l| l.split_once(':'))
-            .map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_string()))
-            .collect();
-        let len: usize = headers.get("content-length").map_or(0, |v| v.parse().unwrap());
-        assert!(!headers.contains_key("transfer-encoding"));
-        if self.buf.len() < end + 4 + len {
-            return;
+        let mut first = lines.next()?.split(' ');
+        let mut r = request(first.next()?, first.next()?, &json!(null));
+        for (k, v) in lines.filter_map(|l| l.split_once(':')) {
+            r.headers.insert(k.to_lowercase(), v.trim().to_string());
         }
-        let mut r = super::server_beside::request(first[0], first[1], &json!(null));
-        r.headers = headers.into_iter().collect();
-        r.body = self.buf[end + 4..end + 4 + len].to_vec();
-        self.req = Some(r);
+        let len = r.headers.get("content-length");
+        let len: usize = len.map_or(0, |v| v.parse().unwrap());
+        r.body = self.buf.get(end + 4..end + 4 + len)?.to_vec();
+        Some(r)
+    }
+
+    fn answer(mut self, r: &Response) {
+        let head = format!(
+            "HTTP/1.1 {} -\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+             connection: close\r\n\r\n",
+            r.status,
+            r.body.len()
+        );
+        // It may have stopped waiting a moment ago.
+        let _ = self.s.write_all(head.as_bytes());
+        let _ = self.s.write_all(&r.body);
     }
 }
 
-type NodeWs = tungstenite::WebSocket<TcpStream>;
-type ServerWs = WebSocketStream<tokio::io::DuplexStream>;
-
-struct Rig {
-    clock: clock::Shared,
-    rt: tokio::runtime::Runtime,
-    st: Arc<State>,
-    dir: tempfile::TempDir,
-    listen: Vec<TcpListener>,
-    http: Vec<Vec<Http>>,
-    ws: Vec<Option<(NodeWs, ServerWs)>>,
-    nodes: Vec<Option<Child>>,
-    seen: Vec<(i32, u64)>,
-    quiets: u64,
-    log: Vec<String>,
+/// The server's end of a connection: what the test holds of it.
+struct ServerEnd {
+    ws: WebSocketStream<tokio::io::DuplexStream>,
+    stop: tokio::sync::watch::Sender<bool>,
+    /// Frames on their way to the node.
+    down: VecDeque<Value>,
+    /// How many of them the model knows of.
+    told: usize,
+    over: bool,
+    offers: BTreeMap<u64, (Work, i64)>,
 }
 
-fn real_sleep(us: i64) {
-    let t = libc::timespec { tv_sec: 0, tv_nsec: us * 1000 };
-    unsafe { libc::syscall(libc::SYS_nanosleep, &t, std::ptr::null_mut::<libc::timespec>()) };
+struct NodeEnd {
+    ws: tungstenite::WebSocket<TcpStream>,
+    over: bool,
+}
+
+struct Machine {
+    child: Option<Child>,
+    listen: TcpListener,
+    held: Vec<Held>,
+    server: Option<ServerEnd>,
+    node: Option<NodeEnd>,
+    /// Frames on their way to the server; they outlive the node's end.
+    up: VecDeque<Value>,
+    /// How many of them the model knows of.
+    told: usize,
+    /// Requests by the name the node gave them: the models' number, and all
+    /// it said.
+    made: BTreeMap<String, (u64, Value)>,
+    /// Live processes.
+    procs: Vec<Pid>,
+}
+
+struct Rig {
+    b: Beside<Whole>,
+    clock: Shared,
+    rt: tokio::runtime::Runtime,
+    at: Vec<Machine>,
+    /// What each thread was seen at last.
+    slept: Vec<(i32, u64)>,
+}
+
+fn trace() -> bool {
+    std::env::var_os("AXE_MBT_TRACE").is_some()
+}
+
+/// Really waits.
+fn wait(micros: i64) {
+    let t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: micros * 1000,
+    };
+    let none = std::ptr::null_mut::<libc::timespec>();
+    // SAFETY: a plain sleep.
+    unsafe { libc::syscall(libc::SYS_nanosleep, &t, none) };
+}
+
+fn kill(pid: Pid, how: libc::c_int) {
+    // SAFETY: a process this test started.
+    unsafe { libc::kill(pid as libc::pid_t, how) };
+}
+
+/// `pid` and all processes under it.
+fn tree(pid: Pid) -> Vec<Pid> {
+    let mut all = vec![pid];
+    let mut i = 0;
+    while i < all.len() {
+        let tasks = std::fs::read_dir(format!("/proc/{}/task", all[i]));
+        for t in tasks.into_iter().flatten().flatten() {
+            let c = std::fs::read_to_string(t.path().join("children")).unwrap_or_default();
+            all.extend(c.split_whitespace().filter_map(|p| p.parse::<Pid>().ok()));
+        }
+        i += 1;
+    }
+    all
+}
+
+fn alive(pid: Pid) -> bool {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let state = stat.rsplit_once(") ").and_then(|(_, s)| s.chars().next());
+    !matches!(state, None | Some('Z' | 'X'))
+}
+
+impl Machine {
+    /// Nothing it said on this connection arrives any more.
+    fn nothing_up(&mut self) {
+        self.up.clear();
+        self.told = 0;
+    }
 }
 
 impl Rig {
-    fn new() -> Rig {
-        let dir = tempfile::tempdir().unwrap();
-        let clock = clock::Shared::create(&dir.path().join("clock"), BEGIN);
-        let t = template();
-        std::fs::copy(t.dir.path().join("axe.db"), dir.path().join("axe.db")).unwrap();
-        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
-        let listen: Vec<_> = NODE.iter().map(|_| {
-            let l = TcpListener::bind("127.0.0.1:0").unwrap();
-            l.set_nonblocking(true).unwrap();
-            l
-        }).collect();
-        Rig { clock, rt, st: server(&dir.path().join("axe.db")), dir, listen,
-            http: vec![vec![], vec![]], ws: vec![None, None], nodes: vec![None, None], seen: vec![], quiets: 0, log: vec![] }
-    }
-    fn start(&mut self, n: usize) {
-        let d = self.dir.path().join(NODE[n]);
-        std::fs::create_dir_all(d.join("logs/.dispatcher")).unwrap();
-        std::fs::create_dir_all(d.join("home")).unwrap();
-        std::fs::create_dir_all(d.join("ws")).unwrap();
-        let procs = self.dir.path().join("procs");
-        std::fs::create_dir_all(&procs).unwrap();
-        let agent = self.dir.path().join("agent.sh");
-        std::fs::write(&agent, format!("P={}\nmkfifo $P/$$.in\necho \"$AXE_TASK|$AXE_BOT_RUN\" > $P/$$.tmp; mv $P/$$.tmp $P/$$.up\nread how < $P/$$.in\neval \"$how\"\n", procs.display())).unwrap();
-        std::fs::write(d.join("config.toml"), format!(
-"workspace_root={:?}\nlog_dir={:?}\npoll_seconds=1\n[pool]\ntotal=8\n[agents.fixture]\nharness=\"claude-code\"\ncmd=[\"sh\",{:?},\"{{prompt}}\"]\nbot_args=[\"--bot\"]\n",
-            d.join("ws"), d.join("logs"), agent)).unwrap();
-        let r = d.join("runtimes/fixture");
-        std::fs::create_dir_all(&r).unwrap();
-        std::fs::write(r.join("runtime.toml"), format!("agent = \"fixture\"\nprobe = []\nlogin_dir = {:?}\n", r.join("home"))).unwrap();
-        std::fs::write(d.join("logs/.dispatcher/journal.json"), json!({"id": NODE[n], "generation": template().generation[n], "pending": null, "logs": {}}).to_string()).unwrap();
-        let out = std::fs::File::create(d.join("out.log")).unwrap();
-        let mut c = Command::new(std::env::current_exe().unwrap());
-        c.args(["--exact", "server::node_link::real_node_mbt::a_node_of_the_suite", "--nocapture", "--test-threads=1"]);
-        c.env_clear().env("PATH", std::env::var("PATH").unwrap()).env("HOME", d.join("home")).env("DO_NOT_TRACK", "1")
-            .env("AXE_CONFIG", d.join("config.toml"))
-            .env("AXE_SERVER", format!("http://{}", self.listen[n].local_addr().unwrap())).env(ROLE, &d)
-            .stdin(Stdio::null()).stdout(out.try_clone().unwrap()).stderr(out);
-        self.nodes[n] = Some(c.spawn().unwrap());
-    }
-    fn quiet(&mut self) {
-        let mut n = 0;
-        while !self.clock.quiet(&mut self.seen) {
-            n += 1;
-            real_sleep(if n < 20 { 50 } else { 300 });
-            assert!(n < 100_000, "never quiet");
+    fn new(clock: Shared) -> Rig {
+        clock.reset(BEGIN);
+        let b = Beside::new(Whole::new());
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut rig = Rig {
+            b,
+            clock,
+            rt,
+            at: vec![],
+            slept: vec![],
+        };
+        std::fs::create_dir_all(rig.path("procs")).unwrap();
+        std::fs::write(rig.path("agent.sh"), AGENT).unwrap();
+        for n in 0..NODES {
+            let listen = TcpListener::bind("127.0.0.1:0").unwrap();
+            listen.set_nonblocking(true).unwrap();
+            rig.at.push(Machine {
+                child: None,
+                listen,
+                held: vec![],
+                server: None,
+                node: None,
+                up: VecDeque::new(),
+                told: 0,
+                made: BTreeMap::new(),
+                procs: vec![],
+            });
+            rig.furnish(n);
         }
-        self.quiets += 1;
+        rig
     }
-    /// takes in; true: something new
-    fn pump(&mut self) -> bool {
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.b.dir.path().join(name)
+    }
+
+    /// The folder of node `n`: its config, one runtime, its journal.
+    fn furnish(&self, n: Node) {
+        let d = self.path(NODE[n]);
+        let runtime = d.join("runtimes/agent");
+        for p in ["logs/.dispatcher", "home", "work", "runtimes/agent"] {
+            std::fs::create_dir_all(d.join(p)).unwrap();
+        }
+        let config = format!(
+            r#"workspace_root = {work:?}
+log_dir = {logs:?}
+poll_seconds = 1
+drain_abort_seconds = {CUT_AFTER}
+[pool]
+total = 8
+[services]
+stop_grace_seconds = {STOP_AFTER}
+stop_warn_seconds = 0
+restart_delay_seconds = 1
+restart_max_seconds = {PAUSE}
+crash_loop_restarts = 1
+[agents.agent]
+harness = "claude-code"
+cmd = ["sh", {agent:?}, "{{prompt}}"]
+bot_args = ["--bot"]
+"#,
+            work = d.join("work"),
+            logs = d.join("logs"),
+            agent = self.path("agent.sh"),
+        );
+        std::fs::write(d.join("config.toml"), config).unwrap();
+        std::fs::write(
+            runtime.join("runtime.toml"),
+            format!(
+                "agent = \"agent\"\nprobe = []\nlogin_dir = {:?}\n",
+                runtime.join("home")
+            ),
+        )
+        .unwrap();
+        let journal = json!({"id": NODE[n], "generation": self.b.generation[n],
+            "pending": null, "logs": {}});
+        std::fs::write(d.join("logs/.dispatcher/journal.json"), journal.to_string()).unwrap();
+    }
+
+    fn start(&mut self, n: Node, note: Option<&str>) {
+        let d = self.path(NODE[n]);
+        let log = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(d.join("node.log"))
+            .unwrap();
+        let at = self.at[n].listen.local_addr().unwrap();
+        let mut c = Command::new(std::env::current_exe().unwrap());
+        c.args([&own("a_node_of_the_suite"), "--exact", "--nocapture"]);
+        c.env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", d.join("home"))
+            .env("TMPDIR", d.join("home"))
+            .env("DO_NOT_TRACK", "1")
+            .env("AXE_CONFIG", d.join("config.toml"))
+            .env("AXE_SERVER", format!("http://{at}"))
+            .env("AXE_TEST_AGENT", self.path("agent.sh"))
+            .env("AXE_TEST_PROCS", self.path("procs"))
+            .env(CLOCK, &self.clock.file)
+            .env(AS_NODE, &d);
+        if let Some(note) = note {
+            c.env(NOTE, note);
+        }
+        c.stdin(Stdio::null())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log);
+        self.at[n].child = Some(c.spawn().unwrap());
+    }
+
+    // --- Rest: every thread sleeps, and nothing new came.
+
+    fn sleep_all(&mut self) {
+        for i in 0..80_000 {
+            if self.clock.quiet(&mut self.slept) {
+                return;
+            }
+            wait(if i < 40 { 40 } else { 250 });
+        }
+        panic!("the processes do not come to rest");
+    }
+
+    /// Takes in what came from the nodes and the server; whether anything
+    /// did.
+    fn take_in(&mut self) -> bool {
         let mut new = false;
-        for n in 0..2 {
-            while let Ok((s, _)) = self.listen[n].accept() {
+        for m in &mut self.at {
+            while let Ok((s, _)) = m.listen.accept() {
                 s.set_nonblocking(true).unwrap();
                 s.set_nodelay(true).unwrap();
-                self.http[n].push(Http { s, buf: vec![], req: None });
+                m.held.push(Held {
+                    s,
+                    buf: vec![],
+                    req: None,
+                    what: What::Unread,
+                });
                 new = true;
             }
-            let mut i = 0;
-            while i < self.http[n].len() {
-                let h = &mut self.http[n][i];
-                let l = h.buf.len();
-                h.poll();
-                new |= h.buf.len() != l;
-                if h.req.is_none() { i += 1; continue; }
-                let mut h = self.http[n].remove(i);
-                let r = h.req.take().unwrap();
-                new = true;
-                let v: Value = serde_json::from_slice(&r.body).unwrap_or_default();
-                self.log.push(format!("{} {n} {} /{} {}", self.clock.now() - BEGIN, r.method, r.path.join("/"), v["op"].as_str().unwrap_or("")));
-                if r.path.last().is_some_and(|p| p == "connect") {
-                    self.connect(n, h, r);
-                    continue;
-                }
-                let st = Arc::clone(&self.st);
-                let resp = call(&st, &r.method, &format!("/{}", r.path.join("/")), &v);
-                if resp.status >= 300 { self.log.push(format!("   -> {}", text(&resp))); }
-                let head = format!("HTTP/1.1 {} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", resp.status, resp.body.len());
-                h.s.write_all(head.as_bytes()).unwrap();
-                h.s.write_all(&resp.body).unwrap();
+            for h in m.held.iter_mut().filter(|h| h.req.is_none()) {
+                h.read();
+                h.req = h.whole();
+                new |= h.req.is_some();
             }
-            if let Some((node, srv)) = &mut self.ws[n] {
-                while let Some(Some(Ok(m))) = srv.next().now_or_never() {
-                    self.log.push(format!("{} {n} <- {}", self.clock.now() - BEGIN, m.to_text().unwrap().chars().take(150).collect::<String>()));
-                    node.send(m).unwrap();
-                    new = true;
+            if let Some(e) = &mut m.server {
+                while !e.over {
+                    match e.ws.next().now_or_never() {
+                        Some(Some(Ok(f))) if f.is_text() => {
+                            e.down.push_back(serde_json::from_str(f.to_text().unwrap()).unwrap());
+                            new = true;
+                        }
+                        Some(Some(Ok(_))) => {}
+                        Some(_) => (e.over, new) = (true, true),
+                        None => break,
+                    }
                 }
-                while let Ok(m) = node.read() {
-                    self.log.push(format!("{} {n} -> {}", self.clock.now() - BEGIN, m.to_text().unwrap().chars().take(150).collect::<String>()));
-                    srv.send(m).now_or_never().unwrap().unwrap();
-                    new = true;
+            }
+            if let Some(e) = &mut m.node {
+                while !e.over {
+                    match e.ws.read() {
+                        Ok(f) if f.is_text() => {
+                            m.up.push_back(serde_json::from_str(f.to_text().unwrap()).unwrap());
+                            new = true;
+                        }
+                        Ok(_) => {}
+                        Err(tungstenite::Error::Io(e))
+                            if e.kind() == std::io::ErrorKind::WouldBlock =>
+                        {
+                            break;
+                        }
+                        Err(_) => (e.over, new) = (true, true),
+                    }
                 }
             }
         }
         new
     }
-    fn connect(&mut self, n: usize, mut h: Http, r: Request) {
-        let link = handshake(&self.st, &r).unwrap();
-        let head = format!("HTTP/1.1 101 X\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: {}\r\n\r\n", link.accept);
-        h.s.write_all(head.as_bytes()).unwrap();
-        let (a, b) = tokio::io::duplex(1 << 22);
-        let st = Arc::clone(&self.st);
-        self.rt.spawn(async move {
-            let ws = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
-            let (_tx, rx) = tokio::sync::watch::channel(false);
-            let _ = super::run(&st, ws, &link, rx).await;
-        });
-        let srv = WebSocketStream::from_raw_socket(a, Role::Client, None).now_or_never().unwrap();
-        self.ws[n] = Some((tungstenite::WebSocket::from_raw_socket(h.s, Role::Server, None), srv));
-    }
-    fn settle(&mut self) {
-        let mut idle = 0;
-        self.quiet();
-        while idle < 3 {
-            if self.pump() { idle = 0; } else { idle += 1; self.clock.nudge(); }
-            self.quiet();
-        }
-    }
-    fn second(&mut self) {
-        let end = self.clock.now() + 1;
-        loop {
-            let done = self.clock.pass(end);
-            self.settle();
-            if done { break; }
+
+    /// Lets everybody do what they can without time going by.
+    fn rest(&mut self) {
+        let mut same = 0;
+        self.sleep_all();
+        while same < 3 {
+            match self.take_in() {
+                true => same = 0,
+                false => {
+                    same += 1;
+                    self.clock.nudge();
+                }
+            }
+            self.sleep_all();
         }
     }
 }
 
-#[test]
-fn proof() {
-    if std::env::var_os("PROOF").is_none() { return; }
-    let t0 = std::process::Command::new("date").arg("+%s.%N").output().unwrap().stdout;
-    let mut r = Rig::new();
-    r.start(0);
-    r.start(1);
-    r.settle();
-    for i in 0..30 {
-        r.second();
-        if i % 2 == 0 {
-            super::super::scheduler::pass(&r.st).unwrap();
-            r.settle();
+
+/// What a request of a node is to the models.
+enum Heard {
+    Ask(Work, Option<i64>, Option<Run>, Ask),
+    Loop(bool),
+    Register,
+    Connect,
+    Quiet,
+}
+
+impl Rig {
+    fn silent(&self, n: Node) -> bool {
+        self.b.model.nodes[n].link.silent
+    }
+
+    /// The model's work and run behind the server's number of a run.
+    fn run(&self, task: bool, v: &Value) -> Result<(Work, Run), String> {
+        let id = v["run"].as_i64().unwrap_or_default();
+        let known = self.b.known.get(&(task, id)).copied();
+        known.ok_or(format!("a run nobody started: {v}"))
+    }
+
+    fn understand(&self, r: &Request) -> Result<Heard, String> {
+        let v: Value = serde_json::from_slice(&r.body).unwrap_or_default();
+        let path: Vec<&str> = r.path.iter().map(String::as_str).collect();
+        let service = |name: &Value| {
+            let i = SERVICE.iter().position(|s| *name == **s);
+            i.map(|i| Work(Kind::Service, i))
+                .ok_or(format!("an unknown service {name}"))
+        };
+        match path[..] {
+            ["api", "dispatcher", "register"] => return Ok(Heard::Register),
+            ["api", "dispatcher", "connect"] => return Ok(Heard::Connect),
+            ["api", "dispatcher", "log-catalog" | "adopt-logs"] => return Ok(Heard::Quiet),
+            ["api", "dispatcher", "service-token"] => {
+                let w = service(&v["service"])?;
+                return Ok(Heard::Ask(w, v["fence"].as_i64(), None, Ask::Key));
+            }
+            ["api", "dispatcher", "service-notice"] => {
+                // One that does not count spoils the notice.
+                let mut about = None;
+                for name in v["services"].as_array().into_iter().flatten() {
+                    let w = service(name)?;
+                    let number = v["fences"][name.as_str().unwrap()].as_i64();
+                    let h = &self.b.model.hold[&w];
+                    let n = NODE.iter().position(|n| v["id"] == **n).unwrap();
+                    let counts = number.is_none_or(|f| h.counts(n, f));
+                    if about.is_none() || !counts {
+                        about = Some(Heard::Ask(w, number, None, Ask::Notice));
+                    }
+                }
+                return about.ok_or("a notice about nothing".into());
+            }
+            ["api", "dispatcher", "operation"] => {}
+            _ => return Ok(Heard::Loop(false)),
+        }
+        let b = &v["body"];
+        let number = b["fence"].as_i64();
+        let task = || {
+            let i = self.b.tasks.iter().position(|t| b["task"] == *t);
+            i.map(|i| Work(Kind::Task, i)).ok_or("an unknown task")
+        };
+        let of_run = |task: bool, ask: Ask| {
+            let (w, run) = self.run(task, b)?;
+            Ok(Heard::Ask(w, number, Some(run), ask))
+        };
+        match v["op"].as_str().unwrap() {
+            "claim" => Ok(Heard::Ask(task()?, number, None, Ask::Claim)),
+            "bot_claim" => {
+                let i = BOT.iter().position(|n| b["bot"] == **n).unwrap();
+                Ok(Heard::Ask(Work(Kind::Bot, i), number, None, Ask::Claim))
+            }
+            "prepare" => Ok(Heard::Ask(task()?, number, None, Ask::Start)),
+            "release" => Ok(Heard::Ask(task()?, number, None, Ask::GiveBack)),
+            "run_token" => of_run(b["task"].is_i64(), Ask::Key),
+            "drain_abort" => of_run(true, Ask::Cut),
+            "finish" => {
+                let end = match &b["code"] {
+                    _ if b["aborted"] == true => End::Stopped,
+                    _ if b["drained"] == true => End::Drained,
+                    c if *c == 0 => End::Clean,
+                    c if c.is_i64() && b["note"] != "dispatcher stopped" => End::Crash,
+                    _ => End::NodeStopped,
+                };
+                of_run(true, Ask::Finish(end))
+            }
+            "bot_finish" => {
+                let end = match b["reason"].as_str().unwrap() {
+                    "exit" if b["code"] == 0 => End::Clean,
+                    "exit" | "error" => End::Crash,
+                    "stop" => End::Stopped,
+                    "fenced" | "dispatcher_stopped" => End::NodeStopped,
+                    other => return Err(format!("a bot's run ended: {other}")),
+                };
+                of_run(false, Ask::Finish(end))
+            }
+            "bot_started" | "started" => Ok(Heard::Loop(true)),
+            "events" | "task" | "session" | "runtime_layers" | "routine_profile" => {
+                Ok(Heard::Loop(false))
+            }
+            other => Err(format!("an unexpected request {other}: {b}")),
         }
     }
-    println!("{}", r.log.join("\n"));
-    let t1 = std::process::Command::new("date").arg("+%s.%N").output().unwrap().stdout;
-    println!("quiets {} from {} to {}", r.quiets, String::from_utf8_lossy(&t0), String::from_utf8_lossy(&t1));
-    for n in 0..2 {
-        println!("--- {n}\n{}", std::fs::read_to_string(r.dir.path().join(NODE[n]).join("out.log")).unwrap());
-        unsafe { libc::kill(r.nodes[n].as_ref().unwrap().id() as i32, libc::SIGKILL) };
+
+    /// Tells the model what the nodes and the server did by themselves; the
+    /// new messages of the server to each node.
+    fn look(&mut self) -> Result<[Vec<Msg>; NODES], String> {
+        let mut down: [Vec<Msg>; NODES] = Default::default();
+        for (n, down) in down.iter_mut().enumerate() {
+            self.look_at_processes(n)?;
+            self.look_at_requests(n)?;
+            self.look_at_link(n)?;
+            *down = self.look_at_server(n)?;
+            if let Some(c) = &mut self.at[n].child {
+                if let Some(how) = c.try_wait().unwrap() {
+                    self.at[n].child = None;
+                    self.at[n].held.clear();
+                    let s = match how.code() {
+                        Some(REFUSED) => Saw::Refuses,
+                        code => Saw::Exits(code == Some(0)),
+                    };
+                    self.b.model.saw(n, s)?;
+                }
+            }
+        }
+        Ok(down)
     }
-    let _ = Path::new("");
-    let _ = Duration::ZERO;
+
+    fn look_at_processes(&mut self, n: Node) -> Result<(), String> {
+        for pid in self.at[n].procs.clone() {
+            if !alive(pid) {
+                if trace() {
+                    println!("       {n} process {pid} is gone");
+                }
+                self.at[n].procs.retain(|p| *p != pid);
+                self.b.model.saw(n, Saw::Gone(pid))?;
+            }
+        }
+        let mut new = vec![];
+        for f in std::fs::read_dir(self.path("procs")).unwrap().flatten() {
+            let name = f.file_name().into_string().unwrap();
+            if let Some(pid) = name.strip_suffix(".up") {
+                new.push((pid.parse::<Pid>().unwrap(), f.path()));
+            }
+        }
+        new.sort();
+        for (pid, file) in new {
+            // Whose it is: its node's is the one it descends from.
+            let node = self.at[n].child.as_ref().map(|c| u64::from(c.id()));
+            if !node.is_some_and(|c| tree(c).contains(&pid)) {
+                continue;
+            }
+            let said = std::fs::read_to_string(&file).unwrap();
+            std::fs::remove_file(&file).unwrap();
+            let parts: Vec<&str> = said.trim_end().split('|').collect();
+            let (work, run) = match parts[..] {
+                [task, "", ""] => {
+                    let id: i64 = task.parse().unwrap();
+                    let i = self.b.tasks.iter().position(|t| *t == id).unwrap();
+                    let w = Work(Kind::Task, i);
+                    let mut runs = self.b.model.at[n].runs.iter();
+                    let run = runs.find(|(_, m)| m.work == w && m.pid.is_none() && !m.over);
+                    (w, run.map(|(r, _)| *r))
+                }
+                ["", run, ""] => {
+                    let id: i64 = run.parse().unwrap();
+                    let (w, run) = self.run(false, &json!({ "run": id }))?;
+                    (w, Some(run))
+                }
+                [_, _, s] => {
+                    let i = SERVICE.iter().position(|n| *n == s).unwrap();
+                    (Work(Kind::Service, i), None)
+                }
+                _ => return Err(format!("an unknown process: {said}")),
+            };
+            if trace() {
+                println!("       {n} process {pid} is {work} {run:?}");
+            }
+            self.at[n].procs.push(pid);
+            self.b.model.saw(n, Saw::Up(work, run, pid))?;
+        }
+        Ok(())
+    }
+
+    fn look_at_requests(&mut self, n: Node) -> Result<(), String> {
+        let mut i = 0;
+        while i < self.at[n].held.len() {
+            let h = &mut self.at[n].held[i];
+            if h.read() {
+                i += 1;
+                continue;
+            }
+            let h = self.at[n].held.remove(i);
+            let s = match h.what {
+                What::Known(id) => {
+                    let calls = &self.b.model.nodes[n].calls;
+                    let c = calls.iter().find(|c| c.id == id);
+                    let ask = c.filter(|c| c.work.0 == Kind::Service).map(|c| c.ask);
+                    if ask == Some(Ask::Key) {
+                        self.no_key(n, id);
+                    }
+                    Saw::GivesUp(Some(ask.is_some()))
+                }
+                What::Loop(again) => Saw::GivesUp(Some(!again)),
+                What::Register | What::Connect(_) => Saw::GivesUp(None),
+                What::Quiet | What::Unread => continue,
+            };
+            self.b.model.saw(n, s)?;
+        }
+        for i in 0..self.at[n].held.len() {
+            let h = &self.at[n].held[i];
+            let Some(r) = h.req.as_ref().filter(|_| matches!(h.what, What::Unread)) else {
+                continue;
+            };
+            let v: Value = serde_json::from_slice(&r.body).unwrap_or_default();
+            if trace() {
+                println!("       {n} asks {} {v}", r.path.join("/"));
+            }
+            let what = match self.understand(r)? {
+                Heard::Ask(work, number, run, ask) => {
+                    let name = match ask {
+                        Ask::Notice => v["key"].as_str(),
+                        _ => v["operation_id"].as_str(),
+                    };
+                    let before = name.and_then(|k| self.at[n].made.get(k));
+                    let calls = &self.b.model.nodes[n].calls;
+                    let again = before
+                        .filter(|(id, _)| ask != Ask::Notice || calls.iter().any(|c| c.id == *id));
+                    let id = match again {
+                        Some((id, said)) => {
+                            if ask != Ask::Notice && *said != v {
+                                return Err(format!("said again, {said} became {v}"));
+                            }
+                            let id = *id;
+                            self.b.model.saw(n, Saw::AsksAgain(id))?;
+                            id
+                        }
+                        None => {
+                            let s = Saw::Asks {
+                                work,
+                                number,
+                                run,
+                                ask,
+                            };
+                            let id = self.b.model.saw(n, s)?.expect("its number");
+                            if let Some(k) = name {
+                                self.at[n].made.insert(k.to_string(), (id, v));
+                            }
+                            id
+                        }
+                    };
+                    What::Known(id)
+                }
+                Heard::Loop(noted) => {
+                    self.b.model.saw(n, Saw::AsksOther(noted))?;
+                    What::Loop(v["op"].is_string())
+                }
+                Heard::Register => {
+                    self.b.model.saw(n, Saw::Dials)?;
+                    What::Register
+                }
+                Heard::Connect => What::Connect(None),
+                Heard::Quiet => What::Quiet,
+            };
+            self.at[n].held[i].what = what;
+        }
+        Ok(())
+    }
+
+    /// The node's word, as the model reads it.
+    fn read_up(&self, n: Node, f: &Value) -> Result<Msg, String> {
+        let takes = |t: &Value| match (t["tasks"] == true, t["bots"] == true) {
+            (true, true) => Msg::Room,
+            (_, bots) => Msg::Full { bots },
+        };
+        if let Some(rid) = f["rid"].as_u64() {
+            let e = self.at[n].server.as_ref();
+            let offer = e.and_then(|e| e.offers.get(&rid));
+            return Ok(match (offer, f["status"].as_str()) {
+                (Some((work, number)), Some(s)) => Msg::Answer {
+                    work: *work,
+                    number: *number,
+                    yes: s == "accepted",
+                },
+                (None, None) if f["ok"] == true => Msg::Read,
+                _ if e.is_none() => Msg::Read,
+                _ => return Err(format!("node {n} answers what nobody asked: {f}")),
+            });
+        }
+        match f["kind"].as_str().unwrap_or_default() {
+            "node_telemetry" => Ok(takes(&f["telemetry"])),
+            "reattach_runs" => {
+                let mut listed = vec![];
+                for r in f["runs"].as_array().unwrap() {
+                    let (work, run) = self.run(r["kind"] == "task", r)?;
+                    let number = r["fence"].as_i64().unwrap();
+                    listed.push(Listed { work, run, number });
+                }
+                let mut open = vec![];
+                for r in f["open_tasks"].as_array().unwrap() {
+                    open.push(self.run(true, &json!({ "run": r }))?.1);
+                }
+                Ok(Msg::Runs(listed, open))
+            }
+            "service_status" => {
+                let mut r = Report {
+                    seq: f["seq"].as_u64().unwrap(),
+                    ..Default::default()
+                };
+                for (name, s) in f["statuses"].as_object().unwrap() {
+                    let i = SERVICE.iter().position(|n| n == name).unwrap();
+                    let number = f["fences"][name].as_i64();
+                    let state = s["state"].as_str().unwrap();
+                    let pid = s["pid"].as_u64();
+                    match (pid, state) {
+                        (None, "stopped" | "backoff" | "exited") => {
+                            r.stopped.insert(i, number);
+                        }
+                        _ => {
+                            let p = Process {
+                                process: pid.unwrap_or(0),
+                                number,
+                                stopping: state == "stopping",
+                                unaware: false,
+                            };
+                            r.runs.insert(i, p);
+                        }
+                    }
+                }
+                Ok(Msg::Report(r))
+            }
+            _ => Err(format!("an unexpected message of node {n}: {f}")),
+        }
+    }
+
+    fn look_at_link(&mut self, n: Node) -> Result<(), String> {
+        while let Some(f) = self.at[n].up.get(self.at[n].told).cloned() {
+            let m = self.read_up(n, &f)?;
+            if trace() {
+                println!("       {n} says {m:?}");
+            }
+            self.b.model.saw(n, Saw::Says(m))?;
+            self.at[n].told += 1;
+        }
+        if self.at[n].node.as_ref().is_some_and(|e| e.over) {
+            self.at[n].node = None;
+            self.b.model.saw(n, Saw::HangsUp)?;
+            if !self.silent(n) && self.at[n].server.is_some() {
+                self.at[n].server = None;
+                self.at[n].nothing_up();
+                self.b.model.broken(n);
+                self.rest();
+            }
+        }
+        Ok(())
+    }
+
+    fn look_at_server(&mut self, n: Node) -> Result<Vec<Msg>, String> {
+        let mut out = vec![];
+        while let Some(e) = &mut self.at[n].server {
+            let Some(f) = e.down.get(e.told).cloned() else {
+                break;
+            };
+            e.told += 1;
+            let m = match f["kind"].as_str() {
+                Some("heartbeat") => Msg::Beat,
+                _ => self.b.read_frame(&f),
+            };
+            if let Msg::Offer { work, number } = m {
+                let e = self.at[n].server.as_mut().unwrap();
+                e.offers.insert(f["rid"].as_u64().unwrap(), (work, number));
+            }
+            if trace() {
+                println!("       {n} is told {m:?}");
+            }
+            out.push(m);
+        }
+        if self.at[n].server.as_ref().is_some_and(|e| e.over) {
+            self.b.model.hangs_up(n)?;
+            self.server_left(n);
+        }
+        Ok(out)
+    }
+
+    /// The server's end of the connection is over: the node hears of it if
+    /// anything gets through.
+    fn server_left(&mut self, n: Node) {
+        self.at[n].server = None;
+        self.at[n].nothing_up();
+        if !self.silent(n) && self.at[n].node.take().is_some() {
+            self.b.model.at[n].unlinked();
+        }
+    }
+
+    /// A service got no key, whatever became of the request: it rests, and
+    /// asks anew.
+    fn no_key(&mut self, n: Node, id: u64) {
+        let calls = &self.b.model.nodes[n].calls;
+        let s = calls.iter().find(|c| c.id == id).map(|c| c.work.1);
+        self.b.model.drops(n, id);
+        if let Some(s) = s {
+            self.b.model.no_key(n, s);
+        }
+    }
+
+    /// Everybody does what they can: the messages of the server but its
+    /// signs of life.
+    fn settle(&mut self) -> Result<[Vec<Msg>; NODES], String> {
+        let mut out: [Vec<Msg>; NODES] = Default::default();
+        loop {
+            self.rest();
+            for (n, down) in self.look()?.into_iter().enumerate() {
+                for m in down {
+                    match m {
+                        Msg::Beat => self.b.model.beats(n)?,
+                        m => out[n].push(m),
+                    }
+                }
+            }
+            if !self.pass_on()? {
+                return Ok(out);
+            }
+        }
+    }
+
+    /// Answers one request the models do not know.
+    fn pass_on(&mut self) -> Result<bool, String> {
+        for n in 0..NODES {
+            if self.silent(n) {
+                continue;
+            }
+            let quiet = |h: &Held| {
+                matches!(h.what, What::Loop(_) | What::Quiet | What::Connect(None))
+            };
+            let Some(i) = self.at[n].held.iter().position(quiet) else {
+                continue;
+            };
+            let mut h = self.at[n].held.remove(i);
+            let req = h.req.take().unwrap();
+            if let What::Connect(at) = &mut h.what {
+                let st = Arc::clone(self.b.st());
+                match handshake(&st, &req) {
+                    Ok(link) => {
+                        *at = Some(Box::new(link));
+                        h.req = Some(req);
+                        self.at[n].held.push(h);
+                    }
+                    Err(e) => {
+                        h.answer(&super::super::error_response(&e));
+                        self.b.model.saw(n, Saw::GivesUp(None))?;
+                    }
+                }
+                return Ok(true);
+            }
+            let r = self.serve(&req);
+            let v: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            if matches!(h.what, What::Loop(_)) && !(r.status == 503 && v["op"].is_string()) {
+                let noted = match v["op"] == "bot_started" {
+                    true => Some(self.run(false, &v["body"])?.1),
+                    false => None,
+                };
+                self.b.model.replied(n, None, noted);
+            }
+            h.answer(&r);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn serve(&self, r: &Request) -> Response {
+        let query: Vec<String> = r.query.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let path = format!("/{}?{}", r.path.join("/"), query.join("&"));
+        let v: Value = serde_json::from_slice(&r.body).unwrap_or_default();
+        call(self.b.st(), &r.method, &path, &v)
+    }
+
+    // --- Steps.
+
+    fn later(&mut self, secs: Secs) -> Result<(), String> {
+        for _ in 0..secs {
+            let end = self.clock.now() + 1;
+            loop {
+                let whole = self.clock.pass(end);
+                if whole {
+                    self.b.model.second();
+                }
+                self.nothing_new()?;
+                self.beat()?;
+                if whole {
+                    break;
+                }
+            }
+            self.b.model.owes()?;
+            self.b.model.check()?;
+        }
+        Ok(())
+    }
+
+    fn nothing_new(&mut self) -> Result<(), String> {
+        let out = self.settle()?;
+        match out.iter().all(Vec::is_empty) {
+            true => Ok(()),
+            false => Err(format!("the server says by itself: {out:?}")),
+        }
+    }
+
+    /// A sign of life on a link with nothing else on it gets through.
+    fn beat(&mut self) -> Result<(), String> {
+        for n in 0..NODES {
+            let l = &self.b.model.nodes[n].link;
+            let alone = l.down.len() == 1 && l.down[0].message == Msg::Beat && l.up.is_empty();
+            if alone && self.b.model.can(&Do::Carry(n)) {
+                self.carry(n)?;
+                self.nothing_new()?;
+                while self.b.model.can(&Do::Hear(n)) {
+                    self.hear(n)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn carry(&mut self, n: Node) -> Result<(), String> {
+        let e = self.at[n].server.as_mut().unwrap();
+        let f = e.down.pop_front().unwrap();
+        e.told -= 1;
+        self.b.model.carried(n);
+        let node = self.at[n].node.as_mut().unwrap();
+        // It may just have ended the connection.
+        let _ = node.ws.send(Message::text(f.to_string()));
+        Ok(())
+    }
+
+    fn hear(&mut self, n: Node) -> Result<(), String> {
+        let f = self.at[n].up.pop_front().unwrap();
+        self.at[n].told -= 1;
+        let mut want: [Vec<Msg>; NODES] = Default::default();
+        for (n, m) in self.b.model.take(&Step::Hear(n)) {
+            want[n].push(m);
+        }
+        let ws = &mut self.at[n].server.as_mut().unwrap().ws;
+        ws.send(Message::text(f.to_string()))
+            .now_or_never()
+            .expect("room for a message")
+            .map_err(|e| format!("the server does not listen: {e}"))?;
+        let got = self.settle()?;
+        match got == want {
+            true => Ok(()),
+            false => Err(format!("the server said {got:?} at once, not {want:?}")),
+        }
+    }
+
+    fn arrive(&mut self, n: Node, id: u64, lost: bool) -> Result<(), String> {
+        let known = |h: &Held| matches!(h.what, What::Known(i) if i == id);
+        let i = self.at[n].held.iter().position(known).unwrap();
+        let mut h = self.at[n].held.remove(i);
+        let req = h.req.take().unwrap();
+        let mut calls = self.b.model.nodes[n].calls.iter();
+        let c: Call = calls.find(|c| c.id == id).unwrap().clone();
+        let r = self.serve(&req);
+        let v: Value = serde_json::from_slice(&req.body).unwrap();
+        let reply = match c.work.0 {
+            Kind::Service => self.b.service_answered_as(n, &c, &r, lost)?,
+            _ => self.b.answered_as(n, &c, &v, &r, lost)?,
+        };
+        if lost {
+            drop(h);
+            if c.work.0 == Kind::Service {
+                if c.ask == Ask::Key {
+                    self.no_key(n, id);
+                }
+                self.b.model.saw(n, Saw::GivesUp(Some(true)))?;
+            }
+        } else {
+            if reply != Reply::Unknown {
+                self.b.model.replied(n, Some((&c, reply)), None);
+            }
+            h.answer(&r);
+        }
+        self.nothing_new()
+    }
+
+    fn dial(&mut self, n: Node) -> Result<(), String> {
+        let register = |h: &Held| matches!(h.what, What::Register);
+        let i = self.at[n].held.iter().position(register).unwrap();
+        let mut h = self.at[n].held.remove(i);
+        let req = h.req.take().unwrap();
+        let r = self.serve(&req);
+        self.b.model.take(&Step::Dial(n));
+        match (self.b.model.nodes[n].removed, r.status) {
+            (false, 200) => {
+                let g = parsed(&r)["generation"].as_str().unwrap().to_string();
+                self.b.generation[n] = g;
+            }
+            (true, 400..=499) => {
+                self.b.model.saw(n, Saw::GivesUp(None))?;
+            }
+            (removed, _) => {
+                return Err(format!("node {n} dials (removed: {removed}): {}", text(&r)))
+            }
+        }
+        h.answer(&r);
+        self.nothing_new()
+    }
+
+    fn connect(&mut self, n: Node) -> Result<(), String> {
+        let ready = |h: &Held| matches!(h.what, What::Connect(Some(_)));
+        let i = self.at[n].held.iter().position(ready).unwrap();
+        let mut h = self.at[n].held.remove(i);
+        let What::Connect(Some(link)) = h.what else {
+            unreachable!("found above")
+        };
+        // Removed since the server looked who it is.
+        if self.b.model.nodes[n].removed {
+            drop(h.s);
+            self.b.model.saw(n, Saw::GivesUp(None))?;
+            return self.nothing_new();
+        }
+        let (ours, theirs) = tokio::io::duplex(1 << 22);
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        let st = Arc::clone(self.b.st());
+        let accept = link.accept.clone();
+        self.rt.spawn(async move {
+            let ws = WebSocketStream::from_raw_socket(theirs, Role::Server, None).await;
+            // Why it ended is the model's to say.
+            let _ = super::run(&st, ws, &link, stopped).await;
+        });
+        let ws = WebSocketStream::from_raw_socket(ours, Role::Client, None);
+        let end = ServerEnd {
+            ws: ws.now_or_never().unwrap(),
+            stop,
+            down: VecDeque::new(),
+            told: 0,
+            over: false,
+            offers: BTreeMap::new(),
+        };
+        // The connection before ends by itself: its place is taken.
+        let old = self.at[n].server.replace(end);
+        self.sleep_all();
+        drop(old);
+        let _ = h.s.write_all(
+            format!(
+                "HTTP/1.1 101 -\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\
+                 sec-websocket-accept: {accept}\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        self.at[n].node = Some(NodeEnd {
+            ws: tungstenite::WebSocket::from_raw_socket(h.s, Role::Server, None),
+            over: false,
+        });
+        self.at[n].nothing_up();
+        self.b.model.take(&Step::Connect(n));
+        self.b.model.did(&Do::Connect(n));
+        self.nothing_new()
+    }
+
+    fn pass(&mut self) -> Result<(), String> {
+        super::super::scheduler::pass(self.b.st()).map_err(|e| format!("the pass failed: {e:#}"))?;
+        let sent = self.settle()?;
+        let mut seen = Passed {
+            sent,
+            after: true,
+            ..Default::default()
+        };
+        for (kind, id, node, number, _, until) in self.b.leases() {
+            if kind == "service" {
+                let w = self.b.work(&kind, &id);
+                seen.services[w.1] = Some((node, number, until));
+            }
+        }
+        for (s, known) in seen.known.iter_mut().enumerate() {
+            *known = self.b.service(&self.b.st().conn(), s).1;
+        }
+        self.b.model.passed(&seen)
+    }
+
+    fn restart(&mut self) -> Result<(), String> {
+        let ends: Vec<ServerEnd> = self.at.iter_mut().filter_map(|m| m.server.take()).collect();
+        for e in &ends {
+            e.stop.send(true).unwrap();
+        }
+        self.sleep_all();
+        drop(ends);
+        for m in &mut self.at {
+            m.held.iter_mut().for_each(|h| {
+                if let What::Connect(at) = &mut h.what {
+                    *at = None;
+                }
+            });
+        }
+        // What was let in and not connected goes with the server.
+        for n in 0..NODES {
+            let at = |h: &Held| matches!(h.what, What::Connect(_));
+            if let Some(i) = self.at[n].held.iter().position(at) {
+                self.at[n].held.remove(i);
+                self.b.model.saw(n, Saw::GivesUp(None))?;
+            }
+        }
+        self.b.restart();
+        self.b.model.take(&Step::Restart);
+        self.b.model.did(&Do::All(Step::Restart));
+        for n in 0..NODES {
+            self.server_left(n);
+        }
+        self.nothing_new()
+    }
+
+    /// Both ends learn what happened while nothing got through.
+    fn back(&mut self, n: Node) -> Result<(), String> {
+        self.b.model.take(&Step::Back(n));
+        match (self.at[n].server.is_some(), self.at[n].node.is_some()) {
+            (false, true) => self.server_left(n),
+            (true, false) => {
+                self.at[n].server = None;
+                self.at[n].nothing_up();
+                self.b.model.broken(n);
+            }
+            _ => {}
+        }
+        self.nothing_new()
+    }
+
+    /// Tells the process of `w` on `n` what to do.
+    fn tell(&self, n: Node, w: Work, how: &str) {
+        let at = &self.b.model.at[n];
+        let pid = match w.0 {
+            Kind::Service => at.services[&w.1].pid,
+            _ => {
+                let mut runs = at.runs.values().filter(|m| m.work == w);
+                runs.find_map(|m| m.pid).unwrap()
+            }
+        };
+        let mut f = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(self.path("procs").join(format!("{pid}.in")))
+            .unwrap();
+        f.write_all(format!("{how}\n").as_bytes()).unwrap();
+        while alive(pid) {
+            wait(100);
+        }
+    }
+
+    fn take(&mut self, d: &Do) -> Result<(), String> {
+        match *d {
+            Do::All(Step::Pass) => self.pass(),
+            Do::All(Step::Later(s)) => self.later(s),
+            Do::All(Step::Restart) => self.restart(),
+            Do::All(Step::Back(n)) => self.back(n),
+            Do::All(s) => {
+                self.b.owner(&s)?;
+                self.b.model.take(&s);
+                self.b.model.did(d);
+                if let Step::Remove(n, _) = s {
+                    self.sleep_all();
+                    self.server_left(n);
+                }
+                self.nothing_new()
+            }
+            Do::Carry(n) => {
+                self.carry(n)?;
+                self.nothing_new()
+            }
+            Do::Hear(n) => self.hear(n),
+            Do::Arrive(n, id, lost) => self.arrive(n, id, lost),
+            Do::Dial(n) => self.dial(n),
+            Do::Connect(n) => self.connect(n),
+            Do::End(n, w, end) => {
+                self.b.model.did(d);
+                let how = if end == End::Clean { "exit 0" } else { "exit 1" };
+                self.tell(n, w, how);
+                self.nothing_new()
+            }
+            Do::Fail(n, s) => {
+                self.b.model.did(d);
+                self.tell(n, Work(Kind::Service, s), "exit 1");
+                self.nothing_new()
+            }
+            Do::Break(n) => {
+                (self.at[n].server, self.at[n].node) = (None, None);
+                self.at[n].nothing_up();
+                self.b.model.did(d);
+                self.nothing_new()
+            }
+            Do::HalfBreak(n) => {
+                self.at[n].node = None;
+                self.b.model.did(d);
+                self.nothing_new()
+            }
+            Do::Kill(n) => {
+                self.kill(n);
+                (self.at[n].server, self.at[n].node) = (None, None);
+                self.at[n].nothing_up();
+                self.b.model.did(d);
+                self.nothing_new()
+            }
+            Do::Boot(n) => {
+                self.b.model.did(d);
+                self.start(n, None);
+                self.nothing_new()
+            }
+            Do::Reconcile(n) => {
+                self.start(n, Some("nothing of it is alive"));
+                loop {
+                    self.rest();
+                    if let Some(how) = self.at[n].child.as_mut().unwrap().try_wait().unwrap() {
+                        self.at[n].child = None;
+                        self.at[n].held.clear();
+                        self.b.model.did(d);
+                        return match how.success() {
+                            true => self.nothing_new(),
+                            false => Err(format!("node {n} was not settled: {how}")),
+                        };
+                    }
+                    let h = self.at[n].held.pop();
+                    let mut h = h.ok_or("the node neither asks nor ends")?;
+                    let r = self.serve(&h.req.take().unwrap());
+                    h.answer(&r);
+                }
+            }
+            Do::Leave(n) | Do::Halt(n) => {
+                self.b.model.did(d);
+                let how = match d {
+                    Do::Leave(_) => libc::SIGUSR1,
+                    _ => libc::SIGTERM,
+                };
+                kill(self.at[n].child.as_ref().unwrap().id().into(), how);
+                self.nothing_new()
+            }
+        }
+    }
+
+    fn kill(&mut self, n: Node) {
+        if let Some(mut c) = self.at[n].child.take() {
+            // Its program first, so it cannot say a last word.
+            let all = tree(c.id().into());
+            all.iter().for_each(|p| kill(*p, libc::SIGSTOP));
+            all.iter().for_each(|p| kill(*p, libc::SIGKILL));
+            c.wait().unwrap();
+            while all.iter().any(|p| alive(*p)) {
+                wait(100);
+            }
+        }
+        self.at[n].procs.clear();
+        self.at[n].held.clear();
+        self.at[n].made.clear();
+    }
+
+    /// The requests that wait, as steps.
+    fn requests(&self) -> [Vec<Do>; NODES] {
+        let mut out: [Vec<Do>; NODES] = Default::default();
+        for (n, out) in out.iter_mut().enumerate() {
+            for h in &self.at[n].held {
+                match &h.what {
+                    What::Known(id) => out.push(Do::Arrive(n, *id, false)),
+                    What::Register => out.push(Do::Dial(n)),
+                    What::Connect(Some(_)) => out.push(Do::Connect(n)),
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    fn checked(&mut self, d: &Do) -> Result<(), String> {
+        let before = self.b.model.shape();
+        self.take(d)?;
+        let changed = before != self.b.model.shape();
+        self.b.model.cov.step(&d.kind(), changed);
+        self.b.compare()?;
+        self.b.forget_keys();
+        self.b.model.owes()?;
+        self.b.model.check()
+    }
+
+    /// The next step on the way to calm.
+    fn calm(&self) -> Option<Do> {
+        let m = &self.b.model;
+        let mut list = vec![];
+        for (n, waits) in self.requests().into_iter().enumerate() {
+            list.push(Do::All(Step::Back(n)));
+            if !m.nodes[n].removed {
+                list.extend([Do::Reconcile(n), Do::Boot(n)]);
+            }
+            list.extend(waits.into_iter().filter(|w| {
+                !(matches!(w, Do::Dial(_)) && m.nodes[n].removed)
+            }));
+            list.extend([Do::Hear(n), Do::Carry(n), Do::All(Step::Drain(n, false))]);
+        }
+        for t in 0..self.b.tasks.len() {
+            list.push(Do::All(Step::Protect(t, false)));
+        }
+        list.into_iter().find(|d| m.can(d))
+    }
+}
+
+impl Subject for Rig {
+    type Step = Do;
+
+    fn steps(&self) -> Vec<(u64, Do)> {
+        self.b.model.steps(&self.requests())
+    }
+
+    fn can(&self, d: &Do) -> bool {
+        let there = match d {
+            Do::Arrive(n, id, _) => self.requests()[*n].contains(&Do::Arrive(*n, *id, false)),
+            Do::Dial(n) | Do::Connect(n) => self.requests()[*n].contains(d),
+            _ => true,
+        };
+        there && self.b.model.can(d)
+    }
+
+    fn step(&mut self, d: &Do) -> Result<(), String> {
+        if std::env::var_os("AXE_MBT_TRACE").is_some() {
+            println!("{:>4} {d}", self.b.model.now);
+        }
+        self.checked(d).map_err(|e| match std::env::var_os("AXE_MBT_TRACE") {
+            None => e,
+            Some(_) => {
+                let log = |n: &str| std::fs::read_to_string(self.path(n).join("node.log"));
+                let logs = NODE.map(|n| log(n).unwrap_or_default());
+                if std::env::var_os("STOP").is_some() {
+                    println!("FAILED {e}\n{}", logs.join("\n----\n"));
+                    std::process::exit(7);
+                }
+                format!("{e}\n{}", logs.join("\n----\n"))
+            }
+        })
+    }
+
+    fn end(&mut self) -> Result<(), String> {
+        let said = |e: String| format!("then, with every node back and all said: {e}");
+        for _ in 0..14 {
+            for _ in 0..300 {
+                let Some(d) = self.calm() else { break };
+                self.step(&d).map_err(|e| said(format!("{d}: {e}")))?;
+            }
+            for s in [Step::Pass, Step::Later(6)] {
+                self.step(&Do::All(s)).map_err(|e| said(format!("{s}: {e}")))?;
+            }
+        }
+        self.b.model.agree().map_err(said)
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        for n in 0..NODES {
+            self.kill(n);
+        }
+        for m in &mut self.at {
+            m.server = None;
+        }
+    }
+}
+
+fn own(test: &str) -> String {
+    let (_, path) = module_path!().split_once("::").unwrap();
+    format!("{path}::{test}")
+}
+
+fn number(var: &str) -> Option<u64> {
+    std::env::var(var).ok().and_then(|v| v.parse().ok())
+}
+
+#[test]
+fn try_it() {
+    let Some(cases) = number("TRY") else { return };
+    if std::env::var_os("STOP").is_some() {
+        let old = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |i| {
+            old(i);
+            println!("FAILED by a panic");
+            std::process::exit(8);
+        }));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Shared::create(&dir.path().join("clock"), BEGIN);
+    let mut all = Coverage::default();
+    let config = Config {
+        seed: number("AXE_MBT_SEED").unwrap_or(SEED),
+        cases,
+        steps: STEPS,
+    };
+    let r = explore(config, || Rig::new(clock.clone()), |r: Rig| all.merge(&r.b.model.cov));
+    if let Err(f) = r {
+        panic!("the nodes, the server and the model disagree\n{f}");
+    }
+    println!("{}", all.report("x", &node::declared()));
 }

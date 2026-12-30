@@ -428,6 +428,9 @@ pub struct Passed {
     pub services: [Option<(Node, i64, Secs)>; SERVICES],
     /// What it now takes each service to do.
     pub known: [Option<Seen>; SERVICES],
+    /// `services` was read when the messages had gone out, which makes the
+    /// holds of their nodes last longer.
+    pub after: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -555,6 +558,14 @@ impl System {
         }
     }
 
+    /// One whose nodes are real programs (`node.rs`).
+    pub fn of_real_nodes() -> System {
+        System {
+            real: true,
+            ..System::new()
+        }
+    }
+
     fn id(&mut self) -> u64 {
         self.ids += 1;
         self.ids
@@ -678,7 +689,8 @@ impl System {
         let now = self.now;
         let mut out = vec![Tick::Second];
         for node in 0..NODES {
-            if self.nodes[node].link.state == Conn::Connecting
+            if !self.real
+                && self.nodes[node].link.state == Conn::Connecting
                 && self.nodes[node].dialled + PATIENCE <= now
             {
                 self.cut(node, "gives up");
@@ -937,7 +949,10 @@ impl System {
     /// Whether what `seen` shows of the services is what this system has.
     fn synced(&self, seen: &Passed, told: &[Vec<Msg>; NODES]) -> Res {
         for (i, got) in seen.services.iter().enumerate() {
-            let h = &self.hold[&Work(Kind::Service, i)];
+            let mut h = self.hold[&Work(Kind::Service, i)].clone();
+            if let Some(n) = h.node().filter(|n| seen.after && !seen.sent[*n].is_empty()) {
+                h.heard(n, self.now);
+            }
             let want = match h.state {
                 Hold::Held {
                     node,
@@ -1771,11 +1786,17 @@ impl System {
         self.ids
     }
 
+    /// `n` does not make request `id` again.
+    pub fn drops(&mut self, n: Node, id: u64) {
+        self.nodes[n].calls.retain(|c| c.id != id);
+    }
+
     /// The server sent `n` a sign of life by itself: only to a quiet link.
     pub fn beats(&mut self, n: Node) -> Res {
         let now = self.now;
+        // It may come within the second that is not over yet.
         need!(
-            self.nodes[n].link.quiet(now),
+            self.nodes[n].link.quiet(now + 1),
             "node {n} got a sign of life, {} s after the last word to it",
             now - self.nodes[n].link.spoke
         );
@@ -1785,10 +1806,10 @@ impl System {
     }
 
     /// The server ended the connection of `n` by itself: only one that owes
-    /// it an answer for too long.
+    /// it an answer for too long, or of a node it does not know any more.
     pub fn hangs_up(&mut self, n: Node) -> Res {
         need!(
-            self.nodes[n].link.overdue(self.now),
+            self.nodes[n].link.overdue(self.now + 1) || self.nodes[n].removed,
             "the server ended the connection of node {n}, which owed it no answer"
         );
         self.cut(n, "no answer");

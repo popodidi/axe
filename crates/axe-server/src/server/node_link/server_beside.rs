@@ -4,6 +4,7 @@
 //! what the server says to a node as the model says it, and compares the
 //! database with the model.
 use std::collections::BTreeMap;
+use std::ops::DerefMut;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -93,6 +94,8 @@ pub fn template() -> &'static Template {
                     .unwrap()
             })
             .collect();
+        // Digests of events wake a bot too; that is no part of the models.
+        conn.execute("DELETE FROM subscriptions", []).unwrap();
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
             .unwrap();
         Template {
@@ -214,9 +217,9 @@ pub fn refused(r: &Response) -> Result<Reply, String> {
     }
 }
 
-/// The server and the model.
-pub struct Beside {
-    pub model: System,
+/// The server and the model: the central one, or one on top of it.
+pub struct Beside<M> {
+    pub model: M,
     /// `None` only while it restarts.
     pub st: Option<Arc<State>>,
     pub dir: tempfile::TempDir,
@@ -233,9 +236,9 @@ pub struct Beside {
     pub claims: BTreeMap<(usize, i64), String>,
 }
 
-impl Beside {
+impl<M: DerefMut<Target = System>> Beside<M> {
     /// A new sequence: its own copy of the template's database.
-    pub fn new(model: System) -> Beside {
+    pub fn new(model: M) -> Beside<M> {
         let t = template();
         let dir = tempfile::tempdir().unwrap();
         std::fs::copy(t.dir.path().join("axe.db"), dir.path().join("axe.db")).unwrap();
@@ -399,10 +402,13 @@ impl Beside {
             .unwrap();
         let st: service::Status = serde_json::from_str(&status).unwrap_or_default();
         let seen = st.dispatcher.map(|d| {
-            assert_eq!(st.state == "stopped", st.pid.is_none(), "{status}");
             Seen {
                 node: NODE.iter().position(|n| *n == d).unwrap(),
-                process: st.pid.map(u64::from),
+                // `0`: it is about to start.
+                process: st
+                    .pid
+                    .map(u64::from)
+                    .or_else(|| (st.state == "starting").then_some(0)),
                 stopping: st.state == "stopping",
             }
         });
@@ -512,6 +518,11 @@ impl Beside {
                 format!("{run:?}"),
                 format!("{:?}", m.open.map(|o| self.runs[&o.run])),
             )?;
+            if std::env::var_os("AXE_MBT_TRACE").is_some() && (wakes > Some(0)) != m.woken {
+                let mut q = conn.prepare("SELECT key,due_at,created_at,run_id,redelivered,body FROM bot_wakes WHERE context_id=?1").unwrap();
+                let rows = q.query_map([self.contexts[b]], |r| Ok(format!("{:?} {:?} {:?} {:?} {:?} {:?}", r.get::<_,String>(0)?, r.get::<_,String>(1)?, r.get::<_,String>(2)?, r.get::<_,Option<i64>>(3)?, r.get::<_,i64>(4)?, r.get::<_,String>(5)?))).unwrap();
+                for r in rows { println!("WAKE {}", r.unwrap()); }
+            }
             same(
                 format!("whether a wake waits for bot {b}"),
                 (wakes > Some(0)).to_string(),
