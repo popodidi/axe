@@ -746,11 +746,11 @@ impl Rig {
                 seen.services[w.1] = Some((node, number, until));
             }
         }
-        for s in 0..SERVICES {
-            seen.known[s] = self.service(&self.st().conn(), s).1;
+        for (s, known) in seen.known.iter_mut().enumerate() {
+            *known = self.service(&self.st().conn(), s).1;
         }
-        for n in 0..NODES {
-            seen.sent[n] = self.take_frames(n);
+        for (n, sent) in seen.sent.iter_mut().enumerate() {
+            *sent = self.take_frames(n);
         }
         self.model.passed(&seen)
     }

@@ -1960,9 +1960,9 @@ impl System {
                 self.bots[0].woken = true;
             }
         }
-        for t in 0..TASKS {
-            if self.tasks[t].claim.is_some_and(|c| c.0 == n) {
-                self.tasks[t].lost();
+        for t in &mut self.tasks {
+            if t.claim.is_some_and(|c| c.0 == n) {
+                t.lost();
             }
         }
         self.ended.retain(|(m, _)| *m != n);
@@ -2181,25 +2181,19 @@ impl System {
     /// and read. `None`: nothing is left to say.
     pub fn calm(&self) -> Option<Step> {
         let mut list = Vec::new();
-        for n in 0..NODES {
+        for (n, p) in self.nodes.iter().enumerate() {
             list.push(Step::Back(n));
-            if self.nodes[n].link.state == Conn::Down {
+            if p.link.state == Conn::Down {
                 list.push(Step::Dial(n));
             }
-            if !self.nodes[n].link.connected() {
+            if !p.link.connected() {
                 list.push(Step::Connect(n));
             }
             list.extend([Step::HearOld(n), Step::Hear(n), Step::Read(n, true)]);
-            list.extend(
-                self.nodes[n]
-                    .calls
-                    .iter()
-                    .map(|c| Step::Arrive(n, c.id, false)),
-            );
+            list.extend(p.calls.iter().map(|c| Step::Arrive(n, c.id, false)));
             list.extend((0..SERVICES).map(|s| Step::Stopped(n, s)));
-            list.extend(works().map(|w| Step::Exit(n, w, End::NodeStopped)).filter(|s| {
-                matches!(s, Step::Exit(_, w, _) if self.nodes[n].runs.get(w).is_some_and(|p| p.stage == Stage::Dead))
-            }));
+            let dead = p.runs.iter().filter(|(_, r)| r.stage == Stage::Dead);
+            list.extend(dead.map(|(w, _)| Step::Exit(n, *w, End::NodeStopped)));
             list.extend(works().map(|w| Step::Start(n, w)));
         }
         list.into_iter().find(|s| self.can(s))
