@@ -204,7 +204,7 @@ for (const scheme of ["dark", "light"] as const)
     [1440, 900],
     [560, 480],
   ] as const)
-    test(`first run: two decisions, then the first chat (${scheme}, ${w}x${h})`, async ({ page }, info) => {
+    test(`first run: the account, its sign-in, a bot, then the first chat (${scheme}, ${w}x${h})`, async ({ page }, info) => {
       await page.setViewportSize({ width: w, height: h });
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
       await page.goto("/?state=first");
@@ -273,6 +273,9 @@ for (const scheme of ["dark", "light"] as const)
       await shot("6-api-key", "Connect");
       await change(page, (api) => void (api.notifyLater = true));
       await run.getByRole("button", { name: "Connect" }).click();
+      await expect(run.getByRole("textbox", { name: "Name" })).toHaveValue("scout");
+      await shot("7-first-bot", "Create bot");
+      await run.getByRole("button", { name: "Create bot" }).click();
 
       // Full chat, the list folded, the cursor in the composer.
       const greeting = page.getByTestId("first-chat");
@@ -281,7 +284,7 @@ for (const scheme of ["dark", "light"] as const)
       await expect(page.locator('[data-pane="primary"] [data-composer="primary"]')).toBeFocused();
       await expect(greeting.locator("[data-starter]")).toHaveCount(3);
       expect(await greeting.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
-      await page.screenshot({ path: info.outputPath("7-first-chat.png") });
+      await page.screenshot({ path: info.outputPath("8-first-chat.png") });
 
       // After the first answer the notifications offer lies in the chat, over no message and no control.
       await change(page, (api) => {
@@ -292,7 +295,7 @@ for (const scheme of ["dark", "light"] as const)
       });
       const offer = page.getByTestId("notify-offer");
       await expect(offer).toBeVisible();
-      await page.screenshot({ path: info.outputPath("8-first-answer.png") });
+      await page.screenshot({ path: info.outputPath("9-first-answer.png") });
       const o = (await offer.boundingBox())!;
       const title = (await page.getByTestId("chat-title-trigger").boundingBox())!;
       const first = (await page.getByText("hello", { exact: true }).boundingBox())!;
@@ -351,6 +354,8 @@ for (const scheme of ["dark", "light"] as const)
     await run.getByLabel("Code from Claude").fill("authcode-123#state");
     await shot("3-code");
     await run.getByRole("button", { name: "Finish signing in" }).click();
+    await shot("4-first-bot");
+    await run.getByRole("button", { name: "Create bot" }).click();
     await expect(run).toHaveCount(0);
     await expect(card.locator('[data-pane="primary"] [data-composer="primary"]')).toBeFocused();
     await expect(page.getByRole("button", { name: /^Switch chat/ })).toContainText("scout");
