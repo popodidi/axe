@@ -287,6 +287,17 @@ fn alive(pid: Pid) -> bool {
     !matches!(state, None | Some('Z' | 'X'))
 }
 
+/// Waits until none of `pids` is alive.
+fn gone(pids: &[Pid]) {
+    for _ in 0..200_000 {
+        if !pids.iter().any(|p| alive(*p)) {
+            return;
+        }
+        wait(100);
+    }
+    panic!("{pids:?} do not end");
+}
+
 impl Machine {
     /// Nothing it said on this connection arrives any more.
     fn nothing_up(&mut self) {
@@ -407,7 +418,7 @@ bot_args = ["--bot"]
         c.stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log);
-        self.at[n].child = Some(c.spawn().unwrap());
+        self.at[n].child = Some(dies_with_us(&mut c).spawn().unwrap());
     }
 
     // --- Rest: every thread sleeps, and nothing new came.
@@ -614,7 +625,8 @@ impl Rig {
                     self.at[n].held.clear();
                     let s = match how.code() {
                         Some(REFUSED) => Saw::Refuses,
-                        code => Saw::Exits(code == Some(0)),
+                        Some(code @ (0 | 1)) => Saw::Exits(code == 0),
+                        _ => return Err(format!("the program of node {n} broke: {how}")),
                     };
                     self.b.model.saw(n, s)?;
                 }
@@ -704,6 +716,12 @@ impl Rig {
             };
             self.b.model.saw(n, s)?;
         }
+        // Two threads of a node may ask in the same instant.
+        self.at[n].held.sort_by_cached_key(|h| {
+            let r = h.req.as_ref()?;
+            let v: Value = serde_json::from_slice(&r.body).unwrap_or_default();
+            Some((r.path.join("/"), v["op"].to_string()))
+        });
         for i in 0..self.at[n].held.len() {
             let h = &self.at[n].held[i];
             let Some(r) = h.req.as_ref().filter(|_| matches!(h.what, What::Unread)) else {
@@ -1250,9 +1268,7 @@ impl Rig {
             .open(self.path("procs").join(format!("{pid}.in")))
             .unwrap();
         f.write_all(format!("{how}\n").as_bytes()).unwrap();
-        while alive(pid) {
-            wait(100);
-        }
+        gone(&[pid]);
     }
 
     fn take(&mut self, d: &Do) -> Result<(), String> {
@@ -1355,9 +1371,7 @@ impl Rig {
             all.iter().for_each(|p| kill(*p, libc::SIGSTOP));
             all.iter().for_each(|p| kill(*p, libc::SIGKILL));
             c.wait().unwrap();
-            while all.iter().any(|p| alive(*p)) {
-                wait(100);
-            }
+            gone(&all);
         }
         self.at[n].procs.clear();
         self.at[n].held.clear();
@@ -1507,12 +1521,18 @@ const SHARE: &str = "AXE_TEST_NODE_SHARE";
 /// Where it writes what it reached.
 const REACHED: &str = "AXE_TEST_NODE_REACHED";
 
+/// Set for the process that runs it, under the one that keeps it.
+const KEPT: &str = "AXE_TEST_NODE_KEPT";
+
 /// Not a test of its own: a share of the sequences, with a clock of its own.
 #[test]
 fn a_share_of_the_suite() {
     let Ok(share) = std::env::var(SHARE) else {
         return;
     };
+    if std::env::var_os(KEPT).is_none() {
+        keep();
+    }
     let dir = tempfile::tempdir().unwrap();
     let clock = Shared::create(&dir.path().join("clock"), BEGIN);
     let mut all = Coverage::default();
@@ -1542,6 +1562,60 @@ fn a_share_of_the_suite() {
     }
     if let Some(file) = std::env::var_os(REACHED) {
         std::fs::write(file, all.text()).unwrap();
+    }
+}
+
+/// `c` is killed when the thread that starts it ends.
+fn dies_with_us(c: &mut Command) -> &mut Command {
+    use std::os::unix::process::CommandExt;
+    let set = || match unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    };
+    // SAFETY: one plain call of the kernel.
+    unsafe { c.pre_exec(set) }
+}
+
+/// Runs this program again as the share, and ends as it does. An agent whose
+/// node is gone falls to this process: it takes in every one that ended, and
+/// leaves none behind, however the share ended and also when it is itself
+/// told to end, or its parent is gone.
+fn keep() -> ! {
+    use std::sync::atomic::Ordering::SeqCst;
+    let stop = Arc::new(AtomicBool::new(false));
+    for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        signal(s, &stop);
+    }
+    // SAFETY: plain calls of the kernel.
+    unsafe {
+        assert_eq!(libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), 0);
+        assert_eq!(libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM), 0);
+    }
+    let mut c = Command::new(std::env::current_exe().unwrap());
+    c.args([&own("a_share_of_the_suite"), "--exact", "--nocapture"]);
+    let share = dies_with_us(c.env(KEPT, "1")).spawn().unwrap().id();
+    let mut code = None;
+    loop {
+        let mut how = 0;
+        // SAFETY: a place for a number. Nobody else here waits for a child.
+        match unsafe { libc::waitpid(-1, &mut how, libc::WNOHANG) } {
+            // None is left.
+            -1 => std::process::exit(code.unwrap_or(1)),
+            0 => {
+                if code.is_some() || stop.load(SeqCst) {
+                    let all = tree(std::process::id().into());
+                    all[1..].iter().for_each(|p| kill(*p, libc::SIGKILL));
+                }
+                wait(5000);
+            }
+            pid if pid as u32 == share => {
+                code = Some(match libc::WIFEXITED(how) {
+                    true => libc::WEXITSTATUS(how),
+                    false => 1,
+                });
+            }
+            _ => {}
+        }
     }
 }
 

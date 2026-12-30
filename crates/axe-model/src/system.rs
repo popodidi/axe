@@ -243,6 +243,9 @@ struct Side {
     room: bool,
     /// It takes no task, or no bot, although it has room.
     full: (bool, bool),
+    /// What it said of its room in the instant the server stopped waiting:
+    /// the server may go by any of these too.
+    maybe: Vec<(bool, (bool, bool))>,
     report: Option<Report>,
     /// It said something of its services since they were last looked at.
     news: bool,
@@ -830,6 +833,12 @@ impl System {
             self.announced(w, e);
         }
         self.sync(seen, &mut must)?;
+        let held = seen.services.iter().flatten().map(|s| s.1);
+        let new: Vec<i64> = held.filter(|f| *f > self.floor).collect();
+        need!(
+            new.iter().collect::<BTreeSet<_>>().len() == new.len(),
+            "two services got the same number: {new:?}"
+        );
         for (n, must) in must.iter_mut().enumerate() {
             must.extend(self.cancels(n));
         }
@@ -1118,16 +1127,30 @@ impl System {
             }
     }
 
-    /// Whether `w` may go to `n` now.
-    fn may_go(&self, w: Work, n: Node) -> bool {
+    /// `n` said what room it has: the server knows it for `sure`, or may
+    /// not have looked.
+    fn room(&mut self, n: Node, full: (bool, bool), sure: bool) {
+        let side = &mut self.nodes[n].side;
+        match sure {
+            true => side.maybe.clear(),
+            false => side.maybe.push((side.room, side.full)),
+        }
+        (side.room, side.full) = (true, full);
+    }
+
+    /// Whether `w` may (`sure`: must be able to) go to `n` now.
+    fn may_go(&self, w: Work, n: Node, sure: bool) -> bool {
         let p = &self.nodes[n];
         let its_own =
             w.0 != Kind::Task || (!p.draining && self.tasks[w.1].pinned.is_none_or(|to| to == n));
-        let full = match w.0 {
-            Kind::Task => p.side.full.0,
-            _ => p.side.full.1,
+        let has = |(room, full): &(bool, (bool, bool))| match w.0 {
+            Kind::Task => *room && !full.0,
+            _ => *room && !full.1,
         };
-        p.link.connected() && p.side.room && !full && !p.side.asked.contains_key(&w) && its_own
+        let last = (p.side.room, p.side.full);
+        let mut said = p.side.maybe.iter().chain([&last]);
+        let room = if sure { said.all(has) } else { said.any(has) };
+        p.link.connected() && room && !p.side.asked.contains_key(&w) && its_own
     }
 
     /// Whether `w` must go out: a node is there for it that did not refuse
@@ -1135,7 +1158,7 @@ impl System {
     fn must_go(&self, w: Work) -> bool {
         (0..NODES).any(|n| {
             let refused = self.nodes[n].side.refused.get(&w);
-            self.may_go(w, n) && refused.is_none_or(|at| at + REFUSED <= self.now)
+            self.may_go(w, n, true) && refused.is_none_or(|at| at + REFUSED <= self.now)
         })
     }
 
@@ -1191,7 +1214,7 @@ impl System {
                 self.hold[&w].name()
             );
             need!(
-                self.may_go(w, n),
+                self.may_go(w, n, false),
                 "{w} was offered to node {n}, which may not have it"
             );
             need!(
@@ -1424,19 +1447,15 @@ impl System {
                     let sure = !self.real || now < at + PATIENCE;
                     self.nodes[n].side.asked.remove(&work);
                     if let Some(full) = full {
-                        (self.nodes[n].side.room, self.nodes[n].side.full) = (true, full);
+                        self.room(n, full, sure);
                     }
                     self.nodes[n].known = (now + 60, now + 60);
                     let conn = self.nodes[n].conn;
                     self.said.push((n, conn, work, number, yes, sure));
                 }
             }
-            Msg::Room if !old => {
-                (self.nodes[n].side.room, self.nodes[n].side.full) = (true, (false, false));
-            }
-            Msg::Full { bots } if !old => {
-                (self.nodes[n].side.room, self.nodes[n].side.full) = (true, (true, !bots));
-            }
+            Msg::Room if !old => self.room(n, (false, false), true),
+            Msg::Full { bots } if !old => self.room(n, (true, !bots), true),
             Msg::Report(r) if !old => {
                 let side = &mut self.nodes[n].side;
                 if r.seq == 0 {

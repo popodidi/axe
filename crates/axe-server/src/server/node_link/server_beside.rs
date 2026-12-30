@@ -202,17 +202,18 @@ pub fn text(r: &Response) -> String {
 }
 
 /// What the server says when it refuses a request for the reasons the model
-/// knows. Any other failure is not a refusal.
-pub fn refused(r: &Response) -> Result<Reply, String> {
-    const WHY: [&str; 5] = [
+/// knows; `removed`: its node is. Any other failure is not a refusal.
+pub fn refused(r: &Response, removed: bool) -> Result<Reply, String> {
+    const WHY: [&str; 4] = [
         "task no longer claimed",
         "claim does not belong to dispatcher",
         "is stopped",
         " runs on ",
-        "stale dispatcher ownership",
     ];
     let said = text(r);
-    match matches!(r.status, 400..=409) && WHY.iter().any(|w| said.contains(w)) {
+    let known = WHY.iter().any(|w| said.contains(w))
+        || (removed && said.contains("stale dispatcher ownership"));
+    match matches!(r.status, 400..=409) && known {
         true => Ok(Reply::Refused),
         false => Err(format!("it failed: {} {said}", r.status)),
     }
@@ -731,7 +732,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                 }
                 _ => Reply::Done,
             },
-            _ => refused(r)?,
+            _ => refused(r, self.model.nodes[n].removed)?,
         };
         let removed = self.model.nodes[n].removed;
         let want = self.model.arrive(n, id, lost, got == Reply::Unknown)?;
@@ -779,7 +780,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
         let got = match r.status {
             200 => Reply::Done,
             _ if text(r).contains("stale_fence") => Reply::Stale,
-            _ => refused(r)?,
+            _ => refused(r, self.model.nodes[n].removed)?,
         };
         let want = self.model.arrive(n, c.id, lost, false)?;
         match want == got {

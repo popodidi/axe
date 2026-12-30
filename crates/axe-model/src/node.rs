@@ -16,7 +16,7 @@ use crate::holder::State as Hold;
 use crate::link::State as Conn;
 use crate::parts::{End, Kind, Run, TaskState, Work};
 use crate::system::{
-    works, Ask, Listed, Msg, Process, Report, Step, System, Told, NODES, SELF_FENCE, SERVICES,
+    works, Ask, Listed, Msg, Process, Report, Step, System, Told, Why, NODES, SELF_FENCE, SERVICES,
     TASKS,
 };
 use crate::{Node, Secs};
@@ -139,8 +139,11 @@ pub struct Machine {
     /// Said on this connection: that it has room (or not), its runs.
     said: (bool, bool),
     report: Option<Report>,
-    /// Runs it was told to end before it had them.
-    cancels: BTreeSet<Run>,
+    /// Runs it was told to end before it had them, and why.
+    cancels: BTreeMap<Run, BTreeSet<End>>,
+    /// The tasks it claimed and made no run for yet, by their number;
+    /// `true`: the server refused it one.
+    claims: BTreeMap<Work, (i64, bool)>,
     /// Its loop saw that the program is to go.
     saw: bool,
     /// When it last asked to cut each run.
@@ -177,7 +180,8 @@ impl Machine {
             free: 0,
             said: (false, false),
             report: None,
-            cancels: BTreeSet::new(),
+            cancels: BTreeMap::new(),
+            claims: BTreeMap::new(),
             saw: false,
             cuts: BTreeMap::new(),
             owed: BTreeMap::new(),
@@ -444,6 +448,7 @@ impl Whole {
                 m.services.clear();
                 m.keys.clear();
                 m.cancels.clear();
+                m.claims.clear();
                 m.declared.clear();
                 m.before.clear();
                 m.rests.clear();
@@ -461,6 +466,7 @@ impl Whole {
             Do::Reconcile(n) => {
                 self.sys.reconciled(n);
                 self.at[n].runs.clear();
+                self.at[n].claims.clear();
                 (self.at[n].pending, self.at[n].doubt) = (false, false);
             }
             Do::Leave(n) => {
@@ -468,7 +474,7 @@ impl Whole {
                 self.fault_on("node updated under", n);
             }
             Do::Halt(n) => {
-                self.at[n].life = Life::Stopping(now);
+                (self.at[n].life, self.at[n].saw) = (Life::Stopping(now), false);
                 self.fault_on("node stopped under", n);
             }
             _ => {}
@@ -542,13 +548,19 @@ impl Whole {
         at.heard = now;
         match m {
             Msg::Offer { work, number } => at.offers.push_back((work, number)),
-            Msg::Cancel { run, .. } => match at.runs.get_mut(&run) {
-                Some(m) => {
-                    m.doomed = true;
-                    m.ends.extend([End::Stopped, End::NodeStopped]);
+            Msg::Cancel { run, why, .. } => {
+                let end = match why {
+                    Why::Asked => End::Stopped,
+                    Why::Fenced => End::NodeStopped,
+                };
+                match at.runs.get_mut(&run) {
+                    Some(m) => {
+                        m.doomed = true;
+                        m.ends.insert(end);
+                    }
+                    None => drop(at.cancels.entry(run).or_default().insert(end)),
                 }
-                None => drop(at.cancels.insert(run)),
-            },
+            }
             Msg::Services { seq, list } => {
                 let old = std::mem::replace(&mut at.declared, list);
                 if !at.unread && !at.unsure && !at.leaves() {
@@ -617,10 +629,7 @@ impl Whole {
         let Some((c, reply)) = call else { return };
         let mut cancels = std::mem::take(&mut at.cancels);
         let mut mine = |run: Run, noted: bool| {
-            let ends = match cancels.remove(&run) {
-                true => BTreeSet::from([End::Stopped, End::NodeStopped]),
-                false => BTreeSet::new(),
-            };
+            let ends = cancels.remove(&run).unwrap_or_default();
             let m = Mine {
                 work: c.work,
                 number: c.number.unwrap_or_default(),
@@ -635,11 +644,19 @@ impl Whole {
             (run, m)
         };
         match (c.ask, reply) {
+            (Ask::Claim, Reply::Claimed(None)) => {
+                at.claims.insert(c.work, (c.number.unwrap_or_default(), false));
+            }
+            (Ask::GiveBack | Ask::Block, _) => drop(at.claims.remove(&c.work)),
+            (Ask::Start, Reply::Stale | Reply::Refused) => {
+                at.claims.entry(c.work).and_modify(|t| t.1 = true);
+            }
             (Ask::Claim, Reply::Claimed(Some(run))) => {
                 at.runs.extend([mine(run, false)]);
             }
             (Ask::Start, Reply::Started(run)) => {
                 at.runs.extend([mine(run, true)]);
+                at.claims.remove(&c.work);
             }
             (Ask::Key, r) if c.work.0 == Kind::Service => match r {
                 Reply::Done => drop(at.keys.insert(c.work.1, c.number)),
@@ -733,6 +750,7 @@ impl Whole {
             Saw::Up(work, run, pid) => self.up(n, work, run, pid)?,
             Saw::Gone(pid) => self.gone(n, pid, fenced)?,
             Saw::Exits(false) if self.at[n].fresh => {
+                self.left(n)?;
                 self.at[n].unlinked();
                 self.at[n].life = Life::Off;
             }
@@ -742,10 +760,10 @@ impl Whole {
                 if matches!(self.at[n].life, Life::Stopping(_))
                     && (self.at[n].busy || self.at[n].gave_up) =>
             {
+                self.left(n)?;
                 let at = &mut self.at[n];
-                let left = at.runs.values().filter(|m| m.pid.is_some()).count();
-                need!(left == 0, "node {n} stopped and left {left} processes");
                 at.unlinked();
+                at.claims.clear();
                 at.doubt = true;
                 (at.life, at.busy, at.declared) = (Life::Off, false, vec![]);
                 at.before.clear();
@@ -758,7 +776,9 @@ impl Whole {
             }
             // Its server does not know it any more, and says so.
             Saw::Exits(_) if self.sys.nodes[n].removed => {
+                self.left(n)?;
                 let at = &mut self.at[n];
+                at.claims.clear();
                 at.unlinked();
                 (at.life, at.busy, at.declared) = (Life::Off, false, vec![]);
                 at.before.clear();
@@ -771,12 +791,13 @@ impl Whole {
                     well && self.at[n].leaves(),
                     "the program of node {n} ended by itself (well: {well})"
                 );
+                self.left(n)?;
                 let at = &self.at[n];
                 need!(
-                    at.runs.is_empty() && at.services.is_empty(),
+                    at.runs.is_empty() && at.claims.is_empty(),
                     "the program of node {n} ended with {:?} and {:?} open",
                     at.runs,
-                    at.services
+                    at.claims
                 );
                 let at = &mut self.at[n];
                 at.unlinked();
@@ -795,6 +816,15 @@ impl Whole {
             }
         }
         Ok(None)
+    }
+
+    /// The program of `n` ended: nothing it ran is left.
+    fn left(&self, n: Node) -> Res {
+        let at = &self.at[n];
+        let runs = at.runs.values().filter_map(|m| m.pid);
+        let left: Vec<Pid> = runs.chain(at.services.values().map(|p| p.pid)).collect();
+        need!(left.is_empty(), "node {n} ended and left {left:?} running");
+        Ok(())
     }
 
     /// Something of `n` is unresolved, in its books or the server's.
@@ -836,9 +866,26 @@ impl Whole {
             let offer = (work, number.unwrap_or_default());
             let offered = at.offers.contains(&offer) || at.old_offers.contains(&offer);
             need!(offered, "{what}, but was offered {:?}", at.offers);
+            need!(
+                work.0 == Kind::Bot || !(at.leaves() && at.saw),
+                "{what}, but it is to go and takes no task"
+            );
             return Ok(());
         }
         if matches!(ask, Ask::Start | Ask::GiveBack | Ask::Block) {
+            let claim = at.claims.get(&work);
+            let held = claim.filter(|c| Some(c.0) == number);
+            let Some((_, refused)) = held else {
+                return Err(format!("{what}, but it claimed {claim:?}"));
+            };
+            // Nothing here makes its runtime sick; and what it could start
+            // it does not hand to the owner.
+            let may = match ask {
+                Ask::Start => !refused,
+                Ask::Block => *refused || stops,
+                _ => false,
+            };
+            need!(may, "{what}, with no reason to (refused: {refused})");
             return Ok(());
         }
         let ends = match at.life {
@@ -904,6 +951,7 @@ impl Whole {
                 since: now,
                 stopping: false,
             };
+            at.rests.remove(&work.1);
             let old = at.services.insert(work.1, new);
             need!(old.is_none(), "{work} runs twice on node {n}");
             return Ok(());
@@ -1092,6 +1140,9 @@ impl Whole {
         for (w, number) in &at.offers {
             out.push(looped(format!("answer the offer of {w} under {number}")));
         }
+        for w in at.claims.keys() {
+            out.push(looped(format!("start the claimed {w}")));
+        }
         for (run, m) in &at.runs {
             let w = m.work;
             if m.over && !m.told {
@@ -1278,7 +1329,11 @@ impl Whole {
         let p = &self.sys.nodes[n];
         let told = p.link.down.iter().any(|m| match &m.message {
             Msg::Cancel { work, .. } => *work == w,
-            Msg::Services { .. } => w.0 == Kind::Service,
+            Msg::Services { list, .. } => {
+                let runs = self.at[n].services.get(&w.1).map(|p| p.number);
+                let same = |t: &Told| t.service == w.1 && t.on && Some(t.number) == runs;
+                w.0 == Kind::Service && !list.iter().any(same)
+            }
             _ => false,
         });
         // It has the list, but its loop waits for an answer.
@@ -1447,6 +1502,15 @@ impl Whole {
                 self.sys.nodes[n].link.state == Conn::Live && at.life == Life::On,
                 "node {n} is not back"
             );
+            // Those it does not ask again until it is answered are over.
+            let once = |a: Ask| matches!(a, Ask::Key | Ask::Notice);
+            let mut open = self.sys.nodes[n].calls.iter().filter(|c| !once(c.ask));
+            let open = open.next();
+            need!(
+                !at.busy && open.is_none(),
+                "node {n} still waits for an answer (busy: {}) to {open:?}",
+                at.busy
+            );
             for w in works().filter(|w| w.0 != Kind::Service) {
                 let open = self.sys.open(w).filter(|o| o.node == n).map(|o| o.run);
                 let runs = at.runs.iter().filter(|(r, _)| !self.dropped(r));
@@ -1455,6 +1519,12 @@ impl Whole {
                 need!(
                     open == has,
                     "{w}: the server has run {open:?} on node {n}, which has {has:?}"
+                );
+                let h = &self.sys.hold[&w];
+                need!(
+                    open.is_some() || h.node() != Some(n),
+                    "node {n} holds {w} and runs nothing for it: {:?}",
+                    h.state
                 );
             }
             for i in 0..SERVICES {
@@ -1502,6 +1572,9 @@ pub fn declared() -> Declared {
             "node updated under its work",
             "server restarts under its work",
         ]),
+        joins: [Kind::Bot, Kind::Service]
+            .map(|k| format!("link lost, the node stops it: {}", k.name()))
+            .to_vec(),
         ..Declared::default()
     }
 }

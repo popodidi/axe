@@ -1,13 +1,19 @@
 //! Time that stands still until a test moves it, for the model suites
 //! beside this file. Every way the standard library, SQLite and tokio read
-//! the time or wait for it ends in one of the functions below, which take
-//! the place of the C library's in this test program:
+//! the time, and nearly every way they wait for it, ends in one of the
+//! functions below, which take the place of the C library's in this test
+//! program:
 //!
 //! - [`set`]: the clock of one thread, for a sequence that runs on it alone;
 //! - [`Shared`]: one clock for whole processes. A wait with a time limit
 //!   lasts until that time comes on the shared clock, so while the clock
 //!   stands still a process that waits really sleeps, and [`Shared::quiet`]
 //!   can tell that nobody has anything left to do.
+//!
+//! A wait for another thread with a time limit (`Condvar::wait_timeout`,
+//! `recv_timeout`, `park_timeout`) goes to the kernel by itself, with a
+//! time read here, which the kernel's own clock does not reach: the limit
+//! never comes. Nothing the suites look at may hang on one.
 //!
 //! All else in the test program keeps the real time.
 use std::cell::Cell;
