@@ -3,7 +3,7 @@ import { cmdkBundledWidgetItems, cmdkWidgetItems, isPinned, WIDGETS, type CmdkRe
 import type { Pin } from "@axe-os/api-types";
 import { actionIcons, controlHeight, headerIcons, kindIcons, type Icon } from "@axe-os/tokens";
 import { router } from "expo-router";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View, type AccessibilityActionEvent } from "react-native";
 import type { PanGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -23,6 +23,8 @@ import { Glyph, handleIcon, Mark, pinIcon, useScale } from "../ui/glyphs";
 import { T } from "../ui/text";
 
 const ROW = 56;
+/** How long the rest waits for the widgets bots made. */
+const PATIENCE_MS = 3000;
 const sheet = { shown: true, close: back };
 
 const iconOf = (item: string): Icon => builtIn(item)?.icon ?? (item.startsWith("doc:") ? kindIcons.doc : kindIcons.widget);
@@ -147,7 +149,16 @@ export default function PinsSheet() {
   const scale = useScale();
   const { pins } = usePins();
   const nameOf = usePinNames(pins);
-  const { widgets: made } = useMadeWidgets(true);
+  const { widgets: made, loading } = useMadeWidgets(true);
+  // No row moves under a finger: what can be pinned comes all at once, and the
+  // widgets that took too long go below what is there by then.
+  const [settled, setSettled] = useState<"whole" | "late" | null>(null);
+  useEffect(() => {
+    if (settled) return;
+    if (!loading) return setSettled("whole");
+    const timer = setTimeout(() => setSettled("late"), PATIENCE_MS);
+    return () => clearTimeout(timer);
+  }, [loading, settled]);
   const [holding, setHolding] = useState(false);
   const [finding, setFinding] = useState(false);
   const [problem, setProblem] = useState("");
@@ -171,7 +182,9 @@ export default function PinsSheet() {
   const onMove = useCallback((item: string, before: string | null) => change({ do: "move", item, before }), [change]);
   const rest = pins ? (WIDGETS as readonly Widget[]).filter((w) => w.overview && shows(w.id as WidgetId) && !isPinned(pins, `widget:${w.id}`)) : [];
 
-  const free = pins ? made.filter((w) => !isPinned(pins, `widget:${w.id}`)) : [];
+  const free = pins && !(settled === "late" && loading) ? made.filter((w) => !isPinned(pins, `widget:${w.id}`)) : [];
+  const pin = (item: string) => change({ do: "add", item, size: NEW_SIZE });
+  const builtIns = rest.map((w) => <Free key={w.id} item={`widget:${w.id}`} title={w.title} sub="Built in" onPin={pin} />);
 
   if (!signedIn) return null;
   return (
@@ -186,25 +199,28 @@ export default function PinsSheet() {
               <Arranged pins={pins} lay={lay} holdMs={0} onMove={onMove} onHolding={setHolding}>
                 {(pin, _, grip, held) => <Pinned pin={pin} name={nameOf(pin.item)} by={made.find((w) => `widget:${w.id}` === pin.item)?.by} grip={grip} held={held} change={change} move={move} />}
               </Arranged>
-              {rest.length + free.length > 0 && (
-                <T size="sub" weight="500" color="textTertiary" accessibilityRole="header" style={s.heading}>
-                  Not pinned
-                </T>
+              {settled && (
+                <>
+                  {rest.length + free.length > 0 && (
+                    <T size="sub" weight="500" color="textTertiary" accessibilityRole="header" style={s.heading}>
+                      Not pinned
+                    </T>
+                  )}
+                  {settled === "late" && builtIns}
+                  {free.map((w) => (
+                    <Free key={w.id} item={`widget:${w.id}`} title={w.title} sub={w.by} onPin={pin} />
+                  ))}
+                  {settled === "whole" && builtIns}
+                  <Pressable accessibilityRole="button" onPress={() => setFinding(true)} style={({ pressed }) => [s.row, { minHeight: ROW * scale }, pressed && s.pressed]}>
+                    <View style={[s.lead, { width: 28 * scale }]}>
+                      <Glyph icon={actionIcons.search} size={20} />
+                    </View>
+                    <T size="row" color="textTertiary" style={s.fill}>
+                      Find a doc or widget…
+                    </T>
+                  </Pressable>
+                </>
               )}
-              {free.map((w) => (
-                <Free key={w.id} item={`widget:${w.id}`} title={w.title} sub={w.by} onPin={(item) => change({ do: "add", item, size: NEW_SIZE })} />
-              ))}
-              {rest.map((w) => (
-                <Free key={w.id} item={`widget:${w.id}`} title={w.title} sub="Built in" onPin={(item) => change({ do: "add", item, size: NEW_SIZE })} />
-              ))}
-              <Pressable accessibilityRole="button" onPress={() => setFinding(true)} style={({ pressed }) => [s.row, { minHeight: ROW * scale }, pressed && s.pressed]}>
-                <View style={[s.lead, { width: 28 * scale }]}>
-                  <Glyph icon={actionIcons.search} size={20} />
-                </View>
-                <T size="row" color="textTertiary" style={s.fill}>
-                  Find a doc or widget…
-                </T>
-              </Pressable>
             </ScrollView>
           ))}
       </SheetFrame>

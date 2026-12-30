@@ -198,6 +198,41 @@ test("search and the pin sheet list it with who made it; its pin opens over the 
   expect(screen.getByTestId("store-widget", { includeHiddenElements: true }).props.paused).toBe(true);
 });
 
+describe("in the pin sheet no row moves under a finger", () => {
+  const rows = () => screen.queryAllByTestId(/^free-/).map((r) => r.props.testID);
+  const builtIns = ["free-widget:axe.tasks", "free-widget:axe.runs", "free-widget:axe.services"];
+  /** The sheet, while the server keeps back what the widget is. */
+  const waiting = async () => {
+    const real = global.fetch;
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    global.fetch = (async (...a: Parameters<typeof fetch>) => (String(a[0]).includes("/api/docs/file") && (await held), real(...a))) as typeof fetch;
+    server.pins = [{ item: "widget:axe.pulse", size: "small" }, { item: "widget:axe.fleet", size: "small" }];
+    await start("/");
+    await screen.findByLabelText("Search");
+    await act(async () => require("expo-router").router.push("/pins"));
+    await screen.findByTestId("off-widget:axe.fleet");
+    await later();
+    return () => act(async () => answer());
+  };
+
+  test("what can be pinned comes all at once", async () => {
+    const answer = await waiting();
+    expect(rows()).toEqual([]);
+    expect(screen.queryByText("Not pinned")).toBeNull();
+    await answer();
+    await waitFor(() => expect(rows()).toEqual(["free-widget:school-map", ...builtIns]));
+  });
+
+  test("a widget that takes too long goes below the rest", async () => {
+    const answer = await waiting();
+    await later(3000);
+    expect(rows()).toEqual(builtIns);
+    await answer();
+    await waitFor(() => expect(rows()).toEqual([...builtIns, "free-widget:school-map"]));
+  });
+});
+
 test("the page: closed by its headers, its text as large as the phone's, wider than the screen if it must", () => {
   const p = widgetPage({ minWidth: 700, scale: 3 });
   expect(p.csp).toMatch(/default-src 'none'.*connect-src 'none'.*sandbox allow-scripts$/);
