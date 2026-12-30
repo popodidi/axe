@@ -4,7 +4,8 @@ import type { Pin, PinSize } from "@axe-os/api-types";
 import { headerIcons } from "@axe-os/tokens";
 import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { Pressable, StyleSheet, useWindowDimensions, View, type AccessibilityActionEvent, type GestureResponderHandlers } from "react-native";
+import { Pressable, StyleSheet, useWindowDimensions, View, type AccessibilityActionEvent } from "react-native";
+import type { PanGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { usePinNames, type PinName } from "../hooks";
 import type { PinChange } from "../pins";
@@ -14,7 +15,7 @@ import { useTheme } from "../theme";
 import { chevronIcon, Glyph, listIcon, plusIcon } from "../ui/glyphs";
 import { Menu, MenuItem, usePick } from "../ui/menu";
 import { T } from "../ui/text";
-import { announceMove, Arranged, beforeWhich, MOVES } from "./arrange";
+import { announceMove, Arranged, beforeWhich, Grip, MOVES } from "./arrange";
 import { EDGE, GAP, gridOf, layOut, MOST, type Place, type Rect } from "./layout";
 import { useTileScale } from "./parts";
 import { Tile } from "./tile";
@@ -77,7 +78,7 @@ type OneProps = {
   pin: Pin;
   at: Place;
   name: PinName;
-  grip: GestureResponderHandlers;
+  grip: PanGesture;
   held: boolean;
   arranging: boolean;
   inSight: boolean;
@@ -109,7 +110,7 @@ function One({ pin, at, name, grip, held, arranging, inSight, moving, onMenu, on
   };
   return (
     <>
-      <View {...(arranging ? grip : null)} style={held && s.tilted}>
+      <Grip gesture={grip} style={held && s.tilted}>
         <Pressable
           ref={ref}
           testID={`pin-${item}`}
@@ -124,7 +125,7 @@ function One({ pin, at, name, grip, held, arranging, inSight, moving, onMenu, on
         >
           <Tile pin={pin} name={name} width={at.width} height={at.height} inSight={inSight} moving={moving} label={setWords} lifted={held} />
         </Pressable>
-      </View>
+      </Grip>
       {arranging && !held && (
         <Pressable testID={`unpin-${item}`} accessibilityRole="button" accessibilityLabel={`Unpin ${name.title}`} hitSlop={12} onPress={() => change({ do: "remove", item })} style={({ pressed }) => [s.off, { backgroundColor: theme.textSecondary }, pressed && s.pressed]}>
           <Glyph icon={headerIcons.close} size={15} color="bg" />
@@ -179,7 +180,7 @@ export function HomePins({ pins, inSight, moving, arranging, onArrange, onHoldin
   const sizes = held ? pinSizes(held.item) : [];
   return (
     <View style={{ marginHorizontal: EDGE }}>
-      <Arranged pins={pins} lay={lay} holdMs={HOLD_MS} outline={22} extra={more?.flat ? top - height + flat : 0} onMove={onMove} onHolding={onHolding}>
+      <Arranged pins={pins} lay={lay} holdMs={HOLD_MS} on={arranging} outline={22} extra={more?.flat ? top - height + flat : 0} onMove={onMove} onHolding={onHolding}>
         {(pin, at, grip, held) => <One pin={pin} at={at} name={nameOf(pin.item)} grip={grip} held={held} arranging={arranging} inSight={inSight} moving={moving} onMenu={onMenu} onArrange={arrange} change={change} move={move} />}
       </Arranged>
       {more && <PinTile rect={more} onPress={() => router.push("/pins")} />}

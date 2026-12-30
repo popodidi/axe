@@ -5,13 +5,21 @@
  */
 import type { Pin } from "@axe-os/api-types";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, Animated, PanResponder, StyleSheet, View, type GestureResponderHandlers } from "react-native";
+import { AccessibilityInfo, Animated, StyleSheet, View, type ViewProps } from "react-native";
+import { GestureDetector, usePanGesture, type PanGesture, type PanGestureConfig } from "react-native-gesture-handler";
 import { useTheme } from "../theme";
 import { useStill } from "./graph";
 import { after, orderAt, type Layout, type Place } from "./layout";
 
-/** How far a finger may stray before the hold that picks a tile up is a scroll. */
-const STRAY = 8;
+/** The part of a thing that is held to move it. The gesture is a native one: in a sheet, iOS would take one of React Native's own for a pull at the sheet. */
+export const Grip = ({ gesture, ...rest }: { gesture: PanGesture } & ViewProps) => (
+  <GestureDetector gesture={gesture}>
+    <View collapsable={false} {...rest} />
+  </GestureDetector>
+);
+
+/** Its callbacks are ordinary functions: written into the call itself, they would be made for the UI thread. */
+const useGrip = (config: PanGestureConfig) => usePanGesture(config);
 
 type Held = { item: string; order: readonly Pin[] };
 
@@ -19,6 +27,7 @@ export function Arranged({
   pins,
   lay,
   holdMs,
+  on = true,
   outline,
   extra = 0,
   onMove,
@@ -30,6 +39,8 @@ export function Arranged({
   lay: (pins: readonly Pin[]) => Layout;
   /** How long a finger rests on a thing before it is held. 0: at once, for a handle. */
   holdMs: number;
+  /** Things can be held. */
+  on?: boolean;
   /** The corners of the empty place under the one held; without it none is drawn. */
   outline?: number;
   /** Room below for what is not a pin. */
@@ -37,8 +48,8 @@ export function Arranged({
   onMove: (item: string, before: string | null) => void;
   /** While one is held the list around must not scroll. */
   onHolding: (on: boolean) => void;
-  /** `grip` goes on the part that is held. */
-  children: (pin: Pin, at: Place, grip: GestureResponderHandlers, held: boolean) => ReactNode;
+  /** `grip` is for the `Grip` around the part that is held. */
+  children: (pin: Pin, at: Place, grip: PanGesture, held: boolean) => ReactNode;
 }) {
   const theme = useTheme();
   const still = useStill();
@@ -75,65 +86,54 @@ export function Arranged({
       {empty && <View style={[s.empty, { left: empty.x, top: empty.y, width: empty.width, height: empty.height, borderRadius: outline, borderColor: theme.borderColor }]} />}
       {pins.map((pin) => {
         const at = places.find((p) => p.item === pin.item);
-        return at && <Movable key={pin.item} pin={pin} at={at} held={there?.item === pin.item} still={still} holdMs={holdMs} pick={pick} over={over} drop={drop} draw={children} />;
+        return at && <Movable key={pin.item} pin={pin} at={at} held={there?.item === pin.item} still={still} holdMs={holdMs} on={on} pick={pick} over={over} drop={drop} draw={children} />;
       })}
     </View>
   );
 }
 
-const Movable = memo(function Movable({ pin, at, held, still, holdMs, pick, over, drop, draw }: {
+const Movable = memo(function Movable({ pin, at, held, still, holdMs, on, pick, over, drop, draw }: {
   pin: Pin;
   at: Place;
   held: boolean;
   still: boolean;
   holdMs: number;
+  on: boolean;
   pick: (item: string) => void;
   over: (item: string, x: number, y: number) => void;
   drop: (item: string, keep: boolean) => void;
-  draw: (pin: Pin, at: Place, grip: GestureResponderHandlers, held: boolean) => ReactNode;
+  draw: (pin: Pin, at: Place, grip: PanGesture, held: boolean) => ReactNode;
 }) {
   const pos = useRef(new Animated.ValueXY({ x: at.x, y: at.y })).current;
-  const now = useRef({ at, holdMs });
-  now.current = { at, holdMs };
   const { item } = pin;
-
-  const grip = useMemo(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let from: Place | null = null;
-    const lift = () => {
-      from = now.current.at;
+  /** Where it stood when it was picked up. */
+  const from = useRef<Place | null>(null);
+  const end = (keep: boolean) => {
+    if (from.current) drop(item, keep);
+    from.current = null;
+  };
+  const grip = useGrip({
+    testID: `drag-${item}`,
+    enabled: on,
+    disableReanimated: true,
+    // Before the hold a finger that moves scrolls the page. A handle is held as soon as the finger moves at all.
+    ...(holdMs ? { activateAfterLongPress: holdMs } : { minDistance: 1 }),
+    onActivate: () => {
+      from.current = at;
       pos.stopAnimation();
       pick(item);
-    };
-    const end = (keep: boolean) => () => {
-      clearTimeout(timer);
-      if (from) drop(item, keep);
-      from = null;
-    };
-    const pan = PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onStartShouldSetPanResponderCapture: () => true,
-      onPanResponderGrant: () => {
-        if (now.current.holdMs === 0) lift();
-        else timer = setTimeout(lift, now.current.holdMs);
-      },
-      onPanResponderMove: (_, g) => {
-        if (!from) {
-          if (Math.hypot(g.dx, g.dy) > STRAY) clearTimeout(timer);
-          return;
-        }
-        pos.setValue({ x: from.x + g.dx, y: from.y + g.dy });
-        over(item, from.x + g.dx + from.width / 2, from.y + g.dy + from.height / 2);
-      },
-      onPanResponderTerminationRequest: () => !from,
-      // Until it is held, a finger that moves scrolls the page.
-      onShouldBlockNativeResponder: () => now.current.holdMs === 0,
-      onPanResponderRelease: end(true),
-      onPanResponderTerminate: end(false),
-    });
-    return { handlers: pan.panHandlers, end: end(false) };
-  }, [drop, item, over, pick, pos]);
-  useEffect(() => grip.end, [grip]);
+    },
+    onUpdate: ({ translationX: dx, translationY: dy }) => {
+      const f = from.current;
+      if (!f) return;
+      pos.setValue({ x: f.x + dx, y: f.y + dy });
+      over(item, f.x + dx + f.width / 2, f.y + dy + f.height / 2);
+    },
+    onFinalize: ({ canceled }) => end(!canceled),
+  });
+  const ended = useRef(end);
+  ended.current = end;
+  useEffect(() => () => ended.current(false), []);
 
   const { x, y } = at;
   const first = useRef(true);
@@ -148,7 +148,7 @@ const Movable = memo(function Movable({ pin, at, held, still, holdMs, pick, over
     return () => go.stop();
   }, [held, pos, still, x, y]);
 
-  return <Animated.View style={[s.thing, { width: at.width, height: at.height, transform: [{ translateX: pos.x }, { translateY: pos.y }] }, held && s.held]}>{draw(pin, at, grip.handlers, held)}</Animated.View>;
+  return <Animated.View style={[s.thing, { width: at.width, height: at.height, transform: [{ translateX: pos.x }, { translateY: pos.y }] }, held && s.held]}>{draw(pin, at, grip, held)}</Animated.View>;
 });
 
 /** What moves a thing without dragging it. */

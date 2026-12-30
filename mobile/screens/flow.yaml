@@ -43,6 +43,9 @@ appId: io.axeos.mobile.edge
 - tapOn: "Arrange"
 - extendedWaitUntil: { visible: { id: "unpin-widget:axe.fleet" }, timeout: 10000 }
 - takeScreenshot: 12-arrange-${MODE}
+# So slowly that the finger is still there when the tile is picked up.
+- swipe: { start: "15%,42%", end: "15%,30%", duration: 5000 }
+- extendedWaitUntil: { visible: { id: "pin-widget:axe.fleet", below: { id: "pin-doc:ops/slow-checkout.md" } }, timeout: 10000 }
 - tapOn: { id: "unpin-widget:axe.fleet" }
 - extendedWaitUntil: { notVisible: { id: "pin-widget:axe.fleet" }, timeout: 10000 }
 - tapOn: { id: "arrange-done" }
@@ -51,6 +54,7 @@ appId: io.axeos.mobile.edge
 - tapOn: { id: "free-widget:axe.fleet" }
 - extendedWaitUntil: { visible: { id: "off-widget:axe.fleet" }, timeout: 10000 }
 - takeScreenshot: 13-pin-sheet-${MODE}
+# iOS must not take the handle for a pull at the sheet.
 - swipe: { from: { id: "grip-doc:ops/slow-checkout.md" }, direction: DOWN, duration: 1500 }
 - extendedWaitUntil: { visible: { id: "row-doc:ops/slow-checkout.md", below: { id: "row-widget:axe.fleet" } }, timeout: 10000 }
 - tapOn: "Close"

@@ -4,7 +4,8 @@ import type { Pin } from "@axe-os/api-types";
 import { actionIcons, controlHeight, headerIcons, kindIcons, type Icon } from "@axe-os/tokens";
 import { router } from "expo-router";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View, type AccessibilityActionEvent, type GestureResponderHandlers } from "react-native";
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, useWindowDimensions, View, type AccessibilityActionEvent } from "react-native";
+import type { PanGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { back } from "../back";
 import { builtIn, usePinNames, usePins, useSignedIn, type PinName } from "../hooks";
@@ -16,7 +17,7 @@ import { useSearch } from "../search";
 import { session } from "../session";
 import { PINS_DETENTS } from "../sheet-size";
 import { GUTTER, useTheme } from "../theme";
-import { announceMove, Arranged, beforeWhich, MOVES } from "../tiles/arrange";
+import { announceMove, Arranged, beforeWhich, Grip, MOVES } from "../tiles/arrange";
 import { stack } from "../tiles/layout";
 import { Glyph, handleIcon, Mark, pinIcon, useScale } from "../ui/glyphs";
 import { T } from "../ui/text";
@@ -57,7 +58,7 @@ function Free({ item, title, sub, onPin }: { item: string; title: string; sub: s
   );
 }
 
-function Pinned({ pin, name, grip, held, change, move }: { pin: Pin; name: PinName; grip?: GestureResponderHandlers; held?: boolean; change: (c: PinChange) => void; move?: (item: string, to: "earlier" | "later") => void }) {
+function Pinned({ pin, name, grip, held, change, move }: { pin: Pin; name: PinName; grip?: PanGesture; held?: boolean; change: (c: PinChange) => void; move?: (item: string, to: "earlier" | "later") => void }) {
   const theme = useTheme();
   const scale = useScale();
   const { item } = pin;
@@ -71,9 +72,9 @@ function Pinned({ pin, name, grip, held, change, move }: { pin: Pin; name: PinNa
         <Glyph icon={headerIcons.close} size={17} color="textSecondary" />
       </Pressable>
       {grip && (
-        <View testID={`grip-${item}`} accessible accessibilityRole="adjustable" accessibilityLabel={`Move ${name.title}`} accessibilityActions={[...MOVES, { name: "increment" }, { name: "decrement" }]} onAccessibilityAction={(e) => (e.nativeEvent.actionName === "increment" ? move?.(item, "later") : e.nativeEvent.actionName === "decrement" ? move?.(item, "earlier") : onAction(e))} {...grip} style={s.button}>
+        <Grip gesture={grip} testID={`grip-${item}`} accessible accessibilityRole="adjustable" accessibilityLabel={`Move ${name.title}`} accessibilityActions={[...MOVES, { name: "increment" }, { name: "decrement" }]} onAccessibilityAction={(e) => (e.nativeEvent.actionName === "increment" ? move?.(item, "later") : e.nativeEvent.actionName === "decrement" ? move?.(item, "earlier") : onAction(e))} style={s.button}>
           <Glyph icon={handleIcon} size={19} color="textSecondary" />
-        </View>
+        </Grip>
       )}
     </View>
   );

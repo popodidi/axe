@@ -7,6 +7,7 @@ import * as SecureStore from "expo-secure-store";
 // @ts-expect-error It has no types.
 import MockNativeMethods from "@react-native/jest-preset/jest/MockNativeMethods";
 import { BackHandler, AccessibilityInfo, AppState, Dimensions, Keyboard, Platform, StyleSheet, type AppStateStatus } from "react-native";
+import { createGestureController } from "react-native-gesture-handler/jest-utils";
 import { SAMPLE_NOW, sampleLoad, sampleNodes, sampleRuntimes, sampleServices, sampleTasks } from "../../packages/client-core/src/widget-sample";
 import { follow } from "./links";
 import { session } from "./session";
@@ -87,19 +88,12 @@ async function hold(item: string) {
 }
 const doAction = (el: ReturnType<typeof tile>, actionName: string) => fireEvent(el, "accessibilityAction", { nativeEvent: { actionName } });
 
-/** A finger on what has `grip`, from its place by `moves` and up. */
-async function drag(grip: ReturnType<typeof tile>, moves: [number, number][], holdMs: number) {
-  let t = Date.now();
-  let last: [number, number] = [0, 0];
-  const at = ([x, y]: [number, number]) => {
-    const touch = { touchActive: true, startPageX: 0, startPageY: 0, startTimeStamp: 1, currentPageX: x, currentPageY: y, currentTimeStamp: ++t, previousPageX: last[0], previousPageY: last[1], previousTimeStamp: t - 1 };
-    last = [x, y];
-    return { nativeEvent: { touches: [{}], changedTouches: [] }, persist() {}, touchHistory: { numberActiveTouches: 1, indexOfSingleActiveTouch: 0, mostRecentTimeStamp: t, touchBank: [touch] } };
-  };
-  await fireEvent(grip, "responderGrant", at([0, 0]));
-  if (holdMs) await act(async () => jest.advanceTimersByTime(holdMs));
-  for (const m of moves) await fireEvent(grip, "responderMove", at(m));
-  await fireEvent(grip, "responderRelease", { ...at(moves.at(-1)!), nativeEvent: { touches: [], changedTouches: [] } });
+/** A finger that holds `item`, moves it from its place by `moves` and lets go. */
+async function drag(item: string, moves: [number, number][]) {
+  const finger = createGestureController(`drag-${item}`);
+  await act(async () => (finger.begin(), finger.activate()));
+  for (const [translationX, translationY] of moves) await act(async () => finger.update({ translationX, translationY }));
+  await act(async () => finger.end());
   await rest(100);
 }
 
@@ -215,14 +209,13 @@ test("arranging: x takes one off, a drag moves one, Done ends it", async () => {
   // A tap on a tile opens nothing now.
   await fireEvent.press(tile(PULSE));
   expect(path()).toBe("/");
-  const grip = tile(FLEET).parent!;
-  await drag(grip as never, [[0, -60], [60, -120]], 200);
+  await drag(FLEET, [[0, -60], [60, -120]]);
   await waitFor(() => expect(pinned()).toEqual([FLEET, PULSE]));
   expect(tiles()).toEqual([FLEET, PULSE]);
-  // A finger that moves before the hold scrolls the page.
-  await drag(grip as never, [[0, 60], [0, 160]], 0);
-  expect(pinned()).toEqual([FLEET, PULSE]);
   await press("Done");
+  // Now a finger scrolls the page.
+  await drag(FLEET, [[0, 60], [0, 160]]);
+  expect(pinned()).toEqual([FLEET, PULSE]);
   expect(screen.queryByRole("button", { name: /^Unpin / })).toBeNull();
 });
 
@@ -417,7 +410,7 @@ describe("the Pin tile", () => {
 
   test("a handle moves a row", async () => {
     await open();
-    await drag(screen.getByTestId(`grip-${NOTE}`), [[0, -60], [0, -110]], 0);
+    await drag(NOTE, [[0, -60], [0, -110]]);
     await waitFor(() => expect(pinned()).toEqual([NOTE, PULSE, FLEET]));
     await doAction(screen.getByTestId(`grip-${FLEET}`), "earlier");
     await waitFor(() => expect(pinned()).toEqual([NOTE, FLEET, PULSE]));

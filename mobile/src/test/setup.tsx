@@ -57,3 +57,6 @@ jest.mock("react-native-webview", () => {
   const { View } = require("react-native");
   return { WebView: (props: object) => <View {...props} /> };
 });
+
+// Reanimated's own stand-in does not load here. Only the gestures look at it, and none of ours uses it.
+jest.mock("react-native-reanimated/mock", () => ({ default: { createAnimatedComponent: (c: unknown) => c }, isSharedValue: () => false }));
