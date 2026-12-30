@@ -1,0 +1,119 @@
+/* The find field in a pane's or a preview's header. */
+.bar {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: var(--find-bar-max);
+}
+
+/* A narrow header is all find's. */
+[data-find-full] > .bar,
+[data-find-full] > * > .bar {
+  max-width: none;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--find-field-height);
+  padding: 0 var(--space-10px);
+  border-radius: var(--radius-sm);
+  background: var(--find-field-bg);
+  cursor: text;
+}
+
+.icon {
+  width: var(--canvas-action-icon);
+  height: var(--canvas-action-icon);
+  display: block;
+  flex: none;
+}
+
+.field .icon {
+  width: var(--canvas-tab-icon-size);
+  height: var(--canvas-tab-icon-size);
+  color: var(--text-tertiary);
+}
+
+.input {
+  appearance: none;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+
+.input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.count {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.count:empty {
+  display: none;
+}
+
+.arrow,
+.done {
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  height: var(--canvas-action-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition:
+    background-color var(--transition-hover),
+    opacity var(--transition-hover);
+}
+
+.arrow {
+  width: var(--canvas-action-size);
+  margin-left: var(--space-6px);
+}
+
+.done {
+  margin-left: var(--space-6px);
+  padding: 0 var(--space-1);
+  font: inherit;
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+}
+
+.arrow:hover:not(:disabled),
+.done:hover,
+.arrow:focus-visible,
+.done:focus-visible {
+  background: var(--surface-hover);
+  outline: none;
+}
+
+.arrow:active:not(:disabled),
+.done:active {
+  background: var(--surface-selected);
+}
+
+.arrow:disabled {
+  opacity: 0.32;
+  cursor: default;
+}

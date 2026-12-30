@@ -86,6 +86,19 @@ export function isChildViewAppKey(input: BeforeInputLike, platform: NodeJS.Platf
 }
 
 /**
+ * Find's keys in a focused child view, which the renderer acts on
+ * (renderer/find/find.ts): `Cmd+F` always; `Cmd+G`, `Cmd+Shift+G` and `Esc`
+ * only while find is open on that view (`finding`), else they are the page's.
+ */
+export function isFindKey(input: BeforeInputLike, finding: boolean, platform: NodeJS.Platform = process.platform): boolean {
+  if (input.type !== "keyDown" || input.alt) return false;
+  if (input.key === "Escape") return finding && !input.shift && !input.meta && !input.control;
+  const primary = platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
+  const key = input.key.toLowerCase();
+  return primary && ((key === "f" && !input.shift) || (key === "g" && finding));
+}
+
+/**
  * Matches `Cmd+L` (macOS) / `Ctrl+L` (elsewhere): focus and select a web
  * pane's address field, as in a web browser (task 4282). Shift, Alt and the
  * other primary modifier make it no match.

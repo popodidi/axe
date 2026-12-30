@@ -29,6 +29,10 @@
  * restarted at once; with runs, the restart waits (`core.runs`) until they
  * finish, or until the user restarts now.
  *
+ * A status that cannot be read (`StatusUnknown`) is not "stopped": the
+ * look changes nothing and the next one tries again, and a start that
+ * fails on it stops no daemon.
+ *
  * A remote profile's local node enrolls with its own key before its first
  * start (`enroll.prepare`, node-enroller.ts); a failed enrollment is a
  * node that failed to start.
@@ -39,6 +43,7 @@
  */
 import type { Activation, PartStatus, SwitchStep } from "../../shared/profiles";
 import type { ClientPart, NodePart, Pointers, ServerPart, StopHow } from "./parts";
+import { StatusUnknown } from "../supervisor/daemon-supervisor";
 import { serverUrlOf, type Profile, type ProfileStore } from "./profile-store";
 
 export type ActivatorDeps = {
@@ -82,6 +87,8 @@ export class ProfileActivator {
   private closed = false;
   /** Bumped by every job: a `refresh` that overlapped one is dropped. */
   private gen = 0;
+  /** The last look could not read a daemon's status (logged once). */
+  private unread = false;
 
   constructor(private readonly d: ActivatorDeps) {
     this.state = { activeId: d.store.activeId, phase: "idle", server: "off", node: "off" };
@@ -249,12 +256,14 @@ export class ProfileActivator {
       this.running.server = target;
       server = await this.d.server.start(target);
     } catch (e) {
-      await this.stopServer();
       // Nothing of the target stays up: also a node Desktop left running
-      // for it before a relaunch.
+      // for it before a relaunch. Unless what runs is not known: a healthy
+      // daemon stays, tracked for the next request.
+      const unknown = e instanceof StatusUnknown;
+      if (!unknown) await this.stopServer();
       if (target.node.enabled) {
         this.running.node = target;
-        await this.stopNode("force");
+        if (!unknown) await this.stopNode("force");
       }
       return this.set({ phase: "failed", step: undefined, target: undefined, server: "failed", error: `Server: ${message(e)}` });
     }
@@ -269,8 +278,11 @@ export class ProfileActivator {
         const node = await this.d.node.start(ready, { url: serverUrlOf(ready), nodeKey: this.d.store.secret(ready.node.tokenRef) });
         this.set({ node });
       } catch (e) {
-        await this.stopNode();
-        nodeError = `Local node: ${message(e)}`;
+        // Not known how it stands: it stays, and the next look says.
+        if (!(e instanceof StatusUnknown)) {
+          await this.stopNode();
+          nodeError = `Local node: ${message(e)}`;
+        }
         this.set({ node: "failed", nodeError: message(e) });
       }
     }
@@ -310,8 +322,20 @@ export class ProfileActivator {
   /** How the active profile's parts stand now, its node's active runs,
    * and whether a Desktop upgrade left its daemons on an older `axe`
    * (restarted at once when idle; else when the runs finish). Changes
-   * nothing unless that restart is due. */
+   * nothing unless that restart is due, or when a status cannot be read:
+   * the next look tries again. */
   async refresh() {
+    try {
+      await this.look();
+      this.unread = false;
+    } catch (e) {
+      if (!(e instanceof StatusUnknown)) throw e;
+      if (!this.unread) console.warn(`axe-desktop: ${e.message}; trying again`);
+      this.unread = true;
+    }
+  }
+
+  private async look() {
     const id = this.state.activeId;
     if (this.busy || this.closed || !id || this.state.phase !== "ready") return;
     const gen = this.gen;

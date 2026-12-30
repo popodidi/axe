@@ -26,7 +26,7 @@ import { lastError, logMarks } from "../daemon-log";
 import type { ServerPart } from "../profile/parts";
 import type { Profile } from "../profile/profile-store";
 import { realClock, tomlStr, writeOnce, type BaseEnv, type Clock } from "../supervisor/daemon-files";
-import type { DaemonSpec, DaemonSupervisor } from "../supervisor/daemon-supervisor";
+import { StatusUnknown, readStatus, type DaemonSpec, type DaemonSupervisor } from "../supervisor/daemon-supervisor";
 
 export async function healthy(fetch: typeof globalThis.fetch, url: string, timeoutMs = 1500): Promise<boolean> {
   try {
@@ -112,7 +112,7 @@ export class ServerController implements ServerPart {
     const s = p.server;
     const sup = this.o.supervisor;
     if (sup && this.o.axe) {
-      const st = await sup.status("server");
+      const st = await readStatus(sup, "server", this.clock);
       if (st.state !== "absent") {
         // Whatever Desktop loaded is its to stop, also if this fails.
         this.managed = p.id;
@@ -138,14 +138,19 @@ export class ServerController implements ServerPart {
     await sup.start(await this.spec(p, s));
     // In the first run why it exited shows at once. Later, launchd's restart
     // gets its chance: a port or a database may only just be let go.
+    const look = () =>
+      sup.status("server").catch((e: unknown) => {
+        if (e instanceof StatusUnknown) return null;
+        throw e;
+      });
     const exited = async () => {
-      const st = await sup.status("server");
-      return st.state === "exited" && !!st.lastExit;
+      const st = await look();
+      return st?.state === "exited" && !!st.lastExit;
     };
     if (await this.waitHealthy(this.url(s), this.o.startTimeoutMs ?? 20_000, p.setup ? exited : undefined)) return "running";
-    const st = await sup.status("server");
-    const said = st.state === "running" ? undefined : lastError(s.dir, marks, "server");
-    const why = st.state === "running" ? "still not answering" : st.lastExit !== undefined ? `exit status ${st.lastExit}` : "not running";
+    const st = await look();
+    const said = st?.state === "running" ? undefined : lastError(s.dir, marks, "server");
+    const why = !st || st.state === "running" ? "still not answering" : st.lastExit !== undefined ? `exit status ${st.lastExit}` : "not running";
     throw new Error(`axe server did not answer on ${s.listen} (${why})${said ? `: ${said}` : `; see ${join(s.dir, "log")}`}`);
   }
 
@@ -157,7 +162,7 @@ export class ServerController implements ServerPart {
     if (this.external === p.id) this.external = null;
     const sup = this.o.supervisor;
     if (!sup) return;
-    if (this.managed !== p.id && (await sup.status("server")).profile !== p.id) return;
+    if (this.managed !== p.id && (await readStatus(sup, "server", this.clock)).profile !== p.id) return;
     this.managed = p.id;
     await sup.stop("server");
     this.managed = null;

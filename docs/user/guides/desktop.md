@@ -565,7 +565,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     Control Plane included) or a generated widget has focus: **⌘K**,
     **⌘B**, **⌘⇧B**, **⌘T**, **⌘W**, **⌘1**–**⌘9**, **⌘.**, **⌘,**,
     **⌘⌥←/→/↑/↓** and **⌘⌃←/→/↑/↓** (**Ctrl** on Linux/Windows) act on the
-    app and never reach the page. Every other key is the page's, including
+    app and never reach the page, and **⌘F** opens Axe's
+    [find](#find-in-a-pane-or-a-preview) (while it is open, **⌘G**, **⌘⇧G** and
+    **Esc** are find's too). Every other key is the page's, including
     **⌘D**, **⌘[** / **⌘]** and **⌘⇧Z**, which the app leaves to a focused
     page as it does to a text field.
   - **Terminal** (`axe.terminal`, **Terminal** in **⌘K**): your own shell on
@@ -857,10 +859,32 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   - Type what you want to do, such as `undo`, `theme`, `sidebar`, `layouts` or
     `updates`, to run that command, or the name of a saved
     [layout](#canvas-layouts-and-undo) to open it.
+- **⌘F** (**Ctrl+F**) finds text [in the pane or preview you are in](#find-in-a-pane-or-a-preview).
 - **⌘,** (**Ctrl+,**) opens [Settings](#settings).
 - **⌘.** takes control back from a bot driving the window
   ([Remote control](#5e-remote-control)).
 - With **Reduce motion** on in macOS, forms change at once.
+
+### Find in a pane or a preview
+
+**⌘F** (**Ctrl+F** on Linux/Windows) searches the focused doc, task, run,
+overview, text file, web page or store widget, or the preview when one is open.
+Its header turns into the find field, with your last search there selected.
+
+- Every match is marked, the current one more strongly, and the field says
+  where you are, such as *3 of 14*. Upper and lower case count as the same.
+- **Enter** or **⌘G** goes to the next match and **⇧Enter** or **⌘⇧G** to the
+  previous one; past the last match it starts again at the first.
+- **Esc** or **Done** closes find, takes every mark away and leaves you at the
+  match.
+- A match inside a closed step of a run, a goal or a **+N more** list opens it.
+- In a doc, find searches the doc's own text, not its contents list, details or
+  comments. In a run it searches the steps that are loaded.
+- Each pane keeps its own search, so find can be open in two panes at once.
+- In web pages and store widgets the marks have the browser's own colors.
+
+Chats, the Terminal and stored HTML pages cannot be searched this way yet, and
+**⌘F** does nothing there. To find an item by its name anywhere, use **⌘K**.
 
 ### Canvas layouts and undo
 

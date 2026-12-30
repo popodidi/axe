@@ -89,6 +89,10 @@ export const COMMANDS = {
   "pane.press": { area: "Panes", title: "Use a pane's own buttons (sections, details, Retry)", rc: [CLICK] },
   "pane.signIn": { area: "You only", title: "Sign in to a web page", owner: "passwords and sealed forms" },
 
+  "find.query": { area: "Panes", title: "Find in a pane or a preview", keys: "find", rc: [CLICK] },
+  "find.step": { area: "Panes", title: "Go to the next or the previous match", rc: [CLICK] },
+  "find.close": { area: "Panes", title: "Close find", rc: [CLICK] },
+
   // Search, previews and links
   "search.toggle": { area: "Search and previews", title: "Search", keys: "search", rc: ["search.open", "ui.back"] },
   "search.query": { area: "Search and previews", title: "Type and filter in search", rc: ["search.open"] },

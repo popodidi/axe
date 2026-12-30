@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useState, type MouseEvent } from "reac
 import { Alert, Button, relTime, Skeleton, StatusIcon } from "@axe-os/ui";
 import type { Ask, TaskSummary } from "@axe-os/api-types";
 import type { AsksListSnapshot, TasksListSnapshot } from "@axe-os/data-hub";
+import { usePageFind } from "../../find/find";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useWorkspaceStore } from "../../workspace-store";
 import { linkOptions } from "../../link-router";
@@ -104,6 +105,7 @@ function useNow(intervalMs = 60_000): number {
 }
 
 export function AttentionPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
+  usePageFind();
   const workspace = useWorkspaceStore();
   const links = useLinkDispatch();
   const range = rangeOf(pane.config.since);

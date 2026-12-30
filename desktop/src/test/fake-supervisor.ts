@@ -8,6 +8,8 @@
  * - `stopFails(name, profile)`: `bootout` itself fails;
  * - `drainMs(profile)`: how long a drain takes (past the caller's timeout:
  *   `DrainTimeout`, and the node is left draining);
+ * - `unread(name)`: `launchctl print` itself fails, so `status` cannot say
+ *   how the daemon stands (`StatusUnknown`);
  * - `crash(name)` / `respawn(name)`: a running daemon dies, and launchd's
  *   `KeepAlive` brings it back after its throttle.
  *
@@ -15,7 +17,7 @@
  * ends (a fake server goes up, a node's runs end), and every call is
  * recorded in `ops` for the ordering and non-interference checks.
  */
-import { DrainTimeout, type DaemonName, type DaemonSpec, type DaemonStatus, type DaemonSupervisor, type StopOptions } from "../main/supervisor/daemon-supervisor";
+import { DrainTimeout, StatusUnknown, type DaemonName, type DaemonSpec, type DaemonStatus, type DaemonSupervisor, type StopOptions } from "../main/supervisor/daemon-supervisor";
 import type { Clock } from "../main/supervisor/daemon-files";
 
 type Proc = { spec: DaemonSpec; running: boolean; lastExit?: number; draining: boolean };
@@ -44,6 +46,7 @@ export class FakeSupervisor implements DaemonSupervisor {
   crashLoop: (spec: DaemonSpec) => boolean = () => false;
   stopFails: (name: DaemonName, profile: string) => boolean = () => false;
   drainMs: (profile: string) => number = () => 0;
+  unread: (name: DaemonName) => boolean = () => false;
   up: (spec: DaemonSpec) => void = () => {};
   down: (spec: DaemonSpec, how: "stop" | "drain" | "crash") => void = () => {};
   /** Called on every start and stop: the test checks what runs alongside. */
@@ -106,6 +109,7 @@ export class FakeSupervisor implements DaemonSupervisor {
 
   async status(name: DaemonName): Promise<DaemonStatus> {
     await flush(1);
+    if (this.unread(name)) throw new StatusUnknown(`launchctl print gui/501/io.axe-os.${name}: exit 1`);
     const p = this.procs.get(name);
     if (!p) return { state: "absent" };
     return { state: p.running ? "running" : "exited", lastExit: p.lastExit, profile: p.spec.profile, core: p.spec.core, program: p.spec.program, pid: p.running ? 4242 : undefined };
