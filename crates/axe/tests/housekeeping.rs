@@ -16,6 +16,7 @@ use std::thread;
 
 use axe::client::Client;
 use axe::config::Config;
+use axe::harness_cli::write_script;
 use axe::housekeeping::{Keeper, Rules};
 use serde_json::{json, Value};
 use time::{format_description::well_known::Rfc3339, Duration, OffsetDateTime};
@@ -640,12 +641,10 @@ fn unpressured_ticks_sweep_hourly() {
 /// An executable that appends its arguments to `log`, one call per line.
 fn recorder(dir: &Path, name: &str, log: &Path) -> PathBuf {
     let path = dir.join(name);
-    fs::write(
+    write_script(
         &path,
-        format!("#!/bin/sh\necho \"$*\" >> {}\n", log.display()),
-    )
-    .unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        &format!("#!/bin/sh\necho \"$*\" >> {}\n", log.display()),
+    );
     path
 }
 

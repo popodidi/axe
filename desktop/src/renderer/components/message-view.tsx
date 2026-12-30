@@ -28,7 +28,22 @@
 import { actionIcons } from "@axe-os/tokens";
 import { ActionMenu, AlertDialog, IconShapes, RefChip, RefDock, refView, Tooltip, type ActionItem, type RefView } from "@axe-os/ui";
 import { useLinkDispatch } from "../canvas/link-context";
-import type { LinkModifiers } from "../../shared/canvas/contract";
+import {
+  ACTION_WORDS,
+  type Decision,
+  decisionOn,
+  DELETE_QUESTION,
+  hasReplies,
+  inlineRefs,
+  type LinkModifiers,
+  messageActions,
+  parseRef,
+  pluralReplies,
+  pressedIn,
+  PressKeys,
+  QUICK_REACTIONS,
+  who,
+} from "@axe-os/client-core";
 import { itemMenu, type ItemActions } from "../link-menu";
 import { linkOptions, showInMainChat } from "../link-router";
 import {
@@ -54,7 +69,6 @@ import {
   type Attachment,
   type ChatMessage,
 } from "../../shared/api-types";
-import { ACTION_WORDS, decisionOn, DELETE_QUESTION, hasReplies, inlineRefs, messageActions, parseRef, pluralReplies, pressedIn, PressKeys, QUICK_REACTIONS, who, type Decision } from "@axe-os/client-core";
 import { newKey, unwrap, useAxe } from "../api";
 import { useHubRefs as useRefs } from "../hub-client";
 import { useHud, useHudStore } from "../hud-store";

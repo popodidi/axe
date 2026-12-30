@@ -7,10 +7,8 @@
  * `axe.task`, `axe.chat`) and store/agent-generated widgets — uses this
  * exact contract. There is no parallel special-case built-in model.
  */
-import type { JsonSchemaObject, JsonSchemaProperty } from "@axe-os/client-core";
 import type { HubAction, HubActionResult, TouchScope, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
-
-export type { JsonSchemaObject, JsonSchemaProperty };
+import type { JsonSchemaObject, JsonSchemaProperty } from "./widget";
 
 export const CANVAS_WIDGET_SCHEMA_VERSION = "canvas.widget.v1" as const;
 export const MAX_PANE_UI_STATE_BYTES = 16 * 1024;
@@ -63,6 +61,22 @@ export type ResourceOpenRef = {
   kind: "doc" | "task" | "blob" | "chat" | "browser";
   resource: Record<string, unknown>;
 };
+
+/** The link a widget's `openResource` names, or null when malformed. */
+export function resourceRefToLink(ref: ResourceOpenRef): string | null {
+  switch (ref.kind) {
+    case "doc":
+      return typeof ref.resource.path === "string" ? `doc:${ref.resource.path}` : null;
+    case "task":
+      return typeof ref.resource.taskId === "number" ? `task:${ref.resource.taskId}` : null;
+    case "blob":
+      return typeof ref.resource.sha256 === "string" ? `blob:${ref.resource.sha256}` : null;
+    case "chat":
+      return typeof ref.resource.chatId === "number" ? `chat:${ref.resource.chatId}` : null;
+    case "browser":
+      return typeof ref.resource.url === "string" ? ref.resource.url : null;
+  }
+}
 
 /** Modifier keys of the click or key press that opens a link. */
 export type LinkModifiers = {
@@ -579,8 +593,7 @@ export function boundPaneUiState(next: unknown): Record<string, unknown> | undef
 
 /** Doc path of a `doc:<path>` store manifest ref, or null for anything else. */
 export function storeManifestDocPath(manifestRef: string | undefined): string | null {
-  const m = /^doc:(.+)$/.exec(manifestRef?.trim() ?? "");
-  return m && m[1].trim() ? m[1].trim() : null;
+  return /^doc:(.+)$/.exec(manifestRef?.trim() ?? "")?.[1]?.trim() || null;
 }
 
 /**

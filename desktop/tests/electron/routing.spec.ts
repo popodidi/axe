@@ -86,7 +86,7 @@ const listed = () =>
     .map((r) => `${Object.entries(r.match).map(([k, v]) => `${k}=${v}`).join(" ") || "*"} -> ${r.use.map((u) => u.harness).join(", ")}`);
 type Why = { chosen: string | null; tuples: { tuple: string; runtime: string; chosen: boolean }[]; layers: { rule: { id: number } | null } };
 const explain = (...of: string[]) => JSON.parse(cli("rule", "explain", ...of, "--json")) as Why;
-/** A bot's own choice: `axe bot show` names its most exact rule's, here the one for Telegram. */
+/** A bot's own choice. */
 const own = (name: string) => rules().find((r) => r.match.bot === name && Object.keys(r.match).length === 1)?.use.map((u) => u.harness);
 const soon = <T,>(read: () => T) => expect.poll(read, { timeout: 30_000 });
 
@@ -360,11 +360,12 @@ test("a bot's line opens the choice Bots has, and says what the server tries and
   await press(/^harbor/);
   await heading("harbor");
   await pane().locator('[data-part="runtime"]').click();
-  // The server compares an edit with the bot's most exact rule, the one for Telegram: it takes that rule's runtime and changes nothing.
+  // The rule for Telegram holds back nothing: its runtime can be the bot's own too.
+  await expect(pane().getByRole("radio", { name: /^Claude 3/ })).toBeEnabled();
+  await expect(pane()).not.toContainText("cannot be chosen here");
   cli("bot", "set", "harbor", "--agent", "claude-3", "--why", "to see what the server does");
-  expect(own("harbor")).toEqual(["claude-1"]);
-  await expect(pane().getByRole("radio", { name: /^Claude 3/ })).toBeDisabled();
-  await expect(pane()).toContainText("Claude 3 cannot be chosen here while a rule for only some of harbor's runs names other runtimes.");
+  expect(own("harbor")).toEqual(["claude-3"]);
+  await expect(pane().getByRole("radio", { name: /^Claude 3/ })).toBeChecked({ timeout: 30_000 });
   await pane().getByRole("radio", { name: /^Claude 2/ }).check();
   await shot("runtime");
   await press("Change runtime");

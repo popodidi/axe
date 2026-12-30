@@ -77,13 +77,15 @@ fn a_node_reports_its_models_and_the_owner_sets_one() {
         &[("AXE_ACTOR", "dispatcher"), ("XDG_CACHE_HOME", &cache_env)],
     );
     let mut name = String::new();
-    wait("the node's report", 30, || {
+    wait("the node's report and connection", 30, || {
         let (_, list) = call(&srv, "GET", "/api/nodes", None);
         let Some(n) = list.as_array().and_then(|l| l.first()).cloned() else {
             return false;
         };
         name = n["name"].as_str().unwrap_or_default().to_string();
-        n["stt"]["reported"] == true
+        // The report comes with its register, before the connection that
+        // the installs are relayed on.
+        n["stt"]["reported"] == true && n["connected"] == true
     });
     let path = format!("/api/nodes/{name}");
     let (_, n) = call(&srv, "GET", &path, None);

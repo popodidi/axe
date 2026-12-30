@@ -91,7 +91,7 @@ fn goal_id(s: &str) -> Option<String> {
     ok.then(|| positive(s).unwrap_or_else(|| s.to_string()))
 }
 
-/// A store widget id (`WIDGET_ID_RE` in Desktop's `contract.ts`): 1-64 of
+/// A store widget id (`WIDGET_ID_RE` in `widget-contract.ts`): 1-64 of
 /// `a-z`, `0-9`, `.`, `_`, `-`, starting with a letter or digit, and never
 /// the bundled `axe.*` presets.
 pub fn widget_id(s: &str) -> Option<String> {

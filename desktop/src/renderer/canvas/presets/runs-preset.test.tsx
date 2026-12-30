@@ -3,14 +3,13 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeRuns, type RefsBatchSnapshot, type RunsListSnapshot, type ViewSnapshotFor, type ViewSpec } from "@axe-os/data-hub";
 import type { BotRun, TaskRun } from "@axe-os/api-types";
-import type { CanvasBoxHost, PaneBadge } from "../../../shared/canvas/contract";
+import { type CanvasBoxHost, contextLabel, type PaneBadge, runCounts, runs } from "@axe-os/client-core";
 import { MockApi } from "../../../test/mock-api";
 import { AxeContext } from "../../api";
 import { HudContext, createHud } from "../../hud-store";
 import { WorkspaceContext, createWorkspaceStore, useWorkspace } from "../../workspace-store";
 import { ToastProvider } from "@axe-os/ui";
 import { LinkDispatchProvider } from "../link-context";
-import { contextLabel, runCounts, runs } from "@axe-os/client-core";
 import { DescribedWidget } from "../described-widget";
 
 if (typeof globalThis.ResizeObserver === "undefined") {

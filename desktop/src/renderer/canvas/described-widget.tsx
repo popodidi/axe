@@ -4,9 +4,19 @@
  * and draws what `describe()` returns (`blocks.tsx`).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { same, WidgetReads, type Action, type DescribedWidget as Entry, type Managed, type Values, type WidgetData } from "@axe-os/client-core";
+import {
+  type Action,
+  type CanvasBoxHost,
+  type DescribedWidget as Entry,
+  type LinkModifiers,
+  type Managed,
+  type PaneInstance,
+  same,
+  type Values,
+  type WidgetData,
+  WidgetReads,
+} from "@axe-os/client-core";
 import type { ViewSpec } from "@axe-os/data-hub";
-import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../shared/canvas/contract";
 import { requestNodes, requestRuntimes } from "../settings-request";
 import { usePageFind } from "../find/find";
 import { Blocks, type BlockContext } from "./blocks";

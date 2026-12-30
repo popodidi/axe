@@ -396,6 +396,7 @@ describe("the Pin tile", () => {
     await fireEvent.press(screen.getByTestId("pin-more"));
     await waitFor(() => expect(path()).toBe("/pins"));
     await screen.findByRole("header", { name: "Pin to home" });
+    await screen.findByText("Not pinned");
   };
 
   test("lists what is pinned and what can be; a tap pins, x takes off", async () => {

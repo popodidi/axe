@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Installs a built app, walks through it on a made-up server and keeps a
-# picture of each main screen, light and dark:
+# picture of each main screen, light and dark, and of a widget at the largest text:
 #   screens/screens.sh android <file.apk> <out dir>   on the running emulator
 #   screens/screens.sh ios <Some.app> <out dir>       on a simulator it starts
+# and tries the widget that wants to get out of its closed page (breakout.yaml):
+# breakout.txt lists each attempt. PACKETS: a packet capture of the phone that
+# is being written, to know which names it looks up.
 # Needs `npm ci`, Node 24, Java 17 or later, and adb or Xcode. DEVICE picks the iPhone.
 set -euo pipefail
 
@@ -25,6 +28,12 @@ if [ ! -x "$tool/maestro/bin/maestro" ]; then
   unzip -q "$tool/maestro.zip" -d "$tool"
 fi
 
+# The break-out widget's outside is this machine, as the phone reaches it: on a
+# simulator at its address in the network, which a proxy treats unlike localhost.
+case $platform in
+  android) export OUT_HOST=10.0.2.2 ;;
+  ios) OUT_HOST=$(ipconfig getifaddr "$(route -n get default | awk '/interface:/ { print $2 }')"); export OUT_HOST ;;
+esac
 node "$here/server.mjs" &
 server=$!
 trap 'kill $server' EXIT
@@ -34,13 +43,20 @@ case $platform in
   android)
     device=$(adb get-serialno)
     adb install -r "$app"
-    # The phone's own localhost:8787 is the made-up server, as on a simulator.
-    adb reverse tcp:8787 tcp:8787
+    # The phone's own localhost:8787 is the made-up server, as on a simulator;
+    # each time the connection to the phone breaks off, this is gone with it.
+    reach() { timeout 60 adb wait-for-device && adb reverse tcp:8787 tcp:8787 > /dev/null; }
     # Under reduced motion the working mark keeps still. Maestro waits for a
     # still screen before each step.
     adb shell settings put global animator_duration_scale 0
     adb shell settings put global transition_animation_scale 0
     adb shell settings put global window_animation_scale 0
+    # The emulator captures its mobile network only, and a phone that just started puts Wi-Fi back on.
+    # It writes the capture a few kilobytes at a time: the big packets push the lookup out.
+    look() { adb shell "svc wifi disable; svc data enable; ping -c 1 -W 1 $1; ping -c 4 -i 0.2 -s 1400 10.0.2.2" > /dev/null 2>&1 || true; }
+    # Now and then the mobile network does not come up after the start: its radio off and on.
+    radio() { adb shell "cmd connectivity airplane-mode enable; sleep 2; cmd connectivity airplane-mode disable; sleep 5" || true; }
+    large() { adb shell settings put system font_scale 2.0; }
     mode() { adb shell cmd uimode night "$([ "$1" = dark ] && echo yes || echo no)"; }
     ;;
   ios)
@@ -51,14 +67,52 @@ print(found[-1] if found else sys.exit("no such simulator: " + os.environ["DEVIC
     xcrun simctl bootstatus "$device" -b
     xcrun simctl spawn "$device" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
     xcrun simctl install "$device" "$app"
+    # A simulator asks through its Mac.
+    look() { dscacheutil -q host -a name "$1" > /dev/null || true; }
+    radio() { :; }
+    reach() { :; }
+    large() { xcrun simctl ui "$device" content_size accessibility-extra-extra-extra-large; }
     mode() { xcrun simctl ui "$device" appearance "$1"; }
     ;;
   *) echo "usage: $0 android|ios <app> <out dir>" >&2; exit 2 ;;
 esac
 
-for m in light dark; do
-  mode "$m"
-  rm -rf "$out/log-$m"
-  "$tool/maestro/bin/maestro" --device "$device" test -e MODE="$m" --debug-output "$out/log-$m" --flatten-debug-output "$here/flow.yaml"
-  mv "$out/log-$m"/*/takeScreenshot/*.png "$out"
-done
+walk() { # <flow> <light|dark> <log dir> <seconds>
+  # Maestro can lose its helper on the phone, and then stops or hangs for good
+  # (exit 142 here): it starts over once. A walk that fails is not tried again.
+  local try end
+  for try in 1 2; do
+    rm -rf "$out/$3"
+    reach
+    mode "$2"
+    end=0
+    perl -e 'alarm shift; exec @ARGV' "$4" \
+      "$tool/maestro/bin/maestro" --device "$device" test -e MODE="$2" --debug-output "$out/$3" --flatten-debug-output "$here/$1" || end=$?
+    [ "$end" = 142 ] || { [ "$end" != 0 ] && grep -q "DeviceServerDiedException" "$out/$3/maestro.log"; } || break
+    echo "$1 lost the phone (try $try)" >&2
+  done
+  [ "$end" = 0 ] || return "$end"
+  mv "$out/$3"/*/takeScreenshot/*.png "$out"
+}
+# A lookup of our own, made until the capture shows it: only then does it show the widget's.
+control() {
+  [ -n "${PACKETS:-}" ] || return 0
+  local try
+  for try in $(seq 20); do
+    look "$1.breakout.example"
+    sleep 3
+    ! LC_ALL=C grep -qa "$1.breakout" "$PACKETS" || return 0
+    [ $((try % 5)) != 0 ] || radio
+  done
+}
+control before
+walk flow.yaml light log-light 900
+walk flow.yaml dark log-dark 900
+# The last pictures are worth having whatever the break-out says.
+held=0
+walk breakout.yaml light log-breakout 480 || held=$?
+control after
+[ "$held" != 0 ] || node "$here/held.mjs" "$out" ${PACKETS:+"$PACKETS"} || held=$?
+large
+walk large.yaml light log-large 480
+exit "$held"

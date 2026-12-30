@@ -7,45 +7,20 @@
  */
 import { useMemo, useSyncExternalStore } from "react";
 import type { DocDetailSnapshot } from "@axe-os/data-hub";
-import { validateManifest, type PaneInstance, type WidgetManifest, type WidgetRegistry } from "../../shared/canvas/contract";
 import {
+  type PaneInstance,
   STORE_WIDGETS_PREFIX,
+  storeWidgetFromDoc,
   storeWidgetIdFromPath,
   storeWidgetRef,
   type StoreWidgetSummary,
+  type WidgetManifest,
+  type WidgetRegistry,
 } from "@axe-os/client-core";
 import type { AxeApi } from "../../shared/ipc";
 import { useAxe } from "../api";
 import { hubClientFor, useHubDocsList } from "../hub-client";
 import type { WorkspaceStoreApi } from "../workspace-store";
-
-/** The store widget a manifest doc describes, or null when it is not a valid one. */
-export function storeWidgetFromDoc(
-  path: string,
-  content: string | undefined,
-  docVersion: string,
-  updatedAt: string,
-): StoreWidgetSummary | null {
-  const id = storeWidgetIdFromPath(path);
-  if (!id || typeof content !== "string") return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    return null;
-  }
-  const checked = validateManifest(parsed);
-  if (!checked.ok || checked.value.source !== "store" || checked.value.id !== id) return null;
-  return {
-    id,
-    title: checked.value.title,
-    version: checked.value.version,
-    path,
-    ref: storeWidgetRef(id),
-    docVersion,
-    updatedAt,
-  };
-}
 
 /** One `doc.detail` hub view per path, read as a single external store. */
 function docDetailsStore(api: AxeApi, paths: string[]) {

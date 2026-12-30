@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use axe::bot::{self, NewBot, NewMessage};
 use axe::db::{self, Actor};
+use axe::harness_cli::write_script;
 use axe::messaging::{self as chat, ChatEdit, Collector, CoreEvent, MessageEdit, NewChat, Post};
 use common::{Server, BIN, TOKEN};
 use rusqlite::{params, Connection};
@@ -1195,12 +1196,10 @@ touch "$O/took-$R"
 "#;
 
 fn node_server(dir: &Path) -> Server {
-    use std::os::unix::fs::PermissionsExt as _;
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let p = bin.join("claude");
-    std::fs::write(&p, FAKE_CLAUDE).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&p, FAKE_CLAUDE);
     let rt = dir.join("runtimes").join("claude-1");
     std::fs::create_dir_all(rt.join("home")).unwrap();
     std::fs::write(

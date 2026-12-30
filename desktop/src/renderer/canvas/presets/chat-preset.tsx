@@ -6,10 +6,9 @@
  * via `host.hub.subscribe` and inherits `LinkDispatchProvider(originPaneId)`
  * from `PaneBox` so links clicked inside the pane split from this pane.
  */
-import { chatTitle } from "@axe-os/client-core";
+import { type CanvasBoxHost, chatTitle, type PaneInstance } from "@axe-os/client-core";
 import { useEffect, useState } from "react";
 import type { ChatsSummarySnapshot } from "@axe-os/data-hub";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { ChatSurface } from "../../components/chat-surface";
 import { useConnection } from "../../use-connection";
 import styles from "../canvas-workspace.module.css";

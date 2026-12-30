@@ -27,7 +27,19 @@
  *   `/d/widgets/<id>/manifest.json`) previews the live widget on a normal
  *   click and mounts it in a pane or new tab on ⌘-click / ⌘⇧-click.
  */
-import { widgetOf, type NamedWidgetId } from "@axe-os/client-core";
+import {
+  type LinkModifiers,
+  type NamedWidgetId,
+  normalizeRef,
+  parseAppLink as parseLink,
+  type ParsedAppLink,
+  parseRef,
+  portalPath,
+  storeWidgetIdFromPath,
+  storeWidgetManifestPath,
+  storeWidgetRef,
+  widgetOf,
+} from "@axe-os/client-core";
 import type { AppSettings } from "../shared/profiles";
 import type { AxeApi, MenuLink } from "../shared/ipc";
 import {
@@ -37,18 +49,7 @@ import {
   isControlPlaneUrl,
   validateBrowserUrl,
 } from "../shared/browser";
-import type { LinkModifiers, ResourceOpenRef } from "../shared/canvas/contract";
 import { collectPaneIds, hasPane } from "../shared/canvas/split-tree";
-import {
-  normalizeRef,
-  parseAppLink as parseLink,
-  parseRef,
-  portalPath,
-  storeWidgetIdFromPath,
-  storeWidgetManifestPath,
-  storeWidgetRef,
-  type ParsedAppLink,
-} from "@axe-os/client-core";
 import { loadStoreWidget } from "./canvas/store-widgets";
 import type { HudStore, PaneView } from "./hud-store";
 import type { WorkspaceStoreApi } from "./workspace-store";
@@ -108,22 +109,6 @@ export function linkOptions(e?: LinkModifiers): LinkPlace {
  *  from a plain `target="_blank"` click, so both preview. */
 export function windowOpenOptions(disposition: string | undefined): LinkPlace {
   return disposition === "background-tab" ? { pane: true } : {};
-}
-
-/** The link a widget's `openResource` names, or null when malformed. */
-export function resourceRefToLink(ref: ResourceOpenRef): string | null {
-  switch (ref.kind) {
-    case "doc":
-      return typeof ref.resource.path === "string" ? `doc:${ref.resource.path}` : null;
-    case "task":
-      return typeof ref.resource.taskId === "number" ? `task:${ref.resource.taskId}` : null;
-    case "blob":
-      return typeof ref.resource.sha256 === "string" ? `blob:${ref.resource.sha256}` : null;
-    case "chat":
-      return typeof ref.resource.chatId === "number" ? `chat:${ref.resource.chatId}` : null;
-    case "browser":
-      return typeof ref.resource.url === "string" ? ref.resource.url : null;
-  }
 }
 
 export type AppLinkOptions = {

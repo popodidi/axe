@@ -905,6 +905,16 @@ pub fn bot_rule(conn: &Connection, name: &str) -> Result<Option<Rule>> {
         .max_by_key(|r| (r.priority, r.id)))
 }
 
+/// The rule that decides bot `name`'s runs on every channel in place of its
+/// own ([`bot_rule`]), if any: one for the bot and a repo it has.
+pub fn over_bot_rule(conn: &Connection, name: &str) -> Result<Option<Rule>> {
+    let rules = list(conn)?;
+    let s = bot_subject(conn, name, None)?;
+    Ok(select(&rules, &s)
+        .filter(|r| r.matcher.specificity() > 1)
+        .cloned())
+}
+
 /// A list's first choice and the next runtime it names after it, as
 /// screens name them (primary, backup): the targets of its entries.
 pub fn first_targets(uses: &[Use]) -> (Option<String>, Option<String>) {

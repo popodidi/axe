@@ -1,9 +1,10 @@
 import type { Chat, ChatMessage, Pin } from "@axe-os/api-types";
-import { parseRef, rankInlineThreads, refView, rankSidebarThreads, THREAD_PAGE_SIZE, widgetOf } from "@axe-os/client-core";
+import { parseRef, rankInlineThreads, refView, rankSidebarThreads, STORE_WIDGETS_PREFIX, storeWidgetFromDoc, storeWidgetIdFromPath, THREAD_PAGE_SIZE, widgetMaker, widgetOf, type StoreWidgetSummary } from "@axe-os/client-core";
 import type { HubAction, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AppState, Keyboard, Platform } from "react-native";
 import { withChanges } from "./pins";
+import { STORE_WIDGETS } from "./links";
 import { session, type SessionState } from "./session";
 import type { Press } from "./presses";
 import type { Quoted, Unsent } from "./writing";
@@ -73,6 +74,48 @@ export function usePinNames(pins: readonly Pin[] | null, inSight = true): (item:
     },
     [got],
   );
+}
+
+export type MadeWidget = StoreWidgetSummary & { /** Who made it, in a row: "Made by ledger". */ by: string };
+
+/** Several hub views at once, live, by their keys. */
+function useViews<S extends ViewSpec>(specs: readonly S[], inSight: boolean): Record<string, ViewSnapshotFor<S>> {
+  const keys = JSON.stringify(specs);
+  const [got, setGot] = useState<Record<string, ViewSnapshotFor<S>>>({});
+  const pauses = useRef<((paused: boolean) => void)[]>([]);
+  useEffect(() => {
+    const subs = (JSON.parse(keys) as S[]).map((spec) => {
+      const key = JSON.stringify(spec);
+      const sub = session.hub.subscribe(spec, (view) => setGot((all) => ({ ...all, [key]: view })));
+      return { key, ...sub };
+    });
+    setGot(Object.fromEntries(subs.map((s) => [s.key, s.snapshot])));
+    pauses.current = subs.map((s) => s.setPaused);
+    return () => subs.forEach((s) => s.unsubscribe());
+  }, [keys]);
+  useEffect(() => pauses.current.forEach((pause) => pause(!inSight)), [keys, inSight]);
+  return got;
+}
+
+/** The widgets bots made for this server, by title, each with who made it. Read while `on`. */
+export function useMadeWidgets(on: boolean, inSight = true): { widgets: MadeWidget[]; loading: boolean } {
+  const asked = on && STORE_WIDGETS;
+  const list = useView(useMemo(() => (asked ? ({ kind: "docs.list", prefix: STORE_WIDGETS_PREFIX } as const) : null), [asked]), inSight);
+  const docs = useMemo(() => (list?.docs ?? []).filter((d) => storeWidgetIdFromPath(d.path)), [list]);
+  const details = useViews(useMemo(() => docs.map((d) => ({ kind: "doc.detail", path: d.path }) as const), [docs]), inSight);
+  const logs = useViews(useMemo(() => docs.map((d) => ({ kind: "doc.log", path: d.path }) as const), [docs]), inSight);
+  return useMemo(() => {
+    let loading = asked && (!list || list.status === "idle" || list.status === "loading");
+    const widgets = docs.flatMap((d) => {
+      const detail = details[JSON.stringify({ kind: "doc.detail", path: d.path })];
+      if (!detail || detail.status === "idle" || detail.status === "loading") loading = true;
+      const w = storeWidgetFromDoc(d.path, detail?.doc?.content, d.version, d.updated_at);
+      const maker = widgetMaker(logs[JSON.stringify({ kind: "doc.log", path: d.path })]?.versions ?? []);
+      return w ? [{ ...w, by: maker ? `Made by ${maker}` : "Widget" }] : [];
+    });
+    widgets.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+    return { widgets, loading };
+  }, [asked, list, docs, details, logs]);
 }
 
 /** The draft in a chat's message box. */

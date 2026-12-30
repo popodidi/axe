@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StatsCostSnapshot, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
-import type { CanvasBoxHost, PaneBadge } from "../../../shared/canvas/contract";
+import type { CanvasBoxHost, PaneBadge } from "@axe-os/client-core";
 import { WorkspaceContext, createWorkspaceStore, useWorkspace } from "../../workspace-store";
 import { CostPreset, decodeCost, sharePct, topRows } from "./cost-preset";
 

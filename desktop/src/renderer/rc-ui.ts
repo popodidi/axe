@@ -7,8 +7,15 @@
  */
 import { useToast } from "@axe-os/ui";
 import { useEffect } from "react";
-import { authorizeTier2Capabilities, type WidgetBlockedEvent, type WidgetDataPaused } from "../shared/widget-sandbox";
-import type { PaneInstance, ReadinessState, WidgetManifest, WidgetRegistry } from "../shared/canvas/contract";
+import type { WidgetDataPaused } from "../shared/widget-sandbox";
+import {
+  authorizeTier2Capabilities,
+  type PaneInstance,
+  type ReadinessState,
+  type WidgetBlockedEvent,
+  type WidgetManifest,
+  type WidgetRegistry,
+} from "@axe-os/client-core";
 import type { AxeApi, Result } from "../shared/ipc";
 import { ruleSettings, type RuleData } from "../shared/notify-rules";
 import type { CompanionSide } from "../shared/profiles";

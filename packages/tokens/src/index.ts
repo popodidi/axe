@@ -2,6 +2,7 @@ import type { colors } from "./generated";
 
 export * from "./generated";
 export * from "./icons";
+export * from "./widget-css";
 
 export type Theme = keyof typeof colors;
 export type ColorName = keyof (typeof colors)["dark"];

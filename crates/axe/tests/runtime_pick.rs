@@ -9,6 +9,7 @@ mod common;
 use std::path::Path;
 
 use axe::db;
+use axe::harness_cli::write_script;
 use common::{Server, TOKEN};
 use serde_json::{json, Value};
 
@@ -56,15 +57,13 @@ impl Rig {
     /// runtime `wrap-1`: harness `codex` driven by agent `wrapped`, whose
     /// command is not named `codex` and which sets no `bot_args`.
     fn build(claude_args: Option<&str>, codex_args: Option<&str>, wrapped: bool) -> Rig {
-        use std::os::unix::fs::PermissionsExt as _;
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         for name in ["claude", "codex", "wrapped"] {
             let p = bin.join(name);
-            std::fs::write(&p, FAKE).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_script(&p, FAKE);
         }
         let wrap: &[(&str, &str, &str)] = match wrapped {
             true => &[("wrap-1", "codex", "wrapped")],
@@ -961,14 +960,12 @@ fn bot_args_come_from_the_resolver() {
 /// is stored with the runtime.
 #[test]
 fn opencode_runs_the_rules_model_else_the_providers_default() {
-    use std::os::unix::fs::PermissionsExt as _;
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let fake = bin.join("opencode");
-    std::fs::write(&fake, FAKE).unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&fake, FAKE);
     let rt = dir.join("runtimes/opencode-1");
     std::fs::create_dir_all(rt.join("home")).unwrap();
     std::fs::create_dir_all(rt.join("login")).unwrap();
