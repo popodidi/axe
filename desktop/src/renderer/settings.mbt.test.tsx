@@ -24,8 +24,8 @@ import { MockApi } from "../test/mock-api";
 import { COMMAND, SEED, eventually, mountApp, settle } from "../test/render";
 import { goTo, inspect, openSettings, rail, type SectionName } from "../test/settings";
 
-const SECTIONS: SectionName[] = ["Connection", "Local Node", "General", "CLI", "Updates"];
-const PROFILE: SectionName[] = ["Connection", "Local Node"];
+const SECTIONS: SectionName[] = ["Connection", "General", "CLI", "Updates"];
+const PROFILE: SectionName[] = ["Connection"];
 type Id = "this-mac" | "hlab";
 const ACTIVE: Id = "this-mac";
 

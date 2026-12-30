@@ -12,7 +12,7 @@
 import { DELAYS, muteUntil, type RuleSettings } from "./notify-rules";
 import type { NotificationPrefs } from "./profiles";
 import { defineRc, type JsonSchema } from "./rc";
-import { SECTION_TITLES, SETTINGS_SECTIONS, type SettingsSection } from "./settings-sections";
+import { placeOf, SECTION_NAMES, SECTION_TITLES, SETTINGS_SECTIONS } from "./settings-sections";
 
 export const RULES = "settings.rules.";
 export const PREFS = "settings.notifications.";
@@ -24,10 +24,10 @@ export const SETTINGS_OPEN = defineRc({
   action: true,
   kind: "write",
   scope: "view",
-  summary: `Open Settings on a section (section=${sections.join("|")})`,
+  summary: `Open Settings on a section (section=${sections.join("|")}; node and speech are pages of nodes)`,
   schema: {
     type: "object",
-    properties: { section: { enum: sections } },
+    properties: { section: { enum: [...SECTION_NAMES] } },
     required: ["section"],
     additionalProperties: false,
   },
@@ -121,7 +121,10 @@ export const settingText = (path: string, value: unknown): string | null => sett
 
 /** What an action on Settings did, in words; null for any other action. */
 export function settingsActionText(name: string, args?: Record<string, unknown>): string | null {
-  if (name === SETTINGS_OPEN.name) return `opened Settings on ${SECTION_TITLES[args?.section as SettingsSection]}`;
+  if (name === SETTINGS_OPEN.name) {
+    const at = placeOf(String(args?.section));
+    return `opened Settings${at ? ` on ${SECTION_TITLES[at.section]}` : ""}`;
+  }
   return name === SETTINGS_CLOSE.name ? "closed Settings" : null;
 }
 

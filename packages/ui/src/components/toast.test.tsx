@@ -66,3 +66,14 @@ it("an error is an alert with the app's action; the others are polite", async ()
   expect(saved.textContent).toContain("All of it");
   expect(saved.textContent).not.toContain("Report");
 });
+
+it("a newer toast about the same thing takes the place of the last", async () => {
+  setup();
+  act(() => {
+    api.info("Saving", undefined, "name");
+    api.info("Other");
+  });
+  act(() => void api.success("Saved", undefined, "name"));
+  await pass(50);
+  expect(shown().toSorted()).toEqual(["Other", "Saved"]);
+});

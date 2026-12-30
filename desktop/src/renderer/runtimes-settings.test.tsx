@@ -13,7 +13,7 @@ import { mountApp, settle } from "../test/render";
 import { openSettings, rail } from "../test/settings";
 import { cmdkRuntimeItems } from "./components/cmdk";
 import { clickControl } from "./rc-click";
-import { requestRuntimes } from "./runtimes-request";
+import { requestRuntimes } from "./settings-request";
 import { fixOf, forgetRuntimes, rowsOf } from "./runtimes-data";
 
 const FP = "SHA256:171b 9d5f 2429 4445 fba9 0e53 3b44 a331";

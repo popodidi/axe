@@ -36,6 +36,7 @@ function cardOf(node: NodeSummary, snap: NodeMetricsSnapshot | undefined): Card 
     mark: { tone },
     state: word,
     title: nodeTitle(node),
+    manages: { node: node.name },
     note: now?.node_version?.replace(/\s*\(.*\)$/, "") ?? "",
     blocks: waiting(snap, snap?.series ? 1 : 0)
       ? [{ type: "loading", label: "Loading its load…", rows: 1 }]
@@ -59,7 +60,7 @@ function cardOf(node: NodeSummary, snap: NodeMetricsSnapshot | undefined): Card 
 }
 
 /** One runtime with its login, health and last failure. */
-function rowOf(r: RuntimeReport, prefix: string): Row {
+function rowOf(r: RuntimeReport, node: string, prefix: string): Row {
   const { word, tone } = runtimeStatus(r);
   return {
     key: `${prefix}${r.name}`,
@@ -68,6 +69,7 @@ function rowOf(r: RuntimeReport, prefix: string): Row {
     title: r.display_name ?? r.name,
     whole: Boolean(r.display_name),
     by: r.harness,
+    manages: { node, runtime: r.name },
     detail: (r.state !== "ok" && r.last_failure?.message) || "",
   };
 }
@@ -95,7 +97,7 @@ function runtimeBlocks(groups: ReturnType<typeof runtimeGroups>): Block[] {
     ];
   if (groups.every((g) => g.state === "ready" && g.runtimes.length === 0)) return [{ type: "notice", kind: "empty", text: "No runtimes yet." }];
   const list = (g: (typeof groups)[number], label: string, prefix: string): Block[] =>
-    g.runtimes.length > 0 ? [{ type: "list", of: "runtime", label, rows: g.runtimes.map((r) => rowOf(r, prefix)) }] : [];
+    g.runtimes.length > 0 ? [{ type: "list", of: "runtime", label, rows: g.runtimes.map((r) => rowOf(r, g.key, prefix)) }] : [];
   // One node's runtimes need no heading.
   if (groups.length === 1) return list(groups[0]!, "Runtimes", "");
   return groups.map((g) => {

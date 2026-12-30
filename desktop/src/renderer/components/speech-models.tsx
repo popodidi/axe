@@ -9,16 +9,16 @@
  *   Remove for an installed model not in use, Retry after a failure.
  * - `VoiceModels` (Settings → Voice): this Mac's models for voice input,
  *   downloaded on pick with the bundled `axe stt … --local`.
- * - `NodeModels` (Settings → Profile → Speech-to-Text): a node's model on
- *   the server (`/api/nodes/<name>/stt*`); picking one the node lacks
- *   downloads it there.
+ *
+ * A node's model for voice messages is on its page in Settings → Nodes
+ * (nodes-settings.tsx), with the same list; picking one the node lacks
+ * downloads it there.
  */
-import { Alert, Button, Panel, PanelHead, Select } from "@axe-os/ui";
+import { Alert, Button, Panel, PanelHead } from "@axe-os/ui";
 import { useId, useState } from "react";
 import { automaticModel, megabytes, modelFor, modelLabel, PARAKEET, percent, type SttModel, type SttView } from "../../shared/stt";
 import { unwrap, useAxe } from "../api";
-import { useHubNodes } from "../hub-client";
-import { pickVoiceModel, refreshLocalStt, useLocalStt, useNodeStt } from "../stt";
+import { pickVoiceModel, refreshLocalStt, useLocalStt } from "../stt";
 import { useVoicePrefs } from "../voice-prefs";
 import { Row } from "./settings-parts";
 import styles from "./speech-models.module.css";
@@ -48,6 +48,7 @@ export function ModelList({
   current,
   pickUninstalled,
   busy,
+  away = false,
   label,
   actions,
 }: {
@@ -57,6 +58,8 @@ export function ModelList({
   /** Whether picking a model not installed is allowed (a node then downloads it). */
   pickUninstalled: boolean;
   busy: boolean;
+  /** Its computer cannot be asked for anything now: no download, no cancel, no removal. */
+  away?: boolean;
   label: string;
   actions: ModelActions;
 }) {
@@ -96,18 +99,18 @@ export function ModelList({
               {m.status === "downloading" ? (
                 <>
                   <Progress model={m} />
-                  <Button data-command="voice.download" variant="ghost" onClick={() => actions.onCancel(m.id)} aria-label={`Cancel downloading ${m.label}`}>
+                  <Button data-command="voice.download" variant="ghost" onClick={() => actions.onCancel(m.id)} disabled={away} aria-label={`Cancel downloading ${m.label}`}>
                     Cancel
                   </Button>
                 </>
               ) : installed ? (
                 m.id !== current && (
-                  <Button data-command="voice.remove" variant="ghost" onClick={() => actions.onRemove(m.id)} disabled={busy} aria-label={`Remove ${m.label}`}>
+                  <Button data-command="voice.remove" variant="ghost" onClick={() => actions.onRemove(m.id)} disabled={busy || away} aria-label={`Remove ${m.label}`}>
                     Remove
                   </Button>
                 )
               ) : (
-                <Button data-command="voice.download" onClick={() => actions.onDownload(m.id)} disabled={busy} aria-label={`${m.status === "error" ? "Retry" : "Download"} ${m.label}`}>
+                <Button data-command="voice.download" onClick={() => actions.onDownload(m.id)} disabled={busy || away} aria-label={`${m.status === "error" ? "Retry" : "Download"} ${m.label}`}>
                   {m.status === "error" ? "Retry" : "Download"}
                 </Button>
               )}
@@ -165,7 +168,7 @@ export function VoiceModels() {
     <Panel aria-label="Speech model">
       <PanelHead label="Speech model" meta="This Mac" />
       <p className={settings.hint}>
-        Voice input transcribes on this Mac with this model; nothing is sent. A model downloads only when you pick it, into the cache a node on this Mac
+        Dictation in this app transcribes on this Mac with this model; nothing is sent. Voice messages to your bots use their node&apos;s own model, under Nodes. A model downloads only when you pick it, into the cache a node on this Mac
         shares.
       </p>
       {error && <Alert>{error}</Alert>}
@@ -188,72 +191,6 @@ export function VoiceModels() {
         </Button>
       </Row>
       {v.models.some((m) => m.id === PARAKEET) && <ParakeetCredit />}
-    </Panel>
-  );
-}
-
-/** Settings → Profile → Speech-to-Text: a node's model on the active profile's server. */
-export function NodeModels({ active, preferred }: { active: boolean; preferred?: string }) {
-  const api = useAxe();
-  const [picked, setPicked] = useState<string | null>(null);
-  const nodesView = useHubNodes(active);
-  const nodes = nodesView.data ?? null;
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const node = picked ?? (nodes?.find((n) => n.name === preferred)?.name || nodes?.[0]?.name) ?? null;
-  const q = useNodeStt(active ? node : null);
-  if (!active) return <p className={settings.hint}>A node&apos;s speech model is set on its server: switch to this profile to change it.</p>;
-  if (!nodes && !nodesView.isError) return <p className={settings.hint}>Loading…</p>;
-  if (!nodes?.length) return nodesView.isError ? <Alert>{message(nodesView.error)}</Alert> : error ? <Alert>{error}</Alert> : <p className={settings.hint}>No nodes on this server yet.</p>;
-  const connected = nodes.find((n) => n.name === node)?.connected ?? false;
-  const run = async (fn: () => Promise<unknown>) => {
-    setBusy(true);
-    setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const v = q.data;
-  return (
-    <Panel aria-label="Node speech model">
-      <PanelHead label="Voice messages" meta={connected ? "Connected" : "Not connected"} />
-      <Row label="Node" hint="Its bots' voice messages are transcribed on it with this model.">
-        {nodes.length > 1 ? (
-          <Select data-command="node.speech" ariaLabel="Node" value={node ?? ""} options={nodes.map((n) => ({ value: n.name, label: n.name }))} onChange={setPicked} />
-        ) : (
-          <code className={settings.mono}>{node}</code>
-        )}
-      </Row>
-      {error && <Alert>{error}</Alert>}
-      {q.isError && <Alert>{message(q.error)}</Alert>}
-      {v && node && (
-        <>
-          <ModelList
-            view={v}
-            current={v.active}
-            pickUninstalled
-            busy={busy}
-            label={`Speech model on ${node}`}
-            actions={{
-              onUse: (id) => void run(() => unwrap(api.hubAction({ type: "setNodeStt", node, model: id === v.default && v.configured === null ? null : id }))),
-              onDownload: (id) => void run(() => unwrap(api.hubAction({ type: "installNodeStt", node, model: id }))),
-              onCancel: (id) => void run(() => unwrap(api.hubAction({ type: "cancelNodeStt", node, model: id }))),
-              onRemove: (id) => void run(() => unwrap(api.hubAction({ type: "removeNodeStt", node, model: id }))),
-            }}
-          />
-          {v.configured !== null && (
-            <Row label="Default" hint={`Back to ${v.models.find((m) => m.id === v.default)?.label ?? v.default}, the built-in model`}>
-              <Button data-command="node.speech" variant="ghost" disabled={busy} onClick={() => void run(() => unwrap(api.hubAction({ type: "setNodeStt", node, model: null })))}>
-                Use default
-              </Button>
-            </Row>
-          )}
-        </>
-      )}
     </Panel>
   );
 }

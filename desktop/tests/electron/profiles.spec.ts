@@ -130,7 +130,8 @@ test("first run over HTTPS, one active profile, switch and restart, no key leaks
   await expect(page.getByRole("button", { name: "Profile: This Mac" })).toBeVisible();
   await expect.poll(() => proxy.upgrades.size).toBe(0);
   await page.getByRole("button", { name: "Profile: This Mac" }).click();
-  await expect(page.getByRole("menuitem", { name: /This Mac.*Active/ })).toBeVisible();
+  // In use, and nothing answers there: this test runs no server on it.
+  await expect(page.getByRole("menuitem", { name: /This Mac.*Offline/ })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: /localhost.*Idle/ })).toBeVisible();
 
   // Back to the remote one.

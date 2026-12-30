@@ -575,3 +575,9 @@ body,
   height: 100%;
   overflow: hidden;
 }
+
+/* Notices stay clear of the buttons in Settings' footer: above it, also where they would go to the top. */
+:root:has([data-testid="settings"]) {
+  --toast-top: auto;
+  --toast-bottom: calc((100dvh - min(calc(100dvh - var(--space-5)), var(--settings-height))) / 2 + var(--control-height-default) + var(--space-4) + var(--space-1));
+}

@@ -1,11 +1,12 @@
 @value bp-phone from "../styles/breakpoints.module.css";
 
 /* Toast stack (plan §4.1): bottom right, newest at the bottom, above dialogs.
+   A window with buttons down there lifts it: --toast-bottom, --toast-top.
    Enter and exit use --motion-toast (zero under reduced motion). */
 .viewport {
   position: fixed;
   right: var(--space-2);
-  bottom: var(--space-2);
+  bottom: var(--toast-bottom, var(--space-2));
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column-reverse;
@@ -91,9 +92,9 @@
 /* Phone: the stack moves to the top, full width; newest on top. */
 @media bp-phone {
   .viewport {
-    top: var(--space-1);
+    top: var(--toast-top, var(--space-1));
     right: var(--space-1);
-    bottom: auto;
+    bottom: var(--toast-bottom, auto);
     left: var(--space-1);
     width: auto;
     flex-direction: column;

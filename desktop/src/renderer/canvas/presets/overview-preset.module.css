@@ -627,6 +627,32 @@
   color: var(--text-primary);
 }
 
+/* A card that opens in Settings: its title is the button, all of it takes the click. */
+.card[data-opens] {
+  position: relative;
+  transition: background-color var(--transition-hover);
+}
+.card[data-opens]:hover,
+.card[data-opens]:has(.cardTitle:focus-visible) {
+  background: var(--canvas-inset-hover);
+}
+button.cardTitle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.cardTitle:focus-visible {
+  outline: none;
+}
+button.cardTitle::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
 .cardMeta {
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
