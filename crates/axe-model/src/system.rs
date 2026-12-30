@@ -1046,6 +1046,10 @@ impl System {
             let runs = s.on && here;
             if self.hold[&w].node() == Some(n) && !runs {
                 let stopped = !report.runs.contains_key(&i);
+                // Told to run it, it may start it again at any moment.
+                let last = side.sent.iter().flatten();
+                let told = last.clone().any(|t| t.service == i && t.on);
+                let settled = settled && !told;
                 if stopped {
                     self.cov
                         .guard("a service is given up: its last list was read", settled);

@@ -21,7 +21,7 @@
 //! node was down are not replayed: when the node starts and a run time passed
 //! since the last run, it runs once at once (the catch-up, unless the
 //! schedule turns it off), then follows the schedule.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{bail, Result};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
@@ -1262,6 +1262,10 @@ pub struct Leases {
     /// has not said it applied the last declarations pushed to it
     /// ([`Pushed`]). Its leases then go on whatever the statuses say.
     pub unsettled: bool,
+    /// The services the last push told it to run, by name: one at rest
+    /// (after a crash, between two runs) it may start at any moment, until
+    /// it applied a push without it.
+    pub told: BTreeSet<String>,
 }
 
 /// Whether a reported status says the service has no live process.
@@ -1388,11 +1392,12 @@ pub fn sync(
                 .find(|(k, _)| k.rsplit('/').next() == Some(name.as_str()))
                 .map(|(_, v)| v),
         );
-        if !keep && stopped && !leases.unsettled {
+        if !keep && stopped && !leases.unsettled && !leases.told.contains(&name) {
             lease::release(&tx, SERVICE, &name, dispatcher)?;
             crate::iam::revoke_service(&tx, &name, now)?;
         } else if !keep {
-            // Still stopping it: the lease lasts while the node reports.
+            // Still stopping it, or not told to yet: the lease lasts while
+            // the node reports.
             tx.execute(
                 "UPDATE work_leases SET expires_at=?3 WHERE work_kind=?1 AND work_id=?2",
                 params![SERVICE, name, now + lease::run_ttl()],
@@ -1502,9 +1507,11 @@ impl Pushed {
     /// until it [speaks](Pushed::speaks).
     pub fn reported(&self) -> Option<(BTreeMap<String, Status>, Leases)> {
         let r = self.report.as_ref()?;
+        let sent = self.sent.iter().flatten();
         let leases = Leases {
             fences: r.fences.clone(),
             unsettled: self.sent.is_none() || r.seq != self.seq,
+            told: sent.filter(|s| s.enabled).map(|s| s.name.clone()).collect(),
         };
         Some((r.statuses.clone(), leases))
     }
