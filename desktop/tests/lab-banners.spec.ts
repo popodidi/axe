@@ -58,6 +58,31 @@ const updateWordGap = (banner: Locator) =>
     return range.getBoundingClientRect().left - update.getBoundingClientRect().right;
   });
 
+test("a failed download and its retry are one line in the chrome strip", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("hud-card").waitFor();
+  const banner = page.getByTestId("update-banner");
+  for (const width of [560, 640, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [phase, end] of [["failed", "Retry"], ["downloading", "Downloading…"]] as const) {
+      await page.evaluate(
+        ({ version, phase }) =>
+          (window as unknown as Lab).lab.api.setUpdates({
+            mode: "signed",
+            phase,
+            release: { version, channel: "edge", page: "https://example.invalid/r", schema: null },
+            failure: { count: 1, reason: "The connection was interrupted." },
+          }),
+        { version: VERSION, phase },
+      );
+      await expect(banner).toHaveAttribute("data-phase", phase);
+      const b = await inBand(page, banner);
+      const last = await rect(banner.getByText(end, { exact: true }));
+      expect(last.x + last.width).toBeLessThanOrEqual(b.x + b.width);
+    }
+  }
+});
+
 for (const width of [560, 640, 1440]) {
   test(`an update banner is one line in the chrome strip at ${width} px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });

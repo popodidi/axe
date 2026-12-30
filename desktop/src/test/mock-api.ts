@@ -2034,7 +2034,7 @@ export class MockApi implements AxeApi {
     return this.reply("checkUpdates", [], () => {
       const r = this.nextRelease;
       const phase = !r ? ("up_to_date" as const) : this.updates.mode === "signed" ? ("ready" as const) : ("available" as const);
-      this.setUpdates({ phase, release: r, held: null, error: null, checkedAt: "2026-12-15T12:00:00.000Z" });
+      this.setUpdates({ phase, release: r, held: null, failure: null, error: null, checkedAt: "2026-12-15T12:00:00.000Z" });
       return { ok: true as const, value: structuredClone(this.updates) };
     });
   }

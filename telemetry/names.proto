@@ -1387,6 +1387,9 @@ enum Control {
   CONTROL_RULE_ORDER = 537 [(name) = "rule-order"];
   CONTROL_RULE_SAVE = 538 [(name) = "rule-save"];
   CONTROL_RULE_USES = 539 [(name) = "rule-uses"];
+  CONTROL_UPDATE_FAILURE = 540 [(name) = "update-failure"];
+  CONTROL_UPDATE_MANUAL = 541 [(name) = "update-manual"];
+  CONTROL_UPDATE_RETRY = 542 [(name) = "update-retry"];
 }
 
 // A key chord the app acts on. No other key is looked at.

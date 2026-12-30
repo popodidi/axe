@@ -677,11 +677,15 @@ app.whenReady().then(async () => {
     updater: signedUpdater,
     openExternal: (url) => shell.openExternal(url),
     beforeInstall: () => (quitting = true),
-    onFailed: (version) => telemetry.upgradeFailed(version),
+    onFailed: (version, error, count) => {
+      console.error(`[updater] ${version} did not download (${count} in a row): ${String(error)}`);
+      // One update that does not download is one problem, however often Axe tries.
+      if (count === 1) telemetry.upgradeFailed(version);
+    },
   });
   if (hooks) hooks.updates = updates;
   let manualUpdateDialog: Promise<void> | null = null;
-  const showUpdateFallbackDialog = async (state: UpdateState) => {
+  const showUpdateFallbackDialog = async (state: UpdateState): Promise<void> => {
     const spec = updateDialogSpec(state);
     const opts = {
       type: spec.type,
@@ -694,6 +698,7 @@ app.whenReady().then(async () => {
     const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
     if (response !== 0) return;
     if (spec.action === "download") void updates.download().catch(() => {});
+    else if (spec.action === "retry") await showUpdateFallbackDialog(await updates.check());
     else if (spec.action === "install") {
       try {
         updates.install();
@@ -1267,6 +1272,7 @@ app.whenReady().then(async () => {
       logs: logsOf,
       checkUpdates: checkUpdatesFromMenu,
       downloadUpdate: () => void updates.download().catch(() => {}),
+      retryUpdate: () => void updates.check(),
       installUpdate: () => {
         try {
           updates.install();
