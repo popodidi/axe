@@ -250,6 +250,7 @@ test("links in the page follow the click rule", async () => {
 
 test("the app's shortcuts work with focus inside the page", async () => {
   await pill(/guide\.html|guide/).click();
+  await reached(frame().getByRole("heading", { name: "Region One" }));
   await frame().getByRole("heading", { name: "Region One" }).click();
   await page.keyboard.press("Escape");
   await expect(modal()).toHaveCount(0);
@@ -258,6 +259,7 @@ test("the app's shortcuts work with focus inside the page", async () => {
   await expect(panes()).toHaveCount(1);
   const clickPage = async () => {
     await settled();
+    await reached(frame().getByRole("heading", { name: "Region One" }));
     await frame().getByRole("heading", { name: "Region One" }).click();
   };
   const press = async (key: string) => {
@@ -293,6 +295,7 @@ for (const kind of ["doc", "blob"] as const) {
     const inner = frame(title);
     await expect(inner.getByRole("heading", { name: "Hostile page" })).toBeVisible();
     expect(await page.locator(`iframe[title="${title}"]`).getAttribute("sandbox")).toBe("allow-scripts");
+    await reached(inner.getByText("script link"));
     await inner.getByText("script link").click();
     await inner.getByRole("button", { name: "Send form" }).click();
     await page.waitForTimeout(1500);
