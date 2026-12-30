@@ -1501,6 +1501,7 @@ fn claim_replay_returns_the_same_payload() {
             &json!({"dispatcher":"d1","generation":generation,"operation_id":id,"op":op,"body":body}),
         )
     };
+    let now = remote::epoch();
     let body = json!({"bot":"b","claim":"bot:x"});
     let body = common::dispatched(&conn, "d1", "bot_claim", body);
     let first = op("op-1", "bot_claim", body.clone()).unwrap();
@@ -1522,7 +1523,7 @@ fn claim_replay_returns_the_same_payload() {
         .unwrap();
     assert_eq!(runs, 1);
     // A new operation finds the bot busy.
-    assert_eq!(op("op-2", "bot_claim", body).unwrap(), Value::Null);
+    assert_eq!(op("op-2", "bot_claim", body.clone()).unwrap(), Value::Null);
     // Another node cannot touch the run.
     let err = remote::operation(
         &conn,
@@ -1544,6 +1545,19 @@ fn claim_replay_returns_the_same_payload() {
         json!({"run":1,"code":0,"reason":"exit"})
     )
     .is_err());
+    // The context is leased anew: the old claim is not told that number.
+    assert_eq!(first["fence"], body["fence"]);
+    let human = Actor::new("human");
+    bot::add_wake(&mut conn, &human, "b", now, "again", None, now).unwrap();
+    let next = common::dispatched(&conn, "d1", "bot_claim", json!({"bot":"b","claim":"bot:y"}));
+    assert_ne!(next["fence"], body["fence"]);
+    let late = remote::operation(
+        &conn,
+        &json!({"dispatcher":"d1","generation":generation,"operation_id":"op-1",
+            "op":"bot_claim","body":body}),
+    )
+    .unwrap();
+    assert_eq!((&late["run"], &late["fence"]), (&json!(1), &Value::Null));
 }
 
 fn usage(session: &str, context: i64) -> Value {

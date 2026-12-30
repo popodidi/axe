@@ -3187,13 +3187,14 @@ fn run_nodes(conn: &Connection, run: i64) -> Result<(Option<String>, Option<Stri
 }
 
 /// The fence of the lease bot run `run` works under: its context's, held
-/// by the run's node (`lease.rs`); `None` once that is gone.
+/// by the run's node (`lease.rs`); `None` once that is gone or the run is
+/// over (the lease there is then another run's).
 fn run_fence(conn: &Connection, run: i64) -> Result<Option<i64>> {
     Ok(conn
         .query_row(
             "SELECT l.fence_token FROM bot_runs r JOIN work_leases l
                ON l.work_kind='bot_context' AND l.work_id=CAST(r.context_id AS TEXT)
-              AND l.node_id=r.dispatcher WHERE r.id=?1",
+              AND l.node_id=r.dispatcher WHERE r.id=?1 AND r.ended_at IS NULL",
             [run],
             |r| r.get(0),
         )
