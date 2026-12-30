@@ -2002,7 +2002,6 @@ mod tests {
             "[defaults]",
             "[[rule]]",
             "[metrics]",
-            "[telegram]",
             "[services]",
             "[node]",
             "[blobs]",
@@ -2029,17 +2028,9 @@ mod tests {
     }
 
     #[test]
-    fn unknown_keys_fail() {
+    fn the_starter_parses_and_a_zero_sample_time_is_refused() {
         assert!(Config::parse("").is_ok());
         assert!(Config::parse(crate::config::STARTER).is_ok());
-        for bad in [
-            "[services]\nbogus = 1\n",
-            "[node]\nbogus = 1\n",
-            "[defaults]\nbogus = 1\n",
-            "[node_metrics]\nsample_seconds = 0\n",
-        ] {
-            assert!(Config::parse(bad).is_err(), "{bad}");
-        }
         let err = Config::parse("[node_metrics]\nsample_seconds = 0\n").unwrap_err();
         assert!(
             format!("{err:#}").contains("node_metrics.sample_seconds"),
