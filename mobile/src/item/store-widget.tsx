@@ -197,10 +197,11 @@ function Running({ manifest, code, inSight, onTitle, onTrouble }: { manifest: Wi
 
   return (
     <View style={s.fill}>
-      <View style={s.fill} accessibilityElementsHidden={!drawn} importantForAccessibility={drawn ? "auto" : "no-hide-descendants"}>
+      {/* Not hidden from Android's screen readers: they would keep the page as it was then, empty. */}
+      <View style={s.fill} accessibilityElementsHidden={!drawn}>
         <ClosedWebView
           ref={web}
-          testID="store-widget"
+          testID={drawn ? "store-widget" : "store-widget-loading"}
           style={s.fill}
           page={page}
           paused={!inSight}
@@ -220,7 +221,8 @@ function Running({ manifest, code, inSight, onTitle, onTrouble }: { manifest: Wi
             onTrouble({ text: CLOSED[why] ?? CLOSED.crashed, retry: why !== "too_old" });
           }}
           onDrawn={() => setDrawn(true)}
-          onHeight={({ nativeEvent }) => room({ page: nativeEvent.height })}
+          // One as high as its view may be lower: that says nothing once the view is.
+          onHeight={({ nativeEvent: { height, view } }) => room({ page: height - view < 1 ? 0 : height })}
           onLayout={({ nativeEvent }) => room({ view: nativeEvent.layout.height })}
         />
       </View>

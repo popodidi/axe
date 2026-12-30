@@ -270,7 +270,9 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
       val now = computeVerticalScrollRange()
       if (now == tall) return
       tall = now
-      post { onHeight(mapOf("height" to now / resources.displayMetrics.density.toDouble())) }
+      val density = resources.displayMetrics.density.toDouble()
+      val sizes = mapOf("height" to now / density, "view" to height / density)
+      post { onHeight(sizes) }
     }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {

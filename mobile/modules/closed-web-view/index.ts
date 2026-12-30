@@ -37,8 +37,8 @@ export const ClosedWebView: ComponentType<
     onClosed: (e: { nativeEvent: { why: Closed } }) => void;
     /** Once: something of the page is on the screen, in pixels. */
     onDrawn: () => void;
-    /** How high the whole page is, each time that changes; at least as high as the view. */
-    onHeight: (e: { nativeEvent: { height: number } }) => void;
+    /** How high the whole page is, each time that changes, and the view then: a page is never lower than its view. */
+    onHeight: (e: { nativeEvent: { height: number; view: number } }) => void;
   }
 > = requireNativeView("ClosedWebView");
 

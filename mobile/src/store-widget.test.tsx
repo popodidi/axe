@@ -51,7 +51,7 @@ const open = async () => {
   await fireEvent.press(await screen.findByRole("button", { name: /School map/ }));
 };
 // Covered until it is drawn.
-const page = () => screen.findByTestId("store-widget", { includeHiddenElements: true });
+const page = () => screen.findByTestId(/^store-widget/, { includeHiddenElements: true });
 const say = async (m: object, at = 0) => {
   const { onMessage } = (await page()).props;
   await act(async () => onMessage({ nativeEvent: { data: JSON.stringify(m), at } }));
@@ -99,26 +99,28 @@ test("the sheet grows with the widget up to its full height, and never shrinks",
   await say({ type: "ready_port" });
   const { height } = Dimensions.get("window");
   const sheet = () => screen.root!.queryAll((n) => n.props.stackPresentation === "formSheet")[0]!.props.sheetAllowedDetents as number[];
-  const tall = async (h: number) => {
+  const tall = async (height: number, view: number) => {
     const { onHeight } = (await page()).props;
-    await act(async () => onHeight({ nativeEvent: { height: h } }));
+    await act(async () => onHeight({ nativeEvent: { height, view } }));
   };
   const laidOut = async (h: number) => {
     const { onLayout } = (await page()).props;
     await act(async () => onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: h } } }));
   };
+  // Android lays it out as high as the screen first, and the page is as high as its view.
+  await laidOut(700);
+  await tall(700, 700);
   await laidOut(300);
-  await tall(300);
   expect(sheet()).toEqual([0.6, 1]);
-  await tall(340);
+  await tall(340, 300);
   expect(sheet()[0]).toBeCloseTo(0.6 + 40 / height);
   // Not twice for the same room: the sheet is on its way.
-  await tall(340);
+  await tall(340, 300);
   expect(sheet()[0]).toBeCloseTo(0.6 + 40 / height);
   await laidOut(340);
-  await tall(320);
+  await tall(340, 340);
   expect(sheet()[0]).toBeCloseTo(0.6 + 40 / height);
-  await tall(5000);
+  await tall(5000, 340);
   expect(sheet()).toEqual([1, 1]);
 });
 
@@ -133,7 +135,7 @@ test("reads only what it asked for and may have, and nothing out of sight", asyn
   }
   // Closed, it hears nothing more.
   await fireEvent.press(screen.getByRole("button", { name: "Close" }));
-  await waitFor(() => expect(screen.queryByTestId("store-widget", { includeHiddenElements: true })).toBeNull());
+  await waitFor(() => expect(screen.queryByTestId(/^store-widget/, { includeHiddenElements: true })).toBeNull());
   posts.length = 0;
   await act(async () => server.touch("tasks"));
   await later(5000);
@@ -193,7 +195,7 @@ test("what went wrong says so, and a retry loads it again", async () => {
   const { onClosed } = (await page()).props;
   await act(async () => onClosed({ nativeEvent: { why: "flood" } }));
   expect(screen.getByText("This widget was stopped: it sent too much at once.")).toBeTruthy();
-  expect(screen.queryByTestId("store-widget", { includeHiddenElements: true })).toBeNull();
+  expect(screen.queryByTestId(/^store-widget/, { includeHiddenElements: true })).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
   await say({ type: "runtime_error", message: "x is not defined" });
   expect(screen.getByText("This widget had a problem: x is not defined")).toBeTruthy();
@@ -224,7 +226,7 @@ test("a removed widget is gone", async () => {
   await act(async () => server.touch("docs"));
   await later(3000);
   expect(await screen.findByText("This widget is no longer on this server.")).toBeTruthy();
-  expect(screen.queryByTestId("store-widget", { includeHiddenElements: true })).toBeNull();
+  expect(screen.queryByTestId(/^store-widget/, { includeHiddenElements: true })).toBeNull();
 });
 
 test("one made for an item is left to a Mac", async () => {
@@ -249,7 +251,7 @@ test("search and the pin sheet list it with who made it; its pin opens over the 
   expect(screen.queryByText(/It can read/)).toBeNull();
   // Behind another pin it is out of sight, and still there.
   await fireEvent.press(screen.getByTestId("tab-widget:axe.fleet"));
-  expect(screen.getByTestId("store-widget", { includeHiddenElements: true }).props.paused).toBe(true);
+  expect(screen.getByTestId(/^store-widget/, { includeHiddenElements: true }).props.paused).toBe(true);
 });
 
 describe("in the pin sheet no row moves under a finger", () => {

@@ -65,10 +65,12 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: "office-mini", timeout: 10000 }
 - tapOn: "Close"
 # A widget a bot made: from a chat in a sheet, from a pin over the whole screen.
-# A busy Mac may take half a minute to start the web view's process.
+# A busy Mac may take half a minute to start the web view's process, and has the
+# text of a page before it is drawn.
 - tapOn: { id: "chat-c2" }
 - tapOn: "Calendar load.*"
 - extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 60000 }
+- extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - assertVisible: "Made by scout for this server.*"
 - takeScreenshot: 15-widget-sheet-${MODE}
 - tapOn: "Close"
@@ -81,6 +83,7 @@ appId: io.axeos.mobile.edge
 - tapOn: "Close"
 - tapOn: { id: "pin-widget:sales" }
 - extendedWaitUntil: { visible: "Largest payments", timeout: 60000 }
+- extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 17-widget-pin-${MODE}
 - setOrientation: LANDSCAPE_LEFT
 - extendedWaitUntil: { notVisible: { id: "tab-widget:sales" }, timeout: 10000 }
@@ -101,6 +104,7 @@ appId: io.axeos.mobile.edge
 - inputText: "wide"
 - tapOn: { id: "result-widget-wide-table" }
 - extendedWaitUntil: { visible: "rooms", timeout: 60000 }
+- extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 19-widget-wide-${MODE}
 - tapOn: "Close"
 - tapOn: "Clear text"

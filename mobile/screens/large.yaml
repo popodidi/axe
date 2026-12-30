@@ -15,6 +15,7 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "result-widget-calendar-load" }, timeout: 10000 }
 - tapOn: { id: "result-widget-calendar-load", point: "50%,15%" }
 - extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 60000 }
+- extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 20-widget-sheet-large
 # Pinned from its menu, and reached from the bar of the first pin.
 - tapOn: "More"
@@ -26,6 +27,7 @@ appId: io.axeos.mobile.edge
 - repeat: { times: 4, commands: [{ swipe: { start: "85%,93%", end: "15%,93%", duration: 400 } }] }
 - tapOn: { id: "tab-widget:calendar-load" }
 - extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 60000 }
+- extendedWaitUntil: { notVisible: { id: "store-widget-loading" }, timeout: 15000 }
 - takeScreenshot: 21-widget-pin-large
 - tapOn: "Close"
 - runScript: { file: scene.js, env: { SCENE: "tiles" } }

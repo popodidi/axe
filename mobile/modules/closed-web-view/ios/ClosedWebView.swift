@@ -139,7 +139,7 @@ final class ClosedWebView: ExpoView {
     addSubview(view)
     view.isHidden = paused
     heights = view.scrollView.observe(\.contentSize) { [weak self] scroll, _ in
-      self?.onHeight(["height": scroll.contentSize.height])
+      self?.onHeight(["height": scroll.contentSize.height, "view": scroll.bounds.height])
     }
     view.load(URLRequest(url: URL(string: address)!))
     look(view)
