@@ -27,7 +27,7 @@ touches the login; `harness.rs`), `plan` and `disabled`.
 ## Display names
 
 To tell logins apart, open **Settings → Runtimes**, find the runtime on
-its node and choose **Edit name**. Save a new name or leave the field
+its node and choose **Edit name** (in Axe (macOS): **···** → **Rename…**). Save a new name or leave the field
 empty to restore the default. Only the owner can do this. From the CLI,
 use the same command to set or replace a name and `--clear` to remove it.
 

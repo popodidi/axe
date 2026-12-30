@@ -31,6 +31,8 @@ export const CAP = {
   rc: "rc",
   /** Server-side `kind` filter on `GET /api/chats?kind=direct|thread`. */
   chatKindFilter: "chat_kind_filter",
+  /** Find in one chat's messages: `GET /api/chats/{id}/find`. */
+  chatFind: "chat_find",
 } as const;
 
 export type Compat =

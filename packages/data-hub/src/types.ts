@@ -19,6 +19,7 @@ import type {
   BotView,
   Chat,
   ChatEditBody,
+  ChatFound,
   ChatMessage,
   ChatPage,
   ChatQuery,
@@ -75,6 +76,8 @@ export type AxeTransport = {
   listChats(signal?: AbortSignal): Promise<Result<Chat[]>>;
   pageChats(q: ChatQuery, signal?: AbortSignal): Promise<Result<ChatPage>>;
   listMessages(chatId: number, q: { after?: number; before?: number; limit?: number }, signal?: AbortSignal): Promise<Result<ChatMessage[]>>;
+  /** The messages that show `q`, newest first (`CAP.chatFind`). */
+  findMessages?(chatId: number, q: { q: string; before?: number }): Promise<Result<ChatFound>>;
   resolveRefs(refs: string[], signal?: AbortSignal): Promise<Result<ResolvedRef[]>>;
   searchResources?(q: SearchQuery, signal?: AbortSignal): Promise<Result<SearchResponse>>;
   sendMessage(m: { chatId: number; text: string; refs?: string[]; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }): Promise<Result<ChatMessage>>;
@@ -1021,6 +1024,7 @@ export type HubAction =
   | { type: "pairChat"; bot: string }
   | { type: "markRead"; chatId: number; seq: number }
   | { type: "loadOlderMessages"; chatId: number; limit?: number }
+  | { type: "findMessages"; chatId: number; q: string; before?: number }
   | { type: "loadMessagesUntil"; chatId: number; targetId: number; limit?: number }
   | ({ type: "loadOlderRunLog" } & RunKey)
   | ({ type: "resetRunLog" } & RunKey)
@@ -1061,6 +1065,8 @@ export type HubActionResult<A extends HubAction = HubAction> =
             ? Result<Chat>
             : A extends { type: "markRead" }
               ? Result<null>
+              : A extends { type: "findMessages" }
+                ? Result<ChatFound>
               : A extends { type: "loadOlderMessages" }
                 ? Result<{ loaded: number; hasMore: boolean }>
                 : A extends { type: "loadMessagesUntil" }

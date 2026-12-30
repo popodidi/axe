@@ -2,7 +2,7 @@
  * Find (⌘F), the same for every surface: one `Find` per header, which owns
  * the field's state, and one set of keys that goes to the surface in use.
  */
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from "react";
 import { isMacPlatform } from "../../shared/shortcuts";
 import { useAxe } from "../api";
 import { isEditableElement, MODAL_GUARD_SELECTOR } from "../canvas/close-active-pane";
@@ -22,7 +22,7 @@ export type FindState = {
 
 const NONE: FindCount = { current: 0, total: 0 };
 /** The last words searched on each surface, until the window closes. */
-const last = new Map<string, string>();
+const last = new Map<string, { query: string; source: FindSource | null }>();
 
 const inField = (el: Element | null) => !!el?.closest("[data-find-bar]");
 
@@ -55,6 +55,7 @@ export class Find {
       if (!this.state.open || this.source !== source) return;
       if (!source) return this.close();
       this.surface?.close(false);
+      if (source.ownWords && last.get(this.memory)?.source !== source) this.set({ query: "", count: NONE });
       this.start(source);
     });
   }
@@ -73,13 +74,14 @@ export class Find {
       return true;
     }
     this.before = document.activeElement;
-    this.set({ open: true, query: last.get(this.memory) ?? "", count: NONE, asked: this.state.asked + 1 });
+    const words = last.get(this.memory);
+    this.set({ open: true, query: words && (!this.source.ownWords || words.source === this.source) ? words.query : "", count: NONE, asked: this.state.asked + 1 });
     this.start(this.source);
     return true;
   }
 
   type(query: string): void {
-    last.set(this.memory, query);
+    last.set(this.memory, { query, source: this.source });
     this.set({ query });
     if (query.trim()) this.surface?.search(query);
     else {
@@ -125,8 +127,8 @@ export function useFind(id: string, memory: string = id): Find {
   return find;
 }
 
-export type FindScope = { find: Find; box: RefObject<HTMLElement | null> };
-/** From the header's owner to its content. `box`: the element around both. */
+export type FindScope = { id: string; find: Find; box: RefObject<HTMLElement | null> };
+/** From the header's owner to its content. `id`: as in `useFind`, `box`: the element around both. */
 export const FindContext = createContext<FindScope | null>(null);
 
 /** What ⌘F searches while this content is shown. */
@@ -151,15 +153,34 @@ export function useViewFind(paneId: string, on: boolean): void {
   useFindSource(useMemo(() => (on && api.findInView ? viewFind(api, paneId) : null), [api, paneId, on]));
 }
 
+/** The side or full chat; a chat in a pane goes by the pane's id. */
+export const CHAT = "chat";
+/** A chat and its open thread are searched apart: the keys ask which of the two is in use. */
+const chats = new Map<string, () => Find>();
+export function useChatFinds(id: string, inUse: () => Find): void {
+  const now = useRef(inUse);
+  useLayoutEffect(() => {
+    now.current = inUse;
+  });
+  useEffect(() => {
+    const ask = () => now.current();
+    chats.set(id, ask);
+    return () => {
+      if (chats.get(id) === ask) chats.delete(id);
+    };
+  }, [id]);
+}
+
 /* ---- Keys ---- */
 
-/** The find of the surface in use: the preview, else the focused pane. Nothing under another layer, and nothing yet in the chat. */
+/** The find of the surface in use: the preview, else the chat or the focused pane. Nothing under another layer. */
 function findFor(e: KeyboardEvent, form: string | null, paneId: string | null): Find | undefined {
   const layers = [...document.querySelectorAll(MODAL_GUARD_SELECTOR)];
   if (layers.some((l) => !l.matches("[data-preview-modal]"))) return undefined;
   if (layers.length) return finds.get(PREVIEW);
-  if (chatOwnsKey(e, form ?? "side") || !paneId) return undefined;
-  return finds.get(paneId);
+  const id = chatOwnsKey(e, form ?? "side") ? CHAT : paneId;
+  if (!id) return undefined;
+  return chats.get(id)?.() ?? finds.get(id);
 }
 
 /** ⌘F, ⌘G, ⌘⇧G and Esc (Ctrl for ⌘ elsewhere). Returns the cleanup. */
@@ -170,7 +191,9 @@ export function findKeys(now: () => { form: string | null; paneId: string | null
     const primary = mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
     const key = e.key.toLowerCase();
     const esc = e.key === "Escape" && !e.metaKey && !e.ctrlKey && !e.shiftKey;
-    if (!esc && !(primary && (key === "g" || (key === "f" && !e.shiftKey)))) return;
+    // Without ⌘ a shell keeps Ctrl+F and Ctrl+G: there, as in other terminals, Ctrl+Shift+F opens find.
+    const shell = !mac && e.target instanceof Element && !!e.target.closest("[data-terminal] .xterm");
+    if (!esc && !(primary && (shell ? key === "f" && e.shiftKey : key === "g" || (key === "f" && !e.shiftKey)))) return;
     const { form, paneId } = now();
     const find = findFor(e, form, paneId);
     if (!find) return;

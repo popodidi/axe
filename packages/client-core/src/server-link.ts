@@ -24,6 +24,7 @@ import {
   runtimesFrom,
   webLoginFrom,
   type BotChannel,
+  type ChatFound,
   type BotDetail,
   type BotView,
   type FormState,
@@ -748,6 +749,10 @@ export class ServerLink<R extends LinkReply = LinkReply, B = string> {
     const at = query([["after", q.after], ["before", q.before], ["limit", q.limit ?? 100]]);
     const r = await this.request<{ messages: ChatMessage[] }>("GET", `/api/chats/${chatId}/messages${at}`, undefined, signal);
     return r.ok ? { ok: true, value: Array.isArray(r.value?.messages) ? r.value.messages : [] } : r;
+  }
+
+  findMessages(chatId: number, q: { q: string; before?: number }): Promise<Result<ChatFound>> {
+    return this.request<ChatFound>("GET", `/api/chats/${chatId}/find${query([["q", q.q], ["before", q.before]])}`);
   }
 
   sendMessage(m: { chatId: number; text: string; refs?: string[]; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }) {

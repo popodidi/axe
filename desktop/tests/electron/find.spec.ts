@@ -101,18 +101,27 @@ const painted = (prefix: string) =>
     const wc = webContents.getAllWebContents().find((w) => w.id !== win.webContents.id && w.getURL().startsWith(prefix));
     return wc ? (await wc.capturePage()).toDataURL() : "";
   }, prefix);
+/** Whether two pictures show the same: drawn again, a letter's edge can differ by a shade; a mark is far more. */
+const alike = (a: string, b: string) =>
+  page.evaluate(async (urls) => {
+    const [x, y] = await Promise.all(
+      urls.map(async (src) => {
+        const img = new Image();
+        img.src = src;
+        await img.decode();
+        const g = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height }).getContext("2d")!;
+        g.drawImage(img, 0, 0);
+        return g.getImageData(0, 0, img.width, img.height);
+      }),
+    );
+    return x.width === y.width && x.height === y.height && x.data.every((v, i) => Math.abs(v - y.data[i]) <= 16);
+  }, [a, b]);
 /** The same once it is at rest: a pane still opening paints another size. */
 const settled = async (prefix: string) => {
   let last = "";
   await expect.poll(async () => { const now = await painted(prefix); const same = now.length > 2000 && now === last; last = now; return same; }, { intervals: [250], timeout: 15_000 }).toBe(true);
   return last;
 };
-/** Whether two of them look the same: a letter's edge may be drawn a few shades apart, a mark is far from the page. */
-const alike = (a: string, b: string) =>
-  app.evaluate(({ nativeImage }, [a, b]) => {
-    const [one, two] = [a, b].map((url) => nativeImage.createFromDataURL(url!).toBitmap()) as [Buffer, Buffer];
-    return one.length > 0 && one.length === two.length && one.every((v, i) => Math.abs(v - two[i]!) <= 16);
-  }, [a, b]);
 /** A native key press in it, as a person's. */
 const press = (prefix: string, keyCode: string, mods: string[] = []) =>
   app.evaluate(

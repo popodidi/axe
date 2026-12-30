@@ -8,7 +8,7 @@
  * test can "restart" the app on the same disk.
  */
 import type { Field } from "@axe/sealed-form";
-import { AxeDataHub, type HubAction, type HubEvent, type TouchScope, type ViewPatch, type ViewSpec } from "@axe-os/data-hub";
+import { type ManageAction, AxeDataHub, type HubAction, type HubEvent, type TouchScope, type ViewPatch, type ViewSpec } from "@axe-os/data-hub";
 import type { Attachment, BotSummary, Chat, ChatMessage, ChatPage, ChatQuery, FormState, FormSubmitted, Member, NewBot, NodeSummary, NotificationSink, Subscription, ResolvedRef, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
 import { HubIpcBridge, type WebContentsLike } from "../main/hub/hub-ipc-bridge";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
@@ -102,6 +102,10 @@ export class MockApi implements AxeApi {
   /** The node's runtimes: one signed in by default. */
   runtimes: RuntimeReport[] = [runtimeOf("claude-code", "claude-1", true)];
   /** `GET /api/runtimes?node=` by node; a node without an entry answers `runtimes`, `null` fails. */
+  /** More of the report and its server than the first run reads (`managed`, `key`, a CLI's version…), laid over the view. */
+  runtimesExtra: Partial<RuntimesView> = {};
+  /** Routes this server does not have: every action on them gets its router's 404. */
+  missingRoutes = new Set<string>();
   nodeRuntimes = new Map<string, RuntimeReport[] | null>();
   /** The node each runtime change named, in order (`undefined`: none). */
   readonly named: (string | undefined)[] = [];
@@ -296,7 +300,7 @@ export class MockApi implements AxeApi {
       status: "connected",
       host: "127.0.0.1:8790",
       principal: "owner",
-      capabilities: [CAP.chatWs, CAP.threads, CAP.press, CAP.voiceWebm],
+      capabilities: [CAP.chatWs, CAP.threads, CAP.press, CAP.voiceWebm, CAP.chatFind],
       serverVersion: "0.12.0",
       serverProtocol: 2,
       minProtocol: 0,
@@ -314,6 +318,7 @@ export class MockApi implements AxeApi {
         listChats: () => this.listChats(),
         pageChats: (q) => this.pageChats(q),
         listMessages: (chatId, q) => this.listMessages(chatId, q),
+        findMessages: (chatId, q) => this.findMessages(chatId, q),
         resolveRefs: (refs) => this.resolveRefs(refs),
         searchResources: (q) => this.searchResources(q),
         sendMessage: (m) => this.sendMessage(m),
@@ -338,6 +343,7 @@ export class MockApi implements AxeApi {
         addRuntime: async (h, node) => this.unnamed(node) ?? this.addRuntime(h),
         installRuntime: async (h, node) => this.unnamed(node) ?? this.installRuntime(h),
         loginRuntime: async (n, how, node) => this.unnamed(node) ?? this.loginRuntime(n, how),
+        manage: async (a) => ("node" in a || /Runtime$/.test(a.type) ? this.unnamed((a as { node?: string }).node) : null) ?? this.manage(a),
         getForm: (id) => this.getForm(id),
         submitForm: (id, sealed) => this.submitForm(id, sealed),
         getNodeStt: (node) => this.getNodeStt(node),
@@ -1037,8 +1043,44 @@ export class MockApi implements AxeApi {
       for (const [h, error] of this.installErrors) clis[h] = { state: "missing", error };
       return {
         ok: true as const,
-        value: { runtimes: structuredClone(this.runtimes), harnesses: HARNESSES.map(({ harness, display }) => ({ harness, display })), not_installed: [...this.notInstalled], clis, failed_logins: this.oldNode ? {} : Object.fromEntries(this.failedLogins) },
+        value: { runtimes: structuredClone(this.runtimes), harnesses: HARNESSES.map(({ harness, display }) => ({ harness, display })), not_installed: [...this.notInstalled], clis, failed_logins: this.oldNode ? {} : Object.fromEntries(this.failedLogins), ...structuredClone(this.runtimesExtra), ...(this.runtimesExtra.clis ? { clis: { ...this.runtimesExtra.clis, ...clis } } : {}) },
       };
+    });
+  }
+  /** A write of the management screens, on this mock's bots and runtimes. */
+  manage(a: ManageAction) {
+    return this.reply(a.type, [a], (): Result<unknown> => {
+      if (this.missingRoutes.has(a.type)) return { ok: false, status: 404, error: `no route for POST /api/${a.type}` };
+      if (a.type === "editBot") {
+        const b = this.bots.find((x) => x.name === a.bot);
+        if (!b) return { ok: false, status: 404, error: `no bot ${a.bot}` };
+        if (b.live_run !== null) return { ok: false, status: 409, error: `bot ${a.bot} has a live run (${b.live_run}); stop it or wait before switching its runtime` };
+        b.agent = a.edit.agent ?? b.agent;
+        for (const r of this.runtimes) {
+          const on = this.bots.filter((x) => x.agent === r.name).map((x) => x.name);
+          r.uses = [...(on.length > 0 ? [`primary of ${on.join(", ")}`] : []), ...(r.uses ?? []).filter((u) => !u.startsWith("primary of "))];
+        }
+        return { ok: true, value: b };
+      }
+      if (!("name" in a) || !/Runtime$/.test(a.type)) return { ok: false, status: 501, error: `${a.type}: not in this mock` };
+      const r = this.runtimes.find((x) => x.name === a.name);
+      if (!r) return { ok: false, status: 400, error: `no runtime ${a.name} on this node` };
+      switch (a.type) {
+        case "retryRuntime":
+          Object.assign(r, { state: "ok", healthy: true, until: null, quota: null });
+          return { ok: true, value: { note: "cleared", woken: [] } };
+        case "nameRuntime":
+          if (a.displayName) r.display_name = a.displayName;
+          else delete r.display_name;
+          return { ok: true, value: null };
+        case "removeRuntime":
+        case "cancelAddRuntime":
+          if (r.in_use > 0) return { ok: false, status: 409, error: `runtime ${a.name} has ${r.in_use} live runs` };
+          this.runtimes = this.runtimes.filter((x) => x !== r);
+          return { ok: true, value: { note: "removed" } };
+        default:
+          return { ok: true, value: null };
+      }
     });
   }
   /** With several nodes connected, the refusal of a change that names none, in the server's words. */
@@ -1163,6 +1205,19 @@ export class MockApi implements AxeApi {
       const got = list.filter((m) => (q.after === undefined || m.id > q.after) && (q.before === undefined || m.id < q.before));
       const cut = q.limit === undefined ? got : q.after === undefined ? got.slice(-q.limit) : got.slice(0, q.limit);
       return { ok: true as const, value: structuredClone(cut) };
+    });
+  }
+  /** Messages one `findMessages` page reads (the server: 20,000). */
+  findScan = 20_000;
+  /** As the server's `find`, for messages without Markdown. */
+  findMessages(chatId: number, { q, before }: { q: string; before?: number }) {
+    return this.reply("findMessages", [chatId, { q, before }], () => {
+      const list = this.messages.get(chatId);
+      if (!list) return { ok: false as const, status: 404, error: `chat ${chatId} not found` };
+      const rest = list.filter((m) => before === undefined || m.id < before).reverse();
+      const read = rest.slice(0, this.findScan);
+      const matches = read.map((m) => ({ id: m.id, count: m.text.toLowerCase().split(q.toLowerCase()).length - 1 })).filter((m) => m.count > 0);
+      return { ok: true as const, value: { matches, next: rest.length > read.length ? read[read.length - 1].id : null } };
     });
   }
   sendMessage(m: { chatId: number; text: string; attachments: Attachment[]; idempotencyKey: string; replyTo?: number }) {

@@ -10,6 +10,7 @@ export function bridgeTransport(bridge: ClientBridge): AxeTransport {
     listChats: (signal) => bridge.listChats(signal),
     pageChats: (q, signal) => bridge.pageChats(q, signal),
     listMessages: (chatId, q, signal) => bridge.listMessages(chatId, q, signal),
+    findMessages: (chatId, q) => bridge.findMessages(chatId, q),
     resolveRefs: (refs, signal) => bridge.resolveRefs(refs, signal),
     searchResources: (q, signal) => bridge.searchResources(q, signal),
     sendMessage: (m) => bridge.sendMessage(m),

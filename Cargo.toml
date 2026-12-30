@@ -69,6 +69,8 @@ tar = { version = "0.4", default-features = false }
 # (`compress.rs` in axe-server, `client.rs`).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 unicode-normalization = "0.1"
+# The words a chat message shows, for find in a chat (`shown_text.rs`).
+pulldown-cmark = { version = "0.13", default-features = false }
 # The doc store's repository (`doc_repo.rs`): libgit2 and zlib built in, so
 # axe needs neither them nor a `git` program on the machine.
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2"] }

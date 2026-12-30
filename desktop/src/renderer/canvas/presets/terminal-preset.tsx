@@ -5,12 +5,14 @@
  * remembers that it had a shell (`uiState.ran`) and shows that it ended.
  */
 import { type CanvasBoxHost, nodeTitle, type PaneInstance } from "@axe-os/client-core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@axe-os/ui";
 import type { NodesListSnapshot } from "@axe-os/data-hub";
 import { isMacPlatform } from "../../../shared/shortcuts";
 import { terminalSource, type TerminalEnd, type TerminalSource } from "../../../shared/terminal";
 import { useAxe } from "../../api";
+import { useFindSource } from "../../find/find";
+import type { FindSource } from "../../find/surface";
 import { PaneHeaderSlot } from "../pane-header-slot";
 import { TerminalPicker } from "./terminal-picker";
 import { TerminalView, type TerminalState } from "./terminal-view";
@@ -18,10 +20,10 @@ import styles from "./terminal-preset.module.css";
 
 const HERE = isMacPlatform() ? "This Mac" : "This computer";
 
-/** The keyboard is not in use elsewhere, as in the chat's message box. */
+/** The keyboard is not in use elsewhere, as in the chat's message box or a find field. */
 const keyboardIsFree = () => {
   const el = document.activeElement;
-  return !el || el === document.body || !!el.closest('[data-testid="workspace"]');
+  return !el || el === document.body || (!!el.closest('[data-testid="workspace"]') && !el.closest("[data-find-bar]"));
 };
 
 function endText(end: TerminalEnd | null): string {
@@ -76,6 +78,9 @@ export default function TerminalPreset({ pane, host }: { pane: PaneInstance; hos
   const node = source.source === "node" ? source.nodeId : null;
   const known = nodes?.nodes.find((n) => n.name === node);
   const title = node === null ? "Local" : known ? nodeTitle(known) : node;
+
+  const find = useCallback<FindSource>((report) => view.current!.find.source(report), []);
+  useFindSource(shown === "shell" && !picking ? find : null);
 
   // The canvas is the one that saves; a pane's own window only shows it.
   const ran = !!session;

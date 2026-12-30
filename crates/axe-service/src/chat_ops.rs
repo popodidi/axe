@@ -201,6 +201,24 @@ pub static LOG: Op = Op {
     handler: log,
 };
 
+pub static FIND: Op = Op {
+    id: "chat.find",
+    kind: OpKind::Read,
+    summary: "Which messages of a chat show a text, newest first, and how often",
+    http: Route {
+        method: "GET",
+        path: "/api/chats/{id}/find",
+    },
+    legacy: &[],
+    cli: None,
+    perm: "chat.member",
+    resource_of: None,
+    class: None,
+    work_of: None,
+    security_check: None,
+    handler: find,
+};
+
 pub static MESSAGE: Op = Op {
     id: "chat.message",
     kind: OpKind::Read,
@@ -558,6 +576,15 @@ fn log(c: &Call) -> Result<Reply, ServiceError> {
     let mut messages = messaging::read(&conn, &who, id, after, before, limit)?;
     hide_runs(c, &conn, &mut messages)?;
     Reply::ok(json!({ "messages": messages }))
+}
+
+fn find(c: &Call) -> Result<Reply, ServiceError> {
+    c.req.only_query(&["q", "before", "as"])?;
+    let who = principal(c, None)?;
+    let id = parse_id(c.req.param("id"))?;
+    let before = query_num(c, "before")?;
+    let q = c.req.query("q").unwrap_or("");
+    Reply::ok(messaging::find(&c.host.conn(true), &who, id, q, before)?)
 }
 
 fn message(c: &Call) -> Result<Reply, ServiceError> {

@@ -13,7 +13,7 @@ use axe::bot::{self, NewBot, NewMessage};
 use axe::db::{self, Actor};
 use axe::messaging::{self as chat, ChatEdit, Collector, CoreEvent, MessageEdit, NewChat, Post};
 use common::{Server, BIN, TOKEN};
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 const T0: i64 = 1_800_000_000;
@@ -5260,4 +5260,184 @@ fn a_message_names_the_bot_run_that_wrote_it() {
     assert!(socket_run(&mut ws).is_null());
     // The owner still has it.
     assert_eq!(srv.get(&one)["flags"]["run"], run);
+}
+
+/// Every page of [`chat::find`]: the matches, newest first, and the pages.
+fn find_all(c: &Connection, who: &str, chat: i64, q: &str) -> (Vec<(i64, i64)>, usize) {
+    let (mut out, mut before, mut pages) = (Vec::new(), None, 0);
+    loop {
+        let p = chat::find(c, who, chat, q, before).unwrap();
+        pages += 1;
+        out.extend(p.matches.iter().map(|m| (m.id, m.count)));
+        before = p.next;
+        if before.is_none() {
+            return (out, pages);
+        }
+    }
+}
+
+/// Find in a chat (`GET /api/chats/{id}/find`): what a message shows, any
+/// case, every character as typed, newest first; a thread and its main chat
+/// each on their own; and only for those who may read the chat, with the
+/// same answer as reading it.
+#[test]
+fn find_reads_one_chat_as_its_readers_see_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let srv = start(dir.path(), "");
+    for n in ["d", "e"] {
+        add_bot(&srv, dir.path(), n);
+    }
+    let caps = srv.get("/api/version")["capabilities"].clone();
+    assert!(caps.as_array().unwrap().contains(&json!("chat_find")));
+    let chat = owner_chat(&srv, "d");
+    let id = |v: Value| v["id"].as_i64().unwrap();
+    let first = id(say(
+        &srv,
+        chat,
+        "owner",
+        "Is the BACKUP done? backup!",
+        None,
+    ));
+    let marks = id(say(&srv, chat, "bot:d", "The **back**up is at 100%", None));
+    let plain = id(say(&srv, chat, "owner", "Load 1000, disk_free, a.b", None));
+    let words = id(say(&srv, chat, "bot:d", "备份完成。Готово", None));
+    let find = |chat: i64, bearer: &str, q: &str| {
+        let r = ureq::get(&format!("{}/api/chats/{chat}/find", srv.url))
+            .set("Authorization", &format!("Bearer {bearer}"))
+            .query("q", q)
+            .call();
+        match r {
+            Ok(r) => (200, r.into_json::<Value>().unwrap()),
+            Err(ureq::Error::Status(s, r)) => (s, r.into_json().unwrap_or(Value::Null)),
+            Err(e) => panic!("{e}"),
+        }
+    };
+    let hits = |q: &str| {
+        let (s, v) = find(chat, TOKEN, q);
+        assert_eq!((s, &v["next"]), (200, &Value::Null), "{q}: {v}");
+        v["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["id"].as_i64().unwrap(), m["count"].as_i64().unwrap()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hits("Backup"), [(marks, 1), (first, 2)]);
+    // A search is never a pattern.
+    assert_eq!(hits("100%"), [(marks, 1)]);
+    assert_eq!(hits("%"), [(marks, 1)]);
+    assert_eq!(hits("_"), [(plain, 1)]);
+    assert_eq!(hits("a.b"), [(plain, 1)]);
+    for none in [".*", "a_b", "1%0", "'; --", "\"", "**", "\\", "back up"] {
+        assert_eq!(hits(none), [], "{none}");
+    }
+    assert_eq!(hits("备份"), [(words, 1)]);
+    assert_eq!(hits("ГОТОВО"), [(words, 1)]);
+
+    // Nothing to look for, too much of it, or something the call does not know.
+    for bad in ["", "  ", "\t", &"x".repeat(chat::FIND_QUERY_CAP + 1)] {
+        assert_eq!(find(chat, TOKEN, bad).0, 400, "{bad:?}");
+    }
+    assert_eq!(find(chat, TOKEN, &"é".repeat(chat::FIND_QUERY_CAP)).0, 200);
+    for path in ["find", "find?q=a&before=x", "find?q=a&limit=9"] {
+        assert_eq!(
+            status(&srv, "GET", &format!("/api/chats/{chat}/{path}")),
+            400,
+            "{path}"
+        );
+    }
+
+    // A thread is searched by itself, and its main chat without it.
+    let (s, t) = send(
+        &srv,
+        "POST",
+        &format!("/api/chats/{chat}/messages/{marks}/thread"),
+        json!({}),
+    );
+    assert!(s < 300, "{t}");
+    let thread = id(t);
+    let reply = id(say(&srv, thread, "owner", "backup of the thread", None));
+    assert_eq!(hits("backup").len(), 2);
+    let (_, v) = find(thread, TOKEN, "backup");
+    assert_eq!(v["matches"], json!([{"id": reply, "count": 1}]));
+
+    // Its bot reads it; another bot gets what reading the chat gives it.
+    let member = common::key_for(&srv.db, "bot:d");
+    assert_eq!(
+        find(chat, &member, "backup").1["matches"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let other = common::key_for(&srv.db, "bot:e");
+    for c in [chat, thread, 9999] {
+        let read = call(
+            &srv,
+            "GET",
+            &format!("/api/chats/{c}/messages"),
+            &other,
+            Value::Null,
+        );
+        assert_eq!(find(c, &other, "backup"), read, "chat {c}");
+        assert_eq!(read.0, 404, "{read:?}");
+    }
+    let r = ureq::get(&format!("{}/api/chats/{chat}/find?q=backup", srv.url)).call();
+    assert!(matches!(r, Err(ureq::Error::Status(401, _))), "{r:?}");
+}
+
+/// One call reads and returns so much and names where the next one starts;
+/// a deleted message is not found, an edited one by its new text.
+#[test]
+fn find_goes_through_a_long_chat_in_pages() {
+    let (_dir, mut c) = rig();
+    let id = new_chat(&mut c, "owner", &["bot:a"], None).id;
+    let fill = |c: &Connection, n: usize, text: &str| {
+        c.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?2)
+             INSERT INTO chat_messages(chat_id, sender, kind, text, at)
+             SELECT ?1, 'owner', 'text', ?3 || i, '2026-12-13T00:00:00Z' FROM n",
+            params![id, n as i64, text],
+        )
+        .unwrap();
+    };
+    let old = post(&mut c, "owner", id, "the first heron", T0 * 1000);
+    fill(&c, chat::FIND_SCAN_CAP, "plain ");
+    // The oldest is one message past what a call reads.
+    let p = chat::find(&c, "owner", id, "heron", None).unwrap();
+    assert_eq!((p.matches.len(), p.next.is_some()), (0, true));
+    assert_eq!(find_all(&c, "owner", id, "HERON"), (vec![(old, 1)], 2));
+    // More matches than a page holds: each once, newest first.
+    let (all, pages) = find_all(&c, "owner", id, "plain");
+    assert_eq!(all.len(), chat::FIND_SCAN_CAP);
+    assert_eq!(pages, chat::FIND_SCAN_CAP / chat::FIND_MATCH_CAP + 1);
+    assert!(all.windows(2).all(|w| w[0].0 > w[1].0));
+    // Large messages end a page sooner.
+    fill(&c, 300, &"x".repeat(chat::TEXT_CAP));
+    let p = chat::find(&c, "owner", id, "heron", None).unwrap();
+    let read: i64 = c
+        .query_row(
+            "SELECT COUNT(*) FROM chat_messages WHERE chat_id=?1 AND id>=?2",
+            params![id, p.next.unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(read as usize, chat::FIND_BYTES_CAP / chat::TEXT_CAP);
+
+    let change = |c: &mut Connection, m: i64, e: chat::MessageEdit| {
+        chat::change(c, &chat::NoopSink, "owner", id, m, &e, T0 * 1000).unwrap()
+    };
+    let edit = chat::MessageEdit {
+        text: Some("the first crane".into()),
+        ..Default::default()
+    };
+    change(&mut c, old, edit);
+    assert_eq!(find_all(&c, "owner", id, "heron").0, []);
+    assert_eq!(find_all(&c, "owner", id, "crane").0, [(old, 1)]);
+    let delete = chat::MessageEdit {
+        delete: true,
+        ..Default::default()
+    };
+    change(&mut c, old, delete);
+    assert_eq!(find_all(&c, "owner", id, "crane").0, []);
 }

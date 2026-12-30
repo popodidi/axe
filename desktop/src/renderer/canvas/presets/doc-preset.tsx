@@ -21,12 +21,13 @@ import {
   DocComments,
   type CommentClient,
   type DocRailTab,
+  type HtmlFind,
   type HtmlToc,
 } from "@axe-os/ui";
 import type { DocCommentsSnapshot, DocDetailSnapshot, DocLogSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
 import { unwrap, useAxe } from "../../api";
-import { usePageFind } from "../../find/find";
+import { useFindSource, usePageFind } from "../../find/find";
 import { useWorkspaceStore } from "../../workspace-store";
 import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
@@ -76,6 +77,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
   const links = useLinkDispatch();
   const htmlHost = useHtmlFrameHost();
   const [htmlToc, setHtmlToc] = useState<HtmlToc | null>(null);
+  const [htmlFind, setHtmlFind] = useState<HtmlFind | null>(null);
   const path = String(pane.bindings.path ?? "");
   const version = typeof pane.bindings.version === "string" ? pane.bindings.version : undefined;
   const railTab: DocRailTab = pane.config.railTab === "comments" ? "comments" : "info";
@@ -143,8 +145,9 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
     return docKind(doc.path, doc.content ?? "", doc.content_type);
   }, [doc]);
 
-  // A stored page runs in a frame of its own, which find cannot see into.
-  usePageFind(!!doc && singleKind !== "html" && singleKind !== "image" && singleKind !== "binary");
+  // A stored page searches itself inside its frame; its Source is the app's.
+  useFindSource(htmlFind?.source ?? null);
+  usePageFind(!!doc && !htmlFind && singleKind !== "image" && singleKind !== "binary");
 
   const isMarkdown = useMemo(() => {
     if (!doc) return false;
@@ -291,6 +294,7 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
               html={content}
               source={code}
               onToc={doc.kind === "folder" ? undefined : setHtmlToc}
+              onFind={doc.kind === "folder" ? undefined : setHtmlFind}
               host={htmlHost}
             />
           </div>

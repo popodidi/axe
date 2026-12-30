@@ -8,7 +8,8 @@
  *
  * One press on an account does the rest in order: wait for this Mac's node,
  * install the account's program (progress), add its runtime and start the
- * sign-in, so the page to open is known by the time the button is pressed.
+ * sign-in (`runtime-login.tsx`, the same as in Settings), so the page to open
+ * is known by the time the button is pressed.
  * A runtime that is signed in already goes straight to the bot, which is
  * made with a default name; the owner renames it from its chat.
  *
@@ -16,20 +17,19 @@
  * names (`setupNode`): a server with several refuses a call that names none.
  */
 import { MARK } from "@axe-os/tokens";
-import { Button, Input, Select } from "@axe-os/ui";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { runtimeReady, type NewBot, type RuntimesView, type WebLogin } from "../../shared/api-types";
+import { Button, Input } from "@axe-os/ui";
+import { useEffect, useState, type ReactNode } from "react";
+import { runtimeReady, type NewBot, type RuntimesView } from "../../shared/api-types";
 import type { ConnState } from "../../shared/ipc";
 import { plainHttpRisk, type ProfilesState } from "../../shared/profiles";
-import { complete as allValid, openLoginForm, sealForm, type FormValue, type OpenedForm } from "../../shared/sealing";
 import { unwrap, useAxe } from "../api";
-import { installProblem, signInProblem, startProblem, type Problem } from "../first-run-words";
-import { useHubBots, useHubFallback, useHubNodes, useHubRuntimes, useHubTouch } from "../hub-client";
+import { startProblem, type Problem } from "../first-run-words";
+import { useHubBots, useHubFallback, useHubNodes, useHubRuntimes } from "../hub-client";
 import { useHudStore } from "../hud-store";
 import { INITIAL, useConnection } from "../use-connection";
 import { SetupNotice } from "./privacy-notice";
 import { CLOUD_CONSOLE, PLAIN_HTTP_WARNING, probeMessage } from "./profile-setup";
-import { SealedFormFields } from "./sealed-form-fields";
+import { RuntimeLogin, Trouble, useRuntimeLogin, Waiting, type LoginHow } from "./runtime-login";
 import cards from "./activation-banner.module.css";
 import styles from "./first-run.module.css";
 
@@ -46,13 +46,8 @@ const ACCOUNTS: readonly Account[] = [
 /** Shown at once; the others are under More. */
 const FIRST_SHOWN = 2;
 
-/** A sign-in page older than this is asked for again when pressed: providers let them lapse. */
-const LOGIN_FRESH_MS = 14 * 60_000;
 /** With nothing from this Mac's Axe for this long, say so. */
 const LATE_MS = 45_000;
-/** After Try again, an install failure reported this soon is still the last one's. */
-const REPORT_MS = 3000;
-
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
@@ -63,33 +58,6 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export function setupNode(online: readonly { name: string }[], mine: string | undefined): string | undefined {
   return (online.find((n) => n.name !== mine) ?? online[0])?.name;
 }
-
-/** Why a sign-in did not take, or null: the node reports a new failure since
- * it started (`prior`: the one it had then, by the node's own clock), or the
- * runtime that was there (`seen`) went with it. */
-export function signInFailure(view: RuntimesView | undefined, name: string, prior: number | null, seen: boolean): { message?: string } | null {
-  const r = view?.runtimes.find((x) => x.name === name);
-  if (!view || (r && runtimeReady(r))) return null;
-  const f = view.failed_logins[name] ?? r?.last_failure;
-  if (f && f.at !== prior) return { message: f.message };
-  return seen && !r ? {} : null;
-}
-/** The failure of `name` known now. */
-const failureAt = (view: RuntimesView | undefined, name: string) => (view?.failed_logins[name] ?? view?.runtimes.find((r) => r.name === name)?.last_failure)?.at ?? null;
-
-type How = { method: "device" } | { method: "api_key"; provider?: string };
-type Login = { runtime: string; login: WebLogin; form: OpenedForm | null; bad: string | null; prior: number | null; at: number; seen: boolean };
-/** Where one account's setup stands. `wait`, `install` and `provider` go on when the server's state says so. */
-type Flow =
-  | { k: "wait" }
-  /** `stale`: the last try's failure, still reported until the node says it began again. */
-  | { k: "installing"; stale: string | null }
-  | { k: "starting" }
-  | { k: "provider"; runtime: string }
-  | { k: "signin"; in: Login; opened: boolean }
-  | { k: "checking"; in: Login }
-  | { k: "creating" }
-  | { k: "failed"; problem: Problem; log?: boolean };
 
 // ---- the parts of a screen ---------------------------------------------------
 
@@ -143,53 +111,6 @@ function Screen({ step, title, lead, embedded, onBack, foot, children }: ScreenP
   );
 }
 
-/** Why it did not work, with the way on under it. */
-function Trouble({ problem, onLog, onRetry, busy = false }: { problem: Problem; onLog?: () => void; onRetry: () => void; busy?: boolean }) {
-  return (
-    <div className={styles.group}>
-      <div className={styles.problem} role="alert" data-testid="first-run-problem">
-        <strong className={styles.problemTitle}>{problem.title}</strong>
-        <p className={styles.problemText}>
-          {problem.text}{" "}
-          {onLog && (
-            <Button data-control="first-run-log" variant="link" onClick={onLog}>
-              Show log
-            </Button>
-          )}
-        </p>
-        {problem.detail && <p className={styles.problemDetail}>{problem.detail}</p>}
-      </div>
-      <Button data-control="first-run-retry" variant="primary" size="md" className={styles.wide} busy={busy} onClick={onRetry}>
-        Try again
-      </Button>
-    </div>
-  );
-}
-
-const Waiting = ({ children, action, testId }: { children: ReactNode; action?: ReactNode; testId?: string }) => (
-  <div className={styles.waiting} role="status" data-wait={testId}>
-    <span className={styles.ring} aria-hidden="true" />
-    {children}
-    {action}
-  </div>
-);
-
-function Meter({ percent, label }: { percent: number; label: string }) {
-  return (
-    <div className={styles.group} data-wait="installing">
-      <div className={styles.meter} role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
-        <svg className={styles.meterFill} viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">
-          <rect width={percent} height="4" fill="currentcolor" />
-        </svg>
-      </div>
-      <div className={styles.meterText}>
-        <span>{percent < 100 ? "Downloading" : "Almost ready"}</span>
-        <span>{percent}%</span>
-      </div>
-    </div>
-  );
-}
-
 const Privacy = () => (
   <div className={styles.privacy}>
     <SetupNotice />
@@ -213,7 +134,7 @@ export function FirstRun({ state, embedded = false, onCreate }: FirstRunProps) {
   const [elsewhere, setElsewhere] = useState<string | null>(null);
   const [more, setMore] = useState(false);
   /** `node`: where its setup happens, kept through a lost connection. */
-  const [picked, setPicked] = useState<{ account: Account; how: How; node?: string } | null>(null);
+  const [picked, setPicked] = useState<{ account: Account; how: LoginHow; node?: string } | null>(null);
   /** Bumped by Try again: the account's setup starts over. */
   const [round, setRound] = useState(0);
   const [retrying, setRetrying] = useState(false);
@@ -355,7 +276,7 @@ function AccountSetup({
   onCreate,
 }: {
   account: Account;
-  how: How;
+  how: LoginHow;
   view: RuntimesView | undefined;
   node: string | undefined;
   /** Where the sign-in is kept, as the key note names it. */
@@ -363,7 +284,7 @@ function AccountSetup({
   embedded: boolean;
   /** What stands in the way of the node, as far as it is known. */
   trouble: string | undefined;
-  onHow: (how: How) => void;
+  onHow: (how: LoginHow) => void;
   onRetry: () => void;
   /** Starts Axe here again, then the account's setup. */
   onRestart: () => void;
@@ -371,22 +292,35 @@ function AccountSetup({
   onLog?: () => void;
   onCreate: (bot: NewBot) => Promise<void>;
 }) {
-  const api = useAxe();
-  const touch = useHubTouch();
-  const [flow, setFlow] = useState<Flow>({ k: "wait" });
-  const [provider, setProvider] = useState<string | null>(null);
   const { harness, name } = account;
+  /** The bot is being made, or why it was not. */
+  const [making, setMaking] = useState<Problem | "now" | null>(null);
+  const create = async (agent: string) => {
+    setMaking("now");
+    try {
+      await onCreate({ name: FIRST_BOT, agent, identity: "", ...(node ? { node } : {}) });
+    } catch (e) {
+      setMaking({ title: "Your bot could not be made", text: "Try again in a moment.", detail: message(e) });
+    }
+  };
   /** The account's other way in: Google has no key, and another provider has nothing else. */
   const other = !account.site || harness === "antigravity" ? null : how.method === "device" ? "key" : "browser";
-  const on = node ? { node } : {};
   const reports = view?.runtimes.filter((r) => r.harness === harness) ?? [];
-  const login = flow.k === "signin" || flow.k === "checking" ? flow.in : null;
-  const current = login ? view?.runtimes.find((r) => r.name === login.runtime) : undefined;
-  if (login && current && !login.seen && (flow.k === "signin" || flow.k === "checking")) setFlow({ ...flow, in: { ...login, seen: true } });
-  /** The newest sign-in: an older one's late answer is dropped. */
-  const newest = useRef(0);
+  const l = useRuntimeLogin({
+    harness,
+    account: name,
+    runtime: reports.find((r) => !runtimeReady(r))?.name,
+    signedIn: reports.find(runtimeReady)?.name,
+    adds: true,
+    view,
+    node,
+    how,
+    asksProvider: !account.site,
+    other,
+    onReady: (agent) => void create(agent),
+  });
   const [late, setLate] = useState(false);
-  const waits = flow.k === "wait" && !view;
+  const waits = l.phase === "wait" && !view;
   useEffect(() => {
     if (!waits) return;
     const t = setTimeout(() => setLate(true), LATE_MS);
@@ -395,119 +329,6 @@ function AccountSetup({
       setLate(false);
     };
   }, [waits]);
-
-  const step = async (fn: () => Promise<void>, failed: (e: unknown) => Problem) => {
-    try {
-      await fn();
-    } catch (e) {
-      setFlow({ k: "failed", problem: failed(e) });
-    }
-  };
-
-  const install = () =>
-    step(
-      async () => {
-        const stale = view?.clis[harness]?.error ?? null;
-        setFlow({ k: "installing", stale });
-        await unwrap(api.hubAction({ type: "installRuntime", harness, ...on }));
-        touch("runtimes", { force: true });
-        if (stale !== null) setTimeout(() => setFlow((f) => (f.k === "installing" ? { ...f, stale: null } : f)), REPORT_MS);
-      },
-      (e) => installProblem(message(e), name),
-    );
-
-  const add = async () => {
-    const r = (await unwrap(api.hubAction({ type: "addRuntime", harness, ...on }))).runtime;
-    touch("runtimes", { force: true });
-    return r;
-  };
-
-  /** Adds (or takes up again) the account's runtime and starts signing in to it; `open`: its page was asked for already. */
-  const signIn = (with_: string | null = provider, open = false) => {
-    const n = ++newest.current;
-    return step(
-      async () => {
-        setFlow({ k: "starting" });
-        const old = reports.find((r) => !runtimeReady(r));
-        let runtime = old?.name ?? (await add());
-        if (how.method === "api_key" && !account.site && with_ === null) {
-          setFlow({ k: "provider", runtime });
-          return;
-        }
-        let prior = old ? failureAt(view, old.name) : null;
-        const ask = () => api.hubAction({ type: "loginRuntime", name: runtime, method: how.method, ...(with_ !== null ? { provider: with_ } : {}), ...on });
-        let r = await ask();
-        // The node dropped the unfinished runtime meanwhile: add it again.
-        // The view may still show the dropped one's failure under its name.
-        if (!r.ok && (r.status === 404 || /no runtime/.test(r.error))) {
-          runtime = await add();
-          prior = null;
-          r = await ask();
-        }
-        if (n !== newest.current) return;
-        const login = await unwrap(Promise.resolve(r));
-        let form: OpenedForm | null = null;
-        let bad: string | null = null;
-        if (login.form) {
-          try {
-            form = await openLoginForm(login.form.link, login.form.form);
-          } catch (e) {
-            bad = message(e);
-          }
-        }
-        if (n !== newest.current) return;
-        if (how.method === "device" && !login.device?.url) {
-          setFlow({ k: "failed", problem: signInProblem(login.device?.output.trim() || "no sign-in page was given", name, "start", other) });
-          return;
-        }
-        if (open && login.device?.url) void api.openExternal(login.device.url);
-        setFlow({ k: "signin", in: { runtime, login, form, bad, prior, at: Date.now(), seen: false }, opened: open });
-      },
-      (e) => signInProblem(message(e), name, "start", other),
-    );
-  };
-
-  const create = (agent: string) =>
-    step(
-      async () => {
-        setFlow({ k: "creating" });
-        await onCreate({ name: FIRST_BOT, agent, identity: "", ...on });
-      },
-      (e) => ({ title: "Your bot could not be made", text: "Try again in a moment.", detail: message(e) }),
-    );
-
-  // What the server's state says to do next; each step sets `flow` first, so it runs once.
-  const ready = (current && runtimeReady(current) ? current : flow.k === "wait" ? reports.find(runtimeReady) : undefined)?.name;
-  const absent = !!view?.not_installed.includes(harness);
-  const next = !view ? null : ready ? "create" : flow.k === "wait" ? (absent ? "install" : "signIn") : flow.k === "installing" && !absent ? "signIn" : null;
-  useEffect(() => {
-    if (!next) return;
-    let live = true;
-    void Promise.resolve().then(() => {
-      if (!live) return;
-      if (next === "create") void create(ready!);
-      else if (next === "install") void install();
-      else void signIn();
-    });
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [next, ready]);
-
-  const cli = view?.clis[harness];
-  if (flow.k === "installing" && flow.stale !== null && cli?.error !== flow.stale) setFlow({ ...flow, stale: null });
-  const refused = login && signInFailure(view, login.runtime, login.prior, login.seen);
-  const problem: Problem | null =
-    late && waits
-      ? { title: "Axe is taking long to start", text: "Try again, or look at the log.", ...(trouble ? { detail: trouble } : {}) }
-      : flow.k === "failed"
-      ? flow.problem
-      : flow.k === "installing" && flow.stale === null && cli?.error && cli.state !== "installing"
-        ? installProblem(cli.error, name)
-        : refused
-          ? signInProblem(refused.message, name, how.method === "api_key" ? "key" : login.form ? "code" : "browser")
-          : null;
 
   const screen = { embedded, onBack };
   const otherWay = other ? (
@@ -521,235 +342,53 @@ function AccountSetup({
     </Button>
   );
 
-  if (problem)
+  const started: Problem | null = late && waits ? { title: "Axe is taking long to start", text: "Try again, or look at the log.", ...(trouble ? { detail: trouble } : {}) } : null;
+  const failed = making && making !== "now" ? making : started;
+  if (failed)
     return (
-      <Screen {...screen} step="failed" title={flow.k === "checking" || flow.k === "signin" ? `Sign in to ${name}` : `Setting up ${name}`}>
-        <Trouble problem={problem} onRetry={flow.k === "wait" ? onRestart : onRetry} onLog={flow.k === "installing" || flow.k === "wait" ? onLog : undefined} />
-        <div className={styles.row}>
-          {flow.k !== "installing" && otherWay}
-          {otherAccount}
-        </div>
+      <Screen {...screen} step="failed" title={making ? "You are signed in" : `Setting up ${name}`}>
+        <Trouble problem={failed} onRetry={started ? onRestart : onRetry} onLog={started ? onLog : undefined} />
+        <div className={styles.row}>{otherAccount}</div>
       </Screen>
     );
-
-  if (flow.k === "creating")
+  if (making || l.phase === "done")
     return (
       <Screen {...screen} onBack={undefined} step="creating" title="You are signed in">
         <Waiting testId="creating">Getting your bot ready</Waiting>
       </Screen>
     );
-
-  if (flow.k === "wait" || flow.k === "installing") {
-    const percent = cli?.state === "installing" ? cli.percent : undefined;
+  const setup = l.phase === "wait" || l.phase === "installing";
+  const login = <RuntimeLogin l={l} where={where} onRetry={onRetry} onLog={onLog} />;
+  if (l.problem)
     return (
-      <Screen {...screen} step={flow.k} title={`Setting up ${name}`} lead={`Axe adds what it needs to work with ${name}. This happens once, then you sign in.`}>
-        {flow.k === "wait" ? (
-          <Waiting testId="starting">Starting Axe on {where}</Waiting>
-        ) : percent !== undefined ? (
-          <Meter percent={percent} label={`Setting up ${name}`} />
-        ) : (
-          <Waiting testId="installing">Downloading. This can take a minute.</Waiting>
-        )}
+      <Screen {...screen} step="failed" title={setup ? `Setting up ${name}` : `Sign in to ${name}`}>
+        {login}
+        <div className={styles.row}>
+          {l.phase !== "installing" && otherWay}
+          {otherAccount}
+        </div>
       </Screen>
     );
-  }
-
-  if (how.method === "api_key") {
-    const list = reports.flatMap((r) => r.login_providers).filter((p, i, all) => all.findIndex((x) => x.id === p.id) === i);
+  if (setup)
     return (
-      <Screen {...screen} step="key" title={account.site ? `Use a ${name} API key` : "Use an API key"} lead={account.site ? `Usage is billed to your ${name} API account.` : "Pick the provider, then paste a key from your account there."}>
-        <div className={styles.group}>
-          {!account.site &&
-            (list.length > 0 ? (
-              <Select
-                ariaLabel="Provider"
-                className={styles.select}
-                value={provider ?? ""}
-                options={[...(provider === null ? [{ value: "", label: "Choose a provider" }] : []), ...list.map((p) => ({ value: p.id, label: p.label }))]}
-                onChange={(p) => {
-                  if (!p) return;
-                  setProvider(p);
-                  void signIn(p);
-                }}
-              />
-            ) : (
-              <Waiting testId="providers">Reading the providers</Waiting>
-            ))}
-          {flow.k === "signin" && (
-            <LoginFields
-              key={flow.in.login.form?.form}
-              in={flow.in}
-              submit="Connect"
-              note={where === "this Mac" ? "Your key stays on this Mac." : `Your key is locked on this Mac and only ${where} can open it.`}
-              onSent={() => setFlow({ k: "checking", in: flow.in })}
-              onRestart={() => void signIn()}
-            />
-          )}
-          {flow.k === "starting" && <Waiting testId="signin">One moment</Waiting>}
-          {flow.k === "checking" && <Waiting testId="checking">Checking the key</Waiting>}
-          <Privacy />
-        </div>
-        <div className={styles.row}>{otherWay}</div>
+      <Screen {...screen} step={l.phase} title={`Setting up ${name}`} lead={`Axe adds what it needs to work with ${name}. This happens once, then you sign in.`}>
+        {l.phase === "wait" ? <Waiting testId="starting">Starting Axe on {where}</Waiting> : login}
       </Screen>
     );
-  }
-
-  if (flow.k === "checking")
-    return (
-      <Screen {...screen} step="checking" title={`Sign in to ${name}`}>
-        <Waiting testId="checking">Checking with {name}</Waiting>
-      </Screen>
-    );
-
-  if (flow.k === "signin" && flow.opened) {
-    const { login } = flow.in;
-    const reopen = (
-      <Button data-control="first-run-open" variant="link" onClick={() => (Date.now() - flow.in.at > LOGIN_FRESH_MS ? void signIn(null, true) : login.device?.url && void api.openExternal(login.device.url))}>
-        Open the browser again
-      </Button>
-    );
-    return login.form ? (
-      <Screen {...screen} step="code" title="Finish in your browser" lead={`Sign in to ${name} there. It then shows a code: paste it here.`}>
-        <div className={styles.group}>
-          <LoginFields key={login.form.form} in={flow.in} code={name} submit="Finish signing in" onSent={() => setFlow({ k: "checking", in: flow.in })} onRestart={() => void signIn(null, true)} />
-          <Privacy />
-        </div>
-        <Waiting testId="code" action={reopen}>
-          Waiting for the code
-        </Waiting>
-      </Screen>
-    ) : (
-      <Screen {...screen} step="device" title="Finish in your browser" lead={`Sign in to ${name} there${login.device?.code ? " and enter this code" : ""}. Axe continues on its own.`}>
-        <div className={styles.group}>
-          {login.device?.code && <DeviceCode code={login.device.code} />}
-          <Privacy />
-        </div>
-        <Waiting testId="browser" action={reopen}>
-          Waiting for your browser
-        </Waiting>
-      </Screen>
-    );
-  }
-
+  const key = how.method !== "device";
   return (
-    <SignInButton
+    <Screen
       {...screen}
-      name={name}
-      site={account.site ?? ""}
-      login={flow.k === "signin" ? flow.in : null}
-      other={otherWay}
-      onOpen={(l) => {
-        if (Date.now() - l.at > LOGIN_FRESH_MS) return void signIn(null, true);
-        void api.openExternal(l.login.device!.url!);
-        setFlow({ k: "signin", in: l, opened: true });
-      }}
-    />
-  );
-}
-
-/** The one button; a press before the page is known counts, and opens it once it is. */
-function SignInButton({ name, site, login, other, embedded, onBack, onOpen }: { name: string; site: string; login: Login | null; other: ReactNode; embedded: boolean; onBack: () => void; onOpen: (l: Login) => void }) {
-  const [asked, setAsked] = useState(false);
-  useEffect(() => {
-    if (!asked || !login) return;
-    let live = true;
-    void Promise.resolve().then(() => live && onOpen(login));
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [asked, login]);
-  return (
-    <Screen embedded={embedded} onBack={onBack} step="signin" title={`Sign in to ${name}`} lead={`Your browser opens ${site}. Come back here when you are done.`}>
+      step={key ? "key" : l.phase === "checking" ? "checking" : "signin"}
+      title={!key ? `Sign in to ${name}` : account.site ? `Use a ${name} API key` : "Use an API key"}
+      lead={!key ? undefined : account.site ? `Usage is billed to your ${name} API account.` : "Pick the provider, then paste a key from your account there."}
+    >
       <div className={styles.group}>
-        <Button data-control="first-run-signin" data-ready={!!login || undefined} variant="primary" size="md" className={styles.wide} busy={asked} onClick={() => setAsked(true)}>
-          Sign in with your browser
-        </Button>
+        {login}
         <Privacy />
       </div>
-      <div className={styles.row}>{other}</div>
+      {l.phase !== "checking" && <div className={styles.row}>{otherWay}</div>}
     </Screen>
-  );
-}
-
-function DeviceCode({ code }: { code: string }) {
-  const api = useAxe();
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className={styles.code}>
-      <code className={styles.codeText} data-testid="device-code">
-        {code}
-      </code>
-      <Button
-        data-control="first-run-copy"
-        size="md"
-        onClick={() =>
-          void api.copyText(code).then(
-            (r) => r.ok && setCopied(true),
-            () => {},
-          )
-        }
-      >
-        {copied ? "Copied" : "Copy code"}
-      </Button>
-    </div>
-  );
-}
-
-/** A sign-in's fields, checked as typed and sealed here to the node's key. `code`: the browser's code goes in the only one. */
-function LoginFields({ in: l, code, submit, note, onSent, onRestart }: { in: Login; code?: string; submit: string; note?: string; onSent: () => void; onRestart: () => void }) {
-  const api = useAxe();
-  const touch = useHubTouch();
-  const [values, setValues] = useState<Record<string, FormValue>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const id = l.login.form?.form;
-  const form = l.form;
-  if (!form || !id) return <Trouble problem={{ title: "This sign-in could not be verified", text: "Nothing was sent. Try again.", ...(l.bad ? { detail: l.bad } : {}) }} onRetry={onRestart} />;
-  const fields = form.spec.fields;
-  const send = async () => {
-    if (busy || !allValid(fields, values)) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const sealed = await sealForm(form, values);
-      const done = await unwrap(api.hubAction({ type: "submitForm", formId: id, sealed }));
-      if (done.error) throw new Error(done.error);
-      setValues({});
-      touch("runtimes", { force: true });
-      onSent();
-    } catch (e) {
-      setError(message(e));
-      setBusy(false);
-    }
-  };
-  if (error) return <Trouble problem={{ title: "That could not be sent", text: "Try again to get a new sign-in.", detail: error }} onRetry={onRestart} />;
-  return (
-    <form
-      className={styles.group}
-      onSubmit={(e) => {
-        e.preventDefault();
-        void send();
-      }}
-    >
-      <SealedFormFields
-        fields={fields}
-        values={values}
-        onChange={(k, v) => setValues((x) => ({ ...x, [k]: v ?? "" }))}
-        labelOf={code ? () => `Code from ${code}` : undefined}
-        placeholderOf={code ? () => "Paste the code" : undefined}
-        masked={() => !code}
-        multiline={false}
-      />
-      {note && (
-        <p className={styles.sub} data-testid="sealed-note">
-          {note}
-        </p>
-      )}
-      <Button data-control="first-run-send" type="submit" variant="primary" size="md" className={styles.wide} busy={busy} disabled={!allValid(fields, values)}>
-        {submit}
-      </Button>
-    </form>
   );
 }
 

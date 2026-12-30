@@ -85,10 +85,11 @@ app's data folder, `profiles/<id>/`.
    for **Google** and **Another provider** (OpenRouter and others, with an API
    key). What the account needs is downloaded the first time, with its
    progress.
-2. **Sign in:** **Sign in with your browser** opens the provider's page. It
+2. **Sign in:** **Open sign-in page** opens the provider's page. It
    either gives a code to paste into Axe or asks for the code Axe shows. For
    Claude and ChatGPT, **Use an API key instead** takes a key. An account that
-   is signed in already skips this step.
+   is signed in already skips this step. [Settings → Runtimes](#runtimes) uses
+   the same login later.
 
 Nothing else needs to be installed. Only work with git repositories needs
 `git`, which macOS gets with Apple's command line developer tools: a task with
@@ -868,7 +869,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 ### Find in a pane or a preview
 
 **⌘F** (**Ctrl+F** on Linux/Windows) searches the focused doc, task, run,
-overview, text file, web page or store widget, or the preview when one is open.
+chat, thread, overview, text file, HTML page, web page, terminal or store
+widget, or the preview when one is open.
 Its header turns into the find field, with your last search there selected.
 
 - Every match is marked, the current one more strongly, and the field says
@@ -883,8 +885,32 @@ Its header turns into the find field, with your last search there selected.
 - Each pane keeps its own search, so find can be open in two panes at once.
 - In web pages and store widgets the marks have the browser's own colors.
 
-Chats, the Terminal and stored HTML pages cannot be searched this way yet, and
-**⌘F** does nothing there. To find an item by its name anywhere, use **⌘K**.
+In a chat or a thread, find covers the whole history, also the messages that are
+not loaded:
+
+- It starts at the newest match. **Enter**, **⌘G** and **↑** go to the older
+  one, **⇧Enter**, **⌘⇧G** and **↓** to the newer one. An older message is loaded
+  when you reach it, and a long message opens at its match.
+- It searches what messages show: their text, voice transcripts and the buttons
+  you pressed, not file names, formulas, diagrams or replied-to quotes.
+- A chat's find leaves out its threads. Each thread has its own.
+- While a match is current, new messages do not move the chat.
+- *recent only* beside the count means that older messages could not be
+  searched, for example because the server is older than the app.
+
+In a terminal, find covers the screen and the scrollback:
+
+- It starts on the screen; with no match there, at the closest one above.
+- New output is counted as it arrives. The match you are at stays in view.
+- The shell gets nothing of what you type in the field. On a Mac **Ctrl+F** still
+  goes to the shell; on Linux/Windows, where **Ctrl+F** is the shell's too, press
+  **Ctrl+Shift+F** in the terminal.
+
+An HTML page kept in the store is searched as you see it, or as code under
+**Source**. In a stored folder, find does not search the HTML pages in it: open
+the page itself.
+
+To find an item by its name anywhere, use **⌘K**.
 
 ### Canvas layouts and undo
 
@@ -907,7 +933,7 @@ shown last, also when the window was closed or a web page or widget has focus.
 
 | Group | Sections | Saves |
 |---|---|---|
-| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Speech-to-Text & Notification Rules at once |
+| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Runtimes** (applied at once; see [Runtimes](#runtimes)); **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Runtimes, Speech-to-Text & Notification Rules at once |
 | **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly; **App icon**, see [App icon](#app-icon); and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Privacy** (see [Step 6c](#6c-privacy-and-problem-reports)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
@@ -916,6 +942,42 @@ settings: it stays **Idle** until you click **Switch to this profile** (or
 switch from the profile menu or the menu bar), and **Open Portal ↗** works for the
 active profile only. Picking another profile or closing Settings with unsaved
 edits asks **Discard unsaved changes?** first.
+
+#### Runtimes
+
+**Settings → Runtimes** shows every [runtime](../concepts/runtimes.md) of the
+profile's server, on all its nodes, and manages them without the Control Plane
+(`desktop/src/renderer/components/runtimes-settings.tsx`). A runtime that needs
+a login stops every bot on it, so what is broken comes first, under **To fix**,
+with the one button that fixes it: **Log in**, **Switch 2 bots…**, **Retry**,
+**Check** or **Install**. The **···** menu has the rest.
+
+| Action | What it does | Asks first |
+|---|---|---|
+| **Add runtime** | Adds a tool on a node, installs its program if it is missing, and logs it in. It can be cancelled until the login is done | No |
+| **Log in**, **Log in again…** | Opens the provider's page with a code, or takes an API key or token | No |
+| **Check** | Tests the login now. A failed check puts the runtime under **To fix** with the reason | No |
+| **Retry now** | Uses a runtime again before its limit is over | No |
+| **Switch bots…** | Moves bots to another working runtime on the same node. They start over with a fresh session, which the page says before you press the button. A bot that is working now is left out | On its page |
+| **Upgrade** | Upgrades the program for every runtime of that tool on the node. Running work goes on | No |
+| **Rename…** | Changes only how it is shown | No |
+| **Remove…** | Deletes its login. The question names the bots that stop. Refused while work runs on it | Yes |
+
+A key or token is encrypted on this Mac so that only the node can open it; the
+page shows the key it is locked to, and asks you first if that key changed
+since the last time. Nothing you type is stored, and it is gone when you leave
+the page.
+
+A click on a runtime shows its limits, who uses it, its version and its last
+error. **⌘K** finds each runtime by name, and with `log in`, `switch bots` or
+`add runtime` the page for it. **Pulse**, the notice above the chat and runtime
+notifications lead here too.
+
+Without a connection the last list stays, with its age, and every action is
+off; nothing is saved up for later. With a key that may not change runtimes the
+actions are off and the page says so. An action the server does not have is not
+shown. A bot can open these pages with `axe rc`, but only you can press the
+actions.
 
 #### App icon
 
@@ -1275,8 +1337,8 @@ which notifications reach Desktop. Desktop presents them (`desktop/src/main/noti
    None shows for the chat the focused window is showing, or while muted.
 3. Clicking a banner shows the window. A chat banner opens that chat (a
    thread over its parent). A task, service or routine opens in the Preview
-   Modal. Runtime and node status notices open **Runtimes** and **Nodes**
-   respectively. If the window is closed, still loading or reconnecting,
+   Modal. A runtime status notice opens **Settings → Runtimes**, a
+   node one **Nodes**. If the window is closed, still loading or reconnecting,
    the item opens once it can. Clicking marks the notification read on the
    server and cancels any pending Telegram fallback.
 
@@ -1301,7 +1363,7 @@ Two Settings sections change them
   sends and how long a notification waits unread first). **Server notices**
   go immediately to **Axe Desktop**, **Telegram** (the default) or **Both**.
   Choose **Axe Desktop** to receive them without a Telegram bot. Open a
-  runtime warning to log in or retry in **Runtimes**.
+  runtime warning to log in or retry in **Settings → Runtimes**.
 - **Axe → Notifications**, this Mac only: **Open System Settings ↗**
   (allow, banner style, Focus), **Sound** (Silent or Subtle), **Quiet when
   viewing the chat**, **Show message preview**, **Dock and menu bar unread
@@ -1345,7 +1407,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
 | `companion.messages` | read-only, owner-only | visible chat/thread ids (`private`) |
 | `settings.theme` | `system`, `dark`, `light` | color theme (`settings`) |
 | `settings.appIcon` | `light`, `dark`, `auto` | the Dock icon on this Mac (`settings`) |
-| `settings.open` (action) | `section`: `connection`, `node`, `speech`, `rules`, `general`, `remote`, `voice`, `notifications`, `cli`, `privacy`, `updates` | opens Settings on that section, or moves an open one there with its unsaved edits kept (`view`) |
+| `settings.open` (action) | `section`: `connection`, `runtimes`, `node`, `speech`, `rules`, `general`, `remote`, `voice`, `notifications`, `cli`, `privacy`, `updates` | opens Settings on that section, or moves an open one there with its unsaved edits kept (`view`) |
 | `settings.close` (action) | none | closes Settings; refused with `rc_unavailable` while you have unsaved edits there (`view`) |
 | `settings.rules.*`, `settings.notifications.*` | see [Notification settings](#notification-settings-over-remote-control) | the controls of **Notification Rules** and **Notifications** (`settings`) |
 | `profile.active` | read-only | active profile name (`view`) |
@@ -1570,6 +1632,7 @@ paths and actions above. These it cannot:
 | Settings → Privacy, reporting a problem | privacy choices |
 | Delete a message, a speech model or a layout, or replace a layout | deleting |
 | Download or install an update, install the `axe` command | installing software |
+| Add, install, log in, check, retry, upgrade, rename or remove a runtime, move its bots | a runtime carries your logins, and every bot on it depends on it |
 | Switch, add or delete a profile; server address, keys, the local node, first run | who and what this Mac connects to |
 | Record with the microphone, copy to the clipboard, let macOS show notifications | they reach past the window |
 | Open something in another app, or the Portal signed in as you | they leave Axe |

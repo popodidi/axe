@@ -74,7 +74,7 @@ import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "./pane-h
 import { PaneContent } from "./pane-renderer";
 import { usePhonePin } from "./phone-pin";
 import { noteChildViewFocus } from "../key-scope";
-import { FindContext, findKeys, useFind, type FindScope } from "../find/find";
+import { FindContext, useFind, type FindScope } from "../find/find";
 import { FindBar, useFindBar } from "../find/find-bar";
 import styles from "./canvas-workspace.module.css";
 
@@ -205,7 +205,7 @@ function PaneBox({
 
   const find = useFind(pane.paneId);
   const findBar = useFindBar(find, headerWidth);
-  const findScope = useMemo<FindScope>(() => ({ find, box: containerRef }), [find]);
+  const findScope = useMemo<FindScope>(() => ({ id: pane.paneId, find, box: containerRef }), [find, pane.paneId]);
 
   const compactActions = headerWidth > 0 && headerWidth < (hasCustomPrimary ? 400 : 240);
   const effectiveOverflowOpen = compactActions && overflowOpen;
@@ -1408,16 +1408,6 @@ export function CanvasWorkspace({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [store, hudStore, profileId, loading, hudForm]);
-
-  // ⌘F and its keys, for the focused pane and the preview above it.
-  useEffect(
-    () =>
-      findKeys(() => {
-        const s = store.getState();
-        return { form: hudForm, paneId: loading ? null : (s.focusedPaneId ?? null) };
-      }),
-    [store, hudForm, loading],
-  );
 
   const handleCloseTab = useCallback(
     (tabId: string) => {

@@ -40,10 +40,11 @@ import { chatOwnsKey, trackKeySurface } from "../key-scope";
 import { botsOf, isReadOnly, isThread, renameableBot, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import type { CommandId } from "../../shared/commands";
 import type { SettingsSection } from "../../shared/ipc";
+import type { RuntimesPage } from "../../shared/settings-sections";
 import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
-import { linkOptions, opensInDefaultBrowser, type AppLinkOptions } from "../link-router";
+import { opensInDefaultBrowser, type AppLinkOptions } from "../link-router";
 import { useHubBots, useHubChats, useHubFallback, useHubRuntimes, useHubTouch } from "../hub-client";
 import { runtimeReady } from "../../shared/api-types";
 import { RAIL_WIDTH, SIDE_WIDTH } from "../../shared/profiles";
@@ -61,6 +62,7 @@ import { createFree, FirstRun } from "./first-run";
 import { PreviewModal } from "./preview-modal";
 import { RenameBot } from "./rename-bot";
 import { LocalChatSwitcher, ScopedThreadPopover } from "./title-popover";
+import { requestRuntimes } from "../runtimes-request";
 import { canResume, newTour, tourControls } from "../tour";
 import { TourCard, TourContext } from "./tour";
 import styles from "./hud.module.css";
@@ -73,8 +75,6 @@ function pickDefault(chats: Chat[], me: string): number | null {
 
 /** A local profile's chat with no runtime to run it. */
 function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
-  const api = useAxe();
-  const links = useLinkDispatch();
   return (
     <div className={styles.notice} role="status" data-testid="runtime-banner">
       <div>
@@ -83,16 +83,8 @@ function RuntimeBanner({ nodeRunning }: { nodeRunning: boolean }) {
           {nodeRunning ? "Your local node is running, but bots" : "Bots"} cannot execute until a runtime is logged in.
         </p>
       </div>
-      <button data-command="portal.open"
-        data-control="notice-open-runtimes"
-        type="button"
-        className={styles.noticeAction}
-        onClick={(e) => {
-          if (links) void links.openControlPlane({ ref: "page:runtimes", ...linkOptions(e) });
-          else void api.openPortal("page:runtimes");
-        }}
-      >
-        Connect runtime ↗
+      <button data-command="settings.open" data-control="notice-open-runtimes" type="button" className={styles.noticeAction} onClick={() => requestRuntimes()}>
+        Connect runtime
       </button>
     </div>
   );
@@ -123,7 +115,7 @@ export function Hud({
   theme?: "dark" | "light";
   previewOccluded?: boolean;
   /** Opens Settings on a section, or on the one shown last. */
-  onSettings?: (section?: SettingsSection) => void;
+  onSettings?: (section?: SettingsSection, page?: RuntimesPage) => void;
   /** Runs a command picked in ⌘K. */
   onCommand?: (id: CommandId, layout?: string) => void;
   onWidth?: (w: number) => void;

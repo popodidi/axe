@@ -89,7 +89,7 @@ export const COMMANDS = {
   "pane.press": { area: "Panes", title: "Use a pane's own buttons (sections, details, Retry)", rc: [CLICK] },
   "pane.signIn": { area: "You only", title: "Sign in to a web page", owner: "passwords and sealed forms" },
 
-  "find.query": { area: "Panes", title: "Find in a pane or a preview", keys: "find", rc: [CLICK] },
+  "find.query": { area: "Panes", title: "Find in a chat, a pane or a preview", keys: "find", rc: [CLICK] },
   "find.step": { area: "Panes", title: "Go to the next or the previous match", rc: [CLICK] },
   "find.close": { area: "Panes", title: "Close find", rc: [CLICK] },
 
@@ -104,6 +104,7 @@ export const COMMANDS = {
 
   // Settings
   "settings.open": { area: "Settings", title: "Settings", keys: "settings", menu: "settings", rc: ["settings.open"] },
+  "runtime.view": { area: "Settings", title: "Show a runtime, and the page that adds one", rc: [CLICK] },
   "settings.close": { area: "Settings", title: "Close Settings", rc: ["settings.close", "ui.back"] },
   "settings.theme": { area: "Settings", title: "Choose the theme", rc: ["settings.theme"] },
   "settings.appIcon": { area: "Settings", title: "Choose the app icon", rc: ["settings.appIcon"] },
@@ -126,6 +127,11 @@ export const COMMANDS = {
   "thread.start": { area: "You only", title: "Start a thread", owner: WRITES_AS_YOU },
   "chat.rename": { area: "You only", title: "Rename or archive a chat, a thread or a bot", owner: `renaming in the window: ${SERVER}` },
   "bot.start": { area: "You only", title: "Start a chat with a bot", owner: SERVER },
+  "runtime.manage": {
+    area: "You only",
+    title: "Add, install, log in, check, retry, upgrade, rename or remove a runtime, and switch its bots",
+    owner: `changing a runtime: ${SERVER}`,
+  },
   "node.speech": { area: "You only", title: "Choose a node's speech model", owner: SERVER },
   "voice.record": { area: "You only", title: "Record with the microphone", owner: "recording with the microphone" },
   "clipboard.copy": { area: "You only", title: "Copy to the clipboard", owner: "the clipboard, which every app on this Mac shares" },
@@ -176,6 +182,7 @@ export const FILE_COMMANDS: Readonly<Record<string, CommandId>> = {
   "components/rename-bot.tsx": "chat.rename",
   "components/report-card.tsx": "report.problem",
   "components/report-dialog.tsx": "report.problem",
+  "components/runtime-login.tsx": "runtime.manage",
   "components/sealed-form-card.tsx": "form.sealed",
   "components/sealed-form-fields.tsx": "form.sealed",
   "components/update-banner.tsx": "updates.install",

@@ -410,6 +410,7 @@
       "chat.show",
       "chat.set",
       "chat.log",
+      "chat.find",
       "chat.message",
       "chat.send",
       "chat.thread",

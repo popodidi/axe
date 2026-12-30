@@ -226,17 +226,17 @@ test("doc comments keep their marks, and the preview above the canvas is what is
   await expect(modal).toHaveCount(0);
 });
 
-test("what cannot be searched yet opens no field", async ({ page }) => {
+test("a stored HTML page is searched inside its frame", async ({ page }) => {
   await start(page);
-  await inLab(page, (lab) => void lab.api.docs.set("guides/page.html", { path: "guides/page.html", version: "1".repeat(40), kind: "file", content: "<h1>A stored page</h1>" }));
-  for (const open of [{ widgetId: "axe.doc", bindings: { path: "guides/page.html" } }, { widgetId: "axe.chat", bindings: { chatId: 1 } }]) {
-    await pane(page, open);
-    await page.keyboard.press("Control+f");
-  }
-  await page.locator('[data-composer-input]').first().click();
+  await inLab(page, (lab) => void lab.api.docs.set("guides/page.html", { path: "guides/page.html", version: "1".repeat(40), kind: "file", content: "<h1>A stored page</h1><p>One page, two pages.</p>" }));
+  const box = await pane(page, { widgetId: "axe.doc", bindings: { path: "guides/page.html" } });
+  await expect(box.frameLocator("iframe").getByRole("heading")).toBeVisible();
   await page.keyboard.press("Control+f");
-  await page.waitForTimeout(200);
-  await expect(page.getByRole("search", { name: /^Find in/ })).toHaveCount(0);
+  await page.keyboard.type("page");
+  await expect(count(box)).toHaveText("1 of 3");
+  await page.keyboard.press("Shift+Enter");
+  await expect(count(box)).toHaveText("3 of 3");
+  expect(await marked(page, "find-match")).toEqual([]);
 });
 
 test("a web page is searched by its own view", async ({ page }) => {

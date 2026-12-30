@@ -546,7 +546,7 @@ export function PreviewModal({
   }, []);
   const find = useFind(PREVIEW, `${PREVIEW} ${itemKey}`);
   const findBar = useFindBar(find, sheetWidth);
-  const findScope = useMemo<FindScope>(() => ({ find, box: sheetRef }), [find]);
+  const findScope = useMemo<FindScope>(() => ({ id: PREVIEW, find, box: sheetRef }), [find]);
 
   const [headerMeta, setHeaderMeta] = useState<{ key: string; title: string; badge?: PaneBadge }>(() => ({
     key: itemKey,

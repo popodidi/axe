@@ -304,8 +304,8 @@ describe("a bot that does not answer", () => {
     await act(async () => void t.api.hubTouch("runtimes", { force: true }));
     await eventually(() => expect(text()).toContain("No AI account is connected"));
     await t.press("Connect an account");
-    expect(t.hud.getState().preview).toMatchObject({ kind: "browser", target: "page:runtimes" });
-    await act(async () => t.hud.getState().setPreview(null));
+    expect(screen.getByTestId("runtimes")).toBeTruthy();
+    await t.user.click(within(screen.getByTestId("runtimes")).getByRole("button", { name: "Close" }));
     await t.press("Go on without it");
     // The next step does not build on work the bot never saw.
     expect(text()).toContain("Bigger work runs as a task");

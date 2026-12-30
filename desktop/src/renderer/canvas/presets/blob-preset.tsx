@@ -9,11 +9,11 @@
  * sandboxed frame.
  */
 import { useEffect, useState } from "react";
-import { Alert, Button, embedKind, formatBytes, HtmlFrame, previewKind, Skeleton, StoreFacts, TEXT_PREVIEW_BYTES } from "@axe-os/ui";
+import { Alert, Button, embedKind, formatBytes, HtmlFrame, previewKind, Skeleton, StoreFacts, TEXT_PREVIEW_BYTES, type HtmlFind } from "@axe-os/ui";
 import type { BlobMetaSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
 import { unwrap, useAxe } from "../../api";
-import { usePageFind } from "../../find/find";
+import { useFindSource, usePageFind } from "../../find/find";
 import { useWorkspaceStore } from "../../workspace-store";
 import { BlobMedia } from "../blob-media";
 import { useLinkDispatch } from "../link-context";
@@ -32,6 +32,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
   const [snap, setSnap] = useState<BlobMetaSnapshot | null>(null);
   const [textContent, setTextContent] = useState<string | null>(null);
   const [textError, setTextError] = useState<string | null>(null);
+  const [htmlFind, setHtmlFind] = useState<HtmlFind | null>(null);
   const [imgErrorSrc, setImgErrorSrc] = useState<string | null>(null);
 
   useEffect(() => {
@@ -77,6 +78,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
     };
   }, [api, kind, snap, meta?.size, sha256]);
 
+  useFindSource(htmlFind?.source ?? null);
   usePageFind(textContent !== null && kind !== "html");
 
   const setFitMode = (mode: "fit" | "actual") => {
@@ -162,7 +164,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
           textError ? (
             <div className={styles.stateBox}>Preview unavailable: {textError}</div>
           ) : textContent !== null && kind === "html" ? (
-            <HtmlFrame title={`Preview of ${displayName}`} html={textContent} host={htmlHost} />
+            <HtmlFrame key={sha256} title={`Preview of ${displayName}`} html={textContent} onFind={setHtmlFind} host={htmlHost} />
           ) : textContent !== null ? (
             <pre className={styles.textPreview}>{textContent}</pre>
           ) : (

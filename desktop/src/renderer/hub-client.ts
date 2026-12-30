@@ -40,7 +40,7 @@ import {
 } from "@axe-os/data-hub";
 import { poll } from "@axe-os/ui";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { BotSummary, Chat, ChatEditBody, ChatMessage, ChatSearchKind, FormState, NodeSummary, ResolvedRef, RuntimesView, SearchFacet, SearchItem, SearchKind, SttView } from "../shared/api-types";
+import type { BotSummary, Chat, ChatEditBody, ChatFound, ChatMessage, ChatSearchKind, FormState, NodeSummary, ResolvedRef, RuntimesView, SearchFacet, SearchItem, SearchKind, SttView } from "../shared/api-types";
 import type { AxeApi } from "../shared/ipc";
 import { CAP } from "@axe-os/client-core";
 import { unwrap, useAxe } from "./api";
@@ -887,6 +887,12 @@ export function hubAction<A extends HubAction>(api: AxeApi, action: A): Promise<
 export async function hubLoadUntil(api: AxeApi, chatId: number, targetId: number): Promise<boolean> {
   const res = await api.hubAction({ type: "loadMessagesUntil", chatId, targetId });
   return res.ok ? res.value.found : false;
+}
+
+/** The messages of a chat before `before` that show `q`, one page; null when the server did not say. */
+export async function hubFindMessages(api: AxeApi, chatId: number, q: string, before?: number): Promise<ChatFound | null> {
+  const res = await api.hubAction({ type: "findMessages", chatId, q, ...(before !== undefined ? { before } : {}) });
+  return res.ok ? res.value : null;
 }
 
 /** Opens (or finds) the thread of message `m` via the Main hub. */

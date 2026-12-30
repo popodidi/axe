@@ -266,6 +266,7 @@ describe("hubAction validation", () => {
       pairChat: { type: "pairChat", bot: "cos" },
       markRead: { type: "markRead", chatId: 1, seq: 5 },
       loadOlderMessages: { type: "loadOlderMessages", chatId: 1, limit: 50 },
+      findMessages: { type: "findMessages", chatId: 1, q: "100% ", before: 10 },
       loadMessagesUntil: { type: "loadMessagesUntil", chatId: 1, targetId: 10, limit: 50 },
       loadOlderRunLog: { type: "loadOlderRunLog", source: "bot", runId: 7 },
       resetRunLog: { type: "resetRunLog", source: "task", runId: 7 },
