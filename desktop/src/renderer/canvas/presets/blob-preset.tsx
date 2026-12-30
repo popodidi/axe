@@ -13,6 +13,7 @@ import { Alert, Button, embedKind, formatBytes, HtmlFrame, previewKind, Skeleton
 import type { BlobMetaSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { unwrap, useAxe } from "../../api";
+import { usePageFind } from "../../find/find";
 import { useWorkspaceStore } from "../../workspace-store";
 import { BlobMedia } from "../blob-media";
 import { useLinkDispatch } from "../link-context";
@@ -75,6 +76,8 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
       live = false;
     };
   }, [api, kind, snap, meta?.size, sha256]);
+
+  usePageFind(textContent !== null && kind !== "html");
 
   const setFitMode = (mode: "fit" | "actual") => {
     const patch = { mode: "patch" as const, config: { fitMode: mode } };
@@ -141,7 +144,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
         </div>
       </div>
 
-      <div className={styles.stage} data-kind={kind}>
+      <div className={styles.stage} data-kind={kind} data-find-root="">
         {kind === "image" ? (
           imgErrorSrc === blobSrc ? (
             <div className={styles.stateBox} role="status">

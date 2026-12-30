@@ -30,7 +30,7 @@ export function windowShortcut(e: Chord): ShortcutName | null {
   if (key === "d") return e.shiftKey ? "split_down" : "split_right";
   if (key === "z") return e.shiftKey ? "toggle_zoom" : null;
   if (e.shiftKey) return null;
-  return key === "k" ? "search" : key === "." ? "take_over" : key === "[" || key === "]" ? "cycle_pane" : null;
+  return key === "k" ? "search" : key === "f" ? "find" : key === "." ? "take_over" : key === "[" || key === "]" ? "cycle_pane" : null;
 }
 
 /** A long task shorter than this is not a freeze. */

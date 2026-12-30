@@ -353,6 +353,17 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
     CH.browserAction,
     guard((paneId: unknown, action: unknown) => (d.browserViews ? d.browserViews.action(...validate.browserAction(paneId, action)) : noBrowser())),
   );
+  handle(
+    CH.findInView,
+    guard(async (paneId: unknown, req: unknown, focus: unknown) => {
+      const [pid, words, back] = validate.findInView(paneId, req, focus);
+      const find = d.browserViews?.find(pid) ?? d.widgetViews?.find(pid);
+      if (!find) return refused(404, `no view for ${pid}`);
+      if (words) find.search(words);
+      else find.close(back);
+      return { ok: true, value: null };
+    }),
+  );
   on(CH.browserSetBounds, (e, paneId, bounds, visible) => {
     if (!validSender(e.senderFrame, d.app) || !d.browserViews) return;
     try {

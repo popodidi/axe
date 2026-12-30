@@ -49,10 +49,11 @@ import {
 } from "../shared/widget-sandbox";
 import { CANVAS_NATIVE_VIEW_RADIUS, OVERLAY_NATIVE_VIEW_RADIUS } from "../shared/browser";
 import { SANDBOX_TOKENS_CSS } from "./widget-sandbox-tokens";
-import type { Result } from "../shared/ipc";
-import { isChildViewAppKey, isClosePaneShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
+import type { FoundInView, Result } from "../shared/ipc";
+import { isChildViewAppKey, isClosePaneShortcut, isFindKey, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
 import { WEB_PREFERENCES } from "./security";
+import { ViewFind, type FindContents } from "./view-find";
 
 export interface MessagePortLike {
   postMessage(message: unknown): void;
@@ -62,17 +63,15 @@ export interface MessagePortLike {
   removeAllListeners?(event?: string): unknown;
 }
 
-export interface WidgetWebContentsLike {
+export interface WidgetWebContentsLike extends FindContents {
   loadURL(url: string): Promise<void>;
   postMessage(channel: string, message: unknown, transfer?: unknown[]): void;
   getOSProcessId?(): number;
   capturePage?(rect?: Electron.Rectangle): Promise<NativeImage>;
-  isDestroyed(): boolean;
   isFocused?(): boolean;
   close?: () => void;
   destroy?: () => void;
   setWindowOpenHandler(handler: (details: { url: string; disposition?: string }) => { action: "deny" }): void;
-  on(event: string, listener: (...args: unknown[]) => void): unknown;
   once?(event: string, listener: (...args: unknown[]) => void): unknown;
   removeAllListeners(event?: string): unknown;
 }
@@ -95,6 +94,8 @@ export interface WidgetViewManagerDeps {
   fetchBlobBytes: (sha256: string) => Promise<Result<Uint8Array>>;
   preloadPath: string;
   emit: (event: WidgetEvent) => void;
+  /** How many matches find has in a widget. */
+  onFound?: (found: FoundInView) => void;
   /** Dispatched when the user presses Cmd/Ctrl-W while a generated widget view is focused. */
   onCloseActivePane?: (paneId: string) => void;
   /** Dispatched when the user presses Cmd/Ctrl-T while a generated widget view is focused. */
@@ -130,6 +131,7 @@ type ManagedWidgetView = {
   manifest: WidgetManifest;
   authorizedViews: Set<string>;
   view: WidgetViewLike;
+  find: ViewFind;
   port: MessagePortLike | null;
   bundleCode: string;
   bounds: WidgetBounds;
@@ -661,6 +663,7 @@ export class WidgetViewManager {
       authorizedViews,
       view,
       port: null,
+      find: new ViewFind(view.webContents, (n) => this.deps.onFound?.({ paneId, ...n })),
       bundleCode: bundleRes.value,
       bounds: opts.bounds ?? EMPTY_BOUNDS,
       visible: opts.visible,
@@ -805,6 +808,11 @@ export class WidgetViewManager {
     }
     if (managed.overlay) this.syncAllVisibility();
     this.deps.emit(evicted ? { type: "destroyed", paneId, evicted } : { type: "destroyed", paneId });
+  }
+
+  /** Find in a widget; undefined without one. */
+  find(paneId: string): ViewFind | undefined {
+    return this.views.get(paneId)?.find;
   }
 
   /** Whether `contents` are a live widget's web contents. */
@@ -958,6 +966,12 @@ export class WidgetViewManager {
     wc.on("before-input-event", (e: unknown, input: unknown) => {
       if (!input || typeof input !== "object") return;
       const inp = input as BeforeInputLike;
+      // A widget in a window of its own has no header to find in: the keys stay its own.
+      if (this.deps.onFound && isFindKey(inp, managed.find.open)) {
+        (e as { preventDefault(): void }).preventDefault();
+        this.deps.onAppKey?.(inp);
+        return;
+      }
       const escape = inp.type === "keyDown" && inp.key === "Escape" && !inp.meta && !inp.control && !inp.alt && !inp.shift;
       if (managed.overlay && (escape || isClosePaneShortcut(inp))) {
         (e as { preventDefault(): void }).preventDefault();

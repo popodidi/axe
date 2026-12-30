@@ -246,7 +246,7 @@ export function DocPageLayout({
           <div className={styles.info}>{meta}</div>
         </div>
       </aside>
-      <article ref={body} className={styles.body} data-pane-flex="">
+      <article ref={body} className={styles.body} data-pane-flex="" data-find-root="">
         {children}
       </article>
     </div>

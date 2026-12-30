@@ -75,6 +75,8 @@ import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "./pane-h
 import { PaneContent } from "./pane-renderer";
 import { usePhonePin } from "./phone-pin";
 import { noteChildViewFocus } from "../key-scope";
+import { FindContext, findKeys, useFind, type FindScope } from "../find/find";
+import { FindBar, useFindBar } from "../find/find-bar";
 import styles from "./canvas-workspace.module.css";
 
 function badgeToTone(tone?: "neutral" | "info" | "warning" | "danger"): Tone {
@@ -202,6 +204,10 @@ function PaneBox({
   const [headerWidth, setHeaderWidth] = useState(0);
   const [overflowOpen, setOverflowOpen] = useState(false);
 
+  const find = useFind(pane.paneId);
+  const findBar = useFindBar(find, headerWidth);
+  const findScope = useMemo<FindScope>(() => ({ find, box: containerRef }), [find]);
+
   const compactActions = headerWidth > 0 && headerWidth < (hasCustomPrimary ? 400 : 240);
   const effectiveOverflowOpen = compactActions && overflowOpen;
 
@@ -305,6 +311,7 @@ function PaneBox({
   return (
     <LinkDispatchProvider originPaneId={pane.paneId}>
       <PaneHeaderSlotContext.Provider value={headerSlotCtx}>
+        <FindContext.Provider value={findScope}>
         <section data-command="pane.focus"
           ref={containerRef}
           className={styles.pane}
@@ -336,8 +343,10 @@ function PaneBox({
             data-testid={`pane-header-${pane.paneId}`}
             data-custom-primary={hasCustomPrimary ? "" : undefined}
             data-compact-actions={compactActions ? "" : undefined}
+            data-find-full={findBar.full ? "" : undefined}
           >
-            {!hasCustomPrimary && (
+            {findBar.open && <FindBar find={find} name={label} />}
+            {!hasCustomPrimary && !findBar.open && (
               <div
                 className={styles.headerMeta}
                 draggable
@@ -352,11 +361,11 @@ function PaneBox({
             <div
               ref={setPrimaryEl}
               className={styles.headerPrimarySlot}
-              hidden={!hasCustomPrimary}
+              hidden={!hasCustomPrimary || findBar.open}
               draggable={hasCustomPrimary}
               onDragStart={handleHeaderDragStart}
             />
-            <div className={styles.actions}>
+            <div className={styles.actions} hidden={findBar.full}>
               <div ref={setExtraActionsEl} className={styles.extraActions} hidden={!hasExtraActions} />
               {hasExtraActions && <span className={styles.actionDivider} aria-hidden="true" />}
               {isDocPane && (
@@ -522,6 +531,7 @@ function PaneBox({
             </div>
           </div>
         </section>
+        </FindContext.Provider>
       </PaneHeaderSlotContext.Provider>
     </LinkDispatchProvider>
   );
@@ -1399,6 +1409,16 @@ export function CanvasWorkspace({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [store, hudStore, profileId, loading, hudForm]);
+
+  // ⌘F and its keys, for the focused pane and the preview above it.
+  useEffect(
+    () =>
+      findKeys(() => {
+        const s = store.getState();
+        return { form: hudForm, paneId: loading ? null : (s.focusedPaneId ?? null) };
+      }),
+    [store, hudForm, loading],
+  );
 
   const handleCloseTab = useCallback(
     (tabId: string) => {

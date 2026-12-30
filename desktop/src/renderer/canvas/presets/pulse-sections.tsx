@@ -18,11 +18,12 @@ import {
   type NodeRuntimes,
   type TaskGroups,
 } from "@axe-os/client-core";
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { memo, useMemo, useRef, useState, type ReactNode } from "react";
 import type { NodeSeries, NodeSummary, RoutineSummary, RuntimeReport, ServiceSummary, TaskSummary } from "@axe-os/api-types";
 import { serviceFailing, serviceState, type NodeMetricsSnapshot, type RoutinesListSnapshot, type ServicesListSnapshot } from "@axe-os/data-hub";
 import { TaskDot } from "@axe-os/ui";
 import type { LinkModifiers } from "../../../shared/canvas/contract";
+import { useFindFold } from "../../find/folds";
 import { loadOf, type PulseData } from "./pulse-data";
 import { count, Empty, Heatmap, hourLabel, hourTotals, Meter, MoreList, shortDay, StackedDays, usd } from "./pulse-parts";
 import { DAYS, doneByDay, heatOf, spendByDay, stackDays, sum, type Lens } from "./pulse-stats";
@@ -420,7 +421,7 @@ export function TasksCard({ groups, done, now, shown, onOpen }: { groups: TaskGr
         {s.label}
         <span>{s.rows.length}</span>
       </h4>
-      <MoreList items={s.rows} cap={s.cap}>
+      <MoreList items={s.rows} cap={s.cap} words={({ task }) => task.title}>
         {({ task, at }) => <TaskRow key={task.id} task={task} age={since(at, now)} shown={shown === task.id} onOpen={onOpen} />}
       </MoreList>
     </section>
@@ -598,7 +599,7 @@ function AutoCard({ title, load, summary, rows, cap }: { title: string; load: "l
       ) : rows.length === 0 ? (
         <Empty>None</Empty>
       ) : (
-        <MoreList items={rows} cap={cap}>
+        <MoreList items={rows} cap={cap} words={(r) => r.name}>
           {(r) => <AutoLine key={r.key} row={r} />}
         </MoreList>
       )}
@@ -609,9 +610,11 @@ function AutoCard({ title, load, summary, rows, cap }: { title: string; load: "l
 /** One service or routine; a click opens its details below it. */
 function AutoLine({ row }: { row: AutoRow }) {
   const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  useFindFold(button, open ? null : () => row.details.flatMap(([k, v]) => (v ? [k, v] : [])).join("\n"), () => setOpen(true));
   return (
     <>
-      <button data-command="pane.press" type="button" className={styles.row} data-auto="" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button data-command="pane.press" ref={button} type="button" className={styles.row} data-auto="" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className={styles.dot} data-tone={row.tone} aria-hidden="true" />
         <span className={styles.autoName} data-off={row.tone === "off" || undefined} title={row.name}>
           {row.name}

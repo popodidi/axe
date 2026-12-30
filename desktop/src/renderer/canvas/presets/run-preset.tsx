@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import type { RefsBatchSnapshot, RunsListSnapshot } from "@axe-os/data-hub";
+import { usePageFind } from "../../find/find";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useWorkspaceStore } from "../../workspace-store";
 import { PaneHeaderSlot } from "../pane-header-slot";
@@ -43,6 +44,7 @@ function Arrow({ to, onGo }: { to: "older" | "newer"; onGo?: () => void }) {
 }
 
 export function RunPreset({ pane, host, overlay = false }: { pane: PaneInstance; host: CanvasBoxHost; overlay?: boolean }) {
+  usePageFind();
   const workspace = useWorkspaceStore();
   const source = pane.bindings.source === "bot" ? "bot" : "task";
   const runId = Number(pane.bindings.runId ?? 0);

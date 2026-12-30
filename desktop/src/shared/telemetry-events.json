@@ -317,6 +317,8 @@
       "browser-destroy",
       "browser-set-occluded",
       "browser-event",
+      "find-in-view",
+      "found-in-view",
       "widget-load-manifest",
       "widget-mount",
       "widget-inspect",
@@ -920,7 +922,8 @@
       "cycle_pane",
       "focus_pane",
       "resize_pane",
-      "focus_address"
+      "focus_address",
+      "find"
     ],
     "window_change": [
       "app_active",
