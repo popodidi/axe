@@ -93,10 +93,13 @@ describe("the list", () => {
   });
 
   it("marks what never decides and what cannot work now", async () => {
-    await open(server([REST, rule(6, { label: "writing" }, uses("pi-1")), WRITING, rule(7, { bot: "cos", label: "x" }, uses("codex-1")), rule(9, { channel: "telegram" }, uses("codex-1")), rule(12, { bot: "cos" }, uses("claude-1"))]));
+    const { user } = await open(server([REST, rule(6, { label: "writing" }, uses("pi-1")), WRITING, rule(7, { bot: "cos", label: "x" }, uses("codex-1")), rule(9, { channel: "telegram" }, uses("codex-1")), rule(12, { bot: "cos" }, uses("claude-1"))]));
     expect(lines()[0]).toContain("Not ready now");
     expect(lines()[1]).toContain("Not used: the same rule above it comes first");
     expect(lines("routing-special").join("|")).toMatch(/Never used: a bot's own runs have no label.*Not for cos: their own choice comes first/);
+    // Changed, it would be the newest and decide: the unused one can only go.
+    await user.click(within(pane().querySelector<HTMLElement>('[data-rule="2"]')!).getByRole("button"));
+    expect((await screen.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual(["Remove…"]);
   });
 
   it("shows some bots until asked for all", async () => {

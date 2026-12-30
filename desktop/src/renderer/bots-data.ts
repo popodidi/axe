@@ -5,7 +5,7 @@
  */
 import { botsInOrder } from "@axe-os/client-core";
 import { liveRuns, type LiveRun } from "@axe-os/client-core/bots";
-import { ownChoice } from "@axe-os/client-core/routing";
+import { ownChoice, type Served } from "@axe-os/client-core/routing";
 import type { ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Rule } from "@axe-os/api-types";
@@ -51,10 +51,15 @@ export function useRules(profile: string, enabled: boolean): { rules: Rule[] | u
   const last = useLast<Rule[]>(`${profile} rules`, read && (read.status === "ready" || read.rules.length > 0) ? read.rules : undefined, connected);
   return { rules: last.value, since: last.since, error: last.value ? null : (read?.error ?? null) };
 }
-/** A bot's record with what it runs on by its own rule. */
-export function useOwn(profile: string, view: BotView | undefined): BotView | undefined {
+/** A bot's record with what it runs on by its own rule; `served`: what the server's record names, where that differs. */
+export type OwnView = BotView & { served?: Served };
+export function useOwn(profile: string, view: BotView | undefined): OwnView | undefined {
   const { rules } = useRules(profile, true);
-  return useMemo(() => view && { ...view, bot: ownChoice(view.bot, rules) as BotView["bot"] }, [view, rules]);
+  return useMemo(() => {
+    if (!view) return undefined;
+    const { served, ...bot } = ownChoice(view.bot, rules);
+    return { ...view, bot: bot as BotView["bot"], ...(served ? { served } : {}) };
+  }, [view, rules]);
 }
 
 export type BotsData = {

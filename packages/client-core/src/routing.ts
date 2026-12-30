@@ -37,9 +37,18 @@ const WORDS: readonly [MatchKey, string, ((v: string) => string)?][] = [
   ["workload", "Kind", workload],
   ["channel", "On", channel],
 ];
+const valueOf = (m: RuleMatch, key: string) => {
+  const v = (m as Record<string, unknown>)[key];
+  return typeof v === "string" ? v : v ? JSON.stringify(v) : "";
+};
+const allKeys = (m: RuleMatch) => Object.keys(m).filter((k) => valueOf(m, k));
+/** Conditions of a newer server that this app has no word for: shown as they are, never dropped. */
+const unknownKeys = (m: RuleMatch) => allKeys(m).filter((k) => !WORDS.some(([w]) => w === k));
 /** What a rule is for, a word and a value per condition; empty: everything else. */
-export const conditions = (m: RuleMatch): { key: MatchKey; word: string; value: string }[] =>
-  WORDS.flatMap(([key, word, say]) => (m[key] ? [{ key, word, value: say ? say(m[key]) : m[key] }] : []));
+export const conditions = (m: RuleMatch): { key: string; word: string; value: string }[] => [
+  ...WORDS.flatMap(([key, word, say]) => (m[key] ? [{ key, word, value: say ? say(m[key]) : m[key] }] : [])),
+  ...unknownKeys(m).map((key) => ({ key, word: key, value: valueOf(m, key) })),
+];
 /** The same as one text: `Label writing, Repo shop`. */
 export const matchWords = (m: RuleMatch): string =>
   conditions(m)
@@ -48,8 +57,8 @@ export const matchWords = (m: RuleMatch): string =>
 
 /** A rule for bots' own runs; every other one is for tasks. */
 export const forBots = (m: RuleMatch) => m.bot !== undefined || m.channel !== undefined;
-const keysOf = (m: RuleMatch) => WORDS.flatMap(([k]) => (m[k] ? [k] : []));
-export const sameMatch = (a: RuleMatch, b: RuleMatch) => WORDS.every(([k]) => (a[k] ?? "") === (b[k] ?? ""));
+const keysOf = (m: RuleMatch) => allKeys(m) as MatchKey[];
+export const sameMatch = (a: RuleMatch, b: RuleMatch) => [...allKeys(a), ...allKeys(b)].every((k) => valueOf(a, k) === valueOf(b, k));
 
 /** A bot's own rule, the one its runtime and backup are kept in (`rule::bot_rule`); `rules` as the server lists them. */
 export const ownRule = (rules: readonly Rule[], bot: string) => rules.find((r) => sameMatch(r.match, { bot }));
@@ -65,11 +74,15 @@ export function neverUsed(rule: Rule, rules: readonly Rule[]): string | null {
 // ---- what a rule picks -------------------------------------------------------
 
 /** What is known of a runtime where rules are shown. */
-export type Listed = { name: string; harness: string; title: string; node: string; ready: boolean };
+export type Listed = { name: string; harness: string; title: string; node: string; ready: boolean; /** Claude Code on another provider's key only. */ foreign?: boolean };
 
-/** Whether an entry stands for `r`: its name, its harness, or the harness's short name (`claude`). */
-export const names = (u: Pick<RuleUse, "node" | "harness">, r: Pick<Listed, "name" | "harness" | "node">) =>
-  (!u.node || !r.node || u.node === r.node) && (u.harness === r.name || u.harness === r.harness || r.harness.startsWith(`${u.harness}-`));
+/**
+ * Whether an entry stands for `r`: its name, its harness, or the harness's
+ * short name (`claude`). "Any Claude" is no Claude Code that has only another
+ * provider's key (`rule::Use::fits_runtime`).
+ */
+export const names = (u: Pick<RuleUse, "node" | "harness" | "model">, r: Pick<Listed, "name" | "harness" | "node" | "foreign">) =>
+  (!u.node || !r.node || u.node === r.node) && (u.harness === r.name || ((u.harness === r.harness || r.harness.startsWith(`${u.harness}-`)) && !(r.foreign && !u.model)));
 
 const HARNESSES: Record<string, string> = { "claude-code": "Claude", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode", pi: "Pi" };
 export type UseWords = { text: string; /** Its model, effort and node. */ more: string; /** No node has it. */ missing: boolean };
@@ -96,11 +109,26 @@ export const usesWords = (uses: readonly RuleUse[], listed: readonly Listed[], n
  * the most exact rule for the bot instead, which with a rule for one channel
  * is that one's. Without rules at hand, or none for it: as the server says.
  */
-export function ownChoice<B extends { name: string; agent: string; backup?: string | null }>(b: B, rules: readonly Rule[] | undefined): B {
+export function ownChoice<B extends { name: string; agent: string; backup?: string | null }>(b: B, rules: readonly Rule[] | undefined): B & { served?: Served } {
   if (!rules?.some((r) => r.match.bot === b.name && !sameMatch(r.match, { bot: b.name }))) return b;
   const uses = ownRule(rules, b.name)?.use ?? [NO_RULE];
   const agent = uses[0]?.harness ?? NO_RULE.harness;
-  return { ...b, agent, backup: uses.find((u) => !HARNESSES[u.harness] && u.harness !== agent)?.harness ?? null };
+  const backup = uses.find((u) => !HARNESSES[u.harness] && u.harness !== agent)?.harness ?? null;
+  const served = { agent: b.agent, backup: b.backup ?? null };
+  return { ...b, agent, backup, ...(served.agent === agent && served.backup === backup ? {} : { served }) };
+}
+
+/** What the server's record of a bot names, where that is not the bot's own choice. */
+export type Served = { agent: string; backup: string | null };
+/**
+ * Whether the server would take `value` as a bot's runtime or backup and
+ * change nothing, or refuse it: it compares with its record, not with the
+ * bot's own rule. `backup`: the bot's own; "": none.
+ */
+export function heldBack(served: Served | undefined, part: "runtime" | "backup", value: string, backup: string | null): boolean {
+  if (!served) return false;
+  if (part === "runtime") return value === served.agent;
+  return value === "" ? served.backup !== backup : value === served.agent || value === served.backup;
 }
 
 /** What work without any rule starts with (`harness::DEFAULT_HARNESS`). */
@@ -113,7 +141,8 @@ export const NO_RULE: RuleUse = { harness: "claude-code" };
  */
 export function editable(rule: Rule, listed: readonly Listed[]): boolean {
   const keys = keysOf(rule.match);
-  return !rule.owner && !forBots(rule.match) && keys.length < 2 && rule.use.every((u) => !u.node && !u.model && !u.effort && listed.some((r) => r.name === u.harness));
+  const known = unknownKeys(rule.match).length === 0 && rule.use.every((u) => Object.entries(u).every(([k, v]) => k === "harness" || v === null || v === undefined || v === ""));
+  return known && !rule.owner && !forBots(rule.match) && keys.length < 2 && rule.use.every((u) => !u.node && !u.model && !u.effort && listed.some((r) => r.name === u.harness));
 }
 
 /** Conditions a task has only one of: two rules on different ones never meet. */
@@ -156,8 +185,13 @@ const listedNames = (all: readonly string[], max = 4) => {
   const shown = all.length > max ? [...all.slice(0, max), `${all.length - max} more`] : all;
   return shown.length < 2 ? (shown[0] ?? "") : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
 };
-/** `uncovered` as warnings. The node hands a task it has no runtime for to the owner; one that is only out makes it wait. */
-export function uncoveredText(u: { none: string[]; later: string[] }): string[] {
+/** `uncovered` as warnings; `runs`: for one bot's own runs, not for tasks. The node hands a task it has no runtime for to the owner; one that is only out makes it wait. */
+export function uncoveredText(u: { none: string[]; later: string[] }, runs = false): string[] {
+  if (runs)
+    return [
+      ...(u.none.length > 0 ? [`None of these is on the nodes of ${listedNames(u.none)}. Its runs would wait until one is.`] : []),
+      ...(u.later.length > 0 ? [`None of these is ready now on the nodes of ${listedNames(u.later)}. Its runs would wait until one is.`] : []),
+    ];
   return [
     ...(u.none.length > 0 ? [`None of these is on the nodes of ${listedNames(u.none)}. Such a task of ${u.none.length === 1 ? "that bot" : "those bots"} would stop and come to you.`] : []),
     ...(u.later.length > 0 ? [`None of these is ready now on the nodes of ${listedNames(u.later)}. Such a task would wait until one is.`] : []),
@@ -169,11 +203,20 @@ export function uncoveredText(u: { none: string[]; later: string[] }): string[] 
 /** What work a rule decides, for a sentence: `tasks with label writing`. */
 function whose(m: RuleMatch): string {
   const on = m.channel ? ` on ${m.channel === "background" ? "background work" : channel(m.channel)}` : "";
-  const rest = [...(m.label ? [`label ${m.label}`] : []), ...(m.repo ? [`repo ${m.repo}`] : []), ...(m.goal ? [`goal ${m.goal}`] : []), ...(m.workload ? [`kind ${workload(m.workload)}`] : [])];
+  const rest = [...(m.label ? [`label ${m.label}`] : []), ...(m.repo ? [`repo ${m.repo}`] : []), ...(m.goal ? [`goal ${m.goal}`] : []), ...(m.workload ? [`kind ${workload(m.workload)}`] : []), ...unknownKeys(m).map((k) => `${k} ${valueOf(m, k)}`)];
   const more = rest.length > 0 ? ` with ${listedNames(rest)}` : "";
   if (m.bot !== undefined) return `${m.bot}${on}${more}`;
   if (m.channel !== undefined) return `every bot${on}${more}`;
   return m.owner ? `${bare(m.owner)}'s tasks${more}` : more ? `tasks${more}` : "every task that no other rule fits";
+}
+
+/** What decides a bot's runs on a channel once their rule is gone; null: no rule; undefined: that depends on more than the two. */
+function nextForRuns(m: RuleMatch, rest: readonly Rule[]): Rule | null | undefined {
+  if (!m.bot || !sameMatch(m, { bot: m.bot, channel: m.channel })) return undefined;
+  const fits = rest.filter((r) => forBots(r.match) && (!r.match.bot || r.match.bot === m.bot) && (!r.match.channel || r.match.channel === m.channel) && !neverUsed(r, rest));
+  const next = fits[0];
+  if (!next) return null;
+  return keysOf(next.match).every((k) => k === "bot" || k === "channel") ? next : undefined;
 }
 
 /**
@@ -191,8 +234,14 @@ export function removeRuleAsk(rule: Rule, rules: readonly Rule[], uses: (all: re
   let then: string;
   if (neverUsed(rule, rules)) then = "It decides nothing now, so nothing changes.";
   else if (next) then = `The same rule below it takes over: ${uses(next.use)}.`;
-  else if (sameMatch(m, { bot: m.bot }) && m.bot) then = `${m.bot} then has no runtime and no backup of its own, and runs on ${unruled} unless another rule for bots fits. On another runtime its session starts fresh.`;
-  else if (forBots(m)) then = `${m.bot ? who : `${who[0]!.toUpperCase()}${who.slice(1)}`} then follows its own choice again.`;
+  else if (sameMatch(m, { bot: m.bot }) && m.bot) then = `${m.bot} then has no runtime and no backup of its own, and runs on ${unruled} unless another rule for bots fits. On another runtime its session starts fresh.${last ? "" : " Its tasks that no rule fits have nothing after that either."}`;
+  else if (forBots(m)) {
+    const after = nextForRuns(m, rest);
+    if (after === undefined) then = m.bot ? `${who} then follows the next rule that fits it, or its own choice.` : "Each bot there then follows the next rule that fits it, or its own choice.";
+    else if (after === null) then = `No other rule fits it, so ${who} then runs on ${unruled}.`;
+    else if (sameMatch(after.match, { bot: m.bot })) then = `${who} then follows its own choice again: ${uses(after.use)}.`;
+    else then = `${who} then follows the rule for ${whose(after.match)}: ${uses(after.use)}.`;
+  }
   else if (keysOf(m).length === 0) then = `Work that no rule fits then starts on ${unruled}, and after that on what its bot runs on.`;
   else then = `New ${who.replace(/^every task/, "tasks")} then follow the next rule that fits, or everything else: ${last ? uses(last.use) : `${unruled}, then what the task's bot runs on`}.`;
   return {
@@ -209,8 +258,12 @@ export function afterRemoval(rule: Rule, rules: readonly Rule[]): RuleUse[] | nu
   const next = rest.find((r) => sameMatch(r.match, rule.match));
   if (next) return next.use;
   if (rule.match.bot && sameMatch(rule.match, { bot: rule.match.bot })) return [NO_RULE];
+  if (forBots(rule.match)) {
+    const after = nextForRuns(rule.match, rest);
+    return after === null ? [NO_RULE] : (after?.use ?? null);
+  }
   // Without a rule for everything else, what its bot runs on goes last.
-  return forBots(rule.match) ? null : (rest.find((r) => keysOf(r.match).length === 0)?.use ?? null);
+  return (rest.find((r) => keysOf(r.match).length === 0)?.use ?? null);
 }
 
 // ---- the server's explanation ------------------------------------------------
@@ -226,6 +279,8 @@ export type Explained = {
   bot: boolean;
   /** There are rules for only one channel that fit this bot. */
   channels: boolean;
+  /** No node may take it: its owner allows none. */
+  barred: boolean;
 };
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
@@ -236,12 +291,14 @@ export function explainFrom(reply: unknown): Explained | null {
   const l = obj(r.layers);
   const rule = obj(l.rule);
   const uses = obj(l.uses);
+  const nodes = obj(r.unplaced).nodes;
   return {
     rule: typeof rule.id === "number" ? { id: rule.id, match: obj(rule.match) as RuleMatch, use: Array.isArray(rule.use) ? (rule.use as RuleUse[]) : [] } : null,
     first: typeof uses.source === "string" ? uses.source : null,
     pin: typeof l.task_agent === "string" ? l.task_agent : null,
     bot: Array.isArray(l.owner_uses) && l.owner_uses.length > 0,
     channels: Array.isArray(r.channel_rules) && r.channel_rules.length > 0,
+    barred: Array.isArray(nodes) && obj(nodes[0]).state === "not_allowed",
   };
 }
 

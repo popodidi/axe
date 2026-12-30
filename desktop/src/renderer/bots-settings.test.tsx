@@ -436,6 +436,10 @@ describe("what a bot runs on", () => {
     expect(line("harbor").textContent).not.toContain("Codex 1");
     await user.click(line("harbor").querySelector<HTMLElement>("[data-control=bot-open]")!);
     await waitFor(() => expect(button(/^Runtime/).textContent).toContain("Claude 1"));
+    // The server would take Codex 1 and change nothing, so it cannot be picked.
+    await user.click(button(/^Runtime/));
+    expect(within(pane()).getByRole<HTMLInputElement>("radio", { name: /^Codex 1/ }).disabled).toBe(true);
+    expect(pane().textContent).toContain("Codex 1 cannot be chosen here while a rule for only some of harbor's runs names other runtimes. Remove that rule under Routing first.");
   });
 });
 

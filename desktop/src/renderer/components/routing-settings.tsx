@@ -123,7 +123,7 @@ export function RoutingPane({ profile, active, idle, target, onShown, onOpen }: 
   const rows = rowsOf(runtimes.nodes, [...data.bots, ...data.archived]);
   const read = useRules(profile, active);
   const writes = useRuleWrites(profile);
-  const listed = rows.filter((r) => !r.r.pending && r.group !== "off").map((r): Listed => ({ name: r.r.name, harness: r.r.harness, title: r.title, node: r.node.name, ready: r.group === "working" }));
+  const listed = rows.filter((r) => !r.r.pending && r.group !== "off").map((r): Listed => ({ name: r.r.name, harness: r.r.harness, title: r.title, node: r.node.name, ready: r.group === "working", foreign: r.r.harness === "claude-code" && (r.r.providers ?? []).length > 0 }));
   const complete = !runtimes.loading && runtimes.nodes.length > 0 && runtimes.nodes.every((n) => n.view);
 
   const pane = useRef<HTMLDivElement>(null);
@@ -254,7 +254,7 @@ function RuleLine(p: Shared & { rule: Rule; note?: string | null }) {
   const wrong = dead ? null : unready(rule.use, listed, complete);
   const has = (r: RuleRight) => !writes.gone.has(r);
   const items: ActionItem[] = [
-    ...(has("add") && has("remove") && editable(rule, listed) ? [{ label: "Change…", disabled: !writes.can("add") || !writes.can("remove"), onSelect: () => go({ k: "add", from: rule.id }) }] : []),
+    ...(has("add") && has("remove") && !dead && editable(rule, listed) ? [{ label: "Change…", disabled: !writes.can("add") || !writes.can("remove"), onSelect: () => go({ k: "add", from: rule.id }) }] : []),
     ...(has("remove") ? [{ label: "Remove…", danger: true, disabled: !writes.can("remove"), onSelect: () => remove(rule) }] : []),
   ];
   const facts = [dead, note, rule.owner ? `Made by ${rule.owner.replace(/^bot:/, "")}` : null].filter(Boolean).join(" · ");
@@ -426,7 +426,7 @@ function RemoveDialog({ rule, then, shown, onClose, writes, words, data, listed,
   const says = removeRuleAsk(rule, then, words);
   const next = afterRemoval(rule, then);
   const who = rule.match.bot ?? (rule.match.owner ? bare(rule.match.owner) : null);
-  const warn = next && complete ? uncoveredText(uncovered(next, workersOf(data).filter((w) => !who || w.name === who), listed)) : [];
+  const warn = next && complete ? uncoveredText(uncovered(next, workersOf(data).filter((w) => !who || w.name === who), listed), forBots(rule.match)) : [];
   return (
     <AlertDialog
       data-command="routing.manage"
@@ -818,7 +818,7 @@ function Explain({ profile, of, rows, runtimes, data, channel, onChannel }: Pick
           ))}
         </ol>
       )}
-      {s && !s.chosen && <p className={route.why}>{unplacedText(s, task, (n) => place(runtimes, n))}</p>}
+      {s && !s.chosen && <p className={route.why}>{value?.why?.barred ? `No node may take ${task ? "it: its owner allows none" : "its runs: it is allowed on none"}.` : unplacedText(s, task, (n) => place(runtimes, n))}</p>}
       {channels && channel === "" && <p className={styles.hint}>Its runs on some channels have a rule of their own. Choose one to see it.</p>}
     </section>
   );

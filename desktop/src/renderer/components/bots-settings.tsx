@@ -13,6 +13,7 @@
 import { headerIcons } from "@axe-os/tokens";
 import { archiveSummary, botNow, nodesEdit, nodesEffect, RUNTIME_CHANGE_NOTE, type ArchiveChange } from "@axe-os/client-core/bots";
 import { cardState } from "@axe-os/client-core/channels";
+import { heldBack } from "@axe-os/client-core/routing";
 import { display } from "@axe-os/client-core/runtimes";
 import { CHANGED } from "@axe-os/data-hub";
 import { ActionMenu, Alert, AlertDialog, Button, IconShapes, Input, Panel, Select, useToast } from "@axe-os/ui";
@@ -23,7 +24,7 @@ import { BOT_PARTS, type BotPart, type BotsPage } from "../../shared/settings-se
 import { unwrap, useAxe } from "../api";
 import { type Draft, draftKey, drafts, newBots } from "../bot-drafts";
 import { aboutBot, mayNot, Refusal, type BotRight, type BotWrites } from "../bot-writes";
-import { homeRuntimes, nodesOf, runtimeNamed, useBots, useLast, useOwn, useView, type BotsData } from "../bots-data";
+import { homeRuntimes, nodesOf, runtimeNamed, useBots, useLast, useOwn, useView, type BotsData, type OwnView } from "../bots-data";
 import { decodeCost, usd } from "../canvas/presets/cost-preset";
 import { useHudStore, type HudStore } from "../hud-store";
 import { rowsOf, toneOf, useRuntimes, when, type RuntimeRow, type RuntimesData } from "../runtimes-data";
@@ -294,7 +295,7 @@ function ArchivedPage({ data, writes, go }: Shared) {
 
 type OfBot = Shared & {
   b: BotSummary;
-  view: BotView;
+  view: OwnView;
   /** When what is shown was last true; null while connected. */
   since: number | null;
   /** Its rows of the runtimes on its home node. */
@@ -588,6 +589,10 @@ export function RuntimePart({ b, view, mine, runtimes, writes, since, back, up, 
   const off = !writes.can("runtime") || busy;
   const home = nodesOf(b)[0];
   const title = (v: string) => usable.find((r) => r.r.name === v)?.title ?? display(v);
+  // With a more exact rule for the bot the server compares with that one's runtimes, and takes some choices without changing anything.
+  const held = (v: string) => v !== now && heldBack(view.served, part, v, d.backup ?? null);
+  const stuck = part === "backup" && held("") ? ["None"] : [];
+  stuck.push(...usable.filter((r) => held(r.r.name)).map((r) => r.title));
   const submit = async () => {
     const done = await save(b.name, part === "runtime" ? { agent: value } : { backup: value || "none" }, part === "runtime" ? `${b.name} runs on ${title(value)}` : value ? `${title(value)} stands in for ${b.name}` : `${b.name} has no backup`);
     if (done === true) back();
@@ -607,7 +612,7 @@ export function RuntimePart({ b, view, mine, runtimes, writes, since, back, up, 
         <div className={own.foot}>
           <span className={styles.hint}>{part === "runtime" ? RUNTIME_CHANGE_NOTE : "Its session starts fresh on the backup, and again on the way back."}</span>
           {!writes.gone.has("runtime") && (
-            <Button data-command="bot.manage" data-control="bot-runtime-save" variant="primary" disabled={!writes.can("runtime") || working || value === now} busy={busy} onClick={() => void submit()}>
+            <Button data-command="bot.manage" data-control="bot-runtime-save" variant="primary" disabled={!writes.can("runtime") || working || value === now || held(value)} busy={busy} onClick={() => void submit()}>
               {part === "runtime" ? "Change runtime" : "Change backup"}
             </Button>
           )}
@@ -617,9 +622,10 @@ export function RuntimePart({ b, view, mine, runtimes, writes, since, back, up, 
       <Off writes={writes} since={since} rights={["runtime"]} />
       {working && <p className={styles.hint}>{b.name} is working right now. Its runtime can change when it is done, or once you stop its run.</p>}
       {problem && <Alert>{problem}</Alert>}
+      {stuck.length > 0 && <p className={styles.hint}>{`${stuck.join(" and ")} cannot be chosen here while a rule for only some of ${b.name}'s runs names other runtimes. Remove that rule under Routing first.`}</p>}
       {usable.length === 0 && <p className={styles.hint}>{runtimes.loading ? "Loading…" : "Its node has no runtime to choose from."}</p>}
       <div className={`${own.card} ${bot.rows}`} role="radiogroup" aria-label={part === "runtime" ? "Runtime" : "Backup"}>
-        {part === "backup" && choice("", <span className={bot.choiceText}>None</span>)}
+        {part === "backup" && choice("", <span className={bot.choiceText}>None</span>, held(""))}
         {now && !usable.some((r) => r.r.name === now) && choice(now, <span className={bot.choiceText}>{`${display(now)} · not on this node`}</span>, true)}
         {usable.map((r) =>
           choice(
@@ -631,7 +637,7 @@ export function RuntimePart({ b, view, mine, runtimes, writes, since, back, up, 
               </span>
               <span className={own.dot} data-tone={toneOf(r)} aria-hidden="true" />
             </>,
-            (r.group === "off" || (part === "backup" && r.r.name === other)) && r.r.name !== now,
+            (r.group === "off" || held(r.r.name) || (part === "backup" && r.r.name === other)) && r.r.name !== now,
           ),
         )}
       </div>
