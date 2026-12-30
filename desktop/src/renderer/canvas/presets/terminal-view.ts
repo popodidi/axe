@@ -9,6 +9,7 @@ import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import type { AxeApi } from "../../../shared/ipc";
 import { isMacPlatform } from "../../../shared/shortcuts";
+import { terminalFind, type TerminalFind, type TerminalFindColors } from "../../find/terminal-find";
 import { isAppKeyInTerminal, sameSource, type TerminalCall, type TerminalEnd, type TerminalEvent, type TerminalScreen, type TerminalSize, type TerminalSource } from "../../../shared/terminal";
 
 const SCROLLBACK = 10_000;
@@ -35,12 +36,28 @@ function theme(el: Element): ITheme {
   return out;
 }
 
+/** Find's marks (styles/desktop-tokens.css) as a cell can have them: laid over the pane's own color. */
+function findColors(el: Element): TerminalFindColors {
+  const css = getComputedStyle(el);
+  const g = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+  const over = (...names: string[]) => {
+    for (const name of names) {
+      g.fillStyle = css.getPropertyValue(name).trim();
+      g.fillRect(0, 0, 1, 1);
+    }
+    return `#${[...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+  };
+  return { match: over("--canvas-pane-bg-focused", "--find-match-bg"), current: over("--find-current-bg"), ink: over("--find-current-ink") };
+}
+
 /** What the pane shows: no session yet, one that runs, or one that is over. */
 export type TerminalSession = { id: string; source: TerminalSource; owner: boolean; end: TerminalEnd | null };
 export type TerminalState = "none" | TerminalSession;
 
 export class TerminalView {
   private readonly term: Terminal;
+  /** ⌘F in the shell's screen and scrollback. */
+  readonly find: TerminalFind;
   private readonly fitter = new FitAddon();
   private readonly encoder = new TextEncoder();
   private readonly mac = isMacPlatform();
@@ -78,6 +95,7 @@ export class TerminalView {
       theme: theme(box),
     });
     this.term = term;
+    this.find = terminalFind(term, () => findColors(box));
     term.loadAddon(this.fitter);
     term.loadAddon(new Unicode11Addon());
     term.unicode.activeVersion = "11";
@@ -144,6 +162,7 @@ export class TerminalView {
 
   retheme(): void {
     this.term.options.theme = theme(this.box);
+    this.find.retheme();
   }
 
   dispose(): void {

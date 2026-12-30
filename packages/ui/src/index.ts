@@ -145,5 +145,6 @@ export { CALLOUTS, type CalloutType } from "@axe-os/client-core";
 export { MathFormula } from "./markdown/math-formula";
 export { remarkMathSafe } from "./markdown/math";
 export { MermaidDiagram } from "./markdown/mermaid-diagram";
+export type { HtmlFind } from "./lib/frame-find";
 export { HtmlDoc, HtmlFrame, type HtmlFrameHost, type HtmlToc } from "./components/html-doc";
 export { DocComments, type CommentClient } from "./components/doc-comments";

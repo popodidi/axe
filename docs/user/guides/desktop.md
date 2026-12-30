@@ -873,8 +873,8 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
 ### Find in a pane or a preview
 
 **⌘F** (**Ctrl+F** on Linux/Windows) searches the focused doc, task, run,
-chat, thread, overview, text file, web page or store widget, or the preview when
-one is open.
+chat, thread, overview, text file, HTML page, web page, terminal or store
+widget, or the preview when one is open.
 Its header turns into the find field, with your last search there selected.
 
 - Every match is marked, the current one more strongly, and the field says
@@ -902,8 +902,19 @@ not loaded:
 - *recent only* beside the count means that older messages could not be
   searched, for example because the server is older than the app.
 
-The Terminal and stored HTML pages cannot be searched this way yet, and **⌘F**
-does nothing there. To find an item by its name anywhere, use **⌘K**.
+In a terminal, find covers the screen and the scrollback:
+
+- It starts on the screen; with no match there, at the closest one above.
+- New output is counted as it arrives. The match you are at stays in view.
+- The shell gets nothing of what you type in the field. On a Mac **Ctrl+F** still
+  goes to the shell; on Linux/Windows, where **Ctrl+F** is the shell's too, press
+  **Ctrl+Shift+F** in the terminal.
+
+An HTML page kept in the store is searched as you see it, or as code under
+**Source**. In a stored folder, find does not search the HTML pages in it: open
+the page itself.
+
+To find an item by its name anywhere, use **⌘K**.
 
 ### Canvas layouts and undo
 

@@ -5,6 +5,8 @@
  *
  * - `page-find.ts`: anything the app draws itself (docs, tasks, widgets);
  * - `view-find.ts`: native views (web pages, generated widgets);
+ * - `terminal-find.ts`: a terminal's screen and scrollback;
+ * - `HtmlFind` (`@axe-os/ui`): a stored HTML page, searched inside its frame;
  * - `chat-find.ts`: a chat's or a thread's messages, from the newest back.
  *
  * To make something findable, give its header a `useFind` and its content a
@@ -26,4 +28,8 @@ export type FindSurface = {
 };
 
 /** Starts a search; `report` takes each new count, null while it is not known. */
-export type FindSource = (report: (count: FindCount | null) => void) => FindSurface;
+export type FindSource = {
+  (report: (count: FindCount | null) => void): FindSurface;
+  /** Only words that were typed here are searched here, not the last ones of the pane: a stored page sees them. */
+  ownWords?: boolean;
+};
