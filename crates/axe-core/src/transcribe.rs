@@ -789,7 +789,7 @@ pub const MODELS: [ModelSpec; 5] = [
     ModelSpec {
         id: PARAKEET,
         label: "Parakeet v2",
-        blurb: "Most accurate for English and fast; English only",
+        blurb: "Accurate and fast for English; English only",
         engine_name: PARAKEET,
         engine: EngineKind::Parakeet,
         weights: Some(Pin {

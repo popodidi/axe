@@ -7,9 +7,10 @@
  */
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { AxeApi } from "../shared/ipc";
-import type { LocalStt } from "../shared/stt";
+import { languageFor, type LocalStt } from "../shared/stt";
 import { unwrap, useAxe } from "./api";
 import { useHubNodeStt } from "./hub-client";
+import { setVoicePrefs, voicePrefs } from "./voice-prefs";
 
 type LocalSttSnapshot = {
   data: LocalStt | undefined;
@@ -91,6 +92,12 @@ export function useLocalStt() {
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const refetch = useCallback(() => store.refresh(), [store]);
   return { ...snap, refetch };
+}
+
+/** The user picks model `id` for voice input. */
+export async function pickVoiceModel(api: AxeApi, s: LocalStt, id: string): Promise<void> {
+  await unwrap(api.setAppSettings({ sttModel: id }));
+  setVoicePrefs({ language: languageFor(s, id, voicePrefs().language) });
 }
 
 export function useNodeStt(node: string | null) {

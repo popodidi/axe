@@ -25,7 +25,7 @@ import type { PrivacyApi } from "./privacy";
 import type { SettingsSection } from "./settings-sections";
 import type { TelemetryNote } from "./telemetry-note";
 import type { TerminalCall, TerminalEvent } from "./terminal";
-import { MAX_VOICE_BYTES, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
+import { MAX_VOICE_BYTES, PCM_MIME, VOICE_LANGUAGES, type Transcribed, type VoiceAudio, type VoiceLanguage } from "./voice";
 
 export type { MessageEditBody, Result };
 
@@ -920,10 +920,11 @@ export const validate = {
     const r = record(a, "audio");
     if (!(r.bytes instanceof Uint8Array) || r.bytes.byteLength === 0) throw new InvalidPayload("bytes: a non-empty Uint8Array");
     if (r.bytes.byteLength > MAX_VOICE_BYTES) throw new InvalidPayload(`audio is over the ${MAX_VOICE_BYTES} byte limit`);
-    if (typeof r.mime !== "string" || !/^audio\/(webm|ogg)(;\s*codecs=opus)?$/i.test(r.mime)) throw new InvalidPayload("mime: audio/webm or audio/ogg (Opus)");
+    if (typeof r.mime !== "string" || !(r.mime === PCM_MIME || /^audio\/(webm|ogg)(;\s*codecs=opus)?$/i.test(r.mime))) throw new InvalidPayload("mime: audio/webm or audio/ogg (Opus), or 16 kHz PCM");
     const language = VOICE_LANGUAGES.find((l) => l.id === r.language)?.id;
     if (!language) throw new InvalidPayload("language: one of the voice languages");
-    return [{ bytes: r.bytes, mime: r.mime, language: language as VoiceLanguage }] as const;
+    const model = r.model === undefined ? {} : { model: validate.sttModel(r.model)[0] };
+    return [{ bytes: r.bytes, mime: r.mime, language: language as VoiceLanguage, ...model }] as const;
   },
   sttModel(m: unknown) {
     if (typeof m !== "string" || !MODEL_ID.test(m)) throw new InvalidPayload("model: a speech model id");

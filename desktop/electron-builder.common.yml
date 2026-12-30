@@ -39,6 +39,10 @@ asar: true
 extraResources:
   - from: ../target/release/axe
     to: bin/axe
+  # Parakeet's helper (tools/parakeet; .github/actions/build-parakeet leaves
+  # it in dist/). Without it the app has no Parakeet; the rest works.
+  - from: ../tools/parakeet/dist
+    to: bin
 mac:
   category: public.app-category.developer-tools
   target:
