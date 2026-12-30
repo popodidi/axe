@@ -190,6 +190,10 @@ describe("a node's page", () => {
     await user.click(within(list).getAllByRole("radio")[1]!);
     await waitFor(() => expect(api.calls.filter((c) => c.method === "setNodeStt").map((c) => c.args)).toEqual([["workshop", "whisper-small"]]));
     expect(api.calls.filter((c) => c.method === "installNodeStt")).toEqual([]);
+    // The default is set by name, so that the node fetches it; following it would not.
+    await user.click(within(list).getAllByRole("radio")[0]!);
+    await waitFor(() => expect(api.calls.filter((c) => c.method === "setNodeStt")).toHaveLength(2));
+    expect(within(pane()).queryByRole("button", { name: "Follow the default" })).toBeNull();
   });
 });
 

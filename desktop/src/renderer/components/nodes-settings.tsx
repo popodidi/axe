@@ -669,7 +669,7 @@ function SpeechPart({ n, title, mine, up, now, writes, open }: OfNode) {
               }}
             />
           )}
-          {!writes.gone.has("speech") && v.configured === v.default && (
+          {!writes.gone.has("speech") && v.configured === v.default && !waits(v.default) && (
             <Row label="Default" hint={`Set to ${name(v.default)}, so it stays on it when the default changes`}>
               <Button data-command="node.manage" data-control="node-speech-default" variant="ghost" disabled={off} onClick={() => void choose(v.default)}>
                 Follow the default

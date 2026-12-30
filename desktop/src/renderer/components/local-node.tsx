@@ -145,7 +145,7 @@ export function useLocalNode(p: ProfileView, state: ProfilesState, detail: NodeD
                   it back on.
                 </>
               ) : (
-                "Desktop drains and stops the local node: its runs finish first, and it takes no new work."
+                `Desktop drains and stops the local node: ${detail ? "" : "its runs finish first, and "}it takes no new work.`
               )}
               {stops && ` ${stops}`}
             </>
