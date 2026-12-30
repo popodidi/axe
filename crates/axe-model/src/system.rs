@@ -236,7 +236,7 @@ struct Side {
     /// It said something of its services since they were last looked at.
     news: bool,
     sent: Option<Vec<Told>>,
-    /// How often the owner had changed a service by then.
+    /// How often the owner had changed a service of this node by then.
     changes: u64,
     seq: u64,
     asked: BTreeMap<Work, (i64, Secs)>,
@@ -440,8 +440,8 @@ pub struct System {
     /// have seen when it last looked.
     look: bool,
     looked: Vec<Placement>,
-    /// How often the owner changed a service.
-    changes: u64,
+    /// How often the owner changed a service of each node.
+    changes: [u64; NODES],
     /// Answers to offers, on their connection: they count at the next pass.
     said: Vec<(Node, u64, Work, i64, bool)>,
     /// What was known of connections that ended, for the next pass.
@@ -534,7 +534,7 @@ impl System {
             looked: vec![],
             said: vec![],
             ended: vec![],
-            changes: 0,
+            changes: [0; NODES],
             left: BTreeMap::new(),
             fenced: vec![],
             undone: vec![],
@@ -874,7 +874,10 @@ impl System {
                 Ok(()) => match &mut fits {
                     // What a look at an ended connection did can also be
                     // the work of the look after it.
-                    Some((first, _)) => first.looked.extend(s.looked),
+                    Some((first, _)) => {
+                        s.looked.retain(|l| !first.looked.contains(l));
+                        first.looked.extend(s.looked);
+                    }
                     None => fits = Some((s, told)),
                 },
                 // The least the server may do says it best.
@@ -1042,7 +1045,7 @@ impl System {
         let side = &mut self.nodes[n].side;
         let seq = side.seq + 1;
         let same = side.sent.as_ref() == Some(&list);
-        let again = side.changes != self.changes;
+        let again = side.changes != self.changes[n];
         let m = Msg::Services { seq, list };
         // The owner may have said the same again: it goes out again.
         if same && !(again && seen.sent[n].contains(&m)) {
@@ -1051,7 +1054,7 @@ impl System {
         side.seq = seq;
         if let Msg::Services { list, .. } = &m {
             side.sent = Some(list.clone());
-            side.changes = self.changes;
+            side.changes = self.changes[n];
         }
         Some(m)
     }
@@ -1887,14 +1890,19 @@ impl System {
                 }
             }
             Step::Move(s, n) => {
-                (self.services[s].on_node, self.services[s].key) = (Some(n), None);
-                self.changes += 1;
+                let from = self.services[s].on_node.replace(n);
+                self.services[s].key = None;
+                from.into_iter()
+                    .chain([n])
+                    .for_each(|n| self.changes[n] += 1);
                 self.look = true;
             }
             Step::Turn(s, on) => {
                 self.services[s].on = on;
                 self.services[s].key = self.services[s].key.filter(|_| on);
-                self.changes += 1;
+                if let Some(n) = self.services[s].on_node {
+                    self.changes[n] += 1;
+                }
                 self.look = true;
             }
             Step::Drain(n, on) => {
