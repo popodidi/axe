@@ -376,6 +376,7 @@ test("nodes: another one at once, a move after saying what ends", async () => {
   await soon(() => show("harbor").allowed_nodes).toEqual([...before, "node:studio"]);
   await heading("harbor");
   await part("nodes");
+  await expect(pane().getByRole("checkbox", { name: "May also work on studio" })).toBeChecked({ timeout: 30_000 });
   await pane().getByRole("checkbox", { name: "May also work on studio" }).uncheck();
   await press("Move…");
   await confirm("Take it off");
@@ -383,6 +384,7 @@ test("nodes: another one at once, a move after saying what ends", async () => {
   await heading("harbor");
   await work("harbor");
   await part("nodes");
+  await expect(pane().getByRole("checkbox", { name: "May also work on studio" })).not.toBeChecked({ timeout: 30_000 });
   await pane().getByRole("radio", { name: "Lives on studio" }).check();
   await press("Move…");
   await expect(ask()).toContainText("harbor starts over on studio with a fresh session, which cannot be undone");
