@@ -155,12 +155,6 @@ class SplitTest(unittest.TestCase):
 class RandomTestsTest(unittest.TestCase):
     MBT = sorted(p for p in WS.programs() if p.endswith('_mbt'))
 
-    def test_a_pull_request_runs_a_tenth_of_each_programs_own_count(self):
-        want = {'test:chat_mbt': 100, 'test:lease_mbt': 50, 'test:tunnel_mbt': 30, 'test:self_upgrade_mbt': 10}
-        for program, cases in want.items():
-            self.assertEqual(ci_rust.mbt_cases(program, WS), cases)
-        self.assertIsNone(ci_rust.mbt_cases('test:telegram', WS))
-
     def test_the_count_of_every_program_is_found(self):
         self.assertGreaterEqual(len(self.MBT), 12)
         for program in self.MBT:

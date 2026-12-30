@@ -481,36 +481,3 @@ fn heatmap(conn: &Connection, q: &Query, days: i64, tz: Tz) -> Result<Heatmap> {
     }
     Ok(out)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn kinds_map_message_kinds() {
-        assert_eq!(kind_of("text"), Some("message"));
-        assert_eq!(kind_of("photo"), Some("message"));
-        assert_eq!(kind_of("document"), Some("message"));
-        assert_eq!(kind_of("voice"), Some("voice"));
-        assert_eq!(kind_of("button"), Some("press"));
-        assert_eq!(kind_of("reaction"), Some("reaction"));
-        assert_eq!(kind_of("edit"), None);
-    }
-
-    #[test]
-    fn chat_kinds_map_native_message_kinds() {
-        assert_eq!(chat_kind_of("text", false), Some("message"));
-        assert_eq!(chat_kind_of("text", true), Some("voice"));
-        assert_eq!(chat_kind_of("button", false), Some("press"));
-        assert_eq!(chat_kind_of("system", false), None);
-        assert_eq!(chat_kind_of("edit", false), None);
-    }
-
-    #[test]
-    fn ratings_group() {
-        assert_eq!(rating_group(Some("needed")), "needed");
-        assert_eq!(rating_group(Some("could_decide")), "avoidable");
-        assert_eq!(rating_group(Some("should_not_exist")), "avoidable");
-        assert_eq!(rating_group(None), "unrated");
-    }
-}

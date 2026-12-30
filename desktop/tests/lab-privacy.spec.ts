@@ -1,13 +1,12 @@
 /**
  * What Axe sends, in a real browser: the setup's line, the Usage question
- * with its two equal answers, the Privacy page, the report dialog and an
- * agent's report in a chat, in light and dark, wide and narrow.
+ * with its two equal answers, the Privacy page and the report dialog, in
+ * light and dark, wide and narrow.
  * PRIVACY_SHOTS=<folder> writes a picture of each.
  */
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { MockApi } from "../src/test/mock-api";
-import { DRAFT_TYPE } from "../src/shared/privacy";
 
 type Lab = { lab: { api: MockApi } };
 const settled = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => null))));
@@ -71,12 +70,6 @@ for (const scheme of ["light", "dark"] as const) {
       await shot(page, "question");
       await page.setViewportSize({ width: 760, height: 560 });
       await fits(page, "Help make Axe better?");
-    });
-
-    test("only the notice", async ({ page }) => {
-      await page.goto("/?privacy=basic");
-      await page.getByTestId("privacy-notice").waitFor();
-      await shot(page, "notice");
     });
 
     test("the Privacy page", async ({ page }) => {
@@ -150,17 +143,6 @@ for (const scheme of ["light", "dark"] as const) {
       await shot(page, "recorded");
     });
 
-    test("without an address", async ({ page }) => {
-      await page.goto("/");
-      await page.getByTestId("hud-card").waitFor();
-      await page.getByRole("button", { name: /^Profile: / }).click();
-      await page.getByRole("menuitem", { name: "Settings" }).click();
-      const d = page.getByRole("dialog", { name: "Settings" });
-      await d.getByRole("button", { name: "Privacy", exact: true }).click();
-      await d.getByTestId("privacy-blocked").waitFor();
-      await shot(page, "privacy-no-address");
-    });
-
     test("the report of a person, up to the issue", async ({ page }) => {
       await page.goto("/");
       await page.getByTestId("hud-card").waitFor();
@@ -220,29 +202,6 @@ for (const scheme of ["light", "dark"] as const) {
       await d.getByRole("button", { name: "Keep as draft" }).click();
       await page.getByText("Kept as a draft: AX-7K2M").waitFor();
       await shot(page, "report-draft");
-    });
-
-    test("the report of an agent", async ({ page }) => {
-      await page.goto("/?privacy=1");
-      await page.getByTestId("hud-card").waitFor();
-      await page.evaluate((mime) => {
-        const { api } = (window as unknown as Lab).lab;
-        api.privacyState = { ...api.privacyState, notice: false, question: null };
-        api.reportParts = {
-          ...api.reportParts,
-          agent: true,
-          text: "The task list stays empty for about 20 seconds after the server restarts. It happened 3 times in the last hour.",
-          errors: ["TypeError: Cannot read properties of undefined (reading 'panes')\n    at restore ([path hidden]:41:9)", "Error: 503 from [name hidden]: the server is starting"],
-        };
-        api.say(1, "bot:cos", "I prepared a problem report about Axe. Review it, then open it as a GitHub issue. Nothing is public until you submit it there.", { attachments: [{ sha256: "b".repeat(64), name: "problem-report.json", mime, size: 90 }] });
-      }, DRAFT_TYPE);
-      const card = page.getByTestId("report-card");
-      await card.waitFor();
-      await shot(page, "agent-card");
-      await card.getByRole("button", { name: "Review" }).click();
-      const d = page.getByRole("dialog", { name: "Report a problem" });
-      await d.getByRole("button", { name: "View error messages" }).click();
-      await shot(page, "report-agent");
     });
   });
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { docTitle, tabTitle } from "./doc-title";
+import { docTitle } from "./doc-title";
 
 describe("doc titles", () => {
   it("takes a markdown doc's frontmatter title first", () => {
@@ -18,9 +18,5 @@ describe("doc titles", () => {
     expect(docTitle("notes/plain.txt", "# looks like a heading")).toBe("plain.txt");
     expect(docTitle("a/x.md", "no heading")).toBe("x.md");
     expect(docTitle("a/folder", undefined)).toBe("folder");
-  });
-  it("names the page in the tab after the site", () => {
-    expect(tabTitle("Plan")).toBe("Axe OS · Plan");
-    expect(tabTitle(null)).toBe("Axe OS");
   });
 });

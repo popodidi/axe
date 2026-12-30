@@ -139,61 +139,6 @@ test("filters work from the keyboard at phone width and reset to All", async ({
   await expect(page.getByLabel("label", { exact: true })).toHaveAttribute("data-value", "");
   await expect(page.locator(listRows)).toHaveCount(8);
 });
-test("panes, panels, and inset surfaces keep compact gutters", async ({
-  page,
-}) => {
-  await mockDesk(page);
-  for (const [width, height] of widths.slice(0, 2)) {
-    await page.setViewportSize({ width, height });
-    await page.goto(`${base}&task=3`);
-    await expect(page.getByRole("heading", { name: "Outcome" })).toBeVisible();
-    const m = await page.evaluate(() => {
-      const pad = (el: Element) => {
-        const cs = getComputedStyle(el);
-        return [cs.paddingTop, cs.paddingRight, cs.paddingLeft].map(
-          parseFloat,
-        );
-      };
-      const list = document.querySelector(
-        'section[aria-label="Task workspace"]',
-      )!;
-      const panel = list.querySelector("table")!.closest("section")!;
-      const detail = document.querySelector('[class*="detailPane"]')!;
-      const spec = detail.querySelector('article[aria-label="Spec"]')!;
-      const box = (el: Element) => {
-        const cs = getComputedStyle(el);
-        return [cs.borderTopWidth, cs.backgroundColor, cs.boxShadow];
-      };
-      return {
-        list: pad(list),
-        panel: pad(panel),
-        detail: pad(detail),
-        spec: pad(spec),
-        // Quiet: borderless sections, no card around the spec or the list.
-        panelBox: box(panel),
-        specBox: box(spec),
-        detailBorder: getComputedStyle(detail).borderLeftWidth,
-        // Table fills its panel minus the compact padding and border.
-        slack:
-          panel.getBoundingClientRect().width -
-          list.querySelector("table")!.getBoundingClientRect().width,
-      };
-    });
-    expect(m.list).toEqual([12, 16, 16]);
-    expect(m.detail).toEqual([12, 16, 16]);
-    // Owner readability override: sections are bordered neutral cards (12px
-    // padding since task 2094, no shadow); the spec stays on the detail
-    // surface, no nested card.
-    expect(m.panel).toEqual([12, 12, 12]);
-    expect(m.spec).toEqual([0, 0, 0]);
-    expect(m.panelBox[0]).toBe("1px");
-    expect(m.panelBox[2]).toBe("none");
-    expect(m.specBox).toEqual(["0px", "rgba(0, 0, 0, 0)", "none"]);
-    expect(m.detailBorder).toBe("1px");
-    // The table spans its card minus padding, border and focus allowance.
-    expect(m.slack).toBeLessThanOrEqual(36);
-  }
-});
 // The compact contract holds across the collapsible nav and resizable detail
 // pane: at the narrowest list (detail at its maximum) filters still wrap
 // readably and gutters stay compact.

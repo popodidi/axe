@@ -3339,6 +3339,7 @@ mod tests {
             ("settings_file", "/b/settings.json".to_string()),
             ("system_prompt_toml", "\"SYS\"".to_string()),
             ("hooks_toml", "{HOOKS}".to_string()),
+            ("bot_agent", "BOT".to_string()),
         ]);
         let r = |t: &[String]| t.iter().map(|x| render(x, &vars)).collect::<Vec<_>>();
         let bot = runtime_config::bot_args(a.harness(), a).expect("bot args");
@@ -3389,9 +3390,41 @@ mod tests {
                 words(&format!("{resume} {xbot} PROMPT")),
             ]
         );
+        // `agy` takes the prompt as `--print`'s value, so other arguments go
+        // ahead of it. A tool it soft-denies still exits 0: it must never ask.
+        let agy = "agy --output-format stream-json --dangerously-skip-permissions";
+        assert_eq!(
+            golden_argv(&cfg, "antigravity"),
+            [
+                words(&format!("{agy} --print=PROMPT")),
+                words(&format!("{agy} --conversation SID --print=PROMPT")),
+                words(&format!("{agy} --agent BOT --print=PROMPT")),
+                words(&format!(
+                    "{agy} --conversation SID --agent BOT --print=PROMPT"
+                )),
+            ]
+        );
+        // These two name their session the same way on a launch and a resume.
+        for (agent, line) in [
+            (
+                "opencode",
+                "opencode run --standalone --format json --auto --title axe -s ses_SID PROMPT",
+            ),
+            (
+                "pi",
+                "pi --mode json -p --no-approve --offline --session-id SID PROMPT",
+            ),
+        ] {
+            let [launch, resume, ..] = golden_argv(&cfg, agent);
+            assert_eq!(launch, words(line), "{agent}");
+            assert_eq!(resume, words(line), "{agent}");
+        }
         for (agent, session) in [
             ("claude", SessionMode::Preset),
             ("codex", SessionMode::Jsonl("thread_id".into())),
+            ("antigravity", SessionMode::Jsonl("conversation_id".into())),
+            ("opencode", SessionMode::Preset),
+            ("pi", SessionMode::Preset),
         ] {
             let a = &cfg.agents[agent];
             assert!(a.builtin, "{agent}");

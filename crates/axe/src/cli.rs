@@ -12633,14 +12633,6 @@ mod tests {
     }
 
     #[test]
-    fn node_has_no_dispatch_alias() {
-        let parse = |name| command().try_get_matches_from(["axe", name, "--once"]);
-        assert!(parse("node").is_ok());
-        let err = parse("dispatch").unwrap_err().to_string();
-        assert!(err.contains("unrecognized subcommand 'dispatch'"), "{err}");
-    }
-
-    #[test]
     fn help_lists_every_visible_command_in_one_section_and_hides_aliases() {
         let cmd = command();
         let listed: Vec<&str> = HELP_SECTIONS

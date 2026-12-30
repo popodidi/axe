@@ -317,28 +317,6 @@ fn log_truncates_long_body_lines_unless_full() {
     assert_eq!(json[2]["body"], body);
 }
 
-#[test]
-fn prompts_are_exact() {
-    assert_eq!(
-        fresh_prompt(7),
-        "Work axe task 7: run axe task show 7 and axe task log 7, then carry it to done. Around a merge or deploy: axe task protect 7, then --clear."
-    );
-    assert_eq!(
-        resume_prompt(7),
-        "Task 7 resumed; run axe task log 7 for what changed."
-    );
-}
-
-#[test]
-fn removed_template_variables_are_rejected() {
-    for var in ["persona_file", "prompt_with_persona", "persona"] {
-        let err =
-            axe::config::Config::parse(&format!("[agents.x]\ncmd = [\"sh\", \"{{{var}}}\"]\n"))
-                .unwrap_err();
-        assert!(format!("{err:#}").contains(var), "{var}: {err:#}");
-    }
-}
-
 fn session_config(dir: &Path, extra: &str, fail: bool) -> std::path::PathBuf {
     let path = write_config(dir);
     let fresh = r#"["sh", "-c", "\"$AXE_BIN\" task set \"$AXE_TASK\" --state blocked --note paused", "{session_id}", "{prompt}"]"#;

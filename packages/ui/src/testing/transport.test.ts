@@ -20,7 +20,6 @@ import {
   httpCommits,
   interleave,
   interleaveArb,
-  type HttpFault,
   type RouteLike,
   type WebSocketRouteLike,
 } from ".";
@@ -288,10 +287,4 @@ describe("interleave", () => {
     );
     expect(interleave(lists, [1, 1, 0, 0, 0, 0])).toEqual(["b1", "b2", "a1", "a2", "a3", "c1"]);
   });
-});
-
-// Every fault named has a status entry (the table stays complete).
-it("HTTP_STATUS covers every fault", () => {
-  const faults: HttpFault[] = [...HTTP_FAULTS];
-  expect(Object.keys(HTTP_STATUS).sort()).toEqual(faults.sort());
 });

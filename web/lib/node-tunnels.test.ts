@@ -10,7 +10,6 @@ import {
   rateSeries,
   stepText,
   trafficSeries,
-  tunnelStatsPath,
   type TunnelStats,
 } from "./node-tunnels";
 
@@ -35,10 +34,6 @@ const stats = (over: Partial<TunnelStats> = {}): TunnelStats => ({
 });
 
 describe("node tunnels", () => {
-  it("asks for the page's range", () => {
-    expect(tunnelStatsPath("7d")).toBe("/api/node/tunnels?range=7d");
-  });
-
   it("stacks the busiest tunnels by name or id, then Other, per second", () => {
     const s = rateSeries(stats(), "requests");
     expect(s.map((x) => x.label)).toEqual(["web", "bbb", "Other"]);

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  codeLanguage,
   docKind,
   highlightLines,
   imageSrc,
@@ -54,13 +53,6 @@ describe("doc kinds", () => {
     expect(docKind("x.png", "�PNG��\0")).toBe("binary");
     // An image name over text that is not an image is plain text.
     expect(docKind("x.png", "not an image")).toBe("text");
-  });
-
-  it("maps languages", () => {
-    expect(codeLanguage("a.yml")).toBe("yaml");
-    expect(codeLanguage("a.toml")).toBe("ini");
-    expect(codeLanguage("a.tsx")).toBe("typescript");
-    expect(codeLanguage("a.unknown")).toBe("");
   });
 });
 

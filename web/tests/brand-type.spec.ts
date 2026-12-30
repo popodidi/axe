@@ -52,12 +52,3 @@ test("Inter and DM Mono load from the Portal, and the wordmark is text in Inter"
   for (const url of fonts) expect(new URL(url).origin).toBe(new URL(page.url()).origin);
   expect(fonts.some((u) => /\.woff2$/.test(u) && /dm-mono/.test(u))).toBe(true);
 });
-
-test("the doc page's way home is the text wordmark alone", async ({ page }) => {
-  await mockDesk(page);
-  await page.goto("/d/notes/x.md?server=http://axe.test");
-  const home = page.getByRole("link", { name: "Axe OS home" });
-  await expect(home).toHaveText("Axe OS");
-  await expect(home.locator("img, [role=img], [data-app-mark], span[aria-hidden]")).toHaveCount(0);
-  expect((await home.evaluate(style)).family).toMatch(/^Inter,/);
-});

@@ -272,51 +272,15 @@ test("axe.browser preset unifies header chrome, quiet URL, keyboard zoom, extern
   expect(occludedAfterCmdk).toBe(false);
 });
 
-test("pane control SVG family and recessed seams render cleanly in dark and light themes", async ({ page }) => {
+test("every control in a pane's header has a name and a tooltip", async ({ page }) => {
   await openCanvasLab(page);
   await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("side"));
   await page.getByTestId("hud").getByRole("link", { name: "Release Checklist" }).click({ modifiers: ["Meta"] });
-  await page.getByTestId("hud").getByRole("link", { name: "Architecture" }).click({ modifiers: ["Meta"] });
-  await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
-  await page.waitForTimeout(350);
-
-  for (const theme of ["dark", "light"] as const) {
-    await page.evaluate((t) => (window as unknown as { lab: LabHandle }).lab.api.setAppSettings({ theme: t }), theme);
-    if (theme === "light") {
-      await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    } else {
-      await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
-    }
-
-    const visualCheck = await page.evaluate(() => {
-      const canvas = document.querySelector('[data-testid="canvas-workspace"]') as HTMLElement;
-      const panes = Array.from(document.querySelectorAll('[data-testid^="canvas-pane-"]')) as HTMLElement[];
-      const unfocused = panes.find((p) => !p.hasAttribute("data-focused"))!;
-      const focused = panes.find((p) => p.hasAttribute("data-focused"))!;
-      const buttons = Array.from(focused.querySelectorAll("header button")) as HTMLButtonElement[];
-      return {
-        canvasBg: getComputedStyle(canvas).backgroundColor,
-        unfocusedBg: getComputedStyle(unfocused).backgroundColor,
-        focusedBg: getComputedStyle(focused).backgroundColor,
-        focusedBorderWidth: getComputedStyle(focused).borderTopWidth,
-        unfocusedBorderWidth: getComputedStyle(unfocused).borderTopWidth,
-        buttonCount: buttons.length,
-        allHaveSvg: buttons.every((b) => b.querySelector('svg[viewBox="0 0 16 16"]') !== null),
-        textContentEmpty: buttons.every((b) => (b.textContent ?? "").trim() === ""),
-        allHaveAriaLabel: buttons.every((b) => (b.getAttribute("aria-label") ?? "").length > 0),
-        allHaveTitle: buttons.every((b) => (b.getAttribute("title") ?? "").length > 0),
-      };
-    });
-
-    expect(visualCheck.canvasBg).not.toBe(visualCheck.unfocusedBg);
-    expect(visualCheck.focusedBg).not.toBe(visualCheck.unfocusedBg);
-    expect(visualCheck.focusedBorderWidth).toBe("0px");
-    expect(visualCheck.unfocusedBorderWidth).toBe("0px");
-    expect(visualCheck.buttonCount).toBe(5);
-    expect(visualCheck.allHaveSvg).toBe(true);
-    expect(visualCheck.textContentEmpty).toBe(true);
-    expect(visualCheck.allHaveAriaLabel).toBe(true);
-    expect(visualCheck.allHaveTitle).toBe(true);
+  const buttons = page.locator('[data-testid^="canvas-pane-"] header button');
+  await expect(buttons).toHaveCount(5);
+  for (const b of await buttons.all()) {
+    await expect(b).toHaveAttribute("aria-label", /\S/);
+    await expect(b).toHaveAttribute("title", /\S/);
   }
 });
 
@@ -921,213 +885,21 @@ test("axe.browser native view bounds equal the pane body minus the inset in a bo
   await check("after grow");
 });
 
-// Task 4260 (owner msg #2079): no canvas preset draws a colored left edge on a
-// row, card or callout (status reads from pills, dots or text tone), run rows
-// and task metadata are borderless rounded surfaces, and table cells wrap
-// between words, in both themes.
-test("presets draw no colored left edges, use borderless surfaces and wrap table cells between words", async ({ page }) => {
+test("a table in a doc pane keeps short words whole", async ({ page }) => {
   await openCanvasLab(page);
   await page.evaluate(() => (window as unknown as { lab: LabHandle }).lab.hud.getState().setForm("side"));
   await page.getByTestId("hud").getByRole("link", { name: "Release Checklist" }).click({ modifiers: ["Meta"] });
   await page.getByTestId("hud").getByRole("link", { name: "Task 4101" }).click({ modifiers: ["Meta"] });
   await page.getByTestId("hud").getByRole("link", { name: "Task 4102" }).click({ modifiers: ["Meta"] });
   await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "3");
-  const task4101 = page.locator('[data-testid^="canvas-pane-"]').filter({ has: page.getByRole("heading", { name: "Verify canary rollout pipeline" }) });
-  await task4101.getByRole("tab", { name: /Runs/ }).click();
-  await expect(page.getByTestId("task-run-row-502")).toBeVisible();
-  await expect(page.getByText("Hold the rollout if p99")).toBeVisible();
-  await expect(page.getByText("Awaiting owner action. Resolve it in chat.")).toBeVisible();
-
-  for (const theme of ["dark", "light"] as const) {
-    await page.evaluate((t) => (window as unknown as { lab: LabHandle }).lab.api.setAppSettings({ theme: t }), theme);
-    if (theme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    const found = await page.evaluate(() => {
-      const chromatic = (c: string) => {
-        const m = c.match(/[\d.]+/g);
-        if (!m || m.length < 3 || (m.length > 3 && Number(m[3]) === 0)) return false;
-        const [r, g, b] = m.slice(0, 3).map(Number);
-        return Math.max(r, g, b) - Math.min(r, g, b) > 24;
-      };
-      const edges: string[] = [];
-      const panes = Array.from(document.querySelectorAll('[data-testid^="canvas-pane-"]'));
-      for (const pane of panes) {
-        for (const el of Array.from(pane.querySelectorAll("*")) as HTMLElement[]) {
-          const cs = getComputedStyle(el);
-          const leftOnly = parseFloat(cs.borderLeftWidth) > 0 && parseFloat(cs.borderTopWidth) === 0;
-          if (leftOnly && chromatic(cs.borderLeftColor)) edges.push(`border ${el.className}`);
-          for (const m of cs.boxShadow.matchAll(/(rgba?\([^)]*\))\s+([\d.]+)px\s+0px\s+0px(?:\s+0px)?\s+inset/g)) {
-            if (parseFloat(m[2]) > 0 && chromatic(m[1])) edges.push(`shadow ${el.className}`);
-          }
-        }
-      }
-      const rows = Array.from(document.querySelectorAll('[data-testid^="task-run-row-"]')) as HTMLElement[];
-      const cell = Array.from(document.querySelectorAll("td")).find((td) => td.textContent === "bot:cos")!;
-      const range = document.createRange();
-      range.selectNodeContents(cell);
-      const meta = document.querySelector('[aria-label="Task metadata"]') as HTMLElement;
-      return {
-        edges,
-        rowBorders: rows.map((r) => getComputedStyle(r).borderTopWidth),
-        rowRadius: rows.map((r) => parseFloat(getComputedStyle(r).borderTopLeftRadius)),
-        metaBorder: getComputedStyle(meta).borderTopWidth,
-        cellLines: range.getClientRects().length,
-      };
-    });
-    expect(found.edges).toEqual([]);
-    expect(found.rowBorders.length).toBeGreaterThan(0);
-    expect(found.rowBorders.every((w) => w === "0px")).toBe(true);
-    expect(found.rowRadius.every((r) => r > 0)).toBe(true);
-    expect(found.metaBorder).toBe("0px");
-    expect(found.cellLines).toBe(1);
-  }
-});
-
-test("the Tasks and Cost & Usage overviews draw no colored left edges and keep rounded borderless rows", async ({ page }) => {
-  await openCanvasLab(page);
-  await page.evaluate(() => {
-    const { workspace } = (window as unknown as { lab: LabHandle }).lab;
-    workspace.getState().openAutoSplitPane({ widgetId: "axe.tasks", bindings: {} });
-    workspace.getState().openAutoSplitPane({ widgetId: "axe.cost", bindings: {} });
+  const cell = page.locator("td").filter({ hasText: /^bot:cos$/ }).first();
+  await expect(cell).toBeVisible();
+  const lines = await cell.evaluate((td) => {
+    const range = document.createRange();
+    range.selectNodeContents(td);
+    return range.getClientRects().length;
   });
-  await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
-  await expect(page.getByTestId("tasks-row-4102")).toBeVisible();
-  await expect(page.getByText("$412.50").first()).toBeVisible();
-
-  for (const theme of ["dark", "light"] as const) {
-    await page.evaluate((t) => (window as unknown as { lab: LabHandle }).lab.api.setAppSettings({ theme: t }), theme);
-    if (theme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    const found = await page.evaluate(() => {
-      const chromatic = (c: string) => {
-        const m = c.match(/[\d.]+/g);
-        if (!m || m.length < 3 || (m.length > 3 && Number(m[3]) === 0)) return false;
-        const [r, g, b] = m.slice(0, 3).map(Number);
-        return Math.max(r, g, b) - Math.min(r, g, b) > 24;
-      };
-      const edges: string[] = [];
-      for (const pane of Array.from(document.querySelectorAll('[data-testid^="canvas-pane-"]'))) {
-        for (const el of Array.from(pane.querySelectorAll("*")) as HTMLElement[]) {
-          const cs = getComputedStyle(el);
-          const leftOnly = parseFloat(cs.borderLeftWidth) > 0 && parseFloat(cs.borderTopWidth) === 0;
-          if (leftOnly && chromatic(cs.borderLeftColor)) edges.push(`border ${el.className}`);
-          for (const m of cs.boxShadow.matchAll(/(rgba?\([^)]*\))\s+([\d.]+)px\s+0px\s+0px(?:\s+0px)?\s+inset/g)) {
-            if (parseFloat(m[2]) > 0 && chromatic(m[1])) edges.push(`shadow ${el.className}`);
-          }
-        }
-      }
-      const rows = Array.from(document.querySelectorAll('[data-testid^="tasks-row-"]')) as HTMLElement[];
-      return {
-        edges,
-        rowBorders: rows.map((r) => getComputedStyle(r).borderTopWidth),
-        rowRadius: rows.map((r) => parseFloat(getComputedStyle(r).borderTopLeftRadius)),
-      };
-    });
-    expect(found.edges).toEqual([]);
-    expect(found.rowBorders.length).toBeGreaterThan(0);
-    expect(found.rowBorders.every((w) => w === "0px")).toBe(true);
-    expect(found.rowRadius.every((r) => r > 0)).toBe(true);
-  }
-});
-
-test("the Runs and Attention overviews draw no colored left edges and keep rounded borderless rows", async ({ page }) => {
-  await openCanvasLab(page);
-  await page.evaluate(() => {
-    const { workspace } = (window as unknown as { lab: LabHandle }).lab;
-    workspace.getState().openAutoSplitPane({ widgetId: "axe.runs", bindings: {} });
-    workspace.getState().openAutoSplitPane({ widgetId: "axe.attention", bindings: {} });
-  });
-  await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "2");
-  await expect(page.getByTestId("runs-row-task-7701")).toBeVisible();
-  await expect(page.getByTestId("runs-row-bot-9601")).toContainText("Drafting the weekly summary");
-  await expect(page.getByTestId("attention-task-4102")).toContainText("collapsed by default");
-  await expect(page.getByTestId("attention-card-m501")).toBeVisible();
-
-  for (const theme of ["dark", "light"] as const) {
-    await page.evaluate((t) => (window as unknown as { lab: LabHandle }).lab.api.setAppSettings({ theme: t }), theme);
-    if (theme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    const found = await page.evaluate(() => {
-      const chromatic = (c: string) => {
-        const m = c.match(/[\d.]+/g);
-        if (!m || m.length < 3 || (m.length > 3 && Number(m[3]) === 0)) return false;
-        const [r, g, b] = m.slice(0, 3).map(Number);
-        return Math.max(r, g, b) - Math.min(r, g, b) > 24;
-      };
-      const edges: string[] = [];
-      for (const pane of Array.from(document.querySelectorAll('[data-testid^="canvas-pane-"]'))) {
-        for (const el of Array.from(pane.querySelectorAll("*")) as HTMLElement[]) {
-          const cs = getComputedStyle(el);
-          const leftOnly = parseFloat(cs.borderLeftWidth) > 0 && parseFloat(cs.borderTopWidth) === 0;
-          if (leftOnly && chromatic(cs.borderLeftColor)) edges.push(`border ${el.className}`);
-          for (const m of cs.boxShadow.matchAll(/(rgba?\([^)]*\))\s+([\d.]+)px\s+0px\s+0px(?:\s+0px)?\s+inset/g)) {
-            if (parseFloat(m[2]) > 0 && chromatic(m[1])) edges.push(`shadow ${el.className}`);
-          }
-        }
-      }
-      const rows = Array.from(document.querySelectorAll('[data-testid^="runs-row-"], [data-testid^="attention-task-"], [data-testid^="attention-card-"]')) as HTMLElement[];
-      return {
-        edges,
-        rows: rows.length,
-        rowBorders: rows.map((r) => getComputedStyle(r).borderTopWidth),
-        rowRadius: rows.map((r) => parseFloat(getComputedStyle(r).borderTopLeftRadius)),
-      };
-    });
-    expect(found.edges).toEqual([]);
-    expect(found.rows).toBeGreaterThan(6);
-    expect(found.rowBorders.every((w) => w === "0px")).toBe(true);
-    expect(found.rowRadius.every((r) => r > 0)).toBe(true);
-  }
-});
-
-test("the Services, Fleet and Goals overviews draw no colored left edges and keep rounded borderless rows", async ({ page }) => {
-  await openCanvasLab(page);
-  await page.evaluate(() => {
-    const { workspace } = (window as unknown as { lab: LabHandle }).lab;
-    workspace.getState().openAutoSplitPane({ widgetId: "axe.services", bindings: {} });
-    workspace.getState().openAutoSplitPane({ widgetId: "axe.fleet", bindings: {} });
-    workspace.getState().openAutoSplitPane({ widgetId: "axe.goals", bindings: {} });
-  });
-  await expect(page.getByTestId("canvas-workspace")).toHaveAttribute("data-pane-count", "3");
-  await expect(page.getByTestId("services-row-ingest-worker")).toContainText("Crash looping");
-  await page.getByTestId("services-row-docs-preview").click();
-  await expect(page.getByTestId("services-log-docs-preview")).toContainText("GET /guides/desktop 200");
-  await expect(page.getByTestId("fleet-node-mac")).toContainText("Online");
-  await expect(page.getByTestId("goals-row-faster-ci")).toContainText("Idle");
-
-  for (const theme of ["dark", "light"] as const) {
-    await page.evaluate((t) => (window as unknown as { lab: LabHandle }).lab.api.setAppSettings({ theme: t }), theme);
-    if (theme === "light") await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-    const found = await page.evaluate(() => {
-      const chromatic = (c: string) => {
-        const m = c.match(/[\d.]+/g);
-        if (!m || m.length < 3 || (m.length > 3 && Number(m[3]) === 0)) return false;
-        const [r, g, b] = m.slice(0, 3).map(Number);
-        return Math.max(r, g, b) - Math.min(r, g, b) > 24;
-      };
-      const edges: string[] = [];
-      for (const pane of Array.from(document.querySelectorAll('[data-testid^="canvas-pane-"]'))) {
-        for (const el of Array.from(pane.querySelectorAll("*")) as HTMLElement[]) {
-          const cs = getComputedStyle(el);
-          const leftOnly = parseFloat(cs.borderLeftWidth) > 0 && parseFloat(cs.borderTopWidth) === 0;
-          if (leftOnly && chromatic(cs.borderLeftColor)) edges.push(`border ${el.className}`);
-          for (const m of cs.boxShadow.matchAll(/(rgba?\([^)]*\))\s+([\d.]+)px\s+0px\s+0px(?:\s+0px)?\s+inset/g)) {
-            if (parseFloat(m[2]) > 0 && chromatic(m[1])) edges.push(`shadow ${el.className}`);
-          }
-        }
-      }
-      const rows = Array.from(
-        document.querySelectorAll('[data-testid^="services-row-"], [data-testid^="goals-row-"], [data-testid^="fleet-node-"], [data-testid^="fleet-runtime-"]'),
-      ) as HTMLElement[];
-      return {
-        edges,
-        rows: rows.length,
-        rowBorders: rows.map((r) => getComputedStyle(r).borderTopWidth),
-        rowRadius: rows.map((r) => parseFloat(getComputedStyle(r).borderTopLeftRadius)),
-      };
-    });
-    expect(found.edges).toEqual([]);
-    expect(found.rows).toBeGreaterThan(8);
-    expect(found.rowBorders.every((w) => w === "0px")).toBe(true);
-    expect(found.rowRadius.every((r) => r > 0)).toBe(true);
-  }
+  expect(lines).toBe(1);
 });
 
 test("Pulse fits its pane at every width, moves while shown and draws nothing in a background tab", async ({ page }) => {

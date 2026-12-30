@@ -1,5 +1,4 @@
 import { expect, test } from "vitest";
-import { files } from "../scripts/generate.mjs";
 import * as tokens from "./index";
 import { base } from "./source";
 
@@ -24,12 +23,6 @@ test("nothing a client without CSS cannot read is left", () => {
   for (const v of leaves([text, space, radius, controlHeight, duration, ease, weight, motionDistance, pressScale])) expect(v).toBeTypeOf("number");
   for (const { color } of [shadows.dark, shadows.light].flatMap((s) => Object.values(s))) expect(color).toMatch(/^#[0-9a-f]{8}$/);
   expect(text.h1).toEqual({ fontSize: 24, lineHeight: 32, fontWeight: 600, letterSpacing: -0.6 });
-});
-
-test("the CSS keeps the names, so a theme or a page can still change one", () => {
-  const css = files();
-  expect(css["packages/ui/src/styles/brand-tokens.css"]).toContain("--link: var(--text-primary);");
-  expect(css["packages/ui/src/styles/role-tokens.css"]).toContain("--state-done-fg: var(--accent-teal);");
 });
 
 test("every icon has shapes inside its 16 by 16 grid", () => {

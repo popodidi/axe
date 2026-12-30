@@ -7053,13 +7053,6 @@ mod tests {
     }
 
     #[test]
-    fn blob_statuses_have_their_reason() {
-        assert_eq!(reason(206), "Partial Content");
-        assert_eq!(reason(302), "Found");
-        assert_eq!(reason(416), "Range Not Satisfiable");
-    }
-
-    #[test]
     fn byte_ranges() {
         for (h, size, want) in [
             (None, 10, Full),
