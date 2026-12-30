@@ -467,7 +467,8 @@ const MessageList = memo(function MessageList({
     if (!list) return;
     const known = seen.current;
     // New means after the newest shown: older history loaded for a jump is not.
-    const newest = known && known.size ? Math.max(...known) : -Infinity;
+    let newest = -Infinity;
+    known?.forEach((id) => (newest = Math.max(newest, id)));
     const fresh = known ? list.filter((m) => !known.has(m.id) && m.id > newest) : [];
     seen.current = new Set(list.map((m) => m.id));
     if (!el) return;
@@ -556,11 +557,11 @@ const MessageList = memo(function MessageList({
   // The press each message got (a `button` message names it): its buttons show as decided.
   const byId = useMemo(() => new Map((list ?? []).map((x) => [x.id, x])), [list]);
   const decided = useMemo(() => pressesIn(list ?? []), [list]);
-  // A jump renders its target at once, with everything after it and some before
-  // it: at the very top, older rows drawn later would push it out of sight.
+  // A jump renders its target at once, with everything loaded: older rows drawn
+  // later would push it out of sight, and each chunk restyles the whole list.
   const targetAt = target === null || !list ? -1 : list.findIndex((m) => m.id === target.id);
   if (targetAt >= 0 && list && list.length - targetAt > shownCount) {
-    setRendered((r) => ({ ...r, chat: chat.id, n: list.length - targetAt + RENDER_CHUNK }));
+    setRendered((r) => ({ ...r, chat: chat.id, n: list.length }));
   }
   const chatId = chat.id;
   const whole = draft || (!!list && !q.hasMore);
