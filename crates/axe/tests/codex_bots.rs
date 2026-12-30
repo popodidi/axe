@@ -8,6 +8,7 @@ use std::path::Path;
 use axe::bot::{self, NewBot};
 use axe::config::Config;
 use axe::db::{self, Actor};
+use axe::harness_cli::write_script;
 use common::{Server, TOKEN};
 use serde_json::{json, Value};
 
@@ -20,12 +21,10 @@ echo '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}'
 "#;
 
 fn rig(dir: &Path) -> Server {
-    use std::os::unix::fs::PermissionsExt as _;
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let codex = bin.join("codex");
-    std::fs::write(&codex, FAKE_CODEX).unwrap();
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&codex, FAKE_CODEX);
     let ws = dir.join("ws");
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::create_dir_all(dir.join("out")).unwrap();

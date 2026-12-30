@@ -1174,10 +1174,8 @@ mod tests {
     fn handoff_level_asks_the_staged_build() {
         let dir = tempfile::tempdir().unwrap();
         let write = |name: &str, body: &str| {
-            use std::os::unix::fs::PermissionsExt;
             let p = dir.path().join(name);
-            std::fs::write(&p, body).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            axe_core::harness_cli::write_script(&p, body);
             p
         };
         let new = write(

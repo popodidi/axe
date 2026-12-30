@@ -8,6 +8,7 @@ use axe::db::{self, Actor, NewTask};
 use axe::dispatch::{
     fresh_prompt, otel_resource_attributes, parse_jsonl_session, render, resume_prompt,
 };
+use axe::harness_cli::write_script;
 use axe::log_format::LogFormat;
 use common::{Server, TOKEN};
 use serde_json::Value;
@@ -469,18 +470,15 @@ fn task_resumes_its_one_session_across_runs() {
 
 #[test]
 fn builtin_claude_launches_without_a_system_prompt() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("ws/a")).unwrap();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let claude = bin.join("claude");
-    std::fs::write(
+    write_script(
         &claude,
         "#!/bin/sh\n\"$AXE_BIN\" task set \"$AXE_TASK\" --state blocked --note paused\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let cfg = dir.path().join("config.toml");
     std::fs::write(
         &cfg,
@@ -1426,17 +1424,14 @@ fn quota_and_auth_failures_retry_without_escalating_and_task_errors_escalate() {
 /// the PATH, and the node says why. A runtime added later runs it.
 #[test]
 fn a_node_without_runtimes_holds_its_tasks_until_one_is_added() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let claude = bin.join("claude");
-    std::fs::write(
+    write_script(
         &claude,
         "#!/bin/sh\n\"$AXE_BIN\" task set \"$AXE_TASK\" --state done --note ran\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let cfg = dir.path().join("config.toml");
     std::fs::write(
         &cfg,

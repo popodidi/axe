@@ -2465,8 +2465,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let claude = dir.join("fake-claude");
-        std::fs::write(&claude, crate::runtime::FAKE_CLAUDE_LOGIN).unwrap();
-        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::harness_cli::write_script(&claude, crate::runtime::FAKE_CLAUDE_LOGIN);
         let home = dir.join("claude-home");
         std::fs::create_dir_all(dir.join("runtimes/claude-1")).unwrap();
         std::fs::create_dir_all(&home).unwrap();
