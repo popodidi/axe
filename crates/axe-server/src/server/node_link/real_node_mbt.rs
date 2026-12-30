@@ -1798,6 +1798,10 @@ const STORIES: &[(&str, Story)] = &[
     ),
     ("told to stop while cut off", stopped_while_cut_off),
     (
+        "a service that crashed goes to the other node",
+        crashed_and_moved,
+    ),
+    (
         "a service that does not stop, cut off",
         stubborn_service_cut_off,
     ),
@@ -2025,6 +2029,36 @@ fn list_of_an_old_connection(rig: &mut Rig) -> Result<(), String> {
     is!(rig.b.model.at[n].services.contains_key(&s));
     rig.live(15)?;
     is!(!rig.b.model.at[n].services.contains_key(&s));
+    Ok(())
+}
+
+/// A service crashed and its owner moves it to the other node, and its own
+/// node starts it again before it hears of that: the other one waits.
+fn crashed_and_moved(rig: &mut Rig) -> Result<(), String> {
+    let s = 1;
+    rig.boot()?;
+    rig.live(6)?;
+    let runs = |rig: &Rig, n: Node| rig.b.model.at[n].services.get(&s).map(|p| p.pid);
+    let on = (0..NODES).find(|n| runs(rig, *n).is_some());
+    let n = on.ok_or("the service does not run")?;
+    // The word of the crash is the last the server hears of that node.
+    rig.step(&Do::Fail(n, s))?;
+    rig.all(Step::Later(1))?;
+    rig.flow(|_, _| false)?;
+    is!(runs(rig, n).is_none());
+    let link = |d: &Do| matches!(d, Do::Hear(at) | Do::Carry(at) if *at == n);
+    for _ in 0..PAUSE {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, d| link(d))?;
+    }
+    let again = runs(rig, n).ok_or("it does not start again")?;
+    rig.all(Step::Move(s, 1 - n))?;
+    rig.all(Step::Pass)?;
+    rig.flow(|_, d| link(d))?;
+    is!(rig.b.model.hold[&Work(Kind::Service, s)].node() == Some(n));
+    is!(alive(again) && runs(rig, 1 - n).is_none());
+    rig.live(20)?;
+    is!(!alive(again) && runs(rig, 1 - n).is_some());
     Ok(())
 }
 

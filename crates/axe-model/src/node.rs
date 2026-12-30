@@ -100,7 +100,6 @@ pub struct Mine {
 pub struct Serves {
     pub pid: Pid,
     pub number: Option<i64>,
-    pub since: Secs,
     /// It was told to stop.
     pub stopping: bool,
 }
@@ -1065,7 +1064,6 @@ impl Whole {
             let new = Serves {
                 pid,
                 number: number.flatten(),
-                since: now,
                 stopping: false,
             };
             at.rests.remove(&work.1);
@@ -1411,7 +1409,6 @@ impl Whole {
     /// No piece of work runs twice, and none without its hold.
     pub fn check(&self) -> Res {
         self.sys.attends(1)?;
-        let now = self.sys.now;
         for w in works() {
             let mut on: Vec<(Node, Option<i64>)> = vec![];
             for (n, at) in self.at.iter().enumerate() {
@@ -1426,8 +1423,7 @@ impl Whole {
                         .map(|m| (n, Some(m.number))),
                 );
                 if w.0 == Kind::Service {
-                    // One just started may have been given up meanwhile.
-                    let p = at.services.get(&w.1).filter(|p| p.since + 2 <= now);
+                    let p = at.services.get(&w.1);
                     on.extend(p.map(|p| (n, p.number)));
                 }
             }
