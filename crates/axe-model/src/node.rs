@@ -584,6 +584,10 @@ impl Whole {
         for m in self.at.iter_mut().filter(|m| m.on()) {
             m.free += u64::from(!m.busy);
             m.saw |= !m.busy;
+            // The pause after a failure starts when its loop sees that.
+            if m.busy {
+                m.rests.values_mut().for_each(|t| *t += 1);
+            }
             if let (Life::Draining(since), false) = (&mut m.life, m.saw) {
                 *since = now;
             }
@@ -1333,7 +1337,13 @@ impl Whole {
                     ));
                 }
             }
-            for (s, p) in at.services.iter().filter(|(_, p)| p.number.is_some()) {
+            // It may have read that the service needs no number any more.
+            let lost = |s: &usize| {
+                let none = |t: &Told| t.service == *s && t.number.is_none();
+                at.unsure && at.declared.iter().any(none)
+            };
+            let held = |(s, p): &(&usize, &Serves)| p.number.is_some() && !lost(s);
+            for (s, p) in at.services.iter().filter(held) {
                 out.push((
                     format!("end process {} of service {s}, long unheard", p.pid),
                     2,

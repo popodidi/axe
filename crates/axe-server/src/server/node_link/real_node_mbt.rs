@@ -868,9 +868,14 @@ impl Rig {
         if self.at[n].node.as_ref().is_some_and(|e| e.over) {
             self.at[n].node = None;
             // The server may have given a sign of life in the same instant.
-            let e = self.at[n].server.as_ref();
-            let last = e.and_then(|e| e.down.get(e.told));
-            if last.is_some_and(|f| f["kind"] == "heartbeat") {
+            let e = self.at[n].server.as_mut();
+            let beat = e.is_some_and(|e| {
+                let last = e.down.get(e.told);
+                let beat = last.is_some_and(|f| f["kind"] == "heartbeat");
+                e.told += usize::from(beat);
+                beat
+            });
+            if beat {
                 self.b.model.beats(n)?;
             }
             self.b.model.saw(n, Saw::HangsUp)?;
