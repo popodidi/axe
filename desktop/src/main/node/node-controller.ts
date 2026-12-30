@@ -58,7 +58,7 @@ import { identityFile } from "./node-enroller";
 import type { NodePart, StopHow } from "../profile/parts";
 import type { Profile } from "../profile/profile-store";
 import { realClock, tomlStr, writeOnce, writeSecret, type BaseEnv, type Clock } from "../supervisor/daemon-files";
-import type { DaemonSpec, DaemonSupervisor } from "../supervisor/daemon-supervisor";
+import { StatusUnknown, readStatus, type DaemonSpec, type DaemonStatus, type DaemonSupervisor } from "../supervisor/daemon-supervisor";
 import { withLocalNetworkHint } from "../local-network";
 
 export type NodeControllerOptions = {
@@ -231,7 +231,11 @@ export class NodeController implements NodePart {
     const n = p.node;
     // The key file follows the profile's key, also for an adopted node.
     writeSecret(join(n.dir, "token"), server.nodeKey ?? null);
-    const st = await sup.status("node");
+    const st = await readStatus(sup, "node", this.clock).catch((e: unknown) => {
+      // It may well run: the next `status` finds out.
+      this.managed = p.id;
+      throw e;
+    });
     if (st.state !== "absent") {
       // Whatever Desktop loaded is its to stop, also if this fails.
       this.managed = p.id;
@@ -255,7 +259,14 @@ export class NodeController implements NodePart {
   private async settled(sup: DaemonSupervisor, dir: string) {
     const max = this.o.settleMs ?? 3000;
     for (let waited = 0; ; waited += STEP_MS) {
-      const st = await sup.status("node");
+      let st: DaemonStatus;
+      try {
+        st = await sup.status("node");
+      } catch (e) {
+        if (!(e instanceof StatusUnknown) || waited >= max) throw e;
+        await this.clock.wait(STEP_MS);
+        continue;
+      }
       // Exited without a status: launchd has not spawned it yet.
       if (waited >= max || (st.state === "running" ? saysItRuns(dir, this.marks) : st.lastExit !== undefined)) return st;
       await this.clock.wait(Math.min(STEP_MS, max));
@@ -281,9 +292,10 @@ export class NodeController implements NodePart {
   async stop(p: Profile, how: StopHow = "drain") {
     const sup = this.o.supervisor;
     if (!sup) return;
-    if (this.managed !== p.id && (await sup.status("node")).profile !== p.id) return;
+    const st = await readStatus(sup, "node", this.clock);
+    if (this.managed !== p.id && st.profile !== p.id) return;
     this.managed = p.id;
-    const runs = await this.activeRuns(p);
+    const runs = this.runsOf(p, st);
     await sup.stop("node", runs > 0 && how === "drain" ? { drain: { signal: "SIGUSR1", timeoutMs: this.o.drainTimeoutMs ?? 20 * 60_000 } } : {});
     this.managed = null;
   }
@@ -309,9 +321,11 @@ export class NodeController implements NodePart {
   /** Runs in the journal of this profile's running node (none when it is
    * not running: a crashed node's journal is stale until it restarts). */
   async activeRuns(p: Profile) {
-    if (!this.o.supervisor || !p.node.dir) return 0;
-    const st = await this.o.supervisor.status("node");
-    if (st.state !== "running" || st.profile !== p.id) return 0;
+    return this.o.supervisor ? this.runsOf(p, await this.o.supervisor.status("node")) : 0;
+  }
+
+  private runsOf(p: Profile, st: DaemonStatus) {
+    if (!p.node.dir || st.state !== "running" || st.profile !== p.id) return 0;
     return journalRuns(join(p.node.dir, "log", ".dispatcher", "journal.json"));
   }
 
