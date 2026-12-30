@@ -16,7 +16,7 @@ use crate::holder::State as Hold;
 use crate::link::State as Conn;
 use crate::parts::{End, Kind, Run, TaskState, Work};
 use crate::system::{
-    works, Ask, Listed, Msg, Report, Step, System, Told, NODES, SELF_FENCE, SERVICES, TASKS,
+    works, Ask, Listed, Msg, Process, Report, Step, System, Told, NODES, SELF_FENCE, SERVICES, TASKS,
 };
 use crate::{Node, Secs};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -113,7 +113,8 @@ pub struct Machine {
     /// It may not have read the last list.
     unsure: bool,
     seq: u64,
-    /// The number each service last got a key for.
+    /// The services it has a new key for, to start them with, and under
+    /// which number.
     keys: BTreeMap<usize, Option<i64>>,
     /// A service failed, or could not start: it may rest until then.
     rests: BTreeMap<usize, Secs>,
@@ -433,6 +434,7 @@ impl Whole {
                 m.life = Life::Off;
                 m.busy = false;
                 m.services.clear();
+                m.keys.clear();
                 m.declared.clear();
                 m.before.clear();
                 m.rests.clear();
@@ -535,7 +537,7 @@ impl Whole {
             }
             Msg::Services { seq, list } => {
                 let old = std::mem::replace(&mut at.declared, list);
-                if !at.unread && !at.unsure {
+                if !at.unread && !at.unsure && !at.leaves() {
                     at.before.clear();
                 }
                 at.before.extend(old);
@@ -620,11 +622,10 @@ impl Whole {
             (Ask::Start, Reply::Started(run)) => {
                 at.runs.extend([mine(run, true)]);
             }
-            (Ask::Key, r) if c.work.0 == Kind::Service => {
-                if r != Reply::Done {
-                    at.rests.insert(c.work.1, now + PAUSE);
-                }
-            }
+            (Ask::Key, r) if c.work.0 == Kind::Service => match r {
+                Reply::Done => drop(at.keys.insert(c.work.1, c.number)),
+                _ => drop(at.rests.insert(c.work.1, now + PAUSE)),
+            },
             (Ask::Key, r) => {
                 if let Some(m) = c.run.and_then(|r| at.runs.get_mut(&r)) {
                     m.key = Some(r == Reply::Done);
@@ -669,7 +670,6 @@ impl Whole {
                 at.wrote = !matches!(ask, Ask::Key | Ask::Activity | Ask::Notice);
                 at.pending |= at.wrote;
                 match ask {
-                    Ask::Key if work.0 == Kind::Service => drop(at.keys.insert(work.1, number)),
                     Ask::Finish(_) => {
                         let m = run.and_then(|r| at.runs.get_mut(&r));
                         m.into_iter().for_each(|m| m.told = true);
@@ -710,7 +710,7 @@ impl Whole {
                 );
                 self.at[n].unlinked();
             }
-            Saw::Up(work, run, pid) => self.up(n, work, run, pid, fenced)?,
+            Saw::Up(work, run, pid) => self.up(n, work, run, pid)?,
             Saw::Gone(pid) => self.gone(n, pid, fenced)?,
             Saw::Exits(false) if self.at[n].fresh => {
                 self.at[n].unlinked();
@@ -867,19 +867,17 @@ impl Whole {
         Ok(())
     }
 
-    fn up(&mut self, n: Node, work: Work, run: Option<Run>, pid: Pid, fenced: bool) -> Res {
+    fn up(&mut self, n: Node, work: Work, run: Option<Run>, pid: Pid) -> Res {
         let now = self.sys.now;
         let at = &mut self.at[n];
         need!(at.on(), "{work} starts on node {n}, which is off");
         if work.0 == Kind::Service {
-            let number = at.keys.get(&work.1).copied();
-            let told = at.wants(work.1);
-            // Its loop may start one it had asked the key for before it was
-            // long unheard: that ends at once ([`Whole::duties`]).
-            let late = fenced && number.is_some();
+            // Whatever it was told since it asked for the key: it ends a
+            // service it lost a moment later ([`Whole::duties`]).
+            let number = at.keys.remove(&work.1);
             need!(
-                late || number.is_some_and(|f| at.told(work.1, f)),
-                "{work} starts on node {n} under {number:?}, which was told {told:?}"
+                number.is_some(),
+                "{work} starts on node {n}, which has no new key for it"
             );
             let new = Serves {
                 pid,
@@ -925,7 +923,7 @@ impl Whole {
                 at.declared.retain(|t| t.number.is_none());
             }
             let failed = at.rests.get(&s).is_some_and(|t| *t > now);
-            let lost = fenced && p.number.is_some();
+            let lost = (fenced || at.forgot) && p.number.is_some();
             need!(
                 p.stopping || failed || lost || leaves,
                 "node {n} stopped service {s}, which it still holds"
@@ -1110,7 +1108,9 @@ impl Whole {
             }
             for (s, p) in &at.services {
                 let told = r.and_then(|r| r.runs.get(s));
-                if !told.is_some_and(|t| t.process == p.pid && t.number == p.number) {
+                // Told to stop, it has a number or not.
+                let same = |t: &Process| t.number == p.number || p.stopping;
+                if !told.is_some_and(|t| t.process == p.pid && same(t)) {
                     out.push(looped(format!("say that service {s} is process {}", p.pid)));
                 }
             }

@@ -318,7 +318,9 @@ pub fn stale_fence(e: &anyhow::Error) -> bool {
 /// doc ST-2 B). Runs on its own thread, so a node loop blocked on an unreachable server still fences.
 pub fn watch(push: Arc<Push>, stop: Arc<AtomicBool>) {
     let limit = self_fence();
-    while !stop.load(Ordering::SeqCst) {
+    // A node told to stop may still wait for the server's answer to a
+    // request: what it runs is fenced until its loop is done.
+    while !push.ending(&stop) {
         std::thread::sleep(Duration::from_millis(500));
         let silent = push.silent();
         if silent < limit {

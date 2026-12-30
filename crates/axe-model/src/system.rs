@@ -1524,7 +1524,9 @@ impl System {
             return Ok(Reply::Unknown);
         }
         // A notice does not say who it is from; the hold decides.
-        let checked = !matches!(call.ask, Ask::Notice) && call.work.0 != Kind::Service;
+        let checked = !matches!(call.ask, Ask::Notice)
+            && call.work.0 != Kind::Service
+            && !self.nodes[n].removed;
         need!(
             !checked || now < max,
             "node {n} was not heard for 60 s, and its request was taken"
@@ -1890,6 +1892,10 @@ impl System {
         }
         self.nodes[n].calls.clear();
         self.nodes[n].known = (0, 0);
+        // What it said of its services last may not be looked at any more.
+        for (_, side) in self.ended.iter_mut().filter(|(m, _)| *m == n) {
+            side.news = false;
+        }
         self.look = true;
     }
 
