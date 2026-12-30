@@ -368,13 +368,15 @@ impl Store {
                     return Ok(serde_json::from_value(v)?);
                 }
                 Err(e) => {
-                    if self.stop.load(Ordering::SeqCst) {
+                    // A node told to stop still ends its other runs after one
+                    // the server took away.
+                    let stale = crate::push::stale_fence(&e);
+                    if !stale && self.stop.load(Ordering::SeqCst) {
                         return Err(e);
                     }
                     // Refused at the protocol gate, before the server read
                     // it: nothing was applied, so nothing stays pending (a
                     // node paused on skew restarts or upgrades cleanly).
-                    let stale = crate::push::stale_fence(&e);
                     if durable && (stale || crate::version::UpgradeRequired::of(&e).is_some()) {
                         let mut j = self.journal.lock().unwrap();
                         j.pending = None;
