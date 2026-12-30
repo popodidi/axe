@@ -5,7 +5,7 @@
  * the server is away.
  */
 import { nodeTitle, runtimeNodes } from "@axe-os/client-core";
-import { display, runtimeActions, runtimeUses, stateText, usesText } from "@axe-os/client-core/runtimes";
+import { display, runtimeActions, runtimeUses, stateText, usesText, windowName } from "@axe-os/client-core/runtimes";
 import type { RuntimesListSnapshot } from "@axe-os/data-hub";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NodeSummary, RuntimeReport, RuntimesView } from "../shared/api-types";
@@ -146,7 +146,7 @@ export function rowsOf(nodes: readonly RuntimeNode[], now = Date.now()): Runtime
       const cli = node.view?.clis[r.harness];
       const broken = fix !== null || r.state === "installing";
       const used = usesText(r);
-      const problem = !broken ? null : r.pending ? "waits for its first login" : r.state === "installing" ? `installing${cli?.percent !== undefined ? ` ${cli.percent}%` : ""}` : fix === "check" && !r.out_of_credit ? "not working" : stateText(r, (t) => when(t, now));
+      const problem = broken ? problemOf(r, fix, cli?.percent, now) : null;
       return {
         id: `${node.name}/${r.name}`,
         r,
@@ -159,6 +159,15 @@ export function rowsOf(nodes: readonly RuntimeNode[], now = Date.now()): Runtime
       };
     }),
   );
+}
+
+/** What is wrong with it, in a few words. */
+function problemOf(r: RuntimeReport, fix: Fix | null, percent: number | undefined, now: number): string {
+  if (r.pending) return "waits for its first login";
+  if (r.state === "installing") return `installing${percent !== undefined ? ` ${percent}%` : ""}`;
+  if (r.state === "needs_login") return r.never_logged_in ? "no login yet" : "login expired";
+  if (r.state === "limited" && !r.out_of_credit) return `${r.quota?.window ? `${windowName(r.quota.window).toLowerCase()} ` : ""}used up${r.until ? `, back ${when(r.until, now)}` : ""}`;
+  return fix === "check" && !r.out_of_credit ? "not working" : stateText(r, (t) => when(t, now));
 }
 
 /** What the menu offers besides the one fix. */

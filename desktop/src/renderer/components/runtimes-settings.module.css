@@ -9,6 +9,27 @@
   min-height: 0;
   background: var(--surface-overlay);
 }
+/* Its buttons outside a card's rows: the size those have. */
+.pane :is(header, footer, li) button:not(.open, .back, [aria-label="Close"], [aria-haspopup]) {
+  min-height: var(--control-height-compact);
+  border-radius: var(--settings-control-radius);
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+}
+.item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.item svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .title:focus {
   outline: none;
 }
@@ -165,7 +186,6 @@
 }
 .rename {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1);

@@ -64,7 +64,7 @@ describe("the list", () => {
     await open(server());
     const fix = await within(pane()).findByRole("region", { name: "To fix" });
     expect([...fix.querySelectorAll("[data-runtime]")].map((x) => x.getAttribute("data-runtime"))).toEqual(["codex-1", "claude-2", "codex-2"]);
-    expect(line("codex-1").textContent).toMatch(/^Codex 1office-mini · needs login · backup of 2 botsLog in/);
+    expect(line("codex-1").textContent).toMatch(/^Codex 1office-mini · login expired · backup of 2 botsLog in/);
     expect(button("Log in Codex 1", line("codex-1"))).toBeTruthy();
     expect(button("Switch 2 bots…", line("claude-2"))).toBeTruthy();
     expect(button("Retry Codex 2", line("codex-2"))).toBeTruthy();

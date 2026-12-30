@@ -10,7 +10,7 @@
  * server does not know is not shown again. Removing asks first, by name what
  * stops; moving bots says it on its page, before the button.
  */
-import { headerIcons } from "@axe-os/tokens";
+import { actionIcons, headerIcons, type Icon } from "@axe-os/tokens";
 import { display, modelBars, nameList, displayNameProblem, lastError, methodLabel, quotaBar, removeRuntimeEffect, runtimeUses, shortFingerprint, type QuotaBar } from "@axe-os/client-core/runtimes";
 import { ago } from "@axe-os/client-core";
 import { noRoute, type HubAction } from "@axe-os/data-hub";
@@ -304,20 +304,41 @@ function FixButton({ row, writes, go }: { row: RuntimeRow; writes: Writes; go: R
   );
 }
 
+const icons = {
+  details: [["circle", { cx: 8, cy: 8, r: 5.5 }], ["path", { d: "M8 7.5v3.25M8 5.25h.01" }]],
+  retry: [["path", { d: "M13 8a5 5 0 1 1-1.5-3.55M13 2.5V5h-2.5" }]],
+  check: actionIcons.check,
+  login: [["path", { d: "M9.5 3h3v10h-3M2.5 8h7M7 5.5 9.5 8 7 10.5" }]],
+  switch: [["path", { d: "M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13" }]],
+  upgrade: [["path", { d: "M8 13V3M4 7l4-4 4 4" }]],
+  rename: actionIcons.rename,
+  cancel: headerIcons.close,
+  remove: actionIcons.archive,
+} as const satisfies Record<string, Icon>;
+/** An item with its picture. */
+const pic = (icon: Icon, text: string) => (
+  <span className={own.item}>
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <IconShapes icon={icon} />
+    </svg>
+    {text}
+  </span>
+);
+
 function Menu({ row, writes, go }: { row: RuntimeRow; writes: Writes; go: RowActions }) {
   const can = menuOf(row);
   const has = (type: string) => !writes.gone.has(type);
   const disabled = writes.off || row.group === "offline";
-  const top: ActionItem[] = [{ label: "Details", onSelect: () => go.open({ k: "detail", ...at(row) }) }];
-  if (can.retry && has("retryRuntime")) top.push({ label: "Retry now", disabled, onSelect: () => void go.act(row, "retryRuntime") });
-  if (can.check && has("checkRuntime")) top.push({ label: "Check", disabled, onSelect: () => void go.act(row, "checkRuntime") });
-  if (can.login && has("loginRuntime")) top.push({ label: "Log in again…", disabled, onSelect: () => go.open({ k: "login", ...at(row) }) });
-  if (can.switch && has("editBot")) top.push({ label: "Switch bots…", disabled, onSelect: () => go.open({ k: "switch", ...at(row) }) });
-  if (can.upgrade && has("upgradeRuntime")) top.push({ label: "Upgrade", disabled, onSelect: () => void go.act(row, "upgradeRuntime") });
+  const top: ActionItem[] = [{ label: pic(icons.details, "Details"), onSelect: () => go.open({ k: "detail", ...at(row) }) }];
+  if (can.retry && has("retryRuntime")) top.push({ label: pic(icons.retry, "Retry now"), disabled, onSelect: () => void go.act(row, "retryRuntime") });
+  if (can.check && has("checkRuntime")) top.push({ label: pic(icons.check, "Check"), disabled, onSelect: () => void go.act(row, "checkRuntime") });
+  if (can.login && has("loginRuntime")) top.push({ label: pic(icons.login, "Log in again…"), disabled, onSelect: () => go.open({ k: "login", ...at(row) }) });
+  if (can.switch && has("editBot")) top.push({ label: pic(icons.switch, "Switch bots…"), disabled, onSelect: () => go.open({ k: "switch", ...at(row) }) });
+  if (can.upgrade && has("upgradeRuntime")) top.push({ label: pic(icons.upgrade, "Upgrade"), disabled, onSelect: () => void go.act(row, "upgradeRuntime") });
   const last: ActionItem[] = [];
-  if (can.rename && has("nameRuntime")) last.push({ label: "Rename…", disabled, onSelect: () => go.open({ k: "detail", ...at(row), rename: true }) });
-  if (can.cancel && has("cancelAddRuntime")) last.push({ label: "Cancel add", disabled, onSelect: () => void go.act(row, "cancelAddRuntime") });
-  if (can.remove && has("removeRuntime")) last.push({ label: "Remove…", danger: true, disabled, onSelect: () => go.remove(row) });
+  if (can.rename && has("nameRuntime")) last.push({ label: pic(icons.rename, "Rename…"), disabled, onSelect: () => go.open({ k: "detail", ...at(row), rename: true }) });
+  if (can.cancel && has("cancelAddRuntime")) last.push({ label: pic(icons.cancel, "Cancel add"), disabled, onSelect: () => void go.act(row, "cancelAddRuntime") });
+  if (can.remove && has("removeRuntime")) last.push({ label: pic(icons.remove, "Remove…"), danger: true, disabled, onSelect: () => go.remove(row) });
   return <ActionMenu data-command="runtime.manage" label={`Actions for ${row.title}`} items={last.length > 0 ? [...top, "separator", ...last] : top} />;
 }
 
@@ -709,7 +730,7 @@ function LoginBody(p: {
   return (
     <>
       <RuntimeLogin l={l} where={place(p.node)} onRetry={p.onRetry} onDone={p.onDone} />
-      {!l.problem && <p className={styles.hint}>The login stays on {place(p.node)}. The server never sees it.</p>}
+      {!l.problem && !l.login?.form && <p className={styles.hint}>The login stays on {place(p.node)}. The server never sees it.</p>}
     </>
   );
 }
