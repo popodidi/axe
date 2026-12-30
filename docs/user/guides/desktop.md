@@ -998,16 +998,16 @@ runtime there opens it under [Runtimes](#runtimes).
 
 | Action | What it does | Asks first |
 |---|---|---|
-| **Add node** | Shows one command to run on the other computer, with a code that works once and for 10 minutes, and waits until that computer is there. The code is gone when you leave the page | No |
+| **Add node** | Shows one command to run on the other computer, with a code that works once and for 10 minutes, and waits until that computer is there. Without a name, the first new node counts as that computer; **Not this one** keeps waiting. The code is gone when you leave the page | No |
 | The switch of this Mac | On: this Mac works for the profile's server. Off: what runs finishes, its services stop, and it stays enrolled unless you check **Also remove** | To turn it off |
 | **Drain** | No new task and no scheduled service run starts there. What runs finishes, and its bots go on answering. **Also stop its services** stops those too, until you undrain it | Yes |
 | **Undrain** | It takes new work again, and starts the services that Drain stopped | No |
-| **Speech-to-text** | The model it reads voice messages with. One it lacks is downloaded there, with its progress; **Cancel** stops that, and **Remove** deletes one that is not in use | No |
+| **Speech-to-text** | The model it reads voice messages with. One it lacks is downloaded there, with its progress; **Cancel** stops that, and **Remove** deletes one that is not in use. A node that is offline takes your choice for when it is back | No |
 | **Labels** | Words for your own overview, such as `gpu` or `room=lab` | No |
-| **Move bots…** | Moves every bot that lives there to another node. It checks first and moves none unless all can go. Their sessions start over, their services move along, and their tunnels there close | Yes |
+| **Move bots…** | Moves every bot that lives there to another node. It checks first and moves none unless all can go. Their sessions start over and their tunnels there close. The services of a bot with one node move along; a bot that may work on more nodes keeps only the new one, and its services stop until they are set up again. Axe names each before you confirm | Yes |
 | **Change key…** | A new key, shown once. You choose how long the old ones still work. A node that joined with a code made its own key, which stays | Yes |
 | **Fix stuck runs…** | For a node that broke: ends the runs it left open, and their tasks come to you. It needs a reason, and the server refuses it while the node is there | Yes |
-| **Remove…** | Takes away its access. While bots live only there or runs are open, only **Remove it anyway** with a reason does it, and Axe names the bots that stop | Yes |
+| **Remove…** | Takes away its access. While bots live only there or runs are open, only **Remove it anyway** with a reason does it, and Axe names the bots that stop. This Mac is removed by the app itself, which also forgets its key here, and only once no bot lives only there | Yes |
 
 Dictation in this app does not use a node's model: it has its own, under
 **Voice** ([Step 5c](#5c-voice-input)).
@@ -1191,8 +1191,8 @@ Turning the node off (the switch of this Mac in **Settings** → **Nodes**) asks
 **Stop local node `<name>`?**: **Drain & stop** lets its runs finish, stops it
 and keeps it enrolled, so its bots wait for it and turning it on again uses
 the same node. Check **Also remove `<name>` from the server and revoke its
-key** to remove it on the server instead (a node with bots on it is refused:
-move them first). Deleting the profile offers the same choice. Only one
+key** to remove it on the server instead (not while a bot lives only there:
+move it first). Deleting the profile offers the same choice. Only one
 profile is active at a time: switching to another profile stops this node.
 
 **Connect from a link:** `axe token pair` on the server's owner CLI (or
@@ -1386,7 +1386,8 @@ with a node on this Mac, so nothing downloads twice.
 **Settings** → **Nodes** → a node → **Speech-to-text** sets the model a node transcribes
 its bots' voice messages with, on the active profile's server: it lists
 only what that node reported, picking one it lacks downloads it there
-(progress, **Cancel**), and picking SenseVoice-Small, the default, clears the setting
+(progress, **Cancel**), and picking SenseVoice-Small, the default, clears the setting. **Follow the default** does the same where the
+default was set by name
 (`nodes-settings.tsx`; the API is
 [Speech-to-text models](../reference/api.md#speech-to-text-models)).
 

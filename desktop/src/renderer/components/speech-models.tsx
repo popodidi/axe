@@ -48,6 +48,7 @@ export function ModelList({
   current,
   pickUninstalled,
   busy,
+  away = false,
   label,
   actions,
 }: {
@@ -57,6 +58,8 @@ export function ModelList({
   /** Whether picking a model not installed is allowed (a node then downloads it). */
   pickUninstalled: boolean;
   busy: boolean;
+  /** Its computer cannot be asked for anything now: no download, no cancel, no removal. */
+  away?: boolean;
   label: string;
   actions: ModelActions;
 }) {
@@ -96,18 +99,18 @@ export function ModelList({
               {m.status === "downloading" ? (
                 <>
                   <Progress model={m} />
-                  <Button data-command="voice.download" variant="ghost" onClick={() => actions.onCancel(m.id)} aria-label={`Cancel downloading ${m.label}`}>
+                  <Button data-command="voice.download" variant="ghost" onClick={() => actions.onCancel(m.id)} disabled={away} aria-label={`Cancel downloading ${m.label}`}>
                     Cancel
                   </Button>
                 </>
               ) : installed ? (
                 m.id !== current && (
-                  <Button data-command="voice.remove" variant="ghost" onClick={() => actions.onRemove(m.id)} disabled={busy} aria-label={`Remove ${m.label}`}>
+                  <Button data-command="voice.remove" variant="ghost" onClick={() => actions.onRemove(m.id)} disabled={busy || away} aria-label={`Remove ${m.label}`}>
                     Remove
                   </Button>
                 )
               ) : (
-                <Button data-command="voice.download" onClick={() => actions.onDownload(m.id)} disabled={busy} aria-label={`${m.status === "error" ? "Retry" : "Download"} ${m.label}`}>
+                <Button data-command="voice.download" onClick={() => actions.onDownload(m.id)} disabled={busy || away} aria-label={`${m.status === "error" ? "Retry" : "Download"} ${m.label}`}>
                   {m.status === "error" ? "Retry" : "Download"}
                 </Button>
               )}

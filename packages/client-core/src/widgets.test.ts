@@ -266,6 +266,7 @@ describe("Fleet", () => {
       whole: true,
       by: "claude-code",
       detail: "token expired",
+      manages: { node: "a", runtime: "claude-2" },
     });
     expect(head(fleet, data)).toEqual({ title: "Nodes and runtimes", state: "ready", badge: { text: "1 offline", tone: "danger" } });
   });

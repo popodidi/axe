@@ -27,7 +27,7 @@ import { NODE_PARTS, type NodePart, type NodesPage, type SettingsPage } from "..
 import { unwrap, useAxe } from "../api";
 import { nodesOf, useBots, useView, type BotsData } from "../bots-data";
 import { useHubTouch } from "../hub-client";
-import { aboutNode, mayNotNode, NODE_RIGHTS, useNodeWrites, type NodeRight, type NodeWrites } from "../node-writes";
+import { aboutNode, heldBy, mayNotNode, NODE_RIGHTS, useNodeWrites, type NodeRight, type NodeWrites } from "../node-writes";
 import { connectedSince, loadOf, osName, seenAgo, stateOf, useNode, useNodes, type NodeNow, type NodesData } from "../nodes-data";
 import { rowsOf, toneOf, useRuntimes, when, type RuntimeRow } from "../runtimes-data";
 import { Refusal } from "../server-writes";
@@ -107,7 +107,12 @@ export function NodesPane({ profile: p, state, active, idle, target, onShown, on
   const rows = rowsOf(runtimes.nodes, [...bots.bots, ...bots.archived]);
   const writes = useNodeWrites(p.id);
   const mine = useNode(p.id, active ? (data.mine?.name ?? null) : null, data.connected);
-  const local = useLocalNode(p, state, mine.detail);
+  const known = mine.detail && data.connected && !mine.error && !bots.loading && !bots.error;
+  const local = useLocalNode(p, state, mine.detail, {
+    on: known ? botsOn(mine.detail!, [...bots.bots, ...bots.archived]) : null,
+    gone: active && data.connected && !data.loading && !data.error && !data.mine,
+    may: !active || writes.can("remove"),
+  });
 
   const pane = useRef<HTMLDivElement>(null);
   usePageFocus(pane, `${page.k} ${"node" in page ? page.node : ""} ${page.k === "part" ? page.part : ""}`);
@@ -617,13 +622,14 @@ function SpeechPart({ n, title, mine, up, now, writes, open }: OfNode) {
   const q = useNodeStt(n.name);
   const v = q.data;
   const id = `speech ${n.name}`;
-  const off = !writes.can("speech") || writes.busy(id) || !n.connected;
+  const may = writes.can("speech");
+  const off = !may || writes.busy(id);
   const name = (m: string) => v?.models.find((x) => x.id === m)?.label ?? m;
   const choose = async (m: string) => {
     if (!v) return;
     const done = await writes.run(id, { type: "setNodeStt", node: n.name, ...pickBody(v, m) }, () => `${title} transcribes with ${name(m)}`);
     // Going back to the default names no model to fetch.
-    if (done && needsInstall(v, m)) await writes.run(id, { type: "installNodeStt", node: n.name, model: m }, () => `${title} downloads ${name(m)}`);
+    if (done && n.connected && needsInstall(v, m)) await writes.run(id, { type: "installNodeStt", node: n.name, model: m }, () => `${title} downloads ${name(m)}`);
   };
   return (
     <PageShell back={up} title="Speech-to-text" sub={`How ${title} reads voice messages`} foot={APPLIES}>
@@ -636,7 +642,7 @@ function SpeechPart({ n, title, mine, up, now, writes, open }: OfNode) {
         </Button>
         .
       </p>
-      {!n.connected && !writes.offline && <p className={styles.hint}>{title} is offline. Its model can change when it is back.</p>}
+      {!n.connected && !writes.offline && <p className={styles.hint}>{title} is offline. The model you pick is used from when it is back; downloads wait until then.</p>}
       {q.isError && <Alert>{q.error?.message ?? "It could not be read."}</Alert>}
       {!v && !q.isError && (q.isPending ? <Waiting>Loading…</Waiting> : <p className={styles.hint}>It has not said which models it can run.</p>)}
       {v && (
@@ -651,6 +657,7 @@ function SpeechPart({ n, title, mine, up, now, writes, open }: OfNode) {
               current={v.active}
               pickUninstalled
               busy={off}
+              away={!may || !n.connected}
               label={`Speech model on ${title}`}
               actions={{
                 onUse: (m) => void choose(m),
@@ -659,6 +666,13 @@ function SpeechPart({ n, title, mine, up, now, writes, open }: OfNode) {
                 onRemove: (m) => void writes.run(id, { type: "removeNodeStt", node: n.name, model: m }, () => `${name(m)} is removed from ${title}`),
               }}
             />
+          )}
+          {!writes.gone.has("speech") && v.configured === v.default && (
+            <Row label="Default" hint={`Set to ${name(v.default)}, so it stays on it when the default changes`}>
+              <Button data-command="node.manage" data-control="node-speech-default" variant="ghost" disabled={off} onClick={() => void choose(v.default)}>
+                Follow the default
+              </Button>
+            </Row>
           )}
         </Panel>
       )}
@@ -796,16 +810,19 @@ function MovePage(p: OfNode) {
   const names = plan ? plan.bots.map((b) => b.bot) : homes.map((b) => b.name);
   const blocked = plan?.bots.filter((b) => !b.ok) ?? [];
   // What it stops is known before it can be pressed.
-  const known = services?.status === "ready";
-  const servicesOf = (of: readonly string[]) => (services?.services ?? []).filter((s) => of.some((b) => s.bot === b || s.owner === `bot:${b}`));
+  const known = services?.status === "ready" && !bots.loading && !bots.error && !!plan?.bots.every((m) => bots.bots.some((b) => b.name === m.bot));
+  const servicesOf = (of: string) => (services?.services ?? []).filter((s) => s.bot === of || s.owner === `bot:${of}`).map((s) => ({ name: s.name, node: (s.node ?? s.status.dispatcher ?? n.name).replace(/^node:/, "") }));
   const effect = (name: string) => {
     const b = bots.bots.find((x) => x.name === name);
     const m = plan?.bots.find((x) => x.bot === name);
     if (!b || !m || !target) return null;
-    const theirs = servicesOf([name]);
-    return nodesEffect({ ...b, live_run: m.live_run } as typeof b, nodesOf(b), [to], theirs.map((s) => ({ name: s.name, node: (s.node ?? s.status.dispatcher ?? n.name).replace(/^node:/, "") })), bots.runsOf(name), data.title);
+    return nodesEffect({ ...b, live_run: m.live_run } as typeof b, nodesOf(b), [to], servicesOf(name), bots.runsOf(name), data.title);
   };
-  const says = plan && target ? moveBotsAsk(title, data.title(to), plan.bots, servicesOf(plan.bots.map((b) => b.bot)).map((s) => s.name)) : null;
+  const mover = (m: NodeMigration["bots"][number]) => {
+    const may = nodesOf(bots.bots.find((x) => x.name === m.bot) ?? {});
+    return { ...m, wide: may.length > 1, loses: may.filter((x) => x !== n.name && x !== to).map(data.title), services: servicesOf(m.bot).map((s) => ({ name: s.name, here: s.node === to })) };
+  };
+  const says = plan && target ? moveBotsAsk(title, data.title(to), plan.bots.map(mover)) : null;
   const press = async () => {
     // As it is now: a run may have started since.
     const got = await check(to, stop);
@@ -894,10 +911,17 @@ function MovePage(p: OfNode) {
         open={asking && says !== null}
         onOpenChange={(o) => !o && setAsking(false)}
         title={says?.title ?? ""}
-        description={writes.offline ? "The server is offline. Nothing is sent, now or later." : ((plan?.bots.length === 1 && effect(plan.bots[0]!.bot)) || says?.description || "")}
+        description={writes.offline ? "The server is offline. Nothing is sent, now or later." : (says?.description ?? "")}
         confirmLabel={says?.confirm ?? "Move"}
         confirmDisabled={!writes.can("move") || !known || !plan}
         onConfirm={async () => {
+          // What it said it would stop is what it stops.
+          const now = await move(true, to, stop);
+          const same = (of: NodeMigration | null) => JSON.stringify(of?.bots.map((b) => [b.bot, b.live_run, b.ok]));
+          if (same(now) !== same(plan)) {
+            setPlan(now);
+            throw new Error("Something changed since you opened this. Read it again before you move them.");
+          }
           try {
             const done = await move(false, to, stop);
             toast.success(`${count(done.moved.length, "bot")} now on ${data.title(to)}`, undefined, aboutNode(n.name));
@@ -932,10 +956,12 @@ function KeyPage({ n, d, title, mine, p, go, now, writes, onHeld }: OfNode) {
   /** Shown once: it is nowhere but here, and goes with the page. */
   const [made, setMade] = useState<(NodeKey & { /** When (s). */ at: number }) | null>(null);
   const [using, setUsing] = useState(false);
+  const [making, setMaking] = useState(false);
+  // From the press on: the reply is the only place the key is in.
   useEffect(() => {
-    onHeld(made !== null);
+    onHeld(making || made !== null);
     return () => onHeld(false);
-  }, [made, onHeld]);
+  }, [making, made, onHeld]);
   const says = changeKeyAsk(title, d, Number(grace));
   const back = () => go({ k: "detail", node: mine ? "" : n.name });
   const copy = (text: string, said: string) => void api.copyText(text).then((r) => (r.ok ? toast.success(said) : toast.error("Could not copy it")));
@@ -1022,8 +1048,13 @@ function KeyPage({ n, d, title, mine, p, go, now, writes, onHeld }: OfNode) {
         confirmLabel={says.confirm}
         confirmDisabled={!writes.can("key")}
         onConfirm={async () => {
-          const got = await writes.send<NodeKey>({ type: "rotateNodeKey", node: n.name, graceSeconds: Number(grace) });
-          setMade({ ...got, at: Date.now() / 1000 });
+          setMaking(true);
+          try {
+            const got = await writes.send<NodeKey>({ type: "rotateNodeKey", node: n.name, graceSeconds: Number(grace) });
+            setMade({ ...got, at: Date.now() / 1000 });
+          } finally {
+            setMaking(false);
+          }
         }}
       />
     </PageShell>
@@ -1065,9 +1096,9 @@ function AddPage({ p, data, writes, go, onHeld }: Shared) {
     if (found) setJoined(found.name);
   }
   useEffect(() => {
-    onHeld(waiting);
+    onHeld(busy || waiting);
     return () => onHeld(false);
-  }, [waiting, onHeld]);
+  }, [busy, waiting, onHeld]);
   const node_ = joined ? data.nodes.find((n) => n.name === joined) : undefined;
   const code = waited?.code;
   const server = addressOf(p, code?.server ?? null);
@@ -1163,6 +1194,21 @@ function AddPage({ p, data, writes, go, onHeld }: Shared) {
             ) : (
               <Waiting>{`Waiting for the computer${left ? ` · ${left}` : ""}`}</Waiting>
             )}
+            {joined && !over && !code?.name && (
+              // Without a name to look for, the first new node was taken for it.
+              <Button
+                data-command="node.manage"
+                data-control="node-wait-on"
+                variant="ghost"
+                onClick={() => {
+                  setWaited((w) => w && { ...w, before: new Set([...w.before, joined]) });
+                  setJoined(null);
+                  setNow(Date.now());
+                }}
+              >
+                Not this one
+              </Button>
+            )}
           </div>
         </>
       )}
@@ -1179,17 +1225,21 @@ function NodeDialog({ k, node: id, shown, p, data, bots, writes, go, onClose }: 
   const [services, setServices] = useState(false);
   const [force, setForce] = useState(false);
   const [note, setNote] = useState("");
-  /** The server found something in the way that was not known here. */
-  const [refused, setRefused] = useState(false);
+  /** What the server found in the way that was not known here. */
+  const [refused, setRefused] = useState<{ only: readonly string[]; work: boolean }>({ only: [], work: false });
+  const all = useView({ kind: "services.list" });
   const d = now.detail;
   const n = data.nodes.find((x) => x.name === id);
   const title = data.title(id);
   const right: NodeRight = k;
-  const on = d ? botsOn(d, [...bots.bots, ...bots.archived]) : { only: [], also: [] };
-  const held = d ? removeHeld(d, on.only) !== null || refused : false;
-  const says = !d ? null : k === "drain" ? drainNodeAsk(title, d, services) : k === "fix" ? fixRunsAsk(title, d) : removeAsk(title, d, on, held && force);
+  const here = d ? botsOn(d, [...bots.bots, ...bots.archived]) : { only: [], also: [] };
+  const on = { only: [...new Set([...here.only, ...refused.only])], also: here.also.filter((b) => !refused.only.includes(b)) };
+  const held = d ? removeHeld(d, on.only) !== null || refused.work : false;
+  const timed = (all?.services ?? []).filter((s) => s.kind === "cron").map((s) => s.name);
+  const lasting = d?.services.filter((s) => !timed.includes(s)) ?? [];
+  const says = !d ? null : k === "drain" ? drainNodeAsk(title, d, services, timed) : k === "fix" ? fixRunsAsk(title, d) : removeAsk(title, d, on, held && force, refused.work);
   // What it stops is known, and current, before it can be pressed.
-  const known = !!says && data.connected && (k !== "remove" || (!bots.loading && !bots.error));
+  const known = !!says && data.connected && (k !== "remove" || (!bots.loading && !bots.error)) && (k !== "drain" || !d?.services.length || all?.status === "ready");
   const reason = k === "fix" || (k === "remove" && held && force);
   // The server refuses to fix a node that is there.
   const back = k === "fix" && n?.connected === true;
@@ -1214,7 +1264,7 @@ function NodeDialog({ k, node: id, shown, p, data, bots, writes, go, onClose }: 
           try {
             await writes.send({ type: "removeNode", node: id, force: held && force, ...(reason ? { note: note.trim() } : {}) });
           } catch (e) {
-            if (e instanceof Refusal && e.status === 409) setRefused(true);
+            if (e instanceof Refusal) setRefused((was) => heldBy(e.said) ?? was);
             throw e;
           }
           toast.success(`${title} is removed`, undefined, aboutNode(id));
@@ -1222,7 +1272,7 @@ function NodeDialog({ k, node: id, shown, p, data, bots, writes, go, onClose }: 
         }
       }}
     >
-      {k === "drain" && d && d.services.length > 0 && (
+      {k === "drain" && lasting.length > 0 && (
         <label className={styles.toggle}>
           <input data-command="node.manage" type="checkbox" checked={services} onChange={(e) => setServices(e.target.checked)} />
           <span>Also stop its services</span>

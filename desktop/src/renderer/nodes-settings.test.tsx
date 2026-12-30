@@ -178,6 +178,19 @@ describe("a node's page", () => {
     await user.click(button("Voice"));
     expect(await screen.findByRole("radiogroup", { name: "Speech model on this Mac" })).toBeTruthy();
   });
+
+  it("an offline node takes another model for when it is back; what needs it now is off", async () => {
+    const api = server();
+    api.nodes = api.nodes.map((n) => (n.name === "workshop" ? { ...n, connected: false } : n));
+    const { user } = await open(api, "workshop", "speech");
+    const list = await within(pane()).findByRole("radiogroup", { name: "Speech model on workshop" });
+    const asks = within(list).getAllByRole("button");
+    expect(asks.length).toBeGreaterThan(0);
+    expect(asks.filter((b) => !off(b))).toEqual([]);
+    await user.click(within(list).getAllByRole("radio")[1]!);
+    await waitFor(() => expect(api.calls.filter((c) => c.method === "setNodeStt").map((c) => c.args)).toEqual([["workshop", "whisper-small"]]));
+    expect(api.calls.filter((c) => c.method === "installNodeStt")).toEqual([]);
+  });
 });
 
 describe("moving its bots", () => {
@@ -199,6 +212,42 @@ describe("moving its bots", () => {
     await confirm(user, "Move 2 bots");
     expect(sent(api, "migrateNode").at(-1)).toMatchObject({ node: "workshop", to: "laptop", dryRun: false, stop: true });
     expect(title()).toBe("workshop");
+  });
+});
+
+describe("moving bots that may work on more nodes", () => {
+  const start = async (api: MockApi) => {
+    const { user } = await open(api, "workshop");
+    await more(user, "workshop", "Move bots…");
+    await user.click(within(pane()).getByRole("combobox", { name: "Move to" }));
+    await user.click(await screen.findByRole("option", { name: "laptop" }));
+    return user;
+  };
+  const wide = () => {
+    const api = server();
+    api.nodes = [...api.nodes, { name: "gpu", state: "active", connected: true } as NodeSummary];
+    api.nodeDetails.set("gpu", nodeDetail("gpu", {}));
+    api.bots = [botOf("cos", { allowed_nodes: ["node:laptop"] }), botOf("scout", { allowed_nodes: ["node:workshop"] }), botOf("harbor", { allowed_nodes: ["node:workshop", "node:gpu"] })];
+    return api;
+  };
+
+  it("names the nodes they lose", async () => {
+    const user = await start(wide());
+    await waitFor(() => expect(off(button("Move…"))).toBe(false));
+    await user.click(button("Move…"));
+    expect((await ask()).textContent).toContain("harbor may no longer work on gpu.");
+  });
+
+  it("stops when a run started since it was opened, and shows it", async () => {
+    const api = wide();
+    const user = await start(api);
+    await waitFor(() => expect(off(button("Move…"))).toBe(false));
+    await user.click(button("Move…"));
+    await ask();
+    api.bots = api.bots.map((b) => (b.name === "scout" ? { ...b, live_run: 12 } : b));
+    await confirm(user, "Move 2 bots");
+    expect((await ask()).textContent).toContain("Something changed since you opened this.");
+    expect(sent(api, "migrateNode").every((a) => (a as { dryRun: boolean }).dryRun)).toBe(true);
   });
 });
 
@@ -267,6 +316,24 @@ describe("adding one", () => {
   });
 });
 
+describe("a computer that joined at the same time", () => {
+  it("without a name asked for, the first new one can be passed over", async () => {
+    const api = server();
+    const { user } = await open(api);
+    await user.click(button("+ Add node"));
+    await user.click(button("Make a join code"));
+    await screen.findByTestId("join-command");
+    api.nodes = [...api.nodes, { name: "stranger", state: "active", connected: true } as NodeSummary];
+    await news(api);
+    await waitFor(() => expect(screen.getByTestId("node-waiting").textContent).toContain("stranger is connected"));
+    await user.click(button("Not this one"));
+    expect(screen.getByTestId("join-command").textContent).toContain("JOIN-7Q2X-M4KD");
+    api.nodes = [...api.nodes, { name: "attic", state: "active", connected: true } as NodeSummary];
+    await news(api);
+    await waitFor(() => expect(screen.getByTestId("node-waiting").textContent).toContain("attic is connected"));
+  });
+});
+
 describe("one that is gone", () => {
   it("fixes its stuck runs only with a reason", async () => {
     const api = server();
@@ -278,6 +345,34 @@ describe("one that is gone", () => {
     await user.type(within(dialog).getByRole("textbox", { name: "Reason" }), "The disk died");
     await confirm(user, "Fix stuck runs");
     expect(sent(api, "reconcileNode")).toEqual([{ type: "reconcileNode", node: "old-box", note: "The disk died" }]);
+  });
+
+  it("a task it holds between two runs is known only to the server: it is said before it is removed anyway", async () => {
+    const api = server();
+    api.nodeDetails.set("old-box", nodeDetail("old-box", { last_seen_at: ago(60) }));
+    api.failing.set("removeNode", { status: 409, error: 'node old-box holds open runs or claims; `axe node reconcile old-box --note "..."` resolves them first, or pass --force' });
+    const { user } = await open(api);
+    await user.click(await waitFor(() => button("Remove old-box")));
+    await confirm(user, "Remove");
+    const dialog = await ask();
+    expect(dialog.textContent).toContain("It cannot be removed yet: it still holds a task.");
+    api.failing.delete("removeNode");
+    await user.click(within(dialog).getByRole("checkbox", { name: "Remove it anyway" }));
+    expect(dialog.textContent).toContain("its tasks come to you as escalated");
+    await user.type(within(dialog).getByRole("textbox", { name: "Reason" }), "Sold it");
+    await confirm(user, "Remove anyway");
+    expect(sent(api, "removeNode").at(-1)).toEqual({ type: "removeNode", node: "old-box", force: true, note: "Sold it" });
+  });
+
+  it("another refusal does not offer to force it", async () => {
+    const api = server();
+    api.nodeDetails.set("old-box", nodeDetail("old-box", { last_seen_at: ago(60) }));
+    api.failing.set("removeNode", { status: 409, error: "node old-box is already removed" });
+    const { user } = await open(api);
+    await user.click(await waitFor(() => button("Remove old-box")));
+    await confirm(user, "Remove");
+    expect((await ask()).textContent).toContain("This node is not there any more.");
+    expect(within(await ask()).queryByRole("checkbox")).toBeNull();
   });
 
   it("removes it only anyway while it holds runs, by name and with a reason", async () => {

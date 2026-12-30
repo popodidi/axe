@@ -23,14 +23,21 @@ export function botsOn(n: Pick<NodeDetail, "name" | "bots">, bots: readonly Pick
   return { only: n.bots.filter((b) => !elsewhere(b)), also: n.bots.filter(elsewhere) };
 }
 
-/** What draining does; `stopServices`: its services stop as well. Its tunnels stay. */
-export function drainNodeAsk(title: string, n: Pick<NodeDetail, "live_runs" | "live_bot_runs" | "services" | "bots">, stopServices: boolean): Ask {
+/** What draining does; `stopServices`: its services stop as well. `scheduled`: the ones of them that only run at set times, which do not start in either case. */
+export function drainNodeAsk(title: string, n: Pick<NodeDetail, "live_runs" | "live_bot_runs" | "services" | "bots">, stopServices: boolean, scheduled: readonly string[] = []): Ask {
   const runs = openRuns(n);
-  const out = [`No new task and no scheduled service run starts on ${title} until you undrain it.`];
+  const timed = n.services.filter((x) => scheduled.includes(x));
+  const on = n.services.filter((x) => !scheduled.includes(x));
+  const out = [`No new task and no scheduled service run${timed.length > 0 ? ` (${some(timed)})` : ""} starts on ${title} until you undrain it.`];
   out.push(runs > 0 ? `What runs there now (${count(runs, "run")}) finishes.` : "Nothing runs there now.");
   if (n.bots.length > 0) out.push(`${some(n.bots)} ${s(n.bots.length, "keep")} answering.`);
-  if (stopServices && n.services.length > 0) out.push(`${n.services.length === 1 ? "Its service" : "Its services"} ${some(n.services)} ${s(n.services.length, "stop")} once ${n.services.length === 1 ? "its bot is" : "their bots are"} warned, and ${s(n.services.length, "start")} again when you undrain it.`);
-  else if (n.services.length > 0) out.push(`${n.services.length === 1 ? "Its service" : "Its services"} ${some(n.services)} ${s(n.services.length, "stay")} on.`);
+  const one = on.length === 1;
+  if (on.length > 0)
+    out.push(
+      stopServices
+        ? `${one ? "Its service" : "Its services"} ${some(on)} ${s(on.length, "stop")} once ${one ? "its bot is" : "their bots are"} warned, tunnels to ${one ? "it" : "them"} do not answer meanwhile, and ${one ? "it starts" : "they start"} again when you undrain it.`
+        : `${one ? "Its service" : "Its services"} ${some(on)} ${s(on.length, "stay")} on.`,
+    );
   return { title: `Drain ${title}?`, description: out.join(" "), confirm: "Drain" };
 }
 
@@ -65,15 +72,17 @@ export function removeHeld(n: Pick<NodeDetail, "live_runs" | "live_bot_runs">, o
   return out.length > 0 ? listed(out) : null;
 }
 
-/** What removing a node takes with it; `force`: also what holds it back. */
-export function removeAsk(title: string, n: NodeDetail, bots: { only: readonly string[]; also: readonly string[] }, force: boolean): Ask {
-  const held = removeHeld(n, bots.only);
+/** What removing a node takes with it; `force`: also what holds it back. `work`: the server says it holds work that is not among its open runs, a task between two of them. */
+export function removeAsk(title: string, n: NodeDetail, bots: { only: readonly string[]; also: readonly string[] }, force: boolean, work = false): Ask {
+  const claims = work && openRuns(n) === 0;
+  const held = [removeHeld(n, bots.only), claims ? "it still holds a task" : null].filter(Boolean).join(" and ");
   const runs = openRuns(n);
   const out: string[] = [];
-  if (held && !force) out.push(`It cannot be removed yet: ${held}. Move the bots and let the runs end first, or remove it anyway.`);
+  if (held && !force) out.push(`It cannot be removed yet: ${held}. Move the bots and let the work end first, or remove it anyway.`);
   else {
     out.push(`This cannot be undone: ${title} loses its access and has to join again.`);
     if (runs > 0) out.push(`Ends ${count(runs, "open run")}${n.live_runs > 0 ? `; ${n.live_runs === 1 ? "its task comes" : "their tasks come"} to you as escalated` : ""}.`);
+    if (claims) out.push("What it still holds ends, and its tasks come to you as escalated.");
     if (bots.only.length > 0) out.push(`${some(bots.only)} ${is(bots.only.length)} paused, ${s(bots.only.length, "lose")} ${bots.only.length === 1 ? "its" : "their"} session and ${s(bots.only.length, "need")} another node before ${bots.only.length === 1 ? "it works" : "they work"} again.`);
     if (bots.also.length > 0) out.push(`${some(bots.also)} ${s(bots.also.length, "keep")} working on ${bots.also.length === 1 ? "its" : "their"} other nodes.`);
     if (n.services.length > 0) out.push(`Its ${n.services.length === 1 ? "service" : "services"} ${some(n.services)} ${s(n.services.length, "stop")} there.`);
@@ -83,16 +92,31 @@ export function removeAsk(title: string, n: NodeDetail, bots: { only: readonly s
   return { title: `Remove ${title}?`, description: out.join(" "), confirm: held && force ? "Remove anyway" : "Remove" };
 }
 
-/** What moving a node's bots does. `ends`: the bots with a run that is stopped for it. */
-export function moveBotsAsk(from: string, to: string, plan: readonly Pick<BotMove, "bot" | "live_run">[], services: readonly string[]): Ask {
+/** A bot that moves: whether it may work on more than one node now, the ones of them it loses by name, and its services, `here` for those on the node it goes to. */
+export type Mover = Pick<BotMove, "bot" | "live_run"> & { wide: boolean; loses: readonly string[]; services: readonly { name: string; here: boolean }[] };
+
+/**
+ * What moving a node's bots does. Each may work only on `to` afterwards. The
+ * server takes the services along of a bot that had one node; of one with more
+ * they stop (`follow_nodes` in crates/axe-core/src/service.rs).
+ */
+export function moveBotsAsk(from: string, to: string, plan: readonly Mover[]): Ask {
   const names = plan.map((p) => p.bot);
   const ends = plan.filter((p) => p.live_run !== null).map((p) => p.bot);
   const one = names.length === 1;
-  return {
-    title: `Move ${count(names.length, "bot")} to ${to}?`,
-    description: `${ends.length > 0 ? `Ends what ${listed(ends)} ${is(ends.length)} running now. ` : ""}${listed(names)} ${s(names.length, "start")} over on ${to} with a fresh session, which cannot be undone, and files ${one ? "it only has" : "they only have"} on ${from} stay there. ${services.length > 0 ? `${one ? "Its" : "Their"} ${services.length === 1 ? "service" : "services"} ${listed(services)} ${s(services.length, "move")} along and ${s(services.length, "restart")} there. ` : ""}${one ? "Its" : "Their"} tunnels on ${from} close. Notes, chats and history stay.`,
-    confirm: `Move ${one ? names[0]! : count(names.length, "bot")}`,
-  };
+  const away = plan.flatMap((p) => p.services.filter((x) => !x.here).map((x) => ({ name: x.name, along: !p.wide })));
+  const along = away.filter((x) => x.along).map((x) => x.name);
+  const left = away.filter((x) => !x.along).map((x) => x.name);
+  const services = (all: readonly string[]) => (all.length === 1 ? "service" : "services");
+  const out = [
+    ...(ends.length > 0 ? [`Ends what ${listed(ends)} ${is(ends.length)} running now.`] : []),
+    `${listed(names)} ${s(names.length, "start")} over on ${to} with a fresh session, which cannot be undone, and files ${one ? "it only has" : "they only have"} on ${from} stay there.`,
+    ...plan.filter((p) => p.loses.length > 0).map((p) => `${p.bot} may no longer work on ${listed(p.loses)}.`),
+    ...(along.length > 0 ? [`The ${services(along)} ${listed(along)} ${s(along.length, "move")} along and ${s(along.length, "restart")} there.`] : []),
+    ...(left.length > 0 ? [`The ${services(left)} ${listed(left)} ${s(left.length, "stop")} until set up again on ${to}.`] : []),
+    `${one ? "Its" : "Their"} tunnels on ${plan.some((p) => p.loses.length > 0) ? (one ? "the nodes it leaves" : "the nodes they leave") : from} close. Notes, chats and history stay.`,
+  ];
+  return { title: `Move ${count(names.length, "bot")} to ${to}?`, description: out.join(" "), confirm: `Move ${one ? names[0]! : count(names.length, "bot")}` };
 }
 
 /** A server's words without the commands it hints at: `node x has no runtime for y (axe runtimes add …)`. */

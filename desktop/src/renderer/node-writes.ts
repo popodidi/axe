@@ -41,6 +41,13 @@ export function plainNodeRefusal(error: string): string {
   return sentence(withoutHints(error));
 }
 
+/** What the server says holds a node back from being removed: the bots that live only there, or work; null: it refused for something else. */
+export function heldBy(error: string): { only: string[]; work: boolean } | null {
+  const bots = /still live on node [^:]*: ([^;]*)/.exec(error);
+  if (bots) return { only: bots[1]!.split(", "), work: false };
+  return /holds open runs or claims/.test(error) ? { only: [], work: true } : null;
+}
+
 export type NodeWrites = Writes<NodeRight>;
 /** What a notice about `node` is filed under: a newer one takes the last one's place. */
 export const aboutNode = (node: string) => `node ${node}`;

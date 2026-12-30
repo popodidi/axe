@@ -6,12 +6,13 @@
  * get another name there (`-2` when the host's was taken). Turning it off asks first: it
  * is drained and stopped, and stays enrolled unless "Also remove" is checked.
  */
-import { openRuns } from "@axe-os/client-core/node-manage";
+import { openRuns, removeAsk } from "@axe-os/client-core/node-manage";
 import type { NodeDetail } from "@axe-os/api-types";
 import { AlertDialog, Button, Input, Panel, PanelHead, useToast } from "@axe-os/ui";
 import { useState, type ReactNode } from "react";
 import { shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView } from "../../shared/profiles";
 import { unwrap, useAxe } from "../api";
+import { plainNodeRefusal } from "../node-writes";
 import { count } from "./settings-page";
 import { Row, SwitchRow } from "./settings-parts";
 import styles from "./settings-dialog.module.css";
@@ -58,11 +59,16 @@ export type LocalNode = {
   toggle: (on: boolean) => void;
   /** Takes it off the server: turns it off first when it is on. Null: the app enrolled none. */
   remove: (() => void) | null;
+  /** Whether it can be asked for now. */
+  mayRemove: boolean;
   dialogs: ReactNode;
 };
 
+/** What removing it needs to know: the bots that live only on it and the others (null while not known), whether the server has it no more, and whether it can be asked for. */
+export type LocalLeave = { on: { only: readonly string[]; also: readonly string[] } | null; gone: boolean; may: boolean };
+
 /** `detail`: what the server says of it, when it is known there. */
-export function useLocalNode(p: ProfileView, state: ProfilesState, detail: NodeDetail | undefined): LocalNode {
+export function useLocalNode(p: ProfileView, state: ProfilesState, detail: NodeDetail | undefined, { on, gone, may: mayRemove }: LocalLeave): LocalNode {
   const api = useAxe();
   const toast = useToast();
   const a = state.activation;
@@ -90,10 +96,33 @@ export function useLocalNode(p: ProfileView, state: ProfilesState, detail: NodeD
   const status = !p.node.enabled ? "Off" : !active ? "Idle: nothing runs for an inactive profile" : a.node === "running" ? (waits ? "Not connected" : `Connected · ${count(runs, "active run")}`) : partText(a.node, "node");
   // What ends with it, as far as the server tells.
   const stops = detail && [
-    ...(openRuns(detail) > 0 ? [`Its ${count(openRuns(detail), "run")} finish first.`] : []),
+    ...(openRuns(detail) > 0 ? [`Its ${count(openRuns(detail), "run")} ${openRuns(detail) === 1 ? "finishes" : "finish"} first.`] : []),
     ...(detail.services.length > 0 ? [`${detail.services.length === 1 ? "Its service" : "Its services"} ${detail.services.join(", ")} ${detail.services.length === 1 ? "stops" : "stop"}.`] : []),
     ...(detail.bots.length > 0 ? [`${detail.bots.join(", ")} ${detail.bots.length === 1 ? "waits" : "wait"} until it is back, unless another node takes over.`] : []),
   ].join(" ");
+  // Removing it: what goes with it, or what is in the way. Its own runs finish while it is turned off.
+  const stays = on !== null && on.only.length > 0;
+  const said = detail && on && enrolled ? removeAsk(enrolled.name, p.node.enabled ? { ...detail, live_runs: 0, live_bot_runs: 0 } : detail, on, !stays).description : null;
+  const leaving = !active
+    ? "This profile is not in use, so what works on it is not known here. The server refuses while a bot lives only there; it is off then, and stays enrolled."
+    : gone
+      ? "The server does not have it any more."
+      : stays
+        ? `It cannot be removed yet: ${on.only.join(", ")} ${on.only.length === 1 ? "lives" : "live"} only there. Move ${on.only.length === 1 ? "it" : "them"} first.`
+        : said === null
+          ? "What works on it is not known now, so it cannot be removed. Try again in a moment."
+          : `${p.node.enabled && detail && openRuns(detail) > 0 ? `Its ${count(openRuns(detail), "run")} ${openRuns(detail) === 1 ? "finishes" : "finish"} first. ` : ""}${said}`;
+  const canLeave = mayRemove && (!active || gone || (said !== null && !stays));
+  const leave = async () => {
+    const was = p.node.enabled;
+    try {
+      await update({ nodeEnabled: false, removeNode: true });
+    } catch (e) {
+      const why = plainNodeRefusal(e instanceof Error ? e.message : String(e)).replace(/, or remove it anyway/, "");
+      throw new Error(was && !/still running/.test(why) ? `${why} It is off now, and still enrolled.` : why);
+    }
+    toast.success("This Mac's node was removed from the server", undefined, ABOUT);
+  };
   const dialogs = (
     <>
       <AlertDialog
@@ -102,32 +131,38 @@ export function useLocalNode(p: ProfileView, state: ProfilesState, detail: NodeD
         onOpenChange={setOff}
         title={
           <>
-            Stop local node{enrolled ? <> <code>{enrolled.name}</code></> : null}?
+            {also ? "Stop and remove" : "Stop"} local node{enrolled ? <> <code>{enrolled.name}</code></> : null}?
           </>
         }
         description={
-          <>
-            {enrolled ? (
-              <>
-                By default, Desktop drains and stops the local node while keeping it enrolled on <code>{hostOf(enrolled.server)}</code> so bots aren&apos;t orphaned if you turn
-                it back on.
-              </>
-            ) : (
-              "Desktop drains and stops the local node: its runs finish first, and it takes no new work."
-            )}
-            {stops && ` ${stops}`}
-          </>
+          also ? (
+            leaving
+          ) : (
+            <>
+              {enrolled ? (
+                <>
+                  By default, Desktop drains and stops the local node while keeping it enrolled on <code>{hostOf(enrolled.server)}</code> so bots aren&apos;t orphaned if you turn
+                  it back on.
+                </>
+              ) : (
+                "Desktop drains and stops the local node: its runs finish first, and it takes no new work."
+              )}
+              {stops && ` ${stops}`}
+            </>
+          )
         }
-        confirmLabel="Drain & stop"
-        danger={false}
+        confirmLabel={also ? "Stop & remove" : "Drain & stop"}
+        danger={also}
+        confirmDisabled={also && !canLeave}
         onConfirm={async () => {
-          await update({ nodeEnabled: false, ...(also ? { removeNode: true } : {}) });
-          toast.success(also ? "This Mac's node was removed from the server" : "This Mac's node is off", also || !enrolled ? undefined : "What runs on it finishes first. It stays enrolled.", ABOUT);
+          if (also) return leave();
+          await update({ nodeEnabled: false });
+          toast.success("This Mac's node is off", !enrolled ? undefined : "What runs on it finishes first. It stays enrolled.", ABOUT);
         }}
       >
         {enrolled && (
           <label className={styles.toggle}>
-            <input data-command="node.manage" type="checkbox" checked={also} onChange={(e) => setAlso(e.target.checked)} />
+            <input data-command="node.manage" type="checkbox" checked={also} disabled={!mayRemove && !also} onChange={(e) => setAlso(e.target.checked)} />
             <span>
               Also remove <code>{enrolled.name}</code> from the server and revoke its key
             </span>
@@ -144,12 +179,10 @@ export function useLocalNode(p: ProfileView, state: ProfilesState, detail: NodeD
               Remove <code>{enrolled.name}</code> from {hostOf(enrolled.server)}?
             </>
           }
-          description="Its key is revoked on the server and forgotten on this Mac. Turning the local node on again enrolls a new node."
+          description={`Its key is revoked on the server and forgotten on this Mac. Turning the local node on again enrolls a new node. ${leaving}`}
           confirmLabel="Remove from server"
-          onConfirm={async () => {
-            await update({ nodeEnabled: false, removeNode: true });
-            toast.success("This Mac's node was removed from the server", undefined, ABOUT);
-          }}
+          confirmDisabled={!canLeave}
+          onConfirm={leave}
         />
       )}
     </>
@@ -166,6 +199,7 @@ export function useLocalNode(p: ProfileView, state: ProfilesState, detail: NodeD
     error: active && p.node.enabled && (a.node === "failed" || a.node === "running") ? (a.nodeError ?? null) : null,
     toggle: (on) => (on ? void turnOn() : askOff(false)),
     remove: enrolled ? () => (p.node.enabled ? askOff(true) : setRemoving(true)) : null,
+    mayRemove,
     dialogs,
   };
 }
@@ -233,7 +267,7 @@ export function LocalNodePanel({ p, state, local, onHeld }: { p: ProfileView; st
             </span>
           )}
           {!p.node.enabled && local.remove && (
-            <Button data-command="node.manage" variant="ghost" onClick={local.remove}>
+            <Button data-command="node.manage" variant="ghost" disabled={!local.mayRemove} onClick={local.remove}>
               Remove from server…
             </Button>
           )}

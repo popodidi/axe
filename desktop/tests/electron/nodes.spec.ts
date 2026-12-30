@@ -68,7 +68,7 @@ function startNode(name: string, at: string, more: Record<string, string> = {}) 
 }
 const stop = (p: ChildProcess | undefined) =>
   new Promise<void>((done) => {
-    if (!p || p.exitCode !== null) return done();
+    if (!p || p.exitCode !== null || p.signalCode !== null) return done();
     p.once("exit", () => done());
     p.kill("SIGINT");
   });

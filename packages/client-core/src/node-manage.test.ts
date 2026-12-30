@@ -11,7 +11,8 @@ describe("what a node's changes say first", () => {
     expect(drainNodeAsk("workshop", n, false).description).toBe(
       "No new task and no scheduled service run starts on workshop until you undrain it. What runs there now (2 runs) finishes. harbor and scout keep answering. Its service site stays on.",
     );
-    expect(drainNodeAsk("workshop", { ...n, services: ["site", "feed"] }, true).description).toContain("Its services site and feed stop once their bots are warned, and start again when you undrain it.");
+    expect(drainNodeAsk("workshop", { ...n, services: ["site", "feed"] }, true).description).toContain("Its services site and feed stop once their bots are warned, tunnels to them do not answer meanwhile, and they start again when you undrain it.");
+    expect(drainNodeAsk("workshop", { ...n, services: ["site", "backup"] }, false, ["backup"]).description).toMatch(/no scheduled service run \(backup\) starts .* Its service site stays on\.$/);
     expect(drainNodeAsk("workshop", node(), true).description).toBe("No new task and no scheduled service run starts on workshop until you undrain it. Nothing runs there now.");
   });
 
@@ -39,19 +40,29 @@ describe("what a node's changes say first", () => {
     expect(forced.confirm).toBe("Remove anyway");
     for (const said of ["Ends 1 open run; its task comes to you as escalated.", "harbor is paused, loses its session and needs another node", "scout keeps working on its other nodes", "Its service site stops there.", "2 tunnels close."]) expect(forced.description).toContain(said);
     expect(removeAsk("mini", node(), { only: [], also: [] }, false).description).toMatch(/^This cannot be undone: mini loses its access/);
+    // Held by a task between two runs: only the server knows.
+    expect(removeAsk("mini", node(), { only: [], also: [] }, false, true).description).toMatch(/^It cannot be removed yet: it still holds a task\./);
+    expect(removeAsk("mini", node(), { only: [], also: [] }, true, true)).toMatchObject({ confirm: "Remove anyway", description: expect.stringContaining("its tasks come to you as escalated") });
     // A server that does not say where else a bot may run: it lives only there.
     expect(botsOn(n, [{ name: "harbor" }]).only).toEqual(["harbor", "scout"]);
   });
 
   it("move: whose run ends, and that sessions start over", () => {
     const ask = moveBotsAsk("workshop", "mini", [
-      { bot: "harbor", live_run: 4 },
-      { bot: "scout", live_run: null },
-    ], ["web-shop"]);
-    expect(ask.description).toContain("Their service web-shop moves along and restarts there. Their tunnels on workshop close.");
+      { bot: "harbor", live_run: 4, wide: false, loses: [], services: [{ name: "web-shop", here: false }] },
+      { bot: "scout", live_run: null, wide: false, loses: [], services: [] },
+    ]);
+    expect(ask.description).toContain("The service web-shop moves along and restarts there. Their tunnels on workshop close.");
     expect(ask).toMatchObject({ title: "Move 2 bots to mini?", confirm: "Move 2 bots" });
     expect(ask.description).toMatch(/^Ends what harbor is running now\. harbor and scout start over on mini with a fresh session, which cannot be undone, and files they only have on workshop stay there\./);
-    expect(moveBotsAsk("a", "b", [{ bot: "harbor", live_run: null }], []).confirm).toBe("Move harbor");
+    expect(moveBotsAsk("a", "b", [{ bot: "harbor", live_run: null, wide: false, loses: [], services: [] }]).confirm).toBe("Move harbor");
+    // One that may work on more nodes loses them, and its services stop.
+    const wide = moveBotsAsk("workshop", "mini", [
+      { bot: "harbor", live_run: null, wide: true, loses: ["gpu"], services: [{ name: "site", here: false }, { name: "feed", here: true }] },
+      { bot: "scout", live_run: null, wide: false, loses: [], services: [{ name: "web-shop", here: false }] },
+    ]).description;
+    for (const said of ["harbor may no longer work on gpu.", "The service web-shop moves along and restarts there.", "The service site stops until set up again on mini.", "Their tunnels on the nodes they leave close."]) expect(wide).toContain(said);
+    expect(wide).not.toContain("feed");
   });
 
   it("leaves the server's command hints out", () => {
