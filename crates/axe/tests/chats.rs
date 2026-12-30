@@ -5291,7 +5291,13 @@ fn find_reads_one_chat_as_its_readers_see_it() {
     assert!(caps.as_array().unwrap().contains(&json!("chat_find")));
     let chat = owner_chat(&srv, "d");
     let id = |v: Value| v["id"].as_i64().unwrap();
-    let first = id(say(&srv, chat, "owner", "Is the BACKUP done? backup!", None));
+    let first = id(say(
+        &srv,
+        chat,
+        "owner",
+        "Is the BACKUP done? backup!",
+        None,
+    ));
     let marks = id(say(&srv, chat, "bot:d", "The **back**up is at 100%", None));
     let plain = id(say(&srv, chat, "owner", "Load 1000, disk_free, a.b", None));
     let words = id(say(&srv, chat, "bot:d", "备份完成。Готово", None));
@@ -5334,7 +5340,11 @@ fn find_reads_one_chat_as_its_readers_see_it() {
     }
     assert_eq!(find(chat, TOKEN, &"é".repeat(chat::FIND_QUERY_CAP)).0, 200);
     for path in ["find", "find?q=a&before=x", "find?q=a&limit=9"] {
-        assert_eq!(status(&srv, "GET", &format!("/api/chats/{chat}/{path}")), 400, "{path}");
+        assert_eq!(
+            status(&srv, "GET", &format!("/api/chats/{chat}/{path}")),
+            400,
+            "{path}"
+        );
     }
 
     // A thread is searched by itself, and its main chat without it.
@@ -5353,10 +5363,22 @@ fn find_reads_one_chat_as_its_readers_see_it() {
 
     // Its bot reads it; another bot gets what reading the chat gives it.
     let member = common::key_for(&srv.db, "bot:d");
-    assert_eq!(find(chat, &member, "backup").1["matches"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        find(chat, &member, "backup").1["matches"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     let other = common::key_for(&srv.db, "bot:e");
     for c in [chat, thread, 9999] {
-        let read = call(&srv, "GET", &format!("/api/chats/{c}/messages"), &other, Value::Null);
+        let read = call(
+            &srv,
+            "GET",
+            &format!("/api/chats/{c}/messages"),
+            &other,
+            Value::Null,
+        );
         assert_eq!(find(c, &other, "backup"), read, "chat {c}");
         assert_eq!(read.0, 404, "{read:?}");
     }

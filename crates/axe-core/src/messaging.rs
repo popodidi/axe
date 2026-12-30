@@ -2653,9 +2653,7 @@ pub fn find(
     )?;
     let mut rows = stmt.query(params![chat, before])?;
     while let Some(r) = rows.next()? {
-        if read == FIND_SCAN_CAP
-            || bytes >= FIND_BYTES_CAP
-            || found.matches.len() == FIND_MATCH_CAP
+        if read == FIND_SCAN_CAP || bytes >= FIND_BYTES_CAP || found.matches.len() == FIND_MATCH_CAP
         {
             found.next = Some(last);
             break;

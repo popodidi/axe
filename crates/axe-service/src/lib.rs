@@ -350,8 +350,8 @@ pub mod ops {
     }
     pub mod chat {
         pub use crate::chat_ops::{
-            MemberAdd, Pair, Press, ReadCursor, ThreadOpen, ThreadStart, EDIT, EMPTY, FIND, LIST, LOG,
-            MEMBERS, MEMBER_ADD, MEMBER_RM, MESSAGE, NEW, PAIR, PRESS, PRUNE, READ, SEND, SET,
+            MemberAdd, Pair, Press, ReadCursor, ThreadOpen, ThreadStart, EDIT, EMPTY, FIND, LIST,
+            LOG, MEMBERS, MEMBER_ADD, MEMBER_RM, MESSAGE, NEW, PAIR, PRESS, PRUNE, READ, SEND, SET,
             SHOW, THREAD, THREAD_START,
         };
     }

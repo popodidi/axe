@@ -155,7 +155,9 @@ fn ref_words(text: &str, known: &HashSet<String>) -> Vec<(usize, usize)> {
         from = colon + 1;
         let start = text[..colon]
             .rfind(|c: char| !c.is_ascii_alphabetic())
-            .map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
+            .map_or(0, |i| {
+                i + text[i..].chars().next().map_or(1, char::len_utf8)
+            });
         let before = text[..start].chars().next_back();
         if start == colon
             || before.is_some_and(|c| c.is_ascii_alphanumeric() || "_/:.-".contains(c))
@@ -362,7 +364,18 @@ mod tests {
 
     #[test]
     fn nothing_makes_it_panic() {
-        for s in ["$", "$é$é", "http", "https://x#f=.", ":", "é:1", "doc:", "[", "`", "> [!NOTE]"] {
+        for s in [
+            "$",
+            "$é$é",
+            "http",
+            "https://x#f=.",
+            ":",
+            "é:1",
+            "doc:",
+            "[",
+            "`",
+            "> [!NOTE]",
+        ] {
             of_message("text", s, &json!(["task:1"]), &Value::Null, &Value::Null);
         }
     }

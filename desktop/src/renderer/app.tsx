@@ -157,9 +157,19 @@ function Frame({
   const panes = useWorkspaceStore();
 
   // ⌘F and its keys, for the chat, the focused pane and the preview above them.
-  useEffect(
-    () => findKeys(() => ({ form, paneId: showCanvas && !canvasLoading ? (panes.getState().focusedPaneId ?? null) : null })),
-    [form, panes, showCanvas, canvasLoading],
+  const canvasForm = useRef({ form, canvas: false });
+  useLayoutEffect(() => {
+    canvasForm.current = { form, canvas: showCanvas && !canvasLoading };
+  });
+  // Once, and before the effects that listen for Esc: a key replayed from a web
+  // page (`replayAppKey`) reaches the window's listeners in the order they came.
+  useLayoutEffect(
+    () =>
+      findKeys(() => {
+        const { form, canvas } = canvasForm.current;
+        return { form, paneId: canvas ? (panes.getState().focusedPaneId ?? null) : null };
+      }),
+    [panes],
   );
 
   useLayoutEffect(() => {
