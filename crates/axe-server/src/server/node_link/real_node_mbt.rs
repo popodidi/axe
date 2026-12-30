@@ -20,8 +20,14 @@
 //! the program as `axe node` does it before it opens its store, macOS, and
 //! the parts of a node no sequence touches (updates, forms, tunnels).
 //!
-//! The program that runs sequences is this test program again: its clock
-//! must not reach the other tests.
+//! The sequences run in processes of their own, which are this test program
+//! again: their clock must not reach the other tests.
+//!
+//! A failure names a seed and its steps. `AXE_MBT_SEED` with that seed runs
+//! it again, and `AXE_MBT_TRACE` prints each step, what the nodes asked and
+//! said, and what they wrote, without cutting the sequence down.
+//! `AXE_MBT_CASES` and `AXE_MBT_REPORT` are those of the suite beside
+//! (`holder_link_mbt`), of whose count this one runs a small part.
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

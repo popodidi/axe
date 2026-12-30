@@ -542,15 +542,13 @@ impl Whole {
         at.heard = now;
         match m {
             Msg::Offer { work, number } => at.offers.push_back((work, number)),
-            Msg::Cancel { run, .. } => {
-                match at.runs.get_mut(&run) {
-                    Some(m) => {
-                        m.doomed = true;
-                        m.ends.extend([End::Stopped, End::NodeStopped]);
-                    }
-                    None => drop(at.cancels.insert(run)),
+            Msg::Cancel { run, .. } => match at.runs.get_mut(&run) {
+                Some(m) => {
+                    m.doomed = true;
+                    m.ends.extend([End::Stopped, End::NodeStopped]);
                 }
-            }
+                None => drop(at.cancels.insert(run)),
+            },
             Msg::Services { seq, list } => {
                 let old = std::mem::replace(&mut at.declared, list);
                 if !at.unread && !at.unsure && !at.leaves() {
@@ -1432,7 +1430,7 @@ impl Whole {
         if self.sys.now > 100 {
             for n in 0..NODES {
                 let tasks = self.at[n].runs.values().any(|m| m.work.0 == Kind::Task);
-                out.push(all(if tasks { 8 } else { 2 }, Step::Remove(n, true)));
+                out.push(all(if tasks { 16 } else { 4 }, Step::Remove(n, true)));
             }
         }
         out.retain(|(w, d)| *w > 0 && self.can(d));
