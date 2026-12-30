@@ -275,6 +275,7 @@ fn a_repeated_run_report_is_silent() {
     };
     common::add_task(&mut c, &db::Actor::new("test"), &task).unwrap();
     common::ensure_bot(&mut c, "b");
+    common::ensure_bot(&mut c, "later");
     let op = |op: &str, body: Value| {
         let body = common::dispatched_at(&srv.db, "n1", op, body);
         post(
@@ -289,10 +290,11 @@ fn a_repeated_run_report_is_silent() {
     let prepare = json!({"task": 1, "claim": "c1", "agent": "fixture", "mode": "new", "log": "/l"});
     let run = op("prepare", prepare);
     let run = run.as_i64().unwrap_or_else(|| run["run"].as_i64().unwrap());
+    // Two bots with a wake each: one runs now, the other at the end.
     c.execute(
         "INSERT INTO bot_wakes (bot_id, kind, key, due_at, created_at, actor)
          SELECT id, 'wake', 'k', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 'test'
-         FROM bots WHERE name='b'",
+         FROM bots WHERE name IN ('b', 'later')",
         [],
     )
     .unwrap();
@@ -355,6 +357,19 @@ fn a_repeated_run_report_is_silent() {
     std::thread::sleep(Duration::from_secs(1));
     send(&[]);
     assert_eq!(changes.seen(&srv), ["node", "tasks"]);
+
+    // The bot list shows a live run: one's end and another's start reach it.
+    op(
+        "bot_finish",
+        json!({"run": bot_run, "code": 0, "reason": "exit"}),
+    );
+    assert_eq!(changes.seen(&srv), ["bot:2", "bots", "node"]);
+    let next = op(
+        "bot_claim",
+        json!({"bot": "later", "claim": "bc2", "agent": "fixture"}),
+    );
+    assert!(next["run"].is_i64(), "{next}");
+    assert_eq!(changes.seen(&srv), ["bot:3", "bots", "node"]);
 }
 
 /// Reports every 30 s for 10 minutes, all identical: the service's lease
