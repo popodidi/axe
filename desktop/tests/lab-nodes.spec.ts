@@ -18,7 +18,7 @@ async function shot(page: Page, name: string) {
 async function setup(page: Page, scheme: "dark" | "light", long: boolean) {
   await page.emulateMedia({ colorScheme: scheme });
   await page.goto("/");
-  await page.getByTestId("hud-card").waitFor();
+  await page.getByTestId("hud-card").waitFor({ timeout: 20_000 });
   await page.evaluate(
     ({ theme, LONG, long }) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

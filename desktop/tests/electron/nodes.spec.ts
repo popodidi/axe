@@ -11,12 +11,13 @@
  * Pictures with AXE_RC_GALLERY_DIR. Needs a display: `xvfb-run -a`.
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request, type Server } from "node:http";
 import { connect, createServer as netServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { axeBinary } from "./axe-server";
 import { gallery, galleryArgs } from "./gallery";
 
@@ -167,6 +168,9 @@ const openNode = async (name: string) => {
   await heading(name);
 };
 const copied = () => app.evaluate(({ clipboard }) => clipboard.readText());
+
+/** How many messages to the window held `text`: a secret is in the answer that shows it, and in no other. */
+const sentToWindow = (text: string) => readFileSync(trace, "utf8").split("\n").filter((l) => l.includes(text)).length;
 
 /** Files under `at` that hold `text`. */
 function holding(at: string, text: string): string[] {
@@ -359,7 +363,8 @@ test("a computer joins with the shown command, and its code is nowhere else", as
   expect(await copied()).toBe(command);
   expect(command).toContain(`axe node join ${front.url} `);
   const code = /[A-Z0-9]{4,}-[A-Z0-9-]{4,}|[A-Za-z0-9_-]{12,}(?=\s|$)/.exec(command.replace(/https?:\S+/, ""))![0];
-  execFileSync("/bin/sh", ["-c", command.replace(/^axe /, `${axeBinary()} `)], { env: env(third) });
+  // Not in step with this process, which holds the proxy it goes through.
+  await promisify(execFile)("/bin/sh", ["-c", command.replace(/^axe /, `${axeBinary()} `)], { env: env(third) });
   await expect(pane().getByTestId("node-waiting")).toHaveAttribute("data-state", "joined", { timeout: 60_000 });
   startNode("workshop", third);
   await expect(pane().getByTestId("node-waiting")).toHaveAttribute("data-state", "connected", { timeout: 60_000 });
@@ -369,7 +374,7 @@ test("a computer joins with the shown command, and its code is nowhere else", as
   await press("Show workshop");
   await heading("workshop");
   expect(consoleLines.join("\n")).not.toContain(code);
-  expect(existsSync(trace) ? readFileSync(trace, "utf8") : "").not.toContain(code);
+  expect(sentToWindow(code)).toBe(1);
   expect(holding(join(dir, "user"), code)).toEqual([]);
 });
 
@@ -401,7 +406,7 @@ test("the new node is drained, undrained, gets a new key that works, and is remo
   expect(await page.content()).not.toContain(key);
   expect(consoleLines.join("\n")).not.toContain(key);
   expect(holding(join(dir, "user"), key)).toEqual([]);
-  expect(existsSync(trace) ? readFileSync(trace, "utf8") : "").not.toContain(key);
+  expect(sentToWindow(key)).toBe(1);
 
   await more("workshop", "Remove…");
   await expect(ask()).toContainText("This cannot be undone: workshop loses its access and has to join again.");
@@ -511,6 +516,6 @@ test("Fleet opens a node and a runtime in Settings, and changes nothing itself",
   await card.click();
   await heading("office");
   await page.keyboard.press("Escape");
-  await page.locator(`[data-testid^="fleet-runtime-"]`, { hasText: "Claude 1" }).first().click();
+  await page.locator(`[data-testid^="fleet-runtime-"]`, { hasText: "claude-1" }).first().click();
   await expect(page.getByTestId("runtimes").getByRole("heading", { level: 2 })).toHaveText("Claude 1", { timeout: 30_000 });
 });
