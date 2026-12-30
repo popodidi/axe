@@ -360,11 +360,12 @@ test("a bot's line opens the choice Bots has, and says what the server tries and
   await press(/^harbor/);
   await heading("harbor");
   await pane().locator('[data-part="runtime"]').click();
-  // The server compares an edit with the bot's most exact rule, the one for Telegram: it takes that rule's runtime and changes nothing.
+  // The rule for Telegram holds back nothing: its runtime can be the bot's own too.
+  await expect(pane().getByRole("radio", { name: /^Claude 3/ })).toBeEnabled();
+  await expect(pane()).not.toContainText("cannot be chosen here");
   cli("bot", "set", "harbor", "--agent", "claude-3", "--why", "to see what the server does");
-  expect(own("harbor")).toEqual(["claude-1"]);
-  await expect(pane().getByRole("radio", { name: /^Claude 3/ })).toBeDisabled();
-  await expect(pane()).toContainText("Claude 3 cannot be chosen here while a rule for only some of harbor's runs names other runtimes.");
+  expect(own("harbor")).toEqual(["claude-3"]);
+  await expect(pane().getByRole("radio", { name: /^Claude 3/ })).toBeChecked({ timeout: 30_000 });
   await pane().getByRole("radio", { name: /^Claude 2/ }).check();
   await shot("runtime");
   await press("Change runtime");

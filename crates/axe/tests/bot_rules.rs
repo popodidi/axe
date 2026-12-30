@@ -946,3 +946,123 @@ fn bots_manage_only_their_own_channel_rules() {
     let (ok, out) = rm("bot:x", &v["id"]);
     assert!(ok, "{out}");
 }
+
+/// What bot `x` runs on: its record's runtime and backup, and its bare rule's list.
+fn runs_on(s: &Server) -> (Value, Value, Vec<String>) {
+    let b = s.get("/api/bots/x");
+    let rules = s.get("/api/rules");
+    let own = rules
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["match"] == json!({"bot": "x"}))
+        .map_or(vec![], |r| {
+            let uses = r["use"].as_array().unwrap();
+            uses.iter()
+                .map(|u| u["harness"].as_str().unwrap().to_string())
+                .collect()
+        });
+    (b["agent"].clone(), b["backup"].clone(), own)
+}
+
+/// `bot set --agent|--backup` reads and changes the bot's own rule, also to
+/// a runtime a rule for one of its channels names; that rule stays.
+#[test]
+fn a_channel_rule_does_not_hide_a_bots_own_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    seed_bot(&s.db, "x");
+    report(
+        &s,
+        json!([
+            rt("claude-1", "claude-code", "ok"),
+            rt("claude-2", "claude-code", "ok"),
+            rt("codex-1", "codex", "ok"),
+            rt("codex-2", "codex", "ok"),
+        ]),
+    );
+    let set = |args: &[&str]| {
+        let mut a = vec!["bot", "set", "x", "--why", "test"];
+        a.extend(args);
+        s.ok(&a)
+    };
+    let is = |agent: &str, backup: Value, own: &[&str]| {
+        let own = own.iter().map(|o| o.to_string()).collect();
+        assert_eq!(runs_on(&s), (json!(agent), backup, own));
+    };
+    set(&["--agent", "claude-1"]);
+    let add = |m: &str, uses: &[&str]| {
+        let mut a = vec!["rule", "add", "--match", "bot=x", "--match", m];
+        a.extend(uses.iter().flat_map(|u| ["--use", *u]));
+        rule_id(&s.ok(&a))
+    };
+    add("channel=telegram", &["codex-1", "codex-2"]);
+    is("claude-1", Value::Null, &["claude-1"]);
+
+    // Each runtime counts by what it is to the bot itself.
+    let view = s.get("/api/runtimes");
+    let uses = |name: &str| {
+        let list = view["runtimes"].as_array().unwrap();
+        list.iter().find(|r| r["name"] == name).unwrap()["uses"].to_string()
+    };
+    assert!(uses("claude-1").contains("primary of x"), "{view}");
+    assert!(uses("codex-1").contains("fallback of x"), "{view}");
+
+    // The channel rule's runtimes, as backup and as primary, then others.
+    set(&["--backup", "codex-1"]);
+    is("claude-1", json!("codex-1"), &["claude-1", "codex-1"]);
+    set(&["--backup", "none"]);
+    is("claude-1", Value::Null, &["claude-1"]);
+    set(&["--agent", "codex-1"]);
+    is("codex-1", Value::Null, &["codex-1"]);
+    set(&["--backup", "codex-2"]);
+    is("codex-1", json!("codex-2"), &["codex-1", "codex-2"]);
+    set(&["--agent", "claude-2", "--backup", "claude-1"]);
+    let (agent, backup, own) = runs_on(&s);
+    assert_eq!((agent, backup), (json!("claude-2"), json!("claude-1")));
+    assert_eq!(own[..2], ["claude-2", "claude-1"]);
+
+    let bare = s.ok(&["rule", "explain", "--bot", "x"]);
+    assert!(bare.contains("use: claude-2, claude-1"), "{bare}");
+    let tg = s.ok(&["rule", "explain", "--bot", "x", "--channel", "telegram"]);
+    assert!(tg.contains("use: codex-1, codex-2\n"), "{tg}");
+
+    // A rule that never fits its runs (a bot run has no label) changes nothing.
+    add("label=never", &["codex-2"]);
+    set(&["--agent", "codex-2"]);
+    assert_eq!(runs_on(&s).0, "codex-2");
+}
+
+/// A rule for the bot and one of its repos decides all its runs, so its own
+/// rule would change nothing: refused, naming the rule.
+#[test]
+fn a_rule_that_decides_every_run_refuses_a_runtime_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Server::start(dir.path());
+    seed_bot(&s.db, "x");
+    report(
+        &s,
+        json!([
+            rt("claude-1", "claude-code", "ok"),
+            rt("codex-1", "codex", "ok")
+        ]),
+    );
+    s.ok(&["bot", "set", "x", "--agent", "claude-1", "--why", "test"]);
+    s.ok(&["bot", "set", "x", "--repo", "web", "--why", "test"]);
+    let m = ["--match", "bot=x", "--match", "repo=web"];
+    let id = rule_id(&s.ok(&[&["rule", "add", "--use", "codex-1"], &m[..]].concat()));
+    let before = runs_on(&s);
+    for change in [["--agent", "codex-1"], ["--backup", "codex-1"]] {
+        let args = [&["bot", "set", "x", "--why", "test"], &change[..]].concat();
+        let o = s.run(&args);
+        let out = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            !o.status.success() && out.contains(&format!("rule {id} (")),
+            "{out}"
+        );
+        assert_eq!(runs_on(&s), before);
+    }
+    s.ok(&["rule", "rm", &id.to_string()]);
+    s.ok(&["bot", "set", "x", "--agent", "codex-1", "--why", "test"]);
+    assert_eq!(runs_on(&s).0, "codex-1");
+}

@@ -3114,8 +3114,8 @@ impl WakeHold {
 }
 
 /// The hold on a bot's wakes at `now`: none of its candidate runtimes
-/// (`primary`, optional `backup`, and matching `bot=<name>` rule `uses` in
-/// `list`, a [`view`]'s runtimes) can run now, and at least one will recover
+/// (matching rule `uses` in `list`, a [`view`]'s runtimes, with `primary`
+/// and optional `backup` where that rule names them, or alone without one) can run now, and at least one will recover
 /// on its own (limited/degraded) or is out of credit. `None`: a candidate is
 /// healthy (or no candidate is limited/out of credit).
 pub fn wake_hold(
@@ -3131,6 +3131,8 @@ pub fn wake_hold(
     };
     let mut pins = vec![primary];
     pins.extend(backup);
+    // A list that names neither (a rule for the wake's channel) runs on neither.
+    pins.retain(|p| rule_uses.is_empty() || rule_uses.iter().any(|u| u.harness == *p));
     let candidates = candidates(list, &pins, rule_uses, now);
     if candidates.is_empty() {
         return None;
@@ -5824,6 +5826,16 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "{pin} (Claude Code)"\n' > "$4/bin/cl
                 why: "runtime limited",
             })
         );
+
+        // A channel rule's list without the bot's own runtime: that one,
+        // working, does not run the wake.
+        let own = json!({"name":"claude-3","agent":"claude","harness":"claude-code","state":"ok","healthy":true});
+        let list = [all_limited.clone(), vec![own]].concat();
+        assert_eq!(
+            wake_hold(&list, "claude-3", None, &uses, now).map(|h| h.until),
+            Some(Some(1300))
+        );
+        assert_eq!(wake_hold(&list, "claude-3", None, &[], now), None);
 
         // with_uses labels rule fallback runtimes as `fallback of <bot>` without duplicating primary.
         let mut view = json!({"runtimes": all_limited});

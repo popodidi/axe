@@ -279,8 +279,8 @@ fn clock(at: &str) -> String {
 pub struct Bot {
     pub id: i64,
     pub name: String,
-    /// Derived: its first choice, the target of the first entry of the rule
-    /// naming it ([`crate::rule::first_targets`]), else the default agent.
+    /// Derived: its first choice, the target of the first entry of its own
+    /// rule ([`crate::rule::bot_rule`]), else the default agent.
     /// On a claimed run, the runtime it runs on.
     pub agent: String,
     pub identity: String,
@@ -334,7 +334,7 @@ pub struct Bot {
     /// The bot's session rotation settings ([`Rotation`]).
     #[serde(default)]
     pub rotation: Rotation,
-    /// Derived: the next different target in the rule naming it after
+    /// Derived: the next different target in its own rule after
     /// [`Bot::agent`] ([`crate::rule::first_targets`]). `None`: none.
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -405,7 +405,7 @@ const BOT_COLS: &str = "b.*,
  (SELECT json_group_array(n.node) FROM (SELECT node FROM bot_nodes WHERE bot_id=b.id
   ORDER BY position, node) n) AS allowed_json,
  (SELECT r.uses FROM rules r WHERE json_extract(r.matcher,'$.bot')=b.name
-  ORDER BY (SELECT COUNT(*) FROM json_each(r.matcher)) DESC, r.priority DESC, r.id DESC
+  AND (SELECT COUNT(*) FROM json_each(r.matcher))=1 ORDER BY r.priority DESC, r.id DESC
   LIMIT 1) AS rule_uses";
 
 impl Bot {
@@ -1218,6 +1218,15 @@ pub fn edit(
     let mut changed = false;
     // Its runtimes live in its own rule (`crate::rule::put_bot_target`):
     // the primary is the first choice, the backup the next.
+    if e.agent.is_some() || e.backup.is_some() {
+        if let Some(r) = crate::rule::over_bot_rule(&tx, name)? {
+            bail!(
+                "bot {name} runs on rule {} ({}), which goes before its own runtime and backup: change or remove that rule first",
+                r.id,
+                r.matcher
+            );
+        }
+    }
     if let Some(new) = e.agent.as_deref().map(str::trim) {
         if new.is_empty() || new.chars().any(char::is_whitespace) {
             bail!("invalid agent {new:?}");
