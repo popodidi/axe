@@ -1973,7 +1973,8 @@ release server publishes `desktop_compat` (`min`, `max`: Axe versions
 `>= min` and `< max`) on `GET /api/version`; an edge (`sha-<commit>`) or
 older server publishes none and bounds nothing
 (`desktop/src/shared/desktop-compat.ts`). Switching profiles decides again
-from the release list already fetched. Axe Edge ignores ranges.
+from the release list already fetched, and from the one a check it
+interrupted still brings. Axe Edge ignores ranges.
 
 Axe asks our server (`telemetry.axe-os.io`) for the newest version first, also
 with telemetry off, and GitHub for the release itself:
