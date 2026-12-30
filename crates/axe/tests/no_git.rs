@@ -3,9 +3,10 @@
 //! without repositories runs. Only work with a repository asks for `git`.
 mod common;
 
-use std::os::unix::fs::{symlink, PermissionsExt as _};
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
+use axe::harness_cli::write_script;
 use common::{Server, TOKEN};
 use serde_json::json;
 
@@ -37,15 +38,13 @@ fn a_server_and_a_bot_need_no_git() {
     let dir = tmp.path();
     let path = path_without_git(dir);
     let agent = dir.join("codex");
-    std::fs::write(
+    write_script(
         &agent,
         "#!/bin/sh\n\
          echo ran >> \"$OUT\"\n\
          echo '{\"type\":\"thread.started\",\"thread_id\":\"t1\"}'\n\
          echo '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     std::fs::create_dir_all(dir.join("ws")).unwrap();
     let config = dir.join("config.toml");
     std::fs::write(

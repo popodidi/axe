@@ -6,10 +6,10 @@
 //! heartbeat carries no login directory or secret.
 mod common;
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use axe::db;
+use axe::harness_cli::{copy_program, write_script};
 use common::{Server, TOKEN};
 use serde_json::{json, Value};
 
@@ -97,8 +97,7 @@ harness = "antigravity"
         // The node runs `agy usage` after an Antigravity run: never the host's.
         let agy = d.join("bin/agy");
         std::fs::create_dir_all(d.join("bin")).unwrap();
-        std::fs::write(&agy, "#!/bin/sh\nexit 1\n").unwrap();
-        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&agy, "#!/bin/sh\nexit 1\n");
         let srv = Server::start_with(d, &path, Some(TOKEN), &[], &[]);
         Rig { dir, srv }
     }
@@ -982,7 +981,6 @@ fn a_login_probe_that_passes_makes_the_runtime_ok_again() {
 /// shows "not logged in" and holds its task; once logged in it runs.
 #[test]
 fn a_never_checked_codex_runtime_runs_only_after_its_login_probe_passes() {
-    use std::os::unix::fs::PermissionsExt as _;
     // No `probe` line, so the default `codex login status` is checked (the
     // word keeps the rig from adding its failing one).
     let toml = format!("{CODEX}# default probe: codex login status\n");
@@ -990,14 +988,12 @@ fn a_never_checked_codex_runtime_runs_only_after_its_login_probe_passes() {
     let bin = rig.dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let fake = bin.join("codex");
-    std::fs::write(
+    write_script(
         &fake,
         "#!/bin/sh\n[ \"$1 $2\" = \"login status\" ] || exit 2\n\
          [ -e \"$RT_OUT/loggedin\" ] && { echo 'Logged in using ChatGPT'; exit 0; }\n\
          echo 'Not logged in'; exit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let out = rig.out().display().to_string();
     let id: i64 = rig
@@ -1264,12 +1260,7 @@ fn codex_runtimes_need_no_agent_entry() {
     // Add needs the CLI installed (task 2734): a stub `codex` on the PATH.
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("codex"), "#!/bin/sh\n").unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
-    }
+    write_script(&bin.join("codex"), "#!/bin/sh\n");
     let mut reg = axe::runtime::Registry::load(&cfg).unwrap().with_path(&bin);
     assert_eq!(reg.create(&cfg, "codex").unwrap(), "codex-1");
     let toml = std::fs::read_to_string(reg_dir.join("codex-1/runtime.toml")).unwrap();
@@ -1297,7 +1288,7 @@ fn an_app_bundled_node_puts_its_own_bin_dir_first_on_the_run_path() {
     std::fs::create_dir_all(&bin).unwrap();
     let axe = bin.join("axe");
     // A copy, not a link: a link resolves to the build outside the bundle.
-    std::fs::copy(common::BIN, &axe).unwrap();
+    copy_program(Path::new(common::BIN), &axe);
     // Another `axe` earlier on the PATH the node was given loses too.
     let other = rig.dir.path().join("other-bin");
     std::fs::create_dir_all(&other).unwrap();

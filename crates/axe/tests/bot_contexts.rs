@@ -8,6 +8,7 @@ mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use axe::harness_cli::write_script;
 use common::{Server, BIN, TOKEN};
 use serde_json::{json, Value};
 
@@ -27,12 +28,10 @@ i=0; while [ ! -f "$O/release" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); do
 "#;
 
 fn server(dir: &Path) -> Server {
-    use std::os::unix::fs::PermissionsExt as _;
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let p = bin.join("claude");
-    std::fs::write(&p, FAKE_CLAUDE).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&p, FAKE_CLAUDE);
     let rt = dir.join("runtimes").join("claude-1");
     std::fs::create_dir_all(rt.join("home")).unwrap();
     std::fs::write(

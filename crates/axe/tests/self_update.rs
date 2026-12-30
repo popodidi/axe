@@ -8,6 +8,8 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use axe::harness_cli::copy_program;
+
 const BIN: &str = env!("CARGO_BIN_EXE_axe");
 
 fn repo_skill() -> PathBuf {
@@ -55,22 +57,8 @@ impl Home {
         for (k, v) in env {
             c.env(k, v);
         }
-        output(&mut c)
+        c.output().unwrap()
     }
-}
-
-/// Runs `c`, retrying a spawn that races another test's copy of a binary
-/// still open for writing (ETXTBSY).
-fn output(c: &mut Command) -> Output {
-    for _ in 0..50 {
-        match c.output() {
-            Err(e) if e.raw_os_error() == Some(26) => {
-                std::thread::sleep(std::time::Duration::from_millis(50))
-            }
-            r => return r.unwrap(),
-        }
-    }
-    panic!("binary stayed busy");
 }
 
 fn stderr(o: &Output) -> String {
@@ -483,7 +471,7 @@ fn copy_bin(h: &Home) -> PathBuf {
     let dir = h.path().join("bin");
     std::fs::create_dir_all(&dir).unwrap();
     let exe = dir.join("axe");
-    std::fs::copy(BIN, &exe).unwrap();
+    copy_program(Path::new(BIN), &exe);
     exe
 }
 
@@ -525,7 +513,7 @@ fn upgrade_replaces_the_binary_when_the_checksum_matches() {
     assert!(stdout(&o).contains("to v99.0.0"), "{o:?}");
     // The new binary ran the skill refresh.
     assert!(stdout(&o).contains("upgraded-axe"), "{o:?}");
-    let new = output(&mut Command::new(&exe));
+    let new = Command::new(&exe).output().unwrap();
     assert_eq!(stdout(&new).trim(), "upgraded-axe");
     assert_eq!(leftovers(&exe), Vec::<String>::new());
 }
@@ -548,7 +536,7 @@ fn upgrade_refuses_a_binary_inside_an_app_bundle() {
     let bin = h.path().join("Axe Desktop.app/Contents/Resources/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let exe = bin.join("axe");
-    std::fs::copy(BIN, &exe).unwrap();
+    copy_program(Path::new(BIN), &exe);
     let link = h.path().join("local-bin/axe");
     std::fs::create_dir_all(link.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&exe, &link).unwrap();
@@ -736,7 +724,10 @@ fn edge_channel_from_config_installs_this_platforms_edge_build() {
     );
     // The new binary (this platform's, not the other) ran the skill refresh.
     assert!(out.contains("edge-axe"), "{o:?}");
-    assert_eq!(stdout(&output(&mut Command::new(&exe))).trim(), "edge-axe");
+    assert_eq!(
+        stdout(&Command::new(&exe).output().unwrap()).trim(),
+        "edge-axe"
+    );
     assert_eq!(leftovers(&exe), Vec::<String>::new());
 }
 
@@ -833,7 +824,7 @@ fn channel_flag_wins_over_the_config_for_one_run() {
     assert!(o.status.success(), "{o:?}");
     assert!(stdout(&o).contains("to v99.0.0"), "{o:?}");
     assert_eq!(
-        stdout(&output(&mut Command::new(&exe))).trim(),
+        stdout(&Command::new(&exe).output().unwrap()).trim(),
         "stable-axe"
     );
     // The config is untouched: the flag is for that run only.
@@ -846,7 +837,10 @@ fn channel_flag_wins_over_the_config_for_one_run() {
     let exe = copy_bin(&h);
     let o = h.run(&exe, &["upgrade", "--channel", "edge"], &[api]);
     assert!(o.status.success(), "{o:?}");
-    assert_eq!(stdout(&output(&mut Command::new(&exe))).trim(), "edge-axe");
+    assert_eq!(
+        stdout(&Command::new(&exe).output().unwrap()).trim(),
+        "edge-axe"
+    );
 
     // Config edge, --version: that release.
     let h = Home::new();
@@ -855,7 +849,7 @@ fn channel_flag_wins_over_the_config_for_one_run() {
     let o = h.run(&exe, &["upgrade", "--version", "v99.0.0"], &[api]);
     assert!(o.status.success(), "{o:?}");
     assert_eq!(
-        stdout(&output(&mut Command::new(&exe))).trim(),
+        stdout(&Command::new(&exe).output().unwrap()).trim(),
         "stable-axe"
     );
     let o = h.axe(
@@ -921,7 +915,7 @@ fn channel_stable_replaces_an_edge_build_with_an_older_release() {
     assert!(o.status.success(), "{o:?}");
     assert!(stdout(&o).contains("to v0.0.1"), "{o:?}");
     assert_eq!(
-        stdout(&output(&mut Command::new(&exe))).trim(),
+        stdout(&Command::new(&exe).output().unwrap()).trim(),
         "old-release"
     );
 

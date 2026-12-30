@@ -3379,8 +3379,7 @@ exit 2
 
     fn registry(dir: &Path) -> (Config, Registry) {
         let codex = dir.join("fake-codex");
-        std::fs::write(&codex, FAKE_CODEX).unwrap();
-        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::harness_cli::write_script(&codex, FAKE_CODEX);
         let reg = dir.join("runtimes");
         for (name, toml) in [
             ("claude-1", "harness = \"claude-code\"\n"),
@@ -3676,13 +3675,11 @@ exit 2
         std::fs::create_dir_all(&bin).unwrap();
         // The fake CLI answers in the runtime's HOME, as the real one reads it.
         let agy = bin.join("agy");
-        std::fs::write(
+        crate::harness_cli::write_script(
             &agy,
             // Builtins only: its PATH is `bin` alone.
-            format!("#!/bin/sh\n[ \"$1 $2\" = \"usage --json\" ] || exit 2\necho \"$HOME\" > \"$HOME/asked\"\necho '{AGY_USAGE}'\n"),
-        )
-        .unwrap();
-        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+            &format!("#!/bin/sh\n[ \"$1 $2\" = \"usage --json\" ] || exit 2\necho \"$HOME\" > \"$HOME/asked\"\necho '{AGY_USAGE}'\n"),
+        );
         let dir = tmp.path().join("runtimes");
         let home = tmp.path().join("agy-home");
         std::fs::create_dir_all(dir.join("antigravity-1")).unwrap();
@@ -3864,8 +3861,7 @@ exit 2
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let claude = dir.join("fake-claude");
-        std::fs::write(&claude, super::FAKE_CLAUDE_LOGIN).unwrap();
-        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::harness_cli::write_script(&claude, super::FAKE_CLAUDE_LOGIN);
         let home = dir.join("claude-home");
         std::fs::create_dir_all(dir.join("runtimes/claude-2")).unwrap();
         std::fs::create_dir_all(&home).unwrap();
@@ -3973,8 +3969,7 @@ exit 2
         }
         // Installed: as before.
         let agy = bin.join("agy");
-        std::fs::write(&agy, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::harness_cli::write_script(&agy, "#!/bin/sh\nexit 0\n");
         let hb = reg.heartbeat(|_| 0, unix_now());
         assert_eq!(hb["list"][0]["state"], OK);
         assert_eq!(hb["list"][0]["healthy"], true);
@@ -4120,8 +4115,7 @@ mkdir -p "$4/bin"; printf '#!/bin/sh\necho "{pin} (Claude Code)"\n' > "$4/bin/cl
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let agy = dir.join("fake-agy");
-        std::fs::write(&agy, super::FAKE_AGY_LOGIN).unwrap();
-        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::harness_cli::write_script(&agy, super::FAKE_AGY_LOGIN);
         let cfg = Config::parse(&format!(
             "[runtimes]\ndir = \"{}\"\n[agents.antigravity]\ncmd = [\"{}\"]\n\
              session = \"jsonl:conversation_id\"\nharness = \"antigravity\"\n",

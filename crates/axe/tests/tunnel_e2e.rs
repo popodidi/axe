@@ -754,6 +754,13 @@ fn peak_rss(pid: u32) -> u64 {
     kb * 1024
 }
 
+/// How much a process's peak grew between two [`peak_rss`] readings. The
+/// kernel adds the peak up from per-CPU counts without waiting for them, so
+/// a later reading can be a little lower: that peak did not grow.
+fn peak_growth(before: u64, after: u64) -> u64 {
+    after.saturating_sub(before)
+}
+
 /// Deterministic incompressible-looking bytes: block `i` of 64 KiB.
 fn block(i: u64) -> Vec<u8> {
     let mut x = i.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -1016,17 +1023,13 @@ fn large_uploads_and_downloads_stream_with_bounded_memory() {
 
     // 48 MiB in and 192 MiB out moved through server and node with no
     // more than a little extra memory in either.
-    let (srv_after, node_after) = (peak_rss(rig.srv.child.id()), peak_rss(node_pid));
-    assert!(
-        srv_after - srv_before < 24 * MIB,
-        "server peak grew {} MiB",
-        (srv_after - srv_before) / MIB
-    );
-    assert!(
-        node_after - node_before < 24 * MIB,
-        "node peak grew {} MiB",
-        (node_after - node_before) / MIB
-    );
+    for (what, pid, before) in [
+        ("server", rig.srv.child.id(), srv_before),
+        ("node", node_pid, node_before),
+    ] {
+        let grew = peak_growth(before, peak_rss(pid));
+        assert!(grew < 24 * MIB, "{what} peak grew {} MiB", grew / MIB);
+    }
 
     // The access log counts every byte.
     let show = rig.show(&id);
