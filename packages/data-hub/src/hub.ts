@@ -242,6 +242,7 @@ type NamedListSlice = {
   names: string[];
   status: ViewStatus;
   error: string | null;
+  refused?: boolean;
   updatedAt: number;
   rev: number;
   inFlight: InFlight | null;
@@ -2368,6 +2369,7 @@ export class AxeDataHub {
         if (slice.updatedAt === 0) {
           slice.status = "error";
           slice.error = res.error;
+          slice.refused = res.status === 403;
           slice.rev++;
           this.notifyBots();
         }
@@ -2403,6 +2405,7 @@ export class AxeDataHub {
       slice.names = nextNames;
       slice.status = "ready";
       slice.error = null;
+      slice.refused = false;
       slice.updatedAt = loadedAt;
       slice.rev++;
       this.notifyBots();
@@ -3694,6 +3697,7 @@ export class AxeDataHub {
           status: this.botsList.status,
           bots,
           error: this.botsList.error,
+          ...(this.botsList.refused ? { refused: true } : {}),
         };
         return snap;
       }

@@ -61,10 +61,10 @@ export function Tabs<Id extends string>({ tabs, value, onChange }: { tabs: reado
 }
 
 /** A round button with an icon alone. */
-export function Round({ icon, label, onPress }: { icon: Icon; label: string; onPress: () => void }) {
+export function Round({ icon, label, onPress, testID }: { icon: Icon; label: string; onPress: () => void; testID?: string }) {
   const theme = useTheme();
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.round, { backgroundColor: theme.surface1 }, pressed && s.pressed]}>
+    <Pressable testID={testID} accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.round, { backgroundColor: theme.surface1 }, pressed && s.pressed]}>
       <Glyph icon={icon} color="textPrimary" size={20} />
     </Pressable>
   );
@@ -74,7 +74,7 @@ export function Round({ icon, label, onPress }: { icon: Icon; label: string; onP
 export function Header({ title, subtitle, onBack, onTitle, titleHint, onSearch }: { title: string; subtitle?: string; onBack: () => void; /** Opens the title's menu. */ onTitle?: () => void; titleHint?: string; onSearch?: () => void }) {
   return (
     <View style={s.header}>
-      <Round icon={headerIcons.back} label="Back" onPress={onBack} />
+      <Round icon={headerIcons.back} label="Back" testID="back" onPress={onBack} />
       <Pressable accessible={!!onTitle} accessibilityRole="button" accessibilityLabel={[title, subtitle].filter(Boolean).join(", ")} accessibilityHint={titleHint} disabled={!onTitle} onPress={onTitle} style={({ pressed }) => [s.titles, pressed && s.pressed]}>
         <View style={s.titleLine}>
           <T weight="600" numberOfLines={1} accessibilityRole="header" style={s.shrink}>
@@ -93,8 +93,8 @@ export function Header({ title, subtitle, onBack, onTitle, titleHint, onSearch }
   );
 }
 
-/** What scrolls fades out at the list's edge instead of being cut: lies over its top, or its bottom. */
-export function Fade({ bottom = false, size = 20 }: { bottom?: boolean; size?: number }) {
+/** What scrolls fades out at the list's edge instead of being cut: lies over its top, or its bottom. `solid`: the part of it at the edge that hides all. */
+export function Fade({ bottom = false, size = 20, solid = 0 }: { bottom?: boolean; size?: number; solid?: number }) {
   const { bg } = useTheme();
   const id = useId();
   return (
@@ -102,7 +102,7 @@ export function Fade({ bottom = false, size = 20 }: { bottom?: boolean; size?: n
       <Svg width="100%" height="100%">
         <Defs>
           <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={bg} stopOpacity={1} />
+            <Stop offset={solid / size} stopColor={bg} stopOpacity={1} />
             <Stop offset="1" stopColor={bg} stopOpacity={0} />
           </LinearGradient>
         </Defs>

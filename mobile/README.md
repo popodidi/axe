@@ -61,6 +61,14 @@ The version is the next minor's, as for Axe Edge on the Mac, and the build
 number is the run's (`app.config.ts`). The iPhone app is not signed, and the APK
 has a public test key: neither is for a store.
 
+## New chat
+
+The button beside Search lists the bots (`src/app/new-chat.tsx`), those without a
+chat first; `newChatBots` in `packages/client-core` has the order and the filter.
+A bot has one main chat. For one without, `src/app/chat/[id].tsx` shows an empty
+chat and asks the server for the real one with the first message; the server
+gives the chat it has, so no second one is made.
+
 ## Search
 
 Search on the chat list and in a chat's header is Desktop's ⌘K as a page

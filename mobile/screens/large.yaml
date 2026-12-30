@@ -4,6 +4,38 @@ appId: io.axeos.mobile.edge
 ---
 - launchApp
 - extendedWaitUntil: { visible: "Search", timeout: 60000 }
+- extendedWaitUntil: { visible: { id: "pin-widget:axe.pulse" }, timeout: 15000 }
+- takeScreenshot: 29-chats-large
+# The first message makes the chat; more bots than fit get a filter.
+- tapOn: "New chat"
+- extendedWaitUntil: { visible: { id: "bot-front-desk" }, timeout: 10000 }
+- takeScreenshot: 30-new-chat-large
+- tapOn: { id: "bot-front-desk" }
+- extendedWaitUntil: { visible: "Start a conversation with front-desk", timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: "Message front-desk"
+- inputText: "Who rings the school?"
+- tapOn: "Send"
+- extendedWaitUntil: { notVisible: "Start a conversation with front-desk", timeout: 10000 }
+- extendedWaitUntil: { visible: ".*Who rings the school.*", timeout: 10000 }
+- takeScreenshot: 31-first-message-large
+# By its id: Android's keyboard has a Back of its own.
+- tapOn: { id: "back" }
+- extendedWaitUntil: { visible: "New chat", timeout: 10000 }
+- runScript: { file: scene.js, env: { SCENE: "bots" } }
+- tapOn: "New chat"
+- extendedWaitUntil: { visible: { id: "bots-filter" }, timeout: 10000 }
+- tapOn: { id: "bots-filter" }
+- waitForAnimationToEnd: { timeout: 5000 }
+- inputText: "will"
+- extendedWaitUntil: { notVisible: { id: "bot-atlas" }, timeout: 10000 }
+- assertVisible: "willow, New"
+- takeScreenshot: 32-bots-filter-large
+- tapOn: { id: "bot-willow" }
+- extendedWaitUntil: { visible: "Start a conversation with willow", timeout: 10000 }
+- waitForAnimationToEnd: { timeout: 5000 }
+- tapOn: { id: "back" }
+- extendedWaitUntil: { visible: "New chat", timeout: 10000 }
 - tapOn: "Search"
 # The keyboard comes up under the field: a tap on the way hits a key.
 - waitForAnimationToEnd: { timeout: 5000 }

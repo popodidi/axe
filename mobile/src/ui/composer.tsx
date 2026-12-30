@@ -7,6 +7,7 @@ import { AppState, Platform, Pressable, StyleSheet, TextInput, View } from "reac
 import { useDraft, useReply } from "../hooks";
 import { session } from "../session";
 import { useTheme } from "../theme";
+import type { Box as At } from "../writing";
 import { Glyph, sendIcon, useScale } from "./glyphs";
 import { T } from "./text";
 
@@ -82,7 +83,7 @@ function Box({ label, button, text, onText, busy, onSend, chip, focus, open = fa
   );
 }
 
-export function Composer({ chat, me, label, sending, open = false, onSend }: { chat: number; me: string; label: string; sending: boolean; /** With the keyboard, from the start. */ open?: boolean; onSend: () => void }) {
+export function Composer({ chat, me, label, sending, open = false, onSend }: { chat: At; me: string; label: string; sending: boolean; /** With the keyboard, from the start. */ open?: boolean; onSend: () => void }) {
   const text = useDraft(chat);
   const reply = useReply(chat);
   return (

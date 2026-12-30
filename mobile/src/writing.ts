@@ -11,6 +11,9 @@ import { DraftBook, draftKey, sendKeyFor, type SendKey } from "@axe-os/client-co
 /** The message a reply is to, as its quote shows it: kept with the reply, so it does not need the chat's history. */
 export type Quoted = { id: number; sender: string; text: string };
 
+/** A message box: a chat's, by its id, or that of a chat not made yet, by a name of its own. */
+export type Box = number | string;
+
 export type Unsent = { key: string; text: string; state: "sending" | "failed"; error?: string; reply?: Quoted };
 
 export type Store = { read(name: string): string | null; write(name: string, value: string): void };
@@ -60,7 +63,7 @@ export class Writing {
     return () => void this.listeners.delete(cb);
   };
 
-  private at(chat: number) {
+  private at(chat: Box) {
     const { server, principal } = this.place();
     return draftKey(server, principal, chat);
   }
@@ -80,18 +83,18 @@ export class Writing {
     this.store.write(UNSENT, JSON.stringify({ unsent: this.unsent, again: this.again, replies: this.replies }));
   }
 
-  draft = (chat: number) => this.book.get(this.at(chat));
-  unsentIn = (chat: number) => this.unsent[this.at(chat)] ?? none;
+  draft = (chat: Box) => this.book.get(this.at(chat));
+  unsentIn = (chat: Box) => this.unsent[this.at(chat)] ?? none;
 
-  setDraft(chat: number, text: string) {
+  setDraft(chat: Box, text: string) {
     this.book.set(this.at(chat), text);
     this.tell();
   }
 
-  replyIn = (chat: number): Quoted | undefined => this.replies[this.at(chat)];
+  replyIn = (chat: Box): Quoted | undefined => this.replies[this.at(chat)];
 
   /** Makes the box's next message a reply; null: no longer. */
-  setReply(chat: number, to: Quoted | null) {
+  setReply(chat: Box, to: Quoted | null) {
     this.quote(this.at(chat), to ?? undefined);
     this.save();
     this.tell();
@@ -102,8 +105,8 @@ export class Writing {
     this.replies = to ? { ...rest, [at]: to } : rest;
   }
 
-  /** What was written before a thread had a chat goes to the new chat's box. */
-  move(from: number, to: number) {
+  /** What was written before a thread or a bot had a chat goes to the new chat's box. */
+  move(from: Box, to: number) {
     this.book.set(this.at(to), this.book.get(this.at(from)));
     this.book.set(this.at(from), "");
     this.book.flush();

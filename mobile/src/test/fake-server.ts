@@ -14,7 +14,7 @@ export function chat(id: number, bots: string[], minutesAgo: number, more: Parti
   return {
     id,
     kind: "direct",
-    title: null,
+    title: bots.join(", "),
     created_by: "owner",
     bot_wake: "all",
     archived_at: null,
@@ -80,6 +80,9 @@ export class FakeServer {
     message(210, 21, "owner", "Is it safe?"),
   ];
   bots = ["ledger", "harbor", "scout", "front-desk"];
+  /** The bots this key may not write to. */
+  unreachable: string[] = [];
+  private nextChat = 60;
   /** What becomes of the next sends: the answer or the message itself is lost, or it is refused. */
   sends: ("lose-answer" | "lose" | "refuse")[] = [];
   /** What becomes of the next presses: the press is made and its answer lost, or it is refused. */
@@ -200,6 +203,12 @@ export class FakeServer {
   post(m: ChatMessage) {
     this.messages.push(m);
     for (const s of this.open) this.send(s, { type: "message", chat_id: m.chat_id, message: m });
+  }
+
+  /** A new chat, made by this phone or elsewhere; the open sockets hear of it before the one who asked. */
+  addChat(c: Chat) {
+    this.chats.push(c);
+    for (const s of this.open) this.send(s, { type: "chat_changed", chat_id: c.id, chat: c });
   }
 
   /** Something these topics name changed. */
@@ -343,8 +352,9 @@ export class FakeServer {
     }
     if (path === "/api/chats/pair") {
       const { with: bot } = JSON.parse(init.body!) as { with: string };
-      const c = chat(60, [bot], 0);
-      this.chats.push(c);
+      if (this.unreachable.includes(bot)) return reply(403, { error: "forbidden" });
+      let c = this.chats.find((c) => c.kind === "direct" && !c.archived_at && c.members.length === 2 && c.members.some((m) => m.principal === `bot:${bot}`) && c.members.some((m) => m.principal === "owner"));
+      if (!c) this.addChat((c = chat(this.nextChat++, [bot], 0)));
       return reply(200, c);
     }
     if (path === "/api/search") {

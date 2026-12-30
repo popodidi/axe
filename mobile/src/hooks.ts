@@ -7,7 +7,7 @@ import { withChanges } from "./pins";
 import { STORE_WIDGETS } from "./links";
 import { session, type SessionState } from "./session";
 import type { Press } from "./presses";
-import type { Quoted, Unsent } from "./writing";
+import type { Box, Quoted, Unsent } from "./writing";
 
 export const useSession = (): SessionState => useSyncExternalStore(session.subscribe, session.getState);
 
@@ -161,10 +161,10 @@ export function useMadeWidgets(on: boolean, inSight = true): { widgets: MadeWidg
 }
 
 /** The draft in a chat's message box. */
-export const useDraft = (chat: number): string => useSyncExternalStore(session.writing.subscribe, () => session.writing.draft(chat));
+export const useDraft = (chat: Box): string => useSyncExternalStore(session.writing.subscribe, () => session.writing.draft(chat));
 
 /** What the text in a chat's message box replies to. */
-export const useReply = (chat: number): Quoted | undefined => useSyncExternalStore(session.writing.subscribe, () => session.writing.replyIn(chat));
+export const useReply = (chat: Box): Quoted | undefined => useSyncExternalStore(session.writing.subscribe, () => session.writing.replyIn(chat));
 
 /** The press made on this phone of a message's buttons. */
 export const usePress = (m: ChatMessage): Press | undefined => useSyncExternalStore(session.presses.subscribe, () => session.presses.of(m));
@@ -205,7 +205,7 @@ export function useAllThreads(parent: number, query: string, archived: boolean) 
 }
 
 /** A chat's messages on their way or not sent, oldest first. */
-export const useUnsent = (chat: number): Unsent[] => useSyncExternalStore(session.writing.subscribe, () => session.writing.unsentIn(chat));
+export const useUnsent = (chat: Box): Unsent[] => useSyncExternalStore(session.writing.subscribe, () => session.writing.unsentIn(chat));
 
 /** How many messages were not sent in these chats. */
 export const useNotSent = (chats: number[]): number =>

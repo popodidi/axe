@@ -11,13 +11,13 @@ import { FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollVi
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { back } from "../back";
 import type { Pin } from "@axe-os/api-types";
-import { act, useKeyboardShown, useNow, usePins, useSession } from "../hooks";
+import { useKeyboardShown, useNow, usePins, useSession } from "../hooks";
 import { blobTarget, docTarget, follow } from "../links";
 import { NEW_SIZE } from "../pins";
 import { marked, readTyped, useSearch } from "../search";
 import { session } from "../session";
 import { GUTTER, useTheme } from "../theme";
-import { openChat, Tile, Unread } from "../threads";
+import { openChat, openNewChat, Tile, Unread } from "../threads";
 import { arrowIcon, chevronIcon, Glyph, Mark, pinIcon, useScale } from "../ui/glyphs";
 import { Menu, MenuItem } from "../ui/menu";
 import { ConnNote, Fade, Round, Soft } from "../ui/parts";
@@ -29,19 +29,15 @@ const LEAD = 30;
 /** Desktop's words, as many as fit a phone's box. */
 const PLACEHOLDER = "Search chats, tasks, docs…";
 
-/** Opens what a row names; what went wrong, or nothing. */
-async function open(i: CmdkResult): Promise<string> {
+/** Opens what a row names. */
+async function open(i: CmdkResult): Promise<void> {
   if (i.url) await follow(i.url);
   else if (i.overview) await follow(i.overview);
   else if (i.resource) {
     const { kind, id, name, ref } = i.resource;
     await follow(i.kind === "widget" ? ref : kind === "doc" ? docTarget(id) : kind === "blob" ? blobTarget(id, name) : `task:${id}`);
-  } else if (i.bot !== null) {
-    const r = await act({ type: "pairChat", bot: i.bot });
-    if (!r.ok) return r.error;
-    openChat(r.value.id);
-  } else openChat(i.thread ?? i.chat, i.thread === null ? null : i.chat);
-  return "";
+  } else if (i.bot !== null) openNewChat(i.bot);
+  else openChat(i.thread ?? i.chat, i.thread === null ? null : i.chat);
 }
 
 /** The pin a found row can become. */
@@ -59,7 +55,7 @@ function Result({ i, q, now, pins }: { i: CmdkResult; q: string; now: number; pi
   const press = () => {
     Keyboard.dismiss();
     setProblem("");
-    void open(i).then(setProblem);
+    void open(i);
   };
   const change = () => {
     setProblem("");

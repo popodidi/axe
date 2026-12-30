@@ -321,6 +321,7 @@ export function computePatch(
           kind: "bots.list",
           status: next.status,
           error: next.error,
+          ...(next.refused ? { refused: true } : {}),
           upsert,
           remove,
           order: next.bots.map((b) => b.name),
@@ -497,7 +498,7 @@ export function applyViewPatch(current: ViewSnapshot | null, patch: ViewPatch): 
         const b = byName.get(name);
         if (b) bots.push(b);
       }
-      return { kind: "bots.list", status: d.status, bots, error: d.error };
+      return { kind: "bots.list", status: d.status, bots, error: d.error, ...(d.refused ? { refused: true } : {}) };
     }
     case "nodes.list": {
       const cur = current as NodesListSnapshot;

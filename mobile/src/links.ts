@@ -78,10 +78,12 @@ export function itemOf(target: string): Item | null {
 
 /** A pin opens full screen, with the others in reach. */
 export const openPin = (item: string) => {
-  const now = Date.now();
-  if (now - last < AGAIN_MS && now >= last) return;
-  last = now;
-  router.push({ pathname: "/pin", params: { item } });
+  if (!again()) router.push({ pathname: "/pin", params: { item } });
+};
+
+/** The bots to write to. */
+export const openBots = () => {
+  if (!again()) router.push("/new-chat");
 };
 
 const segments = (path: string) => path.split("/").map(encodeURIComponent).join("/");
@@ -149,15 +151,19 @@ async function openSheet(to: string) {
 /** Two quick taps open one sheet. */
 const AGAIN_MS = 500;
 let last = 0;
+function again(): boolean {
+  const now = Date.now();
+  if (now - last < AGAIN_MS && now >= last) return true;
+  last = now;
+  return false;
+}
 
 /** Opens what a link names. Inside the sheet, `inside` takes an item, and leaves it for a chat. */
 export async function follow(target: string, inside?: { push: (target: string) => void; toChat: (id: number, parent?: number) => void }) {
   const item = itemOf(target);
   const l = parseLink(target);
   if (!item && (l.kind === "denied" || l.kind === "anchor")) return;
-  const now = Date.now();
-  if (now - last < AGAIN_MS && now >= last) return;
-  last = now;
+  if (again()) return;
   if (l.kind === "external") return browse(l.url);
   if (item) return inside ? inside.push(target) : openSheet(target);
   const chat = await chatOf(l);
