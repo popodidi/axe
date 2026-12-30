@@ -7,7 +7,7 @@
  */
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CanvasBoxHost, PaneInstance } from "../shared/canvas/contract";
+import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
 import { OPS_PULSE_CONTRACT_FIXTURE } from "../shared/canvas/presets";
 import type { WidgetEvent, WidgetPaneState } from "../shared/widget-sandbox";
 import { FakeMic, MockApi } from "../test/mock-api";

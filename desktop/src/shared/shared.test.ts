@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { NODE_PROTOCOL, portalPath } from "@axe-os/client-core";
+import {
+  authorizeTier2Capabilities,
+  forWidget,
+  isTouchScopeAuthorized,
+  NODE_PROTOCOL,
+  portalPath,
+  TIER2_ALLOWED_VIEW_KINDS,
+  validateTier2ViewSpec,
+} from "@axe-os/client-core";
 import { MANAGE_SCOPES, type HubAction, type ManageType } from "@axe-os/data-hub";
 import { flagsOf, isReadOnly, isVoice, refsOf } from "./api-types";
-import { authorizeTier2Capabilities, forWidget, isTouchScopeAuthorized, TIER2_ALLOWED_VIEW_KINDS, validateTier2ViewSpec } from "./widget-sandbox";
 import { HUB_ACTION_TYPES, InvalidPayload, validate } from "./ipc";
 import { chatWake, ruleText, rulesOf, workWake } from "./notify-rules";
 import { nodeSkew } from "../main/node/node-controller";

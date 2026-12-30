@@ -5,9 +5,8 @@
  * `overview-preset.module.css` with the other overviews.
  */
 import { useCallback, useEffect, useState } from "react";
-import type { Mark, Tone } from "@axe-os/client-core";
+import type { CanvasBoxHost, LinkModifiers, Mark, PaneInstance, Tone } from "@axe-os/client-core";
 import type { RunKey } from "@axe-os/data-hub";
-import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../../shared/canvas/contract";
 import { linkOptions } from "../../link-router";
 import { useWorkspace, useWorkspaceStore } from "../../workspace-store";
 import { useLinkDispatch } from "../link-context";

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Root } from "react-dom/client";
-import { storeManifestDocPath } from "../../shared/canvas/contract";
+import { storeManifestDocPath } from "@axe-os/client-core";
 import { hubClientFor } from "../hub-client";
 import type { AxeApi } from "../../shared/ipc";
 import { supportsWindow, type WindowWidget } from "../../shared/widget-window";

@@ -1,7 +1,7 @@
 /** Markdown in canvas panes: links by the click rule (link-router.ts), images from the store. */
 import { useCallback, useMemo } from "react";
 import type { Components } from "react-markdown";
-import type { LinkModifiers } from "../../shared/canvas/contract";
+import type { LinkModifiers } from "@axe-os/client-core";
 import { useAxe } from "../api";
 import { linkOptions } from "../link-router";
 import { useLinkDispatch } from "./link-context";

@@ -10,6 +10,7 @@ import {
   cmdkOverviewItems,
   cmdkResults,
   cmdkWebItem,
+  cmdkWidgetItems,
   matchLeadingCmdkPrefix,
   typedWebUrl,
   type CmdkChats,
@@ -20,7 +21,7 @@ import {
 import type { ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
 import { router } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { act, useSession, useView } from "./hooks";
+import { act, useMadeWidgets, useSession, useView } from "./hooks";
 import { shows } from "./links";
 
 /** Typed text as a filter and the words after it: `task: calendar`. Any other word with a colon stays as it is. */
@@ -107,12 +108,24 @@ export function useSearch(q: string, filter: CmdkFilter | null, inSight: boolean
     () => (filter === "widget" ? cmdkBundledWidgetItems(q) : filter === null && !web ? cmdkOverviewItems(q) : []).filter((i) => shows(i.overview!)),
     [filter, web, q],
   );
-  const results = useMemo(() => [...(web ? [cmdkWebItem(web)] : []), ...overviews, ...(old ? [] : found)], [web, overviews, old, found]);
+  // Under Widgets all of them; among everything only those typed words name.
+  const wanted = filter === "widget" || (filter === null && !web && q.trim() !== "");
+  const { widgets, loading: finding } = useMadeWidgets(wanted, inSight);
+  const made = useMemo(() => {
+    const by = new Map(widgets.map((w) => [`widget-${w.id}`, w.by]));
+    return wanted ? cmdkWidgetItems(widgets, q).map((i) => ({ ...i, meta: by.get(i.id)!, hint: by.get(i.id)! })) : [];
+  }, [wanted, widgets, q]);
+  const results = useMemo(() => {
+    const rest = old ? [] : found;
+    // As in Desktop's list: a title typed in full comes first, the others after what is as near.
+    const listed = filter === null ? [...rest, ...made].sort((a, b) => a.rank - b.rank) : [...made, ...rest];
+    return [...(web ? [cmdkWebItem(web)] : []), ...overviews, ...listed];
+  }, [web, overviews, made, old, found, filter]);
 
   const says: string[] = [];
   const failed = (c && gotChats.error !== null) || (r && gotResources.error !== null);
   if (!offline) {
-    if (!results.length && !failed) says.push(stale ? CMDK_WORDS.loading : cmdkEmptyMessage(filter, c ? gotChats.q : r ? gotResources.q : q, asks, gotResources));
+    if (!results.length && !failed) says.push(stale || (wanted && finding) ? CMDK_WORDS.loading : cmdkEmptyMessage(filter, c ? gotChats.q : r ? gotResources.q : q, asks, gotResources));
     if (chats.view?.loadingMore || resources.view?.loadingMore) says.push(CMDK_WORDS.loadingMore);
     if (c && gotChats.error !== null) says.push(CMDK_WORDS.chatsFailed(gotChats.error));
     if (r && gotResources.error !== null) says.push(CMDK_WORDS.resourcesFailed(gotResources.error));

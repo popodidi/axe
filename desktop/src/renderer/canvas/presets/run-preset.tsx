@@ -9,11 +9,19 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import type { RefsBatchSnapshot, RunsListSnapshot } from "@axe-os/data-hub";
+import {
+  asItem,
+  type CanvasBoxHost,
+  contextLabel,
+  OUTCOME_LABEL,
+  type PaneInstance,
+  runChatId,
+  runNotice,
+  runOutcome,
+} from "@axe-os/client-core";
 import { usePageFind } from "../../find/find";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useWorkspaceStore } from "../../workspace-store";
 import { PaneHeaderSlot } from "../pane-header-slot";
-import { asItem, contextLabel, OUTCOME_LABEL, runChatId, runNotice, runOutcome } from "@axe-os/client-core";
 import { RunStatus, RunView, useRun } from "./run-view";
 import styles from "./run-view.module.css";
 

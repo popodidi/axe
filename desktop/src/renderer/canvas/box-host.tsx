@@ -10,19 +10,20 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import type { HubAction, HubActionResult, TouchScope, ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
-import type {
-  CanvasBoxHost,
-  PaneBadge,
-  PaneConfigSnapshot,
-  PaneInstance,
-  ReadinessState,
-  LinkModifiers,
-  ResourceOpenRef,
-} from "../../shared/canvas/contract";
+import {
+  type CanvasBoxHost,
+  type LinkModifiers,
+  type PaneBadge,
+  type PaneConfigSnapshot,
+  type PaneInstance,
+  type ReadinessState,
+  type ResourceOpenRef,
+  resourceRefToLink,
+} from "@axe-os/client-core";
 import { useAxe } from "../api";
 import { hubClientFor } from "../hub-client";
 import { useWorkspaceStore } from "../workspace-store";
-import { linkOptions, resourceRefToLink } from "../link-router";
+import { linkOptions } from "../link-router";
 import { useLinkDispatch } from "./link-context";
 
 export function useCanvasBoxHost({

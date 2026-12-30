@@ -34,8 +34,8 @@ async function open(i: CmdkResult): Promise<string> {
   if (i.url) await follow(i.url);
   else if (i.overview) await follow(i.overview);
   else if (i.resource) {
-    const { kind, id, name } = i.resource;
-    await follow(kind === "doc" ? docTarget(id) : kind === "blob" ? blobTarget(id, name) : `task:${id}`);
+    const { kind, id, name, ref } = i.resource;
+    await follow(i.kind === "widget" ? ref : kind === "doc" ? docTarget(id) : kind === "blob" ? blobTarget(id, name) : `task:${id}`);
   } else if (i.bot !== null) {
     const r = await act({ type: "pairChat", bot: i.bot });
     if (!r.ok) return r.error;
@@ -45,7 +45,7 @@ async function open(i: CmdkResult): Promise<string> {
 }
 
 /** The pin a found row can become. */
-const pinOfResult = (i: CmdkResult) => (i.overview ? `widget:${i.overview}` : i.resource?.kind === "doc" ? `doc:${i.resource.id}` : null);
+const pinOfResult = (i: CmdkResult) => (i.overview ? `widget:${i.overview}` : i.kind === "widget" ? i.resource!.ref : i.resource?.kind === "doc" ? `doc:${i.resource.id}` : null);
 
 function Result({ i, q, now, pins }: { i: CmdkResult; q: string; now: number; pins: readonly Pin[] | null }) {
   const scale = useScale();

@@ -20,8 +20,7 @@ import type {
   ViewSnapshotFor,
   ViewSpec,
 } from "@axe-os/data-hub";
-import type { CanvasBoxHost } from "../../../shared/canvas/contract";
-import { DONE_MS, type Finished, type NodeRuntimes, type Samples } from "@axe-os/client-core";
+import { type CanvasBoxHost, DONE_MS, type Finished, type NodeRuntimes, type Samples } from "@axe-os/client-core";
 import { useNodeRuntimes } from "./node-runtimes";
 import { DoneTracker } from "./pulse-done";
 import { dayKey, DAYS, digestAttention, digestCost, digestHistory, lastDays, taskOwners, type Attention, type Cost, type History } from "./pulse-stats";

@@ -9,8 +9,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Skeleton } from "@axe-os/ui";
 import type { StatsCostSnapshot } from "@axe-os/data-hub";
+import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
 import { usePageFind } from "../../find/find";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { useWorkspaceStore } from "../../workspace-store";
 import styles from "./cost-preset.module.css";
 

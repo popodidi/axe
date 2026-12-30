@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { useRef } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RunLogLine, RunMeta, Task, TaskEvent, TaskRun } from "@axe-os/api-types";
-import type { PaneInstance } from "../../../shared/canvas/contract";
+import type { PaneInstance } from "@axe-os/client-core";
 import { MockApi } from "../../../test/mock-api";
 import { AxeContext } from "../../api";
 import { createWorkspaceStore, WorkspaceContext } from "../../workspace-store";
