@@ -1872,6 +1872,15 @@ impl System {
         self.nodes[n].calls.retain(|c| c.id != id);
     }
 
+    /// Notice `id` of `n` tells of a trouble that another node told of, by the
+    /// same name: it wakes nobody again.
+    pub fn told_before(&mut self, n: Node, id: u64) {
+        let mut calls = self.nodes[n].calls.iter_mut();
+        if let Some(c) = calls.find(|c| c.id == id) {
+            c.answered = Some(Reply::Done);
+        }
+    }
+
     /// The server sent `n` a sign of life by itself: only to a quiet link.
     pub fn beats(&mut self, n: Node) -> Res {
         let now = self.now;

@@ -1113,6 +1113,12 @@ impl Whole {
                     );
                 }
                 at.report = Some(r.clone());
+                // Its loop read the list it answers.
+                let read = at.unread && r.seq == at.seq;
+                if read {
+                    at.unread = false;
+                    self.numbers(n);
+                }
             }
             _ => {}
         }

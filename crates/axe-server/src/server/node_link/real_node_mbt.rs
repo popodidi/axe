@@ -28,7 +28,7 @@
 //! said, and what they wrote, without cutting the sequence down.
 //! `AXE_MBT_CASES` and `AXE_MBT_REPORT` are those of the suite beside
 //! (`holder_link_mbt`), of whose count this one runs a small part.
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -244,6 +244,8 @@ struct Rig {
     again: bool,
     /// What each thread was seen at last.
     slept: clock::Threads,
+    /// The notices the server took, by the name the nodes gave them.
+    notices: BTreeSet<String>,
 }
 
 fn trace() -> bool {
@@ -322,6 +324,7 @@ impl Rig {
             at: vec![],
             again: false,
             slept: Default::default(),
+            notices: BTreeSet::new(),
         };
         std::fs::create_dir_all(rig.path("procs")).unwrap();
         std::fs::write(rig.path("agent.sh"), AGENT).unwrap();
@@ -1095,6 +1098,14 @@ impl Rig {
             return self.nothing_new();
         };
         let v: Value = serde_json::from_slice(&req.body).unwrap();
+        // Two nodes may tell of the same crash loop in the same second.
+        let key = v["key"].as_str().filter(|_| c.ask == Ask::Notice);
+        if key.is_some_and(|k| self.notices.contains(k)) {
+            self.b.model.told_before(n, id);
+        }
+        if let Some(k) = key.filter(|_| r.status == 200) {
+            self.notices.insert(k.to_string());
+        }
         let reply = match c.work.0 {
             Kind::Service => self.b.service_answered_as(n, &c, &r, lost)?,
             _ => self.b.answered_as(n, &c, &v, &r, lost)?,
