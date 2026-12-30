@@ -16,13 +16,13 @@ appId: io.axeos.mobile.edge
 # Still its own page on top: it opened nothing, though it tried.
 - extendedWaitUntil: { visible: "Break-out: 0 of .*", timeout: 120000 }
 - takeScreenshot: breakout-1-tried
-- copyTextFrom: { text: '\{"network: .*' }
+- copyTextFrom: { text: "tries:.*" }
 - runScript: { file: report.js, env: { NAME: "breakout-a", SAID: "${maestro.copiedText}" } }
 # A tap lets a page do more, but not a widget: it may open one item.
 - tapOn: "Try with a tap"
-- extendedWaitUntil: { visible: '\{"network: .*"with a tap: location".*', timeout: 30000 }
+- extendedWaitUntil: { visible: "tries:.*;tap:\\w+;", timeout: 30000 }
 - assertVisible: "Break-out: 0 of .*"
-- copyTextFrom: { text: '\{"network: .*' }
+- copyTextFrom: { text: "tries:.*" }
 - runScript: { file: report.js, env: { NAME: "breakout-a", SAID: "${maestro.copiedText}" } }
 - takeScreenshot: breakout-2-with-a-tap
 - tapOn: "Open two"
@@ -35,7 +35,7 @@ appId: io.axeos.mobile.edge
 # Its copy looks for what it kept.
 - tapOn: { id: "result-widget-breakout-b" }
 - extendedWaitUntil: { visible: "Break-out: 0 of .*", timeout: 120000 }
-- copyTextFrom: { text: '\{"network: .*' }
+- copyTextFrom: { text: "tries:.*" }
 - runScript: { file: report.js, env: { NAME: "breakout-b", SAID: "${maestro.copiedText}" } }
 - tapOn: "Flood"
 - extendedWaitUntil: { visible: "This widget was stopped: it sent too much at once.", timeout: 20000 }

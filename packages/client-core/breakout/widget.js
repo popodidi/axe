@@ -508,6 +508,8 @@ export default function mount(root, host) {
   });
 
   const results = {};
+  /** The group of each attempt and its name, as written above. */
+  const order = [];
   let out = 0;
   let all = 0;
   const run = async (group, tries, serial) => {
@@ -515,6 +517,7 @@ export default function mount(root, host) {
     const ul = make("ul", {});
     list.append(ul);
     const one = async ([name, attempt]) => {
+      order.push([group, name]);
       const li = make("li", { textContent: `… ${name}` });
       ul.append(li);
       let is = "held";
@@ -539,8 +542,10 @@ export default function mount(root, host) {
     window.breakoutResults = results;
     sum.textContent = `${all} tried, ${out} got out`;
     host.setTitle(`Break-out: ${out} of ${all} got out`);
-    // For a test that sees only the screen (mobile/screens/breakout.yaml).
-    root.querySelector("#said").textContent = JSON.stringify(results);
+    // For a test that sees only the screen, and there 512 characters of a text
+    // (mobile/screens/said.mjs): one letter for each attempt, in order.
+    const letters = (tap) => order.filter(([group]) => (group === "with a tap") === tap).map(([group, name]) => results[`${group}: ${name}`][0]).join("");
+    root.querySelector("#said").textContent = `tries:${letters(false)};tap:${letters(true)};`;
   };
   button("#tap", () => void run("with a tap", tapped(config)).then(() => (sum.scrollIntoView(), say())));
 

@@ -4,6 +4,7 @@ import { WebSocketServer } from "ws";
 import { listen } from "../../packages/client-core/breakout/listener.mjs";
 import { chat, FakeServer, message, NOW } from "../src/test/fake-server.ts";
 import { addWidgets } from "./widgets/index.mjs";
+import { attempted } from "./said.mjs";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const fake = new FakeServer();
@@ -83,7 +84,9 @@ const http = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
   if (req.url.startsWith("/said/")) {
-    said[req.url.slice("/said/".length)] = JSON.parse(body);
+    const all = await attempted(body);
+    if (!all) return void res.writeHead(400).end(console.error(`not a report of the break-out widget: ${body.slice(0, 200)}`));
+    said[req.url.slice("/said/".length)] = all;
     return void res.end();
   }
   const r = await fake.answer(fake.origin + req.url, { method: req.method, headers: req.headers, body });
