@@ -11,7 +11,7 @@
  * to reuse it. Needs a display: under `xvfb-run -a` on headless Linux.
  */
 import { _electron as electron, expect, test } from "@playwright/test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { axeBinary, LocalAxe } from "./axe-server";
@@ -105,7 +105,8 @@ test("the composer records from a (fake) microphone, transcribes, and sends only
   await page.getByRole("button", { name: "Start voice input" }).click();
   const strip = page.getByTestId("voice-strip");
   await expect(strip).toHaveAttribute("data-voice", "recording", { timeout: 15_000 });
-  await expect(strip.getByRole("status")).toHaveAttribute("aria-label", "Recording 0:02", { timeout: 10_000 });
+  await expect(strip.getByRole("status")).toHaveText("Listening…");
+  await page.waitForTimeout(2_000);
   await strip.getByRole("button", { name: "Stop and edit" }).click();
   // The tone is not speech: the WebM decodes and the engine runs, but adds
   // no words (or a few); either way the field keeps the draft and nothing
@@ -122,5 +123,62 @@ test("the composer records from a (fake) microphone, transcribes, and sends only
     .toEqual([draft]);
   ({ messages } = await axe.api<{ messages: { sender: string; text: string }[] }>("GET", `/api/chats/${chat.id}/messages`));
   expect(messages.filter((m) => m.sender === "owner").length).toBe(1);
+  await app.close();
+});
+
+test("live text: the microphone's audio reaches the helper while it is recorded", async () => {
+  // Stand-ins for the two programs beside the app's axe: one lists Parakeet as
+  // installed, the other says how much audio it heard so far.
+  const bin = mkdtempSync(join(tmpdir(), "axe-desktop-bin-"));
+  const program = (name: string, js: string) => {
+    writeFileSync(join(bin, name), `#!${process.execPath}\n${js}`);
+    chmodSync(join(bin, name), 0o755);
+    return join(bin, name);
+  };
+  const id = "parakeet-tdt-0.6b-v2";
+  const model = { id, label: "Parakeet v2", blurb: "", size_bytes: 1, languages: ["en"], status: "installed", dir: bin };
+  const stand = program("axe", `console.log(${JSON.stringify(JSON.stringify({ configured: null, active: id, default: id, voice_default: id, models: [model] }))});`);
+  program(
+    "axe-parakeet",
+    `let bytes = 0;
+const say = (e) => console.log(JSON.stringify(e));
+say({ event: "ready", ms: 1 });
+require("node:readline").createInterface({ input: process.stdin }).on("line", (l) => {
+  const { op, id, pcm } = JSON.parse(l);
+  if (op === "start") bytes = 0;
+  if (op === "audio") { bytes += Buffer.from(pcm, "base64").length; say({ event: "partial", id, fixed: "", text: "heard " + Math.floor(bytes / 32000) }); }
+  if (op === "end") say({ event: "final", id, text: "heard " + (bytes / 32000).toFixed(1) + " seconds", whole: true });
+}).on("close", () => process.exit(0));
+`,
+  );
+  const app = await electron.launch({
+    args: [resolve(import.meta.dirname, "../.."), "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      HOME: join(axe.dir, "desktop-home"),
+      DISPLAY: process.env.DISPLAY ?? "",
+      XAUTHORITY: process.env.XAUTHORITY ?? "",
+      AXE_SERVER: axe.url,
+      AXE_TOKEN_FILE: join(axe.dir, "no-token"),
+      AXE_DESKTOP_USER_DATA: mkdtempSync(join(tmpdir(), "axe-desktop-voice-")),
+      AXE_DESKTOP_BUNDLED_AXE: stand,
+    },
+  });
+  const page = await app.firstWindow();
+  const composer = page.getByLabel("Message", { exact: true });
+  await page.getByRole("button", { name: "Start voice input" }).click({ timeout: 30_000 });
+  const live = composer.locator("[data-live-text]");
+  await expect(live).toHaveText(/heard 1/, { timeout: 15_000 });
+  await expect(live).toHaveText(/heard 2/);
+  await page.getByRole("button", { name: "Stop and edit" }).click();
+  await expect(composer).toHaveText(/^heard [2-5]\.\d seconds$/);
+
+  // Closing the window stops the microphone, also when the app stays.
+  await composer.fill("");
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  await expect(live).toHaveText(/heard 1/, { timeout: 15_000 });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send("axe:window-closed"));
+  await expect(page.getByTestId("voice-strip")).toHaveCount(0);
+  await expect(composer).toHaveText("");
   await app.close();
 });
