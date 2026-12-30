@@ -199,7 +199,7 @@ function defaultConfigurePartition(partition: string, onNetworkBlocked: (url: st
       if (asset) {
         return new Response(asset.body, {
           status: 200,
-          headers: { "content-type": asset.contentType, "content-security-policy": WIDGET_SANDBOX_CSP },
+          headers: { "content-type": asset.contentType, "content-security-policy": WIDGET_SANDBOX_CSP, "x-dns-prefetch-control": "off" },
         });
       }
       return new Response("Not Found", { status: 404 });

@@ -729,7 +729,7 @@ describe("axe-widget://sandbox/ assets", () => {
   it("serves the page, the Quiet tokens and the bootstrap, and nothing else", () => {
     const page = sandboxAsset("axe-widget://sandbox/index.html");
     expect(page?.contentType).toMatch(/^text\/html/);
-    expect(page?.body).toContain('<link rel="stylesheet" href="axe-widget://sandbox/tokens.css">');
+    expect(page?.body).toContain('@import "tokens.css"');
 
     const tokens = sandboxAsset("axe-widget://sandbox/tokens.css");
     expect(tokens?.contentType).toMatch(/^text\/css/);

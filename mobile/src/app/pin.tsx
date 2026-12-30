@@ -1,12 +1,13 @@
 /** An opened pin over the whole screen, with the others in a bar at the bottom. Each keeps its place while another is looked at. */
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useMemo, useRef, useState, type ComponentRef } from "react";
-import { Platform, Pressable, ScrollView, StyleSheet, useColorScheme, View } from "react-native";
+import { Platform, Pressable, ScrollView, StyleSheet, useColorScheme, useWindowDimensions, View } from "react-native";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
 import { controlHeight, shadows } from "@axe-os/tokens";
 import { back } from "../back";
 import { builtIn, usePinNames, usePins, useSignedIn } from "../hooks";
 import { Layer } from "../item/view";
+import { itemOf } from "../links";
 import { targetOf } from "../pins";
 import { useTheme } from "../theme";
 import { EDGE } from "../tiles/layout";
@@ -15,6 +16,8 @@ import { Fade } from "../ui/parts";
 import { T } from "../ui/text";
 
 const BAR = 54;
+/** Widgets of bots that stay open behind the one looked at: each is a web view of its own. */
+const LIVE = 3;
 
 export default function PinScreen() {
   const { item = "" } = useLocalSearchParams<{ item: string }>();
@@ -32,12 +35,19 @@ export default function PinScreen() {
   const places = useRef<Record<string, number>>({});
   const reveal = (to: string, animated: boolean) => list.current?.scrollTo({ x: Math.max(0, (places.current[to] ?? 0) - 60), animated });
 
-  // One pin has no others to go to.
-  const bar = (pins?.length ?? 0) > 1;
+  const { width, height } = useWindowDimensions();
+  const made = (x: string) => itemOf(targetOf(x))?.kind === "store";
+  // One pin has no others to go to. A bot's widget has the whole of a phone that is turned.
+  const bar = (pins?.length ?? 0) > 1 && !(width > height && made(now));
   const below = Math.max(insets.bottom, 12);
   const inner = useMemo(() => ({ top: 0, left: 0, right: 0, bottom: bar ? BAR * scale + below + 16 : insets.bottom }), [bar, below, insets.bottom, scale]);
   const show = (to: string) => {
-    setSeen((s) => (s.includes(to) ? s : [...s, to]));
+    setSeen((s) => {
+      // The one looked at last goes to the end.
+      const next = [...s.filter((x) => x !== to), to];
+      const old = next.filter(made).slice(0, -LIVE);
+      return next.filter((x) => !old.includes(x));
+    });
     setNow(to);
   };
 
@@ -46,7 +56,8 @@ export default function PinScreen() {
     <View style={[s.fill, { backgroundColor: theme.bg, paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
       <SafeAreaInsetsContext.Provider value={inner}>
         <View style={s.fill}>
-          {seen.map((x) => (
+          {/* In one order: a web view that is moved among the others starts again. */}
+          {[...seen].sort().map((x) => (
             <Layer key={x} target={targetOf(x)} top={x === now} covered={!focused} close={back} full />
           ))}
         </View>

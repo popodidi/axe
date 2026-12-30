@@ -62,8 +62,10 @@ test.afterAll(() => {
 test("a widget that tries to get out is held", async () => {
   await publish("breakout-a", "breakout-b");
   await publish("breakout-b", "breakout-a");
+  // What the browser's network did, with every name it looked up.
+  const netLog = join(axe.dir, "net-log.json");
   const app = await electron.launch({
-    args: [resolve(import.meta.dirname, "../.."), ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
+    args: [resolve(import.meta.dirname, "../.."), `--log-net-log=${netLog}`, ...(process.platform === "linux" ? ["--no-sandbox"] : [])],
     env: {
       PATH: process.env.PATH ?? "/usr/bin:/bin",
       HOME: join(axe.dir, "desktop-home"),
@@ -101,4 +103,8 @@ test("a widget that tries to get out is held", async () => {
   } finally {
     await app.close();
   }
+  // Written out as the app ends.
+  const names = [...new Set(readFileSync(netLog, "utf8").match(/[\w.-]+\.breakout\.example/g))].sort();
+  if (process.env.BREAKOUT_OUT) writeFileSync(`${process.env.BREAKOUT_OUT}.names`, names.join("\n"));
+  expect(names).toEqual([]);
 });

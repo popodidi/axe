@@ -23,6 +23,7 @@ import {
   type PaneConfigSnapshot,
   type PaneInstance,
   type ResourceOpenRef,
+  resourceRefToLink,
   storeWidgetIdFromPath,
   storeWidgetRef,
 } from "@axe-os/client-core";
@@ -40,7 +41,7 @@ import { TaskPreset } from "../canvas/presets/task-preset";
 import { hubClientFor } from "../hub-client";
 import { focusActiveChatComposer, useHudStore, type PaneView, type PreviewModalItem } from "../hud-store";
 import { holdKeySurface, lastKeySurface } from "../key-scope";
-import { linkOptions, resourceRefToLink, windowOpenOptions, type AppLinkOptions } from "../link-router";
+import { linkOptions, windowOpenOptions, type AppLinkOptions } from "../link-router";
 import { useWorkspaceStore } from "../workspace-store";
 import styles from "./preview-modal.module.css";
 

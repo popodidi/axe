@@ -50,6 +50,8 @@ export type WidgetSessionDeps = {
   onOpen: (ref: ResourceOpenRef, modifiers: LinkModifiers) => void;
   onState: (uiState: Record<string, unknown>) => void;
   onBlocked: (kind: WidgetBlockedEvent["kind"], detail: string) => void;
+  /** It asked for an item without a press the host saw; nothing opens. */
+  onUnpressed?: (ref: ResourceOpenRef) => void;
   /** It has one more or one less open view. */
   onSubscriptions?: () => void;
 };
@@ -189,6 +191,7 @@ export class WidgetSession {
         if (!ref) return;
         if (!this.takePress(at ?? this.now())) {
           this.deps.onBlocked("link", `openResource ${ref.kind}: no click or key press in the widget just before`);
+          this.deps.onUnpressed?.(ref);
           return;
         }
         this.deps.onOpen(ref, validateLinkModifiers(msg.modifiers));

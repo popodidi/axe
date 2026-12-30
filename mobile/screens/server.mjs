@@ -1,7 +1,9 @@
 /** The tests' made-up server (src/test/fake-server.ts) on a real port, for the app on an emulator or simulator. */
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
+import { listen } from "../../packages/client-core/breakout/listener.mjs";
 import { chat, FakeServer, message, NOW } from "../src/test/fake-server.ts";
+import { addWidgets } from "./widgets/index.mjs";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const fake = new FakeServer();
@@ -27,6 +29,14 @@ fake.messages = [
   message(211, 22, "bot:harbor", "Found it: the feed ends at midnight."),
   message(212, 21, "owner", "Good. Put it on staging first."),
 ];
+
+// Where the break-out widget tries to get to, as this phone reaches it. The
+// walk fails when anything was heard there (screens.sh asks /heard).
+const OUT = Number(process.env.OUT_PORT ?? 8788);
+const outside = await listen(OUT);
+const near = process.env.OUT_HOST ?? "127.0.0.1";
+addWidgets(fake, { beacon: `http://${near}:${OUT}`, udp: `${near}:${OUT}` });
+fake.messages.push(message(213, 2, "bot:harbor", "How full the calendar is, live: widget:calendar-load", { refs: [{ kind: "widget", id: "calendar-load" }] }));
 
 const GIB = 2 ** 30;
 fake.nodes = [
@@ -60,9 +70,14 @@ const started = Date.now();
 const today = (json) => json.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => new Date(Date.parse(at) - NOW + started).toISOString());
 
 const http = createServer(async (req, res) => {
+  if (req.url === "/heard") return void res.end(JSON.stringify(outside.heard));
   let body = "";
   for await (const chunk of req) body += chunk;
   const r = await fake.answer(fake.origin + req.url, { method: req.method, headers: req.headers, body });
+  if (r.body) {
+    const { value } = await r.body.getReader().read();
+    return void res.writeHead(r.status, { "content-type": "application/octet-stream" }).end(value);
+  }
   res.writeHead(r.status, { "content-type": "application/json" });
   res.end(today(await r.text()));
 });

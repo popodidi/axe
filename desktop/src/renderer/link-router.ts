@@ -37,7 +37,6 @@ import {
   parseRef,
   parseRunId,
   portalPath,
-  type ResourceOpenRef,
   storeWidgetIdFromPath,
   storeWidgetManifestPath,
   storeWidgetRef,
@@ -108,22 +107,6 @@ export function linkOptions(e: LinkModifiers = {}): LinkPlace {
  *  from a plain `target="_blank"` click, so both preview. */
 export function windowOpenOptions(disposition: string | undefined): LinkPlace {
   return disposition === "background-tab" ? { pane: true } : {};
-}
-
-/** The link a widget's `openResource` names, or null when malformed. */
-export function resourceRefToLink(ref: ResourceOpenRef): string | null {
-  switch (ref.kind) {
-    case "doc":
-      return typeof ref.resource.path === "string" ? `doc:${ref.resource.path}` : null;
-    case "task":
-      return typeof ref.resource.taskId === "number" ? `task:${ref.resource.taskId}` : null;
-    case "blob":
-      return typeof ref.resource.sha256 === "string" ? `blob:${ref.resource.sha256}` : null;
-    case "chat":
-      return typeof ref.resource.chatId === "number" ? `chat:${ref.resource.chatId}` : null;
-    case "browser":
-      return typeof ref.resource.url === "string" ? ref.resource.url : null;
-  }
 }
 
 export type AppLinkOptions = {

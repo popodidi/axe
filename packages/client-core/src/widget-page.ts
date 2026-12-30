@@ -1,31 +1,37 @@
 /**
  * The page a bot-made widget runs in, on Desktop and on the phone: an empty
  * document under `WIDGET_SANDBOX_CSP`, and the script that gives the widget
- * its read-only host. The app serves both from its own scheme.
+ * its read-only host. The app serves both from an address of its own, with the
+ * CSP and `X-DNS-Prefetch-Control: off` as headers too. The page has no `link`
+ * element: a widget could give it another address (widget-guard.ts).
  */
+import { SANDBOX_GUARD_JS } from "./widget-guard";
 import { WIDGET_SANDBOX_CSP } from "./widget-sandbox";
 
 export const SANDBOX_HTML = `<!doctype html>
 <html data-theme="dark">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${WIDGET_SANDBOX_CSP}">
-<link rel="stylesheet" href="axe-widget://sandbox/tokens.css">
+<style>@import "tokens.css";</style>
 </head>
 <body data-theme="dark">
 <div id="root"></div>
-<script src="axe-widget://sandbox/bootstrap.js"></script>
+<script src="bootstrap.js"></script>
 </body>
 </html>`;
 
 /**
- * Bootstrap script served from `axe-widget://sandbox/bootstrap.js` ('self').
+ * Bootstrap script, `bootstrap.js` beside the page ('self').
  * Wires the transferred `MessagePort` into a read-only `CanvasBoxHost` SDK
  * and dynamically imports the verified immutable widget bundle via a `blob:` URL.
  */
-export const SANDBOX_BOOTSTRAP_JS = `(() => {
+export const SANDBOX_BOOTSTRAP_JS = `${SANDBOX_GUARD_JS}(() => {
   "use strict";
   let port = null;
+  // A phone's port carries text only.
+  let asText = false;
   let cleanupFn = null;
   let subSeq = 1;
   const subHandlers = new Map();
@@ -57,7 +63,7 @@ export const SANDBOX_BOOTSTRAP_JS = `(() => {
   }
 
   function post(msg) {
-    if (port) port.postMessage(msg);
+    if (port) port.postMessage(asText ? JSON.stringify(msg) : msg);
   }
 
   function applyTheme(t) {
@@ -173,12 +179,15 @@ export const SANDBOX_BOOTSTRAP_JS = `(() => {
 
   window.addEventListener("message", (event) => {
     // The host's port comes first, before the widget runs; a later one is the widget's own.
-    if (port || event.source !== window) return;
+    // From Android itself a message has no source.
+    if (port || (event.source !== window && event.source !== null)) return;
     const data = event.data;
-    if (!data || data.type !== "__axe_widget_port__" || !event.ports || !event.ports[0]) return;
+    const text = data === "__axe_widget_port__";
+    if (!data || !(text || data.type === "__axe_widget_port__") || !event.ports || !event.ports[0]) return;
     port = event.ports[0];
+    asText = text;
     port.onmessage = (ev) => {
-      const msg = ev.data;
+      const msg = asText ? JSON.parse(ev.data) : ev.data;
       if (!msg || typeof msg !== "object") return;
       if (msg.type === "init") {
         env.paneId = msg.paneId;

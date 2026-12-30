@@ -9,6 +9,7 @@ import { BlobView } from "./blob";
 import { DocView } from "./doc";
 import { OtherView } from "./other";
 import { RunView } from "./run";
+import { StoreWidgetView } from "./store-widget";
 import { SheetContext, type Sheet } from "./sheet";
 import { TaskView } from "./task";
 import { WidgetView } from "./widget";
@@ -27,6 +28,8 @@ function ItemView({ item }: { item: Item }) {
       return <WidgetView entry={widgetOf(item.id) as DescribedWidget} />;
     case "pulse":
       return <PulseView />;
+    case "store":
+      return <StoreWidgetView item={item} />;
     case "other":
       return <OtherView item={item} />;
   }

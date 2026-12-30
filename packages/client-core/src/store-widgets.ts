@@ -90,7 +90,7 @@ export function storeWidgetFromDoc(
 }
 
 /** The bot that made a widget, from the versions of its manifest doc (newest first): the first bot to write it, or none. */
-export function widgetMaker(versions: readonly { author: string }[]): string | null {
-  const by = versions.findLast((v) => v.author.startsWith("bot:"))?.author;
+export function widgetMaker(versions: readonly { author?: string }[]): string | null {
+  const by = versions.findLast((v) => v.author?.startsWith("bot:"))?.author;
   return by ? by.slice("bot:".length) : null;
 }

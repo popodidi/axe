@@ -11,7 +11,7 @@ import type { LinkModifiers, WidgetManifest, PaneBadge, ReadinessState, Requeste
 /** Strict all-channel CSP enforced on every generated widget sandbox
  * (`'self'` styles: the Quiet `axe-widget://sandbox/tokens.css`). */
 export const WIDGET_SANDBOX_CSP =
-  "default-src 'none'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; navigate-to 'none'; frame-src 'none'";
+  "default-src 'none'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; navigate-to 'none'; frame-src 'none'; require-trusted-types-for 'script'; trusted-types default";
 
 /** Max generated widget JS bundle size loaded from `blob:<sha256>` (2 MiB). */
 export const MAX_WIDGET_BUNDLE_BYTES = 2 * 1024 * 1024;
@@ -342,4 +342,36 @@ export function validateLinkModifiers(raw: unknown): LinkModifiers {
   const m = raw as Record<string, unknown>;
   const held = (["metaKey", "ctrlKey", "shiftKey", "altKey"] as const).filter((k) => m[k] === true);
   return Object.fromEntries(held.map((k) => [k, true]));
+}
+
+/** What the reader is told a widget may read, by the view it asks for. */
+const READS: Record<string, string> = {
+  "stats.cost": "costs",
+  "stats.history": "past activity",
+  "stats.attention": "what waits for you",
+  "stats.flow": "how work moves",
+  "tasks.list": "tasks",
+  "task.detail": "tasks",
+  "task.events": "tasks",
+  "doc.detail": "docs",
+  "doc.log": "docs",
+  "doc.comments": "doc comments",
+  "blob.meta": "file names",
+  "tunnels.list": "tunnels",
+  "tunnels.detail": "tunnels",
+  "bots.list": "bots",
+  "nodes.list": "nodes",
+  "runtimes.list": "runtimes",
+  "services.list": "services",
+  "node.metrics": "how busy nodes are",
+  "goals.list": "goals",
+  "routines.list": "routines",
+};
+
+/** One sentence: what a widget can read, and that it is all. */
+export function readsOf(manifest: WidgetManifest): string {
+  const names = [...new Set(authorizeTier2Capabilities(manifest).map((c) => READS[c.view] ?? c.view))];
+  if (!names.length) return "It can read nothing here.";
+  const last = names.pop()!;
+  return `It can read ${names.length ? `${names.join(", ")} and ${last}` : last}, and nothing else.`;
 }

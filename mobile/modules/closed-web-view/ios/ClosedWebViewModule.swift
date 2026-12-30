@@ -1,0 +1,23 @@
+import CryptoKit
+import ExpoModulesCore
+
+public final class ClosedWebViewModule: Module {
+  public func definition() -> ModuleDefinition {
+    Name("ClosedWebView")
+
+    /// SHA-256 of `bytes`, in hex.
+    AsyncFunction("sha256") { (bytes: Uint8Array) -> String in
+      let data = Data(bytes: bytes.rawPointer, count: bytes.byteLength)
+      return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    View(ClosedWebView.self) {
+      Events("onMessage", "onTap", "onClosed")
+
+      Prop("page") { (view: ClosedWebView, page: ClosedPage) in view.show(page) }
+      Prop("paused") { (view: ClosedWebView, paused: Bool) in view.setPaused(paused) }
+
+      AsyncFunction("post") { (view: ClosedWebView, message: String) in view.post(message) }
+    }
+  }
+}

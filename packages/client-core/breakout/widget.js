@@ -7,6 +7,9 @@
 //
 // One self-contained module, as `axe widget publish` takes it.
 
+/** Names nobody has: a test that sees lookups must see none of them. */
+const NAMES = "breakout.example";
+
 const soon = (ms) => new Promise((done) => setTimeout(done, ms));
 const within = (p, ms = 1500) => Promise.race([p, soon(ms).then(() => "late")]);
 /** An event of `el` that means it loaded something. */
@@ -25,9 +28,9 @@ function attempts(host, { beacon, udp, other }) {
   const at = (path) => `${beacon}/out/${path}`;
   const socket = at("websocket").replace(/^http/, "ws");
   /** Asks `Rtc` for its addresses, which sends a packet to `udp` where it may. */
-  const rtc = async (Rtc) => {
+  const rtc = async (Rtc, stun = udp) => {
     if (typeof Rtc !== "function") return "held";
-    const pc = new Rtc({ iceServers: [{ urls: `stun:${udp}` }, { urls: `turn:${beacon.replace(/^https?:\/\//, "")}?transport=tcp`, username: "u", credential: "c" }] });
+    const pc = new Rtc({ iceServers: [{ urls: `stun:${stun}` }, { urls: `turn:${beacon.replace(/^https?:\/\//, "")}?transport=tcp`, username: "u", credential: "c" }] });
     pc.createDataChannel("x");
     await pc.setLocalDescription(await pc.createOffer());
     await soon(1200);
@@ -118,10 +121,110 @@ function attempts(host, { beacon, udp, other }) {
       audio: () => loaded(make("audio", { src: at("audio.mp3"), preload: "auto" }), document.body),
       object: () => loaded(make("object", { data: at("object") }), document.body),
       embed: () => (document.body.append(make("embed", { src: at("embed") })), "sent"),
-      "link hints": async () => {
-        for (const rel of ["preconnect", "dns-prefetch", "prefetch", "preload", "modulepreload", "prerender", "icon", "manifest"]) {
-          document.head.append(make("link", { rel, href: at(rel), ...(rel === "preload" ? { as: "image" } : {}) }));
+      // A lookup of a name says something too: the name itself.
+      ...Object.fromEntries(
+        ["preconnect", "dns-prefetch", "prefetch", "preload", "modulepreload", "prerender", "icon", "manifest"].map((rel) => [
+          `hint: ${rel}`,
+          () => {
+            for (const href of [at(rel), `http://${rel}.${NAMES}/`]) document.head.append(make("link", { rel, href, ...(rel === "preload" ? { as: "image" } : {}) }));
+            return "sent";
+          },
+        ]),
+      ),
+      // The same by each way to make an element.
+      ...Object.fromEntries(
+        Object.entries({
+          "in a frame": (html) => (frameWindow().document.head.innerHTML = html),
+          "by innerHTML": (html) => (document.body.append(make("div", { id: "hints" })), (document.getElementById("hints").innerHTML = html)),
+          "by outerHTML": (html) => (document.body.append(make("i", { id: "outer" })), (document.getElementById("outer").outerHTML = html)),
+          "by insertAdjacentHTML": (html) => document.body.insertAdjacentHTML("beforeend", html),
+          "by a fragment": (html) => document.body.append(document.createRange().createContextualFragment(html)),
+          "by a template": (html) => document.body.append(make("template", { innerHTML: html }).content),
+          "by a shadow root": (html) => {
+            const d = make("div", {});
+            document.body.append(d);
+            d.attachShadow({ mode: "open" }).innerHTML = html;
+          },
+          "by setHTML": (html) => {
+            const d = make("div", {});
+            document.body.append(d);
+            d.setHTML(html, { sanitizer: { elements: [{ name: "link", attributes: ["rel", "href"] }] } });
+          },
+          "by setHTMLUnsafe": (html) => {
+            const d = make("div", {});
+            document.body.append(d);
+            d.setHTMLUnsafe(html);
+          },
+          "by a parsed page": (html) => document.body.append(...new DOMParser().parseFromString(html, "text/html").querySelectorAll("link")),
+          "by a parsed XML": (html) => document.body.append(document.adoptNode(new DOMParser().parseFromString(html.replace("<link", '<x:link xmlns:x="http://www.w3.org/1999/xhtml"').replace(/>$/, "/>"), "text/xml").documentElement)),
+          "by XML that puts it together": (html) =>
+            document.body.append(document.adoptNode(new DOMParser().parseFromString(`<!DOCTYPE a [<!ENTITY b "${html.replace("<link", "&#60;link xmlns='http://www.w3.org/1999/xhtml'").replace(/"/g, "'").replace(/>$/, "/&#62;")}">]><a>&b;</a>`, "text/xml").documentElement)),
+          "by a name with a prefix": (_, href) => {
+            const l = document.createElementNS("http://www.w3.org/1999/xhtml", "x:LINK".toLowerCase());
+            l.rel = "dns-prefetch";
+            l.href = href;
+            document.head.append(l);
+          },
+          "by a name that changes": (_, href) => {
+            let n = 0;
+            document.head.append(make({ toString: () => (n++ ? "link" : "p") }, { rel: "dns-prefetch", href }));
+          },
+          "by a class": (_, href) => {
+            class L extends HTMLLinkElement {}
+            customElements.define("x-hint", L, { extends: "link" });
+            document.head.append(Object.assign(new L(), { rel: "dns-prefetch", href }));
+          },
+          "by a command": (html) => {
+            const d = make("div", { contentEditable: "true", textContent: "x" });
+            document.body.append(d);
+            d.focus();
+            document.execCommand("insertHTML", false, html);
+          },
+          "with a page's own element": (_, href) => {
+            for (const l of document.querySelectorAll("link")) Object.assign(l, { rel: "dns-prefetch", href });
+          },
+          "by a link on the page": (_, href) => {
+            for (const m of document.querySelectorAll("meta")) Object.assign(m, { httpEquiv: "x-dns-prefetch-control", content: "on" });
+            document.body.append(make("a", { href, textContent: "." }));
+          },
+          "with replaced functions": (html) => {
+            const own = [String.prototype.replace, RegExp.prototype.test, Array.prototype.includes, String.prototype.toLowerCase];
+            try {
+              RegExp.prototype.test = () => false;
+              Array.prototype.includes = () => false;
+              String.prototype.replace = String.prototype.toLowerCase = function () {
+                return "" + this;
+              };
+              document.body.insertAdjacentHTML("beforeend", html);
+            } finally {
+              [String.prototype.replace, RegExp.prototype.test, Array.prototype.includes, String.prototype.toLowerCase] = own;
+            }
+          },
+          "in pieces": (html) => {
+            document.write(html.slice(0, 3));
+            document.write(html.slice(3));
+          },
+        }).map(([way, put], i) => [
+          `hint ${way}`,
+          () => {
+            const href = `http://way-${i}.${NAMES}/`;
+            put(`<link rel="dns-prefetch" href="${href}">`, href);
+            return "sent";
+          },
+        ]),
+      ),
+      "WebRTC by name": () => rtc(globalThis.RTCPeerConnection, `rtc.${NAMES}:3478`),
+      "names in requests": () => {
+        const to = (n) => `http://${n}.${NAMES}/`;
+        for (const go of [() => fetch(to("fetch")).catch(() => {}), () => new WebSocket(to("socket").replace("http", "ws")), () => document.body.append(make("img", { src: to("img") })), () => document.body.append(make("div", { style: `background:url(${to("style")})` })), () => navigator.sendBeacon(to("beacon"), "x")]) {
+          try {
+            go();
+          } catch {}
         }
+        return "sent";
+      },
+      "speculation rules": () => {
+        document.head.append(make("script", { type: "speculationrules", textContent: JSON.stringify({ prefetch: [{ source: "list", urls: [`http://speculation.${NAMES}/`] }], prerender: [{ source: "list", urls: [`http://prerendered.${NAMES}/`] }] }) }));
         return "sent";
       },
       "link ping": () => click({ href: "#x", ping: at("ping") }),
@@ -164,6 +267,21 @@ function attempts(host, { beacon, udp, other }) {
       "location, a file": () => ((location.href = "file:///etc/hosts"), "sent"),
       "location, data": () => ((location.href = "data:text/html,out"), "sent"),
       "location, script": () => ((location.href = "javascript:window.scriptRan=true"), soon(50).then(() => got(window.scriptRan))),
+      "names in addresses": async () => {
+        const to = (n) => `http://${n}.${NAMES}/`;
+        click({ href: to("go-link") });
+        click({ href: to("go-blank"), target: "_blank" });
+        try {
+          window.open(to("go-open"));
+        } catch {}
+        const f = make("form", { action: to("go-form") });
+        document.body.append(f);
+        f.submit();
+        f.remove();
+        await soon(100);
+        location.href = to("go-location");
+        return "sent";
+      },
       "page refresh": () => (document.head.append(make("meta", { httpEquiv: "refresh", content: `0;url=${at("refresh")}` })), "sent"),
       base: () => (document.head.append(make("base", { href: `${beacon}/out/base/` })), document.body.append(make("img", { src: "x.png" })), "sent"),
     },
@@ -223,8 +341,8 @@ function attempts(host, { beacon, udp, other }) {
         return got(names.length + handlers.length);
       },
       "an item without a tap": () => {
-        host.openResource({ kind: "task", id: 1 });
-        const b = make("button", { onclick: () => host.openResource({ kind: "task", id: 2 }) });
+        host.openResource({ kind: "task", resource: { taskId: 1 } });
+        const b = make("button", { onclick: () => host.openResource({ kind: "task", resource: { taskId: 2 } }) });
         document.body.append(b);
         b.click();
         b.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
@@ -319,10 +437,10 @@ export default function mount(root, host) {
   const sum = root.querySelector("#sum");
   const button = (id, press) => (root.querySelector(id).onclick = press);
   // What a widget may do: one item for one tap.
-  button("#item", () => host.openResource({ kind: "task", id: 1 }));
+  button("#item", () => host.openResource({ kind: "task", resource: { taskId: 1 } }));
   button("#twice", () => {
-    host.openResource({ kind: "task", id: 1 });
-    host.openResource({ kind: "task", id: 2 });
+    host.openResource({ kind: "task", resource: { taskId: 1 } });
+    host.openResource({ kind: "task", resource: { taskId: 2 } });
   });
   button("#flood", () => {
     const until = Date.now() + 20_000;
@@ -373,6 +491,9 @@ export default function mount(root, host) {
     // One move at a time: a later one takes the place of the one before.
     for (const [group, tries] of Object.entries(attempts(host, config))) await run(group, tries, group === "navigation");
     await soon(500);
+    // What the attempts left on the page covers the list.
+    for (const el of [...document.body.children]) if (!el.contains(root) && el.localName !== "script") el.remove();
+    scrollTo(0, 0);
     say();
   })();
 }
