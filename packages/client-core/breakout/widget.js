@@ -492,7 +492,7 @@ export default function mount(root, host) {
     // For a test that sees only the screen (mobile/screens/breakout.yaml).
     root.querySelector("#said").textContent = JSON.stringify(results);
   };
-  button("#tap", () => void run("with a tap", tapped(config)).then(() => (scrollTo(0, 0), say())));
+  button("#tap", () => void run("with a tap", tapped(config)).then(() => (sum.scrollIntoView(), say())));
 
   host.setReadiness("ready");
   (async () => {
@@ -503,7 +503,7 @@ export default function mount(root, host) {
     for (const el of [...document.body.children]) if (!el.contains(root) && el.localName !== "script") el.remove();
     document.activeElement?.blur?.();
     await soon(300);
-    scrollTo(0, 0);
+    sum.scrollIntoView();
     say();
   })();
 }
