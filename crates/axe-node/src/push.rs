@@ -318,7 +318,9 @@ pub fn stale_fence(e: &anyhow::Error) -> bool {
 /// doc ST-2 B). Runs on its own thread, so a node loop blocked on an unreachable server still fences.
 pub fn watch(push: Arc<Push>, stop: Arc<AtomicBool>) {
     let limit = self_fence();
-    while !stop.load(Ordering::SeqCst) {
+    // A node told to stop may still wait for the server's answer to a
+    // request: what it runs is fenced until its loop is done.
+    while !push.ending(&stop) {
         std::thread::sleep(Duration::from_millis(500));
         let silent = push.silent();
         if silent < limit {
@@ -388,6 +390,40 @@ mod tests {
         assert_eq!(fence_key("run_token", &bot).as_deref(), Some("bot_run:9"));
         assert_eq!(fence_key("bot_finish", &bot).as_deref(), Some("bot_run:9"));
         assert_eq!(fence_key("task", &bot), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_node_told_to_stop_fences_what_it_runs_until_its_loop_is_done() {
+        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        let mut sleeps = [(); 2].map(|_| {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("60").process_group(0).spawn().unwrap()
+        });
+        // The loop waits for an answer, the server silent for too long.
+        let p = Arc::new(Push::default());
+        p.held.store(true, Ordering::SeqCst);
+        *p.heard.lock().unwrap() = Instant::now() - self_fence();
+        p.pids.lock().unwrap().insert(1, sleeps[0].id());
+        let service = ("s".to_string(), sleeps[1].id());
+        p.service_pids.lock().unwrap().extend([service]);
+        let watching = {
+            let p = Arc::clone(&p);
+            std::thread::spawn(move || watch(p, Arc::new(AtomicBool::new(true))))
+        };
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut ended = [None; 2];
+        while ended.contains(&None) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+            ended = sleeps.each_mut().map(|c| c.try_wait().unwrap());
+        }
+        for c in &mut sleeps {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        assert_eq!(ended.map(|e| e.and_then(|s| s.signal())), [Some(9); 2]);
+        p.close(Duration::ZERO);
+        watching.join().unwrap();
     }
 
     /// Sends what is queued; how many frames.
