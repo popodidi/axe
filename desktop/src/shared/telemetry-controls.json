@@ -320,6 +320,7 @@
     "telegram-copy",
     "telegram-disable",
     "telegram-disconnect",
+    "telegram-done",
     "telegram-enable",
     "telegram-open",
     "telegram-pair",

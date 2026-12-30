@@ -21,6 +21,7 @@ import type { BotDetail, BotEdit } from "@axe-os/api-types";
 import type { BotSummary, BotView } from "../../shared/api-types";
 import { BOT_PARTS, type BotPart, type BotsPage } from "../../shared/settings-sections";
 import { unwrap, useAxe } from "../api";
+import { type Draft, draftKey, drafts, newBots } from "../bot-drafts";
 import { mayNot, Refusal, type BotRight, type BotWrites } from "../bot-writes";
 import { homeRuntimes, nodesOf, runtimeNamed, useBots, useLast, useView, type BotsData } from "../bots-data";
 import { decodeCost, usd } from "../canvas/presets/cost-preset";
@@ -40,7 +41,7 @@ import bot from "./bots-settings.module.css";
 
 const LIST: BotsPage = { k: "list" };
 const APPLIES = <span className={styles.hint}>Changes apply at once, on the server</span>;
-const RIGHTS: readonly BotRight[] = ["createBot", "renameBot", "pauseBot", "resumeBot", "stopBot", "resetBot", "archiveBot", "unarchiveBot", "runtime", "nodes", "about", "telegram"];
+const RIGHTS: readonly BotRight[] = ["createBot", "renameBot", "pauseBot", "resumeBot", "stopBot", "resetBot", "archiveBot", "unarchiveBot", "runtime", "nodes", "about", "names", "telegram"];
 
 /** Makes or finds the owner's chat with `name` and shows it, ready to type. */
 async function showChat(api: ReturnType<typeof useAxe>, store: HudStore, name: string) {
@@ -49,28 +50,6 @@ async function showChat(api: ReturnType<typeof useAxe>, store: HudStore, name: s
   s.open();
   s.setChat(chat.id);
   s.focusComposer(chat.id);
-}
-
-// ---- what is written and not saved yet ----------------------------------------
-
-/** `base`: the text the edit was made from. */
-type Draft = { base: string; text: string };
-const drafts = new Map<string, Draft>();
-const news = new Map<string, NewBotDraft>();
-/** Forgets what was written (tests). */
-export const forgetBotDrafts = () => {
-  drafts.clear();
-  news.clear();
-};
-const draftKey = (profile: string, name: string, part: string) => `${profile} ${name} ${part}`;
-/** A bot's new name keeps what was written for it. */
-function moveDrafts(profile: string, from: string, to: string) {
-  for (const part of ["identity", "conduct"]) {
-    const d = drafts.get(draftKey(profile, from, part));
-    if (!d) continue;
-    drafts.delete(draftKey(profile, from, part));
-    drafts.set(draftKey(profile, to, part), d);
-  }
 }
 
 export type BotsPaneProps = {
@@ -113,7 +92,6 @@ export function BotsPane({ profile, active, idle, target, onShown, onLogin, onCl
     profile,
     active,
     onRenamed: (from, to) => {
-      moveDrafts(profile, from, to);
       setPage((p) => ("name" in p && p.name === from ? { ...p, name: to } : p));
     },
     onArchived: (name) => setPage((p) => ("name" in p && p.name === name ? LIST : p)),
@@ -156,8 +134,13 @@ const ABOUT = "Who works for you, and what each one runs on";
 
 // ---- the parts of a page -----------------------------------------------------
 
-function Back({ children, to }: { children: string; to: () => void }) {
-  return (
+/** `leaves`: going back drops something typed here, so only the owner does. */
+function Back({ children, to, leaves = false }: { children: string; to: () => void; leaves?: boolean }) {
+  return leaves ? (
+    <button type="button" data-command="bot.manage" data-control="bots-back" className={own.back} onClick={to}>
+      <BackLabel>{children}</BackLabel>
+    </button>
+  ) : (
     <button type="button" data-command="bot.view" data-control="bots-back" className={own.back} onClick={to}>
       <BackLabel>{children}</BackLabel>
     </button>
@@ -188,7 +171,11 @@ function Off({ writes, since, rights = RIGHTS }: { writes: BotWrites; since: num
   return null;
 }
 
-const place = (runtimes: RuntimesData, name: string) => runtimes.nodes.find((n) => n.name === name)?.title || name;
+/** A node's title; two with the same one also show their ids. */
+function place(runtimes: RuntimesData, name: string): string {
+  const title = runtimes.nodes.find((n) => n.name === name)?.title || name;
+  return title !== name && runtimes.nodes.some((n) => n.name !== name && (n.title || n.name) === title) ? `${title} (${name.slice(0, 8)})` : title;
+}
 
 /** A runtime by name, its dot, and what is wrong with it. */
 function RunsOn({ row, name, short = false }: { row: RuntimeRow | undefined; name: string; short?: boolean }) {
@@ -328,7 +315,7 @@ function BotPage(p: Shared & { name: string; part: BotPart | null; onHeld: (held
   const b = [...data.bots, ...data.archived].find((x) => x.name === name);
   const back = () => go(part ? { k: "detail", name } : b?.archived ? { k: "archived" } : LIST);
   const title = part ? BOT_PARTS.find(([k]) => k === part)![1] : name;
-  const up = <Back to={back}>{part ? name : b?.archived ? "Archived" : "Bots"}</Back>;
+  const up = <Back to={back} leaves={part === "telegram"}>{part ? name : b?.archived ? "Archived" : "Bots"}</Back>;
   if (!b || !last.value || (part && b.archived))
     return (
       <PageShell back={up} title={title} sub="">
@@ -471,9 +458,9 @@ function Overview(p: OfBot & { up: ReactNode }) {
           <Link label="Backup" part="backup" name={b.name} go={go}>
             {d.backup ? <RunsOn row={runtimeNamed(mine, d.backup)} name={d.backup} /> : <Text text="" none="None" />}
           </Link>
-          {nodes.length > 0 && (
+          {(nodes.length > 0 || b.allowed_nodes !== undefined) && (
             <Link label={nodes.length > 1 ? "Nodes" : "Node"} part="nodes" name={b.name} go={go}>
-              <Text text={`${nodes.map((n) => place(runtimes, n)).join(", ")}${home && !home.online ? " · offline" : ""}`} none="" />
+              <Text text={`${nodes.map((n) => place(runtimes, n)).join(", ")}${home && !home.online ? " · offline" : ""}`} none="None: it cannot work" />
             </Link>
           )}
         </div>
@@ -662,11 +649,14 @@ function NodesPart({ b, view, rows, runtimes, data, writes, since, back, up }: O
   const names = (all: readonly string[]) => all.map((n) => place(runtimes, n));
   const effect = nodesEffect(
     b,
-    names(before),
-    names(after),
-    (services?.services ?? []).map((s) => ({ name: s.name, node: place(runtimes, (s.node ?? s.status.dispatcher ?? before[0] ?? "").replace(/^node:/, "")) })),
+    before,
+    after,
+    (services?.services ?? []).map((s) => ({ name: s.name, node: (s.node ?? s.status.dispatcher ?? before[0] ?? "").replace(/^node:/, "") })),
     data.runsOf(b.name),
+    (n) => place(runtimes, n),
   );
+  // What a node left behind stops is known before it can be left.
+  const unknown = effect !== null && services?.status !== "ready";
   const agent = view.bot.agent;
   const lacks = (n: string) => {
     const there = rows.filter((r) => r.node.name === n);
@@ -674,7 +664,7 @@ function NodesPart({ b, view, rows, runtimes, data, writes, since, back, up }: O
   };
   const missing = after.filter((n) => !before.includes(n) && lacks(n));
   const off = !writes.can("nodes") || busy;
-  const all = [...runtimes.nodes.map((n) => ({ name: n.name, title: n.title || n.name, online: n.online })), ...before.filter((n) => !runtimes.nodes.some((x) => x.name === n)).map((n) => ({ name: n, title: n, online: false }))].filter((n) => n.name);
+  const all = [...runtimes.nodes.map((n) => ({ name: n.name, title: place(runtimes, n.name), online: n.online })), ...before.filter((n) => !runtimes.nodes.some((x) => x.name === n)).map((n) => ({ name: n, title: n, online: false }))].filter((n) => n.name);
   const send = () => save(b.name, nodesEdit(before, after), after[0] === before[0] ? `${b.name} may run on ${names(after).join(", ")}` : `${b.name} lives on ${place(runtimes, after[0]!)} now`);
   const submit = async () => {
     if (effect) return setAsking(true);
@@ -689,7 +679,7 @@ function NodesPart({ b, view, rows, runtimes, data, writes, since, back, up }: O
         <div className={own.foot}>
           <span className={styles.hint}>{same ? "Its files and its session are on the node it lives on." : (effect && "Asks first: this stops or resets something.") || "Nothing stops."}</span>
           {!writes.gone.has("nodes") && (
-            <Button data-command="bot.manage" data-control="bot-nodes-save" variant="primary" disabled={!writes.can("nodes") || same || missing.length > 0 || services?.status === "loading"} busy={busy} onClick={() => void submit()}>
+            <Button data-command="bot.manage" data-control="bot-nodes-save" variant="primary" disabled={!writes.can("nodes") || same || missing.length > 0 || unknown} busy={busy} onClick={() => void submit()}>
               {effect ? "Move…" : "Save"}
             </Button>
           )}
@@ -698,6 +688,7 @@ function NodesPart({ b, view, rows, runtimes, data, writes, since, back, up }: O
     >
       <Off writes={writes} since={since} rights={["nodes"]} />
       {problem && <Alert>{problem}</Alert>}
+      {unknown && services?.status === "error" && <Alert>{`${b.name}'s services could not be read, so what this would stop is not known. Try again in a moment.`}</Alert>}
       {missing.length > 0 && <Alert>{`${names(missing).join(" and ")} ${missing.length === 1 ? "has" : "have"} no ${display(agent)}. Add it there first, under Runtimes.`}</Alert>}
       <div className={`${own.card} ${bot.rows}`} role="group" aria-label="Nodes">
         {all.map((n) => (
@@ -725,7 +716,7 @@ function NodesPart({ b, view, rows, runtimes, data, writes, since, back, up }: O
         title={after[0] === before[0] ? `Take ${b.name} off ${names(before.filter((n) => !after.includes(n))).join(" and ")}?` : `Move ${b.name} to ${place(runtimes, after[0] ?? "")}?`}
         description={writes.offline ? "The server is offline. Nothing is sent, now or later." : (effect ?? "")}
         confirmLabel={after[0] === before[0] ? "Take it off" : "Move"}
-        confirmDisabled={!writes.can("nodes")}
+        confirmDisabled={!writes.can("nodes") || unknown}
         onConfirm={async () => {
           const r = await send();
           if (r !== true) throw r;
@@ -856,7 +847,7 @@ function NamesPart({ b, view, writes, since, up, part }: OfBot & { up: ReactNode
   const [typed, setTyped] = useState("");
   const { busy, problem, save, clear } = useSave(writes);
   const [lost, setLost] = useState(false);
-  const off = !writes.can("about") || busy;
+  const off = !writes.can("names") || busy;
   const name = typed.trim();
   const edit = async (to: { add?: string; remove?: string }) => {
     setLost(false);
@@ -869,7 +860,7 @@ function NamesPart({ b, view, writes, since, up, part }: OfBot & { up: ReactNode
   };
   return (
     <PageShell back={up} title={w.title} sub={w.sub} foot={APPLIES}>
-      <Off writes={writes} since={since} rights={["about"]} />
+      <Off writes={writes} since={since} rights={["names"]} />
       {problem && <Alert>{problem}</Alert>}
       {lost && <Alert>The list was changed meanwhile, so nothing was written. It is up to date now: try again.</Alert>}
       {all.length === 0 ? (
@@ -881,7 +872,7 @@ function NamesPart({ b, view, writes, since, up, part }: OfBot & { up: ReactNode
               <span className={bot.chipText} title={x}>
                 {x}
               </span>
-              {!writes.gone.has("about") && (
+              {!writes.gone.has("names") && (
                 <button data-command="bot.manage" data-control="bot-name-remove" type="button" aria-label={`Remove ${x}`} disabled={off} onClick={() => void edit({ remove: x })}>
                   <svg viewBox="0 0 16 16" aria-hidden="true">
                     <IconShapes icon={headerIcons.close} />
@@ -892,7 +883,7 @@ function NamesPart({ b, view, writes, since, up, part }: OfBot & { up: ReactNode
           ))}
         </ul>
       )}
-      {!writes.gone.has("about") && (
+      {!writes.gone.has("names") && (
         <Panel aria-label={`Add a ${w.one}`}>
           <form
             data-command="bot.manage"
@@ -908,7 +899,7 @@ function NamesPart({ b, view, writes, since, up, part }: OfBot & { up: ReactNode
               aria-label={`New ${w.one}`}
               placeholder={w.placeholder}
               value={typed}
-              disabled={!writes.can("about")}
+              disabled={!writes.can("names")}
               autoComplete="off"
               spellCheck={false}
               onChange={(e) => {
@@ -935,7 +926,7 @@ function NewBotPage({ profile, data, runtimes, rows, writes, go, close, onHeld }
   const conn = useConnection();
   const form = useId();
   const name = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState<NewBotDraft>(() => news.get(profile) ?? EMPTY_BOT);
+  const [draft, setDraft] = useState<NewBotDraft>(() => newBots.get(profile) ?? EMPTY_BOT);
   const [refused, setRefused] = useState<{ name: string; text: string } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -955,7 +946,7 @@ function NewBotPage({ profile, data, runtimes, rows, writes, go, close, onHeld }
     return () => clearTimeout(t);
   }, [login]);
   const set = (d: NewBotDraft) => {
-    news.set(profile, d);
+    newBots.set(profile, d);
     setDraft(d);
     setFailed(null);
   };
@@ -990,7 +981,7 @@ function NewBotPage({ profile, data, runtimes, rows, writes, go, close, onHeld }
       setBusy(false);
       return;
     }
-    news.delete(profile);
+    newBots.delete(profile);
     toast.success(`${made.name} is ready`);
     try {
       await showChat(api, store, made.name);
@@ -1015,7 +1006,7 @@ function NewBotPage({ profile, data, runtimes, rows, writes, go, close, onHeld }
               variant="ghost"
               disabled={busy}
               onClick={() => {
-                news.delete(profile);
+                newBots.delete(profile);
                 go(LIST);
               }}
             >

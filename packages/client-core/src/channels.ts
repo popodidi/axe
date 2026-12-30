@@ -38,7 +38,7 @@ export type Identity = {
   verified_at: string;
 };
 
-/** The Telegram card's state: §3.4.8's not connected, pairing, connected, error, disabled. */
+/** The Telegram card's state: not connected, pairing, connected, error, disabled. */
 export type CardState = "none" | "pairing" | "active" | "error" | "disabled";
 
 export function cardState(c: Channel | null | undefined): CardState {
@@ -62,7 +62,7 @@ export function stateLabel(state: string): { text: string; tone: "ok" | "warn" |
   }
 }
 
-/** The one fix an `error` channel needs, from its message (§3.4.8). */
+/** The one fix an `error` channel needs, from its message. */
 export function errorFix(message: string | null): "token" | "webhook" | "enable" {
   const m = (message || "").toLowerCase();
   if (m.includes("webhook")) return "webhook";

@@ -348,14 +348,14 @@ export const railBot = (item: ChatRailItem): string | null => item.renames ?? it
 
 /**
  * The rows for `bots`: a paused bot's says so, and an archived bot's is left
- * out (it is brought back in Settings). Before the bots are known nothing is.
+ * out once it is read (it is brought back in Settings). Before the bots are known nothing is.
  */
 export function withBots(items: readonly ChatRailItem[], bots: readonly BotSummary[] | undefined): ChatRailItem[] {
   if (!bots) return [...items];
   const by = new Map(bots.map((b) => [b.name, b]));
   return items.flatMap((i) => {
     const b = by.get(railBot(i) ?? "");
-    if (b?.archived) return [];
+    if (b?.archived && i.unread + i.threadUnread === 0) return [];
     return [b?.state === "paused" ? { ...i, paused: true } : i];
   });
 }

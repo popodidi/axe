@@ -19,7 +19,7 @@ import styles from "./settings-dialog.module.css";
 import own from "./bots-settings.module.css";
 
 type Pair = { url: string; expires: string };
-type Asking = "disconnect" | "disable" | null;
+type Asking = { k: "disconnect" | "disable"; open: boolean } | null;
 
 export function BotTelegram({ bot, channel: c, writes, onHeld }: { bot: string; channel: BotChannel | null; writes: BotWrites; /** A token is typed: closing would lose it. */ onHeld: (held: boolean) => void }) {
   const toast = useToast();
@@ -86,7 +86,7 @@ export function BotTelegram({ bot, channel: c, writes, onHeld }: { bot: string; 
         </>
       )}
       {problem && !replacing && <Alert>{problem}</Alert>}
-      {(state === "pairing" || pair) && <Pairing name={name} pair={pair} off={off} busy={pending === "pair"} onNew={newLink} />}
+      {(state === "pairing" || pair) && <Pairing name={name} known={c.owner_paired} pair={pair} off={off} busy={pending === "pair"} onNew={newLink} onDone={state === "active" ? () => setPair(null) : undefined} />}
       <Panel aria-label="Telegram bot">
         <Row label="Telegram bot">
           <span>{name}</span>
@@ -99,13 +99,13 @@ export function BotTelegram({ bot, channel: c, writes, onHeld }: { bot: string; 
             </Button>
           )}
           {(state === "active" || state === "pairing") && (
-            <Button data-command="bot.manage" data-control="telegram-disable" disabled={off} onClick={() => setAsking("disable")}>
+            <Button data-command="bot.manage" data-control="telegram-disable" disabled={off} onClick={() => setAsking({ k: "disable", open: true })}>
               Turn off…
             </Button>
           )}
         </Row>
         {state === "active" && !pair && (
-          <Row label="Pair again" hint="A link for another phone or account of yours. Chats it has go on.">
+          <Row label="Pair again" hint="A link for the same Telegram account, when its chat is gone. For another account, reset the owner under Connection first.">
             <Button data-command="bot.manage" data-control="telegram-pair" disabled={off} busy={pending === "pair"} onClick={newLink}>
               New link
             </Button>
@@ -150,30 +150,30 @@ export function BotTelegram({ bot, channel: c, writes, onHeld }: { bot: string; 
           </Row>
         )}
         <Row label="Disconnect Telegram" hint="Asks first.">
-          <Button data-command="bot.manage" data-control="telegram-disconnect" className={styles.dangerAction} disabled={off} onClick={() => setAsking("disconnect")}>
+          <Button data-command="bot.manage" data-control="telegram-disconnect" className={styles.dangerAction} disabled={off} onClick={() => setAsking({ k: "disconnect", open: true })}>
             Disconnect…
           </Button>
         </Row>
       </Panel>
       <AlertDialog
         data-command="bot.manage"
-        open={asking !== null}
-        onOpenChange={(o) => !o && setAsking(null)}
-        title={asking === "disable" ? `Turn off ${name}?` : `Disconnect ${name}?`}
+        open={asking?.open ?? false}
+        onOpenChange={(o) => !o && setAsking((a) => a && { ...a, open: false })}
+        title={asking?.k === "disable" ? `Turn off ${name}?` : `Disconnect ${name}?`}
         description={
           writes.offline
             ? "The server is offline. Nothing is sent, now or later."
-            : asking === "disable"
+            : asking?.k === "disable"
               ? `${bot} stops answering in Telegram until you turn it on again. Its token and chats are kept.`
               : `${bot} stops answering in Telegram. ${DISCONNECT_NOTE} To connect again you need the token from BotFather.`
         }
-        confirmLabel={asking === "disable" ? "Turn off" : "Disconnect"}
+        confirmLabel={asking?.k === "disable" ? "Turn off" : "Disconnect"}
         confirmDisabled={!writes.can("telegram")}
         onConfirm={async () => {
-          await writes.send(asking === "disable" ? { type: "editTelegram", bot, edit: { enabled: false } } : { type: "disconnectTelegram", bot });
+          await writes.send(asking?.k === "disable" ? { type: "editTelegram", bot, edit: { enabled: false } } : { type: "disconnectTelegram", bot });
           setPair(null);
           setProblem(null);
-          toast.success(asking === "disable" ? `${name} is off` : `${name} is disconnected`);
+          toast.success(asking?.k === "disable" ? `${name} is off` : `${name} is disconnected`);
         }}
       />
     </>
@@ -248,7 +248,7 @@ function TokenForm({ label, submit, takeOver = false, off, busy, problem, onHeld
   );
 }
 
-function Pairing({ name, pair, off, busy, onNew }: { name: string; pair: Pair | null; off: boolean; busy: boolean; onNew: () => void }) {
+function Pairing({ name, known, pair, off, busy, onNew, onDone }: { name: string; /** The server has an owner already: no other account can take the link. */ known: boolean; pair: Pair | null; off: boolean; busy: boolean; onNew: () => void; onDone?: () => void }) {
   const api = useAxe();
   const toast = useToast();
   const [now, setNow] = useState(() => Date.now());
@@ -271,7 +271,7 @@ function Pairing({ name, pair, off, busy, onNew }: { name: string; pair: Pair | 
           <QrCode value={pair.url} label="Code to scan with your phone" />
           <div className={own.pairText}>
             <p className={own.effect}>Scan this with the phone that has your Telegram, then tap Start in the chat with {name}.</p>
-            <span className={styles.hint}>For one use{left ? `, good for ${left}` : ""}. Whoever opens it first becomes the owner, so share it with nobody.</span>
+            <span className={styles.hint}>For one use{left ? `, good for ${left}` : ""}. {known ? "Only the Telegram account that is paired already can use it." : "Whoever opens it first becomes the owner, so share it with nobody."}</span>
             <div className={own.buttons}>
               <Button data-command="app.leave" data-control="telegram-open" onClick={() => void api.openExternal(pair.url)}>
                 Open here
@@ -280,6 +280,11 @@ function Pairing({ name, pair, off, busy, onNew }: { name: string; pair: Pair | 
                 Copy link
               </Button>
               {again}
+              {onDone && (
+                <Button data-command="bot.manage" data-control="telegram-done" variant="ghost" onClick={onDone}>
+                  Done
+                </Button>
+              )}
             </div>
           </div>
         </div>

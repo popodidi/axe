@@ -418,6 +418,8 @@ export class MockApi implements AxeApi {
         },
         listServices: async (q) => {
           this.resourceReads.set("services.list", (this.resourceReads.get("services.list") ?? 0) + 1);
+          const f = this.failing.get("services.list");
+          if (f) return { ok: false, status: f.status, error: f.error };
           return { ok: true, value: structuredClone(this.services.filter((s) => !q?.owner || q.owner === (s.owner ?? `bot:${s.bot}`))) };
         },
         getServiceLog: async (name) => {

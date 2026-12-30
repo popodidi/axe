@@ -10,12 +10,12 @@ export function TelegramOwner({ profile }: { profile: string }) {
   const writes = useBotWrites(profile);
   const toast = useToast();
   const [asking, setAsking] = useState(false);
-  if (writes.gone.has("telegram")) return null;
+  if (writes.gone.has("telegramOwner")) return null;
   return (
     <Panel aria-label="Telegram owner">
       <PanelHead label="Telegram owner" />
-      <Row label="Reset the paired account" hint={writes.denied.has("telegram") ? mayNot(["telegram"]) : "For another phone or account: whoever pairs next is the owner."}>
-        <Button data-command="bot.manage" data-control="telegram-reset-owner" className={styles.dangerAction} disabled={!writes.can("telegram")} onClick={() => setAsking(true)}>
+      <Row label="Reset the paired account" hint={writes.denied.has("telegramOwner") ? mayNot(["telegramOwner"]) : "For another phone or account: whoever pairs next is the owner."}>
+        <Button data-command="bot.manage" data-control="telegram-reset-owner" className={styles.dangerAction} disabled={!writes.can("telegramOwner")} onClick={() => setAsking(true)}>
           Reset…
         </Button>
       </Row>
@@ -26,7 +26,7 @@ export function TelegramOwner({ profile }: { profile: string }) {
         title={resetOwnerAsk.title}
         description={resetOwnerAsk.description}
         confirmLabel={resetOwnerAsk.confirm}
-        confirmDisabled={!writes.can("telegram")}
+        confirmDisabled={!writes.can("telegramOwner")}
         onConfirm={async () => {
           const r = await writes.send<{ removed?: boolean } | undefined>({ type: "resetTelegramOwner" });
           toast.success(r?.removed === false ? "No account was paired" : "The Telegram owner is reset");

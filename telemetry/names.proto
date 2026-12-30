@@ -1333,6 +1333,7 @@ enum Control {
   CONTROL_TELEGRAM_RETRY = 485 [(name) = "telegram-retry"];
   CONTROL_TELEGRAM_SWITCH = 486 [(name) = "telegram-switch"];
   CONTROL_TELEGRAM_TOKEN = 487 [(name) = "telegram-token"];
+  CONTROL_TELEGRAM_DONE = 488 [(name) = "telegram-done"];
 }
 
 // A key chord the app acts on. No other key is looked at.

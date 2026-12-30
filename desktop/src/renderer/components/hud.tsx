@@ -211,6 +211,7 @@ export function Hud({
   const noChat = !!chats.data && pickDefault(list, me) === null;
   const bots = useHubBots(conn.status === "connected");
   const active = useMemo(() => (bots.data ?? []).filter((b) => !b.archived), [bots.data]);
+  const archived = useMemo(() => new Set((bots.data ?? []).flatMap((b) => (b.archived ? [b.name] : []))), [bots.data]);
   const unopened = useMemo(() => unchatted(bots.data ?? [], list, me), [bots.data, list, me]);
   const [pairing, setPairing] = useState<string | null>(null);
   const [pairError, setPairError] = useState<string | null>(null);
@@ -717,6 +718,7 @@ export function Hud({
       ) : (
         <LocalChatSwitcher
           chats={list}
+          archived={archived}
           fresh={unopened}
           me={me}
           activeChatId={chatId}

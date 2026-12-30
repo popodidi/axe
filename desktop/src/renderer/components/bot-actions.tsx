@@ -6,11 +6,12 @@
  */
 import { archiveEffect, ownedWork, ownsWork, pauseAsk, refusedForWork, resetAsk, stopAsk, type OwnedWork } from "@axe-os/client-core/bots";
 import { actionIcons, type Icon } from "@axe-os/tokens";
-import { AlertDialog, Select, useToast, type ActionItem } from "@axe-os/ui";
+import { Alert, AlertDialog, Select, useToast, type ActionItem } from "@axe-os/ui";
 import { useState, type ReactNode } from "react";
 import type { BotSummary } from "../../shared/api-types";
 import type { BotsPage } from "../../shared/settings-sections";
 import { useLiveRuns, useView } from "../bots-data";
+import { moveDrafts } from "../bot-drafts";
 import { Refusal, useBotWrites, type BotWrites } from "../bot-writes";
 import { useHubBots } from "../hub-client";
 import type { ItemActions } from "../link-menu";
@@ -74,7 +75,11 @@ export function useBotActions({ profile, active = true, onSettings, onRenamed, o
     return { ...add("botSettings", "settings"), ...add("pauseBot", "pause"), ...add("resumeBot", "resume"), ...add("stopBot", "stop"), ...add("renameBot", "rename"), ...add("archiveBot", "archive") };
   };
   const close = () => setAsked((a) => a && { ...a, open: false });
-  const dialogs = asked && <BotDialog key={`${asked.k} ${asked.bot}`} {...asked} writes={writes} onClose={close} onRenamed={onRenamed} onArchived={onArchived} />;
+  const renamed = (from: string, to: string) => {
+    moveDrafts(profile, from, to);
+    onRenamed?.(from, to);
+  };
+  const dialogs = asked && <BotDialog key={`${asked.k} ${asked.bot}`} {...asked} writes={writes} onClose={close} onRenamed={renamed} onArchived={onArchived} />;
   return { writes, items, native, ask, resume, dialogs };
 }
 
@@ -163,7 +168,8 @@ function ArchiveDialog({ bot, open, writes, onClose, onArchived }: DialogProps) 
   const owns = ownsWork(work) || more !== null;
   const target = owns && others.some((x) => x.name === to) ? to : undefined;
   const channel = detail?.detail?.channels.find((c) => c.kind === "telegram" && c.state !== "disabled");
-  const settled = ready && known && (detail?.status === "ready" || detail?.status === "error");
+  // What it turns off is known before it can be pressed.
+  const settled = ready && known && detail?.status === "ready";
   return (
     <AlertDialog
       data-command="bot.manage"
@@ -185,10 +191,12 @@ function ArchiveDialog({ bot, open, writes, onClose, onArchived }: DialogProps) 
         onArchived?.(bot);
       }}
     >
+      {detail?.status === "error" && <Alert>{`${bot} could not be read, so what this would turn off is not known. Try again in a moment.`}</Alert>}
       {owns && (
         <div className={styles.handover}>
           <p className={styles.effect}>
             It owns {ownsWork(work) ? ownedWork(work) : more}. {others.length > 0 ? "Another bot has to take that over." : "Another bot has to take that over, and there is none yet. Make one first."}
+            {work.services.length > 0 && " Services restart when they change hands."} What you give away stays there, also if {bot} comes back.
           </p>
           {others.length > 0 && <Select data-command="bot.manage" ariaLabel="Give its open work to" value={target ?? ""} options={[...(target ? [] : [{ value: "", label: "Give it to…" }]), ...others.map((x) => ({ value: x.name, label: x.name }))]} onChange={setTo} />}
         </div>

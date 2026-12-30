@@ -13,9 +13,9 @@ import type { RuntimeReport } from "../shared/api-types";
 import { botOf, MockApi, runtimeOf } from "../test/mock-api";
 import { mountApp, settle } from "../test/render";
 import { inspect, openSettings, rail } from "../test/settings";
+import { draftKey, drafts, forgetBotDrafts, moveDrafts } from "./bot-drafts";
 import { forgetRefusals } from "./bot-writes";
 import { forgetBots } from "./bots-data";
-import { forgetBotDrafts } from "./components/bots-settings";
 import { cmdkBotItems } from "./components/cmdk";
 import { clickControl } from "./rc-click";
 import { forgetRuntimes } from "./runtimes-data";
@@ -188,6 +188,32 @@ describe("what stops work", () => {
   });
 });
 
+describe("when what it stops is not known", () => {
+  it("two nodes with one title: the move still asks, and tells them apart", async () => {
+    const api = server();
+    const twin = "0f9c1e52-1111-4222-8333-444455556666";
+    api.nodes = ["9bdededb-1111-4222-8333-444455556666", twin].map((name) => ({ ...api.nodes[0]!, name, host: "mac-mini" }));
+    for (const n of api.nodes) api.nodeRuntimes.set(n.name, api.nodeRuntimes.get("studio")!);
+    api.bots.find((b) => b.name === "harbor")!.allowed_nodes = [`node:${api.nodes[0]!.name}`];
+    const { user } = await open(api, "harbor", "nodes");
+    await user.click(within(pane()).getByRole("radio", { name: "Lives on mac-mini (0f9c1e52)" }));
+    await user.click(await waitFor(() => button("Move…")));
+    const dialog = await ask();
+    expect(dialog.textContent).toContain("Ends its run in a chat (6m) now.");
+    expect(dialog.textContent).toContain("starts over on mac-mini (0f9c1e52) with a fresh session");
+    expect(sent(api, "editBot")).toEqual([]);
+  });
+
+  it("does not move a bot whose services could not be read", async () => {
+    const api = server();
+    api.failing.set("services.list", { status: 500, error: "internal" });
+    const { user } = await open(api, "cos", "nodes");
+    await user.click(within(pane()).getByRole("radio", { name: "Lives on studio" }));
+    await waitFor(() => expect(pane().textContent).toContain("cos's services could not be read"));
+    expect(button("Move…").disabled).toBe(true);
+  });
+});
+
 describe("what a bot is", () => {
   it("changes the runtime, but not under a run", async () => {
     const api = server();
@@ -268,6 +294,30 @@ describe("what a bot is", () => {
     await waitFor(() => expect(title()).toBe("chief"));
     expect(sent(api, "renameBot")).toHaveLength(1);
   });
+
+  it("a rename from the side panel keeps what was written; a name the server refuses does not end renaming", async () => {
+    const api = server();
+    api.chats = [];
+    const { user } = await open(api, "cos", "identity");
+    fireEvent.change(within(pane()).getByRole("textbox", { name: "Identity" }), { target: { value: "Mine." } });
+    expect(drafts.get(draftKey("this-mac", "cos", "identity"))?.text).toBe("Mine.");
+    moveDrafts("this-mac", "cos", "chief");
+    expect(drafts.get(draftKey("this-mac", "chief", "identity"))?.text).toBe("Mine.");
+    moveDrafts("this-mac", "chief", "cos");
+    await user.click(button("cos"));
+    api.failing.set("renameBot", { status: 403, error: "access is by name, and the rename would change it (x)" });
+    await menu(user, "More actions for cos", "Rename…");
+    const name = await screen.findByRole("textbox", { name: /name/i });
+    await user.clear(name);
+    await user.type(name, "chief{Enter}");
+    await screen.findByText(/That name would change who may reach what/);
+    api.failing.clear();
+    await user.clear(name);
+    await user.type(name, "boss{Enter}");
+    await waitFor(() => expect(title()).toBe("boss"));
+    await user.click(pane().querySelector<HTMLElement>("[data-part=identity]")!);
+    expect(within(pane()).getByRole<HTMLTextAreaElement>("textbox", { name: "Identity" }).value).toBe("Mine.");
+  });
 });
 
 describe("Telegram", () => {
@@ -302,7 +352,9 @@ describe("Telegram", () => {
     await user.click(within(pane()).getByRole("switch", { name: /Alerts/ }));
     await settle();
     await user.click(button("New link"));
-    await within(pane()).findByRole("region", { name: "Pair your phone" });
+    const again = await within(pane()).findByRole("region", { name: "Pair your phone" });
+    await user.click(button("Done", again));
+    expect(within(pane()).queryByRole("region", { name: "Pair your phone" })).toBeNull();
     await user.click(button("Turn off…"));
     await confirm(user, "Turn off");
     await user.click(await waitFor(() => button("Turn on")));

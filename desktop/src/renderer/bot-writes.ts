@@ -26,13 +26,21 @@ const MAY = {
   runtime: "change a bot's runtime",
   nodes: "move bots",
   about: "change what a bot is",
+  names: "change a bot's labels or repos",
   telegram: "change a bot's Telegram",
+  telegramOwner: "reset the Telegram owner",
 } as const;
 export type BotRight = keyof typeof MAY;
 
 /** Which of them an action needs. */
 export function rightOf(a: HubAction): BotRight {
-  if (a.type === "editBot") return a.edit.agent !== undefined || a.edit.backup !== undefined ? "runtime" : a.edit.node !== undefined || a.edit.allow_nodes || a.edit.disallow_nodes ? "nodes" : "about";
+  if (a.type === "editBot") {
+    const e = a.edit;
+    if (e.agent !== undefined || e.backup !== undefined) return "runtime";
+    if (e.node !== undefined || e.allow_nodes || e.disallow_nodes) return "nodes";
+    return e.add_labels || e.remove_labels || e.repos ? "names" : "about";
+  }
+  if (a.type === "resetTelegramOwner") return "telegramOwner";
   if (a.type in MAY) return a.type as BotRight;
   return "telegram";
 }
@@ -46,6 +54,8 @@ export const mayNot = (rights: Iterable<BotRight>) => {
 export function plainRefusal(error: string): string {
   if (/has no live run/i.test(error)) return "It is not running anything any more.";
   if (/live run|is running/i.test(error)) return "It is working right now. Stop it first, or try again when it is done.";
+  if (/^webhook set/i.test(error)) return "Something else receives this Telegram bot's messages.";
+  if (/different Telegram bot/i.test(error)) return "This token is for a different Telegram bot.";
   if (/^no bot |^bot \S+ not found/i.test(error)) return "This bot is not there any more.";
   return error[0] ? `${error[0].toUpperCase()}${error.slice(1)}` : "The server gave no reason.";
 }
@@ -115,6 +125,8 @@ export function useBotWrites(profile: string): BotWrites {
       const r = (await api.hubAction(action)) as Result<unknown>;
       if (r.ok) return r.value as T;
       const right = rightOf(action);
+      // Refused for this name, not for every rename.
+      if (r.status === 403 && /access is by name/.test(r.error)) throw new Refusal("That name would change who may reach what, so the server refused it. Pick another.", r.status, r.error);
       const old = r.status === 501 || noRoute(r);
       if (r.status === 403 || old) {
         const now = refused.get(profile) ?? NONE;

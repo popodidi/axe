@@ -91,6 +91,7 @@ export function LocalChatSwitcher({
   onOpenCmdk,
   botItems = [],
   native,
+  archived,
   onClose,
 }: {
   chats: Chat[];
@@ -107,6 +108,8 @@ export function LocalChatSwitcher({
   botItems?: readonly BotItem[];
   /** The same for the right-click menu of any row. */
   native?: (bot: string) => ItemActions;
+  /** Bots left out once their chat is read. */
+  archived?: ReadonlySet<string>;
   onClose: () => void;
 }) {
   const [q, setQ] = useState("");
@@ -129,6 +132,7 @@ export function LocalChatSwitcher({
       if (c.archived_at || isThread(c)) continue;
       const label = chatTitle(c, me);
       if (term && !label.toLowerCase().includes(term)) continue;
+      if (archived?.has(renameableBot(c, me) ?? "") && c.unread + (c.thread_summary?.unread ?? 0) === 0) continue;
       if (isReadOnly(c, me)) {
         if (botsOf(c).length < 2) continue;
         roRows.push({
@@ -199,7 +203,7 @@ export function LocalChatSwitcher({
       readOnlyRows: roRows,
       allRows: [...pRows, ...tRows, ...roRows],
     };
-  }, [chats, fresh, me, q, activeChatId, scopedThreads.chats]);
+  }, [chats, fresh, me, q, activeChatId, scopedThreads.chats, archived]);
 
   const activeIndex = allRows.length > 0 ? Math.min(sel, allRows.length - 1) : -1;
 

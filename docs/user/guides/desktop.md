@@ -956,7 +956,7 @@ runs on and what it is. Every change applies at once, on the server.
 | **Telegram** | Connects a Telegram bot with its token, pairs your phone with a link or a code to scan, replaces the token, turns it off or disconnects it ([Telegram](telegram.md)) | To turn off or disconnect |
 | **Rename…** | Its chats, tasks and routines stay with it. Not while it works | In its dialog |
 | **Reset session…** | It forgets what it has in mind; notes, chats and history stay. This cannot be undone | Yes |
-| **Archive…** | Stops it and hides it from the lists. If it owns open work, you pick the bot that takes it over | Yes |
+| **Archive…** | Stops it, drops what waits for it and hides it from the lists. If it owns open work, you pick the bot that takes it over and keeps it | Yes |
 
 **Archived**, the last line, lists the archived bots; **Bring back** turns one on
 again.

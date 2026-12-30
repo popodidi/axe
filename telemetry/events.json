@@ -2064,6 +2064,7 @@
       "telegram-copy": 477,
       "telegram-disable": 478,
       "telegram-disconnect": 479,
+      "telegram-done": 488,
       "telegram-enable": 480,
       "telegram-open": 481,
       "telegram-pair": 482,

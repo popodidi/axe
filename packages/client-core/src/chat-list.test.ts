@@ -52,6 +52,8 @@ test("a paused bot says so, an archived one is left out, and every list keeps th
     ["old", "Paused"],
     ["fresh", "Paused"],
   ]);
+  // What it still has unread stays in sight, as the badge counts it.
+  expect(withBots(chatRailItems([{ ...chats[3]!, unread: 2 }], "owner"), bots).map(railBot)).toEqual(["gone"]);
   expect(botsInOrder(bots, chats, "owner").map((b) => b.name)).toEqual(["mid", "new", "old", "fresh"]);
   expect(withBots(chatRailItems(chats, "owner", bots.slice(0, 1)), undefined)).toHaveLength(5);
 });

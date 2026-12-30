@@ -228,26 +228,26 @@ export function ownedWork(w: OwnedWork, names = 4): string {
 export function archiveEffect(b: BotSummary, runs: readonly LiveRun[], telegram: string | null, now = Date.now()): string {
   const { ends } = ending(b, runs, now);
   const first = [...(ends ? [`ends ${ends}`] : []), "cancels what waits for it", "pauses its schedules", ...(telegram ? [`turns off ${telegram} in Telegram`] : [])];
-  return `${cap(listed(first))}, and hides it from the lists. Nothing is deleted: Archived in Settings brings it back.`;
+  return `${cap(listed(first))}, and hides it from the lists. What waited is dropped for good. The rest is kept, and Archived in Settings brings the bot back.`;
 }
 
 /** What a server says when open work stands in the way. */
 export const refusedForWork = (error: string) => /cannot archive .*\bowns\b/i.test(error);
 
-/** What another list of nodes ends or resets, all by title; null: nothing. The first of each list is the bot's home. */
-export function nodesEffect(b: BotSummary, before: readonly string[], after: readonly string[], services: readonly { name: string; node: string }[], runs: readonly LiveRun[], now = Date.now()): string | null {
+/** What another list of nodes ends or resets; null: nothing. The first of each list is the bot's home. Nodes are ids (two may share a title), `title` names them. */
+export function nodesEffect(b: BotSummary, before: readonly string[], after: readonly string[], services: readonly { name: string; node: string }[], runs: readonly LiveRun[], title: (node: string) => string = (n) => n, now = Date.now()): string | null {
   const gone = before.filter((n) => !after.includes(n));
   if (gone.length === 0 || after.length === 0) return null;
-  const left = listed(gone);
+  const left = listed(gone.map(title));
   const { ends } = ending(b, runs, now);
   const out: string[] = [];
   if (ends) out.push(before.length === gone.length ? `Ends ${ends} now.` : `Ends what it is running on ${left} now.`);
-  if (gone.includes(before[0]!)) out.push(`${b.name} starts over on ${after[0]} with a fresh session, which cannot be undone, and files it only has on ${before[0]} stay there.`);
+  if (gone.includes(before[0]!)) out.push(`${b.name} starts over on ${title(after[0]!)} with a fresh session, which cannot be undone, and files it only has on ${title(before[0]!)} stay there.`);
   const there = services.filter((s) => gone.includes(s.node)).map((s) => s.name);
   if (there.length > 0)
     out.push(
       before.length === 1 && after.length === 1
-        ? `Its ${there.length === 1 ? "service" : "services"} ${listed(there)} ${there.length === 1 ? "moves" : "move"} along and ${there.length === 1 ? "restarts" : "restart"} on ${after[0]}.`
+        ? `Its ${there.length === 1 ? "service" : "services"} ${listed(there)} ${there.length === 1 ? "moves" : "move"} along and ${there.length === 1 ? "restarts" : "restart"} on ${title(after[0]!)}.`
         : `Its ${there.length === 1 ? "service" : "services"} ${listed(there)} ${there.length === 1 ? "stops" : "stop"} until set up again on one of its nodes.`,
     );
   out.push(`Its tunnels on ${left} close. Notes, chats and history stay.`);
