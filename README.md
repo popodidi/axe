@@ -1,6 +1,6 @@
 # On to bigger things
 
-A personal workspace for you and your agents, across everything you do.
+Axe is a personal workspace for you and your agents, across everything you do.
 
 <p align="center">
   <img src="docs/assets/desktop.webp" alt="Two previews of a glider game beside a conversation in Axe. The best-run replay and snowfall are ready. Gate 9 cuts into the cliff, so the developer can decide whether to ship the first two changes." width="880">
