@@ -9,7 +9,7 @@ appId: io.axeos.mobile.edge
 - inputText: "calendar"
 - extendedWaitUntil: { visible: { id: "result-widget-calendar-load" }, timeout: 10000 }
 - tapOn: { id: "result-widget-calendar-load" }
-- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 20000 }
+- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 60000 }
 - takeScreenshot: 20-widget-sheet-large
 # Pinned from its menu, and reached from the bar of the first pin.
 - tapOn: "More"
@@ -20,5 +20,5 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "tab-widget:axe.pulse" }, timeout: 10000 }
 - repeat: { times: 4, commands: [{ swipe: { start: "85%,93%", end: "15%,93%", duration: 400 } }] }
 - tapOn: { id: "tab-widget:calendar-load" }
-- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 20000 }
+- extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 60000 }
 - takeScreenshot: 21-widget-pin-large

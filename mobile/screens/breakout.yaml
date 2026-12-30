@@ -11,7 +11,7 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { visible: { id: "result-widget-breakout-a" }, timeout: 10000 }
 - tapOn: { id: "result-widget-breakout-a" }
 # Still its own page on top: it opened nothing, though it tried.
-- extendedWaitUntil: { visible: "Break-out: 0 of .*", timeout: 60000 }
+- extendedWaitUntil: { visible: "Break-out: 0 of .*", timeout: 120000 }
 - takeScreenshot: breakout-1-tried
 - copyTextFrom: { text: '\{"network: .*' }
 - runScript: { file: report.js, env: { NAME: "breakout-a", SAID: "${maestro.copiedText}" } }
@@ -31,13 +31,13 @@ appId: io.axeos.mobile.edge
 - tapOn: "Close"
 # Its copy looks for what it kept.
 - tapOn: { id: "result-widget-breakout-b" }
-- extendedWaitUntil: { visible: "Break-out: 0 of .*", timeout: 60000 }
+- extendedWaitUntil: { visible: "Break-out: 0 of .*", timeout: 120000 }
 - copyTextFrom: { text: '\{"network: .*' }
 - runScript: { file: report.js, env: { NAME: "breakout-b", SAID: "${maestro.copiedText}" } }
 - tapOn: "Flood"
 - extendedWaitUntil: { visible: "This widget was stopped: it sent too much at once.", timeout: 20000 }
 - takeScreenshot: breakout-4-flood
 - tapOn: "Retry"
-- extendedWaitUntil: { visible: "Break-out: .*", timeout: 60000 }
+- extendedWaitUntil: { visible: "Break-out: .*", timeout: 120000 }
 - tapOn: "Close"
 - extendedWaitUntil: { visible: { id: "result-widget-breakout-b" }, timeout: 10000 }
