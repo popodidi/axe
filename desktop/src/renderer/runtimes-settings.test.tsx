@@ -119,6 +119,17 @@ describe("each action, as the server gets it", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("shows a check that failed on a runtime the node still counts as working", async () => {
+    const api = server();
+    await open(api);
+    expect(line("claude-1").dataset.group).toBe("working");
+    api.runtimesExtra = { ...api.runtimesExtra, failed_logins: { "claude-1": { message: "Not logged in", at: soon() } } };
+    await news(api);
+    expect(line("claude-1").dataset.group).toBe("fix");
+    expect(line("claude-1").textContent).toContain("login check failed");
+    expect(button("Log in Claude 1")).toBeTruthy();
+  });
+
   it("installs a program that is missing", async () => {
     const api = server();
     api.runtimes = [rt("codex", "codex-1", { state: "not_installed", healthy: false })];

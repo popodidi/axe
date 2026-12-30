@@ -111,6 +111,8 @@ export type RuntimeRow = {
   /** What is wrong; null while it works. */
   problem: string | null;
   fix: Fix | null;
+  /** Its last login check failed though it still counts as working: the node keeps its state then. */
+  failed: { message: string; at: number } | null;
   /** Who runs on it, and how much is running now. */
   facts: string[];
 };
@@ -142,11 +144,12 @@ export function when(at: number, now = Date.now()): string {
 export function rowsOf(nodes: readonly RuntimeNode[], now = Date.now()): RuntimeRow[] {
   return nodes.flatMap((node) =>
     (node.view?.runtimes ?? []).map((r): RuntimeRow => {
-      const fix = fixOf(r, now / 1000);
+      const failed = r.state === "ok" && !r.pending ? (node.view?.failed_logins[r.name] ?? null) : null;
+      const fix = failed ? "login" : fixOf(r, now / 1000);
       const cli = node.view?.clis[r.harness];
       const broken = fix !== null || r.state === "installing";
       const used = usesText(r);
-      const problem = broken ? problemOf(r, fix, cli?.percent, now) : null;
+      const problem = failed ? "login check failed" : broken ? problemOf(r, fix, cli?.percent, now) : null;
       return {
         id: `${node.name}/${r.name}`,
         r,
@@ -155,6 +158,7 @@ export function rowsOf(nodes: readonly RuntimeNode[], now = Date.now()): Runtime
         group: !node.online ? "offline" : broken ? "fix" : r.state === "disabled" ? "off" : "working",
         problem,
         fix,
+        failed,
         facts: [...(used ? [used] : []), ...(r.in_use > 0 ? [`${count(r.in_use, "run")} live`] : [])],
       };
     }),

@@ -419,7 +419,7 @@ function DetailPage({ row, data, rename, writes, go, onBack }: { row: RuntimeRow
   const cli = node.view?.clis[r.harness];
   const main = quotaBar(r, when);
   const bars = [...(main ? [main] : []), ...(modelBars(r, when) ?? [])];
-  const error = lastError(r, when);
+  const error = row.failed ? `${row.failed.message || "No reason was given"} (${when(row.failed.at)})` : lastError(r, when);
   const can = menuOf(row);
   const live = !writes.off && row.group !== "offline";
   return (
