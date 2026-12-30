@@ -22,7 +22,7 @@ export type FindState = {
 
 const NONE: FindCount = { current: 0, total: 0 };
 /** The last words searched on each surface, until the window closes. */
-const last = new Map<string, string>();
+const last = new Map<string, { query: string; source: FindSource | null }>();
 
 const inField = (el: Element | null) => !!el?.closest("[data-find-bar]");
 
@@ -73,13 +73,14 @@ export class Find {
       return true;
     }
     this.before = document.activeElement;
-    this.set({ open: true, query: last.get(this.memory) ?? "", count: NONE, asked: this.state.asked + 1 });
+    const words = last.get(this.memory);
+    this.set({ open: true, query: words && (!this.source.ownWords || words.source === this.source) ? words.query : "", count: NONE, asked: this.state.asked + 1 });
     this.start(this.source);
     return true;
   }
 
   type(query: string): void {
-    last.set(this.memory, query);
+    last.set(this.memory, { query, source: this.source });
     this.set({ query });
     if (query.trim()) this.surface?.search(query);
     else {

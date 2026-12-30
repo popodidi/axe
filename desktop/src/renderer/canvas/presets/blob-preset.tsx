@@ -164,7 +164,7 @@ export function BlobPreset({ pane, host }: { pane: PaneInstance; host: CanvasBox
           textError ? (
             <div className={styles.stateBox}>Preview unavailable: {textError}</div>
           ) : textContent !== null && kind === "html" ? (
-            <HtmlFrame title={`Preview of ${displayName}`} html={textContent} onFind={setHtmlFind} host={htmlHost} />
+            <HtmlFrame key={sha256} title={`Preview of ${displayName}`} html={textContent} onFind={setHtmlFind} host={htmlHost} />
           ) : textContent !== null ? (
             <pre className={styles.textPreview}>{textContent}</pre>
           ) : (

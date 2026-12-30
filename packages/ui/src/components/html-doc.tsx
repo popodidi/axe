@@ -77,26 +77,26 @@ export function HtmlFrame({
   const [active, setActive] = useState("");
   const top = useRef(0);
   const ready = useRef(false);
-  const find = useMemo(
-    () =>
-      host &&
-      frameFind(
-        (message) => frame.current?.contentWindow?.postMessage(message, "*"),
-        () => showFrame(frame.current, "instant"),
-        host.findMarks,
-      ),
-    [host],
-  );
-  useEffect(() => {
-    if (!find || !onFind) return;
-    onFind(find.find);
-    return () => onFind(null);
-  }, [find, onFind]);
+  const find = useRef<ReturnType<typeof frameFind> | null>(null);
+  useLayoutEffect(() => {
+    if (!host || !onFind) return;
+    find.current = frameFind(
+      (message) => frame.current?.contentWindow?.postMessage(message, "*"),
+      () => showFrame(frame.current, "instant"),
+      host.findMarks,
+    );
+    onFind(find.current.find);
+    return () => {
+      find.current = null;
+      onFind(null);
+    };
+  }, [host, onFind]);
   // The served frame is sent its document when it asks, and each newer one
   // in place, at the same scroll position.
   const send = useRef(() => {});
   useLayoutEffect(() => {
     send.current = () => {
+      find.current?.written();
       if (src && ready.current) frame.current?.contentWindow?.postMessage({ axeFrame: "doc", html: doc, top: top.current }, "*");
     };
     send.current();
@@ -116,7 +116,7 @@ export function HtmlFrame({
         f.dataset.sized = "";
       }
       if (!host) return;
-      find?.hear(d);
+      find.current?.hear(d);
       const held: Modifiers = { metaKey: !!d.metaKey, ctrlKey: !!d.ctrlKey, shiftKey: !!d.shiftKey, altKey: !!d.altKey };
       if (d.axeFrame === "ready") {
         ready.current = true;
@@ -131,7 +131,8 @@ export function HtmlFrame({
         // Events in a frame stop there. As one on the frame, a press focuses
         // the pane and closes an open menu, and a shortcut reaches the app.
         f.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, ...held }));
-      } else if (d.axeFrame === "key" && typeof d.key === "string") {
+      } else if (d.axeFrame === "key" && typeof d.key === "string" && document.activeElement === f) {
+        // Only while the frame has the keyboard: a page cannot press the app's keys while you type elsewhere.
         f.dispatchEvent(
           new KeyboardEvent("keydown", { key: d.key, code: d.code, repeat: d.repeat, bubbles: true, cancelable: true, ...held }),
         );
@@ -139,7 +140,7 @@ export function HtmlFrame({
     };
     addEventListener("message", listen);
     return () => removeEventListener("message", listen);
-  }, [host, find]);
+  }, [host]);
   useEffect(() => {
     if (!onToc) return;
     onToc(

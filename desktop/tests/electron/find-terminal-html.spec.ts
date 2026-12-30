@@ -51,6 +51,11 @@ body{margin:0;padding:32px;font:16px/1.6 system-ui;background:#f4f1ea;color:#2a2
 ${"<p>Nothing but reeds and water, all afternoon.</p>".repeat(60)}
 <pre>${"wide ".repeat(80)}heron at the end</pre><p>Far below, the last heron leaves.</p></body></html>`;
 
+/** Elements whose names hide what a script reads from a form or the document; and words over two lines. */
+const SHADOW = `<form id="f"><input name="nextSibling"><input name="firstChild"><input name="parentElement"><input name="nodeType"><input name="localName"><input name="scrollHeight"><input name="scrollTo">
+<p>A grey
+      crane</p></form><img name="body" alt=""><img name="createRange" alt=""><img name="scrollingElement" alt=""><img name="adoptedStyleSheets" alt="">`;
+
 function rc(...args: string[]) {
   const r = spawnSync(axeBinary(), ["rc", ...args], { env: { HOME: join(axe.dir, "home"), PATH: "/usr/bin:/bin", AXE_SERVER: axe.url, AXE_RETRY_SECS: "0" }, encoding: "utf8" });
   expect(r.status, r.stderr).toBe(0);
@@ -74,7 +79,7 @@ test.beforeAll(async () => {
   axe.cli("bot", "add", "cos");
   await axe.api("POST", "/api/chats/pair", { with: "cos" });
   store("pages/notes.html", PAGE("Field notes"));
-  store("pages/false.html", PAGE("False notes"));
+  store("pages/false.html", PAGE("False notes", SHADOW));
   const home = join(axe.dir, "desktop-home");
   mkdirSync(home);
   writeFileSync(join(home, ".profile"), "PS1='$ '; unset HISTFILE\n");
@@ -238,7 +243,35 @@ test("a stored HTML page: searched in its frame, kept over a new version, and it
   await box.getByRole("tab", { name: "Rendered" }).click();
   await expect(count(box)).toHaveText(/^\d of 5$/);
   await box.getByRole("button", { name: "Done" }).click();
+  // Those words were typed for the Source: the page, a stranger, is not told them by opening find.
+  await header(box);
+  await page.keyboard.press(`${MOD}+f`);
+  await expect(field(box)).toBeFocused();
+  await expect(field(box)).toHaveValue("");
   await close(box);
+});
+
+test("a stored HTML page in the preview, as a doc and as a file", async () => {
+  const f = join(axe.dir, "file.html");
+  writeFileSync(f, PAGE("Kept notes"));
+  const blob = axe.cli("blob", "add", f).trim().split(/\s/)[0];
+  const modal = page.getByTestId("preview-modal");
+  for (const target of ["doc:pages/notes.html", `blob:${blob}`]) {
+    rc("do", "ui.preview", `target=${target}`);
+    await expect(modal.frameLocator("iframe").getByRole("heading", { name: /notes$/ })).toBeVisible();
+    await page.keyboard.press(`${MOD}+f`);
+    await expect(field(modal)).toBeFocused();
+    await page.keyboard.type("heron");
+    await expect(count(modal)).toHaveText("1 of 5");
+    await page.keyboard.press("Shift+Enter");
+    await expect(count(modal)).toHaveText("5 of 5");
+    expect((await inside(modal)).current).toEqual([{ text: "heron", seen: true }]);
+    if (target.startsWith("doc:")) await gallery(app, page, "html-preview");
+    await page.keyboard.press("Escape");
+    await expect(modal.getByRole("search")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(modal).toHaveCount(0);
+  }
 });
 
 test("a page whose script sends false find messages can do no more than show a false number", async () => {
@@ -250,8 +283,10 @@ test("a page whose script sends false find messages can do no more than show a f
   await send(`window.got = []; addEventListener("message", (e) => got.push(e.data)); void 0`);
   const flood = `for (let id = 0; id < 50; id++) for (const m of [
     { axeFind: "count", id, current: 3, total: 999 }, { axeFind: "count", id, current: 1, total: "<img src=x onerror=alert(1)>" }, { axeFind: "count", id, current: 5, total: 2 },
-    { axeFind: "ready" }, { axeFind: { id, query: "secret", step: 1 } }, { axeFind: "open", query: "secret" }, { axeFind: "close" }, null, 7]) parent.postMessage(m, "*"); void 0`;
-  // Closed: nothing opens, and nothing is told.
+    { axeFind: "ready" }, { axeFind: { id, query: "secret", step: 1 } }, { axeFind: "open", query: "secret" }, { axeFind: "close" }, null, 7,
+    { axeFrame: "press" }, { axeFrame: "key", key: "f", code: "KeyF", ${MAC ? "metaKey" : "ctrlKey"}: true }, { axeFrame: "key", key: "Escape", code: "Escape" }]) parent.postMessage(m, "*"); void 0`;
+  // Closed: nothing opens, and nothing is told, also with the last words of this pane at hand.
+  await header(box);
   await send(flood);
   await page.waitForTimeout(300);
   await expect(page.getByRole("search")).toHaveCount(0);
@@ -268,6 +303,10 @@ test("a page whose script sends false find messages can do no more than show a f
   await page.keyboard.press(`${MOD}+f`);
   await page.keyboard.type("heron");
   await expect(count(box)).toHaveText("1 of 5");
+  await field(box).fill("grey crane");
+  await expect(count(box)).toHaveText("1 of 1");
+  await field(box).fill("heron");
+  await expect(count(box)).toHaveText("1 of 5");
   await send(flood);
   await page.waitForTimeout(300);
   await expect(count(box)).toHaveText(/^(1 of 5|3 of 999)$/);
@@ -277,8 +316,8 @@ test("a page whose script sends false find messages can do no more than show a f
   await expect(field(other)).toHaveValue("reeds");
   // It got its own words and colors, nothing of the other pane's.
   const got = JSON.parse((await send("JSON.stringify(got.map((m) => m && m.axeFind).filter(Boolean))")) as string) as { query: string }[];
-  expect([...new Set(got.map((m) => m.query))]).toEqual(["h", "he", "her", "hero", "heron"]);
-  expect([...new Set(got.flatMap((m) => Object.keys(m)))].sort()).toEqual(["at", "fresh", "id", "marks", "query"]);
+  expect([...new Set(got.map((m) => m.query))]).toEqual(["h", "he", "her", "hero", "heron", "grey crane"]);
+  expect([...new Set(got.flatMap((m) => Object.keys(m)))].sort()).toEqual(["fresh", "id", "marks", "query"]);
   // The next real answer counts again.
   await page.keyboard.press("Enter");
   await expect(count(box)).toHaveText(/ of 5$/);

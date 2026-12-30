@@ -28,4 +28,8 @@ export type FindSurface = {
 };
 
 /** Starts a search; `report` takes each new count, null while it is not known. */
-export type FindSource = (report: (count: FindCount | null) => void) => FindSurface;
+export type FindSource = {
+  (report: (count: FindCount | null) => void): FindSurface;
+  /** Find opens here only with words that were typed here, not with the last ones of the pane: a stored page sees them. */
+  ownWords?: boolean;
+};
