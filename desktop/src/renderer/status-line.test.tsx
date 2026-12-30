@@ -110,7 +110,7 @@ describe("the status line", () => {
     const { hud } = mountApp(api);
     await eventually(() => expect(screen.getAllByTestId("bot-status")).toHaveLength(2));
     const [ops, cos] = screen.getAllByTestId("bot-status");
-    expect(ops!.textContent).toContain("Checking the disks");
+    await eventually(() => expect(ops!.textContent).toContain("Checking the disks"));
     fireEvent.click(within(cos!).getByRole("button"));
     await eventually(() => expect(hud.getState().preview).toMatchObject({ runId: 11 }));
   });

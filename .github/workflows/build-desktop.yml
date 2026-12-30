@@ -221,6 +221,8 @@ jobs:
           rc=0; "$app/Contents/Resources/bin/axe-parakeet" || rc=$?
           test "$rc" = 2
           test -s "$app/Contents/Resources/bin/LICENSE-axe-parakeet.txt"
+          # The voice detector behind its live text.
+          test -d "$app/Contents/Resources/bin/silero-vad.mlmodelc"
           codesign -dv --verbose=4 "$app/Contents/Resources/bin/axe-parakeet" 2>&1 | tee helper-signature.txt
           if [ "$SIGNED" = true ]; then
             grep -q 'Authority=Developer ID Application' helper-signature.txt

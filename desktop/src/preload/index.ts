@@ -10,6 +10,7 @@ import type { PairingRequest, ProfilesState } from "../shared/profiles";
 import type { UpdateState } from "../shared/updates";
 import type { BrowserEvent } from "../shared/browser";
 import type { WidgetEvent } from "../shared/widget-sandbox";
+import type { LiveText } from "../shared/voice";
 import type { RcDriveView, RcUiCall } from "../shared/rc";
 
 const listen = <T>(channel: string, cb: (v: T) => void) => {
@@ -88,6 +89,11 @@ const api: AxeApi = {
   resolveRefs: (refs) => ipcRenderer.invoke(CH.resolveRefs, refs),
   transcribe: (a) => ipcRenderer.invoke(CH.transcribe, a),
   cancelTranscribe: () => ipcRenderer.invoke(CH.cancelTranscribe),
+  startLive: (id) => ipcRenderer.invoke(CH.startLive, id),
+  liveAudio: (id, pcm) => ipcRenderer.send(CH.liveAudio, id, pcm),
+  endLive: (id) => ipcRenderer.invoke(CH.endLive, id),
+  onLiveText: (cb) => listen<LiveText>(CH.liveText, cb),
+  onWindowClosed: (cb) => listen<null>(CH.windowClosed, () => cb()),
   getLocalStt: () => ipcRenderer.invoke(CH.getLocalStt),
   onLocalStt: (cb) => listen<null>(CH.localStt, () => cb()),
   installLocalStt: (m) => ipcRenderer.invoke(CH.installLocalStt, m),

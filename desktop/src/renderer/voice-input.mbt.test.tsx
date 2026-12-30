@@ -1,18 +1,22 @@
 // @vitest-environment jsdom
 /**
  * Model-based test of voice input in the composer (task 3671): generated
- * sequences of typing, recording, waiting, Done, Cancel, Esc, sending and
- * the faults a microphone and the engine produce (silence, no speech, a
- * failed transcription). The model predicts the field's text, the strip,
- * every transcription and every send; the invariant that matters most is
- * that a send happens only on the user's own send, with the text shown.
+ * sequences of typing, recording, waiting, Stop, Send, Enter, Cancel, Esc,
+ * leaving the chat, closing the window, and the faults a microphone and the
+ * engine produce (silence, no speech, a failed transcription, a helper that
+ * dies, a result that comes too late), with a model that gives live text and
+ * with one that does not. The model predicts the field's text, the live
+ * words, the strip, every transcription and every send. The invariants that
+ * matter most: a send happens only on the user's own send, and live words are
+ * neither draft nor saved until they are final.
  */
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Coverage, fc, mbtCommands, mbtConfig, runMbt } from "@axe-os/ui/testing";
+import { PARAKEET } from "../shared/stt";
 import { MIN_VOICE_MS } from "../shared/voice";
 import { MockApi, type FakeMic } from "../test/mock-api";
-import { COMMAND, SEED, composerValue, eventually, mountApp, setComposerValue, settle } from "../test/render";
+import { COMMAND, SEED, composerValue, eventually, liveText, mountApp, setComposerValue, settle } from "../test/render";
 import { NO_SOUND, NO_SPEECH, TOO_SHORT } from "./components/composer";
 import { reloadVoicePrefs } from "./voice-prefs";
 
@@ -20,22 +24,31 @@ type Model = {
   draft: string;
   /** Only inside a Record step: the strip is up. */
   recording: boolean;
+  /** The model gives live text (Parakeet). */
+  live: boolean;
+  /** The live words on screen. */
+  words: string;
   heard: string;
   level: number;
   failing: boolean;
   sent: string[];
+  /** Whole recordings transcribed, and live ones ended for their text. */
   transcribed: number;
+  ended: number;
   note: string;
 };
-type Real = { api: MockApi; mic: FakeMic };
+type Real = { api: MockApi; mic: FakeMic; hud: ReturnType<typeof mountApp>["hud"] };
+/** How a recording ends; `late`: Esc while the text is still on its way. */
+type End = "done" | "send" | "enter" | "cancel" | "esc" | "chat" | "close" | "late";
+
 
 const config = mbtConfig({ cases: 60, seed: SEED });
 const cov = new Coverage("voice-input", {
   states: ["idle", "recording"],
-  transitions: ["type", "start", "done", "cancel", "esc", "send", "heard", "level", "fail"],
-  guards: ["done:long_enough", "done:sound", "done:speech"],
-  invariants: ["field_text", "strip", "sends_only_on_send", "transcribe_count", "note"],
-  faults: ["silence", "no_speech", "engine_error"],
+  transitions: ["type", "start", "done", "voice-send", "voice-enter", "cancel", "esc", "chat", "close", "late", "send", "heard", "level", "fail"],
+  guards: ["done:long_enough", "done:sound", "done:speech", "live"],
+  invariants: ["field_text", "live_text", "live_not_saved", "strip", "sends_only_on_send", "transcribe_count", "note"],
+  faults: ["silence", "no_speech", "engine_error", "helper_crash", "late_result"],
 });
 
 let clock = Date.parse("2026-12-16T09:00:00Z");
@@ -45,13 +58,16 @@ const count = (api: MockApi, method: string) => api.calls.filter((c) => c.method
 async function check(m: Model, r: Real) {
   await eventually(() => expect(!!screen.queryByTestId("voice-strip")).toBe(m.recording));
   cov.invariant("strip");
-  if (!m.recording) {
-    await eventually(() => expect(composerValue(field())).toBe(m.draft));
-    cov.invariant("field_text");
-  }
+  await eventually(() => expect(composerValue(field())).toBe(m.draft));
+  cov.invariant("field_text");
+  await eventually(() => expect(liveText(field())).toBe(m.words));
+  cov.invariant("live_text");
+  if (m.words && !m.draft.includes(m.words)) expect([...r.api.disk.values()].join("\n")).not.toContain(m.words);
+  cov.invariant("live_not_saved");
   expect(r.api.calls.filter((c) => c.method === "sendMessage").map((c) => (c.args[0] as { text: string }).text)).toEqual(m.sent);
   cov.invariant("sends_only_on_send");
   expect(count(r.api, "transcribe")).toBe(m.transcribed);
+  expect(count(r.api, "endLive")).toBe(m.ended);
   cov.invariant("transcribe_count");
   if (m.note) expect(screen.getByText(m.note)).toBeTruthy();
   cov.invariant("note");
@@ -87,48 +103,104 @@ class Type extends Cmd {
   toString = () => `type(${JSON.stringify(this.text)})`;
 }
 
-/** One recording: start, check the live strip, hold for `ms`, then Done,
- * Cancel or Esc. */
+/** One recording: start, check the strip and the live words, hold for `ms`,
+ * then one of the ways it ends. */
 class Record extends Cmd {
   name: string;
   constructor(
     readonly ms: number,
-    readonly end: "done" | "cancel" | "esc",
+    readonly end: End,
+    readonly words = "",
+    readonly crash = false,
   ) {
     super();
-    this.name = end;
+    this.name = end === "send" || end === "enter" ? `voice-${end}` : end;
   }
   check = () => true;
   async apply(m: Model, r: Real) {
     fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
-    await eventually(() => expect(screen.getByRole("button", { name: "Stop and transcribe" }).hasAttribute("disabled")).toBe(false));
+    await eventually(() => expect(screen.getByRole("button", { name: "Stop and edit" }).hasAttribute("disabled")).toBe(false));
     m.recording = true;
     m.note = "";
+    await settle();
+    const id = r.api.live?.id;
+    cov.guard("live", m.live);
+    expect(!!id).toBe(m.live);
+    if (m.live) {
+      await act(async () => r.api.hears("", this.words));
+      m.words = this.words;
+      if (this.crash) {
+        await act(async () => r.api.liveCrash());
+        cov.fault("helper_crash", true);
+      }
+    }
     await check(m, r);
     cov.transition("idle", "start", "recording");
     clock += this.ms;
     vi.setSystemTime(clock);
     m.recording = false;
-    if (this.end === "esc") return void fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    if (this.end === "cancel") return void fireEvent.click(screen.getByRole("button", { name: "Cancel voice input" }));
-    fireEvent.click(screen.getByRole("button", { name: "Stop and transcribe" }));
+    m.words = "";
+    await this.finish(m, r);
+    await settle();
+    // A word that comes after the end shows nowhere.
+    if (id) await act(async () => r.api.hears("too late", "", id));
+  }
+  private async finish(m: Model, r: Real) {
+    const press = (name: string) => void fireEvent.click(screen.getByRole("button", { name }));
+    const esc = () => void fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    const words = m.live ? this.words : "";
+    const add = (heard: string) => (m.draft = m.draft && !/\s$/.test(m.draft) ? `${m.draft} ${heard}` : m.draft + heard);
+    if (this.end === "esc") return esc();
+    if (this.end === "cancel") return press("Cancel voice input");
+    if (this.end === "close") return act(async () => r.api.closeWindow());
+    if (this.end === "chat") {
+      const { chatId, setChat } = r.hud.getState();
+      await act(async () => setChat(2));
+      await eventually(() => expect(screen.queryByTestId("voice-strip")).toBeNull());
+      await settle();
+      expect(liveText(field())).toBe("");
+      return act(async () => setChat(chatId));
+    }
     const long = this.ms >= MIN_VOICE_MS;
-    cov.guard("done:long_enough", long);
-    if (!long) return void (m.note = TOO_SHORT);
     const sound = m.level > 0;
+    const whole = !m.live || this.crash;
+    if (this.end === "late") for (const c of ["transcribe", "endLive"]) r.api.holding.add(c);
+    if (this.end === "send") press("Send");
+    else if (this.end === "enter") fireEvent.keyDown(field(), { key: "Enter" });
+    else press("Stop and edit");
+    cov.guard("done:long_enough", long);
+    if (!long) return void ((m.note = TOO_SHORT), r.api.holding.clear());
     cov.guard("done:sound", sound);
+    if (!sound) r.api.holding.clear();
     if (!sound) return void ((m.note = NO_SOUND), cov.fault("silence", true));
-    m.transcribed++;
+    if (whole) m.transcribed++;
+    else m.ended++;
+    if (this.end === "late") {
+      await eventually(() => expect(count(r.api, whole ? "transcribe" : "endLive")).toBe(whole ? m.transcribed : m.ended));
+      expect(screen.getByTestId("voice-strip").dataset.voice).toBe("transcribing");
+      esc();
+      r.api.holding.clear();
+      await act(async () => r.api.release());
+      cov.fault("late_result", true);
+      return;
+    }
     if (m.failing) {
+      // A live recording gets a second try with the whole of it.
+      if (!whole) m.transcribed++;
       cov.fault("engine_error", true);
       await eventually(() => expect(screen.getByRole("alert").textContent).toContain("engine down"));
+      if (words) add(words);
       return;
     }
     cov.guard("done:speech", !!m.heard);
     if (!m.heard) return void ((m.note = NO_SPEECH), cov.fault("no_speech", true));
-    m.draft = m.draft && !/\s$/.test(m.draft) ? `${m.draft} ${m.heard}` : m.draft + m.heard;
+    add(m.heard);
+    if (this.end === "done") return;
+    await eventually(() => expect(count(r.api, "sendMessage")).toBe(m.sent.length + 1));
+    m.sent.push(m.draft);
+    m.draft = "";
   }
-  toString = () => `record(${this.ms}, ${this.end})`;
+  toString = () => `record(${this.ms}, ${this.end}, ${JSON.stringify(this.words)}${this.crash ? ", crash" : ""})`;
 }
 
 class Send extends Cmd {
@@ -178,8 +250,9 @@ class Fail extends Cmd {
   }
   check = () => true;
   async apply(m: Model, r: Real) {
-    if (this.on) r.api.failing.set("transcribe", { status: 500, error: "Transcription failed: engine down" });
-    else r.api.failing.delete("transcribe");
+    for (const c of ["transcribe", "endLive"])
+      if (this.on) r.api.failing.set(c, { status: 500, error: "Transcription failed: engine down" });
+      else r.api.failing.delete(c);
     m.failing = this.on;
   }
   toString = () => `fail(${this.on})`;
@@ -187,10 +260,17 @@ class Fail extends Cmd {
 
 const commands = [
   fc.stringMatching(/^[a-z]{1,5} ?$/).map((t) => new Type(t)),
-  fc.tuple(fc.constantFrom(300, 900, 1500, 4000), fc.constantFrom<"done" | "cancel" | "esc">("done", "done", "done", "cancel", "esc")).map(([ms, end]) => new Record(ms, end)),
+  fc
+    .tuple(
+      fc.constantFrom(300, 900, 1500, 4000),
+      fc.constantFrom<End>("done", "done", "send", "enter", "cancel", "esc", "chat", "close", "late"),
+      fc.constantFrom("", "uh live words", "so far"),
+      fc.nat({ max: 3 }),
+    )
+    .map(([ms, end, words, n]) => new Record(ms, end, words, n === 0)),
   // Extra completed recordings so downstream guards (sound, speech) and faults
   // (silence, no_speech, engine_error) stay reliably covered on fresh seeds.
-  fc.constantFrom(900, 1500, 4000).map((ms) => new Record(ms, "done")),
+  fc.tuple(fc.constantFrom(900, 1500, 4000), fc.constantFrom<End>("done", "send")).map(([ms, end]) => new Record(ms, end, "as you speak")),
   fc.constant(new Send()),
   fc.constantFrom("ship it", "", "", "hello world").map((t) => new Heard(t)),
   fc.constantFrom(0, 0.5, 0.5).map((l) => new Level(l)),
@@ -205,17 +285,18 @@ describe("voice input (MBT)", () => {
     "sends only on the user's send, with the reviewed text",
     async () => {
       await runMbt(
-        fc.asyncProperty(mbtCommands(config, commands, { maxCommands: 16, size: "+2" }), async (cmds) => {
+        fc.asyncProperty(fc.boolean(), mbtCommands(config, commands, { maxCommands: 16, size: "+2" }), async (live, cmds) => {
           cov.sequence();
           vi.setSystemTime(clock);
           localStorage.clear();
           reloadVoicePrefs();
           const api = new MockApi();
+          if (live) api.parakeetMac(PARAKEET);
           const app = mountApp(api);
           await eventually(() => expect(field()).toBeTruthy());
           await settle();
-          const real: Real = { api, mic: app.mic };
-          const model: Model = { draft: "", recording: false, heard: api.transcript, level: app.mic.level, failing: false, sent: [], transcribed: 0, note: "" };
+          const real: Real = { api, mic: app.mic, hud: app.hud };
+          const model: Model = { draft: "", recording: false, live, words: "", heard: api.transcript, level: app.mic.level, failing: false, sent: [], transcribed: 0, ended: 0, note: "" };
           await check(model, real);
           await fc.asyncModelRun(() => ({ model, real }), cmds);
           app.unmount();
