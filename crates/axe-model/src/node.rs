@@ -554,7 +554,7 @@ impl Whole {
     }
 
     /// A service that runs without a number has the one it is told of; one
-    /// that is turned off has none.
+    /// that is turned off keeps its own until it is gone.
     fn numbers(&mut self, n: Node) {
         let at = &mut self.at[n];
         if at.leaves() || at.unsure {
@@ -563,7 +563,7 @@ impl Whole {
         let told: Vec<Told> = at.declared.clone();
         for t in &told {
             if let Some(p) = at.services.get_mut(&t.service) {
-                if p.number.is_none() || t.number.is_none() {
+                if t.on && (p.number.is_none() || t.number.is_none()) {
                     p.number = t.number;
                 }
             }
@@ -1228,7 +1228,8 @@ impl Whole {
                 let h = &self.sys.hold[&w];
                 let holds = match number {
                     Some(f) => h.counts(n, f),
-                    None => h.node() == Some(n),
+                    // No other node may ever hold it.
+                    None => h.free() || h.node() == Some(n),
                 };
                 need!(
                     holds || self.unaware(n, w),
