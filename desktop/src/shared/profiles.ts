@@ -53,7 +53,7 @@ export type AppSettings = {
   theme: Theme;
   appIcon: AppIcon;
   notifications: NotificationPrefs;
-  /** Voice input's speech model on this Mac (`null`: this Mac's node's model, else the default; `shared/stt.ts`). */
+  /** Voice input's speech model on this Mac (`null`: automatic, `shared/stt.ts` `automaticModel`). */
   sttModel: string | null;
   rc: RcSettings;
 };

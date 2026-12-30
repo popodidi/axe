@@ -9,6 +9,8 @@ export type { SttModel, SttStatus, SttView } from "@axe-os/api-types";
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** The default of nodes and Telegram, and of voice input where Parakeet does
+ * not run; also what transcribes the languages an English-only model cannot. */
 export const DEFAULT_STT_MODEL = "sensevoice-small";
 
 /** A model id (`transcribe::MODELS`), as a CLI argument and URL segment. */
@@ -29,6 +31,7 @@ function modelFrom(v: unknown): SttModel | null {
     status,
   };
   if (typeof v.accelerator === "string") m.accelerator = v.accelerator;
+  if (Array.isArray(v.languages)) m.languages = v.languages.filter((l): l is string => typeof l === "string");
   if (status === "downloading") {
     m.downloaded = num(v.downloaded_bytes) ?? 0;
     m.total = num(v.total_bytes) ?? m.sizeBytes;
@@ -41,7 +44,8 @@ function modelFrom(v: unknown): SttModel | null {
 export function sttFrom(v: unknown): SttView | null {
   if (!isObject(v)) return null;
   const models = Array.isArray(v.models) ? v.models.map(modelFrom).filter((m): m is SttModel => m !== null) : [];
-  const def = typeof v.default === "string" ? v.default : DEFAULT_STT_MODEL;
+  // A computer's own list names voice input's default apart (`voice_default`); a node sends none.
+  const def = [v.voice_default, v.default].find((d): d is string => typeof d === "string") ?? DEFAULT_STT_MODEL;
   return {
     configured: typeof v.configured === "string" ? v.configured : null,
     active: typeof v.active === "string" ? v.active : def,

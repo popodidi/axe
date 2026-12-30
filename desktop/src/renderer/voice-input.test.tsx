@@ -85,7 +85,7 @@ describe("voice input: nothing is sent without review", () => {
     await eventually(() => expect(strip()).toBeNull());
     expect(composerValue(composer())).toBe("Note: please ship it");
     expect(composer().hidden).toBe(false);
-    expect(transcribes(api)).toEqual([{ method: "transcribe", args: ["audio/webm;codecs=opus", 7, "auto"] }]);
+    expect(transcribes(api)).toEqual([{ method: "transcribe", args: ["audio/webm;codecs=opus", 7, "auto", "sensevoice-small"] }]);
     expect(mic.ended).toEqual(["stopped"]);
     await settle();
     expect(sends(api)).toEqual([]);
@@ -244,7 +244,7 @@ describe("voice input options", () => {
     await user.click(within(menu).getByRole("menuitemradio", { name: "USB Audio Interface" }));
     await user.click(screen.getByRole("button", { name: "Voice input options" }));
     await user.click(within(await screen.findByRole("menu")).getByRole("menuitemradio", { name: "粵語 (Cantonese)" }));
-    expect(JSON.parse(localStorage.getItem(VOICE_PREFS_KEY)!)).toEqual({ deviceId: "mic-usb", language: "yue" });
+    expect(JSON.parse(localStorage.getItem(VOICE_PREFS_KEY)!)).toMatchObject({ deviceId: "mic-usb", language: "yue" });
 
     await startRecording();
     advance(2_000);

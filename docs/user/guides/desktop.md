@@ -1167,22 +1167,44 @@ the text and send it like typed text
 - The chevron beside the microphone opens **Voice input options**: the
   **Model** (the ones on this Mac; **Manage models…** opens Settings →
   **Voice**), the **Microphone** (System default or a connected input) and
-  the **Language** (Detect automatically, English, 中文, 粵語, 日本語, 한국어).
+  the **Language** (Detect automatically, English, 中文, 粵語, 日本語, 한국어;
+  with Parakeet, English in place of automatic).
   The choice is remembered. An unplugged microphone falls back to the
   system default, with a note.
 
 Transcription runs the bundled `axe transcribe --model ID` on this Mac
-(`desktop/src/main/voice/transcriber.ts`). The audio never leaves the
-Mac, and only the text you send is posted.
+(`desktop/src/main/voice/transcriber.ts`), or for Parakeet a helper inside the
+app (`tools/parakeet`, `desktop/src/main/voice/parakeet.ts`) that keeps the
+model loaded and ends after five minutes without a recording. The audio never
+leaves the Mac, and only the text you send is posted.
+
+**Parakeet v2** is the default on Apple silicon with macOS 14 or later; on
+macOS 13 it is SenseVoice-Small.
+
+- It downloads (464 MB) only when you agree. If you dictate with another model
+  and never picked one, Axe asks once, at your next recording: **Download**
+  fetches it while your model works on, **Not now** is remembered. A model you
+  picked stays.
+- It understands English only. For 中文, 粵語, 日本語 or 한국어, choose the
+  language: SenseVoice-Small then transcribes, and Axe offers its download if
+  it is missing. Choosing **English** goes back to Parakeet. No other language
+  is sent to Parakeet, but it cannot tell when you speak one: it writes wrong
+  English.
+- Credit: [Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2)
+  by NVIDIA, converted to Core ML by
+  [Fluid Inference](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml),
+  under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Axe runs it
+  unchanged with [FluidAudio](https://github.com/FluidInference/FluidAudio)
+  (Apache 2.0).
 
 **Speech models.** Settings → **Voice** lists only the models this Mac
-supports (`axe stt list --local`; Apple's on-device speech on macOS 26 and
-later), each with its tradeoff and download size: **Download** fetches it
+supports (`axe stt list --local`; Parakeet on macOS 14 and later, Apple's
+on-device speech on macOS 26 and later), each with its tradeoff and download size: **Download** fetches it
 with a progress bar and **Cancel**, the radio picks the one voice input
 uses, and **Remove** deletes one not in use
 (`VoiceModels` in `desktop/src/renderer/components/speech-models.tsx`). Left on
-**Automatic**, voice input uses this Mac's node's model when that node
-runs it, else SenseVoice-Small. Models live in `~/.cache/axe/stt`, shared
+**Automatic**, voice input uses the default once it is on this Mac, until
+then a model that already is. It does not follow a node's model. Models live in `~/.cache/axe/stt`, shared
 with a node on this Mac, so nothing downloads twice.
 
 Settings → Profile → **Speech-to-Text** sets the model a node transcribes

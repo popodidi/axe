@@ -509,6 +509,11 @@ This machine's own models, for `axe transcribe --model ID` (Axe Desktop's
 voice input runs it), need no server: `axe stt list --local`, `axe stt
 install ID --local` (`--json`: one progress line a second; Ctrl-C or
 SIGTERM stops it and leaves no partial files) and `axe stt rm ID --local`.
+The `axe` inside Axe Desktop also lists and installs `parakeet-tdt-0.6b-v2`
+(English, Apple silicon with macOS 14 or later), which only Desktop's
+[voice input](../guides/desktop.md#5c-voice-input) runs: `axe transcribe` and
+nodes do not. In `axe stt list --local --json`, `voice_default` is voice
+input's default and `dir` where a model's files go.
 They share `~/.cache/axe/stt` with a node on the same machine, so nothing
 is downloaded twice.
 

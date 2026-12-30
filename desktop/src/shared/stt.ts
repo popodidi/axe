@@ -6,18 +6,57 @@
  * `crates/axe-server/src/server/nodes_api.rs` `stt_view`); a picker shows
  * only the models listed, which are the ones that machine supports.
  */
-import { percent as sharedPercent, type SttModel, type SttView } from "@axe-os/client-core/stt";
+import { DEFAULT_STT_MODEL, percent as sharedPercent, type SttModel, type SttView } from "@axe-os/client-core/stt";
 export { DEFAULT_STT_MODEL, MODEL_ID, sttFrom, type SttModel, type SttStatus, type SttView } from "@axe-os/client-core/stt";
 
-/** This Mac's voice input models, and the one voice input uses. */
+/** NVIDIA Parakeet (`transcribe::PARAKEET`): run by Main's own helper, not
+ * `axe transcribe`, and fed `PCM_MIME` audio. */
+export const PARAKEET = "parakeet-tdt-0.6b-v2";
+
+/** This Mac's voice input models; `default` is voice input's own. */
 export type LocalStt = SttView & {
-  /** The Settings choice (`null`: follow this Mac's node, else the default). */
+  /** The model the user picked (`null`: automatic). */
   setting: string | null;
-  /** The model voice input runs, and what picked it. */
+  /** The picked model, else the automatic one. `modelFor` is what runs. */
   voiceModel: string;
-  /** The node whose model voice input follows (`setting` null). */
-  follows: string | null;
 };
+
+const has = (v: SttView, id: string) => v.models.some((m) => m.id === id && m.status === "installed");
+
+/** Without a pick: the default once it is on this Mac; until then a model
+ * that already is, so voice input keeps working. */
+export const automaticModel = (v: SttView) =>
+  [v.default, DEFAULT_STT_MODEL].find((id) => has(v, id)) ?? v.models.find((m) => m.status === "installed")?.id ?? v.default;
+
+/** This Mac's models with voice input's own choice (`AppSettings.sttModel`). */
+export function localStt(v: SttView, setting: string | null): LocalStt {
+  const voiceModel = v.models.some((m) => m.id === setting) ? setting! : automaticModel(v);
+  return { ...v, configured: setting, active: voiceModel, setting, voiceModel };
+}
+
+const model = (s: SttView, id: string) => s.models.find((m) => m.id === id);
+export const modelLabel = (s: SttView, id: string) => model(s, id)?.label ?? id;
+export const englishOnly = (s: SttView, id: string) => {
+  const l = model(s, id)?.languages;
+  return l?.length === 1 && l[0] === "en";
+};
+const english = (language: string) => language === "auto" || language === "en";
+
+/** The model that transcribes `language`: voice input's, or SenseVoice for a
+ * language an English-only one cannot take. */
+export const modelFor = (s: LocalStt, language: string) => (english(language) || !englishOnly(s, s.voiceModel) ? s.voiceModel : DEFAULT_STT_MODEL);
+
+/** The language to go on with once the user picks model `id`: an
+ * English-only pick ends another language. */
+export const languageFor = <L extends string>(s: SttView, id: string, language: L): L | "auto" => (englishOnly(s, id) && !english(language) ? "auto" : language);
+
+/** The default model, when it should be offered to a user who picked none and
+ * dictates with another one (asked once: `VoicePrefs.offerAnswered`). */
+export function toOffer(s: LocalStt, language: string): SttModel | null {
+  if (s.setting !== null || s.voiceModel === s.default || !has(s, s.voiceModel) || !english(language)) return null;
+  const m = model(s, s.default);
+  return m && m.status !== "downloading" ? m : null;
+}
 
 /** Sizes as Settings shows them: whole megabytes, tabular. */
 export const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;

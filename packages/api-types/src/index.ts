@@ -644,6 +644,8 @@ export type SttModel = {
   accelerator?: string;
   /** Download size in bytes (engine and weights not yet on disk count). */
   sizeBytes: number;
+  /** The languages it takes (codes), when reported. */
+  languages?: string[];
   status: SttStatus;
   /** While downloading. */
   downloaded?: number;

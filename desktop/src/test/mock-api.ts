@@ -22,7 +22,7 @@ import { FRESH_UI_STATE } from "../shared/fresh-ui-state";
 import { CAP, type BridgeEvent } from "@axe-os/client-core";
 import { UPDATE_IDLE, type UpdateRelease, type UpdateState } from "../shared/updates";
 import type { Transcribed, VoiceAudio } from "../shared/voice";
-import type { LocalStt, SttModel, SttView } from "../shared/stt";
+import { DEFAULT_STT_MODEL, localStt, PARAKEET, type LocalStt, type SttModel, type SttView } from "../shared/stt";
 import type { Microphone, Recorder, Recording } from "../renderer/recorder";
 import { titleOf } from "../shared/issue";
 import type { PrivacyApi, PrivacyState, ReportChoice, ReportParts, ReportView } from "../shared/privacy";
@@ -60,9 +60,9 @@ export const botOf = (name: string, extra: Partial<BotSummary> = {}): BotSummary
 /** The cross-platform speech models (`transcribe::MODELS`), `installed` ones installed. */
 export function sttModels(...installed: string[]): SttModel[] {
   const all: [string, string, string, number][] = [
-    ["sensevoice-small", "SenseVoice Small", "Fast, strong on Chinese; the default", 180_506_701],
-    ["whisper-small", "Whisper Small", "Better on English terms; slower", 191_847_892],
-    ["whisper-large-v3-turbo", "Whisper Large v3 Turbo", "Most accurate; needs more memory", 575_804_000],
+    ["sensevoice-small", "SenseVoice Small", "Fast on any CPU; good Chinese, fair English terms", 180_506_701],
+    ["whisper-small", "Whisper Small", "Balanced; 99 languages, fast with Metal", 191_847_892],
+    ["whisper-large-v3-turbo", "Whisper Large v3 Turbo", "Most accurate English terms; slow on CPU, needs ~2 GB RAM", 575_804_000],
   ];
   return all.map(([id, label, blurb, sizeBytes]) => ({ id, label, blurb, sizeBytes, status: installed.includes(id) ? "installed" : "not_installed" }));
 }
@@ -144,8 +144,17 @@ export class MockApi implements AxeApi {
   transcript = "Hello from voice input";
   /** This Mac's speech models (`axe stt list --local --json`): SenseVoice installed. */
   localModels: SttModel[] = sttModels("sensevoice-small");
-  /** The node this Mac's voice input follows (Settings left on the default). */
-  followsNode: { node: string; model: string } | null = null;
+  /** Voice input's default (`voice_default`): Parakeet on a Mac that runs it (`parakeetMac`). */
+  sttDefault = DEFAULT_STT_MODEL;
+  /** This Mac runs Parakeet; `installed` models are on it. */
+  parakeetMac(...installed: string[]) {
+    this.sttDefault = PARAKEET;
+    const status = installed.includes(PARAKEET) ? "installed" : "not_installed";
+    this.localModels = [
+      ...sttModels(...installed),
+      { id: PARAKEET, label: "Parakeet v2", blurb: "Accurate and fast for English; English only", sizeBytes: 464_413_247, languages: ["en"], status },
+    ];
+  }
   /** Each node's speech models (`GET /api/nodes/<name>` `stt`). */
   nodeStt = new Map<string, SttView>([["mac", { configured: null, active: "sensevoice-small", default: "sensevoice-small", models: sttModels("sensevoice-small") }]]);
   private sttCbs = new Set<() => void>();
@@ -1362,18 +1371,14 @@ export class MockApi implements AxeApi {
     return `${this.profiles.activation.activeId ?? "none"}\u0000${this.state.principal}\u0000${chat}`;
   }
   transcribe(a: VoiceAudio) {
-    return this.reply<Transcribed>("transcribe", [a.mime, a.bytes.byteLength, a.language], () => ({ ok: true, value: { text: this.transcript, lang: "en", audioSecs: 2 } }));
+    return this.reply<Transcribed>("transcribe", [a.mime, a.bytes.byteLength, a.language, a.model], () => ({ ok: true, value: { text: this.transcript, lang: "en", audioSecs: 2 } }));
   }
   cancelTranscribe() {
     return this.reply("cancelTranscribe", [], () => ({ ok: true as const, value: null }));
   }
   /** Voice input's model, as Main picks it (`LocalStt.view`). */
   localStt(): LocalStt {
-    const supported = (id: string | null | undefined) => !!id && this.localModels.some((m) => m.id === id);
-    const setting = this.profiles.app.sttModel;
-    const f = !supported(setting) && this.followsNode && supported(this.followsNode.model) ? this.followsNode : null;
-    const voiceModel = supported(setting) ? setting! : (f?.model ?? "sensevoice-small");
-    return { configured: setting, active: voiceModel, default: "sensevoice-small", models: structuredClone(this.localModels), setting, voiceModel, follows: f?.node ?? null };
+    return localStt({ configured: null, active: this.sttDefault, default: this.sttDefault, models: structuredClone(this.localModels) }, this.profiles.app.sttModel);
   }
   getLocalStt() {
     return this.reply("getLocalStt", [], () => ({ ok: true as const, value: this.localStt() }));
@@ -1678,6 +1683,7 @@ export class MockApi implements AxeApi {
           },
         },
       });
+      if (patch.sttModel !== undefined) this.sttChanged();
       return { ok: true as const, value: this.profiles.app };
     });
   }
@@ -2078,6 +2084,9 @@ export class FakeMic implements Recorder {
   onDevicesChange(cb: () => void) {
     this.cbs.add(cb);
     return () => this.cbs.delete(cb);
+  }
+  async pcm(bytes: Uint8Array) {
+    return new Uint8Array(bytes.byteLength * 2);
   }
   /** Plugs in or removes inputs. */
   setMics(m: Microphone[]) {

@@ -7,6 +7,7 @@ import {
   pickBody,
   removable,
   sizeText,
+  sttFrom,
   sttOf,
   type SttModel,
   type SttView,
@@ -35,6 +36,11 @@ describe("stt", () => {
     expect(sttOf({ stt: { active: "x", reported: true } })?.reported).toBe(true);
     const down = { id: "x", status: "downloading", total_bytes: 0 };
     expect(percent(sttOf({ stt: { active: "x", models: [down] } })!.models[0])).toBeNull();
+  });
+
+  it("reads a computer's own list: voice input's default and each model's languages", () => {
+    const own = { active: "sensevoice-small", default: "sensevoice-small", voice_default: "parakeet", models: [{ id: "parakeet", languages: ["en", 1] }] };
+    expect(sttFrom(own)).toEqual({ configured: null, active: "sensevoice-small", default: "parakeet", models: [model({ id: "parakeet", languages: ["en"] })] });
   });
 
   it("says the model in use, marking the default", () => {

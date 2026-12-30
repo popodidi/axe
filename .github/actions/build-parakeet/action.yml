@@ -1,0 +1,35 @@
+name: build-parakeet
+description: >-
+  Build axe-parakeet (tools/parakeet), the speech helper Axe Desktop ships, on
+  a macOS arm64 runner: left at tools/parakeet/dist with its licenses
+
+runs:
+  using: composite
+  steps:
+    - name: Build axe-parakeet
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Swift 6.2 (package traits) needs Xcode 26; the runner's newest one.
+        DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer
+        export DEVELOPER_DIR
+        cd tools/parakeet
+        swift --version
+        swift build -c release --arch arm64
+        bin=$(swift build -c release --arch arm64 --show-bin-path)/axe-parakeet
+        file "$bin" | grep -q arm64
+        # It runs from macOS 14 on.
+        vtool -show-build "$bin" | grep -E 'minos 14(\.0)?$'
+        rm -rf dist && mkdir -p dist
+        install -m 755 "$bin" dist/axe-parakeet
+        {
+          echo "axe-parakeet contains FluidAudio (https://github.com/FluidInference/FluidAudio):"
+          echo
+          cat .build/checkouts/FluidAudio/LICENSE
+          echo
+          echo "FluidAudio contains fastcluster:"
+          echo
+          cat .build/checkouts/FluidAudio/ThirdPartyLicenses/fastcluster-LICENSE.md
+        } > dist/LICENSE-axe-parakeet.txt
+        otool -L dist/axe-parakeet
+        ls -l dist

@@ -1250,6 +1250,7 @@ enum Control {
   CONTROL_TERMINAL_OWNER = 412 [(name) = "terminal-owner"];
   CONTROL_TERMINAL_SOURCE = 413 [(name) = "terminal-source"];
   CONTROL_TERMINAL_SWITCH = 414 [(name) = "terminal-switch"];
+  CONTROL_STT_OFFER = 415 [(name) = "stt-offer"];
 }
 
 // A key chord the app acts on. No other key is looked at.

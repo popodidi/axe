@@ -13,12 +13,17 @@ name: stt-engines
 # and holds no Axe Desktop assets, so neither `axe upgrade`, install.sh nor
 # the Desktop update feed sees it. Run by hand with a new tag; a tag is never
 # reused. transcribe.rs pins each asset's URL and sha256. A pull request that
-# changes this file or the helper builds and tests everything, unpublished.
+# changes this file or a helper builds and tests everything, unpublished.
+#
+# axe-parakeet (tools/parakeet) is only tested here, on its pinned model:
+# build-desktop.yml builds the one inside Axe Desktop.
 on:
   pull_request:
     paths:
       - .github/workflows/stt-engines.yml
+      - .github/actions/build-parakeet/**
       - tools/apple-speech/**
+      - tools/parakeet/**
   workflow_dispatch:
     inputs:
       tag:
@@ -174,6 +179,33 @@ jobs:
           path: axe-apple-speech-*.tar.bz2
           if-no-files-found: error
           retention-days: 7
+
+  parakeet:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/build-parakeet
+      - name: Smoke test (a public recording and spoken sentences)
+        run: |
+          set -eu
+          system_profiler SPHardwareDataType | grep -E 'Model Identifier|Chip|Cores|Memory'
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o jfk.wav "https://raw.githubusercontent.com/ggml-org/whisper.cpp/$WHISPER_COMMIT/samples/jfk.wav"
+          say -o short.aiff "Hello world, this is a test."
+          s="The quick brown fox jumps over the lazy dog, and then it runs back to the river."
+          say -o long.aiff "$s $s $s $s $s $s $s $s"
+          for f in short long; do afconvert -f WAVE -d LEI16@16000 -c 1 $f.aiff $f.wav; done
+          smoke="$GITHUB_WORKSPACE/tools/parakeet/smoke.py"
+          python3 "$smoke" fetch model
+          # Twice: Core ML prepares the model on its first load.
+          for _ in 1 2; do
+            python3 "$smoke" run "$GITHUB_WORKSPACE/tools/parakeet/dist/axe-parakeet" model \
+              jfk.wav "ask not what your country can do for you" \
+              short.wav "this is a test" long.wav "lazy dog" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
 
   publish:
     needs: [whisper-linux, whisper-macos, apple-speech]
