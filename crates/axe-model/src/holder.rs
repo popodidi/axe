@@ -4,7 +4,7 @@
 //! |---|---|
 //! | States | Free; offered to a node; held by a node (its work open, or not yet). Each offer or hold has a number that only grows. |
 //! | Actions | offer, accept, refuse, open, report, close, idle, heard, time passes |
-//! | Announces | [`Event`]: taken, given up, taken away, lapsed |
+//! | Announces | [`Event`]: taken, given up, taken away |
 //! | Reacts to | Link: the server is about to speak to a node ([`Holder::heard`]); a node was removed ([`Holder::removed`]) |
 //! | Rules | One holder at most. A number that is not the current one changes nothing. A hold runs out as its [`Policy`] says. |
 //! | Leaves out | What the work is, how a process starts, which node is best, who asks |
@@ -43,7 +43,6 @@ pub enum Event {
     Taken { node: Node },
     GivenUp { node: Node },
     TakenAway { node: Node },
-    Lapsed { node: Node },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,11 +124,9 @@ impl Holder {
     /// The node said no to offer `number`.
     pub fn refuse(&mut self, number: i64) -> Option<Event> {
         match self.state {
-            State::Offered {
-                node, number: n, ..
-            } if n == number => {
+            State::Offered { number: n, .. } if n == number => {
                 self.state = State::Free;
-                Some(Event::Lapsed { node })
+                None
             }
             _ => None,
         }
@@ -208,18 +205,15 @@ impl Holder {
     /// (not so soon after the server itself was away).
     pub fn pass(&mut self, now: Secs, take: bool) -> Option<Event> {
         match self.state {
-            State::Offered { node, until, .. } if until <= now => {
+            State::Offered { until, .. } if until <= now => {
                 self.state = State::Free;
-                Some(Event::Lapsed { node })
+                None
             }
             State::Held {
-                node,
-                until,
-                open: false,
-                ..
+                until, open: false, ..
             } if until <= now => {
                 self.state = State::Free;
-                Some(Event::Lapsed { node })
+                None
             }
             State::Held { node, until, .. }
                 if until <= now && self.policy.taken_when_silent && take =>

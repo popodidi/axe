@@ -215,6 +215,7 @@ pub struct Service {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seen {
     pub node: Node,
-    pub process: u64,
+    /// `None`: it is stopped there.
+    pub process: Option<u64>,
     pub stopping: bool,
 }

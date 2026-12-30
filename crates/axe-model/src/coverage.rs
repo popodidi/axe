@@ -120,6 +120,23 @@ impl Coverage {
         out
     }
 
+    /// What was reached and is not declared: the list may have fallen behind.
+    pub fn undeclared(&self, d: &Declared) -> Vec<String> {
+        let mut out = Vec::new();
+        for (what, want, got) in [
+            ("state", &d.states, &self.states),
+            ("transition", &d.transitions, &self.transitions),
+            ("fault", &d.faults, &self.faults),
+            ("join", &d.joins, &self.joins),
+        ] {
+            let more = got.keys().filter(|k| !want.contains(k));
+            out.extend(more.map(|k| format!("{what} {k}")));
+        }
+        let guards = self.guards.keys().filter(|k| !d.guards.contains(k));
+        out.extend(guards.map(|k| format!("guard {k}")));
+        out
+    }
+
     /// The report, in Markdown.
     pub fn report(&self, title: &str, d: &Declared) -> String {
         let mut s = format!(
@@ -131,6 +148,10 @@ impl Coverage {
             true => writeln!(s, "\nEverything declared was reached."),
             false => writeln!(s, "\nNot reached:\n\n- {}", missing.join("\n- ")),
         };
+        let more = self.undeclared(d);
+        if !more.is_empty() {
+            let _ = writeln!(s, "\nReached, not declared:\n\n- {}", more.join("\n- "));
+        }
         for (what, counts) in [
             ("States", &self.states),
             ("Transitions", &self.transitions),

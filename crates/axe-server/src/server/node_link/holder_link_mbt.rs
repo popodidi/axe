@@ -9,7 +9,9 @@
 //! - the clock ([`clock`]): time stands still until a step moves it;
 //! - the loop that carries frames over a socket (`multiplexed`): the test
 //!   takes the queued frames itself, and keeps that loop's few rules (what
-//!   it renews and when, what an answer does, when it gives up).
+//!   it renews and when, what an answer does, when it gives up). So a loop
+//!   that breaks one of those is not seen here, and neither is an owner's
+//!   change that is not announced to the scheduler.
 //!
 //! After every step the leases, tasks, runs, wakes, services and keys in
 //! the database must be the model's. A failing sequence is cut down and
@@ -27,7 +29,7 @@ use axe_core::{bot, node_bind, remote, service};
 use axe_model::coverage::Coverage;
 use axe_model::explore::{explore, Config, Subject};
 use axe_model::holder::State as Hold;
-use axe_model::parts::{End, Kind, TaskState, Work};
+use axe_model::parts::{End, Kind, Seen, TaskState, Work};
 use axe_model::system::{
     self, Ask, Call, Listed, Msg, Passed, Reply, Step, System, Tick, Told, Why, BOTS, NODES,
     QUEUES, SERVICES,
@@ -45,7 +47,7 @@ use crate::topic::{Topic, Topics};
 /// too (pull requests). When it misses something after a change, look first
 /// why that no longer happens; then raise its weight ([`System::steps`]) or
 /// pick a seed that reaches it.
-const SEED: u64 = 213;
+const SEED: u64 = 307;
 const STEPS: u64 = 180;
 /// When the sequences begin (seconds since 1970).
 const BEGIN: i64 = 1_900_000_000;
@@ -367,6 +369,7 @@ impl Rig {
 
     fn told(&self, s: &Value) -> Told {
         let name = s["name"].as_str().unwrap();
+        assert!(s["node"].is_null(), "a node is not told where a service is");
         Told {
             service: SERVICE.iter().position(|n| *n == name).unwrap(),
             on: s["enabled"] == true,
@@ -458,6 +461,12 @@ impl Rig {
                         "started_at": p.process.to_string()});
                     statuses.insert(SERVICE[*s].into(), status);
                     if let Some(f) = p.number {
+                        fences.insert(SERVICE[*s].into(), json!(f));
+                    }
+                }
+                for (s, f) in &r.stopped {
+                    statuses.insert(SERVICE[*s].into(), json!({"state": "stopped"}));
+                    if let Some(f) = f {
                         fences.insert(SERVICE[*s].into(), json!(f));
                     }
                 }
@@ -626,6 +635,12 @@ impl Rig {
                 Ask::Claim if c.work.0 == Kind::Bot => match v["run"].as_i64() {
                     Some(r) => {
                         run = Some(r);
+                        // Said again when the run's hold is over, what
+                        // number it names is not looked at.
+                        let holds = self.model.hold[&c.work].counts(n, c.number.unwrap());
+                        if holds && v["fence"].as_i64() != c.number {
+                            return Err(format!("run {r} is not told {:?}: {v}", c.number));
+                        }
                         Reply::Claimed(Some(0))
                     }
                     None => Reply::NotClaimed,
@@ -650,7 +665,7 @@ impl Rig {
                 }
                 _ => Reply::Done,
             },
-            _ => Reply::Refused,
+            _ => refused(&r)?,
         };
         let want = self.model.arrive(n, id, lost, got == Reply::Unknown)?;
         let (want, new) = match want {
@@ -704,7 +719,8 @@ impl Rig {
         };
         let got = match r.status {
             200 => Reply::Done,
-            _ => Reply::Refused,
+            _ if text(&r).contains("stale_fence") => Reply::Stale,
+            _ => refused(&r)?,
         };
         let want = self.model.arrive(n, c.id, lost, false)?;
         match want == got {
@@ -729,6 +745,9 @@ impl Rig {
                 let w = self.work(&kind, &id);
                 seen.services[w.1] = Some((node, number, until));
             }
+        }
+        for s in 0..SERVICES {
+            seen.known[s] = self.service(&self.st().conn(), s).1;
         }
         for n in 0..NODES {
             seen.sent[n] = self.take_frames(n);
@@ -767,7 +786,8 @@ impl Rig {
         let me = json!({"id": NODE[n], "generation": self.generation[n], "relay_ids": true,
             "protocol": crate::version::PROTOCOL});
         let r = call(&st, "POST", "/api/dispatcher/register", &me);
-        assert_eq!(r.status, 200, "{}", text(&r));
+        let removed = self.model.nodes[n].removed;
+        assert_eq!(r.status == 200, !removed, "{}", text(&r));
         let path = format!(
             "/api/dispatcher/connect?id={}&generation={}&instance=i",
             NODE[n], self.generation[n]
@@ -780,7 +800,14 @@ impl Rig {
         ] {
             req.headers.insert(k.into(), v.into());
         }
-        self.dialled[n] = Some(handshake(&st, &req).unwrap());
+        let link = handshake(&st, &req);
+        self.dialled[n] = match removed {
+            true => {
+                assert!(link.is_err(), "a removed node is let in");
+                None
+            }
+            false => Some(link.unwrap()),
+        };
     }
 
     /// What `run` does before its loop.
@@ -901,7 +928,10 @@ impl Rig {
                 let r = call(self.st(), "DELETE", &path, &body);
                 match (self.model.removes(n, force), r.status) {
                     (true, 200..=299) => {
-                        // Its loop sees that its slot is gone.
+                        // Its loop ends when its slot is gone.
+                        if self.st().relay.lock().unwrap().contains_key(NODE[n]) {
+                            return Err("the removed node keeps its connection".into());
+                        }
                         self.wires[n] = None;
                         self.old[n] = None;
                         Ok(())
@@ -985,6 +1015,27 @@ impl Rig {
         rows.unwrap().map(Result::unwrap).collect()
     }
 
+    /// Whether service `s` is on, and what its node last said of it.
+    fn service(&self, conn: &Connection, s: usize) -> (bool, Option<Seen>) {
+        let (on, status): (bool, String) = conn
+            .query_row(
+                "SELECT enabled, status FROM services WHERE name=?1",
+                [SERVICE[s]],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let st: service::Status = serde_json::from_str(&status).unwrap_or_default();
+        let seen = st.dispatcher.map(|d| {
+            assert_eq!(st.state == "stopped", st.pid.is_none(), "{status}");
+            Seen {
+                node: NODE.iter().position(|n| *n == d).unwrap(),
+                process: st.pid.map(u64::from),
+                stopping: st.state == "stopping",
+            }
+        });
+        (on, seen)
+    }
+
     fn compare(&self) -> Result<(), String> {
         let same = |what: String, got: String, want: String| match got == want {
             true => Ok(()),
@@ -1039,11 +1090,15 @@ impl Rig {
                 "SELECT id FROM runs WHERE task_id=?1 AND ended_at IS NULL",
                 &id,
             );
-            let claim = one(
-                "SELECT COUNT(*) FROM tasks t JOIN dispatch_claims c ON c.claim=t.claimed_by
-                  WHERE t.id=?1",
-                &id,
-            );
+            let claim: Option<String> = conn
+                .prepare_cached(
+                    "SELECT c.dispatcher FROM tasks t
+                       JOIN dispatch_claims c ON c.claim=t.claimed_by WHERE t.id=?1",
+                )
+                .unwrap()
+                .query_row([id], |r| r.get(0))
+                .optional()
+                .unwrap();
             same(
                 format!("the state of task {t}"),
                 state,
@@ -1065,9 +1120,9 @@ impl Rig {
                 format!("{:?}", m.open.map(|o| self.runs[&o.run])),
             )?;
             same(
-                format!("whether task {t} is claimed"),
-                (claim == Some(1)).to_string(),
-                m.claim.is_some().to_string(),
+                format!("the node that claimed task {t}"),
+                format!("{claim:?}"),
+                format!("{:?}", m.claim.map(|(n, _)| NODE[n])),
             )?;
         }
         for (b, m) in self.model.bots.iter().enumerate() {
@@ -1091,27 +1146,11 @@ impl Rig {
             )?;
         }
         for (s, m) in self.model.services.iter().enumerate() {
-            let (on, status): (bool, String) = conn
-                .query_row(
-                    "SELECT enabled, status FROM services WHERE name=?1",
-                    [SERVICE[s]],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .unwrap();
-            let st: service::Status = serde_json::from_str(&status).unwrap_or_default();
-            let got = st.dispatcher.map(|n| (n, st.pid, st.state));
-            let want = m.seen.map(|v| {
-                let state = if v.stopping { "stopping" } else { "running" };
-                (
-                    NODE[v.node].to_string(),
-                    Some(v.process as u32),
-                    state.to_string(),
-                )
-            });
+            let (on, seen) = self.service(&conn, s);
             same(
                 format!("what the server knows of service {s}"),
-                format!("{on} {got:?}"),
-                format!("{} {want:?}", m.on),
+                format!("{on} {seen:?}"),
+                format!("{} {:?}", m.on, m.seen),
             )?;
             let keys = one(
                 "SELECT COUNT(*) FROM tokens WHERE context_id=?1 AND revoked_at IS NULL",
@@ -1121,6 +1160,45 @@ impl Rig {
                 format!("the number of live keys of service {s}"),
                 format!("{keys:?}"),
                 format!("{:?}", Some(i64::from(m.key))),
+            )?;
+        }
+        for (s, _) in self.model.services.iter().enumerate().filter(|s| s.1.key) {
+            let on: Option<String> = conn
+                .query_row(
+                    "SELECT node FROM tokens WHERE context_id=?1 AND revoked_at IS NULL",
+                    [format!("service:{}", SERVICE[s])],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let holder = self.model.hold[&Work(Kind::Service, s)].node();
+            if let Some(n) = holder {
+                same(
+                    format!("the node of the key of service {s}"),
+                    format!("{on:?}"),
+                    format!("{:?}", Some(format!("node:{}", NODE[n]))),
+                )?;
+            }
+        }
+        for run in &self.model.undone {
+            let run = self.runs[run];
+            let kept = one("SELECT COUNT(*) FROM bot_wakes WHERE run_id=?1", &run);
+            same(
+                format!("the number of wakes kept by the lost run {run}"),
+                format!("{kept:?}"),
+                "Some(0)".into(),
+            )?;
+        }
+        for run in &self.model.fenced {
+            let run = self.runs[run];
+            let how: Option<String> = conn
+                .query_row("SELECT stop_reason FROM bot_runs WHERE id=?1", [run], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            same(
+                format!("how run {run} ended"),
+                format!("{how:?}"),
+                "Some(\"fenced\")".into(),
             )?;
         }
         for (run, (w, secret)) in &self.keys {
@@ -1171,7 +1249,8 @@ impl Subject for Rig {
                 let Some(s) = self.model.calm() else { break };
                 self.checked(&s).map_err(|e| said(format!("{s}: {e}")))?;
             }
-            for s in [Step::Pass, Step::Later(1), Step::Pass] {
+            // Long enough for the server to look at everything by itself.
+            for s in [Step::Pass, Step::Later(6), Step::Pass] {
                 self.checked(&s).map_err(|e| said(format!("{s}: {e}")))?;
             }
         }
@@ -1183,6 +1262,31 @@ impl Drop for Rig {
     fn drop(&mut self) {
         clock::set(None);
     }
+}
+
+/// What the server says when it refuses a request for the reasons the model
+/// knows. Any other failure is not a refusal.
+fn refused(r: &Response) -> Result<Reply, String> {
+    const WHY: [&str; 4] = [
+        "task no longer claimed",
+        "claim does not belong to dispatcher",
+        "is stopped",
+        " runs on ",
+    ];
+    let said = text(r);
+    match matches!(r.status, 400..=409) && WHY.iter().any(|w| said.contains(w)) {
+        true => Ok(Reply::Refused),
+        false => Err(format!("it failed: {} {said}", r.status)),
+    }
+}
+
+/// The loop of a link (`multiplexed`) is not run here; the test takes its
+/// place. At least the two agree on how long they wait.
+#[test]
+fn the_loop_waits_as_long_as_the_model() {
+    assert_eq!(super::IDLE.as_secs(), system::PATIENCE);
+    assert_eq!(axe_core::lease::DISPATCH_TTL as u64, system::PATIENCE);
+    assert_eq!(axe_core::lease::RUN_TTL as u64, system::GRACE);
 }
 
 fn number(var: &str) -> Option<u64> {
