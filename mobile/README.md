@@ -68,7 +68,7 @@ Search on the chat list and in a chat's header is Desktop's ⌘K as a page
 filters, prefixes, order and words, from `packages/client-core`
 (`cmdk-filters.ts`, `cmdk-items.ts`). Both apps test them on one sample
 (`cmdk-sample.ts`). It lists only what the app can open: under Widgets the
-built-in ones it draws, and none a bot made.
+built-in ones it draws, then those bots made, with who made each.
 
 ## Overviews
 
@@ -81,6 +81,32 @@ type without one does not compile, nor does a widget with its own view on
 Desktop that `src/links.ts` neither shows nor calls "desktop-only". Both apps
 test the blocks on one sample (`widget-sample.ts`): the same words and the same
 things to press.
+
+## Widgets bots make
+
+A widget from the store runs as it does on Desktop: the same bundle, manifest
+rules, page, messages and limits, from `packages/client-core`
+(`widget-contract.ts`, `widget-sandbox.ts`, `widget-page.ts`, `widget-guard.ts`,
+`widget-session.ts`). `src/item/store-widget.tsx` loads it, gives it data from
+`data-hub` while it is in sight, and opens an item for a tap.
+
+It is somebody else's code, so its page is closed by the phone itself, in
+`modules/closed-web-view/`: a WKWebView or Android WebView with no network, no
+way to another page or window, no functions of the phone, storage that ends with
+it, and one text channel to the app with a limit. A tap is seen by the phone,
+not told by the page. Where a web view cannot hold all of that (before iOS 17, or
+an Android WebView without scripts at document start) the widget is not run.
+`src/item/widget-page.ts` adds what the phone's page needs on top of Desktop's.
+
+`packages/client-core/breakout/` is a widget that tries to get out in about a
+hundred ways. It runs in Desktop's tests and in every run of `mobile.yml` on
+both phones (`screens/breakout.yaml`). The run fails when one attempt works,
+when the listener outside hears anything, or when the phone looks up a name;
+`breakout.txt` beside the pictures lists each attempt. A new way out gets an
+attempt there first.
+
+`EXPO_PUBLIC_STORE_WIDGETS=off` at build time makes an app without them: each is
+offered on Desktop instead.
 
 ## What a link opens
 

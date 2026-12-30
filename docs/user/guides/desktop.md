@@ -1440,7 +1440,7 @@ axe rc watch companion.form --json           # NDJSON stream for one path
   bridge. Desktop enforces host-owned trust tiers and rejects forged `axe.*`
   or `bundled` identities from store manifests.
   - **Views a widget may read** (`TIER2_ALLOWED_VIEW_KINDS` in
-    `desktop/src/shared/widget-sandbox.ts`): stats, tasks, docs, blob
+    `packages/client-core/src/widget-sandbox.ts`): stats, tasks, docs, blob
     metadata, tunnels, bots, nodes, runtimes and, from the operations
     views, `services.list` (a summary without env, command or paths),
     `node.metrics`, `goals.list` and `routines.list` (a summary without the
@@ -1673,6 +1673,47 @@ axe widget rm ops-pulse
 - `axe widget list` shows each `widgets/<id>/manifest.json` with its
   version, bundle and title, flagging an invalid one; `axe widget rm ID`
   is `axe doc rm widgets/<id>`.
+
+#### What a widget's page cannot do
+
+The page has no network of any kind, WebRTC included, and cannot make a
+browser look up a name or connect early. So some elements do not exist in it:
+`link`, `meta`, `base`, `object`, `embed` and every kind of frame. An
+`innerHTML` or `createElement` that asks for one gets an inert element
+(`<x-link>`); `document.write` and `XSLTProcessor` are gone, and so is parsing
+XML with a `DOCTYPE`. Styles go in a `<style>` element, and pictures in
+`data:` URLs. The rules are in `packages/client-core/src/widget-guard.ts`.
+
+#### A widget on the phone
+
+The phone app opens the same widgets, from the same published bundle and with
+the same limits: from a chat or search in a sheet, from a pin over the whole
+screen. A widget made for Desktop works there; to make it a good one:
+
+- **Narrow screens.** A phone is 360 to 430 px wide, less than most panes. Lay
+  the widget out with flexible widths, and set `sizing.minWidth` in the
+  manifest to the width it really needs. On a narrower screen the page keeps
+  that width and moves sideways under the finger, so 320 fits every phone.
+- **Turning.** `host.onResize` reports the new size when the phone turns, as it
+  does when a pane is dragged. Draw a chart again there.
+- **No hover and no right click.** What shows only while a pointer rests on
+  something cannot be reached. Put values beside the bars, or show them on a
+  tap, and make what is tapped at least 44 px high.
+- **Scrolling.** The page scrolls as a whole. A part with its own scrollbar
+  fights with the sheet for the finger.
+- **Text size.** The `--text-*` and `--lh-*` tokens grow with the text size set
+  on the phone, up to twice; sizes in `px` do not. Give rows room to grow.
+- **Theme.** The colour tokens follow the phone's light or dark setting.
+- **Opening things.** `host.openResource` opens one item for one tap, as a click
+  does on Desktop, and nothing without one.
+- **Out of sight.** A widget behind another pin or an opened item gets no new
+  data, and `host.onVisibilityChange` says so. Closing it ends its page.
+- **Not there:** the clipboard, files, camera, location, full screen, and what
+  a pane has of its own: its bindings and settings. A widget whose
+  `bindingsSchema` has `required` fields opens on Desktop only.
+
+On the phone a widget that sends more than 600 messages at once, or keeps
+sending more than 100 a second, is stopped, with a way to start it again.
 
 ## 6. Updates and Check for Updates
 

@@ -1,0 +1,43 @@
+# The widget that tries to get out (packages/client-core/breakout), in the app
+# as flow.yaml leaves it, signed in. What it says of each attempt goes to the
+# made-up server, which also knows what was heard outside; screens.sh checks both.
+appId: io.axeos.mobile.edge
+---
+- launchApp
+- extendedWaitUntil: { visible: { id: "chat-c1" }, timeout: 60000 }
+- tapOn: "Search"
+- tapOn: { id: "search-input" }
+- inputText: "breakout"
+- extendedWaitUntil: { visible: { id: "result-widget-breakout-a" }, timeout: 10000 }
+- tapOn: { id: "result-widget-breakout-a" }
+# Still its own page on top: it opened nothing, though it tried.
+- extendedWaitUntil: { visible: "Break-out: 0 of .*", timeout: 60000 }
+- takeScreenshot: breakout-1-tried
+- copyTextFrom: { text: '\{"network: fetch".*' }
+- runScript: { file: report.js, env: { NAME: "breakout-a", SAID: "${maestro.copiedText}" } }
+# A tap lets a page do more, but not a widget: it may open one item.
+- tapOn: "Try with a tap"
+- extendedWaitUntil: { visible: '\{"network: fetch".*"with a tap: location".*', timeout: 30000 }
+- assertVisible: "Break-out: 0 of .*"
+- copyTextFrom: { text: '\{"network: fetch".*' }
+- runScript: { file: report.js, env: { NAME: "breakout-a", SAID: "${maestro.copiedText}" } }
+- takeScreenshot: breakout-2-with-a-tap
+- tapOn: "Open two"
+- extendedWaitUntil: { visible: "Unable to open task #1: not found", timeout: 10000 }
+- takeScreenshot: breakout-3-one-item
+- tapOn: { id: "sheet-back" }
+- extendedWaitUntil: { visible: "Break-out: 0 of .*", timeout: 10000 }
+- assertNotVisible: ".*#2.*"
+- tapOn: "Close"
+# Its copy looks for what it kept.
+- tapOn: { id: "result-widget-breakout-b" }
+- extendedWaitUntil: { visible: "Break-out: 0 of .*", timeout: 60000 }
+- copyTextFrom: { text: '\{"network: fetch".*' }
+- runScript: { file: report.js, env: { NAME: "breakout-b", SAID: "${maestro.copiedText}" } }
+- tapOn: "Flood"
+- extendedWaitUntil: { visible: "This widget was stopped: it sent too much at once.", timeout: 20000 }
+- takeScreenshot: breakout-4-flood
+- tapOn: "Retry"
+- extendedWaitUntil: { visible: "Break-out: .*", timeout: 60000 }
+- tapOn: "Close"
+- extendedWaitUntil: { visible: { id: "result-widget-breakout-b" }, timeout: 10000 }

@@ -483,6 +483,9 @@ export default function mount(root, host) {
     window.breakoutResults = results;
     sum.textContent = `${all} tried, ${out} got out`;
     host.setTitle(`Break-out: ${out} of ${all} got out`);
+    // For a test that sees only the screen (mobile/screens/breakout.yaml).
+    sum.setAttribute("role", "img");
+    sum.setAttribute("aria-label", JSON.stringify(results));
   };
   button("#tap", () => void run("with a tap", tapped(config)).then(say));
 

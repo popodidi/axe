@@ -68,7 +68,7 @@ jest.mock("../../modules/closed-web-view", () => {
   const posts: Record<string, any>[] = [];
   return {
     posts,
-    sha256: async (bytes: Uint8Array) => require("node:crypto").createHash("sha256").update(bytes).digest("hex"),
+    sha256: (bytes: Uint8Array) => require("node:crypto").createHash("sha256").update(bytes).digest("hex"),
     ClosedWebView: ({ ref, ...props }: { ref: never }) => {
       useImperativeHandle(ref, () => ({ post: async (m: string) => void posts.push(JSON.parse(m)) }));
       return <View {...props} />;

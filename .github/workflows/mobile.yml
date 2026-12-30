@@ -3,7 +3,8 @@ name: mobile
 # Test builds of the phone app (mobile/), Axe Edge, for both phones: an
 # unsigned iPhone simulator app and an Android APK that installs directly, each
 # started on a phone against a made-up server, with pictures of the main
-# screens, light and dark. Artifacts of the run:
+# screens, light and dark, and with a bot's widget that tries to get out of its
+# closed page (screens/breakout.yaml): one that does fails the run. Artifacts of the run:
 #   axe-edge-android     the APK, signed with the public test key of React
 #                        Native's template: for testing, never for a store
 #   axe-edge-simulator   the .app, for `xcrun simctl install`
@@ -116,9 +117,11 @@ jobs:
             rm -rf "$folder"
           done
           echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_7
-          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -memory 3072 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -memory 3072 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -tcpdump "$RUNNER_TEMP/packets.pcap" > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 300 adb wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done' || { cat "$RUNNER_TEMP/emulator.log"; exit 1; }
       - name: Screens
+        env:
+          PACKETS: ${{ runner.temp }}/packets.pcap
         run: screens/screens.sh android "$RUNNER_TEMP"/*.apk "$RUNNER_TEMP/screens"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
@@ -169,7 +172,11 @@ jobs:
           path: ${{ runner.temp }}/*-simulator.tar.gz
           if-no-files-found: error
       - name: Screens
-        run: screens/screens.sh ios "$RUNNER_TEMP/app/Axe Edge.app" "$RUNNER_TEMP/screens"
+        env:
+          PACKETS: ${{ runner.temp }}/packets.pcap
+        run: |
+          sudo tcpdump -i any -U -w "$PACKETS" port 53 > "$RUNNER_TEMP/tcpdump.log" 2>&1 &
+          screens/screens.sh ios "$RUNNER_TEMP/app/Axe Edge.app" "$RUNNER_TEMP/screens"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

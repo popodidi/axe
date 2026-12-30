@@ -10,8 +10,8 @@ class ClosedWebViewModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("ClosedWebView")
 
-    /** SHA-256 of `bytes`, in hex. */
-    AsyncFunction("sha256") { bytes: Uint8Array ->
+    /** SHA-256 of `bytes`, in hex. Not async: `bytes` may be read on the thread of the script only. */
+    Function("sha256") { bytes: Uint8Array ->
       val copy = ByteArray(bytes.byteLength)
       bytes.read(copy, 0, copy.size)
       MessageDigest.getInstance("SHA-256").digest(copy).joinToString("") { "%02x".format(it) }

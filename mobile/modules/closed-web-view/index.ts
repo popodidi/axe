@@ -35,4 +35,4 @@ export const ClosedWebView: ComponentType<
 > = requireNativeView("ClosedWebView");
 
 /** SHA-256 in hex. */
-export const sha256 = (bytes: Uint8Array): Promise<string> => requireNativeModule("ClosedWebView").sha256(bytes);
+export const sha256 = (bytes: Uint8Array): string => requireNativeModule("ClosedWebView").sha256(bytes);

@@ -5,8 +5,8 @@ public final class ClosedWebViewModule: Module {
   public func definition() -> ModuleDefinition {
     Name("ClosedWebView")
 
-    /// SHA-256 of `bytes`, in hex.
-    AsyncFunction("sha256") { (bytes: Uint8Array) -> String in
+    /// SHA-256 of `bytes`, in hex. Not async: `bytes` may be read on the thread of the script only.
+    Function("sha256") { (bytes: Uint8Array) -> String in
       let data = Data(bytes: bytes.rawPointer, count: bytes.byteLength)
       return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }

@@ -3,6 +3,9 @@
 # picture of each main screen, light and dark:
 #   screens/screens.sh android <file.apk> <out dir>   on the running emulator
 #   screens/screens.sh ios <Some.app> <out dir>       on a simulator it starts
+# and tries the widget that wants to get out of its closed page (breakout.yaml):
+# breakout.txt lists each attempt. PACKETS: a packet capture of the phone that
+# is being written, to know which names it looks up.
 # Needs `npm ci`, Node 24, Java 17 or later, and adb or Xcode. DEVICE picks the iPhone.
 set -euo pipefail
 
@@ -25,6 +28,8 @@ if [ ! -x "$tool/maestro/bin/maestro" ]; then
   unzip -q "$tool/maestro.zip" -d "$tool"
 fi
 
+# The break-out widget's outside is this machine, as the phone reaches it.
+[ "$platform" = android ] && export OUT_HOST=10.0.2.2
 node "$here/server.mjs" &
 server=$!
 trap 'kill $server' EXIT
@@ -41,6 +46,9 @@ case $platform in
     adb shell settings put global animator_duration_scale 0
     adb shell settings put global transition_animation_scale 0
     adb shell settings put global window_animation_scale 0
+    # The emulator captures its mobile network only.
+    [ -z "${PACKETS:-}" ] || { adb shell svc wifi disable; sleep 5; }
+    look() { adb shell ping -c 1 -W 1 "$1" > /dev/null 2>&1 || true; }
     mode() { adb shell cmd uimode night "$([ "$1" = dark ] && echo yes || echo no)"; }
     ;;
   ios)
@@ -51,14 +59,21 @@ print(found[-1] if found else sys.exit("no such simulator: " + os.environ["DEVIC
     xcrun simctl bootstatus "$device" -b
     xcrun simctl spawn "$device" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
     xcrun simctl install "$device" "$app"
+    # A simulator asks through its Mac.
+    look() { dscacheutil -q host -a name "$1" > /dev/null || true; }
     mode() { xcrun simctl ui "$device" appearance "$1"; }
     ;;
   *) echo "usage: $0 android|ios <app> <out dir>" >&2; exit 2 ;;
 esac
 
-for m in light dark; do
-  mode "$m"
-  rm -rf "$out/log-$m"
-  "$tool/maestro/bin/maestro" --device "$device" test -e MODE="$m" --debug-output "$out/log-$m" --flatten-debug-output "$here/flow.yaml"
-  mv "$out/log-$m"/*/takeScreenshot/*.png "$out"
-done
+walk() { # <flow> <light|dark> <log dir>
+  mode "$2"
+  rm -rf "$out/$3"
+  "$tool/maestro/bin/maestro" --device "$device" test -e MODE="$2" --debug-output "$out/$3" --flatten-debug-output "$here/$1"
+  mv "$out/$3"/*/takeScreenshot/*.png "$out"
+}
+walk flow.yaml light log-light
+walk flow.yaml dark log-dark
+walk breakout.yaml light log-breakout
+[ -z "${PACKETS:-}" ] || { look seen.breakout.example; sleep 3; }
+node "$here/held.mjs" "$out" ${PACKETS:+"$PACKETS"}

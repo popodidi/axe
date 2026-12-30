@@ -30,8 +30,9 @@ fake.messages = [
   message(212, 21, "owner", "Good. Put it on staging first."),
 ];
 
-// Where the break-out widget tries to get to, as this phone reaches it. The
-// walk fails when anything was heard there (screens.sh asks /heard).
+// Where the break-out widget tries to get to, as this phone reaches it, and
+// what each copy says of its attempts (breakout.yaml): held.mjs asks for both.
+const said = {};
 const OUT = Number(process.env.OUT_PORT ?? 8788);
 const outside = await listen(OUT);
 const near = process.env.OUT_HOST ?? "127.0.0.1";
@@ -71,8 +72,13 @@ const today = (json) => json.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, (at) => new Da
 
 const http = createServer(async (req, res) => {
   if (req.url === "/heard") return void res.end(JSON.stringify(outside.heard));
+  if (req.url === "/said") return void res.end(JSON.stringify(said));
   let body = "";
   for await (const chunk of req) body += chunk;
+  if (req.url.startsWith("/said/")) {
+    said[req.url.slice("/said/".length)] = JSON.parse(body);
+    return void res.end();
+  }
   const r = await fake.answer(fake.origin + req.url, { method: req.method, headers: req.headers, body });
   if (r.body) {
     const { value } = await r.body.getReader().read();
