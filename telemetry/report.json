@@ -1774,6 +1774,7 @@
       "axe-server/server/ingress.rs",
       "axe-server/server/node_gate.rs",
       "axe-server/server/node_link.rs",
+      "axe-server/server/node_link/holder_link_mbt.rs",
       "axe-server/server/nodes_api.rs",
       "axe-server/server/rc_hub.rs",
       "axe-server/server/refusals.rs",

@@ -371,7 +371,7 @@ impl Log {
     }
 }
 
-/// Every source file `Code::of` can name.
+/// Every source file `Code::of` can name. The test models are in no binary.
 fn source_files() -> Vec<String> {
     fn walk(dir: &Path, name: &str, out: &mut Vec<String>) {
         for e in std::fs::read_dir(dir).unwrap().flatten() {
@@ -387,7 +387,7 @@ fn source_files() -> Vec<String> {
     for c in std::fs::read_dir(root().join("crates")).unwrap().flatten() {
         let name = c.file_name().into_string().unwrap();
         let src = c.path().join("src");
-        if src.is_dir() {
+        if src.is_dir() && name != "axe-model" {
             walk(&src, &name, &mut out);
         }
     }
