@@ -15,10 +15,11 @@
  */
 import { Alert, Button, Panel, PanelHead, Select } from "@axe-os/ui";
 import { useId, useState } from "react";
-import { megabytes, percent, type SttModel, type SttView } from "../../shared/stt";
+import { automaticModel, megabytes, modelFor, modelLabel, PARAKEET, percent, type SttModel, type SttView } from "../../shared/stt";
 import { unwrap, useAxe } from "../api";
 import { useHubNodes } from "../hub-client";
-import { refreshLocalStt, useLocalStt, useNodeStt } from "../stt";
+import { pickVoiceModel, refreshLocalStt, useLocalStt, useNodeStt } from "../stt";
+import { useVoicePrefs } from "../voice-prefs";
 import { Row } from "./settings-parts";
 import styles from "./speech-models.module.css";
 import settings from "./settings-dialog.module.css";
@@ -120,12 +121,30 @@ export function ModelList({
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+/** What Parakeet's licence (CC BY 4.0) asks to show. */
+function ParakeetCredit() {
+  const api = useAxe();
+  const link = (label: string, url: string) => (
+    <a data-command="link.open" href={url} onClick={(e) => (e.preventDefault(), void api.openExternal(url))}>
+      {label}
+    </a>
+  );
+  return (
+    <p className={settings.hint}>
+      Parakeet v2 is {link("Parakeet TDT 0.6B v2", "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2")} by NVIDIA, converted to Core ML by{" "}
+      {link("Fluid Inference", "https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml")}, under{" "}
+      {link("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/")}.
+    </p>
+  );
+}
+
 /** Settings → Voice: this Mac's models for voice input. */
 export function VoiceModels() {
   const api = useAxe();
   const q = useLocalStt();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const { language } = useVoicePrefs();
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
@@ -141,7 +160,7 @@ export function VoiceModels() {
   if (q.isError) return <Alert>{message(q.error)}</Alert>;
   const v = q.data;
   if (!v) return <p className={settings.hint}>Loading…</p>;
-  const auto = v.follows ? `the model of ${v.follows}, this Mac's node` : "the default";
+  const auto = modelLabel(v, automaticModel(v));
   return (
     <Panel aria-label="Speech model">
       <PanelHead label="Speech model" meta="This Mac" />
@@ -152,12 +171,12 @@ export function VoiceModels() {
       {error && <Alert>{error}</Alert>}
       <ModelList
         view={v}
-        current={v.voiceModel}
+        current={modelFor(v, language)}
         pickUninstalled={false}
         busy={busy}
         label="Speech model on this Mac"
         actions={{
-          onUse: (id) => void run(() => unwrap(api.setAppSettings({ sttModel: id }))),
+          onUse: (id) => void run(() => pickVoiceModel(api, v, id)),
           onDownload: (id) => void run(() => unwrap(api.installLocalStt(id))),
           onCancel: (id) => void run(() => unwrap(api.cancelLocalStt(id))),
           onRemove: (id) => void run(() => unwrap(api.removeLocalStt(id))),
@@ -168,6 +187,7 @@ export function VoiceModels() {
           {v.setting === null ? "Automatic" : "Use automatic"}
         </Button>
       </Row>
+      {v.models.some((m) => m.id === PARAKEET) && <ParakeetCredit />}
     </Panel>
   );
 }

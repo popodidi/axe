@@ -6,6 +6,7 @@
 import { SIDEBAR_OPEN, SIDEBAR_WIDTH, THREAD_FOCUS, THREAD_PANE_WIDTH, UPDATES, VOICE, VOICE_LANGUAGE, VOICE_MICROPHONE, VOICE_MODEL, VOICE_MODELS } from "../shared/app-rc";
 import { rcError, type RcError, type RcUiReply } from "../shared/rc";
 import type { UpdateState } from "../shared/updates";
+import { languageFor, modelFor } from "../shared/stt";
 import type { VoiceLanguage } from "../shared/voice";
 import { micLabels, type Recorder } from "./recorder";
 import { clampRailWidth, narrowFull, type Form, type HudState, type HudStore } from "./hud-store";
@@ -60,7 +61,7 @@ export async function readApp(c: RcAppContext, paths: string[]): Promise<Record<
     if (stt.ok) {
       if (wants(VOICE_MODEL.name)) out[VOICE_MODEL.name] = stt.value.setting ?? "auto";
       if (wants(VOICE_MODELS.name))
-        out[VOICE_MODELS.name] = stt.value.models.map((m) => ({ id: m.id, name: m.label, state: m.status, megabytes: Math.round(m.sizeBytes / 1e6), used: m.id === stt.value.voiceModel }));
+        out[VOICE_MODELS.name] = stt.value.models.map((m) => ({ id: m.id, name: m.label, state: m.status, megabytes: Math.round(m.sizeBytes / 1e6), used: m.id === modelFor(stt.value, voicePrefs().language) }));
     }
   }
   if (wants(UPDATES.name)) out[UPDATES.name] = updatesView(await c.api.getUpdates());
@@ -77,12 +78,14 @@ export async function planApp(c: RcAppContext, patch: Record<string, unknown>): 
     if (form !== "full") return no(409, "rc_unavailable", "only the full chat shows a thread beside the chat", "set companion.form=full with it");
   }
   const model = patch[VOICE_MODEL.name] as string | undefined;
+  let language = patch[VOICE_LANGUAGE.name] as VoiceLanguage | undefined;
   if (model !== undefined && model !== "auto") {
     const stt = await c.api.getLocalStt();
     if (!stt.ok) return no(409, "rc_unavailable", `the speech models could not be read: ${stt.error}`);
     const m = stt.value.models.find((x) => x.id === model);
     if (!m) return no(400, "rc_invalid", `no speech model ${model}`, `there are: ${stt.value.models.map((x) => x.id).join(", ")}, auto`);
     if (m.status !== "installed") return no(409, "rc_unavailable", `${m.label} is not on this Mac yet`, `download it first: axe rc do settings.voice.download model=${model}`);
+    language ??= languageFor(stt.value, model, voicePrefs().language);
   }
   let deviceId: string | null | undefined;
   const mic = patch[VOICE_MICROPHONE.name] as string | undefined;
@@ -102,7 +105,7 @@ export async function planApp(c: RcAppContext, patch: Record<string, unknown>): 
         if (!r.ok) return rcError(409, "rc_unavailable", `the speech model was not changed: ${r.error}`);
       }
       if (deviceId !== undefined) setVoicePrefs({ deviceId });
-      if (patch[VOICE_LANGUAGE.name] !== undefined) setVoicePrefs({ language: patch[VOICE_LANGUAGE.name] as VoiceLanguage });
+      if (language !== undefined) setVoicePrefs({ language });
       const open = patch[SIDEBAR_OPEN.name] as boolean | undefined;
       const now = c.hud.getState();
       if (open !== undefined && now.form === "full") {

@@ -13,12 +13,12 @@ import { Menu } from "@base-ui/react/menu";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { actionIcons } from "@axe-os/tokens";
 import { Alert, Button, Panel, PanelHead, Select, Spinner } from "@axe-os/ui";
-import { megabytes, type LocalStt } from "../../shared/stt";
+import { englishOnly, megabytes, modelFor, modelLabel, type LocalStt } from "../../shared/stt";
 import { VOICE_LANGUAGES, type VoiceLanguage } from "../../shared/voice";
 import { unwrap, useAxe } from "../api";
 import { micLabels, useRecorder, type Microphone } from "../recorder";
-import { refreshLocalStt, requestVoiceSettings, useLocalStt } from "../stt";
-import { setVoicePrefs, useVoicePrefs } from "../voice-prefs";
+import { pickVoiceModel, refreshLocalStt, requestVoiceSettings, useLocalStt } from "../stt";
+import { setVoicePrefs, useVoicePrefs, voicePrefs } from "../voice-prefs";
 import { Progress } from "./speech-models";
 import { Row } from "./settings-parts";
 import styles from "./voice.module.css";
@@ -51,11 +51,22 @@ export function MicButton({ onClick, disabled }: { onClick: () => void; disabled
   );
 }
 
-export function VoiceMenu() {
+/** The languages to choose from, and the chosen one: with an English-only
+ * model nothing is detected, so automatic reads English. */
+function languageChoice(s: LocalStt | undefined, language: VoiceLanguage) {
+  if (!s || !englishOnly(s, s.voiceModel)) return { value: language, options: [...VOICE_LANGUAGES] };
+  const options = VOICE_LANGUAGES.filter((l) => l.id !== "en").map((l) => (l.id === "auto" ? { id: l.id, label: "English" } : l));
+  return { value: language === "en" ? "auto" : language, options };
+}
+const languageLabel = (id: VoiceLanguage) => VOICE_LANGUAGES.find((l) => l.id === id)?.label ?? id;
+
+/** `onModelMissing`: the language just chosen needs a model not on this Mac. */
+export function VoiceMenu({ onModelMissing }: { onModelMissing: () => void }) {
   const api = useAxe();
   const recorder = useRecorder();
   const prefs = useVoicePrefs();
   const stt = useLocalStt();
+  const languages = languageChoice(stt.data, prefs.language);
   const installed = stt.data?.models.filter((m) => m.status === "installed") ?? [];
   const [mics, setMics] = useState<Microphone[]>([]);
   const refresh = useCallback(() => void recorder.devices().then(setMics, () => setMics([])), [recorder]);
@@ -75,7 +86,7 @@ export function VoiceMenu() {
                 <Menu.Group>
                   <Menu.GroupLabel className={styles.label}>Model</Menu.GroupLabel>
                   {installed.length > 0 && (
-                    <Menu.RadioGroup data-command="voice.model" value={stt.data.voiceModel} onValueChange={(v: string) => void api.setAppSettings({ sttModel: v })}>
+                    <Menu.RadioGroup data-command="voice.model" value={modelFor(stt.data, prefs.language)} onValueChange={(v: string) => void pickVoiceModel(api, stt.data!, v).catch(() => {})}>
                       {installed.map((m) => (
                         <Menu.RadioItem key={m.id} className={styles.item} value={m.id} closeOnClick>
                           <Menu.RadioItemIndicator className={styles.check} keepMounted>
@@ -117,8 +128,15 @@ export function VoiceMenu() {
             <Menu.Separator className={styles.separator} />
             <Menu.Group>
               <Menu.GroupLabel className={styles.label}>Language</Menu.GroupLabel>
-              <Menu.RadioGroup data-command="voice.language" value={prefs.language} onValueChange={(v: VoiceLanguage) => setVoicePrefs({ language: v })}>
-                {VOICE_LANGUAGES.map((l) => (
+              <Menu.RadioGroup
+                data-command="voice.language"
+                value={languages.value}
+                onValueChange={(v: VoiceLanguage) => {
+                  setVoicePrefs({ language: v });
+                  if (stt.data && modelFor(stt.data, v) !== stt.data.voiceModel && voiceReady(stt.data) === false) onModelMissing();
+                }}
+              >
+                {languages.options.map((l) => (
                   <Menu.RadioItem key={l.id} className={styles.item} value={l.id} closeOnClick>
                     <Menu.RadioItemIndicator className={styles.check} keepMounted>
                       <Icon d={CHECK} />
@@ -209,6 +227,8 @@ export function VoiceStrip({ voice, onCancel, onDone, now }: { voice: VoicePhase
 export function VoiceDefaults() {
   const recorder = useRecorder();
   const prefs = useVoicePrefs();
+  const stt = useLocalStt().data;
+  const languages = languageChoice(stt, prefs.language);
   const [mics, setMics] = useState<Microphone[]>([]);
   useEffect(() => {
     const refresh = () => void recorder.devices().then(setMics, () => setMics([]));
@@ -216,6 +236,12 @@ export function VoiceDefaults() {
     return recorder.onDevicesChange(refresh);
   }, [recorder]);
   const device = prefs.deviceId && mics.some((m) => m.id === prefs.deviceId) ? prefs.deviceId : "";
+  let hint = "Detect automatically works for most speech";
+  if (stt && englishOnly(stt, stt.voiceModel)) {
+    const [model, other] = [modelLabel(stt, stt.voiceModel), modelLabel(stt, modelFor(stt, "zh"))];
+    if (languages.value === "auto") hint = `${model} understands English only; the other languages use ${other}`;
+    else hint = `${other} transcribes ${languageLabel(prefs.language)}${voiceReady(stt) ? "" : ": download it above"}. English uses ${model} again`;
+  }
   return (
     <Panel aria-label="Voice input">
       <PanelHead label="Voice input" />
@@ -227,11 +253,11 @@ export function VoiceDefaults() {
           onChange={(v) => setVoicePrefs({ deviceId: v || null })}
         />
       </Row>
-      <Row label="Language" hint="Detect automatically works for most speech">
+      <Row label="Language" hint={hint}>
         <Select data-command="voice.language"
           ariaLabel="Language"
-          value={prefs.language}
-          options={VOICE_LANGUAGES.map((l) => ({ value: l.id, label: l.label }))}
+          value={languages.value}
+          options={languages.options.map((l) => ({ value: l.id, label: l.label }))}
           onChange={(v) => setVoicePrefs({ language: v as VoiceLanguage })}
         />
       </Row>
@@ -239,8 +265,53 @@ export function VoiceDefaults() {
   );
 }
 
-/** Whether voice input's model is ready on this Mac (`null`: unknown, e.g. no bundled axe: record and let Main answer). */
-export const voiceReady = (s: LocalStt | undefined | null) => (s ? s.models.some((m) => m.id === s.voiceModel && m.status === "installed") : null);
+/** Whether the model for the chosen language is ready on this Mac (`null`: unknown, e.g. no bundled axe: record and let Main answer). */
+export const voiceReady = (s: LocalStt | undefined | null) => {
+  if (!s) return null;
+  const id = modelFor(s, voicePrefs().language);
+  return s.models.some((m) => m.id === id && m.status === "installed");
+};
+
+/**
+ * Offers the default model, once, to a user who picked none and dictates with
+ * another one. Yes downloads it in the background; voice input keeps its
+ * model until then, and Settings → Voice shows the progress.
+ */
+export function ModelOffer({ from, model, onAnswer }: { from: string; model: { label: string; sizeBytes: number }; onAnswer: (yes: boolean) => void }) {
+  const no = useRef<HTMLButtonElement>(null);
+  const answer = useRef(onAnswer);
+  useEffect(() => {
+    answer.current = onAnswer;
+  }, [onAnswer]);
+  useEffect(() => {
+    no.current?.focus({ preventScroll: true });
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      answer.current(false);
+    };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, []);
+  const title = `Use ${model.label} for English?`;
+  return (
+    <div className={styles.picker} role="dialog" aria-label={title} data-axe-layer="" data-hud-layer="" data-testid="stt-offer">
+      <p className={styles.pickerTitle}>{title}</p>
+      <p className={styles.foot}>
+        Accurate and fast for English, on this Mac. English only: for another language, choose it in the voice options. {from} stays in use until the
+        download is ready.
+      </p>
+      <div className={styles.pickerActions}>
+        <Button ref={no} data-command="voice.download" variant="ghost" onClick={() => onAnswer(false)}>
+          Not now
+        </Button>
+        <Button data-command="voice.download" variant="primary" onClick={() => onAnswer(true)}>
+          Download ({megabytes(model.sizeBytes)})
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 /**
  * The first-use picker: voice input's model is not on this Mac yet. One
@@ -254,7 +325,9 @@ export function FirstUsePicker({ onClose }: { onClose: (ready: boolean) => void 
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const v = stt.data;
-  const picked = choice ?? v?.voiceModel ?? null;
+  const { language } = useVoicePrefs();
+  const needed = v ? modelFor(v, language) : null;
+  const picked = choice ?? needed;
   const m = v?.models.find((x) => x.id === picked);
   // Downloaded: done (the setting already names it, or it is the automatic pick).
   const done = m?.status === "installed";
@@ -269,8 +342,8 @@ export function FirstUsePicker({ onClose }: { onClose: (ready: boolean) => void 
     setError(null);
     setBusy(true);
     try {
-      // Picking the automatic model keeps the setting automatic.
-      if (picked !== v.voiceModel) await unwrap(api.setAppSettings({ sttModel: picked }));
+      // Picking the model it would use anyway changes no setting.
+      if (picked !== needed) await pickVoiceModel(api, v, picked);
       await unwrap(api.installLocalStt(picked));
     } catch (e) {
       setBusy(false);
@@ -289,6 +362,11 @@ export function FirstUsePicker({ onClose }: { onClose: (ready: boolean) => void 
     <div ref={box} className={styles.picker} role="dialog" aria-label="Choose a speech model" data-axe-layer="" data-hud-layer="" data-testid="stt-picker">
       <p className={styles.pickerTitle}>Choose a speech model</p>
       <p className={styles.foot}>Voice input transcribes on this Mac. The model downloads once; nothing is sent until you send it.</p>
+      {v && needed !== v.voiceModel && (
+        <p className={styles.foot}>
+          {languageLabel(language)} needs {modelLabel(v, needed!)}: {modelLabel(v, v.voiceModel)} understands English only.
+        </p>
+      )}
       {v ? (
         <ul className={styles.choices} role="radiogroup" aria-label="Speech model">
           {v.models.map((x) => (

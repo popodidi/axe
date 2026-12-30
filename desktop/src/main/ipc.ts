@@ -931,8 +931,10 @@ export function registerIpc(ipc: IpcMainLike, d: IpcDeps) {
   handle(
     CH.setAppSettings,
     guard((patch: unknown) => {
-      const value = P.settings.set(...validateProfile.app(patch));
+      const [change] = validateProfile.app(patch);
+      const value = P.settings.set(change);
       P.notify();
+      if (change.sttModel !== undefined) d.localStt?.picked();
       P.settingsChanged?.();
       return ok(value);
     }),

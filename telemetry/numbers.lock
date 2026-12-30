@@ -606,6 +606,7 @@ Control.sidebar-threads-page = 268
 Control.sidebar-threads-search = 269
 Control.signin = 376
 Control.starting = 377
+Control.stt-offer = 415
 Control.stt-picker = 270
 Control.task-node = 271
 Control.task-preset = 272
