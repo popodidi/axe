@@ -815,7 +815,7 @@ impl Whole {
                 (at.busy, at.wrote) = (true, noted);
                 at.pending |= noted;
             }
-            Saw::GivesUp(None) => self.at[n].dialling = false,
+            Saw::GivesUp(None) => (self.at[n].dialling, self.at[n].trouble) = (false, true),
             Saw::GivesUp(Some(over)) => {
                 self.at[n].busy &= !over;
                 if over {
