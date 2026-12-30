@@ -270,6 +270,17 @@ describe("always the owner's", () => {
     ["profile.switch", "switching the profile"],
     ["window.close", "closing the window"],
     ["chat.rename", "renaming in the window"],
+    ["runtime.add", "changing a runtime"],
+    ["runtime.install", "changing a runtime"],
+    ["runtime.login", "changing a runtime"],
+    ["runtime.check", "changing a runtime"],
+    ["runtime.retry", "changing a runtime"],
+    ["runtime.switch", "changing a runtime"],
+    ["runtime.upgrade", "changing a runtime"],
+    ["runtime.name", "changing a runtime"],
+    ["runtime.rename", "changing a runtime"],
+    ["runtime.remove", "changing a runtime"],
+    ["runtime.cancel", "changing a runtime"],
   ];
   it.each(OWNERS)("refuses %s by name, to a bot and in steps, and it cannot be declared", async (name, what) => {
     expect(ownerOnly(name)).toBe(what);

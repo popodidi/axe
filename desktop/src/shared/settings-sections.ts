@@ -6,6 +6,7 @@
 /** Per server: the inspected profile's. */
 export const PROFILE_SECTIONS = [
   ["connection", "Connection"],
+  ["runtimes", "Runtimes"],
   ["node", "Local Node"],
   ["speech", "Speech-to-Text"],
   ["rules", "Notification Rules"],
@@ -26,3 +27,11 @@ export type SettingsSection = (typeof PROFILE_SECTIONS | typeof APP_SECTIONS)[nu
 
 export const SETTINGS_SECTIONS: readonly (readonly [SettingsSection, string])[] = [...PROFILE_SECTIONS, ...APP_SECTIONS];
 export const SECTION_TITLES = Object.fromEntries(SETTINGS_SECTIONS) as Record<SettingsSection, string>;
+
+/** A page inside Settings → Runtimes; `node` is empty for the server's only one. */
+export type RuntimesPage =
+  | { k: "list" }
+  | { k: "add" }
+  | { k: "detail"; name: string; node: string; rename?: true }
+  | { k: "login"; name: string; node: string }
+  | { k: "switch"; name: string; node: string };

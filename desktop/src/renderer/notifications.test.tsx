@@ -79,7 +79,7 @@ describe("notifications", () => {
     mountApp(api);
     await eventually(() => expect(api.viewing).toEqual([1]));
     act(() => api.clickNotification({ kind: "ref", ref: "page:runtimes" }));
-    await eventually(() => expect(api.calls.find((c) => c.method === "browserMount")?.args[1]).toMatchObject({ url: "http://127.0.0.1:8790/settings?section=runtimes" }));
+    await eventually(() => expect(screen.getByTestId("runtimes")).toBeTruthy());
   });
 
   it("marks read only while the window has focus", async () => {

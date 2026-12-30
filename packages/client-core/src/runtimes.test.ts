@@ -8,15 +8,19 @@ import {
   methodLabel,
   modelBars,
   money,
+  nameList,
   providerLabel,
   quotaBar,
   removeRuntimeAsk,
+  removeRuntimeEffect,
   resetsIn,
   runtimeActions,
   type RuntimeReport,
   runtimeRows,
+  runtimeUses,
   shortFingerprint,
   stateText,
+  usesText,
   windowName,
 } from "./runtimes";
 
@@ -265,5 +269,26 @@ describe("key fingerprints", () => {
     expect(shortFingerprint("SHA256:171b 9d5f 2429 4445 fba9 0e53 3b44 a331")).toBe("171b 9d5f…a331");
     expect(shortFingerprint("SHA256:ab12cd34")).toBe("ab12cd34");
     expect(shortFingerprint(null)).toBe(null);
+  });
+});
+
+describe("who a runtime serves", () => {
+  it("reads the report's uses", () => {
+    expect(runtimeUses({ uses: ["primary of a, b", "backup of c", "fallback of d", "tasks", "something new"] })).toEqual({ primary: ["a", "b"], backup: ["c"], fallback: ["d"], tasks: true });
+    expect(runtimeUses({})).toEqual({ primary: [], backup: [], fallback: [], tasks: false });
+    expect(usesText({ uses: ["primary of a, b", "backup of c"] })).toBe("2 bots");
+    expect(usesText({ uses: ["backup of c"] })).toBe("backup of 1 bot");
+    expect(usesText({ uses: ["fallback of c, d"] })).toBe("fallback of 2 bots");
+    expect(usesText({ uses: ["tasks"] })).toBeNull();
+  });
+
+  it("lists names as a sentence does", () => {
+    expect([nameList([]), nameList(["a"]), nameList(["a", "b"]), nameList(["a", "b", "c"]), nameList(["a", "b", "c", "d"])]).toEqual(["", "a", "a and b", "a, b and c", "a, b and 2 more"]);
+  });
+
+  it("says what a removal stops, every bot by name", () => {
+    const text = removeRuntimeEffect(rt({ uses: ["primary of a, b, c, d", "backup of e", "tasks"] }), "office-mini");
+    expect(text).toBe("Its login stored on office-mini is deleted and cannot be brought back. a, b, c and d run on it and stop answering unless a backup takes over. e loses its backup. Tasks no longer run on it. Conversations that ran on it start fresh elsewhere.");
+    expect(removeRuntimeEffect(rt({ default_login: true }), "office-mini")).toBe("The keys stored for it on office-mini are deleted and cannot be brought back. The tool's own login on that machine stays. Conversations that ran on it start fresh elsewhere.");
   });
 });

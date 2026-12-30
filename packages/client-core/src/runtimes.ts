@@ -48,6 +48,10 @@ export type RuntimeReport = {
   last_failure?: { class?: string; message?: string; at?: number } | null;
   /** The login methods `POST /api/runtimes/<name>/login` takes for it. */
   logins?: RuntimeLogin[];
+  /** Who runs on it (`runtime::with_uses`). */
+  uses?: string[];
+  /** It uses the CLI's own login on the machine, which outlives it. */
+  default_login?: boolean;
   /** The providers whose API key it takes (`"method": "api_key", "provider": id`). */
   login_providers?: LoginProvider[];
 };
@@ -341,4 +345,45 @@ export function removeRuntimeAsk(r: Pick<RuntimeReport, "name" | "display_name">
     description: `${own ? `Runtime ID ${r.name}. ` : ""}Deletes its stored credentials on the node; a session that ran on it starts fresh elsewhere. The node refuses while it has live runs.`,
     confirm: own ? "Remove" : `Remove ${display(r.name)}`,
   };
+}
+
+/** The bots a runtime serves by role, and whether tasks may run on it (`uses`). */
+export type RuntimeUses = { primary: string[]; backup: string[]; fallback: string[]; tasks: boolean };
+export function runtimeUses(r: Pick<RuntimeReport, "uses">): RuntimeUses {
+  const out: RuntimeUses = { primary: [], backup: [], fallback: [], tasks: false };
+  for (const u of r.uses ?? []) {
+    const m = /^(primary|backup|fallback) of (.+)$/.exec(u);
+    if (m) out[m[1] as "primary" | "backup" | "fallback"].push(...m[2].split(", "));
+    else if (u === "tasks") out.tasks = true;
+  }
+  return out;
+}
+
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/** Who it serves, in a few words: `5 bots`, else `backup of 2 bots`; null when no bot is on it. */
+export function usesText(r: Pick<RuntimeReport, "uses">): string | null {
+  const u = runtimeUses(r);
+  if (u.primary.length > 0) return count(u.primary.length, "bot");
+  if (u.backup.length > 0) return `backup of ${count(u.backup.length, "bot")}`;
+  return u.fallback.length > 0 ? `fallback of ${count(u.fallback.length, "bot")}` : null;
+}
+
+/** Names as a sentence lists them: `a`, `a and b`, `a, b and 3 more`. */
+export function nameList(names: readonly string[], most = 3): string {
+  const shown = names.length > most ? [...names.slice(0, most - 1), `${names.length - most + 1} more`] : [...names];
+  const last = shown.pop() ?? "";
+  return shown.length > 0 ? `${shown.join(", ")} and ${last}` : last;
+}
+
+/** What removing `r` stops, every bot by name: the confirm's text where the bots on it are known. */
+export function removeRuntimeEffect(r: Pick<RuntimeReport, "name" | "display_name" | "uses" | "default_login">, node: string): string {
+  const u = runtimeUses(r);
+  const out = [r.default_login ? `The keys stored for it on ${node} are deleted and cannot be brought back. The tool's own login on that machine stays.` : `Its login stored on ${node} is deleted and cannot be brought back.`];
+  if (u.primary.length > 0) out.push(`${nameList(u.primary, Infinity)} ${u.primary.length === 1 ? "runs" : "run"} on it and ${u.primary.length === 1 ? "stops" : "stop"} answering unless a backup takes over.`);
+  if (u.backup.length > 0) out.push(`${nameList(u.backup, Infinity)} ${u.backup.length === 1 ? "loses its" : "lose their"} backup.`);
+  if (u.fallback.length > 0) out.push(`${nameList(u.fallback, Infinity)} can no longer fall back to it.`);
+  if (u.tasks) out.push("Tasks no longer run on it.");
+  out.push("Conversations that ran on it start fresh elsewhere.");
+  return out.join(" ");
 }

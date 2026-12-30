@@ -59,12 +59,14 @@ import { commandOff, isRunnable } from "../commands";
 import { useLayouts } from "../layouts";
 import { WorkspaceContext } from "../workspace-store";
 import type { SettingsSection } from "../../shared/ipc";
+import type { RuntimesPage } from "../../shared/settings-sections";
+import { menuOf, rowsOf, useRuntimes, type RuntimeRow } from "../runtimes-data";
 import { shortcutKeycap } from "../../shared/shortcuts";
 import { useStoreWidgets } from "../canvas/store-widgets";
 import type { LinkModifiers } from "../../shared/canvas/contract";
 import { itemMenu } from "../link-menu";
 import { linkOptions, type LinkPlace, type OverviewWidgetId } from "../link-router";
-import { useHubChatSearch, useHubResourceSearch } from "../hub-client";
+import { useHubBots, useHubChatSearch, useHubResourceSearch } from "../hub-client";
 import { WorkingGlyph } from "./bot-status";
 import { BotMonogram } from "./bot-monogram";
 import styles from "./cmdk.module.css";
@@ -87,6 +89,8 @@ export type CmdkItem = Omit<CmdkResult, "kind"> & {
   layout?: string;
   /** The section a `settings` action opens; without one, the section shown last. */
   section?: SettingsSection;
+  /** The page of Runtimes it opens. */
+  page?: RuntimesPage;
 };
 
 /** Store widgets matching `query` as ⌘K rows; picking one opens its
@@ -162,6 +166,49 @@ export function cmdkSettingsItems(query: string): CmdkItem[] {
     if (!matchesOverviewQuery(typed.join(" "), `${own} ${named}`)) continue;
     if (typed.some((w) => w.length >= 3 && matchesOverviewQuery(w, named))) out.push(row(`open-settings-${section}`, title, "Settings", section));
   }
+  return out;
+}
+
+/** Runtimes and what can be done to them: the pages of Settings → Runtimes whose words `query` has, all of them typed words. */
+export function cmdkRuntimeItems(query: string, rows: readonly RuntimeRow[]): CmdkItem[] {
+  const typed = words(query);
+  // A name alone is enough; "log in" or "runtime" lists them.
+  if (!typed.some((w) => w.length >= 3)) return [];
+  const item = (id: string, label: string, meta: string, page: RuntimesPage): CmdkItem => ({
+    id: `runtime-${id}`,
+    kind: "settings",
+    label,
+    hint: "Settings · Runtimes",
+    meta,
+    chat: 0,
+    thread: null,
+    bot: null,
+    action: "settings",
+    section: "runtimes",
+    page,
+    rank: 1,
+    state: "idle",
+    unread: 0,
+    at: null,
+  });
+  const has = (text: string) => {
+    const own = words(text);
+    return typed.every((w) => own.some((o) => o.startsWith(w)));
+  };
+  const out: CmdkItem[] = [];
+  for (const row of rows) {
+    const at = { name: row.r.name, node: row.node.name };
+    const named = `${row.title} ${row.r.name} ${row.r.harness}`;
+    const meta = [row.problem ?? "", row.node.title].filter(Boolean).join(" · ") || "Runtime";
+    if (has(`${named} runtime runtimes settings`)) out.push(item(row.id, row.title, meta, { k: "detail", ...at }));
+    if (row.group === "offline") continue;
+    const can = menuOf(row);
+    // "log in" lists those that need it; a working one is offered by its name.
+    const byName = typed.some((w) => words(named).some((o) => o.startsWith(w)));
+    if ((row.fix === "login" || (can.login && byName)) && has(`log in login sign ${named}`)) out.push(item(`login-${row.id}`, `Log in ${row.title}`, meta, { k: "login", ...at }));
+    if ((row.fix === "switch" || can.switch) && has(`switch bots of ${named}`)) out.push(item(`switch-${row.id}`, `Switch bots of ${row.title}`, meta, { k: "switch", ...at }));
+  }
+  if (has("add new runtime")) out.push(item("add", "Add runtime", "Settings", { k: "add" }));
   return out;
 }
 
@@ -262,7 +309,7 @@ export function Cmdk({
   query?: { text: string; filter: CmdkFilter | null; n: number } | null;
   onTakeOver?: () => void;
   /** Opens Settings on a section, or on the one shown last. */
-  onSettings?: (section?: SettingsSection) => void;
+  onSettings?: (section?: SettingsSection, page?: RuntimesPage) => void;
   /** Runs a command; `layout` is the saved layout to open. */
   onCommand?: (id: CommandId, layout?: string) => void;
   /** A result was picked, with the place its modifiers ask for (link-router.ts `linkOptions`). */
@@ -312,6 +359,10 @@ export function Cmdk({
   const workspace = useContext(WorkspaceContext);
   const layouts = useLayouts(!!onCommand && activeFilter === null && q.trim().length >= 3);
 
+  const runtimesEnabled = !!onSettings && activeFilter === null && q.trim().length >= 3;
+  const runtimes = useRuntimes("", true, runtimesEnabled);
+  const bots = useHubBots(runtimesEnabled).data;
+
   const { q: chatsQ, chatKind, chats, next, loaded: chatsLoaded, error: chatsError } = pages;
   const gotChats = useMemo(() => ({ q: chatsQ, chatKind, chats, next, loaded: chatsLoaded, error: chatsError }), [chatsQ, chatKind, chats, next, chatsLoaded, chatsError]);
   const { q: resourcesQ, kindsKey, items: found, facets, loaded: resourcesLoaded, error: resourcesError } = resources;
@@ -357,7 +408,10 @@ export function Cmdk({
       }
     }
     if (activeFilter === null && settledChatFilter === null && !browserTarget) {
-      if (onSettings) items.unshift(...cmdkSettingsItems(q));
+      if (onSettings) {
+        items.unshift(...cmdkSettingsItems(q));
+        items.push(...cmdkRuntimeItems(q, rowsOf(runtimes.nodes, bots)));
+      }
       if (onCommand && workspace && !splitIntent && !newTabIntent) {
         const found = cmdkCommandItems(q, layouts ?? [], (id) => isRunnable(id) && commandOff(id, { workspace }));
         items.unshift(...found.first);
@@ -427,6 +481,8 @@ export function Cmdk({
     activeDriver,
     onTakeOver,
     onSettings,
+    runtimes,
+    bots,
     onCommand,
     splitIntent,
     newTabIntent,
@@ -534,7 +590,7 @@ export function Cmdk({
     }
     if (i.action === "settings") {
       onClose();
-      onSettings?.(i.section);
+      onSettings?.(i.section, i.page);
       return;
     }
     onPick(i, linkOptions(e));

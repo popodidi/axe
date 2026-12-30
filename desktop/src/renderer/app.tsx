@@ -23,8 +23,9 @@ import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
-import type { SettingsSection } from "../shared/settings-sections";
+import type { RuntimesPage, SettingsSection } from "../shared/settings-sections";
 import { SettingsDialog } from "./components/settings-dialog";
+import { useRuntimesRequest } from "./runtimes-request";
 import { useVoiceSettingsRequest } from "./stt";
 import {
   ChromeButton,
@@ -253,26 +254,34 @@ function Shell() {
   // Settings mounts afresh on each open, on the active profile.
   const [opened, setOpened] = useState(0);
   // An open Settings moves to the section asked for, its unsaved edits kept.
-  const [target, setTarget] = useState<{ section?: SettingsSection }>({});
-  const openAt = useCallback((at?: SettingsSection) => {
+  const [target, setTarget] = useState<{ section?: SettingsSection; page?: RuntimesPage }>({});
+  const openAt = useCallback((at?: SettingsSection, page?: RuntimesPage) => {
     // ⌘K would stay open under the dialog.
     if (store.getState().cmdk) store.getState().setCmdk(false);
-    setTarget({ section: at });
+    // Runtimes asked for again starts at its list, not at the page left open.
+    setTarget({ section: at, ...(at === "runtimes" ? { page: page ?? { k: "list" } } : {}) });
     setSettings((wasOpen) => {
       if (!wasOpen) setOpened((n) => n + 1);
       return true;
     });
   }, [store]);
   const heldRef = useRef(false);
-  const onHeld = useCallback((held: boolean) => void (heldRef.current = held), []);
+  /** A runtime's login is open there. */
+  const loginRef = useRef(false);
+  const onHeld = useCallback((held: boolean, login: boolean) => {
+    heldRef.current = held;
+    loginRef.current = login;
+  }, []);
   /** The Settings section on screen (undefined: open, not on one yet; null: closed). */
   const shownSectionRef = useRef<SettingsSection | null | undefined>(null);
   /** Settings for remote control: `close` is refused while the owner has unsaved edits there. */
   const rcSettings = useMemo(
     () => ({
       open: (at: SettingsSection) => {
+        if (loginRef.current) return false;
         shownSectionRef.current = at;
         openAt(at);
+        return true;
       },
       close: () => {
         if (heldRef.current) return false;
@@ -305,6 +314,8 @@ function Shell() {
   useProvidePrivacy(useMemo(() => ({ report, settings: () => openAt("privacy"), canReport: true }), [report, openAt]));
   // The voice menu's "Manage models…".
   useVoiceSettingsRequest(useCallback(() => openAt("voice"), [openAt]));
+  // Whatever waits on a runtime links to the place that fixes it.
+  useRuntimesRequest(useCallback((page) => openAt("runtimes", page), [openAt]));
   // App chords pressed in a focused web or widget pane (⌘K and friends).
   useEffect(() => api.onAppKey?.((ev) => replayAppKey(ev)), [api]);
   useEffect(() => clickOnModifiedEnter(), []);
@@ -617,7 +628,7 @@ function Shell() {
           profileId={activeId}
           theme={resolvedTheme}
           previewOccluded={upperModalOccluding}
-          onSettings={(at) => (at ? openAt(at) : openSettings())}
+          onSettings={(at, page) => (at ? openAt(at, page) : openSettings())}
           onCommand={command}
           local={active?.server.mode === "local"}
           nodeRunning={state.activation.node === "running"}

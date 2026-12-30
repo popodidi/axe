@@ -38,7 +38,7 @@ describe("first-run setup with this Mac and a hosted node online", () => {
     ];
     const { user } = mountApp(api);
     await user.click(await screen.findByRole("button", { name: /^Claude/ }));
-    await user.click(await screen.findByRole("button", { name: "Sign in with your browser" }));
+    await user.click(await screen.findByRole("button", { name: "Open sign-in page ↗" }));
     await eventually(() => expect(api.named).toEqual(["cloud", "cloud"]));
     expect(screen.queryByRole("alert")).toBeNull();
 
@@ -336,20 +336,18 @@ describe("axe-desktop://connect", () => {
 });
 
 describe("HUD: no runtime on this Mac", () => {
-  it("a local profile's chat says so and links to the Portal's Runtimes", async () => {
+  it("a local profile's chat says so and links to Settings' Runtimes", async () => {
     const api = new MockApi();
-    api.runtimes = [runtimeOf("claude", "claude-1", false)];
+    api.runtimes = [runtimeOf("claude-code", "claude-1", false)];
     api.setProfiles({ activation: { ...api.profiles.activation, node: "running" } });
     const { user } = mountApp(api);
     const banner = await screen.findByTestId("runtime-banner");
     expect(banner.textContent).toBe(
-      "No runtime connected on this MacYour local node is running, but bots cannot execute until a runtime is logged in.Connect runtime ↗",
+      "No runtime connected on this MacYour local node is running, but bots cannot execute until a runtime is logged in.Connect runtime",
     );
-    await user.click(within(banner).getByRole("button", { name: "Connect runtime ↗" }));
-    await eventually(() => {
-      const mount = api.calls.find((c) => c.method === "browserMount");
-      expect(mount?.args[1]).toMatchObject({ url: "http://127.0.0.1:8790/settings?section=runtimes" });
-    });
+    await user.click(within(banner).getByRole("button", { name: "Connect runtime" }));
+    const pane = await screen.findByTestId("runtimes");
+    expect(await within(pane).findByRole("button", { name: "Log in Claude 1" })).toBeTruthy();
     expect(api.calls.filter((c) => c.method === "openPortal")).toHaveLength(0);
   });
 

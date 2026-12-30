@@ -251,12 +251,12 @@ for (const scheme of ["dark", "light"] as const)
       await expect(run.locator('[data-wait="installing"]')).toBeVisible();
       await change(page, (api) => api.finishInstall("codex"));
 
-      const signIn = run.getByRole("button", { name: "Sign in with your browser" });
+      const signIn = run.getByRole("button", { name: "Open sign-in page ↗" });
       await expect(signIn).toHaveAttribute("data-ready", "true");
-      await shot("3-signin", "Sign in with your browser");
+      await shot("3-signin", "Open sign-in page ↗");
       await signIn.click();
       await expect(run.getByTestId("device-code")).toHaveText("WDXJ-9K4P");
-      await shot("4-device-code", "Copy code");
+      await shot("4-device-code", "Copy the code");
       await run.getByRole("button", { name: "← Back" }).click();
 
       await run.getByRole("button", { name: /^Claude/ }).click();
@@ -347,7 +347,7 @@ for (const scheme of ["dark", "light"] as const)
     await expect(run.getByRole("button", { name: /^Claude/ })).toBeEnabled({ timeout: 8000 });
     await shot("2-connect");
     await run.getByRole("button", { name: /^Claude/ }).click();
-    await run.getByRole("button", { name: "Sign in with your browser" }).click();
+    await run.getByRole("button", { name: "Open sign-in page ↗" }).click();
     await run.getByLabel("Code from Claude").fill("authcode-123#state");
     await shot("3-code");
     await run.getByRole("button", { name: "Finish signing in" }).click();

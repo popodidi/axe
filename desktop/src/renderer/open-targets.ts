@@ -1,7 +1,7 @@
 /**
  * A clicked notification in the window: takes its target from Main (which
  * holds it until the window can open it, `main/notify/open-target.ts`) and
- * opens a chat, a server page or another ref by the click rule
+ * opens a chat, a runtime's place in Settings, a server page or another ref by the click rule
  * (link-router.ts). Settings and ⌘K close first, so it ends up visible.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
@@ -10,6 +10,7 @@ import { useAxe } from "./api";
 import { useLinkDispatch } from "./canvas/link-context";
 import { useHudStore } from "./hud-store";
 import { showInMainChat } from "./link-router";
+import { requestRuntimes } from "./runtimes-request";
 import { useConnection } from "./use-connection";
 
 /** `profileId`: the profile the window shows, null until its canvas and chat are restored. */
@@ -33,6 +34,7 @@ export function useOpenTargets(profileId: string | null, closeSettings: () => vo
     hud.getState().setCmdk(false);
     if (r.value.kind === "chat") return showInMainChat(hud, r.value.chatId, r.value.threadId);
     const { ref } = r.value;
+    if (ref === "page:runtimes") return requestRuntimes();
     const res = ref.startsWith("page:") ? await now.links?.openControlPlane({ ref }) : await now.links?.openLink(ref);
     if (res && !res.ok && res.message) now.toast.error("Could not open the notification", res.message);
   }, [api, hud, closeSettings]);
