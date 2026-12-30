@@ -1,7 +1,7 @@
 import type { BotView, NodeDetail, Rule } from "@axe-os/api-types";
 import { describe, expect, it, vi } from "vitest";
 import { AxeDataHub } from "./hub";
-import { MANAGE_SCOPES, type ManageAction } from "./manage";
+import { CHANGED, MANAGE_SCOPES, type ManageAction } from "./manage";
 import type { AxeTransport } from "./types";
 
 const flush = async () => {
@@ -103,6 +103,21 @@ describe("a management write", () => {
     });
     expect(held).toContain("studio");
     expect(held).not.toMatch(/s3cret|t0ken/);
+  });
+
+  it("made from a text the bot has changed since is not sent", async () => {
+    const was = { name: "cos", identity: "Old", conduct: "", repos: null };
+    const getBot = vi.fn(async () => ({ ok: true as const, value: { bot: was, channels: [] } as unknown as BotView }));
+    const { t, hub } = open({ getBot });
+    const edit = { identity: "Mine" };
+    expect(await hub.action({ type: "editBot", bot: "cos", edit, expect: { identity: "Older" } })).toEqual({ ok: false, status: CHANGED, error: "cos's identity changed meanwhile" });
+    expect(t.manage).not.toHaveBeenCalled();
+    expect(await hub.action({ type: "editBot", bot: "cos", edit, expect: { identity: "Old", repos: [] } })).toMatchObject({ ok: true });
+    expect(t.manage).toHaveBeenCalledTimes(1);
+    // What cannot be checked is not written.
+    const refused = open({ getBot: (async () => ({ ok: false, status: 503, error: "down" })) as unknown as AxeTransport["getBot"] });
+    expect(await refused.hub.action({ type: "editBot", bot: "cos", edit, expect: { identity: "Old" } })).toMatchObject({ ok: false, status: 503 });
+    expect(refused.t.manage).not.toHaveBeenCalled();
   });
 
   it("is refused on a client that sends none", async () => {

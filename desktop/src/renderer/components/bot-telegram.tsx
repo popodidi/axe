@@ -203,7 +203,6 @@ function TokenForm({ label, submit, takeOver = false, off, busy, problem, onHeld
       data-command="bot.manage"
       className={own.token}
       data-sealed-form=""
-      aria-label={label}
       onSubmit={(e) => {
         e.preventDefault();
         void send(takes ? { take_over: true } : {});

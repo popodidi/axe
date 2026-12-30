@@ -1291,6 +1291,48 @@ enum Control {
   CONTROL_RUNTIMES_DENIED = 443 [(name) = "runtimes-denied"];
   CONTROL_RUNTIMES_NONE = 444 [(name) = "runtimes-none"];
   CONTROL_RUNTIMES_OFFLINE = 445 [(name) = "runtimes-offline"];
+  CONTROL_BOT_ACTION = 446 [(name) = "bot-action"];
+  CONTROL_BOT_NAME_ADD = 447 [(name) = "bot-name-add"];
+  CONTROL_BOT_NAME_REMOVE = 448 [(name) = "bot-name-remove"];
+  CONTROL_BOT_NODES_SAVE = 449 [(name) = "bot-nodes-save"];
+  CONTROL_BOT_OPEN = 450 [(name) = "bot-open"];
+  CONTROL_BOT_PART = 451 [(name) = "bot-part"];
+  CONTROL_BOT_PAUSE = 452 [(name) = "bot-pause"];
+  CONTROL_BOT_RESUME = 453 [(name) = "bot-resume"];
+  CONTROL_BOT_ROWS = 454 [(name) = "bot-rows"];
+  CONTROL_BOT_RUNTIME_SAVE = 455 [(name) = "bot-runtime-save"];
+  CONTROL_BOT_STOP = 456 [(name) = "bot-stop"];
+  CONTROL_BOT_TEXT_CHANGED = 457 [(name) = "bot-text-changed"];
+  CONTROL_BOT_TEXT_DISCARD = 458 [(name) = "bot-text-discard"];
+  CONTROL_BOT_TEXT_MINE = 459 [(name) = "bot-text-mine"];
+  CONTROL_BOT_TEXT_SAVE = 460 [(name) = "bot-text-save"];
+  CONTROL_BOT_TEXT_THEIRS = 461 [(name) = "bot-text-theirs"];
+  CONTROL_BOT_UNARCHIVE = 462 [(name) = "bot-unarchive"];
+  CONTROL_BOT_WORK = 463 [(name) = "bot-work"];
+  CONTROL_BOTS = 464;
+  CONTROL_BOTS_ARCHIVED = 465 [(name) = "bots-archived"];
+  CONTROL_BOTS_BACK = 466 [(name) = "bots-back"];
+  CONTROL_BOTS_DENIED = 467 [(name) = "bots-denied"];
+  CONTROL_BOTS_NEW = 468 [(name) = "bots-new"];
+  CONTROL_BOTS_OFFLINE = 469 [(name) = "bots-offline"];
+  CONTROL_FIRST_RUN_CREATE = 470 [(name) = "first-run-create"];
+  CONTROL_NEW_BOT_CANCEL = 471 [(name) = "new-bot-cancel"];
+  CONTROL_NEW_BOT_CREATE = 472 [(name) = "new-bot-create"];
+  CONTROL_NEW_BOT_LOGIN = 473 [(name) = "new-bot-login"];
+  CONTROL_SIDEBAR_BOT_MENU = 474 [(name) = "sidebar-bot-menu"];
+  CONTROL_SIDEBAR_NEW_BOT = 475 [(name) = "sidebar-new-bot"];
+  CONTROL_TELEGRAM_CANCEL = 476 [(name) = "telegram-cancel"];
+  CONTROL_TELEGRAM_COPY = 477 [(name) = "telegram-copy"];
+  CONTROL_TELEGRAM_DISABLE = 478 [(name) = "telegram-disable"];
+  CONTROL_TELEGRAM_DISCONNECT = 479 [(name) = "telegram-disconnect"];
+  CONTROL_TELEGRAM_ENABLE = 480 [(name) = "telegram-enable"];
+  CONTROL_TELEGRAM_OPEN = 481 [(name) = "telegram-open"];
+  CONTROL_TELEGRAM_PAIR = 482 [(name) = "telegram-pair"];
+  CONTROL_TELEGRAM_REPLACE = 483 [(name) = "telegram-replace"];
+  CONTROL_TELEGRAM_RESET_OWNER = 484 [(name) = "telegram-reset-owner"];
+  CONTROL_TELEGRAM_RETRY = 485 [(name) = "telegram-retry"];
+  CONTROL_TELEGRAM_SWITCH = 486 [(name) = "telegram-switch"];
+  CONTROL_TELEGRAM_TOKEN = 487 [(name) = "telegram-token"];
 }
 
 // A key chord the app acts on. No other key is looked at.
