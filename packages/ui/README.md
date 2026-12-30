@@ -35,16 +35,18 @@ zeroes.
 From the repository root (`npm run lint`, `npm run typecheck`, `npm test`
 run every workspace); here: `npm -w @axe-os/ui run lint|typecheck|test`.
 
-Every primitive has a model-based test (plan: axe-mbt): a reference model
-of its documented contract runs against the real component over seeded,
-generated sequences of user actions and dependency outcomes (a write that
-succeeds, fails or times out; a clipboard that refuses), checking the
-component after every step and shrinking any failure to a minimal sequence.
+A primitive whose behaviour depends on the order of steps has a model-based
+test: a reference model of its documented contract runs against the real
+component over seeded, generated sequences of user actions and dependency
+outcomes (a write that succeeds, fails or times out), checking the component
+after every step and shrinking any failure to a minimal sequence. The simple
+ones have plain tests of what a user can notice.
 
 | Suite | What it covers |
 |---|---|
 | `src/markdown/markdown.test.tsx` (Vitest, jsdom), `tests/markdown.spec.ts` (Playwright, `tests/lab/markdown.html`) | The shared Markdown: math, callouts, sanitizing and each app hook; Mermaid drawn as an SVG in both themes, its whole parse error, the redraw on a theme switch |
-| `src/**/*.mbt.test.tsx` (Vitest, jsdom) | Every primitive's states and branches: Select/Filter, Button and the display primitives, CopyButton, Tabs, InlineEdit, Dialog, AlertDialog, Popover, Tooltip, AnchoredPopover, ActionMenu, Toast, `useOptimisticAction` (hook and reducer) |
+| `src/**/*.mbt.test.tsx` (Vitest, jsdom) | The models: Select/Filter, InlineEdit, Dialog, AlertDialog, ActionMenu, `useOptimisticAction` (hook and reducer) |
+| `src/components/*.test.tsx` (Vitest, jsdom) | Plain tests: Button, the display primitives, CopyButton, Tabs, Popover, Tooltip, AnchoredPopover, Toast, the ref chips; delays run on a fake clock (`useFakeClock`, `pass` in `src/test/dom.tsx`) |
 | `src/testing/transport.test.ts`, `tests/transport.spec.ts` (Playwright) | The transport mocks themselves: each HTTP fault as `fetch` sees it, replies on the page's paused clock, stale replies, SSE and WebSocket events, garbage, reordering, drops, reconnects and refusals |
 | `tests/overlays.mbt.spec.ts` (Playwright, `npm -w @axe-os/ui run test:browser`) | What needs a real browser, on a Vite-served lab page (`tests/lab`): layer order at each layer's center (toast > dialog > popover > sticky, popovers and menus inside a dialog above it), focus trap and return, collision flip, no sideways scroll, opaque overlays, reduced motion, the phone dialog dock, stable widths, toast hover pause and assertive errors |
 

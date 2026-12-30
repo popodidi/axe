@@ -11,7 +11,7 @@ fn wait(mut f: impl FnMut() -> bool) {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
-/// The server reads this error to tell a node that is too old to register again.
+/// The server reads this error to make a node that is too old register again.
 #[test]
 fn an_unknown_operation_is_refused_by_name() {
     let dir = tempfile::tempdir().unwrap();
