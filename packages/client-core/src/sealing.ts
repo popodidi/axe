@@ -45,6 +45,9 @@ export const complete = (fields: Field[], values: Record<string, FormValue>) =>
 
 /** Opening, sealing and key trust on one platform. */
 export function createSealing({ crypto, parseUrl, store }: SealingPlatform) {
+  // Without one, the shared module would quietly take the global's.
+  if (!crypto) throw new Error("sealing needs the platform's crypto");
+
   /** Verifies a form link; throws with a plain reason when it does not hold. */
   async function openFormLink(link: string, form: string, now = Date.now(), what = "form"): Promise<OpenedForm> {
     let u: { hash: string; search: string };

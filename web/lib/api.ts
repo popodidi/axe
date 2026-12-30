@@ -194,8 +194,7 @@ archived_at: string | null,
 node?: string, 
 /**
  * Its owner-approved allowed nodes in order (`bot_nodes`, v60), the
- * first being [`Bot::node`] (store doc
- * harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §1).
+ * first being [`Bot::node`].
  * Empty from servers before v60: [`Bot::node`] alone.
  */
 allowed_nodes?: Array<string>, };
@@ -321,8 +320,7 @@ archived_at: string | null,
 node?: string, 
 /**
  * Its owner-approved allowed nodes in order (`bot_nodes`, v60), the
- * first being [`Bot::node`] (store doc
- * harvis/docs/decisions/axe-multi-node-affinity-dispatch.md §1).
+ * first being [`Bot::node`].
  * Empty from servers before v60: [`Bot::node`] alone.
  */
 allowed_nodes?: Array<string>, };

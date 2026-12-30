@@ -57,6 +57,10 @@ function platform(over: Partial<SealingPlatform> = {}) {
 afterEach(() => void vi.unstubAllGlobals());
 
 describe("sealing", () => {
+  it("needs the platform's crypto: it never falls back to the global one", () => {
+    expect(() => platform({ crypto: undefined as unknown as SealingPlatform["crypto"] })).toThrow("sealing needs the platform's crypto");
+  });
+
   it("runs on the crypto it is given, in an engine with none of its own", async () => {
     const node = await nodeOf();
     const link = await node.link();
