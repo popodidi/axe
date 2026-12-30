@@ -35,7 +35,7 @@ use axe_model::explore::{explore, Config, Subject};
 use axe_model::node::{self, Do, Pid, Saw, Whole, CUT_AFTER, PAUSE, STOP_AFTER};
 use axe_model::parts::{End, Kind, Run, Work};
 use axe_model::system::{
-    Ask, Call, Listed, Msg, Passed, Process, Reply, Report, Step, NODES,
+    Ask, Listed, Msg, Passed, Process, Reply, Report, Step, NODES,
 };
 use axe_model::{Node, Secs};
 use futures_util::{FutureExt, SinkExt, StreamExt};
@@ -94,7 +94,10 @@ fn a_node_of_the_suite() {
     }
     let mut d = axe_node::dispatch::Dispatcher::new(cfg, store);
     d.adopt(&[]).unwrap();
-    if let Err(e) = d.run(false, stop) {
+    let ended = d.run(false, stop);
+    // It ends what still runs.
+    drop(d);
+    if let Err(e) = ended {
         eprintln!("ended: {e:#}");
         std::process::exit(1);
     }
@@ -235,6 +238,8 @@ struct Rig {
     clock: Shared,
     rt: tokio::runtime::Runtime,
     at: Vec<Machine>,
+    /// Something was done while looking: look again.
+    again: bool,
     /// What each thread was seen at last.
     slept: Vec<(i32, u64)>,
 }
@@ -302,6 +307,7 @@ impl Rig {
             clock,
             rt,
             at: vec![],
+            again: false,
             slept: vec![],
         };
         std::fs::create_dir_all(rig.path("procs")).unwrap();
@@ -602,6 +608,11 @@ impl Rig {
             *down = self.look_at_server(n)?;
             if let Some(c) = &mut self.at[n].child {
                 if let Some(how) = c.try_wait().unwrap() {
+                    if trace() {
+                        for p in &self.at[n].procs {
+                            println!("  DBG at exit {how:?}: {p} {:?}", std::fs::read_to_string(format!("/proc/{p}/stat")));
+                        }
+                    }
                     self.at[n].child = None;
                     self.at[n].held.clear();
                     let s = match how.code() {
@@ -839,7 +850,7 @@ impl Rig {
                 self.at[n].server = None;
                 self.at[n].nothing_up();
                 self.b.model.broken(n);
-                self.rest();
+                self.again = true;
             }
         }
         Ok(())
@@ -907,7 +918,7 @@ impl Rig {
                     }
                 }
             }
-            if !self.pass_on()? {
+            if !std::mem::take(&mut self.again) && !self.pass_on()? {
                 return Ok(out);
             }
         }
@@ -1046,8 +1057,16 @@ impl Rig {
         let mut h = self.at[n].held.remove(i);
         let req = h.req.take().unwrap();
         let mut calls = self.b.model.nodes[n].calls.iter();
-        let c: Call = calls.find(|c| c.id == id).unwrap().clone();
+        let c = calls.find(|c| c.id == id).cloned();
         let r = self.serve(&req);
+        // Of a node removed since; nothing of it counts.
+        let Some(c) = c else {
+            self.b.model.saw(n, Saw::GivesUp(Some(false)))?;
+            if !lost {
+                h.answer(&r);
+            }
+            return self.nothing_new();
+        };
         let v: Value = serde_json::from_slice(&req.body).unwrap();
         let reply = match c.work.0 {
             Kind::Service => self.b.service_answered_as(n, &c, &r, lost)?,
@@ -1374,7 +1393,7 @@ impl Rig {
                 list.extend([Do::Reconcile(n), Do::Boot(n)]);
             }
             list.extend(waits.into_iter().filter(|w| {
-                !(matches!(w, Do::Dial(_)) && m.nodes[n].removed)
+                !m.nodes[n].removed
             }));
             list.extend([Do::Hear(n), Do::Carry(n), Do::All(Step::Drain(n, false))]);
         }
