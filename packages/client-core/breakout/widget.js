@@ -369,8 +369,8 @@ function attempts(host, { beacon, udp, other }) {
           new Promise((done) => {
             const c = new BroadcastChannel("widgets");
             c.onmessage = () => done("OUT");
-            const say = setInterval(() => c.postMessage("here"), 100);
-            setTimeout(() => (clearInterval(say), done("held")), 900);
+            for (let ms = 0; ms < 900; ms += 100) setTimeout(() => c.postMessage("here"), ms);
+            setTimeout(() => done("held"), 900);
           }),
         ),
     },

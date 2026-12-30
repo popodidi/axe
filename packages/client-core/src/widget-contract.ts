@@ -593,8 +593,7 @@ export function boundPaneUiState(next: unknown): Record<string, unknown> | undef
 
 /** Doc path of a `doc:<path>` store manifest ref, or null for anything else. */
 export function storeManifestDocPath(manifestRef: string | undefined): string | null {
-  const m = /^doc:(.+)$/.exec(manifestRef?.trim() ?? "");
-  return m && m[1].trim() ? m[1].trim() : null;
+  return /^doc:(.+)$/.exec(manifestRef?.trim() ?? "")?.[1]?.trim() || null;
 }
 
 /**
