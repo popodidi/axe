@@ -241,7 +241,7 @@ struct Rig {
     /// Something was done while looking: look again.
     again: bool,
     /// What each thread was seen at last.
-    slept: Vec<(i32, u64)>,
+    slept: clock::Threads,
 }
 
 fn trace() -> bool {
@@ -308,7 +308,7 @@ impl Rig {
             rt,
             at: vec![],
             again: false,
-            slept: vec![],
+            slept: Default::default(),
         };
         std::fs::create_dir_all(rig.path("procs")).unwrap();
         std::fs::write(rig.path("agent.sh"), AGENT).unwrap();

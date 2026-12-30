@@ -11,7 +11,10 @@
 //!
 //! All else in the test program keeps the real time.
 use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::fs::File;
 use std::os::fd::RawFd;
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicPtr, AtomicU64, Ordering::SeqCst};
 
@@ -157,35 +160,8 @@ impl Shared {
 
     /// Whether every thread of this process but the calling one, and of all
     /// processes under it, sleeps and did since the last look `before`.
-    pub fn quiet(&self, before: &mut Vec<(i32, u64)>) -> bool {
-        let me = unsafe { libc::syscall(libc::SYS_gettid) } as i32;
-        let mut seen = vec![];
-        let mut asleep = true;
-        let mut left = vec![std::process::id() as i32];
-        while let Some(pid) = left.pop() {
-            let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
-                continue;
-            };
-            for t in tasks.flatten() {
-                let read = |f: &str| std::fs::read_to_string(t.path().join(f)).unwrap_or_default();
-                let tid: i32 = t.file_name().to_string_lossy().parse().unwrap();
-                left.extend(read("children").split_whitespace().filter_map(|c| c.parse::<i32>().ok()));
-                if tid == me {
-                    continue;
-                }
-                let state = read("stat");
-                let state = state.rsplit_once(") ").and_then(|(_, s)| s.chars().next());
-                asleep &= matches!(state, Some('S' | 'Z' | 'T' | 'X') | None);
-                // How often it ran.
-                let ran = read("schedstat");
-                let ran = ran.split_whitespace().last().and_then(|n| n.parse().ok());
-                seen.push((tid, ran.unwrap_or(0)));
-            }
-        }
-        seen.sort_unstable();
-        let same = *before == seen;
-        *before = seen;
-        asleep && same
+    pub fn quiet(&self, threads: &mut Threads) -> bool {
+        threads.asleep()
     }
 }
 
@@ -364,4 +340,83 @@ extern "C" fn epoll_wait(
     }
     let none = std::ptr::null_mut::<libc::c_void>();
     unsafe { libc::syscall(libc::SYS_epoll_pwait, fd, to, max, limit, none, 8) as libc::c_int }
+}
+
+/// The threads of this process and of all below it, as [`Shared::quiet`]
+/// last saw them.
+#[derive(Default)]
+pub struct Threads(BTreeMap<i32, Thread>);
+
+struct Thread {
+    stat: File,
+    schedstat: File,
+    children: File,
+    /// How often it ran.
+    ran: Option<u64>,
+}
+
+impl Thread {
+    fn open(dir: &Path) -> Option<Thread> {
+        let open = |f: &str| File::open(dir.join(f)).ok();
+        Some(Thread {
+            stat: open("stat")?,
+            schedstat: open("schedstat")?,
+            children: open("children")?,
+            ran: None,
+        })
+    }
+
+    /// `None`: it ended.
+    fn read(f: &File) -> Option<String> {
+        let mut b = [0; 1024];
+        let n = f.read_at(&mut b, 0).ok().filter(|n| *n > 0)?;
+        Some(String::from_utf8_lossy(&b[..n]).into_owned())
+    }
+
+    fn sleeps(&self) -> bool {
+        let stat = Thread::read(&self.stat);
+        let state = stat.as_deref().and_then(|s| s.rsplit_once(") "));
+        state.is_none_or(|(_, s)| s.starts_with(['S', 'Z', 'T', 'X']))
+    }
+}
+
+impl Threads {
+    /// Whether all but this thread sleep and none ran since the last look.
+    fn asleep(&mut self) -> bool {
+        let me = unsafe { libc::syscall(libc::SYS_gettid) } as i32;
+        // One that runs answers for all.
+        if self.0.iter().any(|(tid, t)| *tid != me && !t.sleeps()) {
+            return false;
+        }
+        let mut seen = BTreeMap::new();
+        let mut quiet = true;
+        let mut left = vec![std::process::id() as i32];
+        while let Some(pid) = left.pop() {
+            let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+                continue;
+            };
+            for t in tasks.flatten() {
+                let tid: i32 = t.file_name().to_string_lossy().parse().unwrap();
+                let known = self.0.remove(&tid);
+                let known = known.filter(|k| Thread::read(&k.stat).is_some());
+                let Some(mut k) = known.or_else(|| Thread::open(&t.path())) else {
+                    quiet = false;
+                    continue;
+                };
+                let children = Thread::read(&k.children).unwrap_or_default();
+                left.extend(children.split_whitespace().filter_map(|c| c.parse::<i32>().ok()));
+                if tid != me {
+                    let ran = Thread::read(&k.schedstat);
+                    let ran = ran.and_then(|r| r.split_whitespace().last()?.parse().ok());
+                    quiet &= k.sleeps() && ran.is_some() && ran == k.ran;
+                    k.ran = ran;
+                }
+                seen.insert(tid, k);
+            }
+        }
+        // One that is gone may have left something to do.
+        quiet &= self.0.is_empty();
+        self.0 = seen;
+        quiet
+    }
 }
