@@ -285,7 +285,7 @@ export function StoreWidgetView({ item }: { item: Extract<Item, { kind: "store" 
           </View>
           {!full && (
             <Foot>
-              <T size="small" color="textTertiary">{`${maker ? `Made by ${maker}` : "Made"} for this server. ${readsOf(open.manifest)}`}</T>
+              <T size="small" color="textTertiary" maxFontSizeMultiplier={2}>{`${maker ? `Made by ${maker}` : "Made"} for this server. ${readsOf(open.manifest)}`}</T>
             </Foot>
           )}
         </>

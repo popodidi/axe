@@ -72,18 +72,19 @@ print(found[-1] if found else sys.exit("no such simulator: " + os.environ["DEVIC
   *) echo "usage: $0 android|ios <app> <out dir>" >&2; exit 2 ;;
 esac
 
-walk() { # <flow> <light|dark> <log dir>
+walk() { # <flow> <light|dark> <log dir> <seconds>
   mode "$2"
-  # Maestro can lose its helper on a simulator and then hangs for good (exit 142
-  # here): it starts over once. A walk that fails is not tried again.
+  # Maestro can lose its helper on the phone, and then stops or hangs for good
+  # (exit 142 here): it starts over once. A walk that fails is not tried again.
   local try end
   for try in 1 2; do
     rm -rf "$out/$3"
     end=0
-    perl -e 'alarm shift; exec @ARGV' "${WALK_SECONDS:-900}" \
+    perl -e 'alarm shift; exec @ARGV' "$4" \
       "$tool/maestro/bin/maestro" --device "$device" test -e MODE="$2" --debug-output "$out/$3" --flatten-debug-output "$here/$1" || end=$?
-    [ "$end" = 142 ] || break
-    echo "$1 hung (try $try)" >&2
+    [ "$end" = 142 ] || { [ "$end" != 0 ] && grep -q "DeviceServerDiedException" "$out/$3/maestro.log"; } || break
+    echo "$1 lost the phone (try $try)" >&2
+    [ "$platform" != android ] || timeout 60 adb wait-for-device
   done
   [ "$end" = 0 ] || return "$end"
   mv "$out/$3"/*/takeScreenshot/*.png "$out"
@@ -98,13 +99,13 @@ control() {
   done
 }
 control before
-walk flow.yaml light log-light
-walk flow.yaml dark log-dark
+walk flow.yaml light log-light 900
+walk flow.yaml dark log-dark 900
 # The last pictures are worth having whatever the break-out says.
 held=0
-walk breakout.yaml light log-breakout || held=$?
+walk breakout.yaml light log-breakout 480 || held=$?
 control after
 [ "$held" != 0 ] || node "$here/held.mjs" "$out" ${PACKETS:+"$PACKETS"} || held=$?
 large
-walk large.yaml light log-large
+walk large.yaml light log-large 480
 exit "$held"

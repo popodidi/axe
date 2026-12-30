@@ -9,9 +9,11 @@ appId: io.axeos.mobile.edge
 - waitForAnimationToEnd: { timeout: 5000 }
 - tapOn: { id: "search-input" }
 - eraseText: 3
-- inputText: "calendar"
+# Its row must be the first: only one fits above the keyboard, and its middle is
+# under the filters, so the tap goes near its top.
+- inputText: "load"
 - extendedWaitUntil: { visible: { id: "result-widget-calendar-load" }, timeout: 10000 }
-- tapOn: { id: "result-widget-calendar-load" }
+- tapOn: { id: "result-widget-calendar-load", point: "50%,15%" }
 - extendedWaitUntil: { visible: "Bookings opened per hour, today", timeout: 60000 }
 - takeScreenshot: 20-widget-sheet-large
 # Pinned from its menu, and reached from the bar of the first pin.
