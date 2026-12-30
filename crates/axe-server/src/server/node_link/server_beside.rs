@@ -738,7 +738,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
         let removed = self.model.nodes[n].removed;
         let want = self.model.arrive(n, id, lost, got == Reply::Unknown)?;
         // Nothing of a removed node counts; which word says so is no matter.
-        let none = |r: Reply| matches!(r, Reply::Stale | Reply::Refused);
+        let none = |r: Reply| matches!(r, Reply::Stale | Reply::Refused | Reply::NotClaimed);
         if removed && none(want) && none(got) {
             return Ok(got);
         }

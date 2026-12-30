@@ -1510,6 +1510,12 @@ impl System {
         }
     }
 
+    /// The server took something of `n` that says nothing but that it is
+    /// there.
+    pub fn is_there(&mut self, n: Node) {
+        self.nodes[n].known = (self.now + 60, self.now + 60);
+    }
+
     /// Request `id` of `n` arrives. What must be answered. `unknown`: the
     /// server said it had not heard of the node for too long.
     pub fn arrive(&mut self, n: Node, id: u64, lost: bool, unknown: bool) -> Res<Reply> {

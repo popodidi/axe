@@ -958,6 +958,9 @@ impl Rig {
                 return Ok(true);
             }
             let r = self.serve(&req);
+            if req.path.last().is_some_and(|p| p == "admission") && r.status == 200 {
+                self.b.model.is_there(n);
+            }
             let v: Value = serde_json::from_slice(&req.body).unwrap_or_default();
             if matches!(h.what, What::Loop(_)) && !(r.status == 503 && v["op"].is_string()) {
                 let noted = match v["op"] == "bot_started" {
