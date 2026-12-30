@@ -7,8 +7,8 @@
  * For rules that overlap, the first line of the tab that fits a task is what
  * the server picks. Then what must not work: no connection, a key the server
  * refuses (403) and a server without a route. A proxy in front of the server
- * makes the last two. The last test shows the whole of it: the four tabs of
- * the bots' work and the side panel.
+ * makes the last two. One test shows the whole of it: the four tabs of the
+ * bots' work and the side panel.
  *
  * Pictures with AXE_RC_GALLERY_DIR. Needs a display: `xvfb-run -a`.
  */
@@ -163,6 +163,11 @@ async function add(kind: string | null, value: [string, string] | null, ...runti
   for (const [i, r] of runtimes.entries()) await pick(i === 0 ? "Choose a runtime" : "Add a fallback", new RegExp(`^${r}\\b`));
 }
 const open = (name: string) => settings().getByRole("button", { name, exact: true }).click();
+async function openRouting() {
+  await page.getByRole("button", { name: /^Profile: / }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await open("Routing");
+}
 
 test.describe.configure({ mode: "serial" });
 
@@ -230,9 +235,7 @@ test.afterAll(async () => {
 });
 
 test("without a rule it says what the server does; the one for everything else is set", async () => {
-  await page.getByRole("button", { name: /^Profile: / }).click();
-  await page.getByRole("menuitem", { name: "Settings" }).click();
-  await open("Routing");
+  await openRouting();
   await expect.poll(lines, { timeout: 30_000 }).toEqual(["Everything else any Claude then what its bot runs on"]);
   expect(listed()).toEqual([]);
   await press("Actions for everything else");
@@ -441,20 +444,6 @@ test("without a connection the last rules stay with their age, and nothing is se
   expect(listed()).toEqual(before);
 });
 
-test("a server without the route: the action is gone, the others stay", async () => {
-  front.missing = /^POST \/api\/rules/;
-  await add(null, ["Label", "attic"], "Claude 1");
-  await press("Add rule");
-  await expect(pane()).toContainText("This server is too old for that", { timeout: 30_000 });
-  await expect(pane().getByRole("button", { name: "Add rule" })).toHaveCount(0);
-  await press("Routing");
-  await expect(pane().getByRole("button", { name: "+ Add rule" })).toHaveCount(0);
-  await press("Actions for the rule for Repo shop");
-  await expect(page.getByRole("menuitem")).toHaveText(["Remove…"]);
-  await page.keyboard.press("Escape");
-  front.missing = null;
-});
-
 test("Cmd+K leads to a bot's routing, and the four tabs and the side panel are one", async () => {
   await page.keyboard.press("Escape");
   await expect(settings()).toHaveCount(0);
@@ -474,4 +463,20 @@ test("Cmd+K leads to a bot's routing, and the four tabs and the side panel are o
   await size(1160, 830);
   await page.keyboard.press("Escape");
   await gallery(app, page, "whole-panel");
+});
+
+test("a server without the route: the action is gone, the others stay", async () => {
+  // Last: an action once found missing stays gone while the app is open.
+  await openRouting();
+  front.missing = /^POST \/api\/rules/;
+  await add(null, ["Label", "attic"], "Claude 1");
+  await press("Add rule");
+  await expect(pane()).toContainText("This server is too old for that", { timeout: 30_000 });
+  await expect(pane().getByRole("button", { name: "Add rule" })).toHaveCount(0);
+  await press("Routing");
+  await expect(pane().getByRole("button", { name: "+ Add rule" })).toHaveCount(0);
+  await press("Actions for the rule for Repo shop");
+  await expect(page.getByRole("menuitem")).toHaveText(["Remove…"]);
+  await page.keyboard.press("Escape");
+  front.missing = null;
 });

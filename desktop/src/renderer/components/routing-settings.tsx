@@ -245,6 +245,8 @@ function unready(uses: readonly RuleUse[], listed: readonly Listed[], complete: 
   return mine.some((r) => r.ready) ? null : uses.length === 1 ? "Not ready now" : "None of these is ready now";
 }
 
+const lower = (s: string) => `${s[0]!.toLowerCase()}${s.slice(1)}`;
+
 /** A rule as a line, with what can be done to it. */
 function RuleLine(p: Shared & { rule: Rule; note?: string | null }) {
   const { rule, rules, listed, complete, writes, go, remove, note } = p;
@@ -262,8 +264,8 @@ function RuleLine(p: Shared & { rule: Rule; note?: string | null }) {
         <Match match={rule.match} />
         {facts && <span className={route.note}>{facts}</span>}
         {wrong && (
-          <span className={route.note} data-warn>
-            {wrong}
+          <span className={route.note} data-warn={writes.offline ? undefined : ""}>
+            {writes.offline ? `Last known: ${lower(wrong)}` : wrong}
           </span>
         )}
       </span>
@@ -300,7 +302,7 @@ function ListPage(p: Shared & { all: boolean; onAll: () => void }) {
       actions={
         !writes.gone.has("add") &&
         rules && (
-          <Button data-command="routing.view" data-control="rule-add" onClick={() => go({ k: "add" })}>
+          <Button data-command="routing.view" data-control="rule-add" disabled={writes.offline} onClick={() => go({ k: "add" })}>
             + Add rule
           </Button>
         )
@@ -348,14 +350,14 @@ function ListPage(p: Shared & { all: boolean; onAll: () => void }) {
                     const wrong = unready(uses, listed.filter((r) => onNodes(nodesOf(b), r.node)), complete, "Its node lacks");
                     return (
                       <li key={b.name} data-bot={b.name}>
-                        <button type="button" data-command="routing.view" data-control="routing-bot" className={`${bot.link} ${route.bot}`} onClick={() => go({ k: "bot", name: b.name })}>
+                        <button type="button" data-command="routing.view" data-control="routing-bot" data-line="" className={`${bot.link} ${route.bot}`} onClick={() => go({ k: "bot", name: b.name })}>
                           <span className={route.who}>
                             <span className={route.botName} title={b.name}>
                               {b.name}
                             </span>{" "}
                             {wrong && (
-                              <span className={route.note} data-warn>
-                                {wrong}
+                              <span className={route.note} data-warn={writes.offline ? undefined : ""}>
+                                {writes.offline ? `Last known: ${lower(wrong)}` : wrong}
                               </span>
                             )}
                           </span>
@@ -369,7 +371,7 @@ function ListPage(p: Shared & { all: boolean; onAll: () => void }) {
                   })}
                   {shown.length < data.bots.length && (
                     <li>
-                      <button type="button" data-command="routing.view" data-control="routing-all" className={bot.link} onClick={onAll}>
+                      <button type="button" data-command="routing.view" data-control="routing-all" data-line="" className={bot.link} onClick={onAll}>
                         <span className={bot.linkLabel}>{`Show all ${data.bots.length} bots`}</span>
                         <span className={bot.linkValue}>
                           <Chevron />
@@ -382,7 +384,7 @@ function ListPage(p: Shared & { all: boolean; onAll: () => void }) {
             </Group>
           )}
           <div className={own.card}>
-            <button type="button" data-command="routing.view" data-control="routing-check" className={bot.link} onClick={() => go({ k: "check" })}>
+            <button type="button" data-command="routing.view" data-control="routing-check" data-line="" className={bot.link} onClick={() => go({ k: "check" })}>
               <span className={bot.linkLabel}>Check a task</span>
               <span className={bot.linkValue}>
                 <span className={bot.linkText} data-empty="">
@@ -647,7 +649,7 @@ function runtimeOptions(rows: readonly RuntimeRow[], runtimes: RuntimesData): { 
     if (new Set(all.map((r) => r.r.harness)).size > 1) return [];
     const titles = new Set(all.map((r) => r.title));
     const wrong = all.some((r) => r.group === "working") ? null : (all.find((r) => r.problem)?.problem ?? "its node is offline");
-    return [{ name, title: titles.size === 1 ? all[0]!.title : display(name), facts: [wrong ?? "Ready", many ? (all.length === runtimes.nodes.length ? "on every node" : `on ${all.map((r) => place(runtimes, r.node.name)).join(", ")}`) : null].filter(Boolean).join(" · ") }];
+    return [{ name, title: titles.size === 1 ? all[0]!.title : display(name), facts: [wrong ? sentence(wrong) : "Ready", many ? (all.length === runtimes.nodes.length ? "on every node" : `on ${all.map((r) => place(runtimes, r.node.name)).join(", ")}`) : null].filter(Boolean).join(" · ") }];
   });
 }
 
@@ -737,7 +739,7 @@ function CheckPage(p: Shared) {
 function TaskLine({ id, title, onOpen }: { id: number; title: string; onOpen: () => void }) {
   return (
     <li data-task={id}>
-      <button type="button" data-command="routing.view" data-control="routing-task" className={bot.link} onClick={onOpen}>
+      <button type="button" data-command="routing.view" data-control="routing-task" data-line="" className={bot.link} onClick={onOpen}>
         <span className={bot.linkLabel}>{`#${id}`}</span>
         <span className={`${bot.linkText} ${bot.grow}`} title={title}>
           {title}

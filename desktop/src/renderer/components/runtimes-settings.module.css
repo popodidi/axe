@@ -10,7 +10,7 @@
   background: var(--surface-overlay);
 }
 /* Its buttons outside a card's rows: the size those have. */
-.pane :is(header, footer, li) button:not(.open, .back, [aria-label="Close"], [aria-haspopup]) {
+.pane :is(header, footer, li) button:not(.open, .back, [data-line], [aria-label="Close"], [aria-haspopup]) {
   min-height: var(--control-height-compact);
   padding-inline: var(--space-12px);
   border-radius: var(--settings-control-radius);

@@ -209,7 +209,7 @@ function ListPage(p: Shared & { idle: ReactNode }) {
       actions={
         !idle &&
         !writes.gone.has("add") && (
-          <Button data-command="node.view" data-control="node-add" onClick={() => go({ k: "add" })}>
+          <Button data-command="node.view" data-control="node-add" disabled={writes.offline} onClick={() => go({ k: "add" })}>
             + Add node
           </Button>
         )

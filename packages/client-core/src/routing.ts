@@ -192,7 +192,7 @@ export function removeRuleAsk(rule: Rule, rules: readonly Rule[], uses: (all: re
   if (neverUsed(rule, rules)) then = "It decides nothing now, so nothing changes.";
   else if (next) then = `The same rule below it takes over: ${uses(next.use)}.`;
   else if (sameMatch(m, { bot: m.bot }) && m.bot) then = `${m.bot} then has no runtime and no backup of its own, and runs on ${unruled} unless another rule for bots fits. On another runtime its session starts fresh.`;
-  else if (forBots(m)) then = `${who[0]!.toUpperCase()}${who.slice(1)} then follows its own choice again.`;
+  else if (forBots(m)) then = `${m.bot ? who : `${who[0]!.toUpperCase()}${who.slice(1)}`} then follows its own choice again.`;
   else if (keysOf(m).length === 0) then = `Work that no rule fits then starts on ${unruled}, and after that on what its bot runs on.`;
   else then = `New ${who.replace(/^every task/, "tasks")} then follow the next rule that fits, or everything else: ${last ? uses(last.use) : `${unruled}, then what the task's bot runs on`}.`;
   return {

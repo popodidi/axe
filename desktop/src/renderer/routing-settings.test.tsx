@@ -117,7 +117,7 @@ describe("a rule", () => {
     expect(off(button("Add rule"))).toBe(true);
     await user.type(within(pane()).getByRole("textbox", { name: "Label" }), "video");
     await user.click(within(pane()).getByRole("combobox", { name: "Choose a runtime" }));
-    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual(["Choose a runtime…", "Claude 1 · Ready", "Codex 1 · Ready", expect.stringMatching(/^Pi 1 · login expired/)]);
+    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual(["Choose a runtime…", "Claude 1 · Ready", "Codex 1 · Ready", expect.stringMatching(/^Pi 1 · Login expired/)]);
     await user.keyboard("{Escape}");
     await pick(user, "Choose a runtime", /^Claude 1/);
     await pick(user, "Add a fallback", /^Codex 1/);
@@ -249,8 +249,10 @@ describe("what stops an action", () => {
     await menu(user, "Label writing");
     for (const m of await screen.findAllByRole("menuitem")) expect(off(m)).toBe(true);
     await user.keyboard("{Escape}");
-    await user.click(button("+ Add rule"));
-    expect(off(within(pane()).getByRole("combobox", { name: "What the rule is for" }))).toBe(true);
+    expect(off(button("+ Add rule"))).toBe(true);
+    // Reached another way, the page is there and its controls are off.
+    await act(async () => requestSettings({ section: "routing", page: { k: "add" } }));
+    await waitFor(() => expect(off(within(pane()).getByRole("combobox", { name: "What the rule is for" }))).toBe(true));
     expect(sent(api, "addRule")).toEqual([]);
   });
 

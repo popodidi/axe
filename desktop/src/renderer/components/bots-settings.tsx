@@ -197,7 +197,7 @@ function ListPage(p: Shared) {
       sub={ABOUT}
       actions={
         !writes.gone.has("createBot") && (
-          <Button data-command="bot.view" data-control="bots-new" onClick={() => go({ k: "new" })}>
+          <Button data-command="bot.view" data-control="bots-new" disabled={writes.offline} onClick={() => go({ k: "new" })}>
             + New bot
           </Button>
         )
