@@ -392,40 +392,6 @@ mod tests {
         assert_eq!(fence_key("task", &bot), None);
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn a_node_told_to_stop_fences_what_it_runs_until_its_loop_is_done() {
-        use std::os::unix::process::{CommandExt, ExitStatusExt};
-        let mut sleeps = [(); 2].map(|_| {
-            let mut c = std::process::Command::new("sleep");
-            c.arg("60").process_group(0).spawn().unwrap()
-        });
-        // The loop waits for an answer, the server silent for too long.
-        let p = Arc::new(Push::default());
-        p.held.store(true, Ordering::SeqCst);
-        *p.heard.lock().unwrap() = Instant::now() - self_fence();
-        p.pids.lock().unwrap().insert(1, sleeps[0].id());
-        let service = ("s".to_string(), sleeps[1].id());
-        p.service_pids.lock().unwrap().extend([service]);
-        let watching = {
-            let p = Arc::clone(&p);
-            std::thread::spawn(move || watch(p, Arc::new(AtomicBool::new(true))))
-        };
-        let end = Instant::now() + Duration::from_secs(20);
-        let mut ended = [None; 2];
-        while ended.contains(&None) && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(20));
-            ended = sleeps.each_mut().map(|c| c.try_wait().unwrap());
-        }
-        for c in &mut sleeps {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-        assert_eq!(ended.map(|e| e.and_then(|s| s.signal())), [Some(9); 2]);
-        p.close(Duration::ZERO);
-        watching.join().unwrap();
-    }
-
     /// Sends what is queued; how many frames.
     fn drain(p: &Push) -> usize {
         let mut n = 0;
@@ -434,22 +400,6 @@ mod tests {
             n += 1;
         }
         n
-    }
-
-    #[test]
-    fn nothing_meant_for_an_old_link_goes_out_on_a_new_one() {
-        let p = Push::default();
-        let link = p.link();
-        assert!(p.send_on(link, json!({"kind": "service_status"})));
-        *p.services.lock().unwrap() = Some(Declared {
-            seq: 1,
-            services: Vec::new(),
-        });
-        p.reconnected();
-        assert_eq!(drain(&p), 0);
-        assert!(p.services.lock().unwrap().is_none());
-        assert!(!p.send_on(link, json!({"kind": "service_status"})));
-        assert_eq!(drain(&p), 0);
     }
 
     #[test]

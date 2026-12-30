@@ -1636,6 +1636,10 @@ const STORIES: &[(&str, Story)] = &[
         "a service that does not stop, cut off",
         stubborn_service_cut_off,
     ),
+    (
+        "an update beside a step that must not be cut",
+        update_and_protected,
+    ),
 ];
 
 #[test]
@@ -1868,5 +1872,25 @@ fn stubborn_service_cut_off(rig: &mut Rig) -> Result<(), String> {
     rig.all(Step::Silent(n))?;
     rig.all(Step::Later(47))?;
     is!(!alive(pid));
+    Ok(())
+}
+
+/// The node's program goes for an update while two tasks run, one of them
+/// in a step that must not be cut: that one lives until it says so.
+fn update_and_protected(rig: &mut Rig) -> Result<(), String> {
+    rig.boot()?;
+    rig.live(6)?;
+    let runs = |rig: &Rig, t: usize| rig.runs(Work(Kind::Task, t));
+    let (n, kept) = runs(rig, 0).ok_or("the task does not run")?;
+    let mut others = (1..TASKS).filter_map(|t| runs(rig, t));
+    let other = others.find(|(at, _)| *at == n).ok_or("only one runs")?.1;
+    rig.all(Step::Protect(0, true))?;
+    rig.step(&Do::Leave(n))?;
+    rig.live(CUT_AFTER + 15)?;
+    is!(alive(kept) && !alive(other));
+    is!(rig.b.model.at[n].life != Life::Off);
+    rig.all(Step::Protect(0, false))?;
+    rig.live(15)?;
+    is!(!alive(kept));
     Ok(())
 }
