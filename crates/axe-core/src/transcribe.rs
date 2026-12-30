@@ -17,6 +17,12 @@
 //! server (`nodes.stt_model`). Engines and weights are pinned by URL, size
 //! and sha256 ([`ENGINES`], [`ModelSpec::weights`]) and downloaded only when
 //! picked ([`install_model`]) into `~/.cache/axe/stt`.
+//!
+//! Parakeet ([`PARAKEET`]) is listed here too, so its files are pinned,
+//! installed and removed like the others, but only Axe Desktop runs it: its
+//! engine is the helper inside the app ([`EngineKind::Parakeet`]), which
+//! Desktop talks to itself. [`supported`] (nodes, `axe transcribe`) leaves
+//! it out; [`supported_here`] (`axe stt … --local`) has it.
 use crate::telemetry::child::{Child, Start as _};
 use crate::telemetry::names::Program;
 use std::io::{Read, Write};
@@ -404,6 +410,18 @@ pub enum Layout {
     TarBz2 { keep: &'static [&'static str] },
     /// One file, stored as `name` in the install folder.
     File { name: &'static str },
+    /// Several files, each with its own URL and sha256 (the pin's `url` is
+    /// their folder, its `bytes` their sum).
+    Files(&'static [FilePin]),
+}
+
+/// One file of [`Layout::Files`]: its path in the install folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilePin {
+    pub name: &'static str,
+    pub url: &'static str,
+    pub sha256: &'static str,
+    pub bytes: u64,
 }
 
 /// A pinned download: where, its sha256 and size, how it is laid out, and
@@ -431,6 +449,10 @@ pub enum EngineKind {
     /// `axe-apple-speech` (tools/apple-speech): Apple's on-device
     /// SpeechAnalyzer, macOS 26+ on Apple silicon.
     AppleSpeech,
+    /// `axe-parakeet` (tools/parakeet): NVIDIA Parakeet on Core ML, macOS
+    /// 14+ on Apple silicon. Not downloaded: it ships inside Axe Desktop,
+    /// beside the app's `axe`, and Desktop runs it.
+    Parakeet,
 }
 
 /// Each engine's pinned build per platform (`(os, arch)`).
@@ -538,6 +560,7 @@ impl EngineKind {
             EngineKind::SherpaOnnx => "bin/sherpa-onnx-offline",
             EngineKind::WhisperCpp => "bin/whisper-cli",
             EngineKind::AppleSpeech => "bin/axe-apple-speech",
+            EngineKind::Parakeet => "axe-parakeet",
         }
     }
 
@@ -573,8 +596,137 @@ pub struct ModelSpec {
 /// The built-in model of a node or Mac that picked none.
 pub const DEFAULT_MODEL: &str = "sensevoice-small";
 
+/// NVIDIA Parakeet TDT 0.6B v2, English only: voice input's default in Axe
+/// Desktop where it runs ([`voice_default`]).
+pub const PARAKEET: &str = "parakeet-tdt-0.6b-v2";
+
+macro_rules! parakeet_url {
+    () => {
+        "https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml/resolve/ee09c569f73759e6d44c9bd16766f477b2b36d39/"
+    };
+}
+macro_rules! parakeet_file {
+    ($name:literal, $sha256:literal, $bytes:literal) => {
+        FilePin {
+            name: $name,
+            url: concat!(parakeet_url!(), $name),
+            sha256: $sha256,
+            bytes: $bytes,
+        }
+    };
+}
+
+/// The files FluidAudio loads for it (`AsrModels.loadLocal`).
+const PARAKEET_FILES: [FilePin; 21] = [
+    parakeet_file!(
+        "Decoder.mlmodelc/analytics/coremldata.bin",
+        "46de1a6fe2e49d19a2125bc91acf020df7f2aea84ba821532aade8427a440b05",
+        243
+    ),
+    parakeet_file!(
+        "Decoder.mlmodelc/coremldata.bin",
+        "d200ca07694a347f6d02a3886a062ae839831e094e443222f2e48a14945966a8",
+        554
+    ),
+    parakeet_file!(
+        "Decoder.mlmodelc/metadata.json",
+        "90a279b822496316458febc0ce761ab05954fadd9d66aa97bea077a35fc8f2b2",
+        3_427
+    ),
+    parakeet_file!(
+        "Decoder.mlmodelc/model.mil",
+        "7b95a5a6b672c652000348a67b6d4d92bb8e176b978c6666fe73c28a4d7ec579",
+        13_106
+    ),
+    parakeet_file!(
+        "Decoder.mlmodelc/weights/weight.bin",
+        "27d26890221d82322c1092fd99d7b40578e435d5cf4b83c887c42603caf97aba",
+        14_429_952
+    ),
+    parakeet_file!(
+        "Encoder.mlmodelc/analytics/coremldata.bin",
+        "42e638870d73f26b332918a3496ce36793fbb413a81cbd3d16ba01328637a105",
+        243
+    ),
+    parakeet_file!(
+        "Encoder.mlmodelc/coremldata.bin",
+        "4def7aa848599ad0e17a8b9a982edcdbf33cf92e1f4b798de32e2ca0bc74b030",
+        485
+    ),
+    parakeet_file!(
+        "Encoder.mlmodelc/metadata.json",
+        "58222fbc48c13c49d9715567803cd50cb9c23e4360462e0f8ffcea59a2c73c63",
+        2_926
+    ),
+    parakeet_file!(
+        "Encoder.mlmodelc/model.mil",
+        "ed7b19156ca29fa7dfd6891deb9fda4b0e8893f68597c985d135736546a43808",
+        959_769
+    ),
+    parakeet_file!(
+        "Encoder.mlmodelc/weights/weight.bin",
+        "4adc7ad44f9d05e1bffeb2b06d3bb02861a5c7602dff63a6b494aed3bf8a6c3e",
+        445_187_200
+    ),
+    parakeet_file!(
+        "JointDecision.mlmodelc/analytics/coremldata.bin",
+        "f1183ba213bb94a918c8d2cad19ab045320618f97f6ca662245b3936d7b090f7",
+        243
+    ),
+    parakeet_file!(
+        "JointDecision.mlmodelc/coremldata.bin",
+        "e2c6752f1c8cf2d3f6f26ec93195c9bfa759ad59edf9f806696a138154f96f11",
+        534
+    ),
+    parakeet_file!(
+        "JointDecision.mlmodelc/metadata.json",
+        "ba8d309417b9acd4a175fdb15687de6a941db2f5b06666a60e7cf3cc8e2d3c3c",
+        2_936
+    ),
+    parakeet_file!(
+        "JointDecision.mlmodelc/model.mil",
+        "93bf82042235127cb81ab537dcae47a1c2e7e242ce4ffdaf772981b45eedc4f0",
+        9_722
+    ),
+    parakeet_file!(
+        "JointDecision.mlmodelc/weights/weight.bin",
+        "ca22a65903a05e64137677da608077578a8606090a598abf4875fa6199aaa19d",
+        3_453_388
+    ),
+    parakeet_file!(
+        "Preprocessor.mlmodelc/analytics/coremldata.bin",
+        "03ab3c1327a054c54c07a40325db967ec574f2c91dcc8192bfa44aa561bcf2d8",
+        243
+    ),
+    parakeet_file!(
+        "Preprocessor.mlmodelc/coremldata.bin",
+        "d88ea1fc349459c9e100d6a96688c5b29a1f0d865f544be103001724b986b6d6",
+        494
+    ),
+    parakeet_file!(
+        "Preprocessor.mlmodelc/metadata.json",
+        "fb16c581ff5e1b962e7cb2181ed892cd32f9f84c12b6e80ff3e089f28e35bcbb",
+        2_974
+    ),
+    parakeet_file!(
+        "Preprocessor.mlmodelc/model.mil",
+        "3e06d16fd061294c8a75be68c43a3b1ed1f593d4a9c35249e9cdbccadc59721e",
+        27_166
+    ),
+    parakeet_file!(
+        "Preprocessor.mlmodelc/weights/weight.bin",
+        "a5f7df6c7f47147ae9486fe18cc7792f9a44d093ec3c6a11e91ef2dc363c48dc",
+        298_880
+    ),
+    parakeet_file!(
+        "parakeet_vocab.json",
+        "57019fe3c745772ca83a1b048a4bb951cd51329504ea33d4d83316b96e279a97",
+        18_762
+    ),
+];
+
 /// Every model axe knows; a platform supports a subset ([`supported`]).
-pub const MODELS: [ModelSpec; 4] = [
+pub const MODELS: [ModelSpec; 5] = [
     ModelSpec {
         id: "sensevoice-small",
         label: "SenseVoice-Small",
@@ -632,6 +784,22 @@ pub const MODELS: [ModelSpec; 4] = [
         engine: EngineKind::AppleSpeech,
         weights: None,
         languages: &LANGUAGES,
+        timeout_secs: 120,
+    },
+    ModelSpec {
+        id: PARAKEET,
+        label: "Parakeet v2",
+        blurb: "Most accurate for English and fast; English only",
+        engine_name: PARAKEET,
+        engine: EngineKind::Parakeet,
+        weights: Some(Pin {
+            url: parakeet_url!(),
+            sha256: "",
+            bytes: 464_413_247,
+            layout: Layout::Files(&PARAKEET_FILES),
+            dir: "models/parakeet-tdt-0.6b-v2-coreml",
+        }),
+        languages: &["en"],
         timeout_secs: 120,
     },
 ];
@@ -701,10 +869,39 @@ pub fn supported(p: &Platform) -> Vec<&'static ModelSpec> {
         .collect()
 }
 
+/// The models this machine can use itself (`axe stt … --local`): the ones
+/// `p` supports, and Parakeet on macOS 14 or later when its helper is
+/// beside the running `axe`, as in Axe Desktop.
+pub fn supported_here(p: &Platform, bin_dir: Option<&Path>) -> Vec<&'static ModelSpec> {
+    let mut models = supported(p);
+    let helper = bin_dir.is_some_and(|d| d.join(EngineKind::Parakeet.binary()).is_file());
+    if helper && p.os == "macos" && p.arch == "aarch64" && p.macos.is_some_and(|v| v >= 14) {
+        models.extend(model(PARAKEET));
+    }
+    models
+}
+
+/// The folder of the running `axe`, links resolved (the app's `axe` is
+/// linked into PATH).
+pub fn bin_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    exe.parent().map(Path::to_path_buf)
+}
+
+/// Axe Desktop's voice input model when the user picked none: Parakeet
+/// where it is among `models` ([`supported_here`]), else [`DEFAULT_MODEL`],
+/// which stays the default of nodes and `axe transcribe`.
+pub fn voice_default(models: &[&'static ModelSpec]) -> &'static str {
+    match models.iter().any(|m| m.id == PARAKEET) {
+        true => PARAKEET,
+        false => DEFAULT_MODEL,
+    }
+}
+
 /// Where model `m` runs on `p`: `metal`, `ane` or `cpu`.
 pub fn accelerator(m: &ModelSpec, p: &Platform) -> &'static str {
     match (m.engine, p.os.as_str(), p.arch.as_str()) {
-        (EngineKind::AppleSpeech, _, _) => "ane",
+        (EngineKind::AppleSpeech | EngineKind::Parakeet, _, _) => "ane",
         (EngineKind::WhisperCpp, "macos", "aarch64") => "metal",
         _ => "cpu",
     }
@@ -713,6 +910,9 @@ pub fn accelerator(m: &ModelSpec, p: &Platform) -> &'static str {
 /// What installing model `m` on `p` downloads: its engine, then its
 /// weights. Empty when `p` has no engine for it.
 pub fn pins(m: &ModelSpec, p: &Platform) -> Vec<Pin> {
+    if m.engine == EngineKind::Parakeet {
+        return m.weights.into_iter().collect();
+    }
     let Some(engine) = m.engine.pin_for(&p.os, &p.arch) else {
         return Vec::new();
     };
@@ -751,6 +951,7 @@ pub fn unpack(archive: &Path, pin: &Pin, dest: &Path) -> Result<()> {
                 .with_context(|| format!("install {}", dest.join(name).display()))?;
             return Ok(());
         }
+        Layout::Files(_) => bail!("{} is not one download", pin.url),
     };
     let f = std::fs::File::open(archive).with_context(|| format!("open {}", archive.display()))?;
     let mut tar = tar::Archive::new(bzip2::read::BzDecoder::new(std::io::BufReader::new(f)));
@@ -867,12 +1068,16 @@ pub fn install(cache: &Path, pin: &Pin, fetch: Fetch, watch: Watch) -> Result<Pa
     let (tmp, archive) = scratch(cache, pin);
     let _ = std::fs::remove_dir_all(&tmp);
     let r = (|| {
-        fetch(pin, &archive, watch)?;
-        if watch.cancel.load(Ordering::SeqCst) {
-            bail!(CANCELLED);
+        if let Layout::Files(files) = pin.layout {
+            fetch_files(pin, files, &tmp, fetch, watch)?;
+        } else {
+            fetch(pin, &archive, watch)?;
+            if watch.cancel.load(Ordering::SeqCst) {
+                bail!(CANCELLED);
+            }
+            std::fs::create_dir_all(&tmp)?;
+            unpack(&archive, pin, &tmp)?;
         }
-        std::fs::create_dir_all(&tmp)?;
-        unpack(&archive, pin, &tmp)?;
         std::fs::rename(&tmp, &dir).with_context(|| format!("install {}", dir.display()))
     })();
     let _ = std::fs::remove_file(&archive);
@@ -880,6 +1085,43 @@ pub fn install(cache: &Path, pin: &Pin, fetch: Fetch, watch: Watch) -> Result<Pa
         let _ = std::fs::remove_dir_all(&tmp);
     }
     r.map(|()| dir)
+}
+
+/// Fetches each of `pin`'s `files` straight into `dest`.
+fn fetch_files(
+    pin: &Pin,
+    files: &'static [FilePin],
+    dest: &Path,
+    fetch: Fetch,
+    watch: Watch,
+) -> Result<()> {
+    let mut done = 0;
+    for f in files {
+        if watch.cancel.load(Ordering::SeqCst) {
+            bail!(CANCELLED);
+        }
+        let to = dest.join(f.name);
+        std::fs::create_dir_all(to.parent().expect("a file has a folder"))?;
+        let one = Pin {
+            url: f.url,
+            sha256: f.sha256,
+            bytes: f.bytes,
+            layout: Layout::File { name: f.name },
+            dir: pin.dir,
+        };
+        let base = done;
+        let progress = |n: u64| (watch.progress)(base + n);
+        fetch(
+            &one,
+            &to,
+            Watch {
+                cancel: watch.cancel,
+                progress: &progress,
+            },
+        )?;
+        done += f.bytes;
+    }
+    Ok(())
 }
 
 /// `pin`'s temporary folder and archive while it installs.
@@ -1101,6 +1343,8 @@ impl Local {
                 "--language".into(),
                 lang.unwrap_or("auto").into(),
             ],
+            // Desktop's own (`paths` has no engine for it here).
+            EngineKind::Parakeet => Vec::new(),
         }
     }
 }
@@ -1740,7 +1984,7 @@ mod tests {
             (w.progress)(pin.bytes / 2);
             match pin.layout {
                 Layout::TarBz2 { .. } => std::fs::copy(&bin, to).map(|_| ())?,
-                Layout::File { .. } => std::fs::write(to, b"weights")?,
+                _ => std::fs::write(to, b"weights")?,
             }
             Ok(())
         };
@@ -1773,6 +2017,87 @@ mod tests {
         let _held = lock_item(&cache, small.weights.unwrap().dir, &no).unwrap();
         let e = remove_model(&cache, small, &p).unwrap_err();
         assert!(e.to_string().contains("being installed"), "{e}");
+    }
+
+    #[test]
+    fn parakeet_is_desktops_default_where_its_helper_runs_and_never_a_nodes() {
+        let app = tempfile::tempdir().unwrap();
+        std::fs::write(app.path().join("axe-parakeet"), b"").unwrap();
+        let bare = tempfile::tempdir().unwrap();
+        let here = |p: &Platform, dir: &Path| {
+            let m = supported_here(p, Some(dir));
+            (m.iter().any(|m| m.id == PARAKEET), voice_default(&m))
+        };
+        for v in [14, 15, 26] {
+            assert_eq!(here(&mac(v), app.path()), (true, PARAKEET), "{v}");
+        }
+        let intel = Platform {
+            arch: "x86_64".into(),
+            ..mac(15)
+        };
+        let no = (false, "sensevoice-small");
+        assert_eq!(here(&mac(13), app.path()), no);
+        assert_eq!(here(&intel, app.path()), no);
+        assert_eq!(here(&linux(), app.path()), no);
+        // `axe` installed by itself has no helper.
+        assert_eq!(here(&mac(26), bare.path()), no);
+        assert_eq!(supported_here(&mac(26), None).len(), 4);
+        // Nodes and Telegram.
+        assert_eq!(DEFAULT_MODEL, "sensevoice-small");
+        assert!(supported(&mac(26)).iter().all(|m| m.id != PARAKEET));
+    }
+
+    #[test]
+    fn a_model_of_several_files_installs_all_of_them_or_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let (m, p) = (model(PARAKEET).unwrap(), mac(15));
+        let w = m.weights.unwrap();
+        let left = || {
+            let all = std::fs::read_dir(&cache).unwrap();
+            all.map(|e| e.unwrap().file_name().into_string().unwrap())
+                .filter(|n| n.contains("parakeet"))
+                .count()
+        };
+        let no = AtomicBool::new(false);
+        // The big file's checksum is wrong: nothing stays.
+        let bad = |f: &Pin, to: &Path, _: Watch| -> Result<()> {
+            std::fs::write(to, b"x")?;
+            let got = if f.bytes > 1 << 28 { "00" } else { f.sha256 };
+            verify(f.url, got, f.sha256)
+        };
+        let e = install_model(&cache, m, &p, &bad, &no, &|_, _| {}).unwrap_err();
+        assert!(
+            format!("{e:#}").contains("does not match the pinned"),
+            "{e:#}"
+        );
+        assert!(!installed(&cache, m, &p) && left() == 0);
+        // Cancelled between two files: nothing stays.
+        let stop = AtomicBool::new(false);
+        let cancelling = |_: &Pin, to: &Path, w: Watch| -> Result<()> {
+            w.cancel.store(true, Ordering::SeqCst);
+            Ok(std::fs::write(to, b"x")?)
+        };
+        let e = install_model(&cache, m, &p, &cancelling, &stop, &|_, _| {}).unwrap_err();
+        assert_eq!(e.to_string(), CANCELLED);
+        assert!(!installed(&cache, m, &p) && left() == 0);
+        // Whole: each file at its path, progress over all of them.
+        let ok = |f: &Pin, to: &Path, w: Watch| -> Result<()> {
+            (w.progress)(f.bytes);
+            Ok(std::fs::write(to, b"x")?)
+        };
+        let seen = std::sync::Mutex::new(Vec::new());
+        install_model(&cache, m, &p, &ok, &no, &|d, t| {
+            seen.lock().unwrap().push((d, t))
+        })
+        .unwrap();
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.windows(2).all(|w| w[0].0 <= w[1].0), "{seen:?}");
+        assert_eq!(seen.last(), Some(&(w.bytes, w.bytes)));
+        let to = cache.join(w.dir);
+        assert!(to.join("Encoder.mlmodelc/weights/weight.bin").is_file());
+        assert!(to.join("parakeet_vocab.json").is_file());
+        assert_eq!(remove_model(&cache, m, &p).unwrap(), [to]);
     }
 
     #[test]
@@ -1934,15 +2259,23 @@ printf '{"result":{"language":"en"},"transcription":[{"text":" Ask not"},{"text"
         for (k, _, p) in ENGINES {
             match p.layout {
                 Layout::TarBz2 { keep } => assert!(keep.contains(&k.binary())),
-                Layout::File { .. } => panic!("an engine is an archive"),
+                _ => panic!("an engine is an archive"),
             }
             assert_eq!(p.sha256.len(), 64, "{}", p.url);
             assert!(p.bytes > 0, "{}", p.url);
         }
         for m in MODELS {
             if let Some(w) = m.weights {
-                assert_eq!(w.sha256.len(), 64, "{}", w.url);
                 assert!(w.bytes > 0);
+                let Layout::Files(files) = w.layout else {
+                    assert_eq!(w.sha256.len(), 64, "{}", w.url);
+                    continue;
+                };
+                assert_eq!(files.iter().map(|f| f.bytes).sum::<u64>(), w.bytes);
+                for f in files {
+                    assert_eq!(f.sha256.len(), 64, "{}", f.name);
+                    assert_eq!(f.url, format!("{}{}", w.url, f.name));
+                }
             }
             assert!(m.languages.iter().all(|l| LANGUAGES.contains(l)));
         }

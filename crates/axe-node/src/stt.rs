@@ -380,7 +380,9 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
             match pin.layout {
-                transcribe::Layout::File { .. } => std::fs::write(to, b"w")?,
+                transcribe::Layout::File { .. } | transcribe::Layout::Files(_) => {
+                    std::fs::write(to, b"w")?
+                }
                 transcribe::Layout::TarBz2 { keep } => {
                     let f = std::fs::File::create(to)?;
                     let mut t = tar::Builder::new(bzip2::write::BzEncoder::new(

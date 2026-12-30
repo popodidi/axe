@@ -1852,6 +1852,9 @@ fn transcribe_file(
 ) -> Result<transcribe::Transcript> {
     use std::io::Read;
     let id = model.unwrap_or(transcribe::DEFAULT_MODEL);
+    if id == transcribe::PARAKEET {
+        anyhow::bail!("{id} runs only in Axe Desktop's voice input");
+    }
     let platform = transcribe::Platform::current();
     let spec = transcribe::supported(&platform)
         .into_iter()
@@ -2880,13 +2883,15 @@ fn print_stt(name: &str, stt: &Value) {
 
 /// This machine's models as a node reports its own (`stt` on `GET
 /// /api/nodes`): `configured` is always null (the CLI picks with
-/// `axe transcribe --model`).
+/// `axe transcribe --model`). `voice_default` is Axe Desktop's default for
+/// voice input, `dir` where a model's weights go.
 fn local_stt() -> Result<Value> {
     let cache = transcribe::default_dir().context("no cache folder for speech models")?;
     let p = transcribe::Platform::current();
-    let models: Vec<Value> = transcribe::supported(&p)
-        .into_iter()
-        .map(|m| {
+    let supported = transcribe::supported_here(&p, transcribe::bin_dir().as_deref());
+    let models: Vec<Value> = supported
+        .iter()
+        .map(|&m| {
             json!({
                 "id": m.id,
                 "label": m.label,
@@ -2896,6 +2901,7 @@ fn local_stt() -> Result<Value> {
                 "os_specific": m.engine == transcribe::EngineKind::AppleSpeech,
                 "size_bytes": transcribe::download_bytes(m, &p),
                 "languages": m.languages,
+                "dir": m.weights.map(|w| cache.join(w.dir)),
                 "status": if transcribe::installed(&cache, m, &p) { "installed" } else { "not_installed" },
             })
         })
@@ -2904,6 +2910,7 @@ fn local_stt() -> Result<Value> {
         "configured": null,
         "active": transcribe::DEFAULT_MODEL,
         "default": transcribe::DEFAULT_MODEL,
+        "voice_default": transcribe::voice_default(&supported),
         "cache": cache,
         "models": models,
     }))
@@ -3032,7 +3039,7 @@ fn run_stt_cmd(client: &dyn Fn() -> Client, command: SttCmd) -> Result<()> {
         } => {
             let cache = transcribe::default_dir().context("no cache folder for speech models")?;
             let p = transcribe::Platform::current();
-            let spec = transcribe::supported(&p)
+            let spec = transcribe::supported_here(&p, transcribe::bin_dir().as_deref())
                 .into_iter()
                 .find(|m| m.id == model)
                 .with_context(|| {
