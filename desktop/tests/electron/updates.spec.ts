@@ -7,7 +7,8 @@
  * the menu bar (with its badge); Download DMG opens that release's `.dmg`
  * through Main; Settings → Updates shows the app's channel with no switch;
  * GitHub's rate limit is reported without losing the offer;
- * `AXE_DESKTOP_CHANNEL` picks a development run's channel.
+ * `AXE_DESKTOP_CHANNEL` picks a development run's channel. With a stand-in
+ * for the signed updater, a download that fails offers Retry everywhere.
  *
  * The server range (`desktop_compat`, a fake axe server on loopback): Axe
  * offers only releases inside it and says a newer one waits for the
@@ -180,6 +181,65 @@ test("an unsigned build finds a newer release, prompts, and opens its DMG", asyn
   await expect(dialog.getByTestId("update-detail")).toContainText("v0.1.0");
   await expect(banner).toHaveCount(0);
   await expect.poll(async () => (await tray(app)).badged).toBe(false);
+  await app.close();
+});
+
+test("a signed build whose download fails: Retry in Settings, the title bar and the menu bar", async () => {
+  gh = new FakeGithub(base, `${base}/popodidi/axe/releases/download`);
+  const { app, page } = await launch();
+  const dialog = await settings(page);
+  await expect(dialog.getByTestId("update-status")).toHaveText("Up to date", { timeout: 30_000 });
+  // The real service, as in a signed build; its downloads end when the test says.
+  await app.evaluate(() => {
+    type Svc = { d: object; set(p: object): void };
+    const g = globalThis as unknown as { __axeDesktop: { updates: Svc }; __end?: (e?: string) => void };
+    const download = () => new Promise<void>((ok, no) => (g.__end = (e) => (e ? no(new Error(e)) : ok())));
+    Object.assign(g.__axeDesktop.updates.d, { mode: "signed", updater: { download, quitAndInstall: () => {} } });
+    g.__axeDesktop.updates.set({ mode: "signed" });
+  });
+  const end = (error?: string) => app.evaluate((_, e) => (globalThis as unknown as { __end(e?: string): void }).__end(e), error);
+  const status = dialog.getByTestId("update-status");
+  const banner = page.getByTestId("update-banner");
+  const manual = dialog.getByRole("button", { name: "Download manually ↗" });
+  const shot = async (name: string) => {
+    if (!shots) return;
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(shots, `${name}-${colorScheme}.png`) });
+    }
+  };
+
+  gh.publish({ version: "0.13.0", channel: "beta", schema: 53 });
+  await dialog.getByRole("button", { name: "Check Now" }).click();
+  await expect(status).toHaveText("Downloading update…");
+  await expect(banner).toHaveCount(0);
+  await end("net::ERR_CONNECTION_RESET");
+  await expect(status).toHaveText("Download failed");
+  await expect(dialog.getByTestId("update-failure")).toHaveText("The connection was interrupted.");
+  await expect(dialog).not.toContainText("ERR_");
+  await expect(banner).toHaveText("Update download failed (v0.13.0)—Retry");
+  await expect(page.getByRole("button", { name: /Download DMG/ })).toHaveCount(0);
+  await expect(manual).toHaveCount(0);
+  await expect.poll(async () => (await tray(app)).items.find((i) => i.id === "update-retry")?.label).toBe("Update Download Failed (v0.13.0) — Retry");
+  await shot("failed");
+
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  await expect(status).toHaveText("Downloading update…");
+  await expect(banner).toHaveText("Update (v0.13.0)—Downloading…");
+  await shot("downloading");
+  await end("sha512 checksum mismatch, expected a, got b");
+  await expect(dialog.getByTestId("update-failure")).toContainText("The downloaded file did not pass its checksum check.");
+  await expect(manual).toBeVisible();
+  await shot("failed-twice");
+  await manual.click();
+  await expect.poll(() => opened(app)).toEqual([`${base}/popodidi/axe/releases/download/v0.13.0/Axe-Desktop-0.13.0-arm64.dmg`]);
+
+  await dialog.getByRole("button", { name: "Retry" }).click();
+  await expect(status).toHaveText("Downloading update…");
+  await end();
+  await expect(status).toHaveText("Update ready");
+  await expect(banner).toHaveText("Update ready (v0.13.0)—Restart to install");
   await app.close();
 });
 

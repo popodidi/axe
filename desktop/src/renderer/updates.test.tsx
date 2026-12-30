@@ -50,6 +50,20 @@ describe("update banner", () => {
     expect(api.calls.map((c) => c.method)).toContain("installUpdate");
   });
 
+  it("signed, download failed: Retry, then Downloading, and no DMG", async () => {
+    const api = new MockApi();
+    api.setUpdates({ mode: "signed", phase: "failed", release: BETA, failure: { count: 2, reason: "The connection was interrupted." } });
+    const { user } = mountApp(api);
+    const banner = await screen.findByTestId("update-banner");
+    expect(banner.textContent).toBe("Update download failed (v0.13.0)—Retry");
+    await user.click(within(banner).getByRole("button", { name: "Retry" }));
+    expect(api.calls.map((c) => c.method)).toContain("checkUpdates");
+    expect(api.calls.map((c) => c.method)).not.toContain("downloadUpdate");
+    await act(async () => void api.setUpdates({ phase: "downloading", release: BETA, failure: { count: 2, reason: "The connection was interrupted." } }));
+    expect(screen.getByTestId("update-banner").textContent).toBe("Update (v0.13.0)—Downloading…");
+    expect(within(screen.getByTestId("update-banner")).queryByRole("button")).toBeNull();
+  });
+
   it("an action Main refuses says why in the banner", async () => {
     const api = new MockApi();
     api.setUpdates({ phase: "available", release: BETA });
@@ -80,6 +94,30 @@ describe("Settings → Updates", () => {
     });
     await user.click(within(dialog).getByRole("button", { name: "Download DMG ↗" }));
     expect(api.calls.filter((c) => c.method === "downloadUpdate")).toHaveLength(1);
+  });
+
+  it("a failed download: why, Retry, and from the second in a row a manual link", async () => {
+    const api = new MockApi();
+    const reason = "The connection was interrupted.";
+    api.setUpdates({ mode: "signed", phase: "failed", release: BETA, failure: { count: 1, reason } });
+    api.nextRelease = BETA;
+    const { user } = mountApp(api);
+    await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
+    const dialog = await openSettings(user, "Updates");
+    expect(within(dialog).getByTestId("update-status").textContent).toBe("Download failed");
+    expect(within(dialog).getByTestId("update-failure").textContent).toBe(reason);
+    expect(within(dialog).queryByTestId("update-last-error")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: /Download/ })).toBeNull();
+    await act(async () => void api.setUpdates({ failure: { count: 2, reason } }));
+    await user.click(within(dialog).getByRole("button", { name: "Download manually ↗" }));
+    expect(api.calls.filter((c) => c.method === "downloadUpdate")).toHaveLength(1);
+    await act(async () => void api.setUpdates({ phase: "downloading" }));
+    expect(within(dialog).getByTestId("update-status").textContent).toBe("Downloading update…");
+    expect(within(dialog).queryByTestId("update-failure")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Retry" })).toBeNull();
+    await act(async () => void api.setUpdates({ phase: "failed" }));
+    await user.click(within(dialog).getByRole("button", { name: "Retry" }));
+    await eventually(() => expect(within(dialog).getByTestId("update-status").textContent).toBe("Update ready"));
   });
 
   it("a held release says why", async () => {

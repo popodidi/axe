@@ -307,7 +307,11 @@ a 6-hour check the request to GitHub, for less than a day
   opens the `.dmg` in the browser. It never calls `quitAndInstall()`.
 - Signed build: electron-updater (`signed-updater.ts`) downloads the
   `.zip` in the background, then "Update ready — Restart to install"
-  (`quitAndInstall()`, or on quit). Every published build is signed, and
+  (`quitAndInstall()`, or on quit). A failed download is "Download failed"
+  with a plain reason (`download-failure.ts`; the raw error goes to the log)
+  and "Retry", which is a check that starts the download again; it also runs
+  by itself after 30 minutes. From the second failure in a row Settings links
+  the `.dmg`. Every published build is signed, and
   fails without the repository secrets `MAC_CSC_LINK`,
   `MAC_CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and
   `APPLE_TEAM_ID`: Hardened Runtime, `notarytool` notarization, stapled;
