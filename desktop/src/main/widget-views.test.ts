@@ -285,7 +285,7 @@ describe("WidgetViewManager", () => {
     expect(events.filter((e) => e.type === "open_resource")).toEqual([
       { type: "open_resource", paneId: "pane_1", ref },
       { type: "open_resource", paneId: "pane_1", ref, modifiers: { metaKey: true } },
-      { type: "open_resource", paneId: "pane_1", ref },
+      { type: "open_resource", paneId: "pane_1", ref, modifiers: {} },
     ]);
     hub.dispose();
   });

@@ -134,6 +134,14 @@ export type BotSummary = {
   live_run: number | null;
   /** Its owner-approved nodes in order (`node:<id>`, v60); absent from older servers. */
   allowed_nodes?: string[];
+  /** Paused by the server after failed runs. */
+  attention?: true;
+  /** Wakes not yet delivered; `next_wake`: when the first is due. */
+  queued?: number;
+  next_wake?: string;
+  /** Its wakes wait for a runtime: `until` null is no known end. */
+  wake_hold?: { until: string | null; why: string };
+  archived_at?: string;
 };
 
 /** The well-formed bots of a `GET /api/bots` reply. */
@@ -152,6 +160,13 @@ export function botsFrom(v: unknown): BotSummary[] {
       ...(Array.isArray(r.allowed_nodes)
         ? { allowed_nodes: r.allowed_nodes.filter((x): x is string => typeof x === "string") }
         : {}),
+      ...(r.attention === true ? { attention: true as const } : {}),
+      ...(typeof r.queued === "number" && r.queued > 0 ? { queued: r.queued } : {}),
+      ...(typeof r.next_wake === "string" ? { next_wake: r.next_wake } : {}),
+      ...(isObject(r.wake_hold) && typeof r.wake_hold.why === "string"
+        ? { wake_hold: { until: typeof r.wake_hold.until === "string" ? r.wake_hold.until : null, why: r.wake_hold.why } }
+        : {}),
+      ...(typeof r.archived_at === "string" ? { archived_at: r.archived_at } : {}),
     });
   }
   return out;

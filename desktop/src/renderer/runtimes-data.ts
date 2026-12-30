@@ -181,6 +181,10 @@ export function rowsOf(nodes: readonly RuntimeNode[], bots: readonly BotSummary[
   );
 }
 
+/** The colour of its dot. */
+export const toneOf = (row: RuntimeRow): "idle" | "ok" | "failed" | "warn" =>
+  row.group === "offline" || row.group === "off" ? "idle" : !row.problem ? "ok" : row.fix === "login" || row.r.state === "degraded" || (row.r.healthy === false && row.r.state === "ok") ? "failed" : "warn";
+
 /** What is wrong with it, in a few words. */
 function problemOf(r: RuntimeReport, fix: Fix | null, percent: number | undefined, now: number): string {
   if (r.pending) return "waits for its first login";

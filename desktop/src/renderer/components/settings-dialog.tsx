@@ -15,6 +15,8 @@
  *     status. Turning it off asks first: it is drained and stopped, and
  *     stays enrolled unless "Also remove" is checked; deleting the profile
  *     asks the same.
+ *   - Bots: who works there, with a page per bot and New bot, a pane of its
+ *     own with pages inside (bots-settings.tsx).
  *   - Runtimes: the tools and logins its bots think with, a pane of its own
  *     with pages inside (runtimes-settings.tsx).
  *   - Speech-to-Text: a node's model for its voice messages
@@ -37,7 +39,7 @@
 import { AlertDialog, Alert, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip, useToast } from "@axe-os/ui";
 import { useEffect, useState } from "react";
 import { plainHttpRisk, shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type AppIcon, type Theme, type CompanionSide } from "../../shared/profiles";
-import { APP_SECTIONS, PROFILE_SECTIONS, SECTION_TITLES, type RuntimesPage, type SettingsSection } from "../../shared/settings-sections";
+import { APP_SECTIONS, PROFILE_SECTIONS, SECTION_TITLES, type BotsPage, type RuntimesPage, type SettingsSection } from "../../shared/settings-sections";
 import type { UpdateState } from "../../shared/updates";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
@@ -47,6 +49,8 @@ import edgeDark from "../../../build/app-icons/edge-dark-preview.png";
 import edgeLight from "../../../build/app-icons/edge-light-preview.png";
 import { isMacPlatform } from "../../shared/shortcuts";
 import { keyStoreText } from "../profiles";
+import { useConnection } from "../use-connection";
+import { BotsPane } from "./bots-settings";
 import { CliSettings, copiedText } from "./cli-path";
 import { PLAIN_HTTP_WARNING, probeMessage } from "./profile-setup";
 import { Row, Segmented, SwitchRow } from "./settings-parts";
@@ -55,6 +59,7 @@ import { NotificationPrefsPanel, NotificationRules } from "./notification-settin
 import { RcSettingsPanel } from "./rc-drive";
 import { PrivacySettings } from "./privacy-settings";
 import { RuntimesPane } from "./runtimes-settings";
+import { TelegramOwner } from "./telegram-owner";
 import { UpdateSettings } from "./update-settings";
 import { NodeModels, VoiceModels } from "./speech-models";
 import { VoiceDefaults } from "./voice";
@@ -122,7 +127,7 @@ export function SettingsDialog({
   state: ProfilesState;
   updates?: UpdateState | null;
   /** The section asked for: a new object moves an open dialog there, its unsaved edits kept. */
-  target?: { section?: SettingsSection; /** The page of Runtimes. */ page?: RuntimesPage };
+  target?: { section?: SettingsSection; /** The page of Bots or Runtimes. */ page?: RuntimesPage | BotsPage };
   /** The section shown changed (Shell remembers it for the next open). */
   onSectionChange?: (section: SettingsSection) => void;
   /** Whether closing would lose unsaved edits or interrupt a write (`settings.close` over remote control). */
@@ -131,12 +136,13 @@ export function SettingsDialog({
   // Mounted afresh on every open (app.tsx keys it), on the active profile.
   const api = useAxe();
   const links = useLinkDispatch();
+  const conn = useConnection();
   const [pid, setPid] = useState<string | null>(state.activation.activeId);
   const [section, setSection] = useState<SettingsSection>(target?.section ?? "connection");
   const [shownTarget, setShownTarget] = useState(target);
-  /** A page is opened once: not again on the way back to Runtimes, nor on another profile. */
+  /** A page is opened once: not again on the way back to its pane, nor on another profile. */
   const [usedPage, setUsedPage] = useState<typeof target>(undefined);
-  /** A runtime's login is open. */
+  /** A runtime's login is open, or a Telegram token is typed. */
   const [login, setLogin] = useState(false);
   if (target !== shownTarget) {
     setShownTarget(target);
@@ -176,6 +182,7 @@ export function SettingsDialog({
 
   const a = state.activation;
   const isActive = p.id === a.activeId;
+  const reached = isActive && conn.status === "connected";
   const set = (patch: Partial<Form>) => setForm({ ...f, ...patch });
   const patch: ProfilePatch = {};
   if (f.name.trim() && f.name.trim() !== p.name) patch.name = f.name.trim();
@@ -305,6 +312,7 @@ export function SettingsDialog({
           </span>
         </Row>
       </Panel>
+      {isActive && <TelegramOwner profile={p.id} />}
       <Panel aria-label="Danger zone">
         <PanelHead label="Danger zone" />
         <Row label="Delete this profile" hint="Forgets its keys; its folders on this Mac stay.">
@@ -441,6 +449,14 @@ export function SettingsDialog({
           />
         </Row>
       )}
+      <Row label="Open web links in" hint="Links to the connected server stay in Axe.">
+        <Segmented data-command="settings.webLinks"
+          name="Open web links in"
+          value={state.app.webLinks}
+          options={[["axe", "Axe"], ["browser", "Default browser"]]}
+          onChange={(webLinks) => void api.setAppSettings({ webLinks })}
+        />
+      </Row>
       {activeProfile && (
         <Row label="Companion side" hint={`Where the companion docks (⌘B), for ${activeProfile.name}`}>
           <Segmented<CompanionSide> data-command="chat.side"
@@ -501,8 +517,8 @@ export function SettingsDialog({
                 <span className={styles.profileName}>{p.name}</span>
               )}
               <span className={styles.profileMeta}>
-                <span className={styles.dot} data-active={isActive || undefined} aria-hidden="true" />
-                {p.server.mode === "local" ? "Local" : "Remote"} · {isActive ? "Active" : "Idle"}
+                <span className={styles.dot} data-active={reached || undefined} aria-hidden="true" />
+                {p.server.mode === "local" ? "Local" : "Remote"} · {!isActive ? "Idle" : reached ? "Active" : conn.status === "connecting" ? "Connecting" : "Offline"}
               </span>
             </div>
             {PROFILE_SECTIONS.map(([id, label]) => (
@@ -520,7 +536,9 @@ export function SettingsDialog({
           </div>
         </nav>
         {section === "runtimes" ? (
-          <RuntimesPane key={p.id} profile={p.id} active={isActive} idle={idle} target={target === usedPage ? undefined : target} onShown={setUsedPage} onLogin={setLogin} />
+          <RuntimesPane key={p.id} profile={p.id} active={isActive} idle={idle} target={target === usedPage ? undefined : (target as { page?: RuntimesPage })} onShown={setUsedPage} onLogin={setLogin} />
+        ) : section === "bots" ? (
+          <BotsPane key={p.id} profile={p.id} active={isActive} idle={idle} target={target === usedPage ? undefined : (target as { page?: BotsPage })} onShown={setUsedPage} onLogin={setLogin} onClose={() => close(false)} />
         ) : (
         <div className={styles.pane}>
           <header className={styles.paneHead}>

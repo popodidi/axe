@@ -796,7 +796,7 @@ export class WidgetViewManager {
         m.state = { ...m.state, title, badge };
         this.emitState(m);
       },
-      onOpen: (ref, modifiers) => this.deps.emit({ type: "open_resource", paneId, ref, ...(Object.keys(modifiers).length ? { modifiers } : {}) }),
+      onOpen: (ref, modifiers) => this.deps.emit({ type: "open_resource", paneId, ref, ...(modifiers ? { modifiers } : {}) }),
       onState: (uiState) => {
         self().uiState = uiState;
         this.deps.emit({ type: "ui_state", paneId, uiState });

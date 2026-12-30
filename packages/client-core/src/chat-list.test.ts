@@ -1,6 +1,6 @@
 import type { BotSummary, Chat } from "@axe-os/api-types";
 import { expect, test } from "vitest";
-import { botInitials, chatRailItems, chatSubtitle, rankInlineThreads } from "./chat-list";
+import { botInitials, botsInOrder, chatRailItems, chatSubtitle, railBot, rankInlineThreads, withBots } from "./chat-list";
 
 const chat = (id: number, members: string[], updated_at: string, more: Partial<Chat> = {}) =>
   ({ id, kind: "direct", title: null, archived_at: null, members: members.map((principal) => ({ principal })), unread: 0, status: "idle", last_message: {}, updated_at, ...more }) as unknown as Chat;
@@ -34,4 +34,26 @@ test("at most four threads of the chat, none empty or archived", () => {
 
 test("two letters for a tile", () => {
   expect(["ledger", "front-desk", "bot:axeOs", ""].map(botInitials)).toEqual(["LE", "FD", "AO", "?"]);
+});
+
+test("a paused bot says so, an archived one is left out, and every list keeps this order", () => {
+  const chats = [
+    chat(1, ["owner", "bot:old"], "2026-01-01"),
+    chat(2, ["owner", "bot:new"], "2026-01-03", { status: "working" }),
+    chat(3, ["owner", "bot:mid"], "2026-01-02", { thread_summary: { total: 3, unread: 1, working: 0 } } as Partial<Chat>),
+    chat(4, ["owner", "bot:gone"], "2026-01-04"),
+  ];
+  const bot = (name: string, more: Partial<BotSummary> = {}) => ({ name, state: "active", archived: false, live_run: null, ...more }) as BotSummary;
+  const bots = [bot("fresh", { state: "paused" }), bot("gone", { archived: true }), bot("mid", { state: "paused" }), bot("new", { state: "paused" }), bot("old", { state: "paused" })];
+  const items = withBots(chatRailItems(chats, "owner", bots.slice(0, 1)), bots);
+  expect(items.map((i) => [railBot(i), chatSubtitle(i)])).toEqual([
+    ["mid", "3 threads · Paused"],
+    ["new", "Working…"],
+    ["old", "Paused"],
+    ["fresh", "Paused"],
+  ]);
+  // What it still has unread stays in sight, as the badge counts it.
+  expect(withBots(chatRailItems([{ ...chats[3]!, unread: 2 }], "owner"), bots).map(railBot)).toEqual(["gone"]);
+  expect(botsInOrder(bots, chats, "owner").map((b) => b.name)).toEqual(["mid", "new", "old", "fresh"]);
+  expect(withBots(chatRailItems(chats, "owner", bots.slice(0, 1)), undefined)).toHaveLength(5);
 });

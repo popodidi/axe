@@ -3,7 +3,10 @@
  * the wake a limited runtime holds, and what archiving, moving or
  * disconnecting one says before and after.
  */
+import type { BotSummary, TaskSummary } from "@axe-os/api-types";
+import type { RunsListItem } from "@axe-os/data-hub";
 import type { Ask } from "./ask";
+import { ago } from "./chat-list";
 import { nodeStatus, platform, type NodeView } from "./fleet-nodes";
 import type { RuntimesView } from "./runtimes";
 
@@ -109,3 +112,152 @@ export const moveNotes = (from: string, target: string): string[] => [
   `Its session resets; a fresh workspace is built on ${target}. Notes and history stay.`,
   `Its services and tunnels on ${from} stop and start again on ${target}.`,
 ];
+
+// ---- what a bot does now -------------------------------------------------------
+
+/** Something a bot has running: a run of its own, or of a task it owns. */
+export type LiveRun = { id: number; kind: "chat" | "telegram" | "background" | "task" | "run"; task?: number; since: string };
+
+/** What `bot` has running, the longest first; `tasks`: at least the ones that run now. */
+export function liveRuns(bot: string, runs: readonly RunsListItem[], tasks: readonly TaskSummary[]): LiveRun[] {
+  const own = new Set(tasks.filter((t) => t.owner === `bot:${bot}`).map((t) => t.id));
+  const out: LiveRun[] = [];
+  for (const r of runs) {
+    if (!r.live) continue;
+    if (r.source === "task") {
+      if (own.has(r.task_id)) out.push({ id: r.id, kind: "task", task: r.task_id, since: r.started_at });
+    } else if (r.bot === bot) {
+      const c = r.context ?? "";
+      out.push({ id: r.id, kind: c.startsWith("axe_chat:") ? "chat" : c.startsWith("telegram:") ? "telegram" : c === "background" ? "background" : "run", since: r.started_at });
+    }
+  }
+  return out.sort((a, b) => a.since.localeCompare(b.since));
+}
+
+const DOING: Record<LiveRun["kind"], string> = {
+  chat: "Working in a chat",
+  telegram: "Working in Telegram",
+  background: "Working in the background",
+  task: "Working on a task",
+  run: "Working",
+};
+const minutes = (since: string, now: number) => {
+  const t = ago(since, now);
+  return t === "now" || !t ? "" : t;
+};
+
+export type BotNow = { state: "working" | "waiting" | "paused" | "archived" | "idle"; text: string; /** For how long it has been at it. */ since: string | null };
+
+/** What a bot does now, in a few words; `when` writes a time. */
+export function botNow(b: BotSummary, runs: readonly LiveRun[], when: (at: number) => string, now = Date.now()): BotNow {
+  const say = (state: BotNow["state"], text: string, since: string | null = null): BotNow => ({ state, text, since });
+  if (b.archived) return say("archived", b.archived_at ? `Archived ${when(Date.parse(b.archived_at) / 1000)}` : "Archived");
+  if (runs.length > 0) {
+    const what = runs.length === 1 ? DOING[runs[0]!.kind] : `Working on ${runs.length} things`;
+    // A paused bot starts nothing, and a task it owns may still run.
+    return say("working", b.state === "paused" ? `Paused · ${what.toLowerCase()}` : what, minutes(runs[0]!.since, now) || null);
+  }
+  if (b.live_run !== null) return say("working", "Working");
+  if (b.state === "paused") return say("paused", b.attention ? "Paused after its runs failed" : "Paused");
+  const held = heldWake({ next_wake: b.next_wake ?? null, wake_hold: b.wake_hold });
+  if (held) return say("waiting", `Waits for its runtime${held.until ? `, ${when(Date.parse(held.until) / 1000)}` : ""}`);
+  if (b.queued && (!b.next_wake || Date.parse(b.next_wake) <= now)) return say("waiting", "Waiting to start");
+  return say("idle", "Idle");
+}
+
+/** `its run in a chat (6m)`: one thing that would stop. */
+const stops = (r: LiveRun, now: number) => {
+  const t = minutes(r.since, now);
+  const where = { chat: "its run in a chat", telegram: "its run in Telegram", background: "its background run", task: "", run: "its run" }[r.kind];
+  return t ? `${where} (${t})` : where;
+};
+const listed = (all: string[]) => (all.length < 2 ? (all[0] ?? "") : `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}`);
+const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
+/** What ends when a bot is stopped, and what goes on. */
+function ending(b: BotSummary, runs: readonly LiveRun[], now: number) {
+  const own = runs.filter((r) => r.kind !== "task");
+  const tasks = runs.filter((r) => r.kind === "task" && r.task !== undefined).map((r) => `#${r.task}`);
+  return {
+    ends: own.length > 0 ? listed(own.map((r) => stops(r, now))) : b.live_run !== null ? "its run" : "",
+    goesOn: tasks.length > 0 ? ` Its running ${tasks.length === 1 ? "task" : "tasks"} ${listed(tasks)} ${tasks.length === 1 ? "goes" : "go"} on.` : "",
+  };
+}
+
+export function stopAsk(b: BotSummary, runs: readonly LiveRun[], now = Date.now()): Ask {
+  const { ends, goesOn } = ending(b, runs, now);
+  return {
+    title: `Stop ${b.name}?`,
+    description: `${ends ? `Ends ${ends} now.` : "It is not running anything now."} What it has not finished stays undone; a new message starts it again.${goesOn}`,
+    confirm: "Stop run",
+  };
+}
+
+export function pauseAsk(b: BotSummary, runs: readonly LiveRun[], now = Date.now()): Ask {
+  const { ends, goesOn } = ending(b, runs, now);
+  return {
+    title: `Pause ${b.name}?`,
+    description: `${ends ? `Ends ${ends} now. ` : ""}It answers no message and starts nothing until you resume it. What comes in meanwhile waits. Its services stay on.${goesOn}`,
+    confirm: `Pause ${b.name}`,
+  };
+}
+
+export const resetAsk = (name: string): Ask => ({
+  title: `Reset ${name}'s session?`,
+  description: `This cannot be undone. ${name} forgets what it has in mind from every conversation and starts the next one fresh. Its notes, chats and history stay.`,
+  confirm: "Reset session",
+});
+
+/** Open work that stands in the way of archiving a bot, by name. */
+export type OwnedWork = { tasks: number[]; goals: string[]; routines: string[]; services: string[]; tunnels: number };
+export const ownsWork = (w: OwnedWork) => w.tasks.length + w.goals.length + w.routines.length + w.services.length + w.tunnels > 0;
+
+/** `2 tasks (#4, #7), 1 service (site)`: what a bot owns, with the names while they are few. */
+export function ownedWork(w: OwnedWork, names = 4): string {
+  const part = (n: number, one: string, all: readonly string[]) =>
+    n === 0 ? [] : [`${n} ${one}${n === 1 ? "" : "s"}${all.length > 0 ? ` (${all.slice(0, names).join(", ")}${all.length > names ? ", …" : ""})` : ""}`];
+  return listed([
+    ...part(w.tasks.length, "open task", w.tasks.map((t) => `#${t}`)),
+    ...part(w.goals.length, "goal", w.goals),
+    ...part(w.routines.length, "routine", w.routines),
+    ...part(w.services.length, "service", w.services),
+    ...part(w.tunnels, "tunnel", []),
+  ]);
+}
+
+/** What archiving `b` stops, by name. */
+export function archiveEffect(b: BotSummary, runs: readonly LiveRun[], telegram: string | null, now = Date.now()): string {
+  const { ends } = ending(b, runs, now);
+  const first = [...(ends ? [`ends ${ends}`] : []), "cancels what waits for it", "pauses its schedules", ...(telegram ? [`turns off ${telegram} in Telegram`] : [])];
+  return `${cap(listed(first))}, and hides it from the lists. What waited is dropped for good. The rest is kept, and Archived in Settings brings the bot back.`;
+}
+
+/** What a server says when open work stands in the way. */
+export const refusedForWork = (error: string) => /cannot archive .*\bowns\b/i.test(error);
+
+/** What another list of nodes ends or resets; null: nothing. The first of each list is the bot's home. Nodes are ids (two may share a title), `title` names them. */
+export function nodesEffect(b: BotSummary, before: readonly string[], after: readonly string[], services: readonly { name: string; node: string }[], runs: readonly LiveRun[], title: (node: string) => string = (n) => n, now = Date.now()): string | null {
+  const gone = before.filter((n) => !after.includes(n));
+  if (gone.length === 0 || after.length === 0) return null;
+  const left = listed(gone.map(title));
+  const { ends } = ending(b, runs, now);
+  const out: string[] = [];
+  if (ends) out.push(before.length === gone.length ? `Ends ${ends} now.` : `Ends what it is running on ${left} now.`);
+  if (gone.includes(before[0]!)) out.push(`${b.name} starts over on ${title(after[0]!)} with a fresh session, which cannot be undone, and files it only has on ${title(before[0]!)} stay there.`);
+  const there = services.filter((s) => gone.includes(s.node)).map((s) => s.name);
+  if (there.length > 0)
+    out.push(
+      before.length === 1 && after.length === 1
+        ? `Its ${there.length === 1 ? "service" : "services"} ${listed(there)} ${there.length === 1 ? "moves" : "move"} along and ${there.length === 1 ? "restarts" : "restart"} on ${title(after[0]!)}.`
+        : `Its ${there.length === 1 ? "service" : "services"} ${listed(there)} ${there.length === 1 ? "stops" : "stop"} until set up again on one of its nodes.`,
+    );
+  out.push(`Its tunnels on ${left} close. Notes, chats and history stay.`);
+  return out.join(" ");
+}
+
+/** The change that makes `after` the bot's nodes (`before` now): its home alone replaces the list. */
+export function nodesEdit(before: readonly string[], after: readonly string[]): { node?: string; allow_nodes?: string[]; disallow_nodes?: string[]; stop?: boolean } {
+  if (after[0] !== before[0]) return { node: after[0]!, ...(after.length > 1 ? { allow_nodes: after.slice(1) } : {}), stop: true };
+  const add = after.filter((n) => !before.includes(n));
+  const drop = before.filter((n) => !after.includes(n));
+  return { ...(add.length > 0 ? { allow_nodes: add } : {}), ...(drop.length > 0 ? { disallow_nodes: drop, stop: true } : {}) };
+}

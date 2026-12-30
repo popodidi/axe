@@ -40,7 +40,7 @@ import { chatOwnsKey, trackKeySurface } from "../key-scope";
 import { botsOf, isReadOnly, isThread, renameableBot, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import type { CommandId } from "../../shared/commands";
 import type { SettingsSection } from "../../shared/ipc";
-import type { RuntimesPage } from "../../shared/settings-sections";
+import type { BotsPage, RuntimesPage } from "../../shared/settings-sections";
 import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
@@ -54,13 +54,13 @@ import { useHud, useHudStore } from "../hud-store";
 import { useProfiles } from "../profiles";
 import { useConnection } from "../use-connection";
 import { BotPicker } from "./bot-picker";
+import { useBotActions } from "./bot-actions";
 import { ChatRail } from "./chat-rail";
 import { ChatSurface } from "./chat-surface";
 import { Cmdk } from "./cmdk";
 import { blocking, ConnStateView } from "./conn-state";
-import { createFree, FirstRun } from "./first-run";
+import { FirstRun } from "./first-run";
 import { PreviewModal } from "./preview-modal";
-import { RenameBot } from "./rename-bot";
 import { LocalChatSwitcher, ScopedThreadPopover } from "./title-popover";
 import { requestRuntimes } from "../runtimes-request";
 import { canResume, newTour, tourControls } from "../tour";
@@ -115,7 +115,7 @@ export function Hud({
   theme?: "dark" | "light";
   previewOccluded?: boolean;
   /** Opens Settings on a section, or on the one shown last. */
-  onSettings?: (section?: SettingsSection, page?: RuntimesPage) => void;
+  onSettings?: (section?: SettingsSection, page?: RuntimesPage | BotsPage) => void;
   /** Runs a command picked in ⌘K. */
   onCommand?: (id: CommandId, layout?: string) => void;
   onWidth?: (w: number) => void;
@@ -211,6 +211,7 @@ export function Hud({
   const noChat = !!chats.data && pickDefault(list, me) === null;
   const bots = useHubBots(conn.status === "connected");
   const active = useMemo(() => (bots.data ?? []).filter((b) => !b.archived), [bots.data]);
+  const archived = useMemo(() => new Set((bots.data ?? []).flatMap((b) => (b.archived ? [b.name] : []))), [bots.data]);
   const unopened = useMemo(() => unchatted(bots.data ?? [], list, me), [bots.data, list, me]);
   const [pairing, setPairing] = useState<string | null>(null);
   const [pairError, setPairError] = useState<string | null>(null);
@@ -218,7 +219,7 @@ export function Hud({
   /** The first run is creating the first bot: neither the picker nor
    * the auto-pair takes over while it does. */
   const [creating, setCreating] = useState(false);
-  const [renaming, setRenaming] = useState<string | null>(null);
+  const botActions = useBotActions({ profile: profileId ?? "", ...(onSettings ? { onSettings: (page: BotsPage) => onSettings("bots", page) } : {}) });
   const profiles = useProfiles();
   // A local profile in a chat: is there a runtime to run its bots?
   const runtimes = useHubRuntimes(local && conn.status === "connected" && !!chat);
@@ -273,14 +274,14 @@ export function Hud({
     [api, store],
   );
 
-  /** Creates the first bot (`POST /api/bots`), then opens its
-   * chat like a pick. A refused create throws for the first run to show; a
+  /** Creates the first bot (`POST /api/bots`) under the name it was given,
+   * then opens its chat like a pick. A refused create throws for the first run to show; a
    * failed pair leaves the bot in the picker with the error. */
   const createBot = useCallback(
     async (b: NewBot) => {
       setCreating(true);
       try {
-        const name = await createFree(api, b);
+        const { name } = await unwrap(api.hubAction({ type: "createBot", bot: b }));
         autoPaired.current = name;
         await openBot(name);
       } finally {
@@ -691,9 +692,12 @@ export function Hud({
       list.filter((c) => isThread(c) && c.parent_chat_id === chat.id && !c.archived_at && c.last_message != null).length;
     const activeThreadObj = thread && !isThread(chat) && thread.parent_chat_id === chat.id ? thread : null;
     const bot = renameableBot(chat, me);
-    const renameBot = (name: string) => {
-      closeTitlePopover(false);
-      setRenaming(name);
+    const about = bot === null ? undefined : bots.data?.find((b) => b.name === bot);
+    // The title's menu closes before what it opens.
+    const botItems = about ? botActions.items(about, "menu").map((i) => ({ ...i, act: () => (closeTitlePopover(false), i.act()) })) : [];
+    const native = (name: string) => {
+      const b = bots.data?.find((x) => x.name === name);
+      return b ? botActions.native(b) : {};
     };
     const titlePopover = titlePopoverOpen ? (
       isFull ? (
@@ -708,12 +712,13 @@ export function Hud({
             closeTitlePopover(false);
             selectThread(t);
           }}
-          onRename={bot ? () => renameBot(bot) : undefined}
+          botItems={botItems}
           onClose={() => closeTitlePopover(true)}
         />
       ) : (
         <LocalChatSwitcher
           chats={list}
+          archived={archived}
           fresh={unopened}
           me={me}
           activeChatId={chatId}
@@ -737,7 +742,11 @@ export function Hud({
             closeTitlePopover(false);
             store.getState().setCmdk(true);
           }}
-          onRenameBot={renameBot}
+          botItems={botItems}
+          native={(name) => {
+            const all = native(name);
+            return Object.fromEntries(Object.entries(all).map(([k, act]) => [k, () => (closeTitlePopover(false), (act as () => void)())]));
+          }}
           onClose={() => closeTitlePopover(true)}
         />
       )
@@ -753,7 +762,7 @@ export function Hud({
         switcherMeta={isFull && activeThreadCount > 0 ? `${activeThreadCount} ${activeThreadCount === 1 ? "thread" : "threads"}` : undefined}
         switcherOpen={titlePopoverOpen}
         switcherRef={titleTriggerRef}
-        onRename={bot ? () => renameBot(bot) : undefined}
+        botActions={about ? botActions.native(about) : undefined}
         titlePopover={titlePopover}
         draft={threadDraft}
         onOpenThread={handleOpenThread}
@@ -850,7 +859,9 @@ export function Hud({
                       void openBot(botName);
                     }}
                     onSelectThread={selectThread}
-                    onRenameBot={setRenaming}
+                    bots={bots.data}
+                    botActions={botActions}
+                    onNewBot={onSettings && (() => onSettings("bots", { k: "new" }))}
                     onClose={() => store.getState().setNarrowRailOpen(false)}
                   />
                 </div>
@@ -894,7 +905,7 @@ export function Hud({
           />
         )}
       </div>
-      {renaming !== null && <RenameBot bot={renaming} onClose={() => setRenaming(null)} />}
+      {botActions.dialogs}
       {cmdk && (
         <Cmdk data-command="search.pick"
           me={me}
@@ -973,7 +984,7 @@ export function Hud({
             }
 
             if (links) {
-              const opts: AppLinkOptions = place.altKey ? { altKey: true } : {};
+              const opts: AppLinkOptions = { userGesture: place.userGesture, altKey: place.altKey };
               if (intent) {
                 opts.splitPlacement = {
                   anchorPaneId: intent.anchorPaneId,

@@ -57,6 +57,7 @@ export const SANDBOX_BOOTSTRAP_JS = `${SANDBOX_GUARD_JS}(() => {
   let held = null;
   for (const type of ["click", "keydown"]) {
     addEventListener(type, (e) => {
+      if (!e.isTrusted) return;
       held = { metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey };
       setTimeout(() => { held = null; }, 0);
     }, true);

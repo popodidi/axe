@@ -901,7 +901,8 @@ export type ChatSurfaceProps = {
   /** Ref attached to the title switcher button for outside-click & focus return. */
   switcherRef?: React.RefObject<HTMLButtonElement | null>;
   /** Renames the chat's one bot, where its title's menu does. */
-  onRename?: () => void;
+  /** What the right-click menu of the title does to its bot. */
+  botActions?: ItemActions;
   /** Anchored local chat/thread popover rendered directly under the title trigger. */
   titlePopover?: React.ReactNode;
   /** The root message of a draft thread (nothing stored yet) in `chat`; `"tour"`:
@@ -957,7 +958,7 @@ export function ChatSurface({
   switcherMeta,
   switcherOpen = false,
   switcherRef,
-  onRename,
+  botActions,
   titlePopover,
   onOpenThread,
   onDraftThread,
@@ -1080,7 +1081,7 @@ export function ChatSurface({
     }
   };
 
-  useLayoutEffect(() => itemMenu(onRename ? { renameBot: onRename } : {})(switcherRef?.current ?? null));
+  useLayoutEffect(() => itemMenu(botActions ?? {})(switcherRef?.current ?? null));
 
   const archiveActiveThread = async () => {
     if (!canManageThread || !shown?.thread || archivingThread) return;

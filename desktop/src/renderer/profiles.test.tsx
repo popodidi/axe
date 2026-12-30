@@ -173,7 +173,7 @@ describe("Settings", () => {
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     const dialog = await openSettings(user);
-    expect(within(dialog).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Profile", "Server", "Danger zone"]);
+    expect(within(dialog).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Profile", "Server", "Telegram owner", "Danger zone"]);
     const key = within(dialog).getByLabelText("API Key") as HTMLInputElement;
     expect(key.value).toBe("");
     expect(key.placeholder).toBe("A key is stored; type a new one to replace it");
@@ -243,7 +243,7 @@ describe("Settings", () => {
     await goTo(user, dialog, "General");
     await user.click(within(dialog).getByRole("radio", { name: "Light" }));
     await eventually(() => expect(document.documentElement.dataset.theme).toBe("light"));
-    expect(api.profiles.app).toEqual({ theme: "light", appIcon: "light", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC });
+    expect(api.profiles.app).toEqual({ webLinks: "axe", theme: "light", appIcon: "light", notifications: DEFAULT_NOTIFICATIONS, sttModel: null, rc: DEFAULT_RC });
     // Esc closes the dialog, not the HUD under it.
     const mode = screen.getByTestId("hud").dataset.mode;
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });

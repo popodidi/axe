@@ -10,30 +10,32 @@
  * install the account's program (progress), add its runtime and start the
  * sign-in (`runtime-login.tsx`, the same as in Settings), so the page to open
  * is known by the time the button is pressed.
- * A runtime that is signed in already goes straight to the bot, which is
- * made with a default name; the owner renames it from its chat.
+ * Then the bot, in the form New bot has in Settings, with a name to begin with.
+ * A runtime that is signed in already goes straight there.
  *
  * Everything is read from live server state, on one node that every call
  * names (`setupNode`): a server with several refuses a call that names none.
  */
 import { MARK } from "@axe-os/tokens";
 import { Button, Input } from "@axe-os/ui";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { runtimeReady, type NewBot, type RuntimesView } from "../../shared/api-types";
 import type { ConnState } from "../../shared/ipc";
 import { plainHttpRisk, type ProfilesState } from "../../shared/profiles";
 import { unwrap, useAxe } from "../api";
 import { startProblem, type Problem } from "../first-run-words";
+import { rowsOf, type RuntimeNode } from "../runtimes-data";
 import { useHubBots, useHubFallback, useHubNodes, useHubRuntimes } from "../hub-client";
 import { useHudStore } from "../hud-store";
 import { INITIAL, useConnection } from "../use-connection";
+import { createProblem, NewBotForm, pickOf, type NewBotDraft } from "./new-bot";
 import { SetupNotice } from "./privacy-notice";
 import { CLOUD_CONSOLE, PLAIN_HTTP_WARNING, probeMessage } from "./profile-setup";
 import { RuntimeLogin, Trouble, useRuntimeLogin, Waiting, type LoginHow } from "./runtime-login";
 import cards from "./activation-banner.module.css";
 import styles from "./first-run.module.css";
 
-/** The first bot's name; a taken one gets `-2`, `-3`… */
+/** The name the first bot's form begins with. */
 export const FIRST_BOT = "scout";
 
 type Account = { harness: string; name: string; sub: string; site?: string };
@@ -293,16 +295,8 @@ function AccountSetup({
   onCreate: (bot: NewBot) => Promise<void>;
 }) {
   const { harness, name } = account;
-  /** The bot is being made, or why it was not. */
-  const [making, setMaking] = useState<Problem | "now" | null>(null);
-  const create = async (agent: string) => {
-    setMaking("now");
-    try {
-      await onCreate({ name: FIRST_BOT, agent, identity: "", ...(node ? { node } : {}) });
-    } catch (e) {
-      setMaking({ title: "Your bot could not be made", text: "Try again in a moment.", detail: message(e) });
-    }
-  };
+  /** Signed in: the bot as it is typed. */
+  const [draft, setDraft] = useState<NewBotDraft | null>(null);
   /** The account's other way in: Google has no key, and another provider has nothing else. */
   const other = !account.site || harness === "antigravity" ? null : how.method === "device" ? "key" : "browser";
   const reports = view?.runtimes.filter((r) => r.harness === harness) ?? [];
@@ -317,7 +311,7 @@ function AccountSetup({
     how,
     asksProvider: !account.site,
     other,
-    onReady: (agent) => void create(agent),
+    onReady: (agent) => setDraft({ name: FIRST_BOT, purpose: "", node: node ?? null, agent }),
   });
   const [late, setLate] = useState(false);
   const waits = l.phase === "wait" && !view;
@@ -343,18 +337,12 @@ function AccountSetup({
   );
 
   const started: Problem | null = late && waits ? { title: "Axe is taking long to start", text: "Try again, or look at the log.", ...(trouble ? { detail: trouble } : {}) } : null;
-  const failed = making && making !== "now" ? making : started;
-  if (failed)
+  if (draft) return <FirstBot embedded={embedded} draft={draft} onChange={setDraft} view={view} node={node} where={where} onCreate={onCreate} />;
+  if (started)
     return (
-      <Screen {...screen} step="failed" title={making ? "You are signed in" : `Setting up ${name}`}>
-        <Trouble problem={failed} onRetry={started ? onRestart : onRetry} onLog={started ? onLog : undefined} />
+      <Screen {...screen} step="failed" title={`Setting up ${name}`}>
+        <Trouble problem={started} onRetry={onRestart} onLog={onLog} />
         <div className={styles.row}>{otherAccount}</div>
-      </Screen>
-    );
-  if (making || l.phase === "done")
-    return (
-      <Screen {...screen} onBack={undefined} step="creating" title="You are signed in">
-        <Waiting testId="creating">Getting your bot ready</Waiting>
       </Screen>
     );
   const setup = l.phase === "wait" || l.phase === "installing";
@@ -388,6 +376,48 @@ function AccountSetup({
         <Privacy />
       </div>
       {l.phase !== "checking" && <div className={styles.row}>{otherWay}</div>}
+    </Screen>
+  );
+}
+
+/** The bot, in the same form as Settings → Bots → New bot; what it runs on was just chosen. */
+function FirstBot({ embedded, draft, onChange, view, node, where, onCreate }: { embedded: boolean; draft: NewBotDraft; onChange: (d: NewBotDraft) => void; view: RuntimesView | undefined; node: string | undefined; where: string; onCreate: (bot: NewBot) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<{ name: string; text: string } | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const name = useRef<HTMLInputElement>(null);
+  // The name is a suggestion: typing replaces it, Enter takes it.
+  useEffect(() => name.current?.select(), []);
+  const nodes: RuntimeNode[] = [{ name: node ?? "", title: where, online: !!view, view, error: null }];
+  const rows = rowsOf(nodes);
+  const { bot } = pickOf(draft, nodes, rows);
+  const create = async () => {
+    if (!bot || busy) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      await onCreate(bot);
+    } catch (e) {
+      const text = createProblem(message(e), bot.name);
+      if (/is taken/.test(text)) setRefused({ name: bot.name, text });
+      else setFailed(text);
+      setBusy(false);
+    }
+  };
+  return (
+    <Screen embedded={embedded} step="bot" title="Make your first bot" lead="Its chat opens as soon as it is made.">
+      <NewBotForm id="first-bot" draft={draft} onChange={onChange} nodes={nodes} rows={rows} problem={refused?.name === draft.name.trim() ? refused.text : null} busy={busy} nameRef={name} placed onSubmit={() => void create()}>
+        {failed && (
+          <p className={styles.problem} role="alert">
+            {failed}
+          </p>
+        )}
+      </NewBotForm>
+      <div className={styles.row}>
+        <Button data-control="first-run-create" type="submit" form="first-bot" variant="primary" size="md" disabled={!bot} busy={busy}>
+          Create bot
+        </Button>
+      </div>
     </Screen>
   );
 }
@@ -471,16 +501,6 @@ function Elsewhere({ address, keyStoreOk, onBack }: { address: string; keyStoreO
 
 // ---- over the window ---------------------------------------------------------
 
-/** Makes the bot under the first free name of `name`, `name-2`, …, and returns it. */
-export async function createFree(api: ReturnType<typeof useAxe>, bot: NewBot): Promise<string> {
-  for (let n = 1; ; n++) {
-    const name = n === 1 ? bot.name : `${bot.name}-${n}`;
-    const r = await api.hubAction({ type: "createBot", bot: { ...bot, name } });
-    if (r.ok) return r.value.name;
-    if (n >= 20 || !(r.status === 409 || /already exists/i.test(r.error))) await unwrap(Promise.resolve(r));
-  }
-}
-
 /** The first run over the window; `onFound`: the Axe already on this Mac has bots, so its setup is done. */
 export function FirstRunWindow({ state, onFound }: { state: ProfilesState; onFound: () => void }) {
   const api = useAxe();
@@ -503,7 +523,7 @@ export function FirstRunWindow({ state, onFound }: { state: ProfilesState; onFou
     try {
       // Its bots may not be read yet: with one there, none is made.
       if ((await unwrap(api.listBots())).some((b) => !b.archived)) return;
-      const name = await createFree(api, bot);
+      const { name } = await unwrap(api.hubAction({ type: "createBot", bot }));
       const chat = (await unwrap(api.hubAction({ type: "pairChat", bot: name }))).id;
       store.getState().setChat(chat);
       store.getState().focusComposer(chat);

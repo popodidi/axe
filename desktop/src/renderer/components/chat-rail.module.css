@@ -279,6 +279,59 @@
   font: inherit;
   cursor: pointer;
 }
+.plus,
+.more {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-compact);
+  height: var(--control-height-compact);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.plus {
+  margin-right: calc(-1 * var(--space-6px));
+}
+:is(.plus, .more) svg {
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.more svg {
+  fill: currentcolor;
+  stroke: none;
+}
+:is(.plus, .more):is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  outline: none;
+}
+/* Over the time and the count, which make room for it. */
+.more {
+  position: absolute;
+  top: 50%;
+  right: var(--space-6px);
+  opacity: 0;
+  transform: translateY(-50%);
+}
+.primaryWrap[data-has-threads] .more {
+  right: calc(var(--rail-expand-size) + var(--space-6px));
+}
+.primaryWrap:hover .more,
+.more:is(:focus-visible, [aria-expanded="true"]) {
+  opacity: 1;
+}
+.primaryWrap[data-has-menu]:is(:hover, :has(.more:focus-visible, .more[aria-expanded="true"])) .trailCol {
+  visibility: hidden;
+}
 .close:hover,
 .close:focus-visible {
   background: var(--surface-hover);

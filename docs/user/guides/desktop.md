@@ -73,8 +73,8 @@ window asks you to **Connect your AI account**
 
 ## 3. First run
 
-Two decisions come before the first message: which AI account your bots use,
-and signing in to it. Meanwhile Axe starts on this Mac: a local
+Three steps come before the first message: which AI account your bots use,
+signing in to it, and your first bot. Meanwhile Axe starts on this Mac: a local
 `axe server` (on the app's local server port, see
 [Install](#1-download-and-install-the-dmg)) and a local `axe node` under
 `launchd`, saved as the profile **This Mac**
@@ -90,13 +90,14 @@ app's data folder, `profiles/<id>/`.
    Claude and ChatGPT, **Use an API key instead** takes a key. An account that
    is signed in already skips this step. [Settings → Runtimes](#runtimes) uses
    the same login later.
+3. **Make your first bot:** a name (**scout** is suggested) and, if you like,
+   what it is for. [Settings → Bots](#bots) has the same form for the next one.
 
 Nothing else needs to be installed. Only work with git repositories needs
 `git`, which macOS gets with Apple's command line developer tools: a task with
 a repository says so on a Mac without them.
 
-Axe then creates your first bot, **scout**, and opens its chat in
-**Full** with a greeting and three ways to start:
+**Create bot** then opens its chat in **Full** with a greeting and three ways to start:
 
 - **Show me around** starts [the tour](#the-tour): a few minutes to one real
   result about your own work.
@@ -104,11 +105,11 @@ Axe then creates your first bot, **scout**, and opens its chat in
   the message box.
 - **Just chat** puts the cursor there.
 
-The greeting stays until your first message. The chat list opens by itself
+The greeting stays until your first message. The list of bots opens by itself
 once you have a second chat, and **Turn on notifications** is offered after the
-first answer ([Notifications](#5d-notifications)). To rename the bot, click its
-name at the top of the chat, then **Rename…**; its chats, tasks and routines
-keep it. Your bots work while this Mac is awake; on
+first answer ([Notifications](#5d-notifications)). To change the bot, click its
+name at the top of the chat, then **Settings**; **Rename…** there keeps its
+chats, tasks and routines. Your bots work while this Mac is awake; on
 [Axe Cloud](https://cloud.axe-os.io) or your own server they go on while it
 sleeps.
 
@@ -354,30 +355,36 @@ They happen on one node: on Axe Cloud your hosted node, not this Mac.
 
 #### Open an item: the click rule
 
-One rule holds everywhere an item opens: chat, canvas panes, overviews, **⌘K**,
+The same shortcuts work in chat, canvas panes, overviews, **⌘K**,
 store widgets, links a web page sends to a new window, and notifications
 (`desktop/src/renderer/link-router.ts`).
 
 | Input | Opens |
 |---|---|
-| Click or **Enter** | the **Preview Modal**, centered over the window; the canvas and the chat stay as they are |
+| Click or **Enter** | the **Preview Modal** by default, or your browser for external web links if you choose it below |
 | **⌘-click** or **⌘↵** (**Ctrl** on Linux/Windows) | a canvas pane |
 | **⌘⇧-click** or **⌘⇧↵** (**Ctrl+Shift**) | a new canvas tab |
-| **⌥-click** or **⌥↵** (**Alt**) on a web URL or tunnel | your default browser |
+| **⌥-click** or **⌥↵** (**Alt**) on a web URL or tunnel | the other destination for external links, or your default browser for server URLs and tunnels |
 
+- In **Settings → General → Open web links in**, choose **Axe** (the default)
+  or **Default browser**. The choice takes effect immediately across profiles.
+  With **Default browser**, clicking an external HTTPS link or pressing **Enter**
+  leaves the canvas, chat and any open preview alone. **⌥** previews it in Axe.
+  External HTTP links still preview in Axe. Links to the connected server,
+  blobs and Axe refs keep their usual behavior.
 - **Items** are docs, tasks, blobs, tunnels, widgets, `http:`/`https:` links,
   attachments, and `routine:`, `goal:` and `service:` refs (their Control Plane
   page, signed in). A `chat:` or `bot:` ref opens in the main chat instead of
   the modal, shown again if it was hidden.
 - **In the modal**, **Open in pane** and **New tab** move the item to the
-  canvas as you left it (a task keeps its tab and selected run). A link inside
-  it replaces the preview. **Esc**, **×** or a click outside closes only the
+  canvas as you left it (a task keeps its tab and selected run). A link that opens in Axe
+  replaces the preview. **Esc**, **×** or a click outside closes only the
   modal and gives the keyboard back to where you were.
 - **Panes** fill an empty canvas, else split beside the pane you came from in a
   BSP/Fibonacci spiral (**right** from a single pane or a vertical split,
   **bottom** from a horizontal one). Opening a pane or tab from **Full** chat
   switches to **Side** and keeps your conversation, draft and scroll position.
-- **⌥** wins over **⌘** and **⇧** and leaves the canvas and the preview alone;
+- **⌥** wins over **⌘** and **⇧**.
   `doc:`, `task:`, `run:`, `blob:`, `chat:`, `bot:` and `widget:` refs ignore it. Axe
   hands over any `https:` URL, but `http:` only for the connected server (a
   toast says so when it refuses).
@@ -401,7 +408,9 @@ store widgets, links a web page sends to a new window, and notifications
   **Delete…**, which asks first. A code block adds **Copy code** at the top. A
   read-only chat has only the copies.
 - **Right-click a chat or thread** in the sidebar or under the chat's name for
-  **Open**. A chat with one bot has **Rename…**, which renames the bot; a thread
+  **Open**. A chat with one bot also has what its **···** menu has:
+  **Settings**, **Pause…** or **Resume**, **Stop run…**, **Rename…** and
+  **Archive…** ([Bots](#bots)). A thread
   in the sidebar has **Rename**, in place, and **Archive**, where its row has
   those buttons.
   The title of the open chat and the header of an open thread have the same.
@@ -759,8 +768,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   layout stays.
 
 - In **Full** mode,
-  the left chat sidebar displays two-line chat rows with two-letter monogram
-  tiles, honest status/thread subtitles, and a bounded inline thread sublayer
+  the left sidebar, **Bots**, displays two-line chat rows with two-letter monogram
+  tiles (a paused bot says **Paused**; **+** makes a [new bot](#bots), and
+  **···** on a row, shown while you point at it, has the bot's menu), honest status/thread subtitles, and a bounded inline thread sublayer
   (up to four threads beneath an expanded chat, sorted unread-first then by
   last active time (a new message, not a rename) without promoting an
   already-read selected thread; unread
@@ -783,9 +793,9 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
   edge (or focus the separator and use arrow, Home, or End keys; double-click
   to reset) to adjust the sidebar width from 200 to 420 px (clamped to the
   window); the width is saved per profile and shared by both sidebar pages.
-  Clicking the chat title opens an anchored local switcher (**Side**: chats,
-  recent threads, and a **Global search… ⌘K** footer; **Full**: a scoped thread
-  switcher for the active chat). The sidebar slides open and closed smoothly
+  Clicking the chat title opens an anchored local switcher (**Side**: bots,
+  recent threads, the open bot's menu and a **Global search… ⌘K** footer;
+  **Full**: a scoped thread switcher for the active chat, with the same menu). The sidebar slides open and closed smoothly
   (docked on wide windows, overlay drawer on narrow windows; instant under
   reduced motion), preserving scroll position and returning focus to the toggle
   button on close. Docked, drag the side's inner edge (or focus it and use the
@@ -933,7 +943,7 @@ shown last, also when the window was closed or a web page or widget has focus.
 
 | Group | Sections | Saves |
 |---|---|---|
-| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Delete Profile…**) and **Local Node**; **Runtimes** (applied at once; see [Runtimes](#runtimes)); **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Runtimes, Speech-to-Text & Notification Rules at once |
+| **Profile** (per server): the profile picker names the profile shown, **Local** or **Remote**, **Active** or **Idle** | **Connection** (profile name; a local server's directory, listen address and status, or a remote server's URL, API key and **Test Connection**; **Reset…** for the paired Telegram account; **Delete Profile…**) and **Local Node**; **Bots** (applied at once; see [Bots](#bots)); **Runtimes** (applied at once; see [Runtimes](#runtimes)); **Speech-to-Text** (a node's model for its voice messages, applied at once; see [Step 5c](#5c-voice-input)); **Notification Rules** (applied at once; see [Step 5d](#5d-notifications)) | Connection & Local Node together (**Discard** / **Save** or **Save & Reconnect**); Bots, Runtimes, Speech-to-Text & Notification Rules at once |
 | **Axe** (this Mac) | **General** (theme — **System**, **Dark** or **Light**; the title-bar theme icon switches light/dark directly; **App icon**, see [App icon](#app-icon); and **Companion side**, left or right, saved with the active profile), **Remote Control** (see [Step 5e](#5e-remote-control)), **Voice** (voice input's model, microphone and language; see [Step 5c](#5c-voice-input)), **Notifications** (see [Step 5d](#5d-notifications)), **CLI** (see [Step 4](#4-install-axe-in-path)), **Privacy** (see [Step 6c](#6c-privacy-and-problem-reports)), **Updates** (see [Step 6](#6-updates-and-check-for-updates)) | At once |
 
 The header of a Profile section holds **Copy Shell Env** and **Open Portal ↗**
@@ -942,6 +952,43 @@ settings: it stays **Idle** until you click **Switch to this profile** (or
 switch from the profile menu or the menu bar), and **Open Portal ↗** works for the
 active profile only. Picking another profile or closing Settings with unsaved
 edits asks **Discard unsaved changes?** first.
+
+#### Bots
+
+**Settings → Bots** shows the profile's [bots](../primitives/bot.md) in the order
+of the sidebar, with what each does now and the runtime it uses
+(`desktop/src/renderer/components/bots-settings.tsx`). A click on one opens its
+page: its goals, services, next routine and cost this week on top, then what it
+runs on and what it is. Every change applies at once, on the server.
+
+| Action | What it does | Asks first |
+|---|---|---|
+| **New bot** | A name, what it is for, a runtime and a node. Its chat opens when it is made. When no runtime is ready, the page offers to log one in | No |
+| **Pause…** | Ends its run. It answers nothing until **Resume**; what comes in waits. Its services and running tasks go on | Yes |
+| **Stop run…** | Ends what it is doing now. A new message starts it again | Yes |
+| **Runtime**, **Backup** | What it thinks with, and what stands in when that cannot work. A new runtime starts a fresh session. Not while it works | On its page |
+| **Nodes** | Where it lives, and where else it may work. Taking a node away or moving names the runs, services and files that end or stay behind | When something stops |
+| **Identity**, **Conduct** | Who it is, and the rules it keeps to. What you write stays until you save or discard it | No |
+| **Labels**, **Repos**, **Long runs** | What it is about, the code its runs get, and when a long run is reminded to hand the work to a task | No |
+| **Telegram** | Connects a Telegram bot with its token, pairs your phone with a link or a code to scan, replaces the token, turns it off or disconnects it ([Telegram](telegram.md)) | To turn off or disconnect |
+| **Rename…** | Its chats, tasks and routines stay with it. Not while it works | In its dialog |
+| **Reset session…** | It forgets what it has in mind; notes, chats and history stay. This cannot be undone | Yes |
+| **Archive…** | Stops it, drops what waits for it and hides it from the lists. If it owns open work, you pick the bot that takes it over and keeps it | Yes |
+
+**Archived**, the last line, lists the archived bots; **Bring back** turns one on
+again.
+
+If a bot changed its own identity or conduct while you were writing, Axe shows
+the text as it is now and does not save over it: **Use that one** or **Keep
+mine**. A Telegram token goes to your server only, which seals it. Axe does not
+show or keep it.
+
+**⌘K** finds each bot's page by its name with a word such as `settings`,
+`runtime` or `telegram`, and `new bot`. Without a connection the last data stays,
+with its age, and every action is off; nothing is saved up for later. What your
+key may not do is off, with the reason, and what the server does not have is not
+shown. A bot can open these pages with `axe rc`, but only you can press the
+actions.
 
 #### Runtimes
 
@@ -1632,11 +1679,12 @@ paths and actions above. These it cannot:
 | Settings → Privacy, reporting a problem | privacy choices |
 | Delete a message, a speech model or a layout, or replace a layout | deleting |
 | Download or install an update, install the `axe` command | installing software |
+| Make a bot or change one: pause, stop, reset, move, rename or archive it, its runtime, texts, labels, repos and Telegram | it changes who works for you; a bot has its own `axe` commands for that, with its own rights |
 | Add, install, log in, check, retry, upgrade, rename or remove a runtime, move its bots | a runtime carries your logins, and every bot on it depends on it |
 | Switch, add or delete a profile; server address, keys, the local node, first run | who and what this Mac connects to |
 | Record with the microphone, copy to the clipboard, let macOS show notifications | they reach past the window |
 | Open something in another app, or the Portal signed in as you | they leave Axe |
-| Rename or archive a chat or a bot, start a chat with a bot, a node's speech model | it changes the server; a bot has its own `axe` commands for that, with its own rights |
+| Rename or archive a chat, start a chat with a bot, a node's speech model | it changes the server; a bot has its own `axe` commands for that, with its own rights |
 | Close the window | it is where you see what a bot does |
 
 ### Many steps in one command

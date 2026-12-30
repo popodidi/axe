@@ -31,15 +31,25 @@ export type TelegramEdit = {
   take_over?: boolean;
 };
 
+/** The parts of a bot a change replaces as a whole. */
+export type BotExpect = { identity?: string; conduct?: string; repos?: string[] };
+
+/** Status of a change refused because its bot's text is not what it was made from. */
+export const CHANGED = 412;
+/** The parts of `expect` the bot no longer has. */
+export const changedParts = (bot: Pick<BotDetail, "identity" | "conduct" | "repos">, expect: BotExpect) =>
+  (Object.keys(expect) as (keyof BotExpect)[]).filter((k) => JSON.stringify(k === "repos" ? (bot.repos ?? []) : bot[k]) !== JSON.stringify(expect[k]));
+
 /** Each write's fields and what the server answers. */
 type Manage = {
-  editBot: [{ bot: string; edit: BotEdit }, BotDetail];
+  /** `expect`: what the change was made from; the write is refused (`CHANGED`) when the server has something else by now. */
+  editBot: [{ bot: string; edit: BotEdit; expect?: BotExpect }, BotDetail];
   pauseBot: [{ bot: string }, unknown];
   resumeBot: [{ bot: string }, unknown];
   /** Stops its live runs. */
   stopBot: [{ bot: string }, unknown];
   resetBot: [{ bot: string }, unknown];
-  /** `transferTo`: the bot its open work goes to. */
+  /** `transferTo`: the name of the bot its open work goes to. */
   archiveBot: [{ bot: string; transferTo?: string }, BotArchiveChange];
   unarchiveBot: [{ bot: string }, BotArchiveChange];
   /** `takeOver`: the token is in use elsewhere, take it. */
@@ -147,7 +157,7 @@ export function manageRequest(a: ManageAction, app: string): ManageRequest {
     case "resetBot":
       return post(bot(a.bot, "/reset"));
     case "archiveBot":
-      return post(bot(a.bot, "/archive"), a.transferTo ? { transfer_to: a.transferTo } : {});
+      return post(bot(a.bot, "/archive"), a.transferTo ? { transfer_to: `bot:${a.transferTo}` } : {});
     case "unarchiveBot":
       return post(bot(a.bot, "/unarchive"));
     case "connectTelegram":

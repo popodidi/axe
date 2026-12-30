@@ -48,7 +48,8 @@ export type WidgetSessionDeps = {
   init: () => Omit<Init, "type" | "authorizedViews">;
   onHealth: (health: WidgetHealth) => void;
   onTitle: (title: string, badge: PaneBadge | undefined) => void;
-  onOpen: (ref: ResourceOpenRef, modifiers: LinkModifiers) => void;
+  /** `modifiers` are those held with the click or key press; none when the widget asked outside its handler. */
+  onOpen: (ref: ResourceOpenRef, modifiers?: LinkModifiers) => void;
   onState: (uiState: Record<string, unknown>) => void;
   onBlocked: (kind: WidgetBlockedEvent["kind"], detail: string) => void;
   /** It asked for an item without a press the host saw; nothing opens. */
@@ -195,7 +196,7 @@ export class WidgetSession {
           this.deps.onUnpressed?.(ref);
           return;
         }
-        this.deps.onOpen(ref, validateLinkModifiers(msg.modifiers));
+        this.deps.onOpen(ref, msg.modifiers && typeof msg.modifiers === "object" ? validateLinkModifiers(msg.modifiers) : undefined);
         return;
       }
       case "set_state": {

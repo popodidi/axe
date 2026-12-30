@@ -246,7 +246,7 @@ test.afterAll(async () => {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-test("a first run on a clean profile signs in with the shared login and makes the bot", async () => {
+test("a first run on a clean profile signs in with the shared login and makes a bot", async () => {
   await launch({ AXE_DESKTOP_USER_DATA: join(dir, "clean") });
   await size(1160, 830);
   await expect(page.getByRole("heading", { name: "Connect your AI account" })).toBeVisible({ timeout: 30_000 });
@@ -261,6 +261,7 @@ test("a first run on a clean profile signs in with the shared login and makes th
   await page.getByRole("button", { name: /^Open sign-in page/ }).click();
   await expect.poll(opened).toEqual(["https://auth.openai.com/codex/device"]);
   writeFileSync(join(flags, "signed-in"), "");
+  await page.getByRole("button", { name: "Create bot" }).click({ timeout: 60_000 });
   await expect(page.getByRole("button", { name: "Switch chat (current: scout)" })).toBeVisible({ timeout: 60_000 });
   expect(one("codex-1")?.state).toBe("ok");
   expect(agentOf("scout")).toContain("codex");

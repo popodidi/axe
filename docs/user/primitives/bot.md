@@ -253,6 +253,7 @@ A bot's page on the web portal has its board, profile (with its schedules
 and its open [tunnels](tunnel.md)), wakes, runs, events and stats, read-only,
 and a Settings tab for its basics and its Telegram channel; the portal also
 creates bots ([Bots and Telegram from the portal](../guides/bots-from-the-portal.md)).
+Axe (macOS) does both in **Settings** → **Bots** ([Bots](../guides/desktop.md#bots)).
 Links to the web portal in Telegram (command replies, goal and task links
 on the board pin, a form's task, `/web`) appear only when the control plane
 is on: `[server] domain` set ([configuration](../reference/config.md));

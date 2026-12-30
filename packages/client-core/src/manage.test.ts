@@ -36,7 +36,7 @@ const WRITES: { [K in ManageType]: [Omit<Extract<ManageAction, { type: K }>, "ty
   resumeBot: [{ bot: "cos" }, "POST", "/api/bots/cos/resume", {}],
   stopBot: [{ bot: "cos" }, "POST", "/api/bots/cos/stop", {}],
   resetBot: [{ bot: "cos" }, "POST", "/api/bots/cos/reset", {}],
-  archiveBot: [{ bot: "cos", transferTo: "ops" }, "POST", "/api/bots/cos/archive", { transfer_to: "ops" }],
+  archiveBot: [{ bot: "cos", transferTo: "ops" }, "POST", "/api/bots/cos/archive", { transfer_to: "bot:ops" }],
   unarchiveBot: [{ bot: "cos" }, "POST", "/api/bots/cos/unarchive", {}],
   connectTelegram: [{ bot: "cos", token: "1:secret" }, "PUT", "/api/bots/cos/channels/telegram", { token: "1:secret", take_over: false }],
   editTelegram: [{ bot: "cos", edit: { options: { thinking_activity: true } } }, "PATCH", "/api/bots/cos/channels/telegram", { options: { thinking_activity: true } }],

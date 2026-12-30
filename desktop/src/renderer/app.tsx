@@ -9,7 +9,7 @@
  * pill with the last change, and the consent dialog) sits in the chrome strip
  * (`middle`) and over the root, fed by `useRcDrive`. */
 import { Button, Dialog, ToastProvider, useToast } from "@axe-os/ui";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { AxeApi } from "../shared/ipc";
 import { AxeContext } from "./api";
 import { ActivationBanner } from "./components/activation-banner";
@@ -23,7 +23,7 @@ import { Hud } from "./components/hud";
 import { PairingDialog, usePairing } from "./components/pairing-dialog";
 import { ProfileSetup } from "./components/profile-setup";
 import { ProfileSwitcher } from "./components/profile-switcher";
-import type { RuntimesPage, SettingsSection } from "../shared/settings-sections";
+import type { BotsPage, RuntimesPage, SettingsSection } from "../shared/settings-sections";
 import { SettingsDialog } from "./components/settings-dialog";
 import { useRuntimesRequest } from "./runtimes-request";
 import { useVoiceSettingsRequest } from "./stt";
@@ -57,7 +57,7 @@ import { shortcutKeycap } from "../shared/shortcuts";
 import { createDraftStore, DraftContext, ProfileIdContext, useDraftStore, type DraftStoreApi } from "./draft-store";
 import { useAxe } from "./api";
 import { RAIL_WIDTH, SIDE_WIDTH, type ProfileView } from "../shared/profiles";
-import { useProfiles, useTheme } from "./profiles";
+import { ProfilesContext, useProfiles, useTheme } from "./profiles";
 import { useWindowState } from "./window-state";
 import { microphone, RecorderContext, type Recorder } from "./recorder";
 import { RcPointer } from "./components/rc-point";
@@ -101,9 +101,9 @@ export function Providers({
           <WorkspaceContext.Provider value={ws}>
             <PrivacyProvider>
             <ToastProvider errorAction={<ReportError />}>
-              <LinkDispatchProvider>
+              <ProfileLinks>
                 <RecorderContext.Provider value={recorder}>{children}</RecorderContext.Provider>
-              </LinkDispatchProvider>
+              </ProfileLinks>
             </ToastProvider>
             </PrivacyProvider>
           </WorkspaceContext.Provider>
@@ -242,24 +242,33 @@ function useClientSettings(p: ProfileView | undefined) {
   }, [store, side, width, railWidth]);
 }
 
+function ProfileLinks({ children }: { children: React.ReactNode }) {
+  const profiles = useProfiles();
+  return (
+    <ProfilesContext.Provider value={profiles}>
+      <LinkDispatchProvider>{children}</LinkDispatchProvider>
+    </ProfilesContext.Provider>
+  );
+}
+
 function Shell() {
   const api = useAxe();
   const store = useHudStore();
   const draftStore = useDraftStore();
   const workspace = useWorkspaceStore();
-  const state = useProfiles();
+  const state = useContext(ProfilesContext);
   const updates = useUpdates();
   const [pairing, donePairing] = usePairing();
   const [settings, setSettings] = useState(false);
   // Settings mounts afresh on each open, on the active profile.
   const [opened, setOpened] = useState(0);
   // An open Settings moves to the section asked for, its unsaved edits kept.
-  const [target, setTarget] = useState<{ section?: SettingsSection; page?: RuntimesPage }>({});
-  const openAt = useCallback((at?: SettingsSection, page?: RuntimesPage) => {
+  const [target, setTarget] = useState<{ section?: SettingsSection; page?: RuntimesPage | BotsPage }>({});
+  const openAt = useCallback((at?: SettingsSection, page?: RuntimesPage | BotsPage) => {
     // ⌘K would stay open under the dialog.
     if (store.getState().cmdk) store.getState().setCmdk(false);
-    // Runtimes asked for again starts at its list, not at the page left open.
-    setTarget({ section: at, ...(at === "runtimes" ? { page: page ?? { k: "list" } } : {}) });
+    // Bots or Runtimes asked for again starts at its list, not at the page left open.
+    setTarget({ section: at, ...(at === "runtimes" || at === "bots" ? { page: page ?? { k: "list" } } : {}) });
     setSettings((wasOpen) => {
       if (!wasOpen) setOpened((n) => n + 1);
       return true;

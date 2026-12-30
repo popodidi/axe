@@ -9,7 +9,8 @@
  */
 import type { Field } from "@axe/sealed-form";
 import { type ManageAction, AxeDataHub, type HubAction, type HubEvent, type TouchScope, type ViewPatch, type ViewSpec } from "@axe-os/data-hub";
-import type { Attachment, BotSummary, Chat, ChatMessage, ChatPage, ChatQuery, FormState, FormSubmitted, Member, NewBot, NodeSummary, NotificationSink, Subscription, ResolvedRef, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
+import type { BotChannel, BotDetail } from "@axe-os/api-types";
+import type { Attachment, BotSummary, BotView, Chat, ChatMessage, ChatPage, ChatQuery, FormState, FormSubmitted, Member, NewBot, NodeSummary, NotificationSink, Subscription, ResolvedRef, RuntimeReport, RuntimesView, WebLogin } from "../shared/api-types";
 import { HubIpcBridge, type WebContentsLike } from "../main/hub/hub-ipc-bridge";
 import type { CliEntry, CliInstallOptions, CliInstallResult, CliStatus } from "../shared/cli";
 import type { RuleBody, RuleTarget } from "../shared/notify-rules";
@@ -309,7 +310,7 @@ export class MockApi implements AxeApi {
     this.profiles = {
       profiles: [localView("this-mac", "This Mac")],
       activation: { activeId: "this-mac", phase: "ready", server: "external", node: "unmanaged" },
-      app: { theme: "system", appIcon: "light", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null, rc: { ...DEFAULT_RC, allowedBots: [], mutedBots: [] } },
+      app: { webLinks: "axe", theme: "system", appIcon: "light", notifications: { ...DEFAULT_NOTIFICATIONS }, sttModel: null, rc: { ...DEFAULT_RC, allowedBots: [], mutedBots: [] } },
       edge: false,
       keyStore: "keychain",
     };
@@ -332,6 +333,7 @@ export class MockApi implements AxeApi {
         markRead: (chatId, seq) => this.markRead(chatId, seq),
         listBots: () => this.listBots(),
         createBot: (b) => this.createBot(b),
+        getBot: (name) => this.getBot(name),
         renameBot: (bot, to) => this.renameBot(bot, to),
         listNodes: () => this.listNodes(),
         getRuntimes: async (q) => {
@@ -414,9 +416,11 @@ export class MockApi implements AxeApi {
           this.resourceReads.set("asks.list", (this.resourceReads.get("asks.list") ?? 0) + 1);
           return { ok: true, value: structuredClone(this.asks.filter((a) => !q?.unrated || !a.rating)) };
         },
-        listServices: async () => {
+        listServices: async (q) => {
           this.resourceReads.set("services.list", (this.resourceReads.get("services.list") ?? 0) + 1);
-          return { ok: true, value: structuredClone(this.services) };
+          const f = this.failing.get("services.list");
+          if (f) return { ok: false, status: f.status, error: f.error };
+          return { ok: true, value: structuredClone(this.services.filter((s) => !q?.owner || q.owner === (s.owner ?? `bot:${s.bot}`))) };
         },
         getServiceLog: async (name) => {
           this.resourceReads.set(`service.logs:${name}`, (this.resourceReads.get(`service.logs:${name}`) ?? 0) + 1);
@@ -429,13 +433,13 @@ export class MockApi implements AxeApi {
           const v = this.nodeMetrics.get(q?.node ?? "");
           return v ? { ok: true, value: structuredClone(v) } : { ok: false, status: 404, error: "no samples" };
         },
-        listGoals: async () => {
+        listGoals: async (q) => {
           this.resourceReads.set("goals.list", (this.resourceReads.get("goals.list") ?? 0) + 1);
-          return { ok: true, value: structuredClone(this.goals) };
+          return { ok: true, value: structuredClone(this.goals.filter((g) => !q?.bot || g.owner === `bot:${q.bot}`)) };
         },
-        listRoutines: async () => {
+        listRoutines: async (q) => {
           this.resourceReads.set("routines.list", (this.resourceReads.get("routines.list") ?? 0) + 1);
-          return { ok: true, value: structuredClone(this.routines) };
+          return { ok: true, value: structuredClone(this.routines.filter((r) => !q?.owner || r.owner === q.owner)) };
         },
         getStats: async (metric, q) => {
           const key = `stats.${metric}`;
@@ -1047,10 +1051,91 @@ export class MockApi implements AxeApi {
       };
     });
   }
+  /** What of a bot only its own page reads: its texts, labels, repos and Telegram. */
+  botDetails = new Map<string, Partial<BotDetail> & { telegram?: Partial<BotChannel> | null }>();
+  detailOf(name: string) {
+    const had = this.botDetails.get(name);
+    if (had) return had;
+    const d = {};
+    this.botDetails.set(name, d);
+    return d as NonNullable<typeof had>;
+  }
+  getBot(name: string) {
+    return this.reply("getBot", [name], (): Result<BotView> => {
+      const b = this.bots.find((x) => x.name === name);
+      if (!b) return { ok: false, status: 404, error: `no bot ${name}` };
+      const { telegram, ...own } = this.detailOf(name);
+      const channel = telegram && { id: 1, bot: name, kind: "telegram", username: "axe_demo_bot", state: "active", ops: false, options: { thinking_activity: true }, chats: [], owner_paired: true, has_token: true, last_error: null, ...telegram };
+      return { ok: true, value: structuredClone({ bot: { identity: "", conduct: "", nudge_after_seconds: 600, labels: [], repos: null, ...b, ...own } as unknown as BotDetail, channels: channel ? [channel as unknown as BotChannel] : [] }) };
+    });
+  }
+  /** The writes of Settings → Bots and the side panel's menu; null: not one of them. */
+  private manageBot(a: ManageAction): Result<unknown> | null {
+    if (a.type === "resetTelegramOwner") return { ok: true, value: { removed: true } };
+    if (!("bot" in a)) return null;
+    const b = this.bots.find((x) => x.name === a.bot);
+    if (!b) return { ok: false, status: 404, error: `no bot ${a.bot}` };
+    const d = this.detailOf(a.bot);
+    const ok = (value: unknown = null): Result<unknown> => ({ ok: true, value });
+    const link = () => ({ pair_url: "https://t.me/axe_demo_bot?start=example", expires_at: new Date(Date.now() + 600_000).toISOString() });
+    switch (a.type) {
+      case "pauseBot":
+        Object.assign(b, { state: "paused", live_run: null });
+        return ok();
+      case "resumeBot":
+        b.state = "active";
+        return ok();
+      case "stopBot":
+        if (b.live_run === null) return { ok: false, status: 400, error: `bot ${a.bot} has no live run` };
+        b.live_run = null;
+        return ok();
+      case "resetBot":
+        if (b.live_run !== null) return { ok: false, status: 400, error: `bot ${a.bot} has a live run` };
+        return ok();
+      case "archiveBot": {
+        const owns = [...this.tasks.values()].filter((t) => t.owner === `bot:${a.bot}` && t.state !== "done");
+        if (owns.length > 0 && !a.transferTo) return { ok: false, status: 400, error: `cannot archive bot:${a.bot}: owns task #${owns[0]!.id}; pass --transfer-to bot:<other>` };
+        for (const t of owns) t.owner = `bot:${a.transferTo}`;
+        Object.assign(b, { archived: true, archived_at: new Date().toISOString(), state: "paused", live_run: null });
+        return ok({ bot: a.bot, state: "paused", wakes: 0, schedules: [], services: [] });
+      }
+      case "unarchiveBot":
+        Object.assign(b, { archived: false, state: "active" });
+        delete b.archived_at;
+        return ok({ bot: a.bot, state: "active", wakes: 0, schedules: [], services: [] });
+      case "connectTelegram":
+        d.telegram = { state: "pairing", owner_paired: false };
+        return ok(link());
+      case "pairTelegram":
+        return ok(link());
+      case "editTelegram": {
+        const { enabled, ops, options, new_bot } = a.edit;
+        d.telegram = { ...d.telegram, ...(enabled === undefined ? {} : { state: enabled ? "active" : "disabled" }), ...(ops === undefined ? {} : { ops }), ...(options ? { options } : {}), ...(new_bot ? { state: "pairing" } : {}) };
+        return ok(new_bot ? link() : {});
+      }
+      case "disconnectTelegram":
+        d.telegram = null;
+        return ok();
+      case "editBot": {
+        const e = a.edit;
+        const text = { ...(e.identity === undefined ? {} : { identity: e.identity }), ...(e.conduct === undefined ? {} : { conduct: e.conduct }), ...(e.repos ? { repos: e.repos } : {}) };
+        Object.assign(d, text);
+        if (e.add_labels || e.remove_labels) d.labels = [...(d.labels ?? []), ...(e.add_labels ?? [])].filter((l) => !e.remove_labels?.includes(l));
+        if (e.backup !== undefined) d.backup = e.backup === "none" ? undefined : e.backup;
+        if (e.nudge_after) d.nudge_after_seconds = parseInt(e.nudge_after);
+        if (e.node || e.allow_nodes || e.disallow_nodes) b.allowed_nodes = [...(e.node ? [`node:${e.node}`] : (b.allowed_nodes ?? [])), ...(e.allow_nodes ?? []).map((n) => `node:${n}`)].filter((n) => !e.disallow_nodes?.includes(n.slice(5)));
+        return e.agent === undefined ? ok(b) : null;
+      }
+      default:
+        return null;
+    }
+  }
   /** A write of the management screens, on this mock's bots and runtimes. */
   manage(a: ManageAction) {
     return this.reply(a.type, [a], (): Result<unknown> => {
       if (this.missingRoutes.has(a.type)) return { ok: false, status: 404, error: `no route for POST /api/${a.type}` };
+      const done = this.manageBot(a);
+      if (done) return done;
       if (a.type === "editBot") {
         const b = this.bots.find((x) => x.name === a.bot);
         if (!b) return { ok: false, status: 404, error: `no bot ${a.bot}` };

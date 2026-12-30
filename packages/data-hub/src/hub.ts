@@ -42,7 +42,7 @@ import {
   type TaskRun,
 } from "@axe-os/api-types";
 import { viewKey } from "./diff";
-import { MANAGE_SCOPES, type ManageAction } from "./manage";
+import { CHANGED, changedParts, MANAGE_SCOPES, type ManageAction } from "./manage";
 import { routineSummaries, serviceLogFrom, serviceSummaries, sortGoals } from "./ops-lists";
 import { DEFAULT_RUNS_LIMIT, mergeRuns, sortAsks } from "./runs-list";
 import { selectTasks, tasksListFetchKey } from "./tasks-list";
@@ -1839,6 +1839,17 @@ export class AxeDataHub {
   /** Sends a management write and reads what it changed again. */
   private async manage(a: ManageAction): Promise<Result<unknown>> {
     if (!this.transport.manage) return { ok: false, status: 501, error: `${a.type} not supported` };
+    // The server has no such check itself, so it is made right before the write.
+    if (a.type === "editBot" && a.expect) {
+      if (!this.transport.getBot) return { ok: false, status: 501, error: "the bot cannot be read" };
+      const now = await this.transport.getBot(a.bot);
+      if (!now.ok) return now;
+      const parts = changedParts(now.value.bot, a.expect);
+      if (parts.length > 0) {
+        this.touch("bots", { force: true });
+        return { ok: false, status: CHANGED, error: `${a.bot}'s ${parts.join(" and ")} changed meanwhile` };
+      }
+    }
     const res = await this.transport.manage(a);
     if (res.ok) for (const scope of MANAGE_SCOPES[a.type]) this.touch(scope, { force: true });
     return res;

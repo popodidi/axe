@@ -234,6 +234,7 @@ describe("the way to the bot", () => {
     await user.click(await screen.findByRole("button", { name: "Open sign-in page ↗" }));
     await user.type(await screen.findByLabelText("Code from Claude"), "right-code");
     await user.click(screen.getByRole("button", { name: "Finish signing in" }));
+    await user.click(await screen.findByRole("button", { name: "Create bot" }));
     await eventually(() => expect(screen.getByTestId("first-chat")).toBeTruthy());
   });
 
