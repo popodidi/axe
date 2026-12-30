@@ -528,9 +528,12 @@ The window has three layers (`desktop/src/renderer/app.tsx`):
     (including its `b.<host>` / `b-<host>` blob host) `/api/blobs/<sha256>` and
     `/b/<sha256>` URLs—through Main's authenticated
     profile-scoped `axe-blob://` protocol without expiring links, route clicks
-    to `axe.blob`, reject browser object URLs and unsafe schemes, and show an
-    accessible alt-text fallback when a blob is unavailable),
-    `axe.blob` (image fit/actual, text previews and rendered HTML), and
+    to `axe.blob`, reject browser object URLs and unsafe schemes, draw each by
+    its stored type (an image inline, video and audio with native controls and
+    seeking, any other file as a row that opens its preview), and say what is
+    wrong, beside the alt text, when a blob is missing or cannot be shown),
+    `axe.blob` (image fit/actual, video and audio players, text previews and
+    rendered HTML), and
     `axe.task` (`Spec | Artifacts | Events | Runs`, where **Runs** lists actual
     runs with status, duration, and runtime/model and opens one in the run
     view of `axe.run`) keep the source content read-only. `axe.run` shows one

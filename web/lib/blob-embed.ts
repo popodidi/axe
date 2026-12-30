@@ -3,6 +3,8 @@
 // `/api/blobs/<sha>` with the viewer's read session (lib/store.ts), so the
 // embed never expires. Other renderers show the alt text.
 
+export { embedKind, type EmbedKind } from "@axe-os/ui";
+
 const EMBED = /^blob:([0-9a-fA-F]{64})$/;
 
 // The sha256 of a `blob:<sha256>` URL, lower case, or undefined.
@@ -13,18 +15,6 @@ export function blobEmbedSha(url: string | undefined): string | undefined {
 // The same-origin URL the page reads an embedded blob from.
 export function blobApiUrl(base: string, sha: string) {
   return `${base}/api/blobs/${sha}`;
-}
-
-export type EmbedKind = "image" | "video" | "audio" | "pdf" | "file";
-
-// How an embed previews, by the stored content type.
-export function embedKind(contentType: string): EmbedKind {
-  const ct = contentType.split(";")[0].trim().toLowerCase();
-  if (ct.startsWith("image/")) return "image";
-  if (ct.startsWith("video/")) return "video";
-  if (ct.startsWith("audio/")) return "audio";
-  if (ct === "application/pdf") return "pdf";
-  return "file";
 }
 
 export type EmbedMeta = { type: string; size?: number };

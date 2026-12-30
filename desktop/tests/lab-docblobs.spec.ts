@@ -207,7 +207,7 @@ test("renders canonical blob:<sha256>, /api/blobs, and /b images with naturalWid
     await expect(fallback).toBeVisible();
     await expect(fallback).toHaveAttribute("aria-label", alt);
     await expect(fallback).toContainText(alt);
-    await expect(fallback).toContainText("Image unavailable");
+    await expect(fallback).toContainText("File not found");
   }
 
   // Unsupported/malformed schemes never render <img> and preserve usable alt text.

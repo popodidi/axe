@@ -1,5 +1,5 @@
 /**
- * Safe Markdown URL transformation and authenticated store-blob image rendering
+ * Safe Markdown URL transformation and authenticated store-blob embeds
  * for canvas presets (`axe.doc`, `axe.task`, and run traces).
  *
  * - Preserves validated canonical store blob refs (`blob:<64-hex>`) through
@@ -13,16 +13,21 @@
  * - Never rewrites third-party origins to local blobs, never accepts URL
  *   credentials, and renders a quiet accessible fallback with usable alt text
  *   when a blob is missing, denied, or unsupported.
+ * - Draws a blob by its stored content type, as the portal's embeds do
+ *   (`web/components/ui/blob-embed.tsx`): a picture, a video or audio player,
+ *   or a row that opens the file's preview.
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { defaultUrlTransform, type Components } from "react-markdown";
-import type { MarkdownAllow } from "@axe-os/ui";
+import { embedKind, formatBytes, type MarkdownAllow } from "@axe-os/ui";
 import { canonicalOrigin, isActiveServerBlobOrigin } from "../../shared/browser";
 import { parseRef, REF_KINDS } from "@axe-os/client-core";
 import { useAxe } from "../api";
 import { useProfileId } from "../draft-store";
+import { useHubView } from "../hub-client";
 import { useConnection } from "../use-connection";
 import { linkOptions } from "../link-router";
+import { BlobMedia, BlobNote } from "./blob-media";
 import { useLinkDispatch } from "./link-context";
 import styles from "./markdown-media.module.css";
 
@@ -185,78 +190,101 @@ export function CanvasMarkdownImage({
   const api = useAxe();
   const conn = useConnection();
   const profileId = useProfileId();
-  const links = useLinkDispatch();
 
   const resolved = resolveMarkdownImage(src, conn.serverUrl, (sha) => api.blobUrl(sha));
-  const instanceKey = resolved.kind === "invalid" ? "" : `${profileId}:${resolved.src}`;
-  const [failedKey, setFailedKey] = useState<string | null>(null);
-  const failed = instanceKey !== "" && failedKey === instanceKey;
   const altText = (alt ?? "").trim();
+  if (resolved.kind === "invalid") return <Unavailable label={altText || "Unavailable image"} note="Unsupported image source" state="invalid" />;
+  const key = `${profileId}:${resolved.src}`;
+  return resolved.kind === "blob" ? (
+    <BlobEmbed key={key} sha256={resolved.sha256} src={resolved.src} alt={alt ?? ""} />
+  ) : (
+    <WebImage key={key} src={resolved.src} alt={alt ?? ""} />
+  );
+}
 
-  if (resolved.kind === "invalid") {
-    const label = altText || "Unavailable image";
-    return (
-      <span
-        className={styles.unavailable}
-        role="img"
-        aria-label={label}
-        data-blob-image="invalid"
-      >
-        <span className={styles.unavailableAlt}>{label}</span>
-        <span className={styles.unavailableNote}>Unsupported image source</span>
-      </span>
-    );
-  }
-
-  if (failed) {
-    const label =
-      altText || (resolved.kind === "blob" ? `blob ${resolved.sha256.slice(0, 12)}` : "Unavailable image");
-    return (
-      <span
-        className={styles.unavailable}
-        role="img"
-        aria-label={label}
-        data-blob-image={resolved.kind === "blob" ? "missing" : "error"}
-        data-sha256={resolved.kind === "blob" ? resolved.sha256 : undefined}
-        title={resolved.kind === "blob" ? resolved.sha256 : undefined}
-      >
-        <span className={styles.unavailableAlt}>{label}</span>
-        <span className={styles.unavailableNote}>Image unavailable</span>
-      </span>
-    );
-  }
-
-  if (resolved.kind === "blob") {
-    return (
-      <img data-command="link.open"
-        key={instanceKey}
-        className={links ? `${styles.img} ${styles.clickable}` : styles.img}
-        src={resolved.src}
-        alt={alt ?? ""}
-        data-blob-image="ready"
-        data-sha256={resolved.sha256}
-        data-link={links ? `blob:${resolved.sha256}` : undefined}
-        data-item="image"
-        onError={() => setFailedKey(instanceKey)}
-        onClick={(e) => {
-          if (!links || e.currentTarget.closest("a")) return;
-          void links.openLink(`blob:${resolved.sha256}`, {
-            name: altText || undefined,
-            ...linkOptions(e),
-          });
-        }}
-      />
-    );
-  }
-
+function Unavailable({ label, note, state }: { label: string; note: string; state: "invalid" | "error" }) {
   return (
-    <img
-      key={instanceKey}
-      className={styles.img}
-      src={resolved.src}
-      alt={alt ?? ""}
-      onError={() => setFailedKey(instanceKey)}
+    <span className={styles.unavailable} role="img" aria-label={label} data-blob-image={state}>
+      <span className={styles.unavailableAlt}>{label}</span>
+      <span className={styles.unavailableNote}>{note}</span>
+    </span>
+  );
+}
+
+function WebImage({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <Unavailable label={alt.trim() || "Unavailable image"} note="Image unavailable" state="error" />;
+  return <img className={styles.img} src={src} alt={alt} onError={() => setFailed(true)} />;
+}
+
+/**
+ * A stored blob, first as the picture it nearly always is, so a picture costs
+ * no read of its type and shows as soon as it can. One that does not load is
+ * drawn by the type it is stored with.
+ */
+function BlobEmbed(props: { sha256: string; src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? <TypedBlob {...props} /> : <BlobPicture {...props} onError={() => setFailed(true)} />;
+}
+
+function BlobPicture({ sha256, src, alt, onError }: { sha256: string; src: string; alt: string; onError: () => void }) {
+  const links = useLinkDispatch();
+  return (
+    <img data-command="link.open"
+      className={links ? `${styles.img} ${styles.clickable}` : styles.img}
+      src={src}
+      alt={alt}
+      data-blob-image="ready"
+      data-sha256={sha256}
+      data-link={links ? `blob:${sha256}` : undefined}
+      data-item="image"
+      onError={onError}
+      onClick={(e) => {
+        if (!links || e.currentTarget.closest("a")) return;
+        void links.openLink(`blob:${sha256}`, { name: alt.trim() || undefined, ...linkOptions(e) });
+      }}
     />
+  );
+}
+
+function TypedBlob({ sha256, src, alt }: { sha256: string; src: string; alt: string }) {
+  const api = useAxe();
+  const links = useLinkDispatch();
+  const spec = useMemo(() => ({ kind: "blob.meta", sha256 }) as const, [sha256]);
+  const snap = useHubView(spec);
+  const [broken, setBroken] = useState(false);
+  const name = alt.trim() || `blob ${sha256.slice(0, 12)}`;
+  const meta = snap?.meta;
+  if (!meta) {
+    const note = snap?.status !== "error" ? undefined : /not found/i.test(snap.error ?? "") ? "File not found" : "File cannot be read";
+    return <BlobNote sha256={sha256} name={name} note={note} state={note ? "missing" : "loading"} />;
+  }
+  const kind = embedKind(meta.content_type ?? "");
+  if (kind === "video" || kind === "audio") return <BlobMedia kind={kind} sha256={sha256} src={src} name={name} />;
+  if (kind === "image") {
+    // Once more: the server may have been away the first time.
+    if (!broken) return <BlobPicture sha256={sha256} src={src} alt={alt} onError={() => setBroken(true)} />;
+    return <BlobNote sha256={sha256} name={name} note="Image cannot be shown" state="missing" />;
+  }
+  return (
+    <button data-command="link.open"
+      type="button"
+      className={`${styles.unavailable} ${styles.file}`}
+      aria-label={`Open file ${name}`}
+      data-blob-image="file"
+      data-sha256={sha256}
+      data-item="file"
+      data-link={`blob:${sha256}`}
+      data-name={name}
+      onClick={(e) => {
+        if (e.currentTarget.closest("a")) return;
+        if (links) void links.openLink(`blob:${sha256}`, { name, ...linkOptions(e) });
+        else void api.openPortal(`blob:${sha256}`);
+      }}
+    >
+      <span className={styles.unavailableAlt}>{name}</span>
+      <span className={styles.unavailableNote}>{[meta.content_type?.split(";")[0], meta.size === undefined ? "" : formatBytes(meta.size)].filter(Boolean).join(" · ")}</span>
+    </button>
   );
 }
 

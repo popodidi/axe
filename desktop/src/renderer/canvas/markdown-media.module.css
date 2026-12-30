@@ -34,3 +34,50 @@
   font-size: var(--text-caption);
   line-height: var(--lh-caption);
 }
+
+.file {
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.file:hover .unavailableAlt,
+.file:focus-visible .unavailableAlt {
+  text-decoration: underline;
+}
+
+.media {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4px);
+  max-width: 100%;
+}
+
+.mediaName {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.video {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.audio {
+  width: 100%;
+  max-width: var(--media-max-width);
+}
+
+/* In a pane or the preview: as large as the place, in its middle. */
+.shown {
+  align-items: center;
+  height: 100%;
+}
+
+.shown .video {
+  max-height: 100%;
+}
