@@ -494,11 +494,14 @@ bot_args = ["--bot"]
 
     /// Lets everybody do what they can without time going by.
     fn rest(&mut self) {
-        let mut same = 0;
+        let (mut same, mut news) = (0, 0);
         self.sleep_all();
         while same < 3 {
             match self.take_in() {
-                true => same = 0,
+                true => {
+                    (same, news) = (0, news + 1);
+                    assert!(news < 5000, "the nodes and the server never rest");
+                }
                 false => {
                     same += 1;
                     self.clock.nudge();
@@ -617,6 +620,7 @@ impl Rig {
     /// new messages of the server to each node.
     fn look(&mut self) -> Result<[Vec<Msg>; NODES], String> {
         let mut down: [Vec<Msg>; NODES] = Default::default();
+        let mut ended = false;
         for (n, down) in down.iter_mut().enumerate() {
             self.look_at_processes(n)?;
             self.look_at_requests(n)?;
@@ -632,14 +636,40 @@ impl Rig {
                         _ => return Err(format!("the program of node {n} broke: {how}")),
                     };
                     self.b.model.saw(n, s)?;
+                    ended = true;
                 }
             }
+        }
+        if ended {
+            self.no_strays()?;
         }
         Ok(down)
     }
 
+    /// What started just before its node ended did not outlive it.
+    fn no_strays(&self) -> Result<(), String> {
+        let nodes = self.at.iter().filter_map(|m| m.child.as_ref());
+        let theirs: Vec<Pid> = nodes.flat_map(|c| tree(c.id().into())).collect();
+        for f in std::fs::read_dir(self.path("procs")).unwrap().flatten() {
+            let name = f.file_name().into_string().unwrap();
+            let pid = name.strip_suffix(".up").map(|p| p.parse::<Pid>().unwrap());
+            if let Some(pid) = pid.filter(|p| alive(*p) && !theirs.contains(p)) {
+                return Err(format!("process {pid} outlives its node"));
+            }
+        }
+        Ok(())
+    }
+
     fn look_at_processes(&mut self, n: Node) -> Result<(), String> {
-        for pid in self.at[n].procs.clone() {
+        // A task that ended may be why its node ends the rest.
+        let mut procs = self.at[n].procs.clone();
+        let runs = &self.b.model.at[n].runs;
+        let task = |p: &Pid| {
+            runs.values()
+                .any(|m| m.work.0 == Kind::Task && m.pid == Some(*p))
+        };
+        procs.sort_by_key(|p| !task(p));
+        for pid in procs {
             if !alive(pid) {
                 if trace() {
                     println!("       {n} process {pid} is gone");
@@ -941,7 +971,7 @@ impl Rig {
     /// signs of life.
     fn settle(&mut self) -> Result<[Vec<Msg>; NODES], String> {
         let mut out: [Vec<Msg>; NODES] = Default::default();
-        loop {
+        for _ in 0..2000 {
             self.rest();
             for (n, down) in self.look()?.into_iter().enumerate() {
                 for m in down {
@@ -955,6 +985,7 @@ impl Rig {
                 return Ok(out);
             }
         }
+        Err("requests without end".into())
     }
 
     /// Answers one request the models do not know.
@@ -985,7 +1016,14 @@ impl Rig {
                 }
                 return Ok(true);
             }
+            let open = self.of_open_run(n, &req);
             let r = self.serve(&req);
+            if let Some(open) = open.filter(|_| r.status != 503) {
+                if open != (r.status == 200) {
+                    let v = String::from_utf8_lossy(&req.body);
+                    return Err(format!("answered {}, its run open: {open}: {v}", r.status));
+                }
+            }
             if req.path.last().is_some_and(|p| p == "admission") && r.status == 200 {
                 self.b.model.is_there(n);
             }
@@ -1001,6 +1039,19 @@ impl Rig {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Whether `r` says that a run began which node `n` still has.
+    fn of_open_run(&self, n: Node, r: &Request) -> Option<bool> {
+        let v: Value = serde_json::from_slice(&r.body).ok()?;
+        let task = match v["op"].as_str()? {
+            "started" => true,
+            "bot_started" => false,
+            _ => return None,
+        };
+        let (w, run) = self.run(task, &v["body"]).ok()?;
+        let open = self.b.model.open(w);
+        Some(open.is_some_and(|o| (o.node, o.run) == (n, run)))
     }
 
     fn serve(&self, r: &Request) -> Response {
@@ -1659,9 +1710,13 @@ fn run(shares: &[String]) -> Coverage {
         .enumerate()
         .map(|(i, share)| {
             let out = std::fs::File::create(file(i)).unwrap();
+            // All it writes goes with this folder.
+            let tmp = dir.path().join(format!("t{i}"));
+            std::fs::create_dir(&tmp).unwrap();
             let mut c = Command::new(std::env::current_exe().unwrap());
             c.args([&own("a_share_of_the_suite"), "--exact", "--nocapture"])
                 .env(SHARE, share)
+                .env("TMPDIR", tmp)
                 .env(REACHED, file(i).with_extension("reached"))
                 .stdin(Stdio::null())
                 .stdout(out.try_clone().unwrap())
@@ -1675,9 +1730,10 @@ fn run(shares: &[String]) -> Coverage {
         .collect();
     let mut all = Coverage::default();
     for (i, ok) in ended.into_iter().enumerate() {
-        let read = |f: PathBuf| std::fs::read_to_string(f).unwrap_or_default();
-        assert!(ok, "{}: {}", shares[i], read(file(i)));
-        let reached = read(file(i).with_extension("reached"));
+        let out = std::fs::read_to_string(file(i)).unwrap_or_default();
+        assert!(ok, "{}: {out}", shares[i]);
+        let reached = std::fs::read_to_string(file(i).with_extension("reached"));
+        let reached = reached.expect("a share that ran says what it reached");
         all.merge(&Coverage::read(&reached).unwrap());
     }
     all
@@ -1736,6 +1792,10 @@ const STORIES: &[(&str, Story)] = &[
         late_claim_alone,
     ),
     ("a start answered after the outage", late_start),
+    (
+        "a list of services that a new connection makes void",
+        list_of_an_old_connection,
+    ),
     ("told to stop while cut off", stopped_while_cut_off),
     (
         "a service that does not stop, cut off",
@@ -1927,6 +1987,44 @@ fn late_start(rig: &mut Rig) -> Result<(), String> {
     is!(rig.b.model.tasks[0].state == TaskState::Escalated);
     let mut runs = rig.b.model.at[n].runs.values();
     is!(runs.any(|m| m.work == t && m.pid.is_some_and(alive)));
+    Ok(())
+}
+
+/// A node's loop waits for an answer while a list of its services comes, and
+/// the connection is a new one when it looks: that list counts no more.
+fn list_of_an_old_connection(rig: &mut Rig) -> Result<(), String> {
+    let s = 1;
+    rig.boot()?;
+    rig.live(6)?;
+    let t = Work(Kind::Task, 0);
+    let (n, _) = rig.runs(t).ok_or("the task does not run")?;
+    if rig.can(&Do::All(Step::Move(s, n))) {
+        rig.all(Step::Move(s, n))?;
+        rig.live(20)?;
+    }
+    is!(rig.b.model.at[n].services.contains_key(&s));
+    rig.step(&Do::End(n, t, End::Clean))?;
+    rig.all(Step::Later(1))?;
+    is!(rig.b.model.at[n].busy);
+    rig.all(Step::Turn(s, false))?;
+    rig.all(Step::Pass)?;
+    rig.step(&Do::Carry(n))?;
+    rig.step(&Do::Break(n))?;
+    // The answer comes on the new connection, before its first list.
+    let waits = |d: &Do| matches!(d, Do::Arrive(at, ..) | Do::Carry(at) if *at == n);
+    for _ in 0..15 {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, d| waits(d))?;
+    }
+    is!(rig.b.model.at[n].busy && rig.b.model.at[n].linked.is_some());
+    rig.flow(|_, d| *d == Do::Carry(n))?;
+    for _ in 0..3 {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, d| *d == Do::Carry(n))?;
+    }
+    is!(rig.b.model.at[n].services.contains_key(&s));
+    rig.live(15)?;
+    is!(!rig.b.model.at[n].services.contains_key(&s));
     Ok(())
 }
 

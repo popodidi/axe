@@ -7,7 +7,7 @@
 //! | Actions | [`Do`]: what the test does to the server, the network, the node's program and its agents |
 //! | Takes in | [`Saw`]: what the node was seen to do. The model does not say when; it says whether that may be, and what may not stay undone ([`Whole::owes`]) |
 //! | Rules | [`Whole::saw`], [`Whole::owes`], [`Whole::check`] |
-//! | Leaves out | what a removed node still runs until its own fence ends it: the server frees its holds at once, so its bots and services may run twice for that long. A task's run the node was told of only after an outage, just before the server hears the list it made earlier: the server ends that run as unknown, and nobody tells the node. A machine that sleeps; a node that updates itself; what an agent does |
+//! | Leaves out | what a removed node still runs until its own fence ends it: the server frees its holds at once, so its bots and services may run twice for that long. A task's run the node was told of only after an outage, just before the server hears the list it made earlier: the server ends that run as unknown, and nobody tells the node. A machine that sleeps, or loses its power while nothing gets through; a program told to go while it has no connection; a node that updates itself; what an agent does |
 //!
 //! Who holds what, and what is on its way, is the central models' alone:
 //! [`Whole::sys`], told of the real node's words instead of making them up.
@@ -147,6 +147,8 @@ pub struct Machine {
     pub busy: bool,
     /// Told to stop, it gave a request up: it may not end well.
     gave_up: bool,
+    /// Something went wrong between it and the server since it started.
+    trouble: bool,
     /// What it wrote down then is not known: it may refuse to start.
     doubt: bool,
     /// The request it waits for is one it writes down first.
@@ -195,6 +197,7 @@ impl Machine {
             old_offers: VecDeque::new(),
             busy: false,
             gave_up: false,
+            trouble: false,
             doubt: false,
             wrote: false,
             pending: false,
@@ -425,6 +428,14 @@ impl Whole {
     pub fn did(&mut self, d: &Do) {
         let now = self.sys.now;
         match *d {
+            Do::All(Step::Restart) => self.at.iter_mut().for_each(|m| m.trouble = true),
+            Do::All(Step::Silent(n) | Step::Remove(n, _))
+            | Do::Break(n)
+            | Do::HalfBreak(n)
+            | Do::Arrive(n, _, true) => self.at[n].trouble = true,
+            _ => {}
+        }
+        match *d {
             Do::All(Step::Remove(n, _)) if self.sys.nodes[n].removed => {
                 self.fault_on("node removed under", n);
             }
@@ -491,7 +502,7 @@ impl Whole {
             Do::Boot(n) => {
                 let m = &mut self.at[n];
                 (m.life, m.heard, m.busy, m.fresh) = (Life::On, now, false, true);
-                m.gave_up = false;
+                (m.gave_up, m.trouble) = (false, false);
                 m.old_offers.clear();
                 m.cuts.clear();
             }
@@ -832,7 +843,8 @@ impl Whole {
             }
             Saw::Up(work, run, pid) => self.up(n, work, run, pid)?,
             Saw::Gone(pid) => self.gone(n, pid, fenced)?,
-            Saw::Exits(false) if self.at[n].fresh => {
+            // It gives up its first try, if it cannot get through.
+            Saw::Exits(false) if self.at[n].fresh && self.at[n].trouble => {
                 self.left(n)?;
                 self.at[n].unlinked();
                 self.at[n].life = Life::Off;
@@ -1065,6 +1077,9 @@ impl Whole {
         let at = &mut self.at[n];
         let leaves = at.leaves();
         let stopping = matches!(at.life, Life::Stopping(_));
+        // One that goes keeps its bots and services until its tasks ended.
+        let tasks = |m: &Mine| m.work.0 == Kind::Task && m.pid.is_some();
+        let ends = stopping || (leaves && !at.runs.values().any(tasks));
         if self.sys.nodes[n].removed {
             at.services.retain(|_, p| p.pid != pid);
             for m in at.runs.values_mut().filter(|m| m.pid == Some(pid)) {
@@ -1085,7 +1100,7 @@ impl Whole {
             let told = at.wants(s);
             let told = told.is_some_and(|t| p.number.is_none() || t.number == p.number);
             need!(
-                p.stopping || !told || failed || lost || leaves,
+                p.stopping || !told || failed || lost || ends,
                 "node {n} stopped service {s}, which it still holds"
             );
             if lost {
@@ -1113,7 +1128,7 @@ impl Whole {
             m.ends.insert(End::Stopped);
         }
         // A program that goes ends its bots, and one told to stop all.
-        if stopping || (leaves && work.0 == Kind::Bot) {
+        if stopping || (ends && work.0 == Kind::Bot) {
             m.ends.insert(End::NodeStopped);
         }
         need!(
