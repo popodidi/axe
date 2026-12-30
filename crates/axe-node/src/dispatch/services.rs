@@ -548,6 +548,21 @@ impl Supervisor {
         self.procs.retain(|k, p| seen.contains(k) || p.alive());
     }
 
+    /// Stops, for good, what `decls` do not have the node run, and starts
+    /// nothing: a node that takes no new declarations still says it has read
+    /// them, and another node may then run what it lost.
+    pub fn apply_stops(&mut self, decls: &[Service], now: Instant) {
+        for (key, p) in self.procs.iter_mut().filter(|(_, p)| p.want) {
+            if !decls.iter().any(|d| d.enabled && d.key() == *key) {
+                p.want = false;
+                p.pending = None;
+                p.svc.enabled = false;
+                p.clear_loop();
+                p.terminate(now);
+            }
+        }
+    }
+
     /// One supervision step at `now`: reaps exits and schedules restarts,
     /// kills processes past their grace period, starts due ones, rotates
     /// logs. Returns the notices for the owning bots.
