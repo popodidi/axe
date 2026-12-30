@@ -52,7 +52,8 @@ function Part({ part: p, size }: { part: TilePart; size: PinSize }) {
                 <T weight="700" maxFontSizeMultiplier={MOST} numberOfLines={1} color={i.value === 0 || i.value === null ? "textTertiary" : hot ? "statusDanger" : "textPrimary"} style={s.number}>
                   {i.value ?? "–"}
                 </T>
-                <T {...WORDS} numberOfLines={1} color="textTertiary">
+                {/* Large text leaves a small tile a letter short of "Nodes online": a little smaller beats cut. */}
+                <T {...WORDS} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} color="textTertiary">
                   {i.label}
                 </T>
               </View>

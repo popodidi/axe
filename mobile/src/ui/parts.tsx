@@ -124,6 +124,9 @@ const STATE: Record<ConnState["status"], { dot: keyof Theme; label: string }> = 
 };
 export const connLabel = (c: ConnState) => STATE[c.status];
 
+/** The line stands above what the reader came for, so it grows less than that does. */
+const NOTE = 1.6;
+
 /** What stops the app from being live, above what it still shows; nothing when connected. */
 export function ConnNote({ conn, onRetry }: { conn: ConnState; onRetry: () => void }) {
   const { status, host, detail } = conn;
@@ -133,7 +136,7 @@ export function ConnNote({ conn, onRetry }: { conn: ConnState; onRetry: () => vo
   const more = detail && detail !== title ? detail : status === "offline" ? "What you see may be out of date." : "";
   const retry = (
     <Pressable accessibilityRole="button" onPress={onRetry} style={({ pressed }) => [s.retry, large && s.retryBelow, pressed && s.pressed]}>
-      <T size="body" weight="600">
+      <T size="body" weight="600" maxFontSizeMultiplier={NOTE}>
         Retry
       </T>
     </Pressable>
@@ -142,11 +145,11 @@ export function ConnNote({ conn, onRetry }: { conn: ConnState; onRetry: () => vo
     <View style={[s.note, large && s.noteLarge]} accessibilityRole="alert">
       <Glyph icon={warningIcon} color="accentAmber" size={20} />
       <View style={s.fill}>
-        <T size="body" weight="600">
+        <T size="body" weight="600" maxFontSizeMultiplier={NOTE}>
           {title}
         </T>
         {!!more && (
-          <T size="sub" color="textSecondary">
+          <T size="sub" color="textSecondary" maxFontSizeMultiplier={NOTE}>
             {more}
           </T>
         )}

@@ -83,18 +83,18 @@ export function Top({ item, icon, title, subtitle, failed = false, state, menu =
         {icon && !full && <View style={s.lead}>{icon}</View>}
         <View style={s.titles}>
           <View style={s.titleLine}>
-            <T weight={state ? "400" : full ? "700" : "600"} color={state ? "textSecondary" : "textPrimary"} numberOfLines={2} accessibilityRole="header" style={[s.shrink, full && !state && s.large]}>
+            <T weight={state ? "400" : full ? "700" : "600"} color={state ? "textSecondary" : "textPrimary"} numberOfLines={2} maxFontSizeMultiplier={full ? 1.4 : 2} accessibilityRole="header" style={[s.shrink, full && !state && s.large]}>
               {title}
             </T>
             {state && (
               <View style={s.state}>
                 <Dot color={state.color} size={8} />
-                <T color={state.color}>{state.label}</T>
+                <T color={state.color} maxFontSizeMultiplier={2}>{state.label}</T>
               </View>
             )}
           </View>
           {line && (
-            <T size={full ? "sub" : "small"} color={line.failed ? "statusDanger" : "textTertiary"} numberOfLines={line.failed ? 4 : 2} accessibilityRole={line.failed ? "alert" : undefined} accessibilityLiveRegion={said ? "polite" : "none"}>
+            <T size={full ? "sub" : "small"} color={line.failed ? "statusDanger" : "textTertiary"} numberOfLines={line.failed ? 4 : 2} maxFontSizeMultiplier={2} accessibilityRole={line.failed ? "alert" : undefined} accessibilityLiveRegion={said ? "polite" : "none"}>
               {line.words}
             </T>
           )}
