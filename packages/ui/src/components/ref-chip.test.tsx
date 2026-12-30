@@ -6,7 +6,7 @@
  */
 import { fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { mount, pass, useFakeClock } from "../test/dom";
+import { mount, pass, fakeClock } from "../test/dom";
 import { RefCard, RefChip, RefDock } from "./ref-chip";
 import { RESOLVED, SHA } from "../test/refs";
 import { refView, relTime, schedule, type ResolvedRef } from "@axe-os/client-core";
@@ -113,7 +113,7 @@ describe("RefChip", () => {
   });
 
   describe("preview", () => {
-    useFakeClock();
+    fakeClock();
     const preview = () => screen.queryByRole("dialog");
 
     it("opens on hover after 400ms, closes on leave and Esc", async () => {

@@ -11,7 +11,7 @@ const onChange = vi.fn();
 const selected = () => screen.getAllByRole("tab").filter((t) => t.getAttribute("aria-selected") === "true").map((t) => t.textContent);
 const underline = () => {
   const { style } = document.querySelector<HTMLElement>('[role="tablist"] > [aria-hidden]')!;
-  return [style.getPropertyValue("--tab-left"), style.getPropertyValue("--tab-width")];
+  return ["--tab-left", "--tab-width"].map((name) => parseFloat(style.getPropertyValue(name)));
 };
 
 function Page() {
@@ -37,11 +37,11 @@ it("a click selects that tab, moves the underline and keeps focus there", async 
   const { user } = mount(<Page />);
   expect(screen.getByRole("tablist", { name: "Task" })).toBeTruthy();
   expect(selected()).toEqual(["Events"]);
-  expect(underline()).toEqual(["100px", "50px"]);
+  expect(underline()).toEqual([100, 50]);
   await user.click(screen.getByRole("tab", { name: "Runs" }));
   expect(onChange.mock.calls).toEqual([["Runs"]]);
   expect(selected()).toEqual(["Runs"]);
-  expect(underline()).toEqual(["200px", "60px"]);
+  expect(underline()).toEqual([200, 60]);
   expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Runs" }));
 });
 
@@ -49,7 +49,7 @@ it("follows a value the page changed itself, such as a restored address", async 
   const { user } = mount(<Page />);
   await user.click(screen.getByRole("button", { name: "Back" }));
   expect(selected()).toEqual(["Spec"]);
-  expect(underline()).toEqual(["0px", "40px"]);
+  expect(underline()).toEqual([0, 40]);
   expect(onChange).not.toHaveBeenCalled();
 });
 

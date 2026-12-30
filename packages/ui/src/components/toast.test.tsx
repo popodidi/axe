@@ -5,15 +5,17 @@
  * (tests/overlays.mbt.spec.ts).
  */
 import { act, screen } from "@testing-library/react";
+import { useEffect } from "react";
 import { expect, it } from "vitest";
-import { mount, pass, useFakeClock } from "../test/dom";
+import { mount, pass, fakeClock } from "../test/dom";
 import { ToastProvider, useToast, type ToastApi } from "./toast";
 
-useFakeClock();
+fakeClock();
 
 let api: ToastApi;
-function Bind() {
-  api = useToast();
+function Bind({ onApi }: { onApi(api: ToastApi): void }) {
+  const toast = useToast();
+  useEffect(() => onApi(toast), [toast, onApi]);
   return null;
 }
 const all = () => [...document.querySelectorAll<HTMLElement>("[data-kind]")];
@@ -25,7 +27,7 @@ async function push(...titles: string[]) {
   await pass(50);
   return ids;
 }
-const setup = () => mount(<ToastProvider errorAction={<button type="button">Report</button>}><Bind /></ToastProvider>);
+const setup = () => mount(<ToastProvider errorAction={<button type="button">Report</button>}><Bind onApi={(a) => void (api = a)} /></ToastProvider>);
 
 it("shows the newest three, newest first; an older one comes back when there is room", async () => {
   setup();

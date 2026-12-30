@@ -47,7 +47,7 @@ export function mount(ui: ReactElement) {
  * passes only through `pass`. Testing Library and user-event wait on timers
  * themselves and look for `jest` to move a fake clock on, so it gets one.
  */
-export function useFakeClock() {
+export function fakeClock() {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.stubGlobal("jest", { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) });

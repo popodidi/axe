@@ -2,10 +2,10 @@
 /** CopyButton: "Copied" shows only after the clipboard took the text, for 1.5 s from the last copy. */
 import { act, fireEvent, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { mount, pass, useFakeClock } from "../test/dom";
+import { mount, pass, fakeClock } from "../test/dom";
 import { CopyButton, type CopyHandler } from "./command";
 
-useFakeClock();
+fakeClock();
 
 const LINK = "https://axe.test/tasks/3";
 const button = () => screen.getByRole("button", { name: "Copy task link" });

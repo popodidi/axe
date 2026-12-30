@@ -7,11 +7,11 @@
 import { act, screen } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { mount, pass, useFakeClock } from "../test/dom";
+import { mount, pass, fakeClock } from "../test/dom";
 import { layerOpen } from "./dialog";
 import { AnchoredPopover, Popover, PopoverRow, Tooltip, TooltipProvider } from "./popover";
 
-useFakeClock();
+fakeClock();
 
 const button = (name: string) => screen.getByRole("button", { name });
 /** Longer than any open or close transition, shorter than the hover delay. */
