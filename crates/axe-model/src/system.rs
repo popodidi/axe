@@ -276,6 +276,8 @@ pub struct Peer {
     woke: bool,
     /// The server takes its requests until then, at the least and at most.
     known: (Secs, Secs),
+    /// Its owner settled what it ran: it has to dial before it gets work.
+    void: bool,
     pub runs: BTreeMap<Work, Proc>,
     pub services: BTreeMap<usize, Process>,
     /// Services it was told of and does not run, by the number they had.
@@ -511,6 +513,7 @@ impl System {
             asleep: None,
             woke: false,
             known: (0, 0),
+            void: false,
             runs: BTreeMap::new(),
             services: BTreeMap::new(),
             stopped: BTreeMap::new(),
@@ -1150,16 +1153,20 @@ impl System {
         let last = (p.side.room, p.side.full);
         let mut said = p.side.maybe.iter().chain([&last]);
         let room = if sure { said.all(has) } else { said.any(has) };
-        p.link.connected() && room && !p.side.asked.contains_key(&w) && its_own
+        p.link.connected() && !p.void && room && !p.side.asked.contains_key(&w) && its_own
     }
 
     /// Whether `w` must go out: a node is there for it that did not refuse
     /// it lately.
     fn must_go(&self, w: Work) -> bool {
-        (0..NODES).any(|n| {
-            let refused = self.nodes[n].side.refused.get(&w);
-            self.may_go(w, n, true) && refused.is_none_or(|at| at + REFUSED <= self.now)
-        })
+        // One whose owner said it starts anew, on a connection the server
+        // still takes for good: it may be chosen, and gets nothing.
+        let gone = |p: &Peer| p.void && p.link.connected();
+        !self.nodes.iter().any(gone)
+            && (0..NODES).any(|n| {
+                let refused = self.nodes[n].side.refused.get(&w);
+                self.may_go(w, n, true) && refused.is_none_or(|at| at + REFUSED <= self.now)
+            })
     }
 
     /// The offers of a pass: only what waits, only to a node that may have
@@ -1938,7 +1945,7 @@ impl System {
             }
         }
         self.nodes[n].calls.clear();
-        self.nodes[n].known = (0, 0);
+        (self.nodes[n].known, self.nodes[n].void) = ((0, 0), true);
         // What it said of its services last may not be looked at any more.
         for (_, side) in self.ended.iter_mut().filter(|(m, _)| *m == n) {
             side.news = false;
@@ -1983,7 +1990,7 @@ impl System {
                     return vec![];
                 }
                 p.dialled = now;
-                p.known = (now + 60, now + 60);
+                (p.known, p.void) = ((now + 60, now + 60), false);
                 if !p.link.connected() {
                     p.link.state = Conn::Connecting;
                     self.cov.moved("link", from, "dials", "connecting");

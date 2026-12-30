@@ -645,7 +645,8 @@ impl Whole {
         };
         match (c.ask, reply) {
             (Ask::Claim, Reply::Claimed(None)) => {
-                at.claims.insert(c.work, (c.number.unwrap_or_default(), false));
+                at.claims
+                    .insert(c.work, (c.number.unwrap_or_default(), false));
             }
             (Ask::GiveBack | Ask::Block, _) => drop(at.claims.remove(&c.work)),
             (Ask::Start, Reply::Stale | Reply::Refused) => {
@@ -804,6 +805,7 @@ impl Whole {
                 (at.life, at.busy, at.declared) = (Life::Off, false, vec![]);
                 at.before.clear();
                 at.owed.clear();
+                self.sys.nodes[n].calls.clear();
                 self.sys.cov.join("told to go, it ends with nothing open");
             }
             Saw::Refuses => {
