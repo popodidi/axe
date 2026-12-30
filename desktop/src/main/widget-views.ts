@@ -36,6 +36,7 @@ import {
   MAX_INSPECT_BLOCKED_EVENTS,
   validateLinkModifiers,
   validateOpenResourceRef,
+  forWidget,
   validateTier2ViewSpec,
   type WidgetBlockedEvent,
   type WidgetDataPaused,
@@ -1082,7 +1083,7 @@ export class WidgetViewManager {
             return;
           }
           rec.dirty = false;
-          this.postToSandbox(managed, { type: "hub_snapshot", subId: rec.subId, snapshot: nextSnap, rev: nextRev });
+          this.postToSandbox(managed, { type: "hub_snapshot", subId: rec.subId, snapshot: forWidget(nextSnap), rev: nextRev });
         });
         rec = {
           subId: msg.subId,
@@ -1100,7 +1101,7 @@ export class WidgetViewManager {
         if (paused) {
           setPaused(true);
         } else {
-          this.postToSandbox(managed, { type: "hub_snapshot", subId: msg.subId, snapshot, rev });
+          this.postToSandbox(managed, { type: "hub_snapshot", subId: msg.subId, snapshot: forWidget(snapshot), rev });
         }
         return;
       }
@@ -1292,7 +1293,7 @@ export class WidgetViewManager {
         this.postToSandbox(managed, {
           type: "hub_snapshot",
           subId: rec.subId,
-          snapshot: rec.latestSnapshot,
+          snapshot: forWidget(rec.latestSnapshot),
           rev: rec.latestRev,
         });
       }

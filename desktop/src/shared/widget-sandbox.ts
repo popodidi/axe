@@ -57,6 +57,15 @@ export const TIER2_ALLOWED_VIEW_KINDS: ReadonlySet<ViewSpec["kind"]> = new Set<V
   "routines.list",
 ]);
 
+/** A snapshot as a widget gets it: of a runtime, its state and quota, not what
+ * only the management view reads (its cost, its providers, the node's key). */
+export function forWidget(s: ViewSnapshot): ViewSnapshot {
+  if (s.kind !== "runtimes.list" || !s.view) return s;
+  const { managed: _m, stale: _s, report_age_seconds: _r, can_set_display_name: _c, key: _k, ...view } = s.view;
+  const runtimes = view.runtimes.map(({ meter: _me, out_of_credit: _o, spend_7d: _sp, providers: _p, install: _i, ...r }) => r);
+  return { ...s, view: { ...view, runtimes } };
+}
+
 export type WidgetBounds = {
   x: number;
   y: number;

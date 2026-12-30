@@ -17,10 +17,13 @@ export {
 } from "./ops-lists";
 export { asksListKey, DEFAULT_RUNS_LIMIT, mergeRuns, runFailed, runsListKey, sortAsks } from "./runs-list";
 export { ACTIVE_TASKS, selectTasks, taskMatches, tasksListFetchKey } from "./tasks-list";
+export { canSend, manageRequest, MANAGE_SCOPES, noRoute, serverHas, TOO_OLD } from "./manage";
+export type { ManageAction, ManageRequest, ManageResult, ManageScope, ManageType, ServerFeature, TelegramEdit } from "./manage";
 export { TOPIC_PACE_MS, VIEW_TOPICS, viewsOf, type HubTopic } from "./topics";
 export type {
   AxeTransport,
   BlobMetaSnapshot,
+  BotDetailSnapshot,
   BotsListDiff,
   BotsListSnapshot,
   ChatMessagesDiff,
@@ -41,6 +44,8 @@ export type {
   HubClock,
   HubEvent,
   HubOptions,
+  NodeDetailSnapshot,
+  NodeLogsSnapshot,
   NodesListDiff,
   NodesListSnapshot,
   PinsListSnapshot,
@@ -62,6 +67,7 @@ export type {
   TaskEventsSnapshot,
   TaskRunsSnapshot,
   TasksListQuery,
+  RulesListSnapshot,
   RunsListItem,
   RunsListSnapshot,
   RunsQuery,

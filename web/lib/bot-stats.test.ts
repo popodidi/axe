@@ -9,7 +9,6 @@ import {
   type BotData,
 } from "./bot-stats";
 import { asRun, botHold, poolSummary, profileHistory, type BotRun, type Wake } from "./bots";
-import { archiveSummary, botStatus, visibleBots } from "@axe-os/client-core/bots";
 const DAY = 86400000;
 const START = Date.UTC(2026, 10, 1);
 const range = { start: START, end: START + 7 * DAY };

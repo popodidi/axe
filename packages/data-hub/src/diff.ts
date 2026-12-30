@@ -51,6 +51,14 @@ export function viewKey(spec: ViewSpec): string {
       return spec.node === undefined ? "runtimes.list" : `runtimes.list:${spec.node}`;
     case "form.detail":
       return `form.detail:${spec.formId}`;
+    case "bot.detail":
+      return `bot.detail:${spec.bot}`;
+    case "node.detail":
+      return `node.detail:${spec.node}`;
+    case "node.logs":
+      return `node.logs:${spec.node}:${spec.lines ?? ""}`;
+    case "rules.list":
+      return "rules.list";
     case "node.stt":
       return `node.stt:${spec.node}`;
     case "doc.detail":
@@ -352,6 +360,10 @@ export function computePatch(
       }
       return { subId, prevRev, rev, kind: "diff", data: { ...rest, drop, append: lines.slice(kept) } };
     }
+    case "bot.detail":
+    case "node.detail":
+    case "node.logs":
+    case "rules.list":
     case "search.resources":
     case "runtimes.list":
     case "form.detail":

@@ -27,7 +27,7 @@ import {
 import { onNode } from "../../lib/runtimes";
 import { botNodeId, nodeList } from "../../lib/nodes";
 import { type RuntimeReport, type RuntimesView } from "@axe-os/client-core/runtimes";
-import { enrolled, nodeStatus, platform, type NodeView } from "@axe-os/client-core/fleet-nodes";
+import { enrolled, type NodeView } from "@axe-os/client-core/fleet-nodes";
 import {
   Alert,
   AlertDialog,

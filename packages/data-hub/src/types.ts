@@ -3,6 +3,7 @@
  * bounded view specifications, snapshots, incremental diffs, and typed actions.
  * Zero React or Electron dependencies.
  */
+import type { ManageAction, ManageResult, ManageType } from "./manage";
 import type {
   Ask,
   BotRun,
@@ -15,6 +16,7 @@ import type {
   Attachment,
   BlobMeta,
   BotSummary,
+  BotView,
   Chat,
   ChatEditBody,
   ChatMessage,
@@ -29,6 +31,8 @@ import type {
   FormSubmitted,
   MessageEditBody,
   NewBot,
+  NodeDetail,
+  NodeLogs,
   NodeSummary,
   Pin,
   PinAddBody,
@@ -36,6 +40,7 @@ import type {
   PinSetBody,
   ResolvedRef,
   Result,
+  Rule,
   RunLogLine,
   RunLogQuery,
   RunLogReply,
@@ -94,6 +99,15 @@ export type AxeTransport = {
   createBot?(b: NewBot): Promise<Result<BotSummary>>;
   renameBot?(bot: string, to: string): Promise<Result<BotSummary>>;
   listNodes?(signal?: AbortSignal): Promise<Result<NodeSummary[]>>;
+  /** One bot and its channels. */
+  getBot?(name: string, signal?: AbortSignal): Promise<Result<BotView>>;
+  getNode?(name: string, signal?: AbortSignal): Promise<Result<NodeDetail>>;
+  /** The end of a connected node's own log, its last `lines` lines. */
+  getNodeLogs?(name: string, lines?: number, signal?: AbortSignal): Promise<Result<NodeLogs>>;
+  /** The selection rules in the order they win. */
+  listRules?(signal?: AbortSignal): Promise<Result<Rule[]>>;
+  /** Sends one management write (`manage.ts`). */
+  manage?<A extends ManageAction>(a: A): Promise<Result<ManageResult<A["type"]>>>;
   /** `GET /api/runtimes`: a node's runtimes, the default node's without one. */
   getRuntimes?(q?: RuntimesQuery, signal?: AbortSignal): Promise<Result<RuntimesView>>;
   /** `node`: the node it changes; a server with several connected refuses a change that names none. */
@@ -174,7 +188,16 @@ export type ViewSpec =
   | { kind: "chat.messages"; chatId: number; limit: number }
   | { kind: "refs.batch"; refs: string[] }
   | { kind: "bots.list" }
+  | { kind: "bot.detail"; bot: string }
   | { kind: "nodes.list" }
+  | { kind: "node.detail"; node: string }
+  | {
+      kind: "node.logs";
+      node: string;
+      /** The last this many lines (the server's default is 200). */
+      lines?: number;
+    }
+  | { kind: "rules.list" }
   | {
       kind: "runtimes.list";
       /** A node id; omitted: the server's default node. */
@@ -350,6 +373,38 @@ export type FormDetailSnapshot = {
   status: ViewStatus;
   /** `undefined` = not yet loaded; `null` = server returned 404 (forgotten); `FormSubmitted` = current server state. */
   form: FormState | undefined;
+  error: string | null;
+};
+
+export type BotDetailSnapshot = {
+  kind: "bot.detail";
+  bot: string;
+  status: ViewStatus;
+  detail: BotView | null;
+  error: string | null;
+};
+
+export type NodeDetailSnapshot = {
+  kind: "node.detail";
+  node: string;
+  status: ViewStatus;
+  detail: NodeDetail | null;
+  error: string | null;
+};
+
+export type NodeLogsSnapshot = {
+  kind: "node.logs";
+  node: string;
+  lines?: number;
+  status: ViewStatus;
+  log: string[] | null;
+  error: string | null;
+};
+
+export type RulesListSnapshot = {
+  kind: "rules.list";
+  status: ViewStatus;
+  rules: Rule[];
   error: string | null;
 };
 
@@ -666,6 +721,10 @@ export type ViewSnapshot =
   | RuntimesListSnapshot
   | FormDetailSnapshot
   | NodeSttSnapshot
+  | BotDetailSnapshot
+  | NodeDetailSnapshot
+  | NodeLogsSnapshot
+  | RulesListSnapshot
   | DocDetailSnapshot
   | DocLogSnapshot
   | DocCommentsSnapshot
@@ -765,6 +824,14 @@ export type ViewSnapshotFor<S extends ViewSpec> =
                                                 ? StatsFlowSnapshot
                                                 : S extends { kind: "pins.list" }
                                                   ? PinsListSnapshot
+                                                  : S extends { kind: "bot.detail" }
+                                                  ? BotDetailSnapshot
+                                                  : S extends { kind: "node.detail" }
+                                                  ? NodeDetailSnapshot
+                                                  : S extends { kind: "node.logs" }
+                                                  ? NodeLogsSnapshot
+                                                  : S extends { kind: "rules.list" }
+                                                  ? RulesListSnapshot
                                                   : never;
 
 export type ChatsSummaryDiff = {
@@ -864,6 +931,7 @@ export type TouchScope =
   | "bots"
   | "nodes"
   | "runtimes"
+  | "rules"
   | "docs"
   | "blobs"
   | "tasks"
@@ -881,6 +949,7 @@ export type TouchScope =
   | { kind: "search.resources"; q?: string; kinds?: SearchKind[]; scope?: string; limit?: number }
   | { kind: "form.detail"; formId: string }
   | { kind: "node.stt"; node: string }
+  | { kind: "node.logs"; node: string; lines?: number }
   | { kind: "doc.detail"; path: string; version?: string }
   | { kind: "doc.log"; path: string }
   | { kind: "doc.comments"; path: string; version?: string }
@@ -970,7 +1039,8 @@ export type HubAction =
   | { type: "removeNodeStt"; node: string; model: string }
   | ({ type: "addPin" } & PinAddBody)
   | ({ type: "setPin"; item: string } & PinSetBody)
-  | { type: "removePin"; item: string };
+  | { type: "removePin"; item: string }
+  | ManageAction;
 
 export type HubActionResult<A extends HubAction = HubAction> =
   A extends { type: "sendMessage" }
@@ -1019,6 +1089,8 @@ export type HubActionResult<A extends HubAction = HubAction> =
                                   ? Result<null>
                                   : A extends { type: "addPin" | "setPin" | "removePin" }
                                     ? Result<PinList>
+                                    : A extends { type: infer K extends ManageType }
+                                    ? Result<ManageResult<K>>
                                     : Result<unknown>;
 
 export type HubOptions = {

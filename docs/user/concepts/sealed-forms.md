@@ -102,7 +102,7 @@ axe Desktop renders the card in chat
 field controls as runtime sign-in (`sealed-form-fields.tsx`):
 
 - It verifies the link's signed spec in the app and seals the values there
-  to the node's key (`desktop/src/shared/sealing.ts`, the shared
+  to the node's key (`packages/client-core/src/sealing.ts`, the shared
   [`packages/sealed-form`](../../../packages/sealed-form/README.md)); only the
   sealed reply crosses to the app's main process (up to 256 KiB, the
   server's cap) and to `POST /api/forms/<id>/submit`. A file is read in the
