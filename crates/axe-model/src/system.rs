@@ -436,10 +436,10 @@ pub struct System {
     /// The highest number given out.
     pub last: i64,
     ids: u64,
-    /// Something changed that the next pass must look at, and what it saw
-    /// when it last looked.
+    /// Something changed that the next pass must look at, and what it may
+    /// have seen when it last looked.
     look: bool,
-    looked: Vec<(bool, Option<Node>, Option<i64>)>,
+    looked: Vec<Placement>,
     /// How often the owner changed a service.
     changes: u64,
     /// Answers to offers, on their connection: they count at the next pass.
@@ -457,6 +457,8 @@ pub struct System {
 }
 
 type Res<T = ()> = Result<T, String>;
+/// Where each service should run, and the number of its hold.
+type Placement = Vec<(bool, Option<Node>, Option<i64>)>;
 
 macro_rules! need {
     ($cond:expr, $($why:tt)+) => {
@@ -840,6 +842,7 @@ impl System {
         let gone = self.ended.len();
         let cov = std::mem::take(&mut self.cov);
         let mut wrong = String::new();
+        let mut fits: Option<(System, [Vec<Msg>; NODES])> = None;
         let reported = (0..NODES).filter(|n| self.nodes[*n].side.report.is_some());
         let maybe: Vec<Node> = reported.chain(self.ended.iter().map(|e| e.0)).collect();
         for some in 0..(1u32 << (gone + NODES)) {
@@ -852,10 +855,10 @@ impl System {
             }
             let found = s.placement();
             let any = s.nodes.iter().any(|p| p.link.connected());
-            let changed = any && s.look && found != s.looked;
+            let changed = any && s.look && !s.looked.contains(&found);
             // It may have looked by itself: what it saw then is not new.
             if any {
-                (s.look, s.looked) = (false, found);
+                (s.look, s.looked) = (false, vec![found]);
             }
             for (n, told) in told.iter_mut().enumerate() {
                 let side = s.nodes[n].side.clone();
@@ -868,29 +871,38 @@ impl System {
                 }
             }
             match s.synced(seen, &told) {
-                Ok(()) => {
-                    *self = s;
-                    self.cov.merge(&cov);
-                    // A look that changed nothing is not seen, but the
-                    // server knows the node by it.
-                    for n in maybe {
-                        self.nodes[n].known.1 = self.now + 60;
-                    }
-                    for (m, t) in must.iter_mut().zip(told) {
-                        m.extend(t);
-                    }
-                    return Ok(());
-                }
+                Ok(()) => match &mut fits {
+                    // What a look at an ended connection did can also be
+                    // the work of the look after it.
+                    Some((first, _)) => first.looked.extend(s.looked),
+                    None => fits = Some((s, told)),
+                },
                 // The least the server may do says it best.
                 Err(e) if wrong.is_empty() => wrong = e,
                 Err(_) => {}
             }
+            if gone == 0 && fits.is_some() {
+                break;
+            }
         }
-        Err(wrong)
+        let Some((s, told)) = fits else {
+            return Err(wrong);
+        };
+        *self = s;
+        self.cov.merge(&cov);
+        // A look that changed nothing is not seen, but the server knows the
+        // node by it.
+        for n in maybe {
+            self.nodes[n].known.1 = self.now + 60;
+        }
+        for (m, t) in must.iter_mut().zip(told) {
+            m.extend(t);
+        }
+        Ok(())
     }
 
     /// Where each service should run, and who holds it.
-    fn placement(&self) -> Vec<(bool, Option<Node>, Option<i64>)> {
+    fn placement(&self) -> Placement {
         let of = |(i, v): (usize, &Service)| {
             let h = &self.hold[&Work(Kind::Service, i)];
             (v.on, v.on_node, h.number())
