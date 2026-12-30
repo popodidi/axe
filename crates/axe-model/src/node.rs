@@ -101,6 +101,16 @@ pub struct Machine {
     pub services: BTreeMap<usize, Serves>,
     /// What it was last told of its services, and in which message.
     pub declared: Vec<Told>,
+    /// And before that: a node that goes takes no new list.
+    before: Vec<Told>,
+    /// It was unheard for so long that it may have forgotten the services
+    /// it has a number for, until the next list.
+    forgot: bool,
+    /// Its loop has not looked at the last list yet: a new connection
+    /// drops it.
+    unread: bool,
+    /// It may not have read the last list.
+    unsure: bool,
     seq: u64,
     /// The number each service last got a key for.
     keys: BTreeMap<usize, Option<i64>>,
@@ -113,7 +123,9 @@ pub struct Machine {
     old_offers: VecDeque<(Work, i64)>,
     /// Requests of its loop that wait for an answer: it does nothing else.
     pub busy: bool,
-    /// Its loop has written down a request nobody answered.
+    /// The request it waits for is one it writes down first.
+    wrote: bool,
+    /// Its loop has written down a request that was not done.
     pending: bool,
     /// How many seconds its loop was free.
     free: Secs,
@@ -137,12 +149,17 @@ impl Machine {
             runs: BTreeMap::new(),
             services: BTreeMap::new(),
             declared: vec![],
+            before: vec![],
+            forgot: false,
+            unread: false,
+            unsure: false,
             seq: 0,
             keys: BTreeMap::new(),
             rests: BTreeMap::new(),
             offers: VecDeque::new(),
             old_offers: VecDeque::new(),
             busy: false,
+            wrote: false,
             pending: false,
             free: 0,
             said: (false, false),
@@ -166,6 +183,14 @@ impl Machine {
         t.copied()
     }
 
+    /// Whether it may still start service `s` under `number`.
+    fn told(&self, s: usize, number: Option<i64>) -> bool {
+        let old = self.before.iter();
+        let old = old.filter(|_| self.leaves() || self.unread || self.unsure);
+        let mut all = self.declared.iter().chain(old);
+        all.any(|t| t.service == s && t.on && t.number == number)
+    }
+
     /// It has something open in its own books: it does not start on them.
     pub fn unresolved(&self) -> bool {
         self.pending || self.runs.values().any(|m| m.noted)
@@ -179,6 +204,7 @@ impl Machine {
     /// Everything it knew of its connection is void.
     pub fn unlinked(&mut self) {
         self.linked = None;
+        self.unsure |= self.unread;
         self.dialling = false;
         self.old_offers.extend(self.offers.drain(..));
         self.said = (false, false);
@@ -401,6 +427,7 @@ impl Whole {
                 m.busy = false;
                 m.services.clear();
                 m.declared.clear();
+                m.before.clear();
                 m.rests.clear();
                 m.runs.values_mut().for_each(|r| r.pid = None);
                 m.runs.retain(|_, r| r.noted);
@@ -453,8 +480,10 @@ impl Whole {
         let now = self.sys.now;
         for m in self.at.iter_mut().filter(|m| m.on()) {
             m.free += u64::from(!m.busy);
+            m.unread &= m.busy;
             let silence = now - m.heard;
             // The services it held by a number are forgotten, running or not.
+            m.forgot |= silence >= SELF_FENCE;
             if silence > SELF_FENCE && !m.busy {
                 m.declared.retain(|t| t.number.is_none());
             }
@@ -492,19 +521,23 @@ impl Whole {
                 }
             }
             Msg::Services { seq, list } => {
-                (at.seq, at.declared) = (seq, list);
-                self.numbers(n);
+                at.before = std::mem::replace(&mut at.declared, list);
+                (at.seq, at.forgot, at.unread, at.unsure) = (seq, false, true, false);
+                if !at.leaves() {
+                    self.numbers(n);
+                }
             }
             _ => {}
         }
     }
 
-    /// A service that runs without a number has the one it is told of.
+    /// A service that runs without a number has the one it is told of; one
+    /// that is turned off has none.
     fn numbers(&mut self, n: Node) {
         let at = &mut self.at[n];
         let told: Vec<Told> = at.declared.clone();
-        for t in told.iter().filter(|t| t.on) {
-            if let Some(p) = at.services.get_mut(&t.service).filter(|p| !p.stopping) {
+        for t in &told {
+            if let Some(p) = at.services.get_mut(&t.service) {
                 if p.number.is_none() || t.number.is_none() {
                     p.number = t.number;
                 }
@@ -531,7 +564,8 @@ impl Whole {
         let now = self.sys.now;
         let at = &mut self.at[n];
         at.busy = false;
-        at.pending = false;
+        let refused = matches!(call, Some((_, Reply::Refused)));
+        at.pending &= !at.wrote || refused;
         if let Some(m) = noted.and_then(|r| at.runs.get_mut(&r)) {
             m.noted = true;
         }
@@ -603,7 +637,8 @@ impl Whole {
                 self.may_ask(n, work, number, run, ask)?;
                 let at = &mut self.at[n];
                 at.busy = true;
-                at.pending |= !matches!(ask, Ask::Key | Ask::Activity | Ask::Notice);
+                at.wrote = !matches!(ask, Ask::Key | Ask::Activity | Ask::Notice);
+                at.pending |= at.wrote;
                 match ask {
                     Ask::Key if work.0 == Kind::Service => drop(at.keys.insert(work.1, number)),
                     Ask::Finish(_) => at.runs.get_mut(&run.unwrap()).unwrap().told = true,
@@ -618,8 +653,9 @@ impl Whole {
                 self.at[n].busy = true;
             }
             Saw::AsksOther(noted) => {
-                self.at[n].busy = true;
-                self.at[n].pending |= noted;
+                let at = &mut self.at[n];
+                (at.busy, at.wrote) = (true, noted);
+                at.pending |= noted;
             }
             Saw::GivesUp(None) => self.at[n].dialling = false,
             Saw::GivesUp(Some(over)) => self.at[n].busy &= !over,
@@ -651,10 +687,21 @@ impl Whole {
                 need!(left == 0, "node {n} stopped and left {left} processes");
                 at.unlinked();
                 (at.life, at.busy, at.declared) = (Life::Off, false, vec![]);
+                at.before.clear();
                 at.runs.retain(|_, m| m.noted);
                 at.owed.clear();
                 self.sys.nodes[n].calls.clear();
                 self.sys.cov.join("told to stop with no server, it stops all");
+            }
+            // Its server does not know it any more, and says so.
+            Saw::Exits(_) if self.sys.nodes[n].removed => {
+                let at = &mut self.at[n];
+                at.unlinked();
+                (at.life, at.busy, at.declared) = (Life::Off, false, vec![]);
+                at.before.clear();
+                at.runs.clear();
+                at.services.clear();
+                at.owed.clear();
             }
             Saw::Exits(well) => {
                 need!(
@@ -671,6 +718,7 @@ impl Whole {
                 let at = &mut self.at[n];
                 at.unlinked();
                 (at.life, at.busy, at.declared) = (Life::Off, false, vec![]);
+                at.before.clear();
                 at.owed.clear();
                 self.sys.cov.join("told to go, it ends with nothing open");
             }
@@ -697,13 +745,15 @@ impl Whole {
         let at = &self.at[n];
         let what = format!("node {n} asks {ask:?} for {work} under {number:?} (run {run:?})");
         need!(at.on(), "{what}, but it is off");
-        need!(!at.busy, "{what}, but it waits for another answer");
+        // One told to stop makes no request a second time.
+        let stops = matches!(at.life, Life::Stopping(_));
+        need!(!at.busy || stops, "{what}, but it waits for another answer");
         if work.0 == Kind::Service {
             let told = at.wants(work.1);
             return match ask {
                 Ask::Key => {
                     need!(
-                        told.is_some_and(|t| t.number == number),
+                        at.told(work.1, number),
                         "{what}, but was told {told:?}"
                     );
                     Ok(())
@@ -717,7 +767,7 @@ impl Whole {
             need!(offered, "{what}, but was offered {:?}", at.offers);
             return Ok(());
         }
-        if ask == Ask::Start || ask == Ask::GiveBack {
+        if matches!(ask, Ask::Start | Ask::GiveBack | Ask::Block) {
             return Ok(());
         }
         let ends = match at.life {
@@ -728,7 +778,7 @@ impl Whole {
         let mine = run.and_then(|r| self.at[n].runs.get_mut(&r));
         // One it ends before its process was there.
         if let Some(m) = mine.filter(|m| ends && m.pid.is_none()) {
-            m.ends.insert(End::NodeStopped);
+            m.ends.extend([End::NodeStopped, End::Crash]);
         }
         let at = &self.at[n];
         let mine = run.and_then(|r| at.runs.get(&r));
@@ -776,7 +826,7 @@ impl Whole {
             // long unheard: that ends at once ([`Whole::duties`]).
             let late = fenced && number.is_some();
             need!(
-                (late || told.is_some_and(|t| Some(t.number) == number)) && !at.leaves(),
+                late || number.is_some_and(|f| at.told(work.1, f)),
                 "{work} starts on node {n} under {number:?}, which was told {told:?}"
             );
             let new = Serves {
@@ -965,10 +1015,13 @@ impl Whole {
             }
         }
         for s in 0..SERVICES {
+            if at.unsure {
+                continue;
+            }
             let want = at.wants(s).filter(|_| !at.leaves());
             let has = at.services.get(&s);
             let rests = at.rests.get(&s).is_some_and(|t| *t >= now);
-            let forgets = |t: &Told| t.number.is_some() && now - at.heard >= SELF_FENCE;
+            let forgets = |t: &Told| t.number.is_some() && at.forgot;
             match (want, has) {
                 (Some(t), None) if !rests && !forgets(&t) => {
                     out.push(looped(format!("start service {s} under {:?}", t.number)));
@@ -1164,9 +1217,12 @@ impl Whole {
             Do::Hear(n) => reach(n) && peer(n).link.connected() && !peer(n).link.up.is_empty(),
             // The driver knows what is there.
             Do::Arrive(n, ..) | Do::Dial(n) | Do::Connect(n) => reach(n) && at(n).on(),
-            Do::End(n, w, _) => {
+            Do::End(n, w, end) => {
                 let mut runs = at(n).runs.values();
+                // After one more it would wait for its owner to the end.
+                let pauses = w.0 == Kind::Bot && self.sys.bots[w.1].failed >= 2;
                 w.0 != Kind::Service
+                    && !(end == End::Crash && pauses)
                     && runs.any(|m| m.work == w && m.pid.is_some() && m.ends.is_empty())
             }
             Do::Fail(n, s) => at(n).services.get(&s).is_some_and(|p| !p.stopping),

@@ -291,7 +291,7 @@ impl Rig {
                 json!({"task": self.tasks[c.work.1], "claim": claim(), "wait": 1,
                     "note": "no runtime"}),
             ),
-            Ask::Notice => unreachable!("not an operation"),
+            Ask::Block | Ask::Notice => unreachable!("not made up"),
         };
         b["fence"] = json!(number);
         json!({"dispatcher": NODE[n], "generation": self.generation[n],

@@ -204,11 +204,12 @@ pub fn text(r: &Response) -> String {
 /// What the server says when it refuses a request for the reasons the model
 /// knows. Any other failure is not a refusal.
 pub fn refused(r: &Response) -> Result<Reply, String> {
-    const WHY: [&str; 4] = [
+    const WHY: [&str; 5] = [
         "task no longer claimed",
         "claim does not belong to dispatcher",
         "is stopped",
         " runs on ",
+        "stale dispatcher ownership",
     ];
     let said = text(r);
     match matches!(r.status, 400..=409) && WHY.iter().any(|w| said.contains(w)) {
@@ -723,7 +724,7 @@ impl<M: DerefMut<Target = System>> Beside<M> {
                     run = v.as_i64();
                     Reply::Started(0)
                 }
-                Ask::Cut | Ask::GiveBack => Reply::Said(v == true),
+                Ask::Cut | Ask::GiveBack | Ask::Block => Reply::Said(v == true),
                 Ask::Finish(_) => Reply::Said(v == true),
                 Ask::Key => {
                     let secret = v["token"].as_str().unwrap().to_string();
@@ -734,7 +735,13 @@ impl<M: DerefMut<Target = System>> Beside<M> {
             },
             _ => refused(r)?,
         };
+        let removed = self.model.nodes[n].removed;
         let want = self.model.arrive(n, id, lost, got == Reply::Unknown)?;
+        // Nothing of a removed node counts; which word says so is no matter.
+        let none = |r: Reply| matches!(r, Reply::Stale | Reply::Refused);
+        if removed && none(want) && none(got) {
+            return Ok(got);
+        }
         let full = want;
         let (want, new) = match want {
             Reply::Claimed(Some(r)) => (Reply::Claimed(Some(0)), Some(r)),

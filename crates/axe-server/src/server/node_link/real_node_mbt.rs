@@ -582,6 +582,7 @@ impl Rig {
                 };
                 of_run(false, Ask::Finish(end))
             }
+            "block" => Ok(Heard::Ask(task()?, number, None, Ask::Block)),
             "bot_started" | "started" => Ok(Heard::Loop(true)),
             "events" | "task" | "session" | "runtime_layers" | "routine_profile" => {
                 Ok(Heard::Loop(false))
@@ -712,8 +713,9 @@ impl Rig {
                     };
                     let before = name.and_then(|k| self.at[n].made.get(k));
                     let calls = &self.b.model.nodes[n].calls;
-                    let again = before
-                        .filter(|(id, _)| ask != Ask::Notice || calls.iter().any(|c| c.id == *id));
+                    // The models forget the requests of a removed node.
+                    let gone = ask == Ask::Notice || self.b.model.nodes[n].removed;
+                    let again = before.filter(|(id, _)| !gone || calls.iter().any(|c| c.id == *id));
                     let id = match again {
                         Some((id, said)) => {
                             if ask != Ask::Notice && *said != v {

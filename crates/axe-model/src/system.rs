@@ -167,6 +167,8 @@ pub enum Ask {
     Finish(End),
     /// It has nothing to run the task it claimed with.
     GiveBack,
+    /// It cannot start the task it claimed: its owner has to look.
+    Block,
     /// Its bot should know of a service.
     Notice,
 }
@@ -447,6 +449,8 @@ pub struct System {
     pub nodes: Vec<Peer>,
     /// The highest number given out.
     pub last: i64,
+    /// What it was when this pass looked at the services.
+    floor: i64,
     ids: u64,
     /// Something changed that the next pass must look at, and what it may
     /// have seen when it last looked.
@@ -528,7 +532,8 @@ impl System {
             bots: vec![
                 Bot {
                     woken: true,
-                    open: None
+                    open: None,
+                    failed: 0,
                 };
                 BOTS
             ],
@@ -542,6 +547,7 @@ impl System {
                 .collect(),
             nodes: vec![peer; NODES],
             last: 0,
+            floor: 0,
             ids: 0,
             look: true,
             looked: vec![],
@@ -872,11 +878,13 @@ impl System {
     /// at once when the node or the owner said something new, and now and
     /// then by itself: either may be seen.
     fn sync(&mut self, seen: &Passed, must: &mut [Vec<Msg>; NODES]) -> Res {
+        self.floor = self.last;
         let gone = self.ended.len();
         let cov = std::mem::take(&mut self.cov);
         let mut wrong = String::new();
         let mut fits: Option<(System, [Vec<Msg>; NODES])> = None;
         let reported = (0..NODES).filter(|n| self.nodes[*n].side.report.is_some());
+        if std::env::var_os("AXE_MBT_TRACE").is_some() { println!("  DBG reports {:?} ended {:?} last {} look {} seen {:?} hold {:?}", self.nodes.iter().map(|n| (&n.side.report, n.side.news, &n.side.sent)).collect::<Vec<_>>(), self.ended, self.last, self.look, seen.services, (0..SERVICES).map(|i| (self.services[i].on_node, self.hold[&Work(Kind::Service, i)].state)).collect::<Vec<_>>()); }
         let maybe: Vec<Node> = reported.chain(self.ended.iter().map(|e| e.0)).collect();
         for some in 0..(1u32 << (gone + NODES)) {
             let mut s = self.clone();
@@ -914,6 +922,7 @@ impl System {
                     None => fits = Some((s, told)),
                 },
                 // The least the server may do says it best.
+                Err(e) if std::env::var_os("AXE_MBT_TRACE").is_some() && { println!("  combination {some}: {e}"); false } => {}
                 Err(e) if wrong.is_empty() => wrong = e,
                 Err(_) => {}
             }
@@ -1060,8 +1069,8 @@ impl System {
                     // Which number is the server's to choose, above all before.
                     let number = seen.services[i]
                         .map(|(_, f, _)| f)
-                        .filter(|f| *f > self.last)?;
-                    self.last = number;
+                        .filter(|f| *f > self.floor)?;
+                    self.last = self.last.max(number);
                     self.cov.guard("a service goes to its node", true);
                     let e = self.holder(w, "is taken", |h| h.take(n, number, now));
                     self.announced(w, e);
@@ -1100,7 +1109,7 @@ impl System {
         self.hold[&w].free()
             && match w.0 {
                 Kind::Task => self.tasks[w.1].ready(self.now),
-                Kind::Bot => self.bots[w.1].woken && self.bots[w.1].open.is_none(),
+                Kind::Bot => self.bots[w.1].ready(),
                 Kind::Service => false,
             }
     }
@@ -1387,6 +1396,7 @@ impl System {
     /// The server hears `m` of `n`; the messages it sends at once.
     fn heard(&mut self, n: Node, m: Msg, old: bool) -> Vec<Msg> {
         let now = self.now;
+        if std::env::var_os("AXE_MBT_TRACE").is_some() { println!("  DBG heard {n} {m:?} old {old}"); }
         let mut out = vec![];
         match m {
             Msg::Read if !old => self.nodes[n].known = (now + 60, now + 60),
@@ -1554,7 +1564,7 @@ impl System {
         if call.ask == Ask::Claim {
             let may = match w.0 {
                 Kind::Task => self.tasks[w.1].ready(now) && !self.nodes[n].draining,
-                _ => self.bots[w.1].woken && self.bots[w.1].open.is_none(),
+                _ => self.bots[w.1].ready(),
             };
             if !counts {
                 return Reply::NotClaimed;
@@ -1644,6 +1654,14 @@ impl System {
                 let had = self.tasks[w.1].claim == Some((n, number));
                 if had {
                     self.tasks[w.1].put(TaskState::Pending(now + 1));
+                }
+                self.settle(w, n, number);
+                Reply::Said(had)
+            }
+            Ask::Block => {
+                let had = self.tasks[w.1].claim == Some((n, number));
+                if had {
+                    self.tasks[w.1].put(TaskState::Escalated);
                 }
                 self.settle(w, n, number);
                 Reply::Said(had)
@@ -1846,12 +1864,17 @@ impl System {
             if self.hold[&w].node() != Some(n) {
                 continue;
             }
+            // The key of a service stays good until it starts again.
+            let key = self.services.get(w.1).and_then(|s| s.key);
             let e = self.holder(w, "its node starts anew", |h| h.removed(n));
             if e.is_some() {
                 self.cov
                     .join(format!("node starts anew, taken away: {}", w.0.name()));
             }
             self.announced(w, e);
+            if w.0 == Kind::Service {
+                self.services[w.1].key = key;
+            }
         }
         for t in &mut self.tasks {
             if t.claim.is_some_and(|c| c.0 == n) || t.open.is_some_and(|o| o.node == n) {
