@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { ViewPatch } from "@axe-os/data-hub";
 import type { BridgeEvent } from "@axe-os/client-core";
-import { CH, blobUrl, htmlFrameUrl, type AppKeyEvent, type AxeApi, type ChatShortcutEvent, type CloseActivePaneCommand, type ConnState, type NewTabCommand, type SelectTabCommand, type SettingsSection, type WindowState } from "../shared/ipc";
+import { CH, blobUrl, htmlFrameUrl, type AppKeyEvent, type AxeApi, type ChatShortcutEvent, type CloseActivePaneCommand, type ConnState, type FoundInView, type NewTabCommand, type SelectTabCommand, type SettingsSection, type WindowState } from "../shared/ipc";
 import type { PairingRequest, ProfilesState } from "../shared/profiles";
 import type { UpdateState } from "../shared/updates";
 import type { BrowserEvent } from "../shared/browser";
@@ -50,6 +50,8 @@ const api: AxeApi = {
   browserSetZoom: (paneId, zoomFactor) => ipcRenderer.invoke(CH.browserSetZoom, paneId, zoomFactor),
   browserDestroy: (paneId) => ipcRenderer.send(CH.browserDestroy, paneId),
   browserSetOccluded: (occluded) => ipcRenderer.send(CH.browserSetOccluded, occluded),
+  findInView: (paneId, req, focus) => ipcRenderer.invoke(CH.findInView, paneId, req, focus),
+  onFoundInView: (cb) => listen<FoundInView>(CH.foundInView, cb),
   onBrowserEvent: (cb) => listen<BrowserEvent>(CH.browserEvent, cb),
   widgetLoadManifest: (manifestRef) => ipcRenderer.invoke(CH.widgetLoadManifest, manifestRef),
   widgetMount: (paneId, opts) => ipcRenderer.invoke(CH.widgetMount, paneId, opts),

@@ -8,7 +8,7 @@ import controls from "./telemetry-controls.json";
 /** Key chords the app acts on. Any other key is never looked at. */
 export const SHORTCUT_NAMES = [
   "search", "take_over", "toggle_chat_visibility", "toggle_chat_layout", "close_pane", "new_tab", "select_tab",
-  "zoom_in", "zoom_out", "zoom_reset", "split_right", "split_down", "toggle_zoom", "cycle_pane", "focus_pane", "resize_pane", "focus_address",
+  "zoom_in", "zoom_out", "zoom_reset", "split_right", "split_down", "toggle_zoom", "cycle_pane", "focus_pane", "resize_pane", "focus_address", "find",
 ] as const;
 export type ShortcutName = (typeof SHORTCUT_NAMES)[number];
 

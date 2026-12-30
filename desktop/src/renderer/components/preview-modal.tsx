@@ -29,6 +29,8 @@ import { useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
 import { PaneHeaderSlotContext, type PaneHeaderSlotContextValue } from "../canvas/pane-header-slot";
 import { CloseIcon, SplitRightIcon } from "../canvas/pane-icons";
+import { FindContext, PREVIEW, useFind, type FindScope } from "../find/find";
+import { FindBar, useFindBar } from "../find/find-bar";
 import { BlobPreset } from "../canvas/presets/blob-preset";
 import { BrowserPreset } from "../canvas/presets/browser-preset";
 import { DocPreset } from "../canvas/presets/doc-preset";
@@ -531,6 +533,19 @@ export function PreviewModal({
     return nextPreviewPaneId(item.kind);
   }, [itemKey, item.kind]);
 
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const [sheetWidth, setSheetWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = sheetRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setSheetWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const find = useFind(PREVIEW, `${PREVIEW} ${itemKey}`);
+  const findBar = useFindBar(find, sheetWidth);
+  const findScope = useMemo<FindScope>(() => ({ find, box: sheetRef }), [find]);
+
   const [headerMeta, setHeaderMeta] = useState<{ key: string; title: string; badge?: PaneBadge }>(() => ({
     key: itemKey,
     title: initialTitleFor(item),
@@ -656,14 +671,17 @@ export function PreviewModal({
       onClick={onClose}
     >
       <div data-command="preview.close"
+        ref={sheetRef}
         className={styles.sheet}
         data-kind={item.kind}
         data-testid="preview-modal"
         onClick={(e) => e.stopPropagation()}
       >
         <PaneHeaderSlotContext.Provider value={headerSlotCtx}>
-          <header className={styles.header}>
-            <div className={styles.headerLeft}>
+        <FindContext.Provider value={findScope}>
+          <header className={styles.header} data-find-full={findBar.full ? "" : undefined}>
+            {findBar.open && <FindBar find={find} name={title} />}
+            <div className={styles.headerLeft} hidden={findBar.open}>
               <div ref={setPrimaryEl} className={styles.primarySlot} hidden={!hasCustomPrimary} />
               {!hasCustomPrimary && (
                 <>
@@ -680,7 +698,7 @@ export function PreviewModal({
               )}
             </div>
 
-            <div className={styles.actions}>
+            <div className={styles.actions} hidden={findBar.full}>
               <div ref={setExtraActionsEl} className={styles.extraSlot} hidden={!hasExtraActions} />
               {item.kind === "local_image" && (
                 <>
@@ -761,6 +779,7 @@ export function PreviewModal({
               viewRef={viewRef}
             />
           )}
+        </FindContext.Provider>
         </PaneHeaderSlotContext.Provider>
       </div>
     </div>

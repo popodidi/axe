@@ -52,14 +52,15 @@ import {
   CANVAS_NATIVE_VIEW_RADIUS,
   OVERLAY_NATIVE_VIEW_RADIUS,
 } from "../shared/browser";
-import type { Result } from "../shared/ipc";
+import type { FoundInView, Result } from "../shared/ipc";
 import { mediaLink, menuEntries, overSelection, pageMedia, toTemplate, type MenuChoice, type PageMedia } from "./context-menu";
 import type { Original, Originals } from "./originals";
 import { matchChatShortcut, matchTabNumberShortcut, type ChatShortcutCommand, type TabNumber } from "../shared/shortcuts";
-import { isChildViewAppKey, isClosePaneShortcut, isFocusAddressShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
+import { isChildViewAppKey, isClosePaneShortcut, isFindKey, isFocusAddressShortcut, isNewTabShortcut, type BeforeInputLike } from "./close-pane-shortcut";
 import { WEB_PREFERENCES } from "./security";
+import { ViewFind, type FindContents } from "./view-find";
 
-export interface BrowserWebContentsLike {
+export interface BrowserWebContentsLike extends FindContents {
   loadURL(url: string): Promise<void>;
   getURL(): string;
   getTitle(): string;
@@ -69,9 +70,7 @@ export interface BrowserWebContentsLike {
   setZoomMode?(mode: "default" | "isolated" | "manual" | "disabled"): void;
   reload(): void;
   stop(): void;
-  isDestroyed(): boolean;
   isFocused?(): boolean;
-  focus?(): void;
   capturePage?(rect?: Electron.Rectangle): Promise<NativeImage>;
   close?: () => void;
   destroy?: () => void;
@@ -86,7 +85,6 @@ export interface BrowserWebContentsLike {
   goBack?: () => void;
   goForward?: () => void;
   setWindowOpenHandler(handler: (details: { url: string; disposition?: string }) => { action: "deny" }): void;
-  on(event: string, listener: (...args: unknown[]) => void): unknown;
   removeAllListeners(event?: string): unknown;
 }
 
@@ -128,6 +126,8 @@ export interface BrowserViewManagerDeps {
   /** Best-effort server-side session revocation (`POST /api/session-end`). */
   revokeControlPlaneSession?: (cookieHeader: string, serverUrl?: string) => Promise<void>;
   emit: (event: BrowserEvent) => void;
+  /** How many matches find has in a pane's page. */
+  onFound?: (found: FoundInView) => void;
   /** Opens an address in the system browser, or says why not. */
   openExternal?: (url: string) => Promise<Result<null>>;
   copy?: (text: string) => void;
@@ -170,6 +170,7 @@ type ManagedView = {
   attached: boolean;
   state: BrowserPaneState;
   handoffInFlight: boolean;
+  find: ViewFind;
   authRecoveryAttempted: boolean;
 };
 
@@ -464,6 +465,7 @@ export class BrowserViewManager {
         overlay,
         attached: false,
         handoffInFlight: false,
+        find: new ViewFind(view.webContents, (n) => this.deps.onFound?.({ paneId, ...n })),
         authRecoveryAttempted: false,
         state: {
           paneId,
@@ -747,6 +749,11 @@ export class BrowserViewManager {
       this.syncAllVisibility();
     }
     this.deps.emit(evicted ? { type: "destroyed", paneId, evicted } : { type: "destroyed", paneId });
+  }
+
+  /** Find in a pane's page; undefined without one. */
+  find(paneId: string): ViewFind | undefined {
+    return this.views.get(paneId)?.find;
   }
 
   /** Forwards a safe target to the host's canvas router (never an unmanaged native popup). */
@@ -1272,6 +1279,11 @@ export class BrowserViewManager {
     wc.on("before-input-event", (e: unknown, input: unknown) => {
       if (!input || typeof input !== "object") return;
       const inp = input as BeforeInputLike;
+      if (isFindKey(inp, managed.find.open)) {
+        (e as { preventDefault(): void }).preventDefault();
+        this.deps.onAppKey?.(inp);
+        return;
+      }
       if (managed.overlay) {
         if (inp.type === "keyDown" && inp.key === "Escape" && !inp.meta && !inp.control && !inp.alt && !inp.shift) {
           (e as { preventDefault(): void }).preventDefault();

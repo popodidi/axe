@@ -1023,6 +1023,7 @@ app.whenReady().then(async () => {
     requestControlPlaneSession: () => bridge.createBrowserSession(),
     revokeControlPlaneSession: (cookieHeader, serverUrl) => bridge.endBrowserSession(cookieHeader, serverUrl),
     emit: (event) => send(CH.browserEvent, event),
+    onFound: (found) => send(CH.foundInView, found),
     openExternal: async (url) => {
       const no = externalRefusal(url, bridge.serverUrl);
       if (no) return { ok: false, status: 403, error: no };
@@ -1072,6 +1073,7 @@ app.whenReady().then(async () => {
   widgetViews = new WidgetViewManager({
     ...viewDeps,
     emit: (event) => send(CH.widgetEvent, event),
+    onFound: (found) => send(CH.foundInView, found),
     onCloseActivePane: (paneId) => dispatchCloseActivePane("child-view", paneId),
     onNewTab: () => dispatchNewTab("child-view"),
     onChatShortcut: (command) => dispatchChatShortcut(command, "child-view"),

@@ -10,6 +10,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { buildFlow, groupTasks, nameStrands, ownerKey, plural, runCount } from "@axe-os/client-core";
+import { usePageFind } from "../../find/find";
 import type { CanvasBoxHost, LinkModifiers, PaneInstance } from "../../../shared/canvas/contract";
 import { useConfigure, useTaskPane } from "./overview-parts";
 import { loadOf, usePulseData } from "./pulse-data";
@@ -20,6 +21,7 @@ import type { Lens } from "./pulse-stats";
 import styles from "./pulse-preset.module.css";
 
 export function PulsePreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxHost }) {
+  usePageFind();
   const configure = useConfigure(pane, host);
   const bot = typeof pane.config.bot === "string" ? pane.config.bot : "";
   const lens: Lens = pane.config.lens === "runs" ? "runs" : "you";

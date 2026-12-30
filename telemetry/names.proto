@@ -767,11 +767,13 @@ enum Channel {
   CHANNEL_LINK_MENU = 157 [(name) = "link-menu"];
   CHANNEL_TERMINAL = 158;
   CHANNEL_TERMINAL_EVENT = 159 [(name) = "terminal-event"];
-  CHANNEL_START_LIVE = 160 [(name) = "start-live"];
-  CHANNEL_LIVE_AUDIO = 161 [(name) = "live-audio"];
-  CHANNEL_END_LIVE = 162 [(name) = "end-live"];
-  CHANNEL_LIVE_TEXT = 163 [(name) = "live-text"];
-  CHANNEL_WINDOW_CLOSED = 164 [(name) = "window-closed"];
+  CHANNEL_FIND_IN_VIEW = 160 [(name) = "find-in-view"];
+  CHANNEL_FOUND_IN_VIEW = 161 [(name) = "found-in-view"];
+  CHANNEL_START_LIVE = 162 [(name) = "start-live"];
+  CHANNEL_LIVE_AUDIO = 163 [(name) = "live-audio"];
+  CHANNEL_END_LIVE = 164 [(name) = "end-live"];
+  CHANNEL_LIVE_TEXT = 165 [(name) = "live-text"];
+  CHANNEL_WINDOW_CLOSED = 166 [(name) = "window-closed"];
 }
 
 // What you did to the data the window shows.
@@ -1280,6 +1282,7 @@ enum Shortcut {
   SHORTCUT_FOCUS_PANE = 16;
   SHORTCUT_RESIZE_PANE = 17;
   SHORTCUT_FOCUS_ADDRESS = 18;
+  SHORTCUT_FIND = 19;
 }
 
 // A type of pane. A widget you installed is only ever `custom`.

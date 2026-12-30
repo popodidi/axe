@@ -26,6 +26,7 @@ import {
 import type { DocCommentsSnapshot, DocDetailSnapshot, DocLogSnapshot } from "@axe-os/data-hub";
 import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { unwrap, useAxe } from "../../api";
+import { usePageFind } from "../../find/find";
 import { useWorkspaceStore } from "../../workspace-store";
 import { linkOptions } from "../../link-router";
 import { useLinkDispatch } from "../link-context";
@@ -141,6 +142,9 @@ export function DocPreset({ pane, host }: { pane: PaneInstance; host: CanvasBoxH
     if (!doc || doc.kind === "folder") return null;
     return docKind(doc.path, doc.content ?? "", doc.content_type);
   }, [doc]);
+
+  // A stored page runs in a frame of its own, which find cannot see into.
+  usePageFind(!!doc && singleKind !== "html" && singleKind !== "image" && singleKind !== "binary");
 
   const isMarkdown = useMemo(() => {
     if (!doc) return false;
