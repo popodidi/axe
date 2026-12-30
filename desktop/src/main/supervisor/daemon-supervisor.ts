@@ -10,6 +10,8 @@
  * after an upgrade) from `status` alone.
  */
 
+import type { Clock } from "./daemon-files";
+
 export type DaemonName = "server" | "node";
 
 export type DaemonSpec = {
@@ -52,6 +54,27 @@ export type StopOptions = {
 
 export class DrainTimeout extends Error {}
 
+/** `status` could not read how the daemon stands (`launchctl print` failed
+ * or timed out). It says nothing about the daemon: never take it for
+ * stopped, and never stop or replace a daemon because of it. */
+export class StatusUnknown extends Error {}
+
+/** How long an action looks again when it cannot read a status. */
+const READ_MS = 5000;
+
+/** A status an action (a start or a stop) depends on: a failed read is
+ * tried again until `until`, then throws `StatusUnknown`. */
+export async function readStatus(sup: Pick<DaemonSupervisor, "status">, name: DaemonName, clock: Clock, until = clock.now() + READ_MS): Promise<DaemonStatus> {
+  for (;;) {
+    try {
+      return await sup.status(name);
+    } catch (e) {
+      if (!(e instanceof StatusUnknown) || clock.now() >= until) throw e;
+      await clock.wait(500);
+    }
+  }
+}
+
 export interface DaemonSupervisor {
   /** Loads and starts the daemon (replacing one already loaded under the
    * name); it restarts after a crash, not after a clean exit. */
@@ -61,5 +84,6 @@ export interface DaemonSupervisor {
   stop(name: DaemonName, opts?: StopOptions): Promise<void>;
   /** Kills and starts the loaded daemon again with the same spec. */
   restart(name: DaemonName): Promise<void>;
+  /** One read; `StatusUnknown` when it fails. */
   status(name: DaemonName): Promise<DaemonStatus>;
 }

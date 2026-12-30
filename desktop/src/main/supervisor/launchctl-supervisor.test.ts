@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DrainTimeout, type DaemonSpec } from "./daemon-supervisor";
+import { DrainTimeout, StatusUnknown, type DaemonSpec } from "./daemon-supervisor";
 import { LaunchctlSupervisor, parsePrint, plist, plistEnv, type Exec } from "./launchctl-supervisor";
 
 const PRINT_RUNNING = `gui/501/io.axe-os.server = {
@@ -88,9 +88,20 @@ const AXE = { prefix: "io.axe-os", bundleId: "io.axe-os.desktop" };
 function setup(o: { drainTicks?: number; app?: { prefix: string; bundleId: string } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "axe-launchctl-"));
   const d = fakeLaunchd(o);
+  // `prints`: how many of the next `print`s fail.
+  const broken = { prints: 0, after: (_cmd: string) => {} };
+  const exec: Exec = async (args) => {
+    if (args[0] === "print" && broken.prints > 0) {
+      broken.prints--;
+      return { code: 125, stdout: "", stderr: "Domain does not support specified action\n" };
+    }
+    const r = await d.exec(args);
+    broken.after(args[0]);
+    return r;
+  };
   let t = 0;
-  const sup = new LaunchctlSupervisor({ uid: 501, agentsDir: join(dir, "LaunchAgents"), ...(o.app ?? AXE), exec: d.exec, now: () => t, wait: async (ms) => void (t += ms), pollMs: 1000 });
-  return { dir, sup, ...d };
+  const sup = new LaunchctlSupervisor({ uid: 501, agentsDir: join(dir, "LaunchAgents"), ...(o.app ?? AXE), exec, now: () => t, wait: async (ms) => void (t += ms), pollMs: 1000 });
+  return { dir, sup, broken, ...d };
 }
 
 const spec = (dir: string, over: Partial<DaemonSpec> = {}): DaemonSpec => ({
@@ -106,6 +117,33 @@ const spec = (dir: string, over: Partial<DaemonSpec> = {}): DaemonSpec => ({
 });
 
 describe("LaunchctlSupervisor", () => {
+  it("says a failed print is not known, with its exit code, and never absent", async () => {
+    const { dir, sup, jobs, broken } = setup();
+    await sup.start(spec(dir));
+    broken.prints = 1;
+    const e = await sup.status("server").catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(StatusUnknown);
+    expect((e as Error).message).toBe("launchctl print gui/501/io.axe-os.server: exit 125: Domain does not support specified action");
+    expect(await sup.status("server")).toMatchObject({ state: "running" });
+    // For good: a stop gives up and leaves the daemon and its plist.
+    broken.prints = Infinity;
+    await expect(sup.stop("server")).rejects.toBeInstanceOf(StatusUnknown);
+    expect(jobs.has("io.axe-os.server")).toBe(true);
+    expect(existsSync(join(dir, "LaunchAgents", "io.axe-os.server.plist"))).toBe(true);
+  });
+
+  it("goes on with a replacement and a drain when a print fails on the way", async () => {
+    const { dir, sup, calls, jobs, broken } = setup();
+    await sup.start(spec(dir));
+    broken.after = (cmd) => void (cmd === "bootout" && (broken.prints = 2));
+    await sup.start(spec(dir));
+    expect(calls.at(-1)).toContain("bootstrap");
+    expect(jobs.has("io.axe-os.server")).toBe(true);
+    broken.after = (cmd) => void (cmd === "kill" && (broken.prints = 2));
+    await sup.stop("server", { drain: { signal: "SIGUSR1", timeoutMs: 60_000 } });
+    expect(jobs.has("io.axe-os.server")).toBe(false);
+  });
+
   it("writes the LaunchAgent and bootstraps it in the user's GUI domain", async () => {
     const { dir, sup, calls, jobs } = setup();
     await sup.start(spec(dir));
