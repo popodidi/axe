@@ -43,8 +43,9 @@ case $platform in
   android)
     device=$(adb get-serialno)
     adb install -r "$app"
-    # The phone's own localhost:8787 is the made-up server, as on a simulator.
-    adb reverse tcp:8787 tcp:8787
+    # The phone's own localhost:8787 is the made-up server, as on a simulator;
+    # each time the connection to the phone breaks off, this is gone with it.
+    reach() { timeout 60 adb wait-for-device && adb reverse tcp:8787 tcp:8787 > /dev/null; }
     # Under reduced motion the working mark keeps still. Maestro waits for a
     # still screen before each step.
     adb shell settings put global animator_duration_scale 0
@@ -69,6 +70,7 @@ print(found[-1] if found else sys.exit("no such simulator: " + os.environ["DEVIC
     # A simulator asks through its Mac.
     look() { dscacheutil -q host -a name "$1" > /dev/null || true; }
     radio() { :; }
+    reach() { :; }
     large() { xcrun simctl ui "$device" content_size accessibility-extra-extra-extra-large; }
     mode() { xcrun simctl ui "$device" appearance "$1"; }
     ;;
@@ -76,18 +78,18 @@ print(found[-1] if found else sys.exit("no such simulator: " + os.environ["DEVIC
 esac
 
 walk() { # <flow> <light|dark> <log dir> <seconds>
-  mode "$2"
   # Maestro can lose its helper on the phone, and then stops or hangs for good
   # (exit 142 here): it starts over once. A walk that fails is not tried again.
   local try end
   for try in 1 2; do
     rm -rf "$out/$3"
+    reach
+    mode "$2"
     end=0
     perl -e 'alarm shift; exec @ARGV' "$4" \
       "$tool/maestro/bin/maestro" --device "$device" test -e MODE="$2" --debug-output "$out/$3" --flatten-debug-output "$here/$1" || end=$?
     [ "$end" = 142 ] || { [ "$end" != 0 ] && grep -q "DeviceServerDiedException" "$out/$3/maestro.log"; } || break
     echo "$1 lost the phone (try $try)" >&2
-    [ "$platform" != android ] || timeout 60 adb wait-for-device
   done
   [ "$end" = 0 ] || return "$end"
   mv "$out/$3"/*/takeScreenshot/*.png "$out"
