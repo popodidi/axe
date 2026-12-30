@@ -8,6 +8,7 @@
  * and another language, and its credit. Each
  * screen is written to the test's output folder (the gallery).
  */
+import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 
 type Model = { id: string; status: string; downloaded?: number; total?: number; sizeBytes: number };
@@ -163,3 +164,37 @@ for (const scheme of ["dark", "light"] as const) {
     await shot("5-menu-japanese");
   });
 }
+
+test("a recording becomes the 16 kHz mono audio Parakeet takes", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Start voice input" })).toBeVisible();
+  // Needs a click: Chromium starts no sound without one.
+  await page.getByRole("button", { name: "Voice input options" }).click();
+  const heard = await page.evaluate(async (src) => {
+    const { microphone, VOICE_MIME } = await import(/* @vite-ignore */ src);
+    const ctx = new AudioContext();
+    const tone = new OscillatorNode(ctx, { frequency: 440 });
+    const out = ctx.createMediaStreamDestination();
+    tone.connect(out);
+    tone.start();
+    const rec = new MediaRecorder(out.stream, { mimeType: VOICE_MIME });
+    const chunks: Blob[] = [];
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    const done = new Promise((r) => (rec.onstop = r));
+    rec.start();
+    await new Promise((r) => setTimeout(r, 1500));
+    rec.stop();
+    await done;
+    const pcm: Uint8Array = await microphone.pcm(new Uint8Array(await new Blob(chunks).arrayBuffer()));
+    const v = new Int16Array(pcm.buffer);
+    // The middle: past the encoder's start.
+    const mid = v.slice(v.length / 4, (v.length * 3) / 4);
+    let rises = 0;
+    for (let i = 1; i < mid.length; i++) if (mid[i - 1] < 0 && mid[i] >= 0) rises++;
+    return { seconds: v.length / 16_000, hz: (rises * 16_000) / mid.length, peak: mid.reduce((a, b) => Math.max(a, Math.abs(b)), 0) };
+  }, "/@fs" + fileURLToPath(new URL("../src/renderer/recorder.ts", import.meta.url)));
+  expect(heard.seconds).toBeGreaterThan(0.8);
+  expect(heard.hz).toBeGreaterThan(420);
+  expect(heard.hz).toBeLessThan(460);
+  expect(heard.peak).toBeGreaterThan(10_000);
+});
