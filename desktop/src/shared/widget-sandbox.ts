@@ -94,6 +94,13 @@ export type WidgetPaneState = {
 /** Most recent blocked events `workspace.pane.inspect` returns per pane. */
 export const MAX_INSPECT_BLOCKED_EVENTS = 10;
 
+/**
+ * Why a live widget gets no data for now: Axe's window is hidden or
+ * minimized, the pane is out of sight (its tab is not shown, another pane is
+ * zoomed), or something in the window covers it.
+ */
+export type WidgetDataPaused = "window_hidden" | "pane_hidden" | "covered";
+
 /** Live sandbox diagnostics for one mounted pane (`workspace.pane.inspect`). */
 export type WidgetPaneDiagnostics = {
   status: WidgetPaneStatus;
@@ -103,6 +110,8 @@ export type WidgetPaneDiagnostics = {
   /** Newest last, at most `MAX_INSPECT_BLOCKED_EVENTS`. */
   blockedEvents: WidgetBlockedEvent[];
   activeSubscriptions: number;
+  /** Null while data flows, and for a widget that failed. */
+  dataPaused: WidgetDataPaused | null;
 };
 
 export type WidgetMountOptions = {

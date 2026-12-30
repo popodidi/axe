@@ -6,6 +6,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { BUNDLED_PRESETS, OPS_PULSE_CONTRACT_FIXTURE } from "../shared/canvas/presets";
+import type { WidgetManifest } from "../shared/canvas/contract";
 import type { ProfilePatch } from "../shared/profiles";
 import { applyRc } from "./rc-ui";
 import { createHud } from "./hud-store";
@@ -608,7 +609,7 @@ describe("applyRc", () => {
       widgetInspect: async (paneId: string) => ({
         ok: true as const,
         value: mounted
-          ? { status: "error" as const, error: `${paneId}: mount is not a function`, entryRef: nextRef, blockedEvents: blocked, activeSubscriptions: 0 }
+          ? { status: "error" as const, error: `${paneId}: mount is not a function`, entryRef: nextRef, blockedEvents: blocked, activeSubscriptions: 0, dataPaused: null }
           : null,
       }),
     };
@@ -658,12 +659,103 @@ describe("applyRc", () => {
     // No sandbox in Main (inactive tab, never mounted): unmounted with the pane's own bundle ref.
     mounted = false;
     const idle = await applyRc({ op: "act", name: "workspace.pane.inspect", args: { paneId } }, store, liveApi, "p1", undefined, ws);
-    expect(idle).toMatchObject({ ok: true, value: { status: "unmounted", error: null, entryRef: nextRef, blockedEvents: [] } });
+    expect(idle).toMatchObject({ ok: true, value: { status: "unmounted", error: null, entryRef: nextRef, blockedEvents: [], dataPaused: null } });
+
+    // A live sandbox whose data is paused says why.
+    const pausedApi = {
+      ...liveApi,
+      widgetInspect: async () => ({
+        ok: true as const,
+        value: { status: "loading" as const, error: null, entryRef: nextRef, blockedEvents: [], activeSubscriptions: 1, dataPaused: "window_hidden" as const },
+      }),
+    };
+    const waiting = await applyRc({ op: "act", name: "workspace.pane.inspect", args: { paneId } }, store, pausedApi, "p1", undefined, ws);
+    expect(waiting).toMatchObject({ ok: true, value: { status: "loading", dataPaused: "window_hidden" } });
 
     // Bundled presets report no sandbox fields.
     const doc = await applyRc({ op: "act", name: "workspace.pane.open", args: { widget: "axe.doc", bindings: { path: "a.md" } } }, store, liveApi, "p1", undefined, ws);
     const docPaneId = (doc as { ok: true; value: { paneId: string } }).value.paneId;
     const docInspect = await applyRc({ op: "act", name: "workspace.pane.inspect", args: { paneId: docPaneId } }, store, liveApi, "p1", undefined, ws);
     expect((docInspect as { ok: true; value: Record<string, unknown> }).value).not.toHaveProperty("status");
+  });
+
+  describe("workspace.pane.configure version", () => {
+    const ref = "doc:widgets/ops-pulse/manifest.json";
+    const firstRef = OPS_PULSE_CONTRACT_FIXTURE.entry.kind === "blob" ? OPS_PULSE_CONTRACT_FIXTURE.entry.ref : "";
+    const nextRef = `blob:${"c".repeat(64)}`;
+    const next: WidgetManifest = { ...OPS_PULSE_CONTRACT_FIXTURE, version: "2.1.0", entry: { kind: "blob", ref: nextRef } };
+
+    async function rig() {
+      const { store, api } = setup();
+      const ws = createWorkspaceStore();
+      const inStore = { manifest: OPS_PULSE_CONTRACT_FIXTURE };
+      const liveApi = {
+        ...api,
+        widgetLoadManifest: async (r: string) =>
+          r === ref ? { ok: true as const, value: inStore.manifest } : { ok: false as const, status: 404, error: "not found" },
+      };
+      const act = (name: string, args: Record<string, unknown>) => applyRc({ op: "act", name, args }, store, liveApi, "p1", undefined, ws);
+      const open = async (args: Record<string, unknown>) =>
+        ((await act("workspace.pane.open", args)) as { ok: true; value: { paneId: string } }).value.paneId;
+      const configure = (args: Record<string, unknown>) => act("workspace.pane.configure", args);
+      const registered = () => ws.getState().registry.get("ops-pulse")?.manifest;
+      const pane = (id: string) => ws.getState().tabs.flatMap((t) => Object.values(t.panes)).find((p) => p.paneId === id);
+      return { act, open, configure, registered, pane, inStore };
+    }
+
+    it("mounts the store's manifest when it is the version asked for, in every pane of the widget", async () => {
+      const { act, open, configure, registered, pane, inStore } = await rig();
+      const other = await open({ widget: "ops-pulse", manifest: ref });
+      await act("workspace.tab.create", {});
+      const paneId = await open({ widget: "ops-pulse", manifest: ref });
+      inStore.manifest = next;
+      expect(await configure({ paneId, version: "2.1.0" })).toMatchObject({ ok: true, value: { version: "2.1.0", entryRef: nextRef, applied: "remount" } });
+      expect(registered()).toMatchObject({ version: "2.1.0", entry: { ref: nextRef } });
+      expect(pane(paneId)).toMatchObject({ version: "2.1.0", entryRef: nextRef });
+      // One manifest is registered per widget, so the other pane runs the new bundle too.
+      expect(pane(other)).toMatchObject({ version: "2.1.0", entryRef: nextRef, configRev: 1 });
+      expect(await configure({ paneId, version: "2.1.0" })).toMatchObject({ ok: true, value: { applied: "live" } });
+    });
+
+    it("refuses a version the store does not have, names the one it has, and changes nothing", async () => {
+      const { open, configure, registered, pane, inStore } = await rig();
+      const paneId = await open({ widget: "ops-pulse", manifest: ref });
+      const before = pane(paneId);
+      inStore.manifest = next;
+      const refused = await configure({ paneId, version: "2.2.0", config: { since: "30d" } });
+      expect(refused).toMatchObject({ ok: false, error: { code: "rc_invalid", message: expect.stringContaining("2.1.0") } });
+      expect(pane(paneId)).toEqual(before);
+      expect(registered()).toMatchObject({ version: "2.0.0", entry: { ref: firstRef } });
+    });
+
+    it.each([
+      ["a stale configRev", { ifConfigRev: 9 }, "rc_conflict"],
+      ["an invalid config", { config: { since: "999y" } }, "rc_invalid"],
+    ])("keeps the old manifest on %s", async (_name, args, code) => {
+      const { open, configure, registered, pane, inStore } = await rig();
+      const paneId = await open({ widget: "ops-pulse", manifest: ref });
+      const before = pane(paneId);
+      inStore.manifest = next;
+      for (const how of [{ version: "2.1.0" }, { manifest: ref }]) {
+        expect(await configure({ paneId, ...how, ...args })).toMatchObject({ ok: false, error: { code } });
+        expect(pane(paneId)).toEqual(before);
+        expect(registered()).toMatchObject({ version: "2.0.0", entry: { ref: firstRef } });
+      }
+    });
+
+    it("refuses another version where there is no manifest to read: a bundled widget, or a store pane without a manifestRef", async () => {
+      const { open, configure, pane } = await rig();
+      await open({ widget: "ops-pulse", manifest: ref });
+      for (const args of [{ widget: "axe.doc", bindings: { path: "a.md" } }, { widget: "ops-pulse" }]) {
+        const paneId = await open(args);
+        const before = pane(paneId)!;
+        expect(await configure({ paneId, version: "9.9.9" })).toMatchObject({
+          ok: false,
+          error: { code: "rc_invalid", message: expect.stringContaining(before.version) },
+        });
+        expect(pane(paneId)).toEqual(before);
+        expect(await configure({ paneId, version: before.version })).toMatchObject({ ok: true, value: { applied: "live" } });
+      }
+    });
   });
 });

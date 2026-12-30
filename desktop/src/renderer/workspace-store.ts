@@ -760,15 +760,20 @@ export function createWorkspaceStore(registry: WidgetRegistry = createDefaultReg
       const current = ownerTab.panes[paneId];
       const res = s.registry.configureInstance(current, input);
       if (!res.ok) return res;
-      const updated: WorkspaceTab = {
-        ...ownerTab,
-        panes: { ...ownerTab.panes, [paneId]: res.value.instance },
-      };
-      const nextTabs = replaceTab(s.tabs, updated);
-      set({
-        tabs: nextTabs,
-        ...(ownerTab.id === s.activeTabId ? mirrorActiveTab(updated) : {}),
+      const { widgetId, version, entryRef } = res.value.instance;
+      const remounts = input.version !== undefined || input.entryRef !== undefined;
+      // One manifest is registered per widget: its other panes run the same bundle.
+      const next = (p: PaneInstance) =>
+        p.paneId === paneId
+          ? res.value.instance
+          : remounts && p.widgetId === widgetId && (p.version !== version || p.entryRef !== entryRef)
+            ? { ...p, version, entryRef }
+            : p;
+      const nextTabs = s.tabs.map((t) => {
+        const panes = Object.fromEntries(Object.entries(t.panes).map(([id, p]) => [id, next(p)]));
+        return Object.keys(panes).some((id) => panes[id] !== t.panes[id]) ? { ...t, panes } : t;
       });
+      set({ tabs: nextTabs, ...mirrorActiveTab(getActiveTab(nextTabs, s.activeTabId)) });
       return res;
     },
 
