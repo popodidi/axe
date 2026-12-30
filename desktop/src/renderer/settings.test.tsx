@@ -12,7 +12,7 @@ import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MockApi } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
-import { goTo, inspect, openSettings, rail } from "../test/settings";
+import { goTo, inspect, openSettings, openNode, rail } from "../test/settings";
 
 function twoProfiles() {
   const api = new MockApi();
@@ -32,7 +32,7 @@ describe("Settings sheet", () => {
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     const dialog = await openSettings(user);
     const nav = rail(dialog);
-    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Connection", "Bots", "Runtimes", "Local Node", "Speech-to-Text", "Notification Rules", "General", "Remote Control", "Voice", "Notifications", "CLI", "Privacy", "Updates"]);
+    expect(within(nav).getAllByRole("button").map((b) => b.textContent)).toEqual(["Connection", "Bots", "Nodes", "Runtimes", "Notification Rules", "General", "Remote Control", "Voice", "Notifications", "CLI", "Privacy", "Updates"]);
     expect(nav.textContent).toContain("ProfilePer server");
     expect(nav.textContent).toContain("AxeThis Mac");
     // One profile: named, no picker.
@@ -53,7 +53,7 @@ describe("Settings sheet", () => {
     const api = new MockApi().setCli([{ path: "/usr/local/bin/axe", kind: "manual", onPath: true }]);
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const dialog = await openSettings(user, "Local Node");
+    const dialog = await openSettings(user, "Connection");
     await user.click(within(dialog).getByRole("button", { name: "Copy Shell Env" }));
     expect(api.calls.find((c) => c.method === "copyShellEnv")?.args).toEqual(["this-mac"]);
     await eventually(() => expect(within(dialog).getByRole("status").textContent).toBe("Copied AXE_SERVER, AXE_CONFIG: paste it in a terminal to point axe at this profile"));
@@ -77,8 +77,9 @@ describe("Settings sheet", () => {
     expect((within(dialog).getByRole("button", { name: "Open Portal ↗" }) as HTMLButtonElement).disabled).toBe(true);
     await user.click(within(dialog).getByRole("button", { name: "Copy Shell Env" }));
     expect(api.calls.find((c) => c.method === "copyShellEnv")?.args).toEqual(["hlab"]);
-    await goTo(user, dialog, "Local Node");
+    await openNode(user, dialog);
     expect(within(dialog).getByTestId("local-node").textContent).toContain("Also run a local node on this Mac");
+    await goTo(user, dialog, "Connection");
 
     await user.click(within(dialog).getByRole("button", { name: "Switch to this profile" }));
     expect(api.calls.filter((c) => c.method === "switchProfile").map((c) => c.args)).toEqual([["hlab"]]);

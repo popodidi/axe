@@ -158,7 +158,7 @@ describe.skipIf(!AXE)("Desktop's local node launched as Desktop launches it, wit
     expect(removed).toContain("join this host again");
     expect(removed).not.toContain("to an API key");
     expect(readFileSync(identityFile(dirN), "utf8")).toContain(JSON.parse(kept).key);
-    // Desktop's next start (Settings → Local Node → Retry) joins again.
+    // Desktop's next start (the node in Settings → Nodes, off and on) joins again.
     expect(await start()).toBe("running");
     expect(p.node.enrollment!.name).toBe("mac-2");
     await until("mac-2 connected", async () => ((await node("mac-2")).connected ? true : undefined));

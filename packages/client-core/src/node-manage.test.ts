@@ -1,0 +1,63 @@
+import type { NodeDetail } from "@axe-os/api-types";
+import { describe, expect, it } from "vitest";
+import { botsOn, changeKeyAsk, drainNodeAsk, fixRunsAsk, moveBotsAsk, removeAsk, removeHeld, withoutHints } from "./node-manage";
+
+const node = (over: Partial<NodeDetail> = {}) =>
+  ({ name: "workshop", bots: [], archived_bots: [], live_runs: 0, live_bot_runs: 0, services: [], tunnels: 0, keys: 1, pubkey: null, connected: true, ...over }) as NodeDetail;
+
+describe("what a node's changes say first", () => {
+  it("drain: what finishes, who goes on, and which services stop only when asked", () => {
+    const n = node({ live_runs: 1, live_bot_runs: 1, bots: ["harbor", "scout"], services: ["site"] });
+    expect(drainNodeAsk("workshop", n, false).description).toBe(
+      "No new task and no scheduled service run starts on workshop until you undrain it. What runs there now (2 runs) finishes. harbor and scout keep answering. Its service site stays on.",
+    );
+    expect(drainNodeAsk("workshop", { ...n, services: ["site", "feed"] }, true).description).toContain("Its services site and feed stop once their bots are warned, and start again when you undrain it.");
+    expect(drainNodeAsk("workshop", node(), true).description).toBe("No new task and no scheduled service run starts on workshop until you undrain it. Nothing runs there now.");
+  });
+
+  it("stuck runs: which end, and whose tasks come back", () => {
+    expect(fixRunsAsk("mini", node({ live_runs: 2, live_bot_runs: 1 })).description).toMatch(/^2 task runs end, and their tasks come to you as escalated and 1 bot run ends\. .*cannot be undone/);
+    expect(fixRunsAsk("mini", node()).description).toMatch(/^It has no run open\./);
+  });
+
+  it("key: when the old ones stop, and whether the node is cut off", () => {
+    expect(changeKeyAsk("mini", node({ keys: 2 }), 600).description).toBe("Its 2 keys stop working in 10 minutes. Start mini with the new key before that, or it loses its connection. This cannot be undone.");
+    expect(changeKeyAsk("mini", node(), 0).description).toBe("Its key stops working now. mini loses its connection until you start it with the new key. This cannot be undone.");
+    expect(changeKeyAsk("mini", node({ pubkey: "abc", keys: 0 }), 3600).description).toMatch(/^It has no other key\. The key it made for itself .* stays/);
+  });
+
+  it("remove: refused while something is held, by name; by force it says what that takes", () => {
+    const n = node({ bots: ["harbor", "scout"], live_runs: 1, tunnels: 2, services: ["site"] });
+    const on = botsOn(n, [
+      { name: "harbor", allowed_nodes: ["node:workshop"] },
+      { name: "scout", allowed_nodes: ["node:workshop", "node:mini"] },
+    ]);
+    expect(on).toEqual({ only: ["harbor"], also: ["scout"] });
+    expect(removeHeld(n, on.only)).toBe("harbor lives only there and it has 1 run open");
+    expect(removeAsk("workshop", n, on, false)).toMatchObject({ confirm: "Remove", description: expect.stringMatching(/^It cannot be removed yet: harbor lives only there/) });
+    const forced = removeAsk("workshop", n, on, true);
+    expect(forced.confirm).toBe("Remove anyway");
+    for (const said of ["Ends 1 open run; its task comes to you as escalated.", "harbor is paused, loses its session and needs another node", "scout keeps working on its other nodes", "Its service site stops there.", "2 tunnels close."]) expect(forced.description).toContain(said);
+    expect(removeAsk("mini", node(), { only: [], also: [] }, false).description).toMatch(/^This cannot be undone: mini loses its access/);
+    // A server that does not say where else a bot may run: it lives only there.
+    expect(botsOn(n, [{ name: "harbor" }]).only).toEqual(["harbor", "scout"]);
+  });
+
+  it("move: whose run ends, and that sessions start over", () => {
+    const ask = moveBotsAsk("workshop", "mini", [
+      { bot: "harbor", live_run: 4 },
+      { bot: "scout", live_run: null },
+    ], ["web-shop"]);
+    expect(ask.description).toContain("Their service web-shop moves along and restarts there. Their tunnels on workshop close.");
+    expect(ask).toMatchObject({ title: "Move 2 bots to mini?", confirm: "Move 2 bots" });
+    expect(ask.description).toMatch(/^Ends what harbor is running now\. harbor and scout start over on mini with a fresh session, which cannot be undone, and files they only have on workshop stay there\./);
+    expect(moveBotsAsk("a", "b", [{ bot: "harbor", live_run: null }], []).confirm).toBe("Move harbor");
+  });
+
+  it("leaves the server's command hints out", () => {
+    expect(withoutHints("node mini has no runtime for pi (axe runtimes add pi --node mini)")).toBe("node mini has no runtime for pi");
+    expect(withoutHints("live run 12 (pass --stop to stop it and move)")).toBe("live run 12");
+    expect(withoutHints("bots still live on node mini: harbor; move them (`axe bot set <bot> --node <other>`) or archive them first, or pass --force")).toBe("bots still live on node mini: harbor; move them or archive them first");
+    expect(withoutHints('node mini holds open runs or claims; `axe node reconcile mini --note "..."` resolves them first, or pass --force')).toBe("node mini holds open runs or claims");
+  });
+});

@@ -23,7 +23,7 @@ import { useHubBots, useHubTouch } from "../hub-client";
 import { menuOf, rowsOf, toneOf, useRuntimes, when, type Fix, type RuntimeNode, type RuntimeRow, type RuntimesData } from "../runtimes-data";
 import { INITIAL, useConnection } from "../use-connection";
 import { RuntimeLogin, useRuntimeLogin, Waiting, type LoginHow } from "./runtime-login";
-import { aged, BackLabel, count, OfflineText, PageShell, pic, usePageFocus } from "./settings-page";
+import { aged, APPLIES, BackLabel, count, OfflineText, PageShell, pic, usePageFocus } from "./settings-page";
 import { Row } from "./settings-parts";
 import own from "./runtimes-settings.module.css";
 import styles from "./settings-dialog.module.css";
@@ -67,7 +67,7 @@ export function useWrites(offline: boolean): Writes & { denied: boolean } {
     setPending((p) => new Set(p).add(id));
     try {
       const r = (await api.hubAction(action)) as Result<unknown>;
-      if (r.ok) toast.success(said(r.value));
+      if (r.ok) toast.success(said(r.value), undefined, "name" in action ? `runtime ${String(action.name)}` : undefined);
       else refuse(r, action.type);
       return r.ok;
     } finally {
@@ -160,7 +160,7 @@ export function RuntimesPane({ profile, active, idle, target, onShown, onLogin }
             + Add runtime
           </Button>
         }
-        foot={<span className={styles.hint}>Changes apply at once, on the server</span>}
+        foot={APPLIES}
       >
         <State data={data} denied={writes.denied} noBots={writes.noBots} connected={connected} />
         <List data={data} rows={rows} writes={writes} go={go} />
@@ -415,7 +415,7 @@ function DetailPage({ row, node: nodeName, data, rename, writes, go, onBack }: {
   const can = menuOf(row);
   const live = !writes.off && row.group !== "offline";
   return (
-    <Page title={row.title} sub={[tool, node.title].filter(Boolean).join(" · ")} onBack={onBack} foot={<span className={styles.hint}>Changes apply at once, on the server</span>}>
+    <Page title={row.title} sub={[tool, node.title].filter(Boolean).join(" · ")} onBack={onBack} foot={APPLIES}>
       <State data={data} denied={writes.denied} noBots={writes.noBots} connected={data.since === null} />
       <Panel aria-label="State">
         <PanelHead label="State" meta={r.in_use > 0 ? `${count(r.in_use, "run")} live` : undefined} />

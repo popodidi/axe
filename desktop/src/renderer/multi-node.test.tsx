@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { PLAIN_HTTP_WARNING } from "./components/profile-setup";
 import { MockApi, runtimeOf } from "../test/mock-api";
 import { eventually, mountApp } from "../test/render";
-import { openSettings } from "../test/settings";
+import { openNode, openSettings } from "../test/settings";
 
 
 /** A remote profile whose node enrolled as macbook-pro-2 (macbook-pro was taken). */
@@ -50,12 +50,18 @@ describe("first-run setup with this Mac and a hosted node online", () => {
   });
 });
 
-describe("Settings → Local Node on a remote profile", () => {
+const openMac = async (user: ReturnType<typeof mountApp>["user"]) => {
+  const dialog = await openSettings(user);
+  await openNode(user, dialog);
+  return dialog;
+};
+
+describe("Settings → Nodes → this Mac, on a remote profile", () => {
   it("shows the enrolled node: suffixed name, Keychain identity, status and the one-profile note", async () => {
     const api = await enrolledRemote();
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const node = within(await openSettings(user, "Local Node")).getByTestId("local-node");
+    const node = within(await openMac(user)).getByTestId("local-node");
     expect((within(node).getByRole("switch", { name: "Also run a local node on this Mac" }) as HTMLInputElement).checked).toBe(true);
     expect(node.textContent).toContain("Auto-enrolls with a local Ed25519 key stored in macOS Keychain.");
     expect(within(node).getByRole("note").textContent).toBe(
@@ -78,7 +84,7 @@ describe("Settings → Local Node on a remote profile", () => {
     const banner = screen.getByTestId("activation");
     await user.click(within(banner).getByRole("button", { name: "Copy" }));
     expect(api.clipboard[0]).toBe(`Local node: ${why}`);
-    const node = within(await openSettings(user, "Local Node")).getByTestId("local-node");
+    const node = within(await openMac(user)).getByTestId("local-node");
     expect(node.textContent).toContain("Failed to start");
     expect(within(node).getByTestId("node-error").textContent).toBe(why);
     // Running, still trying to reach its server.
@@ -95,9 +101,9 @@ describe("Settings → Local Node on a remote profile", () => {
     const api = await enrolledRemote();
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const dialog = await openSettings(user, "Local Node");
+    const dialog = await openMac(user);
     await user.click(within(dialog).getByRole("switch", { name: "Also run a local node on this Mac" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save & Reconnect" }));
+    // Nothing is sent before it is confirmed.
     expect(api.calls.find((c) => c.method === "updateProfile")).toBeUndefined();
     const ask = await screen.findByRole("alertdialog", { name: "Stop local node macbook-pro-2?" });
     expect(ask.textContent).toContain("By default, Desktop drains and stops the local node while keeping it enrolled on changhao.axe-os.app");
@@ -118,9 +124,8 @@ describe("Settings → Local Node on a remote profile", () => {
     const api = await enrolledRemote();
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
-    const dialog = await openSettings(user, "Local Node");
+    const dialog = await openMac(user);
     await user.click(within(dialog).getByRole("switch", { name: "Also run a local node on this Mac" }));
-    await user.click(within(dialog).getByRole("button", { name: "Save & Reconnect" }));
     const ask = await screen.findByRole("alertdialog", { name: "Stop local node macbook-pro-2?" });
     await user.click(within(ask).getByRole("checkbox", { name: /Also remove/ }));
     await user.click(within(ask).getByRole("button", { name: "Drain & stop" }));
@@ -188,7 +193,7 @@ describe("axe-desktop://connect", () => {
     await act(async () => api.pushPairing(LINK));
     const dialog = await screen.findByRole("dialog", { name: "Connect to changhao.axe-os.app?" });
     expect(dialog.textContent).toContain("Connects Axe on this Mac to an Axe Cloud instance.");
-    expect(dialog.textContent).toContain("That server's bots can then work here too. Change it any time in Settings → Local Node.");
+    expect(dialog.textContent).toContain("That server's bots can then work here too. Change it any time in Settings → Nodes.");
     // Plain words: none of the terms a new user has no way to know.
     expect(dialog.textContent).not.toMatch(/BYO|Ed25519|profile|axe-desktop:/i);
     // The link does not say whose instance it is, so neither does the dialog.

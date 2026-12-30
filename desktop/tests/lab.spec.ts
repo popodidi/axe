@@ -622,21 +622,20 @@ for (const scheme of ["dark", "light"] as const) {
     await page.getByRole("button", { name: /^Profile: / }).click();
     await page.getByRole("menuitem", { name: "Settings" }).click();
     const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Local Node" }).click();
+    await settings.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Nodes" }).click();
+    await settings.locator("[data-control=node-open]").first().click();
     const node = settings.getByTestId("local-node");
     await expect(node.getByRole("note")).toContainText("macbook-pro already existed on this server");
     await shot("3-enrolled-node");
 
     // 4. Turning it off asks first.
     await node.getByRole("switch", { name: "Also run a local node on this Mac" }).click();
-    await settings.getByRole("button", { name: "Save & Reconnect" }).click();
     const ask = page.getByRole("alertdialog", { name: "Stop local node macbook-pro-2?" });
     await expect(ask.getByRole("button", { name: "Drain & stop" })).toBeVisible();
     await shot("4-toggle-off");
     await ask.getByRole("button", { name: "Cancel" }).click();
-    // The switch is still edited: closing asks to discard it.
+    // Nothing changed, so nothing is left to discard.
     await page.keyboard.press("Escape");
-    await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard" }).click();
     await expect(settings).toHaveCount(0);
 
     // 5. A pairing link from Axe Cloud.
@@ -1012,7 +1011,7 @@ for (const scheme of ["dark", "light"] as const) {
         await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== "running"));
         await page.screenshot({ path: info.outputPath(`${scheme}-${size}-settings-${file.toLowerCase().replace(/ /g, "-")}.png`) });
       };
-      for (const name of ["Connection", "Local Node", "General", "CLI", "Updates"]) {
+      for (const name of ["Connection", "General", "CLI", "Updates"]) {
         await rail.getByRole("button", { name }).click();
         await expect(rail.getByRole("button", { name })).toHaveAttribute("aria-current", "page");
         await shot(name);

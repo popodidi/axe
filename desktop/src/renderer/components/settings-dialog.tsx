@@ -8,19 +8,13 @@
  *     and status, or a remote server's URL, its API key (write-only: the
  *     field is empty and says whether a key is stored) and a connection
  *     test; Delete Profile in its danger zone.
- *   - Local Node: on or off, its directory (Reveal), status and node key (a
- *     local server). A remote profile's node enrolls with its own Ed25519
- *     key (decision D, store doc harvis/docs/decisions/axe-multi-node-ux.md):
- *     its name on the server (`-2` when the host name was taken), key and
- *     status. Turning it off asks first: it is drained and stopped, and
- *     stays enrolled unless "Also remove" is checked; deleting the profile
- *     asks the same.
  *   - Bots: who works there, with a page per bot and New bot, a pane of its
  *     own with pages inside (bots-settings.tsx).
+ *   - Nodes: the computers they work on, this Mac's own node first, a page
+ *     per node with its speech-to-text model (nodes-settings.tsx,
+ *     local-node.tsx).
  *   - Runtimes: the tools and logins its bots think with, a pane of its own
  *     with pages inside (runtimes-settings.tsx).
- *   - Speech-to-Text: a node's model for its voice messages
- *     (speech-models.tsx `NodeModels`, on the active profile's server).
  *   The header holds the profile's tools: Copy Shell Env and Open Portal.
  * - Axe Desktop (this Mac): General (theme, the Dock
  *   icon, and the active profile's
@@ -32,14 +26,14 @@
  *
  * Profile fields save together from a bar that appears once one is edited
  * (edits survive moving between sections; picking another profile or
- * closing asks to discard them); app settings apply at once. Saving a new
- * URL, key or node setting on the active profile reconnects it (Main runs
+ * closing asks to discard them); app settings and what is on the server apply
+ * at once. Saving a new URL or key on the active profile reconnects it (Main runs
  * the switch sequence again).
  */
 import { AlertDialog, Alert, Button, Dialog, DialogClose, Input, Panel, PanelHead, Select, Tooltip, useToast } from "@axe-os/ui";
-import { useEffect, useState } from "react";
-import { plainHttpRisk, shortKey, type PartStatus, type ProfilePatch, type ProfilesState, type ProfileView, type AppIcon, type Theme, type CompanionSide } from "../../shared/profiles";
-import { APP_SECTIONS, PROFILE_SECTIONS, SECTION_TITLES, type BotsPage, type RuntimesPage, type SettingsSection } from "../../shared/settings-sections";
+import { useEffect, useRef, useState } from "react";
+import { plainHttpRisk, type ProfilePatch, type ProfilesState, type ProfileView, type AppIcon, type Theme, type CompanionSide } from "../../shared/profiles";
+import { APP_SECTIONS, PROFILE_SECTIONS, SECTION_TITLES, type BotsPage, type NodesPage, type RuntimesPage, type SettingsPage, type SettingsSection } from "../../shared/settings-sections";
 import type { UpdateState } from "../../shared/updates";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
@@ -52,8 +46,10 @@ import { keyStoreText } from "../profiles";
 import { useConnection } from "../use-connection";
 import { BotsPane } from "./bots-settings";
 import { CliSettings, copiedText } from "./cli-path";
+import { hostOf, partText } from "./local-node";
+import { NodesPane } from "./nodes-settings";
 import { PLAIN_HTTP_WARNING, probeMessage } from "./profile-setup";
-import { Row, Segmented, SwitchRow } from "./settings-parts";
+import { Row, Segmented } from "./settings-parts";
 import styles from "./settings-dialog.module.css";
 import { NotificationPrefsPanel, NotificationRules } from "./notification-settings";
 import { RcSettingsPanel } from "./rc-drive";
@@ -61,38 +57,17 @@ import { PrivacySettings } from "./privacy-settings";
 import { RuntimesPane } from "./runtimes-settings";
 import { TelegramOwner } from "./telegram-owner";
 import { UpdateSettings } from "./update-settings";
-import { NodeModels, VoiceModels } from "./speech-models";
+import { VoiceModels } from "./speech-models";
 import { VoiceDefaults } from "./voice";
-
-export function partText(s: PartStatus, part: "server" | "node"): string {
-  switch (s) {
-    case "remote":
-      return "Remote";
-    case "external":
-      return "Running (started outside Desktop, which never stops it)";
-    case "running":
-      return "Running";
-    case "stopped":
-      return "Stopped: Restart Local Daemons from the menu bar";
-    case "unmanaged":
-      return part === "server" ? "Not running on this Mac" : "Not managed by Desktop";
-    case "failed":
-      return "Failed to start";
-    default:
-      return "Off";
-  }
-}
 
 const isProfileSection = (s: SettingsSection) => PROFILE_SECTIONS.some(([id]) => id === s);
 
-type Form = { name: string; url: string; listen: string; apiKey: string; nodeEnabled: boolean; nodeKey: string };
+type Form = { name: string; url: string; listen: string; apiKey: string };
 const formOf = (p: ProfileView): Form => ({
   name: p.name,
   url: p.server.mode === "remote" ? p.server.url : "",
   listen: p.server.mode === "local" ? p.server.listen : "",
   apiKey: "",
-  nodeEnabled: p.node.enabled,
-  nodeKey: "",
 });
 
 const originOf = (u: string) => {
@@ -102,14 +77,6 @@ const originOf = (u: string) => {
     return u;
   }
 };
-const host = (u: string) => {
-  try {
-    return new URL(u).host;
-  } catch {
-    return u;
-  }
-};
-
 /** `cli`: no `axe` in a terminal yet, with the way to install it. */
 type Note = { text: string; error: boolean; cli?: true } | null;
 
@@ -127,7 +94,7 @@ export function SettingsDialog({
   state: ProfilesState;
   updates?: UpdateState | null;
   /** The section asked for: a new object moves an open dialog there, its unsaved edits kept. */
-  target?: { section?: SettingsSection; /** The page of Bots or Runtimes. */ page?: RuntimesPage | BotsPage };
+  target?: { section?: SettingsSection; /** The page of Bots, Nodes or Runtimes. */ page?: SettingsPage["page"] };
   /** The section shown changed (Shell remembers it for the next open). */
   onSectionChange?: (section: SettingsSection) => void;
   /** Whether closing would lose unsaved edits or interrupt a write (`settings.close` over remote control). */
@@ -139,14 +106,20 @@ export function SettingsDialog({
   const conn = useConnection();
   const [pid, setPid] = useState<string | null>(state.activation.activeId);
   const [section, setSection] = useState<SettingsSection>(target?.section ?? "connection");
-  const [shownTarget, setShownTarget] = useState(target);
+  const [asked, setAsked] = useState(target);
+  /** Where to go: what was asked for, or a page another one here leads to. */
+  const [at, setAt] = useState(target);
   /** A page is opened once: not again on the way back to its pane, nor on another profile. */
   const [usedPage, setUsedPage] = useState<typeof target>(undefined);
   /** A runtime's login is open, or a Telegram token is typed. */
   const [login, setLogin] = useState(false);
-  if (target !== shownTarget) {
-    setShownTarget(target);
-    if (target?.section) setSection(target.section);
+  const goTo = (next: typeof target) => {
+    setAt(next);
+    if (next?.section) setSection(next.section);
+  };
+  if (target !== asked) {
+    setAsked(target);
+    goTo(target);
   }
   useEffect(() => {
     if (open) onSectionChange?.(section);
@@ -160,11 +133,8 @@ export function SettingsDialog({
   const toast = useToast();
   /** The profile to delete, fixed when asked (the sheet moves on before the prompt fades). */
   const [confirmDelete, setConfirmDelete] = useState<{ id: string; name: string; active: boolean; node?: { name: string; server: string } } | null>(null);
-  /** Turning the node off: drained and stopped; also removed on the server when checked. */
-  const [confirmOff, setConfirmOff] = useState(false);
+  /** Its node goes from the server with it. */
   const [removeNode, setRemoveNode] = useState(false);
-  /** A node already off and still enrolled: remove it on the server now. */
-  const [confirmRemove, setConfirmRemove] = useState(false);
   /** Unsaved profile edits and a pick or close: what to do once discarded. */
   const [discard, setDiscard] = useState<(() => void) | null>(null);
   if (!p) return null;
@@ -189,10 +159,8 @@ export function SettingsDialog({
   if (p.server.mode === "remote" && f.url.trim() !== p.server.url) patch.url = f.url.trim();
   if (p.server.mode === "local" && f.listen.trim() !== p.server.listen) patch.listen = f.listen.trim();
   if (f.apiKey) patch.apiKey = f.apiKey;
-  if (f.nodeEnabled !== p.node.enabled) patch.nodeEnabled = f.nodeEnabled;
-  if (f.nodeKey) patch.nodeKey = f.nodeKey;
   const dirty = Object.keys(patch).length > 0;
-  const reconnects = isActive && !!(patch.url || patch.apiKey || patch.listen || patch.nodeEnabled !== undefined || patch.nodeKey);
+  const reconnects = isActive && !!(patch.url || patch.apiKey || patch.listen);
   // Main sends a stored key only to its own server: a new one needs its key.
   const newServer = p.server.mode === "remote" && patch.url !== undefined && originOf(patch.url) !== originOf(p.server.url);
   const needsKey = newServer && p.server.hasKey && !f.apiKey;
@@ -229,11 +197,11 @@ export function SettingsDialog({
       setBusy(false);
     }
   };
-  const clearKeys = () => setForm((x) => x && { ...x, apiKey: "", nodeKey: "" });
+  const clearKey = () => setForm((x) => x && { ...x, apiKey: "" });
   const save = () =>
     write(async () => {
       await unwrap(api.updateProfile(p.id, patch));
-      clearKeys();
+      clearKey();
       return reconnects ? "Saved. Reconnecting…" : "Saved";
     });
   const test = async () => {
@@ -252,11 +220,7 @@ export function SettingsDialog({
     }
   };
 
-  const keyPlace = state.keyStore === "keychain" ? "macOS Keychain" : state.keyStore === "keyring" ? "the system keyring" : "this Mac's key store";
-  const status = (part: "server" | "node") => (isActive ? partText(part === "server" ? a.server : a.node, part) : "Idle: nothing runs for an inactive profile");
-  const runs = a.runs ?? 0;
-  // A running node with a reason is still trying to reach its server.
-  const nodeStatus = isActive && a.node === "running" ? (a.nodeError ? "Not connected" : `Connected · ${runs} active run${runs === 1 ? "" : "s"}`) : status("node");
+  const status = isActive ? partText(a.server, "server") : "Idle: nothing runs for an inactive profile";
   const profileView = isProfileSection(section);
 
   const connection = (
@@ -308,7 +272,7 @@ export function SettingsDialog({
         )}
         <Row label="Status">
           <span className={styles.status} data-state={isActive ? a.server : "idle"}>
-            {status("server")}
+            {status}
           </span>
         </Row>
       </Panel>
@@ -328,87 +292,6 @@ export function SettingsDialog({
         </Row>
       </Panel>
     </>
-  );
-
-  const node = (
-    <Panel aria-label="Local Node" data-testid="local-node">
-      <PanelHead label="Local Node" />
-      <SwitchRow data-command="connection.edit"
-        label={p.server.mode === "remote" ? "Also run a local node on this Mac" : "Run a local node on this Mac"}
-        hint={p.server.mode === "remote" ? `Auto-enrolls with a local Ed25519 key stored in ${keyPlace}.` : "It runs this server's work on this Mac."}
-        checked={f.nodeEnabled}
-        onChange={(nodeEnabled) => set({ nodeEnabled })}
-      />
-      {enrolled && enrolled.name !== enrolled.requested && (
-        <div className={styles.notice} role="note">
-          <strong>Collision handled safely:</strong> <code>{enrolled.requested}</code> already existed on this server, so this Mac enrolled as{" "}
-          <code>{enrolled.name}</code> to prevent context mix.
-        </div>
-      )}
-      {enrolled && (
-        <>
-          <Row label="Node name">
-            <code className={styles.mono}>{enrolled.name}</code>
-            {enrolled.name !== enrolled.requested && <span className={styles.chip}>auto-suffixed</span>}
-          </Row>
-          <Row label="Identity">
-            <code className={styles.mono}>
-              {shortKey(enrolled.pubkey)} ({state.keyStore === "keychain" ? "Keychain" : "key store"})
-            </code>
-          </Row>
-        </>
-      )}
-      {p.node.enabled && (
-        <Row label="Directory" wide>
-          <code className={styles.path}>{p.node.dir}</code>
-          <Button data-command="app.leave" variant="ghost" onClick={() => void api.revealDir(p.id, "node")}>
-            Reveal
-          </Button>
-        </Row>
-      )}
-      {f.nodeEnabled && (p.server.mode === "local" || (p.node.enabled && p.node.hasKey)) && (
-        <Row label="Node key">
-          <Input data-command="connection.edit"
-            type="password"
-            className={`${styles.input} ${styles.key}`}
-            value={f.nodeKey}
-            onChange={(e) => set({ nodeKey: e.target.value })}
-            placeholder={p.node.enabled && p.node.hasKey ? "A key is stored; type a new one to replace it" : "Optional"}
-            aria-label="Node key"
-            autoComplete="off"
-            spellCheck={false}
-            disabled={state.keyStore === "unavailable"}
-          />
-        </Row>
-      )}
-      {p.node.enabled && (
-        <Row label="Status">
-          <span className={styles.statusStack}>
-            <span className={styles.status} data-state={isActive ? (a.node === "running" && a.nodeError ? "waiting" : a.node) : "idle"}>
-              {nodeStatus}
-            </span>
-            {isActive && (a.node === "failed" || a.node === "running") && a.nodeError && (
-              <span className={`${styles.statusMeta} ${styles.reason}`} data-testid="node-error">
-                {a.nodeError}
-              </span>
-            )}
-          </span>
-        </Row>
-      )}
-      {!p.node.enabled && enrolled && (
-        <Row label="Status">
-          <span>
-            Off · stays enrolled on <code className={styles.mono}>{host(enrolled.server)}</code>
-          </span>
-          <Button data-command="connection.edit" variant="ghost" onClick={() => setConfirmRemove(true)}>
-            Remove from server…
-          </Button>
-        </Row>
-      )}
-      {p.server.mode === "remote" && (f.nodeEnabled || enrolled) && (
-        <p className={styles.hint}>Switching to another Desktop profile pauses this local node (1 active profile in v1).</p>
-      )}
-    </Panel>
   );
 
   const activeProfile = state.profiles.find((x) => x.id === state.activation.activeId);
@@ -528,9 +411,11 @@ export function SettingsDialog({
           </div>
         </nav>
         {section === "runtimes" ? (
-          <RuntimesPane key={p.id} profile={p.id} active={isActive} idle={idle} target={target === usedPage ? undefined : (target as { page?: RuntimesPage })} onShown={setUsedPage} onLogin={setLogin} />
+          <RuntimesPane key={p.id} profile={p.id} active={isActive} idle={idle} target={at === usedPage ? undefined : (at as { page?: RuntimesPage })} onShown={setUsedPage} onLogin={setLogin} />
+        ) : section === "nodes" ? (
+          <NodesPane key={p.id} profile={p} state={state} active={isActive} idle={idle} target={at === usedPage ? undefined : (at as { page?: NodesPage })} onShown={setUsedPage} onLogin={setLogin} onOpen={goTo} />
         ) : section === "bots" ? (
-          <BotsPane key={p.id} profile={p.id} active={isActive} idle={idle} target={target === usedPage ? undefined : (target as { page?: BotsPage })} onShown={setUsedPage} onLogin={setLogin} onClose={() => close(false)} />
+          <BotsPane key={p.id} profile={p.id} active={isActive} idle={idle} target={at === usedPage ? undefined : (at as { page?: BotsPage })} onShown={setUsedPage} onLogin={setLogin} onClose={() => close(false)} />
         ) : (
         <div className={styles.pane}>
           <header className={styles.paneHead}>
@@ -570,8 +455,6 @@ export function SettingsDialog({
           <div className={styles.scroll} data-scope={profileView ? "profile" : "app"}>
             {profileView && idle}
             {section === "connection" && connection}
-            {section === "node" && node}
-            {section === "speech" && <NodeModels key={p.id} active={isActive} preferred={enrolled?.name} />}
             {section === "rules" && <NotificationRules key={p.id} active={isActive} />}
             {section === "general" && general}
             {section === "remote" && <RcSettingsPanel rc={state.app.rc} />}
@@ -596,11 +479,9 @@ export function SettingsDialog({
               </Panel>
             )}
           </div>
-          <footer className={styles.footer} data-dirty={(profileView && dirty) || undefined}>
+          <footer className={styles.footer} data-dirty={(profileView && dirty) || undefined} data-quiet={section === "rules" || !profileView || (!dirty && !note) || undefined}>
             {section === "rules" ? (
               <span className={styles.hint}>Rules apply immediately, on every Mac and the CLI</span>
-            ) : section === "speech" ? (
-              <span className={styles.hint}>A node&apos;s model applies at once, on the server</span>
             ) : profileView ? (
               <>
                 <div className={styles.footerNote}>
@@ -632,12 +513,7 @@ export function SettingsDialog({
                     <Button data-command="connection.edit"
                       data-control="settings-save"
                       variant="primary"
-                      onClick={() => {
-                        if (patch.nodeEnabled === false) {
-                          setRemoveNode(false);
-                          setConfirmOff(true);
-                        } else void save();
-                      }}
+                      onClick={() => void save()}
                       disabled={needsKey || cliBusy}
                       busy={busy}
                     >
@@ -666,58 +542,6 @@ export function SettingsDialog({
           then?.();
         }}
       />
-      <AlertDialog data-command="connection.edit"
-        open={confirmOff}
-        onOpenChange={setConfirmOff}
-        title={
-          <>
-            Stop local node{enrolled ? <> <code>{enrolled.name}</code></> : null}?
-          </>
-        }
-        description={
-          enrolled ? (
-            <>
-              By default, Desktop drains and stops the local node while keeping it enrolled on <code>{host(enrolled.server)}</code> so bots aren&apos;t orphaned if
-              you turn it back on.
-            </>
-          ) : (
-            "Desktop drains and stops the local node: its runs finish first, and it takes no new work."
-          )
-        }
-        confirmLabel="Drain & stop"
-        danger={false}
-        onConfirm={async () => {
-          await unwrap(api.updateProfile(p.id, removeNode ? { ...patch, removeNode: true } : patch));
-          clearKeys();
-          setNote({ text: removeNode ? "Saved. The node was removed on the server" : "Saved. The local node is draining and stays enrolled", error: false });
-        }}
-      >
-        {enrolled && (
-          <label className={styles.toggle}>
-            <input data-command="connection.edit" type="checkbox" checked={removeNode} onChange={(e) => setRemoveNode(e.target.checked)} />
-            <span>
-              Also remove <code>{enrolled.name}</code> from the server and revoke its key
-            </span>
-          </label>
-        )}
-      </AlertDialog>
-      {enrolled && (
-        <AlertDialog data-command="connection.edit"
-          open={confirmRemove}
-          onOpenChange={setConfirmRemove}
-          title={
-            <>
-              Remove <code>{enrolled.name}</code> from {host(enrolled.server)}?
-            </>
-          }
-          description="Its key is revoked on the server and forgotten on this Mac. Turning the local node on again enrolls a new node."
-          confirmLabel="Remove from server"
-          onConfirm={async () => {
-            await unwrap(api.updateProfile(p.id, { nodeEnabled: false, removeNode: true }));
-            setNote({ text: "The node was removed on the server", error: false });
-          }}
-        />
-      )}
       <AlertDialog data-command="profile.switch"
         open={confirmDelete !== null}
         onOpenChange={(o) => {
@@ -732,7 +556,7 @@ export function SettingsDialog({
             ? "This disconnects from its server and forgets its keys. Its folders on this Mac stay."
             : "This forgets the profile and its keys. Its folders on this Mac stay.") +
           (confirmDelete?.node
-            ? ` Its local node ${confirmDelete.node.name} is drained and stays on ${host(confirmDelete.node.server)} (its bots wait for it) unless you remove it.`
+            ? ` Its local node ${confirmDelete.node.name} is drained and stays on ${hostOf(confirmDelete.node.server)} (its bots wait for it) unless you remove it.`
             : "")
         }
         confirmLabel="Delete Profile"
@@ -769,8 +593,13 @@ function Held({ held, login, onHeld }: { held: boolean; login: boolean; onHeld: 
 }
 
 function RailItem({ label, current, onClick }: { label: string; current: boolean; onClick: () => void }) {
+  const at = useRef<HTMLButtonElement>(null);
+  // In a small window the sections are one line that scrolls.
+  useEffect(() => {
+    if (current) at.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [current]);
   return (
-    <button data-command="settings.open" data-control="settings-section" type="button" className={styles.item} aria-current={current ? "page" : undefined} onClick={onClick}>
+    <button ref={at} data-command="settings.open" data-control="settings-section" type="button" className={styles.item} aria-current={current ? "page" : undefined} onClick={onClick}>
       <span className={styles.itemLabel}>{label}</span>
     </button>
   );

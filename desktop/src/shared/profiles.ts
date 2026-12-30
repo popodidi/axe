@@ -159,7 +159,7 @@ export type Activation = {
   /** Plain-language detail for a failed part or switch. */
   error?: string;
   /** Why the local node failed: its exit status and the last error it
-   * logged (Settings → Local Node shows it under the status). */
+   * logged (Settings → Nodes shows it under the status). */
   nodeError?: string;
   /** Task and bot runs the local node has in flight (absent: none). */
   runs?: number;

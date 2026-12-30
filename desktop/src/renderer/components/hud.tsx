@@ -40,7 +40,7 @@ import { chatOwnsKey, trackKeySurface } from "../key-scope";
 import { botsOf, isReadOnly, isThread, renameableBot, unchatted, type Chat, type NewBot } from "../../shared/api-types";
 import type { CommandId } from "../../shared/commands";
 import type { SettingsSection } from "../../shared/ipc";
-import type { BotsPage, RuntimesPage } from "../../shared/settings-sections";
+import type { BotsPage, SettingsPage } from "../../shared/settings-sections";
 import { matchChatShortcut } from "../../shared/shortcuts";
 import { unwrap, useAxe } from "../api";
 import { useLinkDispatch } from "../canvas/link-context";
@@ -62,7 +62,7 @@ import { blocking, ConnStateView } from "./conn-state";
 import { FirstRun } from "./first-run";
 import { PreviewModal } from "./preview-modal";
 import { LocalChatSwitcher, ScopedThreadPopover } from "./title-popover";
-import { requestRuntimes } from "../runtimes-request";
+import { requestRuntimes } from "../settings-request";
 import { canResume, newTour, tourControls } from "../tour";
 import { TourCard, TourContext } from "./tour";
 import styles from "./hud.module.css";
@@ -107,6 +107,7 @@ export function Hud({
   onRailWidth,
   local = false,
   nodeRunning = false,
+  ownNode = null,
   drive,
   flashCompanion = false,
   notice,
@@ -115,13 +116,15 @@ export function Hud({
   theme?: "dark" | "light";
   previewOccluded?: boolean;
   /** Opens Settings on a section, or on the one shown last. */
-  onSettings?: (section?: SettingsSection, page?: RuntimesPage | BotsPage) => void;
+  onSettings?: (section?: SettingsSection, page?: SettingsPage["page"]) => void;
   /** Runs a command picked in ⌘K. */
   onCommand?: (id: CommandId, layout?: string) => void;
   onWidth?: (w: number) => void;
   onRailWidth?: (w: number) => void;
   local?: boolean;
   nodeRunning?: boolean;
+  /** The node the app enrolled for this server. */
+  ownNode?: string | null;
   drive?: RcDriveView;
   flashCompanion?: boolean;
   /** Full chat: a strip under the chat's header. */
@@ -917,6 +920,7 @@ export function Hud({
           onCommand={onCommand}
           onTakeOver={() => void api.rcTakeOver()}
           onSettings={onSettings}
+          ownNode={ownNode}
           onClose={() => store.getState().setCmdk(false)}
           onPick={(i, place) => {
             const s = store.getState();

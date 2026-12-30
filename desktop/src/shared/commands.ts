@@ -105,6 +105,7 @@ export const COMMANDS = {
   // Settings
   "settings.open": { area: "Settings", title: "Settings", keys: "settings", menu: "settings", rc: ["settings.open"] },
   "bot.view": { area: "Settings", title: "Show a bot, its pages, and the page that makes one", rc: [CLICK] },
+  "node.view": { area: "Settings", title: "Show a node, its pages, what runs on it, and the page that adds one", rc: [CLICK] },
   "runtime.view": { area: "Settings", title: "Show a runtime, and the page that adds one", rc: [CLICK] },
   "settings.close": { area: "Settings", title: "Close Settings", rc: ["settings.close", "ui.back"] },
   "settings.theme": { area: "Settings", title: "Choose the theme", rc: ["settings.theme"] },
@@ -138,7 +139,11 @@ export const COMMANDS = {
     title: "Add, install, log in, check, retry, upgrade, rename or remove a runtime, and switch its bots",
     owner: `changing a runtime: ${SERVER}`,
   },
-  "node.speech": { area: "You only", title: "Choose a node's speech model", owner: SERVER },
+  "node.manage": {
+    area: "You only",
+    title: "Add, drain, undrain, label or remove a node, move its bots, change its key, fix its stuck runs, choose its speech model, and turn this Mac's on or off",
+    owner: `changing a node: ${SERVER}`,
+  },
   "voice.record": { area: "You only", title: "Record with the microphone", owner: "recording with the microphone" },
   "clipboard.copy": { area: "You only", title: "Copy to the clipboard", owner: "the clipboard, which every app on this Mac shares" },
   "app.leave": { area: "You only", title: "Open or download in another app", owner: OTHER_APP },

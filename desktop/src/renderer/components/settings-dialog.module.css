@@ -228,6 +228,10 @@
 .footer[data-dirty] {
   background: var(--surface-2);
 }
+/* A page with one button and nothing beside it: at the end, like the others. */
+.footer > button:only-child {
+  margin-left: auto;
+}
 .footerNote {
   flex: 1;
   min-width: 0;
@@ -328,6 +332,13 @@
 }
 .key {
   font-family: var(--font-mono);
+}
+.keyForm {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
 }
 .key::placeholder {
   font-family: var(--font-body);
@@ -603,37 +614,38 @@
   cursor: text;
 }
 
-/* A narrow window: the rail becomes a strip above the pane. */
+/* A narrow window: the rail becomes one line above the pane that scrolls
+   sideways, and a footer with nothing to press makes room for the page. */
 @media settingsStack {
   .layout {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
   .rail {
+    overflow: auto hidden;
     flex-direction: row;
-    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-4px) var(--space-2);
+    gap: var(--space-2);
     padding: var(--space-1) var(--space-12px);
     border-right: 0;
     border-bottom: var(--border-subtle);
+    scrollbar-width: none;
   }
   .rail > .title {
     display: none;
   }
   .group {
+    flex: none;
     flex-direction: row;
-    flex-wrap: wrap;
     align-items: center;
   }
   .group + .group {
     padding-top: 0;
+    padding-left: var(--space-2);
     border-top: 0;
+    border-left: var(--border-subtle);
   }
   .groupHead {
-    padding: 0 var(--space-4px) 0 0;
-  }
-  .groupHint {
     display: none;
   }
   .profileCard {
@@ -644,7 +656,15 @@
     border: 0;
     background: transparent;
   }
+  .profileMeta {
+    padding-right: var(--space-1);
+    white-space: nowrap;
+  }
+  .footer[data-quiet] {
+    display: none;
+  }
   .item {
+    flex: none;
     min-height: var(--control-height-compact);
   }
   .paneHead {

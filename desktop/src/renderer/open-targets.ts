@@ -10,7 +10,7 @@ import { useAxe } from "./api";
 import { useLinkDispatch } from "./canvas/link-context";
 import { useHudStore } from "./hud-store";
 import { showInMainChat } from "./link-router";
-import { requestRuntimes } from "./runtimes-request";
+import { requestNodes, requestRuntimes } from "./settings-request";
 import { useConnection } from "./use-connection";
 
 /** `profileId`: the profile the window shows, null until its canvas and chat are restored. */
@@ -35,6 +35,7 @@ export function useOpenTargets(profileId: string | null, closeSettings: () => vo
     if (r.value.kind === "chat") return showInMainChat(hud, r.value.chatId, r.value.threadId);
     const { ref } = r.value;
     if (ref === "page:runtimes") return requestRuntimes();
+    if (ref === "page:nodes") return requestNodes();
     const res = ref.startsWith("page:") ? await now.links?.openControlPlane({ ref }) : await now.links?.openLink(ref);
     if (res && !res.ok && res.message) now.toast.error("Could not open the notification", res.message);
   }, [api, hud, closeSettings]);
