@@ -1540,7 +1540,8 @@ fn a_share_of_the_suite() {
     let failed = match (story, share.split_once(' ')) {
         (Some((_, story)), _) => {
             let mut rig = Rig::new(clock);
-            let r = story(&mut rig).and_then(|()| rig.end());
+            let r = story(&mut rig).map_err(|e| rig.explain(e));
+            let r = r.and_then(|()| rig.end());
             all.merge(&rig.b.model.cov);
             r.err()
         }
@@ -1710,6 +1711,7 @@ const STORIES: &[(&str, Story)] = &[
         "a service that does not stop, cut off",
         stubborn_service_cut_off,
     ),
+    ("told to stop after a long outage", stopped_after_an_outage),
     (
         "an update beside a step that must not be cut",
         update_and_protected,
@@ -1919,6 +1921,53 @@ fn stopped_while_cut_off(rig: &mut Rig) -> Result<(), String> {
     rig.all(Step::Later(47))?;
     is!(!alive(bot));
     is!(!served.into_iter().any(alive));
+    Ok(())
+}
+
+/// The server took a node's bot runs away while nothing got through, and the
+/// node is told to stop once it is back: it says of every other run that it
+/// ended, and starts again.
+fn stopped_after_an_outage(rig: &mut Rig) -> Result<(), String> {
+    rig.boot()?;
+    rig.live(6)?;
+    let (n, _) = rig.runs(Work(Kind::Bot, 0)).ok_or("the bot does not run")?;
+    let mut tasks = (0..TASKS).map(|t| Work(Kind::Task, t));
+    let mut here = tasks
+        .by_ref()
+        .filter(|t| rig.runs(*t).is_some_and(|r| r.0 == n));
+    let (ends, other) = (here.next(), here.next());
+    let (ends, other) = ends.zip(other).ok_or("no two tasks run beside it")?;
+    rig.step(&Do::End(n, ends, End::Clean))?;
+    rig.all(Step::Later(1))?;
+    is!(rig.b.model.at[n].busy);
+    rig.all(Step::Silent(n))?;
+    for _ in 0..5 {
+        rig.all(Step::Later(15))?;
+        rig.all(Step::Pass)?;
+    }
+    is!(rig
+        .b
+        .model
+        .open(Work(Kind::Bot, 0))
+        .is_none_or(|o| o.node != n));
+    is!(rig.b.model.open(other).is_some());
+    // Its link is up again before its loop has its answer.
+    rig.all(Step::Back(n))?;
+    for _ in 0..25 {
+        rig.all(Step::Later(1))?;
+        rig.flow(|_, d| matches!(d, Do::Arrive(at, ..) if *at == n))?;
+    }
+    is!(rig.b.model.at[n].busy && rig.b.model.nodes[n].link.connected());
+    rig.step(&Do::Halt(n))?;
+    for _ in 0..10 {
+        rig.flow(|_, _| false)?;
+        rig.all(Step::Later(1))?;
+    }
+    is!(rig.b.model.at[n].life == Life::Off);
+    is!(rig.b.model.open(other).is_none());
+    rig.step(&Do::Boot(n))?;
+    rig.live(5)?;
+    is!(rig.b.model.at[n].life == Life::On);
     Ok(())
 }
 

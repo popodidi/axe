@@ -1446,7 +1446,7 @@ impl Whole {
                 (20, Do::Boot(n)),
                 (20, Do::Reconcile(n)),
                 (busy, Do::Leave(n)),
-                (busy.div_ceil(2), Do::Halt(n)),
+                (busy, Do::Halt(n)),
                 all(busy, Step::Silent(n)),
                 all(5, Step::Back(n)),
                 all(busy.div_ceil(2), Step::Drain(n, true)),
@@ -1485,7 +1485,7 @@ impl Whole {
         if self.sys.now > 100 {
             for n in 0..NODES {
                 let tasks = self.at[n].runs.values().any(|m| m.work.0 == Kind::Task);
-                out.push(all(if tasks { 16 } else { 4 }, Step::Remove(n, true)));
+                out.push(all(if tasks { 24 } else { 6 }, Step::Remove(n, true)));
             }
         }
         out.retain(|(w, d)| *w > 0 && self.can(d));
