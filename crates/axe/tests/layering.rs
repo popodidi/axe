@@ -748,7 +748,9 @@ fn child_processes_start_through_the_recorded_wrapper() {
         rust_files(&dir.join("..").join(c).join("src"), &mut files);
     }
     let mut hits = Vec::new();
-    for f in files.iter().filter(|f| !f.ends_with("telemetry/child.rs")) {
+    // The wrapper itself, and a file that is a test as a whole.
+    let not = ["telemetry/child.rs", "node_link/real_node_mbt.rs"];
+    for f in files.iter().filter(|f| !not.iter().any(|n| f.ends_with(n))) {
         let text = std::fs::read_to_string(f).unwrap();
         for (i, l) in text.lines().enumerate() {
             if l.starts_with("#[cfg(test)]") {

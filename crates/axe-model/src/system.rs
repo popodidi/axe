@@ -2004,7 +2004,7 @@ impl System {
                     return vec![];
                 }
                 p.dialled = now;
-                (p.known, p.void) = ((now + 60, now + 60), false);
+                p.known = (now + 60, now + 60);
                 if !p.link.connected() {
                     p.link.state = Conn::Connecting;
                     self.cov.moved("link", from, "dials", "connecting");
@@ -2016,6 +2016,8 @@ impl System {
                 let from = p.link.name();
                 let old = p.link.up.front().map(|s| s.message.clone());
                 let again = p.link.connected();
+                // An older connection stays void until now.
+                p.void = false;
                 let lost = p.link.connect(now);
                 self.cov.moved("link", from, "connects", "catching up");
                 if again {

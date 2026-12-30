@@ -167,6 +167,8 @@ pub struct Machine {
     claims: BTreeMap<Work, (i64, bool)>,
     /// Its loop saw that the program is to go.
     saw: bool,
+    /// Since when, as far as one can tell.
+    saw_at: Secs,
     /// Since when it may have seen that: it had an answer after it was told.
     may_saw: Option<Secs>,
     /// When it last asked to cut each run.
@@ -207,6 +209,7 @@ impl Machine {
             cancels: BTreeMap::new(),
             claims: BTreeMap::new(),
             saw: false,
+            saw_at: 0,
             may_saw: None,
             cuts: BTreeMap::new(),
             owed: BTreeMap::new(),
@@ -263,7 +266,7 @@ impl Machine {
         self.linked = None;
         self.unsure |= self.unread;
         self.dialling = false;
-        self.old_offers.extend(self.offers.drain(..));
+        self.old_offers.append(&mut self.offers);
         self.said = (false, false);
         self.report = None;
         self.seq = 0;
@@ -600,7 +603,9 @@ impl Whole {
         }
         for m in self.at.iter_mut().filter(|m| m.on()) {
             m.free += u64::from(!m.busy);
-            m.saw |= !m.busy;
+            if !m.saw && !m.busy {
+                (m.saw, m.saw_at) = (true, now);
+            }
             // The pause after a failure starts when its loop sees that.
             if m.busy {
                 m.rests.values_mut().for_each(|t| *t += 1);
@@ -819,6 +824,8 @@ impl Whole {
             Saw::AsksOther(noted) => {
                 let at = &mut self.at[n];
                 (at.busy, at.wrote) = (true, noted);
+                // It asked before it looked.
+                at.saw &= at.saw_at != now;
                 at.pending |= noted;
             }
             Saw::GivesUp(None) => (self.at[n].dialling, self.at[n].trouble) = (false, true),
