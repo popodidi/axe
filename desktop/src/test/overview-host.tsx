@@ -7,7 +7,7 @@ import { act, render } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { vi } from "vitest";
 import type { ViewSnapshotFor, ViewSpec } from "@axe-os/data-hub";
-import type { CanvasBoxHost, PaneBadge, PaneInstance } from "../shared/canvas/contract";
+import type { CanvasBoxHost, PaneBadge, PaneInstance } from "@axe-os/client-core";
 import { AxeContext } from "../renderer/api";
 import { HudContext, createHud } from "../renderer/hud-store";
 import { WorkspaceContext, createWorkspaceStore, useWorkspace } from "../renderer/workspace-store";

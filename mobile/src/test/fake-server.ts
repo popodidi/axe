@@ -130,7 +130,7 @@ export class FakeServer {
   pins: Pin[] | null = null;
   /** Why the next changes of the pins are refused, in their order. */
   pinRefusals: { status: number; error: string }[] = [];
-  docs: Record<string, { content?: string; content_type?: string; kind?: string; files?: { path: string; content: string }[] }> = {
+  docs: Record<string, { content?: string; content_type?: string; kind?: string; /** Who wrote it first. */ author?: string; files?: { path: string; content: string }[] }> = {
     "ops/slow-checkout.md": { content: "---\ntitle: Saturday’s slow checkout\n---\n\n# Saturday’s slow checkout\n\nIt took 6.8 s. The work is task 418: [open it](task:418)." },
     "ops/release.md": { content: "# Release\n\n- [ ] The calendar fix is live\n\nWatch [the site](https://example.com/status)." },
     "ops/hostile.html": { content: "<h1>Report</h1>", content_type: "text/html" },
@@ -393,6 +393,12 @@ export class FakeServer {
       const doc = this.docs[q.get("path")!];
       return doc ? reply(200, { path: q.get("path"), kind: "file", version: q.get("version") ?? "v2", updated_at: at(11), ...doc }) : reply(404, { error: "no such doc" });
     }
+    if (path === "/api/docs") {
+      const under = q.get("prefix") ?? "";
+      return reply(200, Object.keys(this.docs).filter((d) => !under || d === under || d.startsWith(`${under}/`)).map((d) => ({ path: d, size: 100, version: "v2", updated_at: at(11) })));
+    }
+    const { author } = this.docs[q.get("path")!] ?? {};
+    if (path === "/api/docs/log" && author) return reply(200, [{ version: "v2", at: at(11), author: "owner" }, { version: "v1", at: at(400), author }]);
     if (path === "/api/docs/log") return reply(200, [{ version: "v2", at: at(11), author: "bot:harbor" }, { version: "v1", at: at(400), author: "bot:scout" }]);
     const blob = /^\/api\/blobs\/([0-9a-f]{64})$/.exec(path);
     if (blob) {

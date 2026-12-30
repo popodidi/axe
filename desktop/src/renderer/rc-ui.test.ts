@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { BUNDLED_PRESETS, OPS_PULSE_CONTRACT_FIXTURE } from "../shared/canvas/presets";
-import type { WidgetManifest } from "../shared/canvas/contract";
+import type { WidgetManifest } from "@axe-os/client-core";
 import type { ProfilePatch } from "../shared/profiles";
 import { applyRc } from "./rc-ui";
 import { createHud } from "./hud-store";

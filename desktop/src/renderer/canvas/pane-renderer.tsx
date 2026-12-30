@@ -4,8 +4,7 @@
  * preset (`CUSTOM`), a store widget in its sandbox.
  */
 import { lazy, Suspense, type ComponentType } from "react";
-import { widgetOf, type CustomWidgetId, type CustomWidgets } from "@axe-os/client-core";
-import type { CanvasBoxHost, PaneInstance } from "../../shared/canvas/contract";
+import { type CanvasBoxHost, type CustomWidgetId, type CustomWidgets, type PaneInstance, widgetOf } from "@axe-os/client-core";
 import { useWorkspaceStore } from "../workspace-store";
 import { DescribedWidget } from "./described-widget";
 import { AttentionPreset } from "./presets/attention-preset";

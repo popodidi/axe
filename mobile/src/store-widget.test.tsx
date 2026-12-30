@@ -1,0 +1,242 @@
+/** A widget a bot made: found, opened in its closed page, what it may do there, and every way it can fail. */
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { renderRouter } from "expo-router/testing-library";
+import * as SecureStore from "expo-secure-store";
+import * as WebBrowser from "expo-web-browser";
+import { Alert } from "react-native";
+import { createHash } from "node:crypto";
+import * as closed from "../modules/closed-web-view";
+import { widgetPage } from "./item/widget-page";
+import { session } from "./session";
+import { FakeServer, message, NOW } from "./test/fake-server";
+
+const { kept } = SecureStore as unknown as { kept: Map<string, string> };
+const { posts } = closed as unknown as { posts: Record<string, any>[] };
+const PATH = "widgets/school-map/manifest.json";
+let server: FakeServer;
+
+const code = (n: number) => `export default () => {} // ${n}`;
+const object = { type: "object", properties: {} };
+/** Publishes version `n` of the school map, as `axe widget publish` does. */
+function publish(n: number, more: Record<string, unknown> = {}) {
+  const sha = createHash("sha256").update(code(n)).digest("hex");
+  server.blobs[sha] = code(n);
+  const manifest = { schemaVersion: "canvas.widget.v1", id: "school-map", version: `${n}.0.0`, source: "store", title: "School map", entry: { kind: "blob", ref: `blob:${sha}` }, sizing: { minWidth: 700, minHeight: 200 }, requestedCapabilities: [{ view: "tasks.list", access: "read" }, { view: "chat.messages", access: "read" }], bindingsSchema: object, configSchema: object, defaults: {}, ...more };
+  server.docs[PATH] = { content: JSON.stringify(manifest), author: "bot:scout" };
+  return sha;
+}
+
+let hour = 0;
+beforeEach(() => {
+  jest.useFakeTimers({ now: NOW + ++hour * 3_600_000, advanceTimers: true });
+  kept.clear();
+  posts.length = 0;
+  server = new FakeServer().install();
+  publish(1);
+});
+afterEach(async () => {
+  await act(() => session.disconnect());
+  jest.useRealTimers();
+});
+
+async function start(initialUrl: string) {
+  kept.set("axe.server", JSON.stringify({ url: server.origin, key: server.key }));
+  await renderRouter("./src/app", { initialUrl });
+}
+const later = (ms = 600) => act(async () => jest.advanceTimersByTime(ms));
+const open = async () => {
+  server.messages.push(message(230, 2, "bot:harbor", "Map.", { refs: [{ kind: "widget", id: "school-map" }] as never }));
+  await start("/chat/2");
+  await later();
+  await fireEvent.press(await screen.findByRole("button", { name: /School map/ }));
+};
+const page = () => screen.findByTestId("store-widget");
+const say = async (m: object, at = 0) => {
+  const { onMessage } = (await page()).props;
+  await act(async () => onMessage({ nativeEvent: { data: JSON.stringify(m), at } }));
+};
+const last = (type: string) => posts.filter((p) => p.type === type).at(-1);
+const path = () => (screen as unknown as { getPathname(): string }).getPathname();
+
+test("opens from a chat in a sheet, with its bundle, who made it and what it can read", async () => {
+  await open();
+  await say({ type: "ready_port" });
+  expect(last("init")).toMatchObject({ bundleCode: code(1), theme: "light", visible: true, authorizedViews: ["tasks.list"] });
+  expect(screen.getByRole("header", { name: "School map" })).toBeTruthy();
+  expect(screen.getByText("Made by scout for this server. It can read tasks, and nothing else.")).toBeTruthy();
+  await say({ type: "set_title", title: "School map, 31" });
+  expect(screen.getByRole("header", { name: "School map, 31" })).toBeTruthy();
+});
+
+test("reads only what it asked for and may have, and nothing out of sight", async () => {
+  await open();
+  await say({ type: "ready_port" });
+  await say({ type: "hub_subscribe", subId: "a", spec: { kind: "tasks.list" } });
+  await waitFor(() => expect(last("hub_snapshot")?.snapshot).toMatchObject({ kind: "tasks.list", status: "ready" }));
+  for (const spec of [{ kind: "chat.messages", chatId: 2 }, { kind: "bots.list" }, { kind: "form.detail", id: "x" }]) {
+    await say({ type: "hub_subscribe", subId: spec.kind, spec });
+    expect(last("hub_denied")).toMatchObject({ subId: spec.kind });
+  }
+  // Closed, it hears nothing more.
+  await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByTestId("store-widget")).toBeNull());
+  posts.length = 0;
+  await act(async () => server.touch("tasks"));
+  await later(5000);
+  expect(posts).toEqual([]);
+});
+
+test("opens one item for one tap, and none without", async () => {
+  await open();
+  await say({ type: "ready_port" });
+  const task = { type: "open_resource", ref: { kind: "task", resource: { taskId: 418 } } };
+  await say(task, 5000);
+  expect(screen.queryByRole("header", { name: "#418" })).toBeNull();
+  await later();
+  const { onTap } = (await page()).props;
+  await act(async () => onTap({ nativeEvent: { at: 6000 } }));
+  // Too late for that tap.
+  await say(task, 7001);
+  expect(screen.queryByRole("header", { name: "#418" })).toBeNull();
+  await act(async () => onTap({ nativeEvent: { at: 8000 } }));
+  await say(task, 8100);
+  expect(await screen.findByRole("header", { name: "#418" })).toBeTruthy();
+});
+
+test("a web address is shown before it opens, and nothing else passes for one", async () => {
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  await open();
+  await say({ type: "ready_port" });
+  await later();
+  const { onTap } = (await page()).props;
+  let at = 5000;
+  const tapTo = async (url: string) => {
+    await act(async () => onTap({ nativeEvent: { at: (at += 5000) } }));
+    await say({ type: "open_resource", ref: { kind: "browser", resource: { url } } }, at + 10);
+  };
+  for (const url of ["tel:5550100", "bot:harbor", "http://example.com/", "https://me:key@example.com/", "intent://x", `https://example.com/${"x".repeat(9000)}`]) await tapTo(url);
+  expect(alert).not.toHaveBeenCalled();
+  expect(WebBrowser.openBrowserAsync).not.toHaveBeenCalled();
+  await tapTo("https://example.com/map?of=418");
+  expect(alert).toHaveBeenCalledTimes(1);
+  expect(alert.mock.calls[0]!.slice(0, 2)).toEqual(["School map wants to open a web page", "https://example.com/map?of=418"]);
+  expect(WebBrowser.openBrowserAsync).not.toHaveBeenCalled();
+  await act(async () => alert.mock.calls[0]![2]![1]!.onPress!());
+  expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith("https://example.com/map?of=418");
+  alert.mockRestore();
+});
+
+test("what went wrong says so, and a retry loads it again", async () => {
+  const sha = publish(1);
+  delete server.blobs[sha];
+  await open();
+  expect(await screen.findByText("Couldn’t load this widget: Its bundle is not on the server any more")).toBeTruthy();
+  server.blobs[sha] = "something else";
+  await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText(/integrity mismatch/)).toBeTruthy();
+  server.blobs[sha] = code(1);
+  await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  const { onClosed } = (await page()).props;
+  await act(async () => onClosed({ nativeEvent: { why: "flood" } }));
+  expect(screen.getByText("This widget was stopped: it sent too much at once.")).toBeTruthy();
+  expect(screen.queryByTestId("store-widget")).toBeNull();
+  await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  await say({ type: "runtime_error", message: "x is not defined" });
+  expect(screen.getByText("This widget had a problem: x is not defined")).toBeTruthy();
+});
+
+test("a newer version waits to be asked for; one for a newer Axe says so", async () => {
+  await open();
+  await say({ type: "ready_port" });
+  publish(2);
+  await act(async () => server.touch("docs"));
+  await later(3000);
+  await fireEvent.press(await screen.findByRole("button", { name: "Show it" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Show it" })).toBeNull());
+  await say({ type: "ready_port" });
+  expect(last("init")).toMatchObject({ bundleCode: code(2) });
+  publish(3, { schemaVersion: "canvas.widget.v2" });
+  await act(async () => server.touch("docs"));
+  await later(3000);
+  await fireEvent.press(screen.getByRole("button", { name: "More" }));
+  await fireEvent.press(screen.getByRole("menuitem", { name: "Reload" }));
+  expect(await screen.findByText("This widget needs a newer version of Axe.")).toBeTruthy();
+});
+
+test("a removed widget is gone", async () => {
+  await open();
+  await page();
+  delete server.docs[PATH];
+  await act(async () => server.touch("docs"));
+  await later(3000);
+  expect(await screen.findByText("This widget is no longer on this server.")).toBeTruthy();
+  expect(screen.queryByTestId("store-widget")).toBeNull();
+});
+
+test("one made for an item is left to a Mac", async () => {
+  publish(1, { bindingsSchema: { type: "object", properties: { taskId: { type: "integer" } }, required: ["taskId"] } });
+  await open();
+  expect(await screen.findByRole("button", { name: "Open on Studio Mac" })).toBeTruthy();
+});
+
+test("search and the pin sheet list it with who made it; its pin opens over the whole screen", async () => {
+  server.pins = [{ item: "widget:axe.fleet", size: "small" }];
+  await start("/");
+  await fireEvent.press(await screen.findByLabelText("Search"));
+  await fireEvent.changeText(await screen.findByTestId("search-input"), "school");
+  expect(await screen.findByLabelText(/^School map, Made by scout, /)).toBeTruthy();
+  await act(async () => require("expo-router").router.replace("/pins"));
+  await fireEvent.press(await screen.findByLabelText("Pin School map, Made by scout"));
+  await waitFor(() => expect(server.pins).toHaveLength(2));
+  await act(async () => require("expo-router").router.replace({ pathname: "/pin", params: { item: "widget:school-map" } }));
+  await page();
+  expect(path()).toBe("/pin");
+  expect(screen.getByText("Made by scout")).toBeTruthy();
+  expect(screen.queryByText(/It can read/)).toBeNull();
+  // Behind another pin it is out of sight, and still there.
+  await fireEvent.press(screen.getByTestId("tab-widget:axe.fleet"));
+  expect(screen.getByTestId("store-widget", { includeHiddenElements: true }).props.paused).toBe(true);
+});
+
+describe("in the pin sheet no row moves under a finger", () => {
+  const rows = () => screen.queryAllByTestId(/^free-/).map((r) => r.props.testID);
+  const builtIns = ["free-widget:axe.tasks", "free-widget:axe.runs", "free-widget:axe.services"];
+  /** The sheet, while the server keeps back what the widget is. */
+  const waiting = async () => {
+    const real = global.fetch;
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    global.fetch = (async (...a: Parameters<typeof fetch>) => (String(a[0]).includes("/api/docs/file") && (await held), real(...a))) as typeof fetch;
+    server.pins = [{ item: "widget:axe.pulse", size: "small" }, { item: "widget:axe.fleet", size: "small" }];
+    await start("/");
+    await screen.findByLabelText("Search");
+    await act(async () => require("expo-router").router.push("/pins"));
+    await screen.findByTestId("off-widget:axe.fleet");
+    await later();
+    return () => act(async () => answer());
+  };
+
+  test("what can be pinned comes all at once", async () => {
+    const answer = await waiting();
+    expect(rows()).toEqual([]);
+    expect(screen.queryByText("Not pinned")).toBeNull();
+    await answer();
+    await waitFor(() => expect(rows()).toEqual(["free-widget:school-map", ...builtIns]));
+  });
+
+  test("a widget that takes too long goes below the rest", async () => {
+    const answer = await waiting();
+    await later(3000);
+    expect(rows()).toEqual(builtIns);
+    await answer();
+    await waitFor(() => expect(rows()).toEqual([...builtIns, "free-widget:school-map"]));
+  });
+});
+
+test("the page: closed by its headers, its text as large as the phone's, wider than the screen if it must", () => {
+  const p = widgetPage({ minWidth: 700, scale: 3 });
+  expect(p.csp).toMatch(/default-src 'none'.*connect-src 'none'.*sandbox allow-scripts$/);
+  expect(p.css).toContain("--text-body:28px");
+  expect(p.css).toContain("#root { min-width: 700px; }");
+  expect(p.html).toContain("width=device-width");
+});

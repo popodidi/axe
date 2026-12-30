@@ -2,7 +2,7 @@
  * Pure recursive binary split-tree model for the Desktop canvas workspace.
  * Zero React or Electron dependencies.
  */
-import type { WidgetRegistry, PaneInstance } from "./contract";
+import type { WidgetRegistry, PaneInstance } from "@axe-os/client-core";
 
 export type SplitDirection = "horizontal" | "vertical";
 export type SplitPosition = "right" | "bottom" | "left" | "top";

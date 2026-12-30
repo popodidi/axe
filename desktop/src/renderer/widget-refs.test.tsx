@@ -9,9 +9,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DocBody } from "../shared/api-types";
-import type { WidgetManifest } from "../shared/canvas/contract";
+import { isValidMentionRef, normalizeRef, portalPath, storeWidgetManifestPath, type WidgetManifest } from "@axe-os/client-core";
 import { OPS_PULSE_CONTRACT_FIXTURE } from "../shared/canvas/presets";
-import { isValidMentionRef, normalizeRef, portalPath, storeWidgetManifestPath } from "@axe-os/client-core";
 import type { AxeApi } from "../shared/ipc";
 import { FakeMic, MockApi } from "../test/mock-api";
 import { eventually } from "../test/render";

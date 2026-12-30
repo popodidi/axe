@@ -18,7 +18,15 @@ export type Item =
   | { kind: "widget"; id: DescribedWidgetId }
   /** The one overview the phone draws itself. */
   | { kind: "pulse" }
+  /** A widget a bot made, by its id. */
+  | { kind: "store"; id: string }
   | { kind: "other"; ref: string };
+
+/**
+ * Whether this build runs the widgets bots make. `EXPO_PUBLIC_STORE_WIDGETS=off`
+ * builds one that does not: each is then offered on a Mac, as before.
+ */
+export const STORE_WIDGETS = process.env.EXPO_PUBLIC_STORE_WIDGETS !== "off";
 
 const parseUrl = (url: string) => new URL(url);
 
@@ -61,7 +69,7 @@ export function itemOf(target: string): Item | null {
   }
   const l = parseLink(target);
   if (l.kind === "portal_ref") return { kind: "other", ref: l.ref };
-  if (l.kind === "widget") return { kind: "other", ref: `widget:${l.id}` };
+  if (l.kind === "widget") return STORE_WIDGETS ? { kind: "store", id: l.id } : { kind: "other", ref: `widget:${l.id}` };
   if (l.kind !== "preset") return null;
   if (l.widgetId === "axe.browser") return { kind: "other", ref: `tunnel:${String(l.bindings.tunnelId)}` };
   const show = CUSTOM[l.widgetId];
@@ -85,7 +93,7 @@ export function copyOf(item: Exclude<Item, { kind: "widget" | "pulse" }>): { lab
 export function copyOf(item: Item): { label: "Copy link" | "Copy reference"; text: string } | null;
 export function copyOf(item: Item) {
   if (item.kind === "widget" || item.kind === "pulse") return null;
-  const ref = item.kind === "other" ? item.ref : item.kind === "blob" ? `blob:${item.sha256}` : item.kind === "run" ? `run:${item.source}/${item.runId}` : item.kind === "task" ? `task:${item.id}` : `doc:${item.path}`;
+  const ref = item.kind === "other" ? item.ref : item.kind === "store" ? `widget:${item.id}` : item.kind === "blob" ? `blob:${item.sha256}` : item.kind === "run" ? `run:${item.source}/${item.runId}` : item.kind === "task" ? `task:${item.id}` : `doc:${item.path}`;
   const path = item.kind === "doc" ? docTarget(item.path, item.version) : portalPath(ref);
   const server = session.getState().server?.url;
   return path && server ? { label: "Copy link", text: server + path } : { label: "Copy reference", text: ref };

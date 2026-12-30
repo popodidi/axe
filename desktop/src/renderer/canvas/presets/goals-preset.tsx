@@ -14,9 +14,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Goal, RoutineSummary } from "@axe-os/api-types";
 import { Alert, Button, relTime, Skeleton } from "@axe-os/ui";
 import type { GoalsListSnapshot, RoutinesListSnapshot } from "@axe-os/data-hub";
+import type { CanvasBoxHost, PaneInstance } from "@axe-os/client-core";
 import { usePageFind } from "../../find/find";
 import { useFindFold } from "../../find/folds";
-import type { CanvasBoxHost, PaneInstance } from "../../../shared/canvas/contract";
 import { Chevron, Pills, Stat, useConfigure, useNow, useTaskPane, type Tone } from "./overview-parts";
 import styles from "./overview-preset.module.css";
 

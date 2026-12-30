@@ -1,6 +1,7 @@
 // Writes what the clients read from src/source.ts: the CSS files Desktop and
 // the portal load, and src/generated.ts, the same values resolved for a client
-// without CSS variables. `--check` writes nothing and fails on a difference.
+// without CSS variables, and src/widget-css.ts, the styles of a bot-made
+// widget's page. `--check` writes nothing and fails on a difference.
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as source from "../src/source.ts";
@@ -67,6 +68,8 @@ function colorCss(about, group) {
   return cssFile(about, block(":root", dark), ...(light.length ? [block(':root[data-theme="light"]', light)] : []));
 }
 
+const ACCENTS_ABOUT = "Restrained accents and chart series: color marks state and data only.";
+
 // ---- TypeScript --------------------------------------------------------------
 
 const camel = (name) => name.replace(/-(\w)/g, (_, c) => c.toUpperCase());
@@ -130,15 +133,51 @@ function typescript() {
   return `/**\n * ${HEADER}\n */\n\n${values.map(([doc, name, value]) => `/** ${doc} */\nexport const ${name} = ${literal(value)} as const;\n`).join("\n")}`;
 }
 
+// ---- the page of a bot-made widget ---------------------------------------------
+
+// A widget's page sits inside the pane rim on the focused pane surface.
+// `--card-bg` is a rounded inset surface that reads against it in both
+// themes (in dark, --surface-2 equals the pane surface; in light, --surface-1 does).
+const SANDBOX_BASE = `
+:root {
+  --card-bg: var(--surface-1);
+  --card-radius: var(--radius-md);
+}
+:root[data-theme="light"] {
+  --card-bg: var(--surface-2);
+}
+html, body, #root {
+  width: 100%;
+  height: 100%;
+}
+html, body {
+  overflow: auto;
+  background: var(--surface-overlay);
+}
+body {
+  font-size: var(--text-control);
+  line-height: var(--lh-control);
+  font-variant-numeric: tabular-nums;
+}
+`;
+
+/** The tokens and base styles Axe itself uses, as one stylesheet for that page. */
+function widgetCss() {
+  const accents = colorCss(ACCENTS_ABOUT, source.accents);
+  const css = `${brandCss()}\n${readFileSync(resolve(root, "packages/ui/src/styles/base.css"), "utf8")}\n${accents}\n${SANDBOX_BASE}`;
+  return `/**\n * ${HEADER}\n */\n\n/** The stylesheet of a bot-made widget's page, for both themes (\`data-theme\` on html). */\nexport const SANDBOX_TOKENS_CSS = ${JSON.stringify(css)};\n`;
+}
+
 // ---- files -------------------------------------------------------------------
 
 /** Every generated file, by its path from the repository root. */
 export const files = () => ({
   "packages/ui/src/styles/brand-tokens.css": brandCss(),
-  "packages/ui/src/styles/accent-tokens.css": colorCss("Restrained accents and chart series: color marks state and data only.", source.accents),
+  "packages/ui/src/styles/accent-tokens.css": colorCss(ACCENTS_ABOUT, source.accents),
   "packages/ui/src/styles/role-tokens.css": colorCss("What the shared colors mean: states, data, liveness and diffs.", source.roles),
   "desktop/src/renderer/styles/chat-tokens.css": colorCss("The chat and source-code colors Desktop shares with a phone app.", source.chat),
   "packages/tokens/src/generated.ts": typescript(),
+  "packages/tokens/src/widget-css.ts": widgetCss(),
 });
 
 function main(args) {
