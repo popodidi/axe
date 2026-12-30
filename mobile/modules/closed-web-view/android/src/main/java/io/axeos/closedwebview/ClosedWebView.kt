@@ -121,13 +121,7 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
     view.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
       override fun onComplete(id: Long) {
         view.invalidate()
-        view.postOnAnimation {
-          view.postOnAnimation {
-            if (web !== view) return@postOnAnimation
-            onDrawn(Unit)
-            view.readAgain()
-          }
-        }
+        view.postOnAnimation { view.postOnAnimation { if (web === view) onDrawn(Unit) } }
       }
     })
   }
@@ -303,12 +297,6 @@ class ClosedWebView(context: Context, appContext: AppContext) : ExpoView(context
         }
       })
     }
-
-    /**
-     * Now and then the page is drawn and a screen reader finds nothing in it:
-     * the web view missed what came in. A part that was busy is read anew.
-     */
-    fun readAgain() = evaluateJavascript("document.body.ariaBusy = true; setTimeout(() => { document.body.ariaBusy = null; }, 50); 0", null)
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
       // In a sheet, which would take the drag for itself.
