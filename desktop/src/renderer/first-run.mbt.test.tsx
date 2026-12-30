@@ -10,16 +10,16 @@
  *
  * - the screen, from one press on an account: wait for the node, install
  *   with progress, sign in (a page to open, a code to paste or to copy, or a
- *   key), then the bot, with no further question;
- * - a failed start, install, sign-in, form or bot shows its reason and Try
- *   again, which goes on from there;
+ *   key), then the bot in one short form;
+ * - a failed start, install, sign-in or form shows its reason and Try again,
+ *   which goes on from there; a refused bot keeps the form, with the reason;
  * - one runtime per account however often it is retried; every call names
  *   the node (several online refuse one that does not);
  * - what is sent is sealed to the node's key: it opens exactly what was
  *   typed, and no value crosses in clear; a forged or expired form sends
  *   nothing;
- * - it ends in the bot's chat, composer focused, the bot under the first
- *   free name;
+ * - it ends in the bot's chat, composer focused, the bot under the name that
+ *   was typed (a taken one is said and asked again);
  * - no word of the machinery on the way (server, node, runtime, CLI).
  */
 import { act, screen, within } from "@testing-library/react";
@@ -39,7 +39,7 @@ const ACCOUNTS = [
 type Harness = (typeof ACCOUNTS)[number]["harness"];
 const nameOf = (h: Harness) => ACCOUNTS.find((a) => a.harness === h)!.name;
 
-type Screen = "connect" | "start_failed" | "no_node" | "elsewhere" | "wait" | "install" | "install_failed" | "signin" | "code" | "device" | "key" | "provider" | "bad_form" | "refused" | "bot_failed" | "chat";
+type Screen = "connect" | "start_failed" | "no_node" | "elsewhere" | "wait" | "install" | "install_failed" | "signin" | "code" | "device" | "key" | "provider" | "bad_form" | "refused" | "bot" | "bot_failed" | "name_taken" | "chat";
 type Model = {
   window: boolean;
   online: boolean;
@@ -53,6 +53,8 @@ type Model = {
   probeFails: boolean;
   createFails: boolean;
   typed: boolean;
+  /** The bot's name as it is typed. */
+  name: string;
   adds: number;
   installs: number;
   logins: number;
@@ -64,11 +66,11 @@ type Real = { api: MockApi; app: ReturnType<typeof mountApp>; nodes: string[] };
 
 const config = mbtConfig({ cases: 60, seed: SEED });
 const cov = new Coverage("first-run", {
-  states: ["connect", "start_failed", "no_node", "elsewhere", "wait", "install", "install_failed", "signin", "code", "device", "key", "provider", "bad_form", "refused", "bot_failed", "chat"],
-  transitions: ["node_online", "start_fails", "retry_start", "pick", "progress", "install_done", "retry", "open", "switch_way", "provider", "type", "submit", "browser_done", "back", "elsewhere", "arm_form", "arm_probe", "arm_create"],
+  states: ["connect", "start_failed", "no_node", "elsewhere", "wait", "install", "install_failed", "signin", "code", "device", "key", "provider", "bad_form", "refused", "bot", "bot_failed", "name_taken", "chat"],
+  transitions: ["node_online", "start_fails", "retry_start", "pick", "progress", "install_done", "retry", "open", "switch_way", "provider", "type", "submit", "browser_done", "back", "elsewhere", "arm_form", "arm_probe", "arm_create", "create"],
   guards: ["submit:valid_value"],
-  invariants: ["screen", "one_runtime", "sealed_to_node", "names_the_node", "first_free_name", "lands_in_chat", "plain_words"],
-  faults: ["start_failed", "install_failed", "form_forged", "form_expired", "sign_in_refused", "bot_failed"],
+  invariants: ["screen", "one_runtime", "sealed_to_node", "names_the_node", "name_as_typed", "lands_in_chat", "plain_words"],
+  faults: ["start_failed", "install_failed", "form_forged", "form_expired", "sign_in_refused", "bot_failed", "name_taken"],
 });
 
 const run = () => screen.getByTestId("first-run");
@@ -121,11 +123,8 @@ function begin(m: Model) {
 }
 
 function makeBot(m: Model) {
-  if (m.createFails) {
-    m.createFails = false;
-    m.screen = "bot_failed";
-    cov.fault("bot_failed", true);
-  } else m.screen = "chat";
+  m.name = "scout";
+  m.screen = "bot";
 }
 
 function settled(m: Model, ok: boolean) {
@@ -205,7 +204,15 @@ async function check(m: Model, r: Real) {
         expect(alert()).toContain("invalid credentials");
         break;
       case "bot_failed":
-        expect(alert()).toContain("Your bot could not be made");
+        expect(alert()).toBe(`${m.name} could not be made: bot ${m.name}: try later`);
+        break;
+      case "name_taken":
+        expect(alert()).toBe(`${m.name} is taken. Pick another name.`);
+        break;
+      case "bot":
+        expect(title).toBe("Make your first bot");
+        expect(within(run()).getByRole("textbox", { name: "Name" })).toHaveProperty("value", "scout");
+        expect(within(run()).queryByRole("alert")).toBeNull();
         break;
     }
   });
@@ -220,15 +227,13 @@ async function check(m: Model, r: Real) {
     cov.invariant("names_the_node");
   }
   if (m.screen === "chat") {
-    let n = 1;
-    while (m.taken.includes(n === 1 ? "scout" : `scout-${n}`)) n++;
-    const bot = n === 1 ? "scout" : `scout-${n}`;
+    const bot = m.name;
     await eventually(() => expect(document.activeElement).toBe(composer()));
     expect(r.api.created).toHaveLength(1);
     const made = r.api.created[0]!;
     expect(made).toMatchObject({ name: bot, identity: "", node: "mac" });
     expect(m.runtimes.find((x) => x.name === made.agent)).toMatchObject({ harness: m.harness, ready: true });
-    cov.invariant("first_free_name");
+    cov.invariant("name_as_typed");
     expect(screen.getByTestId("chat-title-trigger").textContent).toContain(bot);
     if (m.window) {
       expect(r.api.profiles.profiles[0]!.setup).toBeUndefined();
@@ -357,7 +362,7 @@ class InstallDone extends Cmd {
 
 class Retry extends Cmd {
   name = "retry";
-  check = (m: Readonly<Model>) => ["install_failed", "refused", "bot_failed", "bad_form"].includes(m.screen);
+  check = (m: Readonly<Model>) => ["install_failed", "refused", "bad_form"].includes(m.screen);
   async apply(m: Model, r: Real) {
     const form = m.screen === "bad_form";
     await press(r, "Try again");
@@ -464,7 +469,7 @@ class BrowserDone extends Cmd {
 
 class Back extends Cmd {
   name = "back";
-  check = (m: Readonly<Model>) => !["connect", "start_failed", "no_node", "chat"].includes(m.screen);
+  check = (m: Readonly<Model>) => !["connect", "start_failed", "no_node", "bot", "bot_failed", "name_taken", "chat"].includes(m.screen);
   async apply(m: Model, r: Real) {
     await press(r, "← Back");
     m.harness = null;
@@ -507,7 +512,7 @@ class ArmProbe extends Cmd {
 /** The next bot is refused once. */
 class ArmCreate extends Cmd {
   name = "arm_create";
-  check = (m: Readonly<Model>) => !m.createFails && (m.screen === "code" || m.screen === "device" || m.screen === "key");
+  check = (m: Readonly<Model>) => !m.createFails && (m.screen === "code" || m.screen === "device" || m.screen === "key" || m.screen === "bot");
   async apply(m: Model, r: Real) {
     const real = r.api.createBot.bind(r.api);
     r.api.createBot = async (b) => {
@@ -515,6 +520,30 @@ class ArmCreate extends Cmd {
       return { ok: false, status: 503, error: `bot ${b.name}: try later` };
     };
     m.createFails = true;
+  }
+}
+
+/** Makes the bot; a taken name is replaced by the next one first. */
+class Create extends Cmd {
+  name = "create";
+  check = (m: Readonly<Model>) => ["bot", "bot_failed", "name_taken"].includes(m.screen);
+  async apply(m: Model, r: Real) {
+    if (m.screen === "name_taken") {
+      m.name = `scout-${Number(/-(\d+)$/.exec(m.name)?.[1] ?? 1) + 1}`;
+      const field = within(run()).getByRole("textbox", { name: "Name" });
+      await r.app.user.clear(field);
+      await r.app.user.type(field, m.name);
+      expect(within(run()).queryByText(/is taken/)).toBeNull();
+    }
+    await press(r, "Create bot");
+    if (m.createFails) {
+      m.createFails = false;
+      m.screen = "bot_failed";
+      cov.fault("bot_failed", true);
+    } else if (m.taken.includes(m.name)) {
+      m.screen = "name_taken";
+      cov.fault("name_taken", true);
+    } else m.screen = "chat";
   }
 }
 
@@ -560,6 +589,7 @@ const options = [
   fc.constantFrom("forged" as const, "expired" as const).map((k) => new ArmForm(k)),
   fc.constant(new ArmProbe()),
   fc.constant(new ArmCreate()),
+  fc.constant(new Create()),
 ] as fc.Arbitrary<Cmd>[];
 const commands = [fc.tuple(fc.nat(10_000), fc.tuple(...options)).map(([n, opts]) => new Step(n, opts))];
 
@@ -611,6 +641,7 @@ async function arrange(setup: Setup): Promise<{ api: MockApi; model: Model; node
       probeFails: false,
       createFails: false,
       typed: false,
+      name: "scout",
       adds: 0,
       installs: 0,
       logins: 0,

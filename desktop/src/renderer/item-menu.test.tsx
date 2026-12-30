@@ -232,9 +232,9 @@ describe("a chat or thread in the list", () => {
     await eventually(() => expect(t.sent("updateChat")).toEqual([[50, { archived: true }]]));
   });
 
-  it("a chat with one bot offers Open and Rename…, a read-only one only Open", async () => {
+  it("a chat with one bot offers what can be done to it, a read-only one only Open", async () => {
     const t = await list();
-    expect(does(t, await t.row("cos"), "renameBot")).toEqual(["open", "renameBot"]);
+    expect(does(t, await t.row("cos"), "renameBot")).toEqual(["botSettings", "pauseBot", "renameBot", "archiveBot", "open"]);
     expect((await screen.findByTestId("rename-bot")).querySelector("input")!.value).toBe("cos");
     const other = t.rail.getAllByTitle(/Read-only/)[0]!;
     expect(does(t, other, "open")).toEqual(["open"]);
@@ -253,7 +253,7 @@ describe("a chat or thread in the list", () => {
     u.show();
     fireEvent.click(await screen.findByRole("button", { name: /Switch chat/ }));
     const switcher = within(await screen.findByTestId("local-chat-switcher"));
-    expect(does(u, switcher.getByTitle("cos"), "renameBot")).toEqual(["open", "renameBot"]);
+    expect(does(u, switcher.getByTitle("cos"), "renameBot")).toEqual(["botSettings", "pauseBot", "renameBot", "archiveBot", "open"]);
     await screen.findByTestId("rename-bot");
   });
 
@@ -265,7 +265,7 @@ describe("a chat or thread in the list", () => {
     expect(await within(pane).findByTestId("thread-title-input")).toBeTruthy();
     does(t, pane, "archive");
     await eventually(() => expect(t.sent("updateChat")).toEqual([[50, { archived: true }]]));
-    expect(does(t, screen.getByTestId("chat-title-trigger"), "renameBot")).toEqual(["renameBot"]);
+    expect(does(t, screen.getByTestId("chat-title-trigger"), "renameBot")).toEqual(["botSettings", "pauseBot", "renameBot", "archiveBot"]);
     await screen.findByTestId("rename-bot");
   });
 

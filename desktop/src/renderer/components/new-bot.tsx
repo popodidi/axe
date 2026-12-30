@@ -35,7 +35,7 @@ export function createProblem(error: string, name: string): string {
   return `${name} could not be made: ${error}`;
 }
 
-export function NewBotForm({ id, draft, onChange, nodes, rows, problem, busy, nameRef, onSubmit, children }: { id: string; draft: NewBotDraft; onChange: (d: NewBotDraft) => void; nodes: readonly RuntimeNode[]; rows: readonly RuntimeRow[]; /** What the server said about this name. */ problem: string | null; busy: boolean; nameRef?: RefObject<HTMLInputElement | null>; onSubmit: () => void; /** The way to a login, when no runtime is ready. */ children?: ReactNode }) {
+export function NewBotForm({ id, draft, onChange, nodes, rows, problem, busy, nameRef, placed = false, onSubmit, children }: { id: string; draft: NewBotDraft; onChange: (d: NewBotDraft) => void; nodes: readonly RuntimeNode[]; rows: readonly RuntimeRow[]; /** What the server said about this name. */ problem: string | null; busy: boolean; nameRef?: RefObject<HTMLInputElement | null>; /** Where it runs is settled: not asked. */ placed?: boolean; onSubmit: () => void; /** The way to a login, when no runtime is ready. */ children?: ReactNode }) {
   const uid = useId();
   const { online, node, runtimes, runtime } = pickOf(draft, nodes, rows);
   const typed = draft.name.trim();
@@ -52,25 +52,29 @@ export function NewBotForm({ id, draft, onChange, nodes, rows, problem, busy, na
         onSubmit();
       }}
     >
-      <label className={styles.field}>
-        <span className={styles.label}>Name</span>
-        <Input ref={nameRef} value={draft.name} placeholder="scout" disabled={busy} autoComplete="off" spellCheck={false} aria-invalid={wrong ? true : undefined} aria-describedby={wrong ? `${uid}-name` : undefined} onChange={(e) => onChange({ ...draft, name: e.target.value.toLowerCase() })} />
+      <div className={styles.field}>
+        <label className={styles.label} htmlFor={`${uid}-n`}>
+          Name
+        </label>
+        <Input id={`${uid}-n`} ref={nameRef} value={draft.name} placeholder="scout" disabled={busy} autoComplete="off" spellCheck={false} aria-invalid={wrong ? true : undefined} aria-describedby={wrong ? `${uid}-name` : undefined} onChange={(e) => onChange({ ...draft, name: e.target.value.toLowerCase() })} />
         {wrong && (
           <span id={`${uid}-name`} className={styles.problem} role="alert">
             {wrong}
           </span>
         )}
-      </label>
-      <label className={styles.field}>
-        <span className={styles.label}>What is it for?</span>
-        <textarea className={styles.text} rows={3} value={draft.purpose} placeholder="Runs the web shop: orders, stock and questions from customers" disabled={busy} aria-invalid={long || undefined} onChange={(e) => onChange({ ...draft, purpose: e.target.value })} />
+      </div>
+      <div className={styles.field}>
+        <label className={styles.label} htmlFor={`${uid}-p`}>
+          What is it for?
+        </label>
+        <textarea id={`${uid}-p`} aria-describedby={long ? `${uid}-long` : undefined} className={styles.text} rows={3} value={draft.purpose} placeholder="Runs the web shop: orders, stock and questions from customers" disabled={busy} aria-invalid={long || undefined} onChange={(e) => onChange({ ...draft, purpose: e.target.value })} />
         {long && (
-          <span className={styles.problem} role="alert">
+          <span id={`${uid}-long`} className={styles.problem} role="alert">
             {`At most ${ROLE_CAP} characters here. The rest can go on its Identity page.`}
           </span>
         )}
-      </label>
-      <div className={styles.pair}>
+      </div>
+      {!placed && <div className={styles.pair}>
         <div className={styles.field}>
           <span className={styles.label}>Runtime</span>
           <Select ariaLabel="Runtime" value={runtime && works(runtime) ? runtime.r.name : ""} disabled={busy || usable.length === 0} options={[...(runtime && works(runtime) ? [] : [{ value: "", label: usable.length > 0 ? "Choose a runtime" : "None is ready" }]), ...usable.map((r) => ({ value: r.r.name, label: r.title }))]} onChange={(agent) => agent && onChange({ ...draft, node: node?.name ?? null, agent })} />
@@ -79,7 +83,7 @@ export function NewBotForm({ id, draft, onChange, nodes, rows, problem, busy, na
           <span className={styles.label}>Node</span>
           <Select ariaLabel="Node" value={node?.name ?? ""} disabled={busy || online.length < 2} options={(online.length > 0 ? online : node ? [node] : []).map((n) => ({ value: n.name, label: n.title || n.name || "This server" }))} onChange={(n) => onChange({ ...draft, node: n, agent: null })} />
         </div>
-      </div>
+      </div>}
       {children}
     </form>
   );

@@ -192,7 +192,7 @@
   /* Local title navigation & scoped thread popovers. */
   --popover-width-chat: 280px;
   --popover-width-thread: 308px;
-  --popover-max-height: 360px;
+  --popover-max-height: min(520px, calc(100vh - 120px));
   /* The docked side's width and drag range (SIDE_WIDTH in shared/profiles.ts). */
   --side-width: 380px;
   --side-min: 320px;

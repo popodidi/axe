@@ -173,7 +173,7 @@ describe("Settings", () => {
     const { user } = mountApp(api);
     await eventually(() => expect(screen.getByTestId("hud")).toBeTruthy());
     const dialog = await openSettings(user);
-    expect(within(dialog).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Profile", "Server", "Danger zone"]);
+    expect(within(dialog).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Profile", "Server", "Telegram owner", "Danger zone"]);
     const key = within(dialog).getByLabelText("API Key") as HTMLInputElement;
     expect(key.value).toBe("");
     expect(key.placeholder).toBe("A key is stored; type a new one to replace it");

@@ -44,6 +44,7 @@ describe("first-run setup with this Mac and a hosted node online", () => {
 
     api.runtimes = [runtimeOf(api.runtimes[0].harness, api.runtimes[0].name, true)];
     await act(async () => void api.hubTouch("runtimes", { force: true }));
+    await user.click(await screen.findByRole("button", { name: "Create bot" }));
     await eventually(() => expect(api.created).toEqual([{ name: "scout", agent: api.runtimes[0].name, identity: "", node: "cloud" }]));
     await eventually(() => expect(screen.getByTestId("chat-title-trigger").textContent).toContain("scout"));
   });

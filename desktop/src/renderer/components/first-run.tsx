@@ -18,7 +18,7 @@
  */
 import { MARK } from "@axe-os/tokens";
 import { Button, Input } from "@axe-os/ui";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { runtimeReady, type NewBot, type RuntimesView } from "../../shared/api-types";
 import type { ConnState } from "../../shared/ipc";
 import { plainHttpRisk, type ProfilesState } from "../../shared/profiles";
@@ -380,11 +380,14 @@ function AccountSetup({
   );
 }
 
-/** The bot, in the same form as Settings → Bots → New bot. */
+/** The bot, in the same form as Settings → Bots → New bot; what it runs on was just chosen. */
 function FirstBot({ embedded, draft, onChange, view, node, where, onCreate }: { embedded: boolean; draft: NewBotDraft; onChange: (d: NewBotDraft) => void; view: RuntimesView | undefined; node: string | undefined; where: string; onCreate: (bot: NewBot) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<{ name: string; text: string } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const name = useRef<HTMLInputElement>(null);
+  // The name is a suggestion: typing replaces it, Enter takes it.
+  useEffect(() => name.current?.select(), []);
   const nodes: RuntimeNode[] = [{ name: node ?? "", title: where, online: !!view, view, error: null }];
   const rows = rowsOf(nodes);
   const { bot } = pickOf(draft, nodes, rows);
@@ -403,7 +406,7 @@ function FirstBot({ embedded, draft, onChange, view, node, where, onCreate }: { 
   };
   return (
     <Screen embedded={embedded} step="bot" title="Make your first bot" lead="Its chat opens as soon as it is made.">
-      <NewBotForm id="first-bot" draft={draft} onChange={onChange} nodes={nodes} rows={rows} problem={refused?.name === draft.name.trim() ? refused.text : null} busy={busy} onSubmit={() => void create()}>
+      <NewBotForm id="first-bot" draft={draft} onChange={onChange} nodes={nodes} rows={rows} problem={refused?.name === draft.name.trim() ? refused.text : null} busy={busy} nameRef={name} placed onSubmit={() => void create()}>
         {failed && (
           <p className={styles.problem} role="alert">
             {failed}

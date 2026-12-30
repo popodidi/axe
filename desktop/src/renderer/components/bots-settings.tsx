@@ -156,9 +156,9 @@ const ABOUT = "Who works for you, and what each one runs on";
 
 // ---- the parts of a page -----------------------------------------------------
 
-function Back({ children, onClick }: { children: string; onClick: () => void }) {
+function Back({ children, to }: { children: string; to: () => void }) {
   return (
-    <button type="button" data-command="bot.view" data-control="bots-back" className={own.back} onClick={onClick}>
+    <button type="button" data-command="bot.view" data-control="bots-back" className={own.back} onClick={to}>
       <BackLabel>{children}</BackLabel>
     </button>
   );
@@ -286,7 +286,7 @@ function BringBack({ name, writes }: { name: string; writes: BotWrites }) {
 
 function ArchivedPage({ data, writes, go }: Shared) {
   return (
-    <PageShell back={<Back onClick={() => go(LIST)}>Bots</Back>} title="Archived" sub="They do nothing, and everything of theirs is kept" foot={APPLIES}>
+    <PageShell back={<Back to={() => go(LIST)}>Bots</Back>} title="Archived" sub="They do nothing, and everything of theirs is kept" foot={APPLIES}>
       <Off writes={writes} since={data.since} rights={["unarchiveBot"]} />
       {data.archived.length === 0 ? (
         <p className={styles.hint}>{data.loading ? "Loading…" : "No bot is archived."}</p>
@@ -328,7 +328,7 @@ function BotPage(p: Shared & { name: string; part: BotPart | null; onHeld: (held
   const b = [...data.bots, ...data.archived].find((x) => x.name === name);
   const back = () => go(part ? { k: "detail", name } : b?.archived ? { k: "archived" } : LIST);
   const title = part ? BOT_PARTS.find(([k]) => k === part)![1] : name;
-  const up = <Back onClick={back}>{part ? name : b?.archived ? "Archived" : "Bots"}</Back>;
+  const up = <Back to={back}>{part ? name : b?.archived ? "Archived" : "Bots"}</Back>;
   if (!b || !last.value || (part && b.archived))
     return (
       <PageShell back={up} title={title} sub="">
@@ -503,6 +503,9 @@ function Overview(p: OfBot & { up: ReactNode }) {
   );
 }
 
+/** "Next at 18:00" today, "Next Mon 09:00" later. */
+const nextAt = (at: number) => `Next ${new Date(at * 1000).toDateString() === new Date().toDateString() ? "at " : ""}${when(at)}`;
+
 /** What it has going: goals, services, routines and the week's cost. */
 function Work({ name }: { name: string }) {
   const owner = `bot:${name}`;
@@ -519,7 +522,7 @@ function Work({ name }: { name: string }) {
   const cells: [string, string | null][] = [
     ["Goals", known(goals) ? (active > 0 ? `${active} active` : "None") : null],
     ["Services", known(services) ? (all.length === 0 ? "None" : running > 0 ? `${running} running` : `${all.length} set up`) : null],
-    ["Routines", known(routines) ? (next.length > 0 ? `Next ${when(Math.min(...next))}` : "None") : null],
+    ["Routines", known(routines) ? (next.length > 0 ? nextAt(Math.min(...next)) : "None") : null],
     ["Cost this week", known(cost) ? usd(spent) : null],
   ];
   return (
@@ -999,7 +1002,7 @@ function NewBotPage({ profile, data, runtimes, rows, writes, go, close, onHeld }
   };
   return (
     <PageShell
-      back={<Back onClick={() => go(LIST)}>Bots</Back>}
+      back={<Back to={() => go(LIST)}>Bots</Back>}
       title="New bot"
       sub="Its chat opens as soon as it is made"
       foot={

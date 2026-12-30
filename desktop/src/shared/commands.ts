@@ -176,6 +176,7 @@ export const FILE_COMMANDS: Readonly<Record<string, CommandId>> = {
   "components/cli-path.tsx": "cli.install",
   "components/conn-state.tsx": "connection.edit",
   "components/first-run.tsx": "setup.finish",
+  "components/new-bot.tsx": "bot.manage",
   "components/notification-settings.tsx": "settings.notifications",
   "components/notify-offer.tsx": "notifications.allow",
   "components/pairing-dialog.tsx": "setup.finish",
