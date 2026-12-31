@@ -1757,7 +1757,7 @@ impl Dispatcher {
         let r = self.run_loop(once, Arc::clone(&stop));
         if stop.load(Ordering::SeqCst) && self.handing.is_empty() {
             self.kill_all();
-            if let Err(e) = self.store.stopped() {
+            if let Err(e) = self.store.stopped(r.is_err()) {
                 axe_core::warn!("axe node: the stop is not written down: {e:#}");
             }
         }

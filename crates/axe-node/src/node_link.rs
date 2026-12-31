@@ -262,6 +262,8 @@ impl Store {
             );
             journal.id = id;
             journal.generation.clear();
+            // That was another node's stop.
+            journal.stopped = false;
         }
         if let Some(note) = reconcile {
             if note.trim().is_empty() {
@@ -433,9 +435,11 @@ impl Store {
     }
     /// The node was told to stop and ended every process it ran: its next
     /// start may settle what it could not report ([`Journal::stopped`]).
-    pub fn stopped(&self) -> Result<()> {
+    /// `cut_short`: its loop ended on a failed request, and may hold what
+    /// the journal does not name.
+    pub fn stopped(&self, cut_short: bool) -> Result<()> {
         let mut j = self.journal.lock().unwrap();
-        j.stopped = j.open() || self.gave_up.load(Ordering::SeqCst);
+        j.stopped = cut_short || j.open() || self.gave_up.load(Ordering::SeqCst);
         match j.stopped {
             true => save(&self.path, &j),
             false => Ok(()),
@@ -660,7 +664,6 @@ impl Store {
                     // this one has the node's work, and the last one ended
                     // all of it. Settled, it connects anew.
                     if journal.lock().unwrap().stopped {
-                        drop(ws);
                         axe_core::info!("axe node: settling what the last stop could not report");
                         let mut j = journal.lock().unwrap();
                         if let Err(e) = j.settle(&client, STOPPED) {

@@ -250,6 +250,8 @@ struct Rig {
     at: Vec<Machine>,
     /// Something was done while looking: look again.
     again: bool,
+    /// The node whose requests that no step delivers are not answered.
+    quiet: Option<Node>,
     /// What each thread was seen at last.
     slept: clock::Threads,
     /// The notices the server took, by the name the nodes gave them.
@@ -329,6 +331,7 @@ impl Rig {
             rt,
             at: vec![],
             again: false,
+            quiet: None,
             slept: Default::default(),
             notices: BTreeSet::new(),
             at_step: (RIGS.fetch_add(1, SeqCst) + 1, 0, "it begins".into()),
@@ -996,7 +999,7 @@ impl Rig {
     /// Answers one request the models do not know.
     fn pass_on(&mut self) -> Result<bool, String> {
         for n in 0..NODES {
-            if self.silent(n) {
+            if self.silent(n) || self.quiet == Some(n) {
                 continue;
             }
             let quiet =
@@ -2023,6 +2026,7 @@ const STORIES: &[(&str, Story)] = &[
     ("told to stop after a long outage", stopped_after_an_outage),
     ("told to stop, its last request lost", stopped_unheard),
     ("told to stop, its last answer lost", stopped_unanswered),
+    ("told to stop between two requests", stopped_between),
     ("a dead node is settled", settled_dead),
     ("a node is settled and lives", settled_alive),
     ("a task that ran too often", ran_too_often),
@@ -2477,6 +2481,46 @@ fn stopped_unheard(rig: &mut Rig) -> Result<(), String> {
 
 fn stopped_unanswered(rig: &mut Rig) -> Result<(), String> {
     stopped_open(rig, true)
+}
+
+/// A node has claimed a task and asks for what it needs to start it, and is
+/// told to stop when the server is gone: nothing in its books is open.
+fn stopped_between(rig: &mut Rig) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    rig.boot()?;
+    rig.live(6)?;
+    let tasks = (0..TASKS).map(|t| Work(Kind::Task, t));
+    let all = tasks.chain((0..BOT.len()).map(|b| Work(Kind::Bot, b)));
+    for (w, (n, _)) in all
+        .filter_map(|w| Some((w, rig.runs(w)?)))
+        .collect::<Vec<_>>()
+    {
+        rig.step(&Do::End(n, w, End::Clean))?;
+    }
+    rig.live(3)?;
+    let now = rig.b.model.now;
+    rig.all(Step::Put(0, TaskState::Pending(now), false))?;
+    let (n, id) = rig.until_asked(t, Ask::Claim)?;
+    // The answer comes, and what the node asks next is lost.
+    rig.quiet = Some(n);
+    rig.step(&Do::Arrive(n, id, false))?;
+    is!(rig.b.model.at[n].busy && !rig.b.model.at[n].unresolved());
+    rig.all(Step::Silent(n))?;
+    rig.quiet = None;
+    rig.step(&Do::Halt(n))?;
+    for _ in 0..90 {
+        if rig.b.model.at[n].life == Life::Off {
+            break;
+        }
+        rig.all(Step::Later(1))?;
+    }
+    is!(rig.b.model.at[n].life == Life::Off && rig.b.model.sys.unresolved(n));
+    rig.all(Step::Back(n))?;
+    rig.step(&Do::Boot(n))?;
+    rig.live(5)?;
+    is!(rig.b.model.at[n].life == Life::On);
+    is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+    Ok(())
 }
 
 /// A node dies and its owner settles it: the keys of its services end.
