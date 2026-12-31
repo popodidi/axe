@@ -173,17 +173,6 @@ impl Ask {
             _ => None,
         }
     }
-
-    fn message(&self) -> Option<Id> {
-        match *self {
-            Ask::Post { reply, .. } => reply,
-            Ask::Press { id, .. }
-            | Ask::Open { id, .. }
-            | Ask::Edit { id, .. }
-            | Ask::Delete { id, .. } => Some(id),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -878,10 +867,10 @@ impl Talk {
                 self.requests.push(Sent {
                     key: *key,
                     ask: ask.clone(),
-                    // Every other one is a key that others use too: it stands
+                    // Most are keys that others use too: such a one stands
                     // for one message of one sender in one chat.
                     own: own.then(|| match self.numbers % 4 {
-                        n @ (0 | 1) => format!("shared-{n}"),
+                        n @ (0..=2) => format!("shared-{}", n % 2),
                         _ => format!("k{}", self.numbers),
                     }),
                     id: self.numbers,
@@ -1312,7 +1301,7 @@ impl Talk {
             let wakes = c.wakes.iter().filter(|w| w.taken.is_none());
             for w in wakes.filter(|w| (w.bot, w.chat) == (*b, *chat)) {
                 let (chat, id) = (c.message(w.message).unwrap().chat, w.message);
-                out.push((scale(150), Step::Do(Key::Desk, Ask::Delete { chat, id })));
+                out.push((scale(300), Step::Do(Key::Desk, Ask::Delete { chat, id })));
             }
         }
         let turned = self.answers.iter().filter(|(_, took)| !took);
@@ -1525,6 +1514,7 @@ pub fn declared() -> Declared {
             "the asker sees the chat",
             "the chat is open",
             "the client's key works",
+            "the key stands for a thread",
             "the key works",
             "the members reach each other",
             "the message has the button",
@@ -1555,6 +1545,7 @@ pub fn declared() -> Declared {
             "a message during a run wakes the bot after it",
             "a message has one thread",
             "a message of a run that was cut off is given again",
+            "a message of another chat is not found here",
             "a message that starts a thread wakes the bot there",
             "a new chat is shown to its bot",
             "a pair asked for again is the same chat",

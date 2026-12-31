@@ -61,7 +61,7 @@ use crate::topic::{Topic, Topics};
 /// too (pull requests). When it misses something after a change, look first
 /// why that no longer happens; then raise its weight ([`Talk::steps`]) or
 /// pick a seed that reaches it.
-const SEED: u64 = 811;
+const SEED: u64 = 916;
 const STEPS: u64 = 200;
 const THREADS: u64 = 4;
 const NODE: &str = "na";
@@ -641,8 +641,11 @@ struct Rig {
     /// The server's words when it last refused something.
     refused: RefCell<String>,
     /// The first answer to each request that has a number.
-    answers: RefCell<BTreeMap<(String, String, String), (u16, Value)>>,
+    answers: RefCell<BTreeMap<Asked, (u16, Value)>>,
 }
+
+/// A request's number, path and body.
+type Asked = (String, String, String);
 
 impl Drop for Rig {
     fn drop(&mut self) {
