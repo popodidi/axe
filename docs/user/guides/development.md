@@ -132,6 +132,7 @@ message says what to do.
 | R5: an open view over two idle nodes makes at most 6 requests a minute | `web/tests/idle.spec.ts`, `packages/data-hub/src/idle.test.ts` |
 | R6: the reads clients repeat stay within a budget of SQLite steps on a large database, and scan no growing table | `crates/axe/tests/read_budget.rs` |
 | R7: an idle node only reports its samples, and the server sends it at most 4 KiB in 22 s; a run downloads no attached doc or skill that did not change | `crates/axe/tests/push_services.rs` |
+| R8: an idle server with a connected node writes its database only every 2.5 min (`axe_core::live`) | `crates/axe/tests/server_restart.rs` |
 
 Over a budget, find the cause (a timer, a topic the view does not show, a
 query without an index) before you consider the number.

@@ -107,6 +107,14 @@ pub fn template() -> &'static Template {
     })
 }
 
+/// Housekeeping's part of the node leases: a pass each second.
+pub fn keep_leases(st: &State) {
+    let now = remote::epoch();
+    if st.live.due(now) {
+        st.live.tick(&st.conn(), now, 300).unwrap();
+    }
+}
+
 /// The state `axe server` builds at its start (`super::super::run`), on the
 /// database at `path`; the stores nothing here uses are shared.
 pub fn server(path: &Path) -> Arc<State> {
@@ -128,7 +136,9 @@ pub fn server(path: &Path) -> Arc<State> {
     let form_page = cfg.forms.page_for(None).unwrap();
     let db = db::Db::with_writer(conn, path, db::READERS, 256).unwrap();
     let beside = |name: &str| path.with_file_name(name);
+    let live = axe_core::live::Live::open(&db.write().0, remote::epoch()).unwrap();
     Arc::new(State {
+        live,
         metrics: crate::metrics::Metrics::new(&[], &[]),
         config_path: beside("config.toml"),
         db_path: path.into(),

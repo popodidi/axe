@@ -413,10 +413,8 @@ fn role_scoped_links_and_revocable_sessions() {
     );
 }
 
-/// A GET records its token's last use, also when the use falls due only
-/// inside the handler: a session is looked up by the gate and again by the
-/// handler, which runs on a read-only connection. A trigger ages the gate's
-/// record by `TOUCH_SECS`, as if that time passed between the two.
+/// A GET records its token's last use: the token list shows it at once, the
+/// database gets it when the server stops (`axe_core::live`).
 #[test]
 fn a_read_records_its_tokens_last_use() {
     let dir = tempfile::tempdir().unwrap();
@@ -427,29 +425,32 @@ fn a_read_records_its_tokens_last_use() {
     let (_, session) = cookie.split_once('=').unwrap();
     let c = rusqlite::Connection::open(&srv.db).unwrap();
     c.busy_timeout(Duration::from_secs(10)).unwrap();
-    c.execute_batch(&format!(
-        "CREATE TRIGGER aged AFTER UPDATE OF last_used_at ON tokens WHEN OLD.last_used_at=1
-         BEGIN UPDATE tokens SET last_used_at=NEW.last_used_at-{} WHERE id=NEW.id; END;",
-        axe::iam::TOUCH_SECS
-    ))
-    .unwrap();
-    let last_use = |secret: &str| {
+    let stored = || {
         let now = axe::remote::epoch();
-        let t = axe::iam::resolve(&c, secret, now).unwrap().unwrap();
+        let t = axe::iam::resolve(&c, session, now).unwrap().unwrap();
         (t.id, t.last_used_at)
     };
-    let (id, _) = last_use(session);
-    c.execute("UPDATE tokens SET last_used_at=1 WHERE id=?1", [id])
-        .unwrap();
-    let before = axe::remote::epoch();
+    let (id, before) = stored();
+    let asked = axe::remote::epoch();
     let r = ureq::get(&format!("{}/api/tasks", srv.url))
         .set("Cookie", &cookie)
         .call()
         .unwrap();
     assert_eq!(r.status(), 200);
-    let used = last_use(session).1;
+    let (_, tokens) = call(&srv, "GET", "/api/tokens", TOKEN, None);
+    let listed = tokens
+        .as_array()
+        .or_else(|| tokens["tokens"].as_array())
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id)
+        .unwrap()["last_used_at"]
+        .clone();
+    let shown = axe::bot::epoch_of(listed.as_str().unwrap()).unwrap();
+    assert!(shown >= asked - axe::iam::TOUCH_SECS, "{listed}");
+    assert_eq!(stored().1, before, "written with the next flush");
     let log = srv.wait_stop();
-    assert!(used.is_some_and(|at| at >= before), "{used:?} < {before}");
+    assert_eq!(stored().1, Some(shown));
     assert!(!log.contains("last use:"), "{log}");
 }
 

@@ -483,10 +483,12 @@ const SELECT: &str = "SELECT b.name, (SELECT json_extract(e.body,'$.from') FROM 
  WHERE e.bot_id=b.id AND e.kind='rename' ORDER BY e.id LIMIT 1), s.name, s.command, s.cwd, s.env, s.restart,
  s.enabled, s.status, s.created_at, s.updated_at, s.schedule, s.tunnel,
  s.tunnel_id, s.labels, s.owner, s.id, s.api_token, s.tunnel_public, s.node,
- (SELECT d.expires - 60 FROM dispatcher d WHERE d.id = json_extract(s.status,'$.dispatcher'))
- FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name";
+ d.id, d.generation, d.expires
+ FROM services s LEFT JOIN bots b ON s.owner = 'bot:' || b.name
+ LEFT JOIN dispatcher d ON d.id = json_extract(s.status,'$.dispatcher')";
 
-fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
+/// A [`SELECT`] row; `live` has the newer leases ([`crate::live`]).
+fn row(r: &rusqlite::Row, live: Option<&crate::live::Live>) -> rusqlite::Result<Service> {
     let json_col = |i: usize, raw: String| -> rusqlite::Result<Value> {
         serde_json::from_str(&raw).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e))
@@ -503,7 +505,15 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Service> {
     let owner: Option<String> = r.get(15)?;
     let node: Option<String> = r.get(19)?;
     let mut status: Status = serde_json::from_value(status).unwrap_or_default();
-    status.reported_at = seen_at(&status, node.as_deref(), r.get(20)?);
+    let heard = match r.get::<_, Option<String>>(20)? {
+        Some(id) => {
+            let (generation, stored): (String, i64) = (r.get(21)?, r.get(22)?);
+            let expires = live.map_or(stored, |l| l.expires(&id, &generation, stored));
+            Some(expires - crate::live::LEASE_SECS)
+        }
+        None => None,
+    };
+    status.reported_at = seen_at(&status, node.as_deref(), heard);
     Ok(Service {
         home: home.unwrap_or_else(|| bot.clone()),
         owner: if bot.is_empty() { owner } else { None },
@@ -549,16 +559,17 @@ fn seen_at(st: &Status, node: Option<&str>, heard: Option<i64>) -> Option<String
 
 /// Every service, or one bot's, by name.
 pub fn list(conn: &Connection, bot: Option<&str>) -> Result<Vec<Service>> {
+    let live = crate::live::of(conn);
     let rows = match bot {
         Some(name) => {
             let b = bot::get(conn, name)?;
             conn.prepare(&format!("{SELECT} WHERE b.id=?1 ORDER BY s.name"))?
-                .query_map([b.id], row)?
+                .query_map([b.id], |r| row(r, live.as_deref()))?
                 .collect::<rusqlite::Result<_>>()?
         }
         None => conn
             .prepare(&format!("{SELECT} ORDER BY s.name"))?
-            .query_map([], row)?
+            .query_map([], |r| row(r, live.as_deref()))?
             .collect::<rusqlite::Result<_>>()?,
     };
     Ok(rows)
@@ -614,8 +625,11 @@ pub fn tunnel_services(conn: &Connection) -> Result<BTreeMap<String, String>> {
 }
 
 fn find(conn: &Connection, name: &str) -> Result<Option<Service>> {
+    let live = crate::live::of(conn);
     Ok(conn
-        .query_row(&format!("{SELECT} WHERE s.name=?1"), [name], row)
+        .query_row(&format!("{SELECT} WHERE s.name=?1"), [name], |r| {
+            row(r, live.as_deref())
+        })
         .optional()?)
 }
 

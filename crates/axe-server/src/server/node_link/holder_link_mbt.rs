@@ -33,7 +33,7 @@ use axe_model::{Node, Secs};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use super::server_beside::{call, request, text, Beside, BEGIN, BOT, NODE, SERVICE};
+use super::server_beside::{call, keep_leases, request, text, Beside, BEGIN, BOT, NODE, SERVICE};
 use super::test_clock as clock;
 use super::{handshake, renew, unasked, Job, Link, Slot, MUX_QUEUE};
 use crate::topic::{Topic, Topics};
@@ -214,6 +214,7 @@ impl Rig {
                 relay.remove(NODE[n]);
                 drop(relay);
                 st.push.disconnected(NODE[n], &w.link.connection);
+                st.live.disconnected(&st.conn(), NODE[n]).unwrap();
                 st.changes.bump(&Topics::of([Topic::Node]));
             }
         }
@@ -368,7 +369,10 @@ impl Rig {
         for _ in 0..secs {
             for t in self.model.second() {
                 match t {
-                    Tick::Second => clock::set(Some(BEGIN + self.model.now as i64)),
+                    Tick::Second => {
+                        clock::set(Some(BEGIN + self.model.now as i64));
+                        keep_leases(self.st());
+                    }
                     Tick::Beat { node, answered } => {
                         renew(self.st(), NODE[node]).unwrap();
                         match answered {

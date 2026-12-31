@@ -281,6 +281,8 @@ pub struct Peer {
     /// Its connection is older than that, or than its new sign-on: what it
     /// says of its services does not count.
     stale: bool,
+    /// Or until then: the server crashed, and one it knew gets 60 s.
+    spared: Secs,
     pub runs: BTreeMap<Work, Proc>,
     pub services: BTreeMap<usize, Process>,
     /// Services it was told of and does not run, by the number they had.
@@ -518,6 +520,7 @@ impl System {
             known: (0, 0),
             void: false,
             stale: false,
+            spared: 0,
             runs: BTreeMap::new(),
             services: BTreeMap::new(),
             stopped: BTreeMap::new(),
@@ -606,7 +609,9 @@ impl System {
     pub fn shape(&self) -> String {
         let mut nodes = self.nodes.clone();
         // How long the server knows a node is no change by itself.
-        nodes.iter_mut().for_each(|p| p.known = (0, 0));
+        nodes
+            .iter_mut()
+            .for_each(|p| (p.known, p.spared) = ((0, 0), 0));
         format!(
             "{:?}{:?}{:?}{:?}{:?}",
             self.hold, self.tasks, self.bots, self.services, nodes
@@ -1587,7 +1592,7 @@ impl System {
             && call.work.0 != Kind::Service
             && !self.nodes[n].removed;
         need!(
-            !checked || now < max,
+            !checked || now < max.max(self.nodes[n].spared),
             "node {n} was not heard for 60 s, and its request was taken"
         );
         let about = [call.work];
@@ -1988,6 +1993,12 @@ impl System {
             Step::Pass | Step::Later(_) | Step::Arrive(..) => unreachable!("has its own method"),
             Step::Restart => {
                 for n in 0..NODES {
+                    // It stopped without a word, so when it last heard a node
+                    // it still knew is lost. Another crash adds nothing.
+                    let p = &mut self.nodes[n];
+                    if now < p.known.1 {
+                        (p.known.1, p.spared) = (now, now + 60);
+                    }
                     if self.nodes[n].link.connected()
                         || self.nodes[n].link.state == Conn::Connecting
                     {

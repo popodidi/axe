@@ -1,5 +1,6 @@
 //! Dispatcher protocol. All durable queue mutations run under the server's DB lock.
 use crate::db::{self, Actor, Changes};
+use crate::live::{self, LEASE_SECS};
 use crate::messaging::{self, EventSink, NoopSink};
 use crate::topic::{Topic, Topics};
 use anyhow::{bail, Context, Result};
@@ -42,13 +43,7 @@ pub fn register(conn: &Connection, v: &Value) -> Result<Value> {
     };
     let tx = conn.unchecked_transaction()?;
     crate::node_bind::registered(&tx, id)?;
-    let old: Option<(String, i64)> = tx
-        .query_row(
-            "SELECT generation,expires FROM dispatcher WHERE id=?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
+    let old = held(&tx, id)?;
     if let Some((old_generation, expires)) = old {
         if requested.is_empty() {
             tx.commit()?;
@@ -62,19 +57,51 @@ pub fn register(conn: &Connection, v: &Value) -> Result<Value> {
     if unresolved {
         bail!("unowned dispatcher runs or claims require explicit reconciliation");
     }
-    tx.execute("INSERT INTO dispatcher(id,generation,expires) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET generation=?2,expires=?3",params![id,generation,epoch()+60])?;
+    tx.execute("INSERT INTO dispatcher(id,generation,expires) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET generation=?2,expires=?3",params![id,generation,epoch()+LEASE_SECS])?;
     tx.commit()?;
+    if let Some(live) = live::of(conn) {
+        live.forget_lease(id);
+    }
     Ok(json!({"generation":generation}))
 }
+
+/// Node `id` was heard: its lease lasts [`LEASE_SECS`] from now. A running
+/// server keeps that in memory and seldom writes it ([`crate::live`]).
 pub fn heartbeat(conn: &Connection, id: &str, generation: &str) -> Result<()> {
-    if conn.execute(
-        "UPDATE dispatcher SET expires=?3 WHERE id=?1 AND generation=?2",
-        params![id, generation, epoch() + 60],
-    )? != 1
-    {
+    let stored: Option<i64> = conn
+        .query_row(
+            "SELECT expires FROM dispatcher WHERE id=?1 AND generation=?2",
+            params![id, generation],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(stored) = stored else {
         bail!("stale dispatcher ownership");
+    };
+    let expires = epoch() + LEASE_SECS;
+    if let Some(live) = live::of(conn) {
+        return live.renew(conn, id, generation, stored, expires);
     }
+    conn.execute(
+        "UPDATE dispatcher SET expires=?3 WHERE id=?1 AND generation=?2",
+        params![id, generation, expires],
+    )?;
     Ok(())
+}
+
+/// Node `id`'s generation and when its lease expires, if it holds one.
+pub fn held(conn: &Connection, id: &str) -> Result<Option<(String, i64)>> {
+    let row: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT generation,expires FROM dispatcher WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.map(|(generation, stored)| {
+        let expires = live::of(conn).map_or(stored, |live| live.expires(id, &generation, stored));
+        (generation, expires)
+    }))
 }
 
 /// Whether node `id` holds a run, a task claim or a bot run still open.
@@ -94,10 +121,19 @@ pub fn generation(conn: &Connection, id: &str) -> Result<Option<String>> {
 /// The nodes holding a dispatcher lease and when each expires, the
 /// latest heartbeat first.
 pub fn leases(conn: &Connection) -> Result<Vec<(String, i64)>> {
-    Ok(conn
-        .prepare("SELECT id,expires FROM dispatcher ORDER BY expires DESC, id")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?)
+    let live = live::of(conn);
+    let mut leases = conn
+        .prepare("SELECT id,generation,expires FROM dispatcher")?
+        .query_map([], |r| {
+            let (id, generation, stored): (String, String, i64) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            let expires = live
+                .as_ref()
+                .map_or(stored, |live| live.expires(&id, &generation, stored));
+            Ok((id, expires))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    leases.sort_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.cmp(b)));
+    Ok(leases)
 }
 
 /// The node whose lease was renewed last, and when it expires.
@@ -338,21 +374,13 @@ pub fn operation_to(
     let op = field(v, "op")?;
     let b = &v["body"];
     let tx = conn.unchecked_transaction()?;
-    let valid: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM dispatcher WHERE id=?1 AND generation=?2 AND expires>?3)",
-        params![id, generation, epoch()],
-        |r| r.get(0),
-    )?;
-    if !valid {
-        let same: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM dispatcher WHERE id=?1 AND generation=?2)",
-            params![id, generation],
-            |r| r.get(0),
-        )?;
-        if same {
-            bail!("dispatcher lease expired");
+    match held(&tx, id)? {
+        Some((g, expires)) if g == generation => {
+            if expires <= epoch() {
+                bail!("dispatcher lease expired");
+            }
         }
-        bail!("stale dispatcher ownership");
+        _ => bail!("stale dispatcher ownership"),
     }
     let prior: Option<(String, String, String)> = tx
         .query_row(

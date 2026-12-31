@@ -48,7 +48,9 @@ use tokio_tungstenite::tungstenite::{self, protocol::Role, Message};
 use tokio_tungstenite::WebSocketStream;
 
 use super::super::{Request, Response};
-use super::server_beside::{call, parsed, request, text, Beside, BEGIN, BOT, NODE, SERVICE};
+use super::server_beside::{
+    call, keep_leases, parsed, request, text, Beside, BEGIN, BOT, NODE, SERVICE,
+};
 use super::test_clock::{self as clock, Shared};
 use super::{handshake, Link};
 
@@ -1071,6 +1073,7 @@ impl Rig {
                 let whole = self.clock.pass(end);
                 if whole {
                     self.b.model.second();
+                    keep_leases(self.b.st());
                 }
                 self.nothing_new()?;
                 self.beat()?;
