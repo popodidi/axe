@@ -1987,7 +1987,7 @@ export class AxeDataHub {
         hasMore: false,
         loadingOlder: false,
         apart: new Set(),
-          replied: new Set(),
+        replied: new Set(),
         updatedAt: this.clock.now(),
         rev: 1,
         inFlight: null,
@@ -2048,7 +2048,7 @@ export class AxeDataHub {
         return;
       }
 
-      this.rereadFailed();
+      if (slice.status === "error") this.rereadFailed();
       const nextIds: number[] = [];
       const seen = new Set<number>();
       for (const c of res.value) {
@@ -2878,7 +2878,7 @@ export class AxeDataHub {
   /** Takes `m`, as `upsertChat`. */
   private upsertMessage(m: ChatMessage, liveRev: number, asked = Infinity): void {
     const existing = this.messages.get(m.id);
-    if (existing && existing.liveRev > asked) return;
+    if ((existing && existing.liveRev > asked) || this.removedAfter(m.chat_id, asked)) return;
     // Preserve thread summary if an edit/event payload omits it (`undefined`),
     // but allow an explicit `null` to clear it (e.g. when the thread is archived).
     const omitted = m.thread === undefined;
@@ -2967,7 +2967,7 @@ export class AxeDataHub {
         hasMore: true,
         loadingOlder: false,
         apart: new Set(),
-          replied: new Set(),
+        replied: new Set(),
         updatedAt: 0,
         rev: 0,
         inFlight: null,
@@ -3235,7 +3235,7 @@ export class AxeDataHub {
     }
   }
 
-  /** Loads chat `chatId` again: how many replies its messages have only the server knows. */
+  /** Only the server knows how many replies message `rootId` has: reads it again, or the chat without one. */
   private recount(chatId: number, rootId?: number): void {
     const slice = this.messagesByChat.get(chatId);
     if (!slice) return;

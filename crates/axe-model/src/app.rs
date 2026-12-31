@@ -1995,11 +1995,15 @@ impl App {
         }
         self.counts_told |= !body["chats"].is_null() || !body["unread"].is_null();
         let one = c.act.is_some().then_some(&body);
+        let quiet = c.heard == self.heard;
         for c in body["chats"].list().iter().chain(one) {
             // That it was let in again it can have from here first.
             let id = c["id"].num().unwrap_or_default();
             if !c["members"].is_null() && w.joined.get(&id).is_some_and(|t| *t <= was) {
-                w.joined.remove(&id);
+                // Or from the next, if it heard anything since it asked.
+                if quiet {
+                    w.joined.remove(&id);
+                }
                 w.apart.insert(id);
             }
         }
