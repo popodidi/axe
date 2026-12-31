@@ -2807,6 +2807,8 @@ export class AxeDataHub {
   /** Takes `c`; the answer to an action not (false), if something newer was told since that was `asked`. */
   private upsertChat(c: Chat, liveRev: number, asked = Infinity): boolean {
     const existing = this.chats.get(c.id);
+    // A list came first, and may be newer than this answer or older.
+    if (existing && this.listedAt > asked) this.touch("chats", { force: true });
     if (existing && existing.liveRev > asked) return false;
     // Whoever is out of a chat is out of its threads.
     if (this.removedAfter(c.id, asked) || this.removedAfter(c.parent_chat_id ?? -1, asked)) return false;
@@ -2816,8 +2818,6 @@ export class AxeDataHub {
       liveRev: Math.max(existing?.liveRev ?? 0, liveRev),
     });
     this.countInParent(existing?.data, c, liveRev);
-    // A list that came first may have been newer than this answer.
-    if (existing && this.listedAt > asked) this.touch("chats", { force: true });
     return true;
   }
 

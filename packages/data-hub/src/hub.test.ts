@@ -1677,6 +1677,31 @@ describe("AxeDataHub", () => {
     hub.dispose();
   });
 
+  it("shows a new title when a list from before it came first", async () => {
+    let title = "old";
+    const renamed = deferred<Result<Chat>>();
+    const clock = new FakeClock();
+    const hub = new AxeDataHub({ transport: makeTransport({ listChats: async () => ({ ok: true as const, value: [makeChat(1, { title }), makeChat(2)] }), updateChat: () => renamed.promise }), clock });
+    const run = async () => {
+      for (let i = 0; i < 20; i++) {
+        clock.advance(100);
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    hub.subscribe({ kind: "chats.summary" }, () => {});
+    await run();
+    const rename = hub.action({ type: "updateChat", chatId: 1, body: { title: "new" } });
+    hub.applyEvent({ type: "message", chat_id: 2, message: makeMsg(9, 2, "x") });
+    hub.applyEvent({ type: "context_state_changed", bot: "ada", chat_id: 2, context: "axe_chat:2" } as never);
+    await run();
+    title = "new";
+    renamed.resolve({ ok: true, value: makeChat(1, { title }) });
+    await rename;
+    await run();
+    expect(hub.snapshot({ kind: "chats.summary" }).chats.find((c) => c.id === 1)?.title).toBe("new");
+    hub.dispose();
+  });
+
   it("takes no older chat from a list that was asked for before a newer page", async () => {
     const thread = (last_message: number | null) => makeChat(11, { kind: "thread", parent_chat_id: 1, root_message_id: 5, last_message, unread: last_message ? 1 : 0 });
     const slow = deferred<Result<Chat[]>>();
