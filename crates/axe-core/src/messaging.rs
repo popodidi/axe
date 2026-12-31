@@ -1475,7 +1475,7 @@ pub(crate) fn clear_context(conn: &Connection, ctx: i64) -> Result<()> {
 
 /// Before a member that left a chat left its threads too, it stayed in them,
 /// and wakes bound to a chat still came there: the server ends what is left
-/// of both as it starts. Who was added to a thread after leaving its chat
+/// of both once it has started. Who was added to a thread after leaving its chat
 /// stays. Returns how many memberships ended.
 pub fn end_left_threads(conn: &mut Connection, now: i64) -> Result<usize> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;

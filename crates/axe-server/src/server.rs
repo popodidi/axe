@@ -2472,15 +2472,9 @@ pub fn run(opts: Options, mut cfg: Config, stop: Arc<AtomicBool>) -> Result<()> 
     let no_auth = opts.no_auth || cfg.server.no_auth;
     let loopback = addrs.iter().all(|a| a.ip().is_loopback());
     let (writer_kib, reader_kib) = cfg.server.db_cache_kib();
-    let mut api_conn = db::open_cached(&opts.db_path, writer_kib).inspect_err(|_| {
+    let api_conn = db::open_cached(&opts.db_path, writer_kib).inspect_err(|_| {
         axe_core::telemetry::critical(axe_core::telemetry::names::Problem::Database, 0);
     })?;
-    let ended = axe_core::messaging::end_left_threads(&mut api_conn, remote::epoch())?;
-    if ended > 0 {
-        axe_core::info!(
-            "axe server: ended {ended} thread memberships of members who left the chat"
-        );
-    }
     let blobs = blob::Store::open(&cfg.blobs, &opts.db_path).context("open the blob store")?;
     let docs = doc::Store::open(&cfg.docs, &opts.db_path)
         .context("open the doc store (is git installed?)")?;
@@ -6264,6 +6258,7 @@ fn prune_node_metrics(st: &State) {
 }
 
 fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
+    let mut left_threads = true;
     let mut last_metrics = Instant::now();
     let mut last_idle: Option<Instant> = None;
     let mut last_prune: Option<Instant> = None;
@@ -6279,6 +6274,19 @@ fn housekeeping_loop(st: &State, mut left_over: Option<i64>) {
                     Ok(_) => left_over = None,
                     // Tried again on the next pass.
                     Err(e) => axe_core::warn!("tunnel sessions left open: {e:#}"),
+                }
+            }
+            if left_threads {
+                match axe_core::messaging::end_left_threads(&mut st.conn(), remote::epoch()) {
+                    Ok(n) => {
+                        left_threads = false;
+                        if n > 0 {
+                            axe_core::info!("axe server: ended {n} old thread memberships");
+                            st.changes.bump(&Topics::of([Topic::Chats]));
+                        }
+                    }
+                    // Tried again on the next pass.
+                    Err(e) => axe_core::warn!("old thread memberships: {e:#}"),
                 }
             }
             match routine::tick(&mut st.conn(), routine::now()) {
