@@ -553,7 +553,7 @@ fn counts_native_chat_interactions_and_excludes_non_owner_edits_replays_and_mirr
             client: "axe_desktop_app".into(),
             attachments: vec![Attachment {
                 sha256: "a".repeat(64),
-                name: "note.ogg".into(),
+                name: "voice.ogg".into(),
                 mime: Some("audio/ogg".into()),
                 size: Some(1234),
             }],

@@ -742,3 +742,12 @@ fn db<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
 #[cfg(all(test, target_os = "linux"))]
 #[path = "node_link/holder_link_mbt.rs"]
 mod holder_link_mbt;
+
+/// The clock the suites move, and the server they share.
+#[cfg(all(test, target_os = "linux"))]
+mod server_beside;
+#[cfg(all(test, target_os = "linux"))]
+mod test_clock;
+
+#[cfg(all(test, target_os = "linux"))]
+mod real_node_mbt;

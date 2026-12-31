@@ -210,7 +210,7 @@ owner bot; a bot's home project no longer routes it.
 One path serves voice input on every channel, keyed on the wake
 (store doc `harvis/docs/decisions/axe-stt-options.md` rev 4, task 3329;
 `crates/axe-core/src/voice.rs`). A wake is voice when its Telegram message
-is `kind = 'voice'` or its `axe_chat` message has an `audio/*` attachment
+is `kind = 'voice'` or its `axe_chat` message has a voice note attached
 (`voice::is_voice`, no new message kind). The node fetches the audio with
 `GET /api/bots/<bot>/wakes/<wake>/voice` (a Telegram file through the
 gateway, or the blob), transcribes it locally (`transcribe.rs`), and stores

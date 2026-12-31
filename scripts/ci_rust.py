@@ -302,7 +302,8 @@ def commands(programs, full, ws):
         packages = sorted(p.partition(':')[2] for p in programs if p.startswith(kind + ':'))
         if packages:
             every = {f'{kind}:{p}' for p in packages} == {p for p in known if p.startswith(kind + ':')}
-            # One count for all of them: only one has random sequences.
+            # One count for all of them: only axe-server's have random
+            # sequences, and its suites share it.
             cases = [c for p in programs if p in UNIT_MBT and kind == 'unit' and (c := mbt_cases(p, ws))]
             env = {'AXE_MBT_CASES': str(cases[0])} if cases and not full else {}
             out.append((env, (['--workspace'] if every else [a for p in packages for a in ('-p', p)]) + flags))

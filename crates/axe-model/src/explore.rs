@@ -42,6 +42,8 @@ pub struct Config {
     pub cases: u64,
     /// The most steps of one sequence.
     pub steps: u64,
+    /// A failed sequence is cut down with at most so many tries.
+    pub tries: u64,
 }
 
 /// A failed sequence, cut down.
@@ -105,12 +107,17 @@ fn shrink<S: Subject>(
     new: &mut impl FnMut() -> S,
     mut list: Vec<S::Step>,
     mut why: String,
+    mut tries: u64,
 ) -> (Vec<S::Step>, String) {
     let mut size = list.len().div_ceil(2);
     loop {
         let mut at = 0;
         let mut shorter = false;
         while at < list.len() {
+            if tries == 0 {
+                return (list, why);
+            }
+            tries -= 1;
             let mut less = list.clone();
             less.drain(at..(at + size).min(list.len()));
             match replay(&mut new(), &less) {
@@ -169,7 +176,7 @@ pub fn explore<S: Subject>(
             Err(why) => {
                 drop(subject);
                 let before = took.len();
-                let (steps, why) = shrink(&mut new, took, why);
+                let (steps, why) = shrink(&mut new, took, why, config.tries);
                 return Err(Failure {
                     seed: config.seed,
                     case,

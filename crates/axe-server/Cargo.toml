@@ -43,4 +43,6 @@ socket2.workspace = true
 tempfile.workspace = true
 # By path alone: a test-only crate that is never published.
 axe-model = { path = "../axe-model" }
+# The real node beside the server, for the same suites.
+axe-node = { path = "../axe-node" }
 libc.workspace = true

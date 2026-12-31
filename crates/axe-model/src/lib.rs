@@ -8,6 +8,8 @@
 //! - [`system`]: two nodes with tasks, bots and services on them. It joins
 //!   the two models through what they announce, and adds the thin part of
 //!   each primitive ([`parts`]): what it needs to hold work and let it go.
+//! - [`node`]: the node's program on top of that: what it runs, believes and
+//!   still has to say.
 //! - [`explore`]: seeded random sequences of steps, shrunk when one fails.
 //! - [`coverage`]: what the sequences really reached.
 //!
@@ -21,6 +23,7 @@ pub mod coverage;
 pub mod explore;
 pub mod holder;
 pub mod link;
+pub mod node;
 pub mod parts;
 pub mod system;
 

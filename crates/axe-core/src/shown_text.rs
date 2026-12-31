@@ -79,21 +79,18 @@ pub fn of_message(
     let mut out = Shown::new(&known);
     let prose = without_form_links(text);
     out.markdown(&prose);
-    if attachments.as_array().into_iter().flatten().any(is_voice) {
+    if attachments
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(crate::voice::is_voice_note)
+    {
         if let Some(t) = flags["transcript"]["text"].as_str() {
             out.stop();
             out.text.push_str(t);
         }
     }
     fold(&out.text)
-}
-
-/// A voice note (`isVoice` in packages/api-types).
-fn is_voice(a: &Value) -> bool {
-    let mime = a["mime"].as_str().unwrap_or("").to_lowercase();
-    let name = a["name"].as_str().unwrap_or("").to_lowercase();
-    (mime.starts_with("audio/webm") || mime.starts_with("audio/ogg"))
-        && (mime.contains("opus") || name.starts_with("voice"))
 }
 
 /// `text` without the sealed form links in it, which show as cards

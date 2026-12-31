@@ -53,7 +53,7 @@ class SelectTest(unittest.TestCase):
 
     def test_a_crate_selects_itself_and_what_depends_on_it(self):
         got = select('crates/axe-node/src/dispatch.rs')
-        self.assertEqual({p.partition(':')[2] for p in got if p.startswith('unit:')}, {'axe-node', 'axe-os'})
+        self.assertEqual({p.partition(':')[2] for p in got if p.startswith('unit:')}, {'axe-node', 'axe-server', 'axe-os'})
         self.assertLessEqual({'test:self_upgrade_mbt', 'test:telegram'} | ALL_CHECKS, got)
         self.assertNotIn('test:task_lifecycle_mbt', got)
         self.assertEqual({p for p in select('crates/axe/src/main.rs') if p.startswith('unit:')}, {'unit:axe-os'})

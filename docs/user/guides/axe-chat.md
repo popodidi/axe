@@ -221,10 +221,12 @@ buttons, stored as a `button` message replying to it (text: the button's
 data, `flags.press`: `message`, `data`, `label`) that wakes the chat's bots
 like a Telegram button press; members only, 400 for a button the message
 does not have.
-An audio attachment (`audio/*`) is a voice note. The node can read Opus in Ogg
-or WebM (what a browser's `MediaRecorder` records), no other format; it
-transcribes it like a Telegram one and stores `flags.transcript` on the
-message, which the socket sends again as `message_updated`.
+An attachment is a voice note when it is Opus in Ogg or WebM (what a browser's
+`MediaRecorder` records): type `audio/ogg` or `audio/webm`, with `opus` in the
+type or a name that starts with `voice`. The node transcribes it like a
+Telegram one and stores `flags.transcript` on the message, which the socket
+sends again as `message_updated`. Any other audio file reaches the bot as a
+plain attachment (`is_voice_note` in `crates/axe-core/src/voice.rs`).
 Attachments are blobs uploaded first (`POST /api/blobs`); a message carries
 their `sha256`, `name`, `mime` and `size`. Routes are in
 `crates/axe-service/src/chat_ops.rs`.

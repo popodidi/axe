@@ -279,6 +279,7 @@ dependencies = [
  "anyhow",
  "axe-core",
  "axe-model",
+ "axe-node",
  "axe-service",
  "axe-telegram",
  "axe-telemetry",
