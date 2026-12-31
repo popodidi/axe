@@ -12,8 +12,7 @@ that fills a sealed form runs this same file:
   ([`.github/workflows/form-page.yml`](../../.github/workflows/form-page.yml)
   stages this file);
 - `@axe-os/client-core/sealing` (`packages/client-core/src/sealing.ts`), with
-  which Axe Desktop and the phone app verify a node-signed form and seal the
-  reply in the app; each passes its own crypto and storage.
+  which Axe Desktop verifies a node-signed form and seals the reply in the app.
 
 What it does (verify a spec link, format checks, fingerprint, seal, open a
 sealed message) is described in the form page's

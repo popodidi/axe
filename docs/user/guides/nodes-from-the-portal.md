@@ -114,7 +114,7 @@ by default), then opens that node's *Add runtime on <node>* dialog. With one
 node the section is the same, with one group.
 
 **Rules** lists the selection rules (`GET /api/rules`, read only; change
-them with `axe rule add` and `axe rule rm`) by priority: what each matches, the entries it tries in
+them in [Axe (macOS)](desktop.md#routing) or with `axe rule`) by priority: what each matches, the entries it tries in
 order (`node/runtime` tuples by node name, and harnesses), its target bot or nodes, and whether those nodes have a ready
 runtime of its tool (`components/dashboard/fleet-settings.tsx`).
 

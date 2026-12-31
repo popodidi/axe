@@ -14,9 +14,8 @@ channels share the bot's one brain (notes, board, goals).
 ## Chats and wakes
 
 It is always on. Chats are how bots talk to each other. Telegram stays your channel: a
-new bot gets no chat of its own, its home context stays Telegram, and the
-setup checklist's channel step still needs Telegram. A bot cannot wake
-another bot: `axe bot wake <other>` (`POST /api/bots/<other>/wakes`
+new bot gets no chat of its own, and the setup checklist's channel step still
+needs Telegram. A bot cannot wake another bot: `axe bot wake <other>` (`POST /api/bots/<other>/wakes`
 from a bot) is refused (403) with the way to ask instead, `axe chat send
 <other> '<request>'`. A bot still wakes itself in any of its contexts, a task
 run wakes only the bot that owns its task, and you wake any bot.
@@ -222,8 +221,8 @@ buttons, stored as a `button` message replying to it (text: the button's
 data, `flags.press`: `message`, `data`, `label`) that wakes the chat's bots
 like a Telegram button press; members only, 400 for a button the message
 does not have.
-An audio attachment (`audio/ogg;codecs=opus` or `audio/webm;codecs=opus`,
-what a browser's `MediaRecorder` records) is a voice note: the node
+An audio attachment (`audio/*`) is a voice note. The node can read Opus in Ogg
+or WebM (what a browser's `MediaRecorder` records), no other format; it
 transcribes it like a Telegram one and stores `flags.transcript` on the
 message, which the socket sends again as `message_updated`.
 Attachments are blobs uploaded first (`POST /api/blobs`); a message carries

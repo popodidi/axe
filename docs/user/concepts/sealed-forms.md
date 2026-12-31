@@ -118,8 +118,8 @@ field controls as runtime sign-in (`sealed-form-fields.tsx`):
   shows the purpose and fields, with no inputs.
 - A form link pasted as text (`…/form/#f=…`) is shown as a card too.
 
-The portal has no chat view: it never shows inputs for a form or submits
-one.
+The portal has no chat view, so it shows no form cards; the only forms it
+fills in are runtime sign-ins ([The form page](#the-form-page)).
 
 The reverse, sealed messages to the owner (sealed messages in `sealed.rs`):
 
@@ -175,8 +175,7 @@ page = "auto"        # default; or "instance", "public"
 - `page_url`: a page you host yourself (a copy of the same files); it cannot
   be combined with `page`.
 
-Axe Desktop needs no page: when it signs a runtime in during first-run setup
-or fills in a form card in chat ([Forms in chat](#forms-in-chat)), it checks
+Axe Desktop needs no page: when it signs a runtime in or fills in a form card in chat ([Forms in chat](#forms-in-chat)), it checks
 the node's signed spec and seals the values in the app with the same code
 the page runs
 ([`packages/sealed-form`](../../../packages/sealed-form/README.md)), then

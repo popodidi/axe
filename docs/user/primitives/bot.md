@@ -377,8 +377,7 @@ that node's speech model (`sensevoice-small` unless one is set:
 installed model on a file on your machine (`--model ID`, default
 `sensevoice-small`; `axe stt install ID --local` installs one;
 `--language zh|en|ja|ko|yue`, default auto; `--json` for the language and
-length too); Axe Desktop's voice input
-uses it to put dictated text in the composer before you send it.
+length too).
 
 ## Example
 

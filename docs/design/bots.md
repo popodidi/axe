@@ -269,10 +269,7 @@ commands. `/node` is one node's latest sample
 budget-style bars, runs by kind, one versions line; no quote block). Which bot runs and its services
 and schedules stay in that bot's `/status`, so the two never repeat.
 `/web` replies in the owner's private chat with a one-time web login link, only when `[server] domain` is set (`Gateway::web_reply` in `telegram.rs`); the same gates every other portal link Telegram shows.
-A status line next to `typing` is the only waking/working UX (task 2528,
-store doc `harvis/research/20261203-telegram-rich-entities.md`; always on
-since task 2587, owner msg #7108: the `thinking_status` flag and the 👀 ack
-reaction are gone). What it shows is in
+A status line next to `typing` is the only waking/working UX. What it shows is in
 [Bots](../user/primitives/bot.md); the code is `thinking_pass` in
 `crates/axe-telegram/src/telegram.rs`. It is a silent message edited in place,
 one spinner frame per second at most (`SPIN_INTERVAL`; 0.5 s drew live 429s
