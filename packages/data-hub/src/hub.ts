@@ -723,6 +723,7 @@ export class AxeDataHub {
     const was = this.connected;
     this.connected = connected;
     if (connected && !was) {
+      this.rereadFailed();
       this.refreshSubscribed(false);
     }
   }
@@ -1402,6 +1403,7 @@ export class AxeDataHub {
         this.lastTopicSeq = 0;
         this.countedReplies.clear();
         this.abortAllInFlight();
+        this.rereadFailed();
         if (this.connected) {
           this.refreshSubscribed(true);
         }
@@ -1554,8 +1556,10 @@ export class AxeDataHub {
     const chat = this.chats.get(m.chat_id)?.data;
     const pId = parentChatId ?? chat?.parent_chat_id ?? undefined;
     const rId = rootMessageId ?? chat?.root_message_id ?? undefined;
-    // Nothing is said in an archived thread: an older message, told late.
-    if (pId != null && rId != null && !chat?.archived_at) {
+    if (pId != null && rId != null && chat?.archived_at) {
+      // An older message, told late, or the thread is back and that is not told yet.
+      this.recount(pId, rId);
+    } else if (pId != null && rId != null) {
       const root = this.messages.get(rId);
       const thread = root?.data.thread;
       // One it was out of may have replies it was not told of.
@@ -2044,6 +2048,7 @@ export class AxeDataHub {
         return;
       }
 
+      this.rereadFailed();
       const nextIds: number[] = [];
       const seen = new Set<number>();
       for (const c of res.value) {
@@ -2944,7 +2949,8 @@ export class AxeDataHub {
       liveRev,
     );
     const again = { kind: "message", chatId: parentChatId, id: rootMessageId } as const;
-    if (this.touchTimers.has(touchKey(again))) this.touch(again);
+    const waiting = this.touchTimers.get(touchKey(again))?.scope as OneMessage | undefined;
+    if (waiting && !waiting.failed) this.touch(again);
   }
 
   // ---- Slice Lifecycle & Observer-Aware LRU Eviction ---------------------
@@ -3222,6 +3228,13 @@ export class AxeDataHub {
     }
   }
 
+  /** The server is there again: what could not be read waits no longer. */
+  private rereadFailed(): void {
+    for (const { scope } of [...this.touchTimers.values()]) {
+      if (typeof scope === "object" && scope.kind === "message" && scope.failed) this.touch({ ...scope, failed: 0 });
+    }
+  }
+
   /** Loads chat `chatId` again: how many replies its messages have only the server knows. */
   private recount(chatId: number, rootId?: number): void {
     const slice = this.messagesByChat.get(chatId);
@@ -3252,7 +3265,11 @@ export class AxeDataHub {
     } catch (e) {
       res = { ok: false, status: 0, error: e instanceof Error ? e.message : String(e) };
     }
-    if (this.disposed || reqEpoch !== this.epoch) return;
+    if (this.disposed) return;
+    if (reqEpoch !== this.epoch) {
+      if (this.messages.has(id)) this.touch({ kind: "message", chatId, id });
+      return;
+    }
     let again = this.rereads.get(id) === true;
     this.rereads.delete(id);
     if (!res.ok) {

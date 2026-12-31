@@ -37,6 +37,8 @@ const DEAD_AWAKE: Ms = 5_000;
 /// a request takes.
 const LINGER: Ms = 30_000;
 const PATIENT: Ms = 15_000;
+/// How long it waits at most before it reads again what it could not.
+const AGAIN: Ms = 60_000;
 /// So often it may be told the same while nothing happens.
 const OFTEN: u32 = 8;
 /// How often it sends what it says, before it gives up.
@@ -131,7 +133,7 @@ pub enum Step {
     /// What it said got no answer; it says that again when the chat has more
     /// than it loads.
     Resend(Id),
-    /// It is told that it is out, and has only from the list that it is in
+    /// It is told that it is out while it loads that, and has only from the list that it is in
     /// again; then the chat changes.
     Bounce(Id),
     /// It begins a thread, and hears first that somebody put that away.
@@ -434,6 +436,12 @@ struct Call {
 }
 
 impl Call {
+    /// The one message this reads.
+    fn one(&self) -> Option<Id> {
+        let (_, q) = self.path.split_once("before=")?;
+        Some(q.strip_suffix("&limit=1")?.parse::<Id>().ok()? - 1)
+    }
+
     /// What shows the answer to this read from its start, if anything does.
     fn view(&self) -> Option<String> {
         let read = self.method == "GET" && self.path.starts_with("/api/chats");
@@ -569,6 +577,9 @@ pub struct App {
     reads: BTreeMap<String, u32>,
     /// Chats of which it was only told a reply to a message it does not show.
     no_news: BTreeSet<Id>,
+    /// Messages it could not read again, and when: it waits longer each time,
+    /// up to `AGAIN`.
+    waits: BTreeMap<Id, Ms>,
     /// What follows that, the last one first.
     then: Vec<Step>,
     /// Compare with what is so, after this step; and that was done.
@@ -682,6 +693,7 @@ impl App {
             crossed: false,
             reads: BTreeMap::new(),
             no_news: BTreeSet::new(),
+            waits: BTreeMap::new(),
             settled: false,
             rested: false,
             calm: 0,
@@ -1240,6 +1252,7 @@ impl App {
             out.push((if few { 30 } else { 0 }, Step::Forget(chat)));
             out.push((if few { 60 } else { 0 }, Step::Bury(chat)));
             out.push((if few { 60 } else { 0 }, Step::Swap(chat)));
+            out.push((if few { 60 } else { 0 }, Step::Bounce(chat)));
             out.push((if few { 4 } else { 0 }, Step::Early(chat)));
             out.push((if few { 4 } else { 0 }, Step::Resend(chat)));
             if !self.looks.contains(&chat) {
@@ -1248,7 +1261,6 @@ impl App {
             out.push((2, Step::Leave(chat)));
             out.push((8, Step::Glance(chat)));
             out.push((60, Step::Miss(chat)));
-            out.push((60, Step::Bounce(chat)));
             out.push((4, Step::Late(chat)));
             out.push((4, Step::Watch(Some(chat))));
             out.push((30, Step::Further(chat)));
@@ -1434,11 +1446,10 @@ impl App {
                 open && self.connected() && self.looks.contains(c) && can
             }
             Step::Late(c) => self.calls.is_empty() && self.can(&Step::Say(self.starts(*c))),
-            Step::Swap(c) => self.quiet(*c) && self.both(*c),
+            Step::Swap(c) | Step::Bounce(c) => self.quiet(*c) && self.both(*c),
             Step::Early(c) | Step::Resend(c) => {
                 self.quiet(*c) && open && self.can(&Step::Other(self.at, self.posts(*c)))
             }
-            Step::Bounce(c) => self.calls.is_empty() && self.can(&Step::Miss(*c)),
             Step::Miss(c) => {
                 let some = self
                     .log(*c)
@@ -1575,10 +1586,10 @@ impl App {
                 let own = [other, Step::Say(own), Step::Arrive(0), Step::Reply(0)];
                 all.extend(own.clone());
                 all.push(Step::Rest);
-                // And what it asks for then gets lost.
+                // And what it asks for then gets lost: it asks again.
                 all.extend(own);
                 all.extend([Step::Serve, Step::Hear(usize::MAX), Step::Arrive(0)]);
-                all.extend([Step::Drop(0), Step::Rest]);
+                all.extend([Step::Drop(0), Step::Later(AGAIN + 1000), Step::Rest]);
                 self.plan(all);
             }
             Step::Glance(c) => {
@@ -1640,8 +1651,12 @@ impl App {
             Step::Bounce(c) => {
                 let (at, who) = (self.at, self.worlds[self.at].who());
                 let desk = |a| Step::Other(at, talk::Step::Do(Key::Desk, a));
-                let mut all = vec![desk(Ask::Remove { chat: *c, who }), Step::Serve];
-                all.extend([Step::Hear(usize::MAX), Step::Cut(true)]);
+                let mut all = self.fills(*c);
+                // What it asked for comes after it is told that.
+                all.extend([Step::Look(*c), Step::Arrive(0), Step::Arrive(0)]);
+                all.extend([desk(Ask::Remove { chat: *c, who }), Step::Serve]);
+                all.extend([Step::Hear(usize::MAX), Step::Reply(0), Step::Reply(0)]);
+                all.push(Step::Cut(true));
                 all.push(desk(Ask::Add { chat: *c, who }));
                 all.extend(self.says(*c, LOG + 1));
                 all.extend([Step::Rest, Step::Other(at, self.posts(*c)), Step::Rest]);
@@ -1760,6 +1775,7 @@ impl App {
         w.got.clear();
         w.unsure.clear();
         w.early.clear();
+        self.waits.clear();
         self.looks_over();
         let v = [
             ("url", format!("http://{}", host(i)).into()),
@@ -1883,6 +1899,12 @@ impl App {
     fn loaded(&mut self, c: &Call, ok: bool) {
         if c.epoch == u32::MAX {
             return;
+        }
+        if let Some(id) = c.one().filter(|_| c.world == self.at) {
+            match ok {
+                true => self.waits.remove(&id),
+                false => self.waits.insert(id, self.now),
+            };
         }
         if let Some(view) = c.view().filter(|_| c.epoch >= self.first_epoch) {
             // Of a chat that was taken away it takes nothing.
@@ -3075,8 +3097,10 @@ impl App {
             let parent = c.and_then(|c| w.talk.chats.thread_of(c)).map(|(p, _)| p);
             matches!(thing, Thing::Chat(id) if Some(id) == c || Some(id) == parent)
         };
+        let waits = matches!(thing, Thing::Said(id)
+            if self.waits.get(&id).is_some_and(|t| self.now < t + AGAIN));
         let mask = |field: &str, v: Json| match field {
-            "thread" if w.old_thread(thing) => Json::Null,
+            "thread" if w.old_thread(thing) || waits => Json::Null,
             // It is in front of someone who does not see what was said.
             "unread" | "thread_summary" if blind(thing) => Json::Null,
             "status" if matches!(thing, Thing::Chat(c) if w.hushed.contains_key(&c)) => Json::Null,
@@ -3090,7 +3114,7 @@ impl App {
             }
         }
         let known = !w.seen(thing, "thread", shown["thread"].clone()).is_null();
-        if now["thread"].is_null() && known && !w.old_thread(thing) {
+        if now["thread"].is_null() && known && !w.old_thread(thing) && !waits {
             return Err(format!(
                 "{thing:?} has no thread, it shows {}",
                 shown["thread"]
