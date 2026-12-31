@@ -39,8 +39,16 @@ import { widgetPage } from "./widget-page";
 const MOST_VIEWS = 64;
 const LOADING = "Loading the widget…";
 
-/** A widget that has run this long and still shows nothing at all is shown as it is. */
+/**
+ * How long a page may take to start, and then to draw something. WebKit has no
+ * limit of its own: iOS can hold the start of its processes for minutes, and
+ * until then there is no page. Each page gets both, and the first is loaded
+ * again by itself.
+ */
+const START_MS = 20_000;
 const BLANK_MS = 10_000;
+/** A connection that broke off without a word would let the bundle wait for ever. */
+const BUNDLE_MS = 60_000;
 
 /** A sheet follows a widget's height this many times: one that is always a little higher than its page would never end. */
 const MOST_STEPS = 12;
@@ -111,7 +119,15 @@ function useRoom(web: RefObject<ClosedWebViewRef | null>) {
   };
 }
 
-function Running({ manifest, code, inSight, onTitle, onTrouble }: { manifest: WidgetManifest; code: string; inSight: boolean; onTitle: (title: string) => void; onTrouble: (t: Trouble) => void }) {
+type RunningProps = { manifest: WidgetManifest; code: string; inSight: boolean; onTitle: (title: string) => void; onTrouble: (t: Trouble) => void; onReload: () => void };
+
+function Running(props: RunningProps) {
+  const [again, setAgain] = useState(false);
+  return <RunningPage key={String(again)} {...props} onLate={again ? undefined : () => setAgain(true)} />;
+}
+
+/** `onLate`: the page showed nothing in its time. Absent for the last one, which stays and may still come. */
+function RunningPage({ manifest, code, inSight, onTitle, onTrouble, onReload, onLate }: RunningProps & { onLate?: () => void }) {
   const look = useColorScheme() === "light" ? "light" : "dark";
   const theme = useTheme();
   const { full } = useSheet();
@@ -121,11 +137,16 @@ function Running({ manifest, code, inSight, onTitle, onTrouble }: { manifest: Wi
   const room = useRoom(web);
   const [ran, setRan] = useState(false);
   const [drawn, setDrawn] = useState(false);
+  const [late, setLate] = useState(false);
+  const giveUp = useRef(() => {});
+  giveUp.current = onLate ?? (() => setLate(true));
   useEffect(() => {
-    if (!ran || drawn || !inSight) return;
-    const t = setTimeout(() => setDrawn(true), BLANK_MS);
+    if (drawn || !inSight) return;
+    const t = setTimeout(() => giveUp.current(), ran ? BLANK_MS : START_MS);
     return () => clearTimeout(t);
   }, [ran, drawn, inSight]);
+  // One that runs and draws nothing the phone can tell from an empty page is shown as it is.
+  const covered = !drawn && !(late && ran);
   const now = useRef<{ theme: "light" | "dark"; inSight: boolean; follow: typeof follow; onTitle: typeof onTitle; onTrouble: typeof onTrouble; reduced: boolean; reader: boolean }>({ theme: look, inSight, follow, onTitle, onTrouble, reduced: false, reader: false });
   Object.assign(now.current, { theme: look, inSight, follow, onTitle, onTrouble });
   const page = useMemo(() => widgetPage({ minWidth: manifest.sizing.minWidth, scale: fontScale }), [manifest, fontScale]);
@@ -197,11 +218,12 @@ function Running({ manifest, code, inSight, onTitle, onTrouble }: { manifest: Wi
 
   return (
     <View style={s.fill}>
+      {late && ran && !drawn && <Problem text="This widget shows nothing so far." label="Reload" onRetry={onReload} />}
       {/* On Android it is not hidden meanwhile: its web view loses a page's words for screen readers now and then as it is. */}
-      <View style={s.fill} accessibilityElementsHidden={!drawn}>
+      <View style={s.fill} accessibilityElementsHidden={covered}>
         <ClosedWebView
           ref={web}
-          testID={drawn ? "store-widget" : "store-widget-loading"}
+          testID={!covered ? "store-widget" : "store-widget-loading"}
           style={s.fill}
           page={page}
           paused={!inSight}
@@ -226,9 +248,9 @@ function Running({ manifest, code, inSight, onTitle, onTrouble }: { manifest: Wi
           onLayout={({ nativeEvent }) => room({ view: nativeEvent.layout.height })}
         />
       </View>
-      {!drawn && (
+      {covered && (
         <View style={[StyleSheet.absoluteFill, { backgroundColor: full ? theme.bg : theme.surface1 }]}>
-          <Loading label={LOADING} />
+          {late ? <Problem text="This widget did not start. If it still does, it opens here by itself." label="Reload" onRetry={onReload} /> : <Loading label={LOADING} slow={!onLate} />}
         </View>
       )}
     </View>
@@ -263,14 +285,22 @@ export function StoreWidgetView({ item }: { item: Extract<Item, { kind: "store" 
     const manifest = latest.current;
     if (!manifest || typeof manifest === "string") return;
     const ac = new AbortController();
+    const limit = setTimeout(() => {
+      ac.abort();
+      setTrouble({ text: "Couldn’t load this widget: the server took too long.", retry: true });
+    }, BUNDLE_MS);
     void loadBundle(manifest, ac.signal)
       .catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }))
       .then((r) => {
+        clearTimeout(limit);
         if (ac.signal.aborted) return;
         if (r.ok) setOpen({ round, manifest, code: r.value });
         else setTrouble({ text: `Couldn’t load this widget: ${r.error}`, retry: true });
       });
-    return () => ac.abort();
+    return () => {
+      clearTimeout(limit);
+      ac.abort();
+    };
   }, [known, round, typeof found]);
 
   const again = useCallback(() => {
@@ -312,7 +342,7 @@ export function StoreWidgetView({ item }: { item: Extract<Item, { kind: "store" 
             </View>
           )}
           <View style={[s.fill, { marginBottom: full ? bottom : 0 }]}>
-            <Running key={`${open.round}:${fontScale}`} manifest={open.manifest} code={open.code} inSight={inSight} onTitle={setTitle} onTrouble={setTrouble} />
+            <Running key={`${open.round}:${fontScale}`} manifest={open.manifest} code={open.code} inSight={inSight} onTitle={setTitle} onTrouble={setTrouble} onReload={again} />
           </View>
           {!full && (
             <Foot>

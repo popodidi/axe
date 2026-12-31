@@ -150,6 +150,13 @@ The page is in sight only once it is drawn: the phone looks at the pixels of the
 web view (`onDrawn`), since WebKit reports a page's text before it paints it.
 The sheet grows with the page's height, which the phone measures too.
 
+A page can also never start: iOS now and then holds WebKit's processes for
+minutes, and WebKit has no limit for that. One that shows nothing in its time is
+loaded again by itself, then the sheet says so with a Reload button and still
+opens the widget when it comes. On Android the page has a second script
+(`FRESH`) without which web views before 138 can give a screen reader an empty
+page.
+
 It is somebody else's code, so its page is closed by the phone itself, in
 `modules/closed-web-view/`: a WKWebView or Android WebView with no network, no
 way to another page or window, no functions of the phone, storage that ends with

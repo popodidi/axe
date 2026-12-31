@@ -9,6 +9,7 @@ import { session } from "./session";
 import { store } from "./store";
 import { chat, FakeServer, message, NOW } from "./test/fake-server";
 import { Writing } from "./writing";
+import { findBox, getBox, queryBox, spoken } from "./test/box";
 
 const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
@@ -191,7 +192,7 @@ async function openLedger() {
   await fireEvent.press(screen.getByTestId("chat-c1"));
   await screen.findByText("318 bookings");
 }
-const box = () => screen.getByLabelText("Message ledger");
+const box = () => getBox("Message ledger");
 async function write(text: string) {
   await fireEvent.changeText(box(), text);
   await fireEvent.press(screen.getByRole("button", { name: "Send" }));
@@ -235,6 +236,17 @@ test("a send whose answer is lost is sent once its message comes over the socket
   expect(screen.queryByTestId("pending")).toBeNull();
   await pass(5000);
   expect(screen.getAllByText("Send the sheet.")).toHaveLength(1);
+});
+
+test("VoiceOver says the message box's name once, empty and filled", async () => {
+  await openLedger();
+  expect(spoken(box())).toBe("Message ledger");
+  await fireEvent.changeText(box(), "Hello");
+  expect(box().props.accessibilityLabel).toBe("Message ledger");
+  expect(spoken(box())).toBe("Message ledger");
+  await fireEvent.changeText(box(), "");
+  await fireEvent.press(screen.getByTestId("thread-button"));
+  expect(spoken(getBox(/^Message ledger/))).toBe("Message ledger, in a new thread Start a thread…");
 });
 
 test("a message that was refused goes back into the box, before what is there", async () => {
@@ -462,7 +474,7 @@ test("one's own message: react, edit and delete, with Desktop's words", async ()
   await fireEvent.changeText(box(), "A draft");
   await hold(101);
   await pick("Edit");
-  const edit = await screen.findByLabelText("Edit message");
+  const edit = await findBox("Edit message");
   expect(edit.props.value).toBe("How did December go?");
   await fireEvent.changeText(edit, "How did the year go?");
   await fireEvent.press(button("Save"));
@@ -481,7 +493,7 @@ test("a thread starts from a message with its first reply, and keeps the text wh
   await hold(102);
   await pick("Reply in thread");
   expect(await screen.findByText("No replies yet")).toBeTruthy();
-  const reply = () => screen.getByLabelText("Reply in thread");
+  const reply = () => getBox("Reply in thread");
   expect(wrote(/\/thread$/)).toHaveLength(0);
   server.up = false;
   await fireEvent.changeText(reply(), "And the refunds?");
@@ -525,10 +537,10 @@ test("a thread's first message leads back to its place in the chat, and its pres
   expect(menu()).toEqual(["Show in chat", "Copy text"]);
   await pick("Show in chat");
   await waitFor(() => expect(screen.queryByText("Is it safe?")).toBeNull());
-  expect(screen.getByLabelText("Message harbor")).toBeTruthy();
+  expect(getBox("Message harbor")).toBeTruthy();
   // Back leads to the list, not to the same chat again.
   await fireEvent.press(button("Back"));
-  await waitFor(() => expect(screen.queryByLabelText("Message harbor")).toBeNull());
+  await waitFor(() => expect(queryBox("Message harbor")).toBeNull());
   expect(screen.getByText("Bots")).toBeTruthy();
 });
 

@@ -79,12 +79,15 @@ function Box({ label, placeholder = label, button, text, onText, busy, onSend, c
     else follow(at);
   }, [voice, mic, text]);
   const words = voice && voice.words.end > voice.words.start ? voice.words : null;
+  const hint = voice ? VOICE_STATE[voice.phase] : placeholder;
+  // React Native on an iPhone calls an empty box of several lines by its label and its placeholder: the same words twice.
+  const named = Platform.OS === "ios" && !text && hint === label;
   const field = (
     <TextInput
       key="field"
       ref={input}
-      accessibilityLabel={label}
-      placeholder={voice ? VOICE_STATE[voice.phase] : placeholder}
+      accessibilityLabel={named ? undefined : label}
+      placeholder={hint}
       placeholderTextColor={theme.textTertiary}
       selectionColor={theme.accentBlue}
       multiline

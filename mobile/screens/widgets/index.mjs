@@ -127,6 +127,6 @@ export function addWidgets(fake, { beacon, udp }) {
     bars,
     "bot:scout",
   );
-  add(fake, { ...chart("wide-table", "Wide table", { stats: [["3", "rooms"]], bars: [["A", 40], ["B", 80], ["C", 20]], top: 100 }), sizing: { minWidth: 700, minHeight: 220 } }, bars, "bot:scout");
+  add(fake, { ...chart("wide-table", "Wide table", { later: 1500, stats: [["3", "rooms"]], bars: [["A", 40], ["B", 80], ["C", 20]], top: 100 }), sizing: { minWidth: 700, minHeight: 220 } }, bars, "bot:scout");
   for (const [name, other] of [["breakout-a", "breakout-b"], ["breakout-b", "breakout-a"]]) add(fake, manifestOf({ name, other, title: name, beacon, udp }), breakout, "bot:scout");
 }

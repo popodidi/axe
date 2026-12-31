@@ -5,6 +5,7 @@ import * as SecureStore from "expo-secure-store";
 import Storage from "expo-sqlite/kv-store";
 import { session } from "./session";
 import { chat, FakeServer, NOW } from "./test/fake-server";
+import { findBox } from "./test/box";
 
 const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
@@ -27,7 +28,7 @@ afterEach(async () => {
 
 const pairs = () => server.requests.filter((r) => r.url.endsWith("/api/chats/pair"));
 const posts = () => server.requests.filter((r) => r.method === "POST" && /\/messages$/.test(r.url));
-const box = () => screen.findByLabelText("Message front-desk");
+const box = () => findBox("Message front-desk");
 
 async function launch() {
   await renderRouter("./src/app");

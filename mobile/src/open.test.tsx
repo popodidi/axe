@@ -10,6 +10,7 @@ import { closedPage } from "./item/page";
 import { fileName } from "./files-kept";
 import { session } from "./session";
 import { FakeServer, message, NOW, result, said, SHA, step } from "./test/fake-server";
+import { getBox } from "./test/box";
 
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
 let server: FakeServer;
@@ -101,7 +102,7 @@ test("Back and close return to the same chat, its place and its draft", async ()
   await chat("See [the report](doc:ops/slow-checkout.md).");
   const list = screen.getByTestId("messages");
   await fireEvent.scroll(list, { nativeEvent: { contentOffset: { y: 640 }, contentSize: { height: 4000, width: 400 }, layoutMeasurement: { height: 700, width: 400 } } });
-  await fireEvent.changeText(screen.getByLabelText("Message harbor"), "Is it");
+  await fireEvent.changeText(getBox("Message harbor"), "Is it");
   await tap("the report");
   await tap("open it");
   expect(await screen.findByText("Outcome")).toBeTruthy();
@@ -117,7 +118,7 @@ test("Back and close return to the same chat, its place and its draft", async ()
   expect(path()).toBe("/chat/2");
   // The chat was never taken down: the same list, where it was, and the draft.
   expect(screen.getByTestId("messages")).toBe(list);
-  expect(screen.getByLabelText("Message harbor").props.value).toBe("Is it");
+  expect(getBox("Message harbor").props.value).toBe("Is it");
 });
 
 test("a live run shows its steps as they come, and stops", async () => {

@@ -1,6 +1,7 @@
 /** What the phone adds to the page every bot-made widget runs in (client-core's widget-page.ts). */
 import { SANDBOX_BOOTSTRAP_JS, SANDBOX_HTML, WIDGET_SANDBOX_CSP } from "@axe-os/client-core";
 import { SANDBOX_TOKENS_CSS, text } from "@axe-os/tokens";
+import { Platform } from "react-native";
 import type { Page } from "../../modules/closed-web-view";
 
 /** Text grows with the phone's up to this: charts and tables have fixed parts. */
@@ -64,6 +65,31 @@ export const BEFORE = `(() => {
   if (showPicker) fixed(HTMLInputElement.prototype, "showPicker", function () { if (kind(this) !== "file") apply(showPicker, this, []); });
 })();`;
 
+/**
+ * Android's web view keeps a copy of each thing on the page for screen readers,
+ * with the children it had. When something is put into an element that a reader
+ * does not see itself (a plain div), the copy of the one around it stays as it
+ * was: a reader that looked before finds an empty page for good. Web views before
+ * 138 do that (https://issues.chromium.org/issues/353777615). So each element around a change changes too, in the same frame: it gets an
+ * empty comment, and loses it at once.
+ */
+export const FRESH = `(() => {
+  "use strict";
+  const { apply } = Reflect;
+  const { appendChild, removeChild } = Node.prototype, { observe, takeRecords } = MutationObserver.prototype;
+  const mark = document.createComment("");
+  const what = { subtree: true, childList: true, attributeFilter: ["hidden", "aria-hidden", "open", "class", "style"] };
+  const seen = new MutationObserver((records) => {
+    const around = new Set();
+    for (const { target } of records) for (let at = target; at && !around.has(at); at = at.parentNode || at.host) around.add(at);
+    for (const at of around) try { apply(appendChild, at, [mark]); apply(removeChild, at, [mark]); } catch {}
+    apply(takeRecords, seen, []);
+  });
+  apply(observe, seen, [document, what]);
+  const { attachShadow } = Element.prototype;
+  Element.prototype.attachShadow = function (o) { const inside = apply(attachShadow, this, [o]); apply(observe, seen, [inside, what]); return inside; };
+})();`;
+
 export function widgetPage({ minWidth, scale }: { minWidth: number; /** The phone's text size. */ scale: number }): Page {
   const by = Math.min(Math.max(scale, 1), MOST);
   const sizes = Object.entries(text).flatMap(([name, t]) => [`--text-${name}:${Math.round(t.fontSize * by)}px`, `--lh-${name}:${Math.round(t.lineHeight * by)}px`]);
@@ -78,7 +104,7 @@ body { overflow: visible; }
 #root { min-width: ${Math.max(0, Math.min(minWidth, MAX_WIDTH))}px; }
 `,
     script: SANDBOX_BOOTSTRAP_JS,
-    before: BEFORE,
+    before: Platform.OS === "android" ? `${FRESH}\n${BEFORE}` : BEFORE,
     csp: `${WIDGET_SANDBOX_CSP}; sandbox allow-scripts`,
   };
 }

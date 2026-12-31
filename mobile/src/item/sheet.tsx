@@ -161,9 +161,9 @@ export function Foot({ children }: { children: ReactNode }) {
 /** An answer usually takes less than this: no word that flashes up and goes. */
 const SLOW_MS = 300;
 
-export function Loading({ label, bare = false }: { label: string; /** Among rows, which have the margin. */ bare?: boolean }) {
+export function Loading({ label, bare = false, slow: known = false }: { label: string; /** Among rows, which have the margin. */ bare?: boolean; /** It has said so before. */ slow?: boolean }) {
   const { conn } = useSession();
-  const [slow, setSlow] = useState(false);
+  const [slow, setSlow] = useState(known);
   useEffect(() => {
     const t = setTimeout(() => setSlow(true), SLOW_MS);
     return () => clearTimeout(t);

@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { renderRouter } from "expo-router/testing-library";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
-import { Alert, Dimensions } from "react-native";
+import { Alert, AppState, Dimensions, type AppStateStatus } from "react-native";
 import { createHash } from "node:crypto";
 import * as closed from "../modules/closed-web-view";
 import { widgetPage } from "./item/widget-page";
@@ -69,29 +69,98 @@ test("opens from a chat in a sheet, with its bundle, who made it and what it can
   expect(screen.getByRole("header", { name: "School map, 31" })).toBeTruthy();
 });
 
-test("says that it loads until the widget is drawn, or has run for long and draws nothing", async () => {
+test("says that it loads until the widget is drawn", async () => {
   await open();
   await say({ type: "ready_port" });
   await later();
   // Its text is not yet its pixels: a screen reader and a finger wait too.
   expect(screen.getByText("Loading the widget…")).toBeTruthy();
   expect(screen.queryByTestId("store-widget")).toBeNull();
-  const { onDrawn } = (await page()).props;
-  await act(async () => onDrawn({ nativeEvent: {} }));
+  await drawn();
   expect(screen.queryByText("Loading the widget…")).toBeNull();
   expect(screen.getByTestId("store-widget")).toBeTruthy();
+  // It keeps its page for good.
+  const first = await page();
+  await later(60_000);
+  expect(await page()).toBe(first);
+});
 
-  await fireEvent.press(screen.getByRole("button", { name: "More" }));
-  await fireEvent.press(screen.getByRole("menuitem", { name: "Reload" }));
+const drawn = async () => {
+  const { onDrawn } = (await page()).props;
+  await act(async () => onDrawn({ nativeEvent: {} }));
+};
+
+test("a page that never starts is loaded again by itself, then says so and still opens", async () => {
+  await open();
+  const first = await page();
+  await later(19_000);
+  expect(await page()).toBe(first);
+  await later(1500);
+  const second = await page();
+  expect(second).not.toBe(first);
+  expect(screen.getByText("Loading the widget…")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
+  await later(20_500);
+  expect(screen.queryByText("Loading the widget…")).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("This widget did not start. If it still does, it opens here by itself.");
+  expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  // The phone started it after all.
+  expect(await page()).toBe(second);
+  await say({ type: "ready_port" });
+  await drawn();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByTestId("store-widget")).toBeTruthy();
+});
+
+test("Reload gives a page that did not start another go", async () => {
+  await open();
   await page();
-  // However long the phone takes to start the page.
-  await later(30_000);
+  await later(20_500);
+  await later(20_500);
+  await fireEvent.press(screen.getByRole("button", { name: "Reload" }));
+  await page();
+  await later();
   expect(screen.getByText("Loading the widget…")).toBeTruthy();
   await say({ type: "ready_port" });
+  await drawn();
+  expect(screen.getByTestId("store-widget")).toBeTruthy();
+});
+
+test("a widget that runs and never draws is loaded again, then shown as it is with a word on it", async () => {
+  await open();
+  const first = await page();
+  await say({ type: "ready_port" });
   await later(9000);
-  expect(screen.getByText("Loading the widget…")).toBeTruthy();
+  expect(await page()).toBe(first);
   await later(1500);
-  expect(screen.queryByText("Loading the widget…")).toBeNull();
+  expect(await page()).not.toBe(first);
+  await say({ type: "ready_port" });
+  await later(10_500);
+  expect(screen.getByRole("alert")).toHaveTextContent("This widget shows nothing so far.");
+  expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  expect(screen.getByTestId("store-widget")).toBeTruthy();
+  await drawn();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("out of sight, a page that has not started waits without a limit", async () => {
+  await open();
+  const first = await page();
+  const heard = (s: AppStateStatus) => (AppState.addEventListener as jest.Mock).mock.calls.filter(([type]) => type === "change").forEach(([, cb]) => cb(s));
+  await act(async () => heard("background"));
+  await later(60_000);
+  expect(await page()).toBe(first);
+});
+
+test("a bundle that never comes says so", async () => {
+  const real = global.fetch;
+  global.fetch = ((url: string, init?: RequestInit) => (String(url).includes("/api/blobs/") ? new Promise((_, no) => init?.signal?.addEventListener("abort", () => no(new Error("aborted")))) : real(url, init))) as typeof fetch;
+  await open();
+  await later(61_000);
+  expect(screen.getByText("Couldn’t load this widget: the server took too long.")).toBeTruthy();
+  global.fetch = real;
+  await fireEvent.press(screen.getByRole("button", { name: "Retry" }));
+  await page();
 });
 
 test("the sheet grows with the widget up to its full height, and never shrinks", async () => {

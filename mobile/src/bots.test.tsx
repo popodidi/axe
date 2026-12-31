@@ -6,6 +6,7 @@ import Storage from "expo-sqlite/kv-store";
 import { AccessibilityInfo, Alert, View, type AlertButton } from "react-native";
 import { session } from "./session";
 import { FakeServer, NOW } from "./test/fake-server";
+import { findBox } from "./test/box";
 
 const { saved } = Storage as unknown as { saved: Map<string, string> };
 const { kept } = SecureStore as unknown as { kept: Map<string, string> };
@@ -455,7 +456,7 @@ describe("a new bot", () => {
     await fill("Atlas");
     await fireEvent.press(screen.getByTestId("runtime-codex-1"));
     await fireEvent.press(button());
-    expect(await screen.findByLabelText("Message atlas", undefined, LONG)).toBeTruthy();
+    expect(await findBox("Message atlas", LONG)).toBeTruthy();
     expect(last()).toEqual({ bot: { name: "atlas", agent: "codex-1", identity: "Plans the routes" }, node: "office-mini" });
     expect(said).toHaveBeenCalledWith("atlas is ready");
   });
