@@ -556,6 +556,8 @@ pub struct App {
     newest: bool,
     /// How often it read each thing since something happened.
     reads: BTreeMap<String, u32>,
+    /// Chats of which it was only told a reply to a message it does not show.
+    no_news: BTreeSet<Id>,
     /// What follows that, the last one first.
     then: Vec<Step>,
     /// Compare with what is so, after this step; and that was done.
@@ -666,6 +668,7 @@ impl App {
             then: vec![],
             newest: false,
             reads: BTreeMap::new(),
+            no_news: BTreeSet::new(),
             settled: false,
             rested: false,
             calm: 0,
@@ -1031,7 +1034,7 @@ impl App {
                     );
                 }
                 if let Some(seq) = c.log(chat).into_iter().next_back().filter(|_| who != me) {
-                    add(4, Ask::Read { chat, seq });
+                    add(10, Ask::Read { chat, seq });
                 }
                 for id in c.log(chat).into_iter().rev().take(3) {
                     if c.message(id).unwrap().sender == who {
@@ -1196,6 +1199,7 @@ impl App {
     pub fn take(&mut self, step: &Step) -> Result<Vec<Json>, String> {
         self.todo.clear();
         (self.settled, self.rested) = (false, false);
+        self.no_news.clear();
         self.moment += 1;
         self.heard_before = self.heard;
         (self.began, self.has_read, self.counts_told) = (None, None, false);
@@ -1931,6 +1935,7 @@ impl App {
     }
 
     fn hear(&mut self, n: usize) -> Result<(), String> {
+        let (mut only_said, mut elsewhere) = (self.calls.is_empty(), BTreeSet::new());
         for _ in 0..n {
             let Some(s) = &mut self.socket else { break };
             let Some(at) = s.written.pop_front() else {
@@ -1949,6 +1954,16 @@ impl App {
             }
             self.act("frame", v);
             self.heard += 1;
+            only_said &= matches!(f, Frame::Message(..));
+            if let Frame::Message((_, Some((parent, root))), _) = &f {
+                let shows = |l: &Json| {
+                    let mut all = l["messages"].list().iter();
+                    all.any(|m| m["id"].num() == Some(*root))
+                };
+                if self.log(*parent).is_some_and(|l| !shows(l)) {
+                    elsewhere.insert(*parent);
+                }
+            }
             self.told(&f, at, version.protocol)?;
             let had = self.had;
             let w = self.w();
@@ -1991,6 +2006,9 @@ impl App {
                 Frame::Threaded { .. } => self.counts_told = true,
                 _ => {}
             }
+        }
+        if only_said {
+            self.no_news = elsewhere;
         }
         Ok(())
     }
@@ -2295,6 +2313,12 @@ impl App {
         }
         if self.reads.get(path).is_some_and(|n| *n > OFTEN) {
             return Err(format!("it reads {path} without end"));
+        }
+        let for_nothing = |c: &Id| path.starts_with(&format!("/api/chats/{c}/messages?limit"));
+        if method == "GET" && self.no_news.iter().any(for_nothing) {
+            return Err(format!(
+                "it reads {path} for a reply to a message it does not show"
+            ));
         }
         let c = Call {
             n,
