@@ -2027,6 +2027,7 @@ const STORIES: &[(&str, Story)] = &[
     ("told to stop, its last request lost", stopped_unheard),
     ("told to stop, its last answer lost", stopped_unanswered),
     ("told to stop between two requests", stopped_between),
+    ("told to stop, its last request refused", stopped_refused),
     ("a dead node is settled", settled_dead),
     ("a node is settled and lives", settled_alive),
     ("a task that ran too often", ran_too_often),
@@ -2520,6 +2521,24 @@ fn stopped_between(rig: &mut Rig) -> Result<(), String> {
     rig.live(5)?;
     is!(rig.b.model.at[n].life == Life::On);
     is!(rig.b.model.tasks[0].state == TaskState::Escalated);
+    Ok(())
+}
+
+/// A node starts a task its owner takes back, and is told to stop before
+/// the server refuses it: it was answered, so nothing is left to settle.
+fn stopped_refused(rig: &mut Rig) -> Result<(), String> {
+    let t = Work(Kind::Task, 0);
+    rig.boot()?;
+    let (n, id) = rig.until_asked(t, Ask::Start)?;
+    let now = rig.b.model.now;
+    rig.all(Step::Put(0, TaskState::Pending(now), false))?;
+    rig.step(&Do::Halt(n))?;
+    rig.step(&Do::Arrive(n, id, false))?;
+    rig.live(30)?;
+    is!(rig.b.model.at[n].life == Life::Off && !rig.b.model.sys.unresolved(n));
+    rig.step(&Do::Boot(n))?;
+    rig.live(5)?;
+    is!(rig.b.model.at[n].life == Life::On);
     Ok(())
 }
 

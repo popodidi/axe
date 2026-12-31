@@ -395,7 +395,9 @@ impl Store {
                     // the server took away.
                     let stale = crate::push::stale_fence(&e);
                     if !stale && self.stop.load(Ordering::SeqCst) {
-                        self.gave_up.fetch_or(durable, Ordering::SeqCst);
+                        // A refusal is an answer: only a lost one is open.
+                        let lost = durable && crate::client::retryable(&e);
+                        self.gave_up.fetch_or(lost, Ordering::SeqCst);
                         return Err(e);
                     }
                     // Refused at the protocol gate, before the server read
