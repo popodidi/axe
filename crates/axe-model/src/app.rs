@@ -1038,7 +1038,11 @@ impl App {
                     true => Ask::Remove { chat, who: me },
                     false => Ask::Add { chat, who: me },
                 };
-                near.push((12, talk::Step::Do(Key::Desk, ask)));
+                // Above all while it loads.
+                let log = Some(format!("log {chat}"));
+                let loads = self.calls.iter().any(|c| c.view() == log);
+                let n = if loads { 40 } else { 12 };
+                near.push((n, talk::Step::Do(Key::Desk, ask)));
             }
         }
         // Whoever took the app out of a chat lets it in again.
