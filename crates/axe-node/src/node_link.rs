@@ -30,6 +30,35 @@ pub struct Journal {
     /// `bot_run:<id>`): each operation of that work names its fence.
     #[serde(default)]
     pub fences: BTreeMap<String, i64>,
+    /// The last process was told to stop and ended all it ran
+    /// ([`Store::stopped`]): what is open here or on the server has no
+    /// process left. Cleared before a new process runs anything.
+    #[serde(default)]
+    pub stopped: bool,
+}
+
+impl Journal {
+    /// Whether a request or a run is open in it.
+    fn open(&self) -> bool {
+        let mut logs = self.logs.values().chain(self.bot_logs.values());
+        self.pending.is_some() || logs.any(|l| !l.finished)
+    }
+
+    /// Has the server settle what this node left open (`note` says why), and
+    /// closes it here.
+    fn settle(&mut self, client: &Client, note: &str) -> Result<()> {
+        let _: Value = client.send(
+            "POST",
+            "/api/dispatcher/reconcile",
+            json!({"id": self.id, "generation": self.generation, "note": note}),
+        )?;
+        self.pending = None;
+        for log in self.logs.values_mut().chain(self.bot_logs.values_mut()) {
+            log.finished = true;
+        }
+        self.generation.clear();
+        Ok(())
+    }
 }
 #[derive(Serialize, Deserialize)]
 pub struct LocalLog {
@@ -122,6 +151,9 @@ const SILENT: Duration = Duration::from_secs(20);
 /// The recovery command an operator runs after a node stopped mid-run.
 const RECONCILE: &str = "axe node --reconcile-note '<note>'";
 
+/// The note of a node that settles its last stop at its start.
+const STOPPED: &str = "the node was told to stop and ended all it ran, but could not report it";
+
 /// The startup refusal for a journal with unfinished runs: the exact
 /// recovery command, and whether the server is newer than this node (then a
 /// matching node must be installed first, or it stops again). `server` is
@@ -212,13 +244,7 @@ impl Store {
             }
         };
         if let Some(id) = bound.filter(|id| *id != journal.id) {
-            let open = journal.pending.is_some()
-                || journal
-                    .logs
-                    .values()
-                    .chain(journal.bot_logs.values())
-                    .any(|l| !l.finished);
-            if open {
+            if journal.open() {
                 bail!(
                     "this node's key speaks for node {id}, but its journal ({}) is node {} with open runs; \
                      finish them with the old key (or reconcile: {RECONCILE}) before switching keys",
@@ -237,20 +263,21 @@ impl Store {
             if note.trim().is_empty() {
                 bail!("reconciliation requires an audit note");
             }
-            let _: Value = Client::from_env("ops".into()).send(
-                "POST",
-                "/api/dispatcher/reconcile",
-                json!({"id":journal.id,"generation":journal.generation,"note":note}),
-            )?;
-            journal.pending = None;
-            for log in journal
-                .logs
-                .values_mut()
-                .chain(journal.bot_logs.values_mut())
-            {
-                log.finished = true;
-            }
-            journal.generation.clear();
+            journal.settle(&Client::from_env("ops".into()), note)?;
+        }
+        let recovery = |id: &str| -> Result<Value> {
+            until_reachable(wait_stop, || {
+                client.send("POST", "/api/dispatcher/recovery", json!({ "id": id }))
+            })
+        };
+        // The stop before could not tell the server how its runs ended. It
+        // ended them all, so nobody has to say that first.
+        if std::mem::take(&mut journal.stopped)
+            && adopt.is_empty()
+            && (journal.open() || recovery(&journal.id)?["unresolved"] == true)
+        {
+            axe_core::info!("axe node: settling what the last stop could not report");
+            until_reachable(wait_stop, || journal.settle(&client, STOPPED))?;
         }
         let mut open_runs: Vec<i64> = journal
             .logs
@@ -275,13 +302,7 @@ impl Store {
             bail!("{}", unresolved_journal(&path, server.as_ref().ok()));
         }
         let check: Value = match adopt.is_empty() {
-            true => until_reachable(wait_stop, || {
-                client.send(
-                    "POST",
-                    "/api/dispatcher/recovery",
-                    json!({"id": journal.id}),
-                )
-            })?,
+            true => recovery(&journal.id)?,
             false => json!({}),
         };
         if check["unresolved"] == true {
@@ -407,6 +428,13 @@ impl Store {
                 }
             }
         }
+    }
+    /// The node was told to stop and ended every process it ran: its next
+    /// start may settle what it could not report ([`Journal::stopped`]).
+    pub fn stopped(&self) -> Result<()> {
+        let mut j = self.journal.lock().unwrap();
+        j.stopped = true;
+        save(&self.path, &j)
     }
     pub fn log(&self, run: i64, path: PathBuf, finished: bool) -> Result<()> {
         let mut j = self.journal.lock().unwrap();
@@ -708,9 +736,15 @@ impl Store {
                         let q: Value = serde_json::from_str(message.to_text()?)?;
                         set_drain(&server_drain, ServerDrain::of(&q));
                         if q["dispatcher_generation"] == generation {
-                            if let Some(ids) = q["aborts"].as_array() {
-                                *aborts.lock().unwrap() =
-                                    ids.iter().filter_map(Value::as_i64).collect();
+                            // Added to those the loop has not taken yet: the
+                            // list does not name a fenced run, which is
+                            // cancelled only once.
+                            let ids = q["aborts"].as_array().into_iter().flatten();
+                            let mut aborts = aborts.lock().unwrap();
+                            for id in ids.filter_map(Value::as_i64) {
+                                if !aborts.contains(&id) {
+                                    aborts.push(id);
+                                }
                             }
                         }
                         // `log` reads a task run, `bot_log` a bot run: separate id spaces.

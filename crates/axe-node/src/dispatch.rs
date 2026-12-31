@@ -1754,7 +1754,13 @@ impl Dispatcher {
         // The link outlives a stop until the loop is done, so the services'
         // last state goes out on it.
         self.store.push.held.store(true, Ordering::SeqCst);
-        let r = self.run_loop(once, stop);
+        let r = self.run_loop(once, Arc::clone(&stop));
+        if stop.load(Ordering::SeqCst) && self.handing.is_empty() {
+            self.kill_all();
+            if let Err(e) = self.store.stopped() {
+                axe_core::warn!("axe node: the stop is not written down: {e:#}");
+            }
+        }
         self.store.push.close(Duration::from_secs(5));
         r
     }
@@ -2464,6 +2470,8 @@ impl Dispatcher {
                         "axe node: run {} abort unconfirmed: {e:#}",
                         self.runs[i].run_id
                     );
+                    // Again on the next tick.
+                    self.store.aborts.lock().unwrap().push(self.runs[i].run_id);
                     i += 1;
                     continue;
                 }
@@ -3288,15 +3296,25 @@ fn sleep_interruptible(d: Duration, stop: &AtomicBool) {
     }
 }
 
+impl Dispatcher {
+    /// Ends every process it still runs, without a word to the server.
+    fn kill_all(&mut self) {
+        self.services.kill_all();
+        for mut run in std::mem::take(&mut self.runs) {
+            kill_child(&mut run.child);
+        }
+        for mut run in std::mem::take(&mut self.bots) {
+            kill_child(&mut run.child);
+        }
+        for mut check in std::mem::take(&mut self.pre_checks) {
+            check.kill();
+        }
+    }
+}
+
 impl Drop for Dispatcher {
     fn drop(&mut self) {
-        self.services.kill_all();
-        for run in &mut self.runs {
-            kill_child(&mut run.child);
-        }
-        for run in &mut self.bots {
-            kill_child(&mut run.child);
-        }
+        self.kill_all();
     }
 }
 
