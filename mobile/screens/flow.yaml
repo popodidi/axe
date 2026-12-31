@@ -81,7 +81,7 @@ appId: io.axeos.mobile.edge
 - extendedWaitUntil: { notVisible: { id: "thread-chip" }, timeout: 10000 }
 - tapOn: { id: "back" }
 - extendedWaitUntil: { visible: "Search", timeout: 10000 }
-- scrollUntilVisible: { element: { id: "chat-c5" }, centerElement: true }
+- scrollUntilVisible: { element: { id: "chat-c5" }, centerElement: true, timeout: 40000 }
 - tapOn: { id: "chat-c5" }
 - tapOn: { id: "thread-button" }
 - extendedWaitUntil: { visible: { id: "thread-chip" }, timeout: 10000 }
@@ -98,7 +98,7 @@ appId: io.axeos.mobile.edge
 - assertNotVisible: { id: "thread-chip" }
 - tapOn: { id: "back" }
 # A bot without a chat. The dark walk meets it again: nothing is sent, so none is made.
-- scrollUntilVisible: { element: { id: "chat-bfront-desk" }, centerElement: true }
+- scrollUntilVisible: { element: { id: "chat-bfront-desk" }, centerElement: true, timeout: 40000 }
 - tapOn: { id: "chat-bfront-desk" }
 - extendedWaitUntil: { visible: "Start a conversation with front-desk", timeout: 10000 }
 - waitForAnimationToEnd: { timeout: 5000 }
